@@ -137,9 +137,9 @@ export class Limits {
             const said = waitOf(answer.headers.get("retry-after"));
             throw new Fault(problemOf(answer.status), Math.max(FRESH_MS, said), said || (answer.status === 429 ? FRESH_MS : 0), answer.status);
           }, { ...source.account, ids: source.names });
-          const { name, ...numbers } = left ?? {};
+          const { name, ids = [], ...numbers } = left ?? {};
           this.#known.set(id, {
-            ...from, problem: null, next: Date.now() + FRESH_MS, soonest: Date.now() + SOON_MS,
+            ...from, names: [...names, ...ids], problem: null, next: Date.now() + FRESH_MS, soonest: Date.now() + SOON_MS,
             limit: left && { ...limit, spare: undefined, ...numbers, account: name ?? limit.account, plan: left.plan ?? source.plan ?? null, read: Date.now() },
           });
           return;

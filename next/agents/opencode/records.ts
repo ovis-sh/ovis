@@ -9,7 +9,9 @@ import { givenOf, type Json, type Line, PAGE, stretch, type Told } from "../json
  * twice; the answer being written is changed in its row. `/undo` hides the rows from a message on, and the next message
  * removes them. A record is named `<database>#<conversation>`.
  */
-export const storeOf = (): string => resolve(process.env["XDG_DATA_HOME"] || join(homedir(), ".local", "share"), "opencode", process.env["OPENCODE_DB"] || "opencode.db");
+export const storeOf = (): string => resolve(folderOf(), process.env["OPENCODE_DB"] || "opencode.db");
+/** The folder of all it keeps, wherever its database is. */
+export const folderOf = (): string => join(process.env["XDG_DATA_HOME"] || join(homedir(), ".local", "share"), "opencode");
 
 const of: Records["of"] = ({ folder, processes, session }) => {
   try {

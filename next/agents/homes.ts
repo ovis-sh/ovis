@@ -3,6 +3,7 @@ import { readdir } from "node:fs/promises";
 import * as os from "node:os";
 import { delimiter, join } from "node:path";
 import * as z from "zod/mini";
+import type { Account } from "./agent.ts";
 
 /** The person's own folder as every program finds it, by what its surroundings say first. */
 export const homedir = (): string => process.env[process.platform === "win32" ? "USERPROFILE" : "HOME"] || os.homedir();
@@ -12,6 +13,19 @@ export const configs = (): string => process.env["XDG_CONFIG_HOME"] || join(home
 
 /** What an account is known by that does not say whose it is: the place it was found in. */
 export const placeOf = (service: string, place: string): string => `${service}@${createHash("sha256").update(place).digest("hex").slice(0, 12)}`;
+
+/** What a program wrote down as a name; null where that is empty. */
+export const named = (name: string | null | undefined): string | null => name?.trim() || null;
+
+/** One account for each key, by the names of all the places that have it: hidden in one, it is hidden in all. */
+export function eachKey(found: readonly (readonly [key: string, account: Account])[]): Account[] {
+  const all = new Map<string, Account>();
+  for (const [key, account] of found) {
+    const first = all.get(key);
+    all.set(key, first ? { ...first, ids: [...new Set([...first.ids, ...account.ids])] } : account);
+  }
+  return [...all.values()];
+}
 
 /** What a program says; null where it is not there, fails or takes too long. People put programs in `~/.local/bin`, which a service may not know. */
 export async function run([program, ...rest]: string[], ms = 5_000): Promise<string | null> {

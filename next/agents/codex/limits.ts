@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import * as z from "zod/mini";
 import type { Account, Limits } from "../agent.ts";
-import { claims, fromKeychain, homedir, homesOf, placeOf, readJson } from "../homes.ts";
+import { claims, eachKey, fromKeychain, homedir, homesOf, named, placeOf, readJson } from "../homes.ts";
 import { momentOf, Num, numberOf, shareOf, spanOf } from "../numbers.ts";
 
 const Keys = z.object({ tokens: z.object({ access_token: z.string(), id_token: z.nullish(z.string()), account_id: z.nullish(z.string()) }) });
@@ -29,9 +29,9 @@ type Tokens = z.infer<typeof Keys>["tokens"];
 /** Whose the tokens of `home` are. */
 function owner(home: string, { access_token, id_token, account_id }: Tokens): Pick<Account, "ids" | "name" | "workspace"> & { ends: number } {
   const own = Claims.safeParse(claims(access_token)).data, auth = own?.["https://api.openai.com/auth"];
-  const workspace = account_id ?? auth?.chatgpt_account_id ?? null, email = own?.["https://api.openai.com/profile"]?.email ?? Claims.safeParse(claims(id_token ?? "")).data?.email;
+  const workspace = named(account_id) ?? named(auth?.chatgpt_account_id), email = named(own?.["https://api.openai.com/profile"]?.email) ?? named(Claims.safeParse(claims(id_token ?? "")).data?.email);
   // what is left is one person's in one workspace; where the token does not say whose it is, it is known by its place
-  const user = auth?.chatgpt_user_id ?? auth?.user_id, id = auth?.chatgpt_account_user_id ?? (user && workspace && `${user}__${workspace}`);
+  const user = named(auth?.chatgpt_user_id) ?? named(auth?.user_id), id = named(auth?.chatgpt_account_user_id) ?? (user && workspace && `${user}__${workspace}`);
   return {
     // before it was known by its place it was known by whatever it said
     ids: [id ? `codex:${id}` : placeOf("codex", home), ...[workspace, ...id ? [] : [user, email]].flatMap((one) => one ? [`codex:${one}`] : [])],
@@ -53,15 +53,15 @@ export const limits: Limits = {
         return whose && whose.ids[0] === own.ids[0] && whose.name === own.name && whose.workspace === own.workspace && whose.ends > Date.now() ? { key: now.access_token } : { none: "signed_out" };
       } };
     };
-    const found = (await Promise.all(homes.map(async (home): Promise<Account[]> => {
+    const found = (await Promise.all(homes.map(async (home): Promise<(readonly [string, Account])[]> => {
       const read = async (): Promise<Tokens | undefined> => (await readJson(join(home, "auth.json"), Keys))?.tokens, tokens = await read();
-      return tokens ? [account(home, tokens, read)] : [];
-    })));
-    if (found[0]!.length > 0) return found.flat();
+      return tokens ? [[tokens.access_token, account(home, tokens, read)]] : [];
+    }))), all = eachKey(found.flat());
+    if (found[0]!.length > 0) return all;
     // Codex can be told to keep those of its usual folder in the keychain
     const read = async () => { const item = await fromKeychain("Codex Auth", Keys); return item === "locked" ? item : item?.tokens; }, tokens = await read();
     if (tokens !== "locked") lastInKeychain = tokens ? [account("keychain", tokens, read)] : [];
-    return [...lastInKeychain, ...found.flat()];
+    return [...lastInKeychain, ...all];
   },
 
   async read(ask, { workspace }) {

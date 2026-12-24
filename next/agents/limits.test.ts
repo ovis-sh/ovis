@@ -5,6 +5,7 @@ import * as os from "node:os";
 import { join } from "node:path";
 import type { Ask, Limits } from "./agent.ts";
 import { limits as agy } from "./agy/limits.ts";
+import { limits as claude } from "./claude/limits.ts";
 import { limits as codex } from "./codex/limits.ts";
 import { limits as copilot } from "./copilot/limits.ts";
 import { limits as cursor } from "./cursor/limits.ts";
@@ -16,7 +17,7 @@ const kept = { ...process.env };
 let home = "";
 beforeEach(() => {
   home = mkdtempSync(join(os.homedir(), ".next-services-"));
-  for (const name of ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "GH_CONFIG_DIR", "OPENCODE_DB", "OPENCODE_API_KEY", "ANTIGRAVITY_APP_DATA_DIR"]) delete process.env[name];
+  for (const name of ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "GH_CONFIG_DIR", "OPENCODE_DB", "OPENCODE_API_KEY", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "ANTIGRAVITY_APP_DATA_DIR"]) delete process.env[name];
   Object.assign(process.env, { HOME: home, PATH: `${home}/bin:/usr/bin:/bin` });
 });
 afterEach(() => rmSync(home, { recursive: true }));
@@ -70,6 +71,11 @@ there("GitHub Copilot: who uses it in an editor, and who only has GitHub's progr
   await write(".config/github-copilot/apps.json", { "github.com:Iv1": { oauth_token: "one" }, "github.com:Iv2": { oauth_token: "two" } });
   await write(".config/github-copilot/hosts.json", { "github.com": { oauth_token: "one" } });
   expect((await copilot.accounts()).slice(0, -2).map(({ ids }) => ids[0])).toEqual([placeOf("copilot", "github#1"), placeOf("copilot", "github#2")]);
+  // whose the first one is, GitHub says; from then on it may be hidden by that
+  const [first] = await copilot.accounts();
+  await first!.key();
+  expect(await copilot.read(() => Promise.resolve({ ...paid, login: "Alice" }), first!)).toMatchObject({ name: "Alice", ids: ["copilot:alice"] });
+  expect((await copilot.accounts()).slice(0, 2).map(({ ids }) => ids.slice(1))).toEqual([["copilot:alice"], []]);
 });
 
 there("Grok: each sign-in, one without a name by its place, and nothing used where it names only the time", async () => {
@@ -77,6 +83,9 @@ there("Grok: each sign-in, one without a name by its place, and nothing used whe
   const read = { plan: null, extra: null, windows: [{ span: "week", of: null, used: 0, resets: RESETS }] };
   expect(await told(grok, { config: { currentPeriod: { type: "USAGE_PERIOD_TYPE_WEEKLY", end: "2027-01-01T00:00:00Z" } } })).toEqual([["grok:u1", "me@example.com", { key: "one" }, read], [placeOf("grok", "second"), "second", { none: "signed_out" }, read]]);
   expect((await grok.accounts()).map(({ here }) => here)).toEqual([undefined, true]);
+  // one key in two places is one account, by the names of both; an empty name is none
+  await write(".grok/auth.json", { default: { key: "one", user_id: "", principal_id: "p" }, a: { key: "two" }, b: { key: "two" } });
+  expect((await grok.accounts()).map(({ ids }) => ids)).toEqual([["grok:p"], [placeOf("grok", "a"), "grok:a", placeOf("grok", "b"), "grok:b"]]);
 });
 
 there("Antigravity: by its own program alone, and not with a key of the API", async () => {
@@ -103,6 +112,10 @@ there("OpenCode: the key and the console's sign-in it uses, not one of before no
   expect(await told(opencode, answer)).toEqual([[placeOf("opencode", folder), "OpenCode Go", { key: "old" }, read]]);
   // a key without the plan is no account
   expect((await told(opencode, refused)).map((account) => (account as unknown[])[3])).toEqual([null]);
+  // wherever its database is, it is known by the folder
+  process.env["OPENCODE_DB"] = join(home, "other/store.db");
+  expect((await opencode.accounts()).map(({ ids }) => ids)).toEqual([[placeOf("opencode", folder)]]);
+  delete process.env["OPENCODE_DB"];
   const signIn = (server?: string): string => JSON.stringify({ type: "oauth", access: "console", expires: RESETS * 10, metadata: { accountID: "me", orgID: "team", email: "me@example.com", server } });
   database(".local/share/opencode/opencode.db", "CREATE TABLE session_v2 (id TEXT)", "CREATE TABLE credential (id TEXT, integration_id TEXT, label TEXT, active INTEGER, value TEXT, time_created INTEGER)", `INSERT INTO credential VALUES ('a', 'opencode', NULL, 1, '${signIn()}', 1)`);
   expect(await told(opencode, answer, asked)).toEqual([["opencode:me__team", "me@example.com", { key: "console" }, read]]);
@@ -111,6 +124,16 @@ there("OpenCode: the key and the console's sign-in it uses, not one of before no
   asked.length = 0;
   expect((await told(opencode, answer, asked)).map((account) => (account as unknown[])[3])).toEqual([{ plan: null, windows: [], extra: null }]);
   expect(asked).toEqual([]);
+});
+
+there("Claude and Codex: by every name they may have been hidden by", async () => {
+  await write(".claude.json", { oauthAccount: { accountUuid: "me", emailAddress: "me@example.com" }, more: "x".repeat(1 << 20) });
+  expect((await claude.accounts()).map(({ ids }) => ids)).toEqual([["claude:me", placeOf("claude", "default")]]);
+  const tokens = { access_token: token({ "https://api.openai.com/auth": { chatgpt_user_id: "u", chatgpt_account_id: "w" } }), account_id: "" };
+  await write(".codex/auth.json", { tokens });
+  await write(".codex-two/auth.json", { tokens: { access_token: "same", account_id: "w" } });
+  await write(".codex-work/auth.json", { tokens: { access_token: "same", account_id: "w" } });
+  expect((await codex.accounts()).map(({ ids }) => ids)).toEqual([["codex:u__w", "codex:w"], [placeOf("codex", join(home, ".codex-two")), "codex:w", placeOf("codex", join(home, ".codex-work"))]]);
 });
 
 it("Codex: how often its limit may be started anew, also where it does not say until when", async () => {

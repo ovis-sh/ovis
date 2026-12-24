@@ -1,11 +1,11 @@
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import * as z from "zod/mini";
 import type { Account, Limits } from "../agent.ts";
 import { placeOf, readJson } from "../homes.ts";
 import { momentOf, Num, numberOf, shareOf } from "../numbers.ts";
-import { storeOf } from "./records.ts";
+import { folderOf, storeOf } from "./records.ts";
 
 const MAKER = "https://opencode.ai";
 const Key = z.object({ type: z.literal("key"), key: z.string() });
@@ -23,7 +23,7 @@ type Found = { place: string; key: string } | { place: string; signIn: z.infer<t
 
 /** The sign-ins OpenCode uses: a key of its Go plan, else of Zen, and the console's. An active key goes before the console. */
 async function found(): Promise<Found[]> {
-  const path = storeOf(), folder = dirname(path);
+  const path = storeOf(), folder = folderOf();
   let known = false, all: Found[] = [];
   try {
     using store = new Database(path, { readonly: true, create: false });
@@ -69,7 +69,7 @@ export const limits: Limits = {
 
   async read(ask, { ids, workspace }) {
     // a sign-in is an account also without the plan; a key without it is none
-    const none = ids[0] === placeOf("opencode", dirname(storeOf())) || ids[0] === placeOf("opencode", "env") ? null : { plan: null, windows: [], extra: null };
+    const none = ids[0] === placeOf("opencode", folderOf()) || ids[0] === placeOf("opencode", "env") ? null : { plan: null, windows: [], extra: null };
     if (none && !workspace) return none;
     const told = await ask(`${MAKER}/zen/go/v1/usage`, workspace ? { "x-opencode-org-id": workspace } : {}).catch((error: { status?: number }) => { if (error.status === 403) return null; throw error; });
     if (told === null) return none;

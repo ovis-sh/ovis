@@ -66,7 +66,7 @@ export interface Limits {
   /** The accounts it is signed in to on this PC. Nobody is asked yet, and no key is read that does not lie beside the name. */
   accounts(): Promise<Account[]>;
   /** Asks the program's maker as the program itself does, for the account that `ask` signs in. null: that account has none of it. */
-  read(ask: Ask, account: Pick<Account, "ids" | "name" | "workspace">): Promise<Pick<Limit, "plan" | "windows" | "extra" | "spare"> & { /** Its name, where only the program tells it. */ name?: string } | null>;
+  read(ask: Ask, account: Pick<Account, "ids" | "name" | "workspace">): Promise<Pick<Limit, "plan" | "windows" | "extra" | "spare"> & { /** Its name, and what it may be hidden by, where only the answer tells it. */ name?: string; ids?: readonly string[] } | null>;
   /** The hub knows this service too. */
   inHub?: true;
 }

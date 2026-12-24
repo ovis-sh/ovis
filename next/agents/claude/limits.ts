@@ -4,7 +4,7 @@ import { join } from "node:path";
 import * as z from "zod/mini";
 import type { Limit } from "../../protocol/v1.ts";
 import type { Account, Limits } from "../agent.ts";
-import { fromKeychain, homedir, homesOf, readJson } from "../homes.ts";
+import { fromKeychain, homedir, homesOf, placeOf, readJson } from "../homes.ts";
 
 const Owner = z.object({ oauthAccount: z.object({ accountUuid: z.string(), emailAddress: z.string() }) });
 const Keys = z.object({ claudeAiOauth: z.object({ accessToken: z.string(), expiresAt: z.nullish(z.number()), subscriptionType: z.nullish(z.string()), rateLimitTier: z.nullish(z.string()) }) });
@@ -22,6 +22,9 @@ const Usage = z.object({
   extra_usage: z.nullish(z.object({ is_enabled: z.nullish(z.boolean()), currency: z.nullish(z.string()), used_credits: z.nullish(z.number()), monthly_limit: z.nullish(z.number()) })),
 });
 
+/** The old Ovis reads no file above this, and knows the account by its place then. */
+const MOST = 1 << 20;
+
 const usual = (): string => join(homedir(), ".claude");
 const ended = (at: number | null | undefined): boolean => typeof at === "number" && at <= Date.now();
 
@@ -35,10 +38,10 @@ export const limits: Limits = {
   async accounts() {
     const homes = await homesOf(".claude", process.env["CLAUDE_CONFIG_DIR"]);
     const found = await Promise.all(homes.map(async (home) => {
-      const signedIn = async () => (await readJson(home === usual() ? join(homedir(), ".claude.json") : join(home, ".claude.json"), Owner))?.oauthAccount;
+      const path = join(home === usual() ? homedir() : home, ".claude.json"), signedIn = async () => (await readJson(path, Owner))?.oauthAccount;
       const owner = await signedIn();
       return owner && {
-        ids: [`claude:${owner.accountUuid}`], name: owner.emailAddress, workspace: null,
+        ids: [`claude:${owner.accountUuid}`, ...Bun.file(path).size > MOST ? [placeOf("claude", home === usual() ? "default" : home)] : []], name: owner.emailAddress, workspace: null,
         async key(): ReturnType<Account["key"]> {
           const [item, file] = await Promise.all([fromKeychain(itemOf(home), Keys), readJson(join(home, ".credentials.json"), Keys)]);
           // somebody else may have signed in since

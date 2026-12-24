@@ -5,7 +5,7 @@ import type { Account, Limits } from "../agent.ts";
 import { claims, configs, fromKeychain, homedir, readJson } from "../homes.ts";
 import { momentOf, Num, numberOf, shareOf } from "../numbers.ts";
 
-const Claims = z.object({ sub: z.string(), exp: z.nullish(z.number()) });
+const Claims = z.object({ sub: z.string().check(z.regex(/\S/)), exp: z.nullish(z.number()) });
 const Told = z.object({ authInfo: z.object({ email: z.string() }) });
 const Usage = z.object({ billingCycleEnd: Num, planUsage: z.nullish(z.object({ limit: Num, remaining: Num, totalPercentUsed: Num, autoPercentUsed: Num, apiPercentUsed: Num })) });
 
