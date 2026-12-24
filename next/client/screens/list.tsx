@@ -73,8 +73,8 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
   /** Finished and looked at on this device is as good as at rest. */
   const statusOf = ({ pc, pane }: Place): Status => isRead(seen, `${pc.address}|${pane.id}`, pane) ? "idle" : pane.status;
   const everyone = places.filter(({ pane }) => pane.agent);
-  // what is looked for shows also where it was folded away
-  const agents = word !== "" || isOpen("agents", !narrow);
+  // what is looked for shows also where it was folded away; a phone has less room for both, so it has a fold of its own
+  const half = narrow ? "agents-phone" : "agents", agents = word !== "" || isOpen(half);
 
   // where one was last in a workspace, else what stands in front there
   const last = [...chosen === undefined ? [] : [chosen], ...viewed()];
@@ -167,9 +167,9 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
           })}
         </div>
       </div>
-      {everyone.length > 0 && <Edge way="down" label={t.agentsHeight} size={height} least={90} most={(room) => room - 90} resize={resize} onMove={() => { if (!isOpen("agents", !narrow)) fold("agents"); }}
+      {everyone.length > 0 && <Edge way="down" label={t.agentsHeight} size={height} least={90} most={(room) => room - 90} resize={resize} onMove={() => { if (!isOpen(half)) fold(half); }}
         className="relative z-10 h-px flex-none cursor-row-resize bg-line outline-none before:absolute before:inset-x-0 before:-top-1 before:h-2 hover:bg-line-strong focus-visible:bg-accent active:bg-accent touch:before:-top-4 touch:before:h-8 touch:after:absolute touch:after:top-1/2 touch:after:left-1/2 touch:after:h-1 touch:after:w-8 touch:after:-translate-1/2 touch:after:rounded-full touch:after:bg-line-strong" />}
-      {everyone.length > 0 && <Agents places={everyone} searching={word !== ""} open={agents} turn={() => fold("agents")} menuOf={({ pc, pane }) => menuOf("agent", pc, pane.id)} {...{ statusOf, chosen, sent, isOpen, fold }} />}
+      {everyone.length > 0 && <Agents places={everyone} searching={word !== ""} open={agents} turn={() => fold(half)} menuOf={({ pc, pane }) => menuOf("agent", pc, pane.id)} {...{ statusOf, chosen, sent, isOpen, fold }} />}
       {newHere && !away && <newHere.NewHere />}
       <footer className="flex-none border-t border-line pb-safe">
         <div className="relative flex h-9.5 items-center pr-2 pl-1.75 touch:h-14 touch:pl-1">

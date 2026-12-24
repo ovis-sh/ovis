@@ -387,7 +387,6 @@ export const WAYS: Ways = {
     await open();
     await box(page).fill("half a thought");
     await page.getByRole("link", { name: /^Back/ }).tap();
-    await page.locator(".agents").getByRole("button", { name: /^Agents/ }).tap();
     await page.locator(".agents").getByRole("link", { name: /재시도 테스트/ }).tap();
     await page.waitForURL("**/pane/retry");
     equal(await box(page).inputValue(), "");
@@ -1053,7 +1052,6 @@ export const WAYS: Ways = {
     // the list over it, another chat, and one of another PC
     await page.getByRole("link", { name: /^Back/ }).tap();
     await until(() => pc.seen.length === 0);
-    await page.locator(".agents").getByRole("button", { name: /^Agents/ }).tap();
     await page.locator(".agents").getByRole("link", { name: /재시도 테스트/ }).tap();
     await until(() => pc.seen.join() === "|retry");
     await open("/next/pc/mini/pane/flag");
@@ -1218,7 +1216,6 @@ export const WAYS: Ways = {
     await page.keyboard.press("Escape");
     // what was looked at is at rest
     const agents = page.locator(".agents");
-    await agents.getByRole("button", { name: /^Agents/ }).tap();
     // what a person called it comes first, then what the agent calls it
     await see(agents.getByRole("link", { name: /^재시도 테스트\s*checkout-api · Backoff in the payment client/ }));
     await see(rowOf(agents, "내보내기 버튼").getByRole("img", { name: "Done" }));
@@ -1294,10 +1291,12 @@ export const WAYS: Ways = {
   "all agents stand below the folders: who asks first, the ready ones folded, and a number while all are": { async walk({ page, pc, pcs, open }) {
     await open("/next/");
     const agents = page.locator(".agents"), names = (): Promise<string[]> => agents.locator(".title").allTextContents();
+    const head = agents.getByRole("button", { name: /^Agents/ });
+    await head.tap();
     // a question may stand far down among the folders: the folded head tells of it on the first screen
     await see(agents.locator("h2 b", { hasText: "1" }));
     deepEqual(await names(), []);
-    await agents.getByRole("button", { name: /^Agents/ }).tap();
+    await head.tap();
     deepEqual(await names(), ["결제 중복 막기", "내보내기 버튼", "--retry 옵션", "환불 단추 만들기", "재시도 테스트"]);
     equal(await agents.locator("h2 b").count(), 0);
     // a turn that ended while its command goes on is not finished
@@ -1346,7 +1345,7 @@ export const WAYS: Ways = {
     pc.change("count", { parent: "refund" });
     await open("/next/");
     const agents = page.locator(".agents"), names = (): Promise<string[]> => agents.locator(".title").allTextContents(), under = agents.locator("li li .title");
-    await agents.getByRole("button", { name: /^Agents\s*5/ }).tap();
+    await see(agents.getByRole("button", { name: /^Agents\s*5/ }));
     deepEqual(await names(), ["결제 중복 막기", "내보내기 버튼", "--retry 옵션", "재시도 테스트", "재고 세기", "환불 단추 만들기"]);
     deepEqual(await under.allTextContents(), ["재고 세기", "환불 단추 만들기"]);
     await agents.getByRole("button", { name: "Helpers of 재시도 테스트" }).tap();
@@ -1381,7 +1380,6 @@ export const WAYS: Ways = {
     landing.change("copy", { status: "done", failed: true, since: Date.now(), said: "API Error: 529 Overloaded" });
     await open("/next/");
     await see(marked);
-    await page.locator(".agents").getByRole("button", { name: /^Agents/ }).tap();
     const agent = page.locator(".agents li", { has: sign, hasText: "첫 화면 문구" });
     await see(agent);
     landing.change("copy", { status: "idle" });
