@@ -997,7 +997,12 @@ export const WAYS: Ways = {
     await open("/next/");
     await see(row("checkout-api").getByText("+2"));
     equal(await row("brave-valley").count(), 0);
-    await see(row("checkout-api").getByRole("img", { name: "Working" }));
+    const working = row("checkout-api").getByRole("img", { name: "Working" });
+    await see(working);
+    const moves = (): Promise<string[]> => working.evaluate((sign) => sign.getAnimations().map(({ playState }) => playState));
+    deepEqual(await moves(), ["running"]);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await until(async () => !(await moves()).includes("running"));
     pc.change("count", { status: "blocked" });
     await see(row("checkout-api").getByRole("img", { name: "Question" }));
   } },

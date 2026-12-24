@@ -1,4 +1,4 @@
-import { type ReactNode, useSyncExternalStore } from "react";
+import { type ReactNode, useState, useSyncExternalStore } from "react";
 import { Check, SquareTerminal, TriangleAlert } from "lucide-react";
 import type { Status } from "../protocol/v1.ts";
 import logoDark from "./logo-dark.png";
@@ -35,11 +35,18 @@ const hueOf = (name: string): number => Array.from(name).reduce((hash, char) => 
 export function StatusSign({ status, failed = false, background = false }: { status: Status; failed?: boolean | undefined; background?: boolean | undefined }): ReactNode {
   if (failed) return <TriangleAlert size={14} className="flex-none text-blocked" role="img" aria-label={t.stopped} />;
   switch (status) {
-    case "working": return background ? <i className="mx-px block size-2 flex-none rounded-full border-2 border-working" role="img" aria-label={t.background} /> : <i className="mx-px block size-2 flex-none rounded-full bg-working" role="img" aria-label={t.working} />;
+    case "working": return background ? <i className="mx-px block size-2 flex-none rounded-full border-2 border-working" role="img" aria-label={t.background} /> : <Breathing />;
     case "blocked": return <i className="w-2.5 flex-none text-center text-sm/none font-semibold text-blocked not-italic" role="img" aria-label={t.question}>?</i>;
     case "done": return <Check size={12} strokeWidth={2.5} className="flex-none text-done" role="img" aria-label={t.done} />;
     case "idle": case "unknown": return null;
   }
+}
+
+/** What works breathes, as today, and wherever it is shown in one breath. What goes on in the background holds still. */
+const BREATH_MS = 2_000;
+function Breathing() {
+  const [since] = useState(() => performance.now() % BREATH_MS);
+  return <i className="mx-px block size-2 flex-none animate-breathe rounded-full bg-working" style={{ animationDelay: `-${since}ms` }} role="img" aria-label={t.working} />;
 }
 
 /** Whether the window has the one narrow layout, a phone's: one box at a time. */
