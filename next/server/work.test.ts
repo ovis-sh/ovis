@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Chats } from "./chats.ts";
 import type { Found, Runtime } from "./runtime.ts";
-import { conversations } from "./work.ts";
+import { Turns } from "./turns.ts";
+import { change, conversations, installed } from "./work.ts";
 
 it("offers the conversations of a folder by what they were about, and says which is open", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "work-"))), before = process.env["CLAUDE_CONFIG_DIR"];
@@ -34,6 +35,12 @@ it("offers the conversations of a folder by what they were about, and says which
     };
     const found = (await conversations(runtime, new Chats(runtime), shop)).conversations;
     expect(found.map(({ agent, resume, title, pane }) => `${agent.id} ${resume}: ${title}, ${pane}`).toSorted()).toEqual(["claude long: Draw this, null", "claude named: The checkout, null", "claude open: Fix the login, p1"]);
+    // the programs of another machine are not in the folders and the records of this PC
+    const made: unknown[] = [], lab: Runtime = { ...runtime, elsewhere: "lab", change: async (wanted) => { made.push(wanted); return null; } }, open = (more: object) => change(lab, { do: "new_workspace", folder: "/on/lab", ...more }, new Turns(), new AbortController().signal);
+    expect([await conversations(lab, new Chats(lab), shop), await installed(lab)]).toEqual([{ conversations: [] }, { agents: [] }]);
+    await expect(open({ start: { agent: "claude" } })).rejects.toThrow("lab");
+    await open({});
+    expect(made).toEqual([{ do: "new_workspace", folder: "/on/lab" }]);
   } finally {
     if (before === undefined) delete process.env["CLAUDE_CONFIG_DIR"]; else process.env["CLAUDE_CONFIG_DIR"] = before;
     rmSync(root, { recursive: true, force: true });

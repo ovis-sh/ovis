@@ -1,6 +1,6 @@
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Records } from "../agent.ts";
 import type { Runs } from "../../protocol/v1.ts";
 import { type Json, jsonlRecords, type NoteKind, patched, type Told } from "../jsonl.ts";
@@ -23,7 +23,7 @@ const of = (sessions: string): Records["of"] => async ({ folder, session, past }
   }));
   const all = found.flat().sort((a, b) => b.rank - a.rank || b.at - a.at);
   // in a store without folders, and in omp's for the home folder and what is temporary, only the conversations tell theirs
-  return (past ? all.filter(({ rank, path }) => rank > 0 || dirname(path) === sessions || /^-(?:tmp-.*)?$/.test(basename(dirname(path)))).slice(0, 400) : all.slice(0, 40)).map(({ path }) => path);
+  return (past ? all.filter(({ rank, path }) => rank > 0 || dirname(path) === resolve(sessions) || /^-(?:tmp-.*)?$/.test(basename(dirname(path)))).slice(0, 400) : all.slice(0, 40)).map(({ path }) => path);
 };
 
 export const note = (line: Json, text: unknown, kind: NoteKind = {}): Told[] =>

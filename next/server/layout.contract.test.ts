@@ -1,9 +1,14 @@
 import { expect, it } from "bun:test";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { agentOf } from "../agents/index.ts";
 import { panesIn } from "../protocol/shape.ts";
 import type { Change, Shape } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
 import { LIVE, until } from "./live.fixture.ts";
+import type { Runtime } from "./runtime.ts";
+import { Turns } from "./turns.ts";
+import { change as begin } from "./work.ts";
 
 // herdr-core is there with OVIS_TEST_HC_BIN
 for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens tabs, splits, names, shares out and closes them, and the list shows each`, async () => {
@@ -104,4 +109,41 @@ it.skipIf(!LIVE[0].here)("herdr 1: the last pane of a repository does not take t
   await runtime.change({ do: "close", pane: workspaces[1]!.panes[0]! });
   await runtime.change({ do: "close", pane });
   expect((await runtime.read()).workspaces).toEqual([]);
+}, 60_000);
+
+for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens a workspace in a folder, starts an agent in it, and closes all of it`, async () => {
+  await using live = await start();
+  const { runtime, root } = live, claude = agentOf("claude")!, own = { ...claude }, stays = new AbortController().signal;
+  const shop = join(root, "shop");
+  mkdirSync(shop);
+  // what a shell works out itself was typed as a command, and nothing around it
+  Object.assign(claude, { start: ({ resume }: { resume?: string }) => ["expr", "40", "+", resume ?? "0"] });
+  try {
+    const pane = (await begin(runtime, { do: "new_workspace", folder: shop, start: { agent: "claude", resume: "2" } }, new Turns(), stays))!;
+    await until(() => runtime.history(pane, 50), (text) => /^42$/m.test(text));
+    const { workspaces, panes } = await runtime.read(), made = workspaces.find((workspace) => workspace.panes.includes(pane))!;
+    expect([made.name, made.folder, panes.find(({ id }) => id === pane)?.folder]).toEqual(["shop", shop, shop]);
+    const beside = (await begin(runtime, { do: "new_tab", workspace: made.id, start: { agent: "claude" } }, new Turns(), stays))!;
+    await until(() => runtime.history(beside, 50), (text) => /^40$/m.test(text));
+
+    const said = (wanted: Parameters<typeof begin>[1]) => begin(runtime, wanted, new Turns(), stays).then(() => null, (error: Error) => error.message);
+    expect(await said({ do: "new_workspace", folder: join(root, "nowhere") })).toContain("There is no folder");
+    expect(await said({ do: "new_tab", workspace: made.id, start: { agent: "nobody" } })).toBe("Nobody knows how to start nobody");
+    expect((await runtime.read()).workspaces.find(({ id }) => id === made.id)!.panes).toEqual([pane, beside]);
+    // one that lost its access meanwhile starts nothing any more
+    const over = new AbortController(), losing: Runtime = { ...runtime, type: (...typed) => { over.abort(new Error("no access")); return runtime.type(...typed); } };
+    expect(await begin(losing, { do: "new_tab", workspace: made.id, start: { agent: "claude" } }, new Turns(), over.signal).catch((error: Error) => error.message)).toMatch(/nothing was started.*no access/);
+    const { workspaces: [now] } = await runtime.read(), lost = now!.panes.at(-1)!;
+    await Bun.sleep(300);
+    expect(await runtime.history(lost, 50)).not.toMatch(/40/);
+    // what a start-up file runs would take the command
+    if (process.platform === "linux") {
+      await Bun.write(join(root, ".bashrc"), "echo ready; cat\n");
+      const held: Runtime = { ...runtime, change: () => live.open(shop, ["bash"]) };
+      expect(await begin(held, { do: "new_tab", workspace: made.id, start: { agent: "claude" } }, new Turns(), stays).catch((error: Error) => error.message)).toMatch(/shows no prompt/);
+    }
+
+    await begin(runtime, { do: "close_workspace", workspace: made.id }, new Turns(), stays);
+    await until(async () => (await runtime.read()).workspaces.every(({ id }) => id !== made.id));
+  } finally { Object.assign(claude, own); }
 }, 60_000);
