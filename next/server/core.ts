@@ -179,8 +179,11 @@ export function core(socket: string, env: () => Promise<Record<string, string>> 
       const { text } = z.object({ text: z.string() }).parse(await ask("terminal.read", { terminal, lines }));
       return text.trimEnd().split("\n").slice(-lines).join("\n");
     },
-    async type(pane, input) {
-      await attached(pane, (keys) => "text" in input ? pasted(input.text) : keys(input.key));
+    async type(pane, input, access) {
+      await attached(pane, (keys) => {
+        access?.throwIfAborted();
+        return "text" in input ? pasted(input.text) : "command" in input ? `${input.command}\r` : keys(input.key);
+      });
     },
     async running(pane) {
       const { cwd, foreground } = await single(pane);

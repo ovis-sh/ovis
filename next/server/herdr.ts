@@ -89,7 +89,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     return others.find(({ builtOn }) => builtOn!.runs(own?.argv ?? []))?.id ?? told;
   };
   /** The last pane of a repository's only own workspace takes the workspaces of its worktrees with it, in a herdr that was set to ask nothing. */
-  const keepsWorktrees = async (closes: (pane: { pane_id: string; tab_id: string }) => boolean): Promise<void> => {
+  const keepsWorktrees = async (closes: (pane: { pane_id: string; tab_id: string; workspace_id: string }) => boolean): Promise<void> => {
     const { workspaces, panes } = Snapshot.parse(await ask("session.snapshot")).snapshot, workspace = panes.find(closes)?.workspace_id;
     // herdr itself still knows a pane by the id it had in another workspace
     if (!workspace) throw new Error("There is no such pane any more");
@@ -144,9 +144,9 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     },
     // asked for its colours, herdr leaves a program's wheel alone: for the bare text it turns the wheel of an idle agent, in front of whoever looks
     history: async (pane, lines) => Bun.stripANSI(await text(pane, { source: "recent_unwrapped", format: "ansi", strip_ansi: false, lines })),
-    async type(pane_id, input) {
-      if ("key" in input) await ask("pane.send_keys", { pane_id, keys: [input.key] });
-      else await ask("pane.send_text", { pane_id, text: pasted(input.text) });
+    async type(pane_id, input, access) {
+      if ("key" in input) await ask("pane.send_keys", { pane_id, keys: [input.key] }, access);
+      else await ask("pane.send_text", { pane_id, text: "command" in input ? `${input.command}\r` : pasted(input.text) }, access);
     },
     async running(pane) {
       const [{ foreground_cwd, cwd, agent_session }, { running }] = await Promise.all([info(pane), processes(pane)]);
@@ -190,6 +190,8 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     async change(change, access) {
       const act = (method: string, params: object): Promise<unknown> => ask(method, params, access);
       switch (change.do) {
+        case "new_workspace": return z.object({ root_pane: Made }).parse(await act("workspace.create", { cwd: change.folder })).root_pane.pane_id;
+        case "close_workspace": await keepsWorktrees(({ workspace_id }) => workspace_id === change.workspace); await act("workspace.close", { workspace_id: change.workspace }); break;
         case "new_tab": return z.object({ root_pane: Made }).parse(await act("tab.create", { workspace_id: change.workspace, cwd: change.folder ?? null })).root_pane.pane_id;
         case "split": return z.object({ pane: Made }).parse(await act("pane.split", { target_pane_id: change.pane, direction: change.to })).pane.pane_id;
         case "close": await keepsWorktrees(({ pane_id }) => pane_id === change.pane); await act("pane.close", { pane_id: change.pane }); break;

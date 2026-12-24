@@ -1,0 +1,182 @@
+import { readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { isAbsolute, join, resolve, sep } from "node:path";
+import { locate } from "../agents/homes.ts";
+import { AGENTS, agentOf } from "../agents/index.ts";
+import { type Agents, type Change, Conversation, type Conversations, type Start } from "../protocol/v1.ts";
+import { Refusal } from "./ask.ts";
+import type { Chats } from "./chats.ts";
+import type { Runtime } from "./runtime.ts";
+import type { Turns } from "./turns.ts";
+
+/** How long a shell may take to come up, with all its owner has it do first. */
+const SHELL_MS = 10_000;
+/** So long nothing changes where a shell waits for its owner. herdr-core looks at what is in front only twice a second. */
+const STILL_MS = 700;
+
+const SHELL = /^-?(?:(?:ba|z|fi|da|a|k|mk|c|tc|pw|xon|elvi)?sh|powershell|nu|cmd)(?:\.exe)?$/i;
+/** The shell a program is, by its name; one of them is written in Python. */
+function shellOf(argv: readonly string[]): string | undefined {
+  const [first = "", second = ""] = argv.map((word) => word.split(/[\\/]/).at(-1)!);
+  return [/^python/.test(first) ? second : first].find((name) => SHELL.test(name));
+}
+
+/** Makes a change, and starts the agent it names in the new terminal: typed there as a person would, so that it has all their shell gives it. */
+export async function change(runtime: Runtime, wanted: Change, turns: Turns, access: AbortSignal): Promise<string | null> {
+  const start = "start" in wanted ? wanted.start : undefined;
+  if (start && runtime.elsewhere) throw new Error(`Nobody here knows the agents of ${runtime.elsewhere}`);
+  const argv = start && argvOf(start);
+  // the runtime would choose one by itself, and then nobody knew whether the shell is still in it
+  if (wanted.do === "new_tab" && start && !wanted.folder) {
+    const { workspace } = wanted, { workspaces, panes } = await runtime.read(), home = workspaces.find(({ id }) => id === workspace), folder = home?.folder ?? panes.find(({ id }) => id === home?.panes[0])?.folder;
+    if (folder) wanted = { ...wanted, folder };
+  }
+  if ("folder" in wanted && wanted.folder && !runtime.elsewhere) {
+    const folder = wanted.folder.replace(/^~(?=[\\/]|$)/, homedir());
+    if (!isAbsolute(folder) || !(await stat(folder).catch(() => null))?.isDirectory()) throw new Error(`There is no folder ${wanted.folder}`);
+    wanted = { ...wanted, folder };
+  }
+  const [program, ...rest] = argv ?? [], path = program && (await places()).get(program);
+  if (program && !path) throw new Error(`There is no ${program} on this PC`);
+  const pane = await runtime.change(wanted, access);
+  // what somebody else types there already comes after it, and not into the same line
+  if (pane && path) await turns.take(pane, () => begin(runtime, pane, (shell) => typed(shell, path, rest), "folder" in wanted ? wanted.folder : undefined, access));
+  return pane;
+}
+
+async function begin(runtime: Runtime, pane: string, command: (shell: string) => string, wanted: string | undefined, access: AbortSignal): Promise<void> {
+  let typing = false;
+  try {
+    let before = "", since = 0, shell: string | undefined;
+    // it shows its prompt, and nothing it was told to do first is in front of it
+    for (const end = Date.now() + SHELL_MS; Date.now() < end; await Bun.sleep(200)) {
+      const [screen, { folder, processes: [front] }] = await Promise.all([runtime.screen(pane).then((text) => Bun.stripANSI(text).trim()), runtime.running(pane)]);
+      shell = front && shellOf(front.argv);
+      const now = [front?.pid, folder, screen].join("\0");
+      if (now !== before) since = Date.now();
+      if (shell && screen && Date.now() - since >= STILL_MS && !await isHeld(front!.pid)) {
+        // what its owner has it do first may lead elsewhere
+        if (wanted && folder && await real(folder) !== await real(wanted)) throw new Error(`its shell went to ${folder}`);
+        break;
+      }
+      shell = undefined;
+      before = now;
+    }
+    if (!shell) throw new Error("its shell shows no prompt yet");
+    if (access.aborted) throw new Error("this device has no access any more");
+    const input = { command: command(shell) };
+    typing = true;
+    await runtime.type(pane, input, access);
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    if (typing && error !== access.reason) throw new Refusal(`The new terminal is open, and the agent may have started in it or not: ${why}`, "unsure");
+    throw new Error(`The new terminal is open, but nothing was started in it: ${why}`, { cause: error });
+  }
+}
+
+/**
+ * Whether something its start-up files began reads the terminal in place of the shell, as `tmux` or `ssh-add` does. Bash gives
+ * it no job of its own, so that the shell still looks to be in front, and only Linux tells the two apart.
+ */
+async function isHeld(shell: number): Promise<boolean> {
+  if (process.platform !== "linux") return false;
+  const input = (pid: number | string) => readlink(`/proc/${pid}/fd/0`).catch(() => null);
+  const group = (pid: number | string) => readFile(`/proc/${pid}/stat`, "utf8").then((line) => line.slice(line.lastIndexOf(")")).split(" ")[3], () => null);
+  const [children, own, job] = await Promise.all([readFile(`/proc/${shell}/task/${shell}/children`, "utf8").catch(() => ""), input(shell), group(shell)]);
+  /** One that is fed by a pipe, as `fzf` is, asks for the keyboard by its name. */
+  const asks = async (pid: string) => (await Promise.all((await readdir(`/proc/${pid}/fd`).catch(() => [])).map((fd) => readlink(`/proc/${pid}/fd/${fd}`).catch(() => null)))).includes("/dev/tty");
+  // what is somebody else's by now, as `sudo` is, does not tell what it reads
+  return (await Promise.all(children.split(" ").filter(Boolean).map(async (pid) => await group(pid) === job && ([own, null].includes(await input(pid)) || await asks(pid))))).includes(true);
+}
+
+function argvOf({ agent, resume }: Start): string[] {
+  const argv = agentOf(agent)?.start?.(resume ? { resume } : {});
+  if (!argv) throw new Error(`Nobody knows how to start ${agent}`);
+  return argv;
+}
+
+/** A command as somebody types it into this shell. No word after the first has anything in it a shell reads: the protocol lets no other `resume` in. */
+function typed(shell: string, path: string, rest: readonly string[]): string {
+  const program = /^[\w./+@-]+$/.test(path) ? path : /^cmd\b/i.test(shell) ? `"${path}"` : /^(?:pwsh|powershell)\b/i.test(shell) ? `& '${path.replaceAll("'", "''")}'`
+    : /^nu\b/i.test(shell) ? `^"${path.replace(/["\\]/g, "\\$&")}"` : `'${path.replaceAll("'", "'\\''")}'`;
+  return [program, ...rest].join(" ");
+}
+
+let known: { at: number; places: Promise<Map<string, string>> } | null = null;
+
+/** By its name, where each agent's program is: the whole path, as a repository may have a program of the same name where the person's shell looks first. Looked for again after a minute. */
+function places(): Promise<Map<string, string>> {
+  if (!known || Date.now() - known.at > 60_000) known = { at: Date.now(), places: find() };
+  return known.places;
+}
+
+/** The agents that can be started here. Which ones another machine has is not known. */
+export async function installed(runtime: Runtime): Promise<Agents> {
+  if (runtime.elsewhere) return { agents: [] };
+  const here = await places();
+  return { agents: AGENTS.filter((agent) => agent.start && here.has(agent.start({})[0]!)).map(({ id, name }) => ({ id, name })) };
+}
+
+async function find(): Promise<Map<string, string>> {
+  const all = new Set(AGENTS.flatMap((agent) => agent.start?.({})[0] ?? [])), here = new Map<string, string>();
+  await Promise.all([...all].map(async (program) => { const found = await locate(program); if (found) here.set(program, found.path); }));
+  // some installers only leave a short name in the settings of the person's shell
+  const rest = [...all].filter((program) => !here.has(program));
+  if (process.platform !== "win32" && rest.length > 0) {
+    const answer = await said(rest.map((program) => `echo "${program} $(command -v ${program})"`).join("; "));
+    for (const [, program, path] of answer.matchAll(/^([\w-]+) (?:alias )?[\w-]+='?((?:~|\/)[\w./+@-]*\/[\w.+@-]+)'?$/gm)) here.set(program!, path!.replace(/^~/, homedir()));
+  }
+  return here;
+}
+
+/** What the person's shell answers to `script`, or as much as it has after five seconds. */
+async function said(script: string): Promise<string> {
+  let out = "", shell: Bun.Subprocess<"ignore", "pipe", "ignore">;
+  try {
+    // in a session of its own: an interactive shell takes the terminal it was started from
+    shell = Bun.spawn([process.env["SHELL"] || "/bin/sh", "-lic", `${script}; echo; echo done`], { stdin: "ignore", stdout: "pipe", stderr: "ignore", detached: true });
+  } catch { return out; /* no such shell */ }
+  const parts = shell.stdout.getReader(), text = new TextDecoder(), late = Bun.sleep(5_000);
+  try {
+    while (!/^done$/m.test(out) && out.length < 1_000_000) {
+      const part = await Promise.race([parts.read(), late]);
+      if (!part?.value) break;
+      out += text.decode(part.value, { stream: true });
+    }
+  } finally {
+    // with all it started and waits for
+    try { process.kill(-shell.pid, "SIGKILL"); } catch { /* it is over */ }
+    // what left its group may keep it open
+    await parts.cancel().catch(() => {});
+  }
+  return out;
+}
+
+const MOST = 50;
+
+/** One spelling for one folder. Windows signs in to whatever PC a path leads to, and what a record says is not to be trusted with that: there no link is followed. */
+const real = async (path: string): Promise<string> => process.platform === "win32" ? resolve(path).toLowerCase() : await realpath(path).catch(() => path);
+
+/** What was talked about in a folder before, with every agent that can go on with it. */
+export async function conversations(runtime: Runtime, chats: Chats, folder: string): Promise<Conversations> {
+  if (runtime.elsewhere) return { conversations: [] };
+  const asked = folder.replace(/^~(?=[\\/]|$)/, homedir()), here = await real(asked);
+  const found = (await Promise.all(AGENTS.flatMap(({ id, name, records, ...agent }) => agent.start && records ? [(async () => {
+    const all = await (async () => await records.of({ folder: process.platform === "win32" ? asked : here, processes: [], session: null, past: true }))().catch(() => []);
+    return await Promise.all(all.map(async (record) => {
+      // one that cannot be read is not offered
+      const about = await (async () => { const said = await records.about(record); return said && (await Promise.all([said.folder, ...said.others ?? []].map(real))).includes(here) ? said : null; })().catch(() => null);
+      if (!about) return [];
+      const { data } = Conversation.safeParse({ ...about, agent: { id, name }, pane: null });
+      return data ? [{ ...data, record }] : [];
+    }));
+  })()] : []))).flat(2).sort((a, b) => b.at - a.at).slice(0, MOST);
+  const { panes } = await runtime.read(), open = new Map<string, string>();
+  await Promise.all(panes.map(async ({ id, agent, folder }) => {
+    // a shell names a folder by the link it came through
+    if (!agent || (!agentOf(agent.id)?.records?.anywhere && !join(await real(folder), sep).startsWith(join(here, sep)))) return;
+    const { chat } = await chats.find(id).catch(() => ({ chat: null }));
+    if (chat) open.set(chat.record, id);
+  }));
+  return { conversations: found.map(({ record, ...conversation }) => ({ ...conversation, pane: open.get(record) ?? null })) };
+}

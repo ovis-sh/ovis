@@ -31,8 +31,8 @@ export interface State {
   since: number | null;
 }
 
-/** What is typed: text as one paste, or one key by its name (`enter`, `down`, `esc`, `s`). */
-export type Input = { text: string } | { key: string };
+/** What is typed: text as one paste, or one key by its name (`enter`, `down`, `esc`, `s`), or a command for a shell, with Enter. */
+export type Input = { text: string } | { key: string } | { command: string };
 
 /** What a runtime knows of the program in front of a pane. */
 export interface Running {
@@ -57,8 +57,8 @@ export interface Runtime {
   screen(pane: string): Promise<string>;
   /** The last lines a pane printed, those above its screen too, wrapped ones joined, without colours. Of a program on the alternate screen, its screen. */
   history(pane: string, lines: number): Promise<string>;
-  /** Types at once. When it fails, nobody knows whether the input arrived. */
-  type(pane: string, input: Input): Promise<void>;
+  /** Types at once. When it fails, nobody knows whether the input arrived. `access`: as for a change, nothing is typed once it has ended. */
+  type(pane: string, input: Input, access?: AbortSignal): Promise<void>;
   running(pane: string): Promise<Running>;
   /** Opens its terminal, in the size wanted or the one it has. `take`: from whoever has it open, where the runtime gives it to one only. */
   open(pane: string, wanted: Grid | null, take: boolean): Promise<Terminal>;
