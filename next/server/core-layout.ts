@@ -47,7 +47,11 @@ function appShape(node: Node, size = WINDOW): Shape | null {
   const pane = textOf((node["content"] as Node | undefined)?.["terminal"]);
   if (pane) return { pane };
   const split = node["type"] === "column" ? "down" : "right";
-  const children = listOf(node["children"]).map((child) => ({ child, px: 0, weight: 1, ...child["size"] as { px?: number; weight?: number } | undefined }));
+  // what says nothing sensible of its size is as large as the others
+  const children = listOf(node["children"]).map((child) => {
+    const { px, weight } = (child["size"] ?? {}) as Node;
+    return { child, px: Number(px) > 0 ? Number(px) : 0, weight: Number(weight) > 0 ? Number(weight) : 1 };
+  });
   // those with a size take it, and the others share out what it leaves
   const left = children.reduce((rest, { px }) => rest - px, size[split]), weights = children.reduce((sum, { px, weight }) => px ? sum : sum + weight, 0);
   return row(children.flatMap(({ child, px, weight }) => {

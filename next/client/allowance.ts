@@ -1,7 +1,8 @@
 import type { Limit } from "../protocol/v1.ts";
 import type { PcView } from "./pc.ts";
 import { pcOf } from "./pcs.ts";
-import { recall, remember, saved } from "./settings.ts";
+import { recall, remember } from "./remember.ts";
+import { saved } from "./settings.ts";
 
 export type Window = Limit["windows"][number];
 
