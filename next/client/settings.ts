@@ -1,11 +1,10 @@
-import type { Pc } from "../protocol/v1.ts";
 import { ONE_SIDED } from "./one-sided.ts";
 import { recall, remember } from "./remember.ts";
 import { PAGE } from "./way.ts";
 
 /**
  * The settings a person made in the old client, read where it keeps them. Nothing is written but whether alerts are on,
- * which PCs are hidden, and how the PC says a page is to look (`take`): the window for the others is still being designed.
+ * which PCs are hidden, and how the PC says a page is to look (taken.ts): the window for the others is still being designed.
  * What is missing or broken there is the old client's default.
  */
 export function saved(key: string): unknown {
@@ -87,37 +86,11 @@ export const settings = {
 export const alertsOff = (): boolean => fields(saved("ovis:settings"))["alertsOn"] === false;
 
 /** For both clients. A record without its two themes is one from before there were any: it gets those it stood for, or a theme alone would change them. */
-function change(news: Record<string, unknown>): void {
+export function change(news: Record<string, unknown>): void {
   const kept = fields(saved("ovis:settings")), { theme } = settings;
   remember("ovis:settings", JSON.stringify({ ..."darkTheme" in kept || "lightTheme" in kept ? {} : { ...theme && { theme }, darkTheme: chosen("dark"), lightTheme: chosen("light") }, ...kept, ...news }));
 }
 export function setAlerts(on: boolean): void { if (on === alertsOff()) change({ alertsOn: on }); }
-
-/** What a page looks like, of the settings somebody has for all their devices. */
-const LOOKS = ["theme", "darkTheme", "lightTheme", "language", "showThinking", "quickReplies"];
-let taken: Pc["settings"];
-/**
- * What the PC of this page says was chosen holds, as in the old client, and is kept where that keeps it: the next page looks
- * so from its first frame, and this one at once but for the language.
- */
-export function take(told: Pc["settings"]): void {
-  if (!told || told === taken) return;
-  taken = told;
-  const newTo = (kept: Record<string, unknown>, among = LOOKS, from: Record<string, unknown> = told): Record<string, unknown> => Object.fromEntries(among.flatMap((name) => name in from && JSON.stringify(from[name]) !== JSON.stringify(kept[name]) ? [[name, from[name]]] : []));
-  const put = (key: string, news: (kept: Record<string, unknown>) => Record<string, unknown>): void => { const kept = fields(saved(key)), others = news(kept); if (Object.keys(others).length > 0) remember(key, JSON.stringify({ ...kept, ...others })); };
-  // the old client has its themes beside its settings too, and goes by them first
-  put("ovis:themes", (kept) => newTo(kept, Object.keys(kept)));
-  // of the themes somebody brought along, one that only the old client can still fetch and work out the colours of is left to it
-  put("ovis:custom-themes", (kept) => {
-    const themes: unknown[] = Array.isArray(kept["themes"]) ? kept["themes"] : [];
-    return Object.fromEntries(Object.entries(newTo(kept, ["dark", "light"], fields(told["customThemes"]))).filter(([mode, id]) => id === null ? kept[mode] : themes.some((theme) => fields(theme)["id"] === id)));
-  });
-  const news = newTo(fields(saved("ovis:settings")));
-  if (Object.keys(news).length > 0) change(news);
-  // another window may have kept it before this one shows it
-  Object.assign(all, newTo(all));
-  void paint();
-}
 
 const told = new Set<() => void>();
 /** Hears when other PCs are hidden than before, for as long as the page is open. */
@@ -164,7 +137,7 @@ let dark: MediaQueryList;
 /** Which picture of the page is the last: one that comes late does not take the place of a later one. */
 let picture = 0;
 /** Light or dark, as chosen or as the device is, and the colours chosen. Over once the page has them. */
-async function paint(): Promise<void> {
+export async function paint(): Promise<void> {
   const mine = ++picture, mode = settings.theme ?? (dark.matches ? "dark" : "light"), name = chosen(mode), palette = paletteOf(name);
   const own = (saved("ovis:custom-themes") as Record<string, unknown> | null)?.[mode], theme = ONE_SIDED[name] ?? mode, { dataset } = document.documentElement;
   // a phone's own bars, or that of the installed app's window, take the colour of the header beside them, and their signs what stands out on it

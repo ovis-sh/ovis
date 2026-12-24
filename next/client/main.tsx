@@ -22,9 +22,9 @@ import { NewScreen } from "./screens/new.tsx";
 import { PaneScreen, useBoxes, useChat, usePaneMenu, useTerminal } from "./screens/pane.tsx";
 import { LAST, recall, remember } from "./remember.ts";
 import { Restarted } from "./restarted.tsx";
-import { followTheme, settings, take } from "./settings.ts";
+import { followTheme, settings } from "./settings.ts";
 import { FIRST_HERE, HOME, isOwn, pcIn, screenAt, SERVED, shows, unlock } from "./way.ts";
-import { isOutdated, language, learn, t } from "./words.ts";
+import { language, learn, t } from "./words.ts";
 import { worker } from "./worker.ts";
 import { say } from "./writing.ts";
 import { view } from "./workspaces.ts";
@@ -200,14 +200,12 @@ async function start(): Promise<void> {
   const all = new Pcs(before, settings.usage), begun = screenAt(location.href);
   drafts.follow(all.views());
 
-  let live = "", found = false, leaving = false, onIcon: number | undefined;
-  const reloaded = performance.getEntriesByType("navigation").some((entry) => (entry as PerformanceNavigationTiming).type === "reload");
+  let live = "", found = false, leaving = false, onIcon: number | undefined, taken: object | undefined;
   all.subscribe(() => {
     const pcs = all.views(), own = ownOf(pcs);
     // until it answers there is only what it said the last time
-    if (own.connection === "live") take(pcOf(own)?.settings);
-    // the page is still new to whoever opened it, and is loaded again once at most. Else the next one has the other language
-    if (isOutdated() && performance.now() < 5_000 && !reloaded && navigator.userActivation?.hasBeenActive === false) location.reload();
+    const told = own.connection === "live" ? pcOf(own)?.settings : undefined;
+    if (told && told !== taken) { taken = told; import("./taken.ts").then(({ take }) => { take(told); }).catch((error: unknown) => { console.warn(error); }); }
     read.follow(pcs);
     drafts.follow(pcs);
     shows?.(pcs);
