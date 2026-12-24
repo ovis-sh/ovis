@@ -48,10 +48,16 @@ it("presses an arrow by its name once what was typed before it is through, and l
   soonest = Infinity;
   await terminal.type(Buffer.from("\x1b\x1b[A"));
   expect(soonest).toBeGreaterThan(160);
-  await terminal.type(Buffer.from("\x1b[<35;4;4M"));
   soonest = Infinity;
-  await terminal.type(Buffer.from("\x1b[A"));
+  await terminal.type(Buffer.from("\x1b[<35;4;4M\x1b[A"));
   expect(soonest).toBeLessThan(30);
+  // but a press of it does, and a long paste, also when a letter was typed after it
+  await Bun.sleep(50);
+  for (const [before, least] of [["\x1b[<0;4;4M\x1b[<0;4;4m", 30], ["\x1b[<64;4;4M", 30], [`\x1b[200~${"x".repeat(200_000)}\x1b[201~y`, 120]] as const) {
+    soonest = Infinity;
+    await terminal.type(Buffer.from(`${before}\x1b[A`));
+    expect(soonest).toBeGreaterThan(least);
+  }
 });
 
 it("is over for who looks where herdr cannot hold it again, so that they come again", async () => {

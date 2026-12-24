@@ -19,9 +19,9 @@ const READY_MS = 2_000, LET_IN_MS = 8_000;
  * How long what is typed into a hold needs to the pane: an arrow goes another way, and would overtake it. An Esc herdr
  * holds back for 150 ms, as more may belong to it, and a long paste it reads in small parts.
  */
-const throughMs = (part: string): number => (part.endsWith("\x1b") || part.endsWith("\x1b[") ? 200 : 40) + part.length / 1_000;
-/** What nobody typed: where the mouse is, and whether the screen has the focus. It holds no arrow up. */
-const isReport = (part: string): boolean => ["\x1b[<", "\x1b[I", "\x1b[O"].includes(part.slice(0, 3));
+const throughMs = (part: string): number => (part.endsWith("\x1b") || part.endsWith("\x1b[") ? 200 : 40) + part.length / 2_000;
+/** What nobody typed or pressed: where a mouse without a button down is, and whether the screen has the focus. It holds no arrow up. */
+const REPORTS = new RegExp(`^(?:${"\x1b"}\\[(?:[IO]|<(?:3[59]|4[37]|5[159]|63);\\d+;\\d+M))+$`);
 /** How often it is seen whether herdr's window has given the pane another place. */
 const LOOK_MS = 2_000;
 
@@ -270,13 +270,14 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
     const done = (async () => {
       for (const part of Buffer.from(bytes).toString("latin1").split(APART).filter(Boolean)) {
         const arrow = ARROWS[part];
+        if (gone) throw new Error("herdr's terminal is over");
         if (!arrow) {
           await hold.type(pastes(Buffer.from(part, "latin1")));
-          if (!isReport(part)) through = Date.now() + throughMs(part);
+          if (!REPORTS.test(part)) through = Math.max(through, performance.now() + throughMs(part));
           continue;
         }
         await isIn();
-        await Bun.sleep(Math.max(0, through - Date.now()));
+        await Bun.sleep(Math.max(0, through - performance.now()));
         if (gone) throw new Error("herdr's terminal is over");
         await asked.arrow(arrow);
       }
