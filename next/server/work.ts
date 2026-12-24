@@ -10,8 +10,12 @@ import type { Turns } from "./turns.ts";
 /** How long a shell may take to come up, with all its owner has it do first. */
 const SHELL_MS = 10_000;
 
-/** A shell by its name, whatever stands around it. */
-const SHELL = /^-?(?!ssh|mosh)(?:[a-z]*sh|nu|cmd|powershell)(?:\.exe)?$/i;
+const SHELL = /^-?(?:(?:ba|z|fi|da|a|k|mk|c|tc|pw|xon|elvi)?sh|powershell|nu|cmd)(?:\.exe)?$/i;
+/** The shell a program is, by its name; one of them is written in Python. */
+function shellOf(argv: readonly string[]): string | undefined {
+  const [first = "", second = ""] = argv.map((word) => word.split(/[\\/]/).at(-1)!);
+  return [/^python/.test(first) ? second : first].find((name) => SHELL.test(name));
+}
 
 /** Makes a change, and starts the agent it names in the new terminal: typed there as a person would, so that the shell finds it as it does for them. */
 export async function change(runtime: Runtime, wanted: Change, turns: Turns, access: AbortSignal): Promise<string | null> {
@@ -23,19 +27,23 @@ export async function change(runtime: Runtime, wanted: Change, turns: Turns, acc
   }
   const pane = await runtime.change(wanted, access);
   // what somebody else types there already comes after it, and not into the same line
-  if (pane && command) await turns.take(pane, () => begin(runtime, pane, command, access));
+  if (pane && command) await turns.take(pane, () => begin(runtime, pane, command, "folder" in wanted ? wanted.folder : undefined, access));
   return pane;
 }
 
-async function begin(runtime: Runtime, pane: string, command: string, access: AbortSignal): Promise<void> {
+async function begin(runtime: Runtime, pane: string, command: string, wanted: string | undefined, access: AbortSignal): Promise<void> {
   let typing = false;
   try {
     let before = "", shell: string | undefined;
     // it shows its prompt, and nothing it was told to do first is in front of it
     for (const end = Date.now() + SHELL_MS; Date.now() < end; await Bun.sleep(300)) {
-      const [screen, { processes: [front] }] = await Promise.all([runtime.screen(pane).then((text) => Bun.stripANSI(text).trim()), runtime.running(pane)]);
-      shell = front?.argv.slice(0, 2).map((word) => word.split(/[\\/]/).at(-1)!).find((word) => SHELL.test(word));
-      if (shell && screen && screen === before) break;
+      const [screen, { folder, processes: [front] }] = await Promise.all([runtime.screen(pane).then((text) => Bun.stripANSI(text).trim()), runtime.running(pane)]);
+      shell = front && shellOf(front.argv);
+      if (shell && screen && screen === before) {
+        // what its owner has it do first may lead elsewhere
+        if (wanted && folder && await real(folder) !== await real(wanted)) throw new Error(`its shell went to ${folder}`);
+        break;
+      }
       shell = undefined;
       before = screen;
     }
@@ -84,32 +92,37 @@ async function find(): Promise<Agents> {
 
 /** What the person's shell answers to `script`, or as much as it has after five seconds. */
 async function said(script: string): Promise<string> {
-  let out = "";
+  let out = "", shell: Bun.Subprocess<"ignore", "pipe", "ignore">;
   try {
     // in a session of its own: an interactive shell takes the terminal it was started from
-    const shell = Bun.spawn([process.env["SHELL"] || "/bin/sh", "-lic", `${script}; echo; echo done`], { stdin: "ignore", stdout: "pipe", stderr: "ignore", detached: true });
-    const parts = shell.stdout.getReader(), text = new TextDecoder(), late = Bun.sleep(5_000);
+    shell = Bun.spawn([process.env["SHELL"] || "/bin/sh", "-lic", `${script}; echo; echo done`], { stdin: "ignore", stdout: "pipe", stderr: "ignore", detached: true });
+  } catch { return out; /* no such shell */ }
+  const parts = shell.stdout.getReader(), text = new TextDecoder(), late = Bun.sleep(5_000);
+  try {
     while (!/^done$/m.test(out) && out.length < 1_000_000) {
       const part = await Promise.race([parts.read(), late]);
       if (!part?.value) break;
       out += text.decode(part.value, { stream: true });
     }
-    shell.kill("SIGKILL");
-    // what the shell left running in the background may keep it open
-    await parts.cancel();
-  } catch { /* no such shell */ }
+  } finally {
+    // with all it started and waits for
+    try { process.kill(-shell.pid, "SIGKILL"); } catch { /* it is over */ }
+    // what left its group may keep it open
+    await parts.cancel().catch(() => {});
+  }
   return out;
 }
 
 const MOST = 50;
 
+/** One spelling for one folder. Windows signs in to whatever PC a path leads to, and what a record says is not to be trusted with that: there no link is followed. */
+const real = async (path: string): Promise<string> => process.platform === "win32" ? resolve(path).toLowerCase() : await realpath(path).catch(() => path);
+
 /** What was talked about in a folder before, with every agent that can go on with it. */
 export async function conversations(runtime: Runtime, chats: Chats, folder: string): Promise<Conversations> {
-  // Windows signs in to whatever PC a path leads to, and what a record says is not to be trusted with that: there no link is followed
-  const windows = process.platform === "win32", real = async (path: string): Promise<string> => windows ? resolve(path).toLowerCase() : await realpath(path).catch(() => path);
   const asked = folder.replace(/^~(?=[\\/]|$)/, homedir()), here = await real(asked);
   const found = (await Promise.all(AGENTS.flatMap(({ id, name, records, ...agent }) => agent.start && records ? [(async () => {
-    const all = await (async () => await records.of({ folder: windows ? asked : here, processes: [], session: null, past: true }))().catch(() => []);
+    const all = await (async () => await records.of({ folder: process.platform === "win32" ? asked : here, processes: [], session: null, past: true }))().catch(() => []);
     return await Promise.all(all.map(async (record) => {
       // one that cannot be read is not offered
       const about = await (async () => { const said = await records.about(record); return said && (await Promise.all([said.folder, ...said.others ?? []].map(real))).includes(here) ? said : null; })().catch(() => null);

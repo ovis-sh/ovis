@@ -9,7 +9,7 @@ const inFolder = (name: string, folder: string): boolean =>
   folder.replace(/[/\\:]/g, "-").endsWith(`-${name.replace(/^-+|-+$/g, "")}`);
 
 /** The one herdr names, then those of this folder, then all others, the newest first. */
-const of = (sessions: string): Records["of"] => async ({ folder, session }) => {
+const of = (sessions: string): Records["of"] => async ({ folder, session, past }) => {
   // a store somebody chose has no folders in it
   const files = await Promise.all(["*.jsonl", "*/*.jsonl"].map((names) => Array.fromAsync(new Bun.Glob(names).scan({ cwd: sessions, absolute: true })).catch(() => [])));
   // one that is kept elsewhere is found by its path alone
@@ -18,7 +18,9 @@ const of = (sessions: string): Records["of"] => async ({ folder, session }) => {
     const rank = session && path.includes(session) ? 2 : inFolder(basename(dirname(path)), folder) ? 1 : 0;
     return await stat(path).then(({ mtimeMs }) => [{ path, rank, at: mtimeMs }], () => []);
   }));
-  return found.flat().sort((a, b) => b.rank - a.rank || b.at - a.at).slice(0, 40).map(({ path }) => path);
+  const all = found.flat().sort((a, b) => b.rank - a.rank || b.at - a.at);
+  // in a store without folders only the conversations tell theirs
+  return (past ? all.filter(({ rank, path }) => rank > 0 || dirname(path) === sessions).slice(0, 400) : all.slice(0, 40)).map(({ path }) => path);
 };
 
 export const note = (line: Json, text: unknown, kind: NoteKind = {}): Told[] =>
