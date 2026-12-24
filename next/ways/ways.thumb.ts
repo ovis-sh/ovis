@@ -1,6 +1,6 @@
 import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
-import { fingers, middle } from "./ways.terminal.ts";
+import { fingers, middle, wordAt } from "./ways.terminal.ts";
 import { gone, see, tap, until, type Ways } from "./ways.ts";
 
 type At = [x: number, y: number];
@@ -8,11 +8,24 @@ const list = (page: Page): Locator => page.getByRole("dialog", { name: "Workspac
 /** So far the list stands in sight, in parts of its width; null where it is not there. */
 const out = (page: Page): Promise<number | null> => page.locator("[role=dialog]:has(.list)").evaluateAll(([list]) => { const { right, width } = list?.getBoundingClientRect() ?? { right: 0, width: 0 }; return width ? right / width : null; });
 const path = (page: Page): string => new URL(page.url()).pathname;
+/** It is not there, also not on its way back to its side, where it would take the next touch. */
+const away = async (page: Page): Promise<boolean> => await out(page) === null;
 /** The list a finger draws out is there. */
 const ready = (page: Page): Promise<void> => page.locator("[role=dialog]:has(.list)").waitFor({ state: "attached" });
 /** A finger goes from one place to another in so many steps, and stays there for some of them before it is lifted. */
 const stroke = (page: Page, [x, y]: At, across: number, down = 0, stays = 0): Promise<void> =>
   fingers(page, [...Array.from({ length: 11 }, (_, step) => ({ 1: [x + across * step / 10, y + down * step / 10] as At })), ...Array.from({ length: stays }, () => ({ 1: [x + across, y + down] as At }))]);
+/** A page that was busy hears of where the finger went, and that it is lifted, in one go: so long after it came down. */
+const atOnce = (page: Page, [x, y]: At, ms: number, ...to: number[]): Promise<void> => page.locator("main").evaluate(async (main, { x, y, ms, to }) => {
+  const target = main.ownerDocument.elementFromPoint(x, y)!, tell = (type: string, clientX: number): void => {
+    const touch = { identifier: 1, target, clientX, clientY: y, pageX: clientX, pageY: y }, touches = type === "touchend" ? [] : [touch];
+    target.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { touches, targetTouches: touches, changedTouches: [touch] }));
+  };
+  tell("touchstart", x);
+  if (ms) await new Promise((done) => setTimeout(done, ms));
+  for (const x of to) tell("touchmove", x);
+  tell("touchend", to.at(-1)!);
+}, { x, y, ms, to });
 /** Nothing comes of a stroke: the list is not there a moment later. */
 const nothing = async (page: Page, at: string): Promise<void> => {
   await Bun.sleep(300);
@@ -33,19 +46,19 @@ export const THUMB_WAYS: Ways = {
     await until(async () => { const part = await out(page); return part !== null && part > .3 && part < .5; });
     equal(path(page), pane);
     await drawn;
-    await until(async () => !await list(page).isVisible());
+    await until(() => away(page));
     equal(path(page), pane);
     await stroke(page, at, 230, 0, 10);
     await see(list(page));
     await until(async () => path(page) === "/next/" && await out(page) === 1);
     // it is the list one comes to by its button: back leads to the pane
     await page.goBack();
-    await until(async () => path(page) === pane && !await list(page).isVisible());
-    // a quick one throws it out
-    await stroke(page, at, 110);
+    await until(async () => path(page) === pane && await away(page));
+    // a quick one throws it out, also where a busy page hears of it at once
+    await atOnce(page, at, 0, at[0] + 90);
     await until(async () => path(page) === "/next/" && await out(page) === 1);
     await page.touchscreen.tap(370, 500);
-    await until(async () => path(page) === pane && !await list(page).isVisible());
+    await until(async () => path(page) === pane && await away(page));
     // one that is not flat scrolls, one to the left does nothing, and in a field it is for the words
     for (const [from, across, down] of [[at, 100, 70], [at, 20, 200], [[300, 300], -200, 0], [await middle(page.locator(".composer textarea")), 200, 0]] as const) {
       await stroke(page, from as At, across, down, 5);
@@ -61,9 +74,23 @@ export const THUMB_WAYS: Ways = {
     await until(() => path(page) === "/next/");
   } },
 
+  "a list that a finger let go of before it was ever there comes with its button, whole": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/pane/pay/chat");
+    await ready(page);
+    await see(page.getByRole("log"));
+    await atOnce(page, [120, 300], 200, 150, 146);
+    await nothing(page, "/next/pane/pay/chat");
+    await tap(page.locator(".back"));
+    await until(async () => path(page) === "/next/" && await out(page) === 1);
+  } },
+
   "a finger that goes to the right over a terminal draws the list out, and types and marks nothing there": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    pc.terminal("pay").print("$ bun test\r\n14 pass\r\n");
+    const program = pc.terminal("pay");
+    // its lines are not broken here, where the browser marks by itself
+    program.grid = { columns: 40, rows: 20 };
+    program.print("$ bun test\r\n14 pass\r\n");
     await open("/next/pane/pay/terminal");
     await ready(page);
     const terminal = page.locator(".pane-canvas").first();
@@ -74,10 +101,12 @@ export const THUMB_WAYS: Ways = {
     equal(await page.locator("[data-mark]").count(), 0);
     equal(pc.terminal("pay").typed, "");
     await page.goBack();
-    await until(async () => !await list(page).isVisible());
+    await until(() => away(page));
     // one that rested first marks
-    await fingers(page, [...Array.from({ length: 40 }, () => ({ 1: at })), ...Array.from({ length: 8 }, (_, n) => ({ 1: [at[0] + n * 20, at[1]] as At }))]);
+    const word = await wordAt(page, "pass");
+    await fingers(page, [...Array.from({ length: 40 }, () => ({ 1: word })), ...Array.from({ length: 8 }, (_, n) => ({ 1: [word[0] + n * 20, word[1]] as At }))]);
     await nothing(page, "/next/pane/pay/terminal");
+    await see(page.locator("[data-mark=end]"));
   } },
 
   "a finger from the side of the screen is left to a browser that goes back with it": { async walk({ page, pc, open }) {
@@ -139,6 +168,65 @@ export const THUMB_WAYS: Ways = {
     await ready(page);
     await until(() => page.evaluate<boolean>("!history.state?.over"));
     equal(path(page), pane);
+    // and its links lead on
+    await tap(page.locator(".back"));
+    await until(() => path(page) === "/next/");
+  } },
+
+  "what a phone's menu has of other pages leads there, and back from there is the screen": { async walk({ page, pc, first, open }) {
+    pc.gone("question:q1");
+    const pane = "/next/pane/pay/chat", more = page.locator("main > header").getByRole("button", { name: "More", exact: true }), sheet = page.getByRole("dialog", { name: "More" });
+    await page.context().route(({ pathname }) => pathname === "/", (route) => route.fulfill({ contentType: "text/html", body: "<title>another page</title>" }));
+    await open(pane);
+    await tap(more);
+    await tap(sheet.getByRole("button", { name: first ? "Back to the earlier screens" : "Open in the old Ovis" }));
+    await until(async () => path(page) === "/" && await page.title() === "another page");
+    await page.goBack();
+    await until(() => path(page) === pane);
+    await see(more);
+    ok(!await sheet.isVisible());
+    await open("/next/");
+    await tap(page.getByRole("button", { name: /^PCs/ }));
+    await tap(page.getByRole("button", { name: "Add a PC" }));
+    await until(async () => path(page) === "/" && await page.title() === "another page");
+  } },
+
+  "a phone's back leaves a question alone that is being done, and all that lies behind it": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const asks = page.getByRole("alertdialog");
+    await open("/next/");
+    await tap(page.locator(".agents").getByRole("link", { name: "결제 중복 막기" }));
+    await tap(page.locator("main > header").getByRole("button", { name: "More", exact: true }));
+    await tap(page.getByRole("dialog", { name: "More" }).getByRole("button", { name: "Close workspace" }));
+    await see(asks);
+    pc.delayMs = 1_500;
+    const here = path(page);
+    await tap(asks.getByRole("button", { name: "Close", exact: true }));
+    await see(asks.getByText("Closing…"));
+    await page.goBack();
+    await Bun.sleep(100);
+    // a place made for it without a press would have the browser pass by all of this page at the next back
+    deepEqual([path(page), await asks.isVisible(), await page.evaluate("history.state?.over ?? 0")], [here, true, 0]);
+    await gone(asks);
+    await until(() => path(page) === "/next/");
+  } },
+
+  "Android's back, which it tells to the list, closes what lies over the list first": { on: "chromium", device: { platform: "Linux armv8l", touch: 5, userAgent: "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36" }, async walk({ page, open }) {
+    await page.addInitScript(`globalThis.watchers = []; globalThis.CloseWatcher = class extends EventTarget { constructor() { super(); watchers.push(this); } destroy() { watchers.splice(watchers.indexOf(this), 1); } }; 0`);
+    const back = (): Promise<boolean> => page.evaluate("!watchers.at(-1).dispatchEvent(new Event('cancel', { cancelable: true }))");
+    await open("/next/pane/pay/chat");
+    await ready(page);
+    await tap(page.locator(".back"));
+    await until(() => path(page) === "/next/");
+    const usage = page.getByRole("dialog", { name: "Subscription usage" });
+    await tap(page.getByRole("button", { name: /^Subscription usage/ }));
+    await see(usage);
+    await until(() => page.evaluate<boolean>("watchers.length > 0"));
+    ok(await back());
+    await gone(usage);
+    deepEqual([path(page), await list(page).isVisible()], ["/next/", true]);
+    ok(!await back());
+    await until(() => path(page) === "/next/pane/pay/chat");
   } },
 
   "a phone's back closes the window for a new name": { on: "chromium", async walk({ page, open }) {

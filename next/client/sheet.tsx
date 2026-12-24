@@ -1,6 +1,6 @@
 import { Drawer } from "@base-ui/react/drawer";
-import { type MouseEvent, type ReactElement, type ReactNode, useEffect, useRef, useState } from "react";
-import { useBack } from "./back.ts";
+import { type MouseEvent, type ReactElement, type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { closeLast, useBack } from "./back.ts";
 import { go } from "./go.ts";
 import { type Choice, partsOf } from "./more.tsx";
 import { UNDER } from "./parts.tsx";
@@ -36,12 +36,23 @@ export function Side({ label, open, onClose, children }: { label: string; open: 
   const list = useRef<HTMLDivElement>(null), shade = useRef<HTMLDivElement>(null), parts = () => ({ list: list.current, shade: shade.current });
   /** A finger draws it out, and it stands in no address yet. */
   const [drawn, setDrawn] = useState(false);
-  useEffect(() => open ? setDrawn(false) : drawsOut(parts, () => setDrawn(true), (stays) => {
-    letGo(parts(), stays ? "out" : "back");
-    if (stays) go(`${HOME}/`); else setDrawn(false);
-  }), [open]);
+  useLayoutEffect(() => {
+    if (!open) return drawsOut(parts, () => setDrawn(true), (stays) => {
+      letGo(parts(), stays ? "out" : "back");
+      if (stays) go(`${HOME}/`); else setDrawn(false);
+    });
+    // a finger may have left it at its side before it was ever shown
+    letGo(parts(), "out");
+    setDrawn(false);
+  }, [open]);
   return (
-    <Drawer.Root swipeDirection="left" open={open || drawn} onOpenChange={(now) => { if (!now) { setDrawn(false); onClose(); } }} onOpenChangeComplete={(now) => { if (!now) letGo(parts(), "gone"); }}>
+    <Drawer.Root swipeDirection="left" open={open || drawn} onOpenChange={(now, how) => {
+      if (now) return;
+      // Android's back is told to the list, also where a menu lies over it
+      if (how.reason === "close-watcher" && closeLast()) return how.cancel();
+      setDrawn(false);
+      onClose();
+    }} onOpenChangeComplete={(now) => { if (!now) letGo(parts(), "gone"); }}>
       <Drawer.Portal keepMounted>
         <Drawer.Backdrop ref={shade} className={`fixed inset-0 ${UNDER} bg-scrim opacity-[calc(1-var(--drawer-swipe-progress))] transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0 ${EASE}`} />
         <Drawer.Viewport className={`fixed inset-0 ${UNDER} flex`}>

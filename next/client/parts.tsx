@@ -3,6 +3,7 @@ import { Check, Settings, SquareTerminal, TriangleAlert } from "lucide-react";
 import type { Status } from "../protocol/v1.ts";
 import logoDark from "./logo-dark.png";
 import logoLight from "./logo-light.png";
+import { exit } from "./go.ts";
 import { later } from "./later.ts";
 import { marksOf } from "./marks-of.ts";
 import { use } from "./used.ts";
@@ -20,7 +21,7 @@ export const CARD = "flex min-h-0 flex-1 flex-col border-hair bg-panel wide:over
 
 /** To the settings. Where they lead back here they take this screen's place in the history, so that Back does not open them once more. In an app they do not open without a PC that is `on`, and Back is the way here. */
 export const SettingsLink = ({ size, on }: { size: number; on: boolean }) => <a className={`${TOOL} text-dim`} href={settingsAt()} {...use("settings_by_button")} aria-label={t.settings} title={t.settings}
-  onClick={(event) => { if (!FIRST_HERE || (!SERVED && !on) || event.metaKey || event.ctrlKey || event.shiftKey) return; event.preventDefault(); location.replace(settingsAt()); }}><Settings size={size} /></a>;
+  onClick={(event) => { if (!FIRST_HERE || (!SERVED && !on) || event.metaKey || event.ctrlKey || event.shiftKey) return; event.preventDefault(); exit(settingsAt(), true); }}><Settings size={size} /></a>;
 
 /** Where a phone's header ends. */
 export const UNDER = "top-[calc(3.25rem+var(--top))]";

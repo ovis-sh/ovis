@@ -1,7 +1,6 @@
-import { FIRST, SCREENS, TODAY } from "../protocol/first.ts";
+import { FIRST, TODAY } from "../protocol/first.ts";
 import type { Entity } from "../protocol/v1.ts";
 import { overSocket } from "./over-socket.ts";
-import { remember } from "./remember.ts";
 
 /** A PC this device reaches by itself. `id` is what today's Ovis keeps of it on this device under; null for the one the page belongs to. `name` is what somebody called it on this device or for their account; empty: as it calls itself. */
 export interface Reached { readonly address: string; readonly id: string | null; readonly name: string; readonly server?: string }
@@ -78,8 +77,6 @@ export const settingsAt = (page = "menu"): string => FIRST_HERE ? way.settings?.
 const backHere = (): string => screenAt(location.href).slice(HOME.length) || "/";
 /** Where today's Ovis lets this device in, and then leads back. */
 export const unlock = (): void => location.replace(`/?${new URLSearchParams({ [TODAY]: backHere() })}`);
-/** Somebody wants today's screens on this device from now on, and this one of them first. */
-export const leaveFor = (href: string): void => { remember(SCREENS, "today"); location.assign(href); };
 /** Every request of the client, whichever way it goes: what all of them say belongs here. */
 export const fetch: Way["fetch"] = (url, init) => way.fetch(url, init?.method ? { ...init, headers: { "x-ovis-screen": width(), ...init.headers as Record<string, string> } } : init);
 /** Whether whoever handed out this page, a PC or app.ovis.sh, still does. */

@@ -32,7 +32,7 @@ export function drawsOut(drawn: () => Drawn, show: () => void, done: (stays: boo
     ends();
     const target = down.target as Element, finger = down.touches[0]!;
     if (down.touches.length > 1 || isTaken(target, finger.clientX)) return;
-    const { clientX: from, clientY, identifier } = finger, stroke = new AbortController(), steps: { x: number; at: number }[] = [];
+    const { clientX: from, clientY, identifier } = finger, stroke = new AbortController(), steps = [{ x: from, at: down.timeStamp }];
     let taken = false, out = false, told: Event | undefined;
     const lift = (stays: boolean): void => {
       stroke.abort();
@@ -69,11 +69,13 @@ export function drawsOut(drawn: () => Drawn, show: () => void, done: (stays: boo
       if (!taken) return lift(false);
       up.preventDefault();
       up.stopPropagation();
-      const last = steps.at(-1)!, first = steps.find(({ at }) => up.timeStamp - at < LAST_MS) ?? last, speed = (last.x - first.x) / Math.max(1, up.timeStamp - first.at), half = (drawn().list?.offsetWidth ?? 0) / 2;
+      const last = steps.at(-1)!, first = steps.findLast(({ at }) => up.timeStamp - at >= LAST_MS) ?? steps[0]!, speed = (last.x - first.x) / Math.max(1, up.timeStamp - first.at), half = (drawn().list?.offsetWidth || Infinity) / 2;
       lift(speed > THROWS || (speed > -THROWS && last.x - from - OUT > half));
     });
     hears("touchcancel", (event) => { if (event !== told) lift(false); });
   }, { passive: true, capture: true, signal: over.signal });
+  // Safari lets nobody keep it from scrolling who listens only once the finger is down (WebKit bug 185656)
+  document.addEventListener("touchmove", () => {}, { passive: false, signal: over.signal });
   return () => { over.abort(); ends(); };
 }
 
