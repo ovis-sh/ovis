@@ -1,4 +1,4 @@
-import { ChevronsRight, CircleHelp, Ellipsis, ExternalLink, Link, type LucideIcon, Menu, MessageCircle, Monitor, Search, SquareTerminal } from "lucide-react";
+import { CircleHelp, Ellipsis, ExternalLink, Link, type LucideIcon, Menu, MessageCircle, Monitor, Search, SquareTerminal } from "lucide-react";
 import { type ComponentType, useEffect, useRef, useSyncExternalStore } from "react";
 import type { Pane, Workspace } from "../../protocol/v1.ts";
 import { copy } from "../chat/code.tsx";
@@ -53,7 +53,7 @@ export function PaneScreen(props: ScreenProps) {
   useKey("face", toOther && !covered ? () => go(toOther, true) : undefined);
   const more = pane && <More label={t.more} head={pane.folder} trigger={<><Ellipsis size={18} />{count > 0 && <b className="absolute top-0.5 right-0.5 min-w-4 rounded-full bg-blocked px-1 text-center text-xs/4 font-semibold text-bg">{count}</b>}</>}
     choices={[
-      ...elsewhere[0] ? [{ icon: ChevronsRight, label: t.nextWaiting, hint: String(elsewhere.length), keys: written("waiting"), href: elsewhere[0] }] : [],
+      ...elsewhere[0] ? [{ icon: CircleHelp, label: t.nextWaiting, hint: String(elsewhere.length), keys: written("waiting"), href: elsewhere[0] }] : [],
       // on a phone both have their buttons in sight, and no keys
       ...narrow ? [] : [
         { icon: other.icon, label: shown ? t.toFace.chat : t.toFace.terminal, keys: written("face"), act: () => press("face") },

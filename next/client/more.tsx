@@ -14,8 +14,8 @@ export const More = (props: MoreProps) => useNarrow() ? <OnPhone {...props} /> :
 
 interface MoreProps { label: string; head?: string | undefined; choices: readonly Choice[]; trigger: ReactNode }
 
-const row = "flex w-full items-center gap-3 rounded-md px-3 text-left text-text outline-none";
-const inside = ({ icon: Icon, label, hint, keys }: Choice): ReactNode => <><Icon size={18} className="flex-none text-dim" /><span className="flex-1">{label}</span>{hint && <small className="text-xs text-dim">{hint}</small>}{keys && <kbd className="ml-4 font-sans text-xs text-dim max-wide:hidden">{keys}</kbd>}</>;
+const row = "flex w-full items-center rounded-md px-2 text-left text-text outline-none";
+const inside = ({ icon: Icon, label, hint, keys }: Choice): ReactNode => <><Icon size={18} className="flex-none text-dim wide:size-4" /><span className="flex-1">{label}</span>{hint && <small className="text-xs text-dim">{hint}</small>}{keys && <kbd className="ml-4 font-sans text-xs text-dim max-wide:hidden">{keys}</kbd>}</>;
 
 /** The button until its menu is here, which then opens for a tap that came before. */
 function useEarly(label: string, trigger: ReactNode) {

@@ -14,7 +14,7 @@ function Sheet({ label, trigger, tapped, children }: { tapped: boolean; label: s
       <Drawer.Portal>
         <Drawer.Backdrop className={`fixed inset-0 bg-scrim opacity-[calc(1-var(--drawer-swipe-progress))] transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0 ${EASE}`} />
         <Drawer.Viewport className="fixed inset-0 flex items-end">
-          <Drawer.Popup className={`w-full rounded-t-2xl border-t border-hair-strong bg-panel pb-safe shadow-drawer outline-none transition-transform [transform:translateY(var(--drawer-swipe-movement-y))] data-starting-style:[transform:translateY(100%)] data-ending-style:[transform:translateY(100%)] ${EASE}`}>
+          <Drawer.Popup className={`w-full rounded-t-xl border-t border-line bg-panel pb-safe shadow-drawer outline-none transition-transform [transform:translateY(var(--drawer-swipe-movement-y))] data-starting-style:[transform:translateY(100%)] data-ending-style:[transform:translateY(100%)] ${EASE}`}>
             <i className="mx-auto mt-2 mb-1 block h-1 w-9 rounded-full bg-line-strong" />
             <Drawer.Title className="sr-only">{label}</Drawer.Title>
             {children}
@@ -47,10 +47,10 @@ export function Side({ label, open, onClose, children }: { label: string; open: 
 export function PhoneMenu({ label, head, button, choices, row, inside, tapped }: { tapped: boolean; label: string; head: string | undefined; button: ReactElement; choices: readonly Choice[]; row: string; inside: (choice: Choice) => ReactNode }) {
   return (
     <Sheet label={label} trigger={button} tapped={tapped}>
-      <div className="px-2 pb-3">
-        {head && <p className="truncate px-3 py-2 font-mono text-xs text-dim">{head}</p>}
-        {choices.map((choice) => <Drawer.Close key={choice.label} className={`${row} min-h-12`} {...choice.href ? { nativeButton: false, render: <a href={choice.href} /> } : { onClick: choice.act }}>{inside(choice)}</Drawer.Close>)}
-        <Drawer.Close className="mt-2 min-h-11 w-full rounded-md border border-line bg-raised font-medium">{t.cancel}</Drawer.Close>
+      <div className="px-3 pb-5">
+        {head && <p className="truncate px-2 pt-2 pb-2.5 font-mono text-xs">{head}</p>}
+        {choices.map((choice) => <Drawer.Close key={choice.label} className={`${row} min-h-12 gap-3`} {...choice.href ? { nativeButton: false, render: <a href={choice.href} /> } : { onClick: choice.act }}>{inside(choice)}</Drawer.Close>)}
+        <Drawer.Close className="mt-2 min-h-11 w-full rounded-md border border-line-strong bg-box font-medium text-strong">{t.cancel}</Drawer.Close>
       </div>
     </Sheet>
   );
