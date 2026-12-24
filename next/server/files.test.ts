@@ -1,5 +1,5 @@
 import { afterAll, expect, it, spyOn } from "bun:test";
-import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import { join } from "node:path";
 import { Folder } from "../protocol/v1.ts";
@@ -86,6 +86,20 @@ it("writes only text, and only below the pane's folder", async () => {
   expect([readFileSync(other, "utf8"), readFileSync(hook, "utf8")]).toEqual(["a", "a"]);
 });
 
+it("makes a file or a folder below the pane's folder, with those on the way to it, and never over one that is there", async () => {
+  await files.make("notes/plan/a.md", shop, "file");
+  await files.make(join(shop, "empty"), shop, "folder");
+  expect([readFileSync(join(shop, "notes/plan/a.md"), "utf8"), statSync(join(shop, "empty")).isDirectory()]).toEqual(["", true]);
+  for (const path of ["src/pay.ts", "src", "empty"]) for (const what of ["file", "folder"] as const) expect([path, await why(files.make(path, shop, what))]).toEqual([path, "exists"]);
+  symlinkSync(join(home, "other"), join(shop, "out"));
+  for (const [path, folder, code] of [
+    ["../b.md", shop, "outside"], ["out/b.md", shop, "outside"], [".git/hooks/post-merge", shop, "outside"], ["b.md", home, "outside"], ["b.md", "", "invalid"], ["a\nb", shop, "invalid"],
+    [".env", shop, "secret"], ["keys/tls.key", shop, "secret"], ["../.ssh/more/b", shop, "secret"], ["src/pay.ts/b", shop, "exists"],
+  ] as const) expect([path, await why(files.make(path, folder, "file"))]).toEqual([path, code]);
+  expect(existsSync(join(shop, "keys"))).toBe(false);
+  expect(await Promise.all(["src", "..", ".git"].map(async (path) => (await files.read(path, shop)).headers.get("allow")))).toEqual(["GET, PUT", "GET", "GET"]);
+});
+
 it("answers over /v1 with the tag to save with, refuses a stale one with the new tag, and other pages altogether", async () => {
   const none = (): never => { throw new Error("Only files"); };
   const runtime: Runtime = { kind: "herdr", read: none, state: none, screen: none, history: none, type: none, change: none, open: none, watched: none, seen: none, running: async () => ({ folder: shop, processes: [], session: null }) };
@@ -93,6 +107,13 @@ it("answers over /v1 with the tag to save with, refuses a stale one with the new
   const etag = (await ask()).headers.get("etag")!, save = (tag: string, body: string) => ask({ method: "PUT", headers: { "if-match": tag }, body });
   const saved = await save(etag, "new\n"), stale = await save(etag, "old\n");
   expect([saved.status, stale.status, stale.headers.get("etag"), readFileSync(pay, "utf8")]).toEqual([204, 412, saved.headers.get("etag"), "new\n"]);
+  const make = (path: string) => next.fetch(new Request(`http://pc/v1/files?pane=p&path=${path}`, { method: "PUT", headers: { "if-none-match": "*" } }));
+  expect([(await make("made&folder"))!.status, (await make("made/a.md"))!.status, (await make("made/a.md"))!.status, statSync(join(shop, "made/a.md")).size]).toEqual([201, 201, 409, 0]);
+  // a folder is listed though that of the pane is gone
+  expect((await files.read(shop, join(root, "gone"))).headers.get("allow")).toBe("GET");
+  // the files of the folder that is shown, by a part of their name
+  const found = async (more: string) => (await next.fetch(new Request(`http://pc/v1/panes/p/files?named=pa&${more}`)))!.json();
+  expect([await found("below=src"), await found("below=..&most=-1"), await found("below=../.ssh")]).toEqual([{ files: ["pay.ts"] }, { files: [expect.any(String)] }, { error: expect.objectContaining({ code: "not_found" }) }]);
   // who lost the right to it while they waited reads and writes nothing
   const ends = async (init: RequestInit): Promise<number> => (await next.fetch(new Request("http://pc/v1/files?pane=p&path=src/pay.ts", init), (end) => { end(); return () => {}; }))!.status;
   expect([await ends({}), await ends({ method: "PUT", headers: { "if-match": saved.headers.get("etag")! }, body: "late\n" }), readFileSync(pay, "utf8")]).toEqual([403, 403, "new\n"]);

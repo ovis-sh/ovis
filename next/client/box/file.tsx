@@ -7,7 +7,7 @@ import { type Choice, More } from "../more.tsx";
 import { useNarrow } from "../parts.tsx";
 import { address, download, openAlone } from "../way.ts";
 import { t } from "../words.ts";
-import { addressOf, folderOf, nameOf, type Opened, pictureOf, placed, placeIn, read, save, urlOf, wholePath } from "./files.ts";
+import { addressOf, editOf, folderOf, madeNow, nameOf, type Opened, pictureOf, placed, placeIn, read, save, urlOf, wholePath } from "./files.ts";
 import { FolderBox } from "./folder.tsx";
 import { type BoxProps, Frame, Note, PART_OF_SWITCH, Switch, TOOL } from "./frame.tsx";
 import { Source } from "./source.tsx";
@@ -50,24 +50,36 @@ function useDownload(pc: string, pane: string, path: string): { said: string | n
 
 /** A file of the PC, or a folder, as `at` names it. */
 export function FileBox({ pc, pane, at, ends }: BoxProps & { at: string }) {
-  const { path, line } = placed(at), key = `edit:${pc.address}|${wholePath(pane, path)}`;
+  const { path, line } = placed(at), key = editOf(pc, pane, path);
   const [opened, setOpened] = useState<Opened | null>(null);
   /** Undefined until the device has told what it kept: nothing is written over that unseen. */
   const [edit, setEdit] = useState<Edit | null>();
-  const live = pc.connection === "live", { said, whole } = useDownload(pc.address, pane.id, path);
+  const live = pc.connection === "live", [reads, setReads] = useState(0), { said, whole } = useDownload(pc.address, pane.id, path);
   // an agent's work is on the disk when its turn ends, so it is read again then; whether it may be edited goes with the pane's folder
   useEffect(() => {
     const stop = new AbortController();
     read(pc.address, pane.id, path, stop.signal).then(setOpened, () => { if (!stop.signal.aborted) setOpened((before) => before ?? { kind: "none", why: "connection" }); });
     return () => stop.abort();
-  }, [pc.address, pane.id, pane.folder, path, pane.status, live]);
+  }, [pc.address, pane.id, pane.folder, path, pane.status, live, reads]);
   // Safari closes a database under a page that slept: the file is there to read all the same
   useEffect(() => { void kept<Edit>(key).catch(() => undefined).then((edit) => setEdit(edit ?? null)); }, [key]);
   const write = useCallback((edit: Edit): void => { setEdit(edit); void keep(key, edit); }, [key]);
   /** Puts `edit` in the place of the kept one, or nothing, while that is still `text`: another box on this file may have kept its own since. */
   const settle = useCallback((text: string, edit?: Edit | null): void => { void keep(key, edit ?? undefined, (now) => (now as Edit | undefined)?.text === text); }, [key]);
 
-  if (opened?.kind === "folder") return <FolderBox pc={pc} pane={pane} ends={ends} folder={opened.folder} />;
+  useEffect(() => { if (opened?.kind === "text" && edit !== undefined && madeNow.delete(key) && !edit && !opened.text) setEdit({ tag: opened.tag, text: "" }); }, [opened, edit, key]);
+  // where nobody has typed yet, what is written there meanwhile is what stands there
+  const last = useRef<Text | null>(null);
+  useEffect(() => {
+    if (opened?.kind !== "text") return;
+    const before = last.current;
+    last.current = opened;
+    if (!before || before.tag === opened.tag || edit?.tag !== before.tag || edit.text !== before.text) return;
+    setEdit({ tag: opened.tag, text: opened.text });
+    void keep(key, undefined, (now) => (now as Edit | undefined)?.text === edit.text && (now as Edit).tag === edit.tag);
+  }, [opened]);
+
+  if (opened?.kind === "folder") return <FolderBox key={opened.folder.path} pc={pc} pane={pane} ends={ends} folder={opened.folder} takes={opened.takes} again={() => setReads(reads + 1)} />;
   const given = { pc, pane, path, ends };
   if (opened?.kind === "text" && edit !== undefined) return edit ? <Editor {...given} opened={opened} edit={edit} write={write} settle={settle} setEdit={setEdit} onSaved={setOpened} /> : <TextFile {...given} opened={opened} line={line} onEdit={() => setEdit({ tag: opened.tag, text: opened.text })} />;
   const url = (more?: Record<string, string>): string => urlOf(pc.address, pane.id, path, more);
