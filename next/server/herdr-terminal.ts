@@ -15,10 +15,10 @@ const READY_MS = 2_000;
 const LOOK_MS = 2_000;
 
 /**
- * What a command prints is given on so, a character for each byte. `whole`: that is an update, and paints a whole screen
- * of that size, or no whole one (null). Left out where the command does not say.
+ * What a command prints is given on so, a character for each byte. `update`: it is one, of a screen of that size, and
+ * paints all of it or not. Left out where the command does not say.
  */
-export type Took = (part: string, whole?: Grid | null) => void;
+export type Took = (part: string, update?: Grid & { whole: boolean }) => void;
 
 /** One of herdr's own commands that hold a terminal open. */
 export interface Hold {
@@ -42,6 +42,9 @@ export interface Asked {
   /** Changes when herdr's window gives the pane another place. */
   place(): Promise<string>;
 }
+
+/** herdr makes no terminal smaller. */
+const least = ({ columns, rows }: Grid): Grid => ({ columns: Math.max(4, columns), rows: Math.max(2, rows) });
 
 const PLACE = new RegExp(`${"\x1b"}\\[(\\d+);(\\d+)H`);
 /**
@@ -87,7 +90,8 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
   const readers = new Map<Reader, { waits: boolean; ahead: number }>();
   const modes = new Map<string, string>();
   // in this order: a window that changes meanwhile is found to have done so
-  let place = await asked.place(), own = await asked.size();
+  let place = await asked.place(), own = least(await asked.size());
+  if (wanted) wanted = least(wanted);
   let grid = wanted ?? own, rest = "", words = "", over = false, again: ReturnType<typeof setTimeout> | undefined;
 
   const give = (reader: Reader, state: { ahead: number }, text: string): void => {
@@ -105,10 +109,12 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
       if (stack !== "<") modes.set(name, mode);
     }
   };
-  const show = (update: string, says?: Grid | null): void => {
+  const show = (update: string, says?: Grid & { whole: boolean }): void => {
     ready.resolve();
     keep(update);
-    const waiting = [...readers.values()].some(({ waits }) => waits), whole = waiting && (says === undefined ? isWhole(update, grid) : same(says, grid));
+    // painted before the size it has now
+    if (says && !same(says, grid)) return;
+    const waiting = [...readers.values()].some(({ waits }) => waits), whole = waiting && (says ? says.whole : isWhole(update, grid));
     for (const [reader, state] of readers) {
       if (state.waits && whole && state.ahead <= AHEAD / 2) {
         state.waits = false;
@@ -121,7 +127,7 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
       }
     }
   };
-  const took: Took = (part, whole) => {
+  const took: Took = (part, says) => {
     for (rest += part; rest;) {
       const begin = rest.indexOf(BEGIN);
       if (begin === 0) {
@@ -129,7 +135,7 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
         if (done < 0) return;
         const update = rest.slice(0, done + DONE.length);
         rest = rest.slice(update.length);
-        show(update, whole);
+        show(update, says);
         continue;
       }
       const between = begin < 0 ? rest.replace(CUT, "") : rest.slice(0, begin);
@@ -193,7 +199,8 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
     moving ??= (async () => {
       await letGo();
       await Bun.sleep(LAID_OUT_MS);
-      own = await asked.size().catch(() => own);
+      // asked again at the next look where herdr did not say
+      own = await asked.size().then(least, () => { place = ""; return own; });
       if (over) return;
       grid = wanted ?? own;
       for (const state of readers.values()) state.waits = true;
@@ -244,7 +251,7 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
       return done;
     },
     size(next) {
-      wanted = next;
+      wanted = next && least(next);
       const now = wanted ?? own;
       if (over || moving || same(now, grid)) return;
       for (const state of readers.values()) state.waits = true;

@@ -132,7 +132,7 @@ export function controlling(command: readonly string[], socket: string, terminal
         rest = lines.pop()!;
         for (const line of lines) {
           const { type, bytes, reason, full, width, height } = JSON.parse(line) as { type: string; bytes?: string; reason?: string; full?: boolean; width?: number; height?: number };
-          if (type === "terminal.frame") took(Buffer.from(bytes!, "base64").toString("latin1"), full ? { columns: width!, rows: height! } : null);
+          if (type === "terminal.frame") took(Buffer.from(bytes!, "base64").toString("latin1"), { columns: width!, rows: height!, whole: full === true });
           if (type === "terminal.closed") took(LEFT + (reason ?? ""));
         }
       }

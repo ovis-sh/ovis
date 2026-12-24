@@ -170,8 +170,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
         const { scroll, area, rect: { width, height } } = await stands(), rows = scroll?.viewport_rows ?? 0;
         // a pane that shares a border with the one under it has only its upper one
         const framed = rows === height - 2 || rows === height - 1;
-        // herdr makes none smaller, whatever place it has for it
-        return { columns: Math.max(4, width - (framed ? 3 : 1)), rows: Math.max(2, rows && (framed || hasWindow(area)) ? rows : height) };
+        return { columns: width - (framed ? 3 : 1), rows: rows && (framed || hasWindow(area)) ? rows : height };
       };
       return await herdrTerminal({
         hold: (windows ? controlling : attaching)(command, socket, terminal), size: () => windows ? size() : sizeOf(shell),
