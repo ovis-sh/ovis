@@ -35,7 +35,7 @@ interface Held { at: Map<string, Stood>; /** Whoever comes stands behind all of 
 /** Every agent, by how it stands or as somebody chose, each with its helpers under it. `searching`: what is looked for shows also where it was folded away. */
 export function Agents({ places, pinned, statusOf, chosen, searching, sent, open: shown, turn, isOpen, fold, menuOf }: {
   places: readonly Place[]; /** By their keys, in their order. */ pinned: readonly string[]; statusOf: (place: Place) => Status; chosen: string | undefined; searching: boolean; sent: readonly Sent[];
-  open: boolean; turn: () => void; isOpen: (key: string, usual?: boolean) => boolean; fold: (key: string) => void; menuOf: (place: Place) => string | undefined;
+  open: boolean; turn: () => void; isOpen: (key: string, usual?: boolean) => boolean; fold: (key: string, open: boolean) => void; menuOf: (place: Place) => string | undefined;
 }) {
   const now = useNow(), [order, setOrder] = useState(orderNow), [held, setHeld] = useState<Held | null>(null), letting = useRef<ReturnType<typeof setTimeout>>(undefined);
   const groupOf = (place: Place): Group => place.pane.failed ? "blocked" : statusOf(place);
@@ -110,7 +110,7 @@ export function Agents({ places, pinned, statusOf, chosen, searching, sent, open
       <a id={id} href={linkTo(pc, pane.id)} aria-labelledby={`${id} ${id}-now`} aria-current={current ? "page" : undefined} title={[pane.title, behind, time].filter(Boolean).join(" · ")} className={`flex min-w-0 flex-1 items-center gap-2 rounded-md after:absolute after:inset-0 after:rounded-md ${current ? "" : helps || (status === "idle" && !pane.failed && (isPinned(place) || (order.by !== "state" && order.by !== "waiting"))) ? "text-name" : "text-text"}`}>
         <Mark agent={pane.agent} size={helps ? 14 : 16} tint="text-text" /><span className="title min-w-0 truncate leading-5">{pane.title}</span><Behind lit={current}>{!helps && behind}</Behind>
       </a>
-      {helpers && helpers.length > 0 && <button type="button" className="relative -mx-1 grid size-6 flex-none place-items-center rounded-sm text-dim hover:bg-hover touch:size-11" aria-label={t.helpersOf(pane.title)} aria-expanded={open} onClick={() => fold(`helpers:${key}`)}>{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</button>}
+      {helpers && helpers.length > 0 && <button type="button" className="relative -mx-1 grid size-6 flex-none place-items-center rounded-sm text-dim hover:bg-hover touch:size-11" aria-label={t.helpersOf(pane.title)} aria-expanded={open} onClick={() => fold(`helpers:${key}`, !open)}>{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</button>}
       <span id={`${id}-now`} className="contents">{!helps && time && <small className={`flex-none tabular-nums ${SMALL} ${current ? "text-dim" : "text-faint"}`}>{time}</small>}<State place={place} status={status} sent={sent} /></span>
     </div>;
   };
@@ -137,9 +137,9 @@ export function Agents({ places, pinned, statusOf, chosen, searching, sent, open
       const urgent = those.flatMap(({ agent, helpers }) => [agent, ...helpers]).sort((a, b) => URGENCY.indexOf(groupOf(a)) - URGENCY.indexOf(groupOf(b)))[0]!, count = <span className="text-faint tabular-nums">{those.length}</span>;
       const head = `min-h-6.5 hover:bg-row-hover touch:min-h-11 ${ROW} ${SMALL} text-dim`;
       return <section key={part} {...part === PINNED && those.some(({ agent }) => isOwn(agent.pc.address)) && shows("agent_pinned")} className={`not-first:pt-1 ${part === "" ? "not-first:mt-1 not-first:border-t not-first:border-hair" : ""}`} aria-label={group ? t.groups[group] : part === PINNED ? t.pinned : space ? nameOf(space.workspace) : t.agents}>
-        {group === "idle" ? <h3><button type="button" className={head} aria-expanded={open} onClick={() => fold("ready")}>{t.groups.idle}{count}<Arrow size={14} className="-mr-px ml-auto" /></button></h3>
+        {group === "idle" ? <h3><button type="button" className={head} aria-expanded={open} onClick={() => fold("ready", !open)}>{t.groups.idle}{count}<Arrow size={14} className="-mr-px ml-auto" /></button></h3>
           : group || part === PINNED ? <h3 className={`min-h-6.5 touch:min-h-8 ${ROW} ${SMALL} ${group ? INK[group] : "text-dim"}`}>{group ? t.groups[group] : t.pinned}{count}</h3>
-          : space && <h3><button type="button" className={`group ${head}`} aria-expanded={open} onClick={() => fold(`agents:${part}`)}><span className="min-w-0 truncate">{nameOf(space.workspace)}</span>{space.pc.id !== null && <span className="flex-none text-faint">{space.pc.name}</span>}{!open && count}
+          : space && <h3><button type="button" className={`group ${head}`} aria-expanded={open} onClick={() => fold(`agents:${part}`, !open)}><span className="min-w-0 truncate">{nameOf(space.workspace)}</span>{space.pc.id !== null && <span className="flex-none text-faint">{space.pc.name}</span>}{!open && count}
             <span className="ml-auto flex items-center gap-2">{!open && <State place={urgent} status={statusOf(urgent)} sent={sent} />}<Arrow size={14} className={`-mx-px ${open ? "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 touch:opacity-100" : ""}`} /></span></button></h3>}
         <ul>{those.filter((each) => open || hasHere(each)).map(family)}</ul>
       </section>;
