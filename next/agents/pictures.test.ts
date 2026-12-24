@@ -1,5 +1,5 @@
 import { afterAll, expect, it } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentOf } from "./index.ts";
@@ -37,4 +37,16 @@ it.each(Object.entries(RECORDS))("gives the pictures of %s one by one", async (i
   expect(entries.slice(0, 2)).toMatchObject([{ text: "Look" }, { text: "" }]);
   expect([await of(0, 0), await of(0, 1), await of(1, 0), await of(2, 0)]).toEqual([{ type: "image/png", data: "QQ==" }, { type: "image/jpeg", data: "Qg==" }, { type: "image/gif", data: "Qw==" }, { type: "image/webp", data: "RA==" }]);
   expect([await of(0, 2), await of(3, 0)]).toEqual([null, null]);
+});
+
+it("gives a picture that omp keeps beside its sessions, unless it is another one by now", async () => {
+  const bytes = Buffer.from("RIFF"), digest = new Bun.CryptoHasher("sha256").update(bytes).digest("hex"), { records } = agentOf("omp")!;
+  for (const name of ["sessions/shop", "blobs"]) mkdirSync(join(folder, "omp", name), { recursive: true });
+  const file = join(folder, "omp/sessions/shop/a.jsonl"), blob = join(folder, "omp/blobs", digest);
+  writeFileSync(file, `${JSON.stringify(message({ role: "user", content: [text("Look"), pi("webp", `blob:sha256:${digest}`)] }))}\n`);
+  writeFileSync(blob, bytes);
+  const { entries } = (await records!.read(file))!, of = async (): Promise<unknown> => await records!.picture!(file, entries[0]!.id, 0);
+  expect(await of()).toEqual({ type: "image/webp", data: bytes.toString("base64") });
+  writeFileSync(blob, "another");
+  expect(await of()).toBeNull();
 });

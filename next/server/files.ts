@@ -42,6 +42,9 @@ const isSecret = (path: string): boolean => parts(path).some((name) => SECRET.te
 export class Files {
   #saving: Promise<unknown> = Promise.resolve();
 
+  /** The folders nobody reaches into, as they are written. */
+  get closed(): string[] { return this.#closed(homes()); }
+
   /** `kept`: folders nobody reaches into, beside the ones in KEYS: where Ovis has its own records. */
   constructor(private readonly kept: readonly string[] = []) {}
 
@@ -157,11 +160,11 @@ export class Files {
   }
 
   /** The folders nobody reaches into, also those that are not there yet. */
-  #closed(own = homes()): string[] { return [...this.kept, ...own.flatMap((home) => KEYS.map((name) => join(home, name)))]; }
+  #closed(own: readonly string[]): string[] { return [...this.kept, ...own.flatMap((home) => KEYS.map((name) => join(home, name)))]; }
 
   /** What they are by the disk's own numbers: a link or another spelling leads to the same. */
   async #kept(): Promise<Set<string>> {
-    const ids = await Promise.all(this.#closed().map(identity));
+    const ids = await Promise.all(this.closed.map(identity));
     return new Set(ids.filter((id) => id !== null));
   }
 
