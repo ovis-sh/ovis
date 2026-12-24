@@ -6,8 +6,9 @@ import { defineConfig, type Plugin } from "vite";
  * What draws a chat or a terminal is no part of the entry. A page that opens at one asks for it by itself, beside the
  * entry: a question is not to wait for one after the other. The page names those files, so public/sw.js keeps them with
  * it, and a script asks for them, a file of its own because a PC lets no other run (`script-src` in
- * apps/host/routes/static.ts). It takes the others out: Vite asks for no part ahead that a link names already, and the
- * first tap on a terminal would wait for one of them after the other.
+ * apps/host/routes/static.ts). It is not `async`: Safari runs such a one only after the entry. It takes the others out:
+ * Vite asks for no part ahead that a link names already, and the first tap on a terminal would wait for one of them
+ * after the other.
  */
 const EARLY = `const at = /\\/pane\\/[^/]+(\\/terminal)?$/.exec(location.pathname + location.hash), face = at && (at[1] ? "terminal" : "chat");
 for (const link of document.querySelectorAll("link[rel~=chat], link[rel~=terminal]")) if (link.relList.contains(face)) link.rel = "modulepreload"; else link.remove();
@@ -28,7 +29,7 @@ const facesEarly: Plugin = {
     // a file that both need stands there once: public/sw.js keeps none of a page that names one twice
     const links = [...new Set(faces.flatMap(({ parts }) => parts))].filter((file) => !html.includes(file))
       .map((file) => ({ tag: "link", attrs: { rel: faces.filter(({ parts }) => parts.includes(file)).map(({ name }) => name).join(" "), href: `${base}${file}` } }));
-    return [...links, { tag: "script", attrs: { async: true, src: `${base}${early.fileName}` } }].map((tag) => ({ ...tag, injectTo: "head-prepend" as const }));
+    return [...links, { tag: "script", attrs: { src: `${base}${early.fileName}` } }].map((tag) => ({ ...tag, injectTo: "head-prepend" as const }));
   } },
 };
 

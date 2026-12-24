@@ -26,6 +26,8 @@ export class ScriptedTerminal {
   quiet = false;
   /** The background a program is told of. */
   back = "";
+  /** How large a letter is, as a program is told. */
+  cell = "";
   /** What comes on a connection is lost before it is typed. */
   deaf = false;
   /** The connections are there, and nothing gets through either way. */
@@ -89,7 +91,7 @@ export class ScriptedTerminal {
         if (word.wish !== undefined || this.#sizer === viewer) this.#wants(viewer, word.type === "size" ? { columns: word.columns, rows: word.rows } : null);
         now.wish = word.wish ?? now.wish;
       }
-      if (word.type === "looks") this.back = word.back;
+      if (word.type === "looks") [this.back, this.cell] = [word.back, String(word.cell)];
       if (word.type === "there") wire.send(JSON.stringify({ type: "typed", bytes: now.typed } satisfies TerminalWord));
     } else if (!this.types) this.refused++;
     else if (!this.deaf) {

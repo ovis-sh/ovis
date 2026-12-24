@@ -66,9 +66,9 @@ const SETTLED_MS = 100, NOTE_MS = 2_000;
 const isHere = (): boolean => !document.hidden && document.hasFocus();
 const same = (a: Grid | null, b: Grid | null): boolean => a?.columns === b?.columns && a?.rows === b?.rows;
 
-/** The fonts it is measured with. */
-const FONTS = ["400", "700"].map((weight) => `${weight} 16px "Ovis Mono"`);
-const fonts = (): Promise<unknown> => Promise.all(FONTS.map((font) => document.fonts.load(font))).catch(() => {});
+/** The fonts it is measured with are here. `document.fonts.check` says so in Safari while they are still on their way. */
+let here = false;
+const fonts = (): Promise<void> => Promise.all(["400", "700"].map((weight) => document.fonts.load(`${weight} 16px "Ovis Mono"`))).then(() => { here = true; }, () => {});
 /** A slow line must not hold the terminal back for long: one that is there before them is measured again. */
 export const fontsReady = (): Promise<unknown> => Promise.race([fonts(), new Promise((done) => setTimeout(done, 1_500))]);
 
@@ -153,7 +153,12 @@ export class TerminalBox {
     // turned, or in a window made narrow, it has other letters where nobody chose them
     const turned = (): void => { this.#wanted = settings.size; this.view.look({ lineHeight: settings.lineHeight }); this.#fit(); };
     smallScreen.addEventListener("change", turned);
-    if (!FONTS.every((font) => document.fonts.check(font))) void fonts().then(() => { if (!this.#closed) turned(); });
+    if (!here) void fonts().then(() => {
+      if (!here || this.#closed) return;
+      // the same font once more changes nothing
+      for (const font of ["monospace", settings.font]) this.view.look({ font });
+      this.#fit();
+    });
     this.#off.push(() => boxes.disconnect(), () => themes.disconnect(), () => document.removeEventListener("visibilitychange", away), () => smallScreen.removeEventListener("change", turned));
     if (touch) this.#touch = attachTouch(box, this.view, {
       size: () => this.#wanted,
