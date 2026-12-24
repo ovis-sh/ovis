@@ -4,7 +4,7 @@ import { join } from "node:path";
 import * as z from "zod/mini";
 import { AGENTS, agentOf } from "../agents/index.ts";
 import type { Account } from "../agents/agent.ts";
-import { readJson } from "../agents/homes.ts";
+import { named, readJson } from "../agents/homes.ts";
 import type { Limit } from "../protocol/v1.ts";
 
 const FRESH_MS = 5 * 60_000;
@@ -18,7 +18,7 @@ const HubFile = z.object({
   provider: z.string(), auth_index: z.string(), name: z.nullish(z.string()), email: z.nullish(z.string()), disabled: z.nullish(z.boolean()), unavailable: z.nullish(z.boolean()),
   account_id: z.nullish(z.string()), id_token: z.nullish(z.object({ chatgpt_account_id: z.nullish(z.string()) })),
 });
-const HubAnswer = z.object({ status_code: z.number(), body: z.string() });
+const HubAnswer = z.object({ status_code: z.number(), body: z.string(), header: z.nullish(z.record(z.string(), z.array(z.string()))) });
 const HubHidden = z.object({ hub: z.nullish(z.string()), accounts: z.record(z.string(), z.array(z.string())), keys: z.array(z.string()), blind: z.literal(false), partial: z.nullish(z.array(z.string())) });
 
 /** Why an account is not read now, and for how long not to ask again. */
@@ -36,11 +36,20 @@ interface Source {
   agent: string; account: Pick<Account, "name" | "workspace" | "here" | "shown">; names: readonly string[]; hub: boolean;
   /** Its plan, as it stood beside the key that was used. */
   plan?: string | null;
-  get(url: string, headers: Record<string, string>, body?: unknown): Promise<Response>;
+  /** `check` throws where the account was hidden meanwhile, by whichever name. */
+  get(check: () => void, url: string, headers: Record<string, string>, body?: unknown): Promise<Response>;
 }
 
 /** What is known of an account; no `limit` where it has none. `problem`: why it was not read last, also while something stands in. */
-interface Known { limit: Limit | null; problem: Limit["problem"]; next: number; soonest: number; names: readonly string[]; hub: boolean }
+interface Known {
+  limit: Limit | null; problem: Limit["problem"]; next: number; soonest: number; names: readonly string[];
+  /** What it may be hidden by besides, as its maker said. */
+  told: readonly string[];
+  /** The hub that has it too, by its address and key. */
+  hub: string | null;
+  /** Nobody is signed in to it any more. It is known on only for how long its maker is to be left alone. */
+  gone: boolean;
+}
 
 /** What the program showed last goes before an older reading, or none, while its maker does not answer. */
 async function standIn(sources: readonly Source[], limit: Limit, problem: NonNullable<Limit["problem"]>): Promise<Limit> {
@@ -62,8 +71,9 @@ export class Limits {
   #reading: Promise<void> | null = null;
   /** The hub's key as it was refused: a hub locks out who comes with it again and again. */
   #refused = "";
-  /** The hub's accounts as they were told last. */
-  #files: { of: string; at: number; files: readonly unknown[] } | undefined;
+  /** The hub there is now, by its address and key. */
+  #hubNow: string | null = null;
+  #asking: Promise<void> | null = null;
 
   /** `folder` has the hub's address and key. `hidden` are the ids of accounts whose keys nobody may use; null: none is to be read at all. `sorted`: the ids in the order somebody put them in. */
   constructor(private readonly folder: string, private readonly hidden: () => ReadonlySet<string> | null, private readonly sorted: () => readonly string[] = () => []) {}
@@ -79,7 +89,7 @@ export class Limits {
       const at = sorted.findIndex((name) => names.includes(name));
       return at < 0 ? sorted.length + this.#order.indexOf(id) : at;
     };
-    return [...this.#known].sort(([a, one], [b, two]) => place(a, one.names) - place(b, two.names)).flatMap(([, { limit, names }]) => limit && !this.#isHidden(names) ? [limit] : []);
+    return [...this.#known].sort(([a, one], [b, two]) => place(a, one.names) - place(b, two.names)).flatMap(([, { limit, names, told, gone }]) => limit && !gone && !this.#isHidden([...names, ...told]) ? [limit] : []);
   }
 
   /** The same, once what is being read has come. */
@@ -90,7 +100,11 @@ export class Limits {
   }
 
   /** Somebody wants to know now, and waits for it. Who was asked a moment ago, or wants to be left alone, is not asked. */
-  async again(): Promise<void> {
+  again(): Promise<void> {
+    return this.#asking ??= this.#askAgain().finally(() => { this.#asking = null; });
+  }
+
+  async #askAgain(): Promise<void> {
     await this.#reading;
     for (const known of this.#known.values()) if (known.soonest <= Date.now()) known.next = 0;
     this.#looked = 0;
@@ -113,59 +127,71 @@ export class Limits {
     // a hub that does not answer has not lost its accounts
     for (const [id, known] of this.#known) {
       if (accounts.has(id)) continue;
-      if (hub || !known.hub) this.#known.delete(id);
-      else this.#known.set(id, { ...known, limit: known.limit && { ...known.limit, problem: "hub" }, problem: "hub", next: known.soonest });
+      if (hub || known.hub === null || known.hub !== this.#hubNow) {
+        if (known.soonest <= Date.now()) this.#known.delete(id);
+        else known.gone = true;
+      } else this.#known.set(id, { ...known, limit: known.limit && { ...known.limit, problem: "hub" }, problem: "hub", next: known.soonest });
     }
     this.#order = [...new Set([...accounts.keys(), ...this.#known.keys()])];
     await Promise.all([...accounts].map(async ([id, sources]) => {
-      const { agent, account } = sources[0]!, names = sources.flatMap((source) => source.names), before = this.#known.get(id), from = { names, hub: sources.every((source) => source.hub) };
-      if (this.#isHidden(names)) return this.#known.delete(id);
+      const { agent, account } = sources[0]!, own = sources.flatMap((source) => source.names), kept = this.#known.get(id);
+      // somebody else, by the same address: neither the numbers nor the wait are theirs
+      const before = kept && own.some((name) => kept.names.includes(name)) ? kept : undefined, hasHub = sources.some((source) => source.hub) || (!hub && before?.hub === this.#hubNow);
+      const names = [...new Set([...own, ...hasHub && !hub ? before?.names ?? [] : []])], from = { names, told: before?.told ?? [], hub: hasHub ? this.#hubNow : null, gone: false };
+      const isHidden = (): boolean => this.#isHidden([...names, ...from.told]), check = (): void => { if (isHidden()) throw new Fault("failed"); };
+      if (before) Object.assign(before, from);
+      else this.#known.delete(id);
+      // what is known of a hidden one stays here unseen, with how long its maker is to be left alone
+      if (isHidden()) return;
       if (before && before.next > Date.now()) {
         if (before.limit && before.problem) before.limit = await standIn(sources, before.limit, before.problem);
         return;
       }
       const limit: Limit = { kind: "limit", id, agent, account: account.name, plan: null, read: null, windows: [], extra: null, ...before?.limit, problem: null };
-      let problem: Limit["problem"] = null, wait = 0, quiet = SOON_MS;
+      let problem: Limit["problem"] = null, wait = 0, quiet = SOON_MS, hasNone = false;
       for (const source of sources) {
         try {
           const left = await agentOf(agent)!.limits!.read(async (url, headers = {}, body) => {
-            if (this.#isHidden(names)) throw new Fault("failed");
-            const answer = await source.get(url, { accept: "application/json", "user-agent": "ovis", ...headers }, body).catch((error: Error) => {
+            check();
+            const answer = await source.get(check, url, { accept: "application/json", "user-agent": "ovis", ...headers }, body).catch((error: Error) => {
               throw error instanceof Fault ? error : new Fault(source.hub ? "hub" : error.name === "TimeoutError" ? "timeout" : "offline", LOOK_MS);
             });
             if (answer.ok) return await answer.json();
-            const said = waitOf(answer.headers.get("retry-after"));
-            throw new Fault(problemOf(answer.status), Math.max(FRESH_MS, said), said || (answer.status === 429 ? FRESH_MS : 0), answer.status);
+            const said = waitOf(answer.headers.get("retry-after")) || (answer.status === 429 ? FRESH_MS : 0);
+            // also where the reader can do without this answer
+            quiet = Math.max(quiet, said);
+            throw new Fault(problemOf(answer.status), Math.max(FRESH_MS, said), said, answer.status);
           }, { ...source.account, ids: source.names });
-          const { name, ids = [], ...numbers } = left ?? {};
+          // this key has none of it, and another one of the same account may
+          if (!left) { hasNone = true; continue; }
+          const { name, ids, ...numbers } = left;
           this.#known.set(id, {
-            ...from, names: [...names, ...ids], problem: null, next: Date.now() + FRESH_MS, soonest: Date.now() + SOON_MS,
-            limit: left && { ...limit, spare: undefined, ...numbers, account: name ?? limit.account, plan: left.plan ?? source.plan ?? null, read: Date.now() },
+            ...from, told: ids ?? from.told, problem: null, next: Date.now() + Math.max(FRESH_MS, quiet), soonest: Date.now() + quiet,
+            limit: { ...limit, spare: undefined, ...numbers, account: name ?? account.name, plan: left.plan ?? source.plan ?? null, read: Date.now() },
           });
           return;
         } catch (error) {
           const fault = error instanceof Fault ? error : new Fault("unreadable");
           problem = fault.problem;
           wait = Math.max(wait, fault.wait);
-          quiet = Math.max(quiet, fault.quiet);
-          // the account has had enough, by whichever key
-          if (fault.status === 429) break;
+          // its maker has had enough, by whichever key
+          if (fault.quiet > 0) break;
         }
       }
-      this.#known.set(id, { ...from, limit: await standIn(sources, limit, problem!), problem, next: Date.now() + wait, soonest: Date.now() + quiet });
+      if (hasNone) this.#known.set(id, { ...from, limit: null, problem: null, next: Date.now() + Math.max(FRESH_MS, quiet), soonest: Date.now() + quiet });
+      else this.#known.set(id, { ...from, limit: await standIn(sources, limit, problem!), problem, next: Date.now() + wait, soonest: Date.now() + quiet });
     }));
   }
 
   /** The accounts that the programs on this PC are signed in to. */
   async #own(): Promise<Source[]> {
-    const hidden = (names: readonly string[]): boolean => this.#isHidden(names);
     const found = await Promise.all(AGENTS.map(async ({ id, limits }) => (await limits?.accounts() ?? []).map((account): Source => ({
       agent: id, account, names: account.ids, hub: false,
-      async get(url, headers, body) {
+      async get(check, url, headers, body) {
         const key = await account.key();
         // nobody was asked: as soon as somebody signs in again, it is read
         if ("none" in key) throw new Fault(key.none, LOOK_MS, 0, key.none === "signed_out" ? 401 : 0);
-        if (hidden(account.ids)) throw new Fault("failed");
+        check();
         this.plan = key.plan ?? null;
         return await fetch(url, {
           ...body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }, redirect: "error", signal: AbortSignal.timeout(15_000),
@@ -178,9 +204,9 @@ export class Limits {
 
   /** The accounts of the hub (CLIProxyAPI), which asks in our place. None where there is no hub. */
   async #hub(): Promise<Source[]> {
-    const hub = await readJson(join(this.folder, "cliproxy.json"), Hub);
-    if (!hub) return [];
-    const secret = `${hub.url}\0${hub.management_key}`;
+    const hub = await readJson(join(this.folder, "cliproxy.json"), Hub), secret = hub && `${hub.url}\0${hub.management_key}`;
+    this.#hubNow = secret;
+    if (!hub || !secret) return [];
     const call = async (path: string, body?: unknown): Promise<unknown> => {
       if (this.#refused === secret) throw new Fault("hub");
       const answer = await fetch(`${hub.url}/v8/management${path}`, {
@@ -203,22 +229,25 @@ export class Limits {
       return Object.entries(written?.accounts ?? {}).map(([name, marks]) => [name, marks.filter((mark) => !(other && mark.startsWith("index:")))]);
     };
     if (!await marked()) return [];
-    if (this.#files?.of !== secret || Date.now() - this.#files.at >= FRESH_MS) this.#files = { of: secret, at: Date.now(), files: z.object({ files: z.array(z.unknown()) }).parse(await call("/credentials")).files };
+    // asked anew each time: it gives an index that is free to somebody else
+    const { files } = z.object({ files: z.array(z.unknown()) }).parse(await call("/credentials"));
     // somebody may have hidden one while the hub answered
     const moved = await marked();
     if (!moved) return [];
-    return this.#files.files.flatMap((file): Source[] => {
+    return files.flatMap((file): Source[] => {
       const { data } = HubFile.safeParse(file);
       if (!data || data.disabled || !agentOf(data.provider)?.limits?.inHub) return [];
       const { provider: agent, auth_index: index, email } = data, name = email ?? data.name ?? index;
-      const id = `${agent}:cliproxy:${encodeURIComponent(data.name ?? index)}`, workspace = agent === "codex" ? data.id_token?.chatgpt_account_id ?? data.account_id ?? null : null;
-      const marks = [`email:${agent}:${email}`, `index:${agent}:${index}`];
+      const id = `${agent}:cliproxy:${encodeURIComponent(data.name ?? index)}`, of = data.id_token?.chatgpt_account_id ?? named(data.account_id), workspace = agent === "codex" ? of : null;
+      // as the host writes them down
+      const marks = [`email:${agent}:${email}`, `index:${agent}:${index}`, JSON.stringify([agent, JSON.stringify([email ?? null, of])])];
       return [{
         agent, account: { name, workspace }, hub: true, names: [id, ...moved.filter(([, own]) => own.some((mark) => marks.includes(mark))).map(([key]) => key)],
-        async get(url, header) {
+        async get(check, url, header) {
           if (data.unavailable) throw new Fault("hub");
+          check();
           const answer = HubAnswer.parse(await call("/requests/api-call", { auth_index: index, method: "GET", url, header: { ...header, authorization: "Bearer $TOKEN$" } }));
-          return new Response(answer.body, { status: answer.status_code });
+          return new Response(answer.body, { status: answer.status_code, headers: Object.entries(answer.header ?? {}).filter(([name]) => name.toLowerCase() === "retry-after").map(([name, [value]]) => [name, value ?? ""]) });
         },
       }];
     });

@@ -163,12 +163,62 @@ there("has the hub ask where this PC cannot, one account once, and stops at a re
   expect(await read(new Limits(state, () => new Set(["claude:cliproxy:before.json", "codex:cliproxy:gone.json"])))).toEqual(["claude|one@example.com|, signed_out"]);
   expect(asked).toEqual([]);
 
+  // hidden by its workspace, whatever else it is called now
+  await write("ovis/cliproxy-hidden.json", { hub: null, accounts: { "codex:cliproxy:before.json": [JSON.stringify(["codex", JSON.stringify(["two@example.com", "shop"])])] }, keys: ["codex:cliproxy:before.json"], blind: false });
+  expect(await read(new Limits(state, () => new Set(["codex:cliproxy:before.json"])))).toEqual(["hidden", "one"].map((name) => `claude|${name}@example.com|, session 0.25, week 0.6, week Fable 0.05`));
+  await write("ovis/cliproxy-hidden.json", { hub: null, accounts: { "claude:cliproxy:before.json": ["index:claude:7"] }, keys: ["claude:cliproxy:before.json"], blind: false });
+
+  // what a maker says of when to ask again comes through the hub too
+  asked = [];
+  maker.mockImplementation((async (url: string, { body }: { body?: string }) => {
+    if (body) asked.push(body);
+    return Response.json(body ? { status_code: 429, body: "", header: { "Retry-After": ["3600"] } } : { files: files.slice(1, 2) });
+  }) as typeof fetch);
+  const waiting = new Limits(state, hidden);
+  expect(await read(waiting)).toEqual(["claude|one@example.com|, signed_out", "codex|two@example.com|shop, slow_down"]);
+  later = 50 * 60_000;
+  await waiting.again();
+  expect(asked).toHaveLength(1);
+  // another hub, which does not answer, has not those accounts
+  later = 70 * 60_000;
+  await write("ovis/cliproxy.json", { url: "http://other", management_key: "hub-key" });
+  maker.mockImplementation((async () => { throw new Error("offline"); }) as unknown as typeof fetch);
+  expect(await read(waiting)).toEqual(["claude|one@example.com|, signed_out"]);
+  await write("ovis/cliproxy.json", { url: "http://hub", management_key: "hub-key" });
+  later = 0;
+
   maker.mockImplementation((async (url: string) => { asked.push(url); return new Response("", { status: 401 }); }) as unknown as typeof fetch);
+  asked = [];
   const limits = new Limits(state, hidden);
   await read(limits);
   later = 10 * 60_000;
   await read(limits);
   expect(asked).toEqual(["http://hub/v8/management/credentials"]);
+});
+
+there("leaves a maker alone also after an account was hidden, and gives nobody the numbers of somebody else", async () => {
+  for (const name of [".codex", "ovis/cliproxy.json"]) rmSync(join(home, name), { recursive: true, force: true });
+  await claude(".claude", "one", "one@example.com", "key-one");
+  maker.mockImplementation((async (url: string, { headers }: { headers: Record<string, string> }) => { asked.push(`${headers["authorization"]!.slice("Bearer ".length)} ${url}`); return answers(url); }) as typeof fetch);
+  const hidden = new Set<string>(), limits = new Limits(state, () => hidden), all = "claude|one@example.com|, session 0.25, week 0.6, week Fable 0.05";
+  answers = () => Response.json(USAGE);
+  expect(await read(limits)).toEqual([all]);
+  answers = () => new Response("", { status: 429, headers: { "retry-after": "3600" } });
+  later = 6 * 60_000;
+  expect(await read(limits)).toEqual([`${all}, slow_down`]);
+  hidden.add("claude:one");
+  later = 8 * 60_000;
+  expect(await read(limits)).toEqual([]);
+  hidden.clear();
+  later = 10 * 60_000;
+  await limits.again();
+  expect(asked).toHaveLength(2);
+  // the same address, and another account
+  answers = () => new Response("", { status: 500 });
+  await claude(".claude", "new", "one@example.com", "key-new");
+  later = 12 * 60_000;
+  expect(await read(limits)).toEqual(["claude|one@example.com|, down"]);
+  expect(asked.at(-1)).toStartWith("key-new ");
 });
 
 there("uses no key that was hidden while it was read, and the one that Codex has now", async () => {
