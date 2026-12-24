@@ -1,4 +1,4 @@
-import type { Change, Pane, Pc, Status, Tab, Workspace } from "../protocol/v1.ts";
+import type { Change, Find, Found as Place, Pane, Pc, Status, Tab, Workspace } from "../protocol/v1.ts";
 import type { Grid, Terminal } from "./terminal.ts";
 
 /**
@@ -64,6 +64,8 @@ export interface Runtime {
   change(change: Change, access?: AbortSignal): Promise<string | null>;
   /** Whether somebody looks at it who is not here, as far as the runtime tells. */
   watched(pane: string): Promise<boolean>;
+  /** Finds a text in all lines of a pane and brings it into view, where a viewer does not have them itself. */
+  find?(pane: string, asked: Find, access?: AbortSignal): Promise<Place>;
   /** Tells everybody on the runtime that the work which ended at `since` was read; false where it keeps no word of that. */
   seen(pane: string, since: number | null): Promise<boolean>;
 }
