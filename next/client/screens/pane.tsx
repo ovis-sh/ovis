@@ -15,7 +15,7 @@ import { More } from "../more.tsx";
 import icon from "../icon.png";
 import { Mark, StatusSign, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { linkTo, paneOf, panesOf, pcOf, waitingAfter, workspacesOf } from "../pcs.ts";
+import { isAway, linkTo, paneOf, panesOf, waitingAfter, whyNone, workspacesOf } from "../pcs.ts";
 import { PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
 import { settings } from "../settings.ts";
@@ -53,8 +53,8 @@ export function PaneScreen(props: ScreenProps) {
     return () => document.removeEventListener("visibilitychange", look);
   });
 
-  const elsewhere = waitingAfter(pcs, `${address}|${at["pane"]}`);
-  const waiting = elsewhere.length + (pane?.agent && pane.status === "blocked" ? 1 : 0);
+  const away = pc !== undefined && isAway(pcs, pc), elsewhere = waitingAfter(pcs, `${address}|${at["pane"]}`);
+  const waiting = elsewhere.length + (pane?.agent && pane.status === "blocked" && !away ? 1 : 0);
   // the open list and the foot of a wide window say it themselves
   const count = narrow && !covered ? elsewhere.length : 0;
   const workspace = pc && pane && workspacesOf(pc).find(({ panes }) => panes.includes(pane.id)), pull = workspace?.pull;
@@ -76,7 +76,7 @@ export function PaneScreen(props: ScreenProps) {
   const changes = useChanges(pc, narrow || pc?.watch ? undefined : pane, false), changed = changes && "files" in changes ? changes.files.length : 0;
   const other = FACES.find(({ face }) => face !== shown)!, faced = open.some(({ at }) => at === "face");
   const boxed = !narrow && open.length > 0 && loaded;
-  const strip = pc && pane && workspace && <Strip pc={pc} workspace={workspace} pane={pane} face={shown} read={read} />;
+  const strip = pc && pane && workspace && <Strip pc={pc} away={away} workspace={workspace} pane={pane} face={shown} read={read} />;
   const toOther = pc && pane && linkTo(pc, pane.id, other.face);
   useKey("face", toOther && !covered ? () => go(toOther, true) : undefined);
   // a device that may only watch is given no files
@@ -100,7 +100,7 @@ export function PaneScreen(props: ScreenProps) {
       <header className="flex-none border-b border-hair bg-chrome pt-safe">
         <div className="flex h-12.75 items-center gap-2 px-safe-3 wide:h-10.25">
           {narrow && !covered && <a className={`back ${TOOL}`} href={`${HOME}/`} aria-label={elsewhere.length ? t.backWaiting(elsewhere.length) : t.back}><Menu size={18} /></a>}
-          {narrow && covered && <><span className="grid size-11 flex-none place-items-center"><img className="rounded-sm" width={22} height={22} src={icon} alt="Ovis" /></span>{pc && <span className="min-w-0 flex-1 truncate font-semibold tracking-tight text-strong">{pcOf(pc)?.name}{workspace && <small className="ml-2 text-xs font-normal text-dim">{workspace.name}</small>}</span>}</>}
+          {narrow && covered && <><span className="grid size-11 flex-none place-items-center"><img className="rounded-sm" width={22} height={22} src={icon} alt="Ovis" /></span>{pc && <span className="min-w-0 flex-1 truncate font-semibold tracking-tight text-strong">{pc.name}{workspace && <small className="ml-2 text-xs font-normal text-dim">{workspace.name}</small>}</span>}</>}
           {narrow && !covered && pane && <Mark agent={pane.agent} />}
           <h1 className={narrow && !covered ? "min-w-0 flex-1 truncate font-semibold tracking-tight text-strong" : "sr-only"}>{pane?.title ?? "Ovis"}{narrow && workspace && <small className="ml-2 text-xs font-normal text-dim max-[600px]:hidden" aria-hidden>{workspace.name}</small>}</h1>
           {!narrow && <div className="min-w-0 flex-1">{strip}</div>}
@@ -119,21 +119,21 @@ export function PaneScreen(props: ScreenProps) {
       {pc && pane ? <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col"><Face key={`${address}|${pane.id}`} {...props} pc={pc} pane={pane} /></div>
         {boxed && <loaded.Boxes pc={pc} pane={pane} workspace={home} boxes={open} busy={busy} face={faced && <other.Face key={`${address}|${pane.id}`} {...props} pc={pc} pane={pane} />} />}
-      </div> : <p className="m-auto p-8 text-center text-dim">{pcs[0]!.seen === null ? t.connecting : t.gone}</p>}
+      </div> : <p className="m-auto p-8 text-center text-dim">{whyNone(pcs, pc)}</p>}
       {!narrow && pc && <footer className="flex h-7 flex-none items-center gap-3 border-t border-hair bg-chrome px-3 text-xs text-text">
-        <span className="flex min-w-0 items-center gap-1"><Monitor size={14} className="flex-none text-dim" /><b className="truncate font-medium">{pcOf(pc)?.name}</b>{workspace && <span className="truncate">› {workspace.name}</span>}</span>
+        <span className="flex min-w-0 items-center gap-1"><Monitor size={14} className="flex-none text-dim" /><b className="truncate font-medium">{pc.name}</b>{workspace && <span className="truncate">› {workspace.name}</span>}</span>
         {workspace?.branch && <span className="flex min-w-0 items-center gap-1"><GitBranch size={12} className="flex-none text-dim" /><span className="truncate" title={workspace.branch}>{workspace.branch}</span>
           {pull && <a href={pull.url} target="_blank" rel="noreferrer" className="rounded-sm px-1 hover:bg-hover"><PullMark pull={pull} /></a>}</span>}
         {settings.pcLoad && load && <load.PcLoad pc={pc} />}
         {waiting > 0 && <a className="ml-auto flex h-6 flex-none items-center gap-1 rounded-full bg-blocked-soft px-2 font-medium text-strong" href={elsewhere[0]} title={elsewhere[0] && t.nextWaiting}><CircleHelp size={12} className="text-blocked" />{t.needYou(waiting)}</a>}
-        <span className={`flex flex-none items-center gap-1 text-dim ${waiting ? "before:mr-2 before:h-3 before:w-px before:bg-hair" : "ml-auto"}`}><i className={`size-1.5 rounded-full ${pc.connection === "live" ? "bg-done" : "bg-notice"}`} />{pc.connection === "live" ? t.connected : pc.connection === "connecting" ? t.connecting : t.noConnection}</span>
+        <span className={`flex flex-none items-center gap-1 text-dim ${waiting ? "before:mr-2 before:h-3 before:w-px before:bg-hair" : "ml-auto"}`}><i className={`size-1.5 rounded-full ${pc.connection === "live" ? "bg-done" : "bg-notice"}`} />{t.connection[pc.connection]}</span>
       </footer>}
     </main>
   );
 }
 
 /** What is open in the pane's workspace, one tap apart. Until the PC tells of its tabs, each pane is one. */
-function Strip({ pc, workspace, pane, face, read }: { pc: PcView; workspace: Workspace; pane: Pane; face: string; read: ScreenProps["read"] }) {
+function Strip({ pc, away, workspace, pane, face, read }: { pc: PcView; away: boolean; workspace: Workspace; pane: Pane; face: string; read: ScreenProps["read"] }) {
   const seen = useSyncExternalStore(read.subscribe, read.panes);
   const here = useRef<HTMLAnchorElement>(null);
   useEffect(() => { here.current?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [pane.id]);
@@ -142,7 +142,7 @@ function Strip({ pc, workspace, pane, face, read }: { pc: PcView; workspace: Wor
       {panesOf(pc, workspace).map((other) => (
         <a key={other.id} ref={other === pane ? here : undefined} href={linkTo(pc, other.id, face)} data-replace aria-current={other === pane ? "page" : undefined}
           className="flex h-11 max-w-56 flex-none items-center gap-1 px-2 text-sm text-dim aria-[current]:bg-tab aria-[current]:font-semibold aria-[current]:text-strong wide:h-7.25 wide:min-w-30 wide:gap-1.5 wide:rounded-sm wide:border wide:border-transparent wide:tracking-tight wide:hover:bg-row-hover wide:aria-[current]:border-hair-strong wide:aria-[current]:shadow-edge">
-          {other.agent && <span className="grid flex-none place-items-center empty:hidden wide:order-last wide:ml-auto"><StatusSign status={isRead(seen, `${pc.address}|${other.id}`, other) ? "idle" : other.status} failed={other.failed} background={other.background} /></span>}
+          {other.agent && !away && <span className="grid flex-none place-items-center empty:hidden wide:order-last wide:ml-auto"><StatusSign status={isRead(seen, `${pc.address}|${other.id}`, other) ? "idle" : other.status} failed={other.failed} background={other.background} /></span>}
           <Mark agent={other.agent} size={14} /><span className="truncate">{other.title}</span>
         </a>
       ))}

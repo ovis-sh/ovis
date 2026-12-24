@@ -15,7 +15,7 @@ export const canAlert = (): boolean => SERVED && "Notification" in window && "Pu
 const TAKES_BACK = "userAgentData" in navigator;
 
 /** What to be told of. Who had them off in the old client and turns them on here gets the usual ones. */
-const WISHES: AlertDevice["wishes"] = settings.alerts ? { questions: settings.alerts.question || settings.alerts.permission, finished: settings.alerts.done, failed: settings.alerts.error } : { questions: true, finished: "long", failed: true };
+const WISHES: AlertDevice["wishes"] = { off: settings.silentPcs, ...settings.alerts ? { questions: settings.alerts.question || settings.alerts.permission, finished: settings.alerts.done, failed: settings.alerts.error } : { questions: true, finished: "long", failed: true } };
 
 /** What the PC was told, for the worker, in the cache it has: a browser may give the device a new address while no page is open. */
 const kept = (): Promise<Cache> => caches.open("ovis-next");

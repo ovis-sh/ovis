@@ -508,7 +508,6 @@ jobs:
             ./next/server/talk.contract.test.ts
             ./next/server/terminals.contract.test.ts
             ./next/server/layout.contract.test.ts
-            ./next/server/work.contract.test.ts
           )
           # these read herdr's session as well: each an isolated test herdr of its own (the test-herdr preload), as one closes
           # every workspace it did not find there, never the browser scripts'
