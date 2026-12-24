@@ -24,7 +24,7 @@ export const proxyReadNeedsDrive = (path: string): boolean => REFUSED_AT_HUB.tes
 const readNeedsDrive = (path: string): boolean => REFUSED_AT_ADMISSION.test(path) || DRIVE_STARTS.test(path);
 
 /** What a watching device reads of the new Ovis (next/): what is open, what is said there, what is left of the accounts, what the PC has to do, and its own alerts. The files, and whatever comes next, need a driving one. */
-const NEXT_WATCHED = /^\/v1\/(?:(?:events|limits|load|alerts|here)$|panes\/[^/]+\/(?:chat(?:\/|$)|terminal$))/;
+const NEXT_WATCHED = /^\/v1\/(?:(?:events|limits|load|alerts|here|counts)$|panes\/[^/]+\/(?:chat(?:\/|$)|terminal$))/;
 
 export interface PermissionRefusal {
   route: "watch-refusal" | "drive-refusal" | "owner-refusal" | "open-refusal";
@@ -112,7 +112,7 @@ export class PermissionManager {
     const mutating = mutatingMethod(method);
     const path = target.kind === "machines" ? target.path : pathname.startsWith("/api/") ? pathname.slice(5) : "";
     // Watchers may change their own alert preferences and report connection metadata.
-    const ownPreferences = pathname === "/api/auth" || pathname === "/api/push/subscribe" || pathname === "/api/push/status" || pathname === "/api/connection-diagnostics" || pathname === "/v1/alerts" || pathname === "/v1/here";
+    const ownPreferences = pathname === "/api/auth" || pathname === "/api/push/subscribe" || pathname === "/api/push/status" || pathname === "/api/connection-diagnostics" || pathname === "/v1/alerts" || pathname === "/v1/here" || pathname === "/v1/counts";
     const ownLink = facts.provisional && method === "POST" && pathname === "/api/account/link";
     if (this.readOnly && (readNeedsDrive(path) || pathname.startsWith("/v1/") && !NEXT_WATCHED.test(pathname) || mutating && !ownPreferences && !ownLink)) {
       return { route: "watch-refusal", code: "read_only", message: "this device can only watch" };

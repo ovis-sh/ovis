@@ -480,14 +480,14 @@ export type Alert = z.infer<typeof Alert>;
 
 /**
  * POST /v1/counts, what a page tells for the anonymous counts, by the names in counted.ts: what was used and shown there
- * since it told last, that it was `opened` or looked at again, that the notice of the counts stood on it (`seen`), or that
- * somebody turned them off. Each request that is counted says with `x-ovis-screen` where it comes from: the kind of screen
- * as today's client names it, and `narrow` or `wide`, a window of at most 640 pixels or a wider one; without it nothing of it is.
- * `untold`: nothing is counted yet, as nobody was shown the notice.
+ * since it told last; that it was `opened` or looked at again, on which kind of screen, as today's client names it; that the
+ * notice of the counts was `seen` on it, by the number of its words; or that somebody turned them `off`. A device that may
+ * only watch tells only the second. Every request that is counted says with `x-ovis-screen` from how wide a window it
+ * comes, `narrow` (640 pixels at most) or `wide`; without it nothing of it is. `untold`: nothing is counted yet, as nobody was shown the notice.
  *
  * POST /v1/alerts/opened, without a body: somebody tapped an alert.
  */
-export const Told = z.object({ opened: z.optional(z.literal(true)), used: z.optional(z.array(z.string()).check(z.maxLength(100))), shown: z.optional(z.array(z.string()).check(z.maxLength(100))), notice: z.optional(z.enum(["seen", "off"])) });
+export const Told = z.object({ opened: z.optional(z.string()), used: z.optional(z.array(z.string()).check(z.maxLength(100))), shown: z.optional(z.array(z.string()).check(z.maxLength(100))), seen: z.optional(z.number()), off: z.optional(z.literal(true)) });
 export type Told = z.infer<typeof Told>;
 export const Counting = z.object({ untold: z.boolean() });
 export type Counting = z.infer<typeof Counting>;
