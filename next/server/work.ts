@@ -2,6 +2,7 @@ import { readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve, sep } from "node:path";
 import { locate } from "../agents/homes.ts";
+import type { Agent } from "../agents/agent.ts";
 import { AGENTS, agentOf } from "../agents/index.ts";
 import { type Agents, type Change, Conversation, type Conversations, type Start } from "../protocol/v1.ts";
 import { Refusal } from "./ask.ts";
@@ -89,17 +90,22 @@ async function isHeld(shell: number): Promise<boolean> {
   return (await Promise.all(children.split(" ").filter(Boolean).map(async (pid) => await group(pid) === job && ([own, null].includes(await input(pid)) || await asks(pid))))).includes(true);
 }
 
-function argvOf({ agent, resume }: Start): string[] {
-  const argv = agentOf(agent)?.start?.(resume ? { resume } : {});
-  if (!argv) throw new Error(`Nobody knows how to start ${agent}`);
-  return argv;
+export function argvOf({ agent: id, resume, model, permission, effort }: Start): string[] {
+  const agent = agentOf(id), argv = agent?.start?.({ ...resume && { resume }, ...model && { model } });
+  if (!argv) throw new Error(`Nobody knows how to start ${id}`);
+  const words = (known: Agent["efforts"] = {}, chosen: string | undefined): readonly string[] => {
+    if (chosen === undefined) return [];
+    if (!Object.hasOwn(known, chosen)) throw new Error(`${agent!.name} cannot be started with ${chosen}`);
+    return known[chosen]!;
+  };
+  return [argv[0]!, ...words(agent!.permissions, permission), ...words(agent!.efforts, effort), ...argv.slice(1)];
 }
 
-/** A command as somebody types it into this shell. No word after the first has anything in it a shell reads: the protocol lets no other `resume` in. */
+/** A command as somebody types it into this shell. The protocol lets no word in that has anything a shell reads, but for the `[1m]` of a model, which is a pattern to some. */
 function typed(shell: string, path: string, rest: readonly string[]): string {
   const program = /^[\w./+@-]+$/.test(path) ? path : /^cmd\b/i.test(shell) ? `"${path}"` : /^(?:pwsh|powershell)\b/i.test(shell) ? `& '${path.replaceAll("'", "''")}'`
     : /^nu\b/i.test(shell) ? `^"${path.replace(/["\\]/g, "\\$&")}"` : `'${path.replaceAll("'", "'\\''")}'`;
-  return [program, ...rest].join(" ");
+  return [program, ...rest.map((word) => word.includes("[") && !/^cmd\b/i.test(shell) ? `'${word}'` : word)].join(" ");
 }
 
 let known: { at: number; places: Promise<Map<string, string>> } | null = null;
@@ -114,7 +120,7 @@ function places(): Promise<Map<string, string>> {
 export async function installed(runtime: Runtime): Promise<Agents> {
   if (runtime.elsewhere) return { agents: [] };
   const here = await places();
-  return { agents: AGENTS.filter((agent) => agent.start && here.has(agent.start({})[0]!)).map(({ id, name }) => ({ id, name })) };
+  return { takes: true, agents: AGENTS.filter((agent) => agent.start && here.has(agent.start({})[0]!)).map(({ id, name, permissions, efforts }) => ({ id, name, ...permissions && { permissions: Object.keys(permissions) }, ...efforts && { efforts: Object.keys(efforts) } })) };
 }
 
 async function find(): Promise<Map<string, string>> {

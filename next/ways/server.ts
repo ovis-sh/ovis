@@ -144,7 +144,7 @@ export class ScriptedPc {
     }
     // as the host: such a device reads the chats, and says for itself that somebody is here and where its alerts go
     if (this.watch && !/^\/v1\/(?:panes\/[^/]+\/chat|here$|alerts$)/.test(path)) { this.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
-    if (path === "/v1/agents") return Response.json({ agents: this.agents } satisfies Agents);
+    if (path === "/v1/agents") return Response.json({ takes: true, agents: this.agents } satisfies Agents);
     if (path === "/v1/conversations") return Response.json({ conversations: this.earlier.get(query.get("folder")!) ?? [] } satisfies Conversations);
     if (path === "/v1/layout") {
       if (this.delayMs) await Bun.sleep(this.delayMs);
@@ -242,7 +242,9 @@ export class ScriptedPc {
     const before = change.do === "new_tab" ? this.entities.get(`workspace:${change.workspace}`) as Workspace : null, folder = change.folder ?? before?.folder ?? "";
     const agent = this.agents.find((one) => one.id === change.start?.agent) ?? null, tab = { kind: "tab" as const, id: `${id}-tab`, name: null, shape: { pane: id }, alone: null };
     const home: Workspace = before ? { ...before, panes: [...before.panes, id], tabs: [...before.tabs, tab.id] } : { kind: "workspace", id: `${id}-home`, name: folder.split("/").at(-1)!, folder, panes: [id], tabs: [tab.id] };
-    this.put({ kind: "pane", id, agent, status: "idle", title: agent?.name ?? "sh", folder }, tab, home, before ? pc : { ...pc, workspaces: [...pc.workspaces, home.id] });
+    // herdr tells of the terminal before it knows what runs in it
+    if (agent) setTimeout(() => { if (this.entities.has(`pane:${id}`)) this.put({ kind: "pane", id, agent, status: "idle", title: agent.name, folder }); }, 200);
+    this.put({ kind: "pane", id, agent: null, status: "idle", title: "sh", folder }, tab, home, before ? pc : { ...pc, workspaces: [...pc.workspaces, home.id] });
     return Response.json({ pane: id } satisfies Changed);
   }
 

@@ -1,4 +1,4 @@
-import type { Agent } from "../agent.ts";
+import { type Agent, option } from "../agent.ts";
 import { aside } from "./aside.ts";
 import { commands } from "./commands.ts";
 import { models, runs as ran } from "./models.ts";
@@ -16,5 +16,6 @@ function runs([program = "", ...rest]: readonly string[]): boolean {
 export const omo: Agent = {
   id: "omo", name: "OmO", builtOn: { id: "pi", runs },
   start: ({ model, resume }) => ["omo", ...model ? ["--model", model] : [], ...resume ? ["--session-id", resume] : []],
+  permissions: option("--permission-preset", "ask", "read-only", "auto", "accept-edits", "workspace", "full-access"),
   question, press, input, commands, queueKey: "alt+enter", topic, aside, records, models, runs: ran,
 };

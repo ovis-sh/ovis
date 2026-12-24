@@ -1,4 +1,5 @@
 import { type RefObject, useCallback, useLayoutEffect, useRef, useState } from "react";
+import { offBy } from "../moves.ts";
 
 /** So near the end, a reader is at the end and stays there. */
 const NEAR = 32;
@@ -37,21 +38,21 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     const end = box.scrollTop > -NEAR;
     left.current = null;
     setAtEnd(end);
-    const edge = box.getBoundingClientRect().top, row = end ? undefined : firstBelow(rows.children, edge), top = row?.getBoundingClientRect().top ?? 0;
+    const edge = box.getBoundingClientRect().top, row = end ? undefined : firstBelow(rows.children, edge), top = row ? topOf(row) : 0;
     held.current = row ? { row, top, at: box.scrollTop, last: lastOf(box) } : null;
     const id = row instanceof HTMLElement ? row.dataset["id"] : undefined;
-    if (key !== null) if (id) places.set(key, { row: id, below: top - edge }); else places.delete(key);
+    if (key !== null) if (id) places.set(key, { row: id, below: top - topOf(box) }); else places.delete(key);
   }, [scroller, content, key, setAtEnd]);
 
   const stand = useCallback(({ row: id, below }: { row: string; below: number }): boolean => {
     const box = scroller.current, row = Array.from(content.current?.children ?? []).find((one) => (one as HTMLElement).dataset["id"] === id);
     if (!box || !row) return false;
     // what was open in it when it was left may not be any more
-    const at = row.getBoundingClientRect(), top = box.getBoundingClientRect().top + Math.max(below, NEAR - at.height);
-    box.scrollTop += at.top - top;
+    const top = topOf(box) + Math.max(below, NEAR - row.getBoundingClientRect().height);
+    box.scrollTop += topOf(row) - top;
     const end = box.scrollTop > -NEAR;
     // at the beginning of the chat it does not get so far down
-    held.current = end ? null : { row, top: row.getBoundingClientRect().top, at: box.scrollTop, last: lastOf(box) };
+    held.current = end ? null : { row, top: topOf(row), at: box.scrollTop, last: lastOf(box) };
     setAtEnd(end);
     return true;
   }, [scroller, content, setAtEnd]);
@@ -76,7 +77,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     // rows are taken for higher than they are until they come near. Where they turn out lower there can be less to scroll
     // than up to here, and the browser goes back to where that ends: nobody scrolled so far, but for a bounce past the end
     const end = lastOf(box), to = box.scrollTop, taken = to <= end + 1 ? Math.max(0, to - Math.max(at, last)) : 0;
-    const scrolled = to - at - taken, wanted = top - scrolled, moved = row.getBoundingClientRect().top - wanted;
+    const scrolled = to - at - taken, wanted = top - scrolled, moved = topOf(row) - wanted;
     if (Math.abs(moved) < 2 && taken === 0) return Math.abs(scrolled) >= 1;
     if (Math.abs(moved) >= 2) box.scrollTop += moved;
     // the wanted place and not the one it got: WebKit scrolls by whole pixels, and what it drops would add up. And what
@@ -122,7 +123,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   }, [key, stand, toEnd]);
   const toRow = useCallback((row: string): boolean => {
     if (!stand({ row, below: UPPER })) return false;
-    if (key !== null && held.current) places.set(key, { row, below: held.current.top - scroller.current!.getBoundingClientRect().top });
+    if (key !== null && held.current) places.set(key, { row, below: held.current.top - topOf(scroller.current!) });
     return true;
   }, [scroller, key, stand]);
   const onPress = useCallback((target: Element): void => {
@@ -131,6 +132,9 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   }, [scroller]);
   return { atEnd, onScroll, toEnd, settle, onPress, toRow };
 }
+
+/** Where a row stands in the window, also while its pane is on its way there. */
+const topOf = (row: Element): number => row.getBoundingClientRect().top - offBy(row);
 
 /** How far back the box can be scrolled now. */
 const lastOf = (box: HTMLElement): number => box.clientHeight - box.scrollHeight;
