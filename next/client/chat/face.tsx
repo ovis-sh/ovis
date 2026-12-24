@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
-import { addressOf } from "../box/files.ts";
+import { addressOf, linkToFile } from "../box/files.ts";
 import { Card } from "../card.tsx";
 import type { Sent } from "../outbox.ts";
 import { linkTo, questionIn } from "../pcs.ts";
@@ -17,7 +17,7 @@ export function Chat({ pc, pane, outbox, drafts }: FaceProps) {
   const all = useSyncExternalStore(outbox.subscribe, outbox.items);
   const sent = useMemo(() => all.filter((item) => item.address === address && item.pane === pane.id), [all, address, pane.id]);
   const question = questionIn(pc, pane.id);
-  const box = useCallback((named: string): string => addressOf(pc, pane.id, named), [address, pane.id]);
+  const box = useCallback((named: string, whole?: boolean): string => (whole ? linkToFile : addressOf)(pc, pane.id, named), [address, pane.id]);
   const act = useMemo((): Acts => ({
     forget: ({ request }) => outbox.forget(request),
     again: ({ request, what }) => { outbox.forget(request); outbox.send(address, pane.id, what.kind === "message" && reader.view() ? { ...what, ...reader.end() } : what); },

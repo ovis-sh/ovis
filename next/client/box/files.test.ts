@@ -1,5 +1,6 @@
 import { afterEach, expect, it, spyOn } from "bun:test";
-import { folderOf, placed, read } from "./files.ts";
+import type { PcView } from "../pc.ts";
+import { addressOf, folderOf, linkToFile, nameOf, placed, read } from "./files.ts";
 
 const asked = spyOn(globalThis, "fetch");
 afterEach(() => { asked.mockReset(); });
@@ -12,6 +13,13 @@ it("tells a file from the line in it", () => {
 
 it("tells the folder of a file, also of one that stands at the root", () => {
   expect(["/README.md", "/a/b.ts", "a.ts", "C:\\a.ts", "C:\\x\\a.ts"].map(folderOf)).toEqual(["/", "/a", "", "C:", "C:\\x"]);
+});
+
+it("shows the chat whatever a file in it is called", () => {
+  const pc = { address: "" } as PcView;
+  expect(addressOf(pc, "p", "a/bad\uD800.ts")).toBe(`/next/pane/p/file/${encodeURIComponent("a/bad\uFFFD.ts")}`);
+  expect(placed(decodeURIComponent(linkToFile(pc, "p", "report:12").split("/").at(-1)!)).path).toBe("report:12");
+  expect(nameOf(`${"/".repeat(100_000)}a.ts`)).toBe("a.ts");
 });
 
 it("lets nobody edit a text whose lines end in more than one way, as saving it would change them all, and keeps the mark at its start", async () => {
