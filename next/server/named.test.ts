@@ -23,4 +23,12 @@ it("finds the files somebody means, in a repository without what it ignores, and
   expect(await named.find(folder, "")).toEqual([]);
   expect(await named.find(folder, "nothing like it")).toEqual([]);
   expect(await named.find(join(home, "gone"), "a")).toEqual([]);
+  // of a folder that Git ignores, what is in it
+  expect(await named.find(join(folder, "node_modules"), "index")).toEqual(["orders/index.js"]);
+  expect([await named.find(folder, "ignore"), await named.find(folder, "ignore", { plain: true }), await named.find(folder, "orders", { most: 1 })]).toEqual([[".gitignore"], [], ["src/orders.ts"]]);
+  // where keys are nobody looks, and a new file is found once the old list is forgotten
+  write(".ssh/id_rsa", "shop/next.md");
+  expect([await plain.find(home, "id_rsa"), await named.find(folder, "next.md")]).toEqual([[], []]);
+  named.forget();
+  expect(await named.find(folder, "next.md")).toEqual(["next.md"]);
 });

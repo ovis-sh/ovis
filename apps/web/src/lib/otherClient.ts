@@ -12,3 +12,8 @@ export function cameFromNext(kept: () => Pick<Storage, "getItem" | "setItem"> = 
     return last === "next";
   } catch { return false; }
 }
+
+/** The hosted shell and the phone apps lead from one to the other by themselves (nextShell.ts): that is no change of anybody's. */
+export function nobodyChanged(): void {
+  try { sessionStorage.removeItem(LAST); } catch { /* nothing was kept */ }
+}

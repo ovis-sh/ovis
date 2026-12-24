@@ -3,7 +3,7 @@ import type { Sent } from "../outbox.ts";
 
 /** What stands in the chat, from top to bottom: an entry, a stretch of work folded to one line, what can be done with an answer, or something sent from here. */
 export type Row =
-  | { kind: "entry"; id: string; entry: Exclude<Entry, { type: "tool" | "thinking" }> }
+  | { kind: "entry"; id: string; entry: Exclude<Entry, { type: "tool" | "thinking" }>; /** A word from outside, by another session or a task, with which a turn begins. */ begins?: boolean }
   | { kind: "work"; id: string; entries: Extract<Entry, { type: "tool" | "thinking" }>[]; /** How long the whole turn took, with its last stretch. */ took: number | null }
   | { kind: "foot"; id: string; text: string; at: number | null }
   | { kind: "sent"; id: string; sent: Sent };
@@ -15,10 +15,10 @@ export type Row =
 export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resting, thinking }: { resting: boolean; thinking: boolean }): Row[] {
   const answers = sent.filter(({ what }) => what.kind === "answer").sort((a, b) => askedAt(a) - askedAt(b));
   const rows: Row[] = [];
-  let turn: Entry[] = [], work: Extract<Row, { kind: "work" }> | undefined;
+  let turn: Entry[] = [], since: number | null = null, work: Extract<Row, { kind: "work" }> | undefined;
   const over = (): void => {
-    const { id, at } = turn[0] ?? {}, end = turn.at(-1)?.at;
-    if (work && at && end && end > at) work.took = end - at;
+    const { id, at } = turn[0] ?? {}, end = turn.at(-1)?.at, start = since ?? at;
+    if (work && start && end && end > start) work.took = end - start;
     const said = turn.flatMap((entry) => entry.type === "text" && !entry.update ? [entry.text] : []);
     if (said.length > 0) rows.push({ kind: "foot", id: `foot:${id}`, text: said.join("\n\n"), at: at ?? null });
     turn = [];
@@ -26,9 +26,10 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   };
   for (const entry of entries) {
     while (answers[0] && entry.at !== null && askedAt(answers[0]) < entry.at) rows.push(row(answers.shift()!));
-    if (isPersons(entry)) over(); else turn.push(entry);
+    const begins = entry.type === "note" && (entry.of === "session" || entry.of === "task") && (turn.length === 0 || turn.at(-1)!.type === "text");
+    if (isPersons(entry) || begins) { over(); since = entry.at; } else turn.push(entry);
     const last = rows.at(-1);
-    if (entry.type !== "tool" && entry.type !== "thinking") rows.push({ kind: "entry", id: entry.id, entry });
+    if (entry.type !== "tool" && entry.type !== "thinking") rows.push({ kind: "entry", id: entry.id, entry, begins });
     else if (entry.type === "thinking" && !thinking) continue;
     else if (last?.kind === "work") last.entries.push(entry);
     else rows.push(work = { kind: "work", id: entry.id, entries: [entry], took: null });

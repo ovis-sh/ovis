@@ -1,6 +1,6 @@
 import type { Agent, Picture, Records, Stretch } from "../agents/agent.ts";
 import { agentOf } from "../agents/index.ts";
-import type { Chat, Runs } from "../protocol/v1.ts";
+import type { Chat, Detail, Runs } from "../protocol/v1.ts";
 import { belongs, holds } from "./belongs.ts";
 import type { Runtime } from "./runtime.ts";
 
@@ -86,7 +86,7 @@ export class Chats {
   }
 
   /** All of one entry; null where the pane is in another conversation by now. */
-  async detail(pane: string, conversation: string, entry: string): Promise<string | null> {
+  async detail(pane: string, conversation: string, entry: string): Promise<Detail | null> {
     const { chat } = await this.find(pane);
     return chat?.conversation === conversation ? await chat.records.detail(chat.record, entry) : null;
   }
@@ -115,7 +115,7 @@ export class Chats {
     const found = new Set<string>();
     for (const entry of (await chat.records.read(chat.record))!.entries) {
       if (entry.type !== "tool" || entry.ok !== null) continue;
-      const all = await chat.records.detail(chat.record, entry.id);
+      const all = givenOf((await chat.records.detail(chat.record, entry.id))?.given ?? {});
       if (all && holds(all, part)) found.add(all);
     }
     return found.size === 1 ? [...found][0]! : null;
@@ -132,6 +132,10 @@ export class Chats {
     } catch { return []; /* one that cannot be read is nobody's */ }
   }
 }
+
+/** Everything a tool was given, its texts as they are and not as JSON has them. */
+const givenOf = (input: Detail["given"]): string => Object.entries(input).map(([key, value]) =>
+  typeof value !== "string" ? `${key}: ${JSON.stringify(value, null, 1)}` : value.includes("\n") ? `${key}:\n${value}` : `${key}: ${value}`).join("\n");
 
 const programOf = (agent: Agent | null | undefined, pid: number | undefined): string | undefined => agent && pid !== undefined ? Bun.hash(`${agent.id} ${pid}`).toString(36) : undefined;
 
