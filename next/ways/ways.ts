@@ -1972,6 +1972,13 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next/pane/pay/file/README.md");
     await see(box.getByText("The end of it."));
     await see(box.getByText('<div title="open>'));
+    file('Run `ovis` add <name>, it gives a Promise<void>.\n\n<a href="https://x.example">\n\nSee [the docs](docs/a.md). <img src="https://x.example/py.svg" width="16" alt="Python">\n\nNever put\n<script> tags there.\n\nThe last of it.\n');
+    await open("/next/pane/pay/file/README.md");
+    await see(box.getByText("add <name>, it gives a Promise<void>."));
+    await see(box.getByText("The last of it."));
+    ok((await box.getByRole("link", { name: "the docs" }).getAttribute("href"))!.includes("/file/"));
+    ok((await box.getByRole("link", { name: "Python" }).boundingBox())!.width > 40);
+    deepEqual(away, []);
     // in a chat they are what the words are about
     pc.chats.set("pay", talk({ type: "text", text: "Put <b>it</b> in\n\n<details>\n\nthere" }));
     await open("/next/pane/pay");

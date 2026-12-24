@@ -2,6 +2,7 @@ import { Copy, Download, Ellipsis, ExternalLink, FileText, Link, Pencil, WrapTex
 import { useCallback, useEffect, useRef, useState } from "react";
 import { copy } from "../copy.ts";
 import { asWritten, BoxAddress, Html, Markdown, PictureAddress } from "../chat/markdown.tsx";
+import { Awaited } from "../awaited.tsx";
 import { keep, kept } from "../kept.ts";
 import { later } from "../later.ts";
 import { type Choice, More } from "../more.tsx";
@@ -116,7 +117,7 @@ function TextFile({ opened, line, onEdit, ...given }: Given & { opened: Text; li
     {opened.editable && <button type="button" className={TOOL} aria-label={t.edit} title={t.edit} onClick={onEdit}><Pencil size={16} /></button>}
     <Tools pane={pane} path={path} whole={whole} choices={[...read ? [] : [{ icon: WrapText, label: wrap ? t.noWrap : t.wrap, act: () => setWrap(!wrap) }], { icon: Copy, label: t.copyAll, act: () => void copy(opened.text) }]} />
   </>}>
-    {read ? <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain"><article className="says mx-auto max-w-184 px-safe-4 py-4"><BoxAddress.Provider value={from}><PictureAddress.Provider value={picture}><Html.Provider value={html?.withHtml ?? asWritten}>{(!tagged || html || failed) && <Markdown text={opened.text} />}</Html.Provider></PictureAddress.Provider></BoxAddress.Provider></article></div>
+    {read ? <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain"><article className="says mx-auto max-w-184 px-safe-4 py-4"><BoxAddress.Provider value={from}><PictureAddress.Provider value={picture}><Html.Provider value={html?.withHtml ?? asWritten}>{!tagged || html || failed ? <Markdown text={opened.text} /> : <Awaited part={useHtml} />}</Html.Provider></PictureAddress.Provider></BoxAddress.Provider></article></div>
       : <Source path={path} text={opened.text} wrap={wrap} line={line} />}
   </Frame>;
 }
