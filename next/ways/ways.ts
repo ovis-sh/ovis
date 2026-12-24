@@ -1419,9 +1419,11 @@ export const WAYS: Ways = {
     await until(async () => (await working()).join() === ["재시도 테스트", "환불 단추 만들기", "--retry 옵션"].join());
     // out through the menu the pointer has left the agents as well
     await order("Priority").click();
-    await see(page.getByRole("menuitem", { name: "Name", exact: true }).first());
+    const entry = page.getByRole("menuitem", { name: "Grouped by workspace" });
+    await entry.hover();
     await page.mouse.move(900, 400);
     await page.keyboard.press("Escape");
+    await gone(entry);
     await page.mouse.move(900, 420);
     pc.change("retry", { status: "blocked" });
     await until(async () => (await names()).indexOf("재시도 테스트") < 2);
