@@ -1,4 +1,5 @@
 import type { Agent } from "../agent.ts";
+import { asks } from "./asks.ts";
 import { commands } from "./commands.ts";
 import { models, runs } from "./models.ts";
 import { records } from "./records.ts";
@@ -13,5 +14,5 @@ export function topic(title: string): string | null | undefined {
 export const pi: Agent = {
   id: "pi", name: "Pi",
   start: ({ model, resume }) => ["pi", ...model ? ["--model", model] : [], ...resume ? ["--session", resume] : []],
-  question, press, input, commands, queueKey: "alt+enter", topic, records, models, runs,
+  asks, question, press, input, commands, queueKey: "alt+enter", topic, records, models, runs,
 };

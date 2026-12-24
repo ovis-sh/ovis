@@ -14,7 +14,7 @@ import { Note } from "./note.tsx";
 import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
-import { besideOf, canBegin, inNeed, lastLooked, linkTo, ownOf, paneOf, Pcs, seenWith, waitingAfter, workspacesOf } from "./pcs.ts";
+import { besideOf, canBegin, inNeed, lastLooked, linkTo, ownOf, paneOf, Pcs, seenWith, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { BoxScreen } from "./screens/box.tsx";
 import { List, useListMenu } from "./screens/list.tsx";
@@ -26,6 +26,7 @@ import { followTheme, settings } from "./settings.ts";
 import { FIRST_HERE, HOME, pcIn, screenAt, SERVED, shows, unlock } from "./way.ts";
 import { language, t } from "./words.ts";
 import { worker } from "./worker.ts";
+import { say } from "./writing.ts";
 import { view } from "./workspaces.ts";
 import "./style.css";
 
@@ -50,9 +51,20 @@ const useSheet = later(() => import("./sheet.tsx"));
 /** The last screen beside the list, on this device: what a phone shows behind its list. */
 const LAST = "ovis:next-last";
 
-/** Whoever ends a terminal by their own hand has pressed this last. */
-let ended = false;
-window.addEventListener("keydown", ({ key, ctrlKey }) => { ended = key === "Enter" || (ctrlKey && key.toLowerCase() === "d"); }, true);
+/**
+ * The Enter or Ctrl+D somebody pressed last in a terminal or the line for messages: whoever ends a pane by their own hand
+ * did it with that, a moment ago. They may press it once more, or hold it, until they see that it has led on: that was
+ * meant for the pane that ended, and would end the next one too.
+ */
+let ended: { at: number; box: Element } | undefined, pressed = 0, led = -Infinity;
+const ENDS_MS = 3_000, SEEN_MS = 500;
+window.addEventListener("keydown", (event) => {
+  const { target, timeStamp, keyCode } = event;
+  if (!event.repeat) pressed = timeStamp;
+  if (pressed < led + SEEN_MS) { event.preventDefault(); return event.stopImmediatePropagation(); }
+  // by its number, as the terminal takes it: with Hangul or Cyrillic that key has another letter
+  ended = (keyCode === 13 || (event.ctrlKey && keyCode === 68)) && target instanceof Element && target.matches(".terminal textarea, .composer [role=combobox]") ? { at: timeStamp, box: target } : undefined;
+}, true);
 
 function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pick<ScreenProps, "outbox" | "drafts" | "read">) {
   const views = useSyncExternalStore(all.subscribe, all.views);
@@ -79,7 +91,11 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
     const beside = besideOf(gone.pc, pc!, gone.pane), next = beside === undefined ? "/" : linkTo(pc!, beside).slice(HOME.length);
     // under the list of a phone it is only another one that waits there
     if (!here || beside === undefined) remember(LAST, beside === undefined ? null : next);
-    if (here) go(HOME + next, true, !(ended && document.activeElement?.closest(".terminal, .composer"))); else again((n) => n + 1);
+    stood.current = undefined;
+    if (!here) return again((n) => n + 1);
+    const mine = ended !== undefined && ended.box === document.activeElement && performance.now() - ended.at < ENDS_MS;
+    if (mine) led = performance.now();
+    go(HOME + next, true, !mine);
   });
   useEffect(() => { if (here && !gone) remember(LAST, path); });
   const at = shown?.at ?? {}, given = { pcs, at, path: shown?.path ?? "", outbox, drafts, read, covered: !here };
@@ -88,6 +104,15 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   useEffect(() => { const timer = setTimeout(() => setReady(true), 1_000); return () => clearTimeout(timer); }, []);
   const address = at["pc"] ?? "", chosen = at["pane"] === undefined ? undefined : `${address}|${at["pane"]}`;
   useEffect(() => { if (here && chosen !== undefined) view(chosen); });
+  // today's Ovis and its alerts have herdr's own id of a pane that went to another workspace: the address is made that of the pane. Once it has shown a pane it is that one's, also when that is closed
+  const [had] = useState(() => new Set<string>()), of = pcs.find((pc) => pc.address === address), asked = here && of && at["pane"];
+  useLayoutEffect(() => {
+    if (!asked || !chosen) return;
+    const told = toldBy(of, asked);
+    if (paneOf(of, asked)) had.add(chosen);
+    // what was kept from an earlier visit may know another one by that id
+    else if (told && of.connection === "live" && !had.has(chosen)) go(HOME + path.replace(/\/pane\/[^/]+/, `/pane/${encodeURIComponent(told)}`), true);
+  });
   const looked = here && chosen, waiting = waitingAfter(pcs, looked)[0];
   useEffect(() => { news.look(looked); });
   useKey("waiting", waiting === undefined ? undefined : () => go(waiting));
@@ -182,8 +207,8 @@ async function start(): Promise<void> {
     const now = pcs.filter(({ connection }) => connection === "live").map(({ address }) => `${address}|`).join();
     if (now !== live) { live = now; outbox.wake(); fetchChat(); }
     const waiting = inNeed(pcs);
-    // today's Ovis asks who this is, and leads back here
-    if (FIRST_HERE && ownOf(pcs).connection === "signed_out") unlock();
+    // today's Ovis asks who this is, and leads back here. Whoever hands in the way sees to it themselves
+    if (FIRST_HERE && SERVED && ownOf(pcs).connection === "signed_out") unlock();
     document.title = waiting > 0 ? `(${waiting}) Ovis` : "Ovis";
     // the icon of the installed app says the same. Other windows write it too: one that has no list yet does not
     if (waiting !== onIcon && (now || onIcon !== undefined)) {
@@ -192,7 +217,7 @@ async function start(): Promise<void> {
     }
   });
   read.subscribe(() => read.follow(all.views()));
-  document.addEventListener("visibilitychange", () => { if (document.hidden) all.keepNow(); else { all.wake(); outbox.wake(); } });
+  document.addEventListener("visibilitychange", () => { say(); if (document.hidden) all.keepNow(); else { all.wake(); outbox.wake(); } });
   window.addEventListener("pagehide", all.keepNow);
   window.addEventListener("online", () => { all.wake(); outbox.wake(); });
 

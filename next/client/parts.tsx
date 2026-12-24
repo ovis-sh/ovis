@@ -6,7 +6,7 @@ import logoLight from "./logo-light.png";
 import { later } from "./later.ts";
 import { marksOf } from "./marks-of.ts";
 import { use } from "./used.ts";
-import { FIRST_HERE, settingsAt } from "./way.ts";
+import { FIRST_HERE, SERVED, settingsAt } from "./way.ts";
 import { t } from "./words.ts";
 
 /** A button that is only its icon: 44px under a finger, less with a mouse. */
@@ -18,9 +18,9 @@ export const SMALL = "relative grid size-6.5 flex-none place-items-center rounde
 /** On a PC each pane, and each box beside them, is a card. */
 export const CARD = "flex min-h-0 flex-1 flex-col border-hair bg-panel wide:overflow-hidden wide:rounded-md wide:border data-on:border-accent/60";
 
-/** To the settings. Where they lead back here they take this screen's place in the history, so that Back does not open them once more. */
-export const SettingsLink = ({ size }: { size: number }) => <a className={`${TOOL} text-dim`} href={settingsAt()} {...use("settings_by_button")} aria-label={t.settings} title={t.settings}
-  onClick={(event) => { if (!FIRST_HERE || event.metaKey || event.ctrlKey || event.shiftKey) return; event.preventDefault(); location.replace(event.currentTarget.href); }}><Settings size={size} /></a>;
+/** To the settings. Where they lead back here they take this screen's place in the history, so that Back does not open them once more. In an app they do not open without a PC that is `on`, and Back is the way here. */
+export const SettingsLink = ({ size, on }: { size: number; on: boolean }) => <a className={`${TOOL} text-dim`} href={settingsAt()} {...use("settings_by_button")} aria-label={t.settings} title={t.settings}
+  onClick={(event) => { if (!FIRST_HERE || (!SERVED && !on) || event.metaKey || event.ctrlKey || event.shiftKey) return; event.preventDefault(); location.replace(settingsAt()); }}><Settings size={size} /></a>;
 
 /** Where a phone's header ends. */
 export const UNDER = "top-[calc(3.25rem+var(--top))]";
@@ -60,10 +60,14 @@ export function StatusSign({ status, failed = false, background = false }: { sta
 /** All that works breathes as one, whenever it was shown or moved: each of its animations counts from the beginning of the page. */
 const inStep = ({ currentTarget }: AnimationEvent): void => { for (const breath of currentTarget.getAnimations()) breath.startTime = 0; };
 
+const matching = (query: string): (() => boolean) => {
+  const media = matchMedia(query), listen = (changed: () => void): (() => void) => { media.addEventListener("change", changed); return () => media.removeEventListener("change", changed); };
+  return () => useSyncExternalStore(listen, () => media.matches);
+};
 /** Whether the window has the one narrow layout, a phone's: one box at a time. */
-const narrow = matchMedia("(max-width: 768px)");
-const onNarrow = (changed: () => void): (() => void) => { narrow.addEventListener("change", changed); return () => narrow.removeEventListener("change", changed); };
-export const useNarrow = (): boolean => useSyncExternalStore(onNarrow, () => narrow.matches);
+export const useNarrow = matching("(max-width: 768px)");
+/** Whether the bar of a pane has room for all its buttons beside the list, and for its tabs. */
+export const useRoomy = matching("(min-width: 1000px)");
 
 /** The time, anew every `every` milliseconds, for "8m" and the like. */
 export const useNow = (every = 10_000): number => useSyncExternalStore((changed) => {

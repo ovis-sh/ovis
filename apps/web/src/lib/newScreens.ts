@@ -1,10 +1,14 @@
 /**
  * The way from these screens to the new ones (next/client, at /next), on a page that a PC serves. That PC says in its
  * page whether it opens the new ones first (next/protocol/first.ts); where it does not, nothing here does anything.
+ * In the hosted shell and the phone apps nextShell.ts leads there, for each PC that has them; the way back, and that of
+ * whoever came for something only today's have, are the same.
  *
  * Which of the two a device opens is kept on that device and not on the PC: it is a matter of the screen and of the hands
  * in front of it, and whoever goes back to today's on a desk has not asked for that on their phone.
  */
+import { goTo, inBuild, NEW_PAGE, newHere, nextAddress, nextHome } from "./nextShell.ts";
+
 /** As the new screens name them (next/protocol/first.ts). */
 export const NAMES = { FIRST: "ovis-new-first", SCREENS: "ovis:screens", VISIT: "ovis:next-stay", TODAY: "today" } as const;
 const { FIRST, SCREENS, VISIT, TODAY } = NAMES;
@@ -13,7 +17,13 @@ const HOME = "/next";
 /** What only these screens have: a file in a tab of its own, a setting, a form that is filled in, a pairing. */
 const ONLY_HERE = ["read", "settings", "new", "pair"];
 
-export const newFirst = (): boolean => document.querySelector(`meta[name="${FIRST}"]`) !== null;
+const served = (): boolean => document.querySelector(`meta[name="${FIRST}"]`) !== null;
+export const newFirst = (): boolean => served() || newHere() !== null;
+/** The new screen that shows what this page does, or their list. */
+function there(): string {
+  const id = newHere();
+  return id === null ? newAddress(location) ?? `${HOME}/` : nextAddress(location.href, () => true) ?? `${nextHome(id)}/`;
+}
 const kept = (storage: () => Storage, key: string): string | null => { try { return storage().getItem(key); } catch { return null; } };
 const keep = (storage: () => Storage, key: string, value: string | null): void => {
   try { if (value === null) storage().removeItem(key); else storage().setItem(key, value); } catch { /* until the page is closed */ }
@@ -42,6 +52,8 @@ export function newAddress({ pathname, search, hash }: Pick<URL, "pathname" | "s
 
 /** Goes on to the new screens, unless these are wanted on this device, in this window or for this address. True once it is on its way. */
 export function goOn(): boolean {
+  // the shell has its own (openNext)
+  if (inBuild()) return false;
   const want = new URLSearchParams(location.search), wanted = want.get(TODAY);
   if (wanted !== null) {
     setVisit(wanted || "1");
@@ -49,7 +61,7 @@ export function goOn(): boolean {
     const rest = want.toString();
     history.replaceState(history.state, "", `${location.pathname}${rest && `?${rest}`}${location.hash}`);
   }
-  if (!newFirst() || chosen() || visit() !== null) return false;
+  if (!served() || chosen() || visit() !== null) return false;
   const next = newAddress(location);
   if (next === null) return false;
   // nobody changed over by a press, which is what is counted (lib/otherClient.ts)
@@ -62,22 +74,28 @@ export function goOn(): boolean {
 export function openNew(): void {
   keep(device, SCREENS, null);
   setVisit(null);
-  location.assign(newAddress(location) ?? `${HOME}/`);
+  goTo(there(), false);
 }
 
-/** Whether somebody came from one of the new screens for something, and goes back to it when that is done. */
-export const visiting = (): boolean => newFirst() && visit()?.startsWith("/") === true;
+/** The new screen that somebody came from for something, and goes back to when that is done. In the shell its page may be that of another PC. */
+function cameFrom(): string | null {
+  if (served()) { const to = visit(); return to?.startsWith("/") ? HOME + to : null; }
+  const to = inBuild() ? visit() : null;
+  return to !== null && NEW_PAGE.test(to) ? to : null;
+}
+export const visiting = (): boolean => cameFrom() !== null;
 /** Somebody who came for something goes on here with something else. */
 export function stayHere(): void { if (visiting()) setVisit("1"); }
 
 /** What this page was opened for is done: back to the new screens, to the one it was opened from. Where somebody chose today's, only whoever came from a new one. */
 export function endVisit(): void {
-  if (!newFirst() || (chosen() && !visiting())) return;
-  const to = visiting() ? HOME + visit() : newAddress(location) ?? `${HOME}/`;
+  const from = cameFrom();
+  if (from === null && (!newFirst() || chosen())) return;
+  const to = from ?? there();
   setVisit(null);
   // as in `goOn`
   keep(tab, "ovis:client", null);
-  location.replace(to);
+  goTo(to, true);
 }
 
 const opened = "location" in globalThis ? new URL(location.href) : null;
