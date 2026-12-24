@@ -50,6 +50,11 @@ export interface Agent {
    * title only tells what it does now. Without this function all of the title is the name.
    */
   topic?(title: string): string | null | undefined;
+  /**
+   * Reads the answer it is writing from its screen, handed one look after the other: an answer longer than the screen is
+   * put together. null where the screen shows none, or it is not certain that these are the agent's words.
+   */
+  writes?(): (screen: Screen) => Written | null;
   /** The next message it proposes by itself. */
   suggestion?(screen: Screen): string | null;
   /** The key, or two parted by a space, that keeps a message for after this turn, where Enter does something else with it. */
@@ -127,6 +132,9 @@ export interface Account {
 export type Ask = (url: string, headers?: Record<string, string>, body?: unknown) => Promise<unknown>;
 
 export type Command = Commands["commands"][number];
+
+/** The words an agent has written since its last call of a tool, as Markdown; `part` is another number for others. `over`: it writes no more of them, and its record has them soon, if it does not yet. */
+export interface Written { part: number; text: string; over?: boolean }
 
 /** What a terminal shows, a line per row, with its colours (SGR) as far as the runtime gives them. */
 export type Screen = string;

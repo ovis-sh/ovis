@@ -79,6 +79,6 @@ export function went(chat: string, comments: readonly Comment[], kept: Promise<v
   void kept.then(() => { dropComments(chat, comments); for (const { id } of comments) going.delete(id); });
 }
 
-export const quoted = (text: string): string => text.replace(/\r\n?/g, "\n").replace(/^\s*\n|\s+$/g, "").split("\n").map((line) => line.trim() ? `> ${line}` : ">").join("\n");
+export const quoted = (text: string): string => text.replace(/\r\n?/g, "\n").replace(/^\s*\n/, "").trimEnd().split("\n").map((line) => line.trim() ? `> ${line}` : ">").join("\n");
 export const withComments = (comments: readonly Comment[], text: string): string =>
   [...comments.map(({ quote, comment }) => `${quoted(quote)}\n${comment.trim()}`), ...text.trim() ? [text] : []].join("\n\n");
