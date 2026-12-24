@@ -1,6 +1,6 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { type Agents, AlertDevice, type AlertKey, Answer, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Found, type Load, Message, ModelChange, type Models, type OtherPc, type Receipt, Seen, Stop, Tapped, Told, type Uploaded } from "../protocol/v1.ts";
+import { type Agents, AlertDevice, type AlertKey, Answer, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, Find, type Found, type Load, Message, ModelChange, type Models, type OtherPc, type Pane, type Receipt, Seen, Stop, Tapped, Told, type Uploaded } from "../protocol/v1.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts, type Source } from "./alerts.ts";
@@ -47,6 +47,10 @@ export interface Host {
   access(owner: string | null): Access;
   /** Nobody wants to hear of this pane, on this PC or on another one. */
   muted(pane: string, pc?: string): boolean;
+  /** Whose the finish of a pane of this PC is, and that a person typed into one or read it, which may change that. */
+  finish(pane: string): Pane["finish"];
+  typed(pane: string): void;
+  seen(pane: string): void;
   /** What this PC is by itself, and the other ones it passes requests on to, in the order they are listed. */
   server(): string | undefined;
   others(): OtherPc[];
@@ -82,10 +86,10 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
  * `folder` is where it keeps what must outlive it; without one nothing does. Alerts need it and the `host`.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => host.muted(pane) : undefined, host ? () => ({ server: host.server(), others: host.others(), usage: host.usage() }) : undefined)): Next {
+export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane) }) : undefined, host ? () => ({ server: host.server(), others: host.others(), usage: host.usage() }) : undefined)): Next {
   const counts = host?.counts, files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
-  const turns = new Turns(), terminals = new Terminals(runtime, turns);
-  const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")), turns);
+  const turns = new Turns(), terminals = new Terminals(runtime, turns, (pane) => host?.typed(pane));
+  const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")), turns, (pane) => host?.typed(pane));
   /** What types: each checks its body, and answers with a receipt. */
   const acts: Record<string, (pane: string, body: unknown, access: AbortSignal, request: Request) => Promise<Receipt> | null> = {
     answer: (pane, body, access) => { const given = Answer.safeParse(body); return given.success ? talk.answer(pane, given.data, access, answered(pane)) : null; },
@@ -290,7 +294,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (what === "seen") {
         const given = Seen.safeParse(await request.json().catch(() => null));
         if (!given.success) return failure(400, "invalid", "This is no seen");
-        try { await list.seen(pane, given.data.since); } catch { return failure(500, "failed", "Nobody could be told that it was seen"); }
+        try { if (await list.seen(pane, given.data.since)) host?.seen(pane); } catch { return failure(500, "failed", "Nobody could be told that it was seen"); }
         return new Response(null, { status: 204 });
       }
       if (what === "find") return find(pane, request, until);

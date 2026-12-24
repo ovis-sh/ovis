@@ -18,7 +18,7 @@ const MENDED_MS = 10_000;
 const MOST_LINES = 4, MOST_TEXT = 300;
 
 /** What a pane calls for: `mark` stays the same as long as it is the same thing, also when Ovis was started anew meanwhile. */
-interface Call { mark: string; kind: "question" | "finished" | "failed"; pane: Pane; question?: Question; due: number; to: string[]; /** It worked long enough that somebody has gone away. */ long: boolean }
+interface Call { mark: string; kind: "question" | "finished" | "failed"; pane: Pane; question?: Question; due: number; to: string[]; /** It worked long enough that somebody has gone away. */ long: boolean; /** The agent that gave it the work has finished too, which was told. */ told: boolean }
 
 /** A PC whose panes may call: this one, whose `id` is null, or another one of its list. */
 export interface Source extends Omit<OtherPc, "id"> { id: string | null; listen(listener: (event: Event) => void): (() => void) | Promise<() => void> }
@@ -85,12 +85,12 @@ class Caller {
     if (status === "blocked" && !question && before?.kind === "question") return;
     const ended = status === "done" ? pane.failed ? "failed" : "finished" : null;
     const kind = question ? "question" : ended, mark = question ? markOf(question) : ended;
-    if (before && before.mark === mark && (question || (pane.since ?? 0) - (before.pane.since ?? 0) < MENDED_MS)) { Object.assign(before, { pane, question }); return; }
+    if (before && before.mark === mark && (question || (pane.since ?? 0) - (before.pane.since ?? 0) < MENDED_MS)) { Object.assign(before, { pane, question, told: before.told || pane.finish === "told" }); return; }
     if (before) this.#end(before);
     if (!kind || !mark) return;
     // a finish that stood there already when Ovis was started is old news; a question is not
     const worked = kind === "finished" && began !== undefined ? now - began : 0, old = kind !== "question" && now < this.begun;
-    this.calls.set(id, { mark, kind, pane, ...question ? { question } : {}, due: old ? Infinity : now + (kind === "finished" ? LONG_MS : SHORT_MS), to: [], long: worked >= LONG_MS });
+    this.calls.set(id, { mark, kind, pane, ...question ? { question } : {}, due: old ? Infinity : now + (kind === "finished" ? LONG_MS : SHORT_MS), to: [], long: worked >= LONG_MS, told: pane.finish === "told" });
   }
 }
 
@@ -157,8 +157,13 @@ export class Alerts {
     for (const { of, caller } of this.#callers.values()) for (const call of caller.away ? [] : caller.calls.values()) {
       if (call.pane.quiet || (busy && now < call.due + HELD_MS)) continue;
       // one that says nothing of other PCs is an older client, which would answer on this one
-      const wants = ({ finished, questions, failed, off = of.id === null ? [] : undefined }: AlertWishes): boolean => off?.every((pc) => pc !== of.server && pc !== of.name) === true
-        && (call.kind === "question" ? questions : call.kind === "failed" ? failed : finished === "always" || (finished === "long" && call.long));
+      const wants = ({ finished, questions, failed, workers, off = of.id === null ? [] : undefined }: AlertWishes): boolean => {
+        const { finish } = call.pane;
+        if (off?.every((pc) => pc !== of.server && pc !== of.name) !== true) return false;
+        if (call.kind !== "finished") return call.kind === "question" ? questions : failed;
+        // one that is held is due later: the agent that heard of it tells its own finish, or never will
+        return (workers || !(call.told || finish === "held")) && (finished === "always" || (finished === "long" && (call.long || finish === "long")));
+      };
       const since = this.counts?.now().since ?? undefined;
       // between two tries it may have been answered, muted, or no more wished for
       const alertFor = ({ wishes, language, answers }: Listener): Alert | null => caller.calls.get(call.pane.id) === call && !call.pane.quiet && wants(wishes) ? alertOf(of, call, { language, answers: answers && !caller.watch }, since) : null;

@@ -13,7 +13,7 @@ afterEach(newDir.removeAll);
 
 const none = (): never => { throw new Error("only the counts"); };
 const runtime: Runtime = { kind: "herdr", read: none, state: none, screen: none, history: none, type: none, running: none, open: none, change: none, watched: none, seen: none };
-const host = { usage: () => false, hidden: () => new Set<string>(), order: () => [], kept: [], access: () => "all" as const, muted: () => false, server: () => undefined, others: () => [], ask: none };
+const host = { usage: () => false, hidden: () => new Set<string>(), order: () => [], kept: [], access: () => "all" as const, muted: () => false, finish: () => undefined, typed: () => {}, seen: () => {}, server: () => undefined, others: () => [], ask: none };
 const from = (screen?: string): Request => new Request("http://pc/v1/x", { method: "POST", headers: screen === undefined ? {} : { "x-ovis-screen": screen } });
 function server(env: Record<string, string> = {}) {
   const visits: TelemetryVisit[] = [];
