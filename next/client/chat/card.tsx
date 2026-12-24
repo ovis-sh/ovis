@@ -56,8 +56,8 @@ export function Card({ question, behind, sent, drafts, place, answer, watch, ter
   };
   const hand = (): void => {
     if (!isMeant() || still || !(words || chosen.length > 0)) return;
-    // what was sent has its own row
-    drafts.write(place, { text: "", files: [] });
+    // what was sent has its own row; other words are of another window
+    if (drafts.of(place).text === own) drafts.write(place, { text: "", files: [] });
     answer(many ? chosen.filter((id) => options.some((option) => option.id === id)) : [], words);
   };
   const said = sent && saidOf(sent);

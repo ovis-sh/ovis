@@ -278,6 +278,21 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, ["pay answers q2: the small one"]);
   } },
 
+  "what comes from a card into the box takes no syllable that is being composed there, nor is taken by it": { on: "chromium", async walk({ page, pc, open }) {
+    pc.put(inWords({ write: true }));
+    await open();
+    await card(page).getByRole("textbox").fill("and the invoices");
+    pc.gone("question:q1");
+    await gone(card(page));
+    await box(page).focus();
+    const keys = await page.context().newCDPSession(page);
+    await keys.send("Input.imeSetComposition", { text: "하", selectionStart: 1, selectionEnd: 1 });
+    await until(async () => await box(page).inputValue() === "하\nand the invoices");
+    await box(page).press("End");
+    await page.keyboard.type("!");
+    equal((await box(page).inputValue()).replace("!", ""), "하\nand the invoices");
+  } },
+
   "words for a dialog that nobody can read, which may be a password, are there after a look elsewhere and on no disk": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();

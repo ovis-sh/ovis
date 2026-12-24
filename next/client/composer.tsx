@@ -3,6 +3,7 @@ import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, use
 import { Commands, NamedFiles, type Pane, type Question, type Receipt } from "../protocol/v1.ts";
 import { nameOf } from "./box/files.ts";
 import { askedIn, FRESH_MS } from "./card.tsx";
+import { cardOf } from "./chat/card.tsx";
 import { goWith, MOST, useComments, usePassage, went, withComments } from "./chat/comments.ts";
 import { isPicture } from "./chat/rows.ts";
 import { type Drafts, useLeft } from "./drafts.ts";
@@ -180,6 +181,19 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
     field.focus();
     setTimeout(() => composed(then));
   };
+  // words on the card of a question that is gone go into the box, as in today's Ovis
+  const card = cardOf(draftKey), begunFor = useSyncExternalStore(drafts.subscribe, () => drafts.of(card).to);
+  useEffect(() => {
+    if (!live || begunFor === undefined || begunFor === asked?.question.id) return;
+    // one that is not drawn for a moment comes back, but the next one has words of its own
+    const wait = setTimeout(() => composed(() => {
+      const left = drafts.of(card);
+      drafts.write(card, { text: "", files: [] });
+      // another window may have put them there already
+      if (!`\n${drafts.of(draftKey).text}`.endsWith(`\n${left.text}`)) drafts.add(draftKey, left);
+    }), asked ? 0 : 1_000);
+    return () => clearTimeout(wait);
+  }, [live, begunFor, asked?.question.id, card, draftKey]);
   const submit = (): void => {
     if (Date.now() - since.current < FRESH_MS) return;
     const field = box.current!;

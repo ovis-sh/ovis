@@ -75,19 +75,6 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
   };
   const opened = useOpened(pane.page !== undefined);
   const answered = question && answerTo(sent, address, question);
-  // words on the card of a question that is gone go into the box, as in today's Ovis
-  const place = cardOf(draftKey), begun = useSyncExternalStore(drafts.subscribe, () => drafts.of(place).to), next = asks && !asks.screen;
-  useEffect(() => {
-    if (!connected || begun === undefined || begun === asks?.id) return;
-    // one that is not drawn for a moment comes back, but the next one has words of its own
-    const wait = setTimeout(() => {
-      const left = drafts.of(place);
-      drafts.write(place, { text: "", files: [] });
-      // another window may have put them there already
-      if (!drafts.of(draftKey).text.endsWith(left.text)) drafts.add(draftKey, left);
-    }, next ? 0 : 1_000);
-    return () => clearTimeout(wait);
-  }, [connected, begun, asks?.id, next, place, draftKey]);
   const answer = (options: string[], text: string | null): void => {
     if (!question) return;
     // of the keys pressed into one dialog only the last one is worth a word
@@ -99,7 +86,7 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
       <Aloud reader={reader} address={address} pane={pane} question={question} here={front} live={connected} />
       {/* one can still answer and write, and sees what did not go */}
       <Held of={conversation} instead={(again, error) => <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-safe-4 pb-2"><Broken again={again} error={error} />{sent.filter((one) => isOpen(one) || isTrouble(one)).map((sent) => <RowView key={sent.request} row={{ kind: "sent", id: sent.request, sent }} reader={reader} act={act} />)}</div>}><ChatBox ref={chat} reader={reader} pc={pc} pane={pane} sent={sent} carded={question?.id} act={act} drafts={pc.watch || !pane.agent ? null : drafts} draftKey={draftKey} front={front} offer={offer} /></Held>
-      {question && <Card key={question.id} question={question} behind={behind} sent={answered} drafts={drafts} place={place} answer={answer} watch={pc.watch} terminal={terminal} />}
+      {question && <Card key={question.id} question={question} behind={behind} sent={answered} drafts={drafts} place={cardOf(draftKey)} answer={answer} watch={pc.watch} terminal={terminal} />}
       {pane.page && pane.agent && opened && <opened.Opened key={pane.page.at} pc={pc} pane={pane.id} page={pane.page} />}
       {pc.watch && <p className="flex-none px-safe-4 pt-1 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] text-center text-sm text-dim">{t.onlyWatches}</p>}
       {/* a dialog that only the terminal can answer leaves nothing to write */}
