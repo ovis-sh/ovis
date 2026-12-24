@@ -5,7 +5,8 @@ import type { PhonePc, PhonePcs } from "./pcs.ts";
 import { inNativeApp } from "../lib/nativeApp.ts";
 import { currentSurface } from "../lib/telemetrySurface.ts";
 import { reserveTab } from "../lib/externalLink.ts";
-import { ready, says, type Shown, until } from "./shown.ts";
+import { ready } from "./ready.ts";
+import { ITSELF, says, type Shown, until } from "./shown.ts";
 import { LateSocket } from "./socket.ts";
 
 /** How long an address that a tab was given stays, for a browser that begins to read it only later. */
@@ -21,14 +22,13 @@ export function todays(page: string, address = "", pane?: string, view?: string,
 }
 
 /**
- * The way the hosted shell and the phone apps have today, as the new client takes it (next/client/way.ts): each PC of
- * this device over a connection of its own, by the relay or without it. A request that names no PC is for the page's.
- * What it takes to reach one is large, and comes beside the page: the list as it was last stands before.
+ * What asks a PC that this device reaches by itself, each over a connection of its own, by the relay or without it. A
+ * request that names no PC is for `page`. What it takes to reach one is large, and comes beside the page.
  */
-export function nextWay(shown: Shown, load: Promise<PhonePcs>): Way {
-  /** `/pc/<server id>/…` is of a PC of this device. What stands behind it, `/pc/<id>/…` again, that PC passes on itself. */
+export function reach(load: Promise<PhonePcs>, page = ""): Pick<Way, "fetch" | "openSocket" | "openAlone"> & Required<Pick<Way, "address" | "download">> {
+  /** What stands behind such a PC, `/pc/<id>/…` again, that one passes on itself. */
   const find = async (url: string): Promise<{ pc: PhonePc | undefined; target: string }> => {
-    const [, id = shown.page, target = url] = /^\/pc\/([0-9a-f]{32})(\/.*)$/.exec(url) ?? [];
+    const [, id = page, target = url] = ITSELF.exec(url) ?? [];
     return { pc: await (await load).find(id), target };
   };
   const addressOf = async (url: string, signal: AbortSignal): Promise<string> => {
@@ -38,11 +38,6 @@ export function nextWay(shown: Shown, load: Promise<PhonePcs>): Way {
   };
   const failed = (error: unknown): "failed" => { console.warn("Ovis: the file was not handed over", error); return "failed"; };
   return {
-    home: nextHome(shown.page),
-    ...inNativeApp() ? { app: currentSurface() } : {},
-    served: false,
-    page: shown.page,
-    pcs: shown,
     fetch: async (url, init = {}) => {
       const found = await ready(find(url), init);
       return found instanceof Response ? found : await found.pc?.fetch(found.target, init) ?? says(503, "machine_offline");
@@ -64,6 +59,18 @@ export function nextWay(shown: Shown, load: Promise<PhonePcs>): Way {
       const tab = reserveTab(), over = new AbortController();
       if (tab) addressOf(url, over.signal).then((address) => { tab.location.replace(address); setTimeout(() => { over.abort(); }, HELD_MS); }, (error: unknown) => { failed(error); tab.close(); });
     } },
+  };
+}
+
+/** The way the hosted shell and the phone apps have today, as the new client takes it (next/client/way.ts). The list as it was last stands before any PC is reached. */
+export function nextWay(shown: Shown, load: Promise<PhonePcs>): Way {
+  return {
+    ...reach(load, shown.page),
+    home: nextHome(shown.page),
+    ...inNativeApp() ? { app: currentSurface() } : {},
+    served: false,
+    page: shown.page,
+    pcs: shown,
     today: (address, pane, view) => todays(shown.page, address, pane, view, "today"),
   };
 }
