@@ -18,11 +18,20 @@ const come = async (page: Page): Promise<void> => {
   await until(() => page.evaluate<boolean>("['list-menu', 'pane-menu', 'menu'].every((part) => performance.getEntriesByType('resource').some(({ name, responseEnd }) => name.includes(`/${part}-`) && responseEnd > 0))"));
   await Bun.sleep(200);
 };
-/** What is in the menu of `on`. Until the page listens, which a busy machine may do long after the part has come, a right click is the browser's own. */
+/** Whether the page listens to the right button where `on` is, which a busy machine may do long after the part has come. It is asked beside it, so that nothing else hears of that. */
+const listens = (on: Locator): Promise<boolean> => on.evaluate((on) => {
+  const probe = document.body.appendChild(document.createElement("i"));
+  probe.dataset["menu"] = on.closest<HTMLElement>("[data-menu]")?.dataset["menu"] ?? "";
+  const heard = !probe.dispatchEvent(new MouseEvent("mousedown", { button: 2, bubbles: true, cancelable: true }));
+  probe.remove();
+  return heard;
+});
+/** What is in the menu of `on`. */
 async function menuOf(page: Page, on: Locator): Promise<string[]> {
   await see(on);
   await come(page);
-  await until(async () => { const was = taken(page); await on.click({ button: "right" }); return was; });
+  await until(() => listens(on));
+  await on.click({ button: "right" });
   await has(menu(page));
   return menu(page).getByRole("menuitem").locator("span").allInnerTexts();
 }
@@ -579,6 +588,7 @@ export const MENU_WAYS: Ways = {
     await page.getByRole("dialog").getByRole("textbox", { name: "PC name" }).fill("Desk");
     await page.keyboard.press("Enter");
     await until(() => pc.keeps.length === 1);
+    await gone(page.getByRole("dialog"));
     deepEqual(pc.keeps, [["mini", "PATCH", { name: "Desk" }]]);
   } },
 
@@ -621,6 +631,7 @@ export const MENU_WAYS: Ways = {
   "a PC that is hidden on a phone takes the pane behind the list with it": { ...PC, size: { width: 390, height: 800 }, async walk({ page, open }) {
     const mini = row(page, "pc", "/pc/mini|");
     await open("/next/pc/mini/pane/flag/terminal");
+    await until(() => page.evaluate<boolean>("localStorage.getItem('ovis:next-last') === '/pc/mini/pane/flag/terminal'"));
     await page.evaluate("localStorage.setItem('ovis:hidden-pcs', '[\"shell-pc-1\"]')");
     await open("/next/");
     await menuOf(page, mini);
