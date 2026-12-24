@@ -32,7 +32,7 @@ export interface PcView extends Pick<OtherPc, "server" | "way" | "update" | "cut
 export interface PcKept { entities: readonly unknown[]; seen: number; watch?: boolean }
 
 /** Said by the PC the page came from, and so until it says something else, also while it is not reached itself. */
-export const isSaid = ({ connection }: Pick<PcView, "connection">): boolean => connection === "off" || connection === "update" || connection === "refused";
+export const isSaid = ({ connection, brief }: Pick<PcView, "connection" | "brief">): boolean => !brief && (connection === "off" || connection === "update" || connection === "refused");
 
 /** The PC the page came from, whose address is none. */
 const HERE: Reached = { address: "", id: null, name: "" };
