@@ -819,8 +819,9 @@ scope, `/s/<server_id>/~/api/…`, which that PC's service worker answers
   sandbox, still gets the no-script policy. The app's address is shared by every PC it's paired
   with, so a file from one PC can't reach the others or the app's keys. The worker answers GET requests for a few read-only
   routes only, `fs/file`, `fs/favicon` and `pane/conversation/image`, on this PC or on a remote PC
-  behind it (`/api/machines/<id>/…`), and the new API's `/v1/files` (`/pc/<id>/v1/files`), from one
-  pattern (`RELAY_RESOURCE_TARGET` in [`packages/mux/relay-mux.ts`](../packages/mux/relay-mux.ts)). With no window of that PC connected, it answers
+  behind it (`/api/machines/<id>/…`), and the new API's `/v1/files` and pictures of a chat,
+  `/v1/panes/<pane>/chat/<entry>/<n>` (`/pc/<id>/v1/…`), from one pattern (`RELAY_RESOURCE_TARGET`
+  in [`packages/mux/relay-mux.ts`](../packages/mux/relay-mux.ts)). With no window of that PC connected, it answers
   503 ("Open this PC in Ovis to load its files."). It answers only this PC's own app window, as
   the PC's own server does through its `SameSite=Strict` cookie: a navigation by its referrer, any
   other request by the window that made it. Another site's frame or link, a typed address, another
