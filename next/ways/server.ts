@@ -49,6 +49,8 @@ export class ScriptedPc {
   watch = false;
   /** Off: every request ends without an answer. */
   off = false;
+  /** The files of its page that it has no more, as after an update. */
+  lacks: RegExp | null = null;
   /** Its Ovis is from before /v1. */
   old = false;
   /** How often it was asked to be updated from the PC the page came from. */
@@ -338,9 +340,10 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       if (updated) { const asked = ["x-herdr-machine", "x-herdr-update"].every((name) => request.headers.get(name) === "1"); pcs().get(updated)!.updates += asked ? 1 : 0; return new Response(null, { status: asked ? 202 : 403 }); }
       if (pathname.startsWith("/api/usage/login")) return await pcs().get("")!.login(request, pathname.slice("/api/usage/login".length));
       const file = Bun.file(join(dist, normalize(pathname)));
-      if (pathname.startsWith("/next/assets/")) return await file.exists() ? new Response(file) : new Response(null, { status: 404 });
+      if (pathname.startsWith("/next/assets/")) return await file.exists() && !pcs().get("")!.lacks?.test(pathname) ? new Response(file) : new Response(null, { status: 404 });
       if (pathname === "/next/sw.js") return new Response(Bun.file(join(dist, "next", "sw.js")));
-      return pathname.startsWith("/next") ? new Response(Bun.file(join(dist, "next", "index.html"))) : new Response(null, { status: 404 });
+      // as a PC does: no script that stands in the page itself runs
+      return pathname.startsWith("/next") ? new Response(Bun.file(join(dist, "next", "index.html")), { headers: { "content-security-policy": "script-src 'self' 'wasm-unsafe-eval'" } }) : new Response(null, { status: 404 });
     },
     websocket: {
       open: (wire) => wire.data.terminal.open(wire),

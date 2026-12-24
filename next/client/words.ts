@@ -69,7 +69,7 @@ const en = {
   edit: "Edit", cancel: "Cancel",
   alerts: "Alerts on this device", alertsOn: "Alerts are on.", alertsOff: "Alerts are off.", alertsBlocked: "This browser does not allow alerts from Ovis.", alertsFailed: "The alerts could not be turned on.",
   // files and what changed
-  files: "Files", changes: "Changed files", opening: "Opening…", folderAbove: "Folder above", emptyFolder: "Empty", andMore: "There are more.", openFile: (name: string) => `Open ${name}`,
+  files: "Files", changes: "Changed files", opening: "Opening…", notLoaded: "This part of Ovis did not load.", folderAbove: "Folder above", emptyFolder: "Empty", andMore: "There are more.", openFile: (name: string) => `Open ${name}`,
   notCommitted: "Not committed", wholeBranch: "Whole branch", nothingChanged: "Nothing has changed.", what: { new: "New", added: "Added", changed: "Changed", renamed: "Renamed", deleted: "Deleted", conflict: "In conflict" },
   reading: "Read", source: "Source", noWrap: "Do not wrap lines", copyAll: "Copy all of it", copyPath: "Copy path", download: "Download", downloading: "Downloading…",
   downloaded: { saved: "Saved to Downloads.", again: "The file is here. Press Download once more.", too_large: "Too large to save on the phone. Download it on the PC.", update: "Update the Ovis app to download files.", failed: "Could not save the file." },
@@ -172,7 +172,7 @@ const ko: Words = {
   },
   edit: "고치기", cancel: "취소",
   alerts: "이 기기의 알림", alertsOn: "알림을 켰어요.", alertsOff: "알림을 껐어요.", alertsBlocked: "이 브라우저가 Ovis의 알림을 막고 있어요.", alertsFailed: "알림을 켜지 못했어요.",
-  files: "파일", changes: "바뀐 파일", opening: "여는 중…", folderAbove: "위 폴더", emptyFolder: "비어 있음", andMore: "더 있어요.", openFile: (name) => `${name} 열기`,
+  files: "파일", changes: "바뀐 파일", opening: "여는 중…", notLoaded: "Ovis의 이 부분을 불러오지 못했어요.", folderAbove: "위 폴더", emptyFolder: "비어 있음", andMore: "더 있어요.", openFile: (name) => `${name} 열기`,
   notCommitted: "커밋 전", wholeBranch: "브랜치 전체", nothingChanged: "바뀐 것이 없어요.", what: { new: "새 파일", added: "추가됨", changed: "바뀜", renamed: "이름 바뀜", deleted: "지워짐", conflict: "충돌" },
   reading: "읽기", source: "원문", noWrap: "줄 바꿈 끄기", copyAll: "전체 복사", copyPath: "경로 복사", download: "내려받기", downloading: "내려받는 중…",
   downloaded: { saved: "다운로드 폴더에 저장했어요.", again: "파일을 받았어요. 내려받기를 한 번 더 눌러 주세요.", too_large: "휴대폰에 저장하기에는 너무 커요. PC에서 내려받으세요.", update: "Ovis 앱을 업데이트하면 파일을 내려받을 수 있어요.", failed: "파일을 저장하지 못했어요." },
