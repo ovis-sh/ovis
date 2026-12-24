@@ -1,6 +1,6 @@
 import { Bell, BellRing } from "lucide-react";
 import { useSyncExternalStore } from "react";
-import { alertsOn, canAlert, turnOff, turnOn } from "./alerts.ts";
+import { alertsOn, canAlert, TURNED, turnOff, turnOn } from "./alerts.ts";
 import { TOOL } from "./parts.tsx";
 import { t } from "./words.ts";
 
@@ -10,7 +10,7 @@ const listeners = new Set<() => void>();
 const set = (change: Partial<typeof now>): void => { now = { ...now, ...change }; for (const listener of listeners) listener(); };
 const listen = (listener: () => void): (() => void) => { listeners.add(listener); return () => listeners.delete(listener); };
 // another window turned them on or off, perhaps one of the old client
-window.addEventListener("storage", () => set({ on: alertsOn() }));
+for (const type of ["storage", TURNED]) window.addEventListener(type, () => set({ on: alertsOn() }));
 
 async function turn(): Promise<void> {
   const { on } = now;

@@ -2,7 +2,7 @@ import type { AlertDevice, AlertKey } from "../protocol/v1.ts";
 import { within } from "./outbox.ts";
 import { recall, remember } from "./remember.ts";
 import { alertsOf, alertsOff, setAlerts, settings } from "./settings.ts";
-import { fetch, SERVED } from "./way.ts";
+import { fetch, SERVED, troubled } from "./way.ts";
 import { language } from "./words.ts";
 import { worker } from "./worker.ts";
 
@@ -26,7 +26,9 @@ const READY_MS = 10_000;
 const where = (endpoint = ""): string => `/v1/alerts${endpoint && `?endpoint=${encodeURIComponent(endpoint)}`}`;
 
 /** One after the other, over all windows and the worker: one that still subscribes would undo what another turned off. */
-const inTurn = <T>(turn: () => Promise<T>) => navigator.locks.request("ovis-next-alerts", turn);
+const inTurn = async <T>(turn: () => Promise<T>) => { try { return await navigator.locks.request("ovis-next-alerts", turn); } finally { window.dispatchEvent(new Event(TURNED)); } };
+/** Whether they are on may be otherwise now. */
+export const TURNED = "ovis-alerts";
 
 /** At each start, as the browser and the PC may both have forgotten this device. */
 export const stayOn = async (): Promise<void> => { if (wanted()) await inTurn(async () => wanted() && subscribe()); };
@@ -50,7 +52,7 @@ async function subscribe(): Promise<boolean> {
   for (let tries = 0; tries < 2; tries++) {
     // made for another PC's key, or for one this PC does not have any more
     if (subscription && text(subscription.options.applicationServerKey) !== key) { await subscription.unsubscribe(); subscription = null; }
-    // what the browser or the PC refuses is known from now on, also where somebody turned them on long ago
+    // what the browser refuses is known from now on, also where somebody turned them on long ago
     subscription ??= await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }).catch((error: unknown) => { remember(FAILED, "failed"); throw error; });
     const { endpoint, keys } = subscription.toJSON();
     const device = { endpoint: endpoint!, keys: { p256dh: keys!["p256dh"]!, auth: keys!["auth"]! }, language, wishes: WISHES, ...TAKES_BACK ? { over: true } : {} } satisfies AlertDevice;
@@ -61,7 +63,6 @@ async function subscribe(): Promise<boolean> {
       await kept().then((all) => all.put(where(), new Response(JSON.stringify(device)))).catch((error: unknown) => { console.warn(error); });
       return true;
     }
-    remember(FAILED, "failed");
     if (status !== 410) throw new Error(`The PC did not take this device: ${status}`);
     await subscription.unsubscribe();
     subscription = null;
@@ -71,6 +72,7 @@ async function subscribe(): Promise<boolean> {
 
 /** Why the alerts somebody wants do not reach this device, as far as anybody knows: it has no address for them, or its push service did not take the last one. */
 export async function alertTrouble(): Promise<"unmade" | "refused" | null> {
+  if (troubled) return troubled();
   if (!wanted()) return null;
   if (recall(FAILED) === "failed") return "unmade";
   const subscription = await (await navigator.serviceWorker.getRegistration("/"))?.pushManager.getSubscription();
@@ -78,6 +80,9 @@ export async function alertTrouble(): Promise<"unmade" | "refused" | null> {
   const answer = await fetch(where(subscription.endpoint), { signal: within(READY_MS) });
   return answer.ok && (await answer.json() as AlertKey).refused ? "refused" : null;
 }
+
+/** For another address, where the push service does not take the one there was. */
+export const turnOnAnew = async (): Promise<boolean> => { await turnOff(); return turnOn(); };
 
 export const turnOff = (): Promise<void> => inTurn(async () => {
   setAlerts(false);

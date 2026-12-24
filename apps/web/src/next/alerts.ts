@@ -8,6 +8,7 @@ import { watchAccountDoorbell } from "../lib/account/doorbell.ts";
 import { alertIsOver, closeAlerts, refreshNotificationState } from "../lib/notifications.ts";
 import { ensurePushSubscription, heldPushSubscription, pushSupported, registerPendingPush, removeOtherPushSubscriptions, removePushSubscription } from "../lib/push.ts";
 import { indexedDeviceStore, indexedPendingPush } from "../lib/relay/device.ts";
+import { readPushHealth, refreshPushHealth } from "../lib/pushHealth.ts";
 import { alertPrefs, loadSettings } from "../lib/settings.ts";
 import { setTransport, type Transport } from "../lib/transport.ts";
 
@@ -25,6 +26,15 @@ export async function stayRegistered(serverId: string, pc: Transport): Promise<v
   // turned off on the page of another PC, which could not tell this one
   await removePushSubscription();
   await removeOtherPushSubscriptions(() => !loadSettings().alertsOn);
+}
+
+/** What today's line tells of them, for the one of the new screens. */
+export async function troubled(pc: Transport): ReturnType<NonNullable<Way["troubled"]>> {
+  setTransport(pc);
+  await refreshPushHealth(loadSettings().alertsOn);
+  const { problem } = readPushHealth().health;
+  // who said no to the phone knows that
+  return problem === null || problem === "permission" ? null : problem === "rejected" ? "refused" : "unmade";
 }
 
 /** As every page of the shell in an app: this phone's doorbell of the account follows the sign-in, and one that somebody tapped opens the PC where a device waits to be let in. Today's page has the card for that. */

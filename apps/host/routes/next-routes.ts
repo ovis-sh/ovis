@@ -55,13 +55,15 @@ export function nextRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnsw
 }
 
 /** What only this host knows and whoever uses this PC ought to: how open it is, which devices are new, and which Ovis. */
-function notices({ request, ctx, access, joinViewer, permissions }: RouteRequest): Notices {
+function notices({ request, url, ctx, access, joinViewer, permissions }: RouteRequest): Notices {
   const { hostname, token, devices, options: { updates } } = ctx.services, offer = permissions.readOnly ? undefined : updates?.status();
+  // one that signed in with the token or a login was added at no time: as in today's, it hears of who came since its page was opened
+  const opened = Number(url.searchParams.get("since")), viewer = joinViewer.since === undefined && opened > 0 && opened < Date.now() ? { ...joinViewer, since: new Date(opened).toISOString() } : joinViewer;
   return {
     ...lanExposed({ hostname, tokenConfigured: token !== "", gated: devices.gated }) ? { open: hostname } : {},
-    devices: waitingJoins(ctx, access, streamKeys(request), joinViewer).map(({ event_id, label, enrolled_at, approved_by }) => ({ id: event_id, name: label, at: Date.parse(enrolled_at), ...approved_by ? { by: approved_by.label } : {} })),
-    // one that is being put on is none to offer
-    ...offer?.available && offer.latest_revision && (offer.phase === "idle" || offer.phase === "error") ? { version: { id: offer.latest_revision, name: offer.latest_version } } : {},
+    devices: waitingJoins(ctx, access, streamKeys(request), viewer).map(({ event_id, label, enrolled_at, approved_by }) => ({ id: event_id, name: label, at: Date.parse(enrolled_at), ...approved_by ? { by: approved_by.label } : {} })),
+    // one that is being put on is none to offer. While it looks for another, the one it knows stands
+    ...offer?.available && offer.latest_revision && (offer.phase === "idle" || offer.phase === "checking" || offer.phase === "error") ? { version: { id: offer.latest_revision, name: offer.latest_version } } : {},
   };
 }
 

@@ -38,7 +38,8 @@ const settings = (back: string, open = "menu"): string => {
   const on = isOn(page) ? page : shown.list().map(({ address }) => address.slice("/pc/".length)).find(isOn) ?? page;
   return `/s/${on}/#${new URLSearchParams({ settings: open, today: nextHome(page) + back }).toString()}`;
 };
-Object.assign(globalThis, { ovisWay: { ...nextWay(shown, pcs), settings, shows: (now) => { latest = now; tidy().catch(warn); } } } satisfies { ovisWay: Way });
+const troubled = async () => { const pc = await (await (await pcs).find(page))?.connected(); return pc ? (await import("./alerts.ts")).troubled(pc) : null; };
+Object.assign(globalThis, { ovisWay: { ...nextWay(shown, pcs), settings, troubled, shows: (now) => { latest = now; tidy().catch(warn); } } } satisfies { ovisWay: Way });
 stillReady(page);
 
 // an alert was tapped: the worker, and in the Android app the app itself, tells the page that is open

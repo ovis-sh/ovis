@@ -624,7 +624,8 @@ export const Load = z.object({
 export type Load = z.infer<typeof Load>;
 
 /**
- * GET /v1/notices: what whoever uses this PC ought to know, for the device that asks.
+ * GET /v1/notices?since=…: what whoever uses this PC ought to know, for the device that asks. `since`: when its page was
+ * opened, in milliseconds. One that the PC knows as no device, only by its token or a login, hears of those let in after it.
  *
  *   open      whoever reaches this address of it on its network can type into every pane: no device is paired and no token set
  *   devices   those that were let in and nobody has looked at yet. Somebody did, for every device, once their id went to today's

@@ -26,6 +26,14 @@ it("tells who is let in which devices are new here, and nobody else, nor of anot
   expect((await ask("/pc/other/v1/notices", signedIn)).status).toBe(404);
 }));
 
+it("tells who signed in with the token of the devices that were let in since their page was opened", () => withTestServer({ token: "secret", machines: false }, async ({ port, context: { services: { devices } } }) => {
+  const told = async (since: number): Promise<unknown[]> => ((await (await fetch(`http://127.0.0.1:${port}/v1/notices?since=${since}`, { headers: { authorization: "Bearer secret", "x-forwarded-for": "203.0.113.9" } })).json()) as { devices: { name: string }[] }).devices.map(({ name }) => name);
+  const before = Date.now() - 1_000;
+  devices.match(devices.pair(devices.startPairing().code, "Pixel", "drive")!.token);
+  await Bun.sleep(20);
+  expect([await told(before), await told(Date.now() - 5)]).toEqual([["Pixel"], []]);
+}));
+
 it("connects to a terminal only who is signed in, from its own page and with an address that says who looks", () => withTestServer({ token: "secret", machines: false }, async ({ port }) => {
   const signedIn = { authorization: "Bearer secret" };
   const first = (query: string, headers: Record<string, string>) => new Promise<unknown>((resolve) => {

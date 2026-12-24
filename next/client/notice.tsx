@@ -1,13 +1,13 @@
 import { X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import type { Notices } from "../protocol/v1.ts";
-import { alertTrouble, turnOn } from "./alerts.ts";
+import { alertTrouble, turnOn, turnOnAnew } from "./alerts.ts";
 import { useRead } from "./card.tsx";
 import { settingsLink, TOOL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
-import { remember } from "./remember.ts";
+import { recall, remember } from "./remember.ts";
 import { saved } from "./settings.ts";
-import { fetch, leaveFor, PAGE, today } from "./way.ts";
+import { fetch, leaveFor, PAGE, SERVED, today } from "./way.ts";
 import { clock, language } from "./words.ts";
 
 const WORDS = {
@@ -16,7 +16,7 @@ const WORDS = {
     joined: (name: string, time: string, by?: string) => by === undefined ? `A new device was paired at ${time}: ${name}. If that was not you, revoke it.` : `A new device joined at ${time}: ${name}, approved on ${by}. If that was not you, revoke it.`,
     unmade: "This device gets no alerts: it would not make a push subscription. Check that push messaging is allowed in its settings, then try again.",
     brave: "This device gets no alerts: Brave would not make a push subscription. Turn on Use Google services for push messaging in Brave's privacy settings, then try again.",
-    refused: "The push service refused the last alert to this device. Send a test to check whether it still does.",
+    refused: "The push service refused the last alert to this device. Turn alerts on again to get another address there.",
     version: (name: string | null) => name === null ? "An Ovis update is available." : `Ovis v${name} is available.`,
     devices: "Connect devices", again: "Turn alerts on again", turning: "Turning alerts on…", alerts: "Alerts", news: "What's new",
     before: "New screens. ", back: "The earlier ones", after: " are in the ⋯ menu of a pane, too.", dismiss: "Dismiss",
@@ -26,7 +26,7 @@ const WORDS = {
     joined: (name: string, time: string, by?: string) => by === undefined ? `${time}에 새 기기가 페어링됐어요: ${name}. 본인이 아니라면 폐기하세요.` : `${time}에 새 기기가 ${by}의 승인으로 들어왔어요: ${name}. 본인이 아니라면 폐기하세요.`,
     unmade: "이 기기에는 알림이 오지 않아요. 푸시 구독을 만들지 못했어요. 기기 설정에서 푸시 메시지가 허용됐는지 확인하고 다시 시도하세요.",
     brave: "이 기기에는 알림이 오지 않아요. Brave가 푸시 구독을 만들지 않았어요. Brave 개인정보 설정에서 \"Use Google services for push messaging\"을 켜고 다시 시도하세요.",
-    refused: "푸시 서비스가 이 기기로 보낸 마지막 알림을 거부했어요. 테스트를 보내 아직도 그런지 확인하세요.",
+    refused: "푸시 서비스가 이 기기로 보낸 마지막 알림을 거부했어요. 알림을 다시 켜면 새 주소를 받아요.",
     version: (name: string | null) => name === null ? "Ovis 업데이트가 있어요." : `Ovis v${name}이 나왔어요.`,
     devices: "기기 연결", again: "알림 다시 켜기", turning: "알림을 켜는 중…", alerts: "알림", news: "업데이트 내용",
     before: "새 화면이에요. ", back: "이전 화면", after: "은 패널 위 ⋯ 메뉴에도 있어요.", dismiss: "닫기",
@@ -35,7 +35,7 @@ const WORDS = {
 
 const ASK_MS = 60_000, SEEN_MS = 2_000;
 /** What was put away on this device, by the names of its lines: each for as long as it is so, and told again when it comes back. */
-const AWAY = `ovis:next-put-away${PAGE === null ? "" : `:${PAGE}`}`, NEW = "new";
+const AWAY = `ovis:next-put-away${PAGE === null ? "" : `:${PAGE}`}`, NEW = "new", TOLD = "ovis:next-told";
 const putAway = (): string[] => { const kept = saved(AWAY); return Array.isArray(kept) ? kept : []; };
 
 type Found = Notices & { alerts: Awaited<ReturnType<typeof alertTrouble>> };
@@ -49,50 +49,53 @@ const LINK = "relative font-medium text-accent touch:before:absolute touch:befor
  */
 export function Notice({ pc, newHere }: { pc: PcView; newHere: boolean }) {
   const { address } = pc, live = pc.connection === "live";
-  const [found, setFound] = useState<Found | null>(null), [away, setAway] = useState(() => newHere ? putAway() : [...putAway(), NEW]);
+  const [found, setFound] = useState<Found | null>(null), [away, setAway] = useState(() => newHere && recall(TOLD) === null ? putAway() : [...putAway(), NEW]);
   const [turning, setTurning] = useState(false), [asked, ask] = useState(0);
   useEffect(() => {
     if (!live) return;
     let over = false;
     const look = async (): Promise<void> => {
       if (document.hidden) return;
-      const [answer, alerts] = await Promise.all([fetch(`${address}/v1/notices`), alertTrouble()]);
+      const [answer, alerts] = await Promise.all([fetch(`${address}/v1/notices?since=${Math.round(performance.timeOrigin)}`), alertTrouble()]);
       // an Ovis from before these has none to tell
       if (!answer.ok && answer.status !== 404) return;
       const now: Found = { ...answer.ok ? await answer.json() as Notices : { devices: [] }, alerts };
       if (over) return;
       setFound(now);
       // what is so no longer is told again if it comes back
-      const told = new Set(linesOf(now).map(({ name }) => name)), kept = putAway();
-      if (!kept.every((name) => told.has(name))) remember(AWAY, JSON.stringify(kept.filter((name) => told.has(name))));
-      setAway((put) => put.filter((name) => name === NEW || told.has(name)));
+      const told = new Set(linesOf(now).map(({ name }) => name)), kept = putAway(), still = kept.filter((name) => told.has(name) || name.startsWith("version:"));
+      if (still.length < kept.length) remember(AWAY, JSON.stringify(still));
+      setAway((put) => put.includes(NEW) ? [...still, NEW] : still);
     };
-    const again = (): void => { look().catch((error: unknown) => { console.warn(error); }); }, timer = setInterval(again, ASK_MS);
-    again();
-    document.addEventListener("visibilitychange", again);
-    return () => { over = true; clearInterval(timer); document.removeEventListener("visibilitychange", again); };
+    const looks = (): void => { look().catch((error: unknown) => { console.warn(error); }); }, timer = setInterval(looks, ASK_MS);
+    looks();
+    document.addEventListener("visibilitychange", looks);
+    return () => { over = true; clearInterval(timer); document.removeEventListener("visibilitychange", looks); };
   }, [live, address, asked]);
 
-  const close = ({ name, device }: Line): void => {
-    setAway((put) => [...put, name]);
-    if (name === NEW) { remember("ovis:next-told", "1"); return; }
+  const putDown = ({ name, device }: Pick<Line, "name" | "device">): void => {
+    if (name === NEW) return remember(TOLD, "1");
     remember(AWAY, JSON.stringify([...putAway(), name]));
     // looked at here is looked at everywhere; a device that may only watch puts it away for itself
-    if (device !== undefined) void fetch(`${address}/api/devices/joins/seen`, { method: "POST", headers: { "content-type": "application/json", "x-herdr-machine": "1" }, body: JSON.stringify({ event_id: device }) }).catch(() => {});
+    if (device !== undefined) void fetch(`${address}/api/devices/joins/seen`, { method: "POST", keepalive: true, headers: { "content-type": "application/json", "x-herdr-machine": "1" }, body: JSON.stringify({ event_id: device }) }).catch(() => {});
   };
+  const close = (line: Line): void => { setAway((put) => [...put, line.name]); putDown(line); };
+  // the line stays until one is back: another one in its place would take the link along before the browser follows it
   const settings = (words: string, page: string, line?: Omit<Line, "text">): ReactNode => {
     const { href, onClick } = settingsLink(live, page);
-    return <a className={LINK} href={href} onClick={(event) => { if (line) close({ ...line, text: null }); onClick(event); }}>{words}</a>;
+    return <a className={LINK} href={href} onClick={(event) => { if (line) putDown(line); onClick(event); }}>{words}</a>;
   };
+  // where another page looks after the alerts, that is where they are turned on
+  const again = (turn: () => Promise<boolean>): ReactNode => SERVED ? <button type="button" className={LINK} disabled={turning} onClick={() => {
+    setTurning(true);
+    turn().catch((error: unknown) => { console.warn(error); }).finally(() => { setTurning(false); ask((n) => n + 1); });
+  }}>{turning ? WORDS.turning : WORDS.again}</button> : settings(WORDS.alerts, "alerts");
   function linesOf({ open, devices, version, alerts }: Found): Line[] {
     return [
       ...open !== undefined ? [{ name: `open:${open}`, text: WORDS.open(open), does: settings(WORDS.devices, "environments") }] : [],
       ...devices.map(({ id, name, at, by }) => { const line = { name: `device:${id}`, device: id }; return { ...line, text: WORDS.joined(name, clock(at), by), does: settings(WORDS.devices, "environments", line) }; }),
-      ...alerts === "unmade" ? [{ name: "alerts:unmade", text: "brave" in navigator ? WORDS.brave : WORDS.unmade, does: <button type="button" className={LINK} disabled={turning} onClick={() => {
-        setTurning(true);
-        turnOn().catch((error: unknown) => { console.warn(error); }).finally(() => { setTurning(false); ask((n) => n + 1); });
-      }}>{turning ? WORDS.turning : WORDS.again}</button> }] : [],
-      ...alerts === "refused" ? [{ name: "alerts:refused", text: WORDS.refused, does: settings(WORDS.alerts, "alerts") }] : [],
+      ...alerts === "unmade" ? [{ name: "alerts:unmade", text: "brave" in navigator ? WORDS.brave : WORDS.unmade, does: again(turnOn) }] : [],
+      ...alerts === "refused" ? [{ name: "alerts:refused", text: WORDS.refused, does: again(turnOnAnew) }] : [],
       // nothing here puts it on: that is asked for where one reads what it brings
       ...version ? [{ name: `version:${version.id}`, text: WORDS.version(version.name), does: settings(WORDS.news, "about") }] : [],
     ];
@@ -105,7 +108,7 @@ export function Notice({ pc, newHere }: { pc: PcView; newHere: boolean }) {
   const isNew = line?.name === NEW;
   useEffect(() => {
     if (!isNew) return;
-    const timer = setInterval(() => { if (!document.hidden) { remember("ovis:next-told", "1"); clearInterval(timer); } }, SEEN_MS);
+    const timer = setInterval(() => { if (!document.hidden) { remember(TOLD, "1"); clearInterval(timer); } }, SEEN_MS);
     return () => clearInterval(timer);
   }, [isNew]);
   // a press meant for the line before it does not put this one away unread
