@@ -6,7 +6,7 @@ import { Drawing } from "./chat/drawing.tsx";
 import { later } from "./later.ts";
 import { isOpen, isTrouble, type Sent } from "./outbox.ts";
 import { TOOL } from "./parts.tsx";
-import { settings } from "./settings.ts";
+import { chatSettings as settings } from "./chat/settings.ts";
 import { t } from "./words.ts";
 
 const useKeyed = later(() => import("./keyed.tsx"));
