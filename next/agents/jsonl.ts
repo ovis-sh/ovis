@@ -24,6 +24,13 @@ export type Told =
  */
 export type Place = { id: string; parent: string | null; prompt: boolean } | { without: string };
 
+/** What a note is beside its words. */
+export type NoteKind = Pick<Extract<Told, { type: "note" }>, "of" | "title" | "ended" | "failed">;
+
+/** How a task in the background ended, where that was not well. */
+export const endedOf = (status: unknown): Pick<NoteKind, "ended"> =>
+  status === "completed" ? {} : { ended: status === "failed" || status === "error" ? "failed" : "cancelled" };
+
 export interface Line { at: number; end: number; value: Json }
 
 /** A page is made of whole windows of the file, the first of this size, until it has so many entries. */

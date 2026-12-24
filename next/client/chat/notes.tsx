@@ -1,0 +1,50 @@
+import { Bell, ChevronRight, CircleAlert, GitBranch, type LucideIcon } from "lucide-react";
+import type { Entry } from "../../protocol/v1.ts";
+import { clock, t } from "../words.ts";
+import { Drawing } from "./drawing.tsx";
+import { Markdown } from "./markdown.tsx";
+
+type Note = Extract<Entry, { type: "note" }>;
+
+const RULED = "flex min-h-8.5 items-center gap-2 text-xs text-dim before:h-px before:flex-1 before:bg-hair after:h-px after:flex-1 after:bg-hair";
+const WORDS = "overflow-auto overscroll-x-contain text-xs/normal break-words whitespace-pre-wrap";
+
+/** What no person and no model said: a line across the chat where it is short, else one that opens to all of it. */
+export function NoteRow({ note }: { note: Note }) {
+  const { of, text, title, ended, failed, at } = note, time = at !== null && <span className="flex-none tabular-nums">{clock(at)}</span>;
+  if (failed) return (
+    <details className="my-2 w-fit max-w-full rounded-md border border-blocked bg-raised text-xs" open>
+      <summary className="flex min-h-8.5 cursor-pointer list-none items-center gap-2 px-3 touch:min-h-11"><CircleAlert size={14} className="flex-none text-blocked" />{t.requestFailed}</summary>
+      <pre className={`${WORDS} px-3 pb-2 pl-9`}>{text}</pre>
+    </details>
+  );
+  if (of === "output") return <pre className={`${WORDS} ml-auto max-h-[60vh] w-fit max-w-full rounded-md border border-hair bg-code px-3 py-2 wide:max-w-[80%]`} tabIndex={0}><Drawing text={text} /></pre>;
+  if (of === "summary" && text) return (
+    <details className="group my-2">
+      <summary className={`${RULED} cursor-pointer list-none touch:min-h-11`}>{t.compacted}{time && <>· {time}</>}<span className="flex-none text-text group-open:hidden">{t.showSummary}</span><span className="flex-none text-text not-group-open:hidden">{t.hideSummary}</span></summary>
+      <div className="says py-1 text-dim [--chat-size:.8125rem]"><Markdown text={text} /></div>
+    </details>
+  );
+  if (of === "stop" || of === "summary" || (!of && !text.includes("\n") && text.length <= 160))
+    return <p className={RULED}><span className="min-w-0 text-center">{of === "stop" ? t.stoppedHere : of ? t.compacted : text}{time && <> · {time}</>}</span></p>;
+
+  const lines = text.split("\n").map((line) => line.trim()).filter((line) => /[\p{L}\p{N}]/u.test(line));
+  const [name, icon, about]: [string, LucideIcon, string | undefined] = of === "task" ? [title ?? t.taskEnded, GitBranch, lines[0]]
+    : of === "session" ? [t.fromSession(title), Bell, lines[0]] : [lines[0] ?? text, Bell, lines[1]];
+  const Icon = ended === "failed" ? CircleAlert : icon;
+  return (
+    <details className="told group my-1">
+      <summary className="flex min-h-8.5 cursor-pointer list-none items-start gap-2 rounded-md px-1 py-1.5 hover:bg-row-hover touch:min-h-11">
+        <Icon size={14} className={`mt-0.75 flex-none ${ended === "failed" ? "text-blocked" : "text-dim"}`} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm text-text group-open:whitespace-normal">{name}</span>
+          {about && <span className="block truncate text-xs text-dim group-open:hidden">{about}</span>}
+        </span>
+        <span className="flex flex-none items-center gap-2 text-xs/5 text-dim">{ended && <b className={`font-medium ${ended === "failed" ? "text-blocked" : ""}`}>{t.endedAs[ended]}</b>}{time}<ChevronRight size={13} className="opacity-50 group-open:rotate-90" /></span>
+      </summary>
+      <div className="mt-1 mb-2 ml-3 border-l border-line pl-3">
+        {!text ? <p className="text-xs text-dim">{t.noReport}</p> : of === "task" ? <div className="says [--chat-size:.8125rem]"><Markdown text={text} /></div> : <pre className={WORDS}><Drawing text={text} /></pre>}
+      </div>
+    </details>
+  );
+}

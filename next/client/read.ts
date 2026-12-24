@@ -6,12 +6,12 @@ import { paneOf } from "./pcs.ts";
 
 /** A PC that took a mark says so at once; one that did not is told again after a while. */
 const PATIENCE_MS = 10_000;
-const AGAIN_MS = 3_000;
+const AGAIN_MS = 3_000, LONGEST_MS = 60_000;
 
 /** The finished panes somebody has looked at on this device, as `address|pane`, each with the time it had finished, until their PC calls them read on every device. */
 export class ReadMarks {
-  /** The marks their PC was told of, or is being told. */
-  #told = new Map<string, number | null>();
+  /** The marks their PC was told of, or is being told. One that is told no more is out, which ends its telling. */
+  #told = new Map<string, { since: number | null }>();
   #changed = new Set<() => void>();
   private constructor(private all: ReadonlyMap<string, number | null>) {
     // one key for each mark, so that two tabs do not undo each other's
@@ -39,21 +39,25 @@ export class ReadMarks {
       // the first PC names the others: only while it speaks is one that is missing gone
       return (pc ?? pcs[0])?.connection === "live" && !(pc && isRead(this.all, key, paneOf(pc, key.slice(at + 1))));
     });
-    for (const [key, since] of this.all) if (!over.includes(key) && pcs.some(({ address, connection }) => connection === "live" && key.startsWith(`${address}|`))) void this.#tell(key, since);
+    for (const [key, since] of this.all) {
+      // once it is back it is told afresh, and at once
+      if (!pcs.some(({ address, connection }) => connection === "live" && key.startsWith(`${address}|`))) this.#told.delete(key);
+      else if (!over.includes(key)) void this.#tell(key, since);
+    }
     if (over.length === 0) return;
     this.#set(new Map([...this.all].filter(([key]) => !over.includes(key))));
     for (const key of over) { this.#told.delete(key); void keep(`read:${key}`, undefined); }
   }
 
   async #tell(key: string, since: number | null): Promise<void> {
-    if (this.#told.get(key) === since) return;
-    this.#told.set(key, since);
-    const at = key.indexOf("|");
-    const arrived = await fetch(`${key.slice(0, at)}/v1/panes/${encodeURIComponent(key.slice(at + 1))}/seen`, { method: "POST", body: JSON.stringify({ since }), signal: within(PATIENCE_MS) }).then(({ status }) => status < 500, () => false);
-    if (arrived || this.#told.get(key) !== since) return;
-    this.#told.delete(key);
-    // who listens has the marks followed again
-    setTimeout(() => this.#set(this.all), AGAIN_MS);
+    if (this.#told.get(key)?.since === since) return;
+    const mark = { since }, at = key.indexOf("|");
+    this.#told.set(key, mark);
+    for (let wait = AGAIN_MS; this.#told.get(key) === mark; wait = Math.min(wait * 2, LONGEST_MS)) {
+      // a refusal stays one: this device may only look
+      if (await fetch(`${key.slice(0, at)}/v1/panes/${encodeURIComponent(key.slice(at + 1))}/seen`, { method: "POST", body: JSON.stringify({ since }), signal: within(PATIENCE_MS) }).then(({ status }) => status < 500, () => false)) return;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
   }
 
   async #refresh(): Promise<void> {
