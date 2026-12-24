@@ -113,6 +113,8 @@ export class ScriptedPc {
   requests = false;
   /** Loses the next so many: the answer to one that types or opens something, after it was carried out, or the word that a pane was looked at. */
   loseNext = 0;
+  /** So many stops end nothing. */
+  goesOn = 0;
   /** Before every answer, and before another PC says what it has. */
   delayMs = 0;
   /** What the next answer or message comes to instead of being taken. */
@@ -457,6 +459,7 @@ export class ScriptedPc {
       this.change(pane, { chat: `${this.#conversation.get(pane) ?? 0}.runs.${Math.random()}` });
     } else {
       this.typed.push(`${pane} stops`);
+      if (this.goesOn > 0) { this.goesOn -= 1; return { request, result: "unclear" }; }
       this.change(pane, { status: "idle" });
       if (this.back.length > 0) {
         this.#put = { stop: request, line: this.back.map(({ text }) => text).join(" ") };

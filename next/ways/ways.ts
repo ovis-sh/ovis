@@ -513,10 +513,6 @@ export const WAYS: Ways = {
     await page.getByRole("button", { name: "Send", exact: true }).tap();
     await until(() => pc.typed.length === 2);
     pc.change("pay", { status: "working" });
-    // it comes to where the model stood: a tap that was on its way there is none on this
-    await page.getByRole("button", { name: "Stop" }).evaluate((stop: HTMLElement) => stop.click());
-    await Bun.sleep(600);
-    deepEqual(pc.typed.length, 2);
     await page.getByRole("button", { name: "Stop" }).tap();
     await until(() => pc.typed.length === 3);
     deepEqual(pc.typed, ["pay gets continue", "pay gets look /shop/.ovis/shot.png", "pay stops"]);
@@ -571,9 +567,15 @@ export const WAYS: Ways = {
     equal(await box(page).inputValue(), "The first one\nAnd this\nTheirs\nOr 한글");
     await see(page.locator("form").getByText("shot.png"));
     equal(await page.locator(".mine", { hasText: "The first one" }).count(), 0);
+    // a second one, that gives nothing back, leaves them theirs
+    pc.delayMs = 0;
+    pc.change("pay", { status: "working" });
+    await page.getByRole("button", { name: "Stop" }).tap();
+    await until(() => pc.typed.length === 4);
+    await gone(page.getByRole("button", { name: "Stop" }));
     await page.getByRole("button", { name: "Send", exact: true }).tap();
-    await until(() => pc.typed.length === 5);
-    deepEqual(pc.typed.slice(2), ["pay stops", "pay clears The first one And this\n/shop/.ovis/shot.png Theirs", "pay gets The first one\nAnd this\nTheirs\nOr 한글 /shop/.ovis/shot.png"]);
+    await until(() => pc.typed.length === 6);
+    deepEqual(pc.typed.slice(2), ["pay stops", "pay stops", "pay clears The first one And this\n/shop/.ovis/shot.png Theirs", "pay gets The first one\nAnd this\nTheirs\nOr 한글 /shop/.ovis/shot.png"]);
   } },
 
   "words of a stop whose answer was lost are not taken out of the terminal before somebody saw them": { async walk({ page, pc, open }) {
@@ -862,6 +864,13 @@ export const WAYS: Ways = {
     await hold("Enter");
     await until(() => pc.typed.length === 1);
     deepEqual(pc.typed, ["pay gets /clear"]);
+    // the way to stop goes away with the keyboard on it, which the box has then
+    const stop = page.getByRole("button", { name: "Stop" });
+    await stop.focus();
+    await page.keyboard.press("Enter");
+    await gone(stop);
+    await page.keyboard.type("ok");
+    equal(await box(page).inputValue(), "ok");
     // nor does the Escape that gives up a search go on in the terminal, which has the keyboard again after it
     const terminal = pc.terminal("retry"), types = (): Promise<void> => until(() => page.evaluate("document.activeElement?.matches('.terminal textarea') === true"));
     await open("/next/pane/retry/terminal");
@@ -956,22 +965,42 @@ export const WAYS: Ways = {
     pc.change("pay", { status: "idle" });
     await box(page).fill("");
     pc.change("pay", { status: "working" });
-    // it stands beside the other one: what somebody writes takes neither of them away, and stopping leaves it there
-    const stop = page.getByRole("button", { name: "Stop" }), both = () => Promise.all([stop, page.getByRole("button", { name: "Send", exact: true })].map((button) => button.boundingBox()));
-    await see(stop);
-    const [left, right] = await both();
-    ok(left!.x + left!.width <= right!.x && Math.min(left!.width, left!.height, right!.width, right!.height) >= 44, "two buttons, each large enough for a finger");
+    await see(page.getByRole("button", { name: "Stop" }));
     await box(page).fill("wait");
-    deepEqual(await both(), [left, right]);
-    await Bun.sleep(600);
-    await stop.tap();
+    await box(page).press("Escape");
     await until(() => pc.typed.length === 1);
-    await gone(stop);
+    deepEqual(pc.typed, ["pay stops"]);
     equal(await box(page).inputValue(), "wait");
+  } },
+
+  "an agent can be stopped while somebody writes, and nothing moves for that": { size: { width: 360, height: 740 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    await open();
+    const stop = page.getByRole("button", { name: "Stop" }), all = [page.getByRole("button", { name: "Send", exact: true }), page.locator(".composer").getByRole("button", { name: /Opus/ }), page.locator(".composer form")];
+    const places = () => Promise.all(all.map((one) => one.boundingBox()));
+    await rest(all[1]!);
+    const before = await places();
     pc.change("pay", { status: "working" });
     await see(stop);
-    await box(page).press("Escape");
+    deepEqual(await places(), before);
+    await box(page).fill("wait");
+    deepEqual(await places(), before);
+    const { x, width, height } = (await stop.boundingBox())!;
+    ok(Math.min(width, height) >= 44 && x + width <= before[1]!.x, "a way to stop as large as a finger, beside the model");
+    // what came of it is said where there is room for the words
+    pc.goesOn = 1;
+    await stop.tap();
+    const trouble = page.getByText("It may still be working. Look at the terminal.");
+    await see(trouble);
+    const said = (await trouble.boundingBox())!;
+    ok(said.y + said.height <= before[2]!.y && await trouble.evaluate((words: HTMLElement) => words.scrollWidth <= words.clientWidth), "all of it above the box");
+    deepEqual(await places(), before);
+    await stop.tap();
     await until(() => pc.typed.length === 2);
+    await gone(stop);
+    await gone(trouble);
+    deepEqual(await places(), before);
     deepEqual(pc.typed, ["pay stops", "pay stops"]);
     equal(await box(page).inputValue(), "wait");
   } },
@@ -2117,7 +2146,7 @@ export const WAYS: Ways = {
       pc.writes("pay", "");
       await until(async () => await page.getByText("Written 59.").count() === 1);
     });
-    await page.getByRole("button", { name: /below|end/i }).tap();
+    await page.getByRole("button", { name: "New below" }).tap();
     await until(() => inView(page.getByText("Written 59.")));
   } },
 

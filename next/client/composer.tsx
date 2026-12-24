@@ -1,5 +1,5 @@
 import { ArrowUp, ChevronsRight, File as FileIcon, Plus, Square, X } from "lucide-react";
-import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Commands, NamedFiles, type Pane, type Question, type Receipt } from "../protocol/v1.ts";
 import { nameOf } from "./box/files.ts";
 import { askedIn, FRESH_MS } from "./card.tsx";
@@ -220,20 +220,24 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
   };
 
   /** Ends what the agent does now. It is worth nothing later, so without a connection it only says so. */
-  const [stopped, setStopped] = useState<string | null>(null), turn = useRef(0);
-  useEffect(() => { turn.current = performance.now(); setStopped(null); }, [working]);
+  const [stopped, setStopped] = useState<string | null>(null), stopping = stopped === t.stopping, turn = useRef(0);
+  useEffect(() => { turn.current += 1; setStopped(null); }, [working]);
   const stop = async (): Promise<void> => {
-    if (stopped === t.stopping) return;
+    if (stopping) return;
     const of = turn.current;
     setStopped(t.stopping);
-    const request = uuid();
+    const request = uuid(), before = stops.get(draftKey);
     stops.set(draftKey, request);
     const receipt = await act(`${at}/stop`, { request }).catch(() => navigator.onLine ? { result: "unclear" as const } : null);
     const back = receipt?.result === "delivered" && receipt.back;
-    if (back) composed(() => returned(back)); else if (stops.get(draftKey) === request) stops.delete(draftKey);
+    // one that gave nothing back leaves the words of the one before in the box
+    if (back) composed(() => returned(back)); else if (stops.get(draftKey) === request) { if (before) stops.set(draftKey, before); else stops.delete(draftKey); }
     // it may come when what was to end is over, and another has begun
     if (turn.current === of) setStopped(!receipt ? t.connection.lost : receipt.result === "delivered" ? null : t.stopUnclear);
   };
+
+  /** Where it goes away with the focus on it, the box has it. */
+  const stopButton = useCallback((stop: HTMLElement | null) => () => { if (stop === document.activeElement && typing.matches) box.current?.focus({ preventScroll: true }); }, []);
 
   /** A double tap sends one of them once, also where another one has come under the finger. */
   const tapped = useRef(0);
@@ -317,10 +321,10 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
   };
 
   const numbers = numberedPictures(draft.files.map(({ name }) => name)), replies = unsaid ? [] : settings.quickReplies ?? t.quickReplies, left = MOST - withComments(carried, draft.text).length;
-  const offers = empty && !asked && (suggestion || replies.length > 0);
+  const offers = empty && !asked && (suggestion || replies.length > 0), trouble = refused ?? (stopping ? null : stopped) ?? (model.open ? null : model.trouble);
   const chips = "flex h-8.5 max-w-[80vw] flex-none items-center gap-1.5 truncate rounded-full border border-line bg-raised px-3 text-sm text-text hover:bg-hover touch:h-9";
   return (
-    <div className={`composer relative mx-auto w-full max-w-[calc(var(--chat-width)+1.5rem)] flex-none px-safe-3 pb-safe ${asked || offers || comments.length > 0 || refused || model.trouble ? "" : OVER}`} onDragOver={onDrag} onDragLeave={onDrag} onDrop={onDrop}
+    <div className={`composer relative mx-auto w-full max-w-[calc(var(--chat-width)+1.5rem)] flex-none px-safe-3 pb-safe ${asked || offers || comments.length > 0 || trouble || model.trouble ? "" : OVER}`} onDragOver={onDrag} onDragLeave={onDrag} onDrop={onDrop}
       // held on a button, Enter would press it again and again
       onKeyDown={(event) => { if (event.repeat && event.key === "Enter" && event.target instanceof HTMLButtonElement) event.preventDefault(); }}>
       {menu.length > 0 && <div className="absolute inset-x-3 bottom-full z-10 mb-1 overflow-hidden rounded-xl border border-hair-strong bg-pop shadow-menu"><ul className="max-h-[40vh] overflow-y-auto overscroll-contain p-1" role="listbox" id="commands">{menu.map((offer, i) => (
@@ -336,7 +340,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
       </div>}
       {many > 0 && old && <old.Left many={many} href={today(address, pane.id, "chat")} />}
       {comments.length > 0 && passage && <div className="px-1 pb-2"><passage.Comments chat={draftKey} comments={comments} wait={carried.length === 0} /></div>}
-      {(refused ?? (model.open ? null : model.trouble)) && <p className="px-3 pb-2 text-xs text-notice" role="alert">{refused ?? model.trouble}</p>}
+      {trouble && <p className="px-3 pb-2 text-xs text-notice" role="alert">{trouble}</p>}
       {aside && <aside.Sides chat={draftKey} drafts={drafts} />}
       <form className={`mb-4 rounded-2xl border ${dragged ? "border-accent [box-shadow:0_0_0_1px_var(--accent)]" : "border-line-strong"} bg-box shadow-card focus-within:border-accent focus-within:[box-shadow:var(--shadow-card),0_0_0_3px_var(--accent-soft)] ${asked ? "" : GLASS}`} onSubmit={(event) => { event.preventDefault(); submit(); }} onClick={(event) => { if (event.target === event.currentTarget) box.current!.focus(); }}>
         {draft.files.length > 0 && <ul className="flex flex-wrap gap-1.5 px-3 pt-3">{draft.files.map((file, i) => <li key={i} className="flex max-w-full items-center gap-1.5 rounded-md bg-hover pl-2 text-xs">{shots && isPicture(file) ? <shots.Thumb file={file} /> : <FileIcon size={14} className="flex-none text-dim" />}{numbers[i] && <b className="flex-none font-medium text-strong">{t.image(numbers[i])}</b>}<span className="truncate">{file.name}</span>
@@ -350,14 +354,15 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
           <button type="button" {...use("composer_attach")} className="grid size-8.5 flex-none place-items-center rounded-full text-dim hover:bg-hover touch:size-11" aria-label={t.attach} disabled={asked !== undefined} onClick={() => picker.current!.click()}><Plus size={18} /></button>
           <input ref={picker} type="file" multiple hidden onChange={(event) => { attach(event.target.files ?? []); event.target.value = ""; }} />
           {/* in a narrow box what is said of the message comes before it */}
-          {going && pane.agent && <span className={stopped === null && left > FEW_LEFT ? "contents" : "hidden @min-[28rem]:contents"}><going.Going address={address} pane={pane} seen={seen} live={live} /></span>}
-          <span className="min-w-0 truncate text-xs text-dim empty:sr-only" role="status">{stopped ?? (left > FEW_LEFT ? null : left > 0 ? t.signsLeft(left) : t.noneLeft(MOST))}</span>
-          <span className="flex min-w-0 flex-1 justify-end"><ModelPill control={model} pane={pane} /></span>
-          {/* beside the other one and never in its place: what one is writing need not go before the agent can be stopped */}
-          {working && <button type="button" {...shows("composer_stop")} className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.stop} aria-disabled={stopped === t.stopping} onMouseDown={(event) => event.preventDefault()}
-            // it comes to where the model stood, maybe under a finger that is on its way there
-            onClick={() => { if (performance.now() - turn.current >= 500) void stop(); }}><i className="grid size-8 place-items-center rounded-full bg-pill text-strong group-hover:bg-hover group-aria-disabled:opacity-70"><Square size={14} fill="currentColor" /></i></button>}
-          <button type="submit" className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.send} disabled={nothing} onMouseDown={(event) => event.preventDefault()}><i className="grid size-8 place-items-center rounded-full bg-primary text-on-primary group-disabled:opacity-70"><ArrowUp size={16} /></i></button>
+          {going && pane.agent && <span className={!stopping && left > FEW_LEFT ? "contents" : "hidden @min-[28rem]:contents"}><going.Going address={address} pane={pane} seen={seen} live={live} /></span>}
+          <span className="min-w-0 truncate text-xs text-dim empty:sr-only" role="status">{stopping ? stopped : left > FEW_LEFT ? null : left > 0 ? t.signsLeft(left) : t.noneLeft(MOST)}</span>
+          {/* the way to stop comes where nothing stood, and nothing moves: what somebody writes need not go before the agent can be stopped */}
+          <span className="flex min-w-0 flex-1 items-center justify-end gap-2">
+            {working && <button ref={stopButton} type="button" {...shows("composer_stop")} className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.stop} aria-disabled={stopping} onMouseDown={(event) => event.preventDefault()} onClick={() => void stop()}><i className="grid size-8 place-items-center rounded-full bg-pill text-strong group-hover:bg-hover group-aria-disabled:opacity-70"><Square size={14} fill="currentColor" /></i></button>}
+            <ModelPill control={model} pane={pane} />
+          </span>
+          {/* it is there with nothing to send too: a finger's second tap would else go to what stands next to it */}
+          <button type="submit" className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.send} aria-disabled={nothing} onMouseDown={(event) => event.preventDefault()}><i className="grid size-8 place-items-center rounded-full bg-primary text-on-primary group-aria-disabled:opacity-70"><ArrowUp size={16} /></i></button>
         </div>
       </form>
     </div>
