@@ -7,9 +7,9 @@ import type { Drafts } from "../drafts.ts";
 import { later } from "../later.ts";
 import { isOpen, isTrouble, type Sent } from "../outbox.ts";
 import { TOOL } from "../parts.tsx";
-import { settings } from "../settings.ts";
 import { Drawing } from "./drawing.tsx";
 import { Markdown, Words } from "./markdown.tsx";
+import { chatSettings as settings } from "./settings.ts";
 import { t } from "./words.ts";
 
 const useKeyed = later(() => import("../keyed.tsx"));
@@ -44,7 +44,7 @@ export function Card({ question, behind, sent, drafts, place, answer, watch, ter
   const out = sent && !isTrouble(sent) && given?.question.screen?.id === screen?.id ? given : undefined;
   const [chosen, setChosen] = useBegun<readonly string[]>(question.id, given?.options ?? []);
   const [own, setOwn] = useState(() => { const was = drafts.of(place); return screen ? "" : was.to === question.id ? was.text : given?.text ?? ""; });
-  const { fresh, anew, begins, isMeant } = useRead(`${askedIn(question)}${sent && isTrouble(sent) ? sent.request : ""}${behind}`);
+  const { fresh, anew, begins, isMeant } = useRead(`${askedIn(question)}${sent && isTrouble(sent) ? sent.request : ""}${behind}${screen !== undefined && !keyed}`);
   /** Down to one line, so that what the answer depends on can be read above it. */
   const [folded, setFolded] = useState(false);
   const still = fresh || watch || out !== undefined;

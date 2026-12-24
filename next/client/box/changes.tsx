@@ -4,11 +4,12 @@ import type { Changes } from "../../protocol/v1.ts";
 import type { Token } from "../chat/code.tsx";
 import { TOOL } from "../parts.tsx";
 import { t } from "./words.ts";
-import { folderOf, linkToFile, nameOf, patchOf, read, SIGNS } from "./files.ts";
+import { folderOf, linkToFile, nameOf, patchOf, SIGNS } from "./files.ts";
 import { type BoxProps, Frame, Note, PART_OF_SWITCH, Switch } from "./frame.tsx";
 import { LineNotes } from "./line-notes.tsx";
 import { type Line, Lines, Parts } from "./lines.tsx";
 import { type Hunk, hunksOf } from "./patch.ts";
+import { read } from "./read.ts";
 import { Source, useColours } from "./source.tsx";
 import { useChanges } from "./use-changes.ts";
 
@@ -50,7 +51,7 @@ const Counts = ({ added, removed }: { added: number; removed: number }) => <span
 function Patch({ pc, pane, changes, file }: Pick<BoxProps, "pc" | "pane"> & { changes: Changes; file: Changed }) {
   const [found, setFound] = useState<{ patch: string } | { whole: string } | { why: string } | null>(null), path = `${changes.root}/${file.path}`;
   /** Git knows no lines of a file it was never told of: all of them are new. */
-  const whole = useCallback(async (signal?: AbortSignal): Promise<string | null> => { const now = await read(pc.address, pane.id, path, signal); return now.kind === "text" ? now.text : null; }, [pc.address, pane.id, path]);
+  const whole = useCallback(async (signal?: AbortSignal): Promise<string | null> => { const now = await read(pc.address, pane.id, path, signal && { signal }); return now.kind === "text" && !now.of ? now.text : null; }, [pc.address, pane.id, path]);
   useEffect(() => {
     const stop = new AbortController();
     const asked = file.what === "new" ? whole(stop.signal).then((text) => text === null ? { why: "" } : { whole: text }) : patchOf(pc.address, pane.id, changes.from, file, stop.signal).then((patch) => ({ patch }));
