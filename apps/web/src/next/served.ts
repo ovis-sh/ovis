@@ -65,7 +65,7 @@ document.addEventListener("visibilitychange", () => { seek().catch(warn); });
   openAlone: (url) => { (isItself(url) ? far : near)?.openAlone?.(url); },
   address: async (url, signal) => isItself(url) ? await (await until(bring(), signal)).address(url, signal) : url,
   download: async (url) => {
-    // way.ts asks for the same part. It is named here because the page's worker keeps what this file names (next/client/public/sw.js)
+    // way.ts asks for the same part. It is named here because the page's worker keeps what this file names (next/client/sw.js)
     if (isItself(url)) return await Promise.all([bring(), import("./files.ts")]).then(([there]) => there.download(url), () => "failed");
     Object.assign(document.createElement("a"), { href: url, download: "" }).click();
     return null;
