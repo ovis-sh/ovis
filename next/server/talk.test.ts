@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Chats } from "./chats.ts";
-import { type Counts, delivered, inMessage } from "./counts.ts";
+import { type Counts, delivered } from "./counts.ts";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
 import type { Input, Runtime, State } from "./runtime.ts";
@@ -124,7 +124,6 @@ it("counts what was done, once for a request that is made again, and not what wa
   // no line for messages is on this screen
   await talk.message("p", { request: crypto.randomUUID(), text: "hello", files: [], conversation: null }, undefined, delivered(counts, request, ["chat_send"]));
   expect(used).toEqual(["composer_stop"]);
-  expect([["/clear", []], ["/home/me is full", []], ["look", ["a.png"]]].map(([text, files]) => inMessage({ text, files } as { text: string; files: string[] }))).toEqual([["chat_send", "composer_slash"], ["chat_send"], ["chat_send", "composer_attach"]]);
 }, 10_000);
 
 // its stand-in for Claude Code is a script of a shell

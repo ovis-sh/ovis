@@ -1,6 +1,6 @@
 import type { Counts } from "../../../next/server/counts.ts";
 import { DONE, NOTICE, PRESSED, SHOWN } from "../../../next/protocol/counted.ts";
-import { TELEMETRY_COUNTERS, TELEMETRY_SHOWN, type TelemetryCounter, type TelemetryIngress, type TelemetryShown, telemetrySurface } from "../../../packages/protocol/telemetry.ts";
+import { TELEMETRY_COUNTERS, type TelemetryCounter, type TelemetryIngress, type TelemetryShown, telemetrySurface } from "../../../packages/protocol/telemetry.ts";
 import { NOTICE_VERSION } from "../../../packages/protocol/telemetry-notice.ts";
 import type { TelemetryVisit } from "./telemetry-records.ts";
 import type { Telemetry } from "./telemetry.ts";
@@ -38,7 +38,7 @@ export function nextCounts(telemetry: Telemetry, visit: (visit: TelemetryVisit) 
       const uses = sideOf(telemetry, request);
       if (!uses) return;
       for (const name of among(TELEMETRY_COUNTERS, names)) uses.count(name);
-      for (const name of among(TELEMETRY_SHOWN, shown)) uses.open().shown.add(name);
+      for (const name of among(NEXT_SHOWN, shown)) uses.open().shown.add(name);
     }, undefined),
     answering: (pane) => safely(() => {
       const ends = telemetry.answering(pane);

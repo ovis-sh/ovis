@@ -79,8 +79,8 @@ export class HostUse extends Uses {
     if (status >= 400) return;
     const client = (request.headers.get(SDK_CLIENT_HEADER) ?? "").trim();
     if (client === "") {
-      // a page's connection: its files and reads would say how often it loads, not that it was used
-      if (lanHttps && status === 101) this.count("lan_https");
+      // a page's connection, that of the new client is a stream: its files and reads would say how often it loads, not that it was used
+      if (lanHttps && (status === 101 || new URL(request.url).pathname === "/v1/events")) this.count("lan_https");
       return;
     }
     if (client.startsWith("mcp:")) {

@@ -35,7 +35,7 @@ test("the new client's uses are counted by the width of the screen that says so,
   cameBy(phone, "relay");
   counts.opened(phone, "mobile-pwa");
   expect(today()).toMatchObject({ narrow: { counts: {}, shown: [] }, wide: null });
-  counts.used(phone, ["chat_send", "composer_attach", "chat_send", "chat_send", "secret words"], ["composer", "more secrets"]);
+  counts.used(phone, ["chat_send", "composer_attach", "chat_send", "chat_send", "secret words"], ["composer", "mcp", "more secrets"]);
   counts.used(from("wide"), ["view_terminal_claude"]);
   for (const screen of [undefined, "400"]) counts.used(from(screen), ["chat_send"]);
   expect(today()).toMatchObject({ narrow: { counts: { chat_send: 2, composer_attach: 1 }, shown: ["composer"] }, wide: { counts: { view_terminal_claude: 1 }, shown: [] }, old: null });
