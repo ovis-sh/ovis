@@ -20,8 +20,10 @@ function shellOf(argv: readonly string[]): string | undefined {
 
 /** Makes a change, and starts the agent it names in the new terminal: typed there as a person would, so that it has all their shell gives it. */
 export async function change(runtime: Runtime, wanted: Change, turns: Turns, access: AbortSignal): Promise<string | null> {
-  const start = "start" in wanted ? wanted.start : undefined, argv = start && argvOf(start);
-  if (wanted.do === "new_workspace") {
+  const start = "start" in wanted ? wanted.start : undefined;
+  if (start && runtime.elsewhere) throw new Error(`Nobody here knows the agents of ${runtime.elsewhere}`);
+  const argv = start && argvOf(start);
+  if (wanted.do === "new_workspace" && !runtime.elsewhere) {
     const folder = wanted.folder.replace(/^~(?=[\\/]|$)/, homedir());
     if (!(await stat(folder).catch(() => null))?.isDirectory()) throw new Error(`There is no folder ${wanted.folder}`);
     wanted = { ...wanted, folder };
@@ -87,8 +89,9 @@ function places(): Promise<Map<string, string>> {
   return known.places;
 }
 
-/** The agents that can be started here. */
-export async function installed(): Promise<Agents> {
+/** The agents that can be started here. Which ones another machine has is not known. */
+export async function installed(runtime: Runtime): Promise<Agents> {
+  if (runtime.elsewhere) return { agents: [] };
   const here = await places();
   return { agents: AGENTS.filter((agent) => agent.start && here.has(agent.start({})[0]!)).map(({ id, name }) => ({ id, name })) };
 }
@@ -135,6 +138,7 @@ const real = async (path: string): Promise<string> => process.platform === "win3
 
 /** What was talked about in a folder before, with every agent that can go on with it. */
 export async function conversations(runtime: Runtime, chats: Chats, folder: string): Promise<Conversations> {
+  if (runtime.elsewhere) return { conversations: [] };
   const asked = folder.replace(/^~(?=[\\/]|$)/, homedir()), here = await real(asked);
   const found = (await Promise.all(AGENTS.flatMap(({ id, name, records, ...agent }) => agent.start && records ? [(async () => {
     const all = await (async () => await records.of({ folder: process.platform === "win32" ? asked : here, processes: [], session: null, past: true }))().catch(() => []);
