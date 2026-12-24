@@ -3,7 +3,8 @@ import type { Pane } from "../../protocol/v1.ts";
 import { addressOf, linkToFile, pictureOf } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
 import type { PcView } from "../pc.ts";
-import { BoxAddress, Live, PictureAddress } from "./markdown.tsx";
+import { BoxAddress } from "./linked.tsx";
+import { Live, PictureAddress } from "./markdown.tsx";
 
 /** What is said in a pane leads to its files and pages. A device that may only watch is given no files. */
 export function Reaches({ pc, pane: { id }, children }: { pc: PcView; pane: Pane; children: ReactNode }) {
