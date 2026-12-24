@@ -284,8 +284,7 @@ export const WAYS: Ways = {
 
   "nothing typed in the box allows an agent anything": { async walk({ page, pc, open }) {
     await open();
-    await see(card(page));
-    await Bun.sleep(700);
+    await ready(option(page, 1));
     for (const words of ["1", "go on"]) {
       await write(page, words);
       await see(page.getByText("Not sent: nothing typed here allows anything. Answer on the card above."));
@@ -297,7 +296,7 @@ export const WAYS: Ways = {
     pc.gone("question:q1");
     pc.put({ ...push("q2"), write: true });
     await see(card(page).getByRole("textbox"));
-    await Bun.sleep(700);
+    await ready(option(page, 1));
     await write(page, "1");
     await see(page.getByText("Not sent: nothing typed here allows anything."));
     deepEqual(pc.typed, []);
@@ -347,7 +346,7 @@ export const WAYS: Ways = {
     pc.put(inWords({ id: "q2", write: true }));
     await until(async () => await box(page).inputValue() === "and the invoices");
     equal(await own.inputValue(), "");
-    await Bun.sleep(700);
+    await ready(option(page, 1));
     await page.getByRole("button", { name: "Send", exact: true }).tap();
     await see(page.getByText("Not sent: a question waits for an answer."));
     deepEqual(pc.typed, []);
