@@ -109,7 +109,8 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
 
   const on = pcAt(all, chosen) ?? own, keys = written("search")?.replaceAll("+", " ").replace("Shift", "⇧");
   const plus = isOn(on) && canBegin(all, on) && <a className={`${BUTTON} text-dim`} href={`${HOME}${on.address}/new`} aria-label={t.newWork} title={t.newWork}><Plus size={16} /></a>;
-  if (own.connection === "signed_out") return <section className="list h-full bg-chrome p-8">{t.signIn} <a className="text-accent" href={today()}>{t.openOvis}</a></section>;
+  const folds = hide && <button type="button" {...use("sidebar_by_button")} className={`${BUTTON} text-dim`} aria-label={t.hideList} title={t.hideList} onClick={hide}><PanelLeft size={16} /></button>;
+  if (own.connection === "signed_out") return <section className="list h-full bg-chrome p-2">{folds && <div className="flex justify-end">{folds}</div>}<p className="p-6">{t.signIn} <a className="text-accent" href={today()}>{t.openOvis}</a></p></section>;
   return (
     <section tabIndex={-1} className="list flex h-full min-h-0 flex-col border-hair bg-chrome pl-safe text-sm outline-none max-wide:border-r touch:text-base" aria-label={t.workspaces}>
       {narrow && <Restarted pcs={all} />}
@@ -128,7 +129,7 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
           {keys && !wanted && <kbd aria-hidden className={`flex-none font-sans touch:hidden ${SMALL}`}>{keys}</kbd>}
         </label>
         {plus}
-        {hide && <button type="button" {...use("sidebar_by_button")} className={`${BUTTON} text-dim`} aria-label={t.hideList} title={t.hideList} onClick={hide}><PanelLeft size={16} /></button>}
+        {folds}
       </div>
       <div className="flex min-h-0 flex-1 basis-0 flex-col" style={height && agents ? { flex: `0 1 ${height}px` } : undefined}>
         <div className="scrolls min-h-0 flex-1 pb-2 pl-2">
