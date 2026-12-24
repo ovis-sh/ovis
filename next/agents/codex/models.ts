@@ -3,7 +3,7 @@ import type { Runs } from "../../protocol/v1.ts";
 import type { Press, Screen } from "../agent.ts";
 import { askProgram, keptList, type ModelChoice } from "../models.ts";
 import { joined, linesOf } from "../screen.ts";
-import { press, question, written } from "./screen.ts";
+import { chosen, press, question, written } from "./screen.ts";
 
 /** An effort as the menu calls it. The last two stand in a menu of their own. */
 const LEVELS: Readonly<Record<string, string>> = { minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", persistent: "Persistent", max: "Max", ultra: "Ultra" };
@@ -25,6 +25,7 @@ const NOTES = /(?: \((?:default|current)\))+$/;
 const AWAY: Press = { at: "none", key: "esc" };
 /** The key that takes a row for this conversation alone, by the line of keys; any other Enter there makes it the default for all. */
 const take = (keys: string): string | null => /^enter session\b/.test(keys) ? "enter" : /\bs session\b/.test(keys) ? "s" : null;
+const KEYS = /^enter (?:select|default|session|apply|confirm)(?: · s session)? · esc back$/;
 /** The line of keys at the end of the screen, which a narrow pane wraps. */
 function keysOf(lines: readonly string[]): { at: number; keys: string } {
   const at = lines.findLastIndex((line) => /^ {2}enter \S/.test(line));
@@ -37,7 +38,7 @@ function keysOf(lines: readonly string[]): { at: number; keys: string } {
  */
 function pick(screen: Screen, wanted: (label: string) => boolean): Press | null {
   const lines = linesOf(screen), top = lines.findLastIndex((line) => /^ {2}Select Model and Effort$/.test(line)), { at: keysAt, keys } = keysOf(lines);
-  if (top < 0 || keysAt < top || !/^enter (?:select|default|session|apply|confirm)(?: · s session)? · esc back$/.test(keys)) return null;
+  if (top < 0 || keysAt < top || !KEYS.test(keys)) return null;
   const rows = lines.slice(top + 1, keysAt).flatMap((line) => { const [, mark, label] = /^([› ]) {1,5}(?:\d+\. )?(\S.*?)(?: {2,}\S.*)?$/.exec(line) ?? []; return label ? [{ on: mark === "›", label }] : []; });
   const at = rows.findIndex(({ on }) => on), to = rows.findIndex(({ label }) => wanted(label));
   if (at < 0) return null;
@@ -45,18 +46,21 @@ function pick(screen: Screen, wanted: (label: string) => boolean): Press | null 
   return to === at && !key ? AWAY : { at: `models ${rows[at]!.label}`, key: to === at ? key! : to >= 0 && to < at ? "up" : "down" };
 }
 
-/** The list of `model`'s efforts, and that of the two greatest behind its last row. Without a wanted one, the row it stands at. */
-function choose(screen: Screen, model: string | undefined, effort: string | null): Press | null {
-  const asked = question(screen) || null, [, of] = /^(?:Select Reasoning Level for (.+)|Advanced Reasoning.*)$/.exec(asked?.text ?? "") ?? [];
+/**
+ * The list of `model`'s efforts, and that of the two greatest behind its last row. Without a wanted one, the row it stands at.
+ * The second does not say whose it is, so only where the first one led to it: `opened`.
+ */
+function choose(screen: Screen, model: string | undefined, effort: string | null, opened: boolean): { press: Press; opens: boolean } | null {
+  const asked = question(screen) || null, { keys } = keysOf(linesOf(screen));
+  const [first, of] = /^Select Reasoning Level for (.+)$/.exec(asked?.text ?? "") ?? [];
   // somebody at the terminal may have gone on to another model
-  if (!asked || !/^(?:Select Reasoning Level for|Advanced Reasoning)/.test(asked.text) || (of && model && of !== model)) return null;
+  if (!asked || !KEYS.test(keys) || (first ? model && of !== model : !opened || !asked.text.startsWith("Advanced Reasoning"))) return null;
   const at = (label: string): string | undefined => asked.options.find((option) => option.label.replace(NOTES, "") === label)?.id;
-  const level = effort ? at(LEVELS[effort] ?? effort) : /^› (\d+)\. /m.exec(Bun.stripANSI(screen))?.[1], more = at("More reasoning…"), to = level ?? more;
-  if (!to) return AWAY;
-  const next = press(screen, { options: [to], text: null });
-  if (!next || !("last" in next) || to === more) return next;
-  const key = take(keysOf(linesOf(screen)).keys);
-  return key ? { at: next.at, key, last: true } : AWAY;
+  const more = at("More reasoning…"), to = (effort ? at(LEVELS[effort] ?? effort) : chosen(screen)) ?? more, next = to && press(screen, { options: [to], text: null });
+  if (!next) return { press: AWAY, opens: false };
+  if (!("last" in next) || to === more) return { press: next, opens: "last" in next };
+  const key = take(keys);
+  return { press: key ? { at: next.at, key, last: true } : AWAY, opens: false };
 }
 
 export const models: ModelChoice = {
@@ -73,9 +77,16 @@ export const models: ModelChoice = {
     const now = listedAs(listed, runs);
     // another model keeps the effort, where it has that one
     const level = "effort" in to ? to.effort : effort && model!.efforts.includes(effort) ? effort : null;
+    let opened = false;
     return {
       words: "/model",
-      press: (screen) => pick(screen, model ? (label) => label.replace(NOTES, "") === model.name : (label) => label.includes(" (current)")) ?? choose(screen, (model ?? now)?.name, level),
+      press: (screen) => {
+        const row = pick(screen, model ? (label) => label.replace(NOTES, "") === model.name : (label) => label.includes(" (current)"));
+        if (row) { opened = false; return row; }
+        const next = choose(screen, (model ?? now)?.name, level, opened);
+        if (next) opened ||= next.opens;
+        return next?.press ?? null;
+      },
       done: new RegExp(`• Model changed to ${(model ?? now)?.id.replaceAll(".", "\\.") ?? "\\S+"} ${"effort" in to ? `${to.effort} ` : ""}`),
     };
   },
