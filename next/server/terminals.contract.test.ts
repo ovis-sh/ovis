@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { join } from "node:path";
 import type { TerminalQuery, TerminalWord, ViewerWord } from "../protocol/v1.ts";
+import { ask } from "./ask.ts";
 import { HERDR, type Live, LIVE, LIVE_ON_WINDOWS, until } from "./live.fixture.ts";
 import { Terminals } from "./terminals.ts";
 import { Turns } from "./turns.ts";
@@ -213,6 +215,31 @@ for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)
   await until(() => one.closed, Boolean);
   expect(one.words.at(-1)).toEqual({ type: "end", why: "taken" });
   three.leave();
+}, 30_000);
+
+for (const { name, here, start } of [LIVE[0], LIVE_ON_WINDOWS]) it.skipIf(!here)(`${name}: types into a program that stops in the middle of an update of the screen, and a paste of any length`, async () => {
+  await using live = await start();
+  const pane = await live.open(live.root, ["sh", "-c", "stty raw -echo; printf '\\033[?2026h'; head -c 1; printf '\\033[?2026l'; head -c 2500003 | tr -d x; exec cat"]);
+  await Bun.sleep(300);
+  // another size would end the update
+  const one = look(new Terminals(live.runtime, new Turns()), pane);
+  one.type("a");
+  // herdr itself takes no more than 1 MiB at once
+  one.type(`\x1b[200~${"x".repeat(2_500_000)}가\x1b[201~`);
+  await one.shows("a가");
+  one.leave();
+}, 30_000);
+
+it.skipIf(!LIVE_ON_WINDOWS.here)("herdr as on Windows: opens a pane that has all of its tab for now in that size", async () => {
+  await using live = await LIVE_ON_WINDOWS.start();
+  const pane = await live.open(live.root, ["sh"]);
+  await live.runtime.change({ do: "split", pane, to: "right" });
+  await live.runtime.change({ do: "alone", pane, on: true });
+  await ask(live.socket, "pane.send_text", { pane_id: pane, text: "stty size > size\r" });
+  const [rows, columns] = (await until(() => Bun.file(join(live.root, "size")).text(), Boolean)).trim().split(" ");
+  const one = look(new Terminals(live.runtime, new Turns()), pane);
+  expect(await one.size()).toBe(`${columns}x${rows}`);
+  one.leave();
 }, 30_000);
 
 it.skipIf(!core.here)("herdr-core: tells a program that asks the colours and the size of a cell of who typed last", async () => {

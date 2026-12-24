@@ -42,7 +42,7 @@ const Agents = z.object({
 const Processes = z.object({
   process_info: z.object({ shell_pid: z.nullish(z.number()), foreground_process_group_id: z.nullish(z.number()), foreground_processes: z.array(z.object({ pid: z.number(), argv: z.nullish(z.array(z.string())) })) }),
 });
-const Layout = z.object({ layout: z.object({ area: z.object({ width: z.number(), height: z.number() }), zoomed: z.boolean(), panes: z.array(z.object({ pane_id: z.string(), rect: z.looseObject({ width: z.number(), height: z.number() }) })) }) });
+const Layout = z.object({ layout: z.object({ focused_pane_id: z.string(), area: z.object({ width: z.number(), height: z.number() }), zoomed: z.boolean(), panes: z.array(z.object({ pane_id: z.string(), rect: z.looseObject({ width: z.number(), height: z.number() }) })) }) });
 const Made = z.object({ pane_id: z.string() });
 const markOf = ({ terminal_id, state_change_seq }: { terminal_id: string; state_change_seq: number }): string => `${terminal_id}.${state_change_seq}`;
 const Read = z.object({ read: z.object({ text: z.string() }) });
@@ -138,10 +138,10 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
       return { folder: foreground_cwd || cwd || "", session: agent_session?.value ?? null, processes: running };
     },
     async open(pane_id, wanted, take) {
-      const [{ terminal_id: terminal }, { shell }] = await Promise.all([info(pane_id), processes(pane_id)]);
+      const [{ terminal_id: terminal }, shell] = await Promise.all([info(pane_id), windows ? null : processes(pane_id).then(({ shell }) => shell)]);
       const rect = async () => {
-        const { zoomed, panes } = await layout(pane_id);
-        return { zoomed, panes: panes.length, ...panes.find((pane) => pane.pane_id === pane_id)!.rect };
+        const { zoomed, focused_pane_id, area, panes } = await layout(pane_id);
+        return { zoomed, panes: panes.length, ...zoomed && focused_pane_id === pane_id ? area : panes.find((pane) => pane.pane_id === pane_id)!.rect };
       };
       /**
        * herdr tells the rows, and the place it has for the pane, which a scrollbar and maybe borders take from. Other rows

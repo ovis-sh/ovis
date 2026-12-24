@@ -9,6 +9,8 @@ const MODES = new RegExp(`${"\x1b"}\\[(?:\\?(\\d+)[hl]|([<>])[\\d;]*([um])|\\d* 
 const CUT = new RegExp(`${"\x1b"}(?:\\[[<=>?]?[\\d;]*[$ ]?)?$`);
 /** How long a whole screen is waited for before it is asked for again, and herdr's window needs to give its panes their sizes. */
 const AGAIN_MS = 300, LAID_OUT_MS = 250;
+/** How long the first screen is waited for with what is typed. None comes while a program stops in the middle of an update. */
+const READY_MS = 2_000;
 /** How often it is seen whether herdr's window has given the pane another place. */
 const LOOK_MS = 2_000;
 
@@ -35,9 +37,17 @@ export interface Asked {
   place(): Promise<string>;
 }
 
-/** Whether an update paints each row from its first cell, as one of the whole screen does. */
-const isWhole = (update: string, rows: number): boolean =>
-  !update.includes(`\x1b[${rows + 1};1H`) && Array.from({ length: rows }, (_, row) => `\x1b[${row + 1};1H`).every((start) => update.includes(start));
+/** Whether an update paints every cell of the screen: each row from its first one on, and as many as there are. A letter that is not ASCII may have two. */
+const isWhole = (update: string, { columns, rows }: Grid): boolean =>
+  !update.includes(`\x1b[${rows + 1};1H`) && Array.from({ length: rows }, (_, row) => `\x1b[${row + 1};1H`).every((start) => update.includes(start))
+  && Bun.stripANSI(Buffer.from(update, "latin1").toString()).replace(/[^ -~]/gu, "  ").length >= columns * rows;
+
+/** herdr throws a paste away that is longer than 1 MiB, so it goes in several. */
+const PASTE = new RegExp(`(${"\x1b"}\\[200~)([^]*?)(${"\x1b"}\\[201~)`, "g"), PIECES = /[^]{1,1000000}(?![\x80-\xbf])/g;
+function pieces(bytes: Uint8Array): Uint8Array {
+  if (bytes.length < 1_000_000) return bytes;
+  return Buffer.from(Buffer.from(bytes).toString("latin1").replace(PASTE, (_, begin: string, text: string, end: string) => text.replace(PIECES, (piece) => begin + piece + end)), "latin1");
+}
 
 /**
  * A terminal of herdr 1, through one of its own commands. herdr lets only one in, so it is one for all who look
@@ -69,7 +79,7 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
   const show = (update: string): void => {
     ready.resolve();
     keep(update);
-    const waiting = [...readers.values()].some(({ waits }) => waits), whole = waiting && isWhole(update, grid.rows);
+    const waiting = [...readers.values()].some(({ waits }) => waits), whole = waiting && isWhole(update, grid);
     for (const [reader, state] of readers) {
       if (state.waits && whole && state.ahead <= AHEAD / 2) {
         state.waits = false;
@@ -103,7 +113,7 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
     }
   };
 
-  /** Settles when it reads what is typed: before its first screen it would throw it away. */
+  /** Settles when it reads what is typed: at its start it would throw it away. */
   let ready = Promise.withResolvers<void>();
   const start = (takes: boolean): Hold => {
     // who waits for the one before looks again
@@ -172,10 +182,10 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
   const type = async (bytes: Uint8Array): Promise<void> => {
     do {
       await moving;
-      await ready.promise;
+      await Promise.race([ready.promise, Bun.sleep(READY_MS)]);
     } while (moving);
     if (over) throw new Error("herdr's terminal is over");
-    await hold.type(bytes);
+    await hold.type(pieces(bytes));
   };
   const looking = setInterval(() => void seePlace(), LOOK_MS);
   const stop = (): void => {
