@@ -20,6 +20,8 @@ export class ScriptedTerminal {
   typed = "";
   /** The size it has, which somebody on a PC gave it. */
   grid = { columns: 100, rows: 30 };
+  /** Another program holds it, and gives it its size. */
+  theirs = false;
   /** The sizes somebody wanted, `own` where one gave it back, and `alone` where it is for the PC once somebody looks there. */
   readonly sizes: string[] = [];
   /** Who came last said that nobody is at its window, and not since then that somebody is. */
@@ -48,7 +50,7 @@ export class ScriptedTerminal {
 
   /** Everybody gets the whole screen anew, as when somebody has changed its size. */
   redraw(): void {
-    for (const wire of this.#wires) for (const message of [JSON.stringify({ type: "screen", ...this.grid, yours: false } satisfies TerminalWord), bytes(this.#printed), JSON.stringify({ type: "shown" } satisfies TerminalWord)]) wire.send(message);
+    for (const wire of this.#wires) for (const message of [JSON.stringify({ type: "screen", ...this.grid, yours: false, ...this.theirs && { theirs: true } } satisfies TerminalWord), bytes(this.#printed), JSON.stringify({ type: "shown" } satisfies TerminalWord)]) wire.send(message);
   }
 
   /** Its program is over. */
@@ -73,7 +75,7 @@ export class ScriptedTerminal {
     this.behind = behind !== undefined;
     this.opened++;
     if (this.misses) return;
-    for (const word of [{ type: "here", mark: now.id, typed: mark === now.id ? now.typed : null, goes_on: false, types: this.types }, { type: "screen", ...this.grid, yours: this.#sizer === viewer }] satisfies TerminalWord[]) wire.send(JSON.stringify(word));
+    for (const word of [{ type: "here", mark: now.id, typed: mark === now.id ? now.typed : null, goes_on: false, types: this.types }, { type: "screen", ...this.grid, yours: !this.theirs && this.#sizer === viewer, ...this.theirs && { theirs: true } }] satisfies TerminalWord[]) wire.send(JSON.stringify(word));
     wire.send(bytes(this.#printed));
     wire.send(JSON.stringify({ type: "shown" } satisfies TerminalWord));
   }
