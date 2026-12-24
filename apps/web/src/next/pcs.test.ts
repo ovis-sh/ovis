@@ -172,3 +172,37 @@ it("finds a PC that only the account knows once that was asked, and lets go of i
   while (shown.list().length > 1) await Promise.resolve();
   expect([await pcs.find(OTHER), told]).toEqual([undefined, [OTHER]]);
 });
+
+it("holds to the sign-in that came last, whichever is read or answered last, and to the name a PC was paired under", async () => {
+  jest.useFakeTimers();
+  type Session = { account: string; sign_in_id: string } | undefined;
+  const join = { relay: "wss://relay.test", server_public_key: "k" }, turns = async (): Promise<void> => { for (let i = 0; i < 50; i += 1) await Promise.resolve(); };
+  const listOf = (id: string): never => ({ account: "me", browserSignInId: id, pcs: [{ server_id: OTHER, name: "Studio", joined: true, accountOpen: true, join }] }) as never;
+  const reads: PromiseWithResolvers<Session>[] = [], asks: PromiseWithResolvers<never>[] = [];
+  const next = <T>(all: PromiseWithResolvers<T>[]): Promise<T> => { const one = Promise.withResolvers<T>(); all.push(one); return one.promise; };
+  const told: string[] = [], shown = new Shown(ME), first = { account: "me", sign_in_id: "i1" }, second = { account: "me", sign_in_id: "i2" }, changed = (): void => { window.dispatchEvent(new Event("ovis:account-session")); };
+  const pcs = new PhonePcs(shown, (id) => { told.push(id); }, {
+    devices: { list: async () => [{ server_id: OTHER, device_id: "d1", name: "Attic", relay: "wss://relay.test", server_public_key: "k", public_spki: "p" }] as never }, accounts: { get: (() => next(reads)) as never }, account: () => ({ list: () => next(asks) }),
+  });
+  reads[0]!.resolve(first);
+  await turns();
+  void pcs.find("c".repeat(32));
+  await turns();
+  // another signs in: that is read before a look from before it is, which says nothing any more
+  changed();
+  changed();
+  reads[2]!.resolve(second);
+  await turns();
+  reads[1]!.resolve(first);
+  await turns();
+  expect(asks.length).toBe(2);
+  // and the account, asked for the first one before, has nothing for it any more
+  asks[1]!.resolve(listOf("i2"));
+  await turns();
+  asks[0]!.resolve(null as never);
+  await turns();
+  for (const read of reads) read.resolve(second);
+  await turns();
+  expect((await pcs.find(OTHER))?.candidate.browser?.signInId).toBe("i2");
+  expect(shown.list().map(({ name }) => name)).toEqual(["", "Attic"]);
+});
