@@ -13,3 +13,10 @@ it("leaves out which memories an answer used, and not what is said of that", asy
   writeFileSync(file, said.map((text) => `${JSON.stringify({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text }] } })}\n`).join(""));
   expect((await records.read(file))!.entries.map((entry) => "text" in entry && entry.text)).toEqual(["It is done.", said[1]!, "First `<oai-mem-citation>` is written, then the rest."]);
 });
+
+it("says of its last answer that the turn ends with it, and of no word on the way", async () => {
+  const file = join(folder, "phases.jsonl");
+  writeFileSync(file, ["commentary", "final_answer"].map((phase) => `${JSON.stringify({ type: "response_item", payload: { type: "message", role: "assistant", phase, content: [{ type: "output_text", text: phase }] } })}\n`).join(""));
+  expect((await records.read(file))!.entries).toMatchObject([{ text: "commentary", update: true }, { text: "final_answer", ends: true }]);
+  expect((await records.read(file))!.entries[0]).not.toHaveProperty("ends");
+});
