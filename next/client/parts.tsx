@@ -6,7 +6,7 @@ import logoLight from "./logo-light.png";
 import { later } from "./later.ts";
 import { marksOf } from "./marks-of.ts";
 import { use } from "./used.ts";
-import { FIRST_HERE, settingsAt } from "./way.ts";
+import { FIRST_HERE, SERVED, settingsAt } from "./way.ts";
 import { t } from "./words.ts";
 
 /** A button that is only its icon: 44px under a finger, less with a mouse. */
@@ -18,9 +18,9 @@ export const SMALL = "relative grid size-6.5 flex-none place-items-center rounde
 /** On a PC each pane, and each box beside them, is a card. */
 export const CARD = "flex min-h-0 flex-1 flex-col border-hair bg-panel wide:overflow-hidden wide:rounded-md wide:border data-on:border-accent/60";
 
-/** To the settings. Where they lead back here they take this screen's place in the history, so that Back does not open them once more. */
-export const SettingsLink = ({ size }: { size: number }) => <a className={`${TOOL} text-dim`} href={settingsAt()} {...use("settings_by_button")} aria-label={t.settings} title={t.settings}
-  onClick={(event) => { if (!FIRST_HERE || event.metaKey || event.ctrlKey || event.shiftKey) return; event.preventDefault(); location.replace(event.currentTarget.href); }}><Settings size={size} /></a>;
+/** To the settings. Where they lead back here they take this screen's place in the history, so that Back does not open them once more. In an app they do not open without a PC that is `on`, and Back is the way here. */
+export const SettingsLink = ({ size, on }: { size: number; on: boolean }) => <a className={`${TOOL} text-dim`} href={settingsAt()} {...use("settings_by_button")} aria-label={t.settings} title={t.settings}
+  onClick={(event) => { if (!FIRST_HERE || (!SERVED && !on) || event.metaKey || event.ctrlKey || event.shiftKey) return; event.preventDefault(); location.replace(settingsAt()); }}><Settings size={size} /></a>;
 
 /** Where a phone's header ends. */
 export const UNDER = "top-[calc(3.25rem+var(--top))]";

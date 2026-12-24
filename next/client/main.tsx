@@ -152,8 +152,8 @@ async function start(): Promise<void> {
     const now = pcs.filter(({ connection }) => connection === "live").map(({ address }) => `${address}|`).join();
     if (now !== live) { live = now; outbox.wake(); fetchChat(); }
     const waiting = inNeed(pcs);
-    // today's Ovis asks who this is, and leads back here
-    if (FIRST_HERE && ownOf(pcs).connection === "signed_out") unlock();
+    // today's Ovis asks who this is, and leads back here. Whoever hands in the way sees to it themselves
+    if (FIRST_HERE && SERVED && ownOf(pcs).connection === "signed_out") unlock();
     document.title = waiting > 0 ? `(${waiting}) Ovis` : "Ovis";
     // the icon of the installed app says the same. Other windows write it too: one that has no list yet does not
     if (waiting !== onIcon && (now || onIcon !== undefined)) {
