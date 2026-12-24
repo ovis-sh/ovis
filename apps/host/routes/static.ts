@@ -188,8 +188,8 @@ export function accountShell(html: string): string {
 export function newFirst(): boolean {
   const told = process.env["OVIS_NEW_FIRST"];
   if (told === "1" || told === "0") return told === "1";
-  // nobody has tried the new terminal on Windows with herdr 1 yet: this line goes once somebody has
-  if (process.platform === "win32" && capabilities().runtime === "herdr") return false;
+  // nobody has tried the new terminal on Windows with herdr 1's own attach command yet: this line goes once somebody has
+  if (process.platform === "win32" && capabilities().attach === "pty-cli") return false;
   return NEW_FIRST;
 }
 
