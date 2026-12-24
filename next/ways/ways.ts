@@ -1437,6 +1437,18 @@ export const WAYS: Ways = {
     await until(async () => await inView(page.getByText("order 1", { exact: true })) && await height() === folded);
   } },
 
+  "what code is written in is told by the sign of its language, or by its word where others have the same sign": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    // an agent names the file now and then where the language belongs
+    const boxes = { "src/app/page.tsx": "src/app/page.tsx", 'java title="Example"': "java Example", toml: "toml", "c++": "c++", bash: "" };
+    pc.another("pay", talk({ type: "text", text: Object.keys(boxes).map((said) => `\`\`\`${said}\nx\n\`\`\``).join("\n\n") }));
+    await open();
+    const heads = page.locator("figure figcaption");
+    await until(async () => await heads.locator(".kind svg").count() === 2);
+    deepEqual((await heads.allInnerTexts()).map((said) => said.replace(/\s+/g, " ").trim()), Object.values(boxes));
+    deepEqual(await heads.getByRole("img").evaluateAll((all) => all.map((one) => one.getAttribute("aria-label"))), ["java", "toml", "c++", "bash"]);
+  } },
+
   "tables, long code, boxes and links of a reply are as they were": { size: { width: 1100, height: 800 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const code = Array.from({ length: 120 }, (_, i) => `const n${i} = ${i};`).join("\n"), table = '| name | value |\n|---|---|\n| **a** | **1<br>2** |\n| b, c | "3" |\n| =1+1 | -5 |';
@@ -1456,10 +1468,13 @@ export const WAYS: Ways = {
     await until(async () => await taken() === table);
     const listing = page.locator("figure"), last = listing.getByText("n119");
     await see(listing.getByText(/^src\/n\.ts/));
+    // the kind of the file stands before its name, as a sign
+    await see(listing.locator(".kind svg"));
     await rest(listing);
     equal(await last.count(), 0);
     await listing.getByRole("button", { name: "Copy" }).tap();
     await until(async () => await taken() === code);
+    await see(listing.getByRole("button", { name: "Copied" }));
     // opened at the end of the chat, its beginning stays in sight
     await listing.getByRole("button", { name: "Show all 120 lines" }).tap();
     await last.waitFor({ state: "attached" });
@@ -1700,6 +1715,7 @@ export const WAYS: Ways = {
     const code = Array.from({ length: 40 }, (_, i) => `const n${i} = ${i};`).join("\n");
     pc.writes("pay", `Some code:\n\n\`\`\`ts\n${code}`);
     await see(page.getByText("const n39 = 39;"));
+    await see(page.getByRole("img", { name: "ts", exact: true }).locator("svg"));
     pc.say("pay", { type: "text", id: "code", at: Date.now(), text: `Some code:\n\n\`\`\`ts\n${code}\n\`\`\`` });
     pc.writes("pay", "And more of it");
     await see(page.getByText("And more of it"));
@@ -3839,6 +3855,78 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     deepEqual(pc.typed, ["refund answers refund?: 1"]);
     await page.keyboard.type("tence");
     equal(await box(page).inputValue(), "half a sentence");
+  } },
+
+  "a screen reader says each question, the end of the answer and what other agents ask or finish once, and no step on the way": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.say("pay", { type: "text", id: "old", at: Date.now(), text: "Said before" });
+    // what comes into a part of the page that is read by itself, as screen readers find it
+    await page.addInitScript(`window.heard = []; new MutationObserver((all) => { for (const { target, addedNodes } of all) {
+      const at = target.nodeType === 1 ? target : target.parentElement, live = at?.closest("[aria-live], [role=log], [role=status], [role=alert]");
+      if (live && live.getAttribute("aria-live") !== "off") heard.push(...addedNodes.length ? [...addedNodes].map((one) => one.textContent) : [target.textContent]);
+    } }).observe(document, { subtree: true, childList: true, characterData: true })`);
+    const heard = async (): Promise<string[]> => (await page.evaluate("heard.splice(0)") as string[]).filter(Boolean), begin = (): void => {
+      pc.say("pay", { type: "user", id: `asked ${Date.now()}`, at: Date.now(), text: "Go on", files: [] });
+      pc.change("pay", { status: "working", since: Date.now() });
+    };
+    await open("/next/pane/pay");
+    await see(page.getByText("Said before"));
+    await Bun.sleep(1_500);
+    equal((await heard()).filter((words) => words.includes("before")).length, 0);
+    const hears = async (words: RegExp): Promise<void> => {
+      let all: string[] = [];
+      await until(async () => (all = [...all, ...await heard()]).length > 0);
+      // and not once more
+      await Bun.sleep(1_300);
+      all.push(...await heard());
+      equal(all.length, 1, JSON.stringify(all));
+      ok(words.test(all[0]!), all[0]);
+    };
+    begin();
+    for (const ok of [null, true]) { pc.say("pay", { type: "tool", id: "step", at: Date.now(), name: "Bash", summary: "bun test", ok, detail: true }); await Bun.sleep(300); }
+    pc.writes("pay", "All 14");
+    await see(page.getByText("All 14"));
+    // the time it works goes on meanwhile
+    await Bun.sleep(1_500);
+    deepEqual(await heard(), []);
+    pc.say("pay", { type: "text", id: "answer", at: Date.now(), text: "All 14 **tests** pass." });
+    pc.forgets("pay");
+    pc.change("pay", { status: "done", since: Date.now() });
+    await hears(/^All 14 tests pass\.$/);
+    // words on the way to what somebody stopped are no answer
+    begin();
+    pc.say("pay", { type: "text", id: "way", at: Date.now(), text: "I will push it" }, { type: "note", id: "stop", at: Date.now(), text: "", of: "stop" });
+    pc.change("pay", { status: "idle", since: Date.now() });
+    await see(page.getByText("I will push it"));
+    await Bun.sleep(1_500);
+    deepEqual(await heard(), []);
+    // what comes while nobody sees the page is said when somebody does
+    const hide = (hidden: boolean): Promise<unknown> => page.evaluate(`Object.defineProperty(document, "hidden", { configurable: true, value: ${hidden} }); document.dispatchEvent(new Event("visibilitychange"));`);
+    await hide(true);
+    pc.change("pay", { status: "blocked", since: Date.now() });
+    pc.put(push("q2"));
+    await see(card(page));
+    await Bun.sleep(500);
+    deepEqual(await heard(), []);
+    await hide(false);
+    await hears(/^Question: Do you want to proceed\? git push origin/);
+    asks(pc, "refund");
+    await hears(/^환불 단추 만들기 needs an answer in /);
+    pc.gone("question:refund?");
+    pc.change("refund", { status: "working", since: Date.now() });
+    pc.change("refund", { status: "done", since: Date.now() });
+    await hears(/^환불 단추 만들기 finished in .+ · 쓰래드리퍼\.$/);
+    // an answer from before somebody came back is not said, though the device knew only the ones before it
+    await open("/next/pane/count");
+    await see(page.getByRole("heading", { name: "재고 세기" }));
+    pc.gone("question:q2");
+    pc.say("pay", { type: "text", id: "later", at: Date.now(), text: "Said meanwhile" });
+    pc.change("pay", { status: "idle", since: Date.now() });
+    await open("/next/pane/pay");
+    await see(page.getByText("Said meanwhile"));
+    await Bun.sleep(1_500);
+    equal((await heard()).filter((words) => words.includes("meanwhile")).length, 0);
   } },
 
   "a word that is being composed stays whole when a question comes on top": { async walk({ page, pc, open }) {
