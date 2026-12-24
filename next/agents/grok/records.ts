@@ -46,6 +46,7 @@ function tell(line: Json): Told[] {
       return [{
         type: "answer", call: update["toolCallId"], ok: status === "completed" && !raw?.exit_code,
         text: textOf((content ?? []).flatMap((block: Json) => block["content"] ?? [])) || String(raw?.Content?.content ?? raw?.EditsApplied?.tool_output_for_prompt ?? ""),
+        edits: [raw?.EditsApplied?.absolute_path, ...(content ?? []).flatMap((block: Json) => block["type"] === "diff" ? [block["path"]] : [])],
       }];
     }
     // what the model's service answered in the place of a reply

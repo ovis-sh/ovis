@@ -35,6 +35,8 @@ export interface Line { at: number; end: number; value: Json }
 const WINDOW = 256 * 1024;
 /** So far back at most the beginning of the last turn is looked for. */
 const TURN = 16 * WINDOW;
+/** And so far back at most what a turn that ends has changed. */
+const LONG = 64 * WINDOW;
 export const PAGE = 40;
 
 /** The whole lines that begin between two bytes. The last line may still be being written: it is no line yet. */
@@ -119,16 +121,28 @@ class Edits {
   take(item: Told): string[] {
     if (item.type === "call" && item.edits) this.#calls.set(item.call, item.edits);
     const edits = item.type === "edited" ? item.edits : item.type === "answer" && item.ok !== false ? [...this.#calls.get(item.call) ?? [], ...item.edits ?? []] : [];
+    // a program may give the same id to a later call
+    if (item.type === "answer") this.#calls.delete(item.call);
     for (const path of edits) if (typeof path === "string" && isAbsolute(path)) this.#files.add(path);
     if (!isEnd(item)) return [];
     const files = [...this.#files];
     this.#files.clear();
+    this.#calls.clear();
     return files;
   }
 }
 const isEnd = (item: Told): boolean => item.type === "over" || (item.type === "user" && !item.during);
-/** Whether a turn ends in these lines: only then does it matter what the lines before them tell of it. */
-export const endsIn = (lines: readonly Line[], tell: (line: Json) => Told[]): boolean => lines.some(({ value }) => tell(value).some(isEnd));
+/** Whether a turn ends in these lines: only then does it matter what the ones before tell of it. */
+const endsIn = (lines: readonly Line[], tell: (line: Json) => Told[]): boolean => lines.some(({ value }) => tell(value).some(isEnd));
+
+/** What the rows before these tell of the turn that ends in them, for an agent with a database. */
+export function rowsBefore(lines: readonly Line[], tell: (line: Json) => Told[], rows: (from: number, to: number, most: number) => Line[]): Told[] {
+  if (!endsIn(lines, tell)) return [];
+  for (let most = 20; ; most *= 5) {
+    const before = rows(0, lines[0]!.at, most), told = before.flatMap(({ value }) => tell(value));
+    if (before.length < most || most > 2_000 || told.some(isEnd)) return told;
+  }
+}
 
 /** The entries these lines tell. `earlier`: what the lines before them tell, back to where the turn began that they go on with. */
 export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], before: string | null, end: number, earlier: readonly Told[] = []): Stretch {
@@ -180,13 +194,13 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null }: {
   /** A line of a shape that is not known tells nothing, and keeps nobody from reading the others. */
   const tell = (line: Json): Told[] => { try { return told(line); } catch { return []; } };
   const place = (line: Json): Place | null => { try { return placed(line); } catch { return null; } };
-  /** What the lines before `lines` tell of the turn that goes on and ends in these. */
-  const earlier = async (file: FileHandle, lines: readonly Line[]): Promise<Told[]> => {
+  /** What the lines before `lines` tell of the turn that ends in them. */
+  const begun = async (file: FileHandle, lines: readonly Line[]): Promise<Told[]> => {
     if (!endsIn(lines, tell)) return [];
     const at = lines[0]!.at;
-    for (let window = WINDOW; ; window *= 4) {
+    for (let window = WINDOW / 4; ; window *= 4) {
       const told = (await linesIn(file, Math.max(0, at - window), at)).flatMap(({ value }) => tell(value));
-      if (window >= Math.min(at, TURN) || told.some(isEnd)) return told;
+      if (window >= Math.min(at, LONG) || told.some(isEnd)) return told;
     }
   };
   const reading = async <Result>(record: string, read: (file: FileHandle, size: number) => Promise<Result>): Promise<Result> => {
@@ -204,7 +218,7 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null }: {
         while (window < after && !near.some(({ at }) => at < after)) near = await linesIn(file, Math.max(0, after - (window *= 4)), size);
         const lines = standing(near, place, after);
         const next = lines?.filter(({ at }) => at >= after);
-        return next ? stretch(next, tell, null, near.at(-1)?.end ?? after, await earlier(file, next)) : null;
+        return next ? stretch(next, tell, null, near.at(-1)?.end ?? after, await begun(file, next)) : null;
       }
       const end = from.before === undefined ? size : Number(from.before);
       let page: Stretch | undefined;
@@ -215,8 +229,8 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null }: {
         if (!lines && page) return page;
         if (!lines) continue;
         const first = start === 0 ? 0 : closed(lines, tell);
-        const before = start === 0 ? null : String(first > 0 ? lines[first - 1]!.end : lines[0]?.at ?? start);
-        const own = lines.slice(first), read = stretch(own, tell, before, all.at(-1)?.end ?? start, await earlier(file, own));
+        const cut = start === 0 ? null : String(first > 0 ? lines[first - 1]!.end : lines[0]?.at ?? start);
+        const own = lines.slice(first), read = stretch(own, tell, cut, all.at(-1)?.end ?? start, await begun(file, own));
         if (start === 0) return read;
         if (read.entries.length < PAGE) continue;
         page = read;

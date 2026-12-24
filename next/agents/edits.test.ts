@@ -44,6 +44,8 @@ const RECORDS: Record<string, Json[]> = {
       grok({ sessionUpdate: "tool_call", toolCallId: file_path, title: "Edit", rawInput: { file_path }, _meta: { "x.ai/tool": { name: "search_replace" } } }),
       grok({ sessionUpdate: "tool_call_update", toolCallId: file_path, status: file_path.includes("not") ? "failed" : "completed" }),
     ]),
+    // the same id once more, for something else
+    grok({ sessionUpdate: "tool_call_update", toolCallId: "/shop/not.ts", status: "completed" }),
     grok({ sessionUpdate: "turn_completed", stop_reason: "end_turn" }),
   ],
 };

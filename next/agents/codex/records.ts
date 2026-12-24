@@ -70,7 +70,8 @@ function said(content: unknown, at: number | null): Told[] {
   try {
     if (reply) answers = (JSON.parse(reply) as { answer?: string }[]).map(({ answer }) => answer ?? "").join("\n");
   } catch { /* somebody's own words after all */ }
-  return answers ? [{ type: "user", at, text: answers, files: [] }] : [];
+  // the answer to what it asked by the way begins no turn
+  return answers ? [{ type: "user", at, text: answers, files: [], ...reply && { during: true } }] : [];
 }
 
 /** What a tool was given: JSON, or a script or a patch as it is. */

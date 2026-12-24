@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Records, Stretch } from "../agent.ts";
-import { endsIn, givenOf, type Json, type Line, PAGE, stretch, type Told } from "../jsonl.ts";
+import { givenOf, type Json, type Line, PAGE, rowsBefore, stretch, type Told } from "../jsonl.ts";
 
 /**
  * OpenCode 2 keeps all conversations in one database. A message is a row, counted up in `seq`, which is never given
@@ -56,8 +56,6 @@ const editedBy = ({ name, state }: Json): unknown[] | undefined => /^(?:edit|wri
   : /patch$/.test(name) ? ((state?.metadata?.files ?? []) as Json[]).map((file) => file["movePath"] ?? file["filePath"]) : undefined;
 const outputOf = (state: Json): string => ((state["content"] ?? []) as Json[]).map((item) => item["type"] === "text" ? item["text"] : `[${item["type"]}]`).join("\n");
 
-/** So many rows back what a turn changed is looked for. */
-const EARLIER = 400;
 interface Row { id: string; seq: number; type: string; data: string }
 
 function conversation<Result>(record: string, read: (rows: (from: number, to: number, most: number) => Line[]) => Result): Result {
@@ -84,7 +82,7 @@ export const records: Records = {
   of,
   read: (record, from = {}) => Promise.resolve(conversation(record, (rows) => {
     const page = (lines: readonly Line[], before: string | null, next = 0, seen = -1): Stretch => {
-      const last = lines.at(-1), told = stretch(lines, tell, before, last?.end ?? next, endsIn(lines, tell) ? rows(0, lines[0]!.at, EARLIER).flatMap(({ value }) => tell(value)) : []);
+      const last = lines.at(-1), told = stretch(lines, tell, before, last?.end ?? next, rowsBefore(lines, tell, rows));
       // the answer still being written is read again
       const writing = last?.value["type"] === "assistant" && !last.value["time"]?.completed ? last.at : Infinity;
       return { ...told, after: `${Math.min(Number(told.after), writing)}.${last?.at ?? seen}` };

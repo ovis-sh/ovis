@@ -52,7 +52,7 @@ function tell(line: Json): Told[] {
     if (/^\s*<command-(?:name|message)>/.test(text)) return user(`${tagged("command-name")} ${tagged("command-args") ?? ""}`);
     if (!origin && /^\s*<bash-input>/.test(text)) return user(`! ${tagged("bash-input")}`);
     if (!origin && /^\s*<(?:bash|local-command)-std(?:out|err)>/.test(text)) return note(printed(text));
-    if (!origin && /^\[Request interrupted by user[^\]]*\]$/.test(text)) return note(text.slice(1, -1));
+    if (!origin && /^\[Request interrupted by user[^\]]*\]$/.test(text)) return [...note(text.slice(1, -1)), { type: "over" }];
     // a long paste stands in tags for the model, and without them on the screen
     return user(text.replace(/<pasted_content id="([^"]+)">\r?\n([\s\S]*?)\r?\n<\/pasted_content id="\1">/g, "$2"));
   };
