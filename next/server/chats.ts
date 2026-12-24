@@ -51,9 +51,9 @@ export class Chats {
     const lines = await Promise.all(paths.map(async (path) => [...await this.#linesOf(records, path), ...this.writes.get(path)?.split("\n") ?? []]));
     const { at: shown, ahead, thin } = belongs(terminal, lines, paths.indexOf(known!), just, said);
     // a long answer fills the terminal before it is in the record, and a dialog may cover all of it: within one turn it stays the same.
-    // One that another pane is in is not believed at once: that agent has written the same, unless it wants ours, and each was taken for the other
+    // One that another pane is in is not believed at once: that agent has written the same, unless it wants ours, as we did its own before: then each was taken for the other
     const stays = busy && agent?.staysAtWork === true, sameStatus = stays && status !== "unknown" && last?.mark === mark, moves = known !== undefined && shown >= 0 && paths[shown] !== known;
-    const isTaken = moves && (sameStatus || just) && [...this.#known].some(([other, { record, wants }]) => other !== pane && record === paths[shown] && wants !== known);
+    const isTaken = moves && (sameStatus || just) && [...this.#known].some(([other, { record, wants }]) => other !== pane && record === paths[shown] && !(wants === known && last?.wants === record));
     const agrees = isTaken ? undefined : paths[shown], held = agrees ?? (sameStatus || isTaken ? known : undefined);
     // such an answer can take minutes, and after a start of ours no look came before it, or the terminal shows next to nothing:
     // then the program itself may tell, and what it says stands first
