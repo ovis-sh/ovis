@@ -162,13 +162,15 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
     const started = asked.hold(grid, takes, took);
     void started.over.then(() => {
       gone = true;
-      if (moving) return;
-      over = true;
-      stop();
-      ready.resolve();
-      for (const reader of readers.keys()) reader.end(/taken over|already has an attached client/.test(words) ? "taken" : undefined);
+      if (!moving) end(/taken over|already has an attached client/.test(words) ? "taken" : undefined);
     });
     return started;
+  };
+  const end = (why?: "taken"): void => {
+    over = gone = true;
+    stop();
+    ready.resolve();
+    for (const reader of readers.keys()) reader.end(why);
   };
   const resize = (to: Grid): void => {
     grid = to;
@@ -205,7 +207,8 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
       if (over) return;
       grid = wanted ?? own;
       for (const state of readers.values()) state.waits = true;
-      hold = start(false);
+      // herdr's program may be away for a moment, as while it is brought up to date: who looks comes again
+      try { hold = start(false); } catch { end(); }
     })().finally(() => { moving = undefined; });
   };
   const seePlace = async (): Promise<void> => {
