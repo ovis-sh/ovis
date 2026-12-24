@@ -140,6 +140,8 @@ const Said = ({ children }: { children: ReactNode }) =>
 
 /** A short cut is over before anybody could read of it. */
 const SAY_MS = 1_500, DIM_MS = 4_000;
+/** So long after the last piece of a file that arrived it is given up. */
+const UPLOADS_MS = 60_000;
 
 /** What stands between a person and the terminal, over its first lines, one under another: nothing here moves it. */
 function Notices({ children, ...given }: Parameters<typeof said>[0] & { children: ReactNode }) {
@@ -256,10 +258,17 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
     const all = files.reduce((sum, { size }) => sum + size, 0) || 1, sent = files.map(() => 0);
     try {
       const paths = await Promise.all(files.map(async (file, i) => {
-        const path = await uploaded(at, { name: file.name, file }, uuid(), () => true, (now) => {
-          sent[i] = now;
-          box.note(`${t.uploading} ${Math.floor(sent.reduce((sum, one) => sum + one, 0) / all * 100)} %`, true);
-        });
+        const id = uuid();
+        let path: string | null = null;
+        // a cut costs only what was on its way then
+        for (let last = Date.now(); path === null && Date.now() - last < UPLOADS_MS;) {
+          path = await uploaded(at, { name: file.name, file }, id, () => true, (now) => {
+            last = Date.now();
+            sent[i] = now;
+            box.note(`${t.uploading} ${Math.floor(sent.reduce((sum, one) => sum + one, 0) / all * 100)} %`, true);
+          });
+          if (path === null) await new Promise((resolve) => setTimeout(resolve, SAY_MS));
+        }
         // a line break in it would be an Enter
         if (!path || CONTROL.test(path)) throw new Error(path ?? "The PC was not reached");
         return `'${path.replaceAll("'", "'\\''")}'`;
