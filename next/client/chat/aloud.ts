@@ -1,7 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { Pane, Question } from "../../protocol/v1.ts";
 import { say } from "../spoken.tsx";
-import { t } from "../words.ts";
+import { t } from "../card-words.ts";
 import { plainly } from "./foot.tsx";
 import type { ChatReader } from "./reader.ts";
 import { isPersons } from "./rows.ts";

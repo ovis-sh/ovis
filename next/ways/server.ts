@@ -2,7 +2,7 @@ import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
 import { panesIn } from "../protocol/shape.ts";
 import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
-import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, keyOf, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, PinChange, type Question, type Receipt, type Runs, type Shape, type Tab, type Task, Told, type Work, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
+import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, keyOf, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, type Piece, PinChange, type Question, type Receipt, type Runs, type Shape, type Tab, type Task, Told, type Work, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
 const without = (shape: Shape, pane: string): Shape | null => {
@@ -77,6 +77,9 @@ export class ScriptedPc {
   /** Everything that was typed into a terminal, in order: one line for each time, so that twice shows. */
   readonly typed: string[] = [];
   readonly uploads: { name: string; size: number }[] = [];
+  /** What is there of each file that comes in pieces. `takes`: whether the piece that begins there arrives. */
+  readonly #pieces = new Map<string, Buffer<ArrayBuffer>>();
+  takes?: (at: number) => Promise<boolean>;
   /** The last of them. */
   uploaded = Buffer.alloc(0);
   /** How often it was told that somebody looked at a pane. */
@@ -296,7 +299,7 @@ export class ScriptedPc {
       return this.loseNext > 0 ? (this.loseNext -= 1, Response.json({ error: { code: "machine_unavailable", message: "The connection to the PC was interrupted" } }, { status: 502 })) : made;
     }
     if (path === "/v1/files") return this.#file(request, query);
-    const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|chat|commands|aside|seen|changes|model|find|work|lines)(?:\/(.+))?$/.exec(path) ?? [];
+    const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|pieces|chat|commands|aside|seen|changes|model|find|work|lines)(?:\/(.+))?$/.exec(path) ?? [];
     if (!what) return new Response(null, { status: 404 });
     const pane = decodeURIComponent(id!);
     if (this.delayMs) await Bun.sleep(this.delayMs);
@@ -347,6 +350,17 @@ export class ScriptedPc {
       const seen = await request.json() as { since: number | null }, { status, since } = this.entities.get(`pane:${pane}`) as Pane;
       if (status === "done" && (since ?? null) === seen.since) this.change(pane, { status: "idle" });
       return new Response(null, { status: 204 });
+    }
+    if (what === "pieces") {
+      const [name, of, at, size] = ["name", "of", "at", "size"].map((key) => query.get(key)!) as [string, string, string, string], bytes = Buffer.from(await request.arrayBuffer());
+      // a piece that is lost on its way is sent again
+      if (await this.takes?.(Number(at)) === false) return new Response(null, { status: 503 });
+      const known = this.#pieces.get(of) ?? Buffer.alloc(0), all = known.length === Number(at) ? Buffer.concat([known, bytes]) : known, there = all.length;
+      this.#pieces.set(of, all);
+      if (there < Number(size)) return Response.json({ there } satisfies Piece);
+      this.uploaded = all;
+      this.uploads.push({ name, size: there });
+      return Response.json({ there, path: `/shop/.ovis/${name}` } satisfies Piece);
     }
     if (what === "files") {
       this.uploaded = Buffer.from(await request.arrayBuffer());
