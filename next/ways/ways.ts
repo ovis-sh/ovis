@@ -563,6 +563,16 @@ export const WAYS: Ways = {
     await hold("Enter");
     await until(() => pc.typed.length === 1);
     deepEqual(pc.typed, ["pay gets /clear"]);
+    // nor does the Escape that gives up a search go on in the terminal, which has the keyboard again after it
+    const terminal = pc.terminal("retry"), types = (): Promise<void> => until(() => page.evaluate("document.activeElement?.matches('.terminal textarea') === true"));
+    await open("/next/pane/retry/terminal");
+    await types();
+    await page.keyboard.press("ControlOrMeta+Shift+KeyK");
+    await see(search(page));
+    await hold("Escape");
+    await types();
+    await page.keyboard.type("ls");
+    await until(() => terminal.typed === "ls");
   } },
 
   "what sends no message leaves no way to stop under the second tap, and a held button is pressed once": { async walk({ page, pc, open }) {

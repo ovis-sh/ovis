@@ -131,10 +131,11 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
               if (nativeEvent.isComposing || nativeEvent.keyCode === 229) return;
               const found = everyone[0] ?? places[0], opens = key === "Enter" && word !== "" && found;
               if (opens) go(linkTo(found.pc, found.pane.id));
-              if (opens || key === "Escape") { setWanted(null); currentTarget.blur(); }
-              // the list of a phone lies over it
-              if (key === "Escape" && !narrow) before.current?.focus();
-            }} />
+              if (opens || key === "Escape") setWanted(null);
+              if (opens || (key === "Escape" && narrow)) currentTarget.blur();
+            }}
+            // not before the key is let go: held, it would go on in a terminal and stop what works there
+            onKeyUp={({ key, currentTarget }) => { if (key === "Escape" && wanted === null && !narrow) { currentTarget.blur(); before.current?.focus(); } }} />
           {keys && !wanted && <kbd aria-hidden className={`flex-none font-sans touch:hidden ${SMALL}`}>{keys}</kbd>}
         </label>
         {plus}
