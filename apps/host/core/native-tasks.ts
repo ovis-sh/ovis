@@ -52,6 +52,8 @@ export class NativeTasks {
   private pending = false;
   /** a task got its report */
   onReport: ((task: NativeTask) => void) | undefined;
+  /** a tab was opened for a task of the agent in the pane `from` */
+  onOpened: ((paneId: string, from: string) => void) | undefined;
   constructor(stateDir?: string, private readonly now = Date.now) {
     if (stateDir) this.file = join(stateDir, "native-tasks-v1.json");
   }
@@ -223,7 +225,10 @@ export class NativeTasks {
   opening(id: string, patch: Partial<Pick<NativeTask, "state" | "to" | "waiting" | "reason">>): boolean {
     const row = this.row(id);
     if (this.stopped || row.task.state !== "opening") return false;
-    if (patch.to) this.holding.add(row);
+    if (patch.to) {
+      this.holding.add(row);
+      this.onOpened?.(patch.to, row.task.from);
+    }
     this.update(row, { waiting: false, ...patch }, patch.reason);
     return true;
   }
