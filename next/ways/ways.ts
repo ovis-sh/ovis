@@ -1491,22 +1491,31 @@ export const WAYS: Ways = {
 
   "a PC that went back to an Ovis from before these screens opens its own, with what still waits here in the message box": { async walk({ page, pc, open }) {
     await page.context().route(/\/\?machine=/, (route) => route.fulfill({ contentType: "text/html", body: "The earlier screens" }));
+    await page.context().addInitScript(`globalThis.databases = []; const open = IDBFactory.prototype.open; IDBFactory.prototype.open = function (...of) { const asked = open.apply(this, of); asked.addEventListener("success", () => { databases.push(asked.result); }); return asked; };`);
     await open("/next/pane/export");
     await see(box(page));
     await until(() => page.evaluate<boolean>("localStorage['ovis:pane-lifetime:local'] === 'first'"));
-    const other = await page.context().newPage(), words = "sent while it was away\n\n[shot.png]\n\na long paste";
-    await other.goto(page.url());
+    const other = await page.context().newPage(), words = "sent while it was away\n\n[shot.png]\n\na long paste\nand more\n\n[pasted-text.txt]";
+    await other.goto(new URL("/next/pane/retry", page.url()).href);
     await see(box(other));
     pc.off = true;
     pc.cut();
     await page.locator("input[type=file]").setInputFiles([{ name: "shot.png", mimeType: "image/png", buffer: Buffer.from("12345") }, { name: "pasted-text.txt", mimeType: "text/plain", buffer: Buffer.from("a long paste") }]);
     await write(page, "sent while it was away");
     await see(page.getByText("sent while it was away"));
+    // more than the box of the earlier ones sends stays a file
+    await page.locator("input[type=file]").setInputFiles([{ name: "pasted-text.txt", mimeType: "text/plain", buffer: Buffer.from("long".repeat(5_000)) }]);
+    await write(page, "and more");
+    await see(page.getByText("and more"));
+    await write(other, "from the other window");
+    await see(other.getByText("from the other window"));
+    // as Safari does under a page that slept
+    for (const tab of [page, other]) await tab.evaluate("for (const one of databases) one.close()");
     pc.old = true;
     // once, though both windows hear of it
     for (const tab of [page, other]) await see(tab.getByText("The earlier screens"));
     equal(new URL(page.url()).searchParams.get("pane"), "export");
-    equal(await page.evaluate("localStorage['ovis:composer-draft:export']"), words);
+    deepEqual(await page.evaluate("[localStorage['ovis:composer-draft:export'], localStorage['ovis:composer-draft:retry']]"), [words, "from the other window"]);
     // brought up to date again, it does not send that by itself
     pc.old = false;
     pc.off = false;

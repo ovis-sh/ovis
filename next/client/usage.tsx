@@ -1,12 +1,10 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { accountsOf, choice, choose, type Choice, glanceAt, glanceOf, isOver, percentOf, serviceOf, sourcesOf, toneOf, type Window } from "./allowance.ts";
-import { later } from "./later.ts";
 import { Mark, useNow } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
+import { useLimits } from "./screens/list.tsx";
 import { use } from "./used.ts";
 import { percent, t } from "./words.ts";
-
-const useLimits = later(() => import("./limits.tsx"));
 
 const TEXT = { high: "text-blocked", warn: "text-notice", ok: "text-text" }, BAR = { high: "bg-blocked", warn: "bg-notice", ok: "bg-dim" };
 

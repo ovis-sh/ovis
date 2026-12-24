@@ -65,9 +65,11 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
     assert.equal(await page.evaluate(() => sessionStorage.getItem("ovis:client")), "next");
     // it stood there long enough to be read
     await page.waitForFunction(() => localStorage.getItem("ovis:next-told") === "1");
-    for (const [link, screen] of [[`${old}&view=chat`, `/next/pane/${name}`], [`${old}&view=terminal`, `/next/pane/${name}/terminal`], [`/?pane=${name}`, `/next/pane/${name}`], ["/?sidebar=shown", "/next/"], [`${old}&file=notes%2Fa.md`, `/next/pane/${name}/file/notes%2Fa.md`]]) {
+    for (const [link, screen] of [[`${old}&view=chat`, `/next/pane/${name}`], [`${old}&view=terminal`, `/next/pane/${name}/terminal`], [`/?pane=${name}`, `/next/pane/${name}`], ["/?sidebar=shown", "/next/"], [`${old}&file=notes%2Fa.md`, `/next/pane/${name}/file/`]]) {
       await page.goto(origin + link!);
-      await at(page, screen!);
+      // the file's whole path comes into the address once the PC has told it
+      if (link!.includes("&file=")) await page.waitForURL(({ pathname }) => pathname.startsWith(screen!) && pathname.endsWith("notes%2Fa.md"));
+      else await at(page, screen!);
     }
     assert.equal(await page.getByText("New screens.").count(), 0, "it is said once");
 
@@ -213,12 +215,13 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
     await page.evaluate(() => { localStorage.removeItem("ovis:setup-guide"); sessionStorage.setItem("ovis:next-stay", "/"); });
     await page.goto(origin + old);
     await today(page, pane);
-    await Bun.sleep(1_000);
+    await page.waitForLoadState("networkidle");
     await today(page, pane);
   });
   // the PC went back to an Ovis without these screens, which answers with its page: today's at the same pane
   await phone(session, true, async (page) => {
     await page.route("**/v1/events*", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html>" }));
+    await page.addInitScript(() => { window.WebSocket = class extends WebSocket { constructor(url: string | URL, of?: string | string[]) { if (String(url).includes("/v1/events")) throw new Error("no such socket"); super(url, of); } }; });
     await page.goto(`${origin}/next/pane/${name}/terminal`);
     await today(page, pane);
     assert.equal(new URL(page.url()).searchParams.get("view"), "terminal");

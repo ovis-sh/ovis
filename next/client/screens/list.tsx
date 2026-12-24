@@ -25,6 +25,8 @@ import { Agents } from "./agents.tsx";
 import { Behind, BUTTON, keyOf, openIn, type Place, ROW, SIGN, SMALL, State, TREE, troubleIn } from "./rows.tsx";
 
 const useNewHere = later(() => import("../new-here.tsx")), useUsage = later(() => import("../usage.tsx"));
+/** What the usage opens. It is named here for the worker, which keeps for the time without a connection what the first files name. */
+export const useLimits = later(() => import("../limits.tsx"));
 /** Whoever knows the earlier screens is told once that these are new. */
 // who has seen no pane in the earlier screens does not know them; a browser that keeps nothing cannot say, and would be told at every load
 const KNOWS_EARLIER = recall("ovis:last-viewed-pane") !== null;

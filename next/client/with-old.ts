@@ -34,16 +34,23 @@ function toEarlier(): void {
   const [, pc = "", pane, face] = /^((?:\/pc\/[^/]+)?)\/pane\/([^/]+)(?:\/([^/]+))?/.exec(screenAt(location.href).slice(HOME.length)) ?? [];
   location.replace(pane === undefined ? today() : today(pc, decodeURIComponent(pane), face === "terminal" ? face : "chat"));
 }
+/** More than this its message box does not send. */
+const MOST = 20_000;
 /** Somebody went back to an Ovis of before. It does not know what still waits here: that stands in the message box of its pane there, and is never sent by itself. */
 export async function leave(outbox: Outbox, drafts: Drafts): Promise<void> {
   // what the screens have still to write down as they go
   await new Promise((resolve) => { setTimeout(resolve, 100); });
-  for (const { request, address, pane, what } of outbox.items().filter(isOpen)) {
-    // that box cannot have files: they wait in the one of these screens, and their names say so there. A long paste is text again
-    const files = what.kind === "message" ? what.files.map(({ file }) => file) : [], text = await inWords({ text: what.text ?? "", files });
-    if (await outbox.take(request) && text) drafts.add(`${address}|${pane}`, { text, files: files.filter(({ name }) => !PASTED.test(name)) });
-  }
-  await drafts.saved();
+  const hand = async (): Promise<void> => {
+    for (const { request, address, pane, what } of outbox.items().filter(isOpen)) {
+      // that box cannot have files: they wait in the one of these screens, and their names say so there. A long paste is text again, where that box takes it
+      const box = `${address}|${pane}`, files = what.kind === "message" ? what.files.map(({ file }) => file) : [], words = await inWords({ text: what.text ?? "", files }), fits = drafts.of(box).text.length + words.length < MOST;
+      const text = fits ? words : [what.text, ...files.map(({ name }) => `[${name}]`)].filter(Boolean).join("\n\n");
+      if (await outbox.take(request) && text) drafts.add(box, { text, files: fits ? files.filter(({ name }) => !PASTED.test(name)) : files });
+    }
+    await drafts.saved();
+  };
+  // one window does it for all: two would write over each other in the box of one pane
+  await ("locks" in navigator ? navigator.locks.request("ovis-leave", hand) : hand());
   toEarlier();
 }
 

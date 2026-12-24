@@ -43,8 +43,8 @@ async function file(request) {
   const all = await cache, kept = await all.match(request);
   if (kept) return kept;
   const answer = await fetch(request);
-  // a full disk takes nothing, and the page needs its file all the same
-  if (answer.ok) await all.put(request, answer.clone()).catch(() => {});
+  // a full disk takes nothing, and the page needs its file all the same. An Ovis from before has a page for whatever it does not know
+  if (answer.ok && !answer.headers.get("content-type")?.includes("text/html")) await all.put(request, answer.clone()).catch(() => {});
   return answer;
 }
 

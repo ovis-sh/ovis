@@ -92,12 +92,14 @@ export class Outbox {
   }
   /** Takes one back for good, and says whether it is this tab's to go on with: not where another was first, or where it stays kept and is handed over later all the same. */
   async take(request: string): Promise<boolean> {
-    let mine = false;
-    if (this.#loose.has(request)) mine = true;
-    else if (!await keep(`sent:${request}`, undefined, (now) => { mine = now !== undefined; return mine; })) mine = false;
+    let there = false;
+    const done = await keep(`sent:${request}`, undefined, (now) => there = now !== undefined && isOpen(now as Sent));
     this.#items = this.#items.filter((sent) => sent.request !== request);
     this.#tell();
-    return mine;
+    // what another tab knows to have arrived is shown so
+    if (done && !there) void this.#read();
+    // asked last: it may have turned out only now that there is no room to write it down
+    return done && there || this.#loose.delete(request);
   }
 
   /** For when a connection is there again: whatever waits tries at once. */
@@ -108,7 +110,7 @@ export class Outbox {
     for (const [request, { settled }] of all) if (settled && now - settled > REMEMBERED_MS) { all.delete(request); void keep(`sent:${request}`, undefined); }
     // what this tab knows to be settled stays so, whatever it read meanwhile
     const settled = new Map(this.#items.filter((sent) => !isOpen(sent)).map((sent) => [sent.request, sent]));
-    const unwritten = this.#items.filter((sent) => (this.#writing.has(sent.request) || !isKept(sent)) && !all.has(sent.request));
+    const unwritten = this.#items.filter((sent) => (this.#writing.has(sent.request) || this.#loose.has(sent.request) || !isKept(sent)) && !all.has(sent.request));
     this.#items = [...[...all.values()].map((sent) => settled.get(sent.request) ?? sent), ...unwritten].sort((a, b) => a.made - b.made);
     this.#tell();
     this.#work();
