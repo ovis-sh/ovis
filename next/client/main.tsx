@@ -24,7 +24,7 @@ import { LAST, recall, remember } from "./remember.ts";
 import { Restarted } from "./restarted.tsx";
 import { followTheme, settings } from "./settings.ts";
 import { FIRST_HERE, HOME, isOwn, pcIn, screenAt, SERVED, shows, unlock } from "./way.ts";
-import { language, t } from "./words.ts";
+import { language, learn, t } from "./words.ts";
 import { worker } from "./worker.ts";
 import { say } from "./writing.ts";
 import { view } from "./workspaces.ts";
@@ -174,8 +174,10 @@ function followKeyboard(): void {
 
 /** What is only done where these screens and today's meet. It is here before it is needed: a PC that went back to an Ovis of before has it no more. */
 const withOld = () => import("./with-old.ts");
+/** Other parts read them while they are loaded, so none is fetched before. */
+const learned = learn();
 /** Without a chat on the screen it comes after the list, for the first tap on a row, and to be there while the PC is off. */
-const fetchChat = (): void => { useChat.get().catch(() => {}); };
+const fetchChat = (): void => { learned.then(useChat.get).catch(() => {}); };
 
 const root = createRoot(document.getElementById("root")!);
 async function start(): Promise<void> {
@@ -192,7 +194,7 @@ async function start(): Promise<void> {
     event.preventDefault();
     go(`${HOME}${pc && pc !== "local" ? `/pc/${encodeURIComponent(pc)}` : ""}/pane/${encodeURIComponent(pane)}`);
   });
-  const [before, outbox, drafts, read] = await Promise.all([keptUnder<PcKept>("pc:"), Outbox.open(), Drafts.open(), ReadMarks.open(), Promise.race([themed, new Promise((resolve) => { setTimeout(resolve, 500); })])]);
+  const [before, outbox, drafts, read] = await Promise.all([keptUnder<PcKept>("pc:"), Outbox.open(), Drafts.open(), ReadMarks.open(), learned, Promise.race([themed, new Promise((resolve) => { setTimeout(resolve, 500); })])]);
   const all = new Pcs(before, settings.usage), begun = screenAt(location.href);
   drafts.follow(all.views());
 
@@ -239,14 +241,14 @@ async function start(): Promise<void> {
 // opened at a chat, as from an alert: what draws it and what is said in it come beside each other
 const opened = match("/pane/:pane", screenAt(location.href).slice(HOME.length));
 if (opened) { fetchChat(); askAhead(opened["pc"]!, opened["pane"]!); }
-start().catch((error: unknown) => { console.error(error); root.render(<Broke as="page" error={error} />); });
+start().catch(async (error: unknown) => { console.error(error); await learned; root.render(<Broke as="page" error={error} />); });
 // the page is read in the device's own letters until these are here, or without a connection. At the first visit they
 // are many files on their way, and wait until what is read has come
-setTimeout(() => {
+void learned.then(() => setTimeout(() => {
   import("./fonts/pretendard/pretendardvariable-dynamic-subset.css").catch(() => {});
   import("./count.tsx").catch(() => {});
   withOld().catch(() => {});
   for (const part of [useNote, useListMenu, usePaneMenu, useBroken]) part.want();
-}, navigator.serviceWorker?.controller ? 0 : 3_000);
+}, navigator.serviceWorker?.controller ? 0 : 3_000));
 // it keeps this page for a time without a connection
 if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(({ active }) => active?.postMessage({ keep: `${HOME}/` })).catch((error: unknown) => { console.warn(error); });
