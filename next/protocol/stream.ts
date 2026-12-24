@@ -81,7 +81,8 @@ export class Stream {
     };
     const listen = async (line: AbortController): Promise<Response | null> => {
       const answer = await this.ask(line.signal, line !== first);
-      if (!answer.ok || !answer.body) return answer;
+      // a page in its place is no stream either
+      if (!answer.ok || !answer.body || answer.headers.get("content-type")?.startsWith("text/html")) return answer;
       // it is there, and its list may be long
       if (line !== first && lines.has(line)) this.#heard = Date.now();
       const reader = answer.body.getReader(), decoder = new TextDecoder();

@@ -272,6 +272,8 @@ describe("the new screens", () => {
       ["POST", "/v1/layout", { do: "delete_worktree", workspace: "w2", folder: "/home/me/shop-2", force: true }],
       ["POST", "/v1/mute", { pane: "w1:p2", on: true }],
       ["POST", "/v1/mute", { pane: "p", pc: "b1", on: false }],
+      ["POST", "/v1/pin", { pin: { kind: "pane", id: "w1:p2" }, on: true }],
+      ["POST", "/v1/pin", { pin: { kind: "workspace", id: "w2", pc: "b1" }, on: false }],
       ["POST", "/v1/stopped", { restart: "x", do: "start", panes: ["w1:p2", "w1:p3"] }],
     )).toEqual([
       ["POST /v1/panes/:id/message", { pane: "w1:p2" }, "handled"],
@@ -291,6 +293,8 @@ describe("the new screens", () => {
       ["POST /v1/layout delete_worktree", { workspace: "w2", cwd: "/home/me/shop-2" }, "ok"],
       ["POST /v1/mute on", { pane: "w1:p2" }, "ok"],
       ["POST /v1/mute off", { pane: "p", pc: "b1" }, "ok"],
+      ["POST /v1/pin on", { pane: "w1:p2" }, "ok"],
+      ["POST /v1/pin off", { workspace: "w2", pc: "b1" }, "ok"],
       ["POST /v1/stopped start", { pane: "w1:p2,w1:p3" }, "handled"],
     ]);
   });
