@@ -170,3 +170,9 @@ export function input(screen: Screen): "empty" | "draft" | null {
   const first = above.findLastIndex((line) => /^[❯▎▐]/.test(line));
   return first < 0 ? null : typed(first, lines.length - 1);
 }
+
+/** How many messages wait. They stand under what they wait for, with their number, over the line that says how to edit them. */
+export function queued(screen: Screen): number {
+  const lines = linesOf(screen), end = lines.findLastIndex((line) => /^\s*└ .+ to edit$/.test(line)), over = lines.slice(0, Math.max(end, 0));
+  return over.slice(over.findLastIndex((line) => !line.trim()) + 1).reduce((all, line) => all + Number(/^ \S.* · (\d+)$/.exec(line)?.[1] ?? 0), 0);
+}
