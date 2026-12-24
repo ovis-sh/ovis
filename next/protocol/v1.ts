@@ -149,12 +149,14 @@ export const Question = z.object({
   text: z.string(),
   /** The whole command, file or plan it is about, never shortened. */
   about: z.nullable(z.string()),
-  /** Empty together with `write: false`: this dialog cannot be read, and is answered in the terminal. */
+  /** Empty together with `write: false`: this dialog cannot be read, and is answered key by key where `screen` is told, else in the terminal. */
   options: z.array(z.object({ id, label: z.string(), detail: z.nullable(z.string()) })),
   /** More than one option may be chosen. */
   many: z.boolean(),
   /** An answer in one's own words is possible. */
   write: z.boolean(),
+  /** What the terminal shows of a dialog that cannot be read. `id` is another one whenever that is, but for a time that runs on: the question stays the same one while somebody moves in it. */
+  screen: z.optional(z.object({ id, text: z.string() })),
 });
 export type Question = z.infer<typeof Question>;
 
@@ -248,8 +250,13 @@ export const known = <Schema extends z.ZodMiniType>(schema: Schema, items: reado
  */
 const request = z.uuid();
 
-/** POST /v1/panes/:pane/answer. `options` in the order they were chosen, `text` where the question takes one. */
-export const Answer = z.object({ request, question: id, options: z.array(id), text: z.nullable(z.string()) });
+/**
+ * POST /v1/panes/:pane/answer. `options` in the order they were chosen, `text` where the question takes one. With `screen`,
+ * for a dialog that cannot be read: one of the `KEYS`, or else `text`, which goes in without Enter; and only while the
+ * terminal shows the screen of this `id` still.
+ */
+export const Answer = z.object({ request, question: id, options: z.array(id), text: z.nullable(z.string()), screen: z.optional(id) });
+export const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "up", "down", "left", "right", "space", "tab", "esc", "enter"] as const;
 export type Answer = z.infer<typeof Answer>;
 
 /**
@@ -481,7 +488,8 @@ export type Begun = z.infer<typeof Begun>;
  *   seen           how many frames of the screen it has shown so far: the binary ones, `screen` and `shown`. It comes back
  *   mark           and what it was told with the last `here`: only then do both count the same
  *   columns, rows  what it has room for. `fit`: the terminal is to have that size, "always", or "alone": where nobody
- *                  else looks when it is opened, and as long as nobody does on the PC itself. Without it no size is wanted.
+ *                  else looks when it is opened, or once the last who had it on the same terms has gone, and as long as nobody
+ *                  does on the PC itself. Without it no size is wanted.
  *                  `wish`: how often it has said another word on that (ViewerWord), as the last one may be lost with its
  *                  connection
  *   history        so many lines of what is above the screen, where whoever looks keeps them (herdr-core). herdr 1 keeps them

@@ -1,4 +1,4 @@
-import { Bot, ChevronDown, ChevronRight, History, Pencil, Plus, X } from "lucide-react";
+import { Bot, ChevronDown, ChevronRight, FolderOpen, GitBranch, History, Pencil, Plus, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { panesIn } from "../../protocol/shape.ts";
 import type { Tab, Workspace } from "../../protocol/v1.ts";
@@ -10,13 +10,14 @@ import { HOME } from "../way.ts";
 import { t } from "../words.ts";
 import { nameOf, treeOf } from "../workspaces.ts";
 import { CloseWorkspace } from "./close.tsx";
+import { DeleteWorktree } from "./delete-worktree.tsx";
 import { words } from "./menu-words.ts";
 import { toWorkspace } from "./moves.tsx";
 import { useLayout } from "./tabs.tsx";
 
 /** The menu of a row of the list: a workspace, an agent or a PC. `isOpen` says whether the worktrees under a row show, and nothing while somebody looks for something. */
 export function ListMenu({ pcs, chosen, isOpen, fold }: { pcs: readonly PcView[]; chosen: string | undefined; isOpen: ((key: string) => boolean) | undefined; fold: (key: string) => void }) {
-  const [asked, close] = useAsked("pc", "workspace", "agent"), [renamed, rename] = useState<Tab | Workspace | null>(null), [closes, setCloses] = useState<string | null>(null);
+  const [asked, close] = useAsked("pc", "workspace", "agent"), [renamed, rename] = useState<Tab | Workspace | null>(null), [closes, setCloses] = useState<string | null>(null), [deletes, setDeletes] = useState<string | null>(null);
   const [, kind, address, id = ""] = /^([a-z]+):([^|]*)\|(.*)$/s.exec(asked?.key ?? "") ?? [], key = `${address}|${id}`;
   const pc = pcs.find((one) => one.address === address), pane = pc && kind === "agent" ? paneOf(pc, id) : undefined;
   const workspace = pc && workspacesOf(pc).find((one) => pane ? one.panes.includes(pane.id) : one.id === id), tab = pc && pane && tabOf(pc, pane);
@@ -34,6 +35,8 @@ export function ListMenu({ pcs, chosen, isOpen, fold }: { pcs: readonly PcView[]
       ...workspace.loose || tabsOf(pc, workspace).every(({ fixed }) => fixed) ? [] : [{ icon: Pencil, label: words.renameWorkspace, act: () => rename(workspace) }],
       { icon: History, label: words.earlier, href: `${linkToNew(pc, workspace.id)}/earlier` },
       ...workspace.loose ? [] : [{ icon: X, label: under.length > 0 ? words.closeGroup : t.closeWorkspace, ends: true as const, act: () => setCloses(key) }],
+      ...workspace.worktrees === "starts" ? [{ icon: GitBranch, label: words.newWorktree, href: `${linkToNew(pc, workspace.id)}/worktree` }, { icon: FolderOpen, label: words.openWorktree, href: `${linkToNew(pc, workspace.id)}/worktrees` }] : [],
+      ...workspace.worktrees === "deletes" ? [{ icon: Trash2, label: words.deleteWorktree, ends: true as const, act: () => setDeletes(key) }] : [],
       ...under.length > 0 && isOpen ? [{ icon: isOpen(key) ? ChevronDown : ChevronRight, label: isOpen(key) ? words.fold : words.unfold, act: () => fold(key) }] : [],
     ] };
     const panes = tab ? panesIn(tab.shape).length : 0;
@@ -48,5 +51,6 @@ export function ListMenu({ pcs, chosen, isOpen, fold }: { pcs: readonly PcView[]
     {renamed && <Rename {...renamed.kind === "tab" ? { title: t.renameTab, label: words.tabName } : { title: words.renameWorkspace, label: words.workspaceName }} save={words.save} name={renamed.name ?? pane?.title ?? ""}
       onName={(name) => void layout.change(renamed.kind === "tab" ? { do: "name_tab", tab: renamed.id, name } : { do: "name_workspace", workspace: renamed.id, name })} onClose={() => rename(null)} />}
     {closes === key && pc && workspace && <CloseWorkspace key={key} {...{ pc, workspace, under, shown }} onClose={() => setCloses(null)} />}
+    {deletes === key && pc && workspace && <DeleteWorktree key={key} {...{ pc, workspace, shown }} onClose={() => setDeletes(null)} />}
   </>;
 }

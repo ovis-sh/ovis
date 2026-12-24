@@ -1,11 +1,11 @@
 import type { Press } from "../agents/agent.ts";
 import { effortsNow } from "../protocol/models.ts";
-import type { Answer, Message, ModelChange, Receipt, Stop } from "../protocol/v1.ts";
+import { type Answer, KEYS, type Message, type ModelChange, type Receipt, type Stop } from "../protocol/v1.ts";
 import type { Chats } from "./chats.ts";
 import type { Begins } from "./counts.ts";
 import { alike, type Look, type Questions } from "./questions.ts";
 import type { Receipts, Result } from "./receipts.ts";
-import type { Runtime } from "./runtime.ts";
+import type { Input, Runtime } from "./runtime.ts";
 import type { Turns } from "./turns.ts";
 
 /** How long an answer may take from its first key to its last, and how long a program may take to draw what a key did. */
@@ -59,7 +59,7 @@ export class Talk {
 
   /** `access` ends when the one who asks may type no more: from then on no key goes in for them. */
   answer(pane: string, given: Answer, access?: AbortSignal, begins?: Begins): Promise<Receipt> {
-    return this.#once(pane, given.request, () => this.#answer(pane, given, access), begins);
+    return this.#once(pane, given.request, () => given.screen === undefined ? this.#answer(pane, given, access) : this.#key(pane, given, access), begins);
   }
 
   /** Into the terminal at once: what works on something else puts it into its own queue. */
@@ -107,6 +107,27 @@ export class Talk {
       return last ? { result: "unclear" } : { result: "refused", why: "failed" };
     }
     return last ? { result: "unclear" } : { result: "refused", why: "failed" };
+  }
+
+  /** Into a dialog that nobody can read: the one key, or the words, that somebody chose, while the terminal shows what they saw. */
+  async #key(pane: string, { question: id, options: [key], text, screen }: Answer, access?: AbortSignal): Promise<Result> {
+    // one letter is a key too: a program that waits for a `y` takes no paste for it
+    const input: Input | null = key !== undefined ? KEYS.some((known) => known === key) ? { key } : null : text ? /^[!-~]$/.test(text) ? { key: text } : { text } : null;
+    const stands = (now: Look | null): boolean => now?.question?.id === id && now.question.screen?.id === screen;
+    let typed = false, another = false;
+    try {
+      const look = await this.questions.look(pane);
+      if (!stands(look)) return { result: "gone", now: look?.question ?? null };
+      if (!input) return { result: "refused", why: "failed" };
+      access?.throwIfAborted();
+      typed = true;
+      await this.runtime.type(pane, input);
+      const { seen, look: now } = await this.#see(pane, (now) => !stands(now));
+      another = seen && Boolean(now?.question?.screen);
+      return { result: seen ? "delivered" : "unclear" };
+    } catch {
+      return typed ? { result: "unclear" } : { result: "refused", why: "failed" };
+    } finally { if (typed && !another) this.questions.keyed(pane); }
   }
 
   async #message(pane: string, { conversation, text, files }: Message, access?: AbortSignal): Promise<Result> {
