@@ -1,5 +1,5 @@
-/** What a key is to a shell that a field has another use for. */
-const KEYS: Readonly<Record<string, string>> = { Tab: "\t", ArrowUp: "\x1b[A", ArrowDown: "\x1b[B" };
+/** What a key is to a shell that a field has another use for, or that would mend here what the shell has to. */
+const KEYS: Readonly<Record<string, string>> = { Tab: "\t", Backspace: "\x7f", Escape: "\x1b", ArrowUp: "\x1b[A", ArrowDown: "\x1b[B", ArrowRight: "\x1b[C", ArrowLeft: "\x1b[D" };
 
 /** So long at most a menu that closes hands the keyboard on by itself. */
 const CLOSES_MS = 500;
@@ -11,8 +11,7 @@ export function letGo(): void { const own = field; field = leads = undefined; ov
 
 /**
  * Takes the keyboard while a terminal is made that somebody asked for. What they type went into the one they looked at
- * or to the button, which a space or Enter pressed once more. The field is out of sight, and the browser lets them mend
- * in it what they typed.
+ * or to the button, which a space or Enter pressed once more. The field is out of sight, and takes composed syllables too.
  */
 export function typeAhead(): void {
   letGo();

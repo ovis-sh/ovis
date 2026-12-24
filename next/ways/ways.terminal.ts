@@ -1021,10 +1021,10 @@ export const TERMINAL_WAYS: Ways = {
     await page.keyboard.type("a \n");
     await page.keyboard.press("ArrowUp");
     await at("new1");
-    await until(() => pc.terminal("new1").typed === "ls -la \r\x1b[A");
+    await until(() => pc.terminal("new1").typed === "ls -lx\x7fa \r\x1b[A");
     // it goes on in the terminal itself
     await page.keyboard.type("more");
-    await until(() => pc.terminal("new1").typed === "ls -la \r\x1b[Amore");
+    await until(() => pc.terminal("new1").typed === "ls -lx\x7fa \r\x1b[Amore");
     equal(pc.layouts.length, 1);
     // from a menu, which gives the keyboard back to where it was: the one of a right click, by a click and by a key, and the one of a button
     const split = page.getByRole("menuitem", { name: "Split right" }), tab = page.locator(".pane nav [data-on]");
@@ -1045,19 +1045,29 @@ export const TERMINAL_WAYS: Ways = {
     await page.keyboard.type("id\n");
     await at("new4");
     await until(() => pc.terminal("new4").typed === "id\r");
+    // a syllable that is still being written as the terminal comes. WebKit has none for a script
+    const keys = page.context().browser()!.browserType().name() === "chromium" ? await page.context().newCDPSession(page) : null;
+    await page.getByRole("button", { name: "New tab" }).click();
+    await page.keyboard.type("a");
+    for (const text of ["ㅎ", "한"]) await keys?.send("Input.imeSetComposition", { text, selectionStart: 1, selectionEnd: 1 });
+    await at("new5");
+    await until(() => pc.terminal("new5").opened === 1);
+    if (keys) { await Bun.sleep(300); equal(pc.terminal("new5").typed, ""); }
+    await page.keyboard.insertText("한");
+    await until(() => pc.terminal("new5").typed === "a한");
     // whoever goes elsewhere meanwhile has let go of it
     await page.getByRole("button", { name: "New tab" }).click();
     await page.keyboard.type("rm");
-    await page.getByRole("button", { name: "Search" }).first().click();
     const search = page.getByRole("searchbox", { name: "Search" });
+    await search.click();
     await until(() => search.evaluate((field) => field === document.activeElement));
     await page.keyboard.type("lo");
-    await at("new5");
-    await until(() => pc.terminal("new5").opened === 1);
+    await at("new6");
+    await until(() => pc.terminal("new6").opened === 1);
     await page.keyboard.type("g");
     await Bun.sleep(400);
     equal(await search.inputValue(), "log");
-    deepEqual([before, ...[1, 2, 3, 4, 5].map((which) => pc.terminal(`new${which}`))].map(({ typed }) => typed), ["", "ls -la \r\x1b[Amore", "pwd\r", "who\r", "id\r", ""]);
+    deepEqual([before, ...[1, 2, 3, 4, 5, 6].map((which) => pc.terminal(`new${which}`))].map(({ typed }) => typed), ["", "ls -lx\x7fa \r\x1b[Amore", "pwd\r", "who\r", "id\r", "a한", ""]);
   } },
 
   "from a tab that is new, and from the one beside a closed one, a phone's own back leads to the list": { async walk({ page, pc, open }) {
