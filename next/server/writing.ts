@@ -92,7 +92,7 @@ export class Writing implements Source {
   async #watch(pane: string, watched: Watched): Promise<void> {
     // the list is read only while somebody listens to it
     const listening = this.list.listen(() => {});
-    let turn: Turn | undefined, was: Pane["status"] | undefined;
+    let turn: Turn | undefined, was: Pane["status"] | undefined, seen = Date.now();
     for (; watched.changed.size > 0 || Date.now() < watched.left + LINGER_MS; await Promise.race([Bun.sleep(LOOK_MS), new Promise<void>((resolve) => { watched.wake = resolve; })])) {
       const { agent: runs, status, background } = this.list.pane(pane) ?? {}, agent = (runs && agentOf(runs.id)) ?? undefined;
       // herdr says for seconds of an agent at work that it does not know what that does, and of some it never does
@@ -102,8 +102,9 @@ export class Writing implements Source {
       const works = Date.now() <= watched.until, wanted = works || agent?.tells !== undefined;
       if (turn && (turn.agent !== agent || !wanted)) { turn.stop?.(); turn = undefined; }
       if (agent && wanted) turn ??= { agent, read: agent.tells ? undefined : agent.writes?.(), stop: agent.tells?.(null, () => {}), screen: "", asks: false, words: null, chat: null, mark: "", tried: 0, sought: undefined, telling: null };
-      // a pane that ends just now, or a record that is written anew: the next look tells
-      const told = turn && (works || !turn.tried) ? await this.#look(pane, turn, watched).catch(() => null) : { ...watched.told, text: "" };
+      // a pane that ends just now, or a record that is written anew: the next look tells. After a while nobody knows what it writes
+      const told = turn && (works || !turn.tried) ? await this.#look(pane, turn, watched).catch(() => Date.now() - seen > HOLD_MS ? { ...watched.told, text: "" } : null) : { ...watched.told, text: "" };
+      if (told) seen = Date.now();
       if (!told || (told.text === watched.told.text && (!told.text || told.conversation === watched.told.conversation))) continue;
       watched.told = told;
       for (const changed of watched.changed) changed();
@@ -219,7 +220,8 @@ export class FarWriting implements Source {
     const followed = this.#followed.get(pane) ?? { changed: new Set(), told: NOTHING, gone: undefined, stream: new Stream((signal) => this.ask(`/v1/panes/${encodeURIComponent(pane)}/writing`, signal), {
       event: (said) => { const event = Written.safeParse(said).data; if (event) tell(heard(followed.told, event)); },
       end: (answer) => {
-        if (answer?.status === 404) followed.stream.close();
+        // one with an older Ovis: whoever looks next asks again
+        if (answer?.status === 404) { followed.stream.close(); if (this.#followed.get(pane) === followed) this.#followed.delete(pane); }
         // it mostly goes on at once; of a PC that is off nobody knows what it writes
         followed.gone ??= setTimeout(() => tell({ ...followed.told, text: "" }), HOLD_MS);
       },

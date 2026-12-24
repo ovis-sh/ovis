@@ -217,10 +217,10 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     farWriting.set(pc, known);
     return known;
   };
-  /** By the name of a stream, what tells it which chats its page shows. */
+  /** By who asked for a stream and its name, what tells it which chats its page shows. */
   const readers = new Map<string, (panes: Look["panes"]) => void>();
-  async function look(request: Request): Promise<Response> {
-    const given = Look.safeParse(await request.json().catch(() => null)), reader = given.success && readers.get(given.data.reader);
+  async function look(request: Request, owner: string | null): Promise<Response> {
+    const given = Look.safeParse(await request.json().catch(() => null)), reader = given.success && readers.get(`${owner} ${given.data.reader}`);
     if (!given.success) return failure(400, "invalid", "This is no look at chats");
     if (!reader) return failure(404, "not_found", "There is no such stream any more");
     const others = host?.others() ?? [];
@@ -279,13 +279,13 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         const wanted = searchParams.has("usage");
         const others = (shown: boolean): Far[] => searchParams.has("others") ? host?.others().map(({ id }) => far(id, shown ? "?usage" : "")) ?? [] : [];
         return use("GET") ?? events(list, until, types, { wanted, shown: () => host?.usage() ?? wanted }, others, writes, (look) => {
-          const reader = searchParams.get("reader");
+          const reader = searchParams.has("reader") && `${owner} ${searchParams.get("reader")}`;
           // a page that lost its stream begins another one, and the old one may not know yet
           if (reader) { readers.get(reader)?.([]); readers.set(reader, look); }
           return () => { if (reader && readers.get(reader) === look) readers.delete(reader); };
         });
       }
-      if (pathname === "/v1/look") return use("POST") ?? look(request);
+      if (pathname === "/v1/look") return use("POST") ?? look(request, owner);
       if (runtime.elsewhere && DISK.test(pathname)) return failure(404, "elsewhere", "The files of that machine are not on this PC");
       if (pathname === "/v1/layout") return use("POST") ?? change(request, until);
       if (pathname === "/v1/limits") return use("GET") ?? list.readLimits().then(() => new Response(null, { status: 204 }));
