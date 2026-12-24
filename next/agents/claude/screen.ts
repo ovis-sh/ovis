@@ -235,6 +235,9 @@ export const background = {
   },
 };
 
+/** "Continuing automatically at 12am · esc to cancel" or "Continuing shortly" under its box: Esc takes that back, but only while nothing is typed there. */
+export const staysPut = (screen: Screen): string | null => box(screen) && underBox(screen).some((line) => /^\s*Continuing (?:automatically|shortly)\b/.test(line)) ? "esc" : null;
+
 export function suggestion(screen: Screen): string | null {
   const grey = greyIn(screen);
   return grey && !HINT.test(grey) ? grey : null;

@@ -108,6 +108,27 @@ export class Talk {
     return this.#once(pane, request, () => this.#stop(pane, request, access), begins);
   }
 
+  /** Keeps the program from going on by itself once its limit is over. */
+  staysPut(pane: string, request: string, access?: AbortSignal): Promise<Receipt> {
+    return this.#once(pane, request, () => this.#staysPut(pane, access));
+  }
+  async #staysPut(pane: string, access?: AbortSignal): Promise<Result> {
+    let typed = false;
+    try {
+      const look = await this.#look(pane), key = look?.agent?.staysPut?.(look.screen);
+      if (!look) return { result: "refused", why: "no_agent" };
+      if (look.question) return { result: "refused", why: "question" };
+      // it has gone on, or somebody kept it from that
+      if (!key) return rests(look.state) ? { result: "delivered" } : { result: "refused", why: "working" };
+      if (line(look) !== "empty") return { result: "refused", why: line(look) === "draft" ? "draft" : "no_input" };
+      typed = true;
+      await this.#press(pane, key, access);
+      return { result: (await this.#see(pane, (now) => !now?.agent?.staysPut?.(now.screen))).seen ? "delivered" : "unclear" };
+    } catch {
+      return typed ? { result: "unclear" } : { result: "refused", why: "failed" };
+    }
+  }
+
   #once(pane: string, request: string, act: () => Promise<Result>, begins?: Begins): Promise<Receipt> {
     return this.receipts.once(request, () => this.turns.take(pane, async () => {
       const ends = begins?.(), result = await act();

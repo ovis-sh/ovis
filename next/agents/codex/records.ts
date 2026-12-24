@@ -98,6 +98,12 @@ const planning = (mode: unknown): Told[] => typeof mode === "string" ? [{ type: 
 const MEMORIES = /(`+)[^]*?\1(?!`)|<oai-mem-citation>[^]*?(?:<\/oai-mem-citation>|$)/g;
 const withoutMemories = (text: string): string => text.includes("<oai-mem-citation>") ? text.replace(MEMORIES, (part) => part.startsWith("`") ? part : "") : text;
 
+/** "try again at 10:58 PM.", or "at Dec 29th, 2026 1:54 PM." where that is on another day, as the clock of this PC has it. */
+function opensAt(words: string, at: number | null): number | null {
+  const [, day, year, clock] = /\btry again at (?:(\w+ \d+)(?:st|nd|rd|th), (\d{4}) )?(\d+:\d\d [AP]M)\b/.exec(words) ?? [];
+  return clock && at !== null ? Date.parse(`${day ? `${day}, ${year}` : new Date(at).toDateString()} ${clock}`) || null : null;
+}
+
 function tell(line: Json): Told[] {
   const at = Date.parse(line["timestamp"]) || null, payload: Json = line["payload"] ?? {};
   const note = (text: unknown): Told[] => typeof text === "string" && text ? [{ type: "note", at, text }] : [];
@@ -118,7 +124,7 @@ function tell(line: Json): Told[] {
     case "task_started": return planning(payload["collaboration_mode_kind"]);
     case "thread_settings_applied": return planning(payload["thread_settings"]?.collaboration_mode?.mode);
     case "turn_aborted": return [...note(payload["reason"] === "interrupted" ? "Conversation interrupted" : null).map((told) => ({ ...told, of: "stop" as const })), { type: "over" }];
-    case "task_complete": return [...note(payload["error"]?.message).map((told) => ({ ...told, failed: true as const })), { type: "over" }];
+    case "task_complete": return [...note(payload["error"]?.message).map((told) => ({ ...told, failed: true as const, ...payload["error"].codex_error_info === "usage_limit_exceeded" && { limit: { opens: opensAt(payload["error"].message, at) } } })), { type: "over" }];
     case "reasoning": return text("thinking", textOf(payload["summary"]));
     case "message": return payload["role"] === "user" ? said(payload["content"], at, payload["internal_chat_message_metadata_passthrough"]?.content_item_kinds)
       : payload["role"] === "assistant" ? text(payload["channel"] === "analysis" ? "thinking" : "text", withoutMemories(textOf(payload["content"])), payload["phase"] === "commentary").map((told) => payload["phase"] === "final_answer" ? { ...told, ends: true as const } : told) : [];

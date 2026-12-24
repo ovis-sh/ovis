@@ -43,6 +43,8 @@ export class Chats {
   #watched: string[] = [];
   /** By its record, the text that an agent is writing and that is not there yet, where the agent tells it. */
   readonly writes = new Map<string, string>();
+  /** By pane, when its agent is told to go on, and after which entry. */
+  later: ReadonlyMap<string, { entry: string; at: number }> = new Map();
 
   constructor(private readonly runtime: Runtime) {}
 
@@ -80,8 +82,11 @@ export class Chats {
 
   async read(pane: string, { conversation, before, after, once }: From = {}): Promise<Chat> {
     if (!once) this.#watch(pane);
-    const { terminal, agent, unsaid, chat, ...found } = await this.find(pane);
-    const beside = { ...agent?.models && found.program && { program: found.program }, ...agent?.queued?.(terminal.trimEnd().split("\n").slice(-END).join("\n")) && { waits: true as const } };
+    const { terminal, agent, unsaid, chat, ...found } = await this.find(pane), end = endOf(terminal), later = this.later.get(pane);
+    const beside = {
+      ...agent?.models && found.program && { program: found.program }, ...agent?.queued?.(end) && { waits: true as const },
+      ...agent?.staysPut?.(end) ? { later: null } : later && chat && await limitOf(chat, later.entry) && { later: later.at },
+    };
     if (unsaid) return { from: "record", conversation: null, fresh: true, entries: [], before: null, after: null, ...ran(agent, terminal), ...beside };
     if (!chat) return { from: "screen", conversation: null, fresh: true, entries: [{ type: "text", id: "terminal", at: null, text: words(terminal) }], before: null, after: null, ...ran(agent, terminal), ...beside };
     const { runs, ...told } = await page(chat.records, chat.record, { conversation, before, after });
@@ -120,6 +125,15 @@ export class Chats {
     this.#ends.set(pane, { mark, entries });
     const told = work ? await records.work?.(record) : undefined;
     return { entries, ...told?.goesOn(told.goesOn().background === true ? await this.#startOf(pane, processes) : 0) };
+  }
+
+  /**
+   * The limit that its record ends with, and `itself`: whether its program goes on by itself once that is over. null where
+   * something came after it, or somebody has said something since the entry `since`.
+   */
+  async limit(pane: string, since?: string): Promise<{ conversation: string; entry: string; opens: number | null; itself: boolean } | null> {
+    const { terminal, agent, chat } = await this.find(pane), limit = chat && await limitOf(chat, since);
+    return limit && { conversation: chat.conversation, ...limit, itself: Boolean(agent?.staysPut?.(endOf(terminal))) };
   }
 
   /** What its agent has beside its answer, by its record; with `pages` also those it put on the web, and with `steps` what its helpers do now. What ended a day ago nobody asks for. */
@@ -187,7 +201,7 @@ export class Chats {
     for (const known of [this.#known, this.#ends, this.#starts]) for (const pane of known.keys()) if (!panes.includes(pane)) known.delete(pane);
     const marks = await Promise.all(this.#watched.filter((pane) => panes.includes(pane)).map(async (pane) => {
       // a pane that ends just now has none
-      const mark = await this.find(pane).then(async ({ terminal, agent, program, chat }) => chat ? [chat.conversation, await chat.records.mark(chat.record), ...agent?.models ? [program, JSON.stringify(ran(agent, terminal))] : []].join(".") : [Bun.hash(terminal).toString(36), ...agent?.models ? [program] : []].join(".")).catch(() => null);
+      const mark = await this.find(pane).then(async ({ terminal, agent, program, chat }) => chat ? [chat.conversation, await chat.records.mark(chat.record), this.later.get(pane)?.at, agent?.staysPut?.(endOf(terminal)), ...agent?.models ? [program, JSON.stringify(ran(agent, terminal))] : []].join(".") : [Bun.hash(terminal).toString(36), ...agent?.models ? [program] : []].join(".")).catch(() => null);
       return mark === null ? [] : [[pane, mark] as const];
     }));
     return new Map(marks.flat());
@@ -217,6 +231,16 @@ export class Chats {
     } catch { return []; /* one that cannot be read is nobody's */ }
   }
 }
+
+/** The limit that a record ends with; null where something came after it, or somebody has said something since the entry `since`. */
+async function limitOf({ records, record }: Shown, since?: string): Promise<{ entry: string; opens: number | null } | null> {
+  const entries = (await records.read(record))?.entries ?? [], last = entries.at(-1), from = entries.findIndex(({ id }) => id === since);
+  if (last?.type !== "note" || !last.limit || (since !== undefined && (from < 0 || entries.slice(from).some((entry) => entry.type === "user" || (entry.type === "note" && entry.of === "session"))))) return null;
+  return { entry: last.id, opens: last.limit.opens };
+}
+
+/** Where a terminal has its line for messages, and what stands around that. */
+const endOf = (terminal: string): string => terminal.trimEnd().split("\n").slice(-END).join("\n");
 
 const nameOf = (record: string): string => Bun.hash(record).toString(36);
 

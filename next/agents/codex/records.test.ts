@@ -50,3 +50,10 @@ it("reads a heartbeat that never ends at once", async () => {
   expect((await records.read(file))!.entries).toHaveLength(1);
   expect(performance.now() - from).toBeLessThan(2_000);
 });
+
+it("knows from a limit's words when it is over, by the clock of this PC", async () => {
+  const at = new Date(2026, 11, 24, 22, 48, 18), ends = (error: object | null): string => `${JSON.stringify({ timestamp: at.toISOString(), type: "event_msg", payload: { type: "task_complete", error } })}\n`, file = join(folder, "limits.jsonl");
+  const limit = (when: string): string => ends({ message: `You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again ${when}.`, codex_error_info: "usage_limit_exceeded" });
+  writeFileSync(file, [limit("at 10:58 PM"), limit("at Dec 29th, 2026 1:54 PM"), limit("later"), ends({ message: "stream disconnected", codex_error_info: "other" }), ends(null)].join(""));
+  expect((await records.read(file))!.entries.map((entry) => entry.type === "note" && entry.failed && entry.limit)).toEqual([{ opens: +new Date(2026, 11, 24, 22, 58) }, { opens: +new Date(2026, 11, 29, 13, 54) }, { opens: null }, undefined]);
+});

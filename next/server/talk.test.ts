@@ -154,6 +154,14 @@ it("presses no Enter where somebody typed into the line just before the words we
   }
 }, 20_000);
 
+it("keeps Claude from going on by itself after a limit with one key, and only from an empty line", async () => {
+  const [waits, draft] = await Promise.all(["waits", "waits-draft"].map((name) => recorded(`claude/recordings/2.1.357-limit-${name}.ansi`))), over = waits!.replace(/.*Continuing automatically.*\n/, "");
+  for (const [screens, status, result, keys] of [[[waits, over], "idle", "delivered", 1], [[draft], "idle", "refused", 0], [[waits], "idle", "unclear", 1], [[over], "idle", "delivered", 0], [[over], "working", "refused", 0]] as const) {
+    const { talk, typed } = pane("claude", (after) => screens[after] ?? screens.at(-1)!, () => ({ status }));
+    expect([(await talk.staysPut("p", crypto.randomUUID())).result, typed]).toEqual([result, Array(keys).fill({ key: "esc" })]);
+  }
+}, 10_000);
+
 it("presses no Enter where a dialog came up in place of the line, also one that looks like a line with words in it", async () => {
   const idle = await recorded("codex/recordings/0.179.0-input-idle.ansi");
   const dialog = "\x1b[1m  Hooks need review\x1b[0m\n  1 hook is new or changed.\n\n› 1. Review hooks\n  2. Trust all and continue\n\n  enter confirm · esc skip";
