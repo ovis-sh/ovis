@@ -405,6 +405,15 @@ export type Change = z.infer<typeof Change>;
 export const Changed = z.object({ pane: z.nullable(id) });
 export type Changed = z.infer<typeof Changed>;
 
+/** `GET /v1/agents`: the agents a shell on this PC finds. */
+export const Agents = z.object({ agents: z.array(z.object({ id, name: z.string() })) });
+export type Agents = z.infer<typeof Agents>;
+
+/** `GET /v1/conversations?folder=`: the earlier conversations of a folder, the newest first. `pane`: where it is open now. */
+export const Conversation = z.object({ agent: z.object({ id, name: z.string() }), resume: Resume, title: z.string(), at: z.number(), pane: z.nullable(id) });
+export const Conversations = z.object({ conversations: z.array(Conversation) });
+export type Conversations = z.infer<typeof Conversations>;
+
 /**
  * POST /v1/stopped: starts agents that `Pc.stopped` offers, each anew in its own terminal, or offers them no more. Each
  * is started once, whoever asks: `refused` says `why` and stays offered, and of one that is `unsure` nobody knows. A start
@@ -414,15 +423,6 @@ export const Again = z.object({ restart: id, do: z.enum(["start", "leave"]), pan
 export type Again = z.infer<typeof Again>;
 export const Begun = z.object({ panes: z.array(z.object({ pane: id, result: z.enum(["started", "left", "refused", "unsure"]), why: z.optional(z.string()) })) });
 export type Begun = z.infer<typeof Begun>;
-
-/** `GET /v1/agents`: the agents a shell on this PC finds. */
-export const Agents = z.object({ agents: z.array(z.object({ id, name: z.string() })) });
-export type Agents = z.infer<typeof Agents>;
-
-/** `GET /v1/conversations?folder=`: the earlier conversations of a folder, the newest first. `pane`: where it is open now. */
-export const Conversation = z.object({ agent: z.object({ id, name: z.string() }), resume: Resume, title: z.string(), at: z.number(), pane: z.nullable(id) });
-export const Conversations = z.object({ conversations: z.array(Conversation) });
-export type Conversations = z.infer<typeof Conversations>;
 
 /**
  * What opens the WebSocket /v1/panes/:pane/terminal, in its address. Binary frames on it are the terminal's own bytes:
