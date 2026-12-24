@@ -130,7 +130,7 @@ export class Writing implements Source {
       }
       Object.assign(turn, { screen, asks, ...turn.read && { words: turn.read(screen) } });
     }
-    if (agent.tells && now >= turn.next && (!turn.words || turn.words.over)) await this.#hear(pane, turn, agent.tells, watched);
+    if (now >= turn.next && (!turn.words || turn.words.over)) await this.#hear(pane, turn, watched);
     const { words } = turn;
     if (!words) turn.sought = undefined;
     if (!words && turn.telling) turn.telling.part = null;
@@ -162,13 +162,15 @@ export class Writing implements Source {
   }
 
   /** Listens to an agent that tells its words itself in the conversation that its pane is in, which it may leave while it writes nothing. */
-  async #hear(pane: string, turn: Turn, tells: NonNullable<Agent["tells"]>, watched: Watched): Promise<void> {
+  async #hear(pane: string, turn: Turn, watched: Watched): Promise<void> {
+    const { agent } = turn;
+    if (!agent.tells) return;
     const { chat } = await this.chats.find(pane);
     turn.next = Date.now() + (chat?.sure ? OTHER_MS : AGAIN_MS);
     if (!chat?.sure || chat.record === turn.chat?.record) return;
     turn.stop?.();
     Object.assign(turn, { chat, words: null, telling: null });
-    const { writes } = this.chats, stop = tells(chat.record, (said) => {
+    const { writes } = this.chats, stop = agent.tells(chat.record, (said) => {
       const first = !turn.words;
       turn.words = said?.text.trim() ? said : null;
       if (turn.words) writes.set(chat.record, turn.words.text); else writes.delete(chat.record);
@@ -217,7 +219,7 @@ export function settled(text: string): string {
     while (/\S/.test(before) && open.length > 0 && open.at(-1)!.sign.length <= left) left -= open.pop()!.sign.length;
     if (left < sign.length) continue;
     // 3*4 and *.log are no beginnings; at the very end it may be the half of a `**`
-    if (next ? !/\w/.test(before) && /^[\p{L}\p{N}\p{Extended_Pictographic}"'“‘「(\[`]/u.test(next) : open.length > 0 || !/\w/.test(before)) open.push({ at, sign });
+    if (next ? !/\w/.test(before) && /^[\p{L}\p{N}\p{Extended_Pictographic}"'“‘「([`]/u.test(next) : open.length > 0 || !/\w/.test(before)) open.push({ at, sign });
   }
   return text.slice(0, from) + open.reduceRight((all, { at, sign }) => all.slice(0, at) + all.slice(at + sign.length), end);
 }

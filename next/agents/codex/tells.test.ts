@@ -2,9 +2,10 @@ import { expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { until } from "../../server/live.fixture.ts";
 import type { Written } from "../agent.ts";
 import { tells } from "./tells.ts";
+
+const until = async (done: () => boolean): Promise<void> => { while (!done()) await Bun.sleep(5); };
 
 const [OPEN, OTHER] = ["01a2a78c-6142-79b1-835e-d7bb8b0ce212", "01a2a78c-64d1-7bc0-9d7c-92460d25c2c6"] as const;
 

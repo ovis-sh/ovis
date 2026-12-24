@@ -2,9 +2,10 @@ import { expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { until } from "../../server/live.fixture.ts";
 import type { Written } from "../agent.ts";
 import { tells } from "./tells.ts";
+
+const until = async (done: () => boolean): Promise<void> => { while (!done()) await Bun.sleep(5); };
 
 it("tells what is written in its conversation, of a text whose beginning it heard, until the turn is over", async () => {
   const state = mkdtempSync(join(tmpdir(), "opencode-")), before = process.env["XDG_STATE_HOME"], says: ((event: object) => void)[] = [];
