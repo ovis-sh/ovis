@@ -1,5 +1,5 @@
 import { afterAll, expect, it } from "bun:test";
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Json } from "../jsonl.ts";
@@ -27,6 +27,23 @@ async function after(start: Json[], ...lines: Json[]): Promise<(boolean | string
   const [task] = (await records.work!(file)).tasks();
   return [...seen, ...task ? [task.state] : []];
 }
+
+it("finds the conversation of a helper beside its own, and that of nobody else", async () => {
+  const at = (id: string): string => join(folder, id, ".system_generated/logs/transcript_full.jsonl"), own = at("own"), other = "77777777-7777-8888-9999-000000000000";
+  for (const [path, lines] of [[own, invokes], [at(HELPER), [{ step_index: 0, type: "USER_INPUT", content: "Read the till" }]], [at(other), []]] as const) {
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
+  }
+  const its = await records.helper!(own, HELPER);
+  expect((await records.read(its!))!.entries).toMatchObject([{ type: "user", text: "Read the till" }]);
+  // whom it wrote to is no helper of it by that, as who made it is not one of a helper that reports
+  appendFileSync(own, `${JSON.stringify(answers(3, `${TIMES}Message sent to "${other}".`))}\n`);
+  expect([await records.helper!(own, other), await records.helper!(own, "own"), await records.helper!(at(HELPER), HELPER)]).toEqual([null, null, null]);
+  // and one that ended long ago still is one
+  appendFileSync(own, [told(4, HELPER, "Read."), ...Array.from({ length: 12 }, (_, i) => [answers(5 + 2 * i, `${TIMES}Tool is running as a background task with task id: own/task-${i}`, "RUNNING"), told(6 + 2 * i, `own/task-${i}`, `Task id "own/task-${i}" finished`)]).flat()].map((line) => `${JSON.stringify(line)}\n`).join(""));
+  expect((await records.work!(own, true)).tasks().some(({ id }) => id === HELPER)).toBe(false);
+  expect(await records.helper!(own, HELPER)).toBe(its);
+});
 
 it("knows a command that goes on after its turn until its end, however that is told", async () => {
   expect(await after(starts, told(4, TASK, "Background command is still running after 999s"), told(5, TASK, `Task id "${TASK}" finished with result:\nCommand exited with code 1`))).toEqual([true, true, false, "failed"]);

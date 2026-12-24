@@ -1,5 +1,6 @@
 import { Failure, Piece, Receipt, type Question, Uploaded } from "../protocol/v1.ts";
 import { keep, keptUnder, onKept } from "./kept.ts";
+import { numberedPictures, photo } from "./photo.ts";
 import { fetch } from "./way.ts";
 
 /** A file of a message: the bytes until the PC has it, then where the PC keeps it. */
@@ -204,9 +205,10 @@ async function ask({ request, address, pane, what }: Sent, open: () => boolean, 
   }
   // somebody took it back while its files were on their way
   if (!open()) { never(); return null; }
+  const numbers = what.kind === "message" ? numberedPictures(what.files.map(({ name }) => name)) : [];
   const receipt = await act(`${at}/${what.kind}`, what.kind === "answer"
     ? { request, question: what.question.id, options: what.options, text: what.text, screen: what.question.screen?.id }
-    : { request, conversation: what.conversation, text: what.text, files: what.files.map(({ path }) => path), over: what.over, stop: stops.get(`${address}|${pane}`) });
+    : { request, conversation: what.conversation, text: what.text, files: what.files.map(({ path }, i) => numbers[i] ? `Image ${numbers[i]}: ${path}` : path), over: what.over, stop: stops.get(`${address}|${pane}`) });
   if (!receipt) never();
   return receipt;
 }
@@ -220,21 +222,23 @@ const LEAST = 16 * 1024, MOST = 1024 * 1024, PIECE_MS = 2_000;
  * try goes on where the last one ended, also one after the page was loaded again. `far` hears which part of all is there.
  */
 export async function uploadTo(at: string, files: readonly Attached[], id: string, wanted: () => boolean, far: (part: number) => void): Promise<boolean | null> {
-  const all = files.reduce((sum, { file }) => sum + file.size, 0) || 1;
+  const bodies = await Promise.all(files.map(({ file, path }) => path === undefined ? photo(file) : file)), all = bodies.reduce((sum, { size }) => sum + size, 0) || 1;
   let before = 0;
   for (const [i, attached] of files.entries()) {
+    const body = bodies[i]!;
     if (attached.path === undefined) {
-      const path = await inPieces(at, attached, `${id}-${i}`, wanted, (there) => far((before + there) / all));
+      // a photo that another browser has drawn anew has other bytes, and mixes with none
+      const path = await inPieces(at, body === attached.file ? attached.name : body.name, body, `${id}-${i}-${body.size}`, wanted, (there) => far((before + there) / all));
       if (!path) return path === null ? null : false;
       attached.path = path;
     }
-    before += attached.file.size;
+    before += body.size;
   }
   return true;
 }
 
 /** Where the PC keeps it; "" where it does not take it, null as above. */
-async function inPieces(at: string, { name, file }: Attached, id: string, wanted: () => boolean, far: (there: number) => void): Promise<string | null> {
+async function inPieces(at: string, name: string, file: File, id: string, wanted: () => boolean, far: (there: number) => void): Promise<string | null> {
   let there = 0, size = LEAST, missed = false;
   while (wanted()) {
     const from = Date.now(), piece = file.slice(there, there + size);

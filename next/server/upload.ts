@@ -2,8 +2,8 @@ import { constants } from "node:fs";
 import { lstat, mkdir, open, readdir, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { MOST_BYTES } from "../protocol/v1.ts";
 
-export const MOST = 32 * 1024 * 1024;
 /** So long the pieces of a file wait for the rest of it. */
 const WAITS_MS = 24 * 60 * 60_000;
 
@@ -25,7 +25,7 @@ export async function keep(folder: string, name: string, body: ReadableStream<Ui
   try {
     for await (const part of body ?? []) {
       size += part.byteLength;
-      if (size > MOST) break;
+      if (size > MOST_BYTES) break;
       await file.writeFile(part);
     }
   } catch (error) {
@@ -33,9 +33,9 @@ export async function keep(folder: string, name: string, body: ReadableStream<Ui
     throw error;
   } finally {
     await file.close();
-    if (size > MOST) await unlink(path);
+    if (size > MOST_BYTES) await unlink(path);
   }
-  return size > MOST ? null : path;
+  return size > MOST_BYTES ? null : path;
 }
 
 /** Files that come in pieces. What is there of one lies in `folder`, so that it is still there when this PC has begun anew. */

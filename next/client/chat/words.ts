@@ -10,7 +10,7 @@ const en = {
   tools: (n: number) => n === 1 ? "1 other tool" : `${n} other tools`, thought: "Thought", filesChanged: (n: number) => n === 1 ? "1 file changed" : `${n} files changed`, failedTool: "failed",
   nothingMore: "There is nothing more.", fromSession: (name?: string) => name ? `Message from another session: ${name}` : "Message from another session", taskEnded: "Background task ended",
   noReport: "The task reported no result.", endedAs: { failed: "failed", cancelled: "cancelled" }, stoppedHere: "Stopped", compacted: "Conversation compacted", showSummary: "Show summary", hideSummary: "Hide summary",
-  requestFailed: "Request failed", messageTo: (name: string) => `Message ${name}…`, removeFile: (name: string) => `Remove ${name}`, asText: "Paste as text",
+  requestFailed: "Request failed", messageTo: (name: string) => `Message ${name}…`, removeFile: (name: string) => `Remove ${name}`, image: (n: number) => `Image ${n}`, tooLarge: (files: string) => `Too large to attach: ${files}. A file can have 32 MB.`, asText: "Paste as text",
   cutOff: (n: number) => `${n.toLocaleString()} characters of the paste did not fit: a message holds 20,000.`, closeList: "Close the list", noCommand: "No command matches. Keep typing, or change the word.", signsLeft: (n: number) => `${n} characters left`, noneLeft: (most: number) => `${most.toLocaleString()}-character limit`,
   tooMuch: (most: number) => `This does not fit: a message has ${most.toLocaleString()} characters at most.`, stop: "Stop", stopping: "Stopping…", stopUnclear: "It may still be working. Look at the terminal.",
   delivered: "Delivered", clearAndSend: "Clear it and send", opensThere: "It goes on in the terminal.",
@@ -38,7 +38,7 @@ const ko: Words = {
   newBelow: "새 메시지", workingNow: "작업 중…", did: { edit: "편집함", write: "작성함", read: "읽음", command: "실행함" }, does: { edit: "편집 중", write: "작성 중", read: "읽는 중", command: "실행 중" }, worked: "작업함", noPc: "PC에 닿지 않아요. 다시 연결하는 중…",
   workedFor: (time) => `${time} 작업`, edits: (n) => `편집 ${n}개`, commands: (n) => `명령 ${n}개`, reads: (n) => `파일 읽기 ${n}개`, tools: (n) => `다른 도구 ${n}개`, thought: "생각함", filesChanged: (n) => `파일 ${n}개 변경됨`, failedTool: "실패",
   nothingMore: "더 볼 것이 없어요.", fromSession: (name) => name ? `다른 세션에서 온 메시지: ${name}` : "다른 세션에서 온 메시지", taskEnded: "백그라운드 작업 끝남", noReport: "작업이 결과를 남기지 않았어요.", endedAs: { failed: "실패", cancelled: "취소됨" },
-  stoppedHere: "중지됨", compacted: "대화가 압축됨", showSummary: "요약 펼치기", hideSummary: "요약 접기", requestFailed: "요청 실패", messageTo: (name) => `${name}에게 메시지…`, removeFile: (name) => `${name} 빼기`, asText: "텍스트로 붙여넣기",
+  stoppedHere: "중지됨", compacted: "대화가 압축됨", showSummary: "요약 펼치기", hideSummary: "요약 접기", requestFailed: "요청 실패", messageTo: (name) => `${name}에게 메시지…`, removeFile: (name) => `${name} 빼기`, image: (n) => `이미지 ${n}`, tooLarge: (files) => `너무 커서 붙이지 못했어요: ${files}. 파일 하나는 32MB까지예요.`, asText: "텍스트로 붙여넣기",
   cutOff: (n) => `붙여넣은 내용 중 ${n.toLocaleString()}자가 들어가지 않았습니다. 메시지는 20,000자까지 담을 수 있습니다.`, closeList: "목록 닫기", noCommand: "일치하는 명령이 없습니다. 계속 입력하거나 단어를 바꿔 보세요.", signsLeft: (n) => `${n}자 남음`, noneLeft: (most) => `${most.toLocaleString()}자 한도`, tooMuch: (most) => `다 들어가지 않아요. 메시지는 ${most.toLocaleString()}자까지 쓸 수 있어요.`,
   stop: "멈추기", stopping: "멈추는 중…", stopUnclear: "아직 일하고 있을 수 있어요. 터미널을 보세요.", delivered: "전달됨", clearAndSend: "지우고 보내기", opensThere: "터미널에서 이어져요.",
   why: {

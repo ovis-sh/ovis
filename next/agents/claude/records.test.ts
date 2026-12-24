@@ -156,3 +156,13 @@ it("says how full its memory is only by the size Claude Code told for this conve
     expect(await read(answer("claude-opus-5-6", 50_000), line({ type: "system", subtype: "compact_boundary", content: "Conversation compacted" }))).toMatchObject({ context: null });
   } finally { process.env["HOME"] = home; }
 });
+
+it("tells a helper's words from others without what frames them", async () => {
+  const file = join(folder, "team/subagents/agent-h1.jsonl"), from = (who: string, words: string): string => `<teammate-message teammate_id="${who}" summary="Words">\n${words}\n</teammate-message>`;
+  mkdirSync(join(file, ".."), { recursive: true });
+  writeFileSync(file, [from("team-lead", "Read the till."), `${from("tax", "I have the tax.")}\n\n${from("team-lead", "And the tax.")}`, from("team-lead", '{"type":"shutdown_request","requestId":"r1"}'), "<fork-boilerplate>\nYou are a fork.\n</fork-boilerplate>\n\nRead the rest."]
+    .map((words) => `${JSON.stringify(user(words, { isSidechain: true }))}\n`).join(""));
+  expect((await records.read(file))!.entries.map((entry) => [entry.type, "title" in entry ? entry.title : undefined, "text" in entry && entry.text])).toEqual([
+    ["user", undefined, "Read the till."], ["note", "tax", "I have the tax."], ["user", undefined, "And the tax."], ["user", undefined, "Read the rest."],
+  ]);
+});

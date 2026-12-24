@@ -28,17 +28,17 @@ export function Keyed({ screen: { id, text }, sent, still, busy, terminal, own, 
   screen: NonNullable<Question["screen"]>; sent: Sent | undefined; /** Nobody has read it yet, or a key is on its way. */ still: boolean; /** A key is on its way. */ busy: boolean; terminal: ReactNode; own: string; setOwn: Dispatch<SetStateAction<string>>;
   /** False where it did not go. `free`: also where nobody has read it yet. */ press: ((key: Key | null, words: string | null, free: boolean) => boolean) | null;
 }) {
-  const shows = useRef<HTMLPreElement>(null), last = sent?.what.kind === "answer" ? sent.what : null;
+  const shows = useRef<HTMLPreElement>(null), atEnd = useRef(true), last = sent?.what.kind === "answer" ? sent.what : null;
   const free = (key: Key): boolean => MOVES.has(key) && MOVES.has(last?.options[0] as Key);
-  // what waits for an answer stands at the end
-  useLayoutEffect(() => { shows.current!.scrollTop = shows.current!.scrollHeight; }, [id]);
+  // what waits for an answer stands at the end; whoever moves in a long list has scrolled to that
+  useLayoutEffect(() => { if (atEnd.current) shows.current!.scrollTop = shows.current!.scrollHeight; }, [id]);
   // words that did not go in are there to be sent again
   useEffect(() => { if (sent && isTrouble(sent) && sent.state !== "unclear" && last?.text) setOwn((now) => now || last.text!); }, [sent]);
   const type = (): void => { if (own && !still && press!(null, own, false)) setOwn(""); };
   const button = "grid min-h-8.5 min-w-10 flex-none place-items-center rounded-md border border-line bg-raised px-2.5 font-mono text-sm text-strong hover:bg-hover aria-disabled:opacity-50 touch:min-h-11 touch:min-w-11";
   return <>
     <p className="flex-none px-2 text-sm text-dim">{press && words.shown} {terminal}</p>
-    <pre ref={shows} className="min-h-28 overflow-y-auto overscroll-contain rounded-xl border border-hair bg-frame px-3 py-2 text-xs/normal break-words whitespace-pre-wrap shadow-edge" tabIndex={0} aria-label={words.terminal}><Drawing text={text} /></pre>
+    <pre ref={shows} className="min-h-28 overflow-y-auto overscroll-contain rounded-xl border border-hair bg-frame px-3 py-2 text-xs/normal break-words whitespace-pre-wrap shadow-edge" tabIndex={0} aria-label={words.terminal} onScroll={({ currentTarget: { scrollTop, clientHeight, scrollHeight } }) => { atEnd.current = scrollTop + clientHeight > scrollHeight - 4; }}><Drawing text={text} /></pre>
     {press && <>
       <div className="flex flex-none flex-wrap gap-1.5 px-1" role="group" aria-label={words.keys}>
         {keysOf(text).map((key) => <button key={key} type="button" className={button} aria-label={words.press(NAMES[key] ?? key)} aria-disabled={free(key) ? busy : still} onClick={() => press(key, null, free(key))}>{NAMES[key] ?? key}</button>)}
