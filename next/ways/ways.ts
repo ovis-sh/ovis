@@ -1444,7 +1444,7 @@ export const WAYS: Ways = {
     await page.addInitScript(`if (!localStorage.seeded) Object.assign(localStorage, { seeded: "1", "ovis:pane-lifetime:local": "first", "ovis:pane-lifetime:hatch": "first", "ovis:composer-draft:pay": "half a", "ovis:composer-thread:ovis:composer-draft:pay": "x:y", "ovis:composer-draft:remote:hatch:copy": "of the other PC", "ovis:pending:pay": JSON.stringify({ version: 1, messages: [{ id: "a", text: "did it arrive?" }] }), "ovis:view:pay": "terminal", "ovis:worktree-group-collapsed:local:/home/me/shop/.git": "1", "ovis:new-session-agent": "pi" })`);
     await open("/next/");
     await see(page.getByRole("link", { name: /checkout-api/ }));
-    equal(await page.getByRole("link", { name: /환불 화면/ }).count(), 0);
+    equal(await page.locator(".workspace").filter({ hasText: "환불 화면" }).count(), 0);
     equal(await page.getByRole("link", { name: /checkout-api/ }).first().getAttribute("href"), "/next/pane/pay/terminal");
     await open("/next/pc/hatch/pane/copy");
     equal(await box(page).inputValue(), "of the other PC");
