@@ -115,7 +115,7 @@ export function ChatBox({ reader, pc, pane, sent, carded, act, drafts, draftKey,
   let part = "";
   // without a word an agent at work would seem to be done. Before the first connection only that one has its line, or another chat would jump
   const { connection } = pc, cut = known || (connection === "connecting" && status !== "working") ? null
-    : pc.update === "runs" ? t.updatesOvis : connection === "lost" || connection === "off" ? t.cutOff : connection === "update" || connection === "refused" ? `${pc.name} · ${t.connection[connection]}` : t.connection[connection];
+    : pc.update === "runs" ? t.updatesOvis : connection === "lost" || connection === "off" ? t.noPc : connection === "update" || connection === "refused" ? `${pc.name} · ${t.connection[connection]}` : t.connection[connection];
   // where the row of its work stands last, that says it, and nothing moves
   const live: Live = !status ? null : known ? { status, since: pane.since } : cut && rows.at(-1)?.kind === "work" ? { status: "cut", since: undefined, says: cut } : null;
   // the line that says so: the work it does now, or what led to its question
