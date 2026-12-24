@@ -36,15 +36,17 @@ export interface Way {
   download?: (url: string) => Promise<"saved" | "again" | "too_large" | "update" | "failed" | null>;
   /** Is told what the PCs show, whenever that is something else: alerts of them that stand on this device may be over. */
   shows?: (pcs: readonly { readonly address: string; readonly connection: string; readonly entities: ReadonlyMap<string, Entity> }[]) => void;
-  /** Shows a file in a tab of its own. */
-  openAlone: (url: string) => void;
+  /** Shows a file in a tab of its own. Without it that is not offered. */
+  openAlone?: (url: string) => void;
   /** The address of a pane in today's Ovis; without one, of today's list with that PC in it, and without a PC of today's Ovis as it was left. */
   today: (pc?: string, pane?: string, view?: string) => string;
+  /** The address of the settings, which only today's Ovis has. Closing them leads to the screen `back`, which is what stands after `home`. Without it these screens do not come before today's in the app. */
+  settings?: (back: string) => string;
 }
 
 const app = (globalThis as { readonly ovisWay?: Way }).ovisWay;
-/** The PC that has served this page opens these screens before today's. Today's are then somebody's choice, or opened for a moment for what only those have, and an address of them has to say so. */
-export const FIRST_HERE = app === undefined && typeof document !== "undefined" && document.querySelector(`meta[name="${FIRST}"]`) !== null;
+/** The PC that has served this page, or the app, opens these screens before today's. Today's are then somebody's choice, or opened for a moment for what only those have, and an address of them has to say so. */
+export const FIRST_HERE = app ? app.settings !== undefined : typeof document !== "undefined" && document.querySelector(`meta[name="${FIRST}"]`) !== null;
 const stay = FIRST_HERE ? { [TODAY]: "1" } : {};
 
 const browsers: Way = {
@@ -61,14 +63,16 @@ const browsers: Way = {
 const way = app ?? browsers;
 export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, download, shows, openAlone, today } = way;
 /** The settings, which only today's Ovis has. Where these screens come first, closing them leads back to the one that is open now. */
-export const settingsAt = (): string => FIRST_HERE ? `/?${new URLSearchParams({ settings: "menu", ...backHere() })}` : today();
-const backHere = () => ({ [TODAY]: screenAt(location.href).slice(HOME.length) || "/" });
+export const settingsAt = (): string => FIRST_HERE ? way.settings?.(backHere()) ?? `/?${new URLSearchParams({ settings: "menu", [TODAY]: backHere() })}` : today();
+const backHere = (): string => screenAt(location.href).slice(HOME.length) || "/";
 /** Where today's Ovis lets this device in, and then leads back. */
-export const unlock = (): void => location.replace(`/?${new URLSearchParams(backHere())}`);
+export const unlock = (): void => location.replace(`/?${new URLSearchParams({ [TODAY]: backHere() })}`);
 /** Somebody wants today's screens on this device from now on, and this one of them first. */
 export const leaveFor = (href: string): void => { remember(SCREENS, "today"); location.assign(href); };
 /** Every request of the client, whichever way it goes: what all of them say belongs here. */
 export const fetch: Way["fetch"] = (url, init) => way.fetch(url, init?.method ? { ...init, headers: { "x-ovis-screen": width(), ...init.headers as Record<string, string> } } : init);
+/** Whether whoever handed out this page, a PC or app.ovis.sh, still does. */
+export const pageIsThere = (): Promise<boolean> => globalThis.fetch(location.pathname).then(({ ok }) => ok, () => false);
 /** What is done is counted by how wide the window is (`Told` in next/protocol/v1.ts), and as today's client measures it. */
 export const NARROW = "(max-width: 640px)";
 export const width = (): "narrow" | "wide" => matchMedia(NARROW).matches ? "narrow" : "wide";

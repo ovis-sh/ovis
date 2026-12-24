@@ -16,7 +16,7 @@ import type { MachineManager } from "./machines.ts";
 const fail = (status: number, code: string, message: string): Response => jsonResponse({ error: { code, message } }, status);
 
 /** What a request says to the other PC, and what is told of its answer: nothing else crosses, no cookie, no key and no word of who asks. */
-const ASKED = ["content-type", "range", "if-match"];
+const ASKED = ["content-type", "range", "if-match", "if-none-match"];
 const ANSWERED = ["content-type", "content-range", "content-disposition", "accept-ranges", "etag", "allow", "retry-after"];
 
 /** An answer that is still not there; the browser's own connection would end after 60 seconds without a word. */

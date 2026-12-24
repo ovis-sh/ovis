@@ -57,7 +57,7 @@ const newly = (): string[] => [...shown].filter((name) => SHOWN.some((other) => 
 /** What stands on the page now and does not always stand there. */
 function look(): void {
   for (const element of document.querySelectorAll<HTMLElement>("[data-shown], [data-use]")) {
-    if (element.closest("[data-away]") || element.getClientRects().length === 0) continue;
+    if (element.closest("[data-away], [data-own]")?.matches("[data-away]") || element.getClientRects().length === 0) continue;
     for (const name of namesOf(element)) shown.add(name);
   }
 }
@@ -125,7 +125,7 @@ function Notice() {
     setClosed(heard);
   };
   return (
-    <section ref={line} role="status" aria-label={WORDS.label} className="fixed inset-x-3 [body:has(.note,.card)_&]:hidden top-[calc(4rem+env(safe-area-inset-top,0px))] mx-auto max-w-99 rounded-xl border border-hair-strong bg-pop py-2 pr-2 pl-4 text-sm text-text shadow-menu">
+    <section ref={line} role="status" aria-label={WORDS.label} className="fixed inset-x-3 [body:has(.note,.card)_&]:hidden top-[calc(4rem+var(--top))] mx-auto max-w-99 rounded-xl border border-hair-strong bg-pop py-2 pr-2 pl-4 text-sm text-text shadow-menu">
       <div className="flex items-start gap-2"><p className="flex-1 py-1.5" role={failed ? "alert" : undefined}>{failed ? WORDS.failed : WORDS.told}</p>
         <button type="button" className={`${TOOL} text-dim`} aria-label={WORDS.dismiss} title={WORDS.dismiss} onClick={() => setClosed(true)}><X size={16} /></button></div>
       <div className="flex items-center gap-4"><a className="flex min-h-8.5 items-center text-accent touch:min-h-11" href={WHAT} target="_blank" rel="noreferrer">{WORDS.what}</a>

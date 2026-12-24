@@ -27,6 +27,10 @@ export type Status = z.infer<typeof Status>;
 export const OtherPc = z.object({ id, name: z.string(), server: z.optional(z.string()), way: z.optional(z.string()), update: z.optional(z.enum(["offered", "runs", "failed"])) });
 export type OtherPc = z.infer<typeof OtherPc>;
 
+/** The agents a restart of the PC or of its runtime ended, each while its terminal stands there again with only a shell: `at` is when it last ran. What the runtime brings back by itself is not among them. */
+export const Stopped = z.object({ restart: id, panes: z.array(z.object({ pane: id, agent: z.object({ id, name: z.string() }), at: time })) });
+export type Stopped = z.infer<typeof Stopped>;
+
 export const Pc = z.object({
   kind: z.literal("pc"),
   name: z.string(),
@@ -41,6 +45,7 @@ export const Pc = z.object({
   others: z.optional(z.array(OtherPc)),
   /** Whether what is left of the accounts is shown, as somebody said it for all devices; null where each says it for itself. */
   usage: z.optional(z.nullable(z.boolean())),
+  stopped: z.optional(Stopped),
 });
 export type Pc = z.infer<typeof Pc>;
 
@@ -204,11 +209,14 @@ export const Event = z.discriminatedUnion("type", [
 ]);
 export type Event = { type: "all"; pc?: string; entities: Entity[]; watch?: true } | { type: "change"; pc?: string; put: Entity[]; gone: string[] } | { type: "away"; pc: string; why: "off" | "update" | "refused" };
 
+/** So many chats at once tell what is written in them. */
+export const MOST_LOOKS = 12;
 /**
- * POST /v1/look: the chats this page shows now, none while nobody sees it. `reader` is a name the page made up for its
- * `/v1/events?reader=`, which from then on tells what their agents write, until that ends. 404: there is no such stream any more.
+ * POST /v1/look: the chats this page shows now, none while nobody sees it. `reader` is a name the page made up for this
+ * one `/v1/events?reader=`, which from then on tells what their agents write, until that ends. 404: there is no such stream
+ * any more. The next stream says with `&before=` which one it takes the place of, as the PC may not have seen that end.
  */
-export const Look = z.object({ reader: id, panes: z.array(z.object({ pc, pane: id })).check(z.maxLength(12)) });
+export const Look = z.object({ reader: id, panes: z.array(z.object({ pc, pane: id })).check(z.maxLength(MOST_LOOKS)) });
 export type Look = z.infer<typeof Look>;
 
 /**
@@ -218,7 +226,7 @@ export type Look = z.infer<typeof Look>;
  */
 export const Writing = z.object({
   type: z.literal("writing"), pc, pane: id,
-  /** The chat's `conversation` it belongs to, and the newest entry there when this was told: once there is a text after that, these words are in it. */
+  /** The chat's `conversation` it belongs to, and the newest entry there when this was told: once there is a text after that, these words are in it. No conversation: it is not known yet, or not any more, what it writes. */
   conversation: z.nullable(id), after: z.nullable(id),
   keep: z.number(), text: z.string(),
 });
@@ -281,11 +289,12 @@ export type Receipt = z.infer<typeof Receipt>;
 
 /** One entry of a conversation. `detail`: there is more to ask for when it is opened. */
 export const Entry = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("user"), id, at: z.nullable(time), text: z.string(), files: z.array(z.string()) }),
+  // `pictures`: so many are to be had at the entry's address, one after the other from 0; without a word beside them `text` is empty
+  z.object({ type: z.literal("user"), id, at: z.nullable(time), text: z.string(), files: z.array(z.string()), pictures: z.optional(z.number()) }),
   // `update`: said on the way, as far as the record tells it from the answer
   z.object({ type: z.literal("text"), id, at: z.nullable(time), text: z.string(), update: z.optional(z.literal(true)) }),
   z.object({ type: z.literal("thinking"), id, at: z.nullable(time), text: z.string() }),
-  z.object({ type: z.literal("tool"), id, at: z.nullable(time), name: z.string(), summary: z.string(), ok: z.nullable(z.boolean()), detail: z.boolean() }),
+  z.object({ type: z.literal("tool"), id, at: z.nullable(time), name: z.string(), summary: z.string(), ok: z.nullable(z.boolean()), detail: z.boolean(), pictures: z.optional(z.number()) }),
   // at the end of a turn, the files its tools changed, each by its whole path, and which of them are new or gone now, as far as the record tells. What a command changed no record tells
   z.object({ type: z.literal("files"), id, at: z.nullable(time), changed: z.array(z.string()), added: z.optional(z.array(z.string())), deleted: z.optional(z.array(z.string())) }),
   /**
@@ -365,12 +374,16 @@ export type AsideAnswer = z.infer<typeof AsideAnswer>;
 export const Commands = z.object({ commands: z.array(z.object({ name: z.string(), about: z.string(), sign: z.optional(z.literal("$")), inside: z.optional(z.literal(true)) })) });
 export type Commands = z.infer<typeof Commands>;
 
-/** GET /v1/panes/:pane/files?named=: the files below its folder that somebody means by these letters, by their paths from there, the likeliest first. */
+/**
+ * GET /v1/panes/:pane/files?named=: the files below its folder, or the one that `below` names, that somebody means by
+ * these letters, by their paths from there, the likeliest first: 20 of them, or as many as `most` says, up to 100; `plain`: without what begins with a dot.
+ */
 export const NamedFiles = z.object({ files: z.array(z.string()) });
 export type NamedFiles = z.infer<typeof NamedFiles>;
 
+/** GET /v1/panes/:pane/chat/:entry/:n?conversation= is the picture `n` of an entry that has `pictures`: a PNG, a JPEG, a GIF or a WebP. */
 /** GET /v1/panes/:pane/chat/:entry?conversation=, for an entry whose `detail` is true: all a tool was given, and what it answered. */
-export const Detail = z.object({ text: z.string() });
+export const Detail = z.object({ given: z.looseObject({}), answer: z.nullable(z.string()) });
 export type Detail = z.infer<typeof Detail>;
 
 /**
@@ -437,6 +450,16 @@ export type Agents = z.infer<typeof Agents>;
 export const Conversation = z.object({ agent: z.object({ id, name: z.string() }), resume: Resume, title: z.string(), at: z.number(), pane: z.nullable(id) });
 export const Conversations = z.object({ conversations: z.array(Conversation) });
 export type Conversations = z.infer<typeof Conversations>;
+
+/**
+ * POST /v1/stopped: starts agents that `Pc.stopped` offers, each anew in its own terminal, or offers them no more. Each
+ * is started once, whoever asks: `refused` says `why` and stays offered, and of one that is `unsure` nobody knows. A start
+ * can take a minute, so a device asks for one after the other; `counted`: one of the same press has started already.
+ */
+export const Again = z.object({ restart: id, do: z.enum(["start", "leave"]), panes: z.array(id).check(z.minLength(1)), counted: z.optional(z.literal(true)) });
+export type Again = z.infer<typeof Again>;
+export const Begun = z.object({ panes: z.array(z.object({ pane: id, result: z.enum(["started", "left", "refused", "unsure"]), why: z.optional(z.string()) })) });
+export type Begun = z.infer<typeof Begun>;
 
 /**
  * What opens the WebSocket /v1/panes/:pane/terminal, in its address. Binary frames on it are the terminal's own bytes:
@@ -542,7 +565,9 @@ export type ViewerWord = z.infer<typeof ViewerWord>;
  * `Range` asks for a part, as it must of a text too long to show (413), and `&download` for a file to keep.
  *
  * PUT, with the new text as the body, writes a file only with the `ETag` it was read with as `If-Match`, and answers its
- * new `ETag`; 412 says that it has changed since, and with which `ETag`: nothing was written.
+ * new `ETag`; 412 says that it has changed since, and with which `ETag`: nothing was written. With `If-None-Match: *` it
+ * makes an empty file, or with `&folder` a folder, and those on the way to it (201), or says that the name is taken (409).
+ * `Allow` names PUT for a folder in which this may be done.
  */
 export const Folder = z.object({
   /** Where it really is. */

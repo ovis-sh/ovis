@@ -7,6 +7,7 @@ import { go } from "../go.ts";
 import { useKey } from "../keys.ts";
 import { later } from "../later.ts";
 import type { ScreenProps } from "../main.tsx";
+import { joins } from "../moves.ts";
 import { isTrouble, type Sent } from "../outbox.ts";
 import { Mark, SettingsLink, StatusSign, TOOL, useNarrow, useNow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
@@ -14,6 +15,7 @@ import { canBegin, isAway, isOn, linkTo, ownOf, panesOf as panesNow, pcOf, shown
 import { PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
 import { recall, remember } from "../remember.ts";
+import { Restarted } from "../restarted.tsx";
 import { lastOpen, saved } from "../settings.ts";
 import { Usage } from "../usage.tsx";
 import { used } from "../used.ts";
@@ -94,7 +96,7 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
   const hold = (): void => { clearTimeout(letting.current); setHeld({ busy: busy.map(keyOf), ready: ready.map(keyOf) }); };
   /** A finger often comes back at once, so its rows wait a moment longer. */
   const letGo = (ms: number): void => { clearTimeout(letting.current); letting.current = setTimeout(() => setHeld(null), ms); };
-  const agent = (place: Place) => <li key={keyOf(place)}><a href={linkTo(place.pc, place.pane.id)} data-menu={menuOf("agent", place.pc, place.pane.id)} aria-current={chosen === keyOf(place) ? "page" : undefined} className={`${OPENS} pl-2`}>
+  const agent = (place: Place) => <li key={keyOf(place)} ref={joins}><a href={linkTo(place.pc, place.pane.id)} data-menu={menuOf("agent", place.pc, place.pane.id)} aria-current={chosen === keyOf(place) ? "page" : undefined} className={`${OPENS} pl-2`}>
     <Mark agent={place.pane.agent} tint="text-text" />{/* where the name leaves too little room for what stands behind it, that falls below the line, unseen */}
     <span className="flex h-5 min-w-0 flex-1 flex-wrap items-baseline gap-x-2 overflow-hidden"><span className="title max-w-full truncate leading-5">{place.pane.title}</span><small className="min-w-[4.5em] flex-[1_1_4.5em] truncate text-xs font-normal text-dim touch:sr-only">{[place.pane.topic, nameOf(place.workspace), place.pc.id !== null && place.pc.name].filter((name) => name && name !== place.pane.title).join(" · ")}</small></span>
     {place.pane.since !== undefined && statusOf(place) !== "unknown" && <small className="flex-none text-xs font-normal tabular-nums">{age(now - place.pane.since)}</small>}<State place={place} status={statusOf(place)} sent={sent} />
@@ -134,6 +136,7 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
   if (own.connection === "signed_out") return <section className="list h-full bg-chrome p-8">{t.signIn} <a className="text-accent" href={today()}>{t.openOvis}</a></section>;
   return (
     <section className="list flex h-full min-h-0 flex-col border-hair bg-chrome max-wide:border-r" aria-label={t.workspaces}>
+      {narrow && <Restarted pcs={all} />}
       {menu && <menu.ListMenu {...{ pcs: all, fold }} chosen={covered ? undefined : chosen} isOpen={word ? undefined : isOpen} />}
       <div className={`min-h-0 flex-1 px-safe-3 py-2 ${SCROLLS}`} style={height && agents ? { flex: `0 1 ${height}px` } : undefined}>
         {(word || !many) && trees.every(({ branches }) => branches.length === 0) && pcs.some(({ seen }) => seen !== null) && <p className="p-2 text-sm text-dim">{word ? t.nothingFound : t.nothingOpen}</p>}
@@ -151,13 +154,13 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
               const key = `${pc.address}|${workspace.id}`, open = word !== "" || isOpen(key);
               // the one that is open beside the list stays in sight
               const shown = under.filter((other) => open || other.panes.some((pane) => chosen === `${pc.address}|${pane}`));
-              return <li key={workspace.id} className="workspace">
+              return <li key={workspace.id} ref={joins} className="workspace">
                 <div className="relative">
                   {row(pc, workspace, under.filter((other) => !shown.includes(other)), under.length > 0 ? "head" : "top")}
                   {/* as wide as a finger needs, over the edge of the list, with the folder where the other rows have theirs */}
                   {under.length > 0 && <button type="button" data-menu={menuOf("workspace", pc, workspace.id)} className="absolute inset-y-0 left-0 grid w-8.5 place-items-center rounded-md text-dim hover:bg-hover peer-aria-[current]:text-strong touch:-left-2.5 touch:text-text touch:w-11 touch:pl-2.5" aria-label={t.worktreesOf(nameOf(workspace))} aria-expanded={open} onClick={() => fold(key)}>{open ? <FolderOpen size={18} /> : <Folder size={18} />}</button>}
                 </div>
-                {shown.length > 0 && <ul>{shown.map((other) => <li key={other.id} className={TREE}>{row(pc, other, [], "under")}</li>)}</ul>}
+                {shown.length > 0 && <ul>{shown.map((other) => <li key={other.id} ref={joins} className={TREE}>{row(pc, other, [], "under")}</li>)}</ul>}
               </li>;
             })}</ul>}
           </section>;
@@ -177,7 +180,7 @@ export function List({ pcs: all, outbox, read, chosen, covered }: ScreenProps & 
       {newHere && !away && <newHere.NewHere />}
       <footer className="flex-none px-safe-3 pb-safe">
         <div className="relative flex h-12.5 items-center gap-1 touch:-ml-1.25 touch:h-15">
-          <SettingsLink size={18} />
+          <SettingsLink size={18} on={all.some(({ connection }) => connection === "live")} />
           <button type="button" className={`${TOOL} text-dim aria-pressed:text-accent`} aria-label={t.search} title={t.search} aria-pressed={wanted !== null} onClick={() => setWanted(wanted === null ? "" : null)}><Search size={18} /></button>
           <AlertSwitch />
           {wanted !== null ? <input ref={field} autoFocus type="search" className="h-8.5 min-w-0 flex-1 rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-10 touch:text-lg" value={wanted} placeholder={t.search} aria-label={t.search} onChange={({ target: { value } }) => { if (wanted === "" && value !== "") used("sidebar_filter"); setWanted(value); }}

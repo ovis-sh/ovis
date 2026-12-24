@@ -3,16 +3,29 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { Records } from "../agent.ts";
 import { modelOf, runsAfter } from "./models.ts";
-import { endedOf, type Json, jsonlRecords, type NoteKind, type Told } from "../jsonl.ts";
+import { endedOf, type Json, jsonlRecords, type NoteKind, picturesOf, type Told } from "../jsonl.ts";
 
 const home = (): string => process.env["CLAUDE_CONFIG_DIR"] || join(homedir(), ".claude");
+
+/** What Claude notes of this process, the conversation it is in among it. */
+const noteOf = async (pid: number): Promise<Json | null> => {
+  const own = await readFile(join(home(), "sessions", `${pid}.json`), "utf8").then(JSON.parse).catch(() => null);
+  return typeof own?.sessionId === "string" ? own : null;
+};
+/** Whether that note is not of a dead process that had the same number: by the start of it, as Claude writes that. On Windows nobody tells. */
+async function isOf(pid: number, start: string): Promise<boolean> {
+  if (process.platform === "linux") return /^.*\) (?:\S+ ){19}(\d+)/s.exec(await readFile(`/proc/${pid}/stat`, "utf8").catch(() => ""))?.[1] === start;
+  if (process.platform !== "darwin") return false;
+  const told = await Bun.$`/bin/ps -o lstart= -p ${pid}`.env({ LC_ALL: "C", TZ: "UTC" }).quiet().nothrow().text(), words = (text: string): string => text.trim().replace(/\s+/g, " ");
+  return words(told) !== "" && words(told) === words(start);
+}
 
 /** The conversation Claude says this process is in, then the one herdr or its command names, then the newest of its folder. */
 const of: Records["of"] = async ({ folder, processes, session, past }) => {
   const names: string[] = [];
   for (const { pid, argv } of processes) {
-    const own = await readFile(join(home(), "sessions", `${pid}.json`), "utf8").then(JSON.parse).catch(() => null);
-    if (typeof own?.sessionId === "string") names.unshift(own.sessionId);
+    const own = await noteOf(pid);
+    if (own) names.unshift(own["sessionId"]);
     names.push(argv[argv.findIndex((word) => /^(?:--resume|-r|--session-id)$/.test(word)) + 1] ?? "");
   }
   const ids = [...names, session ? basename(session, ".jsonl") : ""].filter((name) => /^[\da-f-]{36}$/.test(name));
@@ -61,7 +74,7 @@ function tell(line: Json): Told[] {
   /** The report of a subagent. Up to three lines tell it: one waits, one is read, and a hand-back comes on its own. */
   const reported = (name: string, text: string, outcome: NoteKind, run = ""): Told[] => [{ type: "note", at, of: "task", ...outcome, text, same: `task.${name}.${Bun.hash(run + text).toString(36)}` }];
   /** Words in the person's place: theirs, or what Claude Code writes there for itself. */
-  const said = (text: string, origin: Json | undefined): Told[] => {
+  const said = (text: string, origin: Json | undefined, held: ReturnType<typeof picturesOf> = {}): Told[] => {
     const tagged = (tag: string, from = text): string | undefined => new RegExp(`<${tag}>([\\s\\S]*)</${tag}>`).exec(from)?.[1];
     if (origin?.["kind"] === "task-notification" || (!origin && text.startsWith("<task-notification>"))) {
       // what a subagent wrote, below, may hold such tags itself
@@ -88,7 +101,7 @@ function tell(line: Json): Told[] {
     if (line["isMeta"]) return [];
     // only what begins a turn says how much may be done in it: not `/model`, nor a command of the person's own
     const during = line["type"] !== "user" || typeof line["permissionMode"] !== "string";
-    const user = (words: string): Told[] => words.trim() ? [{ type: "user", at, text: words.trim(), files: [], ...during && { during } }] : [];
+    const user = (words: string): Told[] => words.trim() || held.pictures ? [{ type: "user", at, text: words.trim(), files: [], ...held, ...during && { during } }] : [];
     if (/^\s*<command-(?:name|message)>/.test(text)) return user(`${tagged("command-name")} ${tagged("command-args") ?? ""}`);
     if (!origin && /^\s*<bash-input>/.test(text)) return user(`! ${tagged("bash-input")}`);
     if (!origin && /^\s*<(?:bash|local-command)-std(?:out|err)>/.test(text)) return answered(text);
@@ -100,17 +113,22 @@ function tell(line: Json): Told[] {
   const content = line["message"]?.content;
   const blocks: Json[] = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : [];
   if (line["isCompactSummary"]) return note(textOf(content), { of: "summary" });
+  const isText = ({ type }: Json): boolean => type === "text";
   switch (line["type"]) {
     case "user":
       // a picture without a word is a message too
-      if (blocks.length > 0 && blocks.every((block) => block["type"] === "image")) return said(textOf(blocks), line["origin"]);
-      return blocks.flatMap((block): Told[] => {
-        if (block["type"] !== "tool_result") return block["type"] === "text" ? said(block["text"], line["origin"]) : [];
+      if (blocks.length > 0 && blocks.every((block) => block["type"] === "image")) return said("", line["origin"], picturesOf(blocks));
+      return blocks.flatMap((block, i): Told[] => {
+        // they stand with the first of its words
+        if (block["type"] !== "tool_result") return isText(block) ? said(block["text"], line["origin"], blocks.findIndex(isText) === i ? picturesOf(blocks) : {}) : [];
         const ok = block["is_error"] !== true, result = ok ? line["toolUseResult"] : undefined;
-        return [{ type: "answer", call: block["tool_use_id"], ok, text: textOf(block["content"]), background: startedBy(result), edits: editedBy(result) }, ...changedBy(result)];
+        return [{ type: "answer", call: block["tool_use_id"], ok, text: textOf(block["content"]), ...picturesOf(block["content"]), background: startedBy(result), edits: editedBy(result) }, ...changedBy(result)];
       });
     // a message that was sent while Claude worked
-    case "attachment": return line["attachment"]?.type === "queued_command" ? said(textOf(line["attachment"].prompt), line["attachment"].origin) : [];
+    case "attachment": {
+      const { type, prompt, origin }: Json = line["attachment"] ?? {};
+      return type === "queued_command" ? said(textOf(Array.isArray(prompt) ? prompt.filter(isText) : prompt), origin, picturesOf(prompt)) : [];
+    }
     // a notice that waits: it comes once more where Claude reads it, if it does
     case "queue-operation": return typeof line["content"] === "string" && line["content"].startsWith("<task-notification>") ? said(line["content"], undefined) : [];
     case "assistant": return [...blocks.flatMap((block): Told[] => {
@@ -147,14 +165,25 @@ const textOf = (content: unknown): string => typeof content === "string" ? conte
 const printed = (text: string): string | null =>
   /^\s*<(?:bash|local-command)-std/.test(text) ? text.replace(/<\/?(?:bash|local-command)-std(?:out|err)>/g, "\n") : null;
 
-export const records = jsonlRecords({
-  of, tell,
-  about(record, lines) {
-    const resume = basename(record, ".jsonl"), folder = lines.find((line) => typeof line["cwd"] === "string")?.["cwd"] as string | undefined;
-    // a conversation that goes on from another begins with that one's lines, its title too
-    const named = (key: string) => lines.findLast((line) => line[key] && line["sessionId"] === resume)?.[key] as string | undefined;
-    return folder ? { resume, folder, title: named("customTitle") ?? named("aiTitle") } : null;
+export const records: Records = {
+  async own({ processes }, records) {
+    for (const { pid } of processes) {
+      const note = await noteOf(pid);
+      if (!note) continue;
+      // one that went on in the background and was opened again here is another by now, and the note stays on the old one
+      if (note["parkedJobId"] || !await isOf(pid, String(note["procStart"]))) return;
+      return records.find((path) => basename(path, ".jsonl") === note["sessionId"]);
+    }
   },
-  place: (line) => typeof line["uuid"] !== "string" || line["isSidechain"] ? null
-    : { id: line["uuid"], parent: line["parentUuid"] ?? null, prompt: line["type"] === "user" && line["promptSource"] !== undefined },
-});
+  ...jsonlRecords({
+    of, tell,
+    about(record, lines) {
+      const resume = basename(record, ".jsonl"), folder = lines.find((line) => typeof line["cwd"] === "string")?.["cwd"] as string | undefined;
+      // a conversation that goes on from another begins with that one's lines, its title too
+      const named = (key: string) => lines.findLast((line) => line[key] && line["sessionId"] === resume)?.[key] as string | undefined;
+      return folder ? { resume, folder, title: named("customTitle") ?? named("aiTitle") } : null;
+    },
+    place: (line) => typeof line["uuid"] !== "string" || line["isSidechain"] ? null
+      : { id: line["uuid"], parent: line["parentUuid"] ?? null, prompt: line["type"] === "user" && line["promptSource"] !== undefined },
+  }),
+};

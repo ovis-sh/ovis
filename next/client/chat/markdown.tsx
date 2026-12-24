@@ -14,6 +14,7 @@ import { formulas } from "./formula.ts";
 const reader = new Marked(cjkFriendly(), { breaks: true, extensions: formulas });
 
 // what draws comes with the first thing to draw, and until then its text stands there
+const useShots = later(() => import("./shots.tsx"));
 const useMaths = later(() => import("./maths.tsx")), useDiagram = later(() => import("./diagram.tsx"));
 function Formula({ tex, block, written }: { tex: string; block: boolean; written: ReactNode }) {
   const part = useMaths();
@@ -26,8 +27,16 @@ function Diagram({ code, children }: { code: string; children: ReactNode }) {
 
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   // thousands of quotes in quotes are too deep for the stack; one such answer must not take the chat with it
-  try { return <>{blocks(reader.lexer(text))}</>; } catch { return <p className="whitespace-pre-wrap">{text}</p>; }
+  try {
+    const tokens = reader.lexer(text), links = JSON.stringify(tokens.links);
+    return tokens.map((token, i) => <Block key={i} token={token} links={links} />);
+  } catch { return <p className="whitespace-pre-wrap">{text}</p>; }
 });
+
+/** One paragraph or the like. While a text is written only its last one is drawn anew, and all of them where one more says where the links lead. */
+const Block = memo(function Block({ token }: { token: Token; links: string }) {
+  try { return block(token); } catch { return <p className="whitespace-pre-wrap">{token.raw}</p>; }
+}, (a, b) => a.token.type === b.token.type && a.token.raw === b.token.raw && a.links === b.links);
 
 const each = (tokens: readonly Token[] | undefined, show: (token: Token) => ReactNode): ReactNode => tokens?.map((token, i) => <Fragment key={i}>{show(token)}</Fragment>);
 const blocks = (tokens: readonly Token[]): ReactNode => each(tokens, block);
@@ -76,7 +85,8 @@ function list({ ordered, start, items }: Tokens.List): ReactNode {
     {item.task && <input type="checkbox" checked={item.checked ?? false} readOnly disabled />}
     {blocks(item.tokens)}
   </li>);
-  return ordered ? <ol start={start === "" ? 1 : start}>{rows}</ol> : <ul>{rows}</ul>;
+  // room for its widest number
+  return ordered ? <ol start={start === "" ? 1 : start} style={{ paddingLeft: `max(1.25rem, ${String((start || 1) + items.length - 1).length + 2}ch)` }}>{rows}</ol> : <ul>{rows}</ul>;
 }
 
 /** Only in the cell of a table, which has no other way to begin a line. */
@@ -90,7 +100,7 @@ function table(all: Tokens.Table): ReactNode {
   const { header, rows } = all;
   const cell = (Cell: "th" | "td") => ({ tokens, align }: Tokens.TableCell, i: number) => <Cell key={i} style={align ? { textAlign: align } : undefined}>{each(tokens, (token) => isBreak(token) ? <br /> : words(token))}</Cell>;
   return (
-    <div className="group/table"><div className="overflow-x-auto overscroll-x-contain"><table>
+    <div className="group/table"><div className="overflow-x-auto overscroll-x-contain rounded-lg border border-hair bg-frame"><table>
       <thead><tr>{header.map(cell("th"))}</tr></thead>
       <tbody>{rows.map((row, i) => <tr key={i}>{row.map(cell("td"))}</tr>)}</tbody>
     </table></div><Copies of={all} /></div>
@@ -109,10 +119,17 @@ function words(token: Token): ReactNode {
     case "br": return <br />;
     // the list draws its own
     case "checkbox": return null;
-    // a picture elsewhere is a link: loading it would tell its server who reads
-    case "link": case "image": return <Link href={token["href"]} written={token["text"]}><Within.Provider value>{token["text"] && token.type === "image" ? token["text"] : inline(token.tokens)}</Within.Provider></Link>;
+    case "image": return <Image href={token["href"]} label={token["text"]}><Link href={token["href"]} written={token["text"]}>{token["text"] || token["href"]}</Link></Image>;
+    case "link": return <Link href={token["href"]} written={token["text"]}><Within.Provider value>{inline(token.tokens)}</Within.Provider></Link>;
     default: return token.raw;
   }
+}
+
+/** One of this PC, or one that is written there whole. Of one elsewhere `children` is the link: loading it would tell its server who reads. */
+function Image({ href, label, children }: { href: string; label: string; children: ReactNode }) {
+  const address = useContext(PictureAddress), path = pathIn(href), inside = useContext(Within);
+  const url = inside ? null : /^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(href) ? href : path === null || /^[a-z][a-z\d+.-]+:/i.test(href) ? null : address(path), part = useShots(url !== null);
+  return part && url ? <part.Shot url={url} label={plain(label)} look="h-auto max-w-full">{children}</part.Shot> : <>{children}</>;
 }
 
 /** `written`: its words, where they are nothing but words. */
@@ -135,6 +152,8 @@ function placeOf(href: string): [LucideIcon, string, string?] {
 
 /** The address of the box that shows a file or a local page of the PC, as the text names it; null where it has none. `whole`: all of it is the name of a file, also `notes:12`. */
 export const BoxAddress = createContext<(named: string, whole?: boolean) => string | null>(() => null);
+/** Where the browser gets a picture of the PC, as the text names it; null where nobody gives one. */
+export const PictureAddress = createContext<(named: string) => string | null>(() => null);
 /** In the words of a link, which leads where it says and not to a file they name. */
 const Within = createContext(false);
 /** A word that is surely a file: it has a folder before it and an end after its name. */
@@ -143,14 +162,17 @@ const FILE = /^(?:~\/|\.{0,2}\/|\.{1,2}\\|[a-z]:[\\/])?(?:[\p{L}\p{N}\p{M}_@.+-]
 function OfThePc({ path, children }: { path: string; children: ReactNode }) {
   const address = useContext(BoxAddress);
   if (useContext(Within)) return children;
+  const plain = pathIn(path), file = plain === null ? null : address(plain);
+  return file === null ? <span title={path}>{children}</span> : <a className="file" href={file}>{children}</a>;
+}
+/** The file that a link leads to; null where it leads elsewhere. */
+function pathIn(path: string): string | null {
   // what else has a scheme leads to another program or another PC, and `#part` to a place in the same text; `a.ts:12` is a file
-  if (/^(?:(?!file:\/\/(?:localhost)?\/|[^:]+\.[a-z\d]+:\d+(?::\d+)?$)[a-z][a-z\d+.-]+:|#|$)/i.test(path)) return <span title={path}>{children}</span>;
+  if (/^(?:(?!file:\/\/(?:localhost)?\/|[^:]+\.[a-z\d]+:\d+(?::\d+)?$)[a-z][a-z\d+.-]+:|#|$)/i.test(path)) return null;
   let plain = withoutPart(path).replace(/^file:\/\/(?:localhost)?/i, "");
   try { plain = decodeURIComponent(plain); } catch { /* a percent sign of its own */ }
   // file:///C:/a.ts
-  plain = plain.replace(/^\/(?=[a-z]:[\\/])/i, "");
-  const file = address(plain);
-  return file === null ? <span title={path}>{children}</span> : <a className="file" href={file}>{children}</a>;
+  return plain.replace(/^\/(?=[a-z]:[\\/])/i, "");
 }
 
 /** Text with `&lt;` and the like as the signs they stand for, which the browser knows; the pattern lets no tag through. */

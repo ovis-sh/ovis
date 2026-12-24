@@ -19,7 +19,8 @@ it("reads what lies in a folder of skills, and is held up by nothing there", asy
     expect((await skills(join(root, "skills"), { deep: 3, named: true, off: new Set([join(root, "skills/off")]) })).map(({ name }) => name).sort()).toEqual(["b", "ship"]);
     expect((await skills(join(root, "skills"), { named: true, told: false })).map(({ name }) => name)).toContain("c");
     write("commands/git/commit.md", "Commit");
-    symlinkSync("/", join(root, "commands/all"));
+    // on a Mac the whole disk has /home, a network volume, and macOS asks whoever sits there whether that may be read
+    symlinkSync(process.platform === "darwin" ? "/usr" : "/", join(root, "commands/all"));
     const from = performance.now();
     expect((await files(join(root, "commands"))).map(({ name }) => name)).toContain("git:commit");
     expect(performance.now() - from).toBeLessThan(5_000);

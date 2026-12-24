@@ -56,6 +56,7 @@ function serviceWorker(stored: Record<string, Record<string, string | Kept>>, so
       await disk.ready;
       entries.set(keyOf(request), { body: await response.text(), type: response.headers.get("content-type") });
     },
+    delete: async (request: string | WorkerRequest) => entries.delete(keyOf(request)),
   });
   const caches = {
     keys: async () => [...store.keys()],
@@ -84,7 +85,7 @@ function serviceWorker(stored: Record<string, Record<string, string | Kept>>, so
     return response;
   };
   const listeners = new Map<string, (event: unknown) => void>();
-  const self = { location: { origin }, clients: { claim: async () => undefined }, skipWaiting: () => undefined, addEventListener: (type: string, listener: (event: unknown) => void) => listeners.set(type, listener) };
+  const self = { location: { origin }, registration: { scope: `${origin}/` }, clients: { claim: async () => undefined }, skipWaiting: () => undefined, addEventListener: (type: string, listener: (event: unknown) => void) => listeners.set(type, listener) };
   new Function("self", "caches", "fetch", source)(self, caches, fetch);
   const fire = (type: string, event: Record<string, unknown> = {}): { answer: Promise<Response> | undefined; kept: () => Promise<void> } => {
     let answer: Promise<Response> | undefined;
@@ -239,6 +240,50 @@ describe("a file the server no longer has", () => {
       stampServiceWorker(sw, "0123456789ab"));
     await worker.update();
     expect(await worker.get("/assets/katex-old.js")).toBe("network /assets/katex-old.js");
+  });
+});
+
+describe("the page of the new screens in the hosted shell", () => {
+  const sw = readFileSync(join(publicDir, "sw.js"), "utf8");
+  const current = /const CACHE_NAME = "([^"]+)"/.exec(sw)![1]!, next = `/s/${"a".repeat(32)}/next/`;
+  const stamped = (build: string): string => stampServiceWorker(sw, build, undefined, true);
+
+  it("is kept beside today's, and each opens without a network", async () => {
+    const worker = serviceWorker({}, stamped("aaaaaaaaaaaa"));
+    await worker.update();
+    const today = 'today\'s<meta name="ovis-next" content="1" />';
+    worker.network.shell = today;
+    await worker.navigate(`/s/${"a".repeat(32)}/`);
+    // until the new one was here once, today's stands in for it
+    worker.network.online = false;
+    expect(await worker.navigate(next)).toBe(today);
+    worker.network.online = true;
+    worker.network.shell = "the new one";
+    expect(await worker.navigate(next)).toBe("the new one");
+    worker.network.online = false;
+    expect(await worker.navigate(next)).toBe("the new one");
+    expect(await worker.navigate(`/s/${"a".repeat(32)}/`)).toBe(today);
+  });
+
+  it("keeps the build before until both pages have come anew", async () => {
+    const before = `${current}-aaaaaaaaaaaa`;
+    const worker = serviceWorker({ [before]: { "/": "old", "/next/": "old new one" } }, stamped("bbbbbbbbbbbb"));
+    await worker.update();
+    worker.network.shell = '<meta name="ovis-next" content="1" />';
+    await worker.navigate(`/s/${"a".repeat(32)}/`);
+    expect(worker.names()).toContain(before);
+    worker.network.online = false;
+    expect(await worker.navigate(next)).toBe("old new one");
+    worker.network.online = true;
+    await worker.navigate(next);
+    expect(worker.names()).not.toContain(before);
+  });
+
+  it("goes with the build before once a build has none", async () => {
+    const before = `${current}-aaaaaaaaaaaa`, worker = serviceWorker({ [before]: { "/": "old", "/next/": "old new one" } }, stamped("bbbbbbbbbbbb"));
+    await worker.update();
+    await worker.navigate(`/s/${"a".repeat(32)}/`);
+    expect(worker.names()).not.toContain(before);
   });
 });
 

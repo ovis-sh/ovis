@@ -1,4 +1,6 @@
 import { expect, it } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import * as first from "../../../../next/protocol/first.ts";
 import { NAMES, newAddress } from "./newScreens.ts";
 
@@ -22,4 +24,10 @@ it("knows the new screen of every link of today's that one can show", () => {
 it("leaves to today's screens what only those have", () => {
   for (const address of ["/?settings=alerts", "/?pane=w1%3Ap2&settings=usage&section=plan-limits", "/?new=workspace&cwd=%2Fsrv", "/?read=%2Fa.md&machine=local", "/?pair=123456", "/?file=%2Fa.md", "/#auth=secret", "/?pane=w1%3Ap2#auth=secret", "/#offer=x", "/callback?code=1&state=2", "/?machine=shell-pc-0123456789abcdef0123456789abcdef&pane=w1%3Ap2", "/s/0123456789abcdef0123456789abcdef/"])
     expect([address, shows(address)]).toEqual([address, null]);
+});
+
+it("is one app on a home screen with them: either page names the same manifest, name and icons", () => {
+  const app = (page: string): string[] => (readFileSync(join(import.meta.dir, "../../../..", page), "utf8").match(/<(?:link|meta)\b[^>]*(?:rel="(?:manifest|icon|apple-touch-icon)"|name="(?:apple-|mobile-web-app)[^"]*")[^>]*>/g) ?? []).sort();
+  expect(app("next/client/index.html")).toEqual(app("apps/web/index.html"));
+  expect(app("next/client/index.html")).toHaveLength(7);
 });

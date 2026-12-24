@@ -9,6 +9,8 @@ import { Repos } from "./repos.ts";
 import type { Runtime } from "./runtime.ts";
 
 const EXPECTED_MS = 10_000;
+/** So long after a question was seen last, that it is gone says that it was answered just now. */
+const ANSWERED_MS = 3_000;
 
 /**
  * What this PC shows, kept as entities and told as changes. The runtime is asked again and again while somebody listens,
@@ -26,6 +28,9 @@ export class List {
   #resting: Map<string, string> | undefined;
   /** By pane, the questions of the last reading. */
   #asking = new Map<string, Question>();
+  /** Those whose question was there at the reading before, and when that was. */
+  #answered = new Set<string>();
+  #askedAt = 0;
   /** Those that work, though the runtime calls them blocked. */
   #working = new Set<string>();
   #repos = new Repos();
@@ -34,7 +39,7 @@ export class List {
   /** By pane, until when it is looked at because something was typed into it. */
   #expected = new Map<string, number>();
 
-  constructor(private readonly runtime: Runtime, name: string, private readonly everyMs = 1_000, private readonly chats = new Chats(runtime), private readonly questions = new Questions(runtime, chats), private readonly rests = new Rests(runtime, chats), private readonly limits: Limits | null = null, private readonly alerts: (pane: string) => Pick<Pane, "quiet" | "finish"> = () => ({}), private readonly told: () => Pick<Pc, "server" | "others" | "usage"> = () => ({})) {
+  constructor(private readonly runtime: Runtime, name: string, private readonly everyMs = 1_000, private readonly chats = new Chats(runtime), private readonly questions = new Questions(runtime, chats), private readonly rests = new Rests(runtime, chats), private readonly limits: Limits | null = null, private readonly alerts: (pane: string) => Pick<Pane, "quiet" | "finish"> = () => ({}), private readonly told: () => Pick<Pc, "server" | "others" | "usage" | "stopped"> = () => ({})) {
     this.#pulls = new Pulls(chats);
     this.#pc = { kind: "pc", name, runtime: runtime.kind, version: null, problem: null, workspaces: [] };
   }
@@ -117,12 +122,23 @@ export class List {
       const { version, workspaces, tabs, panes: found, marks } = await this.runtime.read(), panes = this.#names.of(found, tabs);
       const [placed, rested, chats] = await Promise.all([this.runtime.elsewhere ? workspaces.map((workspace) => ({ ...workspace, worktrees: undefined })) : this.#repos.place(workspaces), this.rests.of(panes, marks), this.chats.marks(panes.map(({ id }) => id)), this.#ask(panes)]), first = this.#pc.version === null;
       this.#pc = { ...this.#pc, version, problem: null, workspaces: workspaces.map(({ id }) => id), ...this.told() };
-      this.#take([this.#pc, ...this.runtime.elsewhere ? placed : this.#pulls.place(placed, new Map(found.flatMap(({ id, agent, terminal }) => agent ? [[id, `${marks.get(id)} ${terminal}`]] : []))), ...tabs, ...rested.map((pane) => ({ ...pane, ...this.#working.has(pane.id) ? { status: "working" as const } : {}, ...chats.has(pane.id) ? { chat: chats.get(pane.id)! } : {}, ...this.alerts(pane.id) })), ...this.#asking.values(), ...this.limits?.now() ?? []], first);
+      this.#take([this.#pc, ...this.runtime.elsewhere ? placed : this.#pulls.place(placed, new Map(found.flatMap(({ id, agent, terminal }) => agent ? [[id, `${marks.get(id)} ${terminal}`]] : []))), ...tabs, ...rested.map((pane, at) => ({ ...this.#asks(panes[at]!) ?? pane, ...this.#working.has(pane.id) ? { status: "working" as const } : {}, ...chats.has(pane.id) ? { chat: chats.get(pane.id)! } : {}, ...this.alerts(pane.id) })), ...this.#asking.values(), ...this.limits?.now() ?? []], first);
     } catch (error) {
       // what was known stays: a runtime that restarts must not empty anybody's list
       this.#pc = { ...this.#pc, problem: error instanceof Error ? error.message : String(error), ...this.told() };
       this.#take([this.#pc, ...[...this.#entities.values()].map(({ entity }) => entity).filter(({ kind }) => kind !== "pc" && kind !== "limit"), ...this.limits?.now() ?? []]);
     }
+  }
+
+  /**
+   * One that asks something waits, whatever the runtime calls it: herdr calls Claude at rest from its second question in a
+   * row on. Once that was answered it works, until the next reading says something else: the runtime was read before the
+   * screen, and nobody is to hear that it has finished.
+   */
+  #asks(pane: Pane): Pane | null {
+    const question = this.#asking.get(pane.id);
+    if (question) return { ...pane, status: "blocked", since: question.asked };
+    return this.#answered.has(pane.id) && (pane.status === "idle" || pane.status === "done") ? { ...pane, status: "working" } : null;
   }
 
   /**
@@ -144,7 +160,10 @@ export class List {
     const asking = await Promise.all(looks);
     // only now: while nobody listened nobody looked either. What could not be read is looked at again
     for (const [id, end] of this.#expected) if (end < Date.now() && !failed.has(id)) this.#expected.delete(id);
+    const before = Date.now() - this.#askedAt < ANSWERED_MS ? [...this.#asking.keys()] : [];
     this.#asking = new Map(asking.flatMap(([id, question]) => question ? [[id, question] as const] : []));
+    this.#answered = new Set(before.filter((id) => !this.#asking.has(id)));
+    this.#askedAt = Date.now();
     for (const id of this.#working) if (!panes.some((pane) => pane.id === id && pane.status === "blocked")) this.#working.delete(id);
     for (const id of this.#asking.keys()) resting.delete(id);
     this.#resting = resting;

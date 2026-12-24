@@ -1,13 +1,13 @@
 import { Copy, Download, Ellipsis, ExternalLink, FileText, Link, Pencil, WrapText } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { copy } from "../copy.ts";
-import { BoxAddress, Markdown } from "../chat/markdown.tsx";
+import { BoxAddress, Markdown, PictureAddress } from "../chat/markdown.tsx";
 import { keep, kept } from "../kept.ts";
 import { type Choice, More } from "../more.tsx";
 import { useNarrow } from "../parts.tsx";
 import { address, download, openAlone } from "../way.ts";
 import { t } from "../words.ts";
-import { addressOf, folderOf, nameOf, type Opened, placed, placeIn, read, save, urlOf, wholePath } from "./files.ts";
+import { addressOf, editOf, folderOf, madeNow, nameOf, type Opened, pictureOf, placed, placeIn, read, save, urlOf, wholePath } from "./files.ts";
 import { FolderBox } from "./folder.tsx";
 import { type BoxProps, Frame, Note, PART_OF_SWITCH, Switch, TOOL } from "./frame.tsx";
 import { Source } from "./source.tsx";
@@ -50,30 +50,42 @@ function useDownload(pc: string, pane: string, path: string): { said: string | n
 
 /** A file of the PC, or a folder, as `at` names it. */
 export function FileBox({ pc, pane, at, ends }: BoxProps & { at: string }) {
-  const { path, line } = placed(at), key = `edit:${pc.address}|${wholePath(pane, path)}`;
+  const { path, line } = placed(at), key = editOf(pc, pane, path);
   const [opened, setOpened] = useState<Opened | null>(null);
   /** Undefined until the device has told what it kept: nothing is written over that unseen. */
   const [edit, setEdit] = useState<Edit | null>();
-  const live = pc.connection === "live", { said, whole } = useDownload(pc.address, pane.id, path);
+  const live = pc.connection === "live", [reads, setReads] = useState(0), { said, whole } = useDownload(pc.address, pane.id, path);
   // an agent's work is on the disk when its turn ends, so it is read again then; whether it may be edited goes with the pane's folder
   useEffect(() => {
     const stop = new AbortController();
     read(pc.address, pane.id, path, stop.signal).then(setOpened, () => { if (!stop.signal.aborted) setOpened((before) => before ?? { kind: "none", why: "connection" }); });
     return () => stop.abort();
-  }, [pc.address, pane.id, pane.folder, path, pane.status, live]);
+  }, [pc.address, pane.id, pane.folder, path, pane.status, live, reads]);
   // Safari closes a database under a page that slept: the file is there to read all the same
   useEffect(() => { void kept<Edit>(key).catch(() => undefined).then((edit) => setEdit(edit ?? null)); }, [key]);
   const write = useCallback((edit: Edit): void => { setEdit(edit); void keep(key, edit); }, [key]);
   /** Puts `edit` in the place of the kept one, or nothing, while that is still `text`: another box on this file may have kept its own since. */
   const settle = useCallback((text: string, edit?: Edit | null): void => { void keep(key, edit ?? undefined, (now) => (now as Edit | undefined)?.text === text); }, [key]);
 
-  if (opened?.kind === "folder") return <FolderBox pc={pc} pane={pane} ends={ends} folder={opened.folder} />;
+  useEffect(() => { if (opened?.kind === "text" && edit !== undefined && madeNow.delete(key) && !edit && !opened.text) setEdit({ tag: opened.tag, text: "" }); }, [opened, edit, key]);
+  // where nobody has typed yet, what is written there meanwhile is what stands there
+  const last = useRef<Text | null>(null);
+  useEffect(() => {
+    if (opened?.kind !== "text") return;
+    const before = last.current;
+    last.current = opened;
+    if (!before || before.tag === opened.tag || edit?.tag !== before.tag || edit.text !== before.text) return;
+    setEdit({ tag: opened.tag, text: opened.text });
+    void keep(key, undefined, (now) => (now as Edit | undefined)?.text === edit.text && (now as Edit).tag === edit.tag);
+  }, [opened]);
+
+  if (opened?.kind === "folder") return <FolderBox key={opened.folder.path} pc={pc} pane={pane} ends={ends} folder={opened.folder} takes={opened.takes} again={() => setReads(reads + 1)} />;
   const given = { pc, pane, path, ends };
   if (opened?.kind === "text" && edit !== undefined) return edit ? <Editor {...given} opened={opened} edit={edit} write={write} settle={settle} setEdit={setEdit} onSaved={setOpened} /> : <TextFile {...given} opened={opened} line={line} onEdit={() => setEdit({ tag: opened.tag, text: opened.text })} />;
   const url = (more?: Record<string, string>): string => urlOf(pc.address, pane.id, path, more);
   const name = nameOf(path), shown = opened && "tag" in opened && opened.kind !== "text" ? url({ v: opened.tag }) : null;
   const fetched = "act" in whole ? <button type="button" className="text-accent" onClick={whole.act}>{t.download}</button> : <a className="text-accent" href={whole.href} download>{t.download}</a>;
-  return <Frame icon={FileText} name={name} place={placeIn(pane, path)} said={said} {...ends} tools={shown !== null && <Tools pane={pane} path={path} whole={whole} choices={opened?.kind === "other" ? [] : [{ icon: ExternalLink, label: t.openAlone, act: () => openAlone(shown) }]} />}>
+  return <Frame icon={FileText} name={name} place={placeIn(pane, path)} said={said} {...ends} tools={shown !== null && <Tools pane={pane} path={path} whole={whole} choices={opened?.kind === "other" || !openAlone ? [] : [{ icon: ExternalLink, label: t.openAlone, act: () => openAlone?.(shown) }]} />}>
     {!opened || opened.kind === "text" ? <Note>{t.opening}</Note>
       : opened.kind === "none" ? <Note>{t.noFile[opened.why as keyof typeof t.noFile] ?? t.noFile.failed}{opened.why === "too_large" && <><br />{fetched}</>}</Note>
       : opened.kind === "other" ? <Note>{t.notShown}<br />{fetched}</Note>
@@ -95,12 +107,13 @@ function TextFile({ opened, line, onEdit, ...given }: Given & { opened: Text; li
   const [read, setRead] = useState(reads && line === null), [wrap, setWrap] = useState(narrow && /\.(?:md|markdown|txt|log)$/i.test(path));
   // a link in it is from where the file stands
   const from = useCallback((named: string): string => addressOf(pc, pane.id, named, folderOf(path)), [pc.address, pane.id, path]);
+  const picture = useCallback((named: string): string | null => pictureOf(pc.address, pane.id, named, folderOf(path)), [pc.address, pane.id, path]);
   return <Frame icon={FileText} name={nameOf(path)} place={placeIn(pane, path)} said={said} {...ends} tools={<>
     {reads && <Switch label={nameOf(path)}>{[true, false].map((as) => <button key={String(as)} type="button" className={PART_OF_SWITCH} aria-pressed={read === as} onClick={() => setRead(as)}>{as ? t.reading : t.source}</button>)}</Switch>}
     {opened.editable && <button type="button" className={TOOL} aria-label={t.edit} title={t.edit} onClick={onEdit}><Pencil size={16} /></button>}
     <Tools pane={pane} path={path} whole={whole} choices={[...read ? [] : [{ icon: WrapText, label: wrap ? t.noWrap : t.wrap, act: () => setWrap(!wrap) }], { icon: Copy, label: t.copyAll, act: () => void copy(opened.text) }]} />
   </>}>
-    {read ? <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain"><article className="says mx-auto max-w-184 px-safe-4 py-4"><BoxAddress.Provider value={from}><Markdown text={opened.text} /></BoxAddress.Provider></article></div>
+    {read ? <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain"><article className="says mx-auto max-w-184 px-safe-4 py-4"><BoxAddress.Provider value={from}><PictureAddress.Provider value={picture}><Markdown text={opened.text} /></PictureAddress.Provider></BoxAddress.Provider></article></div>
       : <Source path={path} text={opened.text} wrap={wrap} line={line} />}
   </Frame>;
 }
