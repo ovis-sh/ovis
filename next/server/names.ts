@@ -3,8 +3,12 @@ import { panesIn } from "../protocol/shape.ts";
 import type { Pane, Tab } from "../protocol/v1.ts";
 import { type Found, folderName, isShells } from "./runtime.ts";
 
-/** A file a person sent along, as today's Ovis writes it into the message by which some agents call the conversation. */
-const ATTACHED = /(?<=^|\s)@(?:[\\/]|~[\\/]|[A-Za-z]:[\\/])(?:[^@]*?-\d{8}-\d{6}-[\da-f]{8}(?:\.\w{1,10})?|\S*)(?:\s+|$)/g;
+/**
+ * Files a person sent along, by whose message some agents call the conversation: "@/shop/a.png" as today's Ovis writes
+ * them, and what either Ovis put into its folder `.ovis`. A path in a message with `@` may hold blanks.
+ */
+const PATH = String.raw`(?:[\\/]|~[\\/]|[A-Za-z]:[\\/])`, SENT = String.raw`[\\/]\.ovis[\\/]\S+`;
+const ATTACHED = new RegExp(String.raw`(?<=^|\s)(?:@${PATH}(?:(?!\s@?${PATH}).)*?${SENT}|@?${PATH}\S*${SENT}|@${PATH}\S*)(?:\s+|$)`, "g");
 
 /**
  * What panes are called: what a person called one, or the tab of an agent, before what the agent calls its conversation,
@@ -38,6 +42,6 @@ export class Names {
     if (!topic || [folder, folderName(folder), agent.name].includes(topic)) return null;
     // some shells call the terminal by the command they run: `cd /shop && codex resume 1`. What the agent itself has written is in its own form
     const [program = ""] = titled.split("&&").at(-1)!.trim().split(/\s+/);
-    return said === titled && folderName(program) === agent.id ? null : topic;
+    return said === titled.trim() && folderName(program) === agent.id ? null : topic;
   }
 }
