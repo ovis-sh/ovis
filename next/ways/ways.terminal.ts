@@ -1238,6 +1238,15 @@ export const TERMINAL_WAYS: Ways = {
     await until(async () => await page.evaluate("taken.at(-1)") === "done");
     deepEqual(await page.evaluate("taken"), ["deploy", "done"]);
   } },
+  "Korean in a terminal is written as in the chat, and a part of that font comes once something in it shows": { async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), known = (): Promise<boolean> => page.evaluate<boolean>(`[...document.fonts].some(({ family }) => family.includes("Ovis Korean"))`);
+    const here = (): Promise<boolean> => page.evaluate<boolean>(`document.fonts.check("13px 'Ovis Korean'", "뷁")`);
+    await open(TERMINAL);
+    await until(known);
+    equal(await here(), false);
+    terminal.print("뷁");
+    await until(here);
+  } },
   "a file's name and an address in the output are links, the address without the Korean right behind it": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay");
     pc.files.set("/home/me/shop/src/pay/refund.ts", "\n".repeat(41) + "export const window = 24;\n");

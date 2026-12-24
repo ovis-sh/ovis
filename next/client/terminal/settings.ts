@@ -38,7 +38,7 @@ const items: readonly KeyBarItem[] = storedKeyBar(saved, recordedKeyBar(all), Ar
 export const terminalSettings = {
   /** What it is drawn with: signs of a prompt first, then the font somebody chose, then ours, which is as wide on every device. */
   font: ['"Ovis Powerline"', '"Symbols Nerd Font Mono"', ...typeof font === "string" && font.trim() && CSS.supports("font-family", font) ? [font] : [],
-    '"Ovis Mono"', "ui-monospace", "Menlo", "Consolas", '"Noto Sans Mono CJK KR"', '"D2Coding"', "monospace", '"Malgun Gothic"'].join(", "),
+    '"Ovis Mono"', '"Ovis Korean"', "ui-monospace", "Menlo", "Consolas", '"Noto Sans Mono CJK KR"', '"D2Coding"', "monospace", '"Malgun Gothic"'].join(", "),
   get size(): number { return size ?? (smallScreen.matches ? 13 : 14); },
   get lineHeight(): number { return lineHeight ?? (smallScreen.matches ? 1 : 1.1); },
   wheelSpeed: Math.round(speed ?? 1),
