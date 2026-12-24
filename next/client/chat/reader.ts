@@ -1,6 +1,7 @@
 import { Chat, Detail, Entry, known, type Runs } from "../../protocol/v1.ts";
 import { fetch } from "../way.ts";
 import { keep, kept, keptUnder } from "../kept.ts";
+import { within } from "../outbox.ts";
 
 /** What is known of a pane's conversation. */
 export interface ChatView {
@@ -78,7 +79,7 @@ export class ChatReader {
 
   /** All of an entry that shows only its summary. */
   readonly detail = async (entry: string): Promise<Detail> => {
-    const answer = await fetch(`${this.at}/${encodeURIComponent(entry)}?${new URLSearchParams({ conversation: this.#view?.conversation ?? "" })}`, { signal: AbortSignal.timeout(PATIENCE_MS) });
+    const answer = await fetch(`${this.at}/${encodeURIComponent(entry)}?${new URLSearchParams({ conversation: this.#view?.conversation ?? "" })}`, { signal: within(PATIENCE_MS) });
     if (!answer.ok) throw new Error(`${answer.status}`);
     return Detail.parse(await answer.json());
   };
@@ -101,7 +102,7 @@ export class ChatReader {
   }
 
   async #ask(from: Record<string, string>): Promise<Chat> {
-    const answer = await fetch(`${this.at}?${new URLSearchParams(from)}`, { signal: AbortSignal.timeout(PATIENCE_MS) });
+    const answer = await fetch(`${this.at}?${new URLSearchParams(from)}`, { signal: within(PATIENCE_MS) });
     if (!answer.ok) throw new Error(`The chat answered ${answer.status}`);
     const chat = Chat.parse(await answer.json());
     this.#fail(false);
