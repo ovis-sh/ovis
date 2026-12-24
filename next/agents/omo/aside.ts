@@ -10,7 +10,7 @@ export const aside: Aside = {
   // it makes no copy without a place to keep it
   run: async (record, folder, words) => {
     const left = await mkdtemp(join(tmpdir(), "ovis-side-"));
-    return { argv: ["omo", "-p", "--fork", record, "--session-dir", left, "--mode", "json", "--tools", "read,grep,find,ls", "--no-extensions", "--no-mcp", "-"], input: words, folder, left };
+    return { argv: ["omo", "-p", "--fork", record, "--session-dir", left, "--mode", "json", "--tools", "read,grep,find,ls", "--no-extensions", "-"], input: words, folder, left };
   },
   clear: (left) => rm(left, { recursive: true, force: true }),
   read: jsonOf(({ type, message }) => {
