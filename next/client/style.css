@@ -6,9 +6,9 @@
 /* The names a class can use. The sizes and radii are those of the Ovis before this one, 14px its body; the colours are themes.css's. */
 @theme inline reference {
   --spacing: .25rem;
-  --font-sans: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", "Malgun Gothic", sans-serif;
+  --font-sans: var(--font-ui, "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", "Malgun Gothic", sans-serif);
   --font-mono: "Ovis Mono", ui-monospace, "SF Mono", Menlo, Consolas, "Pretendard Variable", monospace;
-  --text-2xs: .6875rem; --text-xs: .75rem; --text-sm: .8125rem; --text-base: .875rem; --text-chat: var(--chat-size); --text-lg: 1rem;
+  --text-2xs: calc(.6875rem * var(--ui)); --text-xs: calc(.75rem * var(--ui)); --text-sm: calc(.8125rem * var(--ui)); --text-base: calc(.875rem * var(--ui)); --text-chat: var(--chat-size); --text-lg: calc(1rem * var(--ui));
   --leading-tight: 1.25; --leading-normal: 1.5; --tracking-tight: -.01em;
   --font-weight-normal: 400; --font-weight-medium: 500; --font-weight-semibold: 600; --font-weight-bold: 700;
   --animate-spin: spin 1s linear infinite; --animate-breathe: breathe 2s steps(6) infinite; --animate-billow: billow 1.8s steps(3) infinite;
@@ -37,12 +37,16 @@
 
 @font-face { font-family: "Ovis Mono"; src: url("./fonts/JetBrainsMono-Regular.woff2") format("woff2"); font-display: swap; }
 
-:root { --chat-size: .9375rem; }
-@media (pointer: coarse) { :root { --chat-size: 1rem; } }
+/* how much larger than usual somebody wants the words of the app and of the chat (settings.ts), and how wide a chat may be: with its pane, between two ends */
+:root { --ui: 1; --chat: 1; --chat-size: calc(.9375rem * var(--chat)); --chat-width: max(820px, min(60rem, 71.43%)); }
+@media (pointer: coarse), (max-width: 768px) { :root { --chat-size: calc(1rem * var(--chat)); } }
+[data-chat="narrow"] { --chat-width: 820px; }
+[data-chat="wide"] { --chat-width: 72rem; }
+[data-chat="full"] { --chat-width: 100%; }
 
 html { height: 100%; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body {
-  height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--bg); color: var(--text); font: .875rem/1.5 --theme(--font-sans);
+  height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--bg); color: var(--text); font: calc(.875rem * var(--ui))/1.5 --theme(--font-sans);
   word-break: keep-all; overflow-wrap: anywhere; -webkit-tap-highlight-color: transparent;
 }
 /* what opens over the page, a menu or a sheet, stands after it and lies over all that is in it */
@@ -77,6 +81,7 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 
 /* ── The chat ── */
 .scroller { overflow-anchor: none; }
+.scroller, .composer { font-family: var(--font-chat, --theme(--font-sans)); }
 /* what is far off the screen costs nothing until it comes near; its last height is remembered */
 /* a diagram that is measured in the page has words of this class */
 .row:not(tspan) { content-visibility: auto; contain-intrinsic-size: auto 7rem; }
@@ -93,8 +98,8 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 .says li > * + *, .says li + li, .says li > :is(ul, ol) { margin-top: .25rem; }
 .says :is(h3, h4, h5, h6) { color: var(--strong); font-weight: 600; line-height: 1.25; letter-spacing: -.01em; }
 .says * + :is(h3, h4, h5, h6) { margin-top: 1.25rem; }
-.says h3 { font-size: 1.5rem; }
-.says h4 { font-size: 1.1875rem; }
+.says h3 { font-size: calc(1.5rem * var(--chat)); }
+.says h4 { font-size: calc(1.1875rem * var(--chat)); }
 .says :is(ul, ol) { padding-left: 1.25rem; }
 .says ol { padding-left: 3ch; list-style: decimal; }
 .says ul { list-style: disc; }
@@ -113,7 +118,7 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 .says blockquote { padding: .5rem .75rem; border-left: 3px solid var(--line-strong); border-radius: 0 6px 6px 0; color: var(--dim); }
 :is(.says :not(pre)) > code { padding: 2px 6px; border-radius: 6px; background: var(--code-word); color: var(--strong); font-size: .87em; -webkit-box-decoration-break: slice; }
 .me :not(pre) > code { background: var(--hover); }
-.says table { width: 100%; border-collapse: collapse; font-size: .8125rem; }
+.says table { width: 100%; border-collapse: collapse; font-size: calc(.8125rem * var(--chat)); }
 .says :is(th, td) { min-width: 5rem; padding: .5rem; border-bottom: 1px solid var(--line); overflow-wrap: normal; text-align: left; vertical-align: top; }
 .says th { background: var(--raised); color: var(--strong); font-weight: 600; }
 .says img { max-width: 100%; max-height: 60vh; }

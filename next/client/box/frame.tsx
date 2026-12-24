@@ -19,7 +19,7 @@ export const TOOL = `${SMALL} max-wide:size-8.5 max-wide:text-text`;
 export interface BoxProps { pc: PcView; pane: Pane; ends: Ends }
 
 /** A box that hangs on a pane: what it shows, by name and place, and its tools. */
-export const Frame = ({ icon: Icon, name, place, tools, before, after, children }: Pick<Ends, "before" | "after"> & { icon: LucideIcon; name: string; place?: ReactNode; tools?: ReactNode; children: ReactNode }) => (
+export const Frame = ({ icon: Icon, name, place, tools, said, before, after, children }: Pick<Ends, "before" | "after"> & { icon: LucideIcon; name: string; place?: ReactNode; tools?: ReactNode; said?: string | null; children: ReactNode }) => (
   <section className={`box h-full min-w-0 ${CARD}`} aria-label={name}>
     <header className="flex-none border-b border-hair bg-chrome pt-safe wide:pt-0">
       <div className="flex h-12.75 items-center gap-1 px-safe-3 wide:h-8 wide:pr-0.75 wide:pl-2.5 wide:text-xs wide:touch:h-11">
@@ -28,6 +28,7 @@ export const Frame = ({ icon: Icon, name, place, tools, before, after, children 
         {tools}{after}
       </div>
     </header>
+    <p role="status" className="flex-none border-b border-hair px-safe-3 py-2 text-xs text-dim empty:hidden">{said}</p>
     {children}
   </section>
 );
