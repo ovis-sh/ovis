@@ -14,7 +14,7 @@ export type Words = typeof words;
  * It is here once `learn` is through, before anything is drawn: a file of the entry can read it in its functions, and not while it is loaded.
  */
 export let t: Words;
-/** Without its words the page says nothing at all: they are asked for until they come. An older Chrome remembers that they did not, and asks for them no more until the page begins anew. */
+/** Without its words the page says nothing at all: they are asked for until they come. Chrome before 156 remembers that they did not, and asks for them no more until the page begins anew. */
 export const learn = (tries = 1): Promise<void> => LANGUAGES[language]().then((of) => { t = of.words; }, async () => {
   await new Promise((again) => { setTimeout(again, 1_000); });
   if (tries === 3 && await pageIsThere()) location.reload();
