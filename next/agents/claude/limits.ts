@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import * as z from "zod/mini";
 import type { Limit } from "../../protocol/v1.ts";
@@ -6,7 +7,12 @@ import type { Account, Limits } from "../agent.ts";
 import { fromKeychain, homedir, homesOf, readJson } from "../homes.ts";
 
 const Owner = z.object({ oauthAccount: z.object({ accountUuid: z.string(), emailAddress: z.string() }) });
-const Keys = z.object({ claudeAiOauth: z.object({ accessToken: z.string(), expiresAt: z.nullish(z.number()) }) });
+const Keys = z.object({ claudeAiOauth: z.object({ accessToken: z.string(), expiresAt: z.nullish(z.number()), subscriptionType: z.nullish(z.string()), rateLimitTier: z.nullish(z.string()) }) });
+const Line = z.nullish(z.object({ used_percentage: z.number(), resets_at: z.nullish(z.number()) }));
+/** What Claude Code gives the status line that Ovis puts in for it, which keeps it with whose it is. */
+const Shown = z.object({ rate_limits: z.object({ five_hour: Line, seven_day: Line }), _herdr: z.object({ account: z.object({ id: z.string() }) }) });
+/** The program draws its line only while it works: what is older says nothing of now. */
+const OLD_MS = 6 * 3_600_000;
 
 const Part = z.nullish(z.object({ utilization: z.nullish(z.number()), resets_at: z.nullish(z.string()) }));
 const Named = z.nullish(z.object({ display_name: z.nullish(z.string()) }));
@@ -25,6 +31,7 @@ const itemOf = (home: string): string => `Claude Code-credentials${home === usua
 const time = (text: string | null | undefined): number | null => Date.parse(text ?? "") || null;
 
 export const limits: Limits = {
+  inHub: true,
   async accounts() {
     const homes = await homesOf(".claude", process.env["CLAUDE_CONFIG_DIR"]);
     const found = await Promise.all(homes.map(async (home) => {
@@ -39,7 +46,17 @@ export const limits: Limits = {
           // where Claude cannot write the keychain it renews the file alone
           const keys = [item, file].flatMap((own) => own && own !== "locked" ? [own.claudeAiOauth] : []);
           const live = keys.filter(({ expiresAt }) => !ended(expiresAt)).sort((a, b) => (b.expiresAt ?? Infinity) - (a.expiresAt ?? Infinity) || 0)[0];
-          return live ? { key: live.accessToken } : { none: item === "locked" ? item : "signed_out" };
+          // "max" is said of both of its sizes, and only the tier tells them apart
+          return live ? { key: live.accessToken, plan: live.subscriptionType === "max" && live.rateLimitTier === "default_claude_max_20x" ? "ultra" : live.subscriptionType ?? null } : { none: item === "locked" ? item : "signed_out" };
+        },
+        async shown() {
+          const path = join(homedir(), ".herdr", "statusline-last.json"), read = await stat(path).then(({ mtimeMs }) => mtimeMs, () => 0), told = Date.now() - read < OLD_MS ? await readJson(path, Shown) : null;
+          if (told?._herdr.account.id !== owner.accountUuid) return null;
+          const windows = ([["session", told.rate_limits.five_hour], ["week", told.rate_limits.seven_day]] as const).flatMap(([span, part]) => {
+            const resets = part?.resets_at ? part.resets_at * 1000 : null;
+            return part && (resets === null || resets > Date.now()) ? [{ span, of: null, used: part.used_percentage / 100, resets }] : [];
+          });
+          return windows.length > 0 ? { windows, read } : null;
         },
       };
     }));

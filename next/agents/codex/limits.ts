@@ -1,9 +1,8 @@
-import { createHash } from "node:crypto";
 import { join } from "node:path";
 import * as z from "zod/mini";
-import type { Limit } from "../../protocol/v1.ts";
 import type { Account, Limits } from "../agent.ts";
-import { claims, fromKeychain, homedir, homesOf, readJson } from "../homes.ts";
+import { claims, fromKeychain, homedir, homesOf, placeOf, readJson } from "../homes.ts";
+import { momentOf, Num, spanOf } from "../numbers.ts";
 
 const Keys = z.object({ tokens: z.object({ access_token: z.string(), id_token: z.nullish(z.string()), account_id: z.nullish(z.string()) }) });
 const Claims = z.object({
@@ -18,10 +17,9 @@ const Usage = z.object({
   plan_type: z.nullish(z.string()), rate_limit: Rate,
   additional_rate_limits: z.nullish(z.array(z.object({ limit_name: z.nullish(z.string()), metered_feature: z.nullish(z.string()), rate_limit: Rate }))),
   credits: z.nullish(z.object({ has_credits: z.nullish(z.boolean()), unlimited: z.nullish(z.boolean()), balance: z.nullish(z.union([z.string(), z.number()])) })),
+  rate_limit_reset_credits: z.nullish(z.object({ available_count: z.nullish(z.number()) })),
 });
-
-const HOUR = 3600;
-const spanOf = (seconds: number): Limit["windows"][number]["span"] => seconds <= 6 * HOUR ? "session" : seconds <= 36 * HOUR ? "day" : seconds <= 8 * 24 * HOUR ? "week" : "month";
+const Resets = z.object({ credits: z.array(z.object({ status: z.nullish(z.string()), expires_at: Num })) });
 
 /** Whom the keychain had last: one that is locked for a while has not lost them. */
 let lastInKeychain: Account[] = [];
@@ -35,12 +33,13 @@ function owner(home: string, { access_token, id_token, account_id }: Tokens): Pi
   // what is left is one person's in one workspace; where the token does not say whose it is, it is known by its place
   const user = auth?.chatgpt_user_id, id = auth?.chatgpt_account_user_id ?? (user && workspace && `${user}__${workspace}`);
   return {
-    ids: [id ? `codex:${id}` : `codex@${createHash("sha256").update(home).digest("hex").slice(0, 12)}`, ...workspace ? [`codex:${workspace}`] : []],
+    ids: [id ? `codex:${id}` : placeOf("codex", home), ...workspace ? [`codex:${workspace}`] : []],
     name: email ?? home, workspace, ends: (own?.exp ?? Infinity) * 1000,
   };
 }
 
 export const limits: Limits = {
+  inHub: true,
   async accounts(): Promise<Account[]> {
     const homes = [...await homesOf(".codex", process.env["CODEX_HOME"]), join(homedir(), ".config", "codex")];
     const account = (home: string, tokens: Tokens, read: () => Promise<Tokens | "locked" | undefined>): Account => {
@@ -65,12 +64,17 @@ export const limits: Limits = {
   },
 
   async read(ask, { workspace }) {
-    const usage = Usage.parse(await ask("https://chatgpt.com/backend-api/wham/usage", workspace ? { "chatgpt-account-id": workspace } : {}));
+    const as: Record<string, string> = workspace ? { "chatgpt-account-id": workspace } : {}, usage = Usage.parse(await ask("https://chatgpt.com/backend-api/wham/usage", as));
     // a model that is counted by itself has windows of its own, by the name that Codex's /status has for it
     const rates = [{ of: null, rate: usage.rate_limit }, ...(usage.additional_rate_limits ?? []).flatMap(({ limit_name, metered_feature, rate_limit }) => (limit_name ?? metered_feature) ? [{ of: (limit_name ?? metered_feature)!, rate: rate_limit }] : [])];
     const windows = rates.flatMap(({ of, rate }) => [rate?.primary_window, rate?.secondary_window].flatMap((part) => typeof part?.used_percent === "number"
       ? [{ span: spanOf(part.limit_window_seconds ?? 0), of, used: part.used_percent / 100, resets: part.reset_at ? part.reset_at * 1000 : null }] : []));
-    const { credits } = usage;
-    return { plan: usage.plan_type ?? null, windows, extra: credits?.has_credits && !credits.unlimited ? { currency: null, used: null, most: null, left: Number.isFinite(Number(credits.balance ?? NaN)) ? Number(credits.balance) : null } : null };
+    const { credits } = usage, count = usage.rate_limit_reset_credits?.available_count ?? 0, left = Number(credits?.balance ?? NaN);
+    // when they end is told elsewhere: without that their number is worth telling
+    const ends = count > 0 ? await ask("https://chatgpt.com/backend-api/wham/rate-limit-reset-credits", as).then((told) => Resets.parse(told).credits.flatMap(({ status, expires_at }) => status === "available" ? momentOf(expires_at) ?? [] : []), () => []) : [];
+    return {
+      plan: usage.plan_type ?? null, windows, ...count > 0 ? { spare: { count, ends: ends.sort((a, b) => a - b)[0] ?? null } } : {},
+      extra: credits?.unlimited ? { currency: null, used: null, most: null, left: null, unlimited: true } : credits?.has_credits ? { currency: null, used: null, most: null, left: left > 0 ? left : null } : null,
+    };
   },
 };

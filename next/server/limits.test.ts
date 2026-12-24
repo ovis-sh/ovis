@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, expect, it, spyOn } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync } from "node:fs";
 import * as os from "node:os";
 import { join } from "node:path";
 import { limits as codex } from "../agents/codex/limits.ts";
@@ -71,7 +71,7 @@ there("keeps the last numbers when the maker does not answer, and waits as long 
   await read(limits);
   answers = () => new Response("", { status: 429, headers: { "retry-after": new Date(real() + 16 * 60_000).toUTCString() } });
   later = 6 * 60_000;
-  expect(await read(limits)).toEqual(["claude|one@example.com|, session 0.25, week 0.6, week Fable 0.05, failed"]);
+  expect(await read(limits)).toEqual(["claude|one@example.com|, session 0.25, week 0.6, week Fable 0.05, slow_down"]);
   asked = [];
   later = 15 * 60_000;
   await read(limits);
@@ -102,6 +102,30 @@ there("asks at once for somebody who wants to know now, but not whom it asked a 
   await limits.again();
   expect(asked).toHaveLength(3);
   expect(limits.now()).toMatchObject([{ problem: null }]);
+});
+
+there("shows what the status line said last while the maker does not answer, and no longer than that", async () => {
+  await claude(".claude", "one", "one@example.com", "key-one");
+  const limits = new Limits(state, () => new Set(["claude:two", "claude:three", "codex:me__shop"])), all = "claude|one@example.com|, session 0.25, week 0.6, week Fable 0.05";
+  answers = () => Response.json(USAGE);
+  expect(await read(limits)).toEqual([all]);
+  answers = () => new Response("", { status: 503 });
+  later = 6 * 60_000;
+  expect(await read(limits)).toEqual([`${all}, down`]);
+  // it is of now, as the file is written now
+  const line = (id: string): Promise<number> => write(".herdr/statusline-last.json", { rate_limits: { five_hour: { used_percentage: 90, resets_at: (Date.now() + HOUR) / 1000 } }, _herdr: { account: { id } } });
+  await line("another");
+  later = 8 * 60_000;
+  expect(await read(limits)).toEqual([`${all}, down`]);
+  await line("one");
+  later = 10 * 60_000;
+  // the file's own time is the real one, which is behind the later one of this test
+  utimesSync(join(home, ".herdr/statusline-last.json"), Date.now() / 1000, Date.now() / 1000);
+  expect(await read(limits)).toEqual(["claude|one@example.com|, session 0.9, week 0.6, week Fable 0.05"]);
+  answers = () => Response.json(USAGE);
+  later = 16 * 60_000;
+  expect(await read(limits)).toEqual([all]);
+  rmSync(join(home, ".herdr"), { recursive: true });
 });
 
 there("has the hub ask where this PC cannot, one account once, and stops at a refused key", async () => {

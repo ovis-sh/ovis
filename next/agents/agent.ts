@@ -65,8 +65,10 @@ export interface Agent {
 export interface Limits {
   /** The accounts it is signed in to on this PC. Nobody is asked yet, and no key is read that does not lie beside the name. */
   accounts(): Promise<Account[]>;
-  /** Asks the program's maker as the program itself does, for the account that `ask` signs in. */
-  read(ask: Ask, account: Pick<Account, "workspace">): Promise<Pick<Limit, "plan" | "windows" | "extra">>;
+  /** Asks the program's maker as the program itself does, for the account that `ask` signs in. null: that account has none of it. */
+  read(ask: Ask, account: Pick<Account, "ids" | "name" | "workspace">): Promise<Pick<Limit, "plan" | "windows" | "extra" | "spare"> & { /** Its name, where only the program tells it. */ name?: string } | null>;
+  /** The hub knows this service too. */
+  inHub?: true;
 }
 
 export interface Account {
@@ -76,11 +78,15 @@ export interface Account {
   name: string;
   /** Whose allowance it uses, where one person has more than one. */
   workspace: string | null;
-  /** The key the program has now, or why there is none: it has ended, and only the program makes a new one; or the keychain does not give it. */
-  key(): Promise<{ key: string } | { none: "signed_out" | "locked" }>;
+  /** The name does not say whose it is: another PC may have the same for somebody else. */
+  here?: true;
+  /** The key the program has now, with the plan it notes beside it, or why there is none: it has ended, and only the program makes a new one; or the keychain does not give it. `as`: how the maker wants it, where that is not `Bearer`. */
+  key(): Promise<{ key: string; as?: string; plan?: string | null } | { none: "signed_out" | "locked" }>;
+  /** What the program itself showed last, and when, for the time its maker does not answer. */
+  shown?(): Promise<Pick<Limit, "windows"> & { read: number } | null>;
 }
-/** The JSON at an address, asked as an account. Whoever does it keeps the key. */
-export type Ask = (url: string, headers?: Record<string, string>) => Promise<unknown>;
+/** The JSON at an address, asked as an account; `body` is posted. Whoever does it keeps the key. What it throws has the maker's `status`. */
+export type Ask = (url: string, headers?: Record<string, string>, body?: unknown) => Promise<unknown>;
 
 export type Command = Commands["commands"][number];
 

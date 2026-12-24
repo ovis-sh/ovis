@@ -1,10 +1,28 @@
+import { createHash } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import * as os from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import * as z from "zod/mini";
 
 /** The person's own folder as every program finds it, by what its surroundings say first. */
 export const homedir = (): string => process.env[process.platform === "win32" ? "USERPROFILE" : "HOME"] || os.homedir();
+
+/** Where programs keep their settings, but for those that know better. */
+export const configs = (): string => process.env["XDG_CONFIG_HOME"] || join(homedir(), ".config");
+
+/** What an account is known by that does not say whose it is: the place it was found in. */
+export const placeOf = (service: string, place: string): string => `${service}@${createHash("sha256").update(place).digest("hex").slice(0, 12)}`;
+
+/** What a program says; null where it is not there, fails or takes too long. People put programs in `~/.local/bin`, which a service may not know. */
+export async function run([program, ...rest]: string[], ms = 5_000): Promise<string | null> {
+  const path = Bun.which(program!, { PATH: [process.env["PATH"], join(homedir(), ".local", "bin")].filter(Boolean).join(delimiter) });
+  if (!path) return null;
+  try {
+    const child = Bun.spawn([path, ...rest], { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: ms });
+    const [text] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+    return child.exitCode === 0 ? text.trim() : null;
+  } catch { return null; }
+}
 
 /** The folders a program keeps an account in: its usual one, where `set` points, and `~/.claude-work` and the like, by which people have a second one. */
 export async function homesOf(name: string, set: string | undefined): Promise<string[]> {
@@ -28,7 +46,10 @@ export async function fromKeychain<Schema extends z.ZodMiniType>(name: string, s
   if (run.signalCode) unanswered.set(name, Date.now());
   // 44: there is none of this name
   if (run.exitCode !== 0) return run.exitCode === 44 ? null : "locked";
-  try { return schema.safeParse(JSON.parse(text)).data ?? null; } catch { return null; }
+  let kept: unknown = text.trim();
+  // most keep more than the bare key
+  try { kept = JSON.parse(text); } catch { /* one that does not */ }
+  return schema.safeParse(kept).data ?? null;
 }
 
 /** What a signed token says of its owner, unproven: only the maker can tell whether it holds. */
