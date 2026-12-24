@@ -95,6 +95,11 @@ export interface Agent {
    * key that stops one agent quits another that has just come to rest.
    */
   stop?(screen: Screen): string | null;
+  /**
+   * For how many seconds it says that it works, null where it does not, and how many times that it was stopped: for an
+   * agent whose lists, records or way of typing take the key that stops it first. By these it shows whether one did.
+   */
+  turn?(screen: Screen): { seconds: number | null; stops: number };
 
   /** The model and the effort it runs, by what its terminal shows and what its record said last; null where the record says nothing new. */
   runs?(screen: Screen, recorded: Runs | null): Runs;
