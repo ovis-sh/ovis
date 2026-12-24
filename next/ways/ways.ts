@@ -241,13 +241,12 @@ export const WAYS: Ways = {
   } },
 
   "what was begun on a card is there after a look elsewhere, and goes into the box once the question is gone": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
-    const other = page.locator("a[href$='/pane/count']"), back = async (): Promise<void> => { await other.first().tap(); await gone(card(page)); await page.goBack(); await see(card(page)); };
     pc.put(inWords({ write: true, many: true }));
     await open();
     const own = card(page).getByRole("textbox");
     await tap(option(page, 2));
     await own.fill("and the invoices");
-    await back();
+    await beside(page);
     equal(await own.inputValue(), "and the invoices");
     equal(await option(page, 2).getAttribute("aria-pressed"), "true");
     await written(page);
@@ -277,12 +276,16 @@ export const WAYS: Ways = {
     await Bun.sleep(1_500);
     equal(await box(page).inputValue(), "");
     deepEqual(pc.typed, ["pay answers q2: the small one"]);
-    // words for a dialog that nobody can read may be a password: they last as long as the page
+  } },
+
+  "words for a dialog that nobody can read, which may be a password, are there after a look elsewhere and on no disk": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
     pc.put({ ...push("q3"), text: "", about: null, options: [], screen: { id: "s1", text: "Password:" } });
     const line = card(page).getByRole("textbox");
     await see(line);
     await line.fill("hunter2");
-    await back();
+    await beside(page);
     equal(await line.inputValue(), "hunter2");
     await written(page);
     await page.reload();
@@ -4902,6 +4905,13 @@ const slowBack = (page: Page): Promise<unknown> => page.addInitScript(`window.wa
 async function elsewhere(page: Page, open: Way["open"]): Promise<void> {
   await open("/next/pane/count");
   await see(page.getByRole("heading", { name: "재고 세기" }));
+}
+/** To another pane by its row in the list, and back. */
+async function beside(page: Page): Promise<void> {
+  await page.locator("a[href$='/pane/count']").first().tap();
+  await gone(card(page));
+  await page.goBack();
+  await see(card(page));
 }
 const note = (page: Page): Locator => page.getByRole("region", { name: "News from other panes" });
 /** The agent of `pane` asks something, with the id of the pane and a `?`. */
