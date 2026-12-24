@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { Choice } from "../agent.ts";
-import { input, press } from "./screen.ts";
+import { input, press, question } from "./screen.ts";
 
 const recorded = (name: string): string => readFileSync(new URL(`recordings/${name}`, import.meta.url), "utf8");
 const option = (...ids: string[]): Choice => ({ options: ids, text: null });
@@ -27,6 +27,26 @@ it("answers a question by number, ticks before it goes on, and writes own words 
   expect(press(writing, own("by hand"))).toMatchObject({ text: "by hand" });
   // a number would be one more word there
   expect(press(writing, option("1"))).toBeNull();
+});
+
+it("goes back, says what a question was answered with, and takes another answer in its place", () => {
+  const words = "mongo, on the machine of the team that has it already, as nobody wants to look after another one of those";
+  const first = recorded("2.2.2-question-back-option.ansi"), typed = recorded("2.2.2-question-back-own.ansi"), many = recorded("2.2.2-question-back-many.ansi");
+  expect(question(first)).toMatchObject({ write: true, options: [{ label: "Postgres (Recommended)" }, { label: "SQLite" }], given: { options: ["2"], text: words } });
+  expect(question(typed)).toMatchObject({ write: true, given: { options: [], text: words } });
+  expect(question(many)).toMatchObject({ back: "left", many: true, write: true, given: { options: ["1"], text: "the invoices" } });
+  for (const screen of [first, typed]) expect(question(screen)!.back).toBeUndefined();
+  expect(press(first, option("1"))).toMatchObject({ key: "1", last: true });
+  expect(press(first, own("redis"))).toMatchObject({ key: "3" });
+  // where the pointer is on own words, a number would be one more of them
+  for (const answer of [option("1"), own("redis")]) expect(press(typed, answer)).toMatchObject({ key: "up" });
+  expect(press(many, { options: ["1"], text: "the invoices" })).toMatchObject({ key: "tab", last: true });
+  // own words go only as what they were said to be
+  expect(press(many, { ...option("1"), over: "the invoices" })).toMatchObject({ key: "up" });
+  expect(press(many, option("1"))).toBeNull();
+  const writing = recorded("2.2.2-question-writing.ansi").replace("Type your own answer", "the invoices");
+  expect(press(writing, { ...own("by hand"), over: "the invoices" })).toMatchObject({ key: "ctrl+u" });
+  expect(press(writing, own("by hand"))).toBeNull();
 });
 
 it("takes no message where the shell would get it, or a list lies over the line", () => {

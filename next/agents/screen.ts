@@ -136,9 +136,9 @@ export function dedented(lines: readonly string[]): string {
 /** `color`, and `back` behind it, as the terminal was told them; empty for its own. */
 export interface Cell { char: string; bold: boolean; dim: boolean; italic: boolean; inverse: boolean; color: string; back: string }
 
-/** What stands in a row of tabs before the one that is shown, which only its colours tell; null where none is. */
+/** What stands in a row of tabs before the one that is shown, which only its colours tell, or else that it is bold; null where none is. */
 export function tabsBefore(row: readonly Cell[]): string | null {
-  const shown = row.findIndex(({ inverse, back }) => inverse || back !== row[0]!.back);
+  const own = row.findIndex(({ inverse, back }) => inverse || back !== row[0]!.back), shown = own < 0 ? row.findIndex(({ bold }) => bold) : own;
   return shown < 0 ? null : row.slice(0, shown).map(({ char }) => char).join("").trim();
 }
 

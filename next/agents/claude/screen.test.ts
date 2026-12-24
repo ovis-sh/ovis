@@ -31,7 +31,8 @@ function after(screen: string, key: string, text = ""): string {
 function handedIn(screen: string, choice: Choice): string | null {
   const asked = question(screen);
   for (let presses = 0; presses < 40; presses++) {
-    expect(question(screen)).toEqual(asked);
+    // but for what is chosen in it
+    expect({ ...question(screen), given: undefined }).toEqual({ ...asked!, given: undefined });
     const next = press(screen, choice);
     if (!next) return null;
     if ("text" in next) screen = after(screen, "text", next.text);
@@ -72,6 +73,21 @@ it("hands in one's own words, alone and beside ticks", () => {
   }
   expect(handedIn(recorded("2.1.340-ask-multi-120.ansi"), { options: ["1", "3"], text: "docs" })).toBe("Lint, Unit, docs");
   expect(handedIn(recorded("2.1.356-approve-bash.txt"), { options: [], text: "only on Friday" })).toBeNull();
+});
+
+it("goes back, says what a question was answered with, and takes another answer in its place", () => {
+  const colored = (name: string): string => readFileSync(new URL(`2.1.357-ask-back-${name}.ansi`, FOLDER), "utf8"), own = colored("own"), many = colored("many");
+  expect(question(colored("option"))).toMatchObject({ options: [{ label: "Postgres (Recommended)" }, { label: "SQLite" }], given: { options: ["2"], text: null } });
+  expect(question(own)).toMatchObject({ given: { options: [], text: "mongo, please" } });
+  expect(question(many)).toMatchObject({ back: "left", given: { options: ["1"], text: null } });
+  // the key would lead to the last one from the first
+  for (const name of ["option", "own"]) expect(question(colored(name))!.back).toBeUndefined();
+  expect(handedIn(recorded("2.1.357-ask-back-many.ansi"), { options: ["2"], text: null })).toBe("Checkout");
+  expect(press(own, { options: ["1"], text: null })).toMatchObject({ key: "enter", last: true });
+  // own words go only as what they were said to be
+  expect(press(own, { options: [], text: "redis", over: "mongo, please" })).toMatchObject({ key: "down" });
+  expect(press(recorded("2.1.340-ask-tabs-typed-120.ansi"), { options: [], text: "others", over: "docs" })).toMatchObject({ key: "ctrl+u" });
+  expect(press(own, { options: [], text: "redis" })).toBeNull();
 });
 
 it("leaves alone what somebody typed into the dialog in the terminal", () => {

@@ -29,6 +29,18 @@ it("hands in one's own words as a note to the last answer, and no note somebody 
   expect(question(recorded("ask-one-typed"))).toEqual(question(recorded("ask-one"))!);
 });
 
+it("goes back to a question, and takes another answer in the place of its note", () => {
+  const second = recorded("ask-second"), first = recorded("ask-back"), over = "mongo, please";
+  expect(question(second)).toMatchObject({ about: "Question 2/2", back: "left" });
+  expect(question(first)).toMatchObject({ about: "Question 1/2", given: { options: [], text: over } });
+  expect(question(first)!.back).toBeUndefined();
+  // the keys are on the answers there: the first one goes to the note, the next one takes that away
+  expect(press(first, { ...option("1"), over })).toMatchObject({ key: "tab" });
+  expect(press(first, { ...own("redis"), over })).toMatchObject({ key: "tab" });
+  expect(press(first, option("1"))).toBeNull();
+  expect(press(first, own(over))).toMatchObject({ key: "tab" });
+});
+
 it("reads the same dialog in a narrow pane as in a wide one, and goes to the same answer", () => {
   expect(question(recorded("mcp-44"))).toEqual(question(recorded("mcp")));
   expect(question(recorded("update-46-2"))).toEqual(question(recorded("update")));
