@@ -133,7 +133,7 @@ export function lastLooked(pcs: readonly PcView[]): string | undefined {
   const seen = viewed().map((key) => all.find(({ pc, pane }) => key === `${pc.address}|${pane.id}`)).find(Boolean);
   // `page`: kept on app.ovis.sh, where each page calls another PC its own
   const { machine_id: machine, pane_id: chosen, page } = (saved("ovis:selection") ?? {}) as { machine_id?: string; pane_id?: string; page?: string };
-  const found = seen ?? all.find(({ pc, pane }) => page === undefined && pane.id === chosen && oldName(pc.address) === (machine ?? "local")) ?? own.find(({ pane }) => pane.agent) ?? own[0];
+  const found = seen ?? all.find(({ pc, pane }) => page === undefined && chosen !== undefined && [pane.id, pane.own].includes(chosen) && oldName(pc.address) === (machine ?? "local")) ?? own.find(({ pane }) => pane.agent) ?? own[0];
   return found && linkTo(found.pc, found.pane.id);
 }
 /** What a restart ended there, and this device may start again: a terminal that is gone, or in which an agent runs again, offers none. */
