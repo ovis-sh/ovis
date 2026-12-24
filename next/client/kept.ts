@@ -54,7 +54,9 @@ export async function keep(key: string, value: unknown, over?: (now: unknown) =>
   tabs?.postMessage(key);
 }
 
-/** Calls `changed` with the key when another tab kept something, where this one can read it. */
-export function onKept(changed: (key: string) => void): void {
-  tabs?.addEventListener("message", ({ data }) => void store.then((open) => { if (open) changed(String(data)); }));
+/** Calls `changed` with the key when another tab kept something, where this one can read it, until what it gives back is called. */
+export function onKept(changed: (key: string) => void): () => void {
+  const told = ({ data }: MessageEvent): void => void store.then((open) => { if (open) changed(String(data)); });
+  tabs?.addEventListener("message", told);
+  return () => tabs?.removeEventListener("message", told);
 }

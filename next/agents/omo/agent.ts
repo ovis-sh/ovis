@@ -14,6 +14,6 @@ function runs([program = "", ...rest]: readonly string[]): boolean {
 
 export const omo: Agent = {
   id: "omo", name: "OmO", builtOn: { id: "pi", runs },
-  start: ({ model, resume }) => ["omo", ...model ? ["--model", model] : [], ...resume ? ["--session", resume] : []],
+  start: ({ model, resume }) => ["omo", ...model ? ["--model", model] : [], ...resume ? ["--session-id", resume] : []],
   question, press, input, queueKey: "alt+enter", topic, aside, records, models, runs: ran,
 };
