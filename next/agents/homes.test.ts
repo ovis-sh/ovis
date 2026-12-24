@@ -16,15 +16,16 @@ afterAll(() => {
   for (const [at, name] of NAMES.entries()) if (before[at] === undefined) delete process.env[name]; else process.env[name] = before[at];
   rmSync(root, { recursive: true, force: true });
 });
+interface Process { pid: number; argv: string[] }
 /** A program that was started with this besides, once it stands there. */
-async function program(env: Record<string, string>, argv = ["sleep", "30"]): Promise<{ pid: number; argv: string[] }> {
+async function program(env: Record<string, string>, argv = ["sleep", "30"]): Promise<Process> {
   const one = Bun.spawn(argv, { env: { HOME: root, PATH: process.env["PATH"], ...env } });
   started.push(one);
   if (process.platform === "linux") while (!readFileSync(`/proc/${one.pid}/environ`, "utf8")) await Bun.sleep(5); else await Bun.sleep(200);
   return { pid: one.pid, argv };
 }
 /** One nobody can ask any more. */
-async function ended(): Promise<{ pid: number; argv: string[] }> {
+async function ended(): Promise<Process> {
   const one = Bun.spawn(["true"]);
   await one.exited;
   return { pid: one.pid, argv: ["true"] };
@@ -34,7 +35,7 @@ const at = (path: string) => ({ at: path, given: path }), usual = { at: join(roo
 const posix = it.skipIf(process.platform === "win32");
 
 posix("looks for what an agent keeps in the folder that its process was given, and in all that are known where nobody tells", async () => {
-  const of = (...processes: { pid: number; argv: string[] }[]) => homesFor({ processes }, ".agent", "AGENT_HOME");
+  const of = (...processes: Process[]) => homesFor({ processes }, ".agent", "AGENT_HOME");
   expect(await of(await program({ AGENT_HOME: work, LATER: "1" }))).toEqual([at(work)]);
   expect(await of(await program({}), await ended())).toEqual([usual]);
   // a script gives it to its program alone, and a program may give it to one that it starts
@@ -56,21 +57,25 @@ it.skipIf(process.platform !== "linux" || process.getuid?.() === 0)("goes by wha
   copyFileSync(Bun.which("sleep")!, hides);
   chmodSync(hides, 0o111);
   for (const folder of [beside, noted]) mkdirSync(folder);
-  const under = async (argv: string[], env: Record<string, string>) => {
+  const under = async (argv: string[], env: Record<string, string>): Promise<[Process, Process]> => {
     const one = await program(env, argv);
     let child = 0;
     while (!(child = Number(readFileSync(`/proc/${one.pid}/task/${one.pid}/children`, "utf8").trim())) || readFileSync(`/proc/${child}/cmdline`, "utf8").split("\0")[0] !== hides) await Bun.sleep(5);
     return [one, { pid: child, argv: [hides, "30"] }];
   };
-  const of = (processes: { pid: number; argv: string[] }[], trace?: string) => homesFor({ processes }, ".hider", "HIDER_HOME", trace ? async (home) => home === trace : undefined), rest = [own, at(noted), at(beside)];
-  // the `codex` of npm gives its own to it, whatever that is
-  for (const [env, home] of [[{ HIDER_HOME: work }, at(work)], [{}, own]] as const) expect(await of(await under(["timeout", "30", hides, "30"], env as Record<string, string>))).toEqual([home]);
+  const of = (processes: Process[], trace?: string) => homesFor({ processes }, ".hider", "HIDER_HOME", trace ? async (home) => home === trace : undefined), rest = [own, at(noted), at(beside)];
+  // the `codex` of npm gives its own to it, whatever that is; what another one gives on nobody knows
+  for (const [env, home] of [[{ HIDER_HOME: work }, at(work)], [{}, own]] as const) {
+    const [{ pid }, child] = await under(["timeout", "30", hides, "30"], env as Record<string, string>);
+    expect(await of([{ pid, argv: ["node", "/usr/bin/hides"] }, child])).toEqual([home]);
+    expect(await of([{ pid, argv: ["python3", "/usr/bin/other"] }, child])).toEqual([...home === own ? [] : [home], ...rest]);
+  }
   // the shell in the pane was given one, and a server that the agent started was given none
   const [, alone] = await under(["sh", "-c", `${hides} 30; true`], { HIDER_HOME: work }), none = await program({});
-  expect(await of([alone!, none])).toEqual([at(work), ...rest]);
+  expect(await of([alone, none])).toEqual([at(work), ...rest]);
   // of a script nobody knows what it gives on
   const [script, given] = await under(["sh", "-c", `${hides} 30; true`], {});
-  expect(await of([script!, given!], noted)).toEqual([at(noted), own, at(beside)]);
+  expect(await of([script, given], noted)).toEqual([at(noted), own, at(beside)]);
 });
 
 it("reads what a Mac tells of a process, and not what its command says", () => {
@@ -83,7 +88,7 @@ it("reads what a Mac tells of a process, and not what its command says", () => {
 
 posix("finds the conversations, the commands and the sign-in of a second account", async () => {
   const id = "01a2a8d5-814c-7e90-9128-e86b1ea337f7", name = `projects/-shop/${id}.jsonl`, second = await program({ CLAUDE_CONFIG_DIR: work });
-  const own = put(join(root, ".claude", name), "{}\n"), said = put(join(work, name), "{}\n"), of = (...processes: { pid: number; argv: string[] }[]) => claude.of({ folder: "/shop", session: null, processes });
+  const own = put(join(root, ".claude", name), "{}\n"), said = put(join(work, name), "{}\n"), of = (...processes: Process[]) => claude.of({ folder: "/shop", session: null, processes });
   expect(await of(second)).toEqual([said]);
   // where nobody tells, a copy of the home has the same conversation, and newer: the usual one stands first
   const copy = put(join(root, ".claude-copy", name), "{}\n", 9), other = put(join(root, ".claude-copy/projects/-shop/b.jsonl"), "{}\n", 5);
@@ -95,7 +100,7 @@ posix("finds the conversations, the commands and the sign-in of a second account
   put(join(work, "skills/there/SKILL.md"), "---\ndescription: Only there\n---\n");
   expect((await commands("/shop", [second])).map((command) => command.name)).toContain("there");
   expect((await commands("/shop", [])).map((command) => command.name)).not.toContain("there");
-  const env = async (record: string, ...processes: { pid: number; argv: string[] }[]) => (await aside.run(record, "/shop", "why?", new AbortController().signal, processes)).env!;
+  const env = async (record: string, ...processes: Process[]) => (await aside.run(record, "/shop", "why?", new AbortController().signal, processes)).env!;
   process.env["ANTHROPIC_API_KEY"] = "ours";
   process.env["ANTHROPIC_BASE_URL"] = "https://gateway.example";
   try {

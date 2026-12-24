@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import * as os from "node:os";
-import { delimiter, isAbsolute, join, resolve } from "node:path";
+import { basename, delimiter, isAbsolute, join, resolve } from "node:path";
 import * as z from "zod/mini";
 import type { Account, Running } from "./agent.ts";
 
@@ -127,23 +127,28 @@ export async function homesFor({ processes, past }: { processes: Running["proces
     }
     return { ...one, given: await before.given };
   }));
-  const homes: Home[] = [], known = async (): Promise<Home[]> => [ours, ...(await homesOf(usual, set)).map((at) => at === own.at ? own : { at, given: at })];
-  const traced = async (): Promise<Home[]> => (await Promise.all((await known()).map(async (home) => await noted?.(home.at) ? home : []))).flat();
-  let open = told.every(({ given }) => given === undefined);
-  for (const { pid, given } of told) {
+  const homes: Home[] = [], look = async (): Promise<{ all: Home[]; traced: Home[] }> => {
+    const all = [ours, ...(await homesOf(usual, set)).map((at) => at === own.at ? own : { at, given: at })];
+    return { all, traced: (await Promise.all(all.map(async (home) => await noted?.(home.at) ? home : []))).flat() };
+  };
+  let known: ReturnType<typeof look> | undefined, open = false;
+  for (const { pid, argv, given } of told) {
     if (given === "") homes.push(own);
     else if (given && isAbsolute(given)) homes.push({ at: given, given });
     else if (given === null) {
       const parent = process.platform === "linux" ? Number(/^.*\) \S+ (\d+)/s.exec(await readFile(`/proc/${pid}/stat`, "utf8").catch(() => ""))?.[1]) : NaN;
-      // the `codex` of npm starts one that hides it, and gives it what it has itself
-      if (told.some((one) => one.pid === parent && !isShell(one))) continue;
+      // the `codex` of npm starts one of the same name that hides it, and gives it what it has itself
+      if (told.some((one) => one.pid === parent && one.argv[1] !== undefined && basename(one.argv[1]) === basename(argv[0] ?? ""))) continue;
       const same = parent ? await givenTo(parent, [], name) : null;
       if (same && isAbsolute(same)) homes.push({ at: same, given: same });
-      homes.push(...await traced());
+      homes.push(...(await (known ??= look())).traced);
       open = true;
     } else if (given) open = true;
   }
-  if (open) homes.push(...await traced(), ...await known());
+  if (open || homes.length === 0) {
+    const { all, traced } = await (known ?? look());
+    homes.push(...traced, ...all);
+  }
   return homes.filter(({ at }, index) => homes.findIndex((one) => resolve(one.at) === resolve(at)) === index);
 }
 
