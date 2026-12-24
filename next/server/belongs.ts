@@ -48,14 +48,14 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
     return { all: newest.length, fit, places, ends: stand[0] !== undefined && stand[0][0] >= 0 };
   });
   const lowest = [...top.keys()].sort((a, b) => b - a).slice(0, LOWEST);
-  /** Where the newest lines are the same, as of two agents that gave the same long answer: how many of those before them are there. */
-  const older = (index: number): number => [...new Set(records[index]!.map(bare))].filter((line) => line && !unsent.includes(line) && place(line)[0] >= 0).length;
+  /** Where the newest lines are the same, as of two agents that gave the same long answer: how many are there with those before them. */
+  const older = (index: number, least = 1): number => [...new Set(records[index]!.map(bare))].filter((line) => line.length >= least && !unsent.includes(line) && place(line)[0] >= 0).length;
   let best = -1, most = [0, 0, 0], agrees = false;
   for (const [index, { all, fit, ends, places }] of found.entries()) {
-    // a third of them, or the very last one with another: a diagram is drawn as no record has it, and may push the rest away.
-    // Where not even two have room, any row would do: only the last one of the known one does
-    const wanted = fit > 1 || (ends && index === known) ? fit : all;
-    if (places.size < (index === known ? 1 : Math.min(all, 2)) || (places.size * 3 < wanted && !(ends && places.size > 1))) continue;
+    // a third of them, where two or more have room. Or the very last one, with another where it is not the known one's: a diagram
+    // is drawn as no record has it, and may push the rest away
+    const some = places.size >= (index === known ? 1 : Math.min(all, 2));
+    if (!(some && places.size * 3 >= (fit > 1 ? fit : all)) && !(ends && (index === known || places.size > 1 || older(index, LONG) > 1))) continue;
     const own = [...places].flatMap(([at, much]) => much === top.get(at) ? [at] : []);
     if (own.length === 0) continue;
     if (index === known) agrees = true;

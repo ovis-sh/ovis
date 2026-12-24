@@ -19,6 +19,7 @@ it.each([
   ["on a small terminal by the few lines that have room there", ["● Step 11 is done and checked.", "● Step 12 is done and checked.", "❯", "⏸ manual mode on"], [login, Array.from({ length: 12 }, (_, at) => `Step ${at + 1} is done and checked.`)], 1],
   ["but not where there would be room for more of them", ["Step 10 is done and checked.", "Step 11 is done and checked.", ...Array.from({ length: 12 }, (_, at) => `Somebody else's line ${at}, as long as these.`)], [login, Array.from({ length: 12 }, (_, at) => `Step ${at + 1} is done and checked.`)], -1],
   ["below a diagram by its last lines alone", [...Array.from({ length: 12 }, (_, at) => `│ Some box of the diagram, number ${at} │`), "● Step 11 is done and checked.", "● Step 12 is done and checked."], [login, Array.from({ length: 12 }, (_, at) => `Step ${at + 1} is done and checked.`)], 1],
+  ["or by its last one and what was asked before the diagram", ["› Draw the way of an order", "  See also src/app.ts and the report."], [login, ["Draw the way of an order", ...Array.from({ length: 12 }, (_, at) => `A -> B${at}`), "See also src/app.ts and the report."]], 1],
   ["a formula as a terminal draws it", ["Thus a² + b² = c² in each of them"], [login, ["Thus $a^2 + b^2 = c^2$ in each of them"]], 1],
   ["nothing to compare", ["Welcome back!"], [[], login], -1],
 ] as const)("knows a terminal's record: %s", (_, lines, records, expected) => {
