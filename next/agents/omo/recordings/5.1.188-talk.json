@@ -26,7 +26,8 @@
    "id": "3556.0",
    "type": "text",
    "at": 1798046913639,
-   "text": "Result was: \"Question accepted; the answer will arrive as a user message.\""
+   "text": "Result was: \"Question accepted; the answer will arrive as a user message.\"",
+   "ends": true
   },
   {
    "id": "3984.0",
@@ -39,7 +40,8 @@
    "id": "4470.0",
    "type": "text",
    "at": 1798046940000,
-   "text": "By sea, then."
+   "text": "By sea, then.",
+   "ends": true
   },
   {
    "id": "4648.0",
