@@ -278,6 +278,12 @@ it.skipIf(!core.here)("herdr-core: shows the screen as it is to one who says onl
   one.type("seq 1 450000; echo e''nd\r");
   await one.shows("end");
   expect(one.bytes).toBeLessThan(1_000_000);
+  // it has caught up: what comes later in one go is no reason for another screen
+  await Bun.sleep(3_000);
+  const screens = (): number => one.words.filter(({ type }) => type === "screen").length, before = screens();
+  one.type("seq 1 30000; echo la''st\r");
+  await one.shows("last");
+  expect(screens()).toBe(before);
   one.leave();
 }, 30_000);
 
@@ -291,6 +297,17 @@ it.skipIf(!core.here)("herdr-core: gives the size to nobody whose screen loses t
   }
   for (const nothing of ["\x1b[O", ""]) one.type(nothing);
   await Bun.sleep(500);
+  expect(await one.size()).toBe("100x40");
+  // nor when it wants no size any more, and the program is told all the same
+  two.type("printf '\\033[?1004hon%s' ce; exec cat -v\r");
+  await one.shows("once");
+  one.type("\x1b[I");
+  await one.shows("^[[I");
+  one.say({ type: "own" });
+  await until(() => one.size(), (size) => size === "100x40");
+  one.type("\x1b[O");
+  await one.shows("^[[I^[[O");
+  await Bun.sleep(300);
   expect(await one.size()).toBe("100x40");
   one.leave();
   two.leave();

@@ -10,6 +10,8 @@ const EXITED = /"reason":"(?:exited|killed)"/;
  * left to read for so long gets the screen as it is then in their place, with fewer of the lines above it.
  */
 const BEHIND = AHEAD / 2, BEHIND_MS = 1_000, FEWER_LINES = 1_000;
+/** What waited in herdr-core comes so soon after there is room for it again. */
+const AT_ONCE_MS = 200;
 
 function sizeOf({ columns, rows }: Grid): Buffer {
   const size = Buffer.alloc(4);
@@ -26,11 +28,12 @@ function sizeOf({ columns, rows }: Grid): Buffer {
 export function coreTerminal(socket: string, terminal: string, now: Grid, wanted: Grid | null): Terminal {
   const frames = new Frames(socket);
   let hand: Promise<Channel> | undefined, display: object | undefined;
-  const typing = (): Promise<Channel> => {
+  /** `leaves`: whose screen it is does not type there, and so takes the size from nobody. */
+  const typing = (leaves = false): Promise<Channel> => {
     const { columns: cols, rows } = wanted ?? now;
     if (hand) return hand;
     // what is printed goes to the observers; here it is only let go by
-    const mine = hand = frames.attach({ terminal, cols, rows, ...display && { display } }, (kind, payload, channel) => {
+    const mine = hand = frames.attach({ terminal, cols, rows, resumed: leaves, ...display && { display } }, (kind, payload, channel) => {
       if (kind === DATA) channel.credit(payload.length);
       if (kind === CLOSE) lost();
     });
@@ -45,9 +48,7 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
   let typed: Promise<unknown> = Promise.resolve();
   const type = async (bytes: Uint8Array): Promise<void> => {
     const focus = focusOf(bytes);
-    // whoever's screen loses the focus leaves the size to who types elsewhere
-    if (focus === false && !hand) return;
-    const channel = await typing();
+    const channel = await typing(focus === false);
     if (focus !== false) channel.send(RESIZE, sizeOf(wanted ?? now));
     if (focus === null) channel.send(DATA, bytes);
     else channel.send(FOCUS, new Uint8Array([Number(focus)]));
@@ -62,7 +63,9 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
 
   const terminalOf: Terminal = {
     look(reader: Reader, history): Look {
-      let left = false, painting = false, tail = "", behind = 0;
+      let left = false, painting = false, tail = "";
+      /** Since when it has so much left to read, and when it last had less. */
+      let behind = 0, caught = 0;
       /** What it has not read, and how much of that came over an attachment that is no more. */
       let unread = 0, old = 0;
       /** What it reads, until `next` begins to show the screen: that is refused where the program is over, and then the rest is still read here. */
@@ -84,7 +87,11 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
           painting = !PAINTED.test(seen);
           tail = seen.slice(-8);
           if (!painting) reader.shown();
-        } else if (!next && !old && unread >= BEHIND && Date.now() - (behind ||= Date.now()) > BEHIND_MS) {
+        } else if (!next && !old && unread >= BEHIND) {
+          // one that says only now and then what it has read is still behind when as much more waited for that
+          if (caught && Date.now() - caught > AT_ONCE_MS) behind = 0;
+          caught = 0;
+          if (Date.now() - (behind ||= Date.now()) < BEHIND_MS) return;
           behind = 0;
           next = attach(Math.min(history, FEWER_LINES));
         }
@@ -107,10 +114,9 @@ export function coreTerminal(socket: string, terminal: string, now: Grid, wanted
       return {
         read(bytes) {
           const before = Math.min(old, bytes);
-          // one that says only now and then what it has read is still behind when as much more comes after that
-          const late = unread >= BEHIND && behind > 0 && Date.now() - behind > BEHIND_MS;
+          const far = unread >= BEHIND;
           unread -= bytes;
-          if (unread < BEHIND && !late) behind = 0;
+          if (far && unread < BEHIND) caught = Date.now();
           old -= before;
           if (bytes > before) void attached.then((channel) => channel.credit(bytes - before), () => {});
         },

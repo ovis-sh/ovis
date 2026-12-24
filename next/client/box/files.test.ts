@@ -1,0 +1,33 @@
+import { afterEach, expect, it, spyOn } from "bun:test";
+import type { PcView } from "../pc.ts";
+import { addressOf, folderOf, linkToFile, nameOf, placed, read } from "./files.ts";
+
+const asked = spyOn(globalThis, "fetch");
+afterEach(() => { asked.mockReset(); });
+
+it("tells a file from the line in it", () => {
+  expect(["a/b.ts:12", "a/b.ts:12:5", "a/b.ts#L12-L20", "C:\\a\\b.ts", "a/12"].map(placed)).toEqual([
+    { path: "a/b.ts", line: 12 }, { path: "a/b.ts", line: 12 }, { path: "a/b.ts", line: 12 }, { path: "C:\\a\\b.ts", line: null }, { path: "a/12", line: null },
+  ]);
+});
+
+it("tells the folder of a file, also of one that stands at the root", () => {
+  expect(["/README.md", "/a/b.ts", "a.ts", "C:\\a.ts", "C:\\x\\a.ts"].map(folderOf)).toEqual(["/", "/a", "", "C:", "C:\\x"]);
+});
+
+it("shows the chat whatever a file in it is called", () => {
+  const pc = { address: "" } as PcView;
+  expect(addressOf(pc, "p", "a/bad\uD800.ts")).toBe(`/next/pane/p/file/${encodeURIComponent("a/bad\uFFFD.ts")}`);
+  expect(placed(decodeURIComponent(linkToFile(pc, "p", "report:12").split("/").at(-1)!)).path).toBe("report:12");
+  expect(nameOf(`${"/".repeat(100_000)}a.ts`)).toBe("a.ts");
+});
+
+it("lets nobody edit a text whose lines end in more than one way, as saving it would change them all, and keeps the mark at its start", async () => {
+  const opened = async (text: string) => {
+    asked.mockResolvedValueOnce(new Response(text, { headers: { "content-type": "text/plain; charset=utf-8", etag: '"1"', allow: "GET, PUT" } }));
+    return read("", "p", "a.txt");
+  };
+  expect(await opened("\ufeffone\r\ntwo\r\n")).toEqual({ kind: "text", text: "\ufeffone\ntwo\n", tag: '"1"', ends: "\r\n", editable: true });
+  expect(await opened("one\r\ntwo\n")).toMatchObject({ editable: false });
+  expect(await opened("one\rtwo")).toMatchObject({ editable: false });
+});

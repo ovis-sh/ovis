@@ -19,12 +19,16 @@ it.skipIf(process.platform === "win32")("asks once for all branches of a reposit
   writeFileSync(gh, `#!/bin/sh\necho "$@" >> '${log}'\ncat <<'END'\n${JSON.stringify(answer)}\nEND\n`);
   chmodSync(gh, 0o755);
   const pulls = new Pulls([gh]), all = [workspace("a", "r", "feat/a"), workspace("b", "r", 'od"d'), workspace("c", "r", "main"), workspace("d", "r"), { ...workspace("e", "r"), repo: undefined }];
-  const told = async (): Promise<unknown[]> => { pulls.place(all); await Bun.sleep(300); return pulls.place(all).map((one) => one.pull && [one.pull.number, one.pull.state]); };
-  expect(await told()).toEqual([[2, "failing"], [4, "draft"], undefined, undefined, undefined]);
-  await told();
-  expect(readFileSync(log, "utf8").trim().split("\n")).toHaveLength(1);
-  expect(readFileSync(log, "utf8")).toContain('b1:pullRequests(headRefName:"od\\"d",last:5)');
+  const told = (): unknown[] => pulls.place(all).map((one) => one.pull && [one.pull.number, one.pull.state]), asked = (): string[] => readFileSync(log, "utf8").trim().split("\n");
+  const until = async (is: () => boolean): Promise<void> => { while (!is()) await Bun.sleep(20); };
+  // it asks for the list again and again, and `gh` only once
+  await until(() => told()[0] !== undefined);
+  expect(told()).toEqual([[2, "failing"], [4, "draft"], undefined, undefined, undefined]);
+  expect(asked()).toHaveLength(1);
+  expect(asked()[0]).toContain('b1:pullRequests(headRefName:"od\\"d",last:5)');
   now.mockImplementation(() => real() + 61_000);
-  await told();
-  expect(readFileSync(log, "utf8").trim().split("\n")).toHaveLength(2);
+  told();
+  await until(() => asked().length > 1);
+  told();
+  expect(asked()).toHaveLength(2);
 });
