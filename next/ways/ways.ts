@@ -756,7 +756,7 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await gone(note(page));
   } },
 
-  "a note goes away when its question is answered elsewhere, and the next one comes": { async walk({ page, pc, pcs, open }) {
+  "a note goes away when its question is answered elsewhere or its pane is muted, and the next one comes": { async walk({ page, pc, pcs, open }) {
     await elsewhere(page, open);
     asks(pc, "refund");
     await see(note(page).getByText("환불 단추 만들기"));
@@ -766,6 +766,10 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     pc.gone("question:refund?");
     await see(note(page).getByText("--retry 옵션"));
     pcs.get("mini")!.gone("question:flag?");
+    await gone(note(page));
+    asks(pc, "refund", { id: "q3" });
+    await see(note(page));
+    pc.change("refund", { quiet: true });
     await gone(note(page));
   } },
 

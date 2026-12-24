@@ -91,12 +91,13 @@ function One({ item: { key, address, pane, question }, sent, news, outbox, place
  * place: all of it, its one line, or nothing. `whole`: every word of what is asked can be seen, also by somebody who has not drawn the page larger than the screen.
  */
 function useFit(place: RefObject<HTMLElement | null>, box: RefObject<HTMLElement | null>, words: RefObject<HTMLElement | null>, content: string | null, said: string | null | undefined): { form: "all" | "line" | null; whole: boolean } {
-  const [room, setRoom] = useState(Infinity), [size, setSize] = useState({ of: "", said, height: 0, whole: false });
-  const of = `${window.innerWidth} ${content}`, known = size.of === of;
+  const [room, setRoom] = useState(Infinity), [width, setWidth] = useState(0), [size, setSize] = useState({ of: "", said, height: 0, whole: false });
+  const of = `${width} ${content}`, known = size.of === of;
   useLayoutEffect(() => {
     // a note that comes with its place is there before React names that
     const top = place.current ?? box.current!.parentElement!, screen = top.parentElement!, view = window.visualViewport, floors = [...screen.querySelectorAll(".card, .composer")];
     const measure = (): void => {
+      setWidth(top.clientWidth);
       setRoom(Math.min(screen.getBoundingClientRect().bottom, ...floors.map((floor) => floor.getBoundingClientRect().top)) - top.getBoundingClientRect().top);
       if (!box.current || !words.current) return;
       const next = { of, said, height: box.current.offsetHeight, whole: words.current.offsetHeight <= words.current.parentElement!.clientHeight && (view?.scale ?? 1) < 1.01 };

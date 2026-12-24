@@ -106,6 +106,8 @@ export class News {
     if (view.connection !== "live") return item;
     const pane = paneOf(view, item.pane.id), question = pane && questionIn(view, pane.id);
     if (!pane || (item.question ? question?.id !== item.question.id : restOf(pane) !== restOf(item.pane))) return sent ? item : null;
+    // muted meanwhile, or readable only now and of a kind they do not want to hear of
+    if (!sent && (pane.quiet || (item.question && question && !wantsQuestion(question)))) return null;
     return pane === item.pane && question === item.question ? item : { ...item, pane, question: item.question && question };
   }
 
