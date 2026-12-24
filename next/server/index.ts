@@ -1,9 +1,12 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { AlertDevice, type AlertKey, Answer, type Chat, type Commands, type Detail, type Event, type Failure, Message, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
+import { AlertDevice, type AlertKey, Answer, type Changes, type Chat, type Commands, type Detail, type Event, type Failure, Message, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
+import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts } from "./alerts.ts";
 import { Chats } from "./chats.ts";
+import { Files, MOST_EDITED, Refused, revoked } from "./files.ts";
+import { Limits } from "./limits.ts";
 import { List } from "./list.ts";
 import { type Access, Push } from "./push.ts";
 import { Questions } from "./questions.ts";
@@ -21,9 +24,13 @@ export interface Next {
   fetch(request: Request, until?: Until, owner?: string | null): Promise<Response | null>;
 }
 
-/** What the host knows of the people and the devices, for the alerts that go to them. */
+/** What the host knows that next/ does not. Without it no allowance is read and nobody is alerted. */
 export interface Host {
-  /** What this owner may do now. */
+  /** The ids of accounts whose allowance is not to be read, null for all. */
+  hidden(): ReadonlySet<string> | null;
+  /** Folders with the host's records, beside its own one: nobody reaches into them. */
+  kept: readonly string[];
+  /** What the owner of a device may do now. */
   access(owner: string | null): Access;
   /** Nobody wants to hear of this pane. */
   muted(pane: string): boolean;
@@ -35,13 +42,27 @@ const failure = (status: number, code: string, message: string): Response =>
 /** So long after a device said that somebody uses Ovis there, nothing calls. It says so again every 30 seconds. */
 const HERE_MS = 45_000;
 
-const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|commands)|chat(?:\/([^/]+))?)$/;
+/** Why a file was not given, not written or not compared. */
+function refusal(error: unknown): Response {
+  if (error instanceof Refused) {
+    const answer = failure(error.status, error.code, error.message);
+    if (error.tag) answer.headers.set("etag", error.tag);
+    return answer;
+  }
+  const { code } = error as NodeJS.ErrnoException;
+  if (code === "ENOENT" || code === "ENOTDIR") return failure(404, "not_found", "There is no such file");
+  if (code === "EACCES" || code === "EPERM" || code === "EROFS") return failure(403, "not_allowed", "This PC does not allow it");
+  return failure(500, "failed", "This could not be read or written");
+}
+
+const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|commands|changes)|chat(?:\/([^/]+))?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
  * `folder` is where it keeps what must outlive it; without one nothing does. Alerts need it and the `host`.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), host ? (pane) => host.muted(pane) : undefined)): Next {
+export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.hidden()) : null, host ? (pane) => host.muted(pane) : undefined)): Next {
+  const files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
   const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")));
   /** What types: each checks its body, and answers with a receipt. */
   const acts: Record<string, (pane: string, body: unknown, access: AbortSignal) => Promise<Receipt> | null> = {
@@ -58,6 +79,41 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (text !== null) return Response.json({ text } satisfies Detail);
     } catch { /* no such pane, or a place that is none */ }
     return failure(404, "not_found", entry ? "This entry is not in the pane's conversation" : `There is no chat of ${pane}`);
+  }
+
+  /** A file or a folder of this PC. */
+  async function file(request: Request, asked: URLSearchParams, until: Until | undefined): Promise<Response> {
+    // another page, also one of another port of this PC, must not even draw a file it cannot read
+    if (!["same-origin", "none", null].includes(request.headers.get("sec-fetch-site"))) return failure(403, "cross_site", "Only Ovis itself reads files here");
+    const path = asked.get("path") ?? "", pane = asked.get("pane"), access = new AbortController(), done = until?.(() => access.abort());
+    try {
+      const folder = pane === null ? "" : (await runtime.running(pane)).folder;
+      if (request.method === "GET") {
+        const answer = await files.read(path, folder, { range: request.headers.get("range"), download: asked.has("download"), until });
+        if (!access.signal.aborted) return answer;
+        await answer.body?.cancel();
+        throw revoked();
+      }
+      const tag = request.headers.get("if-match");
+      if (!tag) return failure(428, "no_tag", "Say with If-Match which text this one follows");
+      const parts: Uint8Array[] = [];
+      let size = 0;
+      for await (const part of request.body ?? []) {
+        size += part.length;
+        if (size > MOST_EDITED) return failure(413, "too_large", "This text is too long to edit here");
+        parts.push(part);
+      }
+      return new Response(null, { status: 204, headers: { etag: await files.write(path, folder, tag, Buffer.concat(parts), access.signal) } });
+    } catch (error) { return refusal(error); } finally { done?.(); }
+  }
+
+  /** What changed in the pane's repository, or in one file of it. */
+  async function changed(pane: string, asked: URLSearchParams): Promise<Response> {
+    try {
+      const { folder } = await runtime.running(pane), path = asked.get("path");
+      if (path === null) return Response.json(await changes(folder, asked.get("of") === "branch", files) satisfies Changes, { headers: { "cache-control": "no-store" } });
+      return new Response(await patch(folder, asked.get("from") ?? "", path, asked.get("was"), files), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+    } catch (error) { return refusal(error); }
   }
 
   async function commands(pane: string): Promise<Response> {
@@ -89,6 +145,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (!pathname.startsWith("/v1/")) return null;
       const use = (method: string): Response | null => request.method === method ? null : failure(405, "method_not_allowed", `Use ${method}`);
       if (pathname === "/v1/events") return use("GET") ?? events(list, until);
+      if (pathname === "/v1/files") return (request.method === "PUT" ? null : use("GET")) ?? file(request, searchParams, until);
       if (pathname === "/v1/alerts") return alert(request, searchParams.get("endpoint"), owner);
       if (pathname === "/v1/here") {
         const refused = use("POST");
@@ -98,6 +155,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       const [found, id, what, entry] = PANE.exec(pathname) ?? [];
       if (!found) return failure(404, "not_found", `There is no ${pathname}`);
       const pane = decodeURIComponent(id!);
+      if (what === "changes") return use("GET") ?? changed(pane, searchParams);
       if (!what) return use("GET") ?? chat(pane, entry, searchParams);
       if (what === "commands") return use("GET") ?? commands(pane);
       const refused = use("POST");

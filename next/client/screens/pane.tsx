@@ -43,8 +43,8 @@ export function PaneScreen(props: ScreenProps) {
 
   const elsewhere = pcs.flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace)).filter((other) => other.agent && other.status === "blocked" && other !== pane).map((pane) => linkTo(pc, pane.id)));
   const waiting = elsewhere.length + (pane?.agent && pane.status === "blocked" ? 1 : 0);
-  // under the open list nobody sees the question of this pane either
-  const count = covered ? waiting : elsewhere.length;
+  // the open list and the foot of a wide window say it themselves
+  const count = narrow && !covered ? elsewhere.length : 0;
   const workspace = pc && pane && workspacesOf(pc).find(({ panes }) => panes.includes(pane.id));
   const strip = pc && pane && workspace && <Strip pc={pc} workspace={workspace} pane={pane} face={shown} read={read} />;
   const more = pane && <More label={t.more} head={pane.folder} trigger={<><Ellipsis size={18} />{count > 0 && <b className="absolute top-0.5 right-0.5 min-w-4 rounded-full bg-blocked px-1 text-center text-xs/4 font-semibold text-bg">{count}</b>}</>}

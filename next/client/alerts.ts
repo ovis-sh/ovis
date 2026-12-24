@@ -11,12 +11,26 @@ export const canAlert = (): boolean => "Notification" in window && "PushManager"
 /** Only Chrome and what is built from it, on Android and on a PC, may show less after a push than before. */
 const TAKES_BACK = "userAgentData" in navigator;
 
+/** What the PC was told, for the worker: a browser may give the device a new address while no page is open. */
+const DEVICE = "ovis-next-alerts";
+const READY_MS = 10_000;
+
 const where = (endpoint = ""): string => `/v1/alerts${endpoint && `?endpoint=${encodeURIComponent(endpoint)}`}`;
+
+let turning: Promise<unknown> = Promise.resolve();
+/** One after the other: two at once would subscribe twice, and the PC would call an address that nobody hears. */
+const inTurn = <T>(turn: () => Promise<T>): Promise<T> => { const turned = turning.then(turn); turning = turned.catch(() => {}); return turned; };
 
 /** Asks the browser and tells the PC; false where the person or the browser says no. Also at each start, as both may have forgotten it. */
 export async function turnOn(): Promise<boolean> {
-  if (!canAlert() || await Notification.requestPermission() !== "granted") return false;
-  const [{ pushManager }, answer] = await Promise.all([navigator.serviceWorker.ready, fetch(where())]);
+  // before any wait: Safari and Firefox ask only on a press
+  return canAlert() && await Notification.requestPermission() === "granted" && inTurn(subscribe);
+}
+
+async function subscribe(): Promise<boolean> {
+  // one that is not allowed or never gets ready would leave the button without a word
+  const late = new Promise<never>((_, reject) => { setTimeout(() => reject(new Error("The service worker is not ready")), READY_MS); });
+  const [{ pushManager }, answer] = await Promise.all([Promise.race([navigator.serviceWorker.ready, late]), fetch(where())]);
   if (!answer.ok) throw new Error(`The PC has no alerts: ${answer.status}`);
   const { key } = await answer.json() as AlertKey;
   let subscription = await pushManager.getSubscription();
@@ -27,7 +41,11 @@ export async function turnOn(): Promise<boolean> {
     const { endpoint, keys } = subscription.toJSON();
     const device = { endpoint: endpoint!, keys: { p256dh: keys!["p256dh"]!, auth: keys!["auth"]! }, language, wishes: settings.alerts, ...TAKES_BACK ? { over: true } : {} } satisfies AlertDevice;
     const { ok, status } = await fetch(where(), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(device) });
-    if (ok) { remember(ON, "on"); return true; }
+    if (ok) {
+      remember(ON, "on");
+      await (await caches.open(DEVICE)).put(where(), new Response(JSON.stringify(device)));
+      return true;
+    }
     if (status !== 410) throw new Error(`The PC did not take this device: ${status}`);
     await subscription.unsubscribe();
     subscription = null;
@@ -35,25 +53,38 @@ export async function turnOn(): Promise<boolean> {
   return false;
 }
 
-export async function turnOff(): Promise<void> {
+export const turnOff = (): Promise<void> => inTurn(async () => {
   remember(ON, "off");
-  const subscription = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+  await caches.delete(DEVICE);
+  const subscription = await (await navigator.serviceWorker.getRegistration("/next/"))?.pushManager.getSubscription();
   if (!subscription) return;
   // a PC that is off finds the address gone when it uses it next
   await Promise.all([subscription.unsubscribe(), fetch(where(subscription.endpoint), { method: "DELETE" }).catch(() => {})]);
-}
+});
 
 const text = (key: ArrayBuffer | null): string => btoa(String.fromCharCode(...new Uint8Array(key ?? new ArrayBuffer(0)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
-const HERE_MS = 30_000;
+/** So long after the last touch or key somebody still counts as here, as in the old client; the PC is told again so often. */
+const USED_MS = 2 * 60_000, HERE_MS = 30_000;
 /** Tells the PC while somebody uses this page: alerts wait meanwhile, on every device. */
 export function tellHere(): void {
-  let told = 0;
-  const used = (): void => {
-    if (document.hidden || !document.hasFocus() || Date.now() - told < HERE_MS) return;
-    told = Date.now();
-    void fetch("/v1/here", { method: "POST" }).catch(() => { told = 0; });
+  let used = Date.now(), told = -Infinity, timer: ReturnType<typeof setTimeout> | undefined;
+  const tell = (): void => {
+    timer = undefined;
+    if (document.hidden || !document.hasFocus() || Date.now() - used > USED_MS) return;
+    const wait = told + HERE_MS - Date.now();
+    if (wait <= 0) {
+      told = Date.now();
+      void fetch("/v1/here", { method: "POST" }).catch(() => {});
+    }
+    timer = setTimeout(tell, wait > 0 ? wait : HERE_MS);
   };
-  for (const use of ["keydown", "pointerdown", "wheel"]) window.addEventListener(use, used, { capture: true, passive: true });
-  used();
+  const use = (event: Event): void => {
+    // a page that moves under a pointer that lies still says so too
+    if (event instanceof PointerEvent && event.type === "pointermove" && !event.movementX && !event.movementY) return;
+    used = Date.now();
+    if (timer === undefined) tell();
+  };
+  for (const kind of ["keydown", "pointerdown", "pointermove", "wheel"]) window.addEventListener(kind, use, { capture: true, passive: true });
+  tell();
 }

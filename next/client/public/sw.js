@@ -77,7 +77,17 @@ self.addEventListener("notificationclick", (event) => {
   event.waitUntil(option ? answer(data, option) : open(data));
 });
 
-const windows = async () => (await self.clients.matchAll({ type: "window", includeUncontrolled: true })).filter(({ url }) => new URL(url).pathname.startsWith(PAGE));
+/** The browser gave this device a new address, perhaps while no page is open: the PC is told as the page told it (next/client/alerts.ts). */
+self.addEventListener("pushsubscriptionchange", (event) => { event.waitUntil(moved(event)); });
+async function moved({ newSubscription }) {
+  const told = await (await caches.open("ovis-next-alerts")).match("/v1/alerts");
+  if (!told) return;
+  const { key } = await (await fetch("/v1/alerts")).json();
+  const { endpoint, keys } = (newSubscription ?? await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key })).toJSON();
+  await fetch("/v1/alerts", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...await told.json(), endpoint, keys }) });
+}
+
+const windows = async () => (await self.clients.matchAll({ type: "window", includeUncontrolled: true })).filter(({ url }) => `${new URL(url).pathname}/`.startsWith(PAGE));
 const watched = async () => (await windows()).some(({ visibilityState }) => visibilityState === "visible");
 
 async function call(alert) {

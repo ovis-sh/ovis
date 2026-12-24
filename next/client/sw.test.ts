@@ -7,16 +7,17 @@ interface Shown { title: string; body: string; tag: string; silent: boolean; act
 type Handler = (event: object) => void;
 
 /** The worker in a browser that shows what it is told, as Chrome does: one alert for each tag. */
-let shown: Shown[], handlers: Record<string, Handler>, pages: { url: string; visibilityState: string; focused: boolean; heard: unknown[]; postMessage(said: unknown): void; focus(): Promise<void> }[], opened: string[], asked: { path: string; body: Record<string, unknown> }[], answer: () => Response;
+let shown: Shown[], handlers: Record<string, Handler>, pages: { url: string; visibilityState: string; focused: boolean; heard: unknown[]; postMessage(said: unknown): void; focus(): Promise<void> }[], opened: string[], asked: { path: string; body: Record<string, unknown> }[], answer: () => Response, told: object | null;
 const source = await Bun.file(join(import.meta.dir, "public/sw.js")).text();
 
 beforeEach(() => {
-  [shown, handlers, pages, opened, asked, answer] = [[], {}, [], [], [], () => Response.json({ request: "r", result: "delivered" })];
+  [shown, handlers, pages, opened, asked, told, answer] = [[], {}, [], [], [], null, () => Response.json({ request: "r", result: "delivered" })];
   const standing = (): Shown[] => shown.filter(({ closed }) => !closed);
   const self = {
     addEventListener: (name: string, handler: Handler) => { handlers[name] = handler; },
     clients: { matchAll: async () => pages, openWindow: async (url: string) => { opened.push(url); } },
     registration: {
+      pushManager: { subscribe: async ({ applicationServerKey }: { applicationServerKey: string }) => ({ toJSON: () => ({ endpoint: "https://push/new", keys: { auth: `for ${applicationServerKey}` } }) }) },
       getNotifications: async ({ tag }: { tag?: string } = {}) => standing().filter((one) => tag === undefined || one.tag === tag),
       showNotification: async (title: string, options: Omit<Shown, "title">) => {
         for (const old of standing()) if (old.tag === options.tag) old.closed = true;
@@ -24,8 +25,8 @@ beforeEach(() => {
       },
     },
   };
-  const ask = async (path: string, { body }: { body: string }): Promise<Response> => { asked.push({ path, body: JSON.parse(body) as Record<string, unknown> }); return answer(); };
-  runInNewContext(source, { self, URL, crypto, caches: { open: async () => ({}) }, location: { origin: "https://pc" }, fetch: ask, setTimeout: (go: () => void) => setTimeout(go, 0) });
+  const ask = async (path: string, { body }: { body: string } = { body: "null" }): Promise<Response> => { asked.push({ path, body: JSON.parse(body) as Record<string, unknown> }); return answer(); };
+  runInNewContext(source, { self, URL, crypto, caches: { open: async () => ({ match: async () => told && Response.json(told) }) }, location: { origin: "https://pc" }, fetch: ask, setTimeout: (go: () => void) => setTimeout(go, 0) });
 });
 
 const happen = async (name: string, event: object): Promise<void> => { let done: unknown; handlers[name]!({ ...event, waitUntil: (work: unknown) => { done = work; } }); await done; };
@@ -73,8 +74,17 @@ it("opens the pane in the window that is there, and never in one of today's Ovis
   await push(call("a", "1"));
   await tap(0);
   expect(opened).toEqual(["/next/pane/a"]);
-  pages.push(page("https://pc/next/"));
+  pages.push(page("https://pc/next"));
   await push(call("a", "2"));
   await tap(1);
   expect([opened.length, pages[0]!.heard.length, pages[1]!.heard[0]]).toEqual([1, 0, { open: "/next/pane/a" }]);
+});
+
+it("tells the PC the new address a browser gave this device, with the wishes it had, and nothing where alerts are off", async () => {
+  answer = () => Response.json({ key: "k" });
+  await happen("pushsubscriptionchange", {});
+  expect(asked).toEqual([]);
+  told = { endpoint: "https://push/old", keys: { auth: "old" }, language: "ko" };
+  await happen("pushsubscriptionchange", {});
+  expect(asked.at(-1)).toEqual({ path: "/v1/alerts", body: { endpoint: "https://push/new", keys: { auth: "for k" }, language: "ko" } });
 });

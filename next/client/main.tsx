@@ -2,6 +2,7 @@ import { type ComponentType, type ReactNode, StrictMode, useEffect, useState, us
 import { createRoot } from "react-dom/client";
 import type { Pane } from "../protocol/v1.ts";
 import { alertsOn, tellHere, turnOn } from "./alerts.ts";
+import { Beside } from "./beside.tsx";
 import { Drafts } from "./drafts.ts";
 import { keptUnder } from "./kept.ts";
 import { later } from "./later.ts";
@@ -14,6 +15,7 @@ import { List } from "./screens/list.tsx";
 import { PaneScreen } from "./screens/pane.tsx";
 import { followTheme, recall, remember } from "./settings.ts";
 import { language, t } from "./words.ts";
+import { view } from "./workspaces.ts";
 import "./style.css";
 
 /** What every screen is given: the PCs as they are known now, what its path names (`/pane/:pane` gives `pane`), and what this device keeps. */
@@ -79,11 +81,13 @@ function App({ all, outbox, drafts, read }: { all: Pcs } & Pick<ScreenProps, "ou
   // a pane opened by its address comes first; the list behind it is made ready once it stands
   const [ready, setReady] = useState(false);
   useEffect(() => { const timer = setTimeout(() => setReady(true), 1_000); return () => clearTimeout(timer); }, []);
-  const list = <List {...given} chosen={at["pane"] === undefined ? undefined : `${at["pc"] === undefined ? "" : `/pc/${encodeURIComponent(at["pc"])}`}|${at["pane"]}`} />;
+  const chosen = at["pane"] === undefined ? undefined : `${at["pc"] === undefined ? "" : `/pc/${encodeURIComponent(at["pc"])}`}|${at["pane"]}`;
+  useEffect(() => { if (here && chosen !== undefined) view(chosen); });
+  const list = <List {...given} chosen={chosen} />;
   const screen = shown ? <shown.Screen {...given} /> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim">{t.pick}</p></main>;
   if (narrow) return <>{shown ? screen : <header className="flex h-[calc(3.25rem+env(safe-area-inset-top,0px))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
     {(ready || !here) && <Over open={!here} onClose={() => { if (shown) go(`/next${shown.path}`); }}>{list}</Over>}</>;
-  return <div className="grid h-full grid-cols-[20rem_minmax(0,1fr)] grid-rows-[minmax(0,1fr)]">{list}{screen}</div>;
+  return <Beside {...{ pcs, read, chosen, list }}>{screen}</Beside>;
 }
 
 const focus = (box: HTMLElement | null): void => box?.focus();
@@ -116,6 +120,8 @@ async function start(): Promise<void> {
   document.documentElement.lang = language;
   followTheme();
   followKeyboard();
+  // somebody tapped an alert, which may be while this still starts
+  navigator.serviceWorker?.addEventListener("message", ({ data }: MessageEvent<{ open?: string }>) => { if (data.open?.startsWith("/next/")) go(data.open); });
   const [before, outbox, drafts, read] = await Promise.all([keptUnder<PcKept>("pc:"), Outbox.open(), Drafts.open(), ReadMarks.open()]);
   const all = new Pcs(before);
 
@@ -135,8 +141,6 @@ async function start(): Promise<void> {
 
   tellHere();
   if (alertsOn()) void turnOn().catch((error: unknown) => { console.warn(error); });
-  // somebody tapped an alert
-  navigator.serviceWorker?.addEventListener("message", ({ data }: MessageEvent<{ open?: string }>) => { if (data.open?.startsWith("/next/")) go(data.open); });
 
   createRoot(document.getElementById("root")!).render(<StrictMode><App all={all} outbox={outbox} drafts={drafts} read={read} /></StrictMode>);
 }
