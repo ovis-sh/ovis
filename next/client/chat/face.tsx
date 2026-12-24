@@ -21,7 +21,7 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered }: FaceP
   const { address } = pc, draftKey = `${address}|${pane.id}`;
   const reader = useMemo(() => new ChatReader(address, pane.id), [address, pane.id]);
   const seen = !behind && !covered;
-  useEffect(() => seen ? look(pc.id, pane.id, reader.hear) : undefined, [pc.id, pane.id, reader, seen]);
+  useEffect(() => seen ? look(address, pane.id, reader.hear) : undefined, [address, pane.id, reader, seen]);
   const all = useSyncExternalStore(outbox.subscribe, outbox.items);
   const sent = useMemo(() => all.filter((item) => item.address === address && item.pane === pane.id), [all, address, pane.id]);
   const asks = questionIn(pc, pane.id), model = useModel(address, pane, reader, asks?.id);

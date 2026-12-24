@@ -1,6 +1,6 @@
 import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
-import type { Limit, Pane, Pc, Question } from "../protocol/v1.ts";
+import type { Limit, Pane, Pc, Question, Shape } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
 import type { ScriptedPc } from "./server.ts";
 import { push, talk } from "./shop.ts";
@@ -1096,6 +1096,27 @@ export const WAYS: Ways = {
     ok(Math.abs(after - before) <= 2, `${before}, and with the older ones ${after}`);
   } },
 
+  "what is read in a chat stays where it is when the pane above it goes": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab");
+    const tab = (shape: Shape) => ({ kind: "tab" as const, id: "pay-tab", name: "Both", shape, alone: null });
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["export", "pay", "retry"], tabs: ["pay-tab", "retry-tab"] }, tab({ split: "down", share: 0.5, first: { pane: "export" }, second: { pane: "pay" } }));
+    pc.chats.set("pay", talk(...Array.from({ length: 90 }, (_, i) => ({ type: "text" as const, text: `Line ${i}.` }))));
+    await open("/next/pane/pay/chat");
+    await see(page.getByText("Line 89."));
+    const line = page.getByText("Line 60.");
+    await line.evaluate((line) => line.scrollIntoView());
+    await rest(line);
+    pc.put(tab({ pane: "pay" }));
+    await gone(page.getByRole("region", { name: "내보내기 버튼", exact: true }));
+    // with more room above, WebKit keeps the first row on the screen in its place and the others keep the last one
+    const before = await rest(line);
+    ok(await inView(line));
+    pc.say("pay", { type: "text", id: "new", at: Date.now(), text: "News\n\nand more\n\nand more" });
+    await page.getByText("News").waitFor({ state: "attached" });
+    const after = await rest(line);
+    ok(Math.abs(after - before) <= 2, `${before}, and after the news ${after}`);
+  } },
+
   "the chat follows the terminal to another conversation": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();
@@ -1369,7 +1390,7 @@ export const WAYS: Ways = {
       globalThis.ovisWay = {
         home: "/next/app/#", served: false, fetch: handed, openSocket: () => { throw new Error("none here"); },
         address: async (url, over) => { if (told.push("address " + url) === 1) throw new Error("no way just now"); const made = URL.createObjectURL(await (await handed(url)).blob()); over.addEventListener("abort", () => URL.revokeObjectURL(made)); return made; },
-        openAlone: (url) => { told.push("alone " + url); }, download: (url) => { told.push("download " + url); }, today: (pc = "", pane = "") => "/today" + pc + "/" + pane,
+        openAlone: (url) => { told.push("alone " + url); }, download: async (url) => { told.push("download " + url); return null; }, today: (pc = "", pane = "") => "/today" + pc + "/" + pane,
       };
     }`);
     pc.files.set("/home/me/shop/logo.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"/>');
@@ -1405,7 +1426,84 @@ export const WAYS: Ways = {
     await page.getByRole("link", { name: "Back" }).tap();
     await see(page.getByRole("link", { name: "README.md" }));
     // what panes and files are called stays behind the hash
-    deepEqual([past, asked.filter((path) => /pane|\.svg/.test(path) && !path.includes("/v1/"))], [[], []]);
+    deepEqual([past, asked.filter((path) => /pane|\.svg/.test(path) && !/\/v1\/|^\/next\/assets\//.test(path))], [[], []]);
+  } },
+
+  "a device that reaches several PCs by itself shows each once and by the name it has for it, and asks the one that is meant": { async walk({ page, pc, pcs, open }) {
+    const own = pc.entities.get("pc") as Pc;
+    // the page's PC passes on to the Mac mini as well, and alone to the other
+    pc.put({ ...own, server: "s-own", others: [{ id: "mini", name: "맥미니", server: "s-mini" }, { id: "hatch", name: "호스트해치", server: "s-hatch" }] });
+    // what this device does not know of it yet, it says itself
+    const mini = pcs.get("mini")!;
+    mini.put({ ...mini.entities.get("pc") as Pc, server: "s-mini" });
+    await page.addInitScript(`{
+      const list = (mini) => [{ address: "/pc/own", id: null, name: "Desk", server: "s-own" }, { address: "/pc/mini", id: "phone-mini", name: mini }];
+      let now = list("Kitchen"), changed = [];
+      globalThis.rename = (mini) => { now = list(mini); for (const one of changed) one(); };
+      globalThis.ovisWay = {
+        home: "/next/app/#", served: false, page: null, openSocket: () => { throw new Error("none here"); },
+        // the PC of the page is asked at no address, as an Ovis serves it
+        fetch: async (url, init) => sessionStorage.closed && url.startsWith("/pc/mini/") ? new Response("{}", { status: 503 }) : fetch(url.replace(/^\\/pc\\/own/, ""), init),
+        openAlone: () => {}, today: () => "/today", pcs: { list: () => now, follow: (one) => { changed.push(one); } },
+      };
+    }`);
+    await open("/next/app/");
+    const names = (): Promise<string[]> => page.evaluate<string[]>(`["Desk", "Kitchen", "Attic", "맥미니", "호스트해치", "쓰래드리퍼"].filter((name) => [...document.querySelectorAll("button, h2, h3, span")].some((at) => at.childElementCount === 0 && at.textContent.trim() === name))`);
+    await see(page.getByRole("link", { name: /cli-tools/ }));
+    await see(page.getByRole("link", { name: /landing/ }));
+    await until(async () => (await names()).join() === "Desk,Kitchen,호스트해치");
+    equal(await page.getByRole("link", { name: /cli-tools/ }).count(), 1);
+    await page.evaluate("rename('Attic')");
+    await see(page.getByText("Attic", { exact: true }));
+    await page.getByRole("link", { name: /cli-tools/ }).tap();
+    await write(page, "이어서 해줘");
+    await until(() => mini.typed.length === 1);
+    equal(pc.typed.length, 0);
+    // and it alone tells what its agent writes
+    await until(() => mini.seen.join() === "|flag");
+    mini.writes("flag", "From the attic");
+    await see(page.getByText("From the attic"));
+    deepEqual(pc.seen, []);
+    // what was kept of it says later on which PC it is
+    await until(() => page.evaluate<boolean>(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+      const [store] = target.result.objectStoreNames, asked = target.result.transaction(store).objectStore(store).getKey("pc:/pc/mini");
+      asked.onsuccess = () => { target.result.close(); done(asked.result !== undefined); };
+    }; })`));
+    // its own way is gone. The list shows it by that all the same, and an address through the page's PC still opens it
+    await page.evaluate("sessionStorage.closed = '1'");
+    pcs.get("mini")!.cut();
+    await open("/next/app/");
+    await see(page.getByText("Kitchen", { exact: true }));
+    await see(page.getByRole("link", { name: /landing/ }));
+    await until(async () => (await names()).join() === "Desk,Kitchen,호스트해치");
+    await open("/next/app/#/pc/own/pc/mini/pane/flag");
+    await write(page, "다른 길로");
+    await until(() => pcs.get("mini")!.typed.length === 2);
+    equal(pc.typed.length, 0);
+  } },
+
+  "on an origin of several PCs, what waits for an agent of one goes to no pane of another that is called the same": { async walk({ page, pc, pcs, open }) {
+    pc.put({ ...pcs.get("hatch")!.entities.get("pane:copy") as Pane, title: "책상의 문구" });
+    await page.addInitScript(`{
+      const list = [{ address: "/pc/own", id: null, name: "Desk" }];
+      globalThis.ovisWay = {
+        home: "/next/app/#", served: false, page: "own", fetch: (url, init) => fetch(url.replace(/^\\/pc\\/own/, ""), init), openSocket: () => { throw new Error("none here"); },
+        openAlone: () => {}, today: () => "/today", pcs: { list: () => list, follow: () => {} },
+      };
+      if (!localStorage.seeded) {
+        localStorage.seeded = "1";
+        for (const [of, comment] of [["copy", "of some page"], ["remote:own:copy", "for the desk"], ["remote:hatch:copy", "for the hatch"]])
+          localStorage["ovis:reply-comments:" + of] = JSON.stringify([{ id: of, quote: "a word", comment }]);
+      }
+    }`);
+    for (const [at, to, said] of [["/pc/own/pc/hatch", pcs.get("hatch")!, "for the hatch"], ["/pc/own", pc, "for the desk"]] as const) {
+      await open("/next/app/");
+      await open(`/next/app/#${at}/pane/copy`);
+      await see(page.getByRole("button", { name: /1 comment / }));
+      await write(page, "이것도");
+      await until(() => to.typed.length === 1);
+      deepEqual(["of some page", "for the desk", "for the hatch"].filter((words) => to.typed[0]!.includes(words)), [said]);
+    }
   } },
 
   "a file the chat names opens beside it on a PC, and on a phone in its place": { async walk({ page, open }) {
@@ -1526,6 +1624,8 @@ export const WAYS: Ways = {
     await page.getByRole("button", { name: "Start", exact: true }).tap();
     await see(page.getByRole("heading", { name: "Codex" }));
     equal(pc.typed.at(-1), JSON.stringify({ do: "new_workspace", folder: "/home/me/shop/src", start: { agent: "codex" } }));
+    // a phone shows the chat of an agent, also of one that the PC did not know yet
+    ok(!page.url().endsWith("/terminal"));
     // a phone's own back leads to where one was, and not to the form that is done with
     await page.goBack();
     equal(new URL(page.url()).pathname, "/next/");
@@ -1546,6 +1646,39 @@ export const WAYS: Ways = {
     await page.getByRole("button", { name: "Close", exact: true }).tap();
     await see(page.getByRole("link", { name: /cli-tools/ }));
     equal(await page.getByRole("link", { name: /checkout-api/ }).count(), 0);
+  } },
+
+  "an agent starts as the settings of today's client say, unless somebody chooses otherwise this once": { async walk({ page, pc, open }) {
+    const folder = "/home/me/notes", begins = async (more: object) => { await until(() => pc.typed.at(-1) === JSON.stringify({ do: "new_workspace", folder, ...more })); };
+    await page.addInitScript(`localStorage.setItem("ovis:settings", '{"claudeLaunchMode":"bypassPermissions","claudeLaunchModel":"opus[1m]","claudeLaunchEffort":"high","codexLaunchMode":"fullAccess"}'); localStorage.setItem("ovis:recent-directories:local", '["${folder}","${folder}/","/tmp/once"]')`);
+    await open("/next/new");
+    await page.getByRole("button", { name: "notes", exact: true }).tap();
+    equal(await page.getByRole("button", { name: "once" }).count(), 0);
+    await see(page.getByText("Starts with opus[1m] · high, as in your settings."));
+    const may = page.getByRole("combobox", { name: "Permissions" }), start = page.getByRole("button", { name: "Start", exact: true });
+    equal(await may.inputValue(), "bypassPermissions");
+    await start.tap();
+    await begins({ start: { agent: "claude", permission: "bypassPermissions", model: "opus[1m]", effort: "high" } });
+
+    await open("/next/new");
+    await page.getByRole("button", { name: "notes", exact: true }).tap();
+    await may.selectOption("Agent default");
+    await page.getByRole("textbox", { name: "Workspace name (optional)" }).fill("Diary");
+    await start.tap();
+    await begins({ name: "Diary", start: { agent: "claude", model: "opus[1m]", effort: "high" } });
+
+    // nothing goes along that this PC does not know of it
+    await open("/next/new");
+    await page.getByRole("button", { name: "notes", exact: true }).tap();
+    await page.getByRole("button", { name: "Codex" }).tap();
+    equal(await may.count(), 0);
+    await start.tap();
+    await begins({ start: { agent: "codex" } });
+
+    // an earlier conversation goes on as it was, whatever the settings say, but for what is chosen on the form
+    await open("/next/new/checkout");
+    const talks = page.getByRole("button", { name: /환불 메일 문구/ }), goesOn = async (more: object) => { await talks.tap(); await until(() => pc.typed.at(-1) === JSON.stringify({ do: "new_tab", workspace: "checkout", folder: "/home/me/shop", start: { agent: "codex", resume: "a2b4", ...more } })); };
+    await goesOn({});
   } },
 
   "new work that nobody answered for is not called a failure, and whoever left it stays where they went": { async walk({ page, pc, open }) {

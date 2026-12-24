@@ -1,17 +1,19 @@
 import { Entity, Event, keyOf, known, type OtherPc, type Pc } from "../protocol/v1.ts";
 import { Stream } from "../protocol/stream.ts";
-import { fetch } from "./way.ts";
-import { hear, READER, streams } from "./writing.ts";
+import { fetch, type Reached } from "./way.ts";
+import { READER, Writings } from "./writing.ts";
 
 /** What the client knows of a PC, and what the list of the PC the page came from says of it. A lost connection leaves `entities` as they were, and `seen` says of when they are. */
 export interface PcView extends Pick<OtherPc, "server" | "way" | "update"> {
-  /** null for the PC the page came from. */
+  /** null for the PC the page belongs to. */
   id: string | null;
   /** Where the PC answers; the empty one is where the page came from. */
   address: string;
+  /** This device reaches it by itself as well, and the list shows it so. */
+  twin?: true;
   /** Before it is known, nothing. */
   name: string;
-  /** `lost`: this device does not reach it. The last three are of another PC: the one the page came from does not reach it, cannot show it as its Ovis is too old, or is not let in there any more. */
+  /** `lost`: this device does not reach it. The last three are mostly of another PC: the one the page came from does not reach it, cannot show it as its Ovis is too old, or is not let in there any more. One this device reaches by itself can be too old as well. */
   connection: "connecting" | "live" | "lost" | "signed_out" | "off" | "update" | "refused";
   /** Lost only just now, which mostly is over before anybody could read of it: nothing is said yet. */
   brief: boolean;
@@ -28,6 +30,9 @@ export interface PcKept { entities: readonly unknown[]; seen: number; watch?: bo
 /** Said by the PC the page came from, and so until it says something else, also while it is not reached itself. */
 export const isSaid = ({ connection }: Pick<PcView, "connection">): boolean => connection === "off" || connection === "update" || connection === "refused";
 
+/** The PC the page came from, whose address is none. */
+const HERE: Reached = { address: "", id: null, name: "" };
+
 /** So long a connection may be gone before a person is told. */
 const BRIEF_MS = 4_000;
 
@@ -42,17 +47,24 @@ export class PcConnection {
   #brief = new Map<string, ReturnType<typeof setTimeout>>();
   #changed = new Set<() => void>();
   readonly #stream: Stream;
+  readonly #writings: Writings;
 
   /** `before` is what was kept of each PC, by its address. */
-  constructor(private readonly address = "", retryMs?: number, private readonly before = new Map<string, PcKept>(), /** The accounts are shown on this device. */ usage = false) {
+  constructor(private of: Reached = HERE, retryMs?: number, private readonly before = new Map<string, PcKept>(), /** The accounts are shown on this device. */ usage = false) {
     this.#place();
-    this.#stream = new Stream((signal) => fetch(`${address}/v1/events?others&reader=${READER}${usage ? "&usage" : ""}`, { signal }), {
+    this.#writings = new Writings(of.address);
+    // of the PCs this device reaches by itself only the first is asked for others: the same ones may stand behind each
+    const asked = [...of.id === null ? ["others"] : [], `reader=${READER}`, ...usage ? ["usage"] : []].join("&");
+    this.#stream = new Stream((signal) => fetch(`${of.address}/v1/events?${asked}`, { signal }), {
       word: () => { for (const view of this.#known.values()) if (view.connection === "live") view.seen = Date.now(); },
-      event: (said) => { this.#hear(said); streams(true); },
+      event: (said) => { this.#hear(said); this.#writings.streams(true); },
       end: (answer) => {
-        streams(false);
+        this.#writings.streams(false);
         const out = answer?.status === 401 || answer?.status === 403;
-        for (const view of [...this.#known.values()]) if (!isSaid(view)) this.#lose(view.address, out ? "signed_out" : "lost");
+        for (const view of [...this.#known.values()]) {
+          if (view.address === of.address && answer?.status === 409) this.#lose(view.address, "update");
+          else if (view.address === of.address || !isSaid(view)) this.#lose(view.address, out ? "signed_out" : "lost");
+        }
       },
     }, retryMs);
   }
@@ -64,11 +76,15 @@ export class PcConnection {
     return () => { this.#changed.delete(changed); };
   };
 
+  /** This device knows it by another name now. */
+  name(of: Reached): void { this.of = of; this.#place(); }
+
   /** For a page that is looked at again. */
   wake(): void { this.#stream.wake(); }
 
   close(): void {
     this.#stream.close();
+    this.#writings.streams(false);
     for (const timer of this.#brief.values()) clearTimeout(timer);
   }
 
@@ -81,16 +97,16 @@ export class PcConnection {
   }
 
   #place(): void {
-    const pc = this.#at(this.address).entities.get("pc") as Pc | undefined;
-    this.#views = [{ id: null, name: pc?.name ?? "", server: pc?.server }, ...pc?.others ?? []].map(({ id, name, server, way, update }: Omit<OtherPc, "id"> & { id: string | null }) => {
-      const address = id === null ? this.address : this.#behind(id), known = this.#at(address);
+    const { id, name, server } = this.of, pc = this.#at(this.of.address).entities.get("pc") as Pc | undefined;
+    this.#views = [{ id, name: name || pc?.name || "", server: server ?? pc?.server }, ...id === null && pc?.others || []].map(({ id, name, server, way, update }: Omit<OtherPc, "id"> & { id: string | null }) => {
+      const address = id === this.of.id ? this.of.address : this.#behind(id!), known = this.#at(address);
       if (known.id === id && known.name === name && known.server === server && known.way === way && known.update === update) return known;
       const now = { ...known, id, name, server, way, update };
       this.#known.set(address, now);
       return now;
     });
   }
-  #behind = (id: string): string => `${this.address}/pc/${encodeURIComponent(id)}`;
+  #behind = (id: string): string => `${this.of.address}/pc/${encodeURIComponent(id)}`;
 
   #show(address: string, view: Partial<PcView>): void {
     this.#known.set(address, { ...this.#at(address), ...view });
@@ -108,8 +124,8 @@ export class PcConnection {
 
   #hear(said: unknown): void {
     const event = Event.safeParse(said);
-    if (!event.success) return hear(said);
-    const { data } = event, address = data.pc === undefined ? this.address : this.#behind(data.pc);
+    if (!event.success) return this.#writings.hear(said);
+    const { data } = event, address = data.pc === undefined ? this.of.address : this.#behind(data.pc);
     if (data.type === "away") return this.#lose(address, data.why);
     const before = this.#at(address).entities, told = byKey(data.type === "all" ? data.entities : data.put), pc = told.get("pc") as Pc | undefined;
     // a runtime that has not answered since its Ovis was started does not say that nothing is open: once it has, all that is there is told

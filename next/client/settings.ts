@@ -1,4 +1,5 @@
 import { recall, remember } from "./remember.ts";
+import { PAGE } from "./way.ts";
 
 /**
  * The settings a person made in the old client, read where it keeps them. Nothing but whether alerts are on is written:
@@ -45,7 +46,7 @@ export const settings = {
   /** What a pane shows that was not looked at yet; null as the device is. */
   opensWith: oneOf("defaultView", ["chat", "terminal"]),
   /** The PCs by their ids, `local` the one the page came from: in the order somebody put them in, and those they do not want to see here. */
-  pcOrder: ids("ovis:pc-order"), hiddenPcs: ids("ovis:hidden-pcs"),
+  pcOrder: ids(`ovis:pc-order${PAGE === null ? "" : `:${PAGE}`}`), hiddenPcs: ids("ovis:hidden-pcs"),
   /** The PCs somebody wants to hear nothing of on this device, each by what it is by itself or, where that was not known, by its name. */
   silentPcs: Array.isArray(heard["pcsOff"]) ? heard["pcsOff"].filter((pc): pc is string => typeof pc === "string") : [],
   enterSends: typeof enter === "boolean" ? enter : all["enterSends"] === false ? false : !touch,
@@ -68,6 +69,16 @@ export const settings = {
   chatFont: font(all["chatFontFamily"]),
   chatWidth: oneOf("chatWidth", ["narrow", "wide", "full"]),
 };
+
+/** How somebody has an agent started: what it may do without asking, its model, and how hard it thinks; "" where they chose nothing. As it is now: they may have changed it beside this page. */
+export function startsWith(agent: string): Record<"permission" | "model" | "effort", string> {
+  const all = fields(saved("ovis:settings")), text = (value: unknown): string => typeof value === "string" ? value : "";
+  // the two that today's client knew first have keys of their own
+  if (agent === "claude" || agent === "codex") return { permission: text(all[`${agent}LaunchMode`]), model: text(all[`${agent}LaunchModel`]), effort: text(all[`${agent}LaunchEffort`]) };
+  const of = (key: string): unknown => { const kept = all[key]; return typeof kept === "object" && kept !== null && Object.hasOwn(kept, agent) ? (kept as Record<string, unknown>)[agent] : undefined; };
+  const own = of("agentModels") as Record<string, unknown> | null | undefined;
+  return { permission: text(of("agentPermissions")), model: text(own?.["model"]), effort: text(own?.["effort"]) };
+}
 
 /** Whether somebody turned the alerts of this device off, in either client and in whichever window. */
 export const alertsOff = (): boolean => fields(saved("ovis:settings"))["alertsOn"] === false;
@@ -93,7 +104,7 @@ const ONE_SIDED: Readonly<Record<string, "dark" | "light">> = { "catppuccin-latt
  */
 function chosen(mode: "dark" | "light"): string {
   const own = mode === "dark" ? "Dark" : "Light", themes = saved("ovis:themes") as Record<string, unknown> | null;
-  const name = themes?.[`${mode}Theme`] ?? all[`${mode}Theme`] ?? (all["theme"] === mode ? undefined : all[`palette${own}`]) ?? all["palette"] ?? (record === null ? "codex" : "amber");
+  const name = themes?.[`${mode}Theme`] ?? all[`${mode}Theme`] ?? (all["theme"] === mode ? undefined : all[`palette${own}`]) ?? all["palette"] ?? (saved("ovis:settings") === null ? "codex" : "amber");
   return typeof name === "string" ? name : "codex";
 }
 
@@ -104,6 +115,8 @@ export function followTheme(): void {
     const mode = settings.theme ?? (dark.matches ? "dark" : "light"), name = chosen(mode);
     // both halves of a pair have one name here
     Object.assign(document.documentElement.dataset, { theme: ONE_SIDED[name] ?? mode, palette: name.replace(/-(?:latte|day)$/, "") });
+    // a phone's own bars take the colour of the header beside them, and their signs what stands out on it
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", getComputedStyle(document.documentElement).getPropertyValue("--chrome").trim());
   };
   dark.addEventListener?.("change", paint);
   paint();
