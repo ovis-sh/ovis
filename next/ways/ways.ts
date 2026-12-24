@@ -612,6 +612,72 @@ export const WAYS: Ways = {
     equal(await waits.count(), 0);
   } },
 
+  "a command that opens a view of its own leads to the terminal, and back": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.opens.add("/config");
+    await page.clock.install();
+    await open();
+    await write(page, "/config");
+    await page.waitForURL("**/pane/pay/terminal");
+    await see(page.getByText("Opened for /config"));
+    await page.getByRole("link", { name: "Back to chat" }).tap();
+    await page.waitForURL("**/pane/pay");
+    equal(await page.locator(".mine", { hasText: "/config" }).count(), 0);
+    // it is open still: what is written now says so, and shows the way there
+    await write(page, "Fix it");
+    const row = page.locator(".mine", { hasText: "Fix it" });
+    await see(row.getByText("Not sent: the terminal shows another view."));
+    await row.getByRole("link", { name: "See the terminal" }).tap();
+    await page.waitForURL("**/pane/pay/terminal");
+    pc.viewing.clear();
+    await page.getByRole("link", { name: "Chat", exact: true }).tap();
+    await row.getByRole("button", { name: "Try again" }).tap();
+    await until(() => pc.typed.length === 2);
+    deepEqual(pc.typed, ["pay gets /config", "pay gets Fix it"]);
+    // somebody who went elsewhere meanwhile stays there
+    pc.viewing.clear();
+    pc.delayMs = 600;
+    await write(page, "/config");
+    await page.locator("a.back").tap();
+    await until(() => pc.typed.length === 3);
+    await Bun.sleep(700);
+    ok(!page.url().includes("terminal"));
+  } },
+
+  "nobody who has gone on writing, or waited for a connection, is led away for a command": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "done" });
+    pc.opens.add("/config");
+    pc.delayMs = 600;
+    await page.clock.install();
+    await open();
+    await write(page, "/config");
+    await box(page).fill("And then");
+    const row = page.locator(".mine", { hasText: "/config" }), way = row.getByRole("link", { name: "See the terminal" });
+    await see(row.getByText("It goes on in the terminal."));
+    // it still says so to who looks at it later, and is done once they have been there
+    await page.clock.fastForward("01:00");
+    await page.reload();
+    await see(way);
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    const next = page.locator(".mine", { hasText: "And then" });
+    await next.getByRole("link", { name: "See the terminal" }).tap();
+    await see(page.getByText("Opened for /config"));
+    pc.viewing.clear();
+    await page.getByRole("link", { name: "Chat", exact: true }).tap();
+    await gone(row);
+    await next.getByRole("button", { name: "Try again" }).tap();
+    await until(() => pc.typed.length === 2);
+    pc.off = true;
+    await write(page, "/config");
+    await see(row.getByText("No connection. Goes out as soon as there is one."));
+    pc.off = false;
+    await page.clock.fastForward("00:10");
+    await see(way);
+    await Bun.sleep(700);
+    ok(!page.url().includes("terminal"));
+  } },
+
   "a key that is held sends no command it took from the list, and stops nobody": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.commands = [{ name: "clear", about: "Start anew" }];
