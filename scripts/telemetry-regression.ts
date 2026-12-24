@@ -161,7 +161,7 @@ export async function checkTelemetrySettings(browser: Browser): Promise<void> {
       const counts = JSON.parse(await previews.nth(2).innerText()) as TelemetryCounts;
       assert.equal(counts.event, "counts", "the third preview is the day's counts message");
       assert.deepEqual([counts.day, counts.install_id], [active.day, active.install_id], "the counts preview is today's, for this install");
-      assert.deepEqual(Object.keys(counts).sort(), ["day", "event", "host", "install_id", "narrow", "version", "wide"], "the counts message carries no country, agent kinds or other field");
+      assert.deepEqual(Object.keys(counts).sort(), ["day", "event", "host", "install_id", "narrow", "next_narrow", "next_wide", "version", "wide"], "the counts message carries no country, agent kinds or other field");
       const used = JSON.parse(await previews.nth(3).innerText()) as TelemetrySettingsUse;
       assert.deepEqual([used.event, used.day, used.install_id], ["settings", active.day, active.install_id], "the fourth preview is the settings message, for this install");
       assert.deepEqual(Object.keys(used).sort(), ["computer", "day", "event", "install_id", "phone", "version"], "the settings message carries no country, device key or other field");

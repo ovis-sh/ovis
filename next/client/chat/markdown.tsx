@@ -18,9 +18,9 @@ function Formula({ tex, block, written }: { tex: string; block: boolean; written
   const part = useMaths();
   return part ? <part.Maths {...{ tex, block, written }} /> : <>{written}</>;
 }
-function Diagram({ code }: { code: string }) {
-  const part = useDiagram(), plain = <Code code={code} language="mermaid" />;
-  return part ? <part.Diagram code={code}>{plain}</part.Diagram> : plain;
+function Diagram({ code, children }: { code: string; children: ReactNode }) {
+  const part = useDiagram();
+  return part ? <part.Diagram code={code}>{children}</part.Diagram> : children;
 }
 
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
@@ -36,7 +36,9 @@ function block(token: Token): ReactNode {
   switch (token.type) {
     case "space": case "def": case "checkbox": return null;
     case "code": { const code = token["text"], language = String(token["lang"] ?? "").split(/[\s{,:]/)[0]!.toLowerCase(); const plain = <Code code={code} language={language} />;
-      return language === "mermaid" ? <Diagram code={code} /> : language === "math" ? <Formula tex={code} block written={plain} /> : plain; }
+      // while it is still being written it is only the beginning of one
+      if (!/\n {0,3}(?:```+|~~~+)\s*$/.test(token.raw)) return plain;
+      return language === "mermaid" ? <Diagram code={code}>{plain}</Diagram> : language === "math" ? <Formula tex={code} block written={plain} /> : plain; }
     case "maths": return <p className="whitespace-pre-wrap"><Formula tex={token["text"]} block written={token.raw.trimEnd()} /></p>;
     case "heading": { const Heading = `h${Math.min(6, token["depth"] + 2)}` as "h3"; return <Heading>{inline(token.tokens)}</Heading>; }
     case "hr": return <hr />;
