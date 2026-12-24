@@ -223,13 +223,10 @@ function useFolds(): [isOpen: (key: string, usual?: boolean) => boolean, fold: (
 /** While the list comes, the rows of what is open are brought into sight in both its halves; `comes` until every PC was heard of, whose rows may push them out again. No row moves for one that is in sight, nor once somebody has scrolled or done anything in the list. */
 function useOpenInSight(comes: boolean): RefObject<HTMLElement | null> {
   const list = useRef<HTMLElement>(null), left = useRef<Map<Element, number> | null>(new Map());
-  useEffect(() => {
-    const ends = new AbortController(), how = { capture: true, passive: true, signal: ends.signal };
-    for (const done of ["pointerdown", "wheel", "keydown"]) list.current?.addEventListener(done, () => { left.current = null; ends.abort(); }, how);
-    return () => ends.abort();
-  }, []);
   useLayoutEffect(() => {
     if (!left.current || !list.current) return;
+    const ends = new AbortController(), how = { capture: true, passive: true, signal: ends.signal };
+    for (const done of ["pointerdown", "wheel", "keydown"]) list.current.addEventListener(done, () => { left.current = null; }, how);
     // it tells before the next picture, and on a phone again when the drawer is opened
     const sizes = new ResizeObserver(() => {
       if (!left.current || !list.current?.offsetHeight) return;
@@ -245,7 +242,7 @@ function useOpenInSight(comes: boolean): RefObject<HTMLElement | null> {
       if (found && !comes) left.current = null;
     });
     sizes.observe(list.current);
-    return () => sizes.disconnect();
+    return () => { sizes.disconnect(); ends.abort(); };
   });
   return list;
 }
