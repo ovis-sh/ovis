@@ -10,7 +10,7 @@ import { Drawing, isDrawing } from "./drawing.tsx";
 import { formulas } from "./formula.ts";
 
 /** Reads the text only; what is shown is made here from what it read, so nothing an agent writes becomes HTML. */
-const reader = new Marked(cjkFriendly(), { extensions: formulas });
+const reader = new Marked(cjkFriendly(), { breaks: true, extensions: formulas });
 
 // what draws comes with the first thing to draw, and until then its text stands there
 const useMaths = later(() => import("./maths.tsx")), useDiagram = later(() => import("./diagram.tsx"));

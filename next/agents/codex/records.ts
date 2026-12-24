@@ -30,7 +30,7 @@ const editedBy = (changes: Record<string, Json>): Told[] => [{ type: "edited", e
 function tell(line: Json): Told[] {
   const at = Date.parse(line["timestamp"]) || null, payload: Json = line["payload"] ?? {};
   const note = (text: unknown): Told[] => typeof text === "string" && text ? [{ type: "note", at, text }] : [];
-  const text = (type: "text" | "thinking", words: string): Told[] => words.trim() ? [{ type, at, text: words.trim() }] : [];
+  const text = (type: "text" | "thinking", words: string, update = false): Told[] => words.trim() ? [type === "text" && update ? { type, at, text: words.trim(), update } : { type, at, text: words.trim() }] : [];
   if (line["type"] === "compacted") return [{ type: "note", at, text: "", of: "summary" }];
   // going back to an earlier message goes on in a new file, which begins there
   if (line["type"] === "session_meta") return payload["history_base"] ? note("Conversation reverted to this point") : [];
@@ -40,12 +40,12 @@ function tell(line: Json): Told[] {
     case "task_complete": return [...note(payload["error"]?.message).map((told) => ({ ...told, failed: true as const })), { type: "over" }];
     case "reasoning": return text("thinking", textOf(payload["summary"]));
     case "message": return payload["role"] === "user" ? said(payload["content"], at)
-      : payload["role"] === "assistant" ? text(payload["channel"] === "analysis" ? "thinking" : "text", textOf(payload["content"])) : [];
+      : payload["role"] === "assistant" ? text(payload["channel"] === "analysis" ? "thinking" : "text", textOf(payload["content"]), payload["phase"] === "commentary") : [];
     case "item_completed": {
       const item: Json = payload["item"] ?? {};
       if (item["type"] === "FileChange" && item["status"] === "completed") return editedBy(item["changes"]);
       // what it says while its turn goes on. What it asks then is told with the call
-      return item["delivery"] === "async" && !item["questions"] ? text("text", textOf(item["content"])) : [];
+      return item["delivery"] === "async" && !item["questions"] ? text("text", textOf(item["content"]), true) : [];
     }
     // the same in a conversation that an older Codex began
     case "patch_apply_end": return payload["success"] ? editedBy(payload["changes"]) : [];

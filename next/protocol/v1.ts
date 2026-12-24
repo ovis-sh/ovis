@@ -230,7 +230,8 @@ export type Receipt = z.infer<typeof Receipt>;
 /** One entry of a conversation. `detail`: there is more to ask for when it is opened. */
 export const Entry = z.discriminatedUnion("type", [
   z.object({ type: z.literal("user"), id, at: z.nullable(time), text: z.string(), files: z.array(z.string()) }),
-  z.object({ type: z.literal("text"), id, at: z.nullable(time), text: z.string() }),
+  // `update`: said on the way, as far as the record tells it from the answer
+  z.object({ type: z.literal("text"), id, at: z.nullable(time), text: z.string(), update: z.optional(z.literal(true)) }),
   z.object({ type: z.literal("thinking"), id, at: z.nullable(time), text: z.string() }),
   z.object({ type: z.literal("tool"), id, at: z.nullable(time), name: z.string(), summary: z.string(), ok: z.nullable(z.boolean()), detail: z.boolean() }),
   // at the end of a turn, the files its tools changed, each by its whole path, and which of them are new or gone now, as far as the record tells. What a command changed no record tells
