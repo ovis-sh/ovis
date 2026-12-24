@@ -214,7 +214,7 @@ async function start(): Promise<void> {
     const pcs = all.views(), own = ownOf(pcs);
     // until it answers there is only what it said the last time
     const told = own.connection === "live" ? pcOf(own)?.settings : undefined;
-    if (told && told !== taken) { taken = told; import("./taken.ts").then(({ take }) => { take(told); }).catch((error: unknown) => { console.warn(error); }); }
+    if (told && told !== taken) { taken = told; import("./taken.ts").then(({ take }) => { take(told); }, () => { taken = undefined; }).catch((error: unknown) => { console.warn(error); }); }
     read.follow(pcs);
     drafts.follow(pcs);
     shows?.(pcs);

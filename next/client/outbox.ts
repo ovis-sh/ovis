@@ -188,7 +188,7 @@ async function ask({ request, address, pane, what }: Sent, open: () => boolean, 
   const pictures = what.kind === "message" && what.files.length > 0 ? await import("./photo.ts").catch(() => null) : undefined;
   if (pictures === null) { never(); return null; }
   if (what.kind === "message") for (const attached of what.files) {
-    if (attached.path !== undefined) continue;
+    if (attached.path !== undefined || !open()) continue;
     const file = await pictures!.photo(attached.file), answer = await post(`${at}/files?name=${encodeURIComponent(file === attached.file ? attached.name : file.name)}`, file, 10 * PATIENCE_MS).catch(() => null);
     if (!answer) { never(); return null; }
     if (!answer.ok) return { request, result: "refused", why: "failed" };

@@ -70,8 +70,10 @@ export const alertsOff = (): boolean => fields(saved("ovis:settings"))["alertsOn
 
 /** For both clients. A record without its two themes is one from before there were any: it gets those it stood for, or a theme alone would change them. */
 export function change(news: Record<string, unknown>): void {
-  const kept = fields(saved("ovis:settings")), { theme } = settings;
-  remember("ovis:settings", JSON.stringify({ ..."darkTheme" in kept || "lightTheme" in kept ? {} : { ...theme && { theme }, darkTheme: chosen("dark"), lightTheme: chosen("light") }, ...kept, ...news }));
+  const kept = fields(saved("ovis:settings")), { theme } = settings, stood = "darkTheme" in kept || "lightTheme" in kept ? {} : { ...theme && { theme }, darkTheme: chosen("dark"), lightTheme: chosen("light") };
+  remember("ovis:settings", JSON.stringify({ ...stood, ...kept, ...news }));
+  // for this page too: now that there is a record, one without them would have others
+  Object.assign(all, stood);
 }
 export function setAlerts(on: boolean): void { if (on === alertsOff()) change({ alertsOn: on }); }
 

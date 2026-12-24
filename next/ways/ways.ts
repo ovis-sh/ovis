@@ -3718,7 +3718,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.off = true;
     for (const does of [() => keeps("dark"), () => looks("ko", "dark", "tokyo-night")]) {
       await page.reload();
-      await page.getByText("연결 안 됨").first().waitFor({ state: "attached" });
+      await page.getByText(/^대답이 없어요/).first().waitFor({ state: "attached" });
       await does();
     }
     pc.off = false;
@@ -3739,6 +3739,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await page.evaluate("window.same"), true);
     await page.reload();
     await looks("en", "light", "amber");
+  } },
+
+  "a phone keeps the colours it has where only something else was chosen for all devices": { async walk({ page, pc, open }) {
+    pc.put({ ...pc.entities.get("pc") as Pc, settings: { showThinking: true } });
+    await open();
+    await until(() => page.evaluate<boolean>(`!!JSON.parse(localStorage.getItem("ovis:settings") ?? "{}").showThinking`));
+    await page.emulateMedia({ colorScheme: "dark" });
+    await see(page.locator('html[data-theme="dark"][data-palette="codex"]'));
   } },
 
   "new work that nobody answered for is not called a failure, and whoever left it stays where they went": { async walk({ page, pc, open }) {
