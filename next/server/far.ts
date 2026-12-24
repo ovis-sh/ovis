@@ -33,6 +33,9 @@ export class Far {
   all = (): Event | null => typeof this.#known === "string" ? { type: "away", pc: this.id, why: this.#known }
     : this.#known ? { type: "all", pc: this.id, entities: [...this.#known.values()], ...this.#watch } : null;
 
+  /** It can be reached again: it is asked at once, and not at its next turn. */
+  wake = (): void => this.#stream?.wake();
+
   #tell(event: Event): void { for (const listener of [...this.#listeners.keys()]) listener(event); }
 
   /** Looks again which panes are muted: that one does not say when somebody does so here. */

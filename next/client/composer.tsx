@@ -1,6 +1,6 @@
 import { ArrowUp, ChevronsRight, File as FileIcon, Plus, Square, X } from "lucide-react";
 import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Commands, NamedFiles, type Pane, type Question } from "../protocol/v1.ts";
+import { Commands, NamedFiles, type Pane, type Question, type Receipt } from "../protocol/v1.ts";
 import { nameOf } from "./box/files.ts";
 import { askedIn, FRESH_MS } from "./card.tsx";
 import { goWith, MOST, useComments, usePassage, went, withComments } from "./chat/comments.ts";
@@ -9,7 +9,7 @@ import { type Drafts, useLeft } from "./drafts.ts";
 import { cameAlone } from "./go.ts";
 import { later } from "./later.ts";
 import { type ModelControl, ModelPill, type Part } from "./model.tsx";
-import { act, isTrouble, PASTED, type Sent, uuid } from "./outbox.ts";
+import { act, isTrouble, PASTED, type Sent, stops, uuid } from "./outbox.ts";
 import { shortOf, TOOL } from "./parts.tsx";
 import { isTaken, oldPane, recall, unsentIn } from "./remember.ts";
 import { settings } from "./settings.ts";
@@ -17,7 +17,7 @@ import { shows, use, used } from "./used.ts";
 import { fetch, isOwn, today } from "./way.ts";
 import { t } from "./chat/words.ts";
 
-const useAside = later(() => import("./chat/aside.tsx")), useShots = later(() => import("./chat/shots.tsx"));
+const useAside = later(() => import("./chat/aside.tsx")), useShots = later(() => import("./chat/shots.tsx")), useGoing = later(() => import("./chat/going.tsx"));
 
 /** So much pasted text comes as a file, which `PASTED` tells from others: that can be put into the box after all. */
 const LONG_SIGNS = 1_500, LONG_LINES = 25;
@@ -52,6 +52,9 @@ function matching(commands: readonly Command[], { typed, from }: { typed: string
   return [...commands.filter((command) => at(command) === 0 && (from === 0 || command.inside)), ...from === 0 ? commands.filter((command) => at(command) > 0) : []];
 }
 
+/** What an agent that was stopped had not begun on. */
+export type Back = NonNullable<Extract<Receipt, { result: "delivered" }>["back"]>;
+
 /** The question above the box, which then takes its answer: a number, or words where the question takes some. */
 interface Asked { question: Question; answered: Sent | undefined; answer: (options: string[], text: string | null) => void }
 
@@ -66,7 +69,7 @@ const OVER = "over max-wide:-mt-(--over,0px) max-wide:bg-[linear-gradient(transp
 const GLASS = "max-wide:bg-raised/80 max-wide:backdrop-blur-[20px] max-wide:backdrop-saturate-180 contrast-more:bg-raised contrast-more:backdrop-filter-none";
 
 /** Where a message is written. What stands in the box belongs to the browser: a script that sets it breaks Korean and Japanese input. */
-export function Composer({ address, pane, front, unsaid, drafts, draftKey, model, asked, conversation, send }: { address: string; pane: Pane; front: boolean; /** Nobody has said anything in this chat yet. */ unsaid: boolean; drafts: Drafts; draftKey: string; model: ModelControl; asked: Asked | undefined; conversation: () => string | null; send: (text: string, files: readonly File[]) => Promise<void> }) {
+export function Composer({ address, pane, front, seen, live, unsaid, drafts, draftKey, model, asked, conversation, send, returned }: { address: string; pane: Pane; front: boolean; /** Its chat is on the screen. */ seen: boolean; /** Its PC is there. */ live: boolean; /** Nobody has said anything in this chat yet. */ unsaid: boolean; drafts: Drafts; draftKey: string; model: ModelControl; asked: Asked | undefined; conversation: () => string | null; send: (text: string, files: readonly File[]) => Promise<void>; /** Takes what a stop gave back. */ returned: (messages: Back) => void }) {
   const box = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null);
   const given = useSyncExternalStore(drafts.subscribe, drafts.given);
   const draft = useSyncExternalStore(drafts.subscribe, () => drafts.of(draftKey));
@@ -76,7 +79,7 @@ export function Composer({ address, pane, front, unsaid, drafts, draftKey, model
   /** Why what was typed to a question went nowhere. */
   const [refused, setRefused] = useState<string | null>(null);
   const empty = !draft.text.trim() && draft.files.length === 0;
-  const comments = useComments(draftKey), passage = usePassage(), shots = useShots(draft.files.some(isPicture));
+  const comments = useComments(draftKey), passage = usePassage(), shots = useShots(draft.files.some(isPicture)), going = useGoing(pane.agent !== null);
   // none goes before somebody could see that it waits
   const waiting = (text: string) => asked || !passage ? [] : goWith(draftKey, text), carried = waiting(draft.text), nothing = empty && carried.length === 0;
   const at = `${address}/v1/panes/${encodeURIComponent(pane.id)}`;
@@ -159,11 +162,19 @@ export function Composer({ address, pane, front, unsaid, drafts, draftKey, model
     write("");
   };
 
+  /** A syllable still being put together goes into the box before `then`; else the keyboard would write it over what comes there, or into the emptied one. */
+  const composed = (then: () => void): void => {
+    const field = box.current;
+    if (!composing.current || !field) return then();
+    composing.current = false;
+    field.blur();
+    field.focus();
+    setTimeout(() => composed(then));
+  };
   const submit = (): void => {
     if (Date.now() - since.current < FRESH_MS) return;
     const field = box.current!;
-    // a syllable still being put together goes into the box first; else the keyboard would write it into the emptied one
-    if (composing.current) { composing.current = false; field.blur(); field.focus(); setTimeout(submit); return; }
+    if (composing.current) return composed(submit);
     // whatever it was: with an empty box the way to stop comes in place of this one
     tapped.current = Date.now();
     if (asked) return reply(asked);
@@ -213,7 +224,11 @@ export function Composer({ address, pane, front, unsaid, drafts, draftKey, model
     if (stopped === t.stopping) return;
     const of = turn.current;
     setStopped(t.stopping);
-    const receipt = await act(`${at}/stop`, { request: uuid() }).catch(() => navigator.onLine ? { result: "unclear" } : null);
+    const request = uuid();
+    stops.set(draftKey, request);
+    const receipt = await act(`${at}/stop`, { request }).catch(() => navigator.onLine ? { result: "unclear" as const } : null);
+    const back = receipt?.result === "delivered" && receipt.back;
+    if (back) composed(() => returned(back)); else if (stops.get(draftKey) === request) stops.delete(draftKey);
     // it may come when what was to end is over, and another has begun
     if (turn.current === of) setStopped(!receipt ? t.connection.lost : receipt.result === "delivered" ? null : t.stopUnclear);
   };
@@ -326,9 +341,11 @@ export function Composer({ address, pane, front, unsaid, drafts, draftKey, model
           enterKeyHint={settings.enterSends ? "send" : "enter"} autoCapitalize="sentences" role="combobox" aria-expanded={menu.length > 0} aria-controls="commands"
           onChange={(event) => { write(event.target.value); setCaret(event.target.selectionStart); }} onSelect={(event) => setCaret(event.currentTarget.selectionStart)} onKeyDown={onKeyDown} onPaste={onPaste}
           onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} />
-        <div className="flex items-center gap-2 px-2.5 pt-1.5 pb-2 touch:px-1 touch:pt-1.5">
+        <div className="@container flex items-center gap-2 px-2.5 pt-1.5 pb-2 touch:px-1 touch:pt-1.5">
           <button type="button" {...use("composer_attach")} className="grid size-8.5 flex-none place-items-center rounded-full text-dim hover:bg-hover touch:size-11" aria-label={t.attach} disabled={asked !== undefined} onClick={() => picker.current!.click()}><Plus size={18} /></button>
           <input ref={picker} type="file" multiple hidden onChange={(event) => { attach(event.target.files ?? []); event.target.value = ""; }} />
+          {/* in a narrow box what is said of the message comes before it */}
+          {going && pane.agent && <span className={stopped === null && left > FEW_LEFT ? "contents" : "hidden @min-[28rem]:contents"}><going.Going at={at} pane={pane} seen={seen} live={live} /></span>}
           <span className="min-w-0 truncate text-xs text-dim empty:sr-only" role="status">{stopped ?? (left > FEW_LEFT ? null : left > 0 ? t.signsLeft(left) : t.noneLeft(MOST))}</span>
           <span className="flex min-w-0 flex-1 justify-end"><ModelPill control={model} pane={pane} /></span>
           {/* one of the two, as before: with something to send Escape still stops */}

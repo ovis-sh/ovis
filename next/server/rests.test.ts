@@ -22,6 +22,7 @@ const said: Entry = { type: "text", id: "2", at: 2_000, text: "I looked.\n\n- **
 it("tells since when an agent rests, its last words and what it proposes", async () => {
   expect(await told([asked, said], "idle")).toEqual({ ...pane, status: "idle", since: 2_000, said: "Done: see the test", suggestion: expect.stringMatching(/\w/) });
   expect(await told([asked, said], "idle", 3_000)).toMatchObject({ since: 3_000 });
+  expect(await told([asked, { ...said, text: "Here:\n\n![report \\[1\\].png](</tmp/report (1).png>)" }], "idle")).toMatchObject({ said: "report [1].png" });
 });
 
 it("tells of an agent at work only since when: its words are not the last ones yet", async () => {
@@ -100,9 +101,21 @@ describe("an agent that ends its turn while a command it started goes on", () =>
     await after(-5, over, "working", "1");
     for (const second of [0, 5]) expect((await after(second, over)).background).toBe(true);
     // its record is not found for a while
-    Object.assign(record, { wakes: 0, entries: [], background: "unknown" });
+    Object.assign(record, { wakes: undefined, entries: [], background: "unknown" });
     for (const second of [10, 100, 1_200, 1_209]) expect((await after(second, dialog)).background).toBe(true);
     expect((await after(1_210, over)).status).toBe("done");
+
+    // somebody took that back, and it is told once, also where the record does not tell what a turn long ago has started
+    for (const background of [undefined, "unknown"] as const) {
+      const taken: Parameters<typeof follow>[0] = { wakes: start + 1_200_000, ...background && { background } }, then = follow(taken);
+      await then(-5, over, "working", "1");
+      expect((await then(0, over)).background).toBe(true);
+      Object.assign(taken, { wakes: 0 });
+      const told: Pane["status"][] = [];
+      for (let second = 5; second < 60; second += 1) told.push((await then(second, over)).status);
+      expect(told.lastIndexOf("working")).toBeLessThan(15);
+      expect(new Set(told)).toEqual(new Set(["working", "done"]));
+    }
   });
 
   it("has finished when nothing follows the command's end, and when half an hour has brought none", async () => {
