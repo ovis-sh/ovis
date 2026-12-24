@@ -1224,6 +1224,13 @@ export const WAYS: Ways = {
     await see(page.getByText("News 4"));
     pc.say("pay", { type: "text", id: "last", at: Date.now(), text: "The very last" });
     await until(() => inView(page.getByText("The very last")));
+
+    // who sends something from further up is with it at the end
+    await show(line);
+    await rest(line);
+    await page.getByRole("combobox").fill("And from me");
+    await page.getByRole("button", { name: "Send" }).tap();
+    await until(() => inView(page.locator(".mine", { hasText: "And from me" })));
   } },
 
   "words are found in the whole conversation, and the chat goes there": { async walk({ page, pc, open }) {

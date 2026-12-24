@@ -15,6 +15,22 @@ it("counts a turn that another session began from there, and not one that a task
   expect(rows.flatMap((row) => row.kind === "entry" && row.begins ? [row.id] : [])).toEqual(["session"]);
 });
 
+it("counts a turn from its beginning, also over what somebody said while the agent worked, and an answer has the time it came", () => {
+  const rows = rowsOf([
+    entry("go", 1, { type: "user" }), entry("t1", 1_000, { type: "tool" }), entry("also", 60_000, { type: "user" }), entry("t2", 61_000, { type: "tool" }), entry("half", 70_000, { type: "text", update: true }), entry("and", 71_000, { type: "user" }), entry("t3", 90_000, { type: "tool" }), entry("done", 100_000, { type: "text" }),
+    entry("next", 200_000, { type: "user" }), entry("t4", 201_000, { type: "tool" }), entry("first", 202_000, { type: "text" }), entry("last", 210_000, { type: "text" }), entry("changed", 211_000, { type: "files" }),
+  ], [], { resting: true, thinking: false });
+  expect(rows.flatMap((row) => row.kind === "work" ? [row.took] : [])).toEqual([null, null, 99_999, 11_000]);
+  expect(rows.flatMap((row) => row.kind === "foot" ? [[row.text, row.at]] : [])).toEqual([["done", 100_000], ["first\n\nlast", 210_000]]);
+  expect(rows.flatMap((row) => row.kind === "entry" && row.during ? [row.id] : [])).toEqual(["also", "and"]);
+  // closed in the middle of its work, and taken up on the next day
+  const cut = (more: object, at: number): unknown[] => rowsOf([entry("go", 1, { type: "user" }), entry("t1", 1_000, { type: "tool", ...more }), entry("on", at, { type: "user" }), entry("t2", at + 1_000, { type: "tool" }), entry("done", at + 9_000, { type: "text" })], [], { resting: true, thinking: false }).flatMap((row) => row.kind === "work" ? [row.took] : []);
+  expect([cut({}, 86_400_000), cut({ ok: null }, 60_000), cut({}, 60_000)]).toEqual([[999, 9_000], [999, 9_000], [null, 68_999]]);
+  // with its beginning further up nobody says how long it took
+  const later = rowsOf([entry("t1", 1_000, { type: "tool" }), entry("also", 60_000, { type: "user" }), entry("t2", 61_000, { type: "tool" }), entry("done", 100_000, { type: "text" })], [], { resting: true, thinking: false, begun: false });
+  expect(later.flatMap((row): unknown[] => row.kind === "work" ? [row.took] : row.kind === "foot" ? [row.text] : [])).toEqual([null, null, "done"]);
+});
+
 it("does not sum up a turn whose beginning is not here", () => {
   const sums = (begun: boolean): (string | number | null)[] => rowsOf([entry("t1", 1_000, { type: "tool" }), entry("half", 5_000, { type: "text" }), entry("next", 9_000, { type: "user" }), entry("whole", 11_000, { type: "text" })], [], { resting: true, thinking: false, begun }).flatMap((row): (string | number | null)[] => row.kind === "foot" ? [row.text] : row.kind === "work" ? [row.took] : []);
   expect(sums(false)).toEqual([null, "whole"]);

@@ -48,6 +48,9 @@ export function ChatBox({ reader, pane, where, connected, known, sent, carded, a
   const view = useSyncExternalStore(subscribe, reader.view);
   const conversation = view?.conversation, key = view && `${draftKey}|${conversation}`, { atEnd, onScroll, toEnd, settle, onPress, toRow } = useReading(scroller, content, key), passage = usePassage();
   useLayoutEffect(() => { settled.current = settle; }, [settle]);
+  // who sends something wants to see it there, and what comes of it, also from further up
+  const newestOwn = sent.findLast(({ what }) => what.kind === "message")?.request, knownOwn = useRef(newestOwn);
+  useLayoutEffect(() => { if (newestOwn !== undefined && newestOwn !== knownOwn.current) toEnd(); knownOwn.current = newestOwn; }, [newestOwn, toEnd]);
 
   // what goes on in the background is no turn any more
   const status = pane.agent && (pane.status === "blocked" || (pane.status === "working" && !pane.background)) ? pane.status : null, resting = !status;
@@ -80,7 +83,7 @@ export function ChatBox({ reader, pane, where, connected, known, sent, carded, a
 
   const readOlder = useCallback((): void => { setOlder(true); void reader.older().finally(() => setOlder(false)); }, [reader]);
   // told by the browser: to measure it at each scroll moves what is read in WebKit
-  const before = view?.before, unbegun = entries.length > 0 && entries.length < MANY && !rows.some((row) => row.kind === "entry" && (isPersons(row.entry) || row.begins)), more = useRef<HTMLButtonElement>(null);
+  const before = view?.before, unbegun = entries.length > 0 && entries.length < MANY && !rows.some((row) => row.kind === "entry" && ((isPersons(row.entry) && !row.during) || row.begins)), more = useRef<HTMLButtonElement>(null);
   const isLost = !resting && entries.length < MANY && view !== null && sent.some((item) => isAbove(item, view));
   useEffect(() => {
     if (before == null || !connected || failed) return;
