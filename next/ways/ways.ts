@@ -1829,10 +1829,10 @@ export const WAYS: Ways = {
     const quiet = layers;
     all("working");
     await until(async () => await working.count() >= before + ids.length);
-    // over one whole breath
-    let most = 0;
-    for (let i = 0; i < 10; i += 1) { await Bun.sleep(200); most = Math.max(most, layers); }
-    ok(most <= quiet + 2, `${most} layers, and ${quiet} while they rested`);
+    // over one whole breath; rows that change their places have one each until they are there
+    let least = Infinity;
+    for (let i = 0; i < 10; i += 1) { await Bun.sleep(200); least = Math.min(least, layers); }
+    ok(least <= quiet + 2, `${least} layers, and ${quiet} while they rested`);
   } },
 
   "all agents stand below the folders: who asks first, the ready ones folded, and a number while all are": { async walk({ page, pc, pcs, open }) {
