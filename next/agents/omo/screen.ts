@@ -1,6 +1,6 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
 import * as pi from "../pi/screen.ts";
-import { asProse, joined, linesOf } from "../screen.ts";
+import { asProse, joined, linesOf, paragraphs } from "../screen.ts";
 
 /** OmO is pi with a form of its own for what it asks: a page for each question, and one to hand all answers in. */
 interface Form { asked: Asked; ticks: boolean[]; cursor: number; own: string | null; page: string; columns: number }
@@ -22,7 +22,7 @@ function formOn(screen: Screen): Form | null {
   const hint = inner.findLastIndex((line) => /^ (?:↑↓ move|enter (?:save and next|submit)) /.test(line)), submit = inner.findLastIndex((line, at) => at < hint && /^ Submit \(\d+\/\d+ answered\)/.test(line));
   if (!/^ Ask user(?: ·|$)/.test(inner[title] ?? "") || bar < 0 || submit < bar) return null;
   const page = inner.slice(title + 1, bar + 1).join("").replace(/ ✓/g, "").trim(), keys = joined(inner.slice(hint));
-  const body = inner.slice(bar + 1, submit).filter(Boolean);
+  const drawn = inner.slice(bar + 1, submit), body = drawn.filter(Boolean), isFirst = (line: string): boolean => /^ [→ ] 1\. /.test(line);
   if (REVIEW.test(keys)) {
     const comment = body.findIndex((line) => line.startsWith(" Comment ("));
     // words somebody left there would go along
@@ -32,7 +32,7 @@ function formOn(screen: Screen): Form | null {
   const writing = WRITE.test(keys), many = PICK.exec(keys)?.[1] === "toggle";
   if (!writing && !PICK.test(keys)) return null;
   const last = body.findLastIndex((line) => line.slice(3).startsWith(OWN)), field = body.findIndex((line, at) => at > last && line.startsWith(">"));
-  const first = body.findIndex((line) => /^ [→ ] 1\. /.test(line));
+  const first = body.findIndex(isFirst);
   if (first < 1 || last < first || (field >= 0) !== writing) return null;
   const rows: { pointer: boolean; label: string[]; detail: string[] }[] = [];
   for (const line of body.slice(first, last)) {
@@ -46,7 +46,7 @@ function formOn(screen: Screen): Form | null {
   if (many && left) return null;
   return {
     asked: {
-      text: asProse(body.slice(0, first), columns), about: null, many, write: !many, prose: true,
+      text: asProse(paragraphs(drawn.slice(0, drawn.findIndex(isFirst))), columns), about: null, many, write: !many, prose: true,
       options: rows.map(({ detail }, at) => ({ id: String(at + 1), label: labels[at]!.replace(/ ✓$/, ""), detail: joined(detail, columns) || null })),
     },
     ticks: labels.map((label) => label.endsWith(" ✓")), cursor: body[last]!.startsWith(" →") ? rows.length : rows.findIndex(({ pointer }) => pointer),

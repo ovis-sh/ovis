@@ -62,7 +62,7 @@ function dialogOn(screen: Screen): Dialog | null {
   const head = list.slice(0, first);
 
   if (rule > folder && lines[rule - 1] === "Question") {
-    const [, count, text] = /^Question (\d+\/\d+): ([^]*)$/.exec(paragraphs(head).map((part) => asProse(part)).join("\n\n")) ?? [];
+    const [, count, text] = /^Question (\d+\/\d+): ([^]*)$/.exec(asProse(paragraphs(head), pane)) ?? [];
     const ticks = labels.slice(0, -1).flatMap((label) => /^\[[x ]\] /.test(label) ? [label.startsWith("[x]")] : []);
     if (!text || labels.at(-1) !== WRITE || (ticks.length > 0 && ticks.length !== labels.length - 1)) return null;
     return {

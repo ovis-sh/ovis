@@ -14,7 +14,7 @@ import { spent } from "../words.ts";
 import { t } from "./words.ts";
 import { answerOf } from "./card.tsx";
 import { BoxAddress } from "./linked.tsx";
-import { Markdown } from "./markdown.tsx";
+import { Markdown, Words } from "./markdown.tsx";
 import { NoteRow } from "./notes.tsx";
 import type { ChatReader } from "./reader.ts";
 import { isPicture, type Kind, kindOf, type Row } from "./rows.ts";
@@ -218,11 +218,11 @@ function AnswerRow({ sent, act }: { sent: Sent; act: Acts }) {
   if (sent.what.kind !== "answer") return null;
   const { about, text, prose, screen } = sent.what.question;
   // a yes to something that is over allows nothing any more, and must not be taken for one to something else
-  const bad = isTrouble(sent), Sign = bad ? X : Check, answer = answerOf(sent.what), late = bad && !screen && (prose || sent.what.text);
+  const bad = isTrouble(sent), Sign = bad ? X : Check, answer = answerOf(sent.what), late = bad && !screen && (prose || sent.what.text), asks = prose ? text.split("\n")[0]! : about?.trim().split("\n").at(-1) || text;
   return (
     <div className="answered px-1 text-sm text-dim">
-      <p className="flex min-h-8.5 items-center gap-2"><Sign size={13} className={`flex-none ${bad ? "text-blocked" : "text-done"}`} /><span className="line-clamp-2">{[answer, about?.trim().split("\n").at(-1) || text].filter(Boolean).join(" · ")}</span></p>
-      {sent.state !== "delivered" && <p className={bad ? "text-blocked" : ""} role="status">{saidOf(sent)}{late && act.again && <button type="button" className={DO} onClick={() => act.again!(sent)}>{t.asMessage}</button>}{late && <button type="button" className={DO} onClick={() => void copyTold(answer, "text")}>{t.copy}</button>}{bad && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}</p>}
+      <p className="flex min-h-8.5 items-center gap-2"><Sign size={13} className={`flex-none ${bad ? "text-blocked" : "text-done"}`} /><span className="line-clamp-2">{answer}{answer && asks && " · "}{prose ? <Words text={asks} /> : asks}</span></p>
+      {sent.state !== "delivered" && <p className={bad ? "text-blocked" : ""} role="status">{saidOf(sent)}{late && act.again && sent.state !== "unclear" && <button type="button" className={DO} onClick={() => act.again!(sent)}>{t.asMessage}</button>}{late && <button type="button" className={DO} onClick={() => void copyTold(answer, "text")}>{t.copy}</button>}{bad && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}</p>}
     </div>
   );
 }

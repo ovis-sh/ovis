@@ -168,7 +168,7 @@ export const Question = z.object({
   many: z.boolean(),
   /** An answer in one's own words is possible. */
   write: z.boolean(),
-  /** The agent asks it in words of its own, as Markdown, and no answer allows it anything. */
+  /** The agent asks it in words of its own, its `text` is Markdown, and no answer allows it anything. `about` is then a word on it, as which of how many it is. */
   prose: z.optional(z.literal(true)),
   /** The key that leads back to the question before this one, where there is one now. */
   back: z.optional(z.string()),

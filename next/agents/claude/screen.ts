@@ -82,7 +82,7 @@ function dialogOn(screen: Screen): Dialog | null {
   const title = joined(head[0]!);
 
   if (/^\s*Ask(?: · |\s{2}|$)/.test(head[0]![0]!)) {
-    const dialog = under ? null : asked(on, head.slice(1), /^\s*❯ +(?:Submit|Next)$/.test(body[cursorAt]!));
+    const dialog = under ? null : asked(on, head.slice(1), width - 6, /^\s*❯ +(?:Submit|Next)$/.test(body[cursorAt]!));
     // on the row for own words the key moves in those
     const tabs = dialog?.cursor === dialog?.write ? null : tabsBefore(cells(screen.split(/\r?\n/)[top + 1 + body.findIndex(Boolean)]!));
     return dialog && tabs && tabs !== "Ask" ? { ...dialog, asked: { ...dialog.asked, back: "left" } } : dialog;
@@ -116,7 +116,7 @@ function bare(block: readonly string[], width: number, keys: readonly string[]):
 }
 
 /** A question of Claude's own (`Ask`), and the look at all answers before several of them go. */
-function asked(on: Omit<Dialog, "asked">, head: readonly string[][], onSubmit: boolean): Dialog | null {
+function asked(on: Omit<Dialog, "asked">, head: readonly string[][], columns: number, onSubmit: boolean): Dialog | null {
   const { rows } = on;
   if (rows.map(({ label }) => label).join() === "Submit answers,Cancel") {
     return { ...on, asked: { text: "Submit these answers?", about: head.map(dedented).join("\n\n"), many: false, write: false, options: rows.map(({ label }, at) => ({ id: String(at + 1), label, detail: null })) } };
@@ -129,7 +129,7 @@ function asked(on: Omit<Dialog, "asked">, head: readonly string[][], onSubmit: b
   return {
     ...on, cursor: onSubmit ? rows.length : on.cursor, write: rows.length - 1, submit: many ? rows.length : null,
     asked: {
-      text: head.map((part) => asProse(part)).join("\n\n"), about: null, many, write: true, prose: true,
+      text: asProse(head, columns), about: null, many, write: true, prose: true,
       options: rows.slice(0, -1).map(({ label, more }, at) => ({ id: String(at + 1), label: label.replace(/ +✔$/, ""), detail: joined(more) || null })),
     },
   };
