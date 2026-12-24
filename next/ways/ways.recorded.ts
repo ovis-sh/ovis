@@ -11,23 +11,27 @@ interface Recording { size: { cols: number; rows: number }; screen: string; even
 const FOLDER = join(import.meta.dirname, "recordings");
 /**
  * The rows that are not what the runtime says the screen shows, from the last one up. herdr-core says a line that takes
- * several rows as one, and as many lines as there are rows, so that the first of them can be out of sight.
+ * several rows as one (`joins`), and as many lines as there are rows, so that the first are out of sight where it is `full`.
  */
-function differ(rows: string[], lines: string[], core: boolean): { shown: string; said: string }[] {
+function differ(rows: string[], lines: string[], joins: boolean, full: boolean): { shown: string; said: string }[] {
   const left = [...rows], wrong: { shown: string; said: string }[] = [];
   for (const line of [...lines].reverse()) {
-    const said = line.trimEnd();
-    let shown = left.pop()?.trimEnd() ?? "";
-    while (core && shown.length < said.length && left.length > 0) {
+    const said = line.trimEnd(), last = left.pop();
+    if (last === undefined) {
+      if (joins && full) break;
+      wrong.push({ shown: "(no row)", said });
+      continue;
+    }
+    let shown = last.trimEnd();
+    while (joins && shown.length < said.length && left.at(-1)?.trim()) {
       const row = left.pop()!;
       // a letter of two columns that finds no room at the end of a row leaves a blank there
       shown = `${said.endsWith(row + shown) ? row : row.replace(/ $/, "")}${shown}`.trimEnd();
     }
-    const above = core && left.length === 0;
-    if (shown !== said && !(above && said.endsWith(shown))) wrong.push({ shown, said });
-    if (above) return wrong;
+    const cut = joins && full && left.length === 0 && shown && said.endsWith(shown);
+    if (shown !== said && !cut) wrong.push({ shown, said });
   }
-  return [...wrong, ...left.filter((row) => row.trim()).map((shown) => ({ shown, said: "" }))];
+  return [...wrong, ...left.map((shown) => ({ shown, said: "(no line)" }))];
 }
 
 /** The lines of a text down to its last word. How many rows a picture takes hangs on the letters of the device. */
@@ -48,12 +52,13 @@ export const RECORDED_WAYS: Ways = Object.fromEntries(readdirSync(FOLDER).map((f
     await see(page.locator("section.terminal .ghostty-text"));
     for (const part of output) terminal.print(part);
     const pictures = file.startsWith("pictures"), said = linesOf(herdr1 ? screen.replace("हिन्दी", "हि  ") : screen, pictures);
-    const wrong = async () => {
+    const look = async () => {
       const shown = await page.locator("section.terminal .ghostty-text .ghostty-row").allTextContents();
       // it has another size until the first word of the PC
-      return shown.length !== rows ? [{ shown: `${shown.length} rows`, said: `${rows} rows` }] : differ(linesOf(shown.join("\n"), pictures), said, !herdr1);
+      return shown.length !== rows ? [{ shown: `${shown.length} rows`, said: `${rows} rows` }] : differ(linesOf(shown.join("\n"), pictures), said, !herdr1, shown.at(-1)!.trim() !== "");
     };
-    await until(async () => (await wrong()).length === 0).catch(() => {});
-    deepEqual(await wrong(), []);
+    let wrong: Awaited<ReturnType<typeof look>> = [];
+    await until(async () => (wrong = await look()).length === 0).catch(() => {});
+    deepEqual(wrong, []);
   },
 } satisfies Ways[string]]));
