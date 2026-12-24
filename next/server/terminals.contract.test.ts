@@ -37,7 +37,7 @@ function look(terminals: Terminals, pane: string, query: Partial<Record<keyof Te
   });
   const typed = (): number | null | undefined => words.map((word) => word.type === "here" ? word.typed : word.type === "typed" ? word.bytes : undefined).findLast((bytes) => bytes !== undefined);
   return {
-    words, say, typed, get text() { return seen.text; }, get bytes() { return seen.bytes; }, get closed() { return seen.closed; }, get frames() { return seen.frames; },
+    words, say, typed, get mark() { return words.find((word) => word.type === "here")!.mark; }, get text() { return seen.text; }, get bytes() { return seen.bytes; }, get closed() { return seen.closed; }, get frames() { return seen.frames; },
     /** The size of its last screen, once that is whole. */
     size: () => until(() => words.at(-1)?.type === "screen" ? undefined : words.findLast((word): word is Say => word.type === "screen"), Boolean).then((size) => size && `${size.columns}x${size.rows}`),
     type: (text: string) => wired.message(new TextEncoder().encode(text)),
@@ -63,7 +63,7 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     await using _ = { [Symbol.asyncDispose]: async () => one.leave() };
     const one = look(terminals, pane, { fit: "always" });
     expect(await one.size()).toBe("90x30");
-    expect(one.words.slice(0, 3)).toEqual([{ type: "here", typed: null, goes_on: false }, { type: "screen", columns: 90, rows: 30, yours: true }, { type: "shown" }]);
+    expect(one.words.slice(0, 3)).toEqual([{ type: "here", mark: one.mark, typed: null, goes_on: false, types: true }, { type: "screen", columns: 90, rows: 30, yours: true }, { type: "shown" }]);
     const start = "stty size; stty raw -echo; printf '\\033[?2004h'; exec cat -v\r";
     one.type(start);
     await one.shows("30 90 ");
@@ -86,7 +86,7 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     phone.type("stty size\r");
     await Promise.all([pc.shows("40 120"), phone.shows("40 120")]);
 
-    phone.say({ type: "size", columns: 50, rows: 20 });
+    phone.say({ type: "size", columns: 50, rows: 20, wish: 1 });
     await until(phone.size, (size) => size === "50x20");
     await until(pc.size, (size) => size === "50x20");
     phone.type("clear; stty size\r");
@@ -95,10 +95,26 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     before.lose();
     pc = look(terminals, pane, own);
     expect(await pc.size()).toBe("50x20");
+    // and says what it has room for by now, which nobody else has to see
+    pc.say({ type: "size", columns: 110, rows: 35 });
     phone.type("clear; stty size\r");
     await pc.shows("20 50");
     phone.leave();
-    await until(pc.size, (size) => size === "120x40");
+    expect(await until(pc.size, (size) => size === "110x35")).toBe("110x35");
+    // a word on the size that was lost with its connection is told with the next one's address, and heard once
+    pc.lose();
+    const other = look(terminals, pane, { columns: "60", rows: "20" });
+    pc = look(terminals, pane, { ...own, wish: "1" });
+    await until(pc.size, (size) => size !== "120x40");
+    other.say({ type: "size", columns: 60, rows: 20, wish: 1 });
+    expect(await until(pc.size, (size) => size === "60x20")).toBe("60x20");
+    pc.lose();
+    pc = look(terminals, pane, { ...own, wish: "1", fit: "always" });
+    expect(await pc.size()).toBe("60x20");
+    pc.lose();
+    pc = look(terminals, pane, { ...own, wish: "2", fit: "always" });
+    expect(await until(pc.size, (size) => size === "120x40")).toBe("120x40");
+    other.leave();
     pc.leave();
     // the terminal is still being let go of
     const back = look(terminals, pane, { columns: "70", rows: "25", fit: "always" });
@@ -106,7 +122,7 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     back.leave();
     // no more than who thinks better of it before it is open
     const wish = { viewer: "hasty", columns: "50", rows: "20", fit: "always" } as const, hasty = look(terminals, pane, wish);
-    hasty.say({ type: "own" });
+    hasty.say({ type: "own", wish: 1 });
     expect(await hasty.size()).not.toBe("50x20");
     // and with the same address it comes back to that
     hasty.lose();
@@ -127,7 +143,7 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     const answer = turns.take(pane, () => answered);
     one.type("abc");
     one.lose();
-    const two = look(terminals, pane, { viewer, seen: String(one.frames) });
+    const two = look(terminals, pane, { viewer, seen: String(one.frames), mark: one.mark });
     one.type("lost");
     await Bun.sleep(100);
     expect(two.words).toEqual([]);
@@ -136,14 +152,34 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     await two.shows("abc");
     two.type("def");
     await two.shows("abcdef");
-    expect(two.words).toEqual([{ type: "here", typed: 38, goes_on: true }, { type: "typed", bytes: 41 }]);
+    expect(two.words).toEqual([{ type: "here", mark: one.mark, typed: 38, goes_on: true, types: true }, { type: "typed", bytes: 41 }]);
 
     // one that cannot say where it was gets a whole screen
     two.lose();
-    const three = look(terminals, pane, { viewer });
+    const three = look(terminals, pane, { viewer, mark: one.mark });
     await three.shows("abcdef");
-    expect(three.words.slice(0, 2)).toEqual([{ type: "here", typed: 41, goes_on: false }, { type: "screen", columns: 90, rows: 30, yours: true }]);
-    three.leave();
+    expect(three.words.slice(0, 2)).toEqual([{ type: "here", mark: three.mark, typed: 41, goes_on: false, types: true }, { type: "screen", columns: 90, rows: 30, yours: true }]);
+    // so does one whose count is of the screen before, as it has not heard of this one
+    three.lose();
+    const four = look(terminals, pane, { viewer, seen: "1", mark: one.mark });
+    expect(await four.size()).toBe("90x30");
+    expect(four.words[0]).toMatchObject({ typed: 41, goes_on: false });
+    four.leave();
+  }, 30_000);
+
+  it("does not know what a viewer had typed before it began, also when the viewer misses the first time it is told", async () => {
+    const pane = await shell(), viewer = "phone-2", one = look(terminals, pane, { viewer, fit: "always" });
+    await one.size();
+    one.type("true\r");
+    await until(() => one.typed(), (bytes) => bytes === 5);
+    one.leave();
+    const anew = new Terminals(live.runtime, turns), known = { viewer, seen: String(one.frames), mark: one.mark, take: "1" } as const, missed = look(anew, pane, known);
+    await missed.size();
+    missed.lose();
+    const two = look(anew, pane, known);
+    await two.size();
+    for (const { words } of [missed, two]) expect(words[0]).toMatchObject({ typed: null, goes_on: false });
+    two.leave();
   }, 30_000);
 
   it("shows one who is far behind the screen as it is, and not all that came before", async () => {
@@ -163,11 +199,12 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     const viewer = crypto.randomUUID(), pc = look(terminals, pane, { viewer, columns: "100", rows: "30", fit: "always" }), guest = look(terminals, pane, { viewer, columns: "40", rows: "10", fit: "always" }, false);
     await Promise.all([pc.size(), guest.size()]);
     guest.type("echo guest\r");
-    guest.say({ type: "size", columns: 40, rows: 10 });
-    guest.say({ type: "own" });
+    guest.say({ type: "size", columns: 40, rows: 10, wish: 1 });
+    guest.say({ type: "own", wish: 2 });
     pc.type("echo own; stty size\r");
     await guest.shows("30 100");
     expect(Bun.stripANSI(guest.text)).not.toContain("guest");
+    expect([pc, guest].map(({ words }) => words[0])).toMatchObject([{ types: true }, { types: false }]);
     guest.say({ type: "there" });
     expect(guest.words.at(-1)).toEqual({ type: "typed", bytes: 0 });
     pc.leave();
@@ -181,7 +218,7 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     await until(() => one.closed, (code) => code === 1000);
     expect(one.words.at(-1)).toEqual({ type: "end", why: "exited" });
     await until(() => none.closed, (code) => code === 1000);
-    expect(none.words).toEqual([{ type: "here", typed: null, goes_on: false }, { type: "end", why: "gone" }]);
+    expect(none.words).toEqual([{ type: "here", mark: none.mark, typed: null, goes_on: false, types: true }, { type: "end", why: "gone" }]);
   }, 30_000);
 });
 
@@ -253,7 +290,7 @@ it.skipIf(!core.here)("herdr-core: gives the size to nobody whose screen loses t
   await one.shows("once");
   one.type("\x1b[I");
   await one.shows("^[[I");
-  one.say({ type: "own" });
+  one.say({ type: "own", wish: 1 });
   await until(() => one.size(), (size) => size === "100x40");
   one.type("\x1b[O");
   await one.shows("^[[I^[[O");
@@ -280,7 +317,7 @@ it.skipIf(!core.here)("herdr-core: tells a program that asks the colours and the
   await two.shows("^[]11;rgb:fafa/fbfb/fcfc^[\\^[[6;38;17t");
   // who has the size does not take that back by a change of its own, nor by leaving its screen
   one.type("\x1b[O");
-  one.say({ type: "size", columns: 80, rows: 24 });
+  one.say({ type: "size", columns: 80, rows: 24, wish: 1 });
   one.say({ type: "looks", text: "#eeeeee", back: "#000000", cursor: "#ffffff", cell: [9, 21] });
   two.say({ type: "looks", text: "#111111", back: "#a0b0c0", cursor: "#000000", cell: [17, 38] });
   await two.shows("^[]11;rgb:a0a0/b0b0/c0c0^[\\^[[6;38;17t");
@@ -298,7 +335,10 @@ it.skipIf(!here)("herdr: gives a pane back its size when a window of herdr is op
   before.lose();
   const phone = look(terminals, first, { ...query, viewer: "phone" });
   expect(await phone.size()).toBe("50x20");
-  wants.say({ type: "size", columns: 50, rows: 20 });
+  // a phone that is turned has another size, and wants it no more than before
+  phone.say({ type: "size", columns: 45, rows: 22 });
+  expect(await until(phone.size, (size) => size === "45x22")).toBe("45x22");
+  wants.say({ type: "size", columns: 50, rows: 20, wish: 1 });
   const window = Bun.spawn([HERDR!, "--session", "next"], { env: live.env, terminal: { cols: 160, rows: 50 } });
   await until(phone.size, (size) => Number(size?.split("x")[0]) > 100);
   expect(phone.words.findLast((word) => word.type === "screen")).toMatchObject({ yours: false });
