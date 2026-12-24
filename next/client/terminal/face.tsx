@@ -162,14 +162,18 @@ function said({ box, line: { state, since, held, unsure }, shown: { ready, broke
 
 const CONTROL = /\p{Cc}/u;
 
-/** What the clipboard has: a picture only where there is no text, as one from a page brings its address along. */
-async function copied(): Promise<{ text: string; picture?: File | undefined }> {
+/** What the clipboard has: pictures only where there is no text, as one from a page brings its address along. */
+async function copied(): Promise<{ text: string; pictures: File[] }> {
   const { clipboard } = navigator;
-  if (!clipboard.read) return { text: await clipboard.readText() };
+  if (!clipboard.read) return { text: await clipboard.readText(), pictures: [] };
   const items = await clipboard.read(), texts = items.filter(({ types }) => types.includes("text/plain"));
-  const text = (await Promise.all(texts.map(async (item) => (await item.getType("text/plain")).text()))).join("");
-  const [item, type] = items.flatMap((item) => item.types.filter((type) => type.startsWith("image/")).map((type) => [item, type] as const))[0] ?? [];
-  return { text, picture: !text && item ? new File([await item.getType(type!)], `image.${/[a-z]+/.exec(type!.slice(6))?.[0] ?? "png"}`, { type: type! }) : undefined };
+  const text = (await Promise.all(texts.map(async (item) => (await item.getType("text/plain")).text()))).filter(Boolean).join("\n");
+  const pictures = await Promise.all(text ? [] : items.map(async (item) => {
+    const kinds = item.types.filter((type) => type.startsWith("image/")), type = kinds.find((kind) => kind === "image/png") ?? kinds[0];
+    return type ? new File([await item.getType(type)], `image.${/[a-z]+/.exec(type.slice(6))?.[0] ?? "png"}`, { type }) : null;
+  }));
+  // Chrome gives an empty one where it could not read it
+  return { text, pictures: pictures.filter((picture) => picture !== null).filter(({ size }) => size > 0) };
 }
 
 /** What stands under the screen: a line of its own to type in, and the keys. They take their room before there is a terminal, or it would change its size at once, for everybody. */
@@ -249,11 +253,12 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding }: { 
     } catch { box.note(t.notUploaded); }
   };
   const paste = async (): Promise<void> => {
-    let text: string, picture: File | undefined;
-    try { ({ text, picture } = await copied()); } catch { return box?.note(t.cannotPaste); }
+    let text: string, pictures: File[];
+    try { ({ text, pictures } = await copied()); } catch { return box?.note(t.cannotPaste); }
     // as it is by now, and not before the browser had asked for its permission
-    if (picture) void files.current([picture], to);
-    else put.current(text, to);
+    if (pictures.length > 0) void files.current(pictures, to);
+    else if (text) put.current(text, to);
+    else box?.note(t.nothingCopied);
   };
   /** Of a pane of this PC. */
   const count = (name: Use): void => { if (!room.current!.closest("[data-away]")) used(name); };

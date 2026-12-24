@@ -493,13 +493,28 @@ export const TERMINAL_WAYS: Ways = {
     await copied({ "text/html": "<img src=x>", "text/plain": "https://example.com/a.png", "image/png": "a picture" });
     await tap(paste);
     await until(() => terminal.typed === "'/shop/.ovis/image.png' https://example.com/a.png");
-    // asked for before there was a question, it is no answer to that
-    terminal.print("\r\nPassword: ");
-    await see(page.getByLabel("Password or PIN"));
+    // several at once, and none that the browser could not read
+    terminal.typed = "";
+    await copied({ "image/svg+xml": "<svg/>", "image/png": "one" }, { "image/jpeg": "two" }, { "image/png": "" });
+    await tap(paste);
+    await until(() => terminal.typed === "'/shop/.ovis/image.png' '/shop/.ovis/image.jpeg' ");
+    await copied({ "application/pdf": "a file" });
+    await tap(paste);
+    await see(page.getByText("Nothing to paste"));
+    // one on its way as the terminal begins to ask is no answer to that
+    const sent = pc.uploads.length;
+    terminal.typed = "";
+    await page.route("**/files*", async (route) => { await until(async () => await page.getByLabel("Password or PIN").count() > 0); await route.continue(); });
     await copied({ "image/png": "a picture" });
     await tap(paste);
+    await see(page.getByText("Uploading"));
+    terminal.print("\r\nPassword: ");
     await see(page.getByText("Not typed: the terminal asks for a password"));
     equal(await page.getByLabel("Password or PIN").inputValue(), "");
+    // and with a question there none is sent
+    await tap(paste);
+    await Bun.sleep(300);
+    deepEqual([pc.uploads.length - sent, terminal.typed], [1, ""]);
   } },
 
   "a line waits for who comes back to it, and none that looks like a key": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
