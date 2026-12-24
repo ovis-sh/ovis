@@ -94,3 +94,13 @@ it("answers over /v1 with the tag to save with, refuses a stale one with the new
   expect([saved.status, stale.status, stale.headers.get("etag"), readFileSync(pay, "utf8")]).toEqual([204, 412, saved.headers.get("etag"), "new\n"]);
   expect([(await ask({ method: "PUT", body: "x" })).status, (await ask({ method: "DELETE" })).status, (await ask({ headers: { "sec-fetch-site": "same-site" } })).status]).toEqual([428, 405, 403]);
 });
+
+it("stops in the middle of a film when the right to it ends", async () => {
+  let end = (): void => {}, waits = 0;
+  const { body } = await files.read("film.mp4", shop, { until: (stop) => { waits++; end = stop; return () => { waits--; }; } });
+  const reader = body!.getReader();
+  expect((await reader.read()).done).toBe(false);
+  end();
+  expect(await reader.read().catch((error: Error) => error.message)).toBe("The right to this file ended");
+  expect(waits).toBe(0);
+});

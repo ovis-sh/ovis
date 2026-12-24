@@ -48,18 +48,27 @@ export function createNext(runtime: Runtime, folder: string | null = null, chats
   }
 
   /** A file or a folder of this PC. */
-  async function file(request: Request, asked: URLSearchParams, access: AbortSignal): Promise<Response> {
+  async function file(request: Request, asked: URLSearchParams, until: Until | undefined): Promise<Response> {
     // another page, also one of another port of this PC, must not even draw a file it cannot read
     if (!["same-origin", "none", null].includes(request.headers.get("sec-fetch-site"))) return failure(403, "cross_site", "Only Ovis itself reads files here");
     const path = asked.get("path") ?? "", pane = asked.get("pane");
     try {
       const folder = pane === null ? "" : (await runtime.running(pane)).folder;
-      if (request.method === "GET") return await files.read(path, folder, { range: request.headers.get("range"), download: asked.has("download") });
+      if (request.method === "GET") return await files.read(path, folder, { range: request.headers.get("range"), download: asked.has("download"), until });
       const tag = request.headers.get("if-match");
       if (!tag) return failure(428, "no_tag", "Say with If-Match which text this one follows");
-      if (Number(request.headers.get("content-length")) > MOST_EDITED) return failure(413, "too_large", "This text is too long to edit here");
-      const text = await request.bytes();
-      if (access.aborted) return failure(403, "revoked", "This device may not write any more");
+      const parts: Uint8Array[] = [];
+      let size = 0, allowed = true;
+      const done = until?.(() => { allowed = false; });
+      try {
+        for await (const part of request.body ?? []) {
+          size += part.length;
+          if (size > MOST_EDITED) return failure(413, "too_large", "This text is too long to edit here");
+          parts.push(part);
+        }
+      } finally { done?.(); }
+      const text = Buffer.concat(parts);
+      if (!allowed) return failure(403, "revoked", "This device may not write any more");
       return new Response(null, { status: 204, headers: { etag: await files.write(path, folder, tag, text) } });
     } catch (error) {
       if (error instanceof Refused) {
@@ -80,10 +89,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, chats
       if (!pathname.startsWith("/v1/")) return null;
       const use = (method: string): Response | null => request.method === method ? null : failure(405, "method_not_allowed", `Use ${method}`);
       if (pathname === "/v1/events") return use("GET") ?? events(list, until);
-      if (pathname === "/v1/files") {
-        const access = new AbortController(), done = until?.(() => access.abort());
-        try { return (request.method === "PUT" ? null : use("GET")) ?? await file(request, searchParams, access.signal); } finally { done?.(); }
-      }
+      if (pathname === "/v1/files") return (request.method === "PUT" ? null : use("GET")) ?? file(request, searchParams, until);
       const [found, id, what, entry] = PANE.exec(pathname) ?? [];
       if (!found) return failure(404, "not_found", `There is no ${pathname}`);
       const pane = decodeURIComponent(id!);
