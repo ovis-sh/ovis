@@ -70,13 +70,19 @@ export class Limits {
     return [...this.#known.values()].filter(({ names }) => !this.#isHidden(names)).map(({ limit }) => limit);
   }
 
+  /** The same, once what is being read has come. */
+  async whole(): Promise<Limit[]> {
+    this.now();
+    await this.#reading;
+    return this.now();
+  }
+
   /** Somebody wants to know now, and waits for it. Who was asked a moment ago, or wants to be left alone, is not asked. */
   async again(): Promise<void> {
     await this.#reading;
     for (const known of this.#known.values()) if (known.soonest <= Date.now()) known.next = 0;
     this.#looked = 0;
-    this.now();
-    await this.#reading;
+    await this.whole();
   }
 
   /** Tells the log how it stands, once until it stands otherwise. Never a name, an address or a key: only how many. */

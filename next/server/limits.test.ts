@@ -28,9 +28,7 @@ const claude = async (folder: string, id: string, email: string, key: string, ex
 };
 /** What is known after the makers have answered. */
 async function read(limits: Limits): Promise<string[]> {
-  limits.now();
-  await Bun.sleep(150);
-  return limits.now().map(({ id, windows, problem }) => [id, ...windows.map(({ span, of, used }) => [span, of, used].filter((part) => part !== null).join(" ")), ...problem ? [problem] : []].join(", ")).sort();
+  return (await limits.whole()).map(({ id, windows, problem }) => [id, ...windows.map(({ span, of, used }) => [span, of, used].filter((part) => part !== null).join(" ")), ...problem ? [problem] : []].join(", ")).sort();
 }
 
 beforeAll(() => { mkdirSync(state); process.env["HOME"] = process.env["USERPROFILE"] = home; for (const name of ["CLAUDE_CONFIG_DIR", "CODEX_HOME"]) delete process.env[name]; });
