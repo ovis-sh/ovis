@@ -476,6 +476,49 @@ export const TERMINAL_WAYS: Ways = {
     await gone(line);
   } },
 
+  "a picture that was copied is pasted as the file it is put into, and as text where there is some": { async walk({ page, pc, open }) {
+    await chosen(page, { settings: { keyBarItems: [{ type: "control", control: "paste" }] } });
+    const terminal = pc.terminal("pay"), paste = page.getByRole("button", { name: "Paste" });
+    // of all that a browser gives for what was copied, as one of a page has an address beside it
+    const copied = (...all: Record<string, string>[]): Promise<void> => page.evaluate((all) => {
+      const read = async (): Promise<unknown[]> => all.map((one) => ({ types: Object.keys(one), getType: async (type: string) => new Blob([one[type]!], { type }) }));
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { read } });
+    }, all);
+    terminal.print("$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    await copied({ "image/png": "a picture" });
+    await tap(paste);
+    await until(() => terminal.typed === "'/shop/.ovis/image.png' ");
+    await copied({ "text/html": "<img src=x>", "text/plain": "https://example.com/a.png", "image/png": "a picture" });
+    await tap(paste);
+    await until(() => terminal.typed === "'/shop/.ovis/image.png' https://example.com/a.png");
+    // several at once, and none that the browser could not read
+    terminal.typed = "";
+    await copied({ "image/svg+xml": "<svg/>", "image/png": "one" }, { "image/jpeg": "two" }, { "image/png": "" });
+    await tap(paste);
+    await until(() => terminal.typed === "'/shop/.ovis/image.png' '/shop/.ovis/image.jpeg' ");
+    await copied({ "application/pdf": "a file" });
+    await tap(paste);
+    await see(page.getByText("Nothing to paste"));
+    // one on its way as the terminal begins to ask is no answer to that
+    const sent = pc.uploads.length;
+    terminal.typed = "";
+    pc.delayMs = 1_500;
+    await copied({ "image/png": "a picture" });
+    await tap(paste);
+    await see(page.getByText("Uploading"));
+    terminal.print("\r\nPassword: ");
+    await see(page.getByLabel("Password or PIN"));
+    await see(page.getByText("Not typed: the terminal asks for a password"));
+    pc.delayMs = 0;
+    equal(await page.getByLabel("Password or PIN").inputValue(), "");
+    // and with a question there none is sent
+    await tap(paste);
+    await Bun.sleep(300);
+    deepEqual([pc.uploads.length - sent, terminal.typed], [1, ""]);
+  } },
+
   "a line waits for who comes back to it, and none that looks like a key": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     await chosen(page, { settings: { terminalInputMode: "line" } });
     const terminal = pc.terminal("pay"), line = page.getByRole("textbox", { name: "Input line" });
@@ -538,6 +581,19 @@ export const TERMINAL_WAYS: Ways = {
     const columns = (): number => Number(terminal.sizes.at(-1)!.split("x")[0]), before = columns();
     await page.setViewportSize({ width: 1000, height: 800 });
     await until(() => columns() < before);
+    // behind another window it says so when its connection comes back, as it takes the size from nobody then, and once somebody is there
+    const comes = async (here: boolean): Promise<void> => {
+      await page.evaluate(`document.hasFocus = () => ${here}`);
+      const { opened } = terminal;
+      terminal.cut();
+      await until(() => terminal.opened > opened);
+      equal(terminal.behind, !here);
+    };
+    await comes(false);
+    await page.evaluate(`document.hasFocus = () => true; dispatchEvent(new Event("focus"))`);
+    await until(() => !terminal.behind);
+    await comes(false);
+    await comes(true);
     const asked = terminal.sizes.length;
     await page.evaluate(() => { localStorage.setItem("ovis:terminal-display-mode", '"original"'); });
     terminal.grid = { columns: 200, rows: 30 };
@@ -683,7 +739,8 @@ export const TERMINAL_WAYS: Ways = {
     for (const [width, height] of [[390, 470], [390, 844], [844, 390], [390, 844]] as const) {
       await page.setViewportSize({ width, height });
       await Bun.sleep(300);
-      ok(await inSight(), `at ${width} x ${height}: ${JSON.stringify([await line.boundingBox(), await keys.boundingBox()])}`);
+      // a busy PC takes longer than that to draw the terminal to its new room
+      await until(inSight).catch(async () => ok(false, `at ${width} x ${height}: ${JSON.stringify([await line.boundingBox(), await keys.boundingBox()])}`));
     }
     equal(terminal.sizes.length, 0);
   } },
@@ -812,6 +869,16 @@ export const TERMINAL_WAYS: Ways = {
     await page.mouse.up();
     // pressed, drawn and let go of
     await until(() => /\[<0;\d+;\d+M.*\[<32;.*\[<0;\d+;\d+m/su.test(terminal.typed));
+    // while another program gives it its size there is no button for that, and it is typed into all the same
+    Object.assign(terminal, { theirs: true, grid: { columns: 60, rows: 12 }, typed: "" });
+    terminal.redraw();
+    await page.waitForFunction("getComputedStyle(document.querySelector('.xterm-screen')).width.length > 0");
+    await page.keyboard.type("ls");
+    await until(() => terminal.typed.includes("ls"));
+    await gone(page.getByRole("button", { name: "Make the terminal as large as this window" }));
+    terminal.theirs = false;
+    terminal.redraw();
+    await see(page.getByRole("button", { name: "Make the terminal as large as this window" }));
   } },
 
   "with a menu open nothing goes to the terminal": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {

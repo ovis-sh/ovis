@@ -46,15 +46,15 @@ export class Files {
   #saving: Promise<unknown> = Promise.resolve();
 
   /** The folders nobody reaches into, as they are written. */
-  get closed(): string[] { return [...this.kept, ...homes().flatMap((home) => KEYS.map((name) => join(home, name)))]; }
+  get closed(): string[] { return this.#closed(homes()); }
 
   /** `kept`: folders nobody reaches into, beside the ones in KEYS: where Ovis has its own records. */
   constructor(private readonly kept: readonly string[] = []) {}
 
-  /** The folder's entries, or the file, whole or the part that `range` wants, `until` the right to it ends. `folder` is the pane's, for a path that begins nowhere. */
-  async read(path: string, folder: string, { range = null, download = false, until }: { range?: string | null; download?: boolean; until?: Until | undefined } = {}): Promise<Response> {
-    const real = await this.reach(path, folder);
-    if ((await lstat(real)).isDirectory()) return Response.json(await list(real), { headers: { "cache-control": "no-store", allow: await this.#editable(join(real, "new"), folder) ? "GET, PUT" : "GET" } });
+  /** The folder's entries, or the file, whole or the part that `range` wants, `until` the right to it ends. `folder` is the pane's, for a path that begins nowhere; null without a pane. */
+  async read(path: string, folder: string | null, { range = null, download = false, until }: { range?: string | null; download?: boolean; until?: Until | undefined } = {}): Promise<Response> {
+    const real = await this.reach(path, folder ?? "");
+    if ((await lstat(real)).isDirectory()) return Response.json(await list(real), { headers: { "cache-control": "no-store", allow: await this.#takes(join(real, "new"), folder) ? "GET, PUT" : "GET" } });
     const file = await this.#open(real, constants.O_RDONLY);
     let streams = false;
     try {
@@ -67,7 +67,7 @@ export class Files {
         "content-type": type === "text/plain" ? "text/plain; charset=utf-8" : type,
         "content-disposition": `${download || type === "application/octet-stream" ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(basename(real)).replace(/['()*]/g, (sign) => `%${sign.charCodeAt(0).toString(16)}`)}`,
         etag: text && whole ? tagOf(start) : `"${info.mtimeNs}-${size}"`,
-        allow: text && whole && await this.#editable(real, folder) ? "GET, PUT" : "GET",
+        allow: text && whole && await this.#editable(real, folder ?? "") ? "GET, PUT" : "GET",
         "accept-ranges": "bytes", "cache-control": "no-store", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin",
       });
       // opened by its own address it is a page of this origin, which could do all that the person can: it gets none, and no
@@ -117,17 +117,19 @@ export class Files {
     return await saved;
   }
 
-  /** Makes an empty file, or a folder, where nothing stands yet, with the folders on the way to it, and answers the tag of a file. Only below the pane's folder, as for an edit. */
-  async make(path: string, folder: string, what: "file" | "folder", access?: AbortSignal): Promise<string | null> {
-    const named = placeOf(path, folder), missing = [basename(named)];
-    if (WINDOWS) await onThisPc(named, folder);
+  /** Makes an empty file, or a folder, where nothing stands yet, with the folders on the way to it, and answers the tag of a file. Only below the pane's folder, as for an edit. Without a pane, `folder` null, a folder for new work may be made anywhere but in Git's own. */
+  async make(path: string, folder: string | null, what: "file" | "folder", access?: AbortSignal): Promise<string | null> {
+    const named = placeOf(path, folder ?? ""), missing = [basename(named)];
+    if (WINDOWS) await onThisPc(named, folder ?? "");
     let above = dirname(named);
     for (; dirname(above) !== above && !await lstat(above).catch(() => null); above = dirname(above)) missing.unshift(basename(above));
-    const real = join(await this.reach(above, folder), ...missing), parent = dirname(real);
-    if (isSecret(named) || (await namesOf(real)).some(isSecret)) throw secret();
+    const real = join(await this.reach(above, folder ?? ""), ...missing), parent = dirname(real);
+    const names = [named, ...await namesOf(real)];
+    if (names.some(isSecret) || await this.#isKept(names)) throw secret();
     // Windows writes some names as others, and some of them are devices
     if (WINDOWS && missing.some((name) => /[<>:"|?*]|[. ]$|^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(name))) throw new Refused(400, "invalid", "Windows has no such name");
-    if (!await this.#editable(real, folder)) throw new Refused(403, "outside", "Only below the pane's folder something can be made");
+    // Git's own folder may lie elsewhere, and only its link have that name
+    if ((folder === null && what === "file") || parts(named).includes(".git") || !await this.#takes(real, folder)) throw new Refused(403, "outside", "Only below the pane's folder something can be made");
     if (access?.aborted) throw revoked();
     try {
       if (missing.length > 1) await mkdir(parent, { recursive: true });
@@ -185,11 +187,23 @@ export class Files {
     return real;
   }
 
-  /** What the folders are that nobody reaches into, by the disk's own numbers: a link or another spelling leads to the same. */
+  /** The folders nobody reaches into, also those that are not there yet. */
+  #closed(own: readonly string[]): string[] { return [...this.kept, ...own.flatMap((home) => KEYS.map((name) => join(home, name)))]; }
+
+  /** What they are by the disk's own numbers: a link or another spelling leads to the same. */
   async #kept(): Promise<Set<string>> {
     const ids = await Promise.all(this.closed.map(identity));
     return new Set(ids.filter((id) => id !== null));
   }
+
+  /** Whether one of `names` is in such a folder by its name: one that is not there has no number, and would be made with rights for everybody. */
+  async #isKept(names: readonly string[]): Promise<boolean> {
+    const closed = this.#closed([...homes(), ...await Promise.all(homes().map((home) => realpath(home).catch(() => home)))]);
+    return closed.some((folder) => names.some((name) => inside(folder.toLowerCase(), name.toLowerCase())));
+  }
+
+  /** Whether something new may stand at `real`: below the pane's folder, or without a pane, as for new work, anywhere but in Git's. */
+  async #takes(real: string, folder: string | null): Promise<boolean> { return folder === null ? !await isGits(real) : await this.#editable(real, folder); }
 
   /** Not in Git's own folder, whose hooks are programs, and nowhere while the pane stands above the folders with keys. */
   async #editable(real: string, folder: string): Promise<boolean> {
@@ -198,7 +212,7 @@ export class Files {
     // an agent's folder may be gone while its terminal is still there
     if (own === null) return false;
     const above = await Promise.all(homes().map(async (home) => inside(own, await realpath(home).catch(() => home))));
-    return own !== real && inside(own, real) && !above.includes(true) && !(await namesOf(real)).some((name) => parts(name).includes(".git"));
+    return own !== real && inside(own, real) && !above.includes(true) && !await isGits(real);
   }
 
   /** Opens the file that stands at `real`: one with a second name may be a secret by that, and a pipe or a device is none. */
@@ -216,6 +230,9 @@ export class Files {
     }
   }
 }
+
+/** In Git's own folder. */
+const isGits = async (path: string): Promise<boolean> => (await namesOf(path)).some((name) => parts(name).includes(".git"));
 
 /** What a person wrote as a path, from its root. */
 function placeOf(path: string, folder: string): string {
