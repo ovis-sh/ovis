@@ -922,13 +922,14 @@ export const WAYS: Record<string, { size?: { width: number; height: number }; wa
     await write(page, "이어서 해줘");
     await until(() => pcs.get("mini")!.typed.length === 1);
     equal(pc.typed.length, 0);
-    // its own way is gone: it is shown and written to by the one through the page's PC, until it is back
+    // its own way is gone. The list shows it by that all the same, and an address through the page's PC still opens it
     await page.evaluate("sessionStorage.closed = '1'");
     pcs.get("mini")!.cut();
-    await open("/next/app/#/");
-    await see(page.locator("a[href*='/pc/own/pc/mini/pane/']"));
-    deepEqual([await names(), await page.getByRole("link", { name: /cli-tools/ }).count()], [["Desk", "맥미니", "호스트해치"], 1]);
-    await page.getByRole("link", { name: /cli-tools/ }).tap();
+    await open("/next/app/");
+    await see(page.getByText("Kitchen", { exact: true }));
+    await see(page.getByRole("link", { name: /landing/ }));
+    deepEqual(await names(), ["Desk", "Kitchen", "호스트해치"]);
+    await open("/next/app/#/pc/own/pc/mini/pane/flag");
     await write(page, "다른 길로");
     await until(() => pcs.get("mini")!.typed.length === 2);
     equal(pc.typed.length, 0);

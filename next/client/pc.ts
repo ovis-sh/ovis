@@ -8,7 +8,7 @@ export interface PcView extends Pick<OtherPc, "server" | "way" | "update"> {
   id: string | null;
   /** Where the PC answers; the empty one is where the page came from. */
   address: string;
-  /** Another way to a PC that the list shows by its own. An address of either opens it. */
+  /** This device reaches it by itself as well, and the list shows it so. */
   twin?: true;
   /** Before it is known, nothing. */
   name: string;

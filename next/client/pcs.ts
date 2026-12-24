@@ -69,15 +69,14 @@ export class Pcs {
     for (const changed of this.#changed) changed();
   };
 
-  /** One that this device reaches by itself may stand behind another too. The list shows it once: by its own way, or by the other while only that is there. */
+  /**
+   * One that this device reaches by itself may stand behind another too: an address there opens it as well. The list shows
+   * it by its own way alone, also while that is away: what waits to be sent, and what is written, is kept by address.
+   */
   #known(): readonly PcView[] {
-    const all = this.#reached.flatMap(({ address }) => this.#connections.get(address)!.views());
-    return all.map((pc) => {
-      const same = all.filter(({ server }) => server && server === pc.server), own = same.find(({ address }) => isReached(address));
-      if (same.length < 2 || !own) return pc;
-      const shown = isOn(own) || own.connection === "connecting" ? own : same.find(isOn) ?? own;
-      return pc === shown ? pc : { ...pc, twin: true as const };
-    });
+    const itself = new Set(this.#reached.flatMap(({ server }) => server ?? []));
+    return this.#reached.flatMap(({ address }) => this.#connections.get(address)!.views())
+      .map((pc) => pc.server && itself.has(pc.server) && !isReached(pc.address) ? { ...pc, twin: true } : pc);
   }
 }
 
@@ -118,7 +117,7 @@ export const questionIn = ({ entities }: PcView, pane: string): Question | undef
 export const linkTo = (pc: PcView, pane: string, face = ""): string => `${HOME}${pc.address}/pane/${encodeURIComponent(pane)}${face && `/${face}`}`;
 /** Where agents wait for an answer, from `place` (`address|pane`) on and round again, so that one after the other has its turn. On a PC that is hidden they do while somebody is there. */
 export function waitingAfter(pcs: readonly PcView[], place: string | undefined): string[] {
-  const there = pcs.find(({ address }) => place?.startsWith(`${address}|`)), shown = shownOf(pcs).filter(({ server }) => !server || server !== there?.server);
+  const there = pcs.find(({ address }) => place?.startsWith(`${address}|`)), other = there?.twin && !isAway(pcs, there) ? there.server : undefined, shown = shownOf(pcs).filter(({ server }) => !other || server !== other);
   const all = pcs.filter((pc) => (pc === there || shown.includes(pc)) && !isAway(pcs, pc)).flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace)).map((pane) => ({ pc, pane }))), here = all.findIndex(({ pc, pane }) => `${pc.address}|${pane.id}` === place);
   return [...all.slice(here + 1), ...all.slice(0, Math.max(0, here))].filter(({ pane }) => pane.agent && pane.status === "blocked").map(({ pc, pane }) => linkTo(pc, pane.id));
 }
