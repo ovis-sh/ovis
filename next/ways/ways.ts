@@ -763,6 +763,40 @@ export const WAYS: Ways = {
     equal(pc.typed.length, 2);
   } },
 
+  "the message box says how full the agent's memory is and that it only plans, for as long as its PC knows": { async walk({ page, pc, open }) {
+    const model = { id: "claude-opus-5-6", name: "Opus 5.6" }, ring = page.getByRole("button", { name: /^Context/ }), plans = page.getByRole("img", { name: "Plan mode" });
+    const runs = (now: object): void => { pc.runs.set("pay", { model, effort: "high", ...now }); pc.change("pay", { chat: `${Math.random()}` }); };
+    pc.gone("question:q1");
+    runs({ context: { used: 42_000, window: 258_000 }, plans: true });
+    await open();
+    await see(plans);
+    equal(await ring.getAttribute("aria-label"), "Context 84% left · 42k of 258k tokens");
+    // a finger has nothing that hovers: a press tells the number, and takes the keyboard from nobody
+    await box(page).tap();
+    await ring.tap();
+    await see(page.getByText("Context 84% left · 42k of 258k tokens"));
+    ok(await box(page).evaluate((element) => element === document.activeElement));
+    await page.locator(".scroller").first().tap({ position: { x: 3, y: 40 } });
+    await gone(page.getByText("Context 84% left · 42k of 258k tokens"));
+    // what somebody writes is not covered by it, and Escape stops no agent as long as it is open
+    const number = page.getByText("Context 84% left · 42k of 258k tokens");
+    pc.change("pay", { status: "working" });
+    await ring.tap();
+    await see(number);
+    await box(page).pressSequentially("wait");
+    await gone(number);
+    await ring.tap();
+    await see(number);
+    await box(page).press("Escape");
+    await gone(number);
+    deepEqual(pc.typed, []);
+    runs({ context: { used: 1_100_000, window: 1_000_000 }, plans: false });
+    await see(page.getByRole("button", { name: "Context 0% left · 1.1M of 1M tokens" }));
+    await gone(plans);
+    runs({ context: null });
+    await gone(ring);
+  } },
+
   "many models are found by a word, and those with a star are the old client's": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     const names = ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-5.6-luna", "gpt-5.6", "gpt-5.5", "gpt-5.4", "gpt-5.3", "anthropic/claude-opus-5-6"], models = names.map((id) => ({ id, name: id, efforts: ["low", "high"], usual: null }));
     pc.gone("question:q1");
@@ -1464,7 +1498,8 @@ export const WAYS: Ways = {
   "a page that breaks as a whole says so, and is loaded anew": { async walk({ page, pc, open }) {
     await open();
     await see(box(page).or(card(page)));
-    await page.evaluate("globalThis.URL = class { constructor() { throw new Error('no address'); } }");
+    // only what is drawn breaks: whatever fetches the other parts, three seconds after the page has come, makes addresses too
+    await page.evaluate("{ const Whole = URL; globalThis.URL = function (of, by) { if (of === location.href) throw new Error('no address'); return new Whole(of, by); }; }");
     pc.change("pay", { status: "working" });
     await see(page.getByText("Ovis stopped on a mistake of its own."));
     await see(page.getByRole("link", { name: "Open in the old Ovis" }));
