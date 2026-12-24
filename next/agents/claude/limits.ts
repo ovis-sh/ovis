@@ -28,11 +28,14 @@ export const limits: Limits = {
   async accounts() {
     const homes = await homesOf(".claude", process.env["CLAUDE_CONFIG_DIR"]);
     const found = await Promise.all(homes.map(async (home) => {
-      const owner = (await readJson(home === usual() ? join(homedir(), ".claude.json") : join(home, ".claude.json"), Owner))?.oauthAccount;
+      const signedIn = async () => (await readJson(home === usual() ? join(homedir(), ".claude.json") : join(home, ".claude.json"), Owner))?.oauthAccount;
+      const owner = await signedIn();
       return owner && {
         ids: [`claude:${owner.accountUuid}`], name: owner.emailAddress, workspace: null,
         async key(): ReturnType<Account["key"]> {
           const [item, file] = await Promise.all([fromKeychain(itemOf(home), Keys), readJson(join(home, ".credentials.json"), Keys)]);
+          // somebody else may have signed in since
+          if ((await signedIn())?.accountUuid !== owner.accountUuid) return { none: "signed_out" };
           // where Claude cannot write the keychain it renews the file alone
           const keys = [item, file].flatMap((own) => own && own !== "locked" ? [own.claudeAiOauth] : []);
           const live = keys.filter(({ expiresAt }) => !ended(expiresAt)).sort((a, b) => (b.expiresAt ?? Infinity) - (a.expiresAt ?? Infinity) || 0)[0];

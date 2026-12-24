@@ -23,6 +23,9 @@ const Usage = z.object({
 const HOUR = 3600;
 const spanOf = (seconds: number): Limit["windows"][number]["span"] => seconds <= 6 * HOUR ? "session" : seconds <= 36 * HOUR ? "day" : seconds <= 8 * 24 * HOUR ? "week" : "month";
 
+/** Whom the keychain had last: one that is locked for a while has not lost them. */
+let lastInKeychain: Account[] = [];
+
 type Tokens = z.infer<typeof Keys>["tokens"];
 
 /** Whose the tokens of `home` are. */
@@ -40,22 +43,25 @@ function owner(home: string, { access_token, id_token, account_id }: Tokens): Pi
 export const limits: Limits = {
   async accounts(): Promise<Account[]> {
     const homes = [...await homesOf(".codex", process.env["CODEX_HOME"]), join(homedir(), ".config", "codex")];
-    const account = (home: string, tokens: Tokens, read: () => Promise<Tokens | undefined>): Account => {
+    const account = (home: string, tokens: Tokens, read: () => Promise<Tokens | "locked" | undefined>): Account => {
       const { ends: _, ...own } = owner(home, tokens);
       return { ...own, async key() {
         // Codex may have renewed it since, or be signed in as somebody else
-        const now = await read(), whose = now && owner(home, now);
-        return whose && whose.ids[0] === own.ids[0] && whose.workspace === own.workspace && whose.ends > Date.now() ? { key: now.access_token } : { none: "signed_out" };
+        const now = await read();
+        if (now === "locked") return { none: now };
+        const whose = now && owner(home, now);
+        return whose && whose.ids[0] === own.ids[0] && whose.name === own.name && whose.workspace === own.workspace && whose.ends > Date.now() ? { key: now.access_token } : { none: "signed_out" };
       } };
     };
     const found = (await Promise.all(homes.map(async (home): Promise<Account[]> => {
       const read = async (): Promise<Tokens | undefined> => (await readJson(join(home, "auth.json"), Keys))?.tokens, tokens = await read();
       return tokens ? [account(home, tokens, read)] : [];
-    }))).flat();
-    if (found.length > 0) return found;
-    // Codex can be told to keep them in the keychain
-    const read = async (): Promise<Tokens | undefined> => { const item = await fromKeychain("Codex Auth", Keys); return item && item !== "locked" ? item.tokens : undefined; }, tokens = await read();
-    return tokens ? [account("keychain", tokens, read)] : [];
+    })));
+    if (found[0]!.length > 0) return found.flat();
+    // Codex can be told to keep those of its usual folder in the keychain
+    const read = async () => { const item = await fromKeychain("Codex Auth", Keys); return item === "locked" ? item : item?.tokens; }, tokens = await read();
+    if (tokens !== "locked") lastInKeychain = tokens ? [account("keychain", tokens, read)] : [];
+    return [...lastInKeychain, ...found.flat()];
   },
 
   async read(ask, { workspace }) {
