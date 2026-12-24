@@ -45,7 +45,8 @@ export const placeIn = (pane: Pane, path: string): string => { const folder = fo
 /** The end of a box's address, as it leads to the same file from any pane and after a `cd`. */
 export const fixed = (pane: Pane, at: string): string => at.startsWith("file/") && pane.folder ? `file/${encodeURIComponent(wholePath(pane, decodeURIComponent(at.slice("file/".length))))}` : at;
 
-export const urlOf = (pc: string, pane: string, path: string, more: Record<string, string> = {}): string => `${pc}/v1/files?${new URLSearchParams({ path, pane, ...more })}`;
+/** Without a `pane` the path has to begin somewhere. */
+export const urlOf = (pc: string, pane: string | null, path: string, more: Record<string, string> = {}): string => `${pc}/v1/files?${new URLSearchParams({ path, ...pane === null ? {} : { pane }, ...more })}`;
 
 export type Opened =
   | { kind: "folder"; folder: Folder }
@@ -56,7 +57,7 @@ export type Opened =
 
 const whyOf = async (answer: Response): Promise<string> => ((await answer.json().catch(() => null)) as Failure | null)?.error.code ?? "failed";
 
-export async function read(pc: string, pane: string, path: string, signal?: AbortSignal): Promise<Opened> {
+export async function read(pc: string, pane: string | null, path: string, signal?: AbortSignal): Promise<Opened> {
   const answer = await fetch(urlOf(pc, pane, path), signal ? { signal } : {});
   if (!answer.ok) return { kind: "none", why: await whyOf(answer) };
   const type = answer.headers.get("content-type")?.split(";")[0] ?? "", tag = answer.headers.get("etag") ?? "";
