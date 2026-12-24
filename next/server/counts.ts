@@ -10,7 +10,8 @@ export interface Counts {
   used(request: Request, names: readonly string[], shown?: readonly string[]): void;
   /** An answer from Ovis begins in a pane; what it gives back is told whether it arrived. */
   answering(pane: string): (arrived: boolean) => void;
-  alert(what: "delivered" | "opened"): void;
+  /** `since` is what `now` said as the alert was sent. */
+  alert(what: "delivered" | "opened", since: number): void;
   now(): Counting;
   /** They were now, by the notice of this number, or they want none of it. */
   told(notice: number): void;

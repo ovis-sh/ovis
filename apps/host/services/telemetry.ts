@@ -425,8 +425,10 @@ export class Telemetry {
    * Counts one prompt answer, alert delivered or alert tapped in today's usage; never while usage
    * is not counted. It sends nothing by itself: the day's next visit (or a later day's) carries it.
    */
-  tally(kind: TelemetryUsageCount): boolean | undefined {
+  tally(kind: TelemetryUsageCount, since?: number): boolean | undefined {
     return this.countToday(`the ${kind} count`, (entry) => {
+      // it began under another generation than that of now, `counts_generation` as a page hears it
+      if (since !== undefined && since !== pageGeneration(this.saved.forgotten, offMark(this.offFile))) return false;
       if (entry.usage[kind] >= TELEMETRY_COUNT_MAX) return false;
       entry.usage = { ...entry.usage, [kind]: entry.usage[kind] + 1 };
       return true;

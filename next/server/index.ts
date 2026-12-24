@@ -222,7 +222,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (pathname === "/v1/counts") return use("POST") ?? count(request, types);
       if (pathname === "/v1/alerts/opened") {
         const refused = use("POST"), tapped = refused ? null : Tapped.safeParse(await request.json().catch(() => null));
-        if (tapped?.success && tapped.data.since === counts?.now().since) counts.alert("opened");
+        if (tapped?.success) counts?.alert("opened", tapped.data.since);
         return refused ?? new Response(null, { status: 204 });
       }
       if (pathname === "/v1/alerts") return alert(request, searchParams.get("endpoint"), owner);
