@@ -2221,6 +2221,69 @@ export const WAYS: Ways = {
     ok(Math.abs(after - before) <= 2, `${before}, and with the older ones ${after}`);
   } },
 
+  "where a chat was left holds over a reload, also further up than what comes first": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    // the last word of a person comes at once: nothing but the place asks for what is older
+    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => i === 110 ? { type: "user" as const, text: "Go on." } : { type: "text" as const, text: `Line ${i}.` })));
+    await open();
+    await see(page.getByText("Line 119."));
+    // the first of what comes at once, and with that the older ones are read
+    await page.getByText("Line 70.").evaluate((line) => line.scrollIntoView());
+    const left = page.getByText("Line 40.", { exact: true });
+    await left.waitFor({ state: "attached" });
+    await left.evaluate((line) => line.scrollIntoView());
+    // one on the screen: of those above it WebKit only guesses how high they are
+    const line = page.getByText("Line 46.", { exact: true }), at = await rest(line);
+    ok(await inView(line));
+    // and over the next one too, where nobody scrolled meanwhile
+    for (let times = 0; times < 2; times += 1) {
+      await page.reload();
+      await until(async () => await line.count() === 1 && Math.abs(await rest(line) - at) <= 2);
+    }
+    // who went to the end is there again
+    await page.getByRole("button", { name: "To the newest" }).tap();
+    await until(() => inView(page.getByText("Line 119.")));
+    await page.reload();
+    await see(page.getByText("Line 119."));
+    await Bun.sleep(1_000);
+    ok(await inView(page.getByText("Line 119.")));
+  } },
+
+  "a place further up is found also where the PC is slow, and the window becomes another one meanwhile": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => i === 110 ? { type: "user" as const, text: "Go on." } : { type: "text" as const, text: `Line ${i}.` })));
+    await page.addInitScript(() => { sessionStorage.setItem("ovis:next-places", '[["|pay|c0",{"row":"e40","below":8}]]'); });
+    pc.delayMs = 500;
+    await open();
+    await see(page.getByText("Line 119."));
+    const { width, height } = page.viewportSize()!, line = page.getByText("Line 40.", { exact: true });
+    await page.setViewportSize({ width, height: height - 60 });
+    await page.setViewportSize({ width, height });
+    await line.waitFor();
+    await until(() => inView(line));
+  } },
+
+  "an answer that was read while it was written is where it was after a reload": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    const lines = Array.from({ length: 80 }, (_, i) => `Step ${i}.`).join("\n\n");
+    await open();
+    await see(page.getByText("원인은 재시도였습니다."));
+    pc.writes("pay", lines);
+    const line = page.getByText("Step 40.", { exact: true });
+    await line.waitFor({ state: "attached" });
+    await line.evaluate((line) => line.scrollIntoView());
+    const at = await rest(line);
+    // the record has it now
+    pc.say("pay", { type: "text", id: "whole", at: Date.now(), text: lines });
+    pc.writes("pay", "");
+    pc.change("pay", { status: "idle" });
+    await until(async () => await page.locator(".row[data-id=whole]").count() === 1);
+    await Bun.sleep(300);
+    await page.reload();
+    await until(async () => await line.count() === 1 && Math.abs(await rest(line) - at) <= 2);
+  } },
+
   "what is read in a chat stays where it is when the pane above it goes": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
     pc.gone("question:q1", "tab:export-tab");
     const tab = (shape: Shape) => ({ kind: "tab" as const, id: "pay-tab", name: "Both", shape, alone: null });
@@ -4056,7 +4119,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.goto("about:blank");
     for (const [one, panes] of [[pc, ["pay", "export", "retry", "count", "log", "refund"]], [pcs.get("mini")!, ["flag"]], [pcs.get("hatch")!, ["copy"]]] as const) for (const pane of panes) one.ends(pane);
     await open("/next/");
-    await page.getByRole("main").getByRole("link", { name: "New work" }).click();
+    const begins = page.getByRole("main").getByRole("link", { name: "New work" });
+    await see(begins);
+    // a connection that is gone only just now has closed nothing
+    pc.off = true;
+    pc.cut();
+    for (let i = 0; i < 15; i += 1) { await Bun.sleep(100); equal(await begins.count(), 1); }
+    pc.off = false;
+    await begins.click();
     await see(page.getByRole("heading", { name: "New work" }));
   } },
 
@@ -4512,6 +4582,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       Object.assign(navigator, { setAppBadge: (count: number) => put(count)(), clearAppBadge: put(0) });
     });
     const says = (count: number): Promise<void> => until(async () => await page.locator("html").getAttribute("data-badge") === String(count) && await page.title() === (count ? `(${count}) Ovis` : "Ovis"));
+    await open("/next/");
+    await says(1);
+    // each of several windows is known by what it shows
+    await page.locator(".workspace a", { hasText: "checkout-api" }).first().tap();
+    await until(async () => /^\(1\) .+ · Ovis$/.test(await page.title()));
+    // also where one of its files lies over it
+    await open("/next/pane/pay/file/README.md");
+    await until(async () => await page.title() === "(1) 결제 중복 막기 · Ovis");
     await open("/next/");
     await says(1);
     pc.change("count", { failed: true });
@@ -4975,7 +5053,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     for (const [i, one] of windows.entries()) await write(one, `from ${i}`);
     await until(() => windows.every((_, i) => pc.typed.includes(`pay gets from ${i}`)));
     pc.change("pay", { status: "blocked" });
-    await until(async () => (await Promise.all(windows.map((one) => one.title()))).every((title) => title === "(1) Ovis"));
+    await until(async () => (await Promise.all(windows.map((one) => one.title()))).every((title) => title === "(1) 결제 중복 막기 · Ovis"));
   } },
 
   "where no WebSocket opens, what a PC tells comes over a request": { async walk({ page, pc, open }) {
@@ -5168,6 +5246,50 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await gone(line);
     await Bun.sleep(300);
     equal(await line.count(), 0);
+  } },
+
+  "terminals that stopped all at once are told of for a day, and that they would with the last login, each until it is put away": { async walk({ page, pc, pcs, open }) {
+    const tell = (where: typeof pc, more: Partial<Pc>): void => where.put({ ...where.entities.get("pc") as Pc, ...more });
+    await page.addInitScript(() => { localStorage.setItem("ovis:next-told", "1"); });
+    tell(pc, { logout: { user: "me" }, lost: Date.now() - 25 * 3_600_000 });
+    tell(pcs.get("mini")!, { lost: Date.now() - 60_000, logout: { user: "a b" } });
+    await open("/next/");
+    const line = page.getByRole("status").filter({ has: page.getByRole("button", { name: "Dismiss" }) }), dismiss = line.getByRole("button", { name: "Dismiss" });
+    // a press right after it came counts for nothing
+    const putAway = async (text: RegExp): Promise<void> => { while (await line.getByText(text).count() > 0) { await dismiss.tap(); await Bun.sleep(100); } };
+    for (const text of [/^맥미니: Terminals stopped all at once at .+, likely out of memory\.$/, /^쓰래드리퍼: Agents and terminals stop when .+: sudo loginctl enable-linger -- me$/, /^맥미니: Agents and terminals stop when .+ -- 'a b'$/]) {
+      await see(line.getByText(text));
+      equal(await line.count(), 1);
+      await putAway(text);
+    }
+    equal(await line.count(), 0);
+    // another time is another matter, and what was put away stays so over a reload
+    tell(pc, { lost: Date.now() });
+    const again = /^쓰래드리퍼: Terminals stopped all at once at/;
+    await see(line.getByText(again));
+    await page.reload();
+    await see(line.getByText(again));
+    await putAway(again);
+    equal(await line.count(), 0);
+    // it was mended, and is so again
+    tell(pc, { logout: undefined });
+    await until(async () => !String(await page.evaluate(() => localStorage.getItem("ovis:next-put-away"))).includes("logout:\""));
+    tell(pc, { logout: { user: "me" } });
+    await see(line.getByText(/^쓰래드리퍼: Agents and terminals stop when/));
+    await putAway(/^쓰래드리퍼: Agents and terminals/);
+    // a PC that is not in the list is not told of
+    await page.evaluate(() => { localStorage.setItem("ovis:hidden-pcs", '["mini"]'); });
+    tell(pcs.get("mini")!, { lost: Date.now() });
+    await page.reload();
+    tell(pc, { lost: Date.now() + 1 });
+    await see(line.getByText(again));
+    await putAway(again);
+    equal(await line.count(), 0);
+    // that it was mended there counts all the same
+    const kept = async (): Promise<boolean> => String(await page.evaluate(() => localStorage.getItem("ovis:next-put-away"))).includes("logout:/pc/mini\"");
+    equal(await kept(), true);
+    tell(pcs.get("mini")!, { logout: undefined });
+    await until(async () => !await kept());
   } },
 
   "a device whose last alert was refused says so, and gets another address where they are turned on again": { async walk({ page, pc, open }) {

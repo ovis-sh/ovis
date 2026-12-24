@@ -17,6 +17,9 @@ export interface Reading {
   panes: Found[];
   /** By pane with an agent, the mark of its `State`. */
   marks: Map<string, string>;
+  /** As in `Pc`, where the runtime knows of it. */
+  logout?: Pc["logout"];
+  lost?: Pc["lost"];
 }
 
 /** What a runtime says now of the agent in one pane. */
