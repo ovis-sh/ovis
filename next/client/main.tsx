@@ -5,7 +5,7 @@ import { stayOn, tellHere } from "./alerts.ts";
 import { Beside } from "./beside.tsx";
 import { askAhead } from "./chat/ahead.ts";
 import { Drafts } from "./drafts.ts";
-import { go, onNavigate, led } from "./go.ts";
+import { go, isLeaving, led, onNavigate } from "./go.ts";
 import { Broke, Held, useBroken } from "./held.tsx";
 import { keptUnder } from "./kept.ts";
 import { useKey } from "./keys.ts";
@@ -76,7 +76,7 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   // whoever looks at a pane when it ends goes to the one beside it, or to the next if that ends before they are there. The browser may take a moment, in which the pane is drawn as it was whatever else is told: or all that stands around it would be taken away and made anew
   const stood = useRef<{ key: string; views: readonly PcView[]; pc: PcView; pane: string; /** Where it leads, once it does, and whether that is somebody's own doing. */ next?: string; mine?: boolean }>(undefined), [, again] = useState(0);
   const pane = shown?.Screen === PaneScreen ? shown.at["pane"]! : undefined, key = pane === undefined ? "" : `${shown!.at["pc"]}|${pane}`, pc = views.find(({ address }) => address === shown?.at["pc"]);
-  const last = stood.current, missing = pane !== undefined && pc?.connection === "live" && !paneOf(pc, pane), leads = here && last?.next !== undefined && last.key === key;
+  const last = stood.current, missing = pane !== undefined && pc?.connection === "live" && !paneOf(pc, pane), leads = here && isLeaving() && last?.next !== undefined && last.key === key;
   const gone = leads || (missing && (last?.key === key || last?.next === key)) ? last : undefined, pcs = gone && here ? gone.views : views;
   useLayoutEffect(() => {
     if (leads) return;
@@ -87,7 +87,7 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
       // one that is not there when somebody comes to it, as from an old alert, is not answered with another
       if (pane === undefined || missing) stood.current = undefined; else if (pc?.connection === "live") stood.current = { key, views, pc, pane };
       // whether this one is still there is told later. What led here leads nobody who comes back to it
-      else if (last?.next !== undefined) stood.current = came ? { key, views: last.views, pc: last.pc, pane: last.pane } : undefined;
+      else if (last?.next !== undefined) stood.current = came || last.key === key ? { key, views: last.views, pc: last.pc, pane: last.pane } : undefined;
       return;
     }
     const beside = besideOf(gone.pc, pc!, gone.pane), next = beside === undefined ? "/" : linkTo(pc!, beside).slice(HOME.length);

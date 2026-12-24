@@ -3155,10 +3155,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await slowBack(page);
     const over = page.getByText("This terminal is not open any more."), search = page.getByRole("search"), lost: string[] = [];
     page.on("websocket", (socket) => { if (socket.url().includes("/v1/events")) socket.on("close", () => { lost.push(socket.url()); }); });
-    const ends = async (pane: string, meanwhile: () => Promise<void>, path: string): Promise<void> => {
-      pc.ends(pane);
-      await until(() => page.evaluate<boolean>("ways.length === 1"));
-      await meanwhile();
+    const arrives = async (path: string): Promise<void> => {
       equal(await over.count(), 0);
       await page.evaluate("ways.shift()()");
       await until(() => new URL(page.url()).pathname === path);
@@ -3166,6 +3163,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       equal(await page.evaluate("ways.length"), 0);
       equal(await over.count(), 0);
     };
+    const waits = (): Promise<void> => until(() => page.evaluate<boolean>("ways.length === 1"));
+    const ends = async (pane: string, meanwhile: () => Promise<void>, path: string): Promise<void> => { pc.ends(pane); await waits(); await meanwhile(); await arrives(path); };
     const tells = async (change: () => void): Promise<void> => { const title = await page.title(); change(); await until(async () => await page.title() !== title); };
     const finds = async (pane: string): Promise<void> => {
       await open(`/next/pane/${pane}/terminal`);
@@ -3183,8 +3182,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // the one beside it ends as well
     await finds("export");
     await ends("export", () => tells(() => { pc.ends("retry"); }), "/next/pane/pay");
+    pc.put({ ...pc.entities.get("workspace:checkout") as Workspace, panes: ["pay", "late", "later"], tabs: ["pay-tab", "late-tab", "later-tab"] }, ...["late", "later"].flatMap((id) => [{ ...pc.entities.get("pane:pay") as Pane, id, title: id, status: "blocked" as const }, { kind: "tab" as const, id: `${id}-tab`, name: null, shape: { pane: id }, alone: null }]));
+    // somebody was on their way to its chat
+    await finds("later");
+    await page.locator("a[data-replace][href='/next/pane/later']").tap();
+    await waits();
+    await tells(() => { pc.ends("later"); });
+    await arrives("/next/pane/late");
     // and the connection is lost
-    pc.put({ ...pc.entities.get("workspace:checkout") as Workspace, panes: ["pay", "late"], tabs: ["pay-tab", "late-tab"] }, { ...pc.entities.get("pane:pay") as Pane, id: "late", title: "late" }, { kind: "tab", id: "late-tab", name: null, shape: { pane: "late" }, alone: null });
     await finds("late");
     lost.length = 0;
     await ends("late", async () => { pc.off = true; pc.cut(); await until(() => lost.length > 0); }, "/next/pane/pay");
@@ -3202,11 +3207,15 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.keyboard.press("Control+D");
     pc.ends("log");
     await until(() => page.evaluate<boolean>("ways.length === 1"));
-    // longer than what is pressed at once with the first
+    // later than what is pressed at once with the first, and held until they see it
     await Bun.sleep(600);
+    await page.keyboard.down("Control");
+    await page.keyboard.down("d");
     await page.evaluate("ways.shift()()");
     await types("count");
-    await page.keyboard.press("Control+D");
+    await page.keyboard.down("d");
+    await page.keyboard.up("d");
+    await page.keyboard.up("Control");
     await Bun.sleep(600);
     await page.keyboard.type("ls");
     await until(() => count!.typed.includes("ls"));
