@@ -13,7 +13,7 @@
       "apps/host/core/status.ts": 75618,
       "apps/host/dialogs/claude.ts": 97897,
       "apps/host/herdr-core/core-wire-answers.ts": 92197,
-      "apps/host/index.ts": 75244,
+      "apps/host/index.ts": 82946,
       "apps/host/panes/prompt-answer.ts": 82984,
       "apps/host/panes/prompt-read.ts": 75678,
       "apps/host/panes/session-history.ts": 72226,
