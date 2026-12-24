@@ -55,11 +55,11 @@ export async function runProgram([program, ...rest]: readonly string[], input: s
     void child.stdin.write(input);
     await child.stdin.flush();
     if (!open) await child.stdin.end();
-    let text = "";
+    let text = "", length = 0;
     for (let part; !(part = await lines.read()).done;) {
+      if ((length += part.value.length) > ASK_CHARS) return "failed";
       const whole = (text + part.value).split("\n");
       text = whole.pop()!;
-      if (text.length > ASK_CHARS) return "failed";
       for (const line of whole) if (heard(line)) return ended ?? "done";
     }
     // the last line may have no end
@@ -87,7 +87,7 @@ export function keptList<T>(ask: () => Promise<T | null>): () => Promise<T | nul
   return () => {
     if (known && Date.now() < known.until) return known.list;
     const now = known = { list: ask(), until: Date.now() + KEPT_MS };
-    void now.list.then((list) => { if (!list) now.until = Date.now() + MISSED_MS; });
+    void now.list.then((list) => { if (!list || (Array.isArray(list) && list.length === 0)) now.until = Date.now() + MISSED_MS; });
     return now.list;
   };
 }
