@@ -960,6 +960,7 @@ export const WAYS: Ways = {
     await open();
     await see(page.getByText("Line 199."));
     const line = page.getByText("Line 170.");
+    await fonted(page);
     await show(line);
     const before = await rest(line);
     for (let i = 0; i < 5; i++) { pc.say("pay", { type: "text", id: `new${i}`, at: Date.now(), text: `News ${i}\n\nand more\n\nand more` }); await Bun.sleep(60); }
@@ -2287,6 +2288,12 @@ async function rest(line: Locator): Promise<number> {
   await until(async () => { const was = at; at = await top(); await Bun.sleep(300); return was === at && at === await top(); });
   return at;
 }
+
+/** The font has come, which is not waited for by the page: lines break elsewhere with it, and what is below a line moves. */
+const fonted = (page: Page): Promise<void> => until(() => page.evaluate(() => {
+  const states = [...document.fonts].filter(({ family }) => family.includes("Pretendard")).map(({ status }) => status);
+  return states.includes("loaded") && !states.includes("loading");
+}));
 
 /** Scrolls there as the page itself can: Playwright's own way does nothing in WebKit's `column-reverse`. */
 export const show = (what: Locator): Promise<void> => what.evaluate((element) => { element.scrollIntoView({ block: "center" }); });
