@@ -109,4 +109,10 @@ it("reads the letters the PC names, without the mark before them, and none again
   asked.mockResolvedValueOnce(new Response("a", { headers: { "content-type": "text/plain; charset=utf-8", etag: '"k"', allow: "GET, PUT" } }));
   expect(await read("", "p", "a.txt", { before: old, anew: true })).toMatchObject({ text: "a", editable: true });
   expect(asked.mock.calls.at(-1)![1]!.headers).toEqual({});
+  // the moment in which a file is replaced takes nothing away
+  const moved = () => asked.mockResolvedValueOnce(Response.json({ error: { code: "moved", message: "The file was moved just now" } }, { status: 409 }));
+  moved();
+  expect(await read("", "p", "a.txt", { before: old })).toBe(old);
+  moved();
+  expect(await read("", "p", "a.txt")).toMatchObject({ kind: "none", why: "moved" });
 });

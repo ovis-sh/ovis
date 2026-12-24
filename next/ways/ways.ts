@@ -2642,6 +2642,44 @@ export const WAYS: Ways = {
     await see(page.getByRole("link", { name: "Download" }));
   } },
 
+  "files: a folder that is made anew comes back, and whoever writes in a file that goes loses nothing": { async walk({ page, pc, open }) {
+    const dist = "/home/me/shop/dist", file = "/home/me/shop/plan.txt", field = page.getByRole("textbox", { name: "plan.txt" }), comesBack = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    pc.files.set(`${dist}/first.js`, "1");
+    pc.files.set(file, "one\r\ntwo\r\n");
+    await open(`/next/pane/pay/file/${encodeURIComponent(dist)}`);
+    await see(page.getByRole("link", { name: "first.js" }));
+    pc.files.delete(`${dist}/first.js`);
+    await see(page.getByText("There is no such file."));
+    pc.files.set(`${dist}/second.js`, "2");
+    await see(page.getByRole("link", { name: "second.js" }));
+    // another branch has not got the file somebody writes in
+    await open(`/next/pane/pay/file/${encodeURIComponent(file)}`);
+    await page.getByRole("button", { name: "Edit" }).tap();
+    await field.fill("mine\n");
+    pc.files.delete(file);
+    await until(async () => { await comesBack(); return await page.getByText("There is no such file.").isVisible(); });
+    equal(await field.inputValue(), "mine\n");
+    await page.getByRole("button", { name: "Save" }).tap();
+    await see(page.getByRole("alert").getByText("Not saved. There is no such file."));
+    equal(await field.inputValue(), "mine\n");
+    ok(!pc.files.has(file));
+    // also where the page was gone meanwhile. Nobody knows then how its lines ended, and it is not saved
+    await written(page);
+    await page.reload();
+    equal(await field.inputValue(), "mine\n");
+    ok(await page.getByRole("button", { name: "Save" }).isDisabled());
+    pc.files.set(file, "one\r\nthree\r\n");
+    await until(async () => { await comesBack(); return await page.getByRole("button", { name: "Save" }).isEnabled(); });
+    await page.getByRole("button", { name: "Save" }).tap();
+    await page.getByRole("button", { name: "Save mine over it" }).tap();
+    await until(() => pc.files.get(file) === "mine\r\n");
+    // whoever cancels sees what stands there by now, though nobody has said that it is another
+    await page.getByRole("button", { name: "Edit" }).tap();
+    pc.files.set(file, "written beside it");
+    await page.getByRole("button", { name: "Cancel" }).tap();
+    await see(page.getByText("written beside it", { exact: true }));
+  } },
+
   "files: of a text that is very long its beginning is shown, and how much that is": { async walk({ page, pc, open }) {
     pc.files.set("/home/me/shop/build.log", Array.from({ length: 200_000 }, (_, i) => `${String(i + 1).padStart(6, "0")} ${"built ".repeat(8)}\n`).join(""));
     await open(`/next/pane/pay/file/${encodeURIComponent("/home/me/shop/build.log")}`);
@@ -4315,6 +4353,19 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next/pane/pay");
     await line.getByRole("button", { name: "2 pull requests, first: Checks are running" }).click();
     await see(page.getByRole("menuitem", { name: /#479 A retry waits longer each time.*Merged/ }));
+  } },
+
+  "a list that was folded while Ovis was updated has what is left of the accounts": { size: { width: 1280, height: 700 }, async walk({ page, pc, open }) {
+    await page.addInitScript(() => { localStorage.setItem("ovis:next-list-folded", "1"); });
+    // no worker keeps the files, as at an address without https, and what nobody waits for comes without the wait of a first visit
+    await page.addInitScript("Object.defineProperty(navigator, 'serviceWorker', { value: { controller: {}, addEventListener() {}, register: () => new Promise(() => {}) } })");
+    await open();
+    // it is listed there once it has come
+    await until(() => page.evaluate(() => performance.getEntriesByType("resource").some(({ name }) => name.includes("/usage-"))));
+    pc.lacks = /\/usage-/;
+    await page.getByRole("button", { name: "Show workspace list" }).click();
+    await page.getByRole("button", { name: /^Subscription usage/ }).click();
+    await see(page.getByRole("dialog", { name: "Subscription usage" }));
   } },
 
   "the list beside the chat keeps the sizes it was drawn to, and folds to a strip": { size: { width: 1280, height: 700 }, async walk({ page, open }) {

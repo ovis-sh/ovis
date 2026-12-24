@@ -14,30 +14,33 @@ const isPart = (opened: Opened): boolean => opened.kind === "text" && opened.of 
  * answers those with a word where nothing is new, and what it has no answer to leaves what is shown.
  */
 export function useOpened(pc: PcView, pane: Pane, path: string | null, reads: number, named?: string): [Opened | null, (opened: Opened) => void] {
-  const [opened, setOpened] = useState<Opened | null>(null), now = useRef({ opened, named }), last = useRef({ reads, folder: pane.folder });
+  const [opened, setOpened] = useState<Opened | null>(null), now = useRef({ opened, named }), last = useRef({ reads, folder: pane.folder, /** A folder stood here that has a tag: an older PC would send all of one each time. */ asks: false });
   now.current = { opened, named };
   useEffect(() => {
     if (path === null) return;
     const over = new AbortController(), { signal } = over, seen = now.current.opened, asked = last.current.reads !== reads;
     let timer: ReturnType<typeof setTimeout>, reading = false;
-    last.current.reads = reads;
     const look = async (): Promise<void> => {
       if (reading || signal.aborted) return;
       reading = true;
       clearTimeout(timer);
       // whether it may be edited goes with the pane's folder, of which its tag says nothing
       const { opened: before, named } = now.current, anew = last.current.folder !== pane.folder;
-      const found = await read(pc.address, pane.id, path, { signal, named, before, anew }).catch((): Opened => before ?? { kind: "none", why: "connection" });
+      let answered = true;
+      const found = await read(pc.address, pane.id, path, { signal, named, before, anew }).catch((): Opened => { answered = false; return before ?? { kind: "none", why: "connection" }; });
       reading = false;
       if (signal.aborted) return;
-      last.current.folder = pane.folder;
+      // what somebody asked for and did not get is asked for again
+      if (answered) last.current.reads = reads;
+      if (found !== before) last.current.folder = pane.folder;
+      if (found.kind !== "none") last.current.asks = found.kind === "folder" && found.tag !== "";
       // what was saved meanwhile is newer than this answer
       setOpened((now) => now === before ? found : now);
       later();
     };
     const back = (): void => { const { opened } = now.current; if (!document.hidden && !(opened && isPart(opened))) void look(); };
-    // an older PC would send all of the folder each time
-    const later = (): void => { timer = setTimeout(() => { const { opened } = now.current; if (opened?.kind === "folder" && opened.tag && !document.hidden) void look(); else later(); }, EVERY_MS); };
+    // one that is gone may be made anew in a moment, as by a build
+    const later = (): void => { timer = setTimeout(() => { if (last.current.asks && !document.hidden) void look(); else later(); }, EVERY_MS); };
     if (!seen || asked) void look(); else back();
     addEventListener("focus", back, { signal });
     document.addEventListener("visibilitychange", back, { signal });

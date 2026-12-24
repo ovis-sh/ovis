@@ -301,8 +301,10 @@ async function onThisPc(path: string, folder: string): Promise<void> {
   }
 }
 
+/** Names as people count: 2 comes before 10. One that is made for each two of them would hold up all terminals while a large folder stands open. */
+const { compare } = new Intl.Collator(undefined, { numeric: true });
 async function list(path: string): Promise<Folder> {
-  const names = (await readdir(path)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const names = (await readdir(path)).sort(compare);
   const entries = await Promise.all(names.slice(0, MOST_ENTRIES).map(async (name) => {
     const at = join(path, name);
     // a link says what it leads to; one that leads nowhere is left out
@@ -324,7 +326,7 @@ const CONTROLS = [0x07, 0x08, 0x09, 0x0a, 0x0c, 0x0d, 0x1a, 0x1b];
  * How the letters of a text are written, null for what is no text. In a Korean one from before UTF-8 most signs are of
  * the 2,350 syllables it had then, which other letters are only by chance; its lines and marks do not count, nor do
  * Chinese signs, unless there are many more of them. Where nobody can tell, it is read as UTF-8, with a sign for each
- * letter that is none. Only UTF-8 can be edited.
+ * letter that is none, unless those are a third of it: that is no text. Only UTF-8 can be edited.
  */
 function lettersOf(bytes: Buffer, start: boolean): "utf-8" | "utf-16le" | "utf-16be" | "euc-kr" | null {
   const mark = bytes.toString("latin1", 0, 2);
@@ -335,7 +337,9 @@ function lettersOf(bytes: Buffer, start: boolean): "utf-8" | "utf-16le" | "utf-1
   if (bytes.some((byte) => byte < 0x20 && !CONTROLS.includes(byte))) return null;
   const signs = bytes.toString("latin1").match(/[\x81-\xfe][^]/g) ?? [], count = (kind: RegExp): number => signs.filter((sign) => kind.test(sign)).length;
   const syllables = count(/[\xb0-\xc8][\xa1-\xfe]/), chinese = count(/[\xca-\xfd][\xa1-\xfe]/), marks = count(/[\xa1-\xa3\xa6-\xac][\xa1-\xfe]/);
-  return syllables * 2 > signs.length - chinese - marks && syllables * 4 > chinese ? "euc-kr" : "utf-8";
+  if (syllables * 2 > signs.length - chinese - marks && syllables * 4 > chinese) return "euc-kr";
+  const read = bytes.toString("utf8");
+  return (read.match(/\ufffd/g)?.length ?? 0) * 3 > read.length ? null : "utf-8";
 }
 
 /** Pictures, sound, films and PDFs are what their name says; any other text is only text, a page and a script too. */
