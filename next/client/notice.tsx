@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import type { Notices } from "../protocol/v1.ts";
+import { unmade } from "./alert-switch.tsx";
 import { alertTrouble, turnOn, turnOnAnew } from "./alerts.ts";
 import { useRead } from "./card.tsx";
 import { settingsLink, TOOL } from "./parts.tsx";
@@ -17,8 +18,6 @@ const WORDS = {
     joined: (name: string, time: string, by?: string) => by === undefined ? `A new device was paired at ${time}: ${name}. If that was not you, revoke it.` : `A new device joined at ${time}: ${name}, approved on ${by}. If that was not you, revoke it.`,
     lost: (time: string) => `Terminals stopped all at once at ${time}, likely out of memory.`,
     logout: "Agents and terminals stop when the last login to this account ends. To keep them, run on the PC: ",
-    unmade: "This device gets no alerts: its push subscription could not be made. Check that push messaging is allowed in its settings, then try again.",
-    brave: "This device gets no alerts: Brave would not make a push subscription. Turn on Use Google services for push messaging in Brave's privacy settings, then try again.",
     refused: "The push service refused the last alert to this device. Turn alerts on again to get another address there.",
     version: (name: string | null) => name === null ? "An Ovis update is available." : `Ovis v${name} is available.`,
     devices: "Connect devices", again: "Turn alerts on again", turning: "Turning alerts on…", alerts: "Alerts", news: "What's new",
@@ -29,8 +28,6 @@ const WORDS = {
     joined: (name: string, time: string, by?: string) => by === undefined ? `${time}에 새 기기가 페어링됐어요: ${name}. 본인이 아니라면 폐기하세요.` : `${time}에 새 기기가 ${by}의 승인으로 들어왔어요: ${name}. 본인이 아니라면 폐기하세요.`,
     lost: (time: string) => `${time}에 터미널이 한꺼번에 멈췄어요. 메모리가 부족했던 것 같아요.`,
     logout: "이 계정의 마지막 로그인이 끝나면 에이전트와 터미널이 모두 멈춰요. 멈추지 않게 하려면 PC에서 실행하세요: ",
-    unmade: "이 기기에는 알림이 오지 않아요. 푸시 구독을 만들지 못했어요. 기기 설정에서 푸시 메시지가 허용됐는지 확인하고 다시 시도하세요.",
-    brave: "이 기기에는 알림이 오지 않아요. Brave가 푸시 구독을 만들지 않았어요. Brave 개인정보 설정에서 \"Use Google services for push messaging\"을 켜고 다시 시도하세요.",
     refused: "푸시 서비스가 이 기기로 보낸 마지막 알림을 거부했어요. 알림을 다시 켜면 새 주소를 받아요.",
     version: (name: string | null) => name === null ? "Ovis 업데이트가 있어요." : `Ovis v${name}이 나왔어요.`,
     devices: "기기 연결", again: "알림 다시 켜기", turning: "알림을 켜는 중…", alerts: "알림", news: "업데이트 내용",
@@ -113,7 +110,7 @@ export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[
       ...devices.map(({ id, name, at, by }) => { const line = { name: `device:${id}`, device: id }; return { ...line, text: WORDS.joined(name, clock(at), by), does: settings(WORDS.devices, "environments", line) }; }),
       ...pcs.flatMap((one) => { const lost = pcOf(one)?.lost; return lost === undefined || Date.now() - lost > LOST_MS ? [] : [{ name: `lost:${one.address}:${lost}`, text: whose(one) + WORDS.lost(clock(lost)) }]; }),
       ...pcs.flatMap((one) => { const ends = pcOf(one)?.logout; return ends ? [{ name: `logout:${one.address}`, text: <>{whose(one)}{WORDS.logout}<code className="font-mono select-all">sudo loginctl enable-linger -- {ends.user === null ? "<user>" : inShell(ends.user)}</code></> }] : []; }),
-      ...alerts === "unmade" ? [{ name: "alerts:unmade", text: "brave" in navigator ? WORDS.brave : WORDS.unmade, does: again(turnOn) }] : [],
+      ...alerts === "unmade" ? [{ name: "alerts:unmade", text: unmade(), does: again(turnOn) }] : [],
       ...alerts === "refused" ? [{ name: "alerts:refused", text: WORDS.refused, does: again(turnOnAnew) }] : [],
       // nothing here puts it on: that is asked for where one reads what it brings
       ...version ? [{ name: `version:${version.id}`, text: WORDS.version(version.name), does: settings(WORDS.news, "about") }] : [],

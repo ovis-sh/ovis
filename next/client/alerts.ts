@@ -10,9 +10,21 @@ import { worker } from "./worker.ts";
 const FAILED = "ovis:next-alerts";
 /** On is what this browser allows and nobody turned off, here or in the old client: the two have one switch and one address at the push service, and the PC alerts for the one that was opened last. */
 const wanted = (): boolean => canAlert() && Notification.permission === "granted" && !alertsOff();
-export const alertsOn = (): boolean => wanted() && recall(FAILED) !== "failed";
+export const alertsOn = (): boolean => wanted() && !broken();
+/** Somebody wants them and the push brings none. */
+export const alertsMissed = (): boolean => wanted() && broken();
+/** The push service did not take the last one, as far as the PC was asked for that. */
+let refused = false;
+const broken = (): boolean => refused || recall(FAILED) === "failed";
 /** An iPhone can only as an app on the home screen, and a page without https nowhere. */
 export const canAlert = (): boolean => SERVED && "Notification" in window && "PushManager" in window && "serviceWorker" in navigator && "locks" in navigator;
+/** Why this page can have none, on a page that a PC has served: an app looks after them itself. */
+export const whyNone = (): "https" | "home" | "browser" | null => {
+  if (!SERVED || canAlert()) return null;
+  if (!isSecureContext) return "https";
+  const { userAgent, maxTouchPoints } = navigator;
+  return (/iPhone|iPad|iPod/.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1)) && !matchMedia("(display-mode: standalone)").matches ? "home" : "browser";
+};
 
 /** Only Chrome and what is built from it, on Android and on a PC, may show less after a push than before. */
 const TAKES_BACK = "userAgentData" in navigator;
@@ -39,7 +51,8 @@ export async function turnOn(): Promise<boolean> {
   if (!canAlert() || await Notification.requestPermission() !== "granted") return false;
   setAlerts(true);
   remember(FAILED, "failed");
-  return inTurn(subscribe);
+  // the address that was refused would be refused again
+  return refused ? turnOnAnew() : inTurn(subscribe);
 }
 
 async function subscribe(): Promise<boolean> {
@@ -79,11 +92,15 @@ export async function alertTrouble(): Promise<"unmade" | "refused" | null | unde
   const subscription = await (await navigator.serviceWorker.getRegistration("/"))?.pushManager.getSubscription();
   if (!subscription) return null;
   const answer = await fetch(where(subscription.endpoint), { signal: within(READY_MS) });
-  return !answer.ok ? undefined : (await answer.json() as AlertKey).refused ? "refused" : null;
+  if (!answer.ok) return undefined;
+  const is = (await answer.json() as AlertKey).refused === true;
+  if (is !== refused) { refused = is; window.dispatchEvent(new Event(TURNED)); }
+  return is ? "refused" : null;
 }
 
 /** Gives this device's address up, here and at the PC. */
 async function leave(): Promise<void> {
+  refused = false;
   const subscription = await (await navigator.serviceWorker.getRegistration("/"))?.pushManager.getSubscription();
   if (!subscription) return;
   // a PC that is off finds the address gone when it uses it next

@@ -4697,7 +4697,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     };
     await putAway("Anyone who can reach 192.168.0.7 on your network", "Connect devices", `/?settings=environments${back}`);
     await putAway(/A new device joined at .+: Pixel, approved on iPhone\./, "Connect devices", `/?settings=environments${back}`);
-    await putAway("This device gets no alerts", "Turn alerts on again");
+    await putAway("Alerts come only while this page is open", "Turn alerts on again");
     // who was looked at here is looked at on every device
     equal(pc.notices.devices.length, 0);
     await putAway("Ovis v0.6.1 is available.", "What's new", `/?settings=about${back}`);
@@ -4777,6 +4777,11 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     });
     const told: string[] = [];
     page.on("request", (request) => { if (request.method() !== "GET" && request.url().includes("/v1/alerts")) told.push(`${request.method()} ${request.method() === "PUT" ? (request.postDataJSON() as { endpoint: string }).endpoint : new URL(request.url()).searchParams.get("endpoint")}`); });
+    // the bell does not say that they come, wherever the page was opened
+    await open("/next/pane/count");
+    await page.getByRole("button", { name: "More", exact: true }).tap();
+    await see(page.getByRole("button", { name: "Alerts on this device Off" }));
+    told.length = 0;
     await open("/next/");
     const line = page.getByRole("status").getByText("The push service refused the last alert to this device.");
     await see(line);
@@ -4828,6 +4833,44 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await gone(page.getByRole("menuitem", { name: "맥미니" }));
     await pcs.click();
     await see(page.getByRole("menuitem", { name: "맥미니" }));
+  } },
+
+  "where no alert can come the bell says why, and what helps": { size: { width: 1280, height: 800 }, device: { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15", platform: "iPhone", touch: 5 }, async walk({ page, open }) {
+    await page.addInitScript(() => {
+      delete (globalThis as { PushManager?: unknown }).PushManager;
+      if (sessionStorage.getItem("http")) Object.defineProperty(globalThis, "isSecureContext", { value: false });
+    });
+    const bell = page.locator(".pane header").getByRole("button", { name: "Alerts on this device" }), said = page.locator(".pane header").getByRole("status");
+    await open("/next/pane/count");
+    await bell.tap();
+    await see(said.getByText("only to the app on the Home Screen: Share > Add to Home Screen"));
+    equal(await bell.getAttribute("aria-pressed"), "false");
+    await page.evaluate("sessionStorage.setItem('http', '1')");
+    await page.reload();
+    await bell.tap();
+    await see(said.getByText("Alerts need an address with https"));
+  } },
+
+  // only Chromium lets a test allow notifications
+  "a page that is open shows its alerts by itself where no push brings them, and takes them back": { on: "chromium", async walk({ page, pc, pcs, open }) {
+    await page.context().grantPermissions(["notifications"]);
+    // as Brave does until somebody allows that
+    await page.addInitScript(() => { PushManager.prototype.subscribe = () => Promise.reject(new DOMException("Registration failed", "AbortError")); });
+    await elsewhere(page, open);
+    const shown = (): Promise<unknown> => page.evaluate("navigator.serviceWorker.getRegistration('/').then((one) => one.getNotifications()).then((all) => all.map(({ title, body, data }) => [title, body, data.pc ?? '', data.pane]))");
+    await until(async () => await page.evaluate("localStorage.getItem('ovis:next-alerts')") === "failed");
+    // while somebody sees the page its own note tells them
+    asks(pc, "refund");
+    await see(note(page));
+    pc.gone("question:refund?");
+    await gone(note(page));
+    deepEqual(await shown(), []);
+    await page.evaluate(`Object.defineProperty(document, "hidden", { configurable: true, value: true }); document.dispatchEvent(new Event("visibilitychange"));`);
+    asks(pcs.get("mini")!, "flag");
+    await until(async () => (await shown() as unknown[]).length === 1);
+    deepEqual(await shown(), [["--retry 옵션", "Do you want to proceed?\ngit push origin feat/idempotency", "mini", "flag"]]);
+    pcs.get("mini")!.gone("question:flag?");
+    await until(async () => (await shown() as unknown[]).length === 0);
   } },
 
   "what somebody turned off is not told": { async walk({ page, pc, open }) {
