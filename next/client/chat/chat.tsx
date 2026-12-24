@@ -11,8 +11,8 @@ import { type Row, rowsOf, shown } from "./rows.ts";
 import { useReading } from "./scroll.ts";
 
 const NONE: readonly Entry[] = [];
-/** Whether a person said it. */
-const isMine = (row: Row | undefined): boolean => row?.kind === "sent" ? row.sent.what.kind === "message" : row?.kind === "entry" && row.entry.type === "user";
+/** Whether a person said it, or ran it. */
+const isMine = (row: Row | undefined): boolean => row?.kind === "sent" ? row.sent.what.kind === "message" : row?.kind === "entry" && (row.entry.type === "user" || (row.entry.type === "note" && row.entry.of === "output"));
 
 /** The conversation of a pane. `carded` is the question that stands below on its card, whose answer the card shows. */
 export function ChatBox({ reader, pane, connected, known, sent, carded, act }: { reader: ChatReader; pane: Pane; connected: boolean; /** What the PC said of the pane still holds. */ known: boolean; sent: readonly Sent[]; carded: string | undefined; act: Acts }) {

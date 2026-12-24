@@ -8,6 +8,7 @@ import { useNow } from "../parts.tsx";
 import { spent, t } from "../words.ts";
 import { Drawing, isDrawing } from "./drawing.tsx";
 import { BoxAddress, Markdown } from "./markdown.tsx";
+import { NoteRow } from "./notes.tsx";
 import { type Kind, kindOf, type Row } from "./rows.ts";
 
 type Work = Extract<Row, { kind: "work" }>;
@@ -27,7 +28,7 @@ export const RowView = memo(function RowView({ row, live = null, detail, act }: 
   switch (entry.type) {
     case "user": return <div className={BUBBLE}><Said text={entry.text} /><Files names={entry.files} /></div>;
     case "text": return <div className="says"><Markdown text={entry.text} /></div>;
-    case "note": return <p className="py-1 text-center text-xs text-dim">{entry.text}</p>;
+    case "note": return <NoteRow note={entry} />;
     case "files": return <div className={`${LINE} text-xs`}><FileDiff size={13} className="flex-none" /><b className="flex-none font-semibold text-strong">{t.filesChanged(entry.changed.length)}</b><Files names={entry.changed} open /></div>;
   }
 }, (a, b) => a.detail === b.detail && a.act === b.act && a.live?.status === b.live?.status && a.live?.since === b.live?.since && same(a.row, b.row));
