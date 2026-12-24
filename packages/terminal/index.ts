@@ -413,7 +413,7 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     /** who moves the old lines under a finger: the browser itself, `wheel`, `scroll` (`here`), or nobody */
     get swipes() { return swipes(); },
     /** What a swipe goes to: another one once another program has the terminal, or another part of one. */
-    get swipesIn() { return [swipes(), options.agent(), term.isAlternate, term.modes.mouseTrackingMode].join(" "); },
+    get swipesIn() { return [swipes(), options.agent(), term.isAlternate, term.modes.mouseTrackingMode, oneRow()].join(" "); },
     /** Turns the wheel by one step at a place on the page, up when `step` is -1. It is for the program: `pan` moves what does not fit. */
     wheel: (step: -1 | 1, { clientX, clientY }: { clientX: number; clientY: number }): void => {
       const rowOf = oneRow() && WHEEL_ROW[options.agent() ?? ""];
