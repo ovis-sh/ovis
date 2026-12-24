@@ -197,10 +197,17 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: makes a wor
       git("worktree", "add", "-q", join(folder, "inner"));
       expect(await said({ ...remove, force: true })).toMatch(/Another worktree is inside it/);
       git("worktree", "remove", join(folder, "inner"));
-      // git refuses only after it was moved aside
       git("worktree", "lock", folder);
       expect(await said({ ...remove, force: true })).toMatch(/locked/);
       git("worktree", "unlock", folder);
+      // what is committed in a repository inside is only there, and git tells of no change
+      const inner = await act({ do: "open_worktree", workspace, path: join(root, ".herdr/worktrees/shop/there") }), deeper = join(root, ".herdr/worktrees/shop/there");
+      for (const [at, ...args] of [["module", "init", "-q"], ["module", "commit", "-q", "--allow-empty", "-m", "only here"], ["", "add", "module"], ["", "commit", "-q", "-m", "with a module"]] as const) {
+        mkdirSync(join(deeper, "module"), { recursive: true });
+        Bun.spawnSync(["git", "-C", join(deeper, at), "-c", "user.name=t", "-c", "user.email=t@t", ...args]);
+      }
+      expect(await said({ ...remove, workspace: (await of(inner!))!.id, folder: deeper })).toMatch(/submodules/);
+      expect(existsSync(join(deeper, "module/.git"))).toBe(true);
     }
     expect([existsSync(join(folder, "notes.md")), (await of(again))?.id]).toEqual([true, opened.id]);
     expect(await said({ ...remove, force: true })).toBe("done");

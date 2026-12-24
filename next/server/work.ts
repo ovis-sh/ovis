@@ -44,13 +44,14 @@ export async function change(runtime: Runtime, wanted: Change, turns: Turns, acc
   // a worktree's folder is known only by now
   const folder = async (): Promise<string | undefined> => "folder" in wanted ? wanted.folder : (await runtime.read()).workspaces.find(({ panes }) => panes.includes(pane!))?.folder;
   // what somebody else types there already comes after it, and not into the same line
-  if (pane && path) await turns.take(pane, async () => await begin(runtime, pane, (shell) => typed(shell, path, rest), await folder(), access));
+  if (pane && path) await turns.take(pane, () => begin(runtime, pane, (shell) => typed(shell, path, rest), folder, access));
   return pane;
 }
 
-async function begin(runtime: Runtime, pane: string, command: (shell: string) => string, wanted: string | undefined, access: AbortSignal): Promise<void> {
+async function begin(runtime: Runtime, pane: string, command: (shell: string) => string, goes: () => Promise<string | undefined>, access: AbortSignal): Promise<void> {
   let typing = false;
   try {
+    const wanted = await goes();
     let before = "", since = 0, shell: string | undefined;
     // it shows its prompt, and nothing it was told to do first is in front of it
     for (const end = Date.now() + SHELL_MS; Date.now() < end; await Bun.sleep(200)) {
