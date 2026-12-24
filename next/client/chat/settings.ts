@@ -1,4 +1,5 @@
-import { all, saved, touch } from "../settings.ts";
+import { useSyncExternalStore } from "react";
+import { all, fields, saved, TOOK, touch } from "../settings.ts";
 
 /** What the old client writes down with whatever else somebody changes, in English: no choice of theirs. */
 const REPLIES = '["continue","yes","no","commit and push","retry"]';
@@ -9,7 +10,7 @@ const enter = saved("ovis:enter-sends");
 export const chatSettings = {
   enterSends: typeof enter === "boolean" ? enter : all["enterSends"] === false ? false : !touch,
   longPaste: saved("ovis:composer-attach-long-paste") !== false,
-  /** Texts one tap sends. Shown to everybody: the record's `false` is the old default, no choice to respect. */
+  /** Texts one tap sends; null for ours. */
   get quickReplies() {
     const replies = all["quickReplies"];
     return Array.isArray(replies) && JSON.stringify(replies) !== REPLIES ? replies.filter((text): text is string => typeof text === "string" && text.trim() !== "") : null;
@@ -20,3 +21,16 @@ export const chatSettings = {
   /** The pages that Claude put on the web are listed at the message box. */
   artifacts: saved("ovis:composer-artifacts") === true,
 };
+
+/** This device's own, which another window may change. */
+let suggests = all["suggestionChip"] === true;
+function hear(changed: () => void): () => void {
+  const listens = new AbortController(), read = (): void => { suggests = fields(saved("ovis:settings"))["suggestionChip"] === true; changed(); };
+  for (const event of ["storage", "pageshow", TOOK]) addEventListener(event, read, { signal: listens.signal });
+  return () => listens.abort();
+}
+/** What stands over the message box, each only where somebody turned it on: the replies, on all devices, and what the agent suggests, on this one. It comes and goes while the page is open. */
+export function useOffers(): { replies: boolean; suggests: boolean } {
+  useSyncExternalStore(hear, () => JSON.stringify([suggests, all["showQuickReplies"], all["quickReplies"]]));
+  return { replies: all["showQuickReplies"] === true, suggests };
+}

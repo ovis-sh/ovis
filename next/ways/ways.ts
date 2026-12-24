@@ -535,6 +535,7 @@ export const WAYS: Ways = {
   "chips, the menu behind a slash, files and stop": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle", suggestion: "run the load test" });
+    await offers(page);
     await open();
     // what the agent proposes is somebody's only once they send it; what they wrote themselves goes at once, and once
     await page.getByRole("button", { name: "run the load test" }).tap();
@@ -916,6 +917,7 @@ export const WAYS: Ways = {
     pc.another("pay", talk({ type: "user", text: "왜 두 번?" }, { type: "text", text: "고쳤습니다." }));
     pc.change("pay", { status: "working" });
     pc.aside = { answer: "세 번." };
+    await offers(page);
     await open();
     await see(page.getByText("고쳤습니다."));
     // the part that asks is there from here on
@@ -1013,6 +1015,7 @@ export const WAYS: Ways = {
     pc.counting = { untold: true, since: null };
     pc.gone("question:q1");
     pc.change("pay", { status: "idle", suggestion: "run the load test" });
+    await offers(page);
     await open();
     await page.locator("main > header").getByRole("button", { name: "More" }).tap();
     const notice = page.getByRole("status", { name: "Anonymous usage counts" }), used = (): string[] => pc.told.flatMap(({ used }) => used ?? []), shown = (): string[] => pc.told.flatMap(({ shown }) => shown ?? []);
@@ -3533,6 +3536,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const asks = page.getByRole("log").getByText("What should Claude do in stock?"), replies = page.getByRole("button", { name: "commit and push" });
     pc.change("count", { agent: { id: "claude", name: "Claude Code" }, folder: "/home/me/stock" });
     pc.another("count", talk({ type: "user", text: "count them" }, { type: "text", text: "There are 12." }));
+    await offers(page);
     await open("/next/pane/count");
     await see(replies);
     equal(await asks.count(), 0);
@@ -3802,7 +3806,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
   "the theme, the language and the quick replies chosen on another device are here on a new phone, and later ones come too": { async walk({ page, pc, open }) {
     const chosen = (settings: NonNullable<Pc["settings"]>): void => { pc.put({ ...pc.entities.get("pc") as Pc, settings }); }, looks = (lang: string, theme: string, palette: string) => see(page.locator(`html[lang="${lang}"][data-theme="${theme}"][data-palette="${palette}"]`));
-    const here = { theme: "light", darkTheme: "tokyo-night", lightTheme: "catppuccin-latte", language: "ko", quickReplies: ["continue", "yes", "no", "commit and push", "retry"] };
+    const here = { theme: "light", darkTheme: "tokyo-night", lightTheme: "catppuccin-latte", language: "ko", showQuickReplies: true, quickReplies: ["continue", "yes", "no", "commit and push", "retry"] };
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
     chosen(here);
@@ -3844,6 +3848,30 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await page.evaluate("window.same"), true);
     await page.reload();
     await looks("en", "light", "amber");
+  } },
+
+  "over the message box stands only what somebody turned on, and it comes and goes while the page is open": { async walk({ page, pc, open }) {
+    const chosen = (showQuickReplies: boolean): void => { pc.put({ ...pc.entities.get("pc") as Pc, settings: { showQuickReplies } }); };
+    const reply = page.getByRole("button", { name: "continue" }), suggested = page.getByRole("button", { name: "run the load test" });
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle", suggestion: "run the load test" });
+    await open();
+    // what the agent suggests stands in the empty box as before, where it takes no room
+    await until(async () => await box(page).getAttribute("placeholder") === "run the load test");
+    deepEqual([await reply.count(), await suggested.count()], [0, 0]);
+    await page.evaluate("window.same = true");
+    chosen(true);
+    await see(reply);
+    equal(await suggested.count(), 0);
+    // this one is each device's own: another window of it has today's settings open
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    await other.evaluate(`localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings")), suggestionChip: true }))`);
+    await see(suggested);
+    chosen(false);
+    await gone(reply);
+    ok(await suggested.isVisible());
+    equal(await page.evaluate("window.same"), true);
   } },
 
   "a phone keeps the colours it has where only something else was chosen for all devices": { async walk({ page, pc, open }) {
@@ -5598,6 +5626,8 @@ function asks(pc: ScriptedPc, pane: string, more: Partial<Question> = {}): void 
 const card = (page: Page): Locator => page.getByRole("region", { name: "Question" });
 const option = (page: Page, nth: number): Locator => card(page).locator(".option").nth(nth - 1);
 export const box = (page: Page): Locator => page.locator(".composer textarea");
+/** As if somebody had turned on in today's settings what stands over the message box. */
+const offers = (page: Page): Promise<unknown> => page.addInitScript(`localStorage.setItem("ovis:settings", '{"showQuickReplies":true,"suggestionChip":true}')`);
 export const see = (what: Locator): Promise<void> => what.first().waitFor({ state: "visible" });
 export const gone = (what: Locator): Promise<void> => what.first().waitFor({ state: "hidden" });
 
