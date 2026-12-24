@@ -12,7 +12,7 @@ function pane(agent: string, screen: (typed: number) => string, state: (typed: n
   const typed: Input[] = [];
   const none = (): never => { throw new Error("Nobody asks for this"); };
   const runtime: Runtime = {
-    kind: "herdr", read: none, history: none, running: none, open: none, watched: none, seen: none, screen: async () => screen(typed.length),
+    kind: "herdr", read: none, history: none, running: none, open: none, change: none, watched: none, seen: none, screen: async () => screen(typed.length),
     state: async () => ({ agent, status: "idle", mark: "1", since: null, ...state(typed.length) }), type: async (_, input) => { typed.push(input); },
   };
   const chats = new Chats(runtime), questions = new Questions(runtime, chats), talk = new Talk(runtime, questions, chats, new Receipts(null), new Turns());

@@ -38,8 +38,9 @@ export const Workspace = z.object({
   kind: z.literal("workspace"),
   id,
   name: z.string(),
-  /** Its panes in the order to show them. */
+  /** Its panes in the order to show them, and the tabs these stand in. */
   panes: z.array(id),
+  tabs: z.array(id),
   /** The one of them that stands in front there, where the runtime keeps one. */
   front: z.optional(id),
   /** The folder it was opened in. */
@@ -52,6 +53,26 @@ export const Workspace = z.object({
   pull: z.optional(z.object({ number: z.number(), url: z.string(), state: z.enum(["failing", "changes", "pending", "open", "draft", "merged", "closed"]) })),
 });
 export type Workspace = z.infer<typeof Workspace>;
+
+/** How the panes of a tab stand: `second` right of or under `first`, which has `share` of the whole, 0 to 1. */
+export type Shape = { pane: string } | { split: "right" | "down"; share: number; first: Shape; second: Shape };
+export const Shape: z.ZodMiniType<Shape> = z.union([
+  z.object({ pane: id }),
+  z.object({ split: z.enum(["right", "down"]), share: z.number(), first: z.lazy(() => Shape), second: z.lazy(() => Shape) }),
+]);
+
+export const Tab = z.object({
+  kind: z.literal("tab"),
+  id,
+  /** What somebody called it; null while nobody has, or on herdr 1 while it is called the number of its place, which that calls it too. */
+  name: z.nullable(z.string()),
+  shape: Shape,
+  /** The one of its panes that has all of the tab for now. */
+  alone: z.nullable(id),
+  /** How its panes stand is not Ovis's to change: `split`, `share` and `alone` are refused. */
+  fixed: z.optional(z.literal(true)),
+});
+export type Tab = z.infer<typeof Tab>;
 
 export const Pane = z.object({
   kind: z.literal("pane"),
@@ -126,10 +147,12 @@ export const Limit = z.object({
    * does not reach it; `unreadable`: what it says is not understood; `hub`: the hub does not tell.
    */
   problem: z.nullable(z.enum(["signed_out", "locked", "slow_down", "down", "timeout", "offline", "unreadable", "hub", "failed"])),
+  /** By this name the program on this PC can be signed in to it again. */
+  renew: z.optional(z.string()),
 });
 export type Limit = z.infer<typeof Limit>;
 
-export const Entity = z.discriminatedUnion("kind", [Pc, Workspace, Pane, Question, Limit]);
+export const Entity = z.discriminatedUnion("kind", [Pc, Workspace, Tab, Pane, Question, Limit]);
 export type Entity = z.infer<typeof Entity>;
 
 /** What an entity is kept and removed by. A PC tells only of itself, so it has no id of its own here. */
@@ -207,6 +230,7 @@ export const Entry = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text"), id, at: z.nullable(time), text: z.string() }),
   z.object({ type: z.literal("thinking"), id, at: z.nullable(time), text: z.string() }),
   z.object({ type: z.literal("tool"), id, at: z.nullable(time), name: z.string(), summary: z.string(), ok: z.nullable(z.boolean()), detail: z.boolean() }),
+  // at the end of a turn, the files its tools changed, each by its whole path. What a command changed no record tells
   z.object({ type: z.literal("files"), id, at: z.nullable(time), changed: z.array(z.string()) }),
   /**
    * What no person and no model said. `failed`: an error, which ends the turn where nothing comes after it. `of` tells what else it is:
@@ -246,6 +270,36 @@ export type Commands = z.infer<typeof Commands>;
 /** GET /v1/panes/:pane/chat/:entry?conversation=, for an entry whose `detail` is true: all a tool was given, and what it answered. */
 export const Detail = z.object({ text: z.string() });
 export type Detail = z.infer<typeof Detail>;
+
+/**
+ * POST /v1/layout: a change to the tabs and to how their panes stand, for everybody who looks at this PC. The list then
+ * tells what it made. It is not to be sent again when no answer came: the list says whether it was done.
+ *
+ *   new_tab    a shell in a tab of its own, in that folder. Without one, herdr 1 starts it where it was set to
+ *              (`terminal.new_cwd`: as a rule where the pane in front works), and herdr-core where the workspace works
+ *   split      a shell right of or under a pane, on herdr 1 again where that was set to, on herdr-core and as a rule in
+ *              the folder of that pane. Each gets half
+ *   close      ends the program in a pane, close_tab all those in a tab. Not done where others would end with them, as
+ *              far as the runtime tells: herdr-core knows nothing of one on a machine it has lost, and neither checks
+ *              again as it closes, so what happens in that same moment is not seen
+ *   name       what a pane is called; "" gives it back the name it had by itself
+ *   share      another share for one split of a tab. `path` leads to it: false for `first`, true for `second`
+ *   alone      a pane gets all of its tab, or the others are shown again
+ */
+export const Change = z.discriminatedUnion("do", [
+  z.object({ do: z.literal("new_tab"), workspace: id, folder: z.optional(z.string()) }),
+  z.object({ do: z.literal("split"), pane: id, to: z.enum(["right", "down"]) }),
+  z.object({ do: z.literal("close"), pane: id }),
+  z.object({ do: z.literal("close_tab"), tab: id }),
+  z.object({ do: z.literal("name"), pane: id, name: z.string().check(z.trim(), z.maxLength(200)) }),
+  z.object({ do: z.literal("name_tab"), tab: id, name: z.string().check(z.trim(), z.minLength(1), z.maxLength(200)) }),
+  z.object({ do: z.literal("share"), tab: id, path: z.array(z.boolean()), share: z.number().check(z.gt(0), z.lt(1)) }),
+  z.object({ do: z.literal("alone"), pane: id, on: z.boolean() }),
+]);
+export type Change = z.infer<typeof Change>;
+/** What it answers: the pane it made. When it was not done, a `Failure` says why. */
+export const Changed = z.object({ pane: z.nullable(id) });
+export type Changed = z.infer<typeof Changed>;
 
 /**
  * What opens the WebSocket /v1/panes/:pane/terminal, in its address. Binary frames on it are the terminal's own bytes:
