@@ -280,21 +280,26 @@ it.skipIf(!core.here)("herdr-core: shows the screen as it is to one who says onl
   await using live = await core.start();
   const one = look(new Terminals(live.runtime, new Turns()), await live.open(live.root, ["sh"]), { fit: "always", history: "5000" }, true, 1_500, true);
   await one.size();
+  const screens = (): number => one.words.filter(({ type }) => type === "screen").length, first = screens();
+  // two parts that are each much to read, and it has seen all of the first when the second comes: it is not behind
+  for (const part of ["o''ne", "t''wo"]) {
+    one.type(`seq 1 30000; echo ${part}\r`);
+    await one.shows(part.replace("''", ""));
+    await Bun.sleep(3_000);
+  }
+  expect(screens()).toBe(first);
+  const before = one.bytes;
   one.type("seq 1 450000; echo e''nd\r");
   await one.shows("end");
-  expect(one.bytes).toBeLessThan(1_000_000);
-  // it has caught up: what comes later in one go is no reason for another screen
-  await Bun.sleep(3_000);
-  const screens = (): number => one.words.filter(({ type }) => type === "screen").length, before = screens();
-  one.type("seq 1 30000; echo la''st\r");
-  await one.shows("last");
-  expect(screens()).toBe(before);
+  expect(one.bytes - before).toBeLessThan(1_000_000);
   one.leave();
 }, 30_000);
 
 it.skipIf(!core.here)("herdr-core: gives the size to nobody whose screen loses the focus, or who types nothing", async () => {
   await using live = await core.start();
-  const pane = await live.open(live.root, ["sh"]), [one, two] = [["80", "24"], ["100", "40"]].map(([columns, rows]) => look(new Terminals(live.runtime, new Turns()), pane, { columns: columns!, rows: rows!, fit: "always" })) as [ReturnType<typeof look>, ReturnType<typeof look>];
+  const pane = await live.open(live.root, ["sh"]), first = look(new Terminals(live.runtime, new Turns()), pane), alone = await first.size();
+  first.leave();
+  const [one, two] = [["80", "24"], ["100", "40"]].map(([columns, rows]) => look(new Terminals(live.runtime, new Turns()), pane, { columns: columns!, rows: rows!, fit: "always" })) as [ReturnType<typeof look>, ReturnType<typeof look>];
   await Promise.all([one.size(), two.size()]);
   for (const [who, size] of [[one, "80x24"], [two, "100x40"]] as const) {
     who.type("true\r");
@@ -314,8 +319,11 @@ it.skipIf(!core.here)("herdr-core: gives the size to nobody whose screen loses t
   await one.shows("^[[I^[[O");
   await Bun.sleep(300);
   expect(await one.size()).toBe("100x40");
-  one.leave();
+  // and it has none of its own to go by once the other is gone
   two.leave();
+  await until(() => one.size(), (size) => size === alone);
+  expect(await one.size()).toBe(alone);
+  one.leave();
 }, 30_000);
 
 it.skipIf(!core.here)("herdr-core: tells a program that asks the colours and the size of a cell of who typed last", async () => {
