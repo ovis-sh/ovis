@@ -1221,12 +1221,19 @@ export const TERMINAL_WAYS: Ways = {
 
   "two presses copy a word, and on an empty place leave what was copied before": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     await page.addInitScript("globalThis.taken = []; Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { taken.push(text); } } })");
-    pc.terminal("pay").print(`${MOUSE}deploy done\r\n$ `);
+    await page.addInitScript("globalThis.copies = []; addEventListener('copy', ({ clipboardData, defaultPrevented }) => { copies.push([defaultPrevented, ...clipboardData.types]); })");
+    const terminal = pc.terminal("pay");
+    terminal.print(`${MOUSE}deploy done\r\n$ `);
     await open(TERMINAL);
     await shows(page, "deploy");
     const [x, y] = await wordAt(page, "deploy");
     await page.mouse.dblclick(x, y);
     await page.mouse.dblclick(x, y + 200);
+    // and Ctrl+C on it ends no program
+    await page.keyboard.press("Control+C");
+    await until(async () => await page.evaluate("copies.length") === 1);
+    deepEqual(await page.evaluate("copies"), [[true]]);
+    ok(!terminal.typed.includes("\x03"));
     await page.mouse.dblclick(...await wordAt(page, "done"));
     await until(async () => await page.evaluate("taken.at(-1)") === "done");
     deepEqual(await page.evaluate("taken"), ["deploy", "done"]);
