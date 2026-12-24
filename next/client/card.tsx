@@ -1,5 +1,5 @@
 import { Check, ChevronDown, ChevronUp, LoaderCircle } from "lucide-react";
-import { type PointerEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import type { Question } from "../protocol/v1.ts";
 import { Drawing } from "./chat/drawing.tsx";
 import { isOpen, isTrouble, type Sent } from "./outbox.ts";
@@ -53,26 +53,24 @@ export function Card({ question, sent, answer, terminal }: {
     return () => clearTimeout(timer);
   }, [content, folded]);
 
-  /** A press that began before the card could be read is none, however late the finger is lifted. */
+  /** A press that began before the card could be read is none, however late the finger or the key is let go. */
   const began = useRef(true);
   const down = (event: PointerEvent): void => { began.current = !fresh; if (fresh) event.preventDefault(); };
+  const keyDown = ({ repeat }: KeyboardEvent): void => { began.current = !fresh && !repeat; };
   const still = fresh || out !== undefined;
-  const give = (picked: string[], words: string | null): void => {
-    const meant = began.current;
-    began.current = true;
-    if (!still && meant) answer(picked, words);
-  };
+  const isMeant = (): boolean => { const meant = began.current && !still; began.current = true; return meant; };
   const words = own.trim() || null;
   const press = (id: string): void => {
-    if (!many) return give([id], null);
-    if (!still) setChosen((now) => now.includes(id) ? now.filter((other) => other !== id) : [...now, id]);
+    if (!isMeant()) return;
+    if (!many) return answer([id], null);
+    setChosen((now) => now.includes(id) ? now.filter((other) => other !== id) : [...now, id]);
   };
   const said = sent && saidOf(sent);
 
   const kinds = grants(options.map(({ label }) => label));
   const panel = "flex-none rounded-xl border border-hair bg-frame shadow-edge";
   return (
-    <section className="card mx-auto mb-2 flex max-h-[60%] w-[calc(100%-1.5rem)] max-w-205 flex-col gap-2 overflow-y-auto overscroll-contain rounded-2xl border border-hair-strong bg-well p-2 shadow-card" aria-label={t.question} onPointerDownCapture={down}>
+    <section className="card mx-auto mb-2 flex max-h-[60%] w-[calc(100%-1.5rem)] max-w-205 flex-col gap-2 overflow-y-auto overscroll-contain rounded-2xl border border-hair-strong bg-well p-2 shadow-card" aria-label={t.question} onPointerDownCapture={down} onKeyDownCapture={keyDown}>
       <header className="flex flex-none items-center gap-2 pl-2">
         <i className="size-1.75 flex-none rounded-full bg-accent" />
         <h2 className={`min-w-0 flex-1 text-sm font-semibold whitespace-pre-wrap text-strong ${folded ? "truncate" : ""}`}>{text}</h2>
@@ -103,7 +101,7 @@ export function Card({ question, sent, answer, terminal }: {
           <textarea className="max-h-36 min-h-8.5 w-full resize-none rounded-md border border-line-strong bg-input px-3 py-1.5 text-text [field-sizing:content] touch:min-h-11 touch:py-2.5 text-chat/6" rows={1} value={out ? out.text ?? "" : own} placeholder={t.ownWords} aria-label={t.ownWords} readOnly={out !== undefined} onChange={(event) => setOwn(event.target.value)} />
         </label>}
         {(many || words) && <button type="button" className="mx-2 mb-1 min-h-8.5 flex-none self-start rounded-md bg-primary px-4 font-medium text-on-primary aria-disabled:opacity-50 touch:min-h-11" aria-disabled={still || (!words && chosen.length === 0)} onClick={() => {
-          if (words || chosen.length > 0) give(many ? chosen.filter((id) => options.some((option) => option.id === id)) : [], words);
+          if (isMeant() && (words || chosen.length > 0)) answer(many ? chosen.filter((id) => options.some((option) => option.id === id)) : [], words);
         }}>{t.submit}</button>}
       </>}
       <p className={`px-2 text-xs/normal empty:hidden ${sent && isTrouble(sent) ? "text-blocked" : "text-dim"}`} role="status">{said}</p>
