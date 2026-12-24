@@ -17,7 +17,7 @@ import type { PcKept, PcView } from "./pc.ts";
 import { besideOf, inNeed, linkTo, ownOf, paneOf, pcOf, Pcs, seenWith, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { BoxScreen } from "./screens/box.tsx";
-import { List, useListMenu } from "./screens/list.tsx";
+import { List, useLimits, useListMenu, useUsage } from "./screens/list.tsx";
 import { NewScreen } from "./screens/new.tsx";
 import { PaneScreen, useChat, usePaneMenu } from "./screens/pane.tsx";
 import { LAST, recall, remember } from "./remember.ts";
@@ -229,7 +229,7 @@ void learned.then(() => setTimeout(() => {
   import("./fonts/pretendard/pretendardvariable-dynamic-subset.css").catch(() => {});
   import("./count.tsx").catch(() => {});
   withOld().catch(() => {});
-  for (const part of [useNote, useListMenu, usePaneMenu, useBroken]) part.want();
+  for (const part of [useUsage, useLimits, useNote, useListMenu, usePaneMenu, useBroken]) part.want();
 }, navigator.serviceWorker?.controller ? 0 : 3_000));
 // it keeps this page for a time without a connection
 if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(({ active }) => active?.postMessage({ keep: `${HOME}/` })).catch((error: unknown) => { console.warn(error); });

@@ -24,7 +24,7 @@ import { type Branch, branchNote, nameOf, pinnedFirst, treeOf, viewed } from "..
 import { Agents } from "./agents.tsx";
 import { Behind, BUTTON, keyOf, openIn, type Place, ROW, SIGN, SMALL, State, TREE, troubleIn } from "./rows.tsx";
 
-const useNotice = later(() => import("../notice.tsx")), useUsage = later(() => import("../usage.tsx"));
+const useNotice = later(() => import("../notice.tsx"));
 /** Whoever knows the earlier screens is told once that these are new. */
 // who has seen no pane in the earlier screens does not know them; a browser that keeps nothing cannot say, and would be told at every load
 const KNOWS_EARLIER = recall("ovis:last-viewed-pane") !== null;
@@ -33,6 +33,8 @@ const NEW_HERE = FIRST_HERE && KNOWS_EARLIER && recall("ovis:next-told") === nul
 
 /** What a right click and a resting finger have for a row; main.tsx fetches it after the list. */
 export const useListMenu = later(() => import("./list-menu.tsx"));
+/** What is left of the accounts, and the window it opens: two parts, as the line must not wait for all that the window is made of. */
+export const useUsage = later(() => import("../usage.tsx")), useLimits = later(() => import("../limits.tsx"));
 
 /** A row that opens something, and is lit while that is open. */
 const OPENS = "hover:bg-row-hover aria-[current]:bg-row aria-[current]:font-semibold aria-[current]:text-strong";
@@ -183,7 +185,7 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
         <div className="relative flex h-9.5 items-center pr-2 pl-1.75 touch:h-14 touch:pl-1">
           <SettingsLink size={16} on={all.some(({ connection }) => connection === "live")} />
           <PcButton {...{ all, pcs, on, own }} backAt={(pc) => lastOf(workspacesOf(pc).flatMap((workspace) => allOf(pc, workspace)))} />
-          <div className="relative flex h-full min-w-0 flex-1 items-center justify-end"><Connection pc={own} />{usage && <usage.Usage pcs={all.filter(({ twin }) => !twin)} />}</div>
+          <div className="relative flex h-full min-w-0 flex-1 items-center justify-end"><Connection pc={own} />{usage && <usage.Usage pcs={all.filter(({ twin }) => !twin)} useLimits={useLimits} />}</div>
         </div>
       </footer>
     </section>
