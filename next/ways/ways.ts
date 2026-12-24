@@ -2921,8 +2921,9 @@ export const WAYS: Ways = {
       equal(await line.count(), 1);
       if (href) equal(await line.getByRole("link", { name: action! }).getAttribute("href"), href);
       else if (action) await see(line.getByRole("button", { name: action }));
-      // the second tap of two lands on the line that comes in its place, which nobody has read
-      while (await line.getByText(text).count() > 0) { await line.getByRole("button", { name: "Dismiss" }).dblclick(); await Bun.sleep(100); }
+      // the second tap of two lands on the line that comes in its place, which nobody has read; after the last one it is meant for the list
+      const last = first ? text === "New screens." : href?.includes("about"), dismiss = line.getByRole("button", { name: "Dismiss" });
+      while (await line.getByText(text).count() > 0) { await (last ? dismiss.tap() : dismiss.dblclick()); await Bun.sleep(100); }
     };
     await putAway("Anyone who can reach 192.168.0.7 on your network", "Connect devices", `/?settings=environments${back}`);
     await putAway(/A new device joined at .+: Pixel, approved on iPhone\./, "Connect devices", `/?settings=environments${back}`);

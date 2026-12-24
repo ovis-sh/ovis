@@ -113,8 +113,8 @@ export function Notice({ pc, newHere }: { pc: PcView; newHere: boolean }) {
     const timer = setInterval(() => { if (!document.hidden) { remember(TOLD, "1"); clearInterval(timer); } }, SEEN_MS);
     return () => clearInterval(timer);
   }, [isNew]);
-  // a press meant for the line before it does not put this one away unread
-  return line && <p role="status" className="flex flex-none items-start gap-2 border-t border-hair px-safe-3 py-1 text-xs/normal text-dim" {...begins} onClickCapture={(event) => { if (!isMeant()) { event.preventDefault(); event.stopPropagation(); } }}>
+  // a press meant for the line before it does not put this one away unread; the button is at the foot, where it stays though the next line is shorter
+  return line && <p role="status" className="flex flex-none items-end gap-2 border-t border-hair px-safe-3 py-1 text-xs/normal text-dim" {...begins} onClickCapture={(event) => { if (!isMeant()) { event.preventDefault(); event.stopPropagation(); } }}>
     <span className="min-w-0 flex-1 self-center py-1 wrap-anywhere">{line.text}{line.does && <> {line.does}</>}</span>
     <button type="button" className={`${TOOL} text-dim`} aria-label={WORDS.dismiss} title={WORDS.dismiss} onClick={() => close(line)}><X size={14} /></button>
   </p>;
