@@ -1,5 +1,5 @@
-import { Check, type LucideIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { Check } from "lucide-react";
+import { type ComponentType, type ReactNode, useState } from "react";
 import { later } from "./later.ts";
 import { TOOL, useNarrow } from "./parts.tsx";
 import { t } from "./words.ts";
@@ -8,7 +8,7 @@ export const useSheet = later(() => import("./sheet.tsx"));
 export const useMenu = later(() => import("./menu.tsx"));
 
 /** One thing a menu does: go somewhere, with `replace` as to another face of the same place, or `act`. */
-export interface Choice { icon: LucideIcon; label: string; hint?: string; /** Whether it is the one of several that holds now. */ on?: boolean; /** Another part of the menu begins with it, under this name if it has one. */ part?: string; /** The key that does it too. */ keys?: string | undefined; href?: string; replace?: boolean; act?: () => void; /** It ends something. */ ends?: true; /** What it is counted as. */ uses?: { "data-use": string } | false }
+export interface Choice { icon: ComponentType<{ size?: number; className?: string }>; label: string; hint?: string; /** Whether it is the one of several that holds now. */ on?: boolean; /** Another part of the menu begins with it, under this name if it has one. */ part?: string; /** The key that does it too. */ keys?: string | undefined; href?: string; replace?: boolean; act?: () => void; /** What there is to choose from then, in place of these. */ into?: { title: string; choices: readonly Choice[] }; /** It ends something. */ ends?: true; /** What it is counted as. */ uses?: { "data-use": string } | false }
 
 /** A button with a list of things to do: a menu at the button with a mouse, a sheet from below on a phone. */
 export const More = (props: MoreProps) => useNarrow() ? <OnPhone {...props} /> : <OnPc {...props} />;
@@ -16,7 +16,7 @@ export const More = (props: MoreProps) => useNarrow() ? <OnPhone {...props} /> :
 interface MoreProps { label: string; head?: string | undefined; choices: readonly Choice[]; trigger: ReactNode; /** How the button looks, where it is not a tool among others. */ look?: string; /** With which side of the button the menu lines up. */ align?: "start" | "end" | undefined }
 
 export const row = "flex w-full items-center rounded-md px-2 text-left text-text outline-none";
-export const inside = ({ icon: Icon, label, hint, on, keys, ends }: Choice): ReactNode => <><Icon size={18} className={`flex-none wide:size-4 ${ends ? "text-blocked" : "text-dim"}`} /><span className={`min-w-0 flex-1 truncate ${ends ? "text-blocked" : ""}`}>{label}</span>{hint && <small className="ml-3 flex-none text-xs text-dim">{hint}</small>}{keys && <kbd className="ml-4 font-sans text-xs text-dim max-wide:hidden">{keys}</kbd>}{on !== undefined && <span className="ml-1 grid w-4 flex-none place-items-center">{on && <Check size={14} className="text-accent" role="img" aria-label={t.chosen} />}</span>}</>;
+export const inside = ({ icon: Icon, label, hint, on, keys, ends }: Choice): ReactNode => <><Icon size={18} className={`flex-none wide:size-4 ${ends ? "text-blocked" : "text-dim"}`} /><span className={`min-w-0 flex-1 truncate ${ends ? "text-blocked" : ""}`}>{label}</span>{hint && <small className="ml-3 max-w-1/2 flex-none truncate text-xs text-dim">{hint}</small>}{keys && <kbd className="ml-4 font-sans text-xs text-dim max-wide:hidden">{keys}</kbd>}{on !== undefined && <span className="ml-1 grid w-4 flex-none place-items-center">{on && <Check size={14} className="text-accent" role="img" aria-label={t.chosen} />}</span>}</>;
 
 /** The button until its menu is here, which then opens for a tap that came before. */
 function useEarly({ label, trigger, look = TOOL }: MoreProps) {
