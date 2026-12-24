@@ -167,7 +167,7 @@ export type Screen = string;
  * a part of `about`, or of an answer that ends with `…`. The whole is the `detail` of the record's call that has no
  * answer yet, and holds that part; where none does, the question is for the terminal.
  */
-export type Asked = Omit<Question, "kind" | "id" | "pane" | "asked"> & { cut?: true };
+export type Asked = Omit<Question, "kind" | "id" | "pane" | "asked" | "screen"> & { cut?: true };
 export type Choice = Pick<Answer, "options" | "text">;
 
 /**

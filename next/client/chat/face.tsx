@@ -55,7 +55,12 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered }: FaceP
     drafts.put(draftKey, { text: all.map(({ text }) => text).filter(Boolean).join("\n"), files: all.flatMap(({ files }) => files) });
   };
   const answered = question && answerTo(sent, address, question);
-  const answer = (options: string[], text: string | null): void => { if (question) void send({ kind: "answer", question, options, text }); };
+  const answer = (options: string[], text: string | null): void => {
+    if (!question) return;
+    // of the keys pressed into one dialog only the last one is worth a word
+    if (question.screen && answered) outbox.forget(answered.request);
+    void send({ kind: "answer", question, options, text });
+  };
   return (
     <BoxAddress.Provider value={box}><PictureAddress.Provider value={picture}>
       {/* one can still answer and write, and sees what did not go */}

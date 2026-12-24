@@ -39,6 +39,9 @@ export const isOpen = ({ state }: Sent): boolean => state === "sending" || state
 /** It did not arrive, or nobody knows: something a person has to be told. */
 export const isTrouble = ({ state }: Sent): boolean => state === "expired" || state === "gone" || state === "refused" || state === "unclear";
 
+/** A key for a dialog is of this moment, and words for one may be a secret: they are not written down. */
+const isKept = ({ what }: Sent): boolean => what.kind !== "answer" || !what.question.screen;
+
 /** Everything that was sent from this device and not forgotten yet. It outlives the page, so a tap is never lost. */
 export class Outbox {
   #items: readonly Sent[] = [];
@@ -69,7 +72,7 @@ export class Outbox {
     this.#tell();
     // on its way only once it is written down, or a page that dies now would forget it
     this.#writing.add(sent.request);
-    return keep(`sent:${sent.request}`, sent).then((kept) => { this.#writing.delete(sent.request); this.#work(); if (!kept) return this.#settled(sent.request); });
+    return (isKept(sent) ? keep(`sent:${sent.request}`, sent) : Promise.resolve(true)).then((kept) => { this.#writing.delete(sent.request); this.#work(); if (!kept) return this.#settled(sent.request); });
   }
 
   #settled(request: string): Promise<void> {
@@ -94,7 +97,7 @@ export class Outbox {
     for (const [request, { settled }] of all) if (settled && now - settled > REMEMBERED_MS) { all.delete(request); void keep(`sent:${request}`, undefined); }
     // what this tab knows to be settled stays so, whatever it read meanwhile
     const settled = new Map(this.#items.filter((sent) => !isOpen(sent)).map((sent) => [sent.request, sent]));
-    const unwritten = this.#items.filter(({ request }) => this.#writing.has(request) && !all.has(request));
+    const unwritten = this.#items.filter((sent) => (this.#writing.has(sent.request) || !isKept(sent)) && !all.has(sent.request));
     this.#items = [...[...all.values()].map((sent) => settled.get(sent.request) ?? sent), ...unwritten].sort((a, b) => a.made - b.made);
     this.#tell();
     this.#work();
@@ -140,7 +143,7 @@ export class Outbox {
   async #settle(request: string, how: Partial<Sent>): Promise<void> {
     this.#change(request, { ...how, settled: Date.now() });
     const sent = this.#items.find((item) => item.request === request);
-    if (sent) await keep(`sent:${request}`, sent);
+    if (sent && isKept(sent)) await keep(`sent:${request}`, sent);
   }
 }
 
@@ -160,7 +163,7 @@ async function ask({ request, address, pane, what }: Sent, open: () => boolean, 
   // somebody took it back while its files were on their way
   if (!open()) { never(); return null; }
   const receipt = await act(`${at}/${what.kind}`, what.kind === "answer"
-    ? { request, question: what.question.id, options: what.options, text: what.text }
+    ? { request, question: what.question.id, options: what.options, text: what.text, screen: what.question.screen?.id }
     : { request, conversation: what.conversation, text: what.text, files: what.files.map(({ path }) => path), over: what.over, stop: stops.get(`${address}|${pane}`) });
   if (!receipt) never();
   return receipt;
