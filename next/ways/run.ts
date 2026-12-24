@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { type Browser, chromium, type Page, webkit } from "playwright-core";
 import { type ScriptedPc, serve } from "./server.ts";
@@ -17,7 +18,8 @@ export interface Way {
 }
 
 const DIST = join(import.meta.dirname, "../../dist");
-const AT_ONCE = 6;
+/** Of each engine; more than the processor has room for, and taps come late. */
+const AT_ONCE = Math.min(6, Math.ceil(availableParallelism() / 2));
 const LIMIT_MS = 20_000;
 /** What WebKit reports though the page did nothing wrong: a request that a reload ended, and heights that settle a frame later. */
 const NOISE = /access control checks|ResizeObserver loop/;
@@ -31,7 +33,8 @@ async function walk(browser: Browser, way: (typeof WAYS)[string]): Promise<void>
   const faults: string[] = [];
   try {
     const page = await context.newPage();
-    page.setDefaultTimeout(5_000);
+    // a CI runner opens a dozen pages at once, and then a tap alone can take five seconds
+    page.setDefaultTimeout(10_000);
     page.on("pageerror", (error) => { if (!NOISE.test(error.message)) faults.push(String(error)); });
     const walked = way.walk({ page, pc: pcs.get("")!, pcs, open: async (path = "/next/pane/pay") => { await page.goto(server.url.origin + path); } });
     await Promise.race([walked, Bun.sleep(LIMIT_MS).then(() => { throw new Error(`Took more than ${LIMIT_MS / 1000} s`); })]);

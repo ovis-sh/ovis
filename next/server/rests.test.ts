@@ -1,4 +1,4 @@
-import { expect, it } from "bun:test";
+import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,14 +9,12 @@ import type { Runtime } from "./runtime.ts";
 
 const pane: Pane = { kind: "pane", id: "p", agent: { id: "claude", name: "Claude Code" }, status: "working", title: "Fix", folder: "/shop" };
 const suggesting = await Bun.file(join(import.meta.dir, "../agents/claude/recordings/2.1.311-suggestion-119.ansi")).text();
+afterEach(() => { setSystemTime(); });
+
 /** What the list tells of the pane once it was looked at. */
-async function told(entries: Entry[], status: Pane["status"], since: number | null = null): Promise<Pane> {
-  const runtime = { state: async () => ({ agent: "claude", status, mark: "1", since }), screen: async () => suggesting } as unknown as Runtime;
-  const rests = new Rests(runtime, { last: async () => entries } as unknown as Chats);
-  const now = { ...pane, status };
-  expect(rests.of([now])).toEqual([now]);
-  await Bun.sleep(0);
-  return rests.of([now])[0]!;
+async function told(entries: Entry[], status: Pane["status"], since?: number): Promise<Pane> {
+  const rests = new Rests({ screen: async () => suggesting } as unknown as Runtime, { last: async () => ({ entries }) } as unknown as Chats);
+  return (await rests.of([{ ...pane, status, ...since ? { since } : {} }], new Map([["p", "1"]])))[0]!;
 }
 const asked: Entry = { type: "user", id: "1", at: 1_000, text: "Fix it", files: [] };
 const said: Entry = { type: "text", id: "2", at: 2_000, text: "I looked.\n\n- **Done**: see [the test](a.ts)\n\n```sh\nrm x\n```\n" };
@@ -35,16 +33,124 @@ it("says that an error ended the turn, and with which words", async () => {
   expect(await told([asked, said, { type: "note", id: "3", at: 4_000, text: "Compacted" }], "idle")).not.toHaveProperty("failed");
 });
 
+it("tells the new last words of an agent that worked while nobody was there, and keeps those of one that was read", async () => {
+  let words = "", looks = 0;
+  const rests = new Rests({ screen: async () => "" } as unknown as Runtime, { last: async () => { looks++; return { entries: words ? [asked, { ...said, text: words }] : [asked] }; } } as unknown as Chats);
+  const now = async (status: Pane["status"], mark: string): Promise<string | undefined> => (await rests.of([{ ...pane, status }], new Map([["p", mark]])))[0]!.said;
+  // its record does not have them yet
+  expect(await now("done", "1")).toBeUndefined();
+  words = "One";
+  await now("done", "1");
+  // only a first look is waited for
+  await Bun.sleep(0);
+  expect(await now("done", "1")).toBe("One");
+  words = "Two";
+  // it rested before anybody asked, so it is not looked at again
+  expect([await now("idle", "1"), looks]).toEqual(["One", 2]);
+  expect(await now("idle", "2")).toBe("Two");
+});
+
+describe("an agent that ends its turn while a command it started goes on", () => {
+  const start = Date.now(), running = "2.1.357-background-119.ansi", over = "2.1.311-suggestion-119.ansi", dialog = "2.1.354-model.ansi", typing = "2.1.354-input-bash.ansi";
+  /** What the list tells `seconds` after the turn's end, with this on the screen; the record is as it says. */
+  function follow(record: { background?: boolean | "unknown"; wakes?: number; entries?: Entry[] }, broken = () => false): (seconds: number, recording: string, status?: Pane["status"], mark?: string) => Promise<Pane> {
+    let screen = "";
+    const entries = [{ ...asked, at: start }, { ...said, at: start }];
+    const rests = new Rests({ screen: async () => { if (broken()) throw new Error("Not now"); return screen; } } as unknown as Runtime, { last: async () => ({ entries, ...record }) } as unknown as Chats);
+    return async (seconds, recording, status = "done", mark = "2") => {
+      setSystemTime(start + seconds * 1_000);
+      screen = await Bun.file(join(import.meta.dir, "../agents/claude/recordings", recording)).text();
+      const [told] = await rests.of([{ ...pane, status }], new Map([["p", mark]]));
+      // only a first look is waited for
+      await Bun.sleep(1);
+      return told!;
+    };
+  }
+
+  it("has not finished before the command has, nor before the turn that its end sets off", async () => {
+    const after = follow({ background: true });
+    await after(-5, over, "working", "1");
+    expect(await after(0, running)).toEqual({ ...pane, status: "working", background: true });
+    // also while a dialog or something typed covers what tells it, and where nobody asked for a minute, in which the command ended
+    for (const [second, screen] of [[5, running], [20, dialog], [40, typing], [100, over], [109, over]] as const) expect((await after(second, screen)).background).toBe(true);
+    expect((await after(110, over, "working", "3")).background).toBeUndefined();
+
+    const covered = follow({ background: true });
+    await covered(-5, over, "working", "1");
+    for (let second = 0; second < 30; second++) expect((await covered(second, dialog)).background).toBe(true);
+  });
+
+  it("has not finished as long as its screen says so, where the turn is too long to read what it started", async () => {
+    const after = follow({ background: "unknown" });
+    for (const [second, screen] of [[0, running], [5, running], [20, dialog], [40, over], [49, over]] as const) expect((await after(second, screen)).background).toBe(true);
+    await after(50, over);
+    expect((await after(51, over)).status).toBe("done");
+  });
+
+  it("has not finished while it is to go on by itself at a time it set", async () => {
+    const record: Parameters<typeof follow>[0] = { wakes: start + 1_200_000 }, after = follow(record);
+    await after(-5, over, "working", "1");
+    for (const second of [0, 5]) expect((await after(second, over)).background).toBe(true);
+    // its record is not found for a while
+    Object.assign(record, { wakes: 0, entries: [], background: "unknown" });
+    for (const second of [10, 100, 1_200, 1_209]) expect((await after(second, dialog)).background).toBe(true);
+    expect((await after(1_210, over)).status).toBe("done");
+  });
+
+  it("has finished when nothing follows the command's end, and when half an hour has brought none", async () => {
+    let after = follow({ background: true });
+    for (const [second, screen] of [[0, running], [1, running], [2, over], [11, over]] as const) expect((await after(second, screen)).background).toBe(true);
+    await after(12, over);
+    expect(await after(13, over)).toMatchObject({ status: "done", said: "Done: see the test" });
+
+    after = follow({ background: true });
+    await after(0, running);
+    for (let second = 5; second < 1_800; second += 5) expect((await after(second, running)).background).toBe(true);
+    expect((await after(1_800, running)).status).toBe("done");
+
+    let broken = false;
+    after = follow({ background: true }, () => broken);
+    for (let second = 0; second < 20; second++) await after(second, running);
+    broken = true;
+    expect((await after(1_799, running)).background).toBe(true);
+    expect((await after(1_800, running)).status).toBe("done");
+  });
+
+  it("has finished where only what an earlier turn started goes on", async () => {
+    const record = { background: true }, after = follow(record);
+    await after(0, running);
+    expect((await after(1, running)).background).toBe(true);
+    record.background = false;
+    await after(2, running, "working", "3");
+    expect(await after(3, running, "done", "4")).toMatchObject({ status: "done", said: "Done: see the test" });
+
+    // also where the command of this one ended meanwhile
+    const both = { background: true }, later = follow(both);
+    for (let second = 0; second < 60; second++) expect((await later(second, running)).background).toBe(true);
+    both.background = false;
+    for (let second = 60; second < 70; second++) expect((await later(second, running)).background).toBe(true);
+    await later(75, running);
+    expect(await later(76, running)).toMatchObject({ status: "done", said: "Done: see the test" });
+  });
+});
+
+it("tells the last words of all with the first list, and waits not long for one that does not answer", async () => {
+  const panes = Array.from({ length: 30 }, (_, at): Pane => ({ ...pane, id: `p${at}`, status: "idle" }));
+  const rests = new Rests({ screen: async () => "" } as unknown as Runtime, { last: async (id: string) => { await (id === "p3" ? new Promise(() => {}) : Bun.sleep(5)); return { entries: [said] }; } } as unknown as Chats);
+  const list = await rests.of(panes, new Map(panes.map(({ id }) => [id, "1"])));
+  expect(list.filter(({ said: words }) => !words).map(({ id }) => id)).toEqual(["p3"]);
+});
+
 it("keeps what somebody looked at, also after a restart, until the agent worked again", async () => {
   const folder = mkdtempSync(join(tmpdir(), "seen-"));
-  const runtime = { state: async () => null, screen: async () => "", seen: async () => false } as unknown as Runtime;
-  let entries = [asked, said];
-  const start = (): Rests => new Rests(runtime, { last: async () => entries } as unknown as Chats, join(folder, "seen.json"));
+  const runtime = { screen: async () => "", seen: async () => false } as unknown as Runtime;
+  let entries = [asked, said], mark = 0, was: Pane["status"] | undefined;
+  const start = (): Rests => new Rests(runtime, { last: async () => ({ entries }) } as unknown as Chats, join(folder, "seen.json"));
   let rests = start();
   const status = async (now: Pane["status"]): Promise<Pane["status"]> => {
-    rests.of([{ ...pane, status: now }]);
-    await Bun.sleep(0);
-    return rests.of([{ ...pane, status: now }])[0]!.status;
+    if (now !== was) mark++;
+    was = now;
+    return (await rests.of([{ ...pane, status: now }], new Map([["p", `${mark}`]])))[0]!.status;
   };
   try {
     expect(await status("done")).toBe("done");

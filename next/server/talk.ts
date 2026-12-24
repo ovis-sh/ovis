@@ -4,6 +4,7 @@ import type { Chats } from "./chats.ts";
 import { alike, type Look, type Questions } from "./questions.ts";
 import type { Receipts, Result } from "./receipts.ts";
 import type { Runtime } from "./runtime.ts";
+import type { Turns } from "./turns.ts";
 
 /** How long an answer may take from its first key to its last, and how long a program may take to draw what a key did. */
 const ANSWER_MS = 10_000, DRAWN_MS = 1_000, TAKEN_MS = 3_000, LOOK_MS = 30;
@@ -43,10 +44,9 @@ const rests = ({ status }: Look["state"]): boolean => status === "idle" || statu
 
 /** The one that types into the panes: one thing at a time in each, and never without having seen what it types into. */
 export class Talk {
-  #last = new Map<string, Promise<unknown>>();
   #stopped = new Map<string, number>();
 
-  constructor(private readonly runtime: Runtime, private readonly questions: Questions, private readonly chats: Chats, private readonly receipts: Receipts) {}
+  constructor(private readonly runtime: Runtime, private readonly questions: Questions, private readonly chats: Chats, private readonly receipts: Receipts, private readonly turns: Turns) {}
 
   /** `access` ends when the one who asks may type no more: from then on no key goes in for them. */
   answer(pane: string, given: Answer, access?: AbortSignal): Promise<Receipt> {
@@ -63,16 +63,7 @@ export class Talk {
   }
 
   #once(pane: string, request: string, act: () => Promise<Result>): Promise<Receipt> {
-    return this.receipts.once(request, async () => {
-      const before = this.#last.get(pane);
-      const turn = Promise.withResolvers<void>();
-      this.#last.set(pane, turn.promise);
-      await before;
-      try { return await act(); } finally {
-        turn.resolve();
-        if (this.#last.get(pane) === turn.promise) this.#last.delete(pane);
-      }
-    });
+    return this.receipts.once(request, () => this.turns.take(pane, act));
   }
 
   async #answer(pane: string, { question: id, options, text }: Answer, access?: AbortSignal): Promise<Result> {
@@ -169,7 +160,7 @@ export class Talk {
   async #stop(pane: string, access?: AbortSignal): Promise<Result> {
     let typed = false;
     try {
-      const works = (now: Look | null): boolean => now?.state.status === "working" || now?.state.status === "unknown";
+      const works = (now: Look | null): boolean => (now?.state.status === "working" && !now.state.background) || now?.state.status === "unknown";
       const keys = ({ agent, screen }: Look): string | null =>
         Date.now() < (this.#stopped.get(pane) ?? 0) + AGAIN_MS ? null : agent?.stop ? agent.stop(screen) : "esc";
       let look = await this.#look(pane);

@@ -11,11 +11,16 @@ const text = z.nullish(z.string());
 const Snapshot = z.object({
   snapshot: z.object({
     version: z.string(),
-    workspaces: z.array(z.object({ workspace_id: z.string(), label: z.string() })),
+    workspaces: z.array(z.object({
+      workspace_id: z.string(), label: z.string(), active_tab_id: text,
+      worktree: z.nullish(z.object({ repo_key: z.string(), checkout_path: z.string(), is_linked_worktree: z.boolean() })),
+    })),
+    layouts: z._default(z.array(z.object({ tab_id: z.string(), focused_pane_id: text })), []),
     panes: z.array(z.object({
       pane_id: z.string(), workspace_id: z.string(), agent: text, agent_status: z.catch(Status, "unknown"),
       label: text, title: text, terminal_title: text, foreground_cwd: text, cwd: text,
     })),
+    agents: z._default(z.array(z.object({ pane_id: z.string(), terminal_id: z.string(), state_change_seq: z._default(z.number(), 0) })), []),
   }),
 });
 
@@ -32,6 +37,7 @@ const Processes = z.object({
   process_info: z.object({ shell_pid: z.nullish(z.number()), foreground_process_group_id: z.nullish(z.number()), foreground_processes: z.array(z.object({ pid: z.number(), argv: z.nullish(z.array(z.string())) })) }),
 });
 const Layout = z.object({ layout: z.object({ area: z.object({ width: z.number(), height: z.number() }), zoomed: z.boolean(), panes: z.array(z.object({ pane_id: z.string(), rect: z.unknown() })) }) });
+const markOf = ({ terminal_id, state_change_seq }: { terminal_id: string; state_change_seq: number }): string => `${terminal_id}.${state_change_seq}`;
 const Read = z.object({ read: z.object({ text: z.string() }) });
 
 /** What herdr lays its panes out in while no window of its own is open. */
@@ -64,12 +70,20 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
   return {
     kind: "herdr",
     async read() {
-      const { version, workspaces, panes } = Snapshot.parse(await ask("session.snapshot")).snapshot;
+      const { version, workspaces, layouts, panes, agents } = Snapshot.parse(await ask("session.snapshot")).snapshot;
       return {
         version,
-        workspaces: workspaces.map(({ workspace_id: id, label }) => ({
-          kind: "workspace", id, name: label, panes: panes.filter((pane) => pane.workspace_id === id).map((pane) => pane.pane_id),
-        })),
+        marks: new Map(agents.map((agent) => [agent.pane_id, markOf(agent)])),
+        workspaces: workspaces.map(({ workspace_id: id, label, active_tab_id, worktree }) => {
+          const own = panes.filter((pane) => pane.workspace_id === id);
+          return {
+            kind: "workspace", id, name: label, panes: own.map((pane) => pane.pane_id),
+            front: layouts.find(({ tab_id }) => tab_id === active_tab_id)?.focused_pane_id ?? undefined,
+            // herdr knows the checkouts it opened as such. Of the others the shell's folder counts: a program may have gone into another one
+            folder: worktree?.checkout_path ?? (own[0]?.cwd || undefined),
+            repo: worktree ? { id: worktree.repo_key, linked: worktree.is_linked_worktree } : undefined,
+          };
+        }),
         panes: await Promise.all(panes.map(async (pane) => {
           const agent = pane.agent ? agentNamed(await named(pane.pane_id, pane.agent)) : null;
           const folder = pane.foreground_cwd || pane.cwd || "";
@@ -82,7 +96,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     },
     async state(pane) {
       const found = Agents.parse(await ask("agent.list")).agents.find(({ pane_id }) => pane_id === pane);
-      return found?.agent ? { agent: await named(pane, found.agent), status: found.agent_status, mark: `${found.terminal_id}.${found.state_change_seq}`, since: null } : null;
+      return found?.agent ? { agent: await named(pane, found.agent), status: found.agent_status, mark: markOf(found), since: null } : null;
     },
     async screen(pane) {
       const [{ scroll }, visible] = await Promise.all([info(pane), text(pane, { source: "visible", format: "ansi", strip_ansi: false })]);

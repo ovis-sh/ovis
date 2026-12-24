@@ -1,7 +1,8 @@
 import { Globe } from "lucide-react";
 import { Marked, type Token, type Tokens } from "marked";
 import cjkFriendly from "marked-cjk-friendly";
-import { Fragment, memo, type ReactNode } from "react";
+import { createContext, Fragment, memo, type ReactNode, useContext } from "react";
+import { isLocalPage } from "../box/pages.ts";
 import { Code } from "./code.tsx";
 import { Drawing, isDrawing } from "./drawing.tsx";
 
@@ -9,7 +10,8 @@ import { Drawing, isDrawing } from "./drawing.tsx";
 const reader = new Marked(cjkFriendly());
 
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
-  return <>{blocks(reader.lexer(text))}</>;
+  // thousands of quotes in quotes are too deep for the stack; one such answer must not take the chat with it
+  try { return <>{blocks(reader.lexer(text))}</>; } catch { return <p className="whitespace-pre-wrap">{text}</p>; }
 });
 
 const each = (tokens: readonly Token[] | undefined, show: (token: Token) => ReactNode): ReactNode => tokens?.map((token, i) => <Fragment key={i}>{show(token)}</Fragment>);
@@ -57,19 +59,42 @@ function words(token: Token): ReactNode {
     case "strong": return <strong>{inline(token.tokens)}</strong>;
     case "em": return <em>{inline(token.tokens)}</em>;
     case "del": return <del>{inline(token.tokens)}</del>;
-    case "codespan": return <code>{token["text"]}</code>;
+    case "codespan": { const code = <code>{token["text"]}</code>; return isLocalPage(token["text"]) ? <Link href={token["text"]}>{code}</Link> : FILE.test(token["text"]) ? <OfThePc path={token["text"]}>{code}</OfThePc> : code; }
     case "br": return <br />;
     // the list draws its own
     case "checkbox": return null;
     // a picture elsewhere is a link: loading it would tell its server who reads
-    case "link": case "image": return link(token["href"], token["text"] && token.type === "image" ? token["text"] : inline(token.tokens));
+    case "link": case "image": return <Link href={token["href"]}><Within.Provider value>{token["text"] && token.type === "image" ? token["text"] : inline(token.tokens)}</Within.Provider></Link>;
     default: return token.raw;
   }
 }
 
-/** Only what leads to the web is a link: a path on the PC waits for the box that shows files. */
-const link = (href: string, shown: ReactNode): ReactNode =>
-  /^(?:https?:|mailto:)/i.test(href) ? <a className="web" href={href} target="_blank" rel="noreferrer"><Globe aria-hidden />{shown}</a> : <span title={href}>{shown}</span>;
+function Link({ href, children }: { href: string; children: ReactNode }) {
+  const address = useContext(BoxAddress);
+  if (useContext(Within)) return children;
+  if (!/^(?:https?:|mailto:)/i.test(href)) return <OfThePc path={href}>{children}</OfThePc>;
+  const box = address && isLocalPage(href);
+  return <a className="web" href={box ? address(href) : href} {...box ? {} : { target: "_blank", rel: "noreferrer" }}><Globe aria-hidden />{children}</a>;
+}
+
+/** The address of the box that shows a file or a local page of the PC, as the text names it; null where there is none. `whole`: all of it is the name of a file, also `notes:12`. */
+export const BoxAddress = createContext<((named: string, whole?: boolean) => string) | null>(null);
+/** In the words of a link, which leads where it says and not to a file they name. */
+const Within = createContext(false);
+/** A word that is surely a file: it has a folder before it and an end after its name. */
+const FILE = /^(?:~\/|\.{0,2}\/|\.{1,2}\\|[a-z]:[\\/])?(?:[\p{L}\p{N}\p{M}_@.+-]+[\\/])+[\p{L}\p{N}\p{M}_@+-][\p{L}\p{N}\p{M}_@.+-]*\.[a-z\d]{1,8}(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)?$/iu;
+
+function OfThePc({ path, children }: { path: string; children: ReactNode }) {
+  const address = useContext(BoxAddress);
+  if (useContext(Within)) return children;
+  // what else has a scheme leads to another program or another PC, and `#part` to a place in the same text; `a.ts:12` is a file
+  if (!address || /^(?:(?!file:\/\/(?:localhost)?\/|[^:]+\.[a-z\d]+:\d+(?::\d+)?$)[a-z][a-z\d+.-]+:|#|$)/i.test(path)) return <span title={path}>{children}</span>;
+  let plain = path.replace(/^file:\/\/(?:localhost)?/i, "");
+  try { plain = decodeURIComponent(plain); } catch { /* a percent sign of its own */ }
+  // file:///C:/a.ts
+  plain = plain.replace(/^\/(?=[a-z]:[\\/])/i, "");
+  return <a className="file" href={address(plain)}>{children}</a>;
+}
 
 /** Text with `&lt;` and the like as the signs they stand for, which the browser knows; the pattern lets no tag through. */
 const plain = (text: string): string => text.replace(/&(?:#\d{1,7}|#x[\da-f]{1,6}|[a-z][a-z\d]{1,31});/gi, (sign) => { field.innerHTML = sign; return field.value; });

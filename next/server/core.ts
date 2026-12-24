@@ -1,6 +1,6 @@
 import * as z from "zod/mini";
-import { agentNamed, isAgent } from "../agents/index.ts";
-import type { Pane, Status } from "../protocol/v1.ts";
+import { agentNamed, agentOf, isAgent } from "../agents/index.ts";
+import type { Pane, Status, Workspace } from "../protocol/v1.ts";
 import { ask } from "./ask.ts";
 import { attach } from "./core-attach.ts";
 import { coreTerminal } from "./core-terminal.ts";
@@ -8,7 +8,7 @@ import { folderName, pasted, type Reading, type Runtime, titleOf } from "./runti
 
 const text = z.nullish(z.string());
 /** What a program says of itself (OSC 7501). */
-const Report = z.object({ app: text, state: text });
+const Report = z.object({ app: text, state: text, msg: text });
 
 /** What is read of a terminal in hc's `terminal.list`; it says a lot more. */
 const Terminal = z.object({
@@ -27,6 +27,12 @@ const Layout = z.catch(z.object({
 }), {});
 const layoutOf = (answer: unknown) => Layout.parse((answer as { value?: unknown }).value ?? {});
 
+/** The checkout Ovis opened a workspace on, which it writes on the workspace's terminals. */
+const Checkout = z.object({ repo_key: z.string(), checkout_path: z.string(), is_linked_worktree: z.boolean() });
+function checkoutOf({ labels }: Terminal): z.infer<typeof Checkout> | undefined {
+  try { return Checkout.parse(JSON.parse(labels["ovis.worktree"] ?? "")); } catch { return undefined; }
+}
+
 /** The id the old Ovis has for it too. */
 const OTHER = "hc-other";
 
@@ -38,6 +44,9 @@ function* terminalsIn(node: unknown): Generator<string> {
     else yield* terminalsIn(value);
   }
 }
+
+const markOf = ({ address, turn, status_ms }: Terminal): string => `${address}.${turn ?? 0}.${status_ms ?? 0}`;
+const sinceOf = ({ status, status_ms }: Terminal): number | null => status ? status_ms ?? null : null;
 
 /** By address, the turn each terminal had when it was first read. */
 type FirstTurns = Map<string, number>;
@@ -61,8 +70,9 @@ function paneOf(terminal: Terminal, first: FirstTurns): Pane {
   // a program that waits before its first report, for a trust dialog say, says so in a record of its own
   const report = status ?? Object.values(records).find((record) => record.state === "blocked");
   const program = report?.app ?? (foreground?.name && isAgent(foreground.name) ? foreground.name : null);
-  const agent = program ? agentNamed(program) : null;
-  return { kind: "pane", id, agent, status: statusOf(terminal, report?.state, first), folder, title: titleOf(labels["ovis.pane"] || name, agent, title, folder) };
+  const agent = program ? agentNamed(program) : null, since = agent && sinceOf(terminal);
+  const background = agent && report?.state === "working" && agentOf(agent.id)?.background?.told(report.msg ?? "");
+  return { kind: "pane", id, agent, status: statusOf(terminal, report?.state, first), folder, title: titleOf(labels["ovis.pane"] || name, agent, title, folder), ...background ? { background } : since ? { since } : {} };
 }
 
 /**
@@ -93,10 +103,18 @@ export function arrange(terminals: readonly Terminal[], app: z.infer<typeof Layo
     const given = members.map(({ labels }) => labels["ovis.workspace"] || labels["where"]?.split(" / ")[0]).find(Boolean);
     return space?.name || given || folderName(space?.folder || paneOf(members[0]!, first).folder);
   };
+  /** Where a workspace works. The other terminals have nothing in common. */
+  const placeOf = (id: string, members: readonly Terminal[]): Pick<Workspace, "folder" | "repo"> => {
+    if (id === OTHER) return {};
+    const checkout = members.map(checkoutOf).find(Boolean);
+    if (checkout) return { folder: checkout.checkout_path, repo: { id: checkout.repo_key, linked: checkout.is_linked_worktree } };
+    return { folder: app.spaces?.find((space) => space.id === id)?.folder || members[0]!.cwd };
+  };
   return {
     workspaces: [...groups].filter(([, members]) => members.length > 0)
-      .map(([id, members]) => ({ kind: "workspace", id, name: nameOf(id, members), panes: members.map(({ address }) => address) })),
+      .map(([id, members]) => ({ kind: "workspace", id, name: nameOf(id, members), panes: members.map(({ address }) => address), ...placeOf(id, members) })),
     panes: [...live.values()].map((terminal) => paneOf(terminal, first)),
+    marks: new Map([...live].map(([address, terminal]) => [address, markOf(terminal)])),
   };
 }
 
@@ -113,7 +131,7 @@ export function core(socket: string): Runtime {
   let first: FirstTurns = new Map();
   const single = async (terminal: string) => Single.parse(await ask(socket, "terminal.get", { terminal }));
   return {
-    kind: "herdr-core",
+    kind: "herdr-core", tellsBackground: true,
     async read() {
       const [list, app, own, status] = await Promise.all([
         ask(socket, "terminal.list"), ask(socket, "doc.get", { name: "herdr-app" }), ask(socket, "doc.get", { name: "ovis-layout" }), ask(socket, "server.status"),
@@ -124,8 +142,8 @@ export function core(socket: string): Runtime {
     },
     async state(pane) {
       const terminal = await single(pane);
-      const { agent, status } = paneOf(terminal, first);
-      return agent && terminal.state === "live" ? { agent: agent.id, status, mark: `${pane}.${terminal.turn ?? 0}.${terminal.status_ms ?? 0}`, since: terminal.status ? terminal.status_ms ?? null : null } : null;
+      const { agent, status, background } = paneOf(terminal, first);
+      return agent && terminal.state === "live" ? { agent: agent.id, status, background, mark: markOf(terminal), since: sinceOf(terminal) } : null;
     },
     screen: async (pane) => (await attach(socket, await single(pane))).screen,
     async history(terminal, lines) {

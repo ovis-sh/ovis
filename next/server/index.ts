@@ -1,35 +1,75 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { Answer, type Chat, type Commands, type Detail, type Event, type Failure, Message, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
+import { AlertDevice, type AlertKey, Answer, type Changes, type Chat, type Commands, type Detail, type Event, type Failure, type Load, Message, type Receipt, Seen, Stop, type Uploaded } from "../protocol/v1.ts";
+import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
+import { Alerts } from "./alerts.ts";
 import { Chats } from "./chats.ts";
+import { Files, MOST_EDITED, Refused, revoked } from "./files.ts";
+import { Limits } from "./limits.ts";
 import { List } from "./list.ts";
+import { load } from "./load.ts";
+import { type Access, Push } from "./push.ts";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
 import { Rests } from "./rests.ts";
 import type { Runtime } from "./runtime.ts";
 import { Talk } from "./talk.ts";
+import { Terminals, type Wired } from "./terminals.ts";
+import { Turns } from "./turns.ts";
 import { keep } from "./upload.ts";
 
 /** Ends a stream, or what is about to be typed, when the right to it ends: takes what ends it, answers how to stop waiting for that. */
 export type Until = (end: () => void) => () => void;
 
 export interface Next {
-  /** Answers a request that was already let in, or null when its path is none of these. */
-  fetch(request: Request, until?: Until): Promise<Response | null>;
+  /** Answers a request that was already let in, or null when its path is none of these. `owner`: who asks, as the host knows them; null for the person at this PC. */
+  fetch(request: Request, until?: Until, owner?: string | null): Promise<Response | null>;
+  /** Who is to be handed the WebSocket that asks for `url`, or null when there is none there. `types`: it may type, not only look. */
+  socket(url: URL, types: boolean): Wired | null;
+}
+
+/** What the host knows that next/ does not. Without it no allowance is read and nobody is alerted. */
+export interface Host {
+  /** The ids of accounts whose allowance is not to be read, null for all. */
+  hidden(): ReadonlySet<string> | null;
+  /** Folders with the host's records, beside its own one: nobody reaches into them. */
+  kept: readonly string[];
+  /** What the owner of a device may do now. */
+  access(owner: string | null): Access;
+  /** Nobody wants to hear of this pane. */
+  muted(pane: string): boolean;
 }
 
 const failure = (status: number, code: string, message: string): Response =>
   Response.json({ error: { code, message } } satisfies Failure, { status });
 
-const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|commands)|chat(?:\/([^/]+))?)$/;
+/** So long after a device said that somebody uses Ovis there, nothing calls. It says so again every 30 seconds. */
+const HERE_MS = 45_000;
+
+/** Why a file was not given, not written or not compared. */
+function refusal(error: unknown): Response {
+  if (error instanceof Refused) {
+    const answer = failure(error.status, error.code, error.message);
+    if (error.tag) answer.headers.set("etag", error.tag);
+    return answer;
+  }
+  const { code } = error as NodeJS.ErrnoException;
+  if (code === "ENOENT" || code === "ENOTDIR") return failure(404, "not_found", "There is no such file");
+  if (code === "EACCES" || code === "EPERM" || code === "EROFS") return failure(403, "not_allowed", "This PC does not allow it");
+  return failure(500, "failed", "This could not be read or written");
+}
+
+const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|seen|terminal|commands|changes)|chat(?:\/([^/]+))?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
- * `folder` is where it keeps what must outlive it; without one nothing does.
+ * `folder` is where it keeps what must outlive it; without one nothing does. Alerts need it and the `host`.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")))): Next {
-  const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")));
+export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.hidden()) : null, host ? (pane) => host.muted(pane) : undefined)): Next {
+  const files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
+  const turns = new Turns(), terminals = new Terminals(runtime, turns);
+  const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")), turns);
   /** What types: each checks its body, and answers with a receipt. */
   const acts: Record<string, (pane: string, body: unknown, access: AbortSignal) => Promise<Receipt> | null> = {
     answer: (pane, body, access) => { const given = Answer.safeParse(body); return given.success ? talk.answer(pane, given.data, access) : null; },
@@ -47,20 +87,88 @@ export function createNext(runtime: Runtime, folder: string | null = null, chats
     return failure(404, "not_found", entry ? "This entry is not in the pane's conversation" : `There is no chat of ${pane}`);
   }
 
+  /** A file or a folder of this PC. */
+  async function file(request: Request, asked: URLSearchParams, until: Until | undefined): Promise<Response> {
+    // another page, also one of another port of this PC, must not even draw a file it cannot read
+    if (!["same-origin", "none", null].includes(request.headers.get("sec-fetch-site"))) return failure(403, "cross_site", "Only Ovis itself reads files here");
+    const path = asked.get("path") ?? "", pane = asked.get("pane"), access = new AbortController(), done = until?.(() => access.abort());
+    try {
+      const folder = pane === null ? "" : (await runtime.running(pane)).folder;
+      if (request.method === "GET") {
+        const answer = await files.read(path, folder, { range: request.headers.get("range"), download: asked.has("download"), until });
+        if (!access.signal.aborted) return answer;
+        await answer.body?.cancel();
+        throw revoked();
+      }
+      const tag = request.headers.get("if-match");
+      if (!tag) return failure(428, "no_tag", "Say with If-Match which text this one follows");
+      const parts: Uint8Array[] = [];
+      let size = 0;
+      for await (const part of request.body ?? []) {
+        size += part.length;
+        if (size > MOST_EDITED) return failure(413, "too_large", "This text is too long to edit here");
+        parts.push(part);
+      }
+      return new Response(null, { status: 204, headers: { etag: await files.write(path, folder, tag, Buffer.concat(parts), access.signal) } });
+    } catch (error) { return refusal(error); } finally { done?.(); }
+  }
+
+  /** What changed in the pane's repository, or in one file of it. */
+  async function changed(pane: string, asked: URLSearchParams): Promise<Response> {
+    try {
+      const { folder } = await runtime.running(pane), path = asked.get("path");
+      if (path === null) return Response.json(await changes(folder, asked.get("of") === "branch", files) satisfies Changes, { headers: { "cache-control": "no-store" } });
+      return new Response(await patch(folder, asked.get("from") ?? "", path, asked.get("was"), files), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+    } catch (error) { return refusal(error); }
+  }
+
   async function commands(pane: string): Promise<Response> {
     const known = await Promise.all([runtime.state(pane), runtime.running(pane)]).then(([state, { folder }]) => state && agentOf(state.agent)?.commands?.(folder)).catch(() => null);
     return known ? Response.json({ commands: known } satisfies Commands) : failure(404, "not_found", `Nobody knows the commands of ${pane}`);
   }
 
+  let here = -Infinity;
+  const push = folder !== null && host ? new Push(folder, (owner) => host.access(owner)) : null;
+  const alerts = push && new Alerts(push, join(folder!, "next-called.json"), list, () => Date.now() - here < HERE_MS);
+  void alerts?.follow();
+
+  async function alert(request: Request, endpoint: string | null, owner: string | null): Promise<Response> {
+    if (!push || !alerts) return failure(404, "not_found", "This PC sends no alerts");
+    if (request.method === "GET") return Response.json({ key: push.key() } satisfies AlertKey);
+    if (request.method === "DELETE") push.unsubscribe(endpoint ?? "", owner);
+    else if (request.method === "PUT") {
+      const given = AlertDevice.safeParse(await request.json().catch(() => null));
+      const result = given.success ? push.subscribe(given.data, owner) : "invalid";
+      if (result !== "taken") return result === "gone" ? failure(410, "gone", "The push service has given this address up") : failure(400, "invalid", "This is no device for alerts");
+    } else return failure(405, "method_not_allowed", "Use GET, PUT or DELETE");
+    void alerts.follow();
+    return new Response(null, { status: 204 });
+  }
+
   return {
-    async fetch(request, until) {
+    socket({ pathname, searchParams }, types) {
+      const [, pane, what] = PANE.exec(pathname) ?? [];
+      return what === "terminal" ? terminals.connect(decodeURIComponent(pane!), searchParams, types) : null;
+    },
+    async fetch(request, until, owner = null) {
       const { pathname, searchParams } = new URL(request.url);
       if (!pathname.startsWith("/v1/")) return null;
       const use = (method: string): Response | null => request.method === method ? null : failure(405, "method_not_allowed", `Use ${method}`);
       if (pathname === "/v1/events") return use("GET") ?? events(list, until);
+      if (pathname === "/v1/limits") return use("GET") ?? list.readLimits().then(() => new Response(null, { status: 204 }));
+      if (pathname === "/v1/load") return use("GET") ?? Response.json(await load() satisfies Load, { headers: { "cache-control": "no-store" } });
+      if (pathname === "/v1/files") return (request.method === "PUT" ? null : use("GET")) ?? file(request, searchParams, until);
+      if (pathname === "/v1/alerts") return alert(request, searchParams.get("endpoint"), owner);
+      if (pathname === "/v1/here") {
+        const refused = use("POST");
+        if (!refused) here = Date.now();
+        return refused ?? new Response(null, { status: 204 });
+      }
       const [found, id, what, entry] = PANE.exec(pathname) ?? [];
       if (!found) return failure(404, "not_found", `There is no ${pathname}`);
+      if (what === "terminal") return failure(426, "upgrade_required", "This is a WebSocket, whose address says who looks and with what room");
       const pane = decodeURIComponent(id!);
+      if (what === "changes") return use("GET") ?? changed(pane, searchParams);
       if (!what) return use("GET") ?? chat(pane, entry, searchParams);
       if (what === "commands") return use("GET") ?? commands(pane);
       const refused = use("POST");

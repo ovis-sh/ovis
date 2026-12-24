@@ -1,0 +1,245 @@
+import type * as z from "zod/mini";
+import { TerminalQuery, type TerminalWord, ViewerWord } from "../protocol/v1.ts";
+import type { Runtime } from "./runtime.ts";
+import type { Grid, Look, Terminal } from "./terminal.ts";
+import type { Turns } from "./turns.ts";
+
+/** A connection, as who is handed it uses it. */
+export interface Wire {
+  send(message: string | Uint8Array): unknown;
+  close(code?: number, reason?: string): void;
+}
+/** Who is handed a connection, each message on it, and its end. */
+export interface Wired {
+  bind(wire: Wire): void;
+  message(message: string | Uint8Array): void;
+  /** Without a code it was lost, and its viewer may be back. */
+  close(code?: number): void;
+}
+
+/** A viewer whose connection was lost keeps its place so long: it is mostly back at once, and goes on where it was. */
+const LOST_MS = 15_000;
+/** What a viewer typed is counted so long after it was last here. */
+const COUNTED_MS = 24 * 60 * 60_000;
+/** What a connection is closed with that nobody needs any more, and one that its viewer is to open again. */
+const DONE = 1000, AGAIN = 1012;
+/** How often it is seen whether somebody opened a window of herdr since. */
+const WATCH_MS = 2_000;
+
+/** A terminal that is open here, and who looks at it. The last of `sizing` sizes it. */
+interface Room { pane: string; terminal: Promise<Terminal>; places: Set<Place>; sizing: Place[] }
+
+/** Where a viewer is. `sizes`: it wants to size it; `alone`: runs while that is only as long as nobody else looks. */
+interface Place { room: Room; grid: Grid; sizes: boolean; alone?: ReturnType<typeof setInterval>; showing: Showing }
+
+/** What its screen is made of. `told`: what it has not said to have seen; `seen`: how much came before that. */
+interface Showing { told: (string | Uint8Array)[]; seen: number; look?: Look }
+
+/** Somebody who looks at one terminal, over all the connections it needs for that. With other rights it is somebody else. */
+interface Viewer {
+  key: string;
+  /** Its connection, and whether it was greeted on it: it is told nothing before. */
+  wire: Wire | null;
+  greeted: boolean;
+  /** Kept for a while when the connection was lost, and what it typed is counted for longer. */
+  place: Place | null;
+  leaving?: ReturnType<typeof setTimeout>;
+  /** How many of the bytes it sent are typed. `last`: until all that came are. */
+  typed: number;
+  last: Promise<unknown>;
+}
+
+/** The terminals people look at and type into, each open once for all of them. */
+export class Terminals {
+  readonly #rooms = new Map<string, Room>();
+  /** Those just let go of: a runtime that gives a terminal to one only refuses the next one until then. */
+  readonly #leaving = new Map<string, Promise<void>>();
+  readonly #viewers = new Map<string, Viewer>();
+
+  constructor(private readonly runtime: Runtime, private readonly turns: Turns) {}
+
+  /** `types`: whether it may type, and size the terminal, or only look. null: the address is not as it has to be. */
+  connect(pane: string, query: URLSearchParams, types: boolean): Wired | null {
+    const asked = TerminalQuery.safeParse(Object.fromEntries(query));
+    if (!asked.success) return null;
+    let viewer: Viewer | undefined, mine: Wire | undefined;
+    return {
+      bind: (wire) => { viewer = this.#enter(mine = wire, pane, asked.data, types); },
+      message: (message) => {
+        // what still comes on a connection that another one has followed is sent again there
+        if (!viewer?.place || viewer.wire !== mine) return;
+        if (typeof message === "string") this.#hear(viewer.place, message, types);
+        else if (types) this.#type(viewer, viewer.place, message);
+      },
+      close: (code) => { if (viewer && viewer.wire === mine) this.#leave(viewer, code === undefined); },
+    };
+  }
+
+  #enter(wire: Wire, pane: string, query: z.output<typeof TerminalQuery>, types: boolean): Viewer {
+    const key = `${types} ${pane} ${query.viewer}`, known = this.#viewers.get(key), before = known?.wire;
+    const viewer = known ?? { key, wire, greeted: false, place: null, typed: 0, last: Promise.resolve() };
+    this.#viewers.set(key, viewer);
+    clearTimeout(viewer.leaving);
+    Object.assign(viewer, { wire, greeted: false });
+    before?.close(DONE);
+
+    const grid = { columns: query.columns, rows: query.rows }, { place } = viewer;
+    const goesOn = place !== null && query.seen !== undefined && this.#saw(place.showing, query.seen);
+    // what it wants of the size stays as it is, also where a whole new screen begins
+    if (place && (goesOn || this.#rooms.get(pane) === place.room)) {
+      place.grid = grid;
+      if (place.room.sizing.at(-1) === place) this.#size(place, true);
+    } else {
+      viewer.place = this.#place(pane, grid, query, types);
+      this.#giveUp(viewer, place);
+    }
+    if (!goesOn) void this.#look(viewer, viewer.place!, query.history);
+    // what it sent before is typed first, and counts
+    void viewer.last.then(() => {
+      if (viewer.wire !== wire) return;
+      viewer.greeted = true;
+      say(viewer, { type: "here", typed: known ? viewer.typed : null, goes_on: goesOn });
+      for (const frame of viewer.place?.showing.told ?? []) wire.send(frame);
+    });
+    return viewer;
+  }
+
+  #place(pane: string, grid: Grid, { fit, take }: z.output<typeof TerminalQuery>, types: boolean): Place {
+    const there = this.#rooms.get(pane);
+    const room: Room = there ?? { pane, places: new Set(), sizing: [], terminal: Promise.resolve(this.#leaving.get(pane)).then(async () => {
+      const free = !place.sizes || fit === "always" || !await this.runtime.watched(pane);
+      // before those who came while it was asked, and not if it said otherwise or left meanwhile
+      if (free && place.sizes && !room.sizing.includes(place)) room.sizing.unshift(place);
+      return this.runtime.open(pane, room.sizing.at(-1)?.grid ?? null, types && take !== undefined);
+    }) };
+    const place: Place = { room, grid, sizes: types && fit !== undefined, showing: { told: [], seen: 0 } }, first = !room.places.size;
+    this.#rooms.set(pane, room);
+    room.places.add(place);
+    if (there) this.#size(place, place.sizes && (fit === "always" || first));
+    // herdr-core gives the size to whoever types. A window of herdr 1 would show the pane as small as it is here
+    if (place.sizes && fit === "alone" && this.runtime.kind === "herdr") place.alone = setInterval(() => {
+      if (room.sizing.at(-1) === place) void this.runtime.watched(pane).then((watched) => { if (watched && place.alone) this.#size(place, false); }, () => {});
+    }, WATCH_MS);
+    return place;
+  }
+
+  async #look(viewer: Viewer, place: Place, history: number): Promise<void> {
+    const { room } = place, showing: Showing = { told: [], seen: 0 }, isHere = (): boolean => viewer.place === place && place.showing === showing;
+    place.showing.look?.leave();
+    place.showing = showing;
+    const tell = (frame: string | Uint8Array): void => {
+      showing.told.push(frame);
+      if (isHere() && viewer.greeted) viewer.wire?.send(frame);
+    };
+    const over = async (why?: "exited" | "taken"): Promise<void> => {
+      // for all: who comes from now on opens it anew
+      if (this.#rooms.get(room.pane) === room) this.#rooms.delete(room.pane);
+      const there = await this.runtime.read().then(({ panes }) => panes.some(({ id }) => id === room.pane), () => true);
+      // one that has just come back is greeted first
+      await viewer.last;
+      if (!isHere()) return;
+      const end = why ?? (there ? undefined : showing.look ? "exited" : "gone");
+      if (end) say(viewer, { type: "end", why: end });
+      const { wire } = viewer;
+      this.#leave(viewer, false);
+      wire?.close(end ? DONE : AGAIN);
+    };
+    try {
+      const terminal = await room.terminal;
+      if (!isHere()) return;
+      showing.look = terminal.look({
+        screen: ({ columns, rows }) => tell(JSON.stringify({ type: "screen", columns, rows, yours: room.sizing.at(-1) === place } satisfies TerminalWord)),
+        print: tell,
+        shown: () => tell(JSON.stringify({ type: "shown" } satisfies TerminalWord)),
+        end: (why) => void over(why),
+      }, history);
+    } catch { await over(); }
+  }
+
+  #type(viewer: Viewer, place: Place, bytes: Uint8Array): void {
+    // the connection writes its next message over this one
+    const own = bytes.slice(), { room } = place;
+    viewer.last = this.turns.take(room.pane, async () => {
+      const terminal = await room.terminal.catch(() => null);
+      // not typed and not counted, so it is sent again. After a part that may be typed or not, nothing goes on
+      if (!terminal || this.#viewers.get(viewer.key) !== viewer) return;
+      if (room.sizing.includes(place) && room.sizing.at(-1) !== place) this.#size(place, true);
+      try { await terminal.type(own); } catch {
+        this.#viewers.delete(viewer.key);
+        const { wire } = viewer;
+        this.#leave(viewer, false);
+        return wire?.close(AGAIN);
+      }
+      viewer.typed += own.length;
+      say(viewer, { type: "typed", bytes: viewer.typed });
+    });
+  }
+
+  #hear(place: Place, message: string, types: boolean): void {
+    let said: unknown;
+    try { said = JSON.parse(message); } catch { return; }
+    const word = ViewerWord.safeParse(said).data;
+    if (word?.type === "seen") this.#saw(place.showing, word.frames);
+    if (!types) return;
+    if (word?.type === "size") {
+      place.grid = { columns: word.columns, rows: word.rows };
+      stopWatching(place);
+      this.#size(place, true);
+    }
+    if (word?.type === "own") this.#size(place, false);
+  }
+
+  /** Whether that can be: it was told so many, and has not said to have seen more. */
+  #saw(showing: Showing, frames: number): boolean {
+    if (frames < showing.seen || frames > showing.seen + showing.told.length) return false;
+    const seen = showing.told.splice(0, frames - showing.seen);
+    showing.seen = frames;
+    showing.look?.read(seen.reduce((sum, frame) => sum + (typeof frame === "string" ? 0 : frame.length), 0));
+    return true;
+  }
+
+  /** It sizes the terminal from now on; or not any more, and the size goes back to who wanted one before, or to what it is without anybody here. */
+  #size(place: Place, sizes: boolean): void {
+    const { room } = place, sized = room.sizing.at(-1) === place;
+    place.sizes = sizes;
+    if (!sizes) stopWatching(place);
+    room.sizing = [...room.sizing.filter((other) => other !== place), ...sizes ? [place] : []];
+    if ((sizes || sized) && room.places.size) void room.terminal.then((terminal) => terminal.size(room.sizing.at(-1)?.grid ?? null), () => {});
+  }
+
+  #leave(viewer: Viewer, lost: boolean): void {
+    viewer.wire = null;
+    clearTimeout(viewer.leaving);
+    const go = (): void => {
+      const { place } = viewer;
+      viewer.place = null;
+      this.#giveUp(viewer, place);
+      viewer.leaving = setTimeout(() => { if (this.#viewers.get(viewer.key) === viewer) this.#viewers.delete(viewer.key); }, COUNTED_MS).unref();
+    };
+    if (lost) viewer.leaving = setTimeout(go, LOST_MS);
+    else go();
+  }
+
+  /** Its place goes, once all that it sent is typed. */
+  #giveUp(viewer: Viewer, place: Place | null): void {
+    if (!place) return;
+    place.showing.look?.leave();
+    void viewer.last.then(() => {
+      const { room } = place;
+      room.places.delete(place);
+      this.#size(place, false);
+      if (room.places.size) return;
+      if (this.#rooms.get(room.pane) === room) this.#rooms.delete(room.pane);
+      const gone = room.terminal.then((terminal) => terminal.leave()).catch(() => {}).then(() => { if (this.#leaving.get(room.pane) === gone) this.#leaving.delete(room.pane); });
+      this.#leaving.set(room.pane, gone);
+    });
+  }
+}
+
+/** The size it has now is wanted whoever looks, or not any more. */
+function stopWatching(place: Place): void {
+  clearInterval(place.alone);
+  delete place.alone;
+}
+
+const say = ({ wire, greeted }: Viewer, word: TerminalWord): void => { if (greeted) wire?.send(JSON.stringify(word)); };

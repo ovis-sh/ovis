@@ -36,6 +36,13 @@ export interface Agent {
    * nobody knows, and a message is typed without a look.
    */
   input?(screen: Screen): "empty" | "draft" | null;
+  /**
+   * What tells that its turn has ended while something it started in it goes on, and wakes it when it ends: `told`, its
+   * words to the runtime beside its status; or, where the runtime does not hand those on, `shown`, its screen at rest,
+   * null while something covers that. The screen counts what an earlier turn started too, which nobody waits for: a
+   * record's `background` leaves that out.
+   */
+  background?: { told(words: string): boolean; shown(screen: Screen): boolean | null };
   /** The next message it proposes by itself. */
   suggestion?(screen: Screen): string | null;
   /** The key, or two parted by a space, that keeps a message for after this turn, where Enter does something else with it. */
@@ -58,9 +65,29 @@ export interface Agent {
    * or is refused. OpenCode and omp go to a new one at once, and their status tells nothing of it.
    */
   staysAtWork?: true;
-  /** What is left of its accounts' allowance, as the program tells it. */
-  limits?(): Promise<Omit<Limit, "kind" | "id" | "agent">[]>;
+  /** What is left of its accounts' allowance. */
+  limits?: Limits;
 }
+
+export interface Limits {
+  /** The accounts it is signed in to on this PC. Nobody is asked yet, and no key is read that does not lie beside the name. */
+  accounts(): Promise<Account[]>;
+  /** Asks the program's maker as the program itself does, for the account that `ask` signs in. */
+  read(ask: Ask, account: Pick<Account, "workspace">): Promise<Pick<Limit, "plan" | "windows" | "extra">>;
+}
+
+export interface Account {
+  /** By any of which a person has hidden it. */
+  ids: readonly string[];
+  /** Its address, or another name to know it by. */
+  name: string;
+  /** Whose allowance it uses, where one person has more than one. */
+  workspace: string | null;
+  /** The key the program has now, or why there is none: it has ended, and only the program makes a new one; or the keychain does not give it. */
+  key(): Promise<{ key: string } | { none: "signed_out" | "locked" }>;
+}
+/** The JSON at an address, asked as an account. Whoever does it keeps the key. */
+export type Ask = (url: string, headers?: Record<string, string>) => Promise<unknown>;
 
 export type Command = Commands["commands"][number];
 
@@ -86,9 +113,10 @@ export interface Records {
   of(running: Running): Promise<string[]>;
   /**
    * A stretch of a record: the newest entries, those before `before`, or what came after `after`. null when what stood
-   * before `after` is not so any more, as somebody went back to an earlier message: read the newest again.
+   * before `after` is not so any more, as somebody went back to an earlier message: read the newest again. With `turn` the
+   * newest go back to where the last turn began, if that is not too far.
    */
-  read(record: string, from?: { before?: string } | { after: string }): Promise<Stretch | null>;
+  read(record: string, from?: { before?: string; turn?: boolean } | { after: string }): Promise<Stretch | null>;
   /** All of an entry whose `detail` is true: what a tool was given, and what it answered. */
   detail(record: string, entry: string): Promise<string | null>;
   /** Another one whenever the record has changed: cheap enough to ask of every candidate, every second. */
@@ -113,4 +141,8 @@ export interface Stretch {
   before: string | null;
   /** Where to go on: at the oldest call that has no answer yet, else at the end. */
   after: string;
+  /** Something that its last turn started in the background goes on; "unknown" where none is seen that does, and these entries do not go back to the turn's beginning. */
+  background?: true | "unknown";
+  /** When it goes on by itself, as its last turn set. */
+  wakes?: number;
 }

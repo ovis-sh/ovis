@@ -52,6 +52,8 @@ describe("the list of a real runtime", () => {
     const [first] = events;
     if (first?.type !== "all") throw new Error("The first event tells everything");
     expect(shown(first.entities)).toEqual(expected(live.root, "blocked"));
+    const { panes, marks } = await live.runtime.read(), { id } = panes.find(({ agent }) => agent)!;
+    expect(marks.get(id)).toBe((await live.runtime.state(id))!.mark);
 
     await goOn("working");
     const change = await until(() => events[1], (event) => event !== undefined);
@@ -61,6 +63,24 @@ describe("the list of a real runtime", () => {
     const lost = await until(() => events.at(-1), (event) => event?.type === "change" && event.put[0]?.kind === "pc");
     expect(lost).toMatchObject({ put: [{ kind: "pc", problem: expect.any(String), workspaces: [expect.any(String), expect.any(String)] }], gone: [] });
     end();
+  }, 60_000);
+
+  for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: says which workspaces are of one repository, on which branch, and what stands in front`, async () => {
+    await using live = await start();
+    const { root, runtime } = live, git = (...args: string[]) => Bun.spawnSync(["git", "-C", root, "-c", "user.name=t", "-c", "user.email=t@t", ...args]);
+    git("init", "-q", "-b", "main", "shop");
+    git("-C", "shop", "commit", "-q", "--allow-empty", "-m", "one");
+    git("-C", "shop", "worktree", "add", "-q", "-b", "retry", "../retry");
+    mkdirSync(join(root, "plain"));
+    const panes: string[] = [];
+    for (const folder of ["shop", "retry", "plain"]) panes.push(await live.open(join(root, folder), ["sleep", "60"]));
+    if (runtime.kind === "herdr-core") for (const [i, terminal] of panes.entries()) await ask(live.socket, "terminal.label", { terminal, labels: { "herdr.space": String(i) } });
+    const list = new List(runtime, "test");
+    await list.refresh();
+    const id = join(root, "shop/.git"), front = (i: number) => runtime.kind === "herdr" ? panes[i] : undefined;
+    expect((list.all() as { entities: Entity[] }).entities.flatMap((entity) => entity.kind === "workspace" ? [[entity.repo, entity.branch, entity.front]] : [])).toEqual([
+      [{ id, linked: false }, "main", front(0)], [{ id, linked: true }, "retry", front(1)], [undefined, undefined, front(2)],
+    ]);
   }, 60_000);
 
   const [herdr] = LIVE;

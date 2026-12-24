@@ -38,10 +38,11 @@ export async function keptUnder<T>(prefix: string): Promise<Map<string, T>> {
   return new Map(found);
 }
 
-/** Keeps `value`, or forgets the key where there is none, and tells the other tabs. */
+/** Keeps `value`, or forgets the key where there is none, and tells the other tabs. What cannot be kept holds nothing up. */
 export async function keep(key: string, value: unknown): Promise<void> {
   if (!await store) return;
-  await run<unknown>("readwrite", (all) => value === undefined ? all.delete(key) : all.put(value, key));
+  // Safari closes a database under a page that slept, and then refuses at once
+  try { await run<unknown>("readwrite", (all) => value === undefined ? all.delete(key) : all.put(value, key)); } catch (error) { return console.warn(error); }
   tabs?.postMessage(key);
 }
 

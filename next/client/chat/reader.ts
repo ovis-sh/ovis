@@ -1,0 +1,121 @@
+import { Chat, Detail, Entry, known } from "../../protocol/v1.ts";
+import { keep, kept, keptUnder } from "../kept.ts";
+
+/** What is known of a pane's conversation. */
+export interface ChatView {
+  from: "record" | "screen";
+  conversation: string | null;
+  /** Oldest first. */
+  entries: readonly Entry[];
+  /** Where older ones end; null at the beginning. */
+  before: string | null;
+  after: string | null;
+}
+
+/** So many entries of so many chats are kept on the device. */
+const KEPT_ENTRIES = 50, KEPT_CHATS = 20;
+/** One question to the PC may hold up the next so long. */
+const PATIENCE_MS = 20_000;
+
+/** The conversation in one pane, read from what the device kept and then from the PC. */
+export class ChatReader {
+  #view: ChatView | null = null;
+  #failed = false;
+  /** The last thing asked of the PC: one at a time, or an older page and the news could cross. */
+  #last: Promise<unknown> = Promise.resolve();
+  #changed = new Set<() => void>();
+  readonly #at: string;
+
+  constructor(private readonly address: string, private readonly pane: string) {
+    this.#at = `${address}/v1/panes/${encodeURIComponent(pane)}/chat`;
+    void kept<{ view: ChatView }>(this.#key).then((before) => { if (before && !this.#view) this.#show({ ...before.view, entries: known(Entry, before.view.entries) }); });
+  }
+
+  /** The conversation; null until something of it is known. */
+  readonly view = (): ChatView | null => this.#view;
+  readonly failed = (): boolean => this.#failed;
+  readonly subscribe = (changed: () => void): (() => void) => {
+    this.#changed.add(changed);
+    return () => { this.#changed.delete(changed); };
+  };
+
+  /** Where a message written now belongs: in this conversation, after its newest entry. */
+  end(): { conversation: string | null; after: string | null } { return { conversation: this.#view?.conversation ?? null, after: this.#view?.entries.at(-1)?.id ?? null }; }
+
+  /** Reads what is new. */
+  read(): Promise<void> {
+    return this.#turn(async () => {
+      const now = this.#view;
+      const chat = await this.#ask(now?.conversation && now.after !== null ? { conversation: now.conversation, after: now.after } : {});
+      const { from, conversation, after } = chat;
+      this.#show(chat.fresh || !now ? { from, conversation, entries: chat.entries, before: chat.before, after }
+        : { ...now, entries: joined(now.entries, chat.entries), after });
+      await this.#keep();
+    });
+  }
+
+  /** Reads the page before the oldest entry. */
+  older(): Promise<void> {
+    return this.#turn(async () => {
+      const now = this.#view;
+      if (!now?.conversation || now.before === null) return;
+      const chat = await this.#ask({ conversation: now.conversation, before: now.before });
+      // the pane went on to another conversation meanwhile
+      if (chat.fresh) { const { from, conversation, entries, before, after } = chat; this.#show({ from, conversation, entries, before, after }); return this.#keep(); }
+      const have = new Set(now.entries.map(({ id }) => id));
+      this.#show({ ...now, entries: [...chat.entries.filter(({ id }) => !have.has(id)), ...now.entries], before: chat.before });
+    });
+  }
+
+  /** All of an entry that shows only its summary. */
+  readonly detail = async (entry: string): Promise<string> => {
+    const answer = await fetch(`${this.#at}/${encodeURIComponent(entry)}?${new URLSearchParams({ conversation: this.#view?.conversation ?? "" })}`, { signal: AbortSignal.timeout(PATIENCE_MS) });
+    if (!answer.ok) throw new Error(`${answer.status}`);
+    return Detail.parse(await answer.json()).text;
+  };
+
+  get #key(): string { return `chat:${this.address}|${this.pane}`; }
+
+  #turn(ask: () => Promise<void>): Promise<void> {
+    const turn = this.#last.then(ask).catch((error: unknown) => { console.warn(error); this.#fail(true); });
+    this.#last = turn;
+    return turn;
+  }
+
+  async #ask(from: Record<string, string>): Promise<Chat> {
+    const answer = await fetch(`${this.#at}?${new URLSearchParams(from)}`, { signal: AbortSignal.timeout(PATIENCE_MS) });
+    if (!answer.ok) throw new Error(`The chat answered ${answer.status}`);
+    const chat = Chat.parse(await answer.json());
+    this.#fail(false);
+    return { ...chat, entries: known(Entry, chat.entries) };
+  }
+
+  #show(view: ChatView): void {
+    this.#view = view;
+    this.#tell();
+  }
+
+  #fail(failed: boolean): void {
+    if (failed === this.#failed) return;
+    this.#failed = failed;
+    this.#tell();
+  }
+
+  #tell(): void { for (const changed of this.#changed) changed(); }
+
+  async #keep(): Promise<void> {
+    const { entries, ...rest } = this.#view!;
+    // cut short, what stands before the kept ones is not known: without `after` the next visit reads the newest page
+    const whole = entries.length <= KEPT_ENTRIES;
+    await keep(this.#key, { at: Date.now(), view: { ...rest, entries: entries.slice(-KEPT_ENTRIES), ...whole ? {} : { before: null, after: null } } });
+    const all = await keptUnder<{ at: number }>("chat:").catch(() => []);
+    for (const [key] of [...all].sort(([, a], [, b]) => b.at - a.at).slice(KEPT_CHATS)) void keep(`chat:${key}`, undefined);
+  }
+}
+
+/** `now` and what came since: an entry with a known id takes the place of that one. */
+function joined(now: readonly Entry[], news: readonly Entry[]): Entry[] {
+  const fresh = new Map(news.map((entry) => [entry.id, entry]));
+  const kept = now.map((entry) => { const newer = fresh.get(entry.id); fresh.delete(entry.id); return newer ?? entry; });
+  return [...kept, ...fresh.values()];
+}

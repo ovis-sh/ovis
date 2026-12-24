@@ -1,6 +1,6 @@
 import { expect, it, setSystemTime } from "bun:test";
 import { join } from "node:path";
-import { Event } from "../protocol/v1.ts";
+import { Event, type Pane } from "../protocol/v1.ts";
 import { arrange } from "./core.ts";
 import { createNext } from "./index.ts";
 import { List } from "./list.ts";
@@ -9,6 +9,7 @@ import { type Reading, type Runtime, titleOf } from "./runtime.ts";
 const reading: Reading = {
   version: "1", workspaces: [{ kind: "workspace", id: "w", name: "shop", panes: ["p"] }],
   panes: [{ kind: "pane", id: "p", agent: { id: "claude", name: "Claude Code" }, status: "working", title: "Fix", folder: "/shop" }],
+  marks: new Map([["p", "1"]]),
 };
 /** A runtime that shows what `now` holds, and does not answer while it holds null. */
 function fake(now: { reading: Reading | null }): Runtime {
@@ -115,7 +116,7 @@ it("listens to nothing once the right to read ended, even before the first event
   const stopped = Promise.withResolvers<void>();
   const listen = list.listen.bind(list);
   list.listen = async (listener) => { const stop = await listen(listener); return () => { stop(); stopped.resolve(); }; };
-  const answer = await createNext(fake({ reading }), null, undefined, undefined, list).fetch(new Request("http://pc/v1/events"), (end) => { end(); return () => { released = true; }; });
+  const answer = await createNext(fake({ reading }), null, null, undefined, undefined, list).fetch(new Request("http://pc/v1/events"), (end) => { end(); return () => { released = true; }; });
   await stopped.promise;
   expect(await answer!.body!.getReader().read()).toEqual({ done: true, value: undefined });
   expect(released).toBe(true);
@@ -124,7 +125,7 @@ it("listens to nothing once the right to read ended, even before the first event
 it("keeps nothing for a reader that fell behind, and tells it everything afresh", async () => {
   const now: { reading: Reading | null } = { reading };
   const list = new List(fake(now), "desk");
-  const reader = (await createNext(fake(now), null, undefined, undefined, list).fetch(new Request("http://pc/v1/events")))!.body!.getReader();
+  const reader = (await createNext(fake(now), null, null, undefined, undefined, list).fetch(new Request("http://pc/v1/events")))!.body!.getReader();
   const next = async (): Promise<unknown> => Event.parse(JSON.parse(new TextDecoder().decode((await reader.read()).value).replace("data: ", "")));
   const title = (words: string): Promise<void> => { now.reading = { ...reading, panes: [{ ...reading.panes[0]!, title: words }] }; return list.refresh(); };
   expect(await next()).toMatchObject({ type: "all" });
@@ -149,10 +150,26 @@ it("orders herdr-core's terminals by the layout, a started one beside the one th
   expect(names(arrange(terminals, app, own))).toEqual(["x Mine: t5", "a Shop: t1 t4", "b t2: t2 t3"]);
 });
 
+it("tells which checkout a herdr-core workspace is on, from its terminals' labels, else the folder it was opened in", () => {
+  const checkout = { repo_key: "/shop/.git", checkout_path: "/trees/retry", is_linked_worktree: true };
+  const terminal = (address: string, labels: Record<string, string>) => ({ address, state: "live", cwd: `/${address}`, labels, records: {}, foreground: { cwd: "/elsewhere" } });
+  const { workspaces } = arrange([terminal("t1", { "herdr.space": "a" }), terminal("t2", { "herdr.space": "a", "ovis.worktree": JSON.stringify(checkout) }), terminal("t3", { "herdr.space": "b", "ovis.worktree": "{" }), terminal("t4", {})], {}, {});
+  expect(workspaces.map(({ id, folder, repo }) => [id, folder, repo])).toEqual([["a", "/trees/retry", { id: "/shop/.git", linked: true }], ["b", "/t3", undefined], ["hc-other", undefined, undefined]]);
+});
+
 it("shows a herdr-core turn as finished until somebody looked, on whichever client", () => {
   const status = (turn: number, labels: Record<string, string>) =>
     arrange([{ address: "t1", state: "live", cwd: "/", turn, labels, status: { app: "claude", state: "idle" }, records: {} }], {}, {}, new Map([["t1", 1]])).panes[0]!.status;
   expect([status(1, {}), status(2, {}), status(2, { "herdr.seen": "2" }), status(3, { "herdr.seen": "2" }), status(2, { "herdr.seen": "2x" })]).toEqual(["idle", "done", "idle", "done", "done"]);
+});
+
+it("takes an agent that says its commands still run as one at work in the background, and the same words of another as nothing", () => {
+  const read = (app: string, msg?: string): unknown => {
+    const [{ status, background, since }] = arrange([{ address: "t1", state: "live", cwd: "/", labels: {}, status: { app, state: "working", msg }, status_ms: 5, records: {} }], {}, {}).panes as [Pane];
+    return { status, background, since };
+  };
+  expect(read("claude-code", "2 shells still running")).toEqual({ status: "working", background: true });
+  for (const said of [read("claude-code"), read("claude-code", "Fixing the login"), read("codex", "2 shells still running")]) expect(said).toEqual({ status: "working", since: 5 });
 });
 
 it("calls an agent by what it works on, and by its folder while only its shell has named the terminal", () => {
