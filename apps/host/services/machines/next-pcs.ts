@@ -30,10 +30,20 @@ const nextPcs = (machines: Pick<MachineManager, "list">): OtherPc[] =>
   });
 
 /** What the new Ovis is told of them, and how it asks one itself. */
-export const nextHost = (machines: MachineManager | null): Pick<Host, "server" | "others" | "ask"> => ({
+export const nextHost = (machines: MachineManager | null): Pick<Host, "server" | "others" | "ask" | "onBack"> => ({
   server: () => machines?.list().find(({ id }) => id === LOCAL_MACHINE)?.server_id,
   others: () => machines ? nextPcs(machines) : [],
   ask: async (pc, path, signal, waits) => machines ? passOn(machines, pc, path, new Request(`http://pc${path}`, { signal }), !waits) : fail(404, "not_found", "There is no such PC here"),
+  onBack(listener) {
+    const on = new Set<string>();
+    machines?.subscribe((event) => {
+      if (event.type !== "machines") return;
+      for (const { id, state } of event.machines) {
+        if (state !== "connected") on.delete(id);
+        else if (!on.has(id)) { on.add(id); listener(id); }
+      }
+    }, { internal: true });
+  },
 });
 
 /** Passes a request on to `path` (`/v1/…`, with its query) of a PC, `until` the right to it ends. `watches`: who asks may only watch, and does not hurry a PC that is off. */

@@ -563,6 +563,16 @@ export const WAYS: Ways = {
     await hold("Enter");
     await until(() => pc.typed.length === 1);
     deepEqual(pc.typed, ["pay gets /clear"]);
+    // nor does the Escape that gives up a search go on in the terminal, which has the keyboard again after it
+    const terminal = pc.terminal("retry"), types = (): Promise<void> => until(() => page.evaluate("document.activeElement?.matches('.terminal textarea') === true"));
+    await open("/next/pane/retry/terminal");
+    await types();
+    await page.keyboard.press("ControlOrMeta+Shift+KeyK");
+    await see(search(page));
+    await hold("Escape");
+    await types();
+    await page.keyboard.type("ls");
+    await until(() => terminal.typed === "ls");
   } },
 
   "what sends no message leaves no way to stop under the second tap, and a held button is pressed once": { async walk({ page, pc, open }) {
@@ -721,8 +731,12 @@ export const WAYS: Ways = {
     pc.change("pay", { status: "idle" });
     await open();
     const pill = page.locator(".composer").getByRole("button", { name: /Opus|Sonnet/ }), choice = page.getByRole("dialog", { name: "Model and reasoning" });
+    await see(pill.getByText("high", { exact: true }));
     await pill.getByText("Opus 5.6").click();
     equal(await choice.getByRole("radio", { name: "Opus 5.6" }).getAttribute("aria-checked"), "true");
+    // how hard it thinks is a word, here and there, with no bars beside it
+    equal(await page.locator(".composer [aria-haspopup=dialog] [title$=high]").innerHTML(), "high");
+    deepEqual(await choice.locator("[data-part=effort] [role=radio] > :first-child").allTextContents(), ["low", "medium", "high", "xhigh", "max"]);
     await see(choice.getByText("Claude Code may also keep what you pick as its default for new sessions."));
     // the program asks whether to switch, which its PC answers: nobody here has to
     const done = Promise.withResolvers<void>();
@@ -2435,6 +2449,76 @@ export const WAYS: Ways = {
     await goesOn({});
   } },
 
+  "new work: a new project gets its folder from a phone, a hidden folder is found, and so is every recent one": { async walk({ page, pc, open }) {
+    pc.files.set("/home/me/.config/app/a.md", "");
+    pc.files.set("/home/me/shop/old/a.md", "");
+    pc.locked.add("/home/me");
+    await open("/next/");
+    // today's Ovis keeps them too
+    await page.evaluate("localStorage.setItem('ovis:recent-directories:local', JSON.stringify(Array.from({ length: 9 }, (_, n) => `/srv/work${n}`)))");
+    await page.getByRole("link", { name: "New work · 쓰래드리퍼" }).tap();
+    const folder = page.getByRole("textbox", { name: "Folder", exact: true }), recent = page.getByRole("list", { name: "Recent folders" }).getByRole("button"), name = page.getByRole("textbox", { name: "New folder" });
+    await see(recent);
+    const shown = await recent.count();
+    await page.getByRole("button", { name: /^Show more \+/ }).tap();
+    await page.getByRole("button", { name: "work8" }).tap();
+    equal(await folder.inputValue(), "/srv/work8");
+    ok(await recent.count() > shown);
+    await folder.fill("/home/me/shop");
+    await page.getByRole("button", { name: "Browse" }).tap();
+    await page.getByRole("button", { name: "Folder above" }).tap();
+    await see(page.getByRole("button", { name: "shop", exact: true }));
+    ok(!await page.getByRole("button", { name: ".config" }).isVisible());
+    // this one takes nothing
+    equal(await page.getByRole("button", { name: "New folder" }).count(), 0);
+    await page.getByRole("button", { name: "Show hidden files" }).tap();
+    await see(page.getByRole("button", { name: ".config" }));
+    await page.getByRole("button", { name: "shop", exact: true }).tap();
+    await see(page.getByRole("button", { name: "old", exact: true }));
+    await page.getByRole("button", { name: "New folder" }).tap();
+    await name.fill("old");
+    await name.press("Enter");
+    await see(page.getByText("Something of this name is there already."));
+    // nothing begins beside a folder that has only its name yet
+    const begin = page.getByRole("button", { name: "Start", exact: true });
+    ok(await begin.isDisabled());
+    await see(page.getByText("Make the new folder first, or cancel it."));
+    // whoever thinks better of it while it is made stays where they are, and so does who goes elsewhere
+    const { promise: slow, resolve: answer } = Promise.withResolvers<void>();
+    pc.making = slow;
+    for (const leave of [() => name.press("Escape"), () => page.getByRole("button", { name: "Cancel" }).tap(), () => page.getByRole("button", { name: "Browse" }).tap()]) {
+      if (await name.count() === 0) await page.getByRole("button", { name: "New folder" }).tap();
+      await name.fill(`left${pc.made}`);
+      await page.getByRole("button", { name: "Make", exact: true }).tap();
+      await until(() => page.getByRole("button", { name: "Make", exact: true }).isDisabled());
+      ok(await begin.isDisabled());
+      await leave();
+      await gone(name);
+    }
+    ok(await begin.isEnabled());
+    await page.getByRole("button", { name: "Browse" }).tap();
+    await page.getByRole("button", { name: "New folder" }).tap();
+    await name.fill("left4");
+    await page.getByRole("button", { name: "Make", exact: true }).tap();
+    await until(() => pc.made === 5);
+    await page.getByRole("button", { name: "old", exact: true }).tap();
+    answer();
+    await page.waitForTimeout(300);
+    equal(await folder.inputValue(), "/home/me/shop/old");
+    await page.getByRole("button", { name: "Folder above" }).tap();
+    await see(page.getByRole("button", { name: "left4", exact: true }));
+    // Enter there begins nothing, and what was made is the folder that is meant
+    await name.fill("새 가게/api");
+    await name.press("Enter");
+    await until(async () => await folder.inputValue() === "/home/me/shop/새 가게/api");
+    ok(pc.files.has("/home/me/shop/새 가게/api/.made"));
+    await see(page.getByText("No folders here."));
+    equal(pc.layouts.length, 0);
+    await page.getByRole("button", { name: "Codex" }).tap();
+    await page.getByRole("button", { name: "Start", exact: true }).tap();
+    await until(() => pc.typed.at(-1) === JSON.stringify({ do: "new_workspace", folder: "/home/me/shop/새 가게/api", start: { agent: "codex" } }));
+  } },
+
   "new work that nobody answered for is not called a failure, and whoever left it stays where they went": { async walk({ page, pc, open }) {
     await open("/next/");
     await page.getByRole("link", { name: "New work · 쓰래드리퍼" }).tap();
@@ -3074,9 +3158,48 @@ export const WAYS: Ways = {
     await see(page.locator(".workspace a[aria-current=page]", { hasText: "checkout-api" }));
     // also in a low one
     ok(await inView(box(page)));
+    // whoever gives up looking for something goes on where they typed
+    await box(page).fill("한 번");
+    await page.keyboard.press("ControlOrMeta+Shift+KeyK");
+    await search(page).fill("landing");
+    await page.keyboard.press("Escape");
+    await page.keyboard.type(" 더");
+    equal(await box(page).inputValue(), "한 번 더");
     // the line at the bottom leads to the one that waits
     await page.getByRole("link", { name: "1 needs you" }).click();
     await see(page.getByRole("heading", { name: "결제 중복 막기" }));
+  } },
+
+  "what is open comes into sight in the list once, and only where it is not": { size: { width: 1280, height: 420 }, async walk({ page, pc, pcs, open }) {
+    const halves = page.locator(".list .scrolls"), at = (): Promise<number[]> => halves.evaluateAll((all) => all.map(({ scrollTop }) => scrollTop));
+    const inSight = (): Promise<boolean> => halves.evaluateAll((all) => all.length === 2 && all.every((half) => {
+      const row = half.querySelector("[aria-current]")?.getBoundingClientRect(), { top, bottom } = half.getBoundingClientRect();
+      return row !== undefined && row.top >= top && row.bottom <= bottom;
+    }));
+    // by herdr's own id for it, as an old alert has it
+    pcs.get("hatch")!.change("copy", { own: "w3:p1" });
+    await open("/next/pc/hatch/pane/w3:p1");
+    await until(inSight);
+    ok((await at()).every((top) => top > 0));
+    // what is found is read from the top
+    await page.getByRole("searchbox").fill("checkout");
+    await until(async () => (await at()).every((top) => top === 0));
+    // whoever scrolled or pressed something is left there, whatever comes and though a PC is still waited for
+    const { others = [], ...desk } = pc.entities.get("pc") as Pc;
+    pc.put({ ...desk, others: [...others, { id: "slow", name: "slow", way: "address" }] });
+    await open("/next/pc/hatch/pane/copy");
+    await until(inSight);
+    await halves.evaluateAll((all) => { for (const half of all) half.scrollTop = 0; });
+    pcs.get("hatch")!.change("copy", { title: "첫 화면 그림" });
+    await see(page.locator(".agents").getByText("첫 화면 그림"));
+    deepEqual(await at(), [0, 0]);
+    await open("/next/pane/pay");
+    await until(inSight);
+    deepEqual(await at(), [0, 0]);
+    await page.locator(".workspace a", { hasText: "brave-valley" }).click();
+    await see(page.getByRole("heading", { name: "재고 세기" }));
+    ok(!await inSight());
+    deepEqual(await at(), [0, 0]);
   } },
 
   "the pull requests and the load of the PC stand in the status line, and a pull request is found by its number": { size: { width: 1280, height: 800 }, async walk({ page, open }) {
