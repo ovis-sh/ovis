@@ -489,8 +489,8 @@ export type Load = z.infer<typeof Load>;
 // ── Alerts, of a device that does not show Ovis now ──────────────────────────────────────────────────────────────────
 
 const language = z.enum(["en", "ko"]);
-/** What a device wants to hear of. `long`: only of a turn that worked for a minute or more. */
-export const AlertWishes = z.object({ questions: z.boolean(), finished: z.enum(["off", "long", "always"]), failed: z.boolean() });
+/** What a device wants to hear of. `long`: only of a turn that worked for a minute or more. `off`: the PCs it wants to hear nothing of, each by its `server` or its name; one that leaves this out hears of the PC alone that it asks. */
+export const AlertWishes = z.object({ questions: z.boolean(), finished: z.enum(["off", "long", "always"]), failed: z.boolean(), off: z.optional(z.array(z.string())) });
 export type AlertWishes = z.infer<typeof AlertWishes>;
 
 /**
@@ -511,13 +511,13 @@ export const AlertDevice = z.object({ endpoint: z.string(), keys: z.object({ p25
 export type AlertDevice = z.infer<typeof AlertDevice>;
 
 /**
- * What a push carries, readable for the device alone. `call` replaces the one with the same `tag`. Its `buttons` answer
- * the `question` with one option each, as by POST /v1/panes/:pane/answer; there are some only where the text says all that
- * it is about. `over` takes back the call with this `tag` and `mark`, as it was answered elsewhere. `language` is for the
- * device's own words.
+ * What a push carries, readable for the device alone. `call` replaces the one with the same `tag`. `pc`: its pane is on
+ * that one of `Pc.others`. Its `buttons` answer the `question` with one option each, as by POST /v1/panes/:pane/answer;
+ * there are some only where the text says all that it is about. `over` takes back the call with this `tag` and `mark`, as
+ * it was answered elsewhere. `language` is for the device's own words.
  */
 export const Alert = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("call"), language, tag: z.string(), mark: z.string(), pane: id, title: z.string(), text: z.string(), question: z.optional(id), buttons: z.optional(z.array(z.object({ option: id, label: z.string() }))), since: z.optional(z.number()) }),
+  z.object({ kind: z.literal("call"), language, tag: z.string(), mark: z.string(), pc: z.optional(id), pane: id, title: z.string(), text: z.string(), question: z.optional(id), buttons: z.optional(z.array(z.object({ option: id, label: z.string() }))), since: z.optional(z.number()) }),
   z.object({ kind: z.literal("over"), language, tag: z.string(), mark: z.string() }),
 ]);
 export type Alert = z.infer<typeof Alert>;

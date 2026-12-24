@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "bun:test";
-import type { Event, Pc } from "../protocol/v1.ts";
+import type { Event, Pane, Pc } from "../protocol/v1.ts";
 import { createNext, type Host, type Next } from "./index.ts";
 import { until } from "./live.fixture.ts";
 import type { Runtime } from "./runtime.ts";
@@ -75,6 +75,18 @@ it("says of a PC at once that it is away and why, and that it is back, while the
   await until(() => told.length >= 6);
   expect(told.slice(0, 4).map((event) => event.type === "away" ? `${event.pc} ${event.why}` : event.pc ?? "own").sort()).toEqual(["b", "off off", "old update", "own"]);
   expect(told.slice(4)).toEqual([{ type: "away", pc: "b", why: "off" }, { type: "all", pc: "b", entities: [desk] }]);
+});
+
+it("tells whether a pane there is muted here, as soon as it is, and not whether it is there", async () => {
+  const there = far(), muted = new Set<string>(), pane: Pane = { kind: "pane", id: "p", agent: null, status: "idle", title: "", folder: "/" };
+  const told = await reads(createNext(runtime, null, { ...quiet, muted: (pane, pc) => muted.has(`${pc} ${pane}`), others: () => [{ id: "b", name: "far" }], ask: async (_, path, signal) => there.answer(path, signal) }));
+  const last = () => told.findLast(({ pc }) => pc === "b");
+  await there.say({ type: "all", entities: [desk, { ...pane, quiet: true }] });
+  await until(last);
+  expect(last()).toEqual({ type: "all", pc: "b", entities: [desk, pane] });
+  muted.add("b p");
+  await there.say({ type: "change", put: [], gone: [] });
+  await until(() => JSON.stringify(last()).includes('"quiet":true'));
 });
 
 it("tells of the others also while the runtime of this PC does not answer", async () => {

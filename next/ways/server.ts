@@ -1,5 +1,6 @@
-import { Answer, type AsideAnswer, type AsideQuestion, type Changes, type Commands, type Entity, type Entry, type Event, type Folder, keyOf, type Load, Message, type ModelChange, type Models, type Pane, type Question, type Receipt, type Runs } from "../protocol/v1.ts";
 import { join, normalize, resolve } from "node:path";
+import { Answer, type AsideAnswer, type AsideQuestion, type Changes, type Commands, type Entity, type Entry, type Event, type Folder, keyOf, type Load, Message, type ModelChange, type Models, type Pane, type Question, type Receipt, type Runs } from "../protocol/v1.ts";
+import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
 /** One PC as the client meets it over /v1, whose every word is written by a test: what it shows, what it answers, and when it is off. */
 export class ScriptedPc {
@@ -7,6 +8,7 @@ export class ScriptedPc {
   /** By pane, the conversation, oldest first. */
   readonly chats = new Map<string, Entry[]>();
   readonly details = new Map<string, string>();
+  readonly #terminals = new Map<string, ScriptedTerminal>();
   commands: Commands["commands"] = [];
   /** What was asked beside a conversation, and what is answered to it, once `answering` is over. */
   readonly asides: AsideQuestion[] = [];
@@ -96,8 +98,17 @@ export class ScriptedPc {
     this.say(pane, ...entries);
   }
 
+  terminal(pane: string): ScriptedTerminal {
+    const terminal = this.#terminals.get(pane) ?? new ScriptedTerminal();
+    this.#terminals.set(pane, terminal);
+    return terminal;
+  }
+
   /** Every open connection ends, as in a tunnel; `off` keeps new ones out. */
-  cut(): void { for (const reader of [...this.#readers]) reader.end(); }
+  cut(): void {
+    for (const reader of [...this.#readers]) reader.end();
+    for (const terminal of this.#terminals.values()) terminal.cut();
+  }
 
   async fetch(request: Request, path: string, query: URLSearchParams, behind: ReadonlyMap<string, ScriptedPc>): Promise<Response> {
     if (this.off) return new Response(null, { status: 502 });
@@ -259,11 +270,13 @@ export class ScriptedPc {
 
 /** The built client and the scripted PCs behind one address, as an Ovis serves them: the first is the PC itself, the others are at /pc/:id. */
 export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, port = 0): ReturnType<typeof Bun.serve> {
-  return Bun.serve({
+  return Bun.serve<Viewing>({
     port, hostname: "127.0.0.1", idleTimeout: 0,
-    async fetch(request) {
+    async fetch(request, server) {
       const { pathname, searchParams } = new URL(request.url);
       const [, other, path] = /^(?:\/pc\/([^/]+))?(\/v1\/.*)$/.exec(pathname) ?? [];
+      const looksAt = /^\/v1\/panes\/([^/]+)\/terminal$/.exec(path ?? "")?.[1], pc = looksAt && pcs().get(other ?? "");
+      if (pc) return !pc.off && server.upgrade(request, { data: { terminal: pc.terminal(decodeURIComponent(looksAt)), query: searchParams } }) ? undefined : new Response(null, { status: 502 });
       if (path) return await pcs().get(other ?? "")?.fetch(request, path, searchParams, pcs()) ?? new Response(null, { status: 502 });
       // the first one hands out the page too
       if (pcs().get("")!.off) return new Response(null, { status: 502 });
@@ -274,6 +287,11 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       if (pathname.startsWith("/next/assets/")) return await file.exists() ? new Response(file) : new Response(null, { status: 404 });
       if (pathname === "/next/sw.js") return new Response(Bun.file(join(dist, "next", "sw.js")));
       return pathname.startsWith("/next") ? new Response(Bun.file(join(dist, "next", "index.html"))) : new Response(null, { status: 404 });
+    },
+    websocket: {
+      open: (wire) => wire.data.terminal.open(wire),
+      message: (wire, message) => wire.data.terminal.message(wire, message),
+      close: (wire) => wire.data.terminal.close(wire),
     },
   });
 }

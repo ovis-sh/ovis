@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { AlertDevice, type AlertKey, Answer, AsideQuestion, Change, type Changed, type Changes, type Chat, type Commands, type Counting, type Detail, type Event, type Failure, type Load, Message, ModelChange, type Models, type OtherPc, type Receipt, Seen, Stop, Tapped, Told, type Uploaded } from "../protocol/v1.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
-import { Alerts } from "./alerts.ts";
+import { Alerts, type Source } from "./alerts.ts";
 import { Asides } from "./aside.ts";
 import { Chats } from "./chats.ts";
 import { type Begins, BY_CHANGE, type Counts, delivered, isPressed } from "./counts.ts";
@@ -46,8 +46,8 @@ export interface Host {
   kept: readonly string[];
   /** What the owner of a device may do now. */
   access(owner: string | null): Access;
-  /** Nobody wants to hear of this pane. */
-  muted(pane: string): boolean;
+  /** Nobody wants to hear of this pane, on this PC or on another one. */
+  muted(pane: string, pc?: string): boolean;
   /** What this PC is by itself, and the other ones it passes requests on to, in the order they are listed. */
   server(): string | undefined;
   others(): OtherPc[];
@@ -178,15 +178,17 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   /** The lists of the other PCs, with the accounts and without. */
   const lists = new Map<string, Far>();
   const far = (id: string, usage: string): Far => {
-    const known = lists.get(id + usage) ?? new Far(id, (signal, waits) => host!.ask(id, `/v1/events${usage}`, signal, waits));
+    const known = lists.get(id + usage) ?? new Far(id, (signal, waits) => host!.ask(id, `/v1/events${usage}`, signal, waits), (pane) => host!.muted(pane, id));
     lists.set(id + usage, known);
     return known;
   };
 
   let here = -Infinity;
   const push = folder !== null && host ? new Push(folder, (owner) => host.access(owner)) : null;
-  const alerts = push && new Alerts(push, join(folder!, "next-called.json"), list, () => Date.now() - here < HERE_MS, counts);
-  void alerts?.follow();
+  const calling = (): Source[] => [{ id: null, name: hostname(), server: host!.server(), listen: (listener) => list.listen(listener) },
+    ...host!.others().map((pc): Source => ({ ...pc, listen: (listener) => far(pc.id, "").listen(listener) }))];
+  const alerts = push && new Alerts(push, join(folder!, "next-called.json"), calling, () => Date.now() - here < HERE_MS, counts);
+  alerts?.follow();
 
   async function alert(request: Request, endpoint: string | null, owner: string | null): Promise<Response> {
     if (!push || !alerts) return failure(404, "not_found", "This PC sends no alerts");
@@ -197,7 +199,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       const result = given.success ? push.subscribe(given.data, owner) : "invalid";
       if (result !== "taken") return result === "gone" ? failure(410, "gone", "The push service has given this address up") : failure(400, "invalid", "This is no device for alerts");
     } else return failure(405, "method_not_allowed", "Use GET, PUT or DELETE");
-    void alerts.follow();
+    alerts.follow();
     return new Response(null, { status: 204 });
   }
 
