@@ -242,7 +242,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
         }
         case "order_workspaces": {
           const order = (await snapshot()).workspaces.map(({ workspace_id }) => workspace_id);
-          for (const [at, workspace_id] of change.workspaces.filter((id) => order.includes(id)).entries()) {
+          for (const [at, workspace_id] of [...new Set(change.workspaces)].filter((id) => order.includes(id)).entries()) {
             const from = order.indexOf(workspace_id);
             if (from === at) continue;
             await act("workspace.move", { workspace_id, insert_index: at });
