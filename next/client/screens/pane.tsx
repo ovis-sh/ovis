@@ -50,8 +50,8 @@ export function PaneScreen(props: ScreenProps) {
 
   const elsewhere = pcs.flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace)).filter((other) => other.agent && other.status === "blocked" && other !== pane).map((pane) => linkTo(pc, pane.id)));
   const waiting = elsewhere.length + (pane?.agent && pane.status === "blocked" ? 1 : 0);
-  // under the open list nobody sees the question of this pane either
-  const count = covered ? waiting : elsewhere.length;
+  // the open list and the foot of a wide window say it themselves
+  const count = narrow && !covered ? elsewhere.length : 0;
   const workspace = pc && pane && workspacesOf(pc).find(({ panes }) => panes.includes(pane.id));
   const home = pc && workspace ? `${pc.address}|${workspace.id}` : "", open = useOpen(home), busy = useRef(new Set<number>()), beside = useBeside();
   /** On a PC a link to a box of this workspace opens it beside, and the address stays. */
