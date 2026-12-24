@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import * as z from "zod/mini";
 import type { Account, Limits } from "../agent.ts";
-import { eachKey, homedir, named, placeOf, readJson } from "../homes.ts";
+import { digestOf, eachKey, homedir, named, placeOf, readJson } from "../homes.ts";
 import { momentOf, Num, numberOf, shareOf, spanOf } from "../numbers.ts";
 
 const SignIn = z.object({ key: z.string(), user_id: z.nullish(z.string()), principal_id: z.nullish(z.string()), email: z.nullish(z.string()), expires_at: Num, expires: Num });
@@ -17,7 +17,7 @@ export const limits: Limits = {
     const id = idOf(signIn);
     return [signIn.key, {
       // one that does not say whose it is, is known by its place
-      ids: id ? [`grok:${id}`] : [placeOf("grok", slot), `grok:${slot}`], name: signIn.email ?? id ?? slot, workspace: signIn.email ? id : null, ...id ? {} : { here: true },
+      ids: id ? [`grok:${id}`] : [placeOf("grok", slot), `grok:${slot}`], name: signIn.email ?? id ?? slot, workspace: signIn.email ? id : null, ...id ? {} : { here: true, whose: digestOf(signIn.key) },
       async key() {
         const now = (await signIns()).find(([other]) => other === slot)?.[1];
         return now && idOf(now) === id && (momentOf(now.expires_at ?? now.expires) ?? Infinity) > Date.now() ? { key: now.key } : { none: "signed_out" };

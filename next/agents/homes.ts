@@ -11,8 +11,11 @@ export const homedir = (): string => process.env[process.platform === "win32" ? 
 /** Where programs keep their settings, but for those that know better. */
 export const configs = (): string => process.env["XDG_CONFIG_HOME"] || join(homedir(), ".config");
 
+/** What tells a key from another one, and nothing of it. */
+export const digestOf = (key: string): string => createHash("sha256").update(key).digest("hex");
+
 /** What an account is known by that does not say whose it is: the place it was found in. */
-export const placeOf = (service: string, place: string): string => `${service}@${createHash("sha256").update(place).digest("hex").slice(0, 12)}`;
+export const placeOf = (service: string, place: string): string => `${service}@${digestOf(place).slice(0, 12)}`;
 
 /** What a program wrote down as a name; null where that is empty. */
 export const named = (name: string | null | undefined): string | null => name?.trim() || null;

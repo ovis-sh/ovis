@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import * as z from "zod/mini";
 import type { Account, Limits } from "../agent.ts";
-import { placeOf, readJson } from "../homes.ts";
+import { digestOf, placeOf, readJson } from "../homes.ts";
 import { momentOf, Num, numberOf, shareOf } from "../numbers.ts";
 import { folderOf, storeOf } from "./records.ts";
 
@@ -47,13 +47,13 @@ async function found(): Promise<Found[]> {
 const isOver = ({ expires }: z.infer<typeof SignIn>): boolean => (numberOf(expires) ?? Infinity) <= Date.now();
 
 /** Whose it is. Only a sign-in to the maker's own console has a workspace that may be asked about. */
-function ownerOf(one: Found): Pick<Account, "ids" | "name" | "workspace" | "here"> {
+function ownerOf(one: Found): Pick<Account, "ids" | "name" | "workspace" | "here" | "whose"> {
   // a key names nobody
-  if ("key" in one) return { ids: [placeOf("opencode", one.place)], name: "OpenCode Go", workspace: null, here: true };
+  if ("key" in one) return { ids: [placeOf("opencode", one.place)], name: "OpenCode Go", workspace: null, here: true, whose: digestOf(one.key) };
   const { metadata } = one.signIn, server = (metadata?.server ?? `${MAKER}/console`).replace(/^https:\/\/console\.opencode\.ai(?=\/|$)/, MAKER), origin = URL.parse(server)?.origin, own = origin === MAKER;
   const who = [metadata?.accountID, metadata?.orgID].filter(Boolean).join("__") || one.row.id, id = own ? who : `${createHash("sha256").update(origin ?? server).digest("hex")}:${who}`;
   const isSure = !!metadata?.accountID && !!metadata.orgID;
-  return { ids: isSure ? [`opencode:${id}`] : [placeOf("opencode", one.place), `opencode:${id}`], name: metadata?.email ?? one.row.label ?? "OpenCode", workspace: own ? metadata?.orgID ?? null : null, ...isSure && own ? {} : { here: true } };
+  return { ids: isSure ? [`opencode:${id}`] : [placeOf("opencode", one.place), `opencode:${id}`], name: metadata?.email ?? one.row.label ?? "OpenCode", workspace: own ? metadata?.orgID ?? null : null, ...isSure && own ? {} : { here: true, whose: id } };
 }
 
 export const limits: Limits = {

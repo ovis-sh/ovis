@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import * as z from "zod/mini";
 import type { Account, Limits } from "../agent.ts";
-import { claims, eachKey, fromKeychain, homedir, homesOf, named, placeOf, readJson } from "../homes.ts";
+import { claims, digestOf, eachKey, fromKeychain, homedir, homesOf, named, placeOf, readJson } from "../homes.ts";
 import { momentOf, Num, numberOf, shareOf, spanOf } from "../numbers.ts";
 
 const Keys = z.object({ tokens: z.object({ access_token: z.string(), id_token: z.nullish(z.string()), account_id: z.nullish(z.string()) }) });
@@ -22,12 +22,12 @@ const Usage = z.object({
 const Resets = z.object({ credits: z.array(z.object({ status: z.nullish(z.string()), expires_at: Num })) });
 
 /** Whom the keychain had last: one that is locked for a while has not lost them. */
-let lastInKeychain: Account[] = [];
+let lastInKeychain: [key: string, account: Account][] = [];
 
 type Tokens = z.infer<typeof Keys>["tokens"];
 
 /** Whose the tokens of `home` are. */
-function owner(home: string, { access_token, id_token, account_id }: Tokens): Pick<Account, "ids" | "name" | "workspace"> & { ends: number } {
+function owner(home: string, { access_token, id_token, account_id }: Tokens): Pick<Account, "ids" | "name" | "workspace" | "whose"> & { ends: number } {
   const own = Claims.safeParse(claims(access_token)).data, auth = own?.["https://api.openai.com/auth"];
   const workspace = named(account_id) ?? named(auth?.chatgpt_account_id), email = named(own?.["https://api.openai.com/profile"]?.email) ?? named(Claims.safeParse(claims(id_token ?? "")).data?.email);
   // what is left is one person's in one workspace; where the token does not say whose it is, it is known by its place
@@ -35,7 +35,7 @@ function owner(home: string, { access_token, id_token, account_id }: Tokens): Pi
   return {
     // before it was known by its place it was known by whatever it said
     ids: [id ? `codex:${id}` : placeOf("codex", home), ...[workspace, ...id ? [] : [user, email]].flatMap((one) => one ? [`codex:${one}`] : [])],
-    name: email ?? home, workspace, ends: (own?.exp ?? Infinity) * 1000,
+    ...id ? {} : { whose: digestOf(access_token) }, name: email ?? home, workspace, ends: (own?.exp ?? Infinity) * 1000,
   };
 }
 
@@ -56,12 +56,12 @@ export const limits: Limits = {
     const found = (await Promise.all(homes.map(async (home): Promise<(readonly [string, Account])[]> => {
       const read = async (): Promise<Tokens | undefined> => (await readJson(join(home, "auth.json"), Keys))?.tokens, tokens = await read();
       return tokens ? [[tokens.access_token, account(home, tokens, read)]] : [];
-    }))), all = eachKey(found.flat());
-    if (found[0]!.length > 0) return all;
+    }))), all = found.flat();
+    if (found[0]!.length > 0) return eachKey(all);
     // Codex can be told to keep those of its usual folder in the keychain
     const read = async () => { const item = await fromKeychain("Codex Auth", Keys); return item === "locked" ? item : item?.tokens; }, tokens = await read();
-    if (tokens !== "locked") lastInKeychain = tokens ? [account("keychain", tokens, read)] : [];
-    return [...lastInKeychain, ...all];
+    if (tokens !== "locked") lastInKeychain = tokens ? [[tokens.access_token, account("keychain", tokens, read)]] : [];
+    return eachKey([...lastInKeychain, ...all]);
   },
 
   async read(ask, { workspace }) {

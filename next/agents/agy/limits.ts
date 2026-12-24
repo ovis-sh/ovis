@@ -30,9 +30,10 @@ export const limits: Limits = {
   accounts: async () => await stat(folder()).then(() => true, () => false) && !await hasOwnKey()
     ? [{ ids: [placeOf("antigravity", "cli"), "antigravity:cli"], name: "Antigravity", workspace: null, here: true, key: () => Promise.resolve({ none: "signed_out" }) }] : [],
 
-  async read() {
+  async read(_ask, _account, check) {
     const version = await run(["agy", "--version"], 2_000).then((text) => /\d+\.\d+\.\d+/.exec(text ?? "")?.[0] ?? "0.0.0"), since = (first: string): boolean => Bun.semver.order(version, first) >= 0;
     if (await hasOwnKey()) return null;
+    check?.();
     const text = await run(since("1.5.22") ? ["agy", "usage", "--json"] : ["agy", "--print", "/usage", "--output-format", "json", "--print-timeout", "20s"], 23_000);
     let told: unknown;
     try { told = JSON.parse(text ?? ""); } catch {

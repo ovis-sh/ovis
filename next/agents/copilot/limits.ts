@@ -2,7 +2,7 @@ import { join } from "node:path";
 import * as z from "zod/mini";
 import type { Limit } from "../../protocol/v1.ts";
 import type { Account, Limits } from "../agent.ts";
-import { configs, named, placeOf, readJson, run } from "../homes.ts";
+import { configs, digestOf, named, placeOf, readJson, run } from "../homes.ts";
 import { momentOf, Num, numberOf, shareOf } from "../numbers.ts";
 
 const Editors = z.record(z.string(), z.object({ oauth_token: z.string(), user: z.nullish(z.string()) }));
@@ -38,12 +38,12 @@ async function ofGh(): Promise<string[]> {
 export const limits: Limits = {
   async accounts() {
     const files = ["apps.json", "hosts.json"].map((name) => join(configs(), "github-copilot", name)), known = new Set<string>();
-    const kept = (await Promise.all(files.map(async (file) => Object.entries(await readJson(file, Editors) ?? {}).map(([host, signIn]) => ({ file, host, ...signIn }))))).flat();
+    const kept = (await Promise.all(files.map(async (file) => Object.entries(await readJson(file, Editors) ?? {}).map(([host, signIn]) => ({ file, host, ...signIn }))))).flat().sort((a, b) => Number(!named(a.user)) - Number(!named(b.user)));
     let unnamed = 0;
     const editors = kept.filter(({ host, oauth_token: key }) => host.startsWith("github.com") && !known.has(key) && known.add(key)).map(({ file, host, user: written, oauth_token: key }): Account => {
       const user = named(written), nth = user ? 0 : ++unnamed, id = user ? idOf(user) : placeOf("copilot", `github#${nth}`);
       return {
-        ids: [id, ...alsoOf(key)], name: user ?? "GitHub", workspace: user ? null : `${nth}`, ...user ? {} : { here: true },
+        ids: [id, ...alsoOf(key)], name: user ?? "GitHub", workspace: user ? null : `${nth}`, ...user ? {} : { here: true, whose: digestOf(key) },
         async key() {
           const now = (await readJson(file, Editors))?.[host];
           // another one may be of somebody who is hidden: the next look finds out

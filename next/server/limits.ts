@@ -1,10 +1,9 @@
-import { createHash } from "node:crypto";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import * as z from "zod/mini";
 import { AGENTS, agentOf } from "../agents/index.ts";
 import type { Account } from "../agents/agent.ts";
-import { named, readJson } from "../agents/homes.ts";
+import { digestOf, named, readJson } from "../agents/homes.ts";
 import type { Limit } from "../protocol/v1.ts";
 
 const FRESH_MS = 5 * 60_000;
@@ -34,6 +33,8 @@ const waitOf = (said: string | null): number => said === null ? 0 : (/^\s*\d+\s*
 /** An account, the `names` it may be hidden by, and how it is asked: with the key on this PC, or through the hub, which has the key and tells it to nobody. */
 interface Source {
   agent: string; account: Pick<Account, "name" | "workspace" | "here" | "shown">; names: readonly string[]; hub: boolean;
+  /** By any of these it is still the same one, where its names are others now. */
+  whose: readonly string[];
   /** Its plan, as it stood beside the key that was used. */
   plan?: string | null;
   /** `check` throws where the account was hidden meanwhile, by whichever name. */
@@ -42,7 +43,7 @@ interface Source {
 
 /** What is known of an account; no `limit` where it has none. `problem`: why it was not read last, also while something stands in. */
 interface Known {
-  limit: Limit | null; problem: Limit["problem"]; next: number; soonest: number; names: readonly string[];
+  limit: Limit | null; problem: Limit["problem"]; next: number; soonest: number; names: readonly string[]; whose: readonly string[];
   /** What it may be hidden by besides, as its maker said. */
   told: readonly string[];
   /** The hub that has it too, by its address and key. */
@@ -74,6 +75,8 @@ export class Limits {
   /** The hub there is now, by its address and key. */
   #hubNow: string | null = null;
   #asking: Promise<void> | null = null;
+  /** The names under which somebody was hidden, by whose they were: hidden they stay under another name too. */
+  #hiders = new Map<string, readonly string[]>();
 
   /** `folder` has the hub's address and key. `hidden` are the ids of accounts whose keys nobody may use; null: none is to be read at all. `sorted`: the ids in the order somebody put them in. */
   constructor(private readonly folder: string, private readonly hidden: () => ReadonlySet<string> | null, private readonly sorted: () => readonly string[] = () => []) {}
@@ -134,11 +137,15 @@ export class Limits {
     }
     this.#order = [...new Set([...accounts.keys(), ...this.#known.keys()])];
     await Promise.all([...accounts].map(async ([id, sources]) => {
-      const { agent, account } = sources[0]!, own = sources.flatMap((source) => source.names), kept = this.#known.get(id);
+      const { agent, account } = sources[0]!, own = sources.flatMap((source) => source.names), who = sources.flatMap((source) => source.whose), kept = this.#known.get(id);
       // somebody else, by the same address: neither the numbers nor the wait are theirs
-      const before = kept && own.some((name) => kept.names.includes(name)) ? kept : undefined, hasHub = sources.some((source) => source.hub) || (!hub && before?.hub === this.#hubNow);
-      const names = [...new Set([...own, ...hasHub && !hub ? before?.names ?? [] : []])], from = { names, told: before?.told ?? [], hub: hasHub ? this.#hubNow : null, gone: false };
-      const isHidden = (): boolean => this.#isHidden([...names, ...from.told]), check = (): void => { if (isHidden()) throw new Fault("failed"); };
+      const before = kept && who.some((one) => kept.whose.includes(one)) ? kept : undefined, hasHub = sources.some((source) => source.hub) || (!hub && before?.hub === this.#hubNow);
+      const names = [...new Set([...own, ...hasHub && !hub ? before?.names ?? [] : []])], whose = [...new Set([...who, ...hasHub && !hub ? before?.whose ?? [] : []])], from = { names, whose, told: before?.told ?? [], hub: hasHub ? this.#hubNow : null, gone: false };
+      const isHidden = (): boolean => this.#isHidden([...names, ...from.told, ...whose.flatMap((one) => this.#hiders.get(one) ?? [])]), check = (): void => { if (isHidden()) throw new Fault("failed"); };
+      for (const source of sources) {
+        const by = source.names.filter((name) => this.#isHidden([name]));
+        if (by.length > 0) for (const one of source.whose) this.#hiders.set(one, by);
+      }
       if (before) Object.assign(before, from);
       else this.#known.delete(id);
       // what is known of a hidden one stays here unseen, with how long its maker is to be left alone
@@ -161,9 +168,9 @@ export class Limits {
             // also where the reader can do without this answer
             quiet = Math.max(quiet, said);
             throw new Fault(problemOf(answer.status), Math.max(FRESH_MS, said), said, answer.status);
-          }, { ...source.account, ids: source.names });
+          }, { ...source.account, ids: source.names }, check);
           // this key has none of it, and another one of the same account may
-          if (!left) { hasNone = true; continue; }
+          if (!left) { hasNone = true; if (quiet > SOON_MS) break; continue; }
           const { name, ids, ...numbers } = left;
           this.#known.set(id, {
             ...from, told: ids ?? from.told, problem: null, next: Date.now() + Math.max(FRESH_MS, quiet), soonest: Date.now() + quiet,
@@ -186,7 +193,7 @@ export class Limits {
   /** The accounts that the programs on this PC are signed in to. */
   async #own(): Promise<Source[]> {
     const found = await Promise.all(AGENTS.map(async ({ id, limits }) => (await limits?.accounts() ?? []).map((account): Source => ({
-      agent: id, account, names: account.ids, hub: false,
+      agent: id, account, names: account.ids, whose: [account.whose ?? account.ids[0]!], hub: false,
       async get(check, url, headers, body) {
         const key = await account.key();
         // nobody was asked: as soon as somebody signs in again, it is read
@@ -225,9 +232,10 @@ export class Limits {
       const written = await readJson(join(this.folder, "cliproxy-hidden.json"), HubHidden), hidden = this.hidden();
       if (!hidden || [...hidden].some((key) => key.includes(":cliproxy:") && (!written?.keys.includes(key) || written.partial?.some((one) => one === key || one === "*")))) return null;
       // another hub counts its accounts anew
-      const other = !!written?.hub && written.hub !== createHash("sha256").update(secret).digest("hex");
+      const other = !!written?.hub && written.hub !== digestOf(secret);
       return Object.entries(written?.accounts ?? {}).map(([name, marks]) => [name, marks.filter((mark) => !(other && mark.startsWith("index:")))]);
     };
+    const isHidden = (names: readonly string[]): boolean => this.#isHidden(names);
     if (!await marked()) return [];
     // asked anew each time: it gives an index that is free to somebody else
     const { files } = z.object({ files: z.array(z.unknown()) }).parse(await call("/credentials"));
@@ -241,10 +249,14 @@ export class Limits {
       const id = `${agent}:cliproxy:${encodeURIComponent(data.name ?? index)}`, of = data.id_token?.chatgpt_account_id ?? named(data.account_id), workspace = agent === "codex" ? of : null;
       // as the host writes them down
       const marks = [`email:${agent}:${email}`, `index:${agent}:${index}`, JSON.stringify([agent, JSON.stringify([email ?? null, of])])];
+      const namesIn = (written: [name: string, marks: string[]][]): string[] => [id, ...written.filter(([, own]) => own.some((mark) => marks.includes(mark))).map(([key]) => key)];
       return [{
-        agent, account: { name, workspace }, hub: true, names: [id, ...moved.filter(([, own]) => own.some((mark) => marks.includes(mark))).map(([key]) => key)],
+        agent, account: { name, workspace }, hub: true, names: namesIn(moved), whose: email || of ? marks.filter((mark) => email || !mark.startsWith("email:")) : [marks[1]!],
         async get(check, url, header) {
           if (data.unavailable) throw new Fault("hub");
+          // somebody may have hidden it under the name it had before
+          const written = await marked();
+          if (!written || isHidden(namesIn(written))) throw new Fault("failed");
           check();
           const answer = HubAnswer.parse(await call("/requests/api-call", { auth_index: index, method: "GET", url, header: { ...header, authorization: "Bearer $TOKEN$" } }));
           return new Response(answer.body, { status: answer.status_code, headers: Object.entries(answer.header ?? {}).filter(([name]) => name.toLowerCase() === "retry-after").map(([name, [value]]) => [name, value ?? ""]) });
