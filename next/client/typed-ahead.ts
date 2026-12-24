@@ -1,6 +1,4 @@
-import { isMacPlatform } from "../../packages/terminal/platform.ts";
-import { evaluateKeyboardEvent } from "../../packages/terminal/terminalInput/keyboard.ts";
-import { composes } from "./keys.ts";
+import { composes, MAC } from "./keys.ts";
 import { screenAt } from "./way.ts";
 
 /** So long at most a menu that closes hands the keyboard on by itself. */
@@ -14,14 +12,23 @@ let ahead: Ahead | undefined;
 
 function end(): void { const own = ahead; ahead = undefined; own?.over.abort(); own?.field.remove(); }
 
-/** The key as the terminal would give it to the shell, where it is one and no text, which is left to the field with what composes it. */
-function bytesOf(event: KeyboardEvent): string | undefined {
-  const { key, keyCode, ctrlKey, altKey, metaKey } = event, mac = isMacPlatform(), sign = key.length === 1;
-  // a sign of the third level, and what pastes
-  if (metaKey || (sign && (ctrlKey === altKey || (altKey && mac))) || (ctrlKey && keyCode === 86)) return undefined;
+/** What a shell gets for the keys that are no text, as long as no program has asked for something else. */
+const KEYS: Readonly<Record<string, string>> = { Backspace: "\x7f", Tab: "\t", Enter: "\r", Escape: "\x1b", Delete: "\x1b[3~" };
+const MOVES: Readonly<Record<string, string>> = { ArrowUp: "A", ArrowDown: "B", ArrowRight: "C", ArrowLeft: "D", Home: "H", End: "F" };
+
+/** The key as the shell gets it. undefined: it is text, which is left to the field with what composes it, or one for the browser. */
+function bytesOf({ key, keyCode, ctrlKey, altKey, shiftKey, metaKey }: KeyboardEvent): string | undefined {
+  const sign = key.length === 1, held = 1 + Number(shiftKey) + 2 * Number(altKey) + 4 * Number(ctrlKey), move = MOVES[key];
+  // a sign of the third level, what pastes, and what the browser has with Shift
+  if (metaKey || (sign && (ctrlKey === altKey || (altKey && MAC) || (ctrlKey && (shiftKey || keyCode === 86))))) return undefined;
+  if (move) return held === 1 ? `\x1b[${move}` : `\x1b[1;${held}${move}`;
+  if (key === "Tab" && shiftKey) return "\x1b[Z";
   // a word, as the terminal itself does it
   if (key === "Backspace" && ctrlKey && !altKey) return "\x17";
-  return evaluateKeyboardEvent(event, false, mac, false).key;
+  // a keyboard that writes another script has the letter of the key
+  const letter = key > "~" ? String.fromCharCode(keyCode).toLowerCase() : key;
+  const bytes = !sign ? KEYS[key] : !ctrlKey ? letter : /[@-_a-z ]/.test(letter) ? String.fromCharCode(letter.charCodeAt(0) & 31) : undefined;
+  return bytes && altKey ? `\x1b${bytes}` : bytes;
 }
 
 /**

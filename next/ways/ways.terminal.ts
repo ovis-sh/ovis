@@ -1204,10 +1204,10 @@ export const TERMINAL_WAYS: Ways = {
     pc.onChange = async () => { add("half", { ...alone("one"), shape: { split: "right", share: 0.5, first: { pane: "one" }, second: { pane: "half" } } }); await Bun.sleep(600); return "half"; };
     await choose();
     await page.keyboard.type("ls");
-    for (const key of ["Shift+Tab", "Control+C", "Alt+Backspace", "Control+Backspace"]) await page.keyboard.press(key);
+    for (const key of ["Shift+Tab", "Control+C", "Alt+Backspace", "Control+Backspace", "Home", "Control+ArrowRight", "Alt+b"]) await page.keyboard.press(key);
     await see(page.locator("section.terminal").nth(1));
     await at("half");
-    await until(() => typed("half") === "ls\x1b[Z\x03\x1b\x7f\x17");
+    await until(() => typed("half") === "ls\x1b[Z\x03\x1b\x7f\x17\x1b[H\x1b[1;5C\x1bb");
     await page.keyboard.type("b");
     await until(() => typed("half").endsWith("b"));
     // one asked for at another tab first, whose answer comes in between
