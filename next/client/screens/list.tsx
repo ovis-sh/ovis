@@ -31,10 +31,8 @@ const KNOWS_EARLIER = recall("ovis:last-viewed-pane") !== null;
 if (FIRST_HERE && !KNOWS_EARLIER) remember("ovis:next-told", "1");
 const NEW_HERE = FIRST_HERE && KNOWS_EARLIER && recall("ovis:next-told") === null;
 
-/** What a right click and a resting finger have for a row; main.tsx fetches it after the list. */
-export const useListMenu = later(() => import("./list-menu.tsx"));
-/** What is left of the accounts, and the window it opens: two parts, as the line must not wait for all that the window is made of. */
-export const useUsage = later(() => import("../usage.tsx")), useLimits = later(() => import("../limits.tsx"));
+/** What a right click and a resting finger have for a row, and what is left of the accounts; main.tsx fetches both after the list, also while that is folded. */
+export const useListMenu = later(() => import("./list-menu.tsx")), useUsage = later(() => import("../usage.tsx"));
 
 /** A row that opens something, and is lit while that is open. */
 const OPENS = "hover:bg-row-hover aria-[current]:bg-row aria-[current]:font-semibold aria-[current]:text-strong";
@@ -185,7 +183,7 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
         <div className="relative flex h-9.5 items-center pr-2 pl-1.75 touch:h-14 touch:pl-1">
           <SettingsLink size={16} on={all.some(({ connection }) => connection === "live")} />
           <PcButton {...{ all, pcs, on, own }} backAt={(pc) => lastOf(workspacesOf(pc).flatMap((workspace) => allOf(pc, workspace)))} />
-          <div className="relative flex h-full min-w-0 flex-1 items-center justify-end"><Connection pc={own} />{usage && <usage.Usage pcs={all.filter(({ twin }) => !twin)} useLimits={useLimits} />}</div>
+          <div className="relative flex h-full min-w-0 flex-1 items-center justify-end"><Connection pc={own} />{usage && <usage.Usage pcs={all.filter(({ twin }) => !twin)} />}</div>
         </div>
       </footer>
     </section>

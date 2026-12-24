@@ -2920,23 +2920,6 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(strip.getByText("90%"));
   } },
 
-  "the line of what is left of the accounts is there before its window, and a press on it counts until somebody presses elsewhere": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
-    const strip = page.getByRole("button", { name: /^Subscription usage/ }), usage = page.getByRole("dialog", { name: "Subscription usage" }), bring = pc.hold(/\/limits-/);
-    await open("/next/pane/export");
-    await strip.click();
-    await box(page).click();
-    equal(await strip.getAttribute("aria-expanded"), "false");
-    await strip.click();
-    bring();
-    await see(usage);
-    // the line closes it as well, also for who has just pressed something in it
-    await usage.getByRole("button", { name: "Remaining" }).click();
-    await strip.click();
-    await gone(usage);
-    await strip.click();
-    await see(usage);
-  } },
-
   "an agent nobody has said anything to asks what to do, until somebody says it": { async walk({ page, pc, open }) {
     const asks = page.getByRole("log").getByText("What should Claude do in stock?"), replies = page.getByRole("button", { name: "commit and push" });
     pc.change("count", { agent: { id: "claude", name: "Claude Code" }, folder: "/home/me/stock" });
@@ -3803,6 +3786,18 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next/pane/pay");
     await line.getByRole("button", { name: "2 pull requests, first: Checks are running" }).click();
     await see(page.getByRole("menuitem", { name: /#479 A retry waits longer each time.*Merged/ }));
+  } },
+
+  "a list that was folded while Ovis was updated has what is left of the accounts": { size: { width: 1280, height: 700 }, async walk({ page, pc, open }) {
+    await page.addInitScript(() => { localStorage.setItem("ovis:next-list-folded", "1"); });
+    // from the second visit on what nobody waits for comes at once after what draws the page
+    await page.addInitScript("Object.defineProperty(navigator.serviceWorker, 'controller', { value: {} })");
+    await open();
+    await until(() => pc.parts.some((path) => path.includes("/usage-")));
+    pc.lacks = /\/(?:usage|limits)-/;
+    await page.getByRole("button", { name: "Show workspace list" }).click();
+    await page.getByRole("button", { name: /^Subscription usage/ }).click();
+    await see(page.getByRole("dialog", { name: "Subscription usage" }));
   } },
 
   "the list beside the chat keeps the sizes it was drawn to, and folds to a strip": { size: { width: 1280, height: 700 }, async walk({ page, open }) {
