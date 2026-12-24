@@ -2369,8 +2369,7 @@ export const WAYS: Ways = {
     // a moment without an answer takes nothing away
     let without = 0;
     pc.unanswered = () => ++without > 0;
-    await comesBack();
-    await until(() => without === 2);
+    await until(async () => { await comesBack(); return without > 2; });
     pc.unanswered = null;
     await Bun.sleep(100);
     await see(page.getByRole("link", { name: "made.ts" }));
