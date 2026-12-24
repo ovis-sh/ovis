@@ -1,5 +1,5 @@
 import { Check, Copy, WrapText } from "lucide-react";
-import { memo, useEffect, useRef, useState } from "react";
+import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
 import { copy } from "../copy.ts";
 import { TOOL } from "../parts.tsx";
 import { t } from "../words.ts";
@@ -42,6 +42,9 @@ export function CopyButton({ text }: { text: string }) {
 const usePicture = later(() => import("./picture.tsx"));
 const isPicture = (code: string, language: string): boolean => code.length <= MOST && /^(?:svg|xml|html)?$/.test(language) && /^\s*(?:<\?xml\s[^?]*\?>\s*)?<svg[\s>][^]*<\/svg>\s*$/.test(code);
 
+/** What stands here is still being written. */
+export const Unfinished = createContext(false);
+
 /** `title`: the file it is of, where the agent says so. */
 interface Written { code: string; language: string; title?: string | undefined }
 /** Of code with more lines than this so many are shown; a picture drawn with boxes is cut only when it is taller. */
@@ -55,12 +58,13 @@ export const Code = memo(function Code(written: Written) {
 
 function Listing({ code: whole, language, title }: Written) {
   const lines = whole.replace(/\n$/, "").split("\n"), long = lines.length > (/[┌╭╔][─━═]/.test(whole) ? WHOLE : LONG);
-  const [open, setOpen] = useState(false), code = long && !open ? lines.slice(0, HEAD).join("\n") : whole, box = useRef<HTMLElement>(null);
+  // what somebody sees being written is not folded under their eyes
+  const [open, setOpen] = useState(useContext(Unfinished)), code = long && !open ? lines.slice(0, HEAD).join("\n") : whole, box = useRef<HTMLElement>(null);
   const fold = (): void => { setOpen(!open); if (open) upTo(box.current!); };
   const [done, setDone] = useState<{ code: string; tokens: Token[] } | null>(null);
-  // what is still being written keeps its colours, and the rest gets them a moment later
-  const tokens = done && code.startsWith(done.code) ? [...done.tokens, { text: code.slice(done.code.length), type: undefined }] : null;
   const drawn = isDrawing(code);
+  // what is still being written keeps its colours, and the rest gets them a moment later
+  const tokens = !drawn && done && code.startsWith(done.code) ? [...done.tokens, { text: code.slice(done.code.length), type: undefined }] : null;
   const [wrap, setWrap] = useState(false);
   useEffect(() => {
     if (!language || drawn) return;

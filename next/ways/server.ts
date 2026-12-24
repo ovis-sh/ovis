@@ -120,6 +120,11 @@ export class ScriptedPc {
     this.#words.set(pane, { conversation: this.#conversationOf(pane), after: this.chats.get(pane)?.at(-1)?.id ?? null, text });
     for (const changed of this.#hearers.get(pane) ?? []) changed();
   }
+  /** It does not know any more what its agent writes, as after a while in which nobody looked. */
+  forgets(pane: string): void {
+    this.#words.delete(pane);
+    for (const changed of this.#hearers.get(pane) ?? []) changed();
+  }
   /** Tells what the agent of a pane writes, at once and as it changes, until the function it answers is called. */
   #hears(pane: string, tell: (event: Writing) => void): () => void {
     let had = "";

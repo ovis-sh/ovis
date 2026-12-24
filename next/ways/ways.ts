@@ -14,8 +14,15 @@ export const WAYS: Ways = {
     await open();
     await tap(option(page, 1));
     await gone(card(page));
-    await see(page.getByText("Yes · git push origin feat/idempotency"));
+    const yes = page.getByText("Yes · git push origin feat/idempotency");
+    await see(yes);
     deepEqual(pc.typed, ["pay answers q1: 1"]);
+    // what the agent writes then comes after it
+    pc.change("pay", { status: "working" });
+    pc.writes("pay", "It is pushed.");
+    const words = page.getByText("It is pushed.");
+    await see(words);
+    ok((await words.boundingBox())!.y > (await yes.boundingBox())!.y);
   } },
 
   "a tap on a card nobody can have read yet does nothing": { async walk({ page, pc, open }) {
@@ -914,12 +921,24 @@ export const WAYS: Ways = {
     // and in another conversation nothing of this one is written
     pc.writes("pay", "Words of the old one");
     await see(page.getByText("Words of the old one"));
-    pc.another("pay", talk({ type: "text", text: "A new beginning" }));
+    pc.another("pay", [{ type: "text", id: "whole", at: Date.now(), text: "A new beginning" }]);
     await see(page.getByText("A new beginning"));
     await gone(page.getByText("Words of the old one"));
+    // whose entries may have the same ids: each answer is still one of its own, and long code is there to its end
+    const code = Array.from({ length: 40 }, (_, i) => `const n${i} = ${i};`).join("\n");
+    pc.writes("pay", `Some code:\n\n\`\`\`ts\n${code}`);
+    await see(page.getByText("const n39 = 39;"));
+    pc.say("pay", { type: "text", id: "code", at: Date.now(), text: `Some code:\n\n\`\`\`ts\n${code}\n\`\`\`` });
+    pc.writes("pay", "And more of it");
+    await see(page.getByText("And more of it"));
+    await see(page.getByText("const n39 = 39;"));
+    pc.another("pay", [{ type: "text", id: "code", at: Date.now(), text: "The third one" }]);
+    await gone(page.getByText("A new beginning"));
+    equal(await page.locator(".says").count(), 1);
 
-    // another chat, and one of another PC
+    // the list over it, another chat, and one of another PC
     await page.getByRole("link", { name: /^Back/ }).tap();
+    await until(() => pc.seen.length === 0);
     await page.locator(".agents").getByRole("button", { name: "Agents" }).tap();
     await page.locator(".agents").getByRole("link", { name: /재시도 테스트/ }).tap();
     await until(() => pc.seen.join() === "|retry");
@@ -969,6 +988,14 @@ export const WAYS: Ways = {
     pc.writes("pay", "One. Two.");
     await hide(false);
     await see(page.getByText("One. Two."));
+    // after a longer while the PC cannot tell the beginning again: what was seen stays, until the agent rests or the record has it
+    pc.forgets("pay");
+    pc.say("pay", { type: "note", id: "note", at: Date.now(), text: "Something else" });
+    await see(page.getByText("Something else"));
+    equal(await page.getByText("One. Two.").count(), 1);
+    pc.change("pay", { status: "idle" });
+    await gone(page.getByText("One. Two."));
+    pc.change("pay", { status: "working" });
     // a connection that was cut begins anew
     pc.cut();
     pc.writes("pay", "One. Two. Three.");

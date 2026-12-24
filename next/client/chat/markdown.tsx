@@ -26,8 +26,16 @@ function Diagram({ code, children }: { code: string; children: ReactNode }) {
 
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   // thousands of quotes in quotes are too deep for the stack; one such answer must not take the chat with it
-  try { return <>{blocks(reader.lexer(text))}</>; } catch { return <p className="whitespace-pre-wrap">{text}</p>; }
+  try {
+    const tokens = reader.lexer(text), links = tokens.filter(({ type }) => type === "def").length;
+    return tokens.map((token, i) => <Block key={i} token={token} links={links} />);
+  } catch { return <p className="whitespace-pre-wrap">{text}</p>; }
 });
+
+/** One paragraph or the like. While a text is written only its last one is drawn anew, and all of them where one more says where the links lead. */
+const Block = memo(function Block({ token }: { token: Token; links: number }) {
+  try { return block(token); } catch { return <p className="whitespace-pre-wrap">{token.raw}</p>; }
+}, (a, b) => a.token.type === b.token.type && a.token.raw === b.token.raw && a.links === b.links);
 
 const each = (tokens: readonly Token[] | undefined, show: (token: Token) => ReactNode): ReactNode => tokens?.map((token, i) => <Fragment key={i}>{show(token)}</Fragment>);
 const blocks = (tokens: readonly Token[]): ReactNode => each(tokens, block);

@@ -17,10 +17,11 @@ import { BoxAddress } from "./markdown.tsx";
 import { ChatReader } from "./reader.ts";
 
 /** The chat of a pane, with the question that waits and the box a message is written in. */
-export function Chat({ pc, pane, outbox, drafts, front, behind }: FaceProps) {
+export function Chat({ pc, pane, outbox, drafts, front, behind, covered }: FaceProps) {
   const { address } = pc, draftKey = `${address}|${pane.id}`;
   const reader = useMemo(() => new ChatReader(address, pane.id), [address, pane.id]);
-  useEffect(() => look(pc.id, pane.id, reader.hear), [pc.id, pane.id, reader]);
+  const seen = !behind && !covered;
+  useEffect(() => seen ? look(pc.id, pane.id, reader.hear) : undefined, [pc.id, pane.id, reader, seen]);
   const all = useSyncExternalStore(outbox.subscribe, outbox.items);
   const sent = useMemo(() => all.filter((item) => item.address === address && item.pane === pane.id), [all, address, pane.id]);
   const asks = questionIn(pc, pane.id), model = useModel(address, pane, reader, asks?.id);

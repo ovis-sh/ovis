@@ -6,6 +6,7 @@ import type { Sent } from "../outbox.ts";
 import { Mark } from "../parts.tsx";
 import { settings } from "../settings.ts";
 import { t } from "../words.ts";
+import { Unfinished } from "./code.tsx";
 import { Drawing } from "./drawing.tsx";
 import { type Acts, type Live, RowView, Working } from "./entries.tsx";
 import type { ChatReader } from "./reader.ts";
@@ -39,9 +40,9 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
   const conversation = view?.conversation;
   useLayoutEffect(toEnd, [conversation, toEnd]);
 
-  const writing = view?.writing, record = view?.entries ?? NONE, entries = useMemo(() => writing ? [...record, writing] : record, [record, writing]);
   // what goes on in the background is no turn any more
   const status = pane.agent && (pane.status === "blocked" || (pane.status === "working" && !pane.background)) ? pane.status : null, resting = !status;
+  const writing = resting && view?.unsure ? undefined : view?.writing, record = view?.entries ?? NONE, entries = useMemo(() => writing ? [...record, writing] : record, [record, writing]);
   // what is written now is no answer yet that somebody copies
   const rows = useMemo(() => rowsOf(entries, shown(sent, entries, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: resting && !writing && view?.from === "record", thinking: settings.thinking }), [entries, sent, resting, writing, carded, view?.from]);
   const nameOf = ({ id }: Row): string => reader.names.get(id) ?? id, last = rows.findLast(({ kind }) => kind !== "foot"), newest = last && nameOf(last);
@@ -87,10 +88,10 @@ export function ChatBox({ reader, pane, connected, known, sent, carded, act, dra
               // whether the oldest one here begins its part is not known while there are older ones
               const mine = isMine(row), first = i === 0 ? view?.before == null : isMine(rows[i - 1]) !== mine;
               if (mine || first) part = nameOf(row);
-              return <div key={`${conversation}|${nameOf(row)}`} data-part={part} data-over={over === part || undefined} className={`row ${i === 0 || row.kind === "foot" ? "" : mine && first ? "mt-8" : "mt-3"}`}>
+              return <div key={`${conversation}|${nameOf(row)}`} data-part={part} data-over={over === part || undefined} aria-busy={row.id === writing?.id || undefined} className={`row ${i === 0 || row.kind === "foot" ? "" : mine && first ? "mt-8" : "mt-3"}`}>
                 {!mine && first && pane.agent && <p className="mb-2 flex h-4.5 items-center gap-2 pl-1 text-xs font-medium tracking-tight text-dim"><Mark agent={pane.agent} size={13} tint="text-text" />{pane.agent.name}</p>}
                 {view?.from === "screen" && row.kind === "entry" && row.entry.type === "text" ? <pre className="overflow-x-auto overscroll-x-contain text-xs/normal"><Drawing text={row.entry.text} /></pre>
-                  : <RowView row={row} live={i === liveAt ? live : null} detail={reader.detail} act={act} />}
+                  : <Unfinished.Provider value={row.id === writing?.id}><RowView row={row} live={i === liveAt ? live : null} detail={reader.detail} act={act} /></Unfinished.Provider>}
               </div>;
             })}
             {live?.status === "working" && rows.length > 0 && rows.at(-1)!.kind !== "work" && <p className="mt-3 flex min-h-8.5 items-center gap-2 px-1 text-sm text-dim touch:min-h-11"><Working since={live.since} /></p>}

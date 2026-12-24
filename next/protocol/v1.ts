@@ -212,7 +212,7 @@ export type Look = z.infer<typeof Look>;
  */
 export const Writing = z.object({
   type: z.literal("writing"), pc, pane: id,
-  /** The chat's `conversation` it belongs to, and the newest entry there when this was told: once there is a text after that, these words are in it. */
+  /** The chat's `conversation` it belongs to, and the newest entry there when this was told: once there is a text after that, these words are in it. No conversation: it is not known yet, or not any more, what it writes. */
   conversation: z.nullable(id), after: z.nullable(id),
   keep: z.number(), text: z.string(),
 });
