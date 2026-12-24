@@ -12,7 +12,7 @@ import { press, useKey, written } from "../keys.ts";
 import { later } from "../later.ts";
 import type { ScreenProps } from "../main.tsx";
 import { More } from "../more.tsx";
-import icon from "../icon.png";
+import icon from "../icon.png?no-inline";
 import { Mark, StatusSign, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { linkTo, paneOf, panesOf, pcOf, waitingAfter, workspacesOf } from "../pcs.ts";

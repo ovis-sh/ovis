@@ -30,6 +30,7 @@ export const settings = {
   usage: all["showUsage"] === true,
   pcLoad: saved("ovis:pc-load") !== false,
   enterSends: typeof enter === "boolean" ? enter : all["enterSends"] === false ? false : !touch,
+  longPaste: all["composerAttachLongPaste"] !== false,
   /** Texts one tap sends. Shown to everybody: the record's `false` is the old default, no choice to respect. */
   quickReplies: Array.isArray(replies) ? replies.filter((text): text is string => typeof text === "string" && text.trim() !== "") : null,
   /** What the models thought is shown among their work, and opened at once. */
