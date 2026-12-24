@@ -898,6 +898,16 @@ export const TERMINAL_WAYS: Ways = {
     await see(left.getByRole("combobox"));
     await right.getByRole("link", { name: "Terminal", exact: true }).click();
     await see(right.locator("section.terminal"));
+    // where the bar is tight its words give way, and nothing goes past the edge
+    const wide = (await bar.boundingBox())!.width;
+    const edge = page.getByRole("separator", { name: /^Width of the list/ });
+    await page.setViewportSize({ width: 770, height: 800 });
+    for (let i = 0; i < 6; i++) await edge.press("ArrowRight");
+    await until(async () => (await bar.boundingBox())!.width < wide);
+    const last = (await page.locator(".pane > header").getByRole("button", { name: "More" }).last().boundingBox())!;
+    ok(last.x + last.width <= 770, `${last.x} ${last.width}`);
+    for (let i = 0; i < 6; i++) await edge.press("ArrowLeft");
+    await page.setViewportSize({ width: 1200, height: 800 });
     // the buttons ask the PC for the pane they stand over
     await left.getByRole("button", { name: "Split down" }).click();
     await until(() => pc.layouts.length > 0);
