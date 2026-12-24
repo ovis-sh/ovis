@@ -12,6 +12,9 @@ export const canAlert = (): boolean => "Notification" in window && "PushManager"
 /** Only Chrome and what is built from it, on Android and on a PC, may show less after a push than before. */
 const TAKES_BACK = "userAgentData" in navigator;
 
+/** What to be told of. Who had them off in the old client and turns them on here gets the usual ones. */
+const WISHES: AlertDevice["wishes"] = settings.alerts ? { questions: settings.alerts.question || settings.alerts.permission, finished: settings.alerts.done, failed: settings.alerts.error } : { questions: true, finished: "long", failed: true };
+
 /** What the PC was told, for the worker: a browser may give the device a new address while no page is open. */
 const DEVICE = "ovis-next-alerts";
 const READY_MS = 10_000;
@@ -40,7 +43,7 @@ async function subscribe(): Promise<boolean> {
     if (subscription && text(subscription.options.applicationServerKey) !== key) { await subscription.unsubscribe(); subscription = null; }
     subscription ??= await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
     const { endpoint, keys } = subscription.toJSON();
-    const device = { endpoint: endpoint!, keys: { p256dh: keys!["p256dh"]!, auth: keys!["auth"]! }, language, wishes: settings.alerts, ...TAKES_BACK ? { over: true } : {} } satisfies AlertDevice;
+    const device = { endpoint: endpoint!, keys: { p256dh: keys!["p256dh"]!, auth: keys!["auth"]! }, language, wishes: WISHES, ...TAKES_BACK ? { over: true } : {} } satisfies AlertDevice;
     const { ok, status } = await fetch(where(), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(device) });
     if (ok) {
       remember(ON, "on");

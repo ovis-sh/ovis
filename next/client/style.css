@@ -45,7 +45,8 @@ body {
   height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--bg); color: var(--text); font: .875rem/1.5 --theme(--font-sans);
   word-break: keep-all; overflow-wrap: anywhere; -webkit-tap-highlight-color: transparent;
 }
-#root { height: 100%; height: var(--height, 100dvh); }
+/* what opens over the page, a menu or a sheet, stands after it and lies over all that is in it */
+#root { height: 100%; height: var(--height, 100dvh); isolation: isolate; }
 button { touch-action: manipulation; cursor: pointer; }
 [aria-disabled="true"], :disabled { cursor: default; }
 code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
@@ -57,6 +58,10 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 
 @keyframes spin { to { transform: rotate(1turn); } }
 @keyframes pulse { 50% { opacity: .5; } }
+
+/* the note on top is black in every theme, as it was */
+.note { --bg: #000; --text: #f5f5f7; --strong: #fff; --dim: rgb(245 245 247 / .66); --raised: rgb(255 255 255 / .12); --hover: rgb(255 255 255 / .12); --key: rgb(255 255 255 / .12); --blocked: #ff8a80; --done: #9fd47a; --primary: #f5f5f7; --on-primary: #000; box-shadow: 0 0 0 1px rgb(255 255 255 / .1), 0 12px 32px rgb(0 0 0 / .35); animation: note .3s cubic-bezier(.2, .9, .3, 1); }
+@keyframes note { from { opacity: 0; transform: translateY(-1rem) scale(.96); } }
 
 /* ── The chat ── */
 .scroller { overflow-anchor: none; }
