@@ -525,8 +525,8 @@ for (const [at, { name, here, start }] of [LIVE[0], LIVE_ON_WINDOWS].entries()) 
   await using live = await start();
   const pane = await live.open(live.root, ["sh"]), one = look(new Terminals(live.runtime, new Turns()), pane, { fit: "always" });
   await one.size();
-  const own = "38;2;1;2;3;48;2;4;5;6m", blank = "38;2;3;2;1;48;2;6;5;4m";
-  const draws = async (letter: string): Promise<void> => {
+  const blank = "38;2;3;2;1;48;2;6;5;4m";
+  const draws = async (letter: string, own: string): Promise<void> => {
     one.type(`clear; printf '\\033[7m${letter}\\033[0;1m\\033[7m${letter}\\033[0;${own}${letter}\\033[${blank}   \\033[0m\\n'\r`);
     await until(() => one.text.includes(`\x1b[0;7m${letter}`) && one.text.includes(`\x1b[0;1;7m${letter}`));
     // by now it is known what the others are
@@ -534,16 +534,23 @@ for (const [at, { name, here, start }] of [LIVE[0], LIVE_ON_WINDOWS].entries()) 
     expect(one.text).toContain(`${own}${letter}`);
     expect(one.text).toContain(blank);
   };
-  await draws("a");
+  await draws("a", "38;2;1;2;3;48;2;4;5;6m");
   const told = [`1e1e/1e1e/2e2${at}`, `cdcd/d6d6/f4f${at}`];
   const window = Bun.spawn([HERDR!, "--session", "next"], { env: live.env, terminal: { cols: 90, rows: 30, data(terminal, data) {
     for (const [i, color] of [told[1], told[0]].entries()) if (Buffer.from(data).includes(`\x1b]1${i};?`)) terminal.write(`\x1b]1${i};rgb:${color}\x1b\\`);
   } } });
   await until(() => live.runtime.watched(pane));
-  await draws("b");
+  // what stood for reverse before the window came is only a program's own now
+  await draws("b", "38;2;0;0;0;48;2;255;255;255m");
   window.kill();
   await window.exited;
-  await draws("c");
+  await draws("c", "38;2;0;0;0;48;2;255;255;255m");
+  // a program that sets the colours of all of its screen has them, and what is in reverse among them
+  one.type("clear; printf '\\033]10;#657b83\\007\\033]11;#fdf6e3\\007\\033[7md\\033[0me\\n'\r");
+  await until(() => one.text.includes("38;2;101;123;131;48;2;253;246;227me"));
+  await Bun.sleep(300);
+  expect(one.text).toContain("38;2;253;246;227;48;2;101;123;131md");
+  expect(one.text).not.toContain("\x1b[0;7md");
   one.leave();
 }, 60_000);
 

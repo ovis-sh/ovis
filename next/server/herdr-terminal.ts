@@ -67,31 +67,23 @@ const MARKS = new RegExp(`(${"\x1b"}\\[(?:20[01]~|[A-D]))`);
 
 /**
  * herdr writes a cell in reverse with its colours put in, and has none for those of the terminal itself but what its last
- * window told it, or black on white: on a page with other ones the cursor Claude Code draws cannot be seen. Such pairs go
- * back to plain reverse. Which they are herdr tells when it is asked for the screen: there such a cell has no colours.
+ * window told it, or black on white: on a page with other ones the cursor Claude Code draws cannot be seen. Such a pair
+ * goes back to plain reverse. Which one it is herdr tells when it is asked for the screen: there the cell has no colours.
  */
-const REVERSED = new Set(["38;2;0;0;0;48;2;255;255;255"]);
-const PAIR = new RegExp(`(${"\x1b"}\\[0(?:;[1-9](?::\\d)?)*;)(38;2;\\d+;\\d+;\\d+;48;2;\\d+;\\d+;\\d+)m`, "g");
+const PAINTED = new RegExp(`${"\x1b"}\\[(?:(\\d+);(\\d+)H|(0(?:;[1-9](?::\\d)?)*;)38;2;(\\d+);(\\d+);(\\d+);48;2;(\\d+);(\\d+);(\\d+)m)`, "g");
+/** Two colours as one number, and the same two the other way round. */
+const pairOf = (...parts: readonly string[]): number => parts.reduce((all, part) => all * 256 + Number(part), 0), swapped = (pair: number): number => pair % 2 ** 24 * 2 ** 24 + Math.floor(pair / 2 ** 24);
+/** How many pairs are looked up at once, how often at most, how long what was painted before herdr answered is on its way, and how long an answer holds. */
+const PAIRS = 100, LOOKED_UP_MS = 1_000, PAINTED_MS = 50, HOLDS_MS = 10_000;
 
 /** herdr makes no terminal smaller. */
 const least = ({ columns, rows }: Grid): Grid => ({ columns: Math.max(4, columns), rows: Math.max(2, rows) });
 
-type Spot = readonly [row: number, column: number];
 const PLACE = new RegExp(`${"\x1b"}\\[(\\d+);(\\d+)H`);
 /** Letters not every terminal gives the same cells: pictures, flags, and those that are newer than this program. */
 const MAYBE_TWO = /[\p{Extended_Pictographic}\p{RI}\p{Cn}]/gu;
 /** How many cells they have; those for private use, as in the prompts of shells, one each. */
 const cells = (text: string): number => Bun.stringWidth(text.replace(/\p{Co}/gu, " "));
-/** The cell that is painted next after this part of an update. */
-function nextAfter(update: string): Spot {
-  const [text = "", column = 1, row = 1] = update.split(PLACE).reverse();
-  return [Number(row), Number(column) + cells(Bun.stripANSI(Buffer.from(text, "latin1").toString()))];
-}
-/** That cell of a screen. */
-function cellAt(screen: string, [row, column]: Spot): Cell | undefined {
-  let next = 1;
-  return cellsOf(screen.split("\n")[row - 1] ?? "").find(({ char }) => (next += cells(char)) > column);
-}
 /**
  * Whether an update paints every cell of a screen of this size, and none beside it: it may have been painted before the
  * size it has now. herdr says the place of what stands after a letter that may have two cells.
@@ -163,39 +155,66 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
       if (stack !== "<") modes.set(name, mode);
     }
   };
-  /** The pairs of colours that are a program's own, or are being asked for. */
-  const others = new Set<string>();
+  /** The pair that stands for plain reverse, and the one for no colours at all, which herdr writes only where a program set its own. */
+  let reversed: number | null = null, normal: number | null = null;
+  /** Where the pairs stand that are still to be looked up, the last ones painted, and those that have been. */
+  const asks = new Map<number, { row: number; column: number; behind: string }>(), known = new Set<number>();
+  let knownTill = 0, lookedUp = false;
   const plain = (update: string): string => {
-    const asks = new Map<string, Spot>();
-    const all = update.replace(PAIR, (style, before: string, pair: string, at: number) => {
-      if (REVERSED.has(pair)) return `${before}7m`;
-      if (!others.has(pair) && !asks.has(pair)) asks.set(pair, nextAfter(update.slice(0, at)));
-      return style;
+    if (performance.now() > knownTill) { known.clear(); knownTill = performance.now() + HOLDS_MS; }
+    for (const [pair, { row }] of asks) if (update.includes(`\x1b[${row};`)) asks.delete(pair);
+    let row = 1, column = 1, from = 0;
+    const all = update.replace(PAINTED, (style: string, toRow: string | undefined, toColumn: string, before: string, r: string, g: string, b: string, r2: string, g2: string, b2: string, at: number) => {
+      if (toRow) {
+        [row, column, from] = [Number(toRow), Number(toColumn), at + style.length];
+        return style;
+      }
+      const pair = pairOf(r, g, b, r2, g2, b2);
+      if (!known.has(pair) && !asks.has(pair)) {
+        if (asks.size === PAIRS) asks.delete(asks.keys().next().value!);
+        asks.set(pair, { row, column, behind: update.slice(from, at) });
+      }
+      return pair === reversed ? `\x1b[${before}7m` : style;
     });
-    if (asks.size > 0) void learn(asks);
+    if (asks.size > 0 && !lookedUp) void lookUp();
     return all;
   };
-  const learn = async (asks: ReadonlyMap<string, Spot>): Promise<void> => {
-    for (const pair of asks.keys()) others.add(pair);
-    const screen = await asked.screen().catch(() => "");
-    let found = false;
-    for (const [pair, spot] of asks) {
-      const { inverse, color, back } = cellAt(screen, spot) ?? {}, [ink, ground] = pair.slice("38;2;".length).split(";48;2;"), [front, behind] = inverse ? [ground, ink] : [ink, ground];
-      if (inverse && !color && !back) { REVERSED.add(pair); found = true; }
-      // another cell stands there by now: then it is asked for once more
-      else if (!(color || back) || (color && color !== `38;2;${front}`) || (back && back !== `48;2;${behind}`)) others.delete(pair);
+  const lookUp = async (): Promise<void> => {
+    lookedUp = true;
+    const all = [...asks], lines = (await asked.screen().catch(() => null))?.split("\n"), was = reversed;
+    // a cell that changed before herdr answered is painted by then, and its pair no longer asked for there
+    await Bun.sleep(PAINTED_MS);
+    const rows = new Map<number, Cell[]>();
+    for (const [pair, spot] of lines ? all : []) {
+      if (asks.get(pair) !== spot) continue;
+      asks.delete(pair);
+      known.add(pair);
+      const line = rows.get(spot.row) ?? cellsOf(lines![spot.row - 1] ?? "");
+      rows.set(spot.row, line);
+      const column = spot.column + cells(Bun.stripANSI(Buffer.from(spot.behind, "latin1").toString()));
+      let next = 1;
+      const cell = line.find(({ char }) => (next += cells(char)) > column);
+      if (cell?.color || cell?.back) continue;
+      if (cell?.inverse) reversed = pair;
+      else normal = pair;
     }
-    if (!found || over) return;
-    for (const state of readers.values()) state.waits = true;
-    paint();
+    // among colours a program set for all of its screen, reverse is right as it comes
+    if (normal !== null && (reversed === normal || reversed === swapped(normal))) reversed = null;
+    if (reversed !== was && !over) {
+      for (const state of readers.values()) state.waits = true;
+      paint();
+    }
+    await Bun.sleep(LOOKED_UP_MS);
+    lookedUp = false;
+    if (asks.size > 0 && !over) void lookUp();
   };
   const show = (painted: string, says?: Grid & { whole: boolean }): void => {
-    const update = plain(painted);
     ready.resolve();
     letIn.resolve(true);
-    keep(update);
+    keep(painted);
     // painted before the size it has now
     if (says && !same(says, grid)) return;
+    const update = plain(painted);
     const waiting = [...readers.values()].some(({ waits }) => waits), whole = waiting && (says ? says.whole : isWhole(update, grid));
     for (const [reader, state] of readers) {
       if (state.waits && whole && state.ahead <= AHEAD / 2) {
