@@ -21,14 +21,15 @@ function useLoad(pc: PcView): Load | null {
   const [known, setKnown] = useState<{ address: string; load: Load } | null>(null), live = pc.connection === "live";
   useEffect(() => {
     if (!live) return;
-    let stop = new AbortController();
+    let stop = new AbortController(), missed = false;
     const ask = (): void => {
       if (document.hidden) return;
       stop.abort();
       stop = new AbortController();
       const { signal } = stop;
       // numbers that are not true any more are worse than none, but one question may be lost with a short cut
-      fetch(`${pc.address}/v1/load`, { signal }).then(async (answer) => setKnown(answer.ok ? { address: pc.address, load: await answer.json() as Load } : null)).catch(() => {});
+      fetch(`${pc.address}/v1/load`, { signal }).then(async (answer) => { setKnown(answer.ok ? { address: pc.address, load: await answer.json() as Load } : null); missed = false; })
+        .catch(() => { if (signal.aborted) return; if (missed) setKnown(null); missed = true; });
     };
     ask();
     const timer = setInterval(ask, EVERY_MS);

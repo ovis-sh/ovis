@@ -138,6 +138,8 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   });
   const looked = here && chosen, waiting = waitingAfter(pcs, looked)[0];
   useEffect(() => { news.look(looked); });
+  const needs = inNeed(views), title = here && of && at["pane"] !== undefined && paneOf(of, at["pane"])?.title;
+  useEffect(() => { document.title = `${needs > 0 ? `(${needs}) ` : ""}${title ? `${title} · ` : ""}Ovis`; }, [needs, title]);
   useKey("waiting", waiting === undefined ? undefined : () => go(waiting));
   // before the list is drawn, whose link to this pane leads to the face one sees
   if (shown?.Screen === PaneScreen) seenWith(address, at["pane"]!, at["face"] ?? "");
@@ -216,15 +218,18 @@ async function start(): Promise<void> {
   const all = new Pcs(before, settings.usage), begun = screenAt(location.href);
   drafts.follow(all.views());
 
-  let live = "", found = false, leaving = false, onIcon: number | undefined;
+  let live = "", found = false, leaving = false, onIcon: number | undefined, taken: object | undefined;
   all.subscribe(() => {
-    const pcs = all.views();
+    const pcs = all.views(), own = ownOf(pcs);
+    // until it answers there is only what it said the last time
+    const told = own.connection === "live" ? pcOf(own)?.settings : undefined;
+    if (told && told !== taken) { taken = told; import("./taken.ts").then(({ take }) => { take(told); }, () => { taken = undefined; }).catch((error: unknown) => { console.warn(error); }); }
     read.follow(pcs);
     drafts.follow(pcs);
     shows?.(pcs);
     const now = pcs.filter(({ connection }) => connection === "live").map(({ address }) => `${address}|`).join();
     if (now !== live) { live = now; outbox.wake(); void first.then(fetchChat); }
-    const waiting = inNeed(pcs), own = ownOf(pcs);
+    const waiting = inNeed(pcs);
     // today's Ovis asks who this is, and leads back here. Whoever hands in the way sees to it themselves
     if (FIRST_HERE && SERVED && own.connection === "signed_out") unlock();
     // as the page found it: whoever closes the last one later is at work
@@ -235,7 +240,6 @@ async function start(): Promise<void> {
       root.render(<p className="p-8 text-dim">{t.connection.connecting}</p>);
       withOld().then(({ leave }) => leave(outbox, drafts)).catch(() => { location.replace("/"); });
     }
-    document.title = waiting > 0 ? `(${waiting}) Ovis` : "Ovis";
     // the icon of the installed app says the same. Other windows write it too: one that has no list yet does not
     if (waiting !== onIcon && (now || onIcon !== undefined)) {
       onIcon = waiting;

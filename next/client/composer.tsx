@@ -14,7 +14,7 @@ import { act, isTrouble, PASTED, type Sent, stops, uuid } from "./outbox.ts";
 import { shortOf, TOOL } from "./parts.tsx";
 import { isTaken, oldPane, recall, unsentIn } from "./remember.ts";
 import { fitting, numberedPictures } from "./photo.ts";
-import { settings } from "./settings.ts";
+import { chatSettings as settings } from "./chat/settings.ts";
 import { shows, use, used } from "./used.ts";
 import { fetch, isOwn, today } from "./way.ts";
 import { t } from "./chat/words.ts";
