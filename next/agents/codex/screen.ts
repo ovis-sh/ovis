@@ -17,10 +17,12 @@ interface Dialog {
   take: string;
 }
 
-const TITLE = /^ {2}(?:Would you like to |Do you want to approve |Implement this plan\?|Enable full access\?|Folder access$|Hooks need review$|Advanced Reasoning$|Select Reasoning Level for |Question \d+\/\d+)/;
-const KEYS = /^(?:press enter to confirm or esc to cancel|enter (?:select|continue|default|confirm) · .*|tab to add notes [|]? ?enter to submit .*|tab or esc to clear notes [|]? ?enter to submit (?:answer|all))$/i;
+const TITLE = /^ {2}(?:Would you like to |Do you want to approve |Implement this plan\?|Enable full access\?|Folder access$|Hooks need review$|Advanced Reasoning$|Select Reasoning Level for |Question \d+\/\d+|Update available · |Field 1\/1(?: |$))/;
+const KEYS = /^(?:press enter to confirm or esc to cancel|enter to submit [|]? ?esc to cancel|enter (?:select|continue|default|confirm) · .*|tab to add notes [|]? ?enter to submit .*|tab or esc to clear notes [|]? ?enter to submit (?:answer|all))$/i;
 /** `[… 76 lines] ^a view all` under the part of a long command that is shown. */
 const CUT = /^\s*\[… \d+ lines\]/;
+/** Over its input line, while it goes on with its work: a question that waits for no answer. */
+const ASIDE = /^ {2}\? \d+ questions?\n {4}\S+ to answer$/m;
 
 function dialogOn(screen: Screen): Dialog | null {
   const lines = linesOf(screen);
@@ -61,27 +63,36 @@ function dialogOn(screen: Screen): Dialog | null {
     const text = joined(about.flat());
     return text ? { ...on, asked: { text, about: title.slice(1).map((line) => line.trim()).join(""), many: false, write: false, options: plain(rows, pane) } } : null;
   }
+  if (/^ {2}Update/.test(title[0]!)) {
+    const [text, notes] = joined(title).split(/ (?=Release notes: )/) as [string, string?];
+    return { ...on, asked: { text, about: notes?.replace(/(?<=https:\S*) /g, "") ?? null, many: false, write: false, options: plain(rows, pane) } };
+  }
   if (/^ {2}Hooks/.test(title[0]!)) return { ...on, asked: { text: title[0]!.trim(), about: joined(title.slice(1)), many: false, write: false, options: plain(rows, pane) } };
+  // whether a tool of an MCP server may be used
+  const words = /^ {2}Field/.test(title[0]!) ? title.slice(1) : title;
   const options = /^ {2}(?:Would|Do) you/.test(title[0]!) ? plain(rows, pane) : columns(rows, pane);
-  return options && { ...on, asked: { text: joined(title), about: told, ...cut ? { cut } : {}, many: false, write: false, options } };
+  return options && words.length > 0 ? { ...on, asked: { text: joined(words), about: told, ...cut ? { cut } : {}, many: false, write: false, options } } : null;
 }
 
-/** Answers with nothing beside them but their key, `(y)`. Codex also wraps after a hyphen. */
-const plain = (rows: readonly Row[], width: number): Asked["options"] => rows.map(({ label, more, indent }, at) => ({
-  id: String(at + 1), detail: null,
-  label: joined([label, ...more], width - indent).replace(/(\S-) (?=\S)/g, (hyphen, before) => [label, ...more].some((line) => line.endsWith(before)) ? before : hyphen).replace(/ \((?:[a-z]|esc)\)$/, ""),
-}));
+/** Words that Codex wrapped at `width`: at a space, and after a hyphen or a slash too. */
+const whole = (lines: readonly string[], width: number): string =>
+  joined(lines, width).replace(/(\S[-/]) (?=\S)/g, (broken, before) => lines.some((line) => line.trimEnd().endsWith(before)) ? before : broken);
 
-/** Answers with a second column, or none in a narrow pane; null where the first is so narrow that its words are broken. */
+/** Answers with nothing beside them but their key, `(y)`. */
+const plain = (rows: readonly Row[], width: number): Asked["options"] =>
+  rows.map(({ label, more, indent }, at) => ({ id: String(at + 1), detail: null, label: whole([label, ...more], width - indent).replace(/ \((?:[a-z]|esc)\)$/, "") }));
+
+/** Answers with a second column, or none in a narrow pane; null where that column cannot be told. */
 function columns(rows: readonly Row[], pane: number): Asked["options"] | null {
   const second = rows.flatMap(({ label }) => { const at = label.search(/\S {2,}\S/); return at < 0 ? [] : [at + 1 + /^ +/.exec(label.slice(at + 1))![0].length]; });
   const width = Math.min(...second);
   if (width === Infinity) return rows.some(({ more }) => more.length > 0) ? null : plain(rows, pane);
-  if (rows.some(({ label, more }) => more.some((line) => line.slice(0, width).trim()) || !/^(?:.* {2}| *)$/.test(label.slice(0, width).padEnd(width + 2)))) return null;
-  return rows.map(({ label, more }, at) => ({ id: String(at + 1), label: label.slice(0, width).trim(), detail: joined([label, ...more].map((line) => line.slice(width))) || null }));
+  if (rows.some(({ label, more }) => [label, ...more].some((line) => !/^(?:.* {2}| *)$/.test(line.slice(0, width).padEnd(width + 2))))) return null;
+  return rows.map(({ label, more }, at) => ({ id: String(at + 1), label: whole([label, ...more].map((line) => line.slice(0, width)), width - 2), detail: joined([label, ...more].map((line) => line.slice(width))) || null }));
 }
 
-export const question = (screen: Screen): Asked | null => dialogOn(screen)?.asked ?? null;
+export const question = (screen: Screen): Asked | null | false =>
+  dialogOn(screen)?.asked ?? (ASIDE.test(linesOf(screen).join("\n")) && input(screen) !== null ? false : null);
 
 export function press(screen: Screen, { options, text }: Choice): Press | null {
   const dialog = dialogOn(screen);

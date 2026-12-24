@@ -36,7 +36,10 @@ function tell(line: Json): Told[] {
     case "reasoning": return text("thinking", textOf(payload["summary"]));
     case "message": return payload["role"] === "user" ? said(payload["content"], at)
       : payload["role"] === "assistant" ? text(payload["channel"] === "analysis" ? "thinking" : "text", textOf(payload["content"])) : [];
+    // what it asks or says while its turn goes on
+    case "item_completed": return payload["item"]?.delivery === "async" ? text("text", textOf(payload["item"].content)) : [];
     case "function_call": case "custom_tool_call": {
+      if (payload["name"] === "request_user_input_async") return [];
       const input = inputOf(payload["arguments"] ?? payload["input"]);
       return [{ type: "call", at, call: payload["call_id"], name: payload["name"], input }];
     }

@@ -52,7 +52,7 @@ export class Questions {
       // what its pointer has left a program may cut short: that is still the question of the last look, whole as it was
       const same = shown && last?.mark === state.mark && (shown.cut || !last.asked.cut) && sameQuestion(last.asked, shown), told = same ? last.asked : shown;
       let whole: string | null = null;
-      if (told?.cut) {
+      if (told && told.cut) {
         whole = await this.chats.whole(pane, told.about ?? "").catch(() => null);
         // that takes long enough for another question to come up, or for somebody to move in this one
         screen = await this.runtime.screen(pane);

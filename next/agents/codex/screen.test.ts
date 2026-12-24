@@ -29,6 +29,21 @@ it("hands in one's own words as a note to the last answer, and no note somebody 
   expect(question(recorded("ask-one-typed"))).toEqual(question(recorded("ask-one"))!);
 });
 
+it("reads the same dialog in a narrow pane as in a wide one, and goes to the same answer", () => {
+  expect(question(recorded("mcp-44"))).toEqual(question(recorded("mcp")));
+  expect(question(recorded("update-46-2"))).toEqual(question(recorded("update")));
+  expect(press(recorded("mcp-44"), option("4"))).toMatchObject({ key: "down" });
+  expect(press(recorded("mcp-50-2"), option("2"))).toMatchObject({ key: "enter", last: true });
+  expect(press(recorded("update-46-2"), option("2"))).toMatchObject({ key: "enter", last: true });
+});
+
+it("knows a question that Codex goes on without from a dialog that cannot be read", () => {
+  const working = recorded("aside");
+  expect(question(working)).toBe(false);
+  // another dialog in the place of the input line
+  expect(question(working.replace(/›[^›]*$/, "› 1. Something new\n  2. Another\n\n  enter go on · esc close"))).toBeNull();
+});
+
 it("reads no dialog where two could be meant, or where it is answered", () => {
   const screen = Bun.stripANSI(recorded("approve-escalated-2")).trimEnd();
   expect(question(screen)).not.toBeNull();
