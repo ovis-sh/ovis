@@ -196,7 +196,11 @@ export const WAYS: Ways = {
     await gone(card(page));
     await Bun.sleep(700);
     await page.getByRole("button", { name: "Send", exact: true }).tap();
+    const { x, y } = (await page.getByRole("button", { name: "Send", exact: true }).boundingBox())!;
+    // the second tap of two came before anybody could read that
+    await page.touchscreen.tap(x + 20, y + 20);
     await see(page.getByText("Too late: the question was gone."));
+    await Bun.sleep(700);
     equal(pc.typed.length, 1);
     await page.getByRole("button", { name: "Send", exact: true }).tap();
     await until(() => pc.typed.length === 2);
@@ -425,7 +429,8 @@ export const WAYS: Ways = {
     await until(() => pc.typed.length === 2);
     pc.change("pay", { status: "working" });
     // the way to stop comes where the other button was, and a double tap on that one is none on this
-    await Bun.sleep(1_000);
+    await see(page.getByRole("button", { name: "Stop" }));
+    await Bun.sleep(1_100);
     await page.getByRole("button", { name: "Stop" }).tap();
     await until(() => pc.typed.length === 3);
     deepEqual(pc.typed, ["pay gets continue", "pay gets look /shop/.ovis/shot.png", "pay stops"]);
@@ -456,6 +461,31 @@ export const WAYS: Ways = {
     await hold("Enter");
     await until(() => pc.typed.length === 1);
     deepEqual(pc.typed, ["pay gets /clear"]);
+  } },
+
+  "what sends no message leaves no way to stop under the second tap, and a held button is pressed once": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.another("pay", talk({ type: "user", text: "왜 두 번?" }, { type: "text", text: "고쳤습니다." }));
+    pc.change("pay", { status: "working" });
+    pc.aside = { answer: "세 번." };
+    await open();
+    await see(page.getByText("고쳤습니다."));
+    await box(page).fill("/btw 몇 번?");
+    const { x, y } = (await page.getByRole("button", { name: "Send", exact: true }).boundingBox())!, stop = page.getByRole("button", { name: "Stop" });
+    await page.touchscreen.tap(x + 20, y + 20);
+    await see(stop);
+    await page.touchscreen.tap(x + 20, y + 20);
+    await see(page.getByText("세 번."));
+    deepEqual(pc.typed, []);
+    await page.getByRole("button", { name: "continue" }).focus();
+    await page.keyboard.down("Enter");
+    await until(() => pc.typed.length === 1);
+    await Bun.sleep(1_100);
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    await stop.tap();
+    await until(() => pc.typed.length > 1);
+    deepEqual(pc.typed, ["pay gets continue", "pay stops"]);
   } },
 
   "a file is found behind @ by a few letters, anywhere in a message": { async walk({ page, pc, open }) {

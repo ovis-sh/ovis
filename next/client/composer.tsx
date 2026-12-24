@@ -141,8 +141,8 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
     write("");
   };
 
-  /** When something was sent: a double tap does so once, also where another chip or the way to stop has come under the finger. */
-  const tapped = useRef(0);
+  /** When something was sent, and when the way to send gave its place to the way to stop: the second tap of two does nothing. */
+  const tapped = useRef(0), parted = useRef(0);
   const submit = (): void => {
     if (Date.now() - since.current < FRESH_MS) return;
     const field = box.current!;
@@ -152,7 +152,7 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
     const { files, to } = drafts.of(draftKey);
     if (!field.value.trim() && files.length === 0 && carried.length === 0) return;
     // an answer whose question is gone: said once, and then it is a message for whoever sends it again
-    if (to !== undefined) { drafts.write(draftKey, { text: field.value, files }); return setRefused(t.answerGone); }
+    if (to !== undefined) { drafts.write(draftKey, { text: field.value, files }); since.current = Date.now(); return setRefused(t.answerGone); }
     // the choice opens here in place of the program's own; a change that still goes on is no message either
     const part = model.program && files.length === 0 && /^\/(model|effort)$/i.exec(field.value.trim())?.[1]!.toLowerCase();
     if (part) {
@@ -168,7 +168,8 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
     write("", []);
   };
   // what goes on in the background is no turn, and nothing here ends it
-  const working = pane.status === "working" && !pane.background, { suggestion } = pane;
+  const working = pane.status === "working" && !pane.background, { suggestion } = pane, stops = working && nothing;
+  useLayoutEffect(() => stops ? undefined : () => { parted.current = Date.now(); }, [stops]);
   /** Asks beside the conversation what begins with `/btw`; Oh My Pi does so itself in its terminal. */
   const asking = useRef(false);
   const beside = (text: string, files: number): boolean => {
@@ -261,7 +262,9 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
   const chips = "flex h-8.5 max-w-[80vw] flex-none items-center gap-1.5 truncate rounded-full border border-line bg-raised px-3 text-sm text-text hover:bg-hover touch:h-9";
   const round = "grid size-8 place-items-center rounded-full bg-primary text-on-primary";
   return (
-    <div className={`composer relative mx-auto w-full max-w-[calc(var(--chat-width)+1.5rem)] flex-none px-safe-3 pb-safe ${asked || offers || comments.length > 0 || refused || model.trouble ? "" : OVER}`} onDragOver={onDrag} onDragLeave={onDrag} onDrop={onDrop}>
+    <div className={`composer relative mx-auto w-full max-w-[calc(var(--chat-width)+1.5rem)] flex-none px-safe-3 pb-safe ${asked || offers || comments.length > 0 || refused || model.trouble ? "" : OVER}`} onDragOver={onDrag} onDragLeave={onDrag} onDrop={onDrop}
+      // held on a button, Enter would press it again and again
+      onKeyDown={(event) => { if (event.repeat && event.key === "Enter" && event.target instanceof HTMLButtonElement) event.preventDefault(); }}>
       {menu.length > 0 && <ul className="absolute inset-x-3 bottom-full z-10 mb-1 max-h-[40vh] overflow-y-auto overscroll-contain rounded-xl border border-hair-strong bg-pop p-1 shadow-menu" role="listbox" id="commands">{menu.map((offer, i) => (
         <li key={offer.words} role="option" aria-selected={i === chosen} ref={i === chosen ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined}
           className="flex min-h-8.5 cursor-pointer items-center gap-3 rounded-lg px-3 aria-selected:bg-hover touch:min-h-11"
@@ -289,7 +292,7 @@ export function Composer({ address, pane, front, drafts, draftKey, model, asked,
           {(left <= FEW_LEFT || stopped) && <span className="min-w-0 truncate text-xs text-dim" role="status">{stopped ?? (left > 0 ? t.signsLeft(left) : t.noneLeft(MOST))}</span>}
           <span className="flex min-w-0 flex-1 justify-end"><ModelPill control={model} pane={pane} /></span>
           {/* one of the two, as before: with something to send Escape still stops */}
-          {working && nothing ? <button type="button" {...shows("composer_stop")} className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.stop} disabled={stopped === t.stopping} onClick={() => { if (Date.now() - tapped.current >= 1_000) void stop(); }}><i className={`${round} group-disabled:opacity-70`}><Square size={16} /></i></button>
+          {stops ? <button type="button" {...shows("composer_stop")} className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.stop} disabled={stopped === t.stopping} onClick={() => { if (Date.now() - parted.current >= 1_000) void stop(); }}><i className={`${round} group-disabled:opacity-70`}><Square size={16} /></i></button>
             : <button type="submit" className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.send} disabled={nothing} onMouseDown={(event) => event.preventDefault()}><i className={`${round} group-disabled:opacity-70`}><ArrowUp size={16} /></i></button>}
         </div>
       </form>
