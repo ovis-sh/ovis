@@ -4,12 +4,15 @@ import { Commands, type Pane, type Question } from "../protocol/v1.ts";
 import { askedIn, FRESH_MS } from "./card.tsx";
 import { goWith, useComments, usePassage, went, withComments } from "./chat/comments.ts";
 import type { Drafts } from "./drafts.ts";
+import { later } from "./later.ts";
 import { type ModelControl, ModelPill, type Part } from "./model.tsx";
 import { act, isTrouble, type Sent, uuid } from "./outbox.ts";
 import { settings } from "./settings.ts";
 import { shows, use, used } from "./used.ts";
 import { fetch } from "./way.ts";
 import { t } from "./words.ts";
+
+const useAside = later(() => import("./chat/aside.tsx"));
 
 /** Where a keyboard is at hand a pane is opened to write to it. */
 const typing = matchMedia("(pointer: fine) and (min-width: 769px)");
@@ -38,7 +41,7 @@ const OVER = "over max-wide:-mt-(--over,0px) max-wide:bg-[linear-gradient(transp
 const GLASS = "max-wide:bg-raised/80 max-wide:backdrop-blur-[20px] max-wide:backdrop-saturate-180 contrast-more:bg-raised contrast-more:backdrop-filter-none";
 
 /** Where a message is written. What stands in the box belongs to the browser: a script that sets it breaks Korean and Japanese input. */
-export function Composer({ address, pane, drafts, draftKey, model, asked, send }: { address: string; pane: Pane; drafts: Drafts; draftKey: string; model: ModelControl; asked: Asked | undefined; send: (text: string, files: readonly File[]) => Promise<void> }) {
+export function Composer({ address, pane, drafts, draftKey, model, asked, conversation, send }: { address: string; pane: Pane; drafts: Drafts; draftKey: string; model: ModelControl; asked: Asked | undefined; conversation: () => string | null; send: (text: string, files: readonly File[]) => Promise<void> }) {
   const box = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null);
   const given = useSyncExternalStore(drafts.subscribe, drafts.given);
   const draft = useSyncExternalStore(drafts.subscribe, () => drafts.of(draftKey));
@@ -54,6 +57,7 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, send }
 
   const [commands, setCommands] = useState<readonly Command[]>([]);
   const slash = !asked && draft.text.startsWith("/");
+  const aside = useAside(!asked && draft.text.trimStart().startsWith("/"));
   useEffect(() => {
     if (!slash) return;
     let here = true;
@@ -113,6 +117,8 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, send }
     if (asked) return reply(asked);
     const { files, to } = drafts.of(draftKey);
     if (!field.value.trim() && files.length === 0 && carried.length === 0) return;
+    // an answer whose question is gone: said once, and then it is a message for whoever sends it again
+    if (to !== undefined) { drafts.write(draftKey, { text: field.value, files }); return setRefused(t.answerGone); }
     // the choice opens here in place of the program's own; a change that still goes on is no message either
     const part = model.program && files.length === 0 && /^\/(model|effort)$/i.exec(field.value.trim())?.[1]!.toLowerCase();
     if (part) {
@@ -121,11 +127,24 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, send }
       write("");
       return model.look(part as Part);
     }
-    // an answer whose question is gone: said once, and then it is a message for whoever sends it again
-    if (to !== undefined) { drafts.write(draftKey, { text: field.value, files }); return setRefused(t.answerGone); }
+    if (beside(field.value, files.length)) return;
     say(field.value, files);
     field.value = "";
     write("", []);
+  };
+  /** Asks beside the conversation what begins with `/btw`; Oh My Pi does so itself in its terminal. */
+  const asking = useRef(false);
+  const beside = (text: string, files: number): boolean => {
+    const question = pane.agent?.id !== "omp" && /^\/btw(?:\s+(.*))?$/s.exec(text.trim());
+    if (!question || asking.current) return question !== false && question !== null;
+    // of the conversation on the screen now, though the part that asks may come later
+    const of = conversation();
+    asking.current = true;
+    useAside.get().then(({ ask }) => {
+      const why = ask(draftKey, `${at}/aside`, of, { text, question: question[1] ?? "" }, files, drafts), draft = drafts.of(draftKey);
+      if (why) setRefused(why); else if (draft.text === text) drafts.put(draftKey, { ...draft, text: "" });
+    }, () => setRefused(t.connection.lost)).finally(() => { asking.current = false; });
+    return true;
   };
   const say = (text: string, files: readonly File[]): void => {
     const first = waiting(text);
@@ -137,7 +156,7 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, send }
   const chip = (text: string): void => {
     if (Date.now() - tapped.current < 1_000) return;
     tapped.current = Date.now();
-    say(text, []);
+    if (!beside(text, 0)) say(text, []);
   };
 
   const onKeyDown = (event: KeyboardEvent): void => {
@@ -174,7 +193,7 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, send }
   const chips = "flex h-8.5 max-w-[80vw] flex-none items-center gap-1.5 truncate rounded-full border border-line bg-raised px-3 text-sm text-text hover:bg-hover touch:h-9";
   const round = "grid size-8 place-items-center rounded-full bg-primary text-on-primary";
   return (
-    <form {...shows("composer")} className={`composer relative mx-auto w-full max-w-211 flex-none px-safe-3 pb-safe ${asked || offers || comments.length > 0 || refused || model.trouble ? "" : OVER}`} onSubmit={(event) => { event.preventDefault(); submit(); }} onDragOver={(event) => event.preventDefault()} onDrop={onDrop}>
+    <div {...shows("composer")} className={`composer relative mx-auto w-full max-w-211 flex-none px-safe-3 pb-safe ${asked || offers || comments.length > 0 || refused || model.trouble ? "" : OVER}`} onDragOver={(event) => event.preventDefault()} onDrop={onDrop}>
       {menu.length > 0 && <ul className="absolute inset-x-3 bottom-full z-10 mb-1 max-h-[40vh] overflow-y-auto overscroll-contain rounded-xl border border-hair-strong bg-pop p-1 shadow-menu" role="listbox" id="commands">{menu.map((command, i) => (
         <li key={command.name} role="option" aria-selected={i === chosen} ref={i === chosen ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined}
           className="flex min-h-8.5 cursor-pointer items-center gap-3 rounded-lg px-3 aria-selected:bg-hover touch:min-h-11"
@@ -186,7 +205,8 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, send }
       </div>}
       {comments.length > 0 && passage && <div className="px-1 pb-2"><passage.Comments chat={draftKey} comments={comments} wait={carried.length === 0} /></div>}
       {(refused ?? (model.open ? null : model.trouble)) && <p className="px-3 pb-2 text-xs text-notice" role="alert">{refused ?? model.trouble}</p>}
-      <div className={`mb-4 rounded-2xl border border-line-strong bg-box shadow-card focus-within:border-accent focus-within:[box-shadow:var(--shadow-card),0_0_0_3px_var(--accent-soft)] ${asked ? "" : GLASS}`} onClick={(event) => { if (event.target === event.currentTarget) box.current!.focus(); }}>
+      {aside && <aside.Sides chat={draftKey} drafts={drafts} />}
+      <form className={`mb-4 rounded-2xl border border-line-strong bg-box shadow-card focus-within:border-accent focus-within:[box-shadow:var(--shadow-card),0_0_0_3px_var(--accent-soft)] ${asked ? "" : GLASS}`} onSubmit={(event) => { event.preventDefault(); submit(); }} onClick={(event) => { if (event.target === event.currentTarget) box.current!.focus(); }}>
         {draft.files.length > 0 && <ul className="flex flex-wrap gap-1.5 px-3 pt-3">{draft.files.map((file, i) => <li key={i} className="flex max-w-full items-center gap-1.5 rounded-md bg-hover pl-2 text-xs"><FileIcon size={14} className="flex-none text-dim" /><span className="truncate">{file.name}</span>
           <button type="button" className="grid size-8 flex-none place-items-center text-dim touch:size-10" aria-label={t.removeFile(file.name)} onClick={() => write(box.current!.value, draft.files.filter((other) => other !== file))}><X size={14} /></button></li>)}</ul>}
         <textarea ref={box} rows={1} autoFocus={typing.matches} placeholder={hint} aria-label={hint} className="block max-h-[40vh] min-h-11 w-full resize-none bg-transparent px-4 pt-4 pb-1 text-[length:max(var(--chat-size),0.9375rem)]/6 text-strong outline-none [field-sizing:content] touch:px-3 touch:pt-3 touch:pb-0 touch:text-[length:max(16px,var(--chat-size))]"
@@ -200,8 +220,8 @@ export function Composer({ address, pane, drafts, draftKey, model, asked, send }
           {working && <Stop at={at} round={round} />}
           {(!nothing || !working) && <button type="submit" className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.send} disabled={nothing} onMouseDown={(event) => event.preventDefault()}><i className={`${round} group-disabled:opacity-70`}><ArrowUp size={16} /></i></button>}
         </div>
-      </div>
-    </form>
+      </form>
+    </div>
   );
 }
 

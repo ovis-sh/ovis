@@ -11,6 +11,9 @@ import type { TelemetryVisit } from "./telemetry-records.ts";
 const newDir = tempFolders("next-counts-");
 afterEach(newDir.removeAll);
 
+const none = (): never => { throw new Error("only the counts"); };
+const runtime: Runtime = { kind: "herdr", read: none, state: none, screen: none, history: none, type: none, running: none, open: none, change: none, watched: none, seen: none };
+const host = { usage: () => false, hidden: () => new Set<string>(), order: () => [], kept: [], access: () => "all" as const, muted: () => false, finish: () => undefined, typed: () => {}, seen: () => {}, server: () => undefined, others: () => [], ask: none };
 const from = (screen?: string): Request => new Request("http://pc/v1/x", { method: "POST", headers: screen === undefined ? {} : { "x-ovis-screen": screen } });
 function server(env: Record<string, string> = {}) {
   const visits: TelemetryVisit[] = [];
@@ -55,9 +58,7 @@ test("an answer from its card is one of Ovis, and an alert it sent or that was t
 });
 
 test("a page tells its own presses, and none from before the counts were turned off; a device that may only watch, that it opened Ovis", async () => {
-  const { counts, today, visits } = server(), none = (): never => { throw new Error("only the counts"); };
-  const runtime: Runtime = { kind: "herdr", read: none, state: none, screen: none, history: none, type: none, running: none, open: none, change: none, watched: none, seen: none };
-  const next = createNext(runtime, null, { usage: () => false, hidden: () => new Set(), order: () => [], kept: [], access: () => "all", muted: () => false, finish: () => undefined, typed: () => {}, seen: () => {}, server: () => undefined, others: () => [], ask: none, counts });
+  const { counts, today, visits } = server(), next = createNext(runtime, null, { ...host, counts });
   const tell = async (body: object, drives = true): Promise<unknown> => (await next.fetch(new Request("http://pc/v1/counts", { method: "POST", headers: { "x-ovis-screen": "narrow" }, body: JSON.stringify(body) }), undefined, null, drives))!.json();
   expect(await tell({ opened: "mobile-pwa" })).toEqual({ untold: true, since: null });
   expect(visits).toEqual([]);
@@ -73,6 +74,15 @@ test("a page tells its own presses, and none from before the counts were turned 
   expect(await tell({ off: true }, false)).toMatchObject({ error: { code: "read_only" } });
   expect([visits.length, today().narrow?.counts]).toEqual([1, { usage_open: 1, view_chat_claude: 1 }]);
   expect(await tell({ off: true })).toEqual({ untold: false, since: null });
+});
+
+test("a tab or a workspace counts once it is there, and one that was refused does not", async () => {
+  const { counts, today } = server(), full = new Error("There is no room");
+  const next = createNext({ ...runtime, change: async (wanted) => { if (wanted.do === "split") throw full; return "p2"; } }, null, { ...host, counts });
+  const change = async (body: object): Promise<number> => (await next.fetch(new Request("http://pc/v1/layout", { method: "POST", headers: { "x-ovis-screen": "wide" }, body: JSON.stringify(body) }), undefined, null, true))!.status;
+  counts.told(NOTICE_VERSION);
+  expect([await change({ do: "new_workspace", folder: newDir() }), await change({ do: "new_tab", workspace: "w1" }), await change({ do: "split", pane: "p1", to: "down" }), await change({ do: "close_tab", tab: "t1" })]).toEqual([200, 200, 409, 200]);
+  expect(today().wide?.counts).toEqual({ new_workspace_by_button: 1, new_tab_by_button: 1 });
 });
 
 test("nothing is kept once it is off, and nobody is asked where the environment forbids it", () => {
