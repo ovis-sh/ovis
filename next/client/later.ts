@@ -11,11 +11,13 @@ export interface Later<T> { (wanted?: boolean): T | null; get: () => Promise<T>;
 export function later<T>(load: () => Promise<T>): Later<T> {
   let part: T | null = null, failed = false, loading: Promise<T> | null = null, asked = false;
   const readers = new Set<() => void>(), tell = (): void => { for (const reader of readers) reader(); };
-  const get = (): Promise<T> => loading ??= load().then((loaded) => { part = loaded; failed = false; tell(); return loaded; }, (error: unknown) => { loading = null; failed = true; tell(); throw error; });
-  const ask = (): void => { get().catch(() => { setTimeout(ask, 10_000); }); };
+  const bring = (): Promise<T> => loading ??= load().then((loaded) => { part = loaded; failed = false; tell(); return loaded; }, (error: unknown) => { loading = null; failed = true; tell(); throw error; });
+  // somebody wants it now: that it failed before is said no longer, but while it is asked for again by itself it is
+  const get = (): Promise<T> => { if (failed) { failed = false; tell(); } return bring(); };
+  const again = (): void => { bring().catch(() => { setTimeout(again, 10_000); }); };
   const read = (changed: () => void): (() => void) => { readers.add(changed); return () => readers.delete(changed); };
   const want = (changed: () => void): (() => void) => {
-    if (!asked) { asked = true; ask(); }
+    if (!asked) { asked = true; get().catch(() => { setTimeout(again, 10_000); }); }
     return read(changed);
   };
   return Object.assign((wanted = true) => useSyncExternalStore(wanted ? want : read, () => part), { get, useFailed: () => useSyncExternalStore(read, () => failed) });
