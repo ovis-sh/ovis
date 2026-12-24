@@ -1,18 +1,17 @@
 import { Check, ChevronRight, Cloud, FileDiff, FileText, FilePenLine, type LucideIcon, Search, SquareTerminal, Wrench, X } from "lucide-react";
-import { memo, useEffect, useState } from "react";
+import { memo, useContext, useEffect, useState } from "react";
 import type { Entry } from "../../protocol/v1.ts";
+import { nameOf } from "../box/files.ts";
 import { answerOf, saidOf } from "../card.tsx";
 import { isOpen, isTrouble, type Sent } from "../outbox.ts";
 import { useNow } from "../parts.tsx";
 import { spent, t } from "../words.ts";
 import { Drawing, isDrawing } from "./drawing.tsx";
-import { Markdown } from "./markdown.tsx";
+import { BoxAddress, Markdown } from "./markdown.tsx";
 import { type Kind, kindOf, type Row } from "./rows.ts";
 
 type Work = Extract<Row, { kind: "work" }>;
 type Tool = Extract<Entry, { type: "tool" }>;
-
-const nameOf = (path: string): string => path.split(/[\\/]/).at(-1) || path;
 
 /** What the agent does now, for the row that says so: since when it works, or that it waits for an answer. */
 export type Live = { status: "working" | "blocked"; since: number | undefined } | null;
@@ -26,10 +25,10 @@ export const RowView = memo(function RowView({ row, live = null, detail, act }: 
   if (row.kind === "sent") return row.sent.what.kind === "answer" ? <AnswerRow sent={row.sent} act={act} /> : <MessageRow sent={row.sent} act={act} />;
   const { entry } = row;
   switch (entry.type) {
-    case "user": return <div className={BUBBLE}><Said text={entry.text} /><Files names={entry.files.map(nameOf)} /></div>;
+    case "user": return <div className={BUBBLE}><Said text={entry.text} /><Files names={entry.files} /></div>;
     case "text": return <div className="says"><Markdown text={entry.text} /></div>;
     case "note": return <p className="py-1 text-center text-xs text-dim">{entry.text}</p>;
-    case "files": return <div className={`${LINE} text-xs`}><FileDiff size={13} className="flex-none" /><b className="flex-none font-semibold text-strong">{t.filesChanged(entry.changed.length)}</b><Files names={entry.changed.map(nameOf)} /></div>;
+    case "files": return <div className={`${LINE} text-xs`}><FileDiff size={13} className="flex-none" /><b className="flex-none font-semibold text-strong">{t.filesChanged(entry.changed.length)}</b><Files names={entry.changed} open /></div>;
   }
 }, (a, b) => a.detail === b.detail && a.act === b.act && a.live?.status === b.live?.status && a.live?.since === b.live?.since && same(a.row, b.row));
 
@@ -44,8 +43,12 @@ function same(a: Row, b: Row): boolean {
   return a.kind === "work" && b.kind === "work" && a.until === b.until && a.since === b.since && a.entries.length === b.entries.length && a.entries.every((entry, i) => entry === b.entries[i]);
 }
 
-const Files = ({ names }: { names: readonly string[] }) => names.length === 0 ? null
-  : <span className="flex min-w-0 flex-wrap gap-1 whitespace-nowrap">{names.map((name, i) => <span key={i} className="max-w-52 truncate rounded-sm bg-raised px-2 py-px font-mono text-xs/4.5 text-text">{name}</span>)}</span>;
+/** Files by their names, or their whole paths; with `open` a press on one shows it. */
+function Files({ names, open = false }: { names: readonly string[]; open?: boolean }) {
+  const address = useContext(BoxAddress), look = "max-w-52 truncate rounded-sm bg-raised px-2 py-px font-mono text-xs/4.5 text-text";
+  return names.length === 0 ? null : <span className="flex min-w-0 flex-wrap gap-1 whitespace-nowrap">{names.map((name, i) => open && address
+    ? <a key={i} className={`${look} hover:bg-hover hover:text-strong touch:py-2`} href={address(name, true)} title={name}>{nameOf(name)}</a> : <span key={i} className={look}>{nameOf(name)}</span>)}</span>;
+}
 
 /** A tool in the words of a person: what it did or, while the agent is at it, does, where that is plain from its name. One that waits for a yes did nothing yet: it has only its name. */
 function told({ name, ok }: Tool, working: boolean): { icon: LucideIcon; tint: string; words: string } {
