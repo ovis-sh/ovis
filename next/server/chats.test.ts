@@ -6,6 +6,13 @@ import { agentOf } from "../agents/index.ts";
 import { Chats } from "./chats.ts";
 import type { Runtime } from "./runtime.ts";
 
+/** A program that was given this folder, once it stands there. */
+async function given(home: string): Promise<Bun.Subprocess> {
+  const one = Bun.spawn(["sleep", "60"], { env: { ...process.env, CLAUDE_CONFIG_DIR: home } });
+  while (process.platform === "linux" && !readFileSync(`/proc/${one.pid}/environ`, "utf8")) await Bun.sleep(5);
+  return one;
+}
+
 it("knows a conversation that nobody has begun, also under what is left of another one", async () => {
   const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-"));
   try {
@@ -32,6 +39,7 @@ it("knows a conversation that nobody has begun, also under what is left of anoth
 
 it("keeps the conversation of an agent at work whose screen shows nothing of it only where the agent is known to stay in it, and its turn is not over", async () => {
   const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-")), claude = agentOf("claude")!, stays = claude.staysAtWork;
+  let agent: Bun.Subprocess | undefined;
   try {
     const words = ["Fix the login", "The login works again."];
     mkdirSync(join(home, "projects/-shop"), { recursive: true });
@@ -76,12 +84,13 @@ it("keeps the conversation of an agent at work whose screen shows nothing of it 
     expect((await chats.read("p")).from).toBe("record");
     // after a start of ours in the middle of a long answer only the program itself tells, and at rest in a terminal that is too small
     if (process.platform !== "linux") return;
-    const id = "11111111-2222-4333-8444-555555555555", start = readFileSync("/proc/self/stat", "utf8").split(") ").at(-1)!.split(" ")[19];
-    const note = (more: object): void => writeFileSync(join(home, `sessions/${process.pid}.json`), JSON.stringify({ sessionId: id, procStart: start, ...more }));
+    const { pid } = agent = await given(home);
+    const id = "11111111-2222-4333-8444-555555555555", start = readFileSync(`/proc/${pid}/stat`, "utf8").split(") ").at(-1)!.split(" ")[19];
+    const note = (more: object): void => writeFileSync(join(home, `sessions/${pid}.json`), JSON.stringify({ sessionId: id, procStart: start, ...more }));
     mkdirSync(join(home, "sessions"));
     writeFileSync(join(home, `projects/-shop/${id}.jsonl`), JSON.stringify({ type: "user", uuid: "0", message: { content: "Count to sixty" } }));
     note({});
-    processes = [{ pid: 1, argv: ["claude.sh"] }, { pid: process.pid, argv: ["claude"] }];
+    processes = [{ pid: 1, argv: ["claude.sh"] }, { pid, argv: ["claude"] }];
     terminal = "Fifty nine of them are done\nand sixty is the last";
     const anew = new Chats(runtime), after: unknown[] = [];
     for (const says of ["unknown", "unknown", "working", "working", "blocked", "working", "idle"] as const) {
@@ -107,6 +116,7 @@ it("keeps the conversation of an agent at work whose screen shows nothing of it 
     writeFileSync(join(home, "projects/-shop/a.jsonl"), [...Array.from({ length: 10 }, (_, at) => `Something else, number ${at}, that is nowhere on this terminal`), ...terminal.split("\n")].map((text, at) => `${JSON.stringify({ type: "assistant", uuid: `${at}`, message: { content: [{ type: "text", text }] } })}\n`).join(""));
     expect((await anew.find("p")).chat).toMatchObject({ sure: true, record: expect.stringMatching(`${id}.jsonl$`) });
   } finally {
+    agent?.kill();
     Object.assign(claude, { staysAtWork: stays });
     rmSync(home, { recursive: true, force: true });
   }
@@ -170,14 +180,26 @@ it("follows an agent at work into the conversation it began, and into none that 
 it("tells the end of a pane's record and what goes on after it, both anew once it has more", async () => {
   const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-")), file = join(home, "projects/-shop/a.jsonl");
   try {
-    const line = (type: string, content: unknown, more: object = {}): string => `${JSON.stringify({ type, uuid: crypto.randomUUID(), message: { content }, ...more })}\n`;
+    const line = (type: string, content: unknown, more: object = {}): string => `${JSON.stringify({ type, uuid: crypto.randomUUID(), timestamp: new Date(Date.now() - 5_000).toISOString(), message: { content }, ...more })}\n`;
     mkdirSync(join(home, "projects/-shop"), { recursive: true });
     writeFileSync(file, line("user", "Run the tests", { permissionMode: "default" }) + line("assistant", [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "bun test" } }])
       + line("user", [{ type: "tool_result", tool_use_id: "t1", content: "" }], { toolUseResult: { backgroundTaskId: "b1" } }) + line("assistant", [{ type: "text", text: "The tests are running now." }]));
-    let terminal = "Run the tests\nThe tests are running now.";
-    const chats = new Chats({ kind: "herdr", state: async () => ({ agent: "claude", status: "idle", mark: "1", since: 1 }), history: async () => terminal, running: async () => ({ folder: "/shop", processes: [], session: null }) } as unknown as Runtime);
+    let terminal = "Run the tests\nThe tests are running now.", processes: { pid: number; argv: string[] }[] = [];
+    const chats = new Chats({ kind: "herdr", state: async () => ({ agent: "claude", status: "idle", mark: "1", since: 1 }), history: async () => terminal, running: async () => ({ folder: "/shop", processes, session: null }) } as unknown as Runtime);
     const told = async (): Promise<unknown[]> => { const { entries, background } = await chats.last("p", true), last = entries.at(-1); return [last && "text" in last && last.text, background]; };
     expect([await told(), await told()]).toEqual([["The tests are running now.", true], ["The tests are running now.", true]]);
+    const tasks = async (): Promise<unknown[]> => (await chats.work("p")).tasks.map(({ title, state }) => `${title} ${state}`);
+    expect(await tasks()).toEqual(["bun test runs"]);
+    // a program that began before it may have started it, and one that began later has not
+    const later = process.platform === "win32" ? undefined : await given(home), began = later ? [{ pid: later.pid, argv: [] }] : [];
+    processes = [{ pid: 1, argv: [] }, ...began];
+    expect([await told(), await tasks()]).toEqual([["The tests are running now.", true], ["bun test runs"]]);
+    if (later) {
+      processes = began;
+      expect([await told(), await tasks()]).toEqual([["The tests are running now.", undefined], ["bun test lost"]]);
+      later.kill();
+    }
+    processes = [];
     appendFileSync(file, `${JSON.stringify({ type: "queue-operation", content: "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Done</summary>\n</task-notification>" })}\n` + line("assistant", [{ type: "text", text: "They all passed." }]));
     expect(await told()).toEqual(["They all passed.", undefined]);
     // nothing agrees with it
