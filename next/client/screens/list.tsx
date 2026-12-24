@@ -9,7 +9,7 @@ import type { ScreenProps } from "../main.tsx";
 import { isTrouble, type Sent } from "../outbox.ts";
 import { Mark, StatusSign, TOOL, useNarrow, useNow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { linkTo, panesOf, pcOf, workspacesOf } from "../pcs.ts";
+import { linkTo, panesOf, pcOf, tabOf, workspacesOf } from "../pcs.ts";
 import { PullMark } from "../pull.tsx";
 import { isRead } from "../read.ts";
 import { remember } from "../remember.ts";
@@ -54,7 +54,7 @@ export function List({ pcs, outbox, read, chosen, covered }: ScreenProps & { cho
   const branchesOf = (pc: PcView): Branch[] => treeOf(workspacesOf(pc).filter((workspace) => panesOf(pc, workspace).length > 0));
   /** A folder that is found by its own name or branch brings its worktrees along, and their agents. */
   const along = new Set(word ? pcs.flatMap(branchesOf).filter(({ workspace }) => [workspace.name, workspace.branch, pullOf(workspace)].some((text) => text?.toLowerCase().includes(word))).flatMap(({ under }) => under) : []);
-  const fits = ({ pc, workspace, pane }: Place): boolean => !word || along.has(workspace) || [pane.title, pane.topic, pane.agent?.name, workspace.name, workspace.branch, pullOf(workspace), pcOf(pc)?.name].some((text) => text?.toLowerCase().includes(word));
+  const fits = ({ pc, workspace, pane }: Place): boolean => !word || along.has(workspace) || [pane.title, pane.topic, tabOf(pc, pane)?.name, pane.agent?.name, workspace.name, workspace.branch, pullOf(workspace), pcOf(pc)?.name].some((text) => text?.toLowerCase().includes(word));
   const placesOf = (pc: PcView, workspace: Workspace): Place[] => panesOf(pc, workspace).map((pane) => ({ pc, workspace, pane })).filter(fits);
   const places = pcs.flatMap((pc) => workspacesOf(pc).flatMap((workspace) => placesOf(pc, workspace)));
   /** Finished and looked at on this device is as good as at rest. */

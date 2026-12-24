@@ -9,7 +9,7 @@ import type { Found, Reading, Runtime } from "./runtime.ts";
 
 const reading: Reading = {
   version: "1", workspaces: [{ kind: "workspace", id: "w", name: "shop", panes: ["p"], tabs: ["t"] }], tabs: [{ kind: "tab", id: "t", name: null, shape: { pane: "p" }, alone: null }],
-  panes: [{ kind: "pane", id: "p", agent: { id: "claude", name: "Claude Code" }, status: "working", given: null, titled: "Fix", folder: "/shop" }],
+  panes: [{ kind: "pane", id: "p", agent: { id: "claude", name: "Claude Code" }, status: "working", given: null, titled: "Fix", terminal: "1", folder: "/shop" }],
   marks: new Map([["p", "1"]]),
 };
 const appLayout = (document: unknown) => layoutOf(document, (terminal) => !terminal.includes("/"));

@@ -4,7 +4,7 @@ import type { Shape, Tab } from "../protocol/v1.ts";
 import { Names } from "./names.ts";
 import type { Found } from "./runtime.ts";
 
-const pane = (id: string, agent: string | null, titled: string | null, given: string | null = null): Found => ({ kind: "pane", id, agent: agent ? agentNamed(agent) : null, status: "working", folder: "/home/sam/shop", titled, given });
+const pane = (id: string, agent: string | null, titled: string | null, given: string | null = null): Found => ({ kind: "pane", id, agent: agent ? agentNamed(agent) : null, status: "working", folder: "/home/sam/shop", titled, given, terminal: "1" });
 const tab = (name: string | null, ...panes: string[]): Tab => ({ kind: "tab", id: panes[0]!, name, shape: panes.map((pane): Shape => ({ pane })).reduce((first, second): Shape => ({ split: "right", share: 0.5, first, second })), alone: null });
 const names = (found: Found[], tabs: Tab[] = []): string[] => new Names().of(found, tabs).map(({ title, topic }) => topic ? `${title} / ${topic}` : title);
 
@@ -18,7 +18,8 @@ it("knows of each agent what of its title is the conversation's name", () => {
   const says = (agent: string, ...titles: string[]): string[] => titles.map((title) => names([pane("a", agent, title)])[0]!);
   // an agent that has not named its terminal leaves there what the shell called it
   expect(says("claude", "✳ Fix the login", "/review the login", "sam@desk: ~/shop", "~/shop", "/home/sam/shop", "/srv/old")).toEqual(["Fix the login", "/review the login", "shop", "shop", "shop", "shop"]);
-  expect(says("agy", "agy --conversation 1", "cd '/home/sam/web' && agy")).toEqual(["shop", "shop"]);
+  expect(says("agy", "agy --conversation 1", "cd '/home/sam/web' && agy", "agy")).toEqual(["shop", "shop", "shop"]);
+  expect(says("newcomer", "cd '/home/sam/web' && newcomer resume 12345", "newcomer guide")).toEqual(["shop", "newcomer guide"]);
   expect(says("codex", "⠋ Fix a | b | web", "web", "Fix it", "[ ! ] Action Required | web")).toEqual(["Fix a | b", "shop", "Fix it", "shop"]);
   expect(says("pi", "π - Fix the login - web", "π - web")).toEqual(["Fix the login", "shop"]);
   expect(says("omo", "OmO - Running shoes - web", "OmO - web", "OmO - Running bash: ls - la", "? Which one")).toEqual(["Running shoes", "shop", "shop", "shop"]);
@@ -35,4 +36,7 @@ it("keeps the conversation's name while the title tells only what its agent does
     .toEqual(["Fix the login", "Fix the login", "Fix the login", "Fix the login", "shop", "shop"]);
   after("omo", "OmO - Fix the login - shop");
   expect(after("codex", "[ ! ] Action Required")).toBe("shop");
+  // herdr gives the ids of its panes again when it starts anew
+  after("omo", "OmO - Fix the login - shop");
+  expect(all.of([{ ...pane("a", "omo", "OmO - Running bash: ls"), terminal: "2" }], [])[0]!.title).toBe("shop");
 });

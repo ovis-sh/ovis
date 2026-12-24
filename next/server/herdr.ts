@@ -122,7 +122,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
           const folder = pane.foreground_cwd || pane.cwd || "";
           return {
             kind: "pane", id: pane.pane_id, agent, status: pane.agent_status, folder,
-            given: pane.label || null, titled: pane.title || pane.terminal_title || null,
+            given: pane.label || null, titled: pane.title || pane.terminal_title || null, terminal: agents.find(({ pane_id }) => pane_id === pane.pane_id)?.terminal_id ?? "",
           };
         })),
       };

@@ -1,8 +1,11 @@
 import type { Change, Pane, Pc, Status, Tab, Workspace } from "../protocol/v1.ts";
 import type { Grid, Terminal } from "./terminal.ts";
 
-/** A pane as its runtime has it: what somebody called it, and what its program calls its terminal now. Of these names.ts makes its title. */
-export type Found = Omit<Pane, "title" | "topic"> & { given: string | null; titled: string | null };
+/**
+ * A pane as its runtime has it: what somebody called it, and what its program calls its terminal now. Of these names.ts
+ * makes its title. `terminal` is another one where a pane's id was given again.
+ */
+export type Found = Omit<Pane, "title" | "topic"> & { given: string | null; titled: string | null; terminal: string };
 
 /** What a runtime shows now: its workspaces, and their panes, in the order to show them. */
 export interface Reading {
