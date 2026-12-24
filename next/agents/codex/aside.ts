@@ -6,7 +6,7 @@ import { homeOf } from "./records.ts";
 export const aside: Aside = {
   copies: true,
   run: async (record, folder, words, signal, processes) => {
-    const env = inHome(await homeOf(processes, record), "CODEX_HOME", ["CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_API_KEY"]);
+    const env = inHome(await homeOf(processes, record), "CODEX_HOME", /^(?:OPENAI|CODEX)_/);
     // a server of the person's works outside the sandbox, and only by its name is it left out
     const names = (JSON.parse(await run(["codex", "mcp", "list", "--json"], 10_000, { cwd: folder, env, signal }) ?? "") as { name: string }[]).map(({ name }) => `${JSON.stringify(name)}={enabled=false}`);
     // a rule that allows a command would let it out of the sandbox, and what the person has told at the end of a turn would be handed all of it

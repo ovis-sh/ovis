@@ -91,7 +91,7 @@ export interface Home { at: string; given: string | undefined }
 
 /** What `name` says in what `ps -E` tells of a process: its command stands first, and a value ends where the next name begins. "" for nothing, null where only the command is told. */
 export function toldBy(ps: string, argv: readonly string[], name: string): string | null {
-  const command = argv.join(" "), rest = ps.startsWith(command) ? ps.slice(command.length) : "";
+  const command = argv.join(" "), rest = command && ps.startsWith(command) ? ps.slice(command.length) : "";
   return / (?:HOME|PATH)=/.test(rest) ? new RegExp(` ${name}=(.*?)(?= \\w+=|\\s*$)`, "s").exec(rest)?.[1] ?? "" : null;
 }
 /** What a running process was given under `name`: "" for nothing, null where nobody may see it, as on Windows and as Codex hides it, undefined where it has ended. */
@@ -106,38 +106,51 @@ async function givenTo(pid: number | string, argv: readonly string[], name: stri
 /** It never changes while the process runs, but its number may be another one's later; a pane is looked at every second. */
 const kept = new Map<string, { at: number; given: ReturnType<typeof givenTo> }>(), KEPT_MS = 30_000;
 
+const SHELL = /(?:^|[\\/])-?(?:ba|z|da|k|fi)?sh$/;
+
 /**
  * The folders these processes may keep what they have in, the likeliest first: people with two accounts give the second one
- * a folder of its own by the variable `name`. `usual` is what it is called in the person's folder. One alone where the
- * processes tell, else all that are known. What is `past` and starts again is given ours.
+ * a folder of its own by the variable `name`. `usual` is what it is called in the person's folder. Where one hides what it
+ * was given, or nobody is left to ask, these are all that are known, and first those in which `noted` finds a trace of them.
+ * What is `past` and starts again is given ours.
  */
-export async function homesFor({ processes, past }: { processes: Running["processes"]; past?: true | undefined }, usual: string, name: string): Promise<Home[]> {
+export async function homesFor({ processes, past }: { processes: Running["processes"]; past?: true | undefined }, usual: string, name: string, noted?: (home: string) => Promise<boolean>): Promise<Home[]> {
   const own: Home = { at: join(homedir(), usual), given: undefined }, set = process.env[name], ours = set ? { at: set, given: set } : own;
   if (past) return [ours];
-  const told = await Promise.all(processes.map(({ pid, argv }) => {
-    const key = [name, pid, ...argv].join(" "), before = kept.get(key);
-    if (before && Date.now() - before.at < KEPT_MS) return before.given;
-    if (kept.size > 1_000) kept.clear();
-    const given = givenTo(pid, argv, name);
-    kept.set(key, { at: Date.now(), given });
-    return given;
+  const homes: Home[] = [], hidden: number[] = [];
+  // a script that starts the program, and gives this to it alone, was given nothing itself
+  const told = await Promise.all([...processes].sort((a, b) => Number(SHELL.test(a.argv[0] ?? "")) - Number(SHELL.test(b.argv[0] ?? ""))).map(async ({ pid, argv }) => {
+    const key = [name, pid, ...argv].join(" ");
+    let one = kept.get(key);
+    if (!one || Date.now() - one.at >= KEPT_MS) {
+      if (kept.size > 1_000) kept.clear();
+      kept.set(key, one = { at: Date.now(), given: givenTo(pid, argv, name) });
+    }
+    return { pid, given: await one.given };
   }));
-  // a script that gives it to its program was given nothing itself
-  const given = [...new Set(told.filter((one) => one && isAbsolute(one)))] as string[];
-  if (given.length > 0) return given.map((at) => ({ at, given: at }));
-  if (told.includes("") && told.every((one) => one === "" || one === undefined)) return [own];
-  // what started one that hides it was mostly given the same
-  const started = process.platform !== "linux" ? [] : await Promise.all(processes.filter((_, at) => told[at] === null).map(async ({ pid }) => {
-    const parent = /^.*\) \S+ (\d+)/s.exec(await readFile(`/proc/${pid}/stat`, "utf8").catch(() => ""))?.[1];
-    return parent && await givenTo(parent, [], name);
-  }));
-  const all = [...[...started.filter((one) => one && isAbsolute(one)) as string[]].map((at) => ({ at, given: at })), ours, ...(await homesOf(usual, set)).map((at) => at === own.at ? own : { at, given: at })];
-  return all.filter(({ at }, index) => all.findIndex((one) => resolve(one.at) === resolve(at)) === index);
+  for (const { pid, given } of told) {
+    if (given === "") homes.push(own);
+    else if (given && isAbsolute(given)) homes.push({ at: given, given });
+    else if (given !== undefined) hidden.push(pid);
+  }
+  if (homes.length === 0 || hidden.length > 0) {
+    // what started one that hides it was mostly given the same
+    const started = process.platform !== "linux" ? [] : await Promise.all(hidden.map(async (pid) => {
+      const parent = /^.*\) \S+ (\d+)/s.exec(await readFile(`/proc/${pid}/stat`, "utf8").catch(() => ""))?.[1], given = parent && await givenTo(parent, [], name);
+      return given && isAbsolute(given) ? [{ at: given, given }] : [];
+    }));
+    const all = [...started.flat(), ours, ...(await homesOf(usual, set)).map((at) => at === own.at ? own : { at, given: at })], traces = await Promise.all(all.map(async ({ at }) => await noted?.(at)));
+    homes.push(...all.filter((_, at) => traces[at]), ...all.filter((_, at) => !traces[at]));
+  }
+  return homes.filter(({ at }, index) => homes.findIndex((one) => resolve(one.at) === resolve(at)) === index);
 }
 
-/** What a program is given so that it works in that home and signs in with what is there: a key in our own surroundings, of these names, is our own account's. */
-export const inHome = ({ given }: Home, name: string, keys: readonly string[]): Record<string, string | undefined> =>
-  given === (process.env[name] || undefined) ? {} : { ...Object.fromEntries(keys.map((key) => [key, undefined])), [name]: given };
+/**
+ * What a program is given so that it works in that home. What our own surroundings say of an account goes away where that is
+ * not the home we would use: `ours` are the names, of the keys and also of the address: the other one's key is not sent there.
+ */
+export const inHome = ({ given }: Home, name: string, ours: RegExp): Record<string, string | undefined> =>
+  given === (process.env[name] || undefined) ? {} : { ...Object.fromEntries(Object.keys(process.env).filter((key) => ours.test(key)).map((key) => [key, undefined])), [name]: given };
 
 /** The file as `schema` reads it; null where it is none, or another one. */
 export const readJson = async <Schema extends z.ZodMiniType>(path: string, schema: Schema): Promise<z.infer<Schema> | null> =>

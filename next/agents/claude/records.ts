@@ -5,7 +5,8 @@ import { type Home, homesFor } from "../homes.ts";
 import { modelOf, runsAfter } from "./models.ts";
 import { endedOf, type Json, jsonlRecords, type NoteKind, picturesOf, type Told } from "../jsonl.ts";
 
-const homesOf = (running: Parameters<typeof homesFor>[0]): Promise<Home[]> => homesFor(running, ".claude", "CLAUDE_CONFIG_DIR");
+const homesOf = (running: Parameters<typeof homesFor>[0]): Promise<Home[]> =>
+  homesFor(running, ".claude", "CLAUDE_CONFIG_DIR", async (at) => (await Promise.all(running.processes.map(({ pid }) => noteOf([{ at }], pid)))).some(Boolean));
 /** The home of these processes: the one that conversation is in, where several may be it. */
 export async function homeOf(processes: Running["processes"], record = ""): Promise<Home> {
   const homes = await homesOf({ processes });
@@ -13,7 +14,7 @@ export async function homeOf(processes: Running["processes"], record = ""): Prom
 }
 
 /** What Claude notes of this process, the conversation it is in among it. */
-const noteOf = async (homes: readonly Home[], pid: number): Promise<Json | null> => {
+const noteOf = async (homes: readonly Pick<Home, "at">[], pid: number): Promise<Json | null> => {
   const notes = await Promise.all(homes.map(({ at }) => readFile(join(at, "sessions", `${pid}.json`), "utf8").then(JSON.parse).catch(() => null)));
   return notes.find((note) => typeof note?.sessionId === "string") ?? null;
 };

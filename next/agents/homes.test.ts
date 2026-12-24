@@ -9,8 +9,8 @@ import { records as claude } from "./claude/records.ts";
 import { homeOf, records as codex } from "./codex/records.ts";
 import { homesFor, inHome, toldBy } from "./homes.ts";
 
-const root = mkdtempSync(join(tmpdir(), "homes-")), work = join(root, "a second one"), started: Bun.Subprocess[] = [], NAMES = ["HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "ANTHROPIC_API_KEY"], before = NAMES.map((name) => process.env[name]);
-beforeAll(() => { for (const name of NAMES) delete process.env[name]; process.env["HOME"] = root; });
+const root = mkdtempSync(join(tmpdir(), "homes-")), work = join(root, "a second one"), started: Bun.Subprocess[] = [], NAMES = ["HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"], before = NAMES.map((name) => process.env[name]);
+beforeAll(() => { for (const name of NAMES) delete process.env[name]; process.env["HOME"] = process.env["USERPROFILE"] = root; });
 afterAll(() => {
   for (const one of started) one.kill();
   for (const [at, name] of NAMES.entries()) if (before[at] === undefined) delete process.env[name]; else process.env[name] = before[at];
@@ -37,8 +37,9 @@ posix("looks for what an agent keeps in the folder that its process was given, a
   const of = (...processes: { pid: number; argv: string[] }[]) => homesFor({ processes }, ".agent", "AGENT_HOME");
   expect(await of(await program({ AGENT_HOME: work, LATER: "1" }))).toEqual([at(work)]);
   expect(await of(await program({}), await ended())).toEqual([usual]);
-  // a script gives it to its program alone
-  expect(await of(await program({}), await program({ AGENT_HOME: work }))).toEqual([at(work)]);
+  // a script gives it to its program alone, and a program may give it to one that it starts
+  const script = await program({}, ["sh", "-c", "sleep 30; true"]), other = await program({ AGENT_HOME: work });
+  expect([await of(script, other), await of(await program({}), other)]).toEqual([[at(work), usual], [usual, at(work)]]);
   // one that is started again is given what the server has
   const beside = join(root, ".agent-work"), ours = join(root, "the server's");
   mkdirSync(beside);
@@ -54,7 +55,7 @@ it("reads what a Mac tells of a process, and not what its command says", () => {
   expect(toldBy(ps(" CLAUDE_CONFIG_DIR=/Users/me/my=2 work"), argv, "CLAUDE_CONFIG_DIR")).toBe("/Users/me/my=2 work");
   expect(toldBy(ps(""), argv, "CLAUDE_CONFIG_DIR")).toBe("");
   // it hides that, or calls itself something else by now
-  expect([toldBy(argv.join(" "), argv, "CLAUDE_CONFIG_DIR"), toldBy(ps(""), ["node"], "CLAUDE_CONFIG_DIR")]).toEqual([null, null]);
+  expect([toldBy(argv.join(" "), argv, "CLAUDE_CONFIG_DIR"), toldBy(ps(""), ["node"], "CLAUDE_CONFIG_DIR"), toldBy(ps(""), [], "CLAUDE_CONFIG_DIR")]).toEqual([null, null, null]);
 });
 
 posix("finds the conversations, the commands and the sign-in of a second account", async () => {
@@ -64,20 +65,25 @@ posix("finds the conversations, the commands and the sign-in of a second account
   // where nobody tells, a copy of the home has the same conversation, and newer: the usual one stands first
   const copy = put(join(root, ".claude-copy", name), "{}\n", 9), other = put(join(root, ".claude-copy/projects/-shop/b.jsonl"), "{}\n", 5);
   expect(await of()).toEqual([own, copy, other]);
+  // but not where Claude notes that process
+  const gone = await ended();
+  put(join(root, `.claude-copy/sessions/${gone.pid}.json`), JSON.stringify({ sessionId: id }));
+  expect(await of(gone)).toEqual([copy, own, other]);
   put(join(work, "skills/there/SKILL.md"), "---\ndescription: Only there\n---\n");
   expect((await commands("/shop", [second])).map((command) => command.name)).toContain("there");
   expect((await commands("/shop", [])).map((command) => command.name)).not.toContain("there");
   const env = async (record: string, ...processes: { pid: number; argv: string[] }[]) => (await aside.run(record, "/shop", "why?", new AbortController().signal, processes)).env!;
   process.env["ANTHROPIC_API_KEY"] = "ours";
+  process.env["ANTHROPIC_BASE_URL"] = "https://gateway.example";
   try {
-    expect(await env(said, second)).toMatchObject({ CLAUDE_CONFIG_DIR: work, ANTHROPIC_API_KEY: undefined });
+    expect(await env(said, second)).toMatchObject({ CLAUDE_CONFIG_DIR: work, ANTHROPIC_API_KEY: undefined, ANTHROPIC_BASE_URL: undefined });
     expect(await env(copy)).toMatchObject({ CLAUDE_CONFIG_DIR: join(root, ".claude-copy") });
     // our own is left as it is
     for (const one of [await env(own), await env(own, await program({}))]) expect(Object.keys(one)).toEqual(["CLAUDE_CODE_DISABLE_AUTO_MEMORY"]);
     process.env["CLAUDE_CONFIG_DIR"] = join(root, ".claude/");
     expect(await env(own)).not.toHaveProperty("CLAUDE_CONFIG_DIR");
-    expect(inHome(usual, "CLAUDE_CONFIG_DIR", [])).toEqual({ CLAUDE_CONFIG_DIR: undefined });
-  } finally { delete process.env["ANTHROPIC_API_KEY"]; delete process.env["CLAUDE_CONFIG_DIR"]; }
+    expect(inHome(usual, "CLAUDE_CONFIG_DIR", /^NO_/)).toEqual({ CLAUDE_CONFIG_DIR: undefined });
+  } finally { delete process.env["ANTHROPIC_API_KEY"]; delete process.env["ANTHROPIC_BASE_URL"]; delete process.env["CLAUDE_CONFIG_DIR"]; }
 });
 
 it("finds what was said in a folder whose letters a Mac takes apart", async () => {

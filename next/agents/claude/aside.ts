@@ -15,7 +15,7 @@ export const aside: Aside = {
     // it finds a conversation only in the folder that began in, wherever the pane has gone since
     folder: await began(record) ?? folder,
     // what it was asked here is nothing to remember for the next conversation
-    env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", ...inHome(await homeOf(processes, record), "CLAUDE_CONFIG_DIR", ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]) },
+    env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", ...inHome(await homeOf(processes, record), "CLAUDE_CONFIG_DIR", /^(?:ANTHROPIC_|CLAUDE_CODE_(?:USE|OAUTH)_)/) },
   }),
   read: jsonOf(({ type, is_error: failed, result }) => type !== "result" ? undefined : failed || typeof result !== "string" ? { failed: true as const } : { text: result }),
 };
