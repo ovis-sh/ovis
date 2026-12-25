@@ -138,6 +138,24 @@ it("gives no numbers where a turn is too long to be read from its beginning", as
   expect(await filesAfter(20)).toEqual({ type: "files", id: expect.any(String), at: expect.any(Number), changed: ["/shop/a.ts"] });
 });
 
+it("tells no file that a turn left as it found it, and one of which nobody knows what an edit did", async () => {
+  const file = join(folder, "undone.jsonl"), patch = (filePath: string, ...lines: string[]): Json => claude({ role: "user", content: [{ type: "tool_result", tool_use_id: "1", content: "" }] }, { toolUseResult: { filePath, structuredPatch: [{ newStart: 1, lines }] } });
+  const ends = claude({ role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "Done" }] }), asks = claude({ role: "user", content: "Go on" });
+  const filesOf = async (...told: Json[]): Promise<Entry[]> => {
+    writeFileSync(file, [asks, ...told, ends].map((line) => `${JSON.stringify({ timestamp: "2026-12-24T10:00:00Z", ...line })}\n`).join(""));
+    return (await agentOf("claude")!.records!.read(file, { files: true }))!.entries.filter(({ type }) => type === "files");
+  };
+  const tried = patch("/shop/tried.ts", "-a", "+b"), undone = patch("/shop/tried.ts", "-b", "+a"), kept = patch("/shop/kept.ts", "-a", "+b");
+  expect(await filesOf(tried, undone)).toEqual([]);
+  expect(await filesOf(tried, kept, undone)).toMatchObject([{ changed: ["/shop/kept.ts"], lines: [{ added: 1, removed: 1 }] }]);
+  // a turn that ends between the two has changed it, and so has the next one
+  expect(await filesOf(tried, ends, asks, undone)).toMatchObject([{ changed: ["/shop/tried.ts"] }, { changed: ["/shop/tried.ts"] }]);
+  // Claude Code writes a tab as two spaces, so of tabs that became spaces a patch shows none
+  const spaced = patch("/shop/tabs.ts", "-  a", "+  a");
+  expect(await filesOf(spaced)).toMatchObject([{ changed: ["/shop/tabs.ts"] }]);
+  expect(await filesOf(spaced, spaced)).toMatchObject([{ changed: ["/shop/tabs.ts"] }]);
+});
+
 it("tells no file of an edit that waits until somebody has looked at it, and the lines of a notebook", async () => {
   const file = join(folder, "held.jsonl"), result = (toolUseResult: Json): Json => claude({ role: "user", content: [{ type: "tool_result", tool_use_id: "1", content: "" }] }, { toolUseResult });
   const told = [result({ filePath: "/shop/a.ts", staged: true, originalFile: "a\n", structuredPatch: [{ newStart: 1, lines: ["-a", "+b"] }] }), result({ notebook_path: "/shop/b.ipynb", original_file: "{\n}", updated_file: "{\n 1\n}" }), claude({ role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "Done" }] })];

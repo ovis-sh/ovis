@@ -5,7 +5,7 @@ import { isAbsolute } from "node:path";
 import type { Entry, Runs, Step, Task } from "../protocol/v1.ts";
 import type { About, Picture, Records, Stretch } from "./agent.ts";
 import { breathe } from "./breathe.ts";
-import { linesOf } from "./lines.ts";
+import { isUndone, linesOf } from "./lines.ts";
 import { shownOf, summaryOf } from "./summary.ts";
 import { beginsTurn, begunIn, Work } from "./work.ts";
 
@@ -216,12 +216,12 @@ class Edits {
       if (typeof path === "string" && isAbsolute(path)) this.#files.set(path, { was: last?.was ?? !added, is: !deleted, edits: [...last?.edits ?? [], Object(edit)] });
     }
     if (!isEnd(item)) return null;
-    const files = [...this.#files].filter(([, { was, is }]) => was || is), added = files.filter(([, { was }]) => !was).map(([path]) => path), deleted = files.filter(([, { is }]) => !is).map(([path]) => path);
-    const lines = files.map(([, { edits }]) => this.whole ? linesOf(edits) : null);
+    const files = [...this.#files].filter(([, { was, is }]) => was || is).map(([path, file]) => ({ path, ...file, lines: this.whole ? linesOf(file.edits) : null })).filter(({ was, is, edits, lines }) => !(was && is && isUndone(edits, lines)));
+    const added = files.filter(({ was }) => !was).map(({ path }) => path), deleted = files.filter(({ is }) => !is).map(({ path }) => path), lines = files.map(({ lines }) => lines);
     this.whole = true;
     this.#files.clear();
     this.#calls.clear();
-    return files.length > 0 ? { changed: files.map(([path]) => path), ...added.length > 0 && { added }, ...deleted.length > 0 && { deleted }, ...lines.some(Boolean) && { lines } } : null;
+    return files.length > 0 ? { changed: files.map(({ path }) => path), ...added.length > 0 && { added }, ...deleted.length > 0 && { deleted }, ...lines.some(Boolean) && { lines } } : null;
   }
 }
 const isEnd = (item: Told): boolean => item.type === "over" || beginsTurn(item);

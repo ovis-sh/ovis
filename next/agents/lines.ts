@@ -106,3 +106,11 @@ export function linesOf(edits: readonly Json[]): Counted | null {
   } catch { return null; }
   return file.count();
 }
+
+const isNothing = (lines: Counted | null): boolean => lines?.added === 0 && lines.removed === 0;
+/**
+ * Whether later edits took back what the earlier ones did, by the `lines` they make together: the file stands as it did
+ * before the turn. An edit that comes to nothing by itself is one that its record does not tell all of, as where tabs
+ * became spaces.
+ */
+export const isUndone = (edits: readonly Json[], lines: Counted | null): boolean => isNothing(lines) && !edits.some((edit) => isNothing(linesOf([edit])));
