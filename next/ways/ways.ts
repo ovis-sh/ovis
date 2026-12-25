@@ -5768,11 +5768,28 @@ export const WAYS: Ways = {
     await page.getByText("Line 76.").evaluate((line) => line.scrollIntoView());
     await page.getByText("Line 35.").waitFor({ state: "attached" });
     pc.say("pay", { type: "text", id: "more", at: Date.now(), text: "One more." });
-    // the last fifty of them, without a word of what came before those
-    await until(() => page.evaluate<boolean>(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => { const got = target.result.transaction("kept").objectStore("kept").get("chat:|pay"); got.onsuccess = () => { target.result.close(); done(got.result?.view.entries.at(-1).id === "more"); }; }; })`));
+    await page.getByText("One more.").waitFor({ state: "attached" });
     const line = page.getByText("Line 90.");
     await line.evaluate((line) => line.scrollIntoView());
     const at = await rest(line);
+    // the last fifty of them, without a word of what came before those (as a cut-short cache with after: null)
+    await page.evaluate(() => { window.dispatchEvent(new Event("pagehide")); });
+    await until(() => page.evaluate(() => new Promise<boolean>((done) => {
+      indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+        const db = (target as IDBOpenDBRequest).result, got = db.transaction("kept").objectStore("kept").get("chat:|pay");
+        got.onsuccess = () => { db.close(); done(got.result?.view?.entries?.at(-1)?.id === "more"); };
+      };
+    })));
+    await page.evaluate(() => new Promise<void>((done) => {
+      indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+        const db = (target as IDBOpenDBRequest).result, store = db.transaction("kept", "readwrite").objectStore("kept"), got = store.get("chat:|pay");
+        got.onsuccess = () => {
+          const { view } = got.result;
+          store.put({ at: Date.now() + 10_000, form: got.result.form, view: { ...view, entries: view.entries.slice(-50), before: null, after: null } }, "chat:|pay");
+          store.transaction.oncomplete = () => { db.close(); done(); };
+        };
+      };
+    }));
     await page.reload();
     await line.waitFor({ state: "attached" });
     await until(async () => await page.getByText("Line 35.").count() === 1);
