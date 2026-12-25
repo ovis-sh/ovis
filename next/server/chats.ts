@@ -141,6 +141,19 @@ export class Chats {
   }
 
   /**
+   * What ends with it when its pane is closed: whether something goes on there, however long and whichever turn began it, or it
+   * is to go on by itself; and its record, where that is certain. `unsaid`: nobody has said anything there yet.
+   */
+  async closes(pane: string): Promise<{ goesOn: boolean | "unknown"; record: string | undefined; unsaid: boolean }> {
+    const { terminal, agent, processes, unsaid, chat } = await this.find(pane), end = endOf(terminal), told = chat && await chat.records.work?.(chat.record, true), since = chat ? await this.#startOf(pane, processes) : 0;
+    const { background } = told?.goesOn(since) ?? {}, runs = told?.tasks(since).some(({ state }) => state === "runs");
+    const goesOn = runs || background === true || told?.rings(since) || this.later.has(pane) || agent?.staysPut?.(end) || agent?.leaves?.(end) || agent?.background?.shown?.(terminal);
+    // of an agent whose record says nothing of such work nobody can say that there is none
+    const unknown = background === "unknown" || (chat && !chat.records.work) || chat?.records.leaves && await chat.records.leaves(chat.record, since);
+    return { goesOn: goesOn ? true : unknown ? "unknown" : false, record: chat?.sure ? chat.record : undefined, unsaid: unsaid === true };
+  }
+
+  /**
    * The limit that its record ends with, and `itself`: whether its program goes on by itself once that is over. null where
    * something came after it, or somebody has said something since the entry `since`.
    */
