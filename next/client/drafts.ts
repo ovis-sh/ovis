@@ -1,13 +1,16 @@
-import { keep, kept, keptUnder, onKept } from "./kept.ts";
+import { inTime, kept, keptUnder, onKept, STORE_MS, write } from "./kept.ts";
 import { later } from "./later.ts";
 import type { PcView } from "./pc.ts";
 import { paneOf } from "./pcs.ts";
 import { isTaken, leased, LEASE_MS, oldName, oldPane, recall, remember } from "./remember.ts";
 import { fits, keptRun, runOf } from "./run.ts";
+import { soon } from "./soon.ts";
 
 /** What somebody has written and not sent, for one pane; `to` is the question it was begun as an answer to. */
 export interface Draft { text: string; files: readonly File[]; to?: string | undefined }
 const NOTHING: readonly File[] = [], NONE: Draft = { text: "", files: NOTHING };
+/** Whether nothing was written, chosen or taken out between the two. */
+export const isSame = (one: Partial<Draft>, other: Partial<Draft>): boolean => one.text === other.text && one.to === other.to && one.files!.length === other.files!.length && one.files!.every((file, i) => file === other.files![i]);
 
 const MESSAGE = "ovis:composer-draft:", LINE = "|line";
 /** Where the old client has the words of a pane: what is begun in one of the two goes on in the other. `|line` behind a pane is what waits for its terminal. */
@@ -74,7 +77,22 @@ export class Drafts {
     window.addEventListener("pageshow", ({ persisted }) => { if (persisted) this.#again(); });
   }
 
-  static async open(): Promise<Drafts> { return new Drafts(await keptUnder<Own>("draft:")); }
+  static async open(): Promise<Drafts> {
+    const all = keptUnder<Own>("draft:"), here = await soon(all, STORE_MS, "store"), drafts = new Drafts(here ?? new Map());
+    if (!here) void all.then((all) => {
+      for (const [id, was] of all) {
+        const own = drafts.#own.get(id), writes = own !== undefined || !!drafts.#shown.get(id.split(RAN)[0]!)?.text;
+        // what was put into the box meanwhile comes after it, and is no answer as that was. And what went from there took this off the disk
+        if (drafts.#turn.has(id) || (writes && was.to !== undefined)) drafts.#keep(id, { ...was, ...own, to: writes ? own?.to : was.to, files: [...was.files, ...own?.files ?? NOTHING], text: [was.text, own?.text].filter(Boolean).join("\n\n") }); else drafts.#own.set(id, was);
+      }
+      // of another run, or from before that was known: they come to their place as at a start
+      const others = new Set([...all.keys()].filter((id) => id !== drafts.#id(id.split(RAN)[0]!)).map(addressOf)), pcs = [...others].flatMap((address) => drafts.#runs.get(address)?.pc ?? []);
+      for (const address of others) drafts.#runs.delete(address);
+      drafts.follow(pcs);
+      drafts.#again();
+    });
+    return drafts;
+  }
 
   readonly given = (): number => this.#given;
   /** Over once this device's disk has all that was written so far, in whose order it is written. */
@@ -130,9 +148,15 @@ export class Drafts {
   left(address: string): boolean { return this.#left.has(address); }
   readLeft(address: string): void { this.#left.delete(address); this.#tell(); }
 
+  /** Whether a file is on its way into this box, which does not hold it yet, as coming.ts knows. */
+  comes = (_pane: string): boolean => false;
+
+  /** This page goes away: what waits for its files to be read is not sent any more, and stays in its box. */
+  leaves = false;
+
   /** Whether something is written for `pane` that nobody has sent: a message with its files, an answer, a line for its terminal, or what is said on a passage, saved or half written. */
   holds(pane: string): boolean {
-    if (["", LINE, "|card"].some((what) => { const { text, files } = this.of(pane + what); return text.trim() || files[0]; })) return true;
+    if (this.comes(pane) || ["", LINE, "|card"].some((what) => { const { text, files } = this.of(pane + what); return text.trim() || files[0]; })) return true;
     // as chat/comments.ts and chat/passage.tsx keep them. The old client may be sending them just now
     const said = `ovis:reply-comments:${oldPane(pane)}`;
     if ((recall(said) ?? "[]") !== "[]" && !isTaken(placeOf(pane))) return true;
@@ -150,7 +174,6 @@ export class Drafts {
     // an answer is no message, and the old client has a place of its own for one: what stands in this one waits until that is over
     const { text, files } = draft, to = text || files.length > 0 ? draft.to : undefined, over = this.of(pane).to !== undefined, place = over || to !== undefined ? null : this.#place(pane);
     const shared = keeps && text !== "", stands = place !== null && put(place, shared ? text : null) && shared, id = this.#id(pane);
-    this.#next(id);
     this.#keep(id, { files, to, ...text && !stands && { text }, ...!keeps && { secret: true } });
     const now = over && to === undefined ? this.#read(pane) : text || files.length > 0 ? draft : NONE;
     if (now.text !== text) this.#given += 1;
@@ -161,7 +184,8 @@ export class Drafts {
   /** Puts words into the box from elsewhere, after what stands there. `keeps` is asked about all of them. */
   add(pane: string, { text, files }: Draft, keeps: (all: string) => boolean = () => true): void {
     const now = this.of(pane), all = [now.text, text].filter(Boolean).join("\n");
-    this.put(pane, { text: all, files: [...now.files, ...files] }, keeps(all));
+    // with files alone the words stay what they were begun as
+    this.put(pane, { text: all, files: [...now.files, ...files], ...!text && { to: now.to } }, keeps(all));
   }
   /** The same for words that come later, as from a terminal that closes: where another run has the pane by then, they go where all of the earlier one went. */
   late(pane: string): (draft: Draft, keeps?: (all: string) => boolean) => void {
@@ -189,7 +213,7 @@ export class Drafts {
     let fresh = false;
     for (const [pane, was] of this.#shown) {
       const now = this.#read(pane);
-      if (now.text === was.text && now.files === was.files && now.to === was.to) continue;
+      if (isSame(now, was)) continue;
       this.#shown.set(pane, now);
       fresh = true;
     }
@@ -197,12 +221,18 @@ export class Drafts {
     this.#tell();
   }
   #keep(id: string, own: Own): void {
+    const was = this.#own.get(id) ?? { files: NOTHING };
+    this.#next(id);
+    // the words stand elsewhere: with each letter all files would be written once more
+    if (isSame(was, own) && was.secret === own.secret) return;
     if (own.text || own.files.length > 0) this.#own.set(id, own); else this.#own.delete(id);
     this.#save(id);
   }
   #save(id: string): void {
-    const own = this.#own.get(id);
-    this.#saved = keep(`draft:${id}`, !own?.secret ? own : own.files.length > 0 ? { files: own.files, to: own.to } : undefined);
+    const own = this.#own.get(id), written = write(`draft:${id}`, !own?.secret ? own : own.files.length > 0 ? { files: own.files, to: own.to } : undefined);
+    this.#saved = written;
+    // nobody waits for others while this one is late
+    void inTime(written);
   }
   #next(id: string): number {
     const turn = (this.#turn.get(id) ?? 0) + 1;

@@ -99,7 +99,13 @@ async function way({ request, ctx: { services: { tunnel }, peer }, access }: Rou
     if (peer.kind === "relay" && (peer.key === "" || peer.sessionId === TUNNEL)) return failure(403, "sign_in", "Come with this device's own key first");
     const given = WayKey.safeParse(await request.json().catch(() => null));
     if (!given.success) return failure(400, "bad_request", "This is no key");
-    if (!tunnel.bind(given.data.key, device.id)) return failure(409, "taken", "Another device has this key");
+    switch (tunnel.bind(given.data.key, device.id)) {
+      case null: return failure(403, "sign_in", "This device is not let in just now");
+      case "taken": return failure(409, "taken", "Another device has this key");
+      case "gone": return failure(410, "gone", "This key was another device's: bring a new one");
+      case "many": return failure(429, "too_many", "This device has brought too many keys: pair it anew");
+      case "bound":
+    }
   }
   return jsonResponse({ addresses: tunnel.addresses() } satisfies Way, 200, { "cache-control": "no-store" });
 }

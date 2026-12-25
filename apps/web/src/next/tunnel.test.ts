@@ -5,17 +5,19 @@ import { onlyTunnels, type Opens, withTunnel } from "./tunnel.ts";
 
 const PC = "a".repeat(32), saved = { server_id: PC, saved: { deviceId: "d1" } } as OtherPcCandidate, ID = `${PC}.d1`;
 const UP = { phase: "connected", path: "lan", ms: 4 };
-const json = (body: unknown): Response => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 /** The phone's own end, as the app has it: `state` is what it says of the line, or null where it does not know the PC. */
 let calls: string[], state: object | null, hears: (event: { pc: string; state: string }) => void, door: ReturnType<typeof Bun.serve>, answer: (request: Request) => Response;
 const told = (next: object): void => { state = next; hears({ pc: ID, state: says() }); };
 const says = (): string => JSON.stringify({ door: `http://127.0.0.1:${door.port}/secret`, ...state });
+/** So many it has dropped. */
+let keys: number;
 let page: EventTarget & { hidden: boolean }, lookers: number;
 const hide = (hidden: boolean): void => { page.hidden = hidden; page.dispatchEvent(new Event("visibilitychange")); };
 
 beforeEach(() => {
-  calls = []; state = null; lookers = 0; answer = () => new Response("ok");
+  calls = []; keys = 0; state = null; lookers = 0; answer = () => new Response("ok");
   door = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (request) => answer(request) });
   const target = new EventTarget(), listens = target.addEventListener.bind(target);
   page = Object.assign(target, { hidden: false, addEventListener: (...of: Parameters<typeof listens>) => { lookers++; listens(...of); } });
@@ -26,7 +28,8 @@ beforeEach(() => {
       calls.push([method, ...Object.values(options)].join(" "));
       if (method === "open") { if (!state) throw new Error("unknown"); return { is: says() }; }
       if (method === "keep") state = options["addresses"] === "[]" ? null : { phase: "connecting" };
-      return { is: method === "key" ? "the-key" : method === "file" ? `http://127.0.0.1/f${options["path"]!}` : null };
+      if (method === "drop") keys++;
+      return { is: method === "key" ? keys ? `key-${keys}` : "the-key" : method === "file" ? `http://127.0.0.1/f${options["path"]!}` : null };
     },
   } });
 });
@@ -108,6 +111,29 @@ it("forgets where a PC was to be found that has no such way any more", async () 
   await open(none);
   await until(() => called("close") === 1);
   expect(calls.slice(-2)).toEqual([`keep ${ID} []`, `close ${ID}`]);
+});
+
+it("brings a new key, once, where its own was that of a device that is gone, and keeps one that another device has", async () => {
+  const { opens, is } = before(), says: number[] = [];
+  const picky: Opens = (away) => async (...of) => Object.assign(await opens(away)(...of), { fetch: async (_: string, init: RequestInit) => {
+    is.asked.push(init.body as string);
+    return json({ addresses: ["tc1"] }, says.shift());
+  } });
+  says.push(410, 200);
+  await open(picky);
+  await until(() => lookers === 1);
+  expect(is.asked).toEqual(['{"key":"the-key"}', '{"key":"key-1"}']);
+  expect(calls).toEqual([`open ${ID}`, `key ${ID}`, `drop ${ID}`, `key ${ID}`, `keep ${ID} ["tc1"]`, `open ${ID}`, `open ${ID}`]);
+
+  is.asked.length = 0;
+  state = null;
+  says.push(410, 410, 200);
+  await open(picky);
+  await until(() => is.asked.length === 2);
+  says[0] = 409;
+  await open(picky);
+  await until(() => is.asked.length === 3);
+  expect([is.asked, keys]).toEqual([['{"key":"key-1"}', '{"key":"key-2"}', '{"key":"key-2"}'], 2]);
 });
 
 it("opens it as before where this page may not ask at the door", async () => {
