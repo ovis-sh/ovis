@@ -33,13 +33,14 @@ function wordsOf(selection: Selection, selected: Range, reply: Element): string 
   document.body.append(copy);
   try { return copy.innerText; } finally { copy.remove(); }
 }
-/** Whether words stand there that can be seen and selected: the row under a reply has none. */
-function isSaid(range: Range): boolean {
-  const root = range.commonAncestorContainer, all = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  for (let one: Node | null = root instanceof Text ? root : all.nextNode(); one; one = all.nextNode()) {
+/** Whether words stand in `range`, which begins behind the `reply`, that can be seen and selected. Those of the row under a reply come and go, and are none. */
+function isSaid(range: Range, reply: Element): boolean {
+  const all = document.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT);
+  all.currentNode = reply;
+  for (let one = all.nextNode(); one && range.comparePoint(one, 0) <= 0; one = all.nextNode()) {
     if (!range.intersectsNode(one)) continue;
-    const text = one.nodeValue!.slice(one === range.startContainer ? range.startOffset : 0, one === range.endContainer ? range.endOffset : undefined), { userSelect, webkitUserSelect } = getComputedStyle(one.parentElement!);
-    if (text.trim() && (userSelect || webkitUserSelect) !== "none" && one.parentElement!.getClientRects().length > 0) return true;
+    const text = one.nodeValue!.slice(0, one === range.endContainer ? range.endOffset : undefined), within = one.parentElement!, { userSelect, webkitUserSelect } = getComputedStyle(within);
+    if (text.trim() && (userSelect || webkitUserSelect) !== "none" && !within.closest(".foot") && within.getClientRects().length > 0) return true;
   }
   return false;
 }
@@ -54,7 +55,7 @@ function selectedIn(chat: HTMLElement): { quote: string; range: Range } | null {
   rest.setStartAfter(reply);
   if (range.comparePoint(reply, reply.childNodes.length) === 0) {
     rest.setEnd(range.endContainer, range.endOffset);
-    if (isSaid(rest)) return null;
+    if (isSaid(rest, reply)) return null;
     range.setEnd(reply, reply.childNodes.length);
   }
   const text = wordsOf(selection, range, reply);

@@ -152,6 +152,9 @@ textarea::placeholder { transform: translateZ(0); }
 /* the browser's own is grey and as good as none in the dark */
 .says .task > input { appearance: none; -webkit-appearance: none; width: 1em; height: 1em; margin: 0 .5em 0 0; border: 1.5px solid var(--dim); border-radius: .25em; vertical-align: -.125em; }
 .says .task > input:checked { border-color: var(--accent); background: var(--accent); -webkit-mask: linear-gradient(#000 0 0), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12 5 5L20 7'/%3E%3C/svg%3E") center / 80% no-repeat; -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12 5 5L20 7'/%3E%3C/svg%3E") center / 80% no-repeat; mask-composite: exclude; }
+/* where the words are a paragraph */
+.says .task > input + p { display: inline; }
+@media (forced-colors: active) { .says .task > input:checked { forced-color-adjust: none; } }
 .says strong { color: var(--strong); font-weight: 600; }
 /* in the room before the first word, so that no line ends between the two */
 .says .web { position: relative; padding-left: 1.18em; }
