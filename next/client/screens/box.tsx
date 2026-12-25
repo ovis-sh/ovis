@@ -1,7 +1,7 @@
 import { ChevronLeft } from "lucide-react";
 import { useEffect } from "react";
 import { Awaited } from "../awaited.tsx";
-import { fixed } from "../box/files.ts";
+import { fixed } from "../box/first.ts";
 import { change, placeOf, withOpen } from "../box/open.ts";
 import { cameFrom, go } from "../go.ts";
 import { later } from "../later.ts";

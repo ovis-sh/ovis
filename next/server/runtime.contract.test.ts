@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Entity, Event, Pane } from "../protocol/v1.ts";
 import { ask, type Refusal } from "./ask.ts";
+import { core } from "./core.ts";
 import { herdr as connect } from "./herdr.ts";
 import { List } from "./list.ts";
 import { LIVE, type Live, until } from "./live.fixture.ts";
@@ -68,6 +69,21 @@ describe("the list of a real runtime", () => {
     expect(lost).toMatchObject({ put: [{ kind: "pc", problem: expect.any(String), off: true, workspaces: [expect.any(String), expect.any(String)] }], gone: [] });
     end();
   }, 60_000);
+
+  const [, own] = LIVE;
+  it.skipIf(!own.here)("herdr-core: tells when all its programs ended at once, also to an Ovis that comes later, and nothing of one that ends by itself", async () => {
+    await using live = await own.start();
+    const lost = async (of = live.runtime) => (await of.read()).lost;
+    await live.open(live.root, ["sleep", "60"]);
+    await live.open(live.root, ["true"]);
+    expect(await lost()).toBeUndefined();
+    const begun = Date.now(), { holder } = await ask(live.socket, "server.status") as { holder: { pid: number } };
+    process.kill(holder.pid, "SIGKILL");
+    const at = await until(lost, (at) => at !== undefined);
+    expect(at).toBeWithin(begun, Date.now() + 1);
+    await live.open(live.root, ["sleep", "60"]);
+    expect([await lost(), await lost(core(live.socket))]).toEqual([at, at]);
+  });
 
   it.skipIf(!LIVE[0].here)("herdr: says which terminal it could not bring back, and why", async () => {
     await using live = await LIVE[0].start();

@@ -1,5 +1,5 @@
 import type { Cell, Range, TerminalView } from "../../../packages/terminal/index.ts";
-import { type Find, Found } from "../../protocol/v1.ts";
+import { type Find, Found } from "../../protocol/old-lines.ts";
 import { fetch } from "../way.ts";
 
 /** What came of it: so many places, and which of them one is at, from 1, the oldest. */
