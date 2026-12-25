@@ -3,7 +3,16 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NEXT_SHARED_KEYS, pickSharedSettings, preferencesConflict as nextConflict, projectNextSettings, SHARED_PREFERENCE_KEYS, UPDATE_HEADER } from "../../../next/protocol/preferences.ts";
+import { AGENT_DISPLAY_NAMES as NEXT_NAMES, AGENT_PERMISSIONS as NEXT_PERMISSIONS, ALL_USAGE_MACHINES as NEXT_ALL_USAGE, CLAUDE_EFFORTS as NEXT_CLAUDE_EFFORTS, CLAUDE_LAUNCH_MODES as NEXT_CLAUDE_MODES, CODEX_EFFORTS as NEXT_CODEX_EFFORTS, CODEX_LAUNCH_MODES as NEXT_CODEX_MODES, MIN_HC_VERSION as NEXT_MIN_HC, MODEL_CAPABILITIES as NEXT_MODEL_CAPS, MODEL_NAME as NEXT_MODEL_NAME, PERMISSION_ON as NEXT_PERMISSION_ON, SUPPORTED_AGENT_KINDS as NEXT_SUPPORTED } from "../../../next/protocol/settings-agents.ts";
+import { AGENT_DISPLAY_NAMES } from "../../../packages/protocol/agent-names.ts";
+import { MIN_HC_VERSION } from "../../../packages/protocol/hc-version.ts";
+import { AGENT_PERMISSIONS, CLAUDE_EFFORTS, CLAUDE_LAUNCH_MODES, CODEX_EFFORTS, CODEX_LAUNCH_MODES, MODEL_NAME, PERMISSION_ON } from "../../../packages/protocol/launch-rules.ts";
 import { parsePreferencesConflict, preferencesConflict as hostConflict, SHARED_SETTING_KEYS, sharedPreferencesBody } from "../../../packages/protocol/preferences.ts";
+import { SUPPORTED_AGENT_KINDS } from "../../../packages/protocol/supported-agents.ts";
+import { ALL_USAGE_MACHINES } from "../../../packages/protocol/usage-merge.ts";
+import { launchCapabilities } from "../../web/src/lib/agentLaunchMode.ts";
+import { createAgentModelsHandler } from "../panes/agent-models.ts";
+import { handleAgentSkillsRequest } from "../routes/agent-skills-routes.ts";
 import { nextSettings } from "./next-settings.ts";
 import { handlePreferencesRequest, PreferenceStore } from "./preferences.ts";
 import { updateRequestAllowed } from "./updates/update-api.ts";
@@ -53,5 +62,40 @@ describe("next/protocol/preferences matches the real host contract", () => {
 
     expect(updateRequestAllowed(new Request("http://127.0.0.1/api/telemetry", { method: "POST" }))).toBe(false);
     expect(updateRequestAllowed(new Request("http://127.0.0.1/api/telemetry", { method: "POST", headers: { [UPDATE_HEADER]: "1" } }))).toBe(true);
+  });
+
+  it("matches launch rules, supported agents, capabilities, and host endpoint refusals", async () => {
+    expect([...NEXT_CLAUDE_MODES]).toEqual([...CLAUDE_LAUNCH_MODES]);
+    expect([...NEXT_CODEX_MODES]).toEqual([...CODEX_LAUNCH_MODES]);
+    expect([...NEXT_CLAUDE_EFFORTS]).toEqual([...CLAUDE_EFFORTS]);
+    expect([...NEXT_CODEX_EFFORTS]).toEqual([...CODEX_EFFORTS]);
+    expect(NEXT_PERMISSIONS).toEqual(AGENT_PERMISSIONS);
+    expect(NEXT_PERMISSION_ON).toBe(PERMISSION_ON);
+    expect([...NEXT_SUPPORTED]).toEqual([...SUPPORTED_AGENT_KINDS]);
+    expect(NEXT_NAMES).toEqual(AGENT_DISPLAY_NAMES);
+    expect(NEXT_MODEL_NAME.source).toBe(MODEL_NAME.source);
+    expect(NEXT_MIN_HC).toBe(MIN_HC_VERSION);
+    expect(NEXT_ALL_USAGE).toBe(ALL_USAGE_MACHINES);
+    for (const kind of SUPPORTED_AGENT_KINDS) {
+      const real = launchCapabilities(kind), mirrored = NEXT_MODEL_CAPS[kind] ?? { model: false, efforts: [] };
+      expect({ model: mirrored.model, efforts: [...mirrored.efforts] }).toEqual({ model: real.model, efforts: [...real.efforts] });
+    }
+
+    const dir = mkdtempSync(join(tmpdir(), "next-skills-contract-"));
+    dirs.push(dir);
+    const badSkill = await handleAgentSkillsRequest(new Request("http://127.0.0.1/api/agent-skills", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "bogus" }),
+    }), "/api/agent-skills", () => ({ home: dir, env: {}, version: "0.5.19" }));
+    expect(badSkill?.status).toBe(400);
+
+    const modelsHandler = createAgentModelsHandler(async () => null, async (a) => a === "codex" ? "not_installed" : a === "claude" ? "signed_out" : null);
+    const missing = await modelsHandler(new Request("http://127.0.0.1/api/agents/models"), new URL("http://127.0.0.1/api/agents/models"));
+    expect(missing.status).toBe(400);
+    const notInst = await modelsHandler(new Request("http://127.0.0.1/api/agents/models?agent=codex"), new URL("http://127.0.0.1/api/agents/models?agent=codex"));
+    expect(notInst.status).toBe(404);
+    expect(((await notInst.json()) as { error: { code: string } }).error.code).toBe("agent_not_installed");
+    const signedOut = await modelsHandler(new Request("http://127.0.0.1/api/agents/models?agent=claude"), new URL("http://127.0.0.1/api/agents/models?agent=claude"));
+    expect(signedOut.status).toBe(404);
+    expect(((await signedOut.json()) as { error: { code: string } }).error.code).toBe("agent_signed_out");
   });
 });
