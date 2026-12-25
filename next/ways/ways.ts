@@ -3148,8 +3148,10 @@ export const WAYS: Ways = {
   } },
 
   "the words under a picture in an answer stay where they are as it comes again": { /* a picture out of sight is not fetched */ size: { width: 1280, height: 1400 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
-    for (const [name, width, height] of [["wide", 1600, 900], ["tall", 300, 400]] as const) pc.files.set(`/home/me/shop/${name}.svg`, `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"/>`);
-    pc.another("count", talk({ type: "text", text: "First\n\n![wide](wide.svg)\n\nSecond\n\n![tall](tall.svg)\n\nThird" }));
+    // `shape` has no size of its own, and `broad` stands in a table
+    const drawings = { wide: 'width="1600" height="900"', tall: 'width="300" height="400"', broad: 'width="1280" height="720"', shape: 'viewBox="0 0 80 40"' }, names = Object.keys(drawings);
+    for (const [name, size] of Object.entries(drawings)) pc.files.set(`/home/me/shop/${name}.svg`, `<svg xmlns="http://www.w3.org/2000/svg" ${size}/>`);
+    pc.another("count", talk({ type: "text", text: "First\n\n![wide](wide.svg)\n\nSecond\n\n![tall](tall.svg)\n\nThird\n\n| Before | After |\n|---|---|\n| ![broad](broad.svg) | ![shape](shape.svg) |\n\nFourth" }));
     // an app that reaches the PC by itself has to bring them again each time; the browser may still have them
     await page.addInitScript(`globalThis.ovisWay = (near) => ({ ...near, address: async (url, over) => {
       const made = URL.createObjectURL(await (await near.fetch(url, { signal: over })).blob());
@@ -3159,12 +3161,12 @@ export const WAYS: Ways = {
     const picture = (name: string): Locator => page.getByRole("log").getByRole("button", { name, exact: true }), goes = (to: RegExp): Promise<void> => page.locator(".agents").getByRole("link", { name: to }).click();
     /** How far the words stand from each other in every frame since it was asked last. */
     const rooms = (): Promise<string[]> => page.evaluate<string[]>("[...rooms.splice(0)]");
-    const areDrawn = (): Promise<void> => until(async () => (await Promise.all(["wide", "tall"].map((name) => picture(name).locator("img").evaluate((one) => (one as unknown as { naturalWidth: number }).naturalWidth)))).join() === "1600,300");
+    const areDrawn = (): Promise<void> => until(async () => (await Promise.all(names.map((name) => picture(name).locator("img").evaluate((one) => (one as unknown as { currentSrc: string; naturalWidth: number }).currentSrc.startsWith("blob:") && (one as unknown as { naturalWidth: number }).naturalWidth)))).join() === "1600,300,1280,300");
     await open("/next/pane/count");
     await areDrawn();
     await page.evaluate(`rooms = []; (function look() {
-      const [first, second, third] = ["First", "Second", "Third"].map((words) => [...document.querySelectorAll("[role=log] p")].find((one) => one.textContent === words)?.getBoundingClientRect().top), room = [second - first, third - second].map(Math.round).join();
-      if (third && rooms.at(-1) !== room) rooms.push(room);
+      const tops = ["First", "Second", "Third", "Fourth"].map((words) => [...document.querySelectorAll("[role=log] p")].find((one) => one.textContent === words)?.getBoundingClientRect().top), room = tops.slice(1).map((top, i) => Math.round(top - tops[i])).join();
+      if (tops.at(-1) && rooms.at(-1) !== room) rooms.push(room);
       requestAnimationFrame(look);
     })();`);
     await until(async () => await page.evaluate("rooms.length") !== 0);
@@ -5513,33 +5515,42 @@ export const WAYS: Ways = {
     // older ones come as one goes up
     await until(async () => { await page.getByRole("log").evaluate((box) => { box.scrollBy(0, -3_000); }); return await line.count() === 1; });
     await line.evaluate((line) => line.scrollIntoView({ block: "center" }));
-    const at = await rest(line);
+    const at = await rest(line), asked: string[] = [], fetch = pc.fetch.bind(pc);
     await gone(news);
-    await tab("export").click();
-    await see(page.getByText("All of export."));
-    pc.say("pay", ...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, id: `since${i}`, at: Date.now(), text: `Since ${i}. ${"More words of it. ".repeat(20)}` })));
-    pc.delayMs = 300;
-    const asked: string[] = [], fetch = pc.fetch.bind(pc);
     pc.fetch = (request, path, query, behind) => { if (path === "/v1/panes/pay/chat") asked.push(query.has("after") ? "what came since" : `${query}`); return fetch(request, path, query, behind); };
-    // every frame, from the first in which there is a chat
-    const seen = page.evaluate(() => new Promise<{ gone: number; tops: number[] }>((done) => {
-      const all = { gone: 0, tops: new Array<number>() }, look = (): void => {
-        const chat = document.querySelector(".chat .scroller");
-        if (chat && !chat.textContent!.includes("All of export.")) {
-          const line = [...chat.querySelectorAll("p")].find((one) => one.textContent!.startsWith("Answer 12."));
-          if (line) all.tops.push(line.getBoundingClientRect().top); else all.gone += 1;
-          if (chat.textContent!.includes("Since 59.")) return void setTimeout(() => done(all), 500);
-        }
-        requestAnimationFrame(look);
-      };
-      look();
-    }));
-    await tab("pay").click();
-    const { gone: without, tops } = await seen;
-    equal(without, 0);
-    ok(tops.length > 5 && tops.every((top) => Math.abs(top - at) <= 2), `${at}, and then ${[...new Set(tops.map(Math.round))].join(", ")}`);
+    const since = (what: string, many: number): { type: "text"; id: string; at: number; text: string }[] => Array.from({ length: many }, (_, i) => ({ type: "text", id: `${what}${i}`, at: Date.now(), text: `${what} ${i}. ${"More words of it. ".repeat(20)}` }));
+    /** Goes to the other tab, and back once something was said here: where the line stands in every frame, from the first in which there is a chat until these words are. */
+    const back = async (meanwhile: () => void, words: string): Promise<{ gone: number; tops: number[] }> => {
+      pc.delayMs = 0;
+      await tab("export").click();
+      await see(page.getByText("All of export."));
+      meanwhile();
+      pc.delayMs = 300;
+      const seen = page.evaluate((words) => new Promise<{ gone: number; tops: number[] }>((done) => {
+        const all = { gone: 0, tops: new Array<number>() }, look = (): void => {
+          const chat = document.querySelector(".chat .scroller");
+          if (chat && !chat.textContent!.includes("All of export.")) {
+            const line = [...chat.querySelectorAll("p")].find((one) => one.textContent!.startsWith("Answer 12."));
+            if (line) all.tops.push(line.getBoundingClientRect().top); else all.gone += 1;
+            if (chat.textContent!.includes(words)) return void setTimeout(() => done(all), 500);
+          }
+          requestAnimationFrame(look);
+        };
+        look();
+      }), words);
+      await tab("pay").click();
+      return seen;
+    };
+    const isThere = ({ gone, tops }: { gone: number; tops: number[] }): void => { equal(gone, 0); ok(tops.length > 5 && tops.every((top) => Math.abs(top - at) <= 2), `${at}, and then ${[...new Set(tops.map(Math.round))].join(", ")}`); };
+    isThere(await back(() => pc.say("pay", ...since("Since", 60)), "Since 59."));
     await see(news);
     deepEqual([...new Set(asked)], ["what came since"]);
+    // somebody took back what was said last, and the PC tells the newest page anew
+    isThere(await back(() => { pc.chats.get("pay")!.splice(-20); pc.say("pay", ...since("Right", 2)); }, "Right 1."));
+    equal(await page.getByText("Since 59.").count(), 0);
+    // also where so much was said after that, that nothing in it was here before
+    await back(() => { pc.chats.get("pay")!.splice(100); pc.say("pay", ...since("Later", 50)); }, "Later 49.");
+    await until(async () => await line.count() === 1 && Math.abs(await rest(line) - at) <= 2);
   } },
 
   "a place further up is found also where the PC is slow, and the window becomes another one meanwhile": { async walk({ page, pc, open }) {

@@ -49,15 +49,17 @@ const Large = ({ of: { src, url, label }, nearby, lost, close }: { of: Shown; ne
 
 /** How large the pictures in answers were that have been here, by their addresses. */
 const sizes = new Map<string, readonly [width: number, height: number]>();
-/** The room of such a one until it is there again, so that the words under it stay where they are: as `.says img` limits it. */
+/** The room of such a one, as `.says img` limits it: the words under it stay where they are until it is there again. One that has only a shape is as large as the browser takes it for. */
 function roomOf(url: string): CSSProperties | undefined {
   const [width, height] = sizes.get(url) ?? [];
   return width && height ? { width: `min(${width}px, ${60 * width / height}vh)`, aspectRatio: `${width} / ${height}` } : undefined;
 }
+/** What has that room until then: in a table only a picture gives way as a picture does. */
+const NOTHING = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>";
 
 /** One picture; a press shows it over the whole window. `children` stand there where it did not come or the browser cannot draw it, and `sign` upon it. `early` is the same one on this device, drawn until the PC's is here. `whole`: it is as large as it is, and not cut to a size of the chat's. */
 export function Shot({ url, label, look, room = "", sign, early, among, whole = false, children }: { url: string; label: string; look: string; room?: string; sign?: ReactNode; early?: string | undefined; among?: Together; whole?: boolean; children?: ReactNode }) {
-  const [alone, setAlone] = useState(false), large = among?.isOpen ?? alone, [broken, setBroken] = useState(""), [loaded, setLoaded] = useState(""), live = useContext(Live), place = useRef<HTMLButtonElement>(null), there = useSource(url, live, useNear(place));
+  const [alone, setAlone] = useState(false), large = among?.isOpen ?? alone, [broken, setBroken] = useState(""), [, setSize] = useState<readonly [number, number]>(), live = useContext(Live), place = useRef<HTMLButtonElement>(null), there = useSource(url, live, useNear(place));
   const [first] = useState(early), [isOver, setOver] = useState(false), here = isOver ? undefined : first, src = here ?? there;
   // not under somebody who looks at it large
   useEffect(() => {
@@ -76,12 +78,12 @@ export function Shot({ url, label, look, room = "", sign, early, among, whole = 
   const isThere = src && broken !== url;
   useEffect(() => { among?.tell(isThere ? { src, url, label } : null); });
   if (broken === url || src === null) return <>{children}</>;
-  const style = whole && loaded !== url ? roomOf(url) : undefined;
+  const style = whole ? roomOf(url) : undefined;
   return <>
     <button ref={place} type="button" aria-label={label || more.picture} aria-busy={!src} className={`${room} relative max-w-full min-w-11 cursor-zoom-in overflow-hidden rounded-md border border-hair-strong bg-raised align-top hover:border-line-strong`}
       onClick={() => { if (among) among.open(); else setAlone(true); }}>
-      {src ? <img loading={first ? "eager" : "lazy"} decoding={first ? "sync" : "auto"} src={src} alt="" draggable={false} className={look} style={style} onError={() => { if (here) setOver(true); else setBroken(url); }}
-        onLoad={({ currentTarget: { naturalWidth, naturalHeight } }) => { if (!whole) return; sizes.set(url, [naturalWidth, naturalHeight]); setLoaded(url); }} /> : style && <span className="block max-w-full" style={style} />}{sign}
+      {(src || style) && <img loading={first ? "eager" : "lazy"} decoding={first ? "sync" : "auto"} src={src ?? NOTHING} alt="" draggable={false} className={look} style={style} onError={() => { if (here) setOver(true); else setBroken(url); }}
+        onLoad={({ currentTarget: { naturalWidth, naturalHeight } }) => { if (!whole || !src) return; const size = [naturalWidth, naturalHeight] as const; sizes.set(url, size); setSize(size); }} />}{sign}
     </button>
     {alone && src && <Large of={{ src, url, label }} close={() => setAlone(false)} />}
   </>;
