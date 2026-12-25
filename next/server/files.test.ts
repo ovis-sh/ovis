@@ -153,7 +153,9 @@ it("makes a folder for new work without a pane, also in one's own folder, and no
   expect([statSync(join(home, "new/app")).isDirectory(), existsSync(join(home, ".hidden"))]).toEqual([true, true]);
   // folders of keys are closed also while they are not there, by any way to write them
   symlinkSync(home, join(root, "way"));
-  for (const path of [".aws", ".AWS/x", ".codex/more"]) for (const from of [home, "~", join(root, "way")]) expect([path, from, await why(files.make(`${from}/${path}`, null, "folder"))]).toEqual([path, from, "secret"]);
+  for (const path of [".aws", ".AWS/x", ".aw\u017f", ".\u017fsh", ".\u00dfh", ".codex/more"]) for (const from of [home, "~", join(root, "way")]) expect([path, from, await why(files.make(`${from}/${path}`, null, "folder"))]).toEqual([path, from, "secret"]);
+  const keptMac = new Files([join(home, "keys"), join(home, "열쇠")]);
+  for (const path of ["\u212aeys", "KEYS/x", "열쇠".normalize("NFD")]) expect([path, await why(keptMac.make(join(home, path), null, "folder"))]).toEqual([path, "secret"]);
   at.mockReturnValue(join(root, "way"));
   expect(await why(files.make(join(home, ".aws"), null, "folder"))).toBe("secret");
   at.mockReturnValue(home);
