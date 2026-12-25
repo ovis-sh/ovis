@@ -151,7 +151,7 @@ interface Known {
   limit: Limit | null;
   /** The same as its maker told it last, without what stands in. */
   last: Limit | null;
-  problem: Limit["problem"]; until?: number | undefined; at?: number; next: number; soonest: number; names: readonly string[]; whose: readonly string[];
+  problem: Limit["problem"]; until?: number | undefined; at?: number; next: number; soonest: number; backoff?: number; names: readonly string[]; whose: readonly string[];
   /** What it may be hidden by besides, as its maker said (and their digests when restored from disk). */
   told: readonly string[];
   toldDigests?: readonly string[];
@@ -231,7 +231,7 @@ export class Limits {
     if (!has && saved.soonest <= Date.now()) return undefined;
     const last: Limit = { kind: "limit", id, agent, account: account.name, plan: saved.plan, read: saved.read, windows: saved.windows, extra: saved.extra, ...saved.spare ? { spare: saved.spare } : {}, problem: null };
     const problem = saved.problem ?? null, until = saved.until;
-    return { limit: { ...last, problem, ...until ? { until } : {} }, last, problem, until, at: saved.at ?? saved.read ?? 0, next: saved.next, soonest: saved.soonest, names: [], whose: who, told: [], toldDigests: saved.told ?? [], hub: null, gone: false };
+    return { limit: { ...last, problem, ...until ? { until } : {} }, last, problem, until, at: saved.at ?? saved.read ?? 0, next: saved.next, soonest: saved.soonest, ...!has ? { backoff: saved.soonest } : {}, names: [], whose: who, told: [], toldDigests: saved.told ?? [], hub: null, gone: false };
   }
 
   #save(dropped?: ReadonlySet<string>): void {
@@ -245,7 +245,7 @@ export class Limits {
       const kept = keptOf(known), { whose, names, next, soonest } = known;
       const has = !!kept && (hasNumbers(kept) || kept.read !== null);
       // never cache an empty failure that has no maker-requested backoff
-      if (!has && soonest <= now + SOON_MS) continue;
+      if (!has && (known.backoff ?? 0) <= now) continue;
       const problem = isHubOutage(known.problem) ? known.was?.problem : known.problem;
       const until = isHubOutage(known.problem) ? known.was?.until : known.until;
       const toldDigests = [...new Set([...known.told.map(digestOf), ...known.toldDigests ?? []])];
@@ -412,7 +412,7 @@ export class Limits {
       const prev = before ? keptOf(before) : undefined;
       const limit: Limit = { kind: "limit", id, agent, account: account.name, plan: null, read: null, windows: [], extra: null, ...prev, problem: null, until: undefined, renew: undefined };
       limit.plan ??= sources.find((source) => source.plan)?.plan ?? null;
-      let problem: Limit["problem"] = null, wait = 0, quiet = 0, hasNone = false, renew: string | undefined;
+      let problem: Limit["problem"] = null, wait = 0, quiet = 0, backoff = 0, hasNone = false, renew: string | undefined;
       for (const source of sources) {
         try {
           const left = await agentOf(agent)!.limits!.read(async (url, headers = {}, body) => {
@@ -427,6 +427,7 @@ export class Limits {
             const said = waitOf(answer.headers.get("retry-after")) || (answer.status === 429 ? FRESH_MS : 0);
             // also where the reader can do without this answer
             quiet = Math.max(quiet, said);
+            backoff = Math.max(backoff, said);
             const { revoked } = agentOf(agent)!.limits!, kind = problemOf(answer.status, !revoked || (answer.status === 403 && revoked.test(await answer.text().catch(() => ""))));
             throw new Fault(source.hub && kind === "signed_out" ? "hub_signed_out" : kind, Math.max(FRESH_MS, said), said, answer.status);
           }, { ...source.account, ids: source.names }, check);
@@ -435,7 +436,7 @@ export class Limits {
           const { name, ids, ...numbers } = left;
           const clean: Limit = { ...limit, spare: undefined, ...numbers, account: name ?? account.name, plan: left.plan ?? source.plan ?? null, read: Date.now(), problem: null, until: undefined };
           const state = source.resting ? "resting" : null, until = source.resting?.until, at = Date.now();
-          this.#known.set(id, { ...from, limit: state ? { ...clean, problem: state, ...until ? { until } : {} } : clean, last: clean, told: ids ?? from.told, problem: state, until, at, next: at + Math.max(FRESH_MS, quiet), soonest: at + quiet });
+          this.#known.set(id, { ...from, limit: state ? { ...clean, problem: state, ...until ? { until } : {} } : clean, last: clean, told: ids ?? from.told, problem: state, until, at, next: at + Math.max(FRESH_MS, quiet), soonest: at + quiet, ...backoff > 0 ? { backoff: at + backoff } : {} });
           return;
         } catch (error) {
           const fault = error instanceof Fault ? error : new Fault("unreadable");
@@ -447,14 +448,14 @@ export class Limits {
         }
       }
       const at = Date.now();
-      if (hasNone) this.#known.set(id, { ...from, limit: null, last: null, problem: null, at, next: at + Math.max(FRESH_MS, quiet), soonest: at + quiet });
+      if (hasNone) this.#known.set(id, { ...from, limit: null, last: null, problem: null, at, next: at + Math.max(FRESH_MS, quiet), soonest: at + quiet, ...backoff > 0 ? { backoff: at + backoff } : {} });
       else {
         let until: number | undefined;
         if (resting && !isHubOutage(problem) && problem !== "hub_signed_out" && problem !== "signed_out") { problem = "resting"; until = resting.until; }
         else if (problem === "slow_down") until = at + Math.max(wait, quiet);
         const last: Limit = problem === "signed_out" && renew ? { ...limit, renew } : limit;
         const shown = await standIn(sources, { ...last, ...until ? { until } : {} }, problem!, before?.limit);
-        this.#known.set(id, { ...from, limit: shown, last, problem, until, at, next: at + wait, soonest: at + quiet });
+        this.#known.set(id, { ...from, limit: shown, last, problem, until, at, next: at + wait, soonest: at + quiet, ...backoff > 0 ? { backoff: at + backoff } : {} });
       }
     }));
     this.#save(dropped);

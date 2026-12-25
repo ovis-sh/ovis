@@ -845,3 +845,23 @@ there("restores the local sign-in target on the cached signed-out path after a r
   expect(asked).toEqual([]);
   expect(restarted.now()[0]!.renew).toBe("claude:one");
 });
+
+there("persists an empty 429 whose maker-requested Retry-After is 30 seconds or less, but not an empty 500", async () => {
+  for (const name of [".claude", ".claude.json", ".codex", ".codex-b", ".herdr", "ovis/cliproxy.json", "ovis/cliproxy-hidden.json"]) rmSync(join(home, name), { recursive: true, force: true });
+  await claude(".claude", "one", "one@example.com", "key-one", Date.now() + 48 * HOUR);
+  maker.mockImplementation((async (url: string) => { asked.push(url); return answers(url); }) as typeof fetch);
+  answers = () => new Response("", { status: 429, headers: { "retry-after": "20" } });
+  expect(await read(new Limits(state, () => new Set()))).toEqual(["claude|one@example.com|, slow_down"]);
+  asked = [];
+  later = 5_000;
+  expect(await read(new Limits(state, () => new Set()))).toEqual(["claude|one@example.com|, slow_down"]);
+  expect(asked).toEqual([]);
+  // an empty 500 without Retry-After is still not persisted
+  rmSync(join(state, "next-limits.json"), { force: true });
+  answers = () => new Response("", { status: 500 });
+  expect(await read(new Limits(state, () => new Set()))).toEqual(["claude|one@example.com|, down"]);
+  asked = [];
+  later = 10_000;
+  expect(await read(new Limits(state, () => new Set()))).toEqual(["claude|one@example.com|, down"]);
+  expect(asked).toHaveLength(1);
+});
