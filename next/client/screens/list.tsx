@@ -146,9 +146,9 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: 
         {plus}
         {folds}
       </div>
-      <div className="flex flex-none gap-1 px-2 pb-2" role="group" aria-label={t.workOrCollie}>
+      {collies.length > 0 && <div className="flex flex-none gap-1 px-2 pb-2" role="group" aria-label={t.workOrCollie}>
         {(["work", "collie"] as const).map((which) => <button key={which} type="button" className={`rounded-md px-3 py-1.5 text-xs touch:min-h-9 touch:text-sm ${kind === which ? "bg-row text-strong" : "text-dim hover:bg-row-hover"}`} aria-pressed={kind === which} onClick={() => setKind(which)}>{which === "work" ? t.work : t.collie}</button>)}
-      </div>
+      </div>}
       {kind === "collie" && <div className="min-h-0 flex-1 overflow-auto px-2 pb-2">
         {collies.length === 0 && <p className="p-2 text-dim">{t.collieUnavailable}</p>}
         {collies.map(({ pc, collie }) => <a key={pc.address} href={`${HOME}${pc.address}/collie`} className={`${ROW} ${OPENS} min-h-14 touch:min-h-16`}>

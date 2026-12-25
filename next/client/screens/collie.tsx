@@ -1,6 +1,6 @@
 import { Send, Square } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Chat, entriesIn, type Entry, type Question } from "../../protocol/v1.ts";
+import { Chat, entriesIn, type Entry, type Pane, type Question } from "../../protocol/v1.ts";
 import type { ScreenProps } from "../main.tsx";
 import { collieOf, isOn } from "../pcs.ts";
 import { fetch } from "../way.ts";
@@ -11,6 +11,7 @@ const wordsOf = (entry: Entry): string | null => entry.type === "user" || entry.
 /** The first Collie chat. It deliberately uses a small client surface while the normal chat remains lazy. */
 export function CollieScreen({ pcs, at }: ScreenProps) {
   const pc = pcs.find((one) => one.address === at["pc"]), collie = pc && collieOf(pc), pane = collie?.pane;
+  const state = pane === null || pane === undefined ? undefined : pc?.entities.get(`pane:${pane}`) as Pane | undefined;
   const [chat, setChat] = useState<Chat | null>(null), [draft, setDraft] = useState(""), [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false);
   const [question, setQuestion] = useState<Question | null>(null);
   const address = at["pc"] ?? "";
@@ -48,6 +49,10 @@ export function CollieScreen({ pcs, at }: ScreenProps) {
     if (!endpoint || !question) return;
     await fetch(`${endpoint}/answer`, { method: "POST", body: JSON.stringify({ request: crypto.randomUUID(), question: question.id, options: [option], text: null }) });
   };
+  const stop = async (): Promise<void> => {
+    if (!endpoint) return;
+    await fetch(`${endpoint}/stop`, { method: "POST", body: JSON.stringify({ request: crypto.randomUUID() }) });
+  };
   if (!pc || !collie) return <main className="flex h-full items-center justify-center p-8 text-dim">{t.collieUnavailable}</main>;
   return <main className="flex h-full min-h-0 flex-col bg-panel" aria-label={t.collieName}>
     <header className="flex flex-none items-center border-b border-hair px-safe-4 py-3"><div><h1 className="font-semibold text-strong">{t.collieName}</h1><p className="text-xs text-dim">{collie.away ? t.collieAway : t.collieGreeting}</p></div></header>
@@ -59,6 +64,7 @@ export function CollieScreen({ pcs, at }: ScreenProps) {
     </div>
     <form className="flex flex-none gap-2 border-t border-hair p-3" onSubmit={(event) => { event.preventDefault(); void send(); }}>
       <textarea className="min-h-11 min-w-0 flex-1 resize-none rounded-md bg-row-hover p-2 outline-accent" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={t.colliePlaceholder} aria-label={t.colliePlaceholder} disabled={!isOn(pc)} />
+      {state?.status === "working" && <button type="button" className="grid size-11 flex-none place-items-center rounded-md bg-row text-text" onClick={() => void stop()} aria-label={t.collieStop}><Square size={16} /></button>}
       <button type="submit" className="grid size-11 flex-none place-items-center rounded-md bg-accent text-white disabled:opacity-40" disabled={!draft.trim() || busy || !isOn(pc)} aria-label={t.send}>{busy ? <Square size={16} /> : <Send size={16} />}</button>
     </form>
   </main>;

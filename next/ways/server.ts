@@ -17,6 +17,8 @@ export class ScriptedPc {
   readonly entities = new Map<string, Entity>();
   /** By pane, the conversation, oldest first. */
   readonly chats = new Map<string, Entry[]>();
+  /** Whether the scripted PC exposes the Collie route for a browser way. */
+  collie = false;
   readonly details = new Map<string, Detail>();
   readonly #terminals = new Map<string, ScriptedTerminal>();
   commands: Commands["commands"] = [];
@@ -304,6 +306,17 @@ export class ScriptedPc {
     if (path === "/v1/here" && request.method === "POST" && this.hereFails > 0) { this.hereFails -= 1; return new Response(null, { status: 503 }); }
     if (path === "/v1/notices") return Response.json(this.notices satisfies Notices);
     if (path === "/v1/alerts") return this.alertsFail ? new Response(null, { status: 503 }) : request.method === "GET" ? Response.json({ key: "", ...this.refusedAlert !== null && query.get("endpoint") === this.refusedAlert && { refused: true } } satisfies AlertKey) : new Response(null, { status: 204 });
+    if (path === "/v1/collie" && request.method === "POST") {
+      if (!this.collie) return Response.json({ error: { code: "invalid", message: "Collie is not available on this PC" } }, { status: 400 });
+      const asked = await request.json() as { request: string; act: string; text?: string };
+      if (asked.act !== "wake") return Response.json({ request: asked.request, result: "delivered" });
+      const now = Date.now(), pane = { kind: "pane" as const, id: "collie", agent: { id: "claude", name: "Claude Code" }, status: "working" as const, title: "콜리", folder: "/home/me/shop", since: now };
+      this.put({ kind: "collie", id: "collie", pane: "collie", with: "claude", away: false }, pane);
+      this.chats.set("collie", [{ type: "user", id: "collie-user", at: now, text: asked.text ?? "", files: [] }]);
+      setTimeout(() => { this.say("collie", { type: "text", id: "collie-answer", at: Date.now(), text: "말씀하신 내용을 확인했어요. 다음 단계도 함께 진행할게요." }); this.change("collie", { status: "idle" }); }, 250);
+      setTimeout(() => this.put({ kind: "question", id: "collie-q1", pane: "collie", asked: Date.now(), text: "계속 진행할까요?", about: null, options: [{ id: "yes", label: "네", detail: null }, { id: "no", label: "아니요", detail: null }], many: false, write: false }), 700);
+      return Response.json({ request: asked.request, result: "delivered" });
+    }
     if (path === "/v1/late") { this.late.push(Late.parse(await request.json())); return new Response(null, { status: 204 }); }
     if (path === "/v1/pin") {
       const { pin, on, before } = PinChange.parse(await request.json()), now = this.entities.get("pc") as Pc, are = (a: Pin, b: Pin): boolean => a.pc === b.pc && a.kind === b.kind && a.id === b.id, others = now.pins!.filter((one) => !are(one, pin)), at = before ? others.findIndex((one) => are(one, before)) : others.length;
