@@ -53,6 +53,27 @@ it("follows the stream, keeps what it knows through a lost connection, and is to
   await until((view) => view.connection === "signed_out");
 });
 
+it("shows no more of what was closed here once the PC says it is done, and shows it again where the PC goes on telling of it", async () => {
+  let say!: (text: string) => void;
+  server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response(new ReadableStream({ start(controller) { say = (text) => controller.enqueue(new TextEncoder().encode(text)); say(":\n\n"); } })) });
+  const until = opened(server.url.origin, 10), address = server.url.origin, both = { split: "right" as const, share: 0.5, first: { pane: "p" }, second: { pane: "q" } };
+  while (say === undefined) await Bun.sleep(1);
+  const home = { kind: "workspace" as const, id: "w", name: "shop", panes: ["p", "q", "r"], tabs: ["t", "u"] }, tab = { kind: "tab" as const, id: "t", name: null, shape: both, alone: "q" }, other = { ...tab, id: "u", shape: { pane: "r" }, alone: null };
+  const now = (view: PcView): readonly unknown[] => [[...view.entities.keys()].filter((key) => /^(?:pane|tab)/.test(key)), view.entities.get("workspace:w"), view.entities.get("tab:t")];
+  say(line({ type: "all", entities: [pc, home, tab, other, pane, { ...pane, id: "q" }, { ...pane, id: "r" }] }));
+  await until(({ entities }) => entities.size === 7);
+  connection!.drop(address, ["pane:q", "tab:u", "pane:r"]);
+  const less: readonly unknown[] = [["tab:t", "pane:p"], { ...home, panes: ["p"], tabs: ["t"] }, { ...tab, shape: { pane: "p" }, alone: null }];
+  expect(now(await until(() => true))).toEqual(less);
+  // a word of something else does not bring it back
+  say(line({ type: "change", put: [{ ...pane, title: "new" }, { ...pane, id: "q", title: "still there" }], gone: [] }));
+  const later = await until(({ entities }) => (entities.get("pane:p") as Pane).title === "new");
+  expect(now(later)[0]).toEqual(less[0]);
+  // once it is gone there too, the next one of that name is another
+  say(line({ type: "change", put: [], gone: ["pane:q"] }) + line({ type: "change", put: [{ ...pane, id: "q" }], gone: [] }));
+  await until(({ entities }) => entities.has("pane:q"));
+}, 1_000);
+
 it("tries again at once after a cut, however short the stream was, but not twice in a row", async () => {
   const asked: number[] = [], retryMs = 1_000;
   server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => { asked.push(performance.now()); return new Response(line({ type: "all", entities: [pc] })); } });

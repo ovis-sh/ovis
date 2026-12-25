@@ -1,3 +1,5 @@
+import type { Cuts } from "../../protocol/v1.ts";
+
 export const words = {
   connection: { connecting: "Connecting…", live: "Connected", lost: "No connection", signed_out: "No connection", off: "No connection", update: "Update Ovis there to see it here", refused: "Does not let this PC in any more" }, tooOld: "The Ovis there is too old for it. Update it first.",
   host: "Host", ways: { address: "Address" } as Readonly<Record<string, string>>, updateOvis: "Update Ovis", updatesOvis: "Updating Ovis there…",
@@ -13,7 +15,7 @@ export const words = {
   orders: { state: "Priority", workspace: "Grouped by workspace", waiting: "Waiting first", activity: "Activity", name: "Name" },
   gone: "This terminal is not open any more.", pick: "Pick an agent on the left.", noneOpen: "Nothing is open on this PC.", toLast: "Open the last one",
   more: "More", chosen: "Chosen", nextWaiting: "Open the next one that waits", toFace: { terminal: "Switch to the terminal", chat: "Switch to the chat" }, copyLink: "Copy link", openInOld: "Open in the old Ovis", toEarlier: "Back to the earlier screens",
-  pulls: (n: number, state: string) => `${n} pull requests, first: ${state}`, pullState: { failing: "Checks fail", changes: "Changes requested", pending: "Checks are running", open: "Open", draft: "Draft", merged: "Merged", closed: "Closed" },
+  pulls: (n: number, state: string) => `${n} pull requests, first: ${state}`, pullState: { failing: "Checks fail", changes: "Changes requested", pending: "Checks are running", open: "Open", draft: "Draft", other: "State not known", merged: "Merged", closed: "Closed" },
   needYou: (n: number) => n === 1 ? "1 needs you" : `${n} need you`,
   // an answer
   sending: "Sending…", answerGone: "Too late: the question was gone. Nothing was typed.", dismiss: "Dismiss",
@@ -41,5 +43,10 @@ export const words = {
   // tabs and splits
   tab: (n: number) => `Tab ${n}`, newTab: "New tab", moreTabs: (n: number) => `${n} more tabs`, renameTab: "Rename tab", closeTab: "Close tab", closePane: "Close pane", renamePane: "Rename pane", splitRight: "Split right", splitDown: "Split down", zoomPane: "Zoom pane", unzoomPane: "Unzoom pane", resizeSplit: "Resize split",
   tabActions: (name: string) => `Actions for ${name}`, paneActions: (name: string) => `Pane actions for ${name}`, notDone: "Not done.", maybeDone: "No answer from the PC. It may have been done all the same.",
-  closesAgent: "Its agent, and every command still running in it, ends with it.", closesWorkspace: (name: string) => `It is the last tab of ${name}: the workspace closes with it, and everything in it ends.`,
+  cuts: {
+    works: "Its agent is working. What it is doing, and every command still running in it, ends with it.", asks: "Its agent waits for your answer, and ends with it.",
+    unknown: "Nobody can say what its agent is doing now. It ends with it, and so does every command still running in it.", goes_on: "Something its agent started still runs, or it is to go on by itself. That ends with it.",
+    not_found_again: "Its conversation is not found among the earlier ones, so nobody can go on with it once this is closed.",
+  } satisfies Record<Cuts, string>,
+  closesWorkspace: (name: string) => `It is the last tab of ${name}: the workspace closes with it, and everything in it ends.`,
 };
