@@ -21,9 +21,9 @@ async function still({ page, pc, open }: Way): Promise<void> {
   await see(page.getByText("Working…"));
   const up = (by: number): Promise<void> => page.locator(".chat .scroller").evaluate((box, by) => { (box as unknown as { scrollBy(x: number, y: number): void }).scrollBy(0, by); }, by);
   const last = page.getByRole("log").getByText("Line 39.");
-  // the row that comes into sight above has its own height only then, and takes nobody back
+  // the row that comes into sight above has its own height only then, and takes nobody back. The browser may round then
   const first = await rest(last);
-  for (let by = 7; by <= 126; by += 7) { await up(-7); await Bun.sleep(60); equal(Math.round((await last.boundingBox())!.y), first + by); }
+  for (let by = 7; by <= 126; by += 7) { await up(-7); await Bun.sleep(60); const off = (await last.boundingBox())!.y - first - by; ok(Math.abs(off) <= 2, `${by} px up, and ${off} px more`); }
   await up(10_000);
   const looks = async (what: Locator, change: () => Promise<void>): Promise<number> => {
     const before = await rest(what);
@@ -3642,7 +3642,7 @@ export const WAYS: Ways = {
     pc.details.set("e10", { given: { file_path: "src/a.ts" }, answer: said(15) });
     pc.details.set("e11", { given: { file_path: "src/b.ts" }, answer: said(40) });
     await open();
-    const log = page.getByRole("log"), work = log.getByRole("button", { name: /2 files read · 1 command/ }), end = (): Promise<number> => log.evaluate((log) => Math.round(Math.abs(log.scrollTop)));
+    const log = page.getByRole("log"), work = log.getByRole("button", { name: /2 files read · 1 command/ }), end = (): Promise<number> => leftBelow(log);
     await see(page.getByText("Nothing else is left."));
     const top = async (of: Locator): Promise<number> => (await of.boundingBox())!.y;
     /** Presses it, and says by how much it moved at most while the next thirty frames were drawn. */
@@ -3710,7 +3710,7 @@ export const WAYS: Ways = {
       await work.tap();
       await until(async () => await log.getByRole("listitem").count() === steps);
       await drawn();
-      const now = await top(work), line = now - await top(log), left = await log.evaluate((log) => -log.scrollTop), last = (await log.getByRole("listitem").last().boundingBox())!, how = `${steps} and ${lines}: from ${stood} to ${now}, ${line} below the edge, ${left} px left`;
+      const now = await top(work), line = now - await top(log), left = await leftBelow(log), last = (await log.getByRole("listitem").last().boundingBox())!, how = `${steps} and ${lines}: from ${stood} to ${now}, ${line} below the edge, ${left} px left`;
       // the line is still seen
       if (left <= 1) { ok(line >= 0, how); continue; }
       const over = last.y + last.height - await top(button);
@@ -3724,7 +3724,7 @@ export const WAYS: Ways = {
     pc.chats.set("pay", talk(...Array.from({ length: 14 }, (_, i) => ({ type: "text" as const, text: `Before ${i}.` })), { type: "user", text: "Go on" }, { type: "tool", name: "Bash", summary: "Look around" }, { type: "tool", name: "Read", summary: "src/a.ts" }, { type: "text", text: "It is done.\n\nThe file is read.\n\nIt is as it was.\n\nNothing else is left.", ends: true }));
     pc.details.set("e16", { given: { file_path: "src/a.ts" }, answer: "line 1;\nline 2;\nline 3;" });
     await open();
-    const log = page.getByRole("log"), work = log.getByRole("button", { name: /1 file read · 1 command/ }), step = log.getByRole("listitem").getByRole("button", { name: /a\.ts/ }), left = (): Promise<number> => log.evaluate((log) => -log.scrollTop);
+    const log = page.getByRole("log"), work = log.getByRole("button", { name: /1 file read · 1 command/ }), step = log.getByRole("listitem").getByRole("button", { name: /a\.ts/ }), left = (): Promise<number> => leftBelow(log);
     const news = (text: string): void => pc.say("pay", { type: "text", id: text, at: Date.now(), text, ends: true }), atEnd = async (text: string): Promise<void> => until(async () => await inView(page.getByText(text)) && await left() <= 1);
     await rest(work);
     // closed again at once
@@ -3763,7 +3763,7 @@ export const WAYS: Ways = {
     pc.chats.set("pay", talk(...Array.from({ length: 30 }, (_, i) => ({ type: "text" as const, text: `Before ${i}.` })), { type: "user", text: "Go on" }, { type: "tool", name: "Bash", summary: "Look around" }, { type: "tool", name: "Bash", summary: "Wait for it" }, { type: "text", text: "It is done.\n\nNothing is left.", ends: true }));
     pc.details.set("e31", { given: {}, answer: null });
     await open();
-    const log = page.getByRole("log"), step = log.getByRole("listitem").getByRole("button", { name: /Look around/ }), left = (): Promise<number> => log.evaluate((log) => -log.scrollTop);
+    const log = page.getByRole("log"), step = log.getByRole("listitem").getByRole("button", { name: /Look around/ }), left = (): Promise<number> => leftBelow(log);
     await log.getByRole("button", { name: /2 commands/ }).tap();
     const stood = await rest(step);
     ok(await left() <= 1);
@@ -3813,7 +3813,7 @@ export const WAYS: Ways = {
     pc.chats.set("pay", talk(...Array.from({ length: 14 }, (_, i) => ({ type: "text" as const, text: `Before ${i}.` })), { type: "user", text: "Go on" }, { type: "tool", name: "Bash", summary: "Look around" }, { type: "tool", name: "Bash", summary: "Build it" }));
     pc.details.set("e16", { given: { command: "make" }, answer: "begun" });
     await open();
-    const log = page.getByRole("log"), step = log.getByRole("listitem").getByRole("button", { name: /Build it/ }), left = (): Promise<number> => log.evaluate((log) => -log.scrollTop);
+    const log = page.getByRole("log"), step = log.getByRole("listitem").getByRole("button", { name: /Build it/ }), left = (): Promise<number> => leftBelow(log);
     await log.getByRole("button", { name: /2 commands/ }).tap();
     await step.tap();
     await until(() => pc.parts.some((path) => /\/step-/.test(path)));
@@ -3836,13 +3836,13 @@ export const WAYS: Ways = {
       await Bun.sleep(i === 1 ? 100 : 400);
       pc.say("pay", { type: "tool", id: `step${i}`, name: "Bash", summary: `step ${i}`, ok: null, detail: true, at: Date.now() });
       await until(() => inView(page.getByRole("listitem").filter({ hasText: `step ${i}` })));
-      ok(await isAtEnd(log));
+      equal(await leftBelow(log), 0);
     }
     // and what it says right after such a press
     for (const count of [0, 5]) { await works.tap(); await until(async () => await page.getByRole("listitem").count() === count); }
     pc.say("pay", { type: "text", id: "words", at: Date.now(), text: "One is left.\n\nI go on with it." });
     await see(page.getByText("I go on with it."));
-    await until(() => isAtEnd(log));
+    await until(async () => await leftBelow(log) === 0);
   } },
 
   "a question and its answer, opened again, are words and choices": { async walk({ page, pc, open }) {
@@ -4356,7 +4356,7 @@ export const WAYS: Ways = {
     // whoever goes on to the end by the button follows it, with the words still marked
     await page.getByRole("button", { name: "New below" }).click();
     await say(50);
-    deepEqual([await rows(), await page.getByRole("log").evaluate((log) => log.scrollTop) > -1], [marked, true]);
+    deepEqual([await rows(), await leftBelow(page.getByRole("log")) < 1], [marked, true]);
   } },
 
   "an address in code can be pressed, also across its colours, and the code is copied as it is": { async walk({ page, pc, open }) {
@@ -4547,6 +4547,158 @@ export const WAYS: Ways = {
     });
     await page.getByRole("button", { name: "New below" }).tap();
     await until(() => inView(page.getByText("Written 59.")));
+  } },
+
+  "a chat that is scrolled up goes as far as the wheel is turned and no further, whatever comes in above and below meanwhile": { on: "chromium", size: { width: 1100, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    pc.chats.set("pay", talk(...Array.from({ length: 300 }, (_, i) => ({ type: i % 5 ? "text" as const : "user" as const, text: `Line ${i}. ${"More words of it. ".repeat(i * 7 % 60)}` }))));
+    await open();
+    await see(page.getByText("Line 299."));
+    const goes = await watched(page);
+    const rows = (): Promise<number> => page.locator(".row").count(), before = await rows();
+    await page.mouse.move(550, 400);
+    let turned = 0;
+    for (; turned < 12_000; turned += 160) {
+      await page.mouse.wheel(0, -160);
+      if (turned % 800 === 0) pc.writes("pay", "Something is said. ".repeat(turned / 80));
+      await Bun.sleep(10);
+    }
+    await Bun.sleep(300);
+    const went = await goes(), all = went.reduce((sum, one) => sum + one, 0), came = await rows() - before;
+    ok(came >= 50, `${came} rows came`);
+    // the browser rounds each time something comes
+    ok(Math.abs(all - turned) <= 100 && Math.min(...went) >= -2, `turned by ${turned} px, and it went ${all}: ${went.filter((one) => one).join()}`);
+  } },
+
+  "a chat goes up evenly for whoever marks words over its upper edge, though all rows above that get their own height at once": { on: "chromium", size: { width: 1100, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    // most are lower than they are taken for, so there is less to scroll of a sudden
+    pc.chats.set("pay", talk(...Array.from({ length: 300 }, (_, i) => ({ type: i % 5 ? "text" as const : "user" as const, text: `Line ${i}. ${"More words of it. ".repeat(i * 7 % 6)}` }))));
+    await open();
+    const last = page.getByText("Line 299.");
+    await see(last);
+    await rest(last);
+    const { x, y } = (await last.boundingBox())!, goes = await watched(page);
+    await page.mouse.move(x + 60, y + 10);
+    await page.mouse.down();
+    for (const up of [y - 100, y - 300, 5]) { await page.mouse.move(x + 100, up); await Bun.sleep(50); }
+    await Bun.sleep(600);
+    await page.mouse.up();
+    const went = await goes();
+    ok(went.some((one) => one > 0) && Math.max(...went.map(Math.abs)) <= 400, went.filter((one) => one).join());
+  } },
+
+  "whoever is at the end of a chat stays there whatever becomes of its box and of what stands in it, and leaves it as slowly as they like": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(i % 9)}` }))));
+    pc.onMessage = (pane, { text }) => { pc.change(pane, { status: "working", since: Date.now() }); pc.say(pane, { type: "user", id: "asked", at: Date.now(), text, files: [] }); };
+    const fetch = pc.fetch.bind(pc);
+    let isLost = false;
+    pc.fetch = async (request, path, query, behind) => isLost && path.endsWith("/chat") ? new Response(null, { status: 502 }) : fetch(request, path, query, behind);
+    await open();
+    await see(page.getByText("Line 59."));
+    const log = page.getByRole("log");
+    /** What it led to is drawn, and whatever comes of that. */
+    const isAtEnd = async (why: string): Promise<void> => { await Bun.sleep(300); equal(await leftBelow(log), 0, why); };
+    await page.locator("input[type=file]").setInputFiles({ name: "shot.png", mimeType: "image/png", buffer: Buffer.from("12345") });
+    await see(page.getByText("shot.png"));
+    await isAtEnd("a file is chosen");
+    await page.getByRole("button", { name: "Remove shot.png" }).tap();
+    await isAtEnd("and taken out again");
+    // the box for a message is lower again as it is sent, and the chat higher
+    await box(page).fill(Array.from({ length: 8 }, (_, i) => `Wish ${i}`).join("\n"));
+    await isAtEnd("a message of several lines is written");
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    await see(log.getByText("Wish 7"));
+    await isAtEnd("it is sent");
+    pc.writes("pay", Array.from({ length: 30 }, (_, i) => `Answer ${i}.`).join("\n\n"));
+    await until(async () => await log.getByText("Answer 29.").count() === 1);
+    await isAtEnd("it is answered");
+    // an edit takes out the words that it replaces before the new ones are there
+    for (const words of ["One\nTwo\nThree", "Four\nFive\nSix"]) { await box(page).fill(words); await isAtEnd(`three lines are written: ${words}`); }
+    // the last of those that wait says how many they are, a moment after the one before it no longer does. Other parts of the page read where everything stands meanwhile
+    await page.evaluate("new MutationObserver(() => document.body.offsetHeight).observe(document.body, { subtree: true, childList: true, characterData: true })");
+    pc.onMessage = () => {};
+    for (const [words, told] of [["And this", "Waits its turn"], ["And that", "2 messages wait their turn"], ["And more", "3 messages wait their turn"]] as const) {
+      await write(page, words);
+      await see(log.getByText(told));
+      await isAtEnd(`${told}: ${words}`);
+    }
+    const { width, height } = page.viewportSize()!;
+    for (const size of [{ width: height, height: width }, { width, height }]) {
+      await page.setViewportSize(size);
+      await isAtEnd(`the phone is turned to ${size.width}x${size.height}`);
+    }
+    // what is told above all rows
+    const failed = page.getByText("The conversation could not be read.");
+    isLost = true;
+    pc.say("pay", { type: "note", id: "note", at: Date.now(), text: "Something else" });
+    await failed.waitFor({ state: "attached" });
+    await isAtEnd("it could not be read");
+    isLost = false;
+    pc.say("pay", { type: "note", id: "another", at: Date.now(), text: "Something more" });
+    await until(async () => await failed.count() === 0 && await log.getByText("Something more").count() === 1);
+    await isAtEnd("it is read again");
+    // by a pixel for each frame or two, after a key that changes nothing
+    await box(page).press("Backspace");
+    for (let i = 0; i < 40; i++) { await log.evaluate((box) => { box.scrollTop -= 1; }); await Bun.sleep(20); }
+    const left = await leftBelow(log);
+    ok(left >= 30, `${left} px left below`);
+    await page.locator("input[type=file]").setInputFiles({ name: "shot.png", mimeType: "image/png", buffer: Buffer.from("12345") });
+    await see(page.getByText("shot.png"));
+    await Bun.sleep(300);
+    ok(Math.abs(await leftBelow(log) - left) <= 2, "nor does a file take them along");
+    const line = log.getByText("Answer 25."), at = await rest(line);
+    pc.writes("pay", Array.from({ length: 60 }, (_, i) => `Answer ${i}.`).join("\n\n"));
+    await until(async () => await log.getByText("Answer 59.").count() === 1);
+    ok(Math.abs(await rest(line) - at) <= 2, "whoever went up that slowly is not taken along");
+    isLost = true;
+    pc.say("pay", { type: "note", id: "last", at: Date.now(), text: "The last" });
+    await failed.waitFor({ state: "attached" });
+    ok(Math.abs(await rest(line) - at) <= 2, "nor by what is told above all rows");
+  } },
+
+  "a short chat that was left at its very beginning is followed again once all of it is seen": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 12 }, (_, i) => ({ type: "text" as const, text: `Line ${i}.` }))));
+    const { width, height } = page.viewportSize()!, log = page.getByRole("log");
+    // as with the keyboard
+    await page.setViewportSize({ width, height: height / 2 });
+    await open();
+    await see(page.getByText("Line 11."));
+    await log.evaluate((box) => { box.scrollTop -= box.scrollHeight; });
+    await see(page.getByRole("button", { name: "To the newest" }));
+    await page.reload();
+    await see(page.getByText("Line 0."));
+    ok(await leftBelow(log) > 100, "it is found where it was left");
+    await page.setViewportSize({ width, height });
+    await gone(page.getByRole("button", { name: "To the newest" }));
+    pc.writes("pay", Array.from({ length: 60 }, (_, i) => `Answer ${i}.`).join("\n\n"));
+    await until(async () => await log.getByText("Answer 59.").count() === 1);
+    await Bun.sleep(300);
+    equal(await leftBelow(log), 0);
+  } },
+
+  "what is read stays where it is as the work before it goes on further up than the page that was here": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.page = 60;
+    pc.chats.set("pay", talk(...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Before ${i}.` })), ...Array.from({ length: 40 }, (_, i) => ({ type: "tool" as const, name: "Bash", summary: `Step ${i}` })), ...Array.from({ length: 40 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(i % 9)}` }))));
+    const fetch = pc.fetch.bind(pc), work = page.getByRole("log").getByRole("button", { name: /20 commands/ }), line = page.getByText("Line 2.");
+    // one line of a turn that is over, and a row of its own while the agent is at it
+    for (const status of ["idle", "working"] as const) {
+      const { promise: comes, resolve: come } = Promise.withResolvers<void>();
+      pc.fetch = async (request, path, query, behind) => { if (query.has("before")) await comes; return fetch(request, path, query, behind); };
+      pc.change("pay", { status });
+      await open();
+      await see(page.getByText("Line 39."));
+      // the work is the first row on the screen
+      await work.evaluate((element) => { element.scrollIntoView({ block: "start" }); });
+      const at = await rest(line);
+      come();
+      await page.getByText("Before 59.").waitFor({ state: "attached" });
+      ok(Math.abs(await rest(line) - at) <= 2, `${status}: from ${at} to ${await rest(line)}`);
+    }
   } },
 
   "nobody's words move when a turn ends, and who goes up a little is not taken along": { walk: still },
@@ -8609,7 +8761,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.chats.set("pay", talk(...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Before ${i}.` }))));
     const at = (pane: string): Promise<void> => page.waitForURL((url) => url.pathname.replace(/\/terminal$/, "") === `/next/pane/${pane}`), press = (key: string): Promise<void> => page.keyboard.press(`Control+Shift+${key}`);
     await open("/next/pane/pay");
-    const part = page.getByRole("region", { name: "결제 중복 막기", exact: true }), mine = part.getByRole("combobox"), log = part.getByRole("log"), from = (): Promise<number> => log.evaluate((log) => Math.round(-log.scrollTop));
+    const part = page.getByRole("region", { name: "결제 중복 막기", exact: true }), mine = part.getByRole("combobox"), log = part.getByRole("log"), from = (): Promise<number> => leftBelow(log);
     await see(log.getByText("Before 59."));
     await until(async () => { await press("KeyE"); return await mine.evaluate((box) => box === box.ownerDocument.activeElement); });
     await page.keyboard.type("two words");
@@ -8622,7 +8774,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const once = await from();
     await press("PageUp");
     await until(async () => await from() > once);
-    await until(async () => { await press("PageDown"); return await isAtEnd(log); });
+    await until(async () => { await press("PageDown"); return await from() === 0; });
     await mine.fill("");
     await press("BracketRight");
     await at("retry");
@@ -8887,9 +9039,6 @@ async function written(page: Page): Promise<void> {
   await Bun.sleep(1_200);
 }
 
-/** The end of a chat, which in WebKit can be a pixel further on than nought. */
-const isAtEnd = (log: Locator): Promise<boolean> => log.evaluate((log) => Math.round(log.scrollTop) >= 0);
-
 /** Where a line is once it stays: the rows around it are drawn as they come into view, which may take a slow machine a while. */
 async function rest(line: Locator): Promise<number> {
   const top = async (): Promise<number> => Math.round((await line.boundingBox())!.y);
@@ -8947,6 +9096,24 @@ async function listens(page: Page): Promise<() => Promise<string[]>> {
   return async () => (await page.evaluate("heard.splice(0)") as string[]).filter(Boolean);
 }
 
+/** Asked later, by how much what stood in the middle of a chat went down from each frame to the next since. */
+async function watched(page: Page): Promise<() => Promise<number[]>> {
+  await page.evaluate(() => {
+    const box = document.querySelector(".scroller")!, went: number[] = (window as unknown as { went: number[] }).went = [], middle = box.getBoundingClientRect().top + box.clientHeight / 2;
+    let row: Element | undefined, top = 0;
+    const look = (): void => {
+      if (row?.isConnected) went.push(row.getBoundingClientRect().top - top);
+      row = Array.from(box.querySelectorAll(".row")).find((row) => row.getBoundingClientRect().bottom > middle);
+      top = row?.getBoundingClientRect().top ?? 0;
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  return () => page.evaluate(() => (window as unknown as { went: number[] }).went.map(Math.round));
+}
+
+/** How much of a chat is left below what is seen: its box hangs on its end, but in Chrome. In WebKit it can stand a pixel further on than that. */
+const leftBelow = (log: Locator): Promise<number> => log.evaluate((box) => Math.max(0, Math.round(getComputedStyle(box).flexDirection === "column-reverse" ? -box.scrollTop : box.scrollHeight - box.clientHeight - box.scrollTop)));
 /** Scrolls there as the page itself can: Playwright's own way does nothing in WebKit's `column-reverse`. */
 export const show = (what: Locator): Promise<void> => what.evaluate((element) => { element.scrollIntoView({ block: "center" }); });
 

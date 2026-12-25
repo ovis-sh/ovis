@@ -138,8 +138,12 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
   // grows with its words where the browser does not do so by itself
   useLayoutEffect(() => {
     if (CSS.supports("field-sizing", "content")) return;
-    box.current!.style.height = "auto";
-    box.current!.style.height = `${box.current!.scrollHeight}px`;
+    const field = box.current!, form = field.form!;
+    // what stands around it keeps its room meanwhile: a chat that is higher for a moment is taken off its end
+    form.style.height = `${form.offsetHeight}px`;
+    field.style.height = "auto";
+    field.style.height = `${field.scrollHeight}px`;
+    form.style.height = "";
   }, [draft.text, given]);
 
   const write = (text: string, files = drafts.of(draftKey).files): void => { setMarked(0); setMoved(false); setClosed(""); setRefused(null); if (model.trouble) model.look(null); drafts.write(draftKey, { text, files, to: !text.trim() ? undefined : draft.text.trim() ? draft.to : asked?.question.id }); };
