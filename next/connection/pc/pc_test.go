@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -355,15 +354,14 @@ func TestADeadLineIsMadeAnewAndADirectPhoneStays(t *testing.T) {
 			t.Fatal("no direct way")
 		}
 	}
-	var gap atomic.Int64 // the longest silence of the stream, in ms; -1 once it has ended
+	ticks := make(chan time.Time, 10000)
 	go func() {
+		defer close(ticks)
 		for b := make([]byte, 100); ; {
-			before := time.Now()
 			if _, err := stream.Read(b); err != nil {
-				gap.Store(-1)
 				return
 			}
-			gap.Store(max(gap.Load(), time.Since(before).Milliseconds()))
+			ticks <- time.Now()
 		}
 	}()
 	r.Forget()
@@ -377,9 +375,16 @@ func TestADeadLineIsMadeAnewAndADirectPhoneStays(t *testing.T) {
 		}
 	}
 	t.Logf("reached again after %s", time.Since(began).Round(100*time.Millisecond))
-	time.Sleep(time.Second)
-	if g := gap.Load(); g < 0 || g > 2000 {
-		t.Errorf("the phone with a direct way was silent for %d ms", g)
+	for last, until := began, time.Now().Add(time.Second); last.Before(until); {
+		select {
+		case tick, ok := <-ticks:
+			if !ok || tick.Sub(last) > 2*time.Second {
+				t.Fatalf("the phone with a direct way heard nothing for %s, or was cut (%t)", tick.Sub(last), !ok)
+			}
+			last = tick
+		case <-time.After(2 * time.Second):
+			t.Fatal("the phone with a direct way hears nothing any more")
+		}
 	}
 }
 

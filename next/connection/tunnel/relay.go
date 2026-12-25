@@ -40,7 +40,7 @@ func relayAt(ctx context.Context, name string) (*tailcfg.DERPRegion, string, err
 		return nil, "", fmt.Errorf("not a relay: %q", name)
 	}
 	node := &tailcfg.DERPNode{Name: "1a", RegionID: 1, HostName: u.Hostname(), CertName: u.Query().Get("cert")}
-	for text, port := range map[string]*int{u.Port(): &node.DERPPort, u.Query().Get("stun"): &node.STUNPort} {
+	for port, text := range map[*int]string{&node.DERPPort: u.Port(), &node.STUNPort: u.Query().Get("stun")} {
 		if text == "" {
 			continue
 		}
