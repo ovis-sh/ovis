@@ -231,7 +231,7 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens a wor
     await until(() => runtime.history(beside, 50), (text) => /^140$/m.test(text));
     expect((await runtime.read()).tabs.map(({ name }) => name)).toContain("Counter");
     // the file that makes one ask may lie in a folder with a space
-    const asks = (await begin(runtime, { do: "new_tab", workspace: made.id, start: { agent: "claude" } }, new Turns(), stays, () => ["length", "it's here", "+"]))!;
+    const asks = (await begin(runtime, { do: "new_tab", workspace: made.id, start: { agent: "claude" } }, new Turns(), stays, () => ["(", "it's here", ":", ".*", ")", "+"]))!;
     await until(() => runtime.history(asks, 50), (text) => /^49$/m.test(text));
     // the first message comes as it was written, whatever a shell would read in it, and only to a new conversation
     const place = join(root, "it's first"), went: boolean[] = [], tells = { place, went: (_: string, told: boolean) => { went.push(told); } }, text = `-it's "here" $HOME \`ls\` !! 한글\n  second; line \\ *`;
