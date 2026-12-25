@@ -122,7 +122,7 @@ export class Talk {
         const since = performance.now(), told = await this.chats.calls(pane), look = await this.#look(pane);
         if (!look?.agent?.readsNow) return { result: "refused", why: "no_agent" };
         if (look.question) return { result: "refused", why: "question" };
-        // it has read them, or does by itself and soon, as an answer is being written
+        // it has read them, or writes an answer, which the keys would cut off. The chat shows whether they wait on after that
         if (told && !(told.waits && told.calls.length)) return { result: "delivered" };
         // later than that the hint may be of a command that an answer still being written has called
         const names = told?.calls ?? [], keys = performance.now() - since < HINT_MS && look.agent.readsNow(look.screen, names);
@@ -489,7 +489,7 @@ export class Talk {
       // two Esc that come together are one key to a program that waits for the rest of one, as OpenCode does for 20 ms
       if (at > 0) await Bun.sleep(KEY_MS);
       access?.throwIfAborted();
-      await this.runtime.type(pane, { key });
+      await this.runtime.type(pane, { key }, access);
     }
   }
 

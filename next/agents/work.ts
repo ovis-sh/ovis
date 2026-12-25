@@ -65,7 +65,8 @@ export class Work {
       this.begins = true;
       // a call that a message follows was given up
       this.#calls.clear();
-      if (item.type === "user" && !this.#read(item.text)) this.#queue = [];
+      // what waited in a program that has ended is lost, or it would have come first
+      if (item.type === "user" && !this.#read(item.text)) { this.#queue = []; this.#waiting = 0; }
     // a command that waited for the end of a turn begins none
     } else if (item.type === "user" && /^(?:\/|! )/.test(item.text)) this.#read(item.text);
   }

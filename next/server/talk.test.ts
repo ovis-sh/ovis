@@ -12,11 +12,13 @@ import { madeOf, Talk } from "./talk.ts";
 import { Turns } from "./turns.ts";
 
 /** A pane whose agent shows and is, after so many keys and pastes, what these say; `typed` keeps them. */
+/** No process has it: what one was given would tell where its records are. */
+const NOBODY = 2 ** 30;
 function pane(agent: string, screen: (typed: number) => string, state: (typed: number) => Partial<State> = () => ({}), history?: (typed: number) => string, takes = { key: 0, look: 0 }) {
   const typed: Input[] = [], written: string[] = [];
   const none = (): never => { throw new Error("Nobody asks for this"); };
   const runtime: Runtime = {
-    kind: "herdr", read: none, history: history ? async () => history(typed.length) : none, running: history ? async () => ({ folder: "/none", processes: [{ pid: 1, argv: [agent] }], session: null }) : none, open: none, change: none, watched: none, seen: none, screen: async () => { const shown = screen(typed.length); await Bun.sleep(takes.look); return shown; },
+    kind: "herdr", read: none, history: history ? async () => history(typed.length) : none, running: history ? async () => ({ folder: "/none", processes: [{ pid: NOBODY, argv: [agent] }], session: null }) : none, open: none, change: none, watched: none, seen: none, screen: async () => { const shown = screen(typed.length); await Bun.sleep(takes.look); return shown; },
     state: async () => ({ agent, status: "idle", mark: "1", since: null, ...state(typed.length) }), type: async (_, input) => { await Bun.sleep(takes.key); typed.push(input); },
   };
   const chats = new Chats(runtime), questions = new Questions(runtime, chats), talk = new Talk(runtime, questions, chats, new Receipts(null), new Turns(), (pane) => { written.push(pane); });
@@ -238,6 +240,14 @@ it("lets Claude read what waits while a command runs, and presses nothing where 
     let looks = 0;
     const slow = pane("claude", () => { if (looks++ === 0) put(said, waits, runs("1"), { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "1", content: "ok" }] } }); return recorded("runs"); }, () => ({ status: "working" }), () => Bun.stripANSI(recorded("runs")), { key: 0, look: 2_100 });
     expect([(await slow.talk.now("p", { request: crypto.randomUUID() })).result, slow.typed]).toEqual(["delivered", []]);
+    // somebody begins to write in the terminal once its record was read
+    put(said, runs("1"), waits);
+    let read = false;
+    const writes = pane("claude", () => recorded(read ? "runs-draft" : "runs"), () => ({ status: "working" }), () => { read = true; return Bun.stripANSI(recorded("runs")); });
+    expect([await writes.talk.now("p", { request: crypto.randomUUID() }), writes.typed]).toEqual([expect.objectContaining({ why: "draft" }), []]);
+    // who asked may not any more
+    const { talk, typed } = pane("claude", () => recorded("runs"), () => ({ status: "working" }), () => Bun.stripANSI(recorded("runs")));
+    expect([await talk.now("p", { request: crypto.randomUUID() }, AbortSignal.abort()), typed]).toEqual([expect.objectContaining({ why: "failed" }), []]);
     // a command that has just begun
     put(said, waits, runs("1"));
     looks = 0;

@@ -218,4 +218,7 @@ it("knows which of a person's words Claude has not read yet, and which tools hav
   expect(await left(typed("go"), queued("/unknown words"), ...peers.map((words) => queued(words)), queued("wait"))).toEqual(["/unknown words", "wait"]);
   expect(await left(...peers.map(() => taken), out("wait"))).toEqual(["/unknown words"]);
   expect(await left(taken)).toEqual([]);
+  // what waited in a program that has ended counts no more; and what is nobody's words counts too
+  expect(await left(queued("lost"), typed("hello"), queued("<local-command-stdout>ok</local-command-stdout>"), queued("/unknown"), queued("two"), taken)).toEqual(["/unknown", "two"]);
+  expect(await left(out("two"), taken)).toEqual([]);
 });

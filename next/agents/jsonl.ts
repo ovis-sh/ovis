@@ -241,6 +241,7 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
   const entries: Entry[] = [], shown: string[] = [], opened: NonNullable<Stretch["opened"]> = [];
   const open = new Map<string, { entry: Tool; line: number; opens: boolean; hands: string | undefined }>();
   let ran: { at: number } | null = null, runs: Runs | undefined;
+  const waits: string[] = [], leaves = (text: string): void => { const at = waits.indexOf(text); if (at >= 0) waits.splice(at, 1); };
   const edits = new Edits(earlier?.whole ?? false);
   for (const item of earlier?.told ?? []) edits.take(item);
   for (const line of lines) {
@@ -250,11 +251,7 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
       const id = `${line.at}.${index}`, changed = edits.take(item);
       if (earlier && changed) entries.push({ type: "files", id: `${line.at}.${index}f`, at: entries.at(-1)?.at ?? null, ...changed });
       if (item.type === "over" && words) words.ends = true;
-      if (item.type === "queued" && item.text) {
-        // what waits stands on the screen before it is said here
-        const lines = item.text.split("\n"), at = shown.lastIndexOf(lines[0]!);
-        if (!item.out) shown.push(...lines); else if (at >= 0) shown.splice(at, lines.length);
-      }
+      if (item.type === "queued" && item.text) if (item.out) leaves(item.text); else waits.push(item.text);
       if (item.type === "over" || item.type === "edited" || item.type === "ended" || item.type === "wakes" || item.type === "queued" || item.type === "began" || item.type === "plan" || item.type === "step") continue;
       // its place is there before its words are
       if (item.type === "text" && !item.text.trim() && !item.pictures) continue;
@@ -285,12 +282,13 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
         ran = entry.type === "user" && entry.text.startsWith("!") && isOpening(entry.text) ? line : null;
         if (entry.type === "user" || entry.type === "text") shown.push(...entry.text.split("\n"));
         // a call that a message follows was given up
-        if (entry.type === "user") open.clear();
+        if (entry.type === "user") { open.clear(); leaves(entry.text); }
       }
     }
   }
   const waiting = Math.min(end, ran?.at ?? end, ...[...open.values()].map(({ line }) => line));
-  return { entries, shown: shown.filter(Boolean), before, after: String(waiting), ...runs && { runs }, ...opened.length > 0 && { opened } };
+  // what waits stands lowest on the screen before it is said here. Few lines of it, as its agent may have ended with it since
+  return { entries, shown: [...shown, ...waits.slice(-3).map((text) => text.split("\n")[0]!)].filter(Boolean), before, after: String(waiting), ...runs && { runs }, ...opened.length > 0 && { opened } };
 }
 
 /** How far a record was followed, how large it was then, and what it told: `far` where all of it was read, or as much of its end as somebody looks through. */

@@ -323,8 +323,9 @@ export type Piece = z.infer<typeof Piece>;
 export const Stop = z.object({ request });
 export type Stop = z.infer<typeof Stop>;
 /**
- * POST /v1/panes/:pane/now lets the agent read at once the messages that wait for it. `delivered` also where that is not
- * to be had any more, and it reads them by itself soon: then nothing was typed.
+ * POST /v1/panes/:pane/now lets the agent read at once the messages that wait for it. `delivered` also where it has read
+ * them by then, or writes an answer, after which it does: then nothing was typed. `failed`: it does something from which it
+ * cannot be taken.
  */
 export const Now = Stop;
 
