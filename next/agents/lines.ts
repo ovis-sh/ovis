@@ -1,60 +1,108 @@
 import { hunksOf } from "../protocol/patch.ts";
 import type { Json } from "./jsonl.ts";
 
-/** What a file is made of after some edits, from its first line on: so many lines from before them, so many new ones, and so on; and how many from before are gone. */
-export interface Lines { runs: { n: number; old: boolean }[]; gone: number }
+/** One line of a file: its words or, while nobody has told those, which one it was before. */
+type Line = string | number;
+export interface Counted { added: number; removed: number }
 
-export const newIn = ({ runs }: Lines): number => runs.reduce((sum, { n, old }) => old ? sum : sum + n, 0);
-const linesIn = (all: string): number => all.split("\n").length - (all === "" || all.endsWith("\n") ? 1 : 0);
+/** So many lines between the first change and the last are told apart in 25 ms. */
+const MOST = 10_000;
+/** No file of which a patch is worth its count is longer than this. */
+const LONGEST = 1_000_000;
 
-/** How many runs make up the first `lines` lines, where the one that goes beyond them is cut in two. -1 where there are not so many lines. */
-function cut(runs: Lines["runs"], lines: number): number {
-  for (let i = 0; ; i++) {
-    const run = runs[i];
-    if (lines === 0) return i;
-    if (!run || !(lines > 0)) return -1;
-    if (run.n > lines) runs.splice(i, 1, { ...run, n: lines }, { ...run, n: run.n - lines });
-    lines -= runs[i]!.n;
+/** In its patches Claude Code writes a tab at the beginning of a line as two spaces. */
+const plain = (line: string): string => line.replace(/\r$/, "").replace(/^\t+/, (tabs) => "  ".repeat(tabs.length));
+const linesIn = (all: string): string[] => all === "" ? [] : all.replace(/\n$/, "").split("\n").map(plain);
+
+/** The parts of a patch, in Git's words or as Claude Code keeps them: from which line on, as the file is after it, and its lines. */
+const partsOf = (patch: unknown): { from: number; lines: { sign?: string | undefined; text: string }[] }[] => typeof patch === "string" ? hunksOf(patch)
+  : (patch as Json[]).map(({ newStart, lines }) => ({ from: newStart, lines: (lines as string[]).filter((line) => !line.startsWith("\\")).map((line) => ({ sign: line[0], text: line.slice(1) })) }));
+
+/**
+ * How many lines two files have in common, in the same order, with a bit for each line of the first (Hyyrö 2004). A
+ * library that also tells which ones takes 500 ms for 2,000 lines that were written anew, and this 2.
+ */
+function common(was: readonly Line[], is: readonly Line[]): number {
+  const at = new Map<Line, bigint>(), all = (1n << BigInt(was.length)) - 1n;
+  for (const [i, line] of was.entries()) at.set(line, (at.get(line) ?? 0n) | (1n << BigInt(i)));
+  let left = all;
+  for (const line of is) {
+    const both = left & (at.get(line) ?? 0n);
+    if (both) left = ((left + both) | (left - both)) & all;
+  }
+  return (all ^ left).toString(2).replaceAll("0", "").length;
+}
+
+/** A file before the edits of a turn and as they leave it. */
+class Edited {
+  #was: Line[] = [];
+  #is: Line[] = [];
+  /** `open`: it goes on below what is known of it, as it was, and nobody knows how far. */
+  constructor(public open: boolean) {}
+
+  /** Whether it has so many lines. */
+  #reaches(lines: number): boolean {
+    while (this.open && this.#is.length < lines && lines <= LONGEST) this.#is.push(this.#was.push(this.#was.length) - 1);
+    return this.#is.length >= lines;
+  }
+  /** Whether a line says this. One whose words nobody knew says it from now on. */
+  #says(at: number, text: string): boolean {
+    const line = this.#is[at];
+    if (typeof line === "number") this.#was[line] = this.#is[at] = text;
+    return this.#is[at] === text;
+  }
+  /** This is all that stands in it now. False where that does not fit to what is known of it. */
+  stands(all: string): boolean {
+    const lines = linesIn(all);
+    if (this.open && !(this.#reaches(lines.length) && this.#is.length === lines.length && lines.every((text, at) => this.#says(at, text)))) return false;
+    this.open = false;
+    this.becomes(lines);
+    return true;
+  }
+  becomes(lines: string[]): void { this.#is = lines; }
+  /** False where the patch does not fit, or changes nothing. */
+  patch(patch: unknown): boolean {
+    let changed = false;
+    for (const { from, lines } of partsOf(patch)) {
+      let at = from - 1;
+      for (const { sign, text } of lines) {
+        const line = plain(text);
+        if (!(at >= 0) || !(sign === "+" ? this.#reaches(at) : this.#reaches(at + 1) && this.#says(at, line))) return false;
+        if (sign === "-") this.#is.splice(at, 1); else if (sign === "+") this.#is.splice(at++, 0, line); else at++;
+        changed ||= sign === "-" || sign === "+";
+      }
+    }
+    return changed;
+  }
+  /** null where it is too much to count. */
+  count(): Counted | null {
+    const [was, is] = [this.#was, this.#is], shorter = Math.min(was.length, is.length);
+    let above = 0, below = 0;
+    while (above < shorter && was[above] === is[above]) above++;
+    while (below < shorter - above && was.at(-1 - below) === is.at(-1 - below)) below++;
+    const [before, now] = [was, is].map((lines) => lines.slice(above, lines.length - below)) as [Line[], Line[]];
+    if (before.length > 0 && now.length > 0 && Math.max(before.length, now.length) > MOST) return null;
+    const kept = common(before, now);
+    return { added: now.length - kept, removed: before.length - kept };
   }
 }
 
-/** The parts of a patch, in Git's words or as Claude Code keeps them: from which line on, as the file is after it, and the sign of each line. */
-const partsOf = (patch: unknown): { from: number; signs: (string | undefined)[] }[] => typeof patch === "string" ? hunksOf(patch).map(({ from, lines }) => ({ from, signs: lines.map(({ sign }) => sign) }))
-  : (patch as Json[]).map(({ newStart, lines }) => ({ from: newStart, signs: (lines as string[]).filter((line) => !line.startsWith("\\")).map(([sign]) => sign) }));
-
 /**
- * A file after one edit more, which is worked into `last`, by what the record has of that: `all` that stands in a new file
- * or stood in one that is gone, or a `patch`. A new line that changes again is new once, and one that goes again was never
- * there. null where nothing tells it, or where the patch does not fit as a command changed the file meanwhile; and so from
- * then on.
+ * How many lines came into a file and went by the edits of a turn, all together, as Git would count them. A record has of
+ * an edit what stood in the file `before` it, its `patch`, or `all` that stands in it since, and of a file that is gone
+ * `all` that stood in it. null where nothing tells it, and where the lines do not fit since a command changed the file.
  */
-export function linesAfter(last: Lines | null | undefined, { deleted, patch, all }: Json): Lines | null {
-  if (last === null) return null;
-  if (typeof all === "string") {
-    if (deleted) return { runs: [], gone: last ? last.gone + Math.max(0, linesIn(all) - newIn(last)) : linesIn(all) };
-    // of a file that was there nobody knows what became of its lines
-    return last?.runs.some(({ old }) => old) ? null : { runs: [{ n: linesIn(all), old: false }], gone: last?.gone ?? 0 };
-  }
-  // no record says how long a file is that was there before
-  const now = last ?? { runs: [{ n: Infinity, old: true }], gone: 0 }, { runs } = now;
-  let changed = false;
+export function linesOf(edits: readonly Json[]): Counted | null {
+  const [{ added, before: first }] = edits as [Json], file = new Edited(!added), isKnown = !!added || typeof first === "string";
+  // what stood in it before the last edit has all in it that was done until then, by a command too
+  const from = isKnown ? Math.max(0, edits.findLastIndex(({ before }) => typeof before === "string")) : 0;
   try {
-    for (const { from, signs } of partsOf(patch)) {
-      let before = from - 1;
-      for (const sign of signs) {
-        if (sign !== "-" && sign !== "+") { before++; continue; }
-        const i = cut(runs, before), above = runs[i - 1], run = runs[i];
-        if (i < 0 || (sign === "-" && !run)) return null;
-        changed = true;
-        if (sign === "+") {
-          if (above?.old === false) above.n++; else runs.splice(i, 0, { n: 1, old: false });
-          before++;
-        } else {
-          if (run!.old) now.gone++;
-          if (run!.n > 1) run!.n--; else runs.splice(i, 1);
-        }
-      }
+    if (from > 0 && typeof first === "string") file.stands(first);
+    for (const { deleted, before, patch, all } of edits.slice(from)) {
+      const now: unknown = deleted ? all : before, isWhole = deleted || typeof all === "string";
+      if ((typeof now === "string" && !file.stands(now)) || !(isWhole ? !file.open : file.patch(patch))) return null;
+      if (isWhole) file.becomes(deleted ? [] : linesIn(all));
     }
   } catch { return null; }
-  return changed ? now : null;
+  return file.count();
 }

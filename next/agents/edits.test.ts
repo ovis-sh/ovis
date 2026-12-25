@@ -84,3 +84,24 @@ it("leaves the signs of a raw patch as they are, and tells a script that does mo
   expect(raw).toEqual({ path: "a.ts", patch });
   expect(more).toEqual({ path: "a.ts", patch, script: expect.stringContaining("npm test") });
 });
+
+it("gives no numbers where a turn is too long to be read from its beginning", async () => {
+  const edit = (line: number): Json => claude({ role: "user", content: [{ type: "tool_result", tool_use_id: `${line}`, content: "" }] }, { toolUseResult: { filePath: "/shop/a.ts", structuredPatch: [{ newStart: line, lines: [`+${line}`] }] } });
+  // what a command printed, a megabyte at a time, and then more words than a page has
+  const turn = (times: number): Json[] => [claude({ role: "user", content: "Go on" }), edit(1), ...Array.from({ length: times }, () => claude({ role: "user", content: [{ type: "tool_result", tool_use_id: "0", content: "x".repeat(1_048_576) }] })), edit(2),
+    ...Array.from({ length: 300 }, (_, i) => claude({ role: "assistant", stop_reason: "tool_use", content: [{ type: "text", text: `Step ${i}` }] })), claude({ role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "Done" }] })];
+  const filesAfter = async (times: number): Promise<Entry | undefined> => {
+    const file = join(folder, `long-${times}.jsonl`);
+    writeFileSync(file, turn(times).map((line) => `${JSON.stringify({ timestamp: "2026-12-24T10:00:00Z", ...line })}\n`).join(""));
+    return (await agentOf("claude")!.records!.read(file, { files: true }))!.entries.at(-1);
+  };
+  expect(await filesAfter(3)).toMatchObject({ type: "files", changed: ["/shop/a.ts"], lines: [{ added: 2, removed: 0 }] });
+  expect(await filesAfter(20)).toEqual({ type: "files", id: expect.any(String), at: expect.any(Number), changed: ["/shop/a.ts"] });
+});
+
+it("tells no file of an edit that waits until somebody has looked at it, and the lines of a notebook", async () => {
+  const file = join(folder, "held.jsonl"), result = (toolUseResult: Json): Json => claude({ role: "user", content: [{ type: "tool_result", tool_use_id: "1", content: "" }] }, { toolUseResult });
+  const told = [result({ filePath: "/shop/a.ts", staged: true, originalFile: "a\n", structuredPatch: [{ newStart: 1, lines: ["-a", "+b"] }] }), result({ notebook_path: "/shop/b.ipynb", original_file: "{\n}", updated_file: "{\n 1\n}" }), claude({ role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "Done" }] })];
+  writeFileSync(file, told.map((line) => `${JSON.stringify({ timestamp: "2026-12-24T10:00:00Z", ...line })}\n`).join(""));
+  expect((await agentOf("claude")!.records!.read(file, { files: true }))!.entries.at(-1)).toMatchObject({ type: "files", changed: ["/shop/b.ipynb"], lines: [{ added: 1, removed: 0 }] });
+});
