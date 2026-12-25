@@ -1718,6 +1718,63 @@ export const WAYS: Ways = {
     await gone(page.locator(".mine", { hasText: "invoices" }));
   } },
 
+  "a command is found by its letters and its description, /resume opens the list here, and what one printed stands below it": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "done" });
+    pc.commands = [{ name: "compact", about: "Summarize the conversation" }, { name: "review", about: "Look at a pull request" }, { name: "simplify", about: "Review the changed code" }, { name: "resume", about: "Go on with an earlier one" }];
+    await open();
+    const rows = page.getByRole("option"), names = async (): Promise<string[]> => (await rows.allInnerTexts()).map((row) => row.split(/\s/)[0]!);
+    for (const [typed, found] of [["/cmpt", ["/compact"]], ["/rev", ["/review", "/simplify"]], ["/pull", ["/review"]]] as const) {
+      await box(page).fill(typed);
+      await until(async () => JSON.stringify(await names()) === JSON.stringify(found));
+    }
+    // in the middle of a sentence nothing is guessed
+    await box(page).fill("see /cmpt");
+    await Bun.sleep(200);
+    equal(await rows.count(), 0);
+    await write(page, "/cost");
+    const command = page.locator(".mine", { hasText: "/cost" });
+    await see(command.getByText("Its answer is in the terminal."));
+    await see(command.getByRole("link", { name: "See the terminal" }));
+    pc.say("pay", { type: "note", id: "printed", at: Date.now(), of: "output", text: "Total cost: $0.12" });
+    const output = page.getByText("Total cost: $0.12");
+    await see(output);
+    await gone(command.getByText("Its answer is in the terminal."));
+    ok((await command.boundingBox())!.y < (await output.boundingBox())!.y);
+    const typed = pc.typed.length;
+    await write(page, "/resume");
+    await until(() => new URL(page.url()).pathname.endsWith("/earlier"));
+    equal(pc.typed.length, typed);
+    // of a program that this list has nothing of, the words go to it
+    pc.earlier.delete("/home/me/shop");
+    await open();
+    await write(page, "/resume");
+    await until(() => pc.typed.length === typed + 1);
+  } },
+
+  "whoever was led to the view of a command is led back once it is closed there": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "done" });
+    pc.opens.add("/config");
+    await open();
+    await write(page, "/config");
+    await see(page.getByText("Opened for /config"));
+    await Bun.sleep(2_500);
+    await see(page.getByText("Opened for /config"));
+    pc.viewing.clear();
+    await until(() => !page.url().endsWith("/terminal"));
+    await see(box(page));
+    equal(await page.getByText("Opened for /config").count(), 0);
+    // nobody is taken away from words they began there
+    await write(page, "/config");
+    await see(page.getByText("Opened for /config"));
+    pc.lines.set("pay", "and th");
+    pc.viewing.clear();
+    await Bun.sleep(3_500);
+    ok(page.url().endsWith("/terminal"));
+    pc.lines.clear();
+  } },
+
   "nobody who has gone on writing, or waited for a connection, is led away for a command": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "done" });
@@ -1754,7 +1811,7 @@ export const WAYS: Ways = {
 
   "a key that is held sends no command it took from the list, and stops nobody": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    pc.commands = [{ name: "clear", about: "Start anew" }];
+    pc.commands = [{ name: "clear", about: "Start anew" }, { name: "logs", about: "Login and what came after it" }];
     pc.change("pay", { status: "working" });
     await open();
     const hold = async (key: string): Promise<void> => { for (let i = 0; i < 4; i++) await page.keyboard.down(key); await page.keyboard.up(key); };
@@ -1773,6 +1830,17 @@ export const WAYS: Ways = {
     await hold("Enter");
     await until(() => pc.typed.length === 1);
     deepEqual(pc.typed, ["pay gets /clear"]);
+    // nor does Enter take what is only a guess in the place of a command that no list has, unless somebody chose it
+    const guess = page.getByRole("option", { name: /logs/ });
+    await box(page).fill("/login");
+    await see(guess);
+    await page.keyboard.press("Enter");
+    await until(() => pc.typed.at(-1) === "pay gets /login");
+    await box(page).fill("/login");
+    await see(guess);
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    equal(await box(page).inputValue(), "/logs ");
     // nor does the Escape that gives up a search go on in the terminal, which has the keyboard again after it
     const terminal = pc.terminal("retry"), types = (): Promise<void> => until(() => page.evaluate("document.activeElement?.matches('.terminal textarea') === true"));
     await open("/next/pane/retry/terminal");
@@ -6474,6 +6542,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const file = (name: string): Locator => page.getByRole("button", { name: new RegExp(name) }).first(), tick = (name: string): Locator => page.getByRole("checkbox", { name: new RegExp(`^Viewed: .*${name}$`) });
     await file("payments\\.ts").tap();
     await until(async () => (await page.locator(".lines mark").allTextContents()).join() === "count,amount");
+    // the scroll bar of a Mac, which comes with each scroll, has a place beside the signs and not over them
+    equal(await page.locator("ul").filter({ has: tick("payments.ts") }).evaluate((list) => getComputedStyle(list, "::-webkit-scrollbar").width), "8px");
     await tick("payments.ts").tap();
     await see(page.getByText("1 of 3 viewed"));
     // the next one is there to be read
@@ -7387,6 +7457,40 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await page.locator(".list").getByRole("button", { name: "Alerts" }).count(), 0);
   } },
 
+  "a PC that waits to be added, a device that asks to be let in and a relay that stopped are told, and lead to where one answers": { async walk({ page, pc, first, open }) {
+    await page.addInitScript(`globalThis.ovisWay = (near) => ({ ...near, joins: async () => localStorage.getItem("ovis:unconfirmed-pc:a") ? [] : [{ id: "ovis:unconfirmed-pc:a", name: "attic" }] })`);
+    pc.notices = { devices: [], waits: { id: "n1", name: "old-pixel" }, relay: { why: "sign_in" } };
+    await open("/next");
+    const line = page.getByRole("status").filter({ has: page.getByRole("button", { name: "Dismiss" }) }), away = line.getByRole("button", { name: "Dismiss" });
+    await see(line.getByText("old-pixel, a device that was removed here, asks to be let in again."));
+    // for this once: today's Ovis keeps the screen to come back to, and is not what this device opens from then on
+    equal(await line.getByRole("link", { name: "Answer" }).getAttribute("href"), first ? "/?today=%2F" : "/");
+    // a press right as a line comes is not meant for it
+    await Bun.sleep(600);
+    await away.tap();
+    await see(line.getByText("A PC that calls itself “attic” waits to be added to your account."));
+    await Bun.sleep(600);
+    await away.tap();
+    await see(line.getByText("The Ovis relay needs an Ovis account"));
+    // today's screens do not tell of that PC again either
+    equal(await page.evaluate(`localStorage.getItem("ovis:unconfirmed-pc:a")`), "1");
+    match((await line.getByRole("link", { name: "Sign in" }).getAttribute("href"))!, /settings=environments&section=account/);
+    // that it will be so is another thing, and one this version does not know says nothing
+    await Bun.sleep(600);
+    await away.tap();
+    await gone(line.getByText("Ovis relay"));
+    pc.notices = { devices: [], relay: { why: "sign_in", from: Date.parse("2027-01-05T12:00:00Z") } };
+    await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    await see(line.getByText("From January 5 on the Ovis relay needs an Ovis account."));
+    // a day that went by is told as such
+    pc.notices = { devices: [], relay: { why: "sign_in", from: Date.parse("2026-01-05T12:00:00Z") } };
+    await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    await see(line.getByText("needs an Ovis account by now"));
+    pc.notices = { devices: [], relay: { why: "moon" as "other" } };
+    await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    await gone(line.getByText("Ovis relay"));
+  } },
+
   "a device that may only watch is told as well, and a line that was put away is so when the list is opened again": { async walk({ page, pc, first, open }) {
     pc.watch = true;
     pc.notices = { open: "192.168.0.7", devices: [] };
@@ -7756,6 +7860,21 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.waitForURL("**/next/new");
     await press("Comma");
     await page.waitForURL(({ pathname }) => !pathname.startsWith("/next"));
+  } },
+
+  "a browser on a Mac keeps the usual keys of tabs for its own, and there Control does it": { size: { width: 1200, height: 800 }, device: { platform: "MacIntel", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    await see(page.getByRole("button", { name: "More", exact: true }).last());
+    const path = (): string => new URL(page.url()).pathname;
+    // what the key does comes a moment after the pane
+    await until(async () => { if (path() === "/next/pane/pay") await page.keyboard.press("Control+Shift+BracketRight"); return path() !== "/next/pane/pay"; });
+    const next = path();
+    await page.keyboard.press("Control+Shift+BracketLeft");
+    await until(async () => path() === "/next/pane/pay");
+    // where it does reach the page, as in an app of its own, it goes on doing it
+    await page.keyboard.press("Meta+Shift+BracketRight");
+    await until(async () => path() === next);
   } },
 
   "a key somebody gave to splitting, closing, agents or workspaces does that, and none while a menu is open": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
