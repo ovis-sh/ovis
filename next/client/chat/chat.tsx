@@ -111,10 +111,9 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   const lingers = connected && resting && !!view?.unsure && !!view.writing;
   useEffect(() => {
     if (!lingers) return;
-    // counted from when it came to rest: for whoever comes back long after that they are over
-    const timer = setTimeout(() => void reader.read().then(reader.rest), Math.min(OUT_MS, Math.max(0, (pane.since ?? Infinity) + OUT_MS - Date.now())));
+    const timer = setTimeout(() => void reader.read().then(reader.rest), OUT_MS);
     return () => clearTimeout(timer);
-  }, [reader, lingers, pane.since]);
+  }, [reader, lingers]);
   const { thinking } = settings, writing = view?.writing, record = view?.entries ?? NONE, entries = useMemo(() => writing ? [...record, writing] : record, [record, writing]);
   // between two messages that wait for it an agent rests for a moment too
   const [rested, setRested] = useState(false);

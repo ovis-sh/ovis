@@ -5973,7 +5973,7 @@ export const WAYS: Ways = {
     // its record gets the answer only a moment after it came to rest
     await begins("Late");
     pc.forgets("pay");
-    pc.change("pay", { status: "idle", since: Date.now() });
+    pc.change("pay", { status: "idle" });
     await Bun.sleep(700);
     pc.say("pay", ...talk({ type: "text", id: "late", text: lines("Late", 60) }));
     await until(async () => await page.locator("[data-id=late]").count() === 1);
