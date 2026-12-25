@@ -29,6 +29,26 @@ it("tells of a command what it printed, and of what Codex's runner says before t
   expect(entries.map((entry) => entry.type === "tool" && entry.ok)).toEqual([true, false, true, true, false, true, false, true]);
 });
 
+it("says of a step that a command failed in it, though its script is over and says nothing of that", async () => {
+  const file = join(folder, "scripts.jsonl"), line = (type: string, payload: object): string => `${JSON.stringify({ type, payload })}\n`;
+  const ran = (id: string, ...codes: number[]): string[] => [
+    line("response_item", { type: "custom_tool_call", call_id: id, name: "exec", input: "await tools.exec_command({ cmd: 'bun test' })" }),
+    ...codes.map((code) => line("event_msg", { type: "item_completed", item: { type: "CommandExecution", id: `exec-${id}`, status: code ? "failed" : "completed", exit_code: code } })),
+    line("response_item", { type: "custom_tool_call_output", call_id: id, output: "Script completed\nWall time 0.3 seconds\nOutput:\n\n1 fail" }),
+  ];
+  const lines = [...ran("c1", 0), ...ran("c2", 1), ...ran("c3", 0, 101, 0)], oks = ({ entries }: { entries: unknown[] }) => entries.map((entry) => (entry as { ok: boolean }).ok);
+  writeFileSync(file, lines.join(""));
+  expect(oks((await records.read(file))!)).toEqual([true, false, false]);
+  // that nothing was found, or that two files differ, is no failure, but that the place to look in is not there is one
+  const searched = (command: string, code: number): boolean | undefined => { writeFileSync(file, ran("s", code).join("").replace('"exit_code"', `"command":${JSON.stringify(["/bin/bash", "-lc", command])},"exit_code"`)); return undefined; };
+  for (const [command, code, ok] of [["cat a | grep -E 'x|y' ", 1, true], ["ls; rg -n \"a|b\" src 2>/dev/null", 1, true], ["diff a b", 1, true], ["cd shop && rg x src", 1, true], ["git diff --exit-code a", 1, true], ["bun test && git diff --stat", 1, false], ["git diff a", 1, false], ["bun run types && rg x src", 1, false], ["rg x nowhere", 2, false], ["grep x a && bun test", 1, false]] as const) { searched(command, code); expect(oks((await records.read(file))!)).toEqual([ok]); }
+  // whoever reads on between the command and the end of its script is told the same
+  writeFileSync(file, lines.slice(0, 5).join(""));
+  const { after } = (await records.read(file))!;
+  appendFileSync(file, lines.slice(5).join(""));
+  expect(oks((await records.read(file, { after: after! }))!)).toEqual([false, false]);
+});
+
 it("says of its last answer that the turn ends with it, and of no word on the way", async () => {
   const file = join(folder, "phases.jsonl");
   writeFileSync(file, ["commentary", "final_answer"].map((phase) => `${JSON.stringify({ type: "response_item", payload: { type: "message", role: "assistant", phase, content: [{ type: "output_text", text: phase }] } })}\n`).join(""));

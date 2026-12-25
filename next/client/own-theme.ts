@@ -1,7 +1,7 @@
 import css from "./own-theme.css?inline";
-import { addColors, brought, saved } from "./settings.ts";
+import { addStyle, brought, saved } from "./settings.ts";
 
-addColors(css);
+addStyle(css);
 
 /** One of today's Ovis: what it has worked out of the theme file, for the first picture of its page. */
 interface Row { id?: unknown; mode?: unknown; vars?: Record<string, string>; terminal?: Record<string, string> }

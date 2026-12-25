@@ -469,6 +469,10 @@ export class GhosttyVt {
     return this.engine.screenCursor();
   }
 
+  printed(): string {
+    return this.engine.printed();
+  }
+
   rowCells(y: number): EngineCell[] | null {
     return this.engine.rowCells(y);
   }

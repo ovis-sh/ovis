@@ -1,5 +1,6 @@
 import type { Handed, Way } from "../../../../next/client/way.ts";
 import type { Pc } from "../../../../next/protocol/v1.ts";
+import { inNativeApp } from "../lib/nativeApp.ts";
 import type { PhonePcs } from "./pcs.ts";
 import { ITSELF, looks, says, Shown, until } from "./shown.ts";
 import type { reach } from "./way.ts";
@@ -10,7 +11,7 @@ import type { reach } from "./way.ts";
  * is neither, nothing of what it takes to reach one is loaded.
  */
 const shown = new Shown(null);
-const warn = (error: unknown): void => { console.warn("Ovis: the PCs of this browser were not looked for", error); };
+const warn = (error: unknown): void => { console.warn("Ovis: the PCs of this browser were not looked for", error); }, failed = (error: unknown): void => { console.warn("Ovis: the app did not do its part", error); };
 
 /** The page's PC and those it passes on to, their server ids by what it calls them; `known` once it has said it, now or on the last visit, or is silent. */
 let passedOn: ReadonlyMap<string, string> = new Map(), said!: () => void;
@@ -33,6 +34,10 @@ const bring = async (): Promise<NonNullable<typeof far>> => {
   pcs ??= known.then(() => new code.PhonePcs(shown, () => { /* the list says why it is not there */ }, undefined, () => new Set(passedOn.values())));
   return far ??= code.reach(pcs);
 };
+
+/** In a phone app, and on an iPhone as an app from the home screen, a link saves no file, or leads out of the page with no way back. */
+const inApp = inNativeApp(), linksSave = !inApp && (navigator as { standalone?: boolean }).standalone !== true;
+if (inApp) import("./app.ts").then(({ useAppsClipboard }) => { useAppsClipboard(); }).catch(failed);
 
 const isItself = (url: string): boolean => ITSELF.test(url);
 /** As one that is refused: whoever opened it tries again. */
@@ -67,6 +72,7 @@ document.addEventListener("visibilitychange", () => { seek().catch(warn); });
   download: async (url) => {
     // way.ts asks for the same part. It is named here because the page's worker keeps what this file names (next/client/sw.js)
     if (isItself(url)) return await Promise.all([bring(), import("./files.ts")]).then(([there]) => there.download(url), () => "failed");
+    if (!linksSave) return await import("./files.ts").then(({ download }) => download({ candidate: { server_id: "" }, fetch: near.fetch, address: async (url) => url }, url)).catch((error: unknown) => { failed(error); return "failed"; });
     Object.assign(document.createElement("a"), { href: url, download: "" }).click();
     return null;
   },
