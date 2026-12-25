@@ -432,13 +432,17 @@ export const THUMB_WAYS: Ways = {
     // the words beside it are marked as ever, and so is what a finger drew over them
     equal(await rests(page.getByRole("log").getByText("See the docs for it."), "touch"), true);
     equal(await rests(link, "mouse"), true);
-    // a device that may only watch, and a file on a screen of its own, have it too
-    pc.watch = true;
+    // a file on a screen of its own has it, and a device that may only watch
+    const rested = async (there: Locator): Promise<void> => {
+      await see(there);
+      await until(async () => { await rests(there, "touch"); return await sheet.isVisible(); });
+      await see(sheet.getByText("Copy link", { exact: true }));
+    };
     pc.files.set("/home/me/shop/notes.md", "See [the docs](https://docs.test/guide).");
     await open(`/next/pane/pay/file/${encodeURIComponent("/home/me/shop/notes.md")}`);
-    const there = page.locator(".of-file, .says").getByRole("link", { name: "the docs" });
-    await see(there);
-    await until(async () => { await rests(there, "touch"); return await sheet.isVisible(); });
-    await see(sheet.getByText("Copy link", { exact: true }));
+    await rested(page.locator(".says").getByRole("link", { name: "the docs" }));
+    pc.watch = true;
+    await open();
+    await rested(link);
   } },
 };
