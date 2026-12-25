@@ -101,11 +101,13 @@ export function ModelPill({ control, pane }: { control: ModelControl; pane: Pane
     // its own size changes as others come, and the free room before it as they go
     const observer = new ResizeObserver(fit);
     for (const one of [pill, pill.previousElementSibling, pill.parentElement]) if (one) observer.observe(one);
-    return () => observer.disconnect();
+    // a font that comes late makes the words wider
+    document.fonts.addEventListener("loadingdone", fit);
+    return () => { observer.disconnect(); document.fonts.removeEventListener("loadingdone", fit); };
   });
   const ring = useRing(plans === true || !!context), stands = ring && (plans || context) && <ring.Standing plans={plans} context={context} />;
   if (!model && !effort && !program) return stands ? <span className={PILL}>{stands}</span> : null;
-  const pill = `${PILL} ${stands ? "min-w-15" : "min-w-9.5"}`;
+  const pill = `${PILL} ${stands ? plans ? "min-w-20 @max-[16rem]:min-w-15" : "min-w-15" : "min-w-9.5"}`;
   const says = changing ? t.changing[changing] : trouble, sign = changing && slow ? <LoaderCircle size={12} className="flex-none animate-spin" /> : trouble && <TriangleAlert size={12} className="flex-none text-blocked" />;
   // what stands behind the name goes to a second line, which is not seen, before that loses a letter; and so does the name once there is no room for some of them
   const inside = <><Mark agent={model && makerOf(model.id) === "agy" ? { id: "agy", name: "" } : pane.agent} size={14} />

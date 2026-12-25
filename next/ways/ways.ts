@@ -2590,6 +2590,19 @@ export const WAYS: Ways = {
     await page.keyboard.press("Enter");
     await Bun.sleep(300);
     deepEqual(pc.typed.splice(0), ["pay stops"]);
+    // also when that gives words back, and longer than a moment later
+    pc.change("pay", { status: "working" });
+    pc.back.push({ request: crypto.randomUUID(), text: "Theirs" });
+    await see(stop);
+    await box(page).focus();
+    await to(stop);
+    await page.keyboard.press("Enter");
+    await until(async () => await box(page).inputValue() === "Theirs");
+    await Bun.sleep(700);
+    await page.keyboard.press("Enter");
+    await Bun.sleep(100);
+    deepEqual(pc.typed.splice(0), ["pay stops"]);
+    await box(page).fill("");
     // what is typed next goes into the box
     await page.keyboard.type("half a thought");
     equal(await box(page).inputValue(), "half a thought");
@@ -2600,9 +2613,14 @@ export const WAYS: Ways = {
     await see(stop);
     await page.keyboard.press("Enter");
     await Bun.sleep(300);
-    deepEqual(pc.typed, ["pay gets half a thought"]);
+    equal(pc.typed.splice(0).at(-1), "pay gets half a thought");
     await page.keyboard.type("more");
     equal(await box(page).inputValue(), "more");
+    // who sent with Enter in the box had no finger on the button, and may stop at once
+    await page.keyboard.press("Enter");
+    await stop.click();
+    await until(() => pc.typed.length === 2);
+    deepEqual(pc.typed, ["pay gets more", "pay stops"]);
   } },
 
   "one button stops while nothing is written and sends once something is, and nothing moves for that": { size: { width: 360, height: 740 }, async walk({ page, pc, open }) {
