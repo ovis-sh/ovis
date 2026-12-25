@@ -1,10 +1,10 @@
 // Package pc is the program that Ovis runs on a PC so that phones reach it from anywhere. It holds the lines to the
-// relays, lets in the keys Ovis names and passes what they ask on to Ovis, with the key of who asks. It keeps nothing:
-// all it knows Ovis tells it, and it ends when Ovis does.
+// relays, lets in the keys Ovis names and passes what they ask on to Ovis, with the key of who asks. The other way round it
+// reaches the PCs that Ovis names, as a phone does (Reaches), each through a door on 127.0.0.1. It keeps nothing: all it
+// knows Ovis tells it, and it ends when Ovis does.
 package pc
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -31,14 +31,14 @@ var (
 )
 
 const (
-	maxLine    = 4 << 20  // of what Ovis says; a key takes 46 bytes
 	maxFromOne = 200      // connections that one phone may hold
 	mostAsked  = 64 << 10 // of what somebody asked for; what is longer is a file
 	passHeader = "X-Ovis-Tunnel"
 	keyHeader  = "X-Ovis-Tunnel-Key"
 )
 
-// told is a line from Ovis. The first says everything, each later one only who may come in now.
+// told is a line from Ovis. The first says everything, each later one only who may come in now, and which PCs are to be
+// reached where that is another list.
 type told struct {
 	Secret string   `json:"secret"`
 	Shared string   `json:"shared"`
@@ -46,6 +46,8 @@ type told struct {
 	To     string   `json:"to"`   // where Ovis listens for this program, "127.0.0.1:12345"
 	Pass   string   `json:"pass"` // what it wants to see there
 	Keys   []string `json:"keys"`
+
+	Pcs json.RawMessage `json:"pcs,omitempty"` // as Reaches takes them
 }
 
 // Line is what Ovis hears about each relay, all of them whenever one changes.
@@ -55,9 +57,24 @@ type Line struct {
 	Up      bool   `json:"up"`      // the relay brings this PC what is sent to it
 }
 
+// Pc is what Ovis hears of a PC that it reaches, whenever one of them changes.
+type Pc struct {
+	Pc        string          `json:"pc"`
+	State     json.RawMessage `json:"state"` // as Reaches says it
+	Addresses json.RawMessage `json:"addresses"`
+}
+
+// Reaches is what reaches other PCs, which is package phone. It tells the function it was made with of each PC that changed.
+type Reaches interface {
+	Are(pcs string) error
+	State(pc string) string
+	Addresses(pc string) string
+}
+
 type program struct {
 	secret, shared tunnel.Secret
 	say            func([]Line)
+	reaches        Reaches
 
 	mu    sync.Mutex
 	keys  map[tunnel.Key]bool
@@ -68,19 +85,25 @@ type program struct {
 }
 
 // Run listens to Ovis on in and answers on out until in ends.
-func Run(in io.Reader, out io.Writer) error {
-	hears := bufio.NewScanner(in)
-	hears.Buffer(nil, maxLine)
+func Run(in io.Reader, out io.Writer, reaches func(changed func(pc string)) Reaches) error {
+	// However long a line is, it is heard: without it somebody who is out would still come in, and without the program nobody.
+	hears := json.NewDecoder(in)
 	var first told
-	if !hears.Scan() {
-		return errors.New("nothing said")
-	}
-	if err := json.Unmarshal(hears.Bytes(), &first); err != nil {
+	if err := hears.Decode(&first); err != nil {
 		return err
 	}
-	p := &program{open: map[tunnel.Key][]*conn{}, heard: map[tunnel.Key]time.Time{}, say: func(l []Line) {
+	p := &program{open: map[tunnel.Key][]*conn{}, heard: map[tunnel.Key]time.Time{}}
+	var says sync.Mutex // so that what is said last is what is so
+	p.say = func(l []Line) {
+		says.Lock()
+		defer says.Unlock()
 		json.NewEncoder(out).Encode(map[string]any{"lines": l})
-	}}
+	}
+	p.reaches = reaches(func(id string) {
+		says.Lock()
+		defer says.Unlock()
+		json.NewEncoder(out).Encode(Pc{id, json.RawMessage(p.reaches.State(id)), json.RawMessage(p.reaches.Addresses(id))})
+	})
 	var err, err2 error
 	p.secret, err = tunnel.ParseSecret(first.Secret)
 	p.shared, err2 = tunnel.ParseSecret(first.Shared)
@@ -109,20 +132,26 @@ func Run(in io.Reader, out io.Writer) error {
 	for i := range p.lines {
 		go p.hold(ctx, i, web)
 	}
-	for hears.Scan() {
+	for {
 		var next told
-		if err := json.Unmarshal(hears.Bytes(), &next); err != nil {
+		if err := hears.Decode(&next); err == io.EOF {
+			return nil
+		} else if err != nil {
 			return err
 		}
 		if err := p.let(next); err != nil {
 			return err
 		}
 	}
-	return hears.Err()
 }
 
-// let takes the list of who may come in, and throws out who no longer stands on it.
+// let takes the list of who may come in, and throws out who no longer stands on it; and which PCs are to be reached.
 func (p *program) let(t told) error {
+	if t.Pcs != nil {
+		if err := p.reaches.Are(string(t.Pcs)); err != nil {
+			return err
+		}
+	}
 	keys := map[tunnel.Key]bool{}
 	for _, s := range t.Keys {
 		k, err := tunnel.ParseKey(s)

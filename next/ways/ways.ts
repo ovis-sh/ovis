@@ -1011,6 +1011,29 @@ export const WAYS: Ways = {
     equal(await news.count(), 0);
   } },
 
+  "the button to the end does not lie over the pane's head where a card fills the pane": { size: { width: 960, height: 700 }, device: { platform: "MacIntel", touch: 0 }, async walk({ page, pc, open }) {
+    const down = page.getByRole("button", { name: "To the newest" }), news = page.getByRole("button", { name: "New below" });
+    pc.chats.set("pay", talk(...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(i % 9)}` }))));
+    await open();
+    await see(page.getByText("Line 59."));
+    await show(page.getByText("Line 10."));
+    await see(down);
+    pc.say("pay", { type: "text", id: "n1", at: Date.now(), text: "Fresh line.", ends: true });
+    await see(news);
+    // in a low window the question card and composer leave too little room for the button: it must not rise over the head
+    await page.setViewportSize({ width: 960, height: 340 });
+    await until(() => page.locator(".chat").evaluate((chat) => chat.clientHeight < 56));
+    await gone(news);
+    // folding the card gives the chat room again, and the button comes back inside it
+    await page.getByRole("button", { name: "Whole question" }).click();
+    await see(news);
+    const inside = await page.locator(".chat").evaluate((chat) => {
+      const box = chat.getBoundingClientRect(), button = chat.querySelector<HTMLElement>("button[aria-label='New below']")!.getBoundingClientRect();
+      return button.top >= box.top && button.bottom <= box.bottom;
+    });
+    ok(inside);
+  } },
+
   "a usage limit is told in plain words with the time it opens, and an agent goes on after it once, where somebody asked for that": { async walk({ page, pc, open }) {
     const { card, button, says, reached } = limitOf(page, pc);
     reached(Date.now() + 170_000);
@@ -6906,6 +6929,30 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     }
   } },
 
+  "a folded line longer than its view opens at its beginning": { size: { width: 360, height: 420 }, async walk({ page, pc, open }) {
+    const notes = "/home/me/shop/notes.txt", long = `START_HERE ${"longword ".repeat(300)}END_HERE`;
+    const lines = [...Array.from({ length: 39 }, (_, i) => `row ${i + 1}`), long, ...Array.from({ length: 210 }, (_, i) => `row ${i + 41}`), long];
+    pc.files.set(notes, `${lines.join("\n")}\n`);
+    const at = (line: number): string => `/next/pane/pay/file/${encodeURIComponent(`${notes}#L${line}`)}`;
+    const place = (line: number) => page.locator("pre.lines").evaluate((box, n) => {
+      const row = box.querySelector<HTMLElement>(`[data-n="${n}"]`)!, b = box.getBoundingClientRect(), r = row.getBoundingClientRect();
+      return { top: r.top - b.top, height: r.height, box: box.clientHeight };
+    }, line);
+    // both on the first part and on a later part behind content-visibility: auto
+    for (const line of [40, 251]) {
+      await open(at(line));
+      await see(page.locator(`[data-n="${line}"]`));
+      await until(async () => { const p = await place(line); return p.height > p.box && p.top >= -2 && p.top <= 24; }).catch(async () => {
+        const p = await place(line);
+        ok(false, `line ${line}: top=${p.top} height=${p.height} box=${p.box}`);
+      });
+    }
+    // a short line still opens near the middle of the box
+    await open(at(100));
+    await see(page.locator('[data-n="100"]'));
+    await until(async () => { const p = await place(100); return p.top > p.box / 4 && p.top < p.box * 3 / 4; });
+  } },
+
   "code in C#, PHP, Ruby, Scala, Dart, Groovy and PowerShell has its colours in the chat, in a file and in what changed": { size: { width: 360, height: 780 }, walk: colours },
   "code in C#, PHP, Ruby, Scala, Dart, Groovy and PowerShell has its colours in the chat, in a file and in what changed, also on a PC": { size: { width: 1280, height: 780 }, walk: colours },
 
@@ -8169,6 +8216,20 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await stands("/next/pane/count/terminal");
     for (const id of ["count", "log"]) pc.ends(id);
     await until(() => /^\/next\/pane\//.test(new URL(page.url()).pathname) && !page.url().includes("/count/") && !page.url().includes("/log/"));
+  } },
+
+  "the last pane looked at on another PC is waited for while that PC is still connecting, and passed over if it never answers": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pcs, open }) {
+    const stands = (path: string): Promise<void> => until(() => new URL(page.url()).pathname === path), mini = pcs.get("mini")!, hatch = pcs.get("hatch")!;
+    await page.addInitScript(`if (location.protocol !== "about:") localStorage.setItem("ovis:next-viewed", '["/pc/mini|flag","|count"]')`);
+    mini.delayMs = 1_000;
+    hatch.delayMs = 30_000;
+    await open("/next/");
+    await stands("/next/pc/mini/pane/flag/terminal");
+    await see(page.getByRole("heading", { name: "--retry 옵션" }));
+    // a connecting PC that never answers is not waited for forever
+    await page.addInitScript(`if (location.protocol !== "about:") localStorage.setItem("ovis:next-viewed", '["/pc/hatch|copy","|count"]')`);
+    await open("/next/");
+    await stands("/next/pane/count/terminal");
   } },
 
   "a PC with nothing open says how to begin, also where a pane was open the last time": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, pcs, open }) {
