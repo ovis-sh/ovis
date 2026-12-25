@@ -53,11 +53,10 @@ function helpersIn(home: string, id?: string): Set<string> {
   } catch { return new Set(); }
 }
 
-/** The conversation this pane's process holds open: a path, "" for unwritten, null for none, undefined when unknown. */
-async function ownRecord(running: Running): Promise<string | null | undefined> {
+/** The conversation this pane's process holds open: a path, "" for unwritten, undefined when unknown. */
+async function ownRecord(running: Running): Promise<string | undefined> {
   const found = await ownedLock(running);
   if (!found) return undefined;
-  if (found === "none") return null;
   if (helpersIn(found.root, found.session).size > 0) return undefined;
   if (!found.exists) return "";
   return await isIgnored(found.path) ? undefined : found.path;

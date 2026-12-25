@@ -73,9 +73,9 @@ export class Chats {
     if (!beside && records.holds && records.own) {
       const held = await records.own(running, []);
       if (held !== undefined) {
-        const record = held || undefined, unsaid = held === "" || (held === null && (agent.unsaid?.(terminal) != null || agent.written?.(terminal) != null));
+        const record = held || undefined;
         if ((this.#known.get(pane)?.at ?? 0) <= at) this.#known.set(pane, { record, sure: record !== undefined, wants: undefined, pid, mark, busy, at });
-        return { terminal, folder: running.folder, processes: running.processes, agent, program, ...unsaid && { unsaid: true as const }, chat: record ? { conversation: nameOf(record), records, record, agrees: true, sure: true } : null };
+        return { terminal, folder: running.folder, processes: running.processes, agent, program, ...held === "" && { unsaid: true as const }, chat: record ? { conversation: nameOf(record), records, record, agrees: true, sure: true } : null };
       }
     }
     const paths = [...new Set([...await records.of(running), ...known ? [known] : []])];

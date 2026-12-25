@@ -226,10 +226,10 @@ export interface Records {
   of(running: Running): Promise<string[]>;
   /**
    * Which of these the pane's program itself says it is in, where it tells that. With `holds` it speaks for itself even
-   * before the screen is read: a path is its record, `""` is an unwritten conversation, `null` is no conversation right now,
-   * and `undefined` leaves it to the screen.
+   * before the screen is read: a path is its record, `""` is an unwritten conversation, and `undefined` leaves it to the
+   * screen.
    */
-  own?(running: Running, records: readonly string[]): Promise<string | null | undefined>;
+  own?(running: Running, records: readonly string[]): Promise<string | undefined>;
   /** Its `own` tracks every change of conversation itself (such as a live process lock), so `Chats` asks it first. */
   holds?: true;
   /**

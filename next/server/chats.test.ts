@@ -640,13 +640,17 @@ it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("finds 
       running: async (pane) => ({ folder: "/shop", processes: procs[pane] ?? [], session: null }),
     });
 
-    // 1. Session before first message (no lock yet -> empty chat, not terminal text)
+    // 1. Session before first message (no lock yet -> screen matching knows the unsaid start)
     screens["a"] = startScreen;
     procs["a"] = [{ pid: p1.pid, argv: ["agy"] }];
     expect(await chats.read("a")).toMatchObject({ from: "record", conversation: null, entries: [] });
     // Trust dialog with no lock -> terminal text (not empty chat and not an unrelated record)
     screens["a"] = trustScreen;
     expect((await chats.read("a")).from).toBe("screen");
+    // Live agy with no lock (e.g. shared server / already open elsewhere) still matches by screen
+    screens["a"] = "Explain this repository structure";
+    expect((await chats.find("a")).chat?.record).toBe(fresh.path);
+    expect(await chats.read("a")).toMatchObject({ from: "record", entries: [{ type: "user", text: "Explain this repository structure" }] });
 
     // 2. Fresh first turn whose screen shows only a spinner (no transcript text visible yet)
     await p1.hold(fresh.lock);

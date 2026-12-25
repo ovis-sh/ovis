@@ -184,8 +184,8 @@ it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("names 
   const holder = await spawnHolder();
   const running = (processes = [{ pid: holder.pid, argv: ["agy"] }]) => ({ folder: "/shop", processes, session: null });
   try {
-    // before the first message: no open lock yet -> null; unwritten lock -> ""
-    expect(await records.own!(running(), [])).toBeNull();
+    // before the first message: no open lock yet -> undefined (falls back to screen); unwritten lock -> ""
+    expect(await records.own!(running(), [])).toBeUndefined();
     await holder.switchTo(a.lock);
     expect(await records.own!(running(), [])).toBe("");
     // first message creates transcript -> immediately named
