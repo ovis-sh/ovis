@@ -173,7 +173,7 @@ export class Talk {
   }
 
   async #answer(pane: string, { question: id, options, text, over }: Answer, access?: AbortSignal): Promise<Result> {
-    let last: { press: Press; at: number } | undefined;
+    let last: { press: Press; at: number; ends: boolean } | undefined;
     try {
       for (const end = Date.now() + ANSWER_MS; Date.now() < end; await Bun.sleep(LOOK_MS)) {
         let look = await this.questions.look(pane);
@@ -186,14 +186,16 @@ export class Talk {
         if (!press) break;
         // not drawn yet. A key that moves is pressed again when nothing came of it; words never are
         if (last && JSON.stringify(last.press) === JSON.stringify(press) && ("text" in press || Date.now() - last.at < DRAWN_MS)) continue;
-        if (this.questions.shownFor(id) < FRESH_MS) continue;
+        // the first key ends its countdown, and with that it is a new one for Claude
+        if (this.questions.shownFor(id) < FRESH_MS || (last?.ends && Date.now() - last.at < FRESH_MS)) continue;
         access?.throwIfAborted();
         const still = "last" in press ? this.questions.hand(id) : null;
-        last = { press, at: Date.now() };
+        last = { press, at: Date.now(), ends: question.ends !== undefined };
         // from here on its like is another question, asked anew
         if (still) this.questions.writing.delete(pane);
         else if (text || over?.text) this.questions.writing.add(pane);
         await this.runtime.type(pane, "text" in press ? { text: press.text } : { key: press.key });
+        last.at = Date.now();
         if (!still) continue;
         // it is gone, or its like is asked anew: without our words or ticks. One that only is not drawn over yet stands there while the agent works
         const written = (now: Look): boolean => (Boolean(text) || question.many) && "last" in (now.agent?.press?.(now.screen, { options, text }) ?? {});
