@@ -111,9 +111,10 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   const lingers = connected && resting && !!view?.unsure && !!view.writing;
   useEffect(() => {
     if (!lingers) return;
-    const timer = setTimeout(() => void reader.read().then(reader.rest), OUT_MS);
+    // counted from when it came to rest: for whoever comes back long after that they are over
+    const timer = setTimeout(() => void reader.read().then(reader.rest), Math.min(OUT_MS, Math.max(0, (pane.since ?? Infinity) + OUT_MS - Date.now())));
     return () => clearTimeout(timer);
-  }, [reader, lingers]);
+  }, [reader, lingers, pane.since]);
   const { thinking } = settings, writing = view?.writing, record = view?.entries ?? NONE, entries = useMemo(() => writing ? [...record, writing] : record, [record, writing]);
   // between two messages that wait for it an agent rests for a moment too
   const [rested, setRested] = useState(false);
@@ -388,7 +389,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
               return <Box key={`${conversation}|${nameOf(row)}`} comes={row.kind !== "foot" && (within === undefined ? looksOn && behind < SCREEN : isThere.current && i - turnAt <= screen.height / STEP)} rests={rests && behind >= OFF} high={() => heightOf(row, content.current?.clientWidth || innerWidth)} data-id={row.id} data-within={within} data-out={out} data-part={part} data-over={near === part || undefined} aria-busy={row.id === writing?.id || undefined} data-found={`${conversation}|${row.id}` === marked || undefined} className={`${row.kind === "foot" ? `ends ${inFoot && row === newestRow ? `flow-root ${ROOM}` : ""}` : within ? "ml-2.5 border-l border-line pt-3 pl-3" : i === 0 ? "" : mine && first ? "mt-8" : row.kind === "unread" ? "" : isUnread(row) ? "mt-1.5" : "mt-3"}`}>
                 {names && !unnamed && who}
                 {view?.from === "screen" && row.kind === "entry" && row.entry.type === "text" ? <pre className="wrap-anywhere whitespace-pre-wrap text-xs/normal"><Drawing text={row.entry.text} /></pre>
-                  : <Unfolded.Provider value={row.id === writing?.id}><RowView row={row} live={i === liveAt ? live : null} agent={pane.agent ? shortOf(pane.agent) : undefined} reader={reader} act={act} within={within !== undefined} onFold={toggle} /></Unfolded.Provider>}
+                  : <Unfolded.Provider value={row.id === writing?.id || (row.kind === "entry" && reader.names.has(row.id))}><RowView row={row} live={i === liveAt ? live : null} agent={pane.agent ? shortOf(pane.agent) : undefined} reader={reader} act={act} within={within !== undefined} onFold={toggle} /></Unfolded.Provider>}
               </Box>;
             })}
             {/* where a row of work has it, which may stand here next. An agent can be done a moment before its answer is there: that finds its name and its room, until nobody waits for one any more */}

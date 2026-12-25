@@ -5916,7 +5916,9 @@ export const WAYS: Ways = {
 
   "whoever leaves in the middle of an answer that is written finds their line where it was, also once that is finished, and the end of the chat where it was never said": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     const link = (name: string): Locator => page.getByRole("link", { name, exact: true }), tab = (pane: string): Locator => page.locator(`.pane nav a[href$="/pane/${pane}"]`), row = page.locator(".row"), toNewest = page.getByRole("button", { name: "To the newest" });
-    const lines = (what: string, many: number): string => Array.from({ length: many }, (_, i) => `${what} ${i}.`).join("\n\n");
+    // of code that is as long as this only the beginning is shown, unless somebody saw it being written
+    const code = `\`\`\`\n${Array.from({ length: 40 }, (_, i) => `row ${i}`).join("\n")}\n\`\`\``;
+    const lines = (what: string, many: number): string => [code, ...Array.from({ length: many }, (_, i) => `${what} ${i}.`)].join("\n\n");
     let line = page.getByText("Step 10.", { exact: true }), at = 0;
     const reads = async (): Promise<void> => { await line.waitFor({ state: "attached" }); await line.evaluate((line) => line.scrollIntoView()); at = await rest(line); };
     const stays = async (last: string): Promise<void> => { await page.getByText(last, { exact: true }).waitFor({ state: "attached" }); ok(Math.abs(await rest(line) - at) <= 2, last); };
@@ -5967,17 +5969,26 @@ export const WAYS: Ways = {
     await goes("terminal", () => { pc.say("pay", ...talk({ type: "text", id: "whole", text: lines("Step", 80) })); pc.writes("pay", ""); pc.change("pay", { status: "idle" }); });
     await stays("Step 79.");
 
-    line = page.getByText("Never 10.", { exact: true });
-    const begins = async (): Promise<void> => { pc.change("pay", { status: "working" }); pc.writes("pay", lines("Never", 60)); await reads(); };
+    const begins = async (what: string): Promise<void> => { line = page.getByText(`${what} 10.`, { exact: true }); pc.change("pay", { status: "working" }); pc.writes("pay", lines(what, 60)); await reads(); };
+    // its record gets the answer only a moment after it came to rest
+    await begins("Late");
+    pc.forgets("pay");
+    pc.change("pay", { status: "idle", since: Date.now() });
+    await Bun.sleep(700);
+    pc.say("pay", ...talk({ type: "text", id: "late", text: lines("Late", 60) }));
+    await until(async () => await page.locator("[data-id=late]").count() === 1);
+    await stays("Late 59.");
+    await goes("tab", () => {});
+
     const ends = async (): Promise<void> => {
-      await until(async () => await line.count() === 0 && await inView(page.getByText("Step 79.", { exact: true })));
+      await until(async () => await line.count() === 0 && await inView(page.getByText("Late 59.", { exact: true })));
       equal(await page.locator(".chat > button").count(), 0);
     };
-    await begins();
+    await begins("Never");
     await goes("terminal", () => { pc.forgets("pay"); pc.change("pay", { status: "idle" }); });
     await ends();
     // also for whoever stays there
-    await begins();
+    await begins("Never");
     pc.writes("pay", "");
     pc.change("pay", { status: "idle" });
     await ends();
