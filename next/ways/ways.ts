@@ -2964,6 +2964,39 @@ export const WAYS: Ways = {
     equal(await own.count(), 6);
   } },
 
+  "the words under a picture in an answer stay where they are as it loads: under one of a screen from the first time on, under any other once it was here": { /* a picture out of sight is not fetched */ size: { width: 1280, height: 1400 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    for (const [name, width, height] of [["wide", 1600, 900], ["tall", 300, 400]] as const) pc.files.set(`/home/me/shop/${name}.svg`, `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"/>`);
+    pc.another("count", talk({ type: "text", text: "First\n\n![wide](wide.svg)\n\nSecond\n\n![tall](tall.svg)\n\nThird" }));
+    const picture = (name: string): Locator => page.getByRole("log").getByRole("button", { name, exact: true });
+    const hold = (): (() => void) => { const { promise, resolve } = Promise.withResolvers<void>(); pc.reading = promise; return resolve; };
+    const top = async (line: string): Promise<number> => (await page.getByRole("log").getByText(line, { exact: true }).boundingBox())!.y;
+    /** How far the words stand from each other, over the one picture and over the other. */
+    const rooms = async (): Promise<number[]> => { const [first, second, third] = [await top("First"), await top("Second"), await top("Third")]; return [Math.round(second - first), Math.round(third - second)]; };
+    const areDrawn = (): Promise<void> => until(async () => (await Promise.all(["wide", "tall"].map((name) => picture(name).locator("img").evaluate((one) => (one as unknown as { naturalWidth: number }).naturalWidth)))).join() === "1600,300");
+    let come = hold();
+    await open("/next/pane/count");
+    await see(picture("tall"));
+    const [wide] = await rooms();
+    come();
+    await areDrawn();
+    await until(async () => (await rooms())[0] === wide);
+    const both = await rooms();
+    // from the first frame on: a browser that still has the picture draws it a moment after that
+    await page.evaluate(`under = new Set(); (function look() { const [second, third] = ["Second", "Third"].map((words) => [...document.querySelectorAll("[role=log] p")].find((one) => one.textContent === words)); if (third) under.add(Math.round(third.getBoundingClientRect().top - second.getBoundingClientRect().top)); requestAnimationFrame(look); })();`);
+    const goes = (to: RegExp): Promise<void> => page.locator(".agents").getByRole("link", { name: to }).click();
+    await goes(/재시도 테스트/);
+    await gone(picture("tall"));
+    await page.evaluate("under.clear()");
+    come = hold();
+    await goes(/재고 세기/);
+    await see(picture("tall"));
+    deepEqual(await rooms(), both);
+    come();
+    await areDrawn();
+    deepEqual(await rooms(), both);
+    deepEqual(await page.evaluate("[...under]"), [both[1]]);
+  } },
+
   "a diagram, a formula and a drawing are drawn, and nothing in them reaches the page or another server": { async walk({ page, pc, open }) {
     const away: string[] = [], evil = "<img src='https://away.example/a.png' onerror='document.title=1'>";
     page.on("request", (request) => { if (request.url().includes("away.example")) away.push(request.url()); });
