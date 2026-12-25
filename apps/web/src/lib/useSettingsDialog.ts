@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppLink } from "./deepLink.ts";
 import { keyboardTypingField } from "../../../../packages/terminal/keyboard.ts";
 import { takeMoveProgress } from "./moveProgressRequest.ts";
-import { endVisit, stayHere, visiting } from "./newScreens.ts";
+import { endVisit, stayHere, toGuide, visiting } from "./newScreens.ts";
 import { requestSettingsPage } from "./paletteSettings.ts";
 import { loadedOnSettingsEntry, onSettingsHistory, onSettingsStepOver, recordSettings, settingsEntry, settingsStepPending } from "./settingsHistory.ts";
 
@@ -35,6 +35,7 @@ export function useSettingsDialog(initialLink: AppLink | null) {
   // so does a reload in it, which closes it
   const [left, setLeft] = useState(() => visiting() && loadedOnSettingsEntry());
   const leaveSettings = useCallback(() => { if (visits.current) { visits.current = false; setLeft(true); } closeSettings(); }, [closeSettings]);
+  const openGuide = useCallback(() => { if (visits.current) { visits.current = false; toGuide(); } closeSettings(); }, [closeSettings]);
   const settingsLinkPageRef = useRef(settingsLinkPage); settingsLinkPageRef.current = settingsLinkPage;
   const onSettingsPage = useCallback((page: string | null) => {
     setSettingsPage(page);
@@ -96,6 +97,7 @@ export function useSettingsDialog(initialLink: AppLink | null) {
     setSettingsSection,
     closeSettings,
     leaveSettings,
+    openGuide,
     closeSettingsForLanding,
     onSettingsPage,
   };
