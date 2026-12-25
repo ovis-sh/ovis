@@ -67,55 +67,92 @@ it("reads a heartbeat that never ends at once", async () => {
   expect(performance.now() - from).toBeLessThan(2_000);
 });
 
-const lined = (type: string, payload: object, more = {}): string => `${JSON.stringify({ timestamp: "2026-12-25T01:00:00.000Z", type, payload, ...more })}\n`;
-const item = (item: object): string => lined("event_msg", { type: "item_completed", item });
-const standing = async (file: string): Promise<string[]> => (await records.work!(file, true)).tasks().map(({ id, title, state }) => `${id} ${title}: ${state}`);
+const lined = (type: string, payload: object, { at = 0, ...more }: { at?: number; ordinal?: number } = {}): string => `${JSON.stringify({ timestamp: new Date(START + at * 1000).toISOString(), type, payload, ...more })}\n`;
+const START = Date.UTC(2026, 11, 25), event = (type: string, at: number, more = {}): string => lined("event_msg", { type, ...more }, { at });
+const item = (item: object, at = 0): string => event("item_completed", at, { item });
+const idOf = (sign: string): string => `01a2a564-3968-74e0-8e21-${sign.repeat(12)}`;
+/** A home with these conversations in its list: by the sign of each its path among the helpers, all of which `a` has started. */
+function homeWith(name: string, all: Record<string, string | null>): { list: Database; at: (sign: string) => string } {
+  const home = join(folder, name), at = (sign: string): string => join(home, "sessions", `rollout-2026-12-25T01-00-00-${idOf(sign)}.jsonl`);
+  mkdirSync(join(home, "sessions"), { recursive: true });
+  const list = new Database(join(home, "state_5.sqlite"));
+  list.run("CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT, agent_path TEXT, created_at INTEGER)");
+  list.run("CREATE TABLE thread_spawn_edges (parent_thread_id TEXT, child_thread_id TEXT PRIMARY KEY, status TEXT)");
+  for (const [n, [sign, path]] of Object.entries(all).entries()) {
+    list.run("INSERT INTO threads VALUES (?, ?, ?, ?)", [idOf(sign), at(sign), path, n]);
+    if (sign !== "a" && path !== "/root/other") list.run("INSERT INTO thread_spawn_edges VALUES (?, ?, 'open')", [idOf("a"), idOf(sign)]);
+  }
+  writeFileSync(at("a"), "");
+  return { list, at };
+}
+const standing = async (file: string, since = 0): Promise<string[]> => (await records.work!(file, true)).tasks(since).map(({ title, state }) => `${title}: ${state}`);
+const call = (name: string, id: string): string => lined("response_item", { type: "function_call", namespace: "collaboration", name, call_id: id, arguments: "{}" });
+const does = (kind: string, name: string, at: number, id = `${kind}-${name}`): string => item({ type: "SubAgentActivity", id, kind, agent_thread_id: `t-${name}`, agent_path: `/root/${name}`, model: null, reasoning_effort: null }, at);
 
 it("tells which helpers run, and how each one ended", async () => {
+  // no list says where their own records are
   const file = join(folder, "helpers.jsonl"), then = (...more: string[]): Promise<string[]> => { appendFileSync(file, more.join("")); return standing(file); };
-  const call = (name: string, id: string): string => lined("response_item", { type: "function_call", namespace: "collaboration", name, call_id: id, arguments: "{}" });
-  const does = (kind: string, name: string, id = `${kind}-${name}`): string => item({ type: "SubAgentActivity", id, kind, agent_thread_id: `t-${name}`, agent_path: `/root/${name}`, model: null, reasoning_effort: null });
-  const says = (name: string, words: string, type = "FINAL_ANSWER"): string => lined("response_item", { type: "agent_message", author: `/root/${name}`, recipient: "/root", content: [{ type: "input_text", text: `Message Type: ${type}\nTask name: /root\nSender: /root/${name}\nPayload:\n${words}` }] });
   writeFileSync(file, "");
-  expect(await then(call("spawn_agent", "c1"), does("started", "tax", "c1"), call("spawn_agent", "c2"), does("started", "till", "c2"))).toEqual(["/root/till till: runs", "/root/tax tax: runs"]);
+  expect(await then(call("spawn_agent", "c1"), does("started", "tax", 1, "c1"), call("spawn_agent", "c2"), does("started", "till", 2, "c2"))).toEqual(["till: runs", "tax: runs"]);
   // the older way to write the same down
-  expect(await then(lined("event_msg", { type: "sub_agent_activity", event_id: "c3", kind: "started", agent_thread_id: "t-cart", agent_path: "/root/cart" }), does("completed", "tax"))).toEqual(["/root/cart cart: runs", "/root/till till: runs", "/root/tax tax: done"]);
-  // what it sends on its way is no end, and a word to one that has ended sets it to no work
-  expect(await then(says("till", "Agent errored: is what I look for", "MESSAGE"), call("send_message", "c4"), does("interacted", "tax", "c4"))).toEqual(["/root/cart cart: runs", "/root/till till: runs", "/root/tax tax: done"]);
-  expect(await then(call("followup_task", "c5"), does("interacted", "tax", "c5"), says("till", "Agent errored: no more of it today\n\nThis agent's turn failed."), does("interrupted", "cart"))).toEqual(["/root/tax tax: runs", "/root/cart cart: cancelled", "/root/till till: failed"]);
-  // its last answer comes some seconds after its end, and may be read only once it has more to do
-  expect(await then(says("tax", "All of it adds up."))).toContain("/root/tax tax: runs");
+  expect(await then(event("sub_agent_activity", 3, { event_id: "c3", kind: "started", agent_thread_id: "t-cart", agent_path: "/root/cart" }), does("completed", "tax", 4))).toEqual(["cart: runs", "till: runs", "tax: done"]);
+  // a word to one that has ended sets it to no work
+  expect(await then(call("send_message", "c4"), does("interacted", "tax", 5, "c4"), does("interrupted", "cart", 5))).toEqual(["till: runs", "cart: cancelled", "tax: done"]);
+  expect(await then(call("followup_task", "c5"), does("interacted", "tax", 6, "c5"))).toEqual(["tax: runs", "till: runs", "cart: cancelled"]);
+});
+
+it("asks the own record of one that seems to run how it stands", async () => {
+  const { list, at } = homeWith("own", { a: null, b: "/root/tax", c: "/root/till", d: "/root/cart" }), of = (since?: number): Promise<string[]> => standing(at("a"), since);
+  using _ = list;
+  for (const sign of ["b", "c", "d"]) writeFileSync(at(sign), event("task_started", 1));
+  appendFileSync(at("a"), [does("started", "tax", 1), does("started", "till", 1), does("started", "cart", 1)].join(""));
+  expect(await of()).toEqual(["cart: runs", "till: runs", "tax: runs"]);
+  // one fails, and somebody stops another in its own terminal: its Codex hears of neither
+  appendFileSync(at("b"), event("task_complete", 5, { error: { message: "No more of it today" } }));
+  appendFileSync(at("c"), event("turn_aborted", 6, { reason: "interrupted" }));
+  appendFileSync(at("d"), lined("response_item", { type: "reasoning", summary: [] }, { at: 60 }));
+  expect(await of()).toEqual(["cart: runs", "till: cancelled", "tax: failed"]);
+  expect((await records.work!(at("a"), true)).tasks()[2]).toMatchObject({ id: "/root/tax", began: START + 1000, ended: START + 5000 });
+  // the terminal was opened anew: one that wrote since then is at work all the same, in the program that all of them share
+  expect([await of(START + 30_000), await of(START + 90_000)]).toEqual([["cart: runs", "till: cancelled", "tax: failed"], ["cart: lost", "till: cancelled", "tax: failed"]]);
+  // it has not begun with what it is to do now, and then has done it
+  appendFileSync(at("a"), [call("followup_task", "c1"), does("interacted", "tax", 100, "c1")].join(""));
+  expect(await of()).toEqual(["tax: runs", "cart: runs", "till: cancelled"]);
+  appendFileSync(at("b"), [event("task_started", 101), event("task_complete", 102)].join(""));
+  expect(await of()).toEqual(["cart: runs", "tax: done", "till: cancelled"]);
 });
 
 it("tells it of helpers that have no path too", async () => {
-  const [a, b, c] = ["a", "b", "c"].map((sign) => `01a2a564-3968-74e0-8e21-${sign.repeat(12)}`) as [string, string, string], file = join(folder, "older.jsonl");
-  const does = (tool: string, states: Record<string, unknown>, prompt?: string): string => item({ type: "CollabAgentToolCall", tool, status: "completed", receiver_thread_ids: Object.keys(states), receiver_agents: Object.keys(states).map((thread_id) => ({ thread_id, agent_nickname: "Robie" })), agents_states: states, ...prompt !== undefined && { prompt } });
-  const then = (...more: string[]): Promise<string[]> => { appendFileSync(file, more.join("")); return standing(file); };
-  const told = (id: string, status: unknown): string => lined("response_item", { type: "message", role: "user", content: [{ type: "input_text", text: `<subagent_notification>\n${JSON.stringify({ agent_path: id, status })}\n</subagent_notification>` }] });
-  writeFileSync(file, "");
-  expect(await then(does("spawn_agent", { [a]: "pending_init" }, "Read the tax\nand tell me"), does("spawn_agent", { [b]: "pending_init" }, ""), does("spawn_agent", {}, "One too many"), does("spawn_agent", { [c]: "pending_init" }, "Read the till"))).toEqual([`${c} Read the till: runs`, `${b} Robie: runs`, `${a} Read the tax: runs`]);
-  expect(await then(does("wait", { [a]: { completed: "It adds up." } }), told(b, { errored: "no more today" }), does("close_agent", { [c]: "running" }))).toEqual([`${c} Read the till: cancelled`, `${b} Robie: failed`, `${a} Read the tax: done`]);
-  // it says nothing of the end of more work for one
-  expect(await then(does("close_agent", { [a]: { completed: "It adds up." } }), does("send_input", { [a]: { completed: "It adds up." } }, "Once more"))).toEqual([`${c} Read the till: cancelled`, `${b} Robie: failed`, `${a} Read the tax: done`]);
-  expect((await records.read(file))!.entries).toEqual([]);
+  const { list, at } = homeWith("older", { a: null, b: null, c: null }), of = (): Promise<string[]> => standing(at("a"));
+  using _ = list;
+  const does = (tool: string, sign: string, state: unknown, prompt: string, when: number): string => item({ type: "CollabAgentToolCall", tool, status: "completed", receiver_thread_ids: [idOf(sign)], receiver_agents: [{ thread_id: idOf(sign), agent_nickname: "Robie" }], agents_states: { [idOf(sign)]: state }, prompt }, when);
+  for (const sign of ["b", "c"]) writeFileSync(at(sign), event("task_started", 1));
+  appendFileSync(at("a"), [does("spawn_agent", "b", "pending_init", "Read the tax\nand tell me", 1), does("spawn_agent", "c", "pending_init", "", 1)].join(""));
+  expect(await of()).toEqual(["Robie: runs", "Read the tax: runs"]);
+  for (const sign of ["b", "c"]) appendFileSync(at(sign), event("task_complete", 5));
+  expect((await of()).sort()).toEqual(["Read the tax: done", "Robie: done"]);
+  appendFileSync(at("a"), [does("send_input", "b", { completed: "It adds up." }, "Once more", 7), does("send_input", "c", "not_found", "And you", 7)].join(""));
+  expect(await of()).toEqual(["Read the tax: runs", "Robie: done"]);
+  expect((await records.read(at("a")))!.entries).toEqual([]);
 });
 
 it("finds what a helper of the conversation says, without what it was given of that", async () => {
-  const home = join(folder, "home"), sessions = join(home, "sessions"), at = (id: string): string => join(sessions, `rollout-2026-12-25T01-00-00-${id}.jsonl`);
-  const [own, other, helper, gone] = ["a", "b", "c", "d"].map((sign) => `01a2a564-3968-74e0-8e21-${sign.repeat(12)}`) as [string, string, string, string];
-  mkdirSync(sessions, { recursive: true });
-  using list = new Database(join(home, "state_5.sqlite"));
-  list.run("CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT, agent_path TEXT, created_at INTEGER)");
-  expect(await records.helper!(at(own), "/root/tax")).toBeNull();
-  list.run("CREATE TABLE thread_spawn_edges (parent_thread_id TEXT, child_thread_id TEXT PRIMARY KEY, status TEXT)");
-  for (const [n, [id, path]] of Object.entries([[own, null], [other, null], [helper, "/root/tax"], [gone, "/root/till"]] as const)) list.run("INSERT INTO threads VALUES (?, ?, ?, ?)", [id!, at(id!), path!, Number(n)]);
-  for (const id of [helper, gone]) list.run("INSERT INTO thread_spawn_edges VALUES (?, ?, 'open')", [own, id]);
+  const { list, at } = homeWith("home", { a: null, b: "/root/tax", c: "/root/till", d: "/root/other" });
+  using _ = list;
   const says = (role: string, text: string, ordinal: number): string => lined("response_item", { type: "message", role, content: [{ type: "input_text", text }] }, { ordinal });
-  const given = Array.from({ length: 60 }, (_, i) => says(i % 2 ? "assistant" : "user", `${i} ${"of the shop ".repeat(1000)}`, i + 1)), file = at(helper);
-  writeFileSync(at(own), given.join(""));
-  writeFileSync(file, [lined("session_meta", { id: helper, subagent_history_start_ordinal: 61 }, { ordinal: 0 }), ...given].join(""));
-  expect([await records.helper!(at(own), "/root/tax"), await records.helper!(at(own), helper)]).toEqual([file, file]);
-  expect([await records.helper!(at(own), "/root/till"), await records.helper!(at(other), "/root/tax"), await records.helper!(at(own), other), await records.helper!(at(own), "../x")]).toEqual([null, null, null, null]);
+  const given = Array.from({ length: 60 }, (_, i) => says(i % 2 ? "assistant" : "user", `${i} ${"of the shop ".repeat(1000)}`, i + 1)), file = at("b"), find = (task: string, from = "a"): Promise<string | null> => records.helper!(at(from), task);
+  writeFileSync(at("a"), given.join(""));
+  writeFileSync(at("d"), given.join(""));
+  writeFileSync(file, [lined("session_meta", { id: idOf("b"), subagent_history_start_ordinal: 61 }, { ordinal: 0 }), ...given].join(""));
+  expect([await find("/root/tax"), await find(idOf("b"))]).toEqual([file, file]);
+  // one whose record is gone, one of somebody else, and nothing at all
+  expect([await find("/root/till"), await find("/root/tax", "d"), await find("/root/other"), await find(idOf("d")), await find("../x"), await records.helper!(join(folder, "nowhere.jsonl"), "/root/tax")]).toEqual(Array(6).fill(null));
+  // a name goes to who has it now
+  list.run("INSERT INTO threads VALUES (?, ?, '/root/tax', 9)", [idOf("e"), at("e")]);
+  list.run("INSERT INTO thread_spawn_edges VALUES (?, ?, 'open')", [idOf("a"), idOf("e")]);
+  writeFileSync(at("e"), "");
+  appendFileSync(at("a"), given[0]!);
+  expect([await find("/root/tax"), await find(idOf("b"))]).toEqual([at("e"), file]);
   // it has said nothing yet
   const { entries, before, after } = (await records.read(file))!;
   expect([entries, before]).toEqual([[], null]);
@@ -123,5 +160,5 @@ it("finds what a helper of the conversation says, without what it was given of t
   expect((await records.read(file, { after: after! }))!.entries).toMatchObject([{ text: "The tax adds up." }]);
   expect(await records.read(file, { files: true })).toMatchObject({ entries: [{ text: "The tax adds up." }], before: null });
   // all that was said stands in the conversation itself
-  expect((await records.read(at(own)))!.entries).toHaveLength(60);
+  expect((await records.read(at("a")))!.entries).toHaveLength(61);
 });

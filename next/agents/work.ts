@@ -19,7 +19,7 @@ type Kind = Pick<Call, "apart" | "until">;
 /** Follows what a record tells, one after the other, for what an agent has started, and for the plan it keeps. */
 export class Work {
   /** By its name, with the turn that started it. The one that began or ended last stands last. */
-  readonly #tasks = new Map<string, Task & Kind & { turn: number }>();
+  readonly #tasks = new Map<string, Task & Kind & { turn: number; lives?: number }>();
   /** By a call that has no answer yet, what it is about, and what it says of what it starts. */
   readonly #calls = new Map<string, { title: string } & Pick<Call, "at" | "name"> & Kind>();
   /** The helpers it made, also those that ended long ago. */
@@ -84,6 +84,12 @@ export class Work {
     if (oldest && others.length >= ENDED) this.#tasks.delete(oldest.id);
   }
 
+  /** It was at work then, as somebody else tells: also where the program it began in is another one by now. */
+  lives(id: string, at: number): void {
+    const task = this.#tasks.get(id);
+    if (task) task.lives = at;
+  }
+
   /** One step of a plan that is told step by step. After the last one is done a new one begins another plan. */
   #step({ step: id, at, title, state }: Extract<Told, { type: "step" }>): void {
     const known = this.#plan.get(id);
@@ -104,13 +110,13 @@ export class Work {
     const all = [...this.#tasks.values()].reverse();
     const ended = all.flatMap((task) => task.state !== "runs" ? [task] : isLost(task, since) ? [{ ...task, state: "lost" as const, ended: since }] : []);
     return [...all.filter((task) => runs(task) && !isLost(task, since)), ...ended.sort((a, b) => (b.ended ?? 0) - (a.ended ?? 0)).slice(0, ENDED)]
-      .map(({ turn: _turn, apart: _apart, until: _until, ...task }) => task);
+      .map(({ turn: _turn, lives: _lives, apart: _apart, until: _until, ...task }) => task);
   }
   get plan(): Step[] { return [...this.#plan.values()]; }
 }
 
 const runs = ({ state, until = Infinity }: Pick<Task, "state"> & Kind): boolean => state === "runs" && until > Date.now();
-const isLost = ({ began }: Pick<Task, "began">, since: number): boolean => began !== null && began < since;
+const isLost = ({ began, lives = began }: Pick<Task, "began"> & { lives?: number | null }, since: number): boolean => lives !== null && lives < since;
 
 const NEW: Step = { title: "", state: "open", began: null, ended: null };
 const stepped = ({ began, ended, state: was }: Step, { title, state }: Pick<Step, "title" | "state">, at: number | null): Step =>

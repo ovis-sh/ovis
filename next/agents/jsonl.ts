@@ -304,6 +304,8 @@ export async function reading<Result>(record: string, read: (file: FileHandle, s
   if (!own.isFile()) throw new Error("This is no ordinary file");
   return await read(file, own.size);
 }
+/** The last lines of a record. */
+export const tailOf = (record: string): Promise<Json[]> => reading(record, async (file, size) => (await linesIn(file, Math.max(0, size - WINDOW / 4), size)).map(({ value }) => value));
 /** All of a small file beside a record. */
 export const beside = (path: string): Promise<string> => reading(path, async (file, size) => { if (size > 1_000_000) throw new Error("This is too large"); return await file.readFile("utf8"); });
 
@@ -313,7 +315,7 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
   about?: (record: string, lines: readonly Json[]) => Promise<Named | null> | Named | null;
   /** By the first line of a record, whether another one is of a conversation that it was given a copy of, before its own lines. */
   copied?: (first: Json, line: Json) => boolean;
-}): Records {
+}): Omit<Records, "work"> & { work(record: string, far?: boolean): Promise<Work> } {
   /** A line of a shape that is not known tells nothing, and keeps nobody from reading the others. */
   const tell = (line: Json): Told[] => { try { return told(line); } catch { return []; } };
   const place = (line: Json): Place | null => { try { return placed(line); } catch { return null; } };
