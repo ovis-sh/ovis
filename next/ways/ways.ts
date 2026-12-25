@@ -10724,6 +10724,109 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.locator(".connection").getByText(/No answer/).waitFor({ timeout: 15_000 });
   } },
 
+  "agent updates: nothing to update stays quiet": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    pc.agentUpdates = [];
+    await open("/next/pane/pay");
+    await see(page.locator("main footer").getByText("Connected"));
+    await until(() => pc.agentUpdatesAsked.length >= 1);
+    equal(await page.locator("main footer").getByRole("button", { name: /update/i }).count(), 0);
+  } },
+
+  "agent updates: a watching device asks nothing and sees no update pill": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    pc.watch = true;
+    pc.agentUpdates = [{ id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" }];
+    await open("/next/pane/pay");
+    await see(page.locator("main footer").getByText("Connected"));
+    await Bun.sleep(400);
+    equal(pc.agentUpdatesAsked.length, 0);
+    equal(pc.forbidden, 0);
+    equal(await page.locator("main footer").getByRole("button", { name: /update/i }).count(), 0);
+  } },
+
+  "agent updates: two updates open from the bottom line, run one to done, and show failure with tail and retry": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    pc.agentUpdates = [
+      { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },
+      { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0" },
+    ];
+    let codexTries = 0;
+    pc.onAgentUpdate = (agent) => {
+      if (agent === "claude") {
+        pc.agentUpdates = pc.agentUpdates.map((row) => row.id === "claude" ? { ...row, state: "running" } : row);
+        setTimeout(() => { pc.agentUpdates = pc.agentUpdates.map((row) => row.id === "claude" ? { ...row, state: "done", installed: "2.1.357" } : row); }, 350);
+      } else if (agent === "codex") {
+        codexTries += 1;
+        pc.agentUpdates = pc.agentUpdates.map((row) => row.id === "codex"
+          ? codexTries === 1 ? { ...row, state: "failed", error: "Update exited with code 1.", tail: "error: ETIMEDOUT\nretrying failed" } : { ...row, state: "done", installed: "0.179.0", error: undefined, tail: undefined }
+          : row);
+      }
+    };
+    await open("/next/pane/pay");
+    const foot = page.locator("main footer"), pill = foot.getByRole("button", { name: "2 updates" }), conn = foot.getByText("Connected");
+    await see(pill);
+    // pill stands in the bottom line left of connection, never in the sidebar
+    ok((await pill.boundingBox())!.x < (await conn.boundingBox())!.x);
+    equal(await page.locator(".list").getByRole("button", { name: /2 updates/ }).count(), 0);
+    await pill.click();
+    await see(page.getByText("Agent updates"));
+    await until(() => pc.agentUpdatesAsked.includes(true));
+    await see(page.getByRole("button", { name: "Update all" }));
+    await see(page.getByText("2.1.350 → 2.1.357"));
+    await see(page.getByText("0.178.0 → 0.179.0"));
+    await see(page.getByText("Open agents keep using the old version until you restart them."));
+    // run Claude: spinner, then green check + new version
+    const claudeRow = page.locator("li", { hasText: "Claude Code" });
+    await claudeRow.getByRole("button", { name: "Update" }).click();
+    await see(claudeRow.getByText("Updating…"));
+    await see(claudeRow.getByText("2.1.357", { exact: true }));
+    // run Codex: fails with plain message + expandable tail, then retries cleanly
+    const codexRow = page.locator("li", { hasText: "Codex" });
+    await codexRow.getByRole("button", { name: "Update" }).click();
+    await see(codexRow.getByText("Update exited with code 1."));
+    await codexRow.getByRole("button", { name: "Output" }).click();
+    await see(codexRow.getByText(/error: ETIMEDOUT/));
+    await codexRow.getByRole("button", { name: "Again" }).click();
+    await see(codexRow.getByText("0.179.0", { exact: true }));
+    // closing the card clears finished updates and hides the pill
+    await page.keyboard.press("Escape");
+    await gone(pill);
+  } },
+
+  "agent updates: no rights shows a copyable command instead of an update button, and several PCs group by name": { size: { width: 1200, height: 800 }, async walk({ page, pc, pcs, open }) {
+    pc.agentUpdates = [{ id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357", command: "claude update", why: "no_rights" }];
+    pcs.get("mini")!.agentUpdates = [{ id: "agy", name: "Antigravity", installed: "1.6.3", latest: "1.6.4" }];
+    await open("/next/pane/pay");
+    const pill = page.locator("main footer").getByRole("button", { name: "2 updates" });
+    await see(pill);
+    await pill.click();
+    await see(page.getByRole("heading", { name: "쓰래드리퍼" }));
+    await see(page.getByRole("heading", { name: "맥미니" }));
+    equal(await page.getByRole("button", { name: "Update all" }).count(), 0);
+    const claudeRow = page.locator("li", { hasText: "Claude Code" });
+    await see(claudeRow.getByText("No write permission to the install folder."));
+    await see(claudeRow.getByText("claude update"));
+    equal(await claudeRow.getByRole("button", { name: "Update" }).count(), 0);
+    await claudeRow.getByRole("button", { name: "Copy" }).click();
+    await see(claudeRow.getByRole("button", { name: "Copied" }));
+    deepEqual(pc.agentUpdatesRun, []);
+  } },
+
+  "agent updates: on a 390 px phone, one row in the PCs window opens a sheet": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    pc.agentUpdates = [
+      { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },
+      { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0" },
+    ];
+    await open("/next/pane/pay");
+    equal(await page.locator("main footer").count(), 0);
+    await open("/next/");
+    const row = page.locator(".list").getByRole("button", { name: "2 updates" });
+    await see(row);
+    await row.tap();
+    await see(page.getByRole("heading", { name: "Agent updates" }));
+    await see(page.getByRole("button", { name: "Update all" }));
+    await see(page.getByText("2.1.350 → 2.1.357"));
+    await see(page.getByText("0.178.0 → 0.179.0"));
+  } },
+
   "the mark of a rarer agent has its room before it comes": { async walk({ page, pc, open }) {
     pc.change("export", { agent: { id: "grok", name: "Grok" } });
     const bring = pc.hold(/\/marks-.*\.js$/), opened = open("/next/");

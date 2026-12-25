@@ -1,0 +1,200 @@
+import { Popover } from "@base-ui/react/popover";
+import { ArrowUpCircle, Check, ChevronDown, ChevronRight, Copy, Loader2, Monitor } from "lucide-react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { AgentUpdate, AgentUpdates } from "../protocol/v1.ts";
+import { handy, useBack } from "./back.ts";
+import { copy } from "./copy.ts";
+import { useSheet } from "./more.tsx";
+import { Mark } from "./parts.tsx";
+import type { PcView } from "./pc.ts";
+import { isOn } from "./pcs.ts";
+import { fetch } from "./way.ts";
+import { language } from "./words.ts";
+
+const WORDS = {
+  en: { pill: (n: number) => n === 1 ? "1 update" : `${n} updates`, title: "Agent updates", update: "Update", updateAll: "Update all", updating: "Updating…", again: "Again", showLog: "Output", hideLog: "Hide output", noRights: "No write permission to the install folder.", foot: "Open agents keep using the old version until you restart them.", copy: "Copy", copied: "Copied", failed: "The update failed." },
+  ko: { pill: (n: number) => `업데이트 ${n}`, title: "에이전트 업데이트", update: "업데이트", updateAll: "모두 업데이트", updating: "업데이트 중…", again: "다시", showLog: "마지막 출력", hideLog: "출력 숨기기", noRights: "설치 폴더에 쓸 권한이 없어요.", foot: "열려 있는 에이전트는 다시 시작할 때까지 이전 버전으로 계속 돌아가요.", copy: "복사", copied: "복사함", failed: "업데이트하지 못했어요." },
+}[language];
+const KO_ERRORS: Readonly<Record<string, string>> = { "The update timed out.": "업데이트 시간이 초과됐어요.", "Stopped because the updater asked a question.": "업데이터가 입력을 기다려 멈췄어요.", "Finished, but the installed version did not change.": "끝났지만 설치된 버전이 바뀌지 않았어요.", "Could not start the update command.": "업데이트 명령을 실행하지 못했어요." };
+function localizeError(message: string | undefined): string {
+  if (!message) return WORDS.failed;
+  if (language !== "ko") return message;
+  const code = /^Update exited with code (.+)\.$/.exec(message)?.[1];
+  return code ? `업데이트가 오류 코드 ${code}(으)로 끝났어요.` : KO_ERRORS[message] ?? message;
+}
+
+const POLL_MS = 1_000, CHECK_MS = 6 * 3_600_000;
+const byPc = new Map<string, readonly AgentUpdate[]>(), askedAt = new Map<string, number>(), listeners = new Set<() => void>();
+let version = 0;
+const tell = (): void => { version += 1; for (const listener of listeners) listener(); };
+const subscribe = (listener: () => void): (() => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
+
+async function loadPc(address: string, fresh: boolean): Promise<void> {
+  if (!fresh && askedAt.has(address) && Date.now() - askedAt.get(address)! < CHECK_MS) return;
+  askedAt.set(address, Date.now());
+  try {
+    const res = await fetch(`${address}/v1/updates${fresh ? "?fresh=1" : ""}`, { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json() as AgentUpdates;
+    if (Array.isArray(data?.updates)) { byPc.set(address, data.updates); tell(); }
+  } catch { /* a failed look shows nothing */ }
+}
+
+async function runUpdate(address: string, agent: string): Promise<void> {
+  const set = (patch: Partial<AgentUpdate>): void => { byPc.set(address, (byPc.get(address) ?? []).map((row) => row.id === agent ? { ...row, ...patch } : row)); tell(); };
+  set({ state: "running", error: undefined, tail: undefined });
+  try {
+    const res = await fetch(`${address}/v1/updates`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ agent }) });
+    if (!res.ok) return set({ state: "failed", error: WORDS.failed });
+    const data = await res.json() as AgentUpdates;
+    if (Array.isArray(data?.updates)) { byPc.set(address, data.updates); tell(); }
+  } catch { set({ state: "failed", error: WORDS.failed }); }
+}
+
+interface Group { pc: PcView; rows: readonly AgentUpdate[] }
+
+function useAgentUpdates(pcs: readonly PcView[], current: PcView | undefined, open: boolean) {
+  useSyncExternalStore(subscribe, () => version);
+  const eligible = pcs.filter((pc) => isOn(pc) && !pc.watch && !pc.twin), key = JSON.stringify(eligible.map(({ address }) => address));
+  const eligibleRef = useRef(eligible);
+  eligibleRef.current = eligible;
+
+  useEffect(() => {
+    const askAll = (): void => { if (!document.hidden) for (const pc of eligibleRef.current) void loadPc(pc.address, false); };
+    askAll();
+    document.addEventListener("visibilitychange", askAll);
+    return () => { document.removeEventListener("visibilitychange", askAll); };
+  }, [key]);
+
+  useEffect(() => {
+    if (open) { for (const pc of eligibleRef.current) void loadPc(pc.address, true); return; }
+    let changed = false;
+    for (const pc of eligibleRef.current) {
+      const rows = byPc.get(pc.address);
+      if (rows?.some((row) => row.state === "done")) { byPc.set(pc.address, rows.filter((row) => row.state !== "done")); changed = true; }
+    }
+    if (changed) tell();
+  }, [open, key]);
+
+  const ordered = current ? [current, ...eligible.filter((pc) => pc.address !== current.address)] : eligible;
+  const groups: Group[] = ordered.flatMap((pc) => { const rows = isOn(pc) && !pc.watch && !pc.twin ? byPc.get(pc.address) : undefined; return rows?.length ? [{ pc, rows }] : []; });
+  const all = groups.flatMap(({ rows }) => rows);
+  const runningPcs = groups.filter(({ rows }) => rows.some((row) => row.state === "running")).map(({ pc }) => pc.address), runningKey = JSON.stringify(runningPcs);
+
+  useEffect(() => {
+    if (runningPcs.length === 0) return;
+    const addresses = JSON.parse(runningKey) as string[];
+    const timer = setInterval(() => { if (!document.hidden) for (const address of addresses) { askedAt.delete(address); void loadPc(address, false); } }, POLL_MS);
+    return () => clearInterval(timer);
+  }, [runningKey]);
+
+  return {
+    groups, pending: all.filter((row) => row.state !== "done").length, total: all.length, running: all.some((row) => row.state === "running"),
+    runnable: groups.flatMap(({ pc, rows }) => rows.filter((row) => !row.command && row.state !== "running" && row.state !== "done").map((row) => ({ address: pc.address, id: row.id }))),
+    showHost: groups.length > 1 || (groups.length === 1 && current !== undefined && groups[0]!.pc.address !== current.address),
+  };
+}
+
+const BTN = "inline-flex h-6 flex-none items-center justify-center gap-1 rounded-sm border border-hair-strong bg-box px-2 text-xs font-medium text-strong hover:bg-hover touch:h-8 touch:px-2.5";
+
+function UpdateRow({ address, row }: { address: string; row: AgentUpdate }) {
+  const [tailOpen, setTailOpen] = useState(false), [copied, setCopied] = useState(false), timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const onCopy = (): void => {
+    if (row.command) void copy(row.command).then((ok) => { if (!ok) return; setCopied(true); clearTimeout(timer.current); timer.current = setTimeout(() => setCopied(false), 2_000); });
+  };
+  return (
+    <li className="px-2.5 py-2">
+      <div className="flex items-center gap-2.5">
+        <Mark agent={{ id: row.id, name: row.name }} size={18} />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-xs font-medium text-strong">{row.name}</p>
+          <p className="font-mono text-2xs/tight tabular-nums text-dim" dir="ltr">{row.state === "done" ? <span className="text-done">{row.installed}</span> : `${row.installed} → ${row.latest}`}</p>
+        </div>
+        {row.state === "running" ? <span className="flex flex-none items-center gap-1.5 text-2xs text-dim"><Loader2 size={13} className="animate-spin" />{WORDS.updating}</span>
+          : row.state === "done" ? <span className="flex flex-none items-center text-done" aria-label={row.installed}><Check size={15} strokeWidth={2.5} /></span>
+          : row.state === "failed" ? <button type="button" className={BTN} onClick={() => void runUpdate(address, row.id)}>{WORDS.again}</button>
+          : row.command ? null : <button type="button" className={BTN} onClick={() => void runUpdate(address, row.id)}>{WORDS.update}</button>}
+      </div>
+      {row.command && row.state !== "running" && row.state !== "done" && (
+        <div className="mt-1.5 pl-7">
+          {row.why === "no_rights" && <p className="mb-1 text-2xs text-dim">{WORDS.noRights}</p>}
+          <div className="flex items-center gap-1.5 rounded-sm bg-key px-2 py-1">
+            <code className="min-w-0 flex-1 truncate font-mono text-2xs text-text select-all" title={row.command}>{row.command}</code>
+            <button type="button" className="inline-flex h-5 flex-none items-center gap-1 rounded-xs px-1.5 text-2xs font-medium text-dim hover:bg-hover hover:text-strong touch:h-7" onClick={onCopy}>
+              {copied ? <Check size={11} className="text-done" /> : <Copy size={11} />}{copied ? WORDS.copied : WORDS.copy}
+            </button>
+          </div>
+        </div>
+      )}
+      {row.state === "failed" && (
+        <div className="mt-1.5 pl-7">
+          <p className="text-2xs/normal text-blocked">{localizeError(row.error)}</p>
+          {row.tail && <>
+            <button type="button" aria-expanded={tailOpen} className="mt-1 inline-flex items-center gap-0.5 text-2xs font-medium text-dim hover:text-strong" onClick={() => setTailOpen((was) => !was)}>
+              {tailOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}{tailOpen ? WORDS.hideLog : WORDS.showLog}
+            </button>
+            {tailOpen && <pre className="mt-1 max-h-28 overflow-auto rounded-sm bg-key p-2 font-mono text-2xs/relaxed whitespace-pre-wrap wrap-anywhere text-dim">{row.tail}</pre>}
+          </>}
+        </div>
+      )}
+    </li>
+  );
+}
+
+function UpdatesBody({ groups, runnable, showHost, title }: { groups: readonly Group[]; runnable: readonly { address: string; id: string }[]; showHost: boolean; title: boolean }) {
+  return <>
+    <header className="flex flex-none items-center gap-2 border-b border-hair px-3 py-2.5">
+      {title ? <Popover.Title className="min-w-0 flex-1 truncate text-sm/tight font-semibold tracking-tight text-strong">{WORDS.title}</Popover.Title>
+        : <p aria-hidden className="min-w-0 flex-1 truncate text-sm/tight font-semibold tracking-tight text-strong">{WORDS.title}</p>}
+      {runnable.length >= 2 && <button type="button" className="inline-flex h-6 flex-none items-center rounded-sm bg-key px-2 text-xs font-medium text-strong hover:bg-hover touch:h-8 touch:px-2.5" onClick={() => { for (const { address, id } of runnable) void runUpdate(address, id); }}>{WORDS.updateAll}</button>}
+    </header>
+    <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto overscroll-contain bg-well p-2.5">
+      {groups.map(({ pc, rows }) => (
+        <section key={pc.address} className="flex flex-col gap-1">
+          {showHost && <h3 className="flex items-center gap-1.5 px-1 text-2xs font-medium text-dim"><Monitor size={11} className="flex-none" /><span className="truncate">{pc.name}</span></h3>}
+          <ul className="divide-y divide-hair rounded-md bg-panel">{rows.map((row) => <UpdateRow key={`${pc.address}:${row.id}`} address={pc.address} row={row} />)}</ul>
+        </section>
+      ))}
+    </div>
+    <p className="flex-none border-t border-hair px-3 py-2 text-2xs/tight text-dim">{WORDS.foot}</p>
+  </>;
+}
+
+/** Quiet pill in the PC bottom line, left of connection status; opens a Base UI popover card. */
+export function UpdatesPill({ pcs, current }: { pcs: readonly PcView[]; current: PcView }) {
+  const [open, setOpen] = useState(false);
+  const { groups, pending, total, running, runnable, showHost } = useAgentUpdates(pcs, current, open);
+  if (open && total === 0) setOpen(false);
+  useBack(() => setOpen(false), open && handy());
+  if (total === 0 || (!open && pending === 0)) return null;
+  return (
+    <Popover.Root modal open={open} onOpenChange={setOpen}>
+      <Popover.Trigger className="flex h-5.5 flex-none items-center gap-1 rounded-full bg-key px-2 text-xs font-medium text-text tabular-nums hover:bg-hover aria-expanded:bg-hover">
+        {running ? <Loader2 size={12} className="animate-spin text-dim" /> : pending === 0 ? <Check size={12} className="text-done" /> : <ArrowUpCircle size={12} className="text-dim" />}
+        <span>{WORDS.pill(pending || total)}</span>
+      </Popover.Trigger>
+      <Popover.Portal><Popover.Positioner side="top" align="end" sideOffset={6} collisionPadding={12} className="z-10">
+        <Popover.Popup className="flex max-h-[min(var(--available-height),28rem)] w-88 max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-lg border border-hair-strong bg-panel shadow-menu outline-none">
+          <UpdatesBody {...{ groups, runnable, showHost }} title />
+        </Popover.Popup>
+      </Popover.Positioner></Popover.Portal>
+    </Popover.Root>
+  );
+}
+
+/** Single row in the phone's PCs window; opens a bottom sheet with the same update controls. */
+export function UpdatesRow({ pcs, current }: { pcs: readonly PcView[]; current: PcView }) {
+  const [open, setOpen] = useState(false), sheet = useSheet(open);
+  const { groups, pending, total, running, runnable, showHost } = useAgentUpdates(pcs, current, open);
+  if (open && total === 0) setOpen(false);
+  if (total === 0 || (!open && pending === 0)) return null;
+  return <>
+    <button type="button" className="flex min-h-11 w-full flex-none items-center gap-2 border-t border-hair px-safe-3 text-left text-sm text-text hover:bg-row-hover" onClick={() => setOpen(true)}>
+      {running ? <Loader2 size={16} className="flex-none animate-spin text-dim" /> : <ArrowUpCircle size={16} className="flex-none text-dim" />}
+      <span className="min-w-0 flex-1 truncate font-medium text-strong">{WORDS.pill(pending || total)}</span>
+      <ChevronRight size={16} className="flex-none text-dim" />
+    </button>
+    {open && sheet && <sheet.Sheet label={WORDS.title} open onClose={() => setOpen(false)} focus={() => null}><div className="flex min-h-0 flex-col"><UpdatesBody {...{ groups, runnable, showHost }} title={false} /></div></sheet.Sheet>}
+  </>;
+}
