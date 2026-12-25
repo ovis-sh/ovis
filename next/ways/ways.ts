@@ -7782,6 +7782,23 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.mouse.up();
   } },
 
+  "a note lies over the hint for an old link to a closed terminal": { async walk({ page, pc, open }) {
+    await open("/next/pane/w9:p9?ws=checkout-checkout-api");
+    const said = page.getByRole("button", { name: /^The terminal of this link is closed\./ });
+    await see(said);
+    asks(pc, "refund");
+    const who = note(page).getByRole("link", { name: /환불 단추 만들기/ });
+    await see(who);
+    const top = await who.evaluate((link) => {
+      const { left, top, width, height } = link.getBoundingClientRect();
+      return document.elementFromPoint(left + width / 2, top + height / 2)?.closest("[aria-label='News from other panes']") !== null;
+    });
+    equal(top, true);
+    await tap(who);
+    await see(page.getByRole("heading", { name: "환불 단추 만들기" }));
+    await gone(said);
+  } },
+
   "an agent starts with its first message, the model and the effort that somebody chose, and an old PC is not asked for them": { async walk({ page, pc, open }) {
     const [claude, ...others] = pc.agents, start = page.getByRole("button", { name: "Start", exact: true }), startOf = () => (pc.layouts.at(-1) as { start?: Start } | undefined)?.start;
     pc.agents = [{ ...claude!, efforts: ["low", "high", "max"], models: true, first: true }, ...others];
