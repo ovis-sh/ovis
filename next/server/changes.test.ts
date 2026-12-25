@@ -37,6 +37,30 @@ it("tells what changed since the last commit and since the branch began, and sho
   expect(await short(false)).toEqual(now);
   expect(await short(true)).toEqual([...now.slice(0, 3), "changed prices.txt 1/1", now[3]!]);
   expect(await changes(shop, true, files)).toMatchObject({ root: shop, branch: "sale", main: "main", from: began, cut: false });
+  // the one that its pull request is to go into comes first, where it is here
+  git("branch", "spring", "HEAD~0");
+  expect(await changes(shop, true, files, async (branch) => branch === "sale" ? "spring" : undefined)).toMatchObject({ main: "spring", from: git("rev-parse", "spring") });
+  expect(await changes(shop, true, files, async () => "nowhere/*")).toMatchObject({ main: "main", from: began });
+  // each is another one once it was written again
+  const is = async (name: string) => (await changes(shop, true, files)).files.find(({ path }) => path === name)?.now, before = [await is("prices.txt"), await is("note.txt"), await is("old.txt")];
+  expect(before).toEqual([expect.any(String), expect.any(String), "gone"]);
+  expect([await is("prices.txt"), await is("note.txt")]).toEqual(before.slice(0, 2));
+  write("prices.txt", "apple 1\npear 3\n"); write("note.txt", "newer\n");
+  expect([await is("prices.txt") === before[0], await is("note.txt") === before[1]]).toEqual([false, false]);
+  // a commit makes no other one of it
+  const written = await is("note.txt");
+  git("add", "note.txt");
+  expect(await is("note.txt")).toBe(written);
+  git("commit", "-qm", "A note", "note.txt");
+  expect(await is("note.txt")).toBe(written);
+  git("reset", "-q", "--soft", "HEAD~1"); git("reset", "-q", "--", "note.txt");
+  write("prices.txt", "apple 1\npear 1\n"); write("note.txt", "new\n");
+  // the branch is named that `origin/HEAD` leads to, and one with nothing in common is passed over
+  const lone = git("commit-tree", "-m", "Begun anew", git("rev-parse", "HEAD^{tree}"));
+  git("update-ref", "refs/remotes/origin/trunk", began); git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"); git("update-ref", "refs/remotes/origin/lone", lone);
+  expect(await changes(shop, true, files, async () => "lone")).toMatchObject({ main: "origin/trunk", from: began });
+  git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD"); git("update-ref", "-d", "refs/remotes/origin/trunk"); git("update-ref", "-d", "refs/remotes/origin/lone");
+
   expect(await patch(shop, began, "prices.txt", null, files)).toContain("\n-pear 2\n+pear 1\n");
   expect(await patch(shop, began, "사과.txt", "long name.txt", files)).toStartWith("diff --git a/long name.txt b/사과.txt\n");
   expect(await patch(shop, began, "old.txt", null, files)).toContain("\n-old\n");

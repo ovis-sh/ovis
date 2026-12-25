@@ -1,5 +1,5 @@
 import { Copy, Download, Ellipsis, ExternalLink, FileText, Link, Pencil, RotateCw, WrapText } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { copyTold } from "../copy.ts";
 import { BoxAddress } from "../chat/linked.tsx";
 import { asWritten, Html, Markdown, PictureAddress } from "../chat/markdown.tsx";
@@ -33,6 +33,14 @@ function useAddress(url: string, read: Opened): string | null | undefined {
     return () => { over.abort(); setMade(undefined); };
   }, [url, tries]);
   return address ? made : url;
+}
+
+const usePdf = later(() => import("./pdf.tsx"));
+/** In a frame Android's browsers show nothing of a PDF, and an iPhone or iPad its first page alone. */
+const showsPdf = (): boolean => navigator.pdfViewerEnabled !== false && !matchMedia("(pointer: coarse)").matches;
+function Pages(given: { url: string; read: Opened; name: string; otherwise: ReactNode }) {
+  const part = usePdf();
+  return part ? <part.Pdf {...given} /> : <div className="m-auto"><Awaited part={usePdf} /></div>;
 }
 
 /** A file that the browser shows by itself. */
@@ -100,6 +108,7 @@ export function FileBox({ pc, pane, at, named, ends }: BoxProps & { at: string; 
         {none?.more && <p className="px-2 pt-2 text-sm text-dim">{t.moreNamed}</p>}</div>
       : opened.kind === "none" ? <Note>{t.noFile[opened.why as keyof typeof t.noFile] ?? t.noFile.failed}</Note>
       : opened.kind === "other" ? <Note>{t.notShown}<br />{fetched}</Note>
+      : opened.kind === "pdf" && !showsPdf() ? <Pages url={shown!} read={opened} name={name} otherwise={fetched} />
       : <Media opened={opened} kind={opened.kind} url={shown!} name={name} />}
   </Frame>;
 }
@@ -199,7 +208,7 @@ function apart(one: string, other: string): { from: number; lines: string[] }[] 
 function Both({ mine, theirs, onMine, onTheirs, onBack }: { mine: string; theirs: string; onMine: () => void; onTheirs: () => void; onBack: () => void }) {
   const [own, other] = apart(mine, theirs) as [ReturnType<typeof apart>[number], ReturnType<typeof apart>[number]];
   const button = "min-h-8.5 rounded-md border border-hair-strong px-3 text-sm hover:bg-hover touch:min-h-11";
-  return <div role="alertdialog" aria-label={t.changedMeanwhile} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
+  return <div role="alertdialog" aria-modal={false} aria-label={t.changedMeanwhile} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
     <p className="font-semibold text-strong">{t.changedMeanwhile}</p>
     {([[t.yours, own, "bg-done-soft"], [t.onThePc, other, "bg-blocked-soft"]] as const).map(([label, { from, lines }, tint]) => <figure key={label} className="flex-none overflow-hidden rounded-lg border border-hair-strong bg-code">
       <figcaption className="border-b border-hair px-3 py-1.5 text-xs text-dim">{label} · {t.fromLine(from + 1)}</figcaption>
