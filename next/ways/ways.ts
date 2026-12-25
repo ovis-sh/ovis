@@ -10912,12 +10912,17 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await Bun.sleep(400);
     equal(pc.agentUpdatesAsked.length, whileHidden);
     // once visible again, it asks and then checks again on the slow timer without leaving the window
+    pc.agentUpdates = [
+      { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },
+      { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0" },
+      { id: "agy", name: "Antigravity", installed: "1.6.3", latest: "1.6.4" },
+    ];
     await page.evaluate(() => {
       const w = window as unknown as { __hidden: boolean };
       w.__hidden = false;
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    await until(() => pc.agentUpdatesAsked.length > whileHidden);
+    await see(page.locator("main footer").getByRole("button", { name: "3 updates" }));
     const afterWake = pc.agentUpdatesAsked.length;
     await page.evaluate(() => { (window as unknown as { __clockOffset: number }).__clockOffset = 14 * 3_600_000; });
     await until(() => pc.agentUpdatesAsked.length > afterWake);
