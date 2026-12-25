@@ -300,10 +300,11 @@ export class TerminalBox {
   }
 
   #leave(): void {
-    const { place, run } = this.opened, { ready, theirs } = this.#shown;
+    const { place, run } = this.opened, { ready, theirs } = this.#shown, { state, caught } = this.line.line();
     // nothing newer than what was left before
     if (!ready) return;
-    const screen = this.view.screen();
+    // what it shows while it is away may be over by now, as a question that was answered elsewhere
+    const screen = state === "live" && caught ? this.view.screen() : null;
     left.delete(place);
     if (screen) left.set(place, { run, grid: { columns: screen.columns, rows: screen.rows }, whose: this.#mine ? "yours" : theirs ? "theirs" : null, bytes: screen.bytes });
     if (left.size > LEFT_MOST) left.delete(left.keys().next().value!);

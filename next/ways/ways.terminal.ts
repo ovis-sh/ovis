@@ -237,6 +237,9 @@ export const TERMINAL_WAYS: Ways = {
       [asks, works],
       // the list tells of a question a moment after it stands on the terminal
       [works, async () => { await asks(); works(); }],
+      // its connection breaks, and the list is there again before it, by when the question is answered
+      [async () => { await asks(); terminal.misses = true; terminal.cut(); works(); await until(async () => !/^\(1\)/.test(await page.title())); }, () => {}],
+      [works, () => { pc.cut(); }],
       [async () => { terminal.print("\r\nPassword: "); await field.fill("hidden"); await field.press("Enter"); await until(() => terminal.typed === "hidden\r"); terminal.print("\r\n"); await gone(field); }, works],
     ] as const) {
       await shows(page, "$ here it is");
