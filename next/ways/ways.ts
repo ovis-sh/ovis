@@ -843,6 +843,20 @@ export const WAYS: Ways = {
     await see(box(page));
   } },
 
+  "what draws a terminal is asked for as somebody begins to press what leads to one": { size: { width: 1280, height: 700 }, async walk({ page, open }) {
+    let asked = false;
+    page.on("request", (request) => { asked ||= request.url().endsWith(".wasm"); });
+    await open("/next/pane/pay");
+    const link = page.getByRole("link", { name: "Terminal", exact: true });
+    await link.hover();
+    equal(asked, false);
+    await page.mouse.down();
+    await until(() => asked);
+    equal(await link.getAttribute("aria-current"), null);
+    await page.mouse.up();
+    await see(page.locator(".pane-terminal"));
+  } },
+
   "a message is typed once and stands in the chat once": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.onMessage = (pane, { text }) => setTimeout(() => pc.say(pane, { type: "user", id: "new", at: Date.now(), text, files: [] }), 300);
