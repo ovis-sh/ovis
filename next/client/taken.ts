@@ -1,6 +1,5 @@
-import { change } from "./alert-settings.ts";
 import { remember } from "./remember.ts";
-import { all, fields, paint, said, saved, TOOK } from "./settings.ts";
+import { all, change, fields, paint, said, saved, TOOK } from "./settings.ts";
 import { isOutdated } from "./words.ts";
 
 /** What a page looks like, of the settings somebody has for all their devices. */

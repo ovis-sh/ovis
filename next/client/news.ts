@@ -3,7 +3,7 @@ import type { Pane, Question } from "../protocol/v1.ts";
 import { answerTo, type Outbox } from "./outbox.ts";
 import type { PcView } from "./pc.ts";
 import { isAway, isOn, type Pcs, paneOf, pcOf, questionIn, workspacesOf } from "./pcs.ts";
-import { alertsOf, alertsWanted, silentPcs } from "./alert-settings.ts";
+import { alertsOf, settings } from "./settings.ts";
 
 /** Something somebody is told of a pane they do not look at: its question, or else that it finished or stopped on an error. */
 export interface Item { key: string; address: string; pane: Pane; question: Question | undefined }
@@ -100,7 +100,7 @@ export class News {
     const { address, entities } = view, missed = this.#missed.has(address);
     if (view.connection !== "live" || pcOf(view)?.problem || (missed && (view.seen ?? 0) <= this.#back)) return [];
     this.#missed.delete(address);
-    const all = this.#known.get(address), first = missed || !all, old = document.hidden || first, silent = silentPcs.some((pc) => pc === view.server || pc === view.name || view.name.startsWith(`${pc} · `));
+    const all = this.#known.get(address), first = missed || !all, old = document.hidden || first, silent = settings.silentPcs.some((pc) => pc === view.server || pc === view.name || view.name.startsWith(`${pc} · `));
     const questions = new Map([...entities.values()].flatMap((entity) => entity.kind === "question" ? [[entity.pane, entity]] : []));
     const known = new Map<string, Known>(), found: Item[] = [];
     for (const pane of entities.values()) {
@@ -148,10 +148,10 @@ export class News {
   }
 }
 
-const wantsQuestion = (question: Question, alerts = alertsWanted()): boolean => alerts?.[asksToAllow(question) ? "permission" : "question"] === true;
+const wantsQuestion = (question: Question, alerts = settings.alerts): boolean => alerts?.[asksToAllow(question) ? "permission" : "question"] === true;
 
 /** Work whose beginning nobody saw counts as long. */
-function wantsRest({ failed, since, finish }: Pane, working: number | null, alerts = alertsWanted()): boolean {
+function wantsRest({ failed, since, finish }: Pane, working: number | null, alerts = settings.alerts): boolean {
   if (failed) return alerts?.error === true;
   if (!alerts || alerts.done === "off") return false;
   // one that is held may be told later

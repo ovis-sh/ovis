@@ -1,8 +1,9 @@
-import { BellOff, CircleHelp, Ellipsis, ExternalLink, FolderOpen, GitBranch, GitCompare, Globe, Link, type LucideIcon, Menu, MessageCircle, Monitor, Plus, Search, SquareTerminal, Undo2, X } from "lucide-react";
+import { CircleHelp, Ellipsis, ExternalLink, FolderOpen, GitBranch, GitCompare, Globe, Link, type LucideIcon, Menu, MessageCircle, Monitor, Plus, Search, SquareTerminal, Undo2, X } from "lucide-react";
 import { type ComponentType, type MouseEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { SCREENS } from "../../protocol/first.ts";
 import { panesIn } from "../../protocol/shape.ts";
 import type { Pane } from "../../protocol/v1.ts";
+import { AlertButton, useAlerts } from "../alert-switch.tsx";
 import { fixed, linkToFile } from "../box/first.ts";
 import { change, NO_PAGE, type Place, placeOf, useOpen, withOpen } from "../box/open.ts";
 import { useChanges } from "../box/use-changes.ts";
@@ -28,7 +29,7 @@ import { remember } from "../remember.ts";
 import { Restarted } from "../restarted.tsx";
 import { settings } from "../settings.ts";
 import { shows, use, used, viewed } from "../used.ts";
-import { FIRST_HERE, HOME, isOwn, screenAt, SERVED, today } from "../way.ts";
+import { FIRST_HERE, HOME, isOwn, screenAt, today } from "../way.ts";
 import { None, useAway } from "../why.tsx";
 import { t } from "../words.ts";
 import { onOf } from "../workspaces.ts";
@@ -38,25 +39,10 @@ import { Strip, useLayout } from "./tabs.tsx";
 
 /** What a right click has for a tab and a pane; main.tsx fetches it after the first picture. */
 export const usePaneMenu = later(() => import("./pane-menu.tsx"));
-export const useAlertSwitch = later(() => import("../alert-switch.tsx"));
 const useClose = later(() => import("./close.tsx"));
 export const useBoxes = later(() => import("../box/boxes.tsx"));
 const useLoad = later(() => import("../load.tsx"));
 const useSteps = later(() => import("../steps.ts"));
-
-const never = () => () => {};
-const NO_ALERTS = { is: "off" as const, said: "" }, noAlerts = () => NO_ALERTS;
-/** An app that shows this page has alerts of its own, and nothing of them can be turned here. */
-const canAlerts = (): boolean => SERVED && !("Capacitor" in window);
-let alertPressed = false;
-function turnAlerts(part: ReturnType<typeof useAlertSwitch>): void {
-  if (part) return void part.turn();
-  if (alertPressed) return;
-  alertPressed = true;
-  // before any wait: Safari and Firefox ask only on a press
-  const asked = "Notification" in window && Notification.permission === "default" ? Notification.requestPermission().catch(() => "default" as const) : undefined;
-  void useAlertSwitch.get().then(({ turn }) => turn(asked)).catch(() => {}).finally(() => { alertPressed = false; });
-}
 
 /** It has no room for a head over one pane, also where it is held on its side and is as wide as a tablet. */
 const PHONE = Math.min(screen.width, screen.height) < 500 && matchMedia("(pointer: coarse)").matches;
@@ -91,7 +77,7 @@ export function PaneScreen(props: ScreenProps) {
   const address = at["pc"]!;
   const pc = pcs.find((pc) => pc.address === address), pane = pc && paneOf(pc, at["pane"]!);
   const { face: shown } = named(at["face"]);
-  const narrow = useNarrow(), roomy = useRoomy(), load = useLoad(!narrow && settings.pcLoad), why = useAway(), alertsPart = useAlertSwitch(false), alerts = useSyncExternalStore(alertsPart?.listen ?? never, alertsPart?.state ?? noAlerts), seen = useSyncExternalStore(read.subscribe, read.panes);
+  const narrow = useNarrow(), roomy = useRoomy(), load = useLoad(!narrow && settings.pcLoad), why = useAway(), alerts = useAlerts(), seen = useSyncExternalStore(read.subscribe, read.panes);
   const gone = useSyncExternalStore(drafts.subscribe, () => drafts.left(address)), left = useLeft(gone);
   const [offered, offer] = useState<readonly Choice[]>([]);
   useAwake(settings.staysLit && pane !== undefined && !covered);
@@ -185,7 +171,7 @@ export function PaneScreen(props: ScreenProps) {
       ...elsewhere[0] ? [{ icon: CircleHelp, label: t.nextWaiting, hint: String(elsewhere.length), keys: written("waiting"), href: elsewhere[0] }] : [],
       ...offered,
       ...narrow ? boxes : [],
-      ...!roomy && canAlerts() ? [{ icon: alertsPart ? alertsPart.iconOf(alerts.is) : BellOff, label: t.alerts, ...alertsPart && { hint: t.alertsNow(alerts.is) }, act: () => turnAlerts(alertsPart) }] : [],
+      ...!roomy && alerts.can ? [{ icon: alerts.icon, label: t.alerts, hint: t.alertsNow(alerts.is), act: alerts.turn }] : [],
       // on a phone both have their buttons in sight, and no keys
       ...narrow ? [] : [
         { icon: other.icon, label: shown ? t.toFace.chat : t.toFace.terminal, keys: written("face"), act: () => { if (toOther) go(toOther, true); }, uses: isOwn(address) && use(...viewed(kind(other.face), "header", pane.agent)) },
@@ -216,7 +202,7 @@ export function PaneScreen(props: ScreenProps) {
             ? FACES.map(({ face, icon: Icon, label }) => face !== shown && <a key={face} className={TOOL} href={linkTo(pc, pane.id, face)} data-replace {...shows("view_switch_header")} {...views(face)} aria-label={label} title={label}><Icon size={18} /></a>)
             // the first one grows when the number of files is known: away from the others, which somebody may be about to press
             : <>{beside[0]}{switchOf(pane)}{turnOf(pane, `${TOOL} @min-[38rem]:hidden`, 16)}{beside[1]}</>)}
-          {roomy && canAlerts() && (() => { const Icon = alertsPart?.iconOf(alerts.is); return <button type="button" className={TOOL} aria-label={t.alerts} title={alertsPart ? `${t.alerts} · ${t.alertsNow(alerts.is)}` : t.alerts} aria-pressed={alertsPart ? alerts.is === "page" || alerts.is === "here" ? "mixed" : alerts.is === "on" : undefined} onClick={() => turnAlerts(alertsPart)}>{Icon && <Icon size={16} />}</button>; })()}
+          {roomy && <AlertButton {...alerts} />}
           {more}
         </div>
       </header>

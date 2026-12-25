@@ -1,7 +1,7 @@
 import type { AlertDevice, AlertKey } from "../protocol/v1.ts";
 import { within } from "./outbox.ts";
 import { recall, remember } from "./remember.ts";
-import { alertsOf, alertsOff, setAlerts, silentPcs } from "./alert-settings.ts";
+import { alertsOf, alertsOff, setAlerts, settings } from "./settings.ts";
 import { fetch, SERVED, troubled } from "./way.ts";
 import { language } from "./words.ts";
 import { worker } from "./worker.ts";
@@ -22,7 +22,7 @@ export const canAlert = (): boolean => SERVED && "Notification" in window && "Pu
 /** Only Chrome and what is built from it, on Android and on a PC, may show less after a push than before. */
 const TAKES_BACK = "userAgentData" in navigator;
 
-const WISHES: AlertDevice["wishes"] = { off: silentPcs, questions: alertsOf.question, permissions: alertsOf.permission, finished: alertsOf.done, failed: alertsOf.error, workers: alertsOf.workers };
+const WISHES: AlertDevice["wishes"] = { off: settings.silentPcs, questions: alertsOf.question, permissions: alertsOf.permission, finished: alertsOf.done, failed: alertsOf.error, workers: alertsOf.workers };
 
 /** What the PC was told, for the worker, in the cache it has: a browser may give the device a new address while no page is open. */
 const kept = (): Promise<Cache> => caches.open("ovis-next");
@@ -39,9 +39,9 @@ export const TURNED = "ovis-alerts";
 export const stayOn = async (): Promise<void> => { if (wanted()) await inTurn(async () => wanted() && subscribe()); };
 
 /** Asks the browser and tells the PC; false where the person or the browser says no. */
-export async function turnOn(asked?: Promise<NotificationPermission>): Promise<boolean> {
+export async function turnOn(): Promise<boolean> {
   // before any wait: Safari and Firefox ask only on a press
-  if (!canAlert() || await (asked ?? Notification.requestPermission()) !== "granted") return false;
+  if (!canAlert() || await Notification.requestPermission() !== "granted") return false;
   setAlerts(true);
   remember(FAILED, "failed");
   // the address that was refused would be refused again
