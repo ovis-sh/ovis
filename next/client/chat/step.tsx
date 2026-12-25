@@ -37,8 +37,7 @@ function Folded({ many, size, end, children }: { many: number; /** All of it in 
 /** A text by its lines. Of a long one the first are shown, and with `ends` a few of them and the last. */
 function Long({ text, ends = false, children }: { text: string; ends?: boolean; children?: ReactNode }) {
   const all = text.replace(/\n+$/, ""), lines = all.split("\n"), first = lines.slice(0, ends ? FIRST : HEAD).join("\n").slice(0, ends ? 1_200 : 4_000);
-  // the rest of a word could be another address
-  const end = ends ? lines.slice(-LAST).join("\n") : "", last = end.length > 2_800 ? end.slice(-2_800).replace(/^\S+\s/, "") : end;
+  const last = ends ? lines.slice(-LAST).join("\n").slice(-2_800) : "";
   // whoever copies over both is told that something stands between them
   return <Folded many={lines.length} size={all.length} end={last && <pre className={look(first + last)}><span className="sr-only whitespace-pre">{"…\n"}</span><Linked text={last} /></pre>}>{(open) => {
     const shown = open ? text : first;
