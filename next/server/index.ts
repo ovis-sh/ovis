@@ -73,7 +73,7 @@ export interface Host {
   finish(pane: string): Pane["finish"];
   /** The pane whose agent had this one opened for a task, which the runtime does not know. */
   starter?(pane: string): string | undefined;
-  /** The page that the pane's agent opened last, while it is open. */
+  /** The page that the pane's agent drives, or else the one it opened last, while it is open. */
   page?(pane: string): Pane["page"];
   typed(pane: string): void;
   seen(pane: string): void;

@@ -67,6 +67,8 @@ html { height: 100%; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body {
   height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--bg); color: var(--text); font: calc(.875rem * var(--ui))/1.5 --theme(--font-sans);
   word-break: keep-all; overflow-wrap: anywhere; -webkit-tap-highlight-color: transparent;
+  /* a Mac draws letters bolder without it, and a terminal's on a canvas are made to match these (packages/terminal/ghostty/webgl/atlas.ts) */
+  -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
 }
 /* what opens over the page, a menu or a sheet, stands after it and lies over all that is in it */
 #root { height: 100%; height: var(--height, 100dvh); isolation: isolate; }

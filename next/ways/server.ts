@@ -24,8 +24,6 @@ export class ScriptedPc {
   worked = 0;
   /** How often the conversation of a helper was asked for, which `chats` has as `<pane>/<task>`. */
   helped = 0;
-  /** A PC from before does not, and tells what is said in the pane. */
-  knowsHelpers = true;
   /** What was asked beside a conversation, and what is answered to it, once `answering` is over. */
   readonly asides: AsideQuestion[] = [];
   aside: AsideAnswer = { failed: "failed" };
@@ -122,6 +120,10 @@ export class ScriptedPc {
   }
   /** Its Ovis is from before /v1. */
   old = false;
+  /** It hands out the page of the build before, which begins with a file of its own and is this one otherwise. */
+  before = false;
+  /** The connection ends in the middle of its page. */
+  halfPage = false;
   /** How often it was asked to be updated from the PC the page came from. */
   updates = 0;
   /** Hung: nothing is answered or said, and nothing closes either. */
@@ -309,7 +311,7 @@ export class ScriptedPc {
       behind.get(pc)!.change(pane, { quiet: on || undefined });
       return new Response(null, { status: 204 });
     }
-    if (path === "/v1/agents") return Response.json({ takes: true, agents: this.agents } satisfies Agents);
+    if (path === "/v1/agents") return Response.json({ agents: this.agents } satisfies Agents);
     const offers = /^\/v1\/agents\/([^/]+)\/models$/.exec(path)?.[1];
     if (offers) return this.offers.has(offers) ? Response.json(this.offers.get(offers)) : new Response(null, { status: 502 });
     if (path === "/v1/conversations") return Response.json({ conversations: this.earlier.get(query.get("folder")!) ?? [] } satisfies Conversations);
@@ -350,7 +352,7 @@ export class ScriptedPc {
       return Response.json({ conversation: this.#conversationOf(pane), before: start > 0 ? String(start) : null, ends: query.has("before") ? [query.get("before")!] : [], finds } satisfies Finds);
     }
     if (what === "chat") {
-      const helper = this.knowsHelpers ? query.get("helper") : null, task = helper === null ? undefined : this.work.get(pane)?.tasks.find(({ id }) => id === helper);
+      const helper = query.get("helper"), task = helper === null ? undefined : this.work.get(pane)?.tasks.find(({ id }) => id === helper);
       if (helper !== null) this.helped += 1;
       if (helper !== null && !this.chats.has(`${pane}/${helper}`)) return new Response(null, { status: 404 });
       return entry ? Response.json(this.details.get(decodeURIComponent(entry)) ?? { given: {}, answer: null }) : this.#chat(helper === null ? pane : `${pane}/${helper}`, query, helper, task);
@@ -405,12 +407,6 @@ export class ScriptedPc {
       this.uploaded = known.bytes;
       this.uploads.push({ name, size: there });
       return Response.json({ there, path: `/shop/.ovis/${name}` } satisfies Piece);
-    }
-    if (what === "files") {
-      this.uploaded = Buffer.from(await request.arrayBuffer());
-      const file = { name: query.get("name") ?? "", size: this.uploaded.byteLength };
-      this.uploads.push(file);
-      return Response.json({ path: `/shop/.ovis/${file.name}` });
     }
     const receipt = this.#act(pane, what, await request.json() as { request: string });
     if (what === "model") await this.changing;
@@ -618,12 +614,16 @@ export class ScriptedPc {
   #tell(event: Event): void { for (const reader of this.#readers) reader.tell(event); }
 }
 
+const ENTRY = /(<script type="module"[^>]* src=")([^"]+)"/, BEFORE = "/next/assets/before.js";
 /** The built client and the scripted PCs behind one address, as an Ovis serves them: the first is the PC itself, the others are at /pc/:id. */
 export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, port = 0, first = false): ReturnType<typeof Bun.serve> {
   const page = async (): Promise<Response> => {
-    const file = Bun.file(join(dist, "next", "index.html"));
+    const pc = pcs().get("")!, html = await Bun.file(join(dist, "next", "index.html")).text();
+    await pc.part("page");
+    if (pc.halfPage) return new Response(new ReadableStream({ async pull(to) { to.enqueue("<!doctype html>"); await Bun.sleep(50); to.error(); } }), { headers: { "content-type": "text/html; charset=utf-8" } });
+    const now = pc.before ? html.replace(ENTRY, `$1${BEFORE}"`) : html;
     // as a PC serves it (apps/host/routes/static.ts): one that opens the new screens first says so in it, and no script that stands in the page itself runs
-    return new Response(first ? (await file.text()).replace("</title>", `</title><meta name="${FIRST}" content="1" />`) : file, { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": "script-src 'self' 'wasm-unsafe-eval'" } });
+    return new Response(first ? now.replace("</title>", `</title><meta name="${FIRST}" content="1" />`) : now, { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": "script-src 'self' 'wasm-unsafe-eval'" } });
   };
   return Bun.serve<Viewing | Telling>({
     port, hostname: "127.0.0.1", idleTimeout: 0,
@@ -660,6 +660,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       if (pathname.startsWith("/next/assets/")) {
         const pc = pcs().get("")!;
         await pc.part(pathname);
+        if (pathname === BEFORE) return new Response(`import "${ENTRY.exec(await Bun.file(join(dist, "next", "index.html")).text())![2]}";`, { headers: { "content-type": "text/javascript" } });
         return await file.exists() && !pc.lacks?.test(pathname) ? new Response(file) : new Response(null, { status: 404 });
       }
       if (pathname === "/sw.js") return new Response(Bun.file(join(import.meta.dir, "..", "client", "sw.js")));

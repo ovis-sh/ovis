@@ -28,18 +28,6 @@ function pc(outbox: Outbox, takes: (at: number) => void = () => {}): { url: stri
   return { url: server.url.origin, typed };
 }
 
-it("sends a file to an Ovis from before the pieces as a whole", async () => {
-  const asked: string[] = [], file = attached();
-  server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(request) {
-    const { pathname } = new URL(request.url), { byteLength } = await request.arrayBuffer();
-    asked.push(`${pathname} ${byteLength}`);
-    return pathname === "/files" ? Response.json({ path: "/kept" }) : new Response("", { status: 404 });
-  } });
-  expect(await uploadTo(server.url.origin, [file], "of-one-file", () => true, () => {})).toBe(true);
-  expect(file.path).toBe("/kept");
-  expect(asked).toEqual(["/pieces 0", "/files 100000"]);
-});
-
 it("gives up a file of which no piece goes through, though the PC answers", async () => {
   let pieces = 0;
   server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: ({ url }) => new URL(url).searchParams.has("at") ? (pieces++, new Response("", { status: 503 })) : Response.json({ there: 0 }) });
