@@ -2,7 +2,7 @@ import { ChevronRight, ExternalLink, GitCompare, Square, SquareCheck } from "luc
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Hunk, hunksOf } from "../../protocol/patch.ts";
 import type { Changes } from "../../protocol/v1.ts";
-import type { Token } from "../chat/code.tsx";
+import type { Token } from "../chat/colours.ts";
 import { Counts, TOOL } from "../parts.tsx";
 import { t } from "./words.ts";
 import { folderOf, linkToFile, nameOf, patchOf, SIGNS } from "./files.ts";

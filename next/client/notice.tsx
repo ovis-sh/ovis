@@ -10,7 +10,7 @@ import type { PcView } from "./pc.ts";
 import { pcOf, shownOf } from "./pcs.ts";
 import { recall, remember } from "./remember.ts";
 import { saved } from "./settings.ts";
-import { APP, ended, fetch, HOME, joins, leaveFor, PAGE, SERVED, today, visitAt } from "./way.ts";
+import { APP, ended, fetch, HOME, joins, leaveFor, PAGE, SERVED, today, troubled, visitAt } from "./way.ts";
 import { clock, language, t } from "./words.ts";
 
 const WORDS = {
@@ -173,7 +173,7 @@ export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[
     return <a className={LINK} href={href} onClick={(event) => { if (line) putDown(line); onClick(event); }}>{words}</a>;
   };
   // where another page looks after the alerts, that is where they are turned on
-  const again = (turn: () => Promise<boolean>): ReactNode => SERVED ? <button type="button" className={LINK} disabled={turning} onClick={() => {
+  const again = (turn: () => Promise<boolean>): ReactNode => SERVED && !troubled ? <button type="button" className={LINK} disabled={turning} onClick={() => {
     setTurning(true);
     turn().catch((error: unknown) => { console.warn(error); }).finally(() => { setTurning(false); ask((n) => n + 1); });
   }}>{turning ? WORDS.turning : WORDS.again}</button> : settings(WORDS.alerts, "alerts");

@@ -282,6 +282,7 @@ export class Talk {
       this.writes(pane);
       this.#said.set(pane, [...rests(state) ? [] : this.#said.get(pane) ?? [], { request, text: words }]);
       this.#put.delete(pane);
+      this.chats.sent.set(pane, { text: words, at: Date.now() });
       await this.runtime.type(pane, { text: words });
       // Enter only where these words stand in the line: in a dialog that came up meanwhile it would be an answer
       const old = shown(before.screen, words, true), [held0, began0] = rows(before.screen, words);

@@ -10,6 +10,9 @@ export const turnOn = (works: RegExp, stopped: RegExp): NonNullable<Agent["turn"
   return { seconds: seconds === undefined ? null : (Number(hours) * 60 + Number(minutes)) * 60 + Number(seconds), stops: lines.filter((line) => stopped.test(line)).length };
 };
 
+/** Whether a line like `words` stands on it, as `Agent.compacts` of one that says so in a line of its own. */
+export const says = (words: RegExp) => (screen: Screen): boolean => linesOf(screen).some((line) => words.test(line));
+
 /**
  * What stands under the last `head` a program has put up, where nobody has said anything there; null where somebody has.
  * `prompt` is how a line begins on which somebody did, or that came of it. The program's own line begins so too.

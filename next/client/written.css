@@ -22,6 +22,7 @@
 @keyframes goes-on { from, to { mask-image: linear-gradient(#000 calc(100% - var(--fades, 1.5rem)), transparent); } }
 /* what somebody looked for is seen at once */
 .row[data-found] { border-radius: .5rem; animation: found 3s; }
+::highlight(found) { background-color: var(--notice); color: var(--panel); }
 @keyframes found { 0%, 60% { background: var(--accent-soft); box-shadow: 0 0 0 .5rem var(--accent-soft); } }
 /* with a finger it takes no room while nobody sees it. It stays in the box that scrolls (`relative`, chat.tsx): out of that the page would be as tall as the chat */
 @media (pointer: coarse) { .row:not([data-over]) .foot:not(:focus-within) { position: absolute; width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); } }
