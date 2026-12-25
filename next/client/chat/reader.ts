@@ -48,8 +48,10 @@ export interface Apart {
 
 /** So many entries of so many chats are kept on the device. */
 const KEPT_ENTRIES = 50, KEPT_CHATS = 20;
-/** The chats as this page showed them last, with the names of their entries, by the key of each, so many entries in all: the device tells what it kept only after an empty frame. */
-const lately = new Map<string, { view: ChatView; names: Map<string, string> }>(), LATELY_ENTRIES = 5_000;
+/** A chat as this page showed it last, with the names of its entries and what its agent wrote. */
+interface Lately { view: ChatView; names: Map<string, string>; words: Words | undefined }
+/** Those chats by their keys, so many entries in all: the device tells what it kept only after an empty frame. */
+const lately = new Map<string, Lately>(), LATELY_ENTRIES = 5_000;
 /** How many answers this page saw being written. */
 let parts = 0;
 /** What entries tell since: those kept before are read anew. */
@@ -92,7 +94,13 @@ export class ChatReader {
     this.names = here?.names ?? new Map();
     if (helper !== undefined) return;
     // all that they had read stands there then, and the PC is asked for what came since. At the end only the newest page counts
-    if (here) this.#show(isLeft?.(here.view.conversation) ? here.view : endOf(here.view));
+    if (here) {
+      // what was written then may still be, until the PC has told what became of it, and is nothing new
+      this.#view = here.view;
+      this.#placed = here.words;
+      this.#unsure = true;
+      this.#show(isLeft?.(here.view.conversation) ? here.view : endOf(here.view));
+    }
     const before = here ? undefined : kept<{ form?: number; view: ChatView }>(this.#key).then((before) => { if (before && !this.#view) this.#show({ ...before.view, ...before.form !== FORM && { after: null }, entries: entriesIn(before.view.entries) }); }).catch(() => {});
     const ahead = askedAhead(this.at);
     if (!ahead) return;
@@ -271,7 +279,7 @@ export class ChatReader {
     if (this.#view && !same) this.names.clear();
     const writing = this.#writing(view, same ? this.#view?.writing : undefined), unsure = this.#unsure, compacts = this.#compacts;
     this.#view = writing === view.writing && unsure === view.unsure && compacts === view.compacts ? view : { ...view, writing, unsure, compacts };
-    if (this.helper === undefined) remember(this.#key, { view: this.#view, names: this.names });
+    if (this.helper === undefined) remember(this.#key, { view: this.#view, names: this.names, words: this.#placed });
     this.#tell();
   }
 
@@ -298,7 +306,7 @@ const endOf = (view: ChatView): ChatView =>
   ({ ...view, entries: view.entries.slice(-KEPT_ENTRIES), ...view.entries.length > KEPT_ENTRIES && { before: null, after: null }, writing: undefined, unsure: undefined, apart: undefined, compacts: undefined, round: undefined });
 
 /** Remembers it as the one that was seen last, and forgets those that there is no room for, first those from longest ago. */
-function remember(key: string, one: { view: ChatView; names: Map<string, string> }): void {
+function remember(key: string, one: Lately): void {
   lately.delete(key);
   lately.set(key, one);
   let room = LATELY_ENTRIES;
