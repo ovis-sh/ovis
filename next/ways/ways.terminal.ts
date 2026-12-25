@@ -679,6 +679,13 @@ export const TERMINAL_WAYS: Ways = {
     await tap(cancel);
     await until(() => shell.typed === "\x03");
     equal(await field.inputValue(), "");
+    // nor does a second press, or one right after an answer, stop what runs since: the question goes once the terminal is drawn
+    await until(() => cancel.isDisabled());
+    await until(() => cancel.isEnabled());
+    await field.fill("whole");
+    await field.press("Enter");
+    await until(() => cancel.isDisabled());
+    await until(() => shell.typed === "\x03whole\r");
     // an agent takes several lines as one paste
     await open(TERMINAL);
     await shows(page, "$");

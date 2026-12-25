@@ -212,7 +212,7 @@ async function copied(): Promise<{ text: string; pictures: File[] }> {
 
 /** What stands under the screen: a line of its own to type in, and the keys. They take their room before there is a terminal, or it would change its size at once, for everybody. */
 function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quote, tellsPastes }: { tellsPastes: boolean; quote: ((text: string) => void) | null; box: TerminalBox | null; at: string; pc: string; drafts: FaceProps["drafts"]; draftKey: string; room: { current: HTMLDivElement | null }; keys: boolean; front: boolean; finding: boolean }) {
-  const [shown, { state, types, caught }] = useBox(box);
+  const [shown, { state, types, caught, held: typedAway }] = useBox(box);
   const held = useKeyboardHeld();
   useLayoutEffect(() => { if (box) box.view.field.inputMode = held ? "none" : ""; }, [box, held]);
   // words that were not sent bring their line
@@ -335,7 +335,10 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
     box?.view.commit();
     setLine(true);
   };
-  const send = (text: string, insert: boolean): boolean => {
+  const send = (written: string, insert: boolean): boolean => {
+    // it may ask since the last drawing: what is put in would stand in the answer, and nobody would see it
+    if (insert && box!.view.asks()) { box!.note(t.asksSecret); return false; }
+    const text = insert ? written.replace(/\r?\n$/, "") : written;
     // without the Enter of the last line all others would run
     if (insert && text.includes("\n") && !takesLines()) { box!.note(t.oneLine); return false; }
     if (insert) { if (text.includes("\n")) box!.view.paste(text); else box!.view.type(text); }
@@ -374,7 +377,7 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
     {box && shown.marks?.at && createPortal(<Marks box={box} marks={shown.marks} room={room} into={types ? { answer: t.password, line: t.inputLine, screen: t.terminal }[where] : null} paste={() => void paste()} quote={quote} read={() => setPlain(box.view.plain())} />, room.current!)}
     {box && plain !== null && createPortal(<PlainText text={plain} box={box} close={() => setPlain(null)} />, room.current!.parentElement!)}
     {!types && <p className="border-t border-hair bg-panel px-safe-3 pt-2 pb-[max(.5rem,env(safe-area-inset-bottom,0px))] text-center text-sm text-dim">{t.onlyWatches}</p>}
-    {types && hidden !== null && <div className="relative"><HiddenLine field={answer} question={hidden} send={over || state !== "live" || !caught ? null : (text) => { if (!box.view.asks()) return; box.view.send(text); count("terminal_password_field"); }} cancel={() => { if (box?.view.asks()) box.press("ctrl-c", NO_MODIFIER_LATCH.held); }} /></div>}
+    {types && hidden !== null && <div className="relative"><HiddenLine field={answer} question={hidden} send={over || state !== "live" || !caught ? null : (text) => { if (!box.view.asks()) return; box.view.send(text); count("terminal_password_field"); }} cancel={typedAway !== null ? null : () => { if (box?.view.asks()) box.press("ctrl-c", NO_MODIFIER_LATCH.held); }} /></div>}
     {types && open && <InputLine line={typed} drafts={drafts} draftKey={draftKey} send={over ? null : send} folded={folds ? { open: unfolded, turn: () => unfold(!unfolded) } : null} />}
     {types && bar && (box ? <KeyBar box={box} shown={shown} pc={pc} does={{
       line: open, answer: hidden === null ? null : () => answer.current!.form!.requestSubmit(), toWrite, paste: () => void paste(), attach: () => picker.current!.click(),

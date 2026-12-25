@@ -1,5 +1,5 @@
 import { ArrowUp, Ellipsis, LockKeyhole, TextCursorInput } from "lucide-react";
-import { type Ref, type RefObject, useEffect, useImperativeHandle, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { type Ref, type RefObject, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { looksLikeKey } from "../../../packages/terminal/index.ts";
 import type { Drafts } from "../drafts.ts";
 import { shows } from "../used.ts";
@@ -17,6 +17,8 @@ export interface Line { field: HTMLTextAreaElement; put(text: string): void }
 
 /** A keyboard that is asked for the word it composes has given it by then. */
 const WORD_MS = 300;
+/** What a program draws of an answer is here by then. */
+const ANSWERED_MS = 1_500;
 
 /** Where a line is written before it goes to the terminal: a phone's keyboard then completes and corrects as everywhere. `send`: null while nobody would get it; false: it did not go, and stays. `insert`: without the Enter that ends it. */
 export function InputLine({ line, drafts, draftKey, send, folded }: { line: Ref<Line>; drafts: Drafts; draftKey: string; send: ((line: string, insert: boolean) => boolean) | null; folded: Folded | null }) {
@@ -98,17 +100,22 @@ const Send = ({ off }: { off: boolean }) =>
 /**
  * The answer to `question`, which the terminal does not show. It goes to the terminal alone, and nothing here keeps it. It
  * lies over the last lines: a program that asks is not made to draw anew. `send`: null without a connection, as another
- * one may have answered until there is one. `cancel` answers with Ctrl+C.
+ * one may have answered until there is one. `cancel` answers with Ctrl+C, null while that
+ * would wait.
  */
-export function HiddenLine({ field, question, send, cancel }: { field: RefObject<HTMLInputElement | null>; question: string; send: ((answer: string) => void) | null; cancel: () => void }) {
+export function HiddenLine({ field, question, send, cancel }: { field: RefObject<HTMLInputElement | null>; question: string; send: ((answer: string) => void) | null; cancel: (() => void) | null }) {
   useEffect(() => {
     const input = field.current!, clear = (): void => { if (document.hidden) input.value = ""; };
     document.addEventListener("visibilitychange", clear);
     return () => { document.removeEventListener("visibilitychange", clear); input.value = ""; };
   // what was typed for one question answers no other
   }, [field, question]);
+  // the question stands here until the terminal has drawn what came of an answer: a second press would stop what runs since
+  const [gone, setGone] = useState(false);
+  useEffect(() => { if (!gone) return; const over = setTimeout(() => setGone(false), ANSWERED_MS); return () => clearTimeout(over); }, [gone]);
   const submit = (): void => {
     if (!send) return;
+    setGone(true);
     const { value } = field.current!;
     field.current!.value = "";
     send(value);
@@ -118,7 +125,7 @@ export function HiddenLine({ field, question, send, cancel }: { field: RefObject
       <p className="flex items-center gap-2 px-2 pb-1.5 text-sm"><LockKeyhole size={14} className="flex-none text-dim" /><span className="min-w-0 truncate">{question}</span><small className="ml-auto flex-none text-xs text-dim">{t.neverKept}</small></p>
       <div className="flex items-center gap-1">
         <input ref={field} type="password" className={FIELD} aria-label={t.password} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={4096} onKeyDown={(event) => { if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault(); }} />
-        <button type="button" className="min-h-11 flex-none rounded-md px-2.5 text-sm font-medium text-dim active:text-strong disabled:opacity-40" disabled={!send} onMouseDown={(event) => event.preventDefault()} onClick={() => { field.current!.value = ""; cancel(); }}>{t.cancel}</button>
+        <button type="button" className="min-h-11 flex-none rounded-md px-2.5 text-sm font-medium text-dim active:text-strong disabled:opacity-40" disabled={!send || !cancel || gone} onMouseDown={(event) => event.preventDefault()} onClick={() => { field.current!.value = ""; setGone(true); cancel!(); }}>{t.cancel}</button>
         <Send off={!send} />
       </div>
     </form>
