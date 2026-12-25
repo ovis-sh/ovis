@@ -1079,15 +1079,13 @@ export const TERMINAL_WAYS: Ways = {
     // an agent's pane is closed: one is at the pane beside it, and can type there. That keeps its head as it was, but for what does nothing with one pane, whose place stays empty, and nothing marks it as the one in use
     pc.onChange = ({ do: what }) => { if (what === "close") { pc.put({ kind: "tab", id: "pay-tab", name: "Both", shape: { pane: "pay" }, alone: null }); pc.gone("pane:export"); } return null; };
     await open("/next/pane/export/terminal");
-    /** All that is seen of the head: what, and how far from the end of the pane that is nearer to it. */
+    /** All that is seen of the head: what, and how far from the end of the pane that is nearer to it. What stands behind the name is told from the end of that, whose letters may come late. */
     const parts = (): Promise<string[]> => left.evaluate((pane) => {
       const head = pane.querySelector("header")!, { left, right, top } = head.getBoundingClientRect(), name = head.querySelector("b")!.parentElement!;
-      return [...head.querySelectorAll("button, a[aria-label], b, small, [role=img]"), head.firstElementChild!].filter((one) => getComputedStyle(one).visibility === "visible").map((one) => { const at = one.getBoundingClientRect(); return `${one.getAttribute("aria-label") ?? one.textContent} ${Math.round(name.contains(one) || one === head.firstElementChild ? at.left - left : right - at.right)} ${Math.round(at.top - top)}`; });
+      return [...head.querySelectorAll("button, a[aria-label], b, small, [role=img]"), head.firstElementChild!].filter((one) => getComputedStyle(one).visibility === "visible").map((one) => { const at = one.getBoundingClientRect(); return `${one.getAttribute("aria-label") ?? one.textContent} ${Math.round(one.matches("small") ? at.left - one.previousElementSibling!.getBoundingClientRect().right : name.contains(one) || one === head.firstElementChild ? at.left - left : right - at.right)} ${Math.round(at.top - top)}`; });
     });
     const marked = (): Promise<number> => page.locator("section[data-menu] > [data-on]").count();
     await see(left.getByRole("button", { name: "Zoom pane" }));
-    // the letters of the name may come later than the name
-    await until(() => page.evaluate<boolean>("document.fonts.status === 'loaded'"));
     const before = await parts();
     for (const part of ["결제 중복 막기", "shop", "Switch to", "Split right", "Split down", "Zoom pane", "Close pane"]) ok(before.some((one) => one.startsWith(part)), `${part}: ${before.join(", ")}`);
     equal(await marked(), 1);
