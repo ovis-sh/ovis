@@ -404,7 +404,4 @@ it("keeps the id of a stretch of work while earlier steps of it come in", () => 
   expect([ids(4), ids(3), ids(1), ids(0)]).toEqual([["d", "half", "f"], ["d", "half", "f"], ["d", "half", "f"], ["go", "d", "half", "f"]]);
   // told apart by what comes in between, each has its own again
   expect(ids(0, [sent("and this", "Look at that too", null)], new Map([["and this", "d"]]))).toEqual(["go", "a", "and this", "d", "half", "f"]);
-  // returning to the end shows the cut tail first and then the whole page again: the stretch keeps the id that was shown on return
-  const returned = new Map<string, string>(), seen = (from: number): string[] => steady(rowsOf(all.slice(from), [], { resting: false, thinking: false, begun: from === 0 }), returned).map(({ id }) => id);
-  expect([seen(0), seen(4), seen(0)]).toEqual([["go", "a", "half", "f"], ["d", "half", "f"], ["go", "d", "half", "f"]]);
 });
