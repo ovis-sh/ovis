@@ -7706,6 +7706,21 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByRole("menuitem", { name: "맥미니" }));
   } },
 
+  "a link that somebody presses the moment it is there leads on, and the page does not load anew": { size: { width: 1280, height: 800 }, async walk({ page, open }) {
+    await open("/next/");
+    await written(page);
+    await page.addInitScript(() => {
+      sessionStorage["loads"] = Number(sessionStorage["loads"] ?? 0) + 1;
+      new MutationObserver((_, watch) => {
+        const link = document.querySelector<HTMLElement>("a[href='/next/pane/count']");
+        if (link) { watch.disconnect(); link.click(); }
+      }).observe(document, { childList: true, subtree: true });
+    });
+    await page.reload();
+    await see(page.getByRole("heading", { name: "재고 세기" }));
+    equal(await page.evaluate("sessionStorage.loads"), "1");
+  } },
+
   "where no alert can come the bell says why, and what helps": { size: { width: 1280, height: 800 }, device: { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15", platform: "iPhone", touch: 5 }, async walk({ page, open }) {
     await page.addInitScript(() => {
       delete (globalThis as { PushManager?: unknown }).PushManager;
