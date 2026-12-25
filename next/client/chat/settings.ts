@@ -4,12 +4,12 @@ import { all, fields, said, saved, TOOK, touch } from "../settings.ts";
 /** What the old client writes down with whatever else somebody changes, in English: no choice of theirs. */
 const REPLIES = '["continue","yes","no","commit and push","retry"]';
 // a key of its own: `true` in the record was the old default, and only `false` was somebody's choice
-const enter = saved("ovis:enter-sends");
+const enter = (): unknown => saved("ovis:enter-sends");
 
 /** What a person set in the old client that only a chat and what is written to an agent go by: it comes with them. */
 export const chatSettings = {
-  enterSends: typeof enter === "boolean" ? enter : all["enterSends"] === false ? false : !touch,
-  longPaste: saved("ovis:composer-attach-long-paste") !== false,
+  get enterSends() { const kept = enter(); return typeof kept === "boolean" ? kept : all["enterSends"] === false ? false : !touch; },
+  get longPaste() { return saved("ovis:composer-attach-long-paste") !== false; },
   /** Over the message box stands nothing until somebody turned it on: the replies for all their devices, what the agent suggests for this one, where there is no Tab key to take it with. */
   get showsReplies() { return all["showQuickReplies"] === true; },
   get suggests() { return touch && all["suggestionChip"] === true; },
@@ -20,9 +20,9 @@ export const chatSettings = {
   },
   /** What the models thought is shown among their work, and opened at once. */
   get thinking() { return all["showThinking"] === true; },
-  thoughtsOpen: saved("ovis:expand-thinking") === true,
+  get thoughtsOpen() { return saved("ovis:expand-thinking") === true; },
   /** The pages that Claude put on the web are listed at the message box. */
-  artifacts: saved("ovis:composer-artifacts") === true,
+  get artifacts() { return saved("ovis:composer-artifacts") === true; },
 };
 
 /** What says which buttons stand over the message box. */

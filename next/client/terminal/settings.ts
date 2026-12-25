@@ -19,66 +19,62 @@ function chosenSize(): number | null {
   const mirrored = sizeOf(size["mirrored"]);
   return recorded !== null && mirrored !== null && recorded !== mirrored && !WRITTEN.includes(recorded) ? recorded : sizeOf(size["value"]);
 }
-const height = saved("ovis:terminal-line-height"), given = within(isKept(height) ? height["value"] : height, 1, 1.6);
-/** A bare 1.1 was the default of an old version. */
-const lineHeight = given !== null && (isKept(height) || given !== 1.1) ? Math.round(given * 20) / 20 : null;
 /** A screen so small has smaller letters, unless somebody chose their size. */
 export const smallScreen = matchMedia("(max-width: 768px), (pointer: coarse) and (max-height: 500px)");
-let size = chosenSize();
-
-const family = font(all["terminalFontFamily"]);
+let size = chosenSize(), lineOverride: boolean | undefined;
 /** What somebody could choose to keep of the old lines. */
 const HISTORY_MB = [2, 5, 10, 20, 50];
-const speed = within(all["terminalWheelSpeed"], 1, 10);
 const MODE_KEY = "ovis:terminal-display-mode", SIDEWAYS_KEY = "ovis:mirror-wrap", LINE_KEY = "ovis:next-terminal-input";
-const mode = saved(MODE_KEY);
-const custom = saved("ovis:key-bar-custom-style");
-const items: readonly KeyBarItem[] = storedKeyBar(saved, recordedKeyBar(all), Array.isArray(all["keyBarItems"]) || Array.isArray(all["keyBarExtras"])).keyBarItems;
+const lineMode = (): boolean => (all["terminalInputMode"] ?? saved(LINE_KEY)) === "line";
+const mode = (): unknown => saved(MODE_KEY) ?? all["terminalDisplayMode"];
+const custom = (): unknown => saved("ovis:key-bar-custom-style");
+const items = (): readonly KeyBarItem[] => storedKeyBar(saved, recordedKeyBar(all), Array.isArray(all["keyBarItems"]) || Array.isArray(all["keyBarExtras"])).keyBarItems;
+const family = (): string | null => font(all["terminalFontFamily"]);
+const lineHeight = (): number | null => { const height = saved("ovis:terminal-line-height"), value = within(isKept(height) ? height["value"] : height, 1, 1.6); return value !== null && (isKept(height) || value !== 1.1) ? Math.round(value * 20) / 20 : null; };
 
 export const terminalSettings = {
   /** The font somebody chose, which the PC may have for this device. */
-  ownFont: family,
+  get ownFont() { return family(); },
   /** What it is drawn with: signs of a prompt first, then the font somebody chose, then ours, which is as wide on every device. */
-  font: ['"Ovis Powerline"', '"Symbols Nerd Font Mono"', ...family ? [family] : [],
-    '"Ovis Mono"', '"Ovis Korean"', "ui-monospace", "Menlo", "Consolas", '"Noto Sans Mono CJK KR"', '"D2Coding"', "monospace", '"Malgun Gothic"'].join(", "),
+  get font() { return ['"Ovis Powerline"', '"Symbols Nerd Font Mono"', ...(family() ? [family()!] : []), '"Ovis Mono"', '"Ovis Korean"', "ui-monospace", "Menlo", "Consolas", '"Noto Sans Mono CJK KR"', '"D2Coding"', "monospace", '"Malgun Gothic"'].join(", "); },
   get size(): number { return size ?? (smallScreen.matches ? 13 : 14); },
-  get lineHeight(): number { return lineHeight ?? (smallScreen.matches ? 1 : 1.1); },
-  wheelSpeed: Math.round(speed ?? 1),
+  get lineHeight(): number { return lineHeight() ?? (smallScreen.matches ? 1 : 1.1); },
+  get wheelSpeed() { return Math.round(within(all["terminalWheelSpeed"], 1, 10) ?? 1); },
   /** null: nobody chose, and only herdr-core brings any. A true in the older key was a choice, a false was none. */
-  pictures: chosen("ovis:terminal-pictures", saved("ovis:terminal-images") === true || null),
+  get pictures() { return chosen("ovis:terminal-pictures", saved("ovis:terminal-images") === true || null); },
   /** Whether a program may put something on the clipboard. */
-  copies: all["paneClipboard"] !== false,
-  history: (HISTORY_MB.find((size) => size === saved("ovis:terminal-scrollback-mb")) ?? 10) * 1_000_000,
+  get copies() { return all["paneClipboard"] !== false; },
+  get history() { return (HISTORY_MB.find((size) => size === saved("ovis:terminal-scrollback-mb")) ?? 10) * 1_000_000; },
   /**
    * What a terminal larger than this screen does: `fit` gets the size of this screen for everybody, `original` is moved
    * sideways, `wrap` has its lines broken here. A phone makes nobody's terminal small by opening it, and `fit` is no choice
    * there: every save of the old client wrote it.
    */
-  wide: mode === "original" || mode === "wrap" ? mode : !touch ? "fit" : saved(SIDEWAYS_KEY) === false ? "original" : "wrap",
+  get wide() { const given = mode(); return given === "original" || given === "wrap" ? given : !touch ? "fit" : saved(SIDEWAYS_KEY) === false ? "original" : "wrap"; },
   /** What is typed goes into a line of its own first, and to the terminal once it is whole. */
-  line: (all["terminalInputMode"] ?? saved(LINE_KEY)) === "line",
+  get line() { return lineOverride ?? lineMode(); },
   /** An answer the screen does not show, as a password, is typed into a field of its own. */
-  hiddenField: chosen("ovis:terminal-password-field", touch),
+  get hiddenField() { return chosen("ovis:terminal-password-field", touch); },
   /** A tap on the terminal leaves the keyboard down; its button brings it. */
-  keyboardOnRequest: chosen("ovis:terminal-keyboard-on-request", false),
+  get keyboardOnRequest() { return chosen("ovis:terminal-keyboard-on-request", false); },
   /** Two taps on the terminal, one right after the other, paste. */
-  tapsPaste: chosen("ovis:terminal-double-tap-paste", false),
+  get tapsPaste() { return chosen("ovis:terminal-double-tap-paste", false); },
   /** Who has herdr's own window beside Ovis gets a terminal back there while it is not used here. */
-  shares: all["releasePaneAway"] === true,
+  get shares() { return all["releasePaneAway"] === true; },
   /** Codex marks and scrolls by itself what the mouse is drawn over. */
-  codexDrag: all["codexDrag"] === true,
+  get codexDrag() { return all["codexDrag"] === true; },
   /** With a line to type in, the key bar stands behind a button beside that line. */
-  foldBar: chosen("ovis:terminal-fold-key-bar", false),
-  haptics: chosen("ovis:key-bar-haptics", false),
+  get foldBar() { return chosen("ovis:terminal-fold-key-bar", false); },
+  get haptics() { return chosen("ovis:key-bar-haptics", false); },
   /** The key bar's button for files, which it has only where somebody turned it on. */
-  attaches: chosen("ovis:terminal-attach-button", false),
-  bar: items,
-  floats: keyBarFloats(items, custom === "lean" ? "lean" : "full"),
+  get attaches() { return chosen("ovis:terminal-attach-button", false); },
+  get bar() { return items(); },
+  get floats() { return keyBarFloats(items(), custom() === "lean" ? "lean" : "full"); },
 };
 
 /** Keeps what the line's button was last pressed for in the record the old client keeps, where there is one: a part of it would be a choice of all the rest. */
 export function keepLine(line: boolean): void {
-  terminalSettings.line = line;
+  lineOverride = line;
   const now = saved("ovis:settings"), mode = line ? "line" : "direct";
   if (typeof now === "object" && now !== null) remember("ovis:settings", JSON.stringify({ ...now, terminalInputMode: mode }));
   else remember(LINE_KEY, JSON.stringify(mode));
@@ -86,7 +82,6 @@ export function keepLine(line: boolean): void {
 
 /** Keeps whether the lines of a wider terminal are broken here, for the old client too. */
 export function keepWrap(wraps: boolean): void {
-  terminalSettings.wide = wraps ? "wrap" : "original";
   // as it is now: the old client may have said something since
   const mode = saved(MODE_KEY);
   if (mode === "original" || mode === "wrap") remember(MODE_KEY, JSON.stringify(terminalSettings.wide));
