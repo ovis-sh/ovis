@@ -3,7 +3,7 @@ import { type MouseEvent, type PointerEvent, type Ref, useCallback, useEffect, u
 import type { Entry, Pane } from "../../protocol/v1.ts";
 import { nameOf as lastOf } from "../box/files.ts";
 import type { Drafts } from "../drafts.ts";
-import { isOpen, type Sent } from "../outbox.ts";
+import { isOpen, isTrouble, type Sent } from "../outbox.ts";
 import { Mark, shortOf } from "../parts.tsx";
 import { useKey, written } from "../keys.ts";
 import { later } from "../later.ts";
@@ -17,7 +17,7 @@ import { Drawing } from "./drawing.tsx";
 import { type Acts, type Live, RowView, Working } from "./entries.tsx";
 import type { ChatReader } from "./reader.ts";
 import type { Place, Revealed } from "./search.tsx";
-import { begunAt, found, GONE_MS, isAbove, isAside, isEnd, isMissing, isPersons, lastTold, madeHere, MANY, type Row, rowsOf, shown, spent } from "./rows.ts";
+import { aboveOf, begunAt, found, GONE_MS, isAbove, isAside, isEnd, isMissing, isPersons, lastTold, MANY, type Row, rowsOf, shown, spent } from "./rows.ts";
 import { usePassage } from "./comments.ts";
 import { useReading } from "./scroll.ts";
 
@@ -106,12 +106,12 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
     const isDone = over && !writing, last = lastTold(record), begins = over || !last || (last.type === "text" && last.ends);
     // the first message of a conversation, and the first after a turn that ended, is what it is at; none waits once it rests for good, but where it keeps them itself
     const waits = !known || view?.from !== "record" || (rested && !view.waits) ? null : begins && !(resting && view.waits) ? 1 : 0;
-    return rowsOf(entries, shown(sent, view, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: isDone && view?.from === "record", thinking, begun, waits, mine: view ? madeHere(sent, view, has!) : undefined });
+    return rowsOf(entries, shown(sent, view, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: isDone && view?.from === "record", thinking, begun, waits, above: view ? aboveOf(sent, view, has!) : undefined });
   }, [entries, record, sent, view, has, resting, rested, over, writing, begun, carded, thinking, known]);
   const turn = useMemo(() => begunAt(entries, begun, pane.since), [entries, begun, pane.since]);
   // where somebody went to what they had found: its last turn goes on in what is left out
   const apart = view?.apart, rows = useMemo(() => apart ? [...rowsOf(apart.entries, [], { resting: false, thinking, begun: apart.before === null }), GAP, ...own] : own, [apart, own, thinking]);
-  const nameOf = ({ id }: Pick<Row, "id">): string => reader.names.get(id) ?? id, newest = rows.findLast(({ kind }) => kind !== "foot");
+  const nameOf = ({ id }: Pick<Row, "id">): string => reader.names.get(id) ?? id, newest = rows.findLast((row) => row.kind !== "foot" && !(row.kind === "sent" && isTrouble(row.sent)));
   if (key !== null && newest && ((atEnd && !held.current) || !seen.has(key))) seen.set(key, newest.id);
 
   const read = useCallback((what: "older" | "between", how: Promise<void>): void => { setReading(what); void how.finally(() => setReading(null)); }, []);

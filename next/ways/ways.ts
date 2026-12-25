@@ -758,7 +758,7 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, []);
   } },
 
-  "a refused message stays at the end, where it is seen, until somebody says something more": { async walk({ page, pc, open }) {
+  "a refused message stays at the end, where it is seen, until somebody says something more from there": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const long = Array.from({ length: 40 }, (_, i) => `Line ${i} of it.`).join("\n\n"), rows = page.locator(".row"), refused = page.getByText("somebody's words stand in the terminal's input line");
     const order = async (...words: string[]): Promise<boolean> => { const said = await rows.allTextContents(), at = words.map((word) => said.findIndex((text) => text.includes(word))); return at[0]! >= 0 && at.every((i, n) => n === 0 || i > at[n - 1]!); };
