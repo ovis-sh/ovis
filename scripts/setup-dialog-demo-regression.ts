@@ -1010,11 +1010,13 @@ try {
       const ctx = await appContext(browser!, { viewport: { width: w, height: h }, colorScheme: "dark" });
       await ctx.addInitScript(([g]) => {
         if (!sessionStorage.getItem("seeded")) { localStorage.setItem("ovis:setup-guide", g); sessionStorage.setItem("seeded", "1"); }
-        let go!: () => void, f = window.fetch.bind(window);
+        const native = window.fetch.bind(window);
+        let go!: () => void, f: typeof window.fetch | null = null;
         const hold = new Promise<void>((r) => { go = r; });
         (window as unknown as { go: () => void }).go = () => go();
-        const gated = ((i: RequestInfo | URL, init?: RequestInit) => (typeof i === "string" ? i : i instanceof URL ? i.href : i.url).includes("/api/agent-catalog") ? hold.then(() => f(i, init)) : f(i, init)) as typeof window.fetch;
-        Object.defineProperty(window, "fetch", { configurable: true, get: () => gated, set: (n: typeof window.fetch) => { f = n; } });
+        const gated = ((i: RequestInfo | URL, init?: RequestInit) => (typeof i === "string" ? i : i instanceof URL ? i.href : i.url).includes("/api/agent-catalog") ? hold.then(() => (f ?? native)(i, init)) : (f ?? native)(i, init)) as typeof window.fetch;
+        // what the demo puts in its place keeps the browser's own for what is not of the API
+        Object.defineProperty(window, "fetch", { configurable: true, get: () => f ? gated : native, set: (n: typeof window.fetch) => { f = n; } });
       }, [WELCOME] as const);
       const p = await ctx.newPage();
       await p.goto(`${root}${q}`);
