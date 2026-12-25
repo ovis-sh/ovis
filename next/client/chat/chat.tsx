@@ -180,8 +180,8 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
     return () => watch.disconnect();
   }, [before, view?.before, apart?.end, connected, failed, heard, reading, lacks, isShort, isWhole, atEnd, seeks, reader, read, readOlder, readBetween]);
   /** What somebody found in it: only the part around it is read. */
-  const [searching, setSearching] = useState(false), [marked, setMarked] = useState<string | null>(null), search = useSearch(searching), left = useRef<Element | null>(null);
-  const find = useCallback((): void => { left.current = document.activeElement; setSearching(true); }, []);
+  const [searching, setSearching] = useState(0), [marked, setMarked] = useState<string | null>(null), search = useSearch(searching > 0), left = useRef<Element | null>(null);
+  const find = useCallback((): void => { left.current = document.activeElement; setSearching((asked) => asked + 1); }, []);
   useKey("find", offer && front ? find : undefined);
   // a page less two lines, to read on from
   const turnPage = (by: -1 | 1) => (): void => { const box = scroller.current; box?.scrollBy({ top: by * Math.max(box.clientHeight - 48, box.clientHeight / 2), behavior: "instant" }); };
@@ -200,9 +200,9 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
     return () => offer([]);
   }, [offer, front, pane.agent, find]);
   /** Brings an entry that is here to the reader, out of the turn it is folded in where it has no row of its own. */
-  const goTo = useCallback((entry: string): boolean => {
+  const goTo = useCallback((entry: string, below?: (row: HTMLElement) => number | undefined): boolean => {
     if (!shownNow.current.some((row) => row.kind !== "turn" && row.kind !== "gap" && isIn(row, entry))) flushSync(() => open(entry));
-    if (!toRow(entry)) { drawTo(entry); if (!toRow(entry)) return false; }
+    if (!toRow(entry, below)) { drawTo(entry); if (!toRow(entry, below)) return false; }
     setMarked(`${conversation}|${entry}`);
     return true;
   }, [conversation, open, toRow, drawTo]);
@@ -212,7 +212,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
     content.current?.addEventListener("beforematch", ({ target }) => { const entry = (target as HTMLElement).dataset["said"]; if (entry !== undefined) goTo(entry); }, { signal: over.signal });
     return () => over.abort();
   }, [goTo]);
-  const reveal = async ({ entry, end, newer }: Place, over: AbortSignal): Promise<Revealed> => {
+  const reveal = async ({ entry, end, newer }: Place, over: AbortSignal, below: (row: HTMLElement) => number | undefined): Promise<Revealed> => {
     // found a second time, it is lit again
     setMarked(null);
     const isHere = (): boolean => { const now = reader.view(); return now?.conversation === conversation && [now?.apart?.entries, now?.entries].some((all) => all?.some(({ id }) => id === entry)); };
@@ -224,7 +224,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
       if (reader.failed()) return "failed";
     }
     await new Promise(requestAnimationFrame);
-    if (over.aborted || !isHere() || !goTo(entry)) return "missing";
+    if (over.aborted || !isHere() || !goTo(entry, below)) return "missing";
     return "shown";
   };
   /** The part of the chat whose time and copies are in sight: the one under the mouse, or the one that was tapped. */
@@ -266,7 +266,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   const note = "py-2 text-center text-sm text-dim", last = key === null ? undefined : seen.get(key), news = (newest !== undefined && newest.id !== last?.newest && nameOf(newest) !== last?.newest) || wrong.some((id) => !last?.wrong.includes(id));
   return (
     <div className="chat relative min-h-0 flex-1">
-      <div className="scroller flex h-full flex-col-reverse overflow-y-auto overscroll-contain scroll-pb-8 -outline-offset-2" ref={scroller} onScroll={() => { onScroll(); goOn(); }} tabIndex={0} role="log" aria-live="off" aria-label={t.chat}>
+      <div className="scroller flex h-full flex-col-reverse overflow-y-auto overscroll-contain scroll-pb-8 -outline-offset-2 touch:outline-none" ref={scroller} onScroll={() => { onScroll(); goOn(); }} tabIndex={0} role="log" aria-live="off" aria-label={t.chat}>
         <div className={`mx-auto w-full ${begins ? "my-auto" : key !== null && hung.current === key ? "" : "mb-auto"} max-w-[calc(var(--chat-width)+2rem)] px-safe-4 pt-4 pb-[calc(1.25rem+var(--over,0px))] select-text`}>
           {before != null && <button ref={more} type="button" className="mx-auto mb-2 block min-h-11 px-4 text-sm text-accent" disabled={reading === "older" || !isWhole} onClick={() => goOn(readOlder)}>{reading === "older" || !isWhole ? t.loading : t.older}</button>}
           {view?.from === "screen" && pane.agent && <p className={note}>{t.fromScreen}</p>}
@@ -295,11 +295,10 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
         </div>
       </div>
       {!atEnd && <button type="button" className={`absolute bottom-[calc(.75rem+var(--over,0px))] left-1/2 flex h-11 min-w-11 -translate-x-1/2 items-center justify-center gap-2 border border-hair-strong bg-pop px-3 text-sm shadow-card ${news ? "rounded-md font-medium text-strong" : "rounded-full"}`} aria-label={news ? t.newBelow : t.toEnd} onClick={toNewest}>{news && t.newBelow}<ArrowDown size={18} /></button>}
-      {searching && search && <search.Search at={reader.at} conversation={conversation} agent={pane.agent} reveal={reveal} onClose={(there) => {
-        setSearching(false);
+      {searching > 0 && search && <search.Search asked={searching} at={reader.at} conversation={conversation} agent={pane.agent} reveal={reveal} onClose={(to) => {
+        setSearching(0);
         // whoever only looked goes on where they were
-        const back = there || !left.current?.isConnected || left.current === document.body ? scroller.current : left.current as HTMLElement;
-        back?.focus({ preventScroll: true });
+        if (to) (to === "chat" || !left.current?.isConnected || left.current === document.body ? scroller.current : left.current as HTMLElement)?.focus({ preventScroll: true });
       }} />}
       {passage && drafts && <passage.Passage chat={draftKey} scroller={scroller} drafts={drafts} />}
     </div>

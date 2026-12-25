@@ -2909,7 +2909,7 @@ export const WAYS: Ways = {
   "the search opens the turn that it leads to, and that stays open": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
-    const turn = (i: number) => [{ type: "user" as const, text: `Order ${i}` }, { type: "text" as const, text: i === 3 ? "A retry was the cause of it." : `I look at ${i}.`, update: true as const }, { type: "tool" as const, name: "Read", summary: `src/${i}.ts` }, { type: "tool" as const, name: "Edit", summary: `src/${i}.ts` }, { type: "text" as const, text: `Order ${i} is done.` }];
+    const turn = (i: number) => [{ type: "user" as const, text: `Order ${i}` }, { type: "text" as const, text: i === 3 ? "A retry was the cause of it." : `I look at ${i}.` }, { type: "tool" as const, name: "Read", summary: `src/${i}.ts` }, { type: "tool" as const, name: "Edit", summary: `src/${i}.ts` }, { type: "text" as const, text: `Order ${i} is done.` }];
     pc.another("pay", talk(...Array.from({ length: 30 }, (_, i) => turn(i)).flat()));
     await open();
     const log = page.getByRole("log"), found = log.getByText("A retry was the cause of it.").filter({ visible: true }), opened = log.locator("button[aria-expanded=true]", { hasText: "Worked" });
@@ -3775,6 +3775,61 @@ export const WAYS: Ways = {
     const drawn = page.locator("figure", { hasText: "화면" });
     match((await drawn.locator("a").getAttribute("href"))!, /^\/next\/pane\/pay\//);
     equal(await drawn.locator(".wide").count(), 4);
+  } },
+
+  "from one place that was found one goes to the next, to the words themselves wherever they are folded, until the search is closed": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    const lines = (n: number, last: string): string => [...Array.from({ length: n }, (_, i) => `Look ${i} at it.`), last].join("\n\n");
+    pc.another("pay", talk(...Array.from({ length: 160 }, (_, i) => i === 4 ? { type: "text" as const, text: lines(60, "A retry was **the** cause, says `src/pay.ts`.") } : i === 40 ? { type: "user" as const, text: lines(30, "Is THE CAUSE known?") }
+      : i === 20 ? { type: "text" as const, text: `${lines(3, "")}\`\`\`sh\n${Array.from({ length: 50 }, (_, n) => n === 45 ? "echo the cause" : `echo ${n}`).join("\n")}\n\`\`\`` } : i === 90 ? { type: "note" as const, of: "session" as const, title: "docs", text: lines(9, "I wrote down the\ncause of it.") } : { type: "text" as const, text: i === 158 ? "That was the cause." : `Line ${i}.` })));
+    await open();
+    await see(page.getByText("Line 159."));
+    await page.keyboard.press("ControlOrMeta+Shift+KeyF");
+    const field = page.getByRole("combobox", { name: "Search conversation" }), bar = page.getByRole("search", { name: "Search conversation" }), older = bar.getByRole("button", { name: "Previous match" }), newer = bar.getByRole("button", { name: "Next match" });
+    /** What is marked, and whether it is seen: below the bar, and above what lies over the end. */
+    const marked = (): Promise<unknown> => page.evaluate(`(() => { const { top, bottom } = document.querySelector("[role=log]").getBoundingClientRect(); return [...CSS.highlights.get("found")].map((place) => { const at = place.getBoundingClientRect(); return [place.toString().replace(/\\s+/g, " "), at.height > 0 && at.top > top + 60 && at.bottom < bottom - 50]; }); })()`);
+    const stands = async (n: number, words: string): Promise<void> => { await see(bar.getByText(`${n}/5`, { exact: true })); await until(async () => JSON.stringify(await marked()) === JSON.stringify([[words, true]])); };
+    await field.fill("the cause");
+    await see(page.getByRole("option").nth(4));
+    await field.press("Enter");
+    await gone(field);
+    await see(bar.getByText("1/5", { exact: true }));
+    deepEqual((await marked() as [string][]).map(([words]) => words), ["the cause"]);
+    // and on with the same key, which goes further up
+    await until(() => bar.evaluate((bar) => bar.contains(document.activeElement)));
+    await page.keyboard.press("Enter");
+    await stands(2, "the cause");
+    await older.tap();
+    await stands(3, "THE CAUSE");
+    await page.keyboard.press("ArrowUp");
+    await stands(4, "the cause");
+    await page.keyboard.press("ArrowUp");
+    await stands(5, "the cause");
+    ok(!await inView(page.getByText("Look 0 at it.").first()));
+    // the newest comes after the oldest
+    await older.tap();
+    await see(bar.getByText("1/5", { exact: true }));
+    await newer.tap();
+    await stands(5, "the cause");
+    await newer.tap();
+    await stands(4, "the cause");
+    await page.keyboard.press("Shift+Enter");
+    await stands(3, "THE CAUSE");
+    // all of them are there again, with the one that the chat stands at, and whoever only looked goes on from that
+    await bar.getByRole("button", { name: "All matches" }).tap();
+    await see(field);
+    deepEqual([await field.inputValue(), await page.getByRole("option").count(), await page.getByRole("option", { selected: true }).textContent().then((text) => text!.includes("THE CAUSE"))], ["the cause", 5, true]);
+    await field.press("ArrowDown");
+    await field.press("Escape");
+    await gone(field);
+    await stands(3, "THE CAUSE");
+    const before = await rest(page.getByText("Is THE CAUSE known?"));
+    await bar.getByRole("button", { name: "Close" }).tap();
+    await gone(bar);
+    deepEqual(await marked(), []);
+    ok(Math.abs(await rest(page.getByText("Is THE CAUSE known?")) - before) < 2);
+    await until(() => page.getByRole("log").evaluate((log) => log === document.activeElement));
   } },
 
   "words are found in the whole conversation, and the chat goes there": { async walk({ page, pc, open }) {
