@@ -76,7 +76,7 @@ export class ChatReader {
   #unsure = false;
   #compacts: boolean | undefined;
   #parts = 0;
-  /** By its id, the name under which an entry was seen while it was written: on the screen it stays the same one. */
+  /** By its id, the name under which an entry was seen while it was written, or work that began with it when less of that was here: on the screen it stays the same one. */
   readonly names = new Map<string, string>();
 
   constructor(private readonly address: string, private readonly pane: string, private readonly helper?: string) {

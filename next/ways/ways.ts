@@ -3657,6 +3657,41 @@ export const WAYS: Ways = {
     await see(page.getByText("Look at all of it again"));
   } },
 
+  "a stretch of work stays the same one while earlier steps of it come in: what is open in it, and what is read below it": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", since: Date.now() - 600_000 });
+    pc.page = 40;
+    const steps = Array.from({ length: 300 }, (_, i) => ({ type: "tool" as const, name: "Bash", summary: `bun test ${i}.` })), log = page.getByRole("log"), work = log.locator(".work > button"), fetch = pc.fetch.bind(pc);
+    let held = Promise.withResolvers<void>();
+    pc.fetch = async (request, path, query, behind) => { if (path.endsWith("/chat") && query.has("before")) await held.promise; return fetch(request, path, query, behind); };
+    /** The next page comes in, and all after it. */
+    const come = async (): Promise<void> => { held.resolve(); await until(async () => /^300 commands/.test(await work.textContent() ?? "")); };
+    pc.another("pay", talk({ type: "user", text: "Look at all of it" }, ...steps, { type: "text", text: Array.from({ length: 60 }, (_, i) => `It goes on ${i}.`).join("\n\n"), update: true }));
+    await open();
+    await see(log.getByText("It goes on 59."));
+    equal(await work.textContent(), "39 commands");
+    // at the beginning of what is here, in each picture that is painted
+    await page.locator(".scroller").evaluate((box) => { box.scrollBy(0, -box.scrollHeight); });
+    const words = log.getByText("It goes on 0."), at = await rest(words);
+    await words.evaluate((words) => {
+      const stood: number[] = [], drawn = new MessageChannel(), next = (): number => requestAnimationFrame(() => drawn.port2.postMessage(0));
+      drawn.port1.onmessage = () => { stood.push(Math.round(words.getBoundingClientRect().top)); next(); };
+      Object.assign(globalThis, { stood });
+      next();
+    });
+    await come();
+    await rest(words);
+    deepEqual([...new Set((await page.evaluate<number[]>("stood")).map((top) => Math.abs(top - at) > 1))], [false]);
+    // what somebody opened in it stays open
+    held = Promise.withResolvers();
+    pc.another("pay", talk({ type: "user", text: "Look at it again" }, ...steps, { type: "text", text: "It goes on.", update: true }));
+    await until(async () => await work.textContent() === "39 commands");
+    await work.tap();
+    await see(log.getByText("bun test 299."));
+    await come();
+    equal(await work.getAttribute("aria-expanded"), "true");
+  } },
+
   "a turn of very many steps stands below what was asked, and tells how long all of it took": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });

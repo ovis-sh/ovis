@@ -18,7 +18,7 @@ import { Drawing } from "./drawing.tsx";
 import { type Acts, type Live, RowView, Working } from "./entries.tsx";
 import type { ChatReader } from "./reader.ts";
 import type { Place, Revealed } from "./search.tsx";
-import { aboveOf, begunAt, found, GONE_MS, isAbove, isAside, isBack, isEnd, isJoined, isMissing, isPersons, isUnwritten, lastTold, MANY, printedBy, type Row, rowsOf, shown, spent } from "./rows.ts";
+import { aboveOf, begunAt, found, GONE_MS, isAbove, isAside, isBack, isEnd, isJoined, isMissing, isPersons, isUnwritten, lastTold, MANY, printedBy, type Row, rowsOf, shown, spent, steady } from "./rows.ts";
 import { usePassage } from "./comments.ts";
 import { putsKeyboardAway } from "./reads.ts";
 import { useFolds } from "./folds.ts";
@@ -130,7 +130,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
     const waits = !known || view?.from !== "record" || (rested && !view.waits) ? null : begins && !(resting && view.waits) ? 1 : 0;
     const printed = view ? [...printedBy(sent, view, has!)] : [], above = view && new Map([...aboveOf(sent, view, has!), ...printed.flatMap(([request, entry]) => entry === null ? [] : [[request, entry] as const])]);
     const silent = new Set(resting ? printed.flatMap(([request, entry]) => entry === null ? [request] : []) : []);
-    return rowsOf(entries, shown(sent, view, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: isDone && view?.from === "record", thinking, begun, waits, above: above ?? undefined, queue: view?.queue, has, back, now: known && heard && !failed ? view?.now === true : null }).map((row) => row.kind === "sent" && silent.has(row.id) ? { ...row, silent: true } : row);
+    return steady(rowsOf(entries, shown(sent, view, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: isDone && view?.from === "record", thinking, begun, waits, above: above ?? undefined, queue: view?.queue, has, back, now: known && heard && !failed ? view?.now === true : null }), reader.names).map((row) => row.kind === "sent" && silent.has(row.id) ? { ...row, silent: true } : row);
   }, [entries, record, sent, view, has, back, resting, rested, over, writing, begun, carded, thinking, known, heard, failed]);
   // one that the record goes on without is told, once that was read again. One at a time. Where nobody knows whether the agent rests, only if it came to a later one
   const lost = view && rested && known ? sent.find((item, at) => isMissing(item, view, sent, has!) && (pane.status !== "unknown" || sent.some(({ entry }, i) => i > at && entry !== undefined))) : undefined, all = useRef(sent);
@@ -166,7 +166,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   if (view?.from === "record" && !begun && record.length > 0) hung.current = key;
   const turn = useMemo(() => begunAt(entries, begun, pane.since), [entries, begun, pane.since]);
   // where somebody went to what they had found: its last turn goes on in what is left out
-  const apart = view?.apart, further = useMemo(() => apart && rowsOf(apart.entries, [], { resting: false, thinking, begun: apart.before === null }), [apart, thinking]), rows = useMemo(() => further ? [...further, GAP, ...own] : own, [further, own]);
+  const apart = view?.apart, further = useMemo(() => apart && steady(rowsOf(apart.entries, [], { resting: false, thinking, begun: apart.before === null }), reader.names), [apart, thinking]), rows = useMemo(() => further ? [...further, GAP, ...own] : own, [further, own]);
   const nameOf = ({ id }: Pick<Row, "id">): string => reader.names.get(id) ?? id, isAtWork = !over || !!writing || (pane.status === "unknown" && !isEnd(lastTold(entries)));
   // what led to the last words of a turn that is over is one line
   const isSeen = useShown() && inSight, { toggle, open, touch: keepOpen, ...folds } = useFolds({ key, own, further, isAtWork, rests: known && !isAtWork, follows: atEnd && !held.current, isSeen, told: reads, asked: reader.asked, nameOf, settle });

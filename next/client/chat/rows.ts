@@ -108,6 +108,17 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   return [...retried(rows), ...news];
 }
 
+/**
+ * The rows, where a stretch of work of which earlier steps have come in since keeps the id that it had: on the screen it stays
+ * the same one, as high as it was and with what is open in it. `names` has the ids so far, by the step that each began with.
+ */
+export const steady = (rows: readonly Row[], names: Map<string, string>): Row[] => rows.map((row) => {
+  if (row.kind !== "work") return row;
+  const had = row.entries.find(({ id }) => names.has(id)), name = had && names.get(had.id), id = row.entries.find((step) => step.id === name)?.id ?? row.id;
+  names.set(row.id, id);
+  return { ...row, id };
+});
+
 /** What was sent from here, those marked that wait in the agent's own queue, with what waits there from elsewhere in its place among them. */
 function queued(own: SentRow[], queue: readonly string[], has: Places | null | undefined, now: boolean | null): Row[] {
   const rows: Row[] = [], times = new Map<string, number>();
