@@ -1,8 +1,9 @@
 import { GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, type LucideIcon } from "lucide-react";
-import { memo, type PointerEvent, type ReactElement } from "react";
+import { memo, type PointerEvent, type ReactElement, useState } from "react";
 import type { Workspace } from "../protocol/v1.ts";
 import { later } from "./later.ts";
 import { type Choice, useEarly, usePressed } from "./more.tsx";
+import { matching } from "./parts.tsx";
 import { shows } from "./used.ts";
 import { t } from "./words.ts";
 
@@ -13,12 +14,12 @@ export const ICONS: Record<State, LucideIcon> = { merged: GitMerge, closed: GitP
 export const TINTS: Record<State, string> = { merged: "[--soft:var(--merged-soft)] text-merged", closed: "[--soft:var(--raised)] text-dim", other: "[--soft:var(--raised)] text-dim", draft: "[--soft:var(--raised)] text-dim", failing: "[--soft:var(--blocked-soft)] text-blocked", changes: "[--soft:var(--blocked-soft)] text-blocked", pending: "[--soft:var(--notice-soft)] text-notice", open: "[--soft:var(--done-soft)] text-done" };
 
 /** What tells more of them, and whether anything here can rest on their mark without a press. */
-const useCard = later(() => import("./pull-card.tsx")), RESTS = matchMedia("(any-hover: hover)").matches;
+const useCard = later(() => import("./pull-card.tsx")), useRests = matching("(any-hover: hover)");
 /** A mark, or a link with it, that has the card of its pull requests; and until that is here, or for a finger alone, `told` in the browser's own way. */
-function Carded({ pulls, side, told, mark }: { pulls: Pulls; side: "right" | "top"; told: string; mark: (given: { title: string; onPointerDown?: (event: PointerEvent) => void }) => ReactElement }) {
-  const card = useCard(RESTS), [pressed, press] = usePressed();
-  // an empty one keeps that of the row it is in away
-  return card && !pressed ? <card.PullCard {...{ pulls, side }} mark={mark({ title: "" })} /> : mark({ title: told, onPointerDown: press });
+function Carded({ pulls, side, told, mark }: { pulls: Pulls; side: "right" | "top"; told: string; mark: (given: { title: string; onPointerDown?: (event: PointerEvent) => void; onFocus?: () => void; onBlur?: () => void }) => ReactElement }) {
+  const card = useCard(useRests()), [pressed, press] = usePressed(), [focused, setFocused] = useState(false);
+  // it is another link with the card, which would have neither the press nor the keyboard; and an empty title keeps that of the row it is in away
+  return card && !pressed && !focused ? <card.PullCard {...{ pulls, side }} mark={mark({ title: "" })} /> : mark({ title: told, onPointerDown: press, onFocus: () => setFocused(true), onBlur: () => setFocused(false) });
 }
 
 /** The pull requests of a workspace, in the colour of the one that most needs somebody: by its number, or how many there are. The list is drawn anew with every word of an agent, and one that is as it was is not. */

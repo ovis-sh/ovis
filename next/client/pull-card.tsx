@@ -40,9 +40,14 @@ export function PullCard({ pulls, side, mark }: { pulls: Pulls; side: "right" | 
 
 /** The mark of several where it is a button of its own: resting on it shows them too, and a press or a key opens them to stay. */
 export function PullList({ pulls, label, look, tapped, children }: { pulls: Pulls; label: string; look: string; tapped: boolean; children: ReactNode }) {
-  const [open, setOpen] = useState(tapped);
+  const [open, setOpen] = useState(tapped), stays = useRef(tapped);
   useBack(() => setOpen(false), open && handy());
-  return <Popover.Root open={open} onOpenChange={setOpen}>
+  return <Popover.Root open={open} onOpenChange={(opens, by) => {
+    // Base UI closes them on a press that comes half a second after the pointer, and knows of none from before it was here
+    const rests = by.reason === "trigger-hover", keeps = !opens && (stays.current ? rests : by.reason === "trigger-press");
+    stays.current = keeps || opens && !rests;
+    if (keeps) by.cancel(); else setOpen(opens);
+  }}>
     <Popover.Trigger openOnHover {...RESTS} className={look} aria-label={label}>{children}</Popover.Trigger>
     <Popover.Portal><Popover.Positioner side="top" align="start" sideOffset={8}>
       <Popover.Popup aria-label={label} className={LOOK}><Entries pulls={pulls} /></Popover.Popup>

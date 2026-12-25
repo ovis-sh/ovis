@@ -954,6 +954,17 @@ export const MENU_WAYS: Ways = {
     await several.hover();
     await see(merged);
     await leaves();
+    // a press keeps them, also one that comes long after they did, and the next one closes them
+    await several.hover();
+    await see(merged);
+    await Bun.sleep(700);
+    await several.click();
+    await page.mouse.move(800, 300, { steps: 4 });
+    await Bun.sleep(400);
+    ok(await merged.isVisible());
+    await several.click();
+    await gone(merged);
+    await page.mouse.move(800, 300, { steps: 4 });
     await several.press("Enter");
     await has(running);
     await page.keyboard.press("Escape");
@@ -968,6 +979,39 @@ export const MENU_WAYS: Ways = {
     await see(fails);
     await page.keyboard.press("Escape");
     await gone(fails);
+  } },
+
+  "whoever is at the mark of the pull requests before their card has come loses neither the press nor the keyboard to it": { ...PC, async walk({ page, open }) {
+    let asked = Promise.withResolvers<void>();
+    // what the service worker fetches cannot be held back in WebKit
+    await page.addInitScript("delete Navigator.prototype.serviceWorker");
+    await page.context().route(({ pathname }) => /\/assets\/pull-card-/.test(pathname), async (route) => { await asked.promise; await route.continue(); });
+    const foot = page.locator("main footer"), link = (name: string): Locator => page.getByRole("link", { name, exact: true });
+    // the page is not all there before that is
+    let opened = open("/next/pane/pay");
+    await foot.getByRole("button", { name: "2 pull requests, first: Checks are running" }).click();
+    asked.resolve();
+    await opened;
+    const merged = link("#479 A retry waits longer each time Merged");
+    await see(merged);
+    await page.mouse.move(800, 300, { steps: 4 });
+    await Bun.sleep(400);
+    ok(await merged.isVisible(), "the pointer that leaves closes nothing that a press has opened");
+
+    asked = Promise.withResolvers();
+    opened = open("/next/pane/refund");
+    const one = foot.getByRole("link", { name: "#482 Checks fail" }), fails = link("#482 A page for refunds Checks fail");
+    await one.focus();
+    asked.resolve();
+    await opened;
+    // the mark in the list has its card, and the link with the keyboard is still the one it was
+    await until(async () => await row(page, "workspace", "|checkout").locator("small").getAttribute("title") === "");
+    await has(one);
+    await page.keyboard.press("Shift+Tab");
+    await until(async () => await one.getAttribute("title") === "");
+    await page.keyboard.press("Tab");
+    await has(one);
+    await see(fails);
   } },
 
   "a finger on the mark of the pull requests opens the workspace, and finds them in the menu of its row": { async walk({ page, open }) {
