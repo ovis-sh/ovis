@@ -381,7 +381,7 @@ export function evaluateKeyboardEvent(
         // volume up, etc.
         result.key = ev.key;
       } else if (ev.key && ev.ctrlKey) {
-        if (ev.key === '_') { // ^_
+        if (ev.key === '_' || (ev.key === '/' && ev.shiftKey && !ev.altKey && !ev.metaKey)) { // ^_, and ^/ on a keyboard whose / needs Shift
           result.key = C0.US;
         }
         if (ev.key === '@') { // ^ + shift + 2 = ^ + @
