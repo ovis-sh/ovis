@@ -95,7 +95,10 @@ describe("the compiled server", () => {
     mkdirSync(join(home, "state-dir"), { recursive: true, mode: 0o700 });
     for (const file of [name, other]) writeFileSync(join(home, "state-dir", file), "#!/bin/sh\nexit 1\n", { mode: 0o600 });
     await serve(home, { OVIS_TUNNEL: "1" });
-    const started = async (of: string): Promise<void> => { for (const deadline = Date.now() + 20_000; !existsSync(join(of, "told")); await Bun.sleep(20)) if (Date.now() > deadline) throw new Error("the program was not started"); };
+    const started = async (of: string): Promise<void> => {
+      const deadline = Date.now() + 20_000;
+      while (!existsSync(join(of, "told"))) { if (Date.now() > deadline) throw new Error("the program was not started"); await Bun.sleep(20); }
+    };
     await started(home);
     expect(JSON.parse(readFileSync(join(home, "told"), "utf8"))).toMatchObject({ relays: ["free"], keys: [] });
     expect(statSync(program).mode & 0o777).toBe(0o700);
