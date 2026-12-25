@@ -470,3 +470,52 @@ it("knows a message again that the agent draws without its signs, or shows the f
   // what is gone from the line and nowhere else is not known to be taken
   expect(await sends("claude", inClaude, "Use `add`", "")).toBe("unclear");
 }, 20_000);
+
+it("keeps what was sent and stops an agent even when the runtime reports working late or the screen redraws mid-stop", async () => {
+  const draft = await recorded("claude/recordings/2.1.354-input-draft.ansi"), box = (words: string): string => draft.replace("leftover 글", words);
+  // 1. Two messages sent before the runtime reports working: the first must not be dropped from #said
+  {
+    const { talk, typed } = pane("claude", (after) => after === 0 ? box("") : after === 1 ? box("The first one") : after === 2 ? `❯ The first one\n${box("")}` : after === 3 ? `❯ The first one\n${box("The second one")}` : after === 4 ? `❯ The first one\n❯ The second one\n${box("")}` : box("The first one\nThe second one"),
+      (after) => after < 4 ? { status: "idle", mark: "1" } : after === 4 ? { status: "working", mark: "2" } : { status: "idle", mark: "3" });
+    const r1 = crypto.randomUUID(), r2 = crypto.randomUUID();
+    expect((await talk.message("p", { request: r1, text: "The first one", files: [], conversation: null })).result).toBe("delivered");
+    expect((await talk.message("p", { request: r2, text: "The second one", files: [], conversation: null })).result).toBe("delivered");
+    expect(await talk.stop("p", { request: crypto.randomUUID() })).toMatchObject({ result: "delivered", back: [{ request: r1, text: "The first one" }, { request: r2, text: "The second one" }] });
+    expect(typed.at(-1)).toEqual({ key: "esc" });
+  }
+  // 2. Stop pressed right after a message is delivered, while the runtime still reports the pre-message idle mark for 150 ms
+  {
+    let entered = 0;
+    const { talk, typed } = pane("claude", (after) => after === 0 ? box("") : after === 1 ? box("Another one") : after === 2 ? `❯ Another one\n${box("")}` : box("Another one"),
+      (after) => {
+        if (after < 2) return { status: "idle", mark: "1" };
+        if (after === 2) { entered ||= Date.now(); return Date.now() - entered < 150 ? { status: "idle", mark: "1" } : { status: "working", mark: "2" }; }
+        return { status: "idle", mark: "3" };
+      });
+    const r = crypto.randomUUID();
+    expect((await talk.message("p", { request: r, text: "Another one", files: [], conversation: null })).result).toBe("delivered");
+    expect(await talk.stop("p", { request: crypto.randomUUID() })).toMatchObject({ result: "delivered", back: [{ request: r, text: "Another one" }] });
+    expect(typed.at(-1)).toEqual({ key: "esc" });
+  }
+  // 3. First look of stop() catches a redraw frame without the input box, then the empty box returns
+  {
+    let redraw = false;
+    const { talk } = pane("claude", (after) => after === 0 ? box("") : after === 1 ? box("Mid redraw") : after === 2 ? (redraw ? (redraw = false, "") : `❯ Mid redraw\n${box("")}`) : box("Mid redraw"),
+      (after) => after < 2 ? { status: "working", mark: "1" } : after === 2 ? { status: "working", mark: "2" } : { status: "idle", mark: "3" });
+    const r = crypto.randomUUID();
+    expect((await talk.message("p", { request: r, text: "Mid redraw", files: [], conversation: null })).result).toBe("delivered");
+    // trigger a single blank redraw right when stop() begins looking
+    redraw = true;
+    expect(await talk.stop("p", { request: crypto.randomUUID() })).toMatchObject({ result: "delivered", back: [{ request: r, text: "Mid redraw" }] });
+  }
+  // 4. Turn already completed with a newer resting mark: stop() does not wait and presses no key
+  {
+    const { talk, typed } = pane("claude", (after) => after === 0 ? box("") : after === 1 ? box("Done fast") : `❯ Done fast\n${box("")}`,
+      (after) => after < 2 ? { status: "idle", mark: "1" } : { status: "idle", mark: "3" });
+    expect((await talk.message("p", { request: crypto.randomUUID(), text: "Done fast", files: [], conversation: null })).result).toBe("delivered");
+    const start = Date.now();
+    expect(await talk.stop("p", { request: crypto.randomUUID() })).toMatchObject({ result: "delivered" });
+    expect(Date.now() - start).toBeLessThan(500);
+    expect(typed.at(-1)).toEqual({ key: "enter" });
+  }
+}, 20_000);
