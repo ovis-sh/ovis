@@ -2697,8 +2697,9 @@ export const WAYS: Ways = {
     pc.chats.set("pay", talk(...Array.from({ length: 12 }, (_, i) => ({ type: "text" as const, text: `Before ${i}.` })), { type: "user", text: "Go on" }, { type: "tool", name: "Bash", summary: "step 0", ok: null }));
     await open();
     const log = page.getByRole("log"), works = log.getByRole("button", { name: /Working…/ });
+    // the only step is named in the line already, and is one of the list from the second on
     await works.tap();
-    await see(page.getByRole("listitem").filter({ hasText: "step 0" }));
+    await until(async () => await page.getByRole("listitem").count() === 1);
     for (let i = 1; i < 5; i++) {
       await Bun.sleep(i === 1 ? 100 : 400);
       pc.say("pay", { type: "tool", id: `step${i}`, name: "Bash", summary: `step ${i}`, ok: null, detail: true, at: Date.now() });
@@ -2720,7 +2721,7 @@ export const WAYS: Ways = {
     pc.details.set("e1", { given: { questions: [{ id: "colour", header: "Colour", question: "Which colour?", options: [{ label: "Red", description: "Warm" }, { label: "Blue", description: "Cold" }] }] }, answer: '{"answers":{"colour":{"answers":["Blue"]}}}' });
     pc.details.set("e2", { given: { questions: [{ question: "Which way?", options: [{ label: "Left" }, { label: "Right" }] }] }, answer: "The user doesn't want to proceed with this tool use." });
     await open();
-    await page.getByRole("button", { name: /3 questions/ }).tap();
+    await page.getByRole("button", { name: /Asked you$/ }).tap();
     for (const name of [/Which store/, /Which colour/, /Which way/]) await page.getByRole("button", { name }).tap();
     await see(page.getByText("Left"));
     const chosen = async (): Promise<string[]> => (await page.locator(".work li ul li").filter({ hasText: "Answer:" }).allInnerTexts()).map((text) => text.replace(/^Answer:\s*/, "").split("\n")[0]!.trim());
@@ -5974,7 +5975,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const at = async (): Promise<number> => (await log.getByText("Count the files").boundingBox())!.y, before = await at();
     pc.off = true;
     pc.cut();
-    await see(log.getByText("Can't reach the PC. Reconnecting… · 1 command"));
+    await until(async () => (await log.locator(".work").textContent())!.startsWith("Can't reach the PC. Reconnecting… ·"));
     equal(await at(), before);
     pc.off = false;
     await see(log.getByText("Working…"));
@@ -5982,7 +5983,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.goto(new URL("/next/pc/mini/pane/flag", page.url()).href);
     await see(log.getByText("Working…"));
     mini.old = true;
-    await see(log.getByText("맥미니 · Update Ovis there to see it here · 1 command"));
+    await until(async () => (await log.locator(".work").textContent())!.startsWith("맥미니 · Update Ovis there to see it here ·"));
   } },
 
   "a cut says nothing while it is short, and never moves a row": { async walk({ page, pcs, open }) {

@@ -85,7 +85,7 @@ it("tells a patch that the shell of Codex was given as one, and a command that d
   writeFileSync(file, commands.map((cmd, i) => `${JSON.stringify({ type: "response_item", timestamp: "2026-12-24T03:00:00.000Z", payload: { type: "function_call", call_id: `${i}`, name: "exec_command", arguments: JSON.stringify({ cmd, workdir: "/shop" }) } })}\n`).join(""));
   const { records } = agentOf("codex")!, { entries } = (await records!.read(file))!;
   expect(await Promise.all(entries.map(async (entry) => [entry.type === "tool" && entry.name, entry.type === "tool" && entry.summary, (await records!.detail(file, entry.id))?.given]))).toEqual([
-    ...["a.ts, b.ts", "a.ts, b.ts", "web/a.ts, web/b.ts"].map((path) => ["apply_patch", path, { path, patch, workdir: "/shop" }]),
+    ...["a.ts, b.ts", "a.ts, b.ts", "web/a.ts, web/b.ts"].map((path) => ["apply_patch", path, { path, patch: path.startsWith("web/") ? patch.replaceAll(" File: ", " File: web/") : patch, workdir: "/shop" }]),
     ...commands.slice(3).map((command) => ["exec_command", command.split("\n")[0], { command, workdir: "/shop" }]),
   ]);
 });

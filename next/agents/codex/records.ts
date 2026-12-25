@@ -234,8 +234,8 @@ function inputOf(given: unknown): Json {
     if (said === undefined) return rest;
     // one of its shells is given a program with all that it is to do: `bash -lc "…"`, or the patch itself
     const isPatch = Array.isArray(said) && /^apply_?patch$/.test(said[0]), command = Array.isArray(said) ? /^-\w*c$/.test(said[1]) || isPatch ? said.at(-1) : said.join(" ") : said;
-    const [, folder, , , patch = isPatch ? command : ""] = SHELL_PATCH.exec(command) ?? [], files = patchedIn(patch);
-    return files.length > 0 ? { path: files.map((file) => folder ? `${folder}/${file}` : file).join(", "), patch, ...rest } : { command, ...rest };
+    const [, folder, , , plain = isPatch ? command : ""] = SHELL_PATCH.exec(command) ?? [], patch = folder ? plain.replace(/^(\*\*\* (?:Add|Update|Delete) File: )(?!\/)/gm, `$1${folder}/`) : plain, files = patchedIn(patch);
+    return files.length > 0 ? { path: files.join(", "), patch, ...rest } : { command, ...rest };
   } catch {
     const { patches, around } = patchesIn(given), patch = patches.length > 0 ? patches.join("\n") : given, files = patchedIn(patch);
     // a script is known by the first command it runs
