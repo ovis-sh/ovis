@@ -104,6 +104,8 @@ try {
         await page.goto(root);
         const dialog = page.getByRole("dialog", { name: DIALOG, exact: true });
         await dialog.waitFor();
+        // while it still looks for agents: the list that comes into it moves its buttons from under no finger
+        if (phone) assert.equal(await dialog.evaluate((sheet: HTMLElement) => sheet.offsetHeight), Math.round(size.height * 0.92), `as high from the start as it gets ${at}`);
         await settled(page);
         assert.equal(await dialog.getAttribute("aria-modal"), "true", `the guide is a modal dialog ${at}`);
         assert.equal(await page.getByRole("region", { name: "Setup guide", exact: true }).count(), 0, `no in-page guide ${at}`);
@@ -115,8 +117,6 @@ try {
           assert.deepEqual([Math.round(box.width), Math.round(box.height) <= 675 && Math.round(box.height) >= 440], [1200, true], `the same card at 1280x720 ${at}`);
         } else {
           assert.ok(Math.abs(box.y + box.height - size.height) <= 1 && Math.round(box.width) === size.width, `a bottom sheet at 390 ${at}: ${JSON.stringify(box)}`);
-          // the list of agents that comes into it moves its buttons from under no finger
-          assert.equal(Math.round(box.height), Math.round(size.height * 0.92), `as high from the start as it gets ${at}`);
         }
         const title = dialog.getByRole("heading", { name: "Pick an agent", exact: true });
         await title.waitFor();
