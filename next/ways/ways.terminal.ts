@@ -1590,7 +1590,7 @@ export const TERMINAL_WAYS: Ways = {
     await back();
     await tap(row);
     await tap(page.locator("[data-on] [aria-haspopup]"));
-    await tap(page.getByRole("button", { name: "Close tab" }));
+    await tap(page.getByRole("button", { name: "Close tab", exact: true }));
     await tap(page.getByRole("alertdialog").getByRole("button", { name: "Close" }));
     await until(() => page.url().includes("/pane/retry"));
     await back();
