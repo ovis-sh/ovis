@@ -1413,9 +1413,15 @@ export const WAYS: Ways = {
     await write(page, "Look");
     await until(() => pc.typed.length === 1);
     equal(pc.uploads.length, 19);
+    // also where they are the first pictures of all, and their names are short
+    await page.reload();
+    await picker.setInputFiles(Array.from({ length: 12 }, (_, i) => ({ name: `a${i}.png`, mimeType: "image/png", buffer: Buffer.from("12345") })));
+    const short = page.locator("form li").filter({ hasText: /a\d+\.png/ });
+    await until(async () => await short.locator("img").count() === 12);
+    await until(() => seen(short.last()));
   } },
 
-  "many files take a part of a PC's window, and the way to send stays in sight": { size: { width: 1200, height: 600 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+  "many files take a part of a PC's window, or of a low pane, and the way to send stays in sight": { size: { width: 1200, height: 600 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open("/next/pane/pay");
     await page.locator("input[type=file]").first().setInputFiles(Array.from({ length: 60 }, (_, i) => ({ name: `Screenshot of the till ${i}.png`, mimeType: "image/png", buffer: Buffer.from("12345") })));
@@ -1423,6 +1429,13 @@ export const WAYS: Ways = {
     await until(async () => await rows.count() === 60);
     const send = (await page.getByRole("button", { name: "Send", exact: true }).first().boundingBox())!, list = (await rows.first().locator("xpath=..").boundingBox())!;
     ok(send.y + send.height <= 600 && list.height <= 181 && list.y >= 0, JSON.stringify([send, list]));
+    pc.gone("tab:pay-tab", "tab:export-tab");
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export"], tabs: ["both-tab"] }, { kind: "tab", id: "both-tab", name: "Both", shape: { split: "down", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
+    const part = page.getByRole("region", { name: "결제 중복 막기", exact: true });
+    await see(page.getByRole("region").nth(1));
+    await until(async () => { const pane = (await part.boundingBox())!; return pane.height < 320 && await part.locator("form li").count() === 60; });
+    const pane = (await part.boundingBox())!, low = (await part.getByRole("button", { name: "Send", exact: true }).boundingBox())!, files = (await part.locator("form ul").first().boundingBox())!;
+    ok(low.y + low.height <= pane.y + pane.height && files.y >= pane.y && files.height >= 40, JSON.stringify([pane, low, files]));
   } },
 
   "a picture somebody sent stands over their words, in its room before it is there, and a press makes it large": { async walk({ page, pc, open }) {
