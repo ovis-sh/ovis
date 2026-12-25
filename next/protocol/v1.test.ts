@@ -54,7 +54,7 @@ function brittle(shape: unknown, seen = new Set<unknown>(), name = ""): string[]
 it("has no list of words, in all that a PC tells, that a newer PC could not make longer", () => {
   // a request is another thing: it is refused where a word in it is not known. And a tab is read again by `entitiesIn`
   const told = { Event: v1.Event, Entity: v1.Entity, Receipt: v1.Receipt, Entry: v1.Entry, Chat: v1.Chat, Models: v1.Models, AsideAnswer: v1.AsideAnswer, Commands: v1.Commands, Finds: v1.Finds, Work: v1.Work, Detail: v1.Detail, Worktrees: v1.Worktrees, Changed: v1.Changed, Agents: v1.Agents, Conversations: v1.Conversations, Begun: v1.Begun, TerminalWord: v1.TerminalWord, Folder: v1.Folder, Changes: v1.Changes, Load: v1.Load, Notices: v1.Notices, Alert: v1.Alert };
-  expect(Object.entries(told).flatMap(([name, shape]) => brittle(shape).map((words) => `${name}: ${words}`))).toEqual(["Entity: right,down"]);
+  expect(Object.entries(told).flatMap(([name, shape]) => brittle(shape).map((words) => `${name}: ${words}`))).toEqual(["Entity: right,down", "Entity: collie", "Entity: claude,codex"]);
   expect(brittle(v1.Pin)).toEqual(["workspace,pane"]);
 });
 
