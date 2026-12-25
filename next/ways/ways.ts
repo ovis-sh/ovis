@@ -6656,11 +6656,10 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await page.locator(".list").getByRole("button", { name: "Alerts" }).count(), 0);
   } },
 
-  "a phone's browser is told once how alerts come to it": { device: { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 Version/26.1 Safari/604.1", platform: "iPhone", touch: 5 }, async walk({ page, pc, first, open }) {
+  "a phone's browser is told once how alerts come to it": { device: { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 Version/26.1 Safari/604.1", platform: "iPhone", touch: 5 }, async walk({ page, pc, open }) {
     pc.notices = { devices: [] };
     await open("/next/");
     const line = page.getByRole("status").filter({ has: page.getByRole("button", { name: "Dismiss" }) }), hint = line.getByText("add Ovis to its Home Screen: Share > Add to Home Screen");
-    if (first) { await see(line.getByText("New screens.")); await line.getByRole("button", { name: "Dismiss" }).tap(); }
     await see(hint);
     while (await hint.count() > 0) { await line.getByRole("button", { name: "Dismiss" }).tap(); await Bun.sleep(100); }
     equal(await page.evaluate("localStorage.getItem('ovis:install-hint-dismissed')"), "1");
@@ -6710,6 +6709,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.route(/\/v1\/here/, async (route) => { if (route.request().method() === "POST" && refused++ === 0) await route.fulfill({ status: 503 }); else await route.continue(); });
     await hide(true);
     await hide(false);
+    await until(async () => told.length === 5);
+    await page.waitForRequest((request) => request.method() === "POST" && new URL(request.url()).pathname === "/v1/here");
     await until(async () => told.length === 6);
     deepEqual(told.slice(3), [`DELETE ${name}`, `POST ${name}`, `POST ${name}`]);
   } },

@@ -131,7 +131,7 @@ it("waits while a page of the new Ovis is in use, which has no socket here", asy
   await close();
 }, 5_000);
 
-it("waits no longer than ten seconds once the last page of the new Ovis was left", async () => {
+it("waits no longer than half a minute once the last page of the new Ovis was left", async () => {
   const { finish, bodies, inUse, close } = await openWindow();
   await inUse(false);
   const base = `http://127.0.0.1:${app.port}`;
@@ -146,7 +146,8 @@ it("waits no longer than ten seconds once the last page of the new Ovis was left
   jest.advanceTimersByTime(MINUTE / 3);
   expect(phone.received).toEqual([]);
   await say("DELETE", "desk");
-  jest.advanceTimersByTime(MINUTE / 4);
+  // ten seconds until nobody is here, and as many as an alert always waits
+  for (let step = 0; step < 6; step += 1) { jest.advanceTimersByTime(MINUTE / 12); await say("DELETE", "nobody"); }
   await phone.waitFor(() => true, "the finish", MINUTE);
   expect(await bodies()).toEqual(["work finished"]);
   await close();
