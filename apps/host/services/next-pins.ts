@@ -33,7 +33,7 @@ export function nextPins(kept: Kept): Pins {
       // somebody took it, or the one it is to stand before, away meanwhile. One that is only gone keeps the place until here
       if (on && ahead !== undefined && (at < 0 || !before.includes(key))) throw new Error("This is not pinned any more");
       // one that is pinned already keeps its place, but where it is given another
-      const pins = !on ? others.filter((one) => one !== key) : ahead !== undefined ? rest.toSpliced(at, 0, key).filter(stays) : others.includes(key) ? others : [...others, key], wanted = sharedPreferencesBody({ settings: {}, pins });
+      const pins = !on ? others.filter((one) => one !== key) : ahead !== undefined ? [...rest.slice(0, at), key, ...rest.slice(at)].filter(stays) : others.includes(key) ? others : [...others, key], wanted = sharedPreferencesBody({ settings: {}, pins });
       // what is not read back would leave nothing pinned
       if (!wanted) throw new Error("No more can be pinned");
       if (pins.join("\n") === before.join("\n")) return;

@@ -14,8 +14,8 @@ it("moves no more workspaces than it has to", () => {
   each("a b c d", "b c d a", "a");
   each("a b c d", "d a b c", "d");
   each("a b c d e", "a d b c e", "d");
-  each("a b c d", "b a d c", "b", "d");
-  each("a b c d", "d c b a", "d", "c", "b");
+  each("a b c d", "b a d c", "a", "c");
+  each("a b c d", "d c b a", "c", "b", "a");
 });
 
 it("leaves out what is gone, and puts what is not named behind", () => {

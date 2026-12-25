@@ -6,6 +6,7 @@ import type { PcView } from "./pc.ts";
 Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })), localStorage: globalThis.localStorage ?? { getItem: () => null, setItem: () => {}, removeItem: () => {} }, location: globalThis.location ?? new URL("http://localhost/next/"), innerWidth: 1280 });
 Object.defineProperty(navigator, "language", { value: "en", configurable: true });
 const { peersOf, putRow } = await import("./arranged.ts"), { workspacesOf, pinsIn } = await import("./pcs.ts");
+await (await import("./words.ts")).learn();
 
 const asked = spyOn(globalThis, "fetch");
 beforeEach(() => { asked.mockImplementation((async (url: string) => url.endsWith("/v1/pin") ? Response.json({ placed: true }) : Response.json({ pane: null })) as never); });
