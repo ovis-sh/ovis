@@ -1194,6 +1194,123 @@ export const WAYS: Ways = {
     equal(await box(page).inputValue(), "half a thought");
   } },
 
+  // Safari 26 on a Mac tells the page of nothing else of that press; it was seen there, and no browser of a test does so
+  "a press that ends a Korean syllable sends in desktop Safari, holds count, and a fresh card or held press is not clicked twice": { on: "webkit", size: { width: 1280, height: 800 }, device: { platform: "MacIntel", touch: 0, userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.6.2 Safari/605.1.15" }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const loaded = page.waitForResponse((response) => /\/lost-press-[^/]+\.js$/.test(response.url()) && response.ok());
+    await open();
+    await (await loaded).finished();
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const send = page.getByRole("button", { name: "Send", exact: true }), attach = page.getByRole("button", { name: "Attach files" });
+    // one press after the file is here, with mouse click detail 1
+    await page.evaluate("{ details = []; addEventListener('click', (e) => { details.push(e.detail); }, true); }");
+    await box(page).fill("한글");
+    await send.hover();
+    await box(page).dispatchEvent("compositionend");
+    await send.dispatchEvent("mouseup");
+    await until(() => pc.typed.length === 1);
+    deepEqual(pc.typed, ["pay gets 한글"]);
+    deepEqual(await page.evaluate("details"), [1]);
+    // a press held past half a second still counts, and mousemove with buttons 0 or a stopped context-menu mouseup clears held state
+    await box(page).fill("길게");
+    await send.hover();
+    await box(page).dispatchEvent("compositionend");
+    await Bun.sleep(600);
+    await send.dispatchEvent("mouseup");
+    await until(() => pc.typed.length === 2);
+    await send.dispatchEvent("mousedown");
+    await send.hover();
+    await box(page).fill("다시");
+    await box(page).dispatchEvent("compositionend");
+    await send.dispatchEvent("mouseup");
+    await until(() => pc.typed.length === 3);
+    const workspace = page.locator('[data-menu^="workspace:"]').first();
+    await box(page).fill("문맥");
+    await send.hover();
+    await workspace.dispatchEvent("mousedown", { button: 2 });
+    await workspace.dispatchEvent("mouseup", { button: 2 });
+    await box(page).dispatchEvent("compositionend");
+    await send.dispatchEvent("mouseup");
+    await until(() => pc.typed.length === 4);
+    deepEqual(pc.typed, ["pay gets 한글", "pay gets 길게", "pay gets 다시", "pay gets 문맥"]);
+    // holding the mouse while a syllable begins and ends must click once, not twice
+    await page.evaluate("{ clicks = []; addEventListener('click', (e) => { clicks.push(e.isTrusted); }, true); }");
+    await box(page).fill("하나");
+    await send.hover();
+    await page.mouse.down();
+    await box(page).dispatchEvent("compositionstart");
+    await box(page).dispatchEvent("compositionend");
+    await page.mouse.up();
+    await until(() => pc.typed.length === 5);
+    deepEqual(await page.evaluate("clicks"), [true]);
+    // dragging off Send onto another control or empty space, right-click, or a key after compositionend clicks nothing
+    await page.evaluate("clicks.length = 0");
+    await box(page).fill("안 보냄");
+    await send.hover();
+    await box(page).dispatchEvent("compositionend");
+    await attach.dispatchEvent("mouseup");
+    await send.hover();
+    await box(page).dispatchEvent("compositionend");
+    await box(page).dispatchEvent("mouseup");
+    await send.dispatchEvent("mouseup", { button: 2 });
+    await send.hover();
+    await box(page).dispatchEvent("compositionend");
+    await box(page).dispatchEvent("keydown", { key: " " });
+    await send.dispatchEvent("mouseup");
+    deepEqual(await page.evaluate("clicks"), []);
+    // a hold that began while a new question card was still fresh is refused, as a normal press is
+    pc.put({ kind: "question", id: "q2", pane: "pay", asked: Date.now(), text: "Run rm -rf?", about: null, options: [{ id: "1", label: "Yes", detail: null }, { id: "2", label: "No", detail: null }], many: false, write: false });
+    const yes = card(page).getByRole("button", { name: /Yes/ });
+    await see(yes);
+    await yes.hover();
+    await Bun.sleep(150);
+    await box(page).dispatchEvent("compositionend");
+    await Bun.sleep(700);
+    await yes.dispatchEvent("mouseup");
+    await Bun.sleep(150);
+    equal(pc.typed.length, 5);
+    // once the card has stood past its fresh window after the refusal, a lost press answers it
+    await Bun.sleep(650);
+    await yes.hover();
+    await box(page).dispatchEvent("compositionend");
+    await yes.dispatchEvent("mouseup");
+    await until(() => pc.typed.length === 6);
+    equal(pc.typed.at(-1), "pay answers q2: 1");
+  } },
+
+  "a press that ends a Korean syllable does nothing in Chromium": { on: "chromium", size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    let loaded = false;
+    page.on("request", (request) => { if (/\/lost-press-/.test(request.url())) loaded = true; });
+    await open();
+    await see(box(page));
+    await Bun.sleep(300);
+    equal(loaded, false);
+    const send = page.getByRole("button", { name: "Send", exact: true });
+    await box(page).fill("한글");
+    await send.hover();
+    await box(page).dispatchEvent("compositionend");
+    await send.dispatchEvent("mouseup");
+    await Bun.sleep(200);
+    deepEqual(pc.typed, []);
+  } },
+
+  "a press that ends a Korean syllable does nothing on iPad Safari": { on: "webkit", size: { width: 1000, height: 700 }, device: { platform: "MacIntel", touch: 5, userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15" }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    let loaded = false;
+    page.on("request", (request) => { if (/\/lost-press-/.test(request.url())) loaded = true; });
+    await open();
+    await see(box(page));
+    await Bun.sleep(300);
+    equal(loaded, false);
+    const send = page.getByRole("button", { name: "Send", exact: true });
+    await box(page).fill("한글");
+    await box(page).dispatchEvent("compositionend");
+    await send.dispatchEvent("mouseup");
+    await Bun.sleep(200);
+    deepEqual(pc.typed, []);
+  } },
+
   "Enter that ends a Korean syllable sends nothing": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await page.addInitScript(() => { localStorage.setItem("ovis:enter-sends", "true"); });
@@ -3315,7 +3432,6 @@ export const WAYS: Ways = {
     await Bun.sleep(300);
     deepEqual(await rooms(), [room]);
   } },
-
   "a diagram, a formula and a drawing are drawn, and nothing in them reaches the page or another server": { async walk({ page, pc, open }) {
     const away: string[] = [], evil = "<img src='https://away.example/a.png' onerror='document.title=1'>";
     page.on("request", (request) => { if (request.url().includes("away.example")) away.push(request.url()); });
@@ -5563,6 +5679,32 @@ export const WAYS: Ways = {
     ok(Math.abs(after - before) <= 2, `${before}, and with the older ones ${after}`);
   } },
 
+  // a browser that goes there smoothly counts from the top, where rows that nobody has seen are as high as the page says
+  "each PageUp in a long chat goes up by a part of a screen, and in no frame back": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 400 }, (_, i) => ({ type: i % 5 ? "text" as const : "user" as const, text: `Line ${i}.` }))));
+    await open();
+    await see(page.getByText("Line 399."));
+    const log = page.getByRole("log"), high = await log.evaluate((box) => box.clientHeight);
+    // how far the row in the middle went from one frame to the next
+    await page.evaluate(`went = []; (function look(row, top) {
+      if (row?.isConnected) went.push(row.getBoundingClientRect().top - top);
+      const box = document.querySelector("[role=log]").getBoundingClientRect(), next = [...document.querySelectorAll("[role=log] .row")].find((one) => one.getBoundingClientRect().bottom > box.top + box.height / 2), at = next.getBoundingClientRect().top;
+      requestAnimationFrame(() => look(next, at));
+    })();`);
+    await log.focus();
+    const steps: number[] = [];
+    for (let i = 0; i < 12; i++) {
+      await page.evaluate("went.length = 0");
+      await page.keyboard.press("PageUp");
+      await until(() => page.evaluate<boolean>("went.some((by) => by > 0) && went.length > 12 && went.slice(-12).every((by) => by === 0)"));
+      const went = await page.evaluate<number[]>("went"), far = went.reduce((all, by) => all + by, 0);
+      steps.push(far);
+      ok(went.every((by) => by > -4) && far > high / 6 && far < high, `${i}: ${far} of ${high}: ${went.filter((by) => by !== 0).map(Math.round).join(" ")}`);
+    }
+    ok(steps.filter((far) => far > high / 2).length >= 9, `steps of ${high}: ${steps.map(Math.round).join(" ")}`);
+  } },
+
   "a chat one comes back to is there in the first frame": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     const tab = (pane: string): Locator => page.locator(`.pane nav a[href$="/pane/${pane}"]`);
     pc.gone("question:q1");
@@ -5582,7 +5724,6 @@ export const WAYS: Ways = {
     await tab("pay").click();
     deepEqual((await frames).filter((text) => !text.includes("All of ")), []);
   } },
-
   "where a chat was left holds over a reload, also further up than what comes first": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     // the last word of a person comes at once: nothing but the place asks for what is older
@@ -5646,7 +5787,8 @@ export const WAYS: Ways = {
     const line = page.getByText("Answer 12.");
     // older ones come as one goes up
     await until(async () => { await page.getByRole("log").evaluate((box) => { box.scrollBy(0, -3_000); }); return await line.count() === 1; });
-    await line.evaluate((line) => line.scrollIntoView({ block: "center" }));
+    // with much of what is above it on the screen
+    await line.evaluate((line) => line.scrollIntoView({ block: "end" }));
     const at = await rest(line), asked: string[] = [], fetch = pc.fetch.bind(pc);
     await gone(news);
     pc.fetch = (request, path, query, behind) => { if (path === "/v1/panes/pay/chat") asked.push(query.has("after") ? "what came since" : `${query}`); return fetch(request, path, query, behind); };
@@ -5683,8 +5825,14 @@ export const WAYS: Ways = {
     // also where so much was said after that, that nothing in it was here before
     await back(() => { pc.chats.get("pay")!.splice(100); pc.say("pay", ...since("Later", 50)); }, "Later 49.");
     await until(async () => await line.count() === 1 && Math.abs(await rest(line) - at) <= 2);
+    await see(news);
+    // of a long answer no more is in sight than was
+    const next = page.getByText("Ask 14.");
+    await page.getByText("Answer 13.").evaluate((line) => { const box = line.closest(".scroller")!; box.scrollBy(0, line.closest(".row")!.getBoundingClientRect().bottom - box.getBoundingClientRect().top - 18); });
+    const stood = await rest(next);
+    await back(() => {}, "Later 49.");
+    ok(Math.abs(await rest(next) - stood) <= 2);
   } },
-
   "a place further up is found also where the PC is slow, and the window becomes another one meanwhile": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => i === 110 ? { type: "user" as const, text: "Go on." } : { type: "text" as const, text: `Line ${i}.` })));
