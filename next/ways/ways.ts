@@ -7730,6 +7730,29 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await page.evaluate("sessionStorage.loads"), "1");
   } },
 
+  "a press in the head of a box counts though its file comes in the middle of it": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    let read = Promise.withResolvers<void>();
+    const fetch = pc.fetch.bind(pc);
+    pc.fetch = async (request, path, query, behind) => { const file = await fetch(request, path, query, behind); if (path === "/v1/files") await read.promise; return file; };
+    await open("/next/pane/pay/file/README.md");
+    await page.getByRole("button", { name: "Keep it here" }).hover();
+    await page.mouse.down();
+    const here = page.waitForResponse(/\/v1\/files\?/);
+    read.resolve();
+    await (await here).finished();
+    await Bun.sleep(300);
+    await page.mouse.up();
+    await see(page.getByRole("button", { name: "Do not keep it here" }));
+    await see(page.getByRole("heading", { name: "checkout-api" }));
+    // where nothing tells of its end, as over a page within this one, the file comes all the same
+    read = Promise.withResolvers();
+    await page.reload();
+    await page.getByText("Opening…").hover();
+    await page.mouse.down();
+    read.resolve();
+    await see(page.getByRole("heading", { name: "checkout-api" }));
+  } },
+
   "where no alert can come the bell says why, and what helps": { size: { width: 1280, height: 800 }, device: { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15", platform: "iPhone", touch: 5 }, async walk({ page, open }) {
     await page.addInitScript(() => {
       delete (globalThis as { PushManager?: unknown }).PushManager;
