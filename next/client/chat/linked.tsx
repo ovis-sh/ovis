@@ -7,8 +7,9 @@ import { Drawing, isDrawing } from "./drawing.tsx";
 /** The address of the box that shows a file or a local page of the PC, as the text names it; null where it has none. `whole`: all of it is the name of a file, also `notes:12`. */
 export const BoxAddress = createContext<(named: string, whole?: boolean) => string | null>(() => null);
 
-/** After the `\n` of a string one begins too. */
-const WRITTEN = /(?:(?<![\w/.@-])|(?<=\\[nrt]))(?:https?:\/\/(?=[\p{L}\d[])|www\.(?=[\w-]+\.[a-z]))[^\s<>"'`|\\^{}\p{Cc}]+/giu;
+const BEGINS = /https?:\/\/(?=[\p{L}\d[])|www\.(?=[\w-]+\.[a-z])/giu, GOES_ON = /[^\s<>"'`|\\^{}\p{Cc}]+/uy;
+/** Whether one begins at `at`: not in a word or a path, but after the `\n` of a string. Asked here and not in the pattern: Safari before 16.4 reads no file with a lookbehind in it. */
+const mayBegin = (text: string, at: number): boolean => { const before = text.slice(Math.max(0, at - 2), at); return /\\[nrt]$/iu.test(before) || !/[\w/.@-]$/iu.test(before); };
 /** What a program or a person fills in: `$HOST`, `$(id)`, `%s`, and `{id}` or `<id>` right behind it. */
 const FILLED = /\$[\w(]|%(?![\da-f]{2})/i;
 /** Nothing that somebody presses is longer. */
@@ -27,13 +28,17 @@ function endOf(run: string): number {
 /** The addresses in code or in what a command printed, and where each begins. One that is filled in later or was cut short leads nowhere, and is none. `cut`: the text itself was. */
 export function addressesIn(text: string, cut = false): { at: number; address: string }[] {
   const all: { at: number; address: string }[] = [];
-  WRITTEN.lastIndex = 0;
-  for (let found = WRITTEN.exec(text); found; found = WRITTEN.exec(text)) {
-    const { 0: run, index: at } = found, end = at + run.length;
+  BEGINS.lastIndex = 0;
+  for (let found = BEGINS.exec(text); found; found = BEGINS.exec(text)) {
+    const at = found.index;
+    if (!mayBegin(text, at)) continue;
+    GOES_ON.lastIndex = at;
+    const run = GOES_ON.exec(text)![0], end = at + run.length;
+    BEGINS.lastIndex = end;
     if (run.length > MOST && endOf(run.slice(0, MOST + 1)) > MOST) continue;
     const whole = run.slice(0, endOf(run.slice(0, MOST + 1)));
     // what comes behind may be one too
-    WRITTEN.lastIndex = at + whole.length;
+    BEGINS.lastIndex = at + whole.length;
     if (FILLED.test(whole) || (at + whole.length === end && (text[end] === "{" || text[end] === "<" || (cut && end === text.length)))) continue;
     let address = addressIn(whole), last = address.length;
     while (/[.,:;!?*~([]/.test(address[last - 1] ?? "")) last -= 1;
