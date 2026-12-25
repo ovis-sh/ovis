@@ -29,7 +29,7 @@ import { brought, useViewEnds } from "../view.ts";
 import { fetch } from "../way.ts";
 import { t } from "./words.ts";
 import { KeyBar, NoKeys } from "./bar.tsx";
-import { fontsReady, type Opened, type Shown, TerminalBox } from "./box.ts";
+import { fonts, fontsReady, type Opened, type Shown, TerminalBox } from "./box.ts";
 import { asText, type Line } from "./connection.ts";
 import { FindBar } from "./find.tsx";
 import { keyboardIsUp, toggleKeyboard, useKeyboardHeld } from "./keyboard.ts";
@@ -52,6 +52,7 @@ keepSent();
 const SILENT_MS = 4_000;
 /** Most of what comes for a terminal: beside the fonts, and not only once they are there. */
 export const engine = fetchEngine().catch(() => {});
+void fonts();
 
 /** The face of a pane that is its terminal. */
 export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, offer }: FaceProps) {

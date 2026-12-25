@@ -345,6 +345,8 @@ void first.then(async () => {
   if (!navigator.serviceWorker?.controller) await new Promise((done) => setTimeout(done, 3_000));
   await import("./count.tsx").catch(() => {});
   for (const part of [useNote, useListMenu, useUsage, usePaneMenu, useArrange, useBroken, useBoxes, useNotice]) await part.get().catch(part.want);
+  // on this device since a visit before: to read and compile it takes as long as all else that a first terminal waits for
+  if (navigator.serviceWorker?.controller) await useTerminal.get().catch(() => {});
 });
 // it keeps this page for a time without a connection, but none that broke
 if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(async ({ active }) => { await standing; await first; active?.postMessage({ keep: `${HOME}/` }); }).catch((error: unknown) => { console.warn(error); });
