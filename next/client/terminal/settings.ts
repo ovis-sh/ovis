@@ -36,6 +36,8 @@ const custom = saved("ovis:key-bar-custom-style");
 const items: readonly KeyBarItem[] = storedKeyBar(saved, recordedKeyBar(all), Array.isArray(all["keyBarItems"]) || Array.isArray(all["keyBarExtras"])).keyBarItems;
 
 export const terminalSettings = {
+  /** Somebody chose a font of their own, which the PC may have for this device. */
+  ownFont: family !== null,
   /** What it is drawn with: signs of a prompt first, then the font somebody chose, then ours, which is as wide on every device. */
   font: ['"Ovis Powerline"', '"Symbols Nerd Font Mono"', ...family ? [family] : [],
     '"Ovis Mono"', '"Ovis Korean"', "ui-monospace", "Menlo", "Consolas", '"Noto Sans Mono CJK KR"', '"D2Coding"', "monospace", '"Malgun Gothic"'].join(", "),

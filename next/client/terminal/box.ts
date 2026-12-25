@@ -119,7 +119,7 @@ let newest: { readonly all: string | Promise<string> } = { all: "" };
  * one with the signs of a prompt is among them, as it stands first in the list: Safari 26 takes the height of a row from it.
  */
 let here = false;
-const fonts = (): Promise<void> => Promise.all([addKorean(), document.fonts.load('16px "Ovis Powerline"', "\ue0b0").catch(() => {}), ...["400", "700"].map((weight) => document.fonts.load(`${weight} 16px "Ovis Mono"`))]).then(() => { here = true; }, () => {});
+const fonts = (): Promise<void> => Promise.all([addKorean(), ...settings.ownFont ? [import("../pc-fonts.ts").then(({ fontsOfPc }) => fontsOfPc(settings.font)).catch(() => {})] : [], document.fonts.load('16px "Ovis Powerline"', "\ue0b0").catch(() => {}), ...["400", "700"].map((weight) => document.fonts.load(`${weight} 16px "Ovis Mono"`))]).then(() => { here = true; }, () => {});
 /** A slow line must not hold the terminal back for long: one that is there before them is measured again. */
 export const fontsReady = (): Promise<unknown> => Promise.race([fonts(), new Promise((done) => setTimeout(done, 1_500))]);
 
