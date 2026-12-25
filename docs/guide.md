@@ -630,11 +630,12 @@ server {
         proxy_set_header Connection $connection_upgrade;
         proxy_read_timeout 1h;
         proxy_buffering off;
+        proxy_request_buffering off;
     }
 }
 ```
 
-The `map` block goes in the `http` section. `proxy_read_timeout` keeps an idle terminal connected, and `proxy_buffering off` lets the PC list update live.
+The `map` block goes in the `http` section. `proxy_read_timeout` keeps an idle terminal connected, `proxy_buffering off` lets the PC list update live, and `proxy_request_buffering off` lets the PC see a file while it is still on its way.
 
 Both examples drop a `Tailscale-User-Login` header a visitor sends. That header is how `tailscale serve` names your own login, and on a PC that runs Tailscale the server trusts it from any proxy on this PC, so a public proxy must not pass a visitor's copy on. With a token set the server asks for the token whatever that header says, so a proxy that does pass it on gives a visitor nothing.
 

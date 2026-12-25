@@ -64,8 +64,9 @@ async function inPieces(at: string, its: { name: string; of: string; sum: string
     if (!now) return "";
     far(there = now.there);
     if (now.path !== undefined) return now.path;
-    missed = false;
     const { waits } = now;
+    // that it can ask says nothing of whether a piece goes through, as of a file that changed on the disk since
+    if (size > 0 || waits !== undefined) missed = false;
     if (waits !== undefined) {
       await new Promise((resolve) => setTimeout(resolve, Math.min(waits, ASKS_MS)));
       size = 0;

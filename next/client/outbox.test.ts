@@ -40,6 +40,13 @@ it("sends a file to an Ovis from before the pieces as a whole", async () => {
   expect(asked).toEqual(["/pieces 0", "/files 100000"]);
 });
 
+it("gives up a file of which no piece goes through, though the PC answers", async () => {
+  let pieces = 0;
+  server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: ({ url }) => new URL(url).searchParams.has("at") ? (pieces++, new Response("", { status: 503 })) : Response.json({ there: 0 }) });
+  expect(await uploadTo(server.url.origin, [attached()], "of-one-file", () => pieces < 9, () => {})).toBe(null);
+  expect(pieces).toBe(2);
+});
+
 it("says how far the files are until the words go, which nobody can take back", async () => {
   const outbox = await Outbox.open(), far: (number | undefined)[] = [], { url, typed } = pc(outbox);
   outbox.subscribe(() => { far.push(outbox.items()[0]?.far); });
