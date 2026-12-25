@@ -47,6 +47,8 @@ export const settings = {
   /** What is left of the accounts is shown on this device, where nobody said it for all of them. */
   usage: all["showUsage"] === true,
   pcLoad: saved("ovis:pc-load") !== false,
+  /** The screen of this device stays lit while somebody looks at an agent or a terminal. */
+  staysLit: all["keepScreenOn"] === true,
   /** What a pane shows that was not looked at yet; null as the device is. */
   opensWith: oneOf("defaultView", ["chat", "terminal"]),
   /** The PCs by their ids, `local` the one the page came from: in the order somebody put them in, and those they do not want to see here. */

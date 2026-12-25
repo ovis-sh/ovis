@@ -8,7 +8,7 @@ import { displayWidth } from "../../protocol/secret-prompt.ts";
 import { C0 } from "./controls.ts";
 import type { TerminalInputHost, TextAreaViewportBounds } from "./input.ts";
 import type { InputPlatform } from "./platform.ts";
-import type { PredictedCell } from "./predict.ts";
+import type { PredictedCell, PredictionPatch } from "./predict.ts";
 
 /** Hangul jamo and syllables: a key or an edit that a Korean input method composes. */
 const HANGUL_KEY = /^[ᄀ-ᇿ㄰-㆏가-힯]$/;
@@ -64,6 +64,11 @@ interface EchoProvisional {
 }
 
 const textOf = (entries: readonly { readonly text: string }[]): string => entries.map((entry) => entry.text).join('');
+
+/** Text that is typed and not echoed yet, as cells by row, and where it leaves the cursor. */
+export interface HeldCells extends PredictionPatch {
+  readonly cursor: { readonly x: number; readonly y: number };
+}
 
 /**
  * Encapsulates the logic for handling compositionstart, compositionupdate and compositionend
@@ -161,7 +166,6 @@ export class CompositionHelper {
   constructor(
     private readonly _textarea: HTMLTextAreaElement,
     private readonly _compositionView: HTMLElement,
-    private readonly _echoView: HTMLElement,
     private readonly host: TerminalInputHost,
     private readonly platform: InputPlatform,
     private readonly send: (data: string, committed?: boolean) => void,
@@ -206,8 +210,6 @@ export class CompositionHelper {
 
   public setInputViewport(bounds: TextAreaViewportBounds | undefined): void {
     this._inputViewportBounds = bounds;
-    // the mount sets the bounds again after every drawn frame and folded redraw: a hold drawn in the view moves with them
-    this._drawEchoView();
     this.updateTextareaPosition();
     this.updateCompositionElements(true);
   }
@@ -836,7 +838,7 @@ export class CompositionHelper {
     const sending = this._sending ? echo.provisional.indexOf(this._sending) : -1;
     if (sending !== -1) echo.provisional.splice(sending, 1);
     echo.sent.push(send);
-    this._drawEcho();
+    this.host.requestFrame?.();
     this.updateCompositionElements(true);
   }
 
@@ -846,7 +848,7 @@ export class CompositionHelper {
     if (!at) return undefined;
     const entry: EchoProvisional = { text };
     (this._echo ??= { x: at.x, y: at.y, sent: [], provisional: [] }).provisional.push(entry);
-    this._drawEcho();
+    this.host.requestFrame?.();
     this.updateCompositionElements(true);
     return entry;
   }
@@ -867,10 +869,8 @@ export class CompositionHelper {
     // the commit being sent: what it sends replaces its provisional text
     const held = echo ? textOf(echo.sent) + textOf(echo.provisional.filter((entry) => entry !== this._sending)) : '';
     const width = displayWidth(held + data);
-    const cell = this.host.cell();
-    // a row's end wraps the text where this layer does not follow it, and a cell out of view is not drawn
-    if (at.x + width >= this.host.cols() || this._cursorPosition(at.x, at.y, cell).offscreen
-      || this._cursorPosition(at.x + width, at.y, cell).offscreen) {
+    // its echo is looked for in one row, and what is out of view is not drawn
+    if (at.x + width >= this.host.cols() || !this._shows(at.x, at.y) || !this._shows(at.x + width - 1, at.y)) {
       this._dropEcho();
       return undefined;
     }
@@ -888,24 +888,28 @@ export class CompositionHelper {
 
   /**
    * A frame was drawn: the sent characters the screen now shows in the cells they were typed in are let go, in order,
-   * and the rest stays held. The cursor tells nothing here: herdr's redraw of a pane can come in parts, the cursor
+   * and the rest stays held. The cursor alone tells nothing here: herdr's redraw of a pane can come in parts, the cursor
    * already past the text or parked elsewhere before the part that draws its row. Only a frame that drew output
    * (`output`) is the pty's answer: one that drew only what is held here changed no cell of the screen, so it shows no
    * echo (a syllable already in that cell is not this one's) and starts no send's hold.
    */
   public echoDrawn(output: boolean): void {
     const echo = this._echo;
-    if (!echo || this.dropEchoOffCursor() || !output) return;
+    const cursor = this.host.cursor();
+    if (!echo || this.dropEchoOffCursor() || !output || !cursor) return;
     const sent = graphemes(textOf(echo.sent));
-    let shown = 0;
-    let released = 0;
-    let x = echo.x;
-    // a held space is shown by a blank cell as by its own
-    while (shown < sent.length && (sent[shown]!.trim() === '' || this.host.cellText?.(x, echo.y) === sent[shown])) {
-      x += displayWidth(sent[shown]!);
-      released += Array.from(sent[shown++]!).length;
-    }
-    this._releaseEcho(echo, released);
+    /** how many of them the screen shows from there on: a held space is shown by a blank cell as by its own */
+    const shownFrom = (x: number, y: number): number => {
+      let count = 0;
+      while (count < sent.length && (sent[count]!.trim() === '' || this.host.cellText?.(x, y) === sent[count])) x += displayWidth(sent[count++]!);
+      return count;
+    };
+    // a program that broke its line before the word has it elsewhere, right before the cursor: in another row, or in this
+    // one again where the lines above went up for it
+    const moved = sent.length > 0 && (cursor.y !== echo.y || cursor.x < echo.x) && shownFrom(cursor.x - displayWidth(sent.join('')), cursor.y) === sent.length;
+    const shown = moved ? sent.length : shownFrom(echo.x, echo.y);
+    this._releaseEcho(echo, Array.from(sent.slice(0, shown).join('')).length);
+    if (moved) Object.assign(echo, { x: cursor.x, y: cursor.y });
     // the first frame drawn with output after a send still held: its hold begins here, and no later frame moves it
     for (const send of echo.sent) send.hold ??= setTimeout(() => this._letGoEcho(send), ECHO_HOLD_MS);
     if (shown > 0) this._drawOrDropEcho(echo);
@@ -951,7 +955,7 @@ export class CompositionHelper {
 
   private _drawOrDropEcho(echo: NonNullable<CompositionHelper['_echo']>): void {
     if (echo.sent.length === 0 && echo.provisional.length === 0) this._dropEcho();
-    else this._drawEcho();
+    else this.host.requestFrame?.();
   }
 
   private _dropEcho(): void {
@@ -961,41 +965,8 @@ export class CompositionHelper {
       clearTimeout(send.hold);
     }
     this._echo = undefined;
-    this._drawEcho();
-    this.updateCompositionElements(true);
-  }
-
-  /** What is held changed: the renderer draws it in the next frame (heldCells), with the rows' own glyphs. */
-  private _drawEcho(): void {
     this.host.requestFrame?.();
-    this._drawEchoView();
-  }
-
-  /**
-   * Where the rows' renderer is hidden (rows folded to the view's width, drawn as DOM text from the screen), held text is
-   * drawn in its own view at its cell, in the colours of the text its echo draws (terminal.css).
-   */
-  private _drawEchoView(): void {
-    const echo = this._echo;
-    const view = this._echoView;
-    if (!echo || this.host.rowsShown?.() !== false) {
-      view.textContent = '';
-      view.classList.remove('active');
-      view.style.display = 'none';
-      return;
-    }
-    const cell = this.host.cell();
-    const at = this._cursorPosition(echo.x, echo.y, cell);
-    const font = this.host.font();
-    view.style.left = at.left + 'px';
-    view.style.top = at.top + 'px';
-    view.style.height = cell.height + 'px';
-    view.style.lineHeight = cell.height + 'px';
-    view.style.fontFamily = font.family;
-    view.style.fontSize = font.size + 'px';
-    view.textContent = textOf(echo.sent) + textOf(echo.provisional);
-    view.classList.add('active');
-    view.style.display = 'flex';
+    this.updateCompositionElements(true);
   }
 
   /**
@@ -1007,37 +978,53 @@ export class CompositionHelper {
    * preedit itself where the rows cannot (_drawnPreedit). `live`: the frame shows the cursor's row; on no other is
    * anything drawn.
    */
-  public heldCells(live = true): { readonly y: number; readonly cells: readonly PredictedCell[]; readonly cursor: { readonly x: number; readonly y: number } } | undefined {
+  public heldCells(live = true): HeldCells | undefined {
     const echo = this._echo;
     const held = echo ? textOf(echo.sent) + textOf(echo.provisional) : '';
     const start = !live ? null : echo ? { x: echo.x, y: echo.y } : this.host.cursor();
-    const preedit = start ? this._drawnPreedit(start.x + displayWidth(held)) : '';
-    this._compositionView.toggleAttribute('data-drawn', preedit !== '');
-    if (!start || (!echo && !preedit)) return undefined;
-    const cells: PredictedCell[] = [];
-    let x = start.x;
-    for (const character of graphemes(held + preedit)) {
+    const cells = (text: string): HeldCells | undefined => start && text ? this._cellsFrom(start, text) : undefined;
+    const preedit = this._drawnPreedit();
+    const all = preedit ? cells(held + preedit) : undefined;
+    this._compositionView.toggleAttribute('data-drawn', all !== undefined);
+    return all ?? cells(held);
+  }
+
+  /** `text` in the cells from there on, and in the next rows where the terminal breaks it; nothing where its end would not be seen. */
+  private _cellsFrom(start: { readonly x: number; readonly y: number }, text: string): HeldCells | undefined {
+    let { x, y } = start;
+    const rows = new Map<number, PredictedCell[]>();
+    for (const character of graphemes(text)) {
       const width = displayWidth(character);
-      const last = cells[cells.length - 1];
+      if (x + width > this.host.cols()) { x = 0; y += 1; }
+      const row = rows.get(y) ?? [];
+      const last = row[row.length - 1];
       // a mark that takes no column of its own is drawn with the character before it
-      if (width === 0 && last) cells[cells.length - 1] = { ...last, text: last.text + character };
-      else if (width > 0) cells.push(width === 2 ? { x, text: character, wide: true, held: true } : { x, text: character, held: true });
+      if (width === 0 && last) row[row.length - 1] = { ...last, text: last.text + character };
+      else if (width > 0) row.push(width === 2 ? { x, text: character, wide: true, held: true } : { x, text: character, held: true });
+      if (row.length > 0) rows.set(y, row);
       x += width;
     }
-    return { y: start.y, cells, cursor: { x, y: start.y } };
+    return y < this.host.rows() && this._shows(start.x, start.y) && this._shows(x - 1, y) ? { rows, cursor: { x, y } } : undefined;
+  }
+
+  /** Whether a cell is in view. In rows folded to the width of their box every column is. */
+  private _shows(x: number, y: number): boolean {
+    const bounds = this._inputViewportBounds, { width, height } = this.host.cell();
+    if (!bounds || bounds.right <= bounds.left || bounds.bottom <= bounds.top) return true;
+    // a part of a pixel hides nothing
+    return (this.host.folded?.() || (x * width > bounds.left - 1 && (x + 1) * width < bounds.right + 1)) && y * height > bounds.top - 1 && (y + 1) * height < bounds.bottom + 1;
   }
 
   /**
-   * The preedit the rows draw from column `x`: none where the composition view shows it instead, as it did before: rows
-   * folded to the view's width, a masked prompt, a preedit past the row's end, with a control in it, or with a mark that
-   * stands alone (a cell drawn from it would not be what the input method shows).
+   * The preedit the rows draw: none where the composition view shows it instead, as it did before: a masked prompt, a
+   * preedit with a control in it, or with a mark that stands alone (a cell drawn from it would not be what the input
+   * method shows). So it does for one whose end lies out of view (_cellsFrom).
    */
-  private _drawnPreedit(x: number): string {
+  private _drawnPreedit(): string {
     const view = this._compositionView;
     const text = view.classList.contains('active') ? view.textContent ?? '' : '';
-    if (!text || CONTROL.test(text) || this.host.rowsShown?.() === false || this.host.secretUp?.()) return '';
-    if (graphemes(text).some((character) => displayWidth(character) === 0)) return '';
-    return x + displayWidth(text) <= this.host.cols() ? text : '';
+    if (!text || CONTROL.test(text) || this.host.secretUp?.()) return '';
+    return graphemes(text).some((character) => displayWidth(character) === 0) ? '' : text;
   }
 
   /** The preedit changed or closed: its view shows it until the next frame draws it in the rows (heldCells). */

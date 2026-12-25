@@ -4,9 +4,9 @@ import { isPath } from "./paths.ts";
 type Tool = Extract<Entry, { type: "tool" }>;
 export type Kind = "edit" | "read" | "search" | "web" | "command" | "plan" | "ask" | "other";
 
-/** Of a tool that somebody brought along, `mcp__shop__read_order`, its own name; and that of its server, null of an agent's own tools. */
-export const ownName = (name: string): string => name.split("__").at(-1)!;
-export const serverOf = (name: string): string | null => /^mcp__(.+?)__/.exec(name)?.[1] ?? null;
+/** Of a tool that somebody brought along, `mcp__shop__read_order`, its own name; and that of its server, null of an agent's own tools. A plugin and an account's connector say so before it: `mcp__plugin_playwright_playwright__…`. */
+export const ownName = (name: string): string => /^mcp__.+?__(.+)$/.exec(name)?.[1] ?? name.split("__").at(-1)!;
+export const serverOf = (name: string): string | null => /^mcp__(.+?)__/.exec(name)?.[1]!.replace(/^claude_ai_(?=.)/, "").replace(/^plugin_(.+)$/, (_, own: string) => /^(.+)_\1$/.exec(own)?.[1] ?? own) ?? null;
 
 /** It lists a folder. */
 export const LISTS = /^(?:ls|list(?:_dir|_directory|_files)?)$/i;
