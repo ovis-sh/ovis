@@ -170,7 +170,7 @@ async function fields(way: Way, script: string) {
   await page.addInitScript("if (window === top) addEventListener('message', ({ data }) => { if (data === 'runs') globalThis.itRuns = true; });");
   await beside(way);
   await see(inside(page).getByRole("heading", { name: "Fields" }));
-  return { own, off: page.getByRole("button", { name: "Run scripts" }), field: box(page), async runs(): Promise<void> { await page.evaluate("globalThis.itRuns = false"); await run(page); await until(() => page.evaluate<boolean>("globalThis.itRuns")); } };
+  return { own, off: page.getByRole("button", { name: "Run scripts" }), field: box(page), runs: async (): Promise<void> => { await page.evaluate("globalThis.itRuns = false"); await run(page); await until(() => page.evaluate<boolean>("globalThis.itRuns")); } };
 }
 
 /** Opens a page with each of the `scripts`, runs them, and looks whether the window stands where it did. */
