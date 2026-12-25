@@ -7671,8 +7671,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(new URL(page.url()).pathname, "/next/");
 
     await open("/next/pane/pay");
-    await page.getByRole("button", { name: "More" }).tap();
-    await page.getByRole("button", { name: "New tab here" }).or(page.getByRole("link", { name: "New tab here" })).tap();
+    await tap(page.locator("[data-on] [data-asks]"));
+    await tap(page.getByRole("button", { name: "New tab with agent…" }).or(page.getByRole("link", { name: "New tab with agent…" })));
     await see(page.getByRole("heading", { name: "New tab in checkout-api" }));
     // one that is open now is gone to, not opened twice
     equal(await page.getByRole("link", { name: /결제 중복 막기/ }).last().getAttribute("href"), "/next/pane/pay");
@@ -10380,8 +10380,77 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await at("/pane/count");
     await page.getByRole("button", { name: "More" }).click();
     await see(page.getByRole("menuitem", { name: "Open the next one that waits" }).getByText(/^(Ctrl\+Shift\+|⇧⌘)1$/));
-    await page.getByRole("menuitem", { name: /^Search (?!c)/ }).click();
+    await page.keyboard.press("Escape");
+    await page.getByRole("searchbox", { name: "Search", exact: true }).click();
     await see(search(page));
+  } },
+
+  "More leaves out controls already in sight on a PC, brings Search back while the list is folded, and buttons carry their shortcuts": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    const more = page.locator(".pane > header").getByRole("button", { name: "More", exact: true });
+    await see(more);
+    // list open: switch, Search and New tab here are in sight elsewhere, while chat actions stay
+    await more.click();
+    await see(page.getByRole("menuitem", { name: /^Search conversation/ }));
+    await see(page.getByRole("menuitem", { name: /^To my message above/ }));
+    for (const goneItem of [/^Switch to /, /^Search (?!conversation)/, /^New tab here$/]) equal(await page.getByRole("menuitem", { name: goneItem }).count(), 0);
+    await page.keyboard.press("Escape");
+    // hints carry the shortcuts while accessible names stay plain
+    const toTerminal = page.locator(".pane > header nav").getByRole("link", { name: "Terminal", exact: true });
+    equal(await toTerminal.getAttribute("aria-label"), "Terminal");
+    equal(await toTerminal.getAttribute("title"), "Switch to the terminal Ctrl+Shift+J");
+    const searchBox = page.getByRole("searchbox", { name: "Search", exact: true });
+    equal(await searchBox.getAttribute("aria-label"), "Search");
+    equal(await searchBox.getAttribute("title"), "Search Ctrl+Shift+K");
+    const plus = page.locator(".pane > header").getByRole("button", { name: "New tab", exact: true });
+    equal(await plus.getAttribute("aria-label"), "New tab");
+    equal(await plus.getAttribute("title"), "New tab");
+    await toTerminal.click();
+    await page.waitForURL("**/pane/pay/terminal");
+    const toChat = page.locator(".pane > header nav").getByRole("link", { name: "Chat", exact: true });
+    equal(await toChat.getAttribute("aria-label"), "Chat");
+    equal(await toChat.getAttribute("title"), "Switch to the chat Ctrl+Shift+J");
+    // compact header (< 38rem) replaces the segmented switch with one icon link carrying the same shortcut hint
+    await page.setViewportSize({ width: 820, height: 800 });
+    const compact = page.locator(".pane > header").getByRole("link", { name: "Switch to the chat", exact: true });
+    await see(compact);
+    equal(await compact.getAttribute("title"), "Switch to the chat Ctrl+Shift+J");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    // list folded: Search comes back to More and unfolds the list on click; switch and New tab here stay out
+    await page.getByRole("button", { name: "Hide workspace list" }).click();
+    await more.click();
+    const searchRow = page.getByRole("menuitem", { name: /^Search (?!conversation)/ });
+    await see(searchRow);
+    await see(searchRow.getByText("Ctrl+Shift+K"));
+    for (const goneItem of [/^Switch to /, /^New tab here$/]) equal(await page.getByRole("menuitem", { name: goneItem }).count(), 0);
+    await searchRow.click();
+    await see(search(page));
+    // a custom shortcut for New tab stands in the + button's hint while its accessible name stays plain
+    await page.evaluate(() => localStorage.setItem("ovis:settings", JSON.stringify({ shortcutOverrides: { "new-tab": "y" } })));
+    await page.reload();
+    await see(plus);
+    equal(await plus.getAttribute("aria-label"), "New tab");
+    equal(await plus.getAttribute("title"), "New tab Ctrl+Shift+Y");
+    // watch-only has neither + nor New tab here
+    pc.watch = true;
+    pc.cut();
+    await gone(plus);
+    await more.click();
+    await see(page.getByRole("menuitem", { name: "Copy link" }));
+    equal(await page.getByRole("menuitem", { name: /^New tab here$/ }).count(), 0);
+  } },
+
+  "on a phone More leaves out New tab here while the tab bar shows plus, and keeps rows without a button": { async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab", "tab:retry-tab");
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay"], tabs: ["pay-tab"] });
+    await open("/next/pane/pay");
+    await see(page.getByRole("button", { name: "New tab", exact: true }));
+    await page.getByRole("button", { name: "More", exact: true }).tap();
+    const sheet = page.getByRole("dialog", { name: "More" });
+    await see(sheet);
+    for (const kept of ["Search conversation", "To my message above", "Changed files", "Files", "Web page", "Copy link", "Close workspace"]) await see(sheet.getByText(kept, { exact: true }));
+    equal(await sheet.getByText("New tab here", { exact: true }).count(), 0);
   } },
 
   "the keys of today's Ovis lead to the next tab and pane, turn a page, fold the list, and go to the message box, to new work and to the settings": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
