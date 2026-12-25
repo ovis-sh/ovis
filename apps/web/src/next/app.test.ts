@@ -77,4 +77,7 @@ it("keeps the app's alerts at the PC, takes away what is over, and tells the app
   expect(up.map(({ id }) => id)).toEqual(["asks"]);
   expect(asked).toContain("OvisPush.subscribe");
   expect(sent.filter((one) => one.startsWith("POST"))).toEqual(["POST /api/push/subscribe"]);
+  // the address leads to another Ovis now, one that the relay does not know: the app lets go of the ID it kept
+  appHears([{ address: "", connection: "live", entities: new Map([["pc", { kind: "pc", name: "Attic", version: "1" } as unknown as Entity]]) }]);
+  expect(asked).toContain("HerdrShell.identify");
 });

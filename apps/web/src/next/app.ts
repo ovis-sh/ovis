@@ -51,7 +51,7 @@ const tidy = (): void => { if (settled) import("./alerts.ts").then(({ tidyAlerts
 export function appHears(now: Shown): void {
   latest = now;
   const own = now.find(({ address, connection }) => address === "" && connection === "live")?.entities.get("pc") as Pc | undefined;
-  if (own && own.name + own.server !== told) { told = own.name + own.server; tellAppWhichPc({ serverId: own.server, name: own.name }); }
+  if (own && own.name + own.server !== told) { told = own.name + own.server; tellAppWhichPc({ serverId: own.server ?? "", name: own.name }); }
   tidy();
 }
 /** From when what somebody came to see is there. */
