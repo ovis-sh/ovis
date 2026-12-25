@@ -71,7 +71,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   // what the PC said of the pane still holds for a moment after a cut
   const connected = pc.connection === "live", known = isOn(pc);
   // while the PC is gone the line below says so, and what it could not answer meanwhile is asked again once it is back
-  const failed = useSyncExternalStore(reader.subscribe, reader.failed) && connected, reads = useSyncExternalStore(reader.subscribe, reader.told), heard = useSyncExternalStore(reader.subscribe, reader.heard);
+  const failed = useSyncExternalStore(reader.subscribe, reader.troubled) && connected, reads = useSyncExternalStore(reader.subscribe, reader.told), heard = useSyncExternalStore(reader.subscribe, reader.heard);
   useLayoutEffect(() => { if (connected) reader.back(); }, [reader, connected]);
   const [reading, setReading] = useState<"older" | "between" | null>(null);
   const scroller = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null);
