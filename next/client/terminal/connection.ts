@@ -173,9 +173,7 @@ export class TerminalConnection {
     // Enters wait, and the person has seen that, this is what they do instead: they press it now, or write on
     if (goes && !mouse && ((stops && !this.pane.hasAgent()) || (!whole && Date.now() - this.#seen > SEEN_MS && this.#held.every((one) => this.#enters(one.bytes) || (stops && this.#stops(one.bytes)))))) this.#held = [];
     // what the person has not decided on yet goes before it. But a program can be stopped at any time, and an answer is for the question that stands there now
-    if (this.#held.length && !mouse && !(goes && (stops || (secret && !this.#line.secret)))) this.#held.push(typed);
-    // pressed again as nothing seemed to happen, it would end what the first one stops
-    else if (goes || !stops || !isAgain(this.#typing.at(-1), typed)) this.#put([typed]);
+    if (this.#held.length && !mouse && !(goes && (stops || (secret && !this.#line.secret)))) this.#held.push(typed); else this.#put([typed]);
     this.#show(this.#waiting());
     return true;
   }
@@ -219,13 +217,13 @@ export class TerminalConnection {
    */
   #decide = (): void => {
     clearTimeout(this.#deciding);
-    // both pressed on a line that was dead already, as nothing seemed to happen, they would come at once
-    const waits = this.#typing.filter((typed, n, all) => !typed.went && !(this.#stops(typed.bytes) && isAgain(all[n - 1], typed)));
+    // what stops a program is pressed again where nothing seems to happen. Both at once would end what the first one stops
+    const waits = this.#typing.filter(({ bytes, went }, n, all) => !went && !(this.#stops(bytes) && String(all[n - 1]?.bytes) === String(bytes)));
     if (!waits.length || this.#line.state !== "live") return;
     const { caught } = this.#line, same = caught && this.#stood === this.#came, question = same ? null : caught ? this.pane.question() : undefined;
     if (question === undefined && Date.now() < this.#by) { this.#deciding = setTimeout(this.#decide, 100); return; }
     const isNew = question !== null && (question === undefined || question !== this.#question), hides = !same && (this.pane.hides() || waits.some(({ secret }) => secret));
-    const [goes, stays] = isNew || hides || this.#late || this.#held.length ? [[], waits] : same || this.#meant ? [waits, []] : atEnter(waits);
+    const [goes, stays] = isNew || hides || this.#late ? [[], waits] : same || this.#meant ? [waits, []] : atEnter(waits);
     this.#typing = [...this.#typing.filter(({ went }) => went), ...goes];
     this.#held = [...stays, ...this.#held];
     for (const typed of goes) this.#send(typed);
@@ -556,8 +554,6 @@ const ENTER = new RegExp(`${"\x1b"}\\[200~.*?${"\x1b"}\\[201~|(${"\x1b"}?[\r\n]|
 const PLAIN = new RegExp(`^(?:[\r\n]|${"\x1b"}(?:OM|\\[13u))+$`);
 /** A letter for each byte. */
 const LATIN1 = new TextDecoder("latin1");
-/** The same key once more. */
-const isAgain = (before: Typed | undefined, { bytes }: Typed): boolean => before?.bytes.length === 1 && before.bytes[0] === bytes[0];
 /** What stands before the first Enter, and all from there on. */
 function atEnter(typed: readonly Typed[]): [Typed[], Typed[]] {
   let left = [...LATIN1.decode(joined(typed.map(({ bytes }) => bytes))).matchAll(ENTER)].find(([, enter]) => enter !== undefined)?.index ?? Infinity;

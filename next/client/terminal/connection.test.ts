@@ -99,11 +99,13 @@ it("takes an Enter that is pressed again, or what is written on, for the one tha
   press(["pwd"], { whole: true });
   press(["\r"]);
   await is("ls\r\rcd amake", "⏎pwd⏎");
-  line.settle(false);
-  await gap(2_000, "\x1b\r");
-  ahead += 1_500;
-  press(["two"]);
-  await is("ls\r\rcd amake", "⇧⏎two");
+  for (const [key, shown] of [["\x1b\r", "⇧⏎"], ["\n", "^J"]] as const) {
+    line.settle(false);
+    await gap(2_000, key);
+    ahead += 1_500;
+    press(["two"]);
+    await is("ls\r\rcd amake", `${shown}two`);
+  }
 });
 
 it("answers no question with a key that was pressed before it was seen, and the one that was there with it", async () => {
@@ -146,23 +148,26 @@ it("leaves to the person what is long ago, and an answer that no screen shows", 
   await is("", "ls");
 });
 
-it("stops a program at once, once, and with it what was typed ahead in a shell, but not what is written to an agent", async () => {
+it("stops a program at once, and once, and with it what was typed ahead in a shell, but not what is written to an agent", async () => {
   await gap(12_000, "ls");
   press(["\x03", "\x1b"]);
   await is("\x03\x1b", "ls");
+  // and an answer that no screen shows is for what asks for it now
+  press(["pw"], { secret: true });
+  await is("\x03\x1bpw", "ls");
   line.settle(false);
   agent = false;
   await gap(2_000, "rm x", "\r", "\x03", "\x03", "pw");
   // it may be a password that stands behind an Enter
-  await is("\x03\x1brm x", "⏎••••");
+  await is("\x03\x1bpwrm x", "⏎•••");
   press(["\x03"]);
-  await is("\x03\x1brm x\x03");
+  await is("\x03\x1bpwrm x\x03");
   // pressed again on a line that is dead, though nobody knows it yet, both would come at once
   slow = [];
   press(["\x03", "\x03"]);
   slow = null;
   await gap(2_000);
-  await is("\x03\x1brm x\x03\x03");
+  await is("\x03\x1bpwrm x\x03\x03");
 });
 
 it("asks a PC that was quiet for long before anything goes to it: what was typed on the screen of now goes in whole", async () => {
