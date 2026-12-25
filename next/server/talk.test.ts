@@ -132,6 +132,20 @@ it("answers a question whose program cuts an answer short once its pointer has l
   expect(typed).toEqual([{ key: "z" }, { key: "enter" }]);
 }, 10_000);
 
+it("answers a question also where the runtime calls the agent done once the words are in its line, and says only then that they went", async () => {
+  const written = await recorded("claude/recordings/2.1.340-ask-one-typed-120.ansi"), empty = written.replace("only the newest month", "Type something else");
+  const answered = async (after: string, status: State["status"]): Promise<string> => {
+    const { answer, typed } = pane("claude", (keys) => [empty, written][keys] ?? after, (keys) => ({ status: (["blocked", "done"] as const)[keys] ?? status, mark: `p.${keys}` }));
+    const result = await answer("only the newest month");
+    expect(typed).toEqual([{ text: "only the newest month" }, { key: "enter" }]);
+    return result;
+  };
+  expect(await answered("", "working")).toBe("delivered");
+  // the like of it at once, and an Enter that was not taken
+  expect(await answered(empty, "blocked")).toBe("delivered");
+  expect(await answered(written, "blocked")).toBe("unclear");
+}, 15_000);
+
 it("knows a message that went into a queue which shows only how many there are", async () => {
   const [start, draft] = await Promise.all(["start", "draft"].map((name) => recorded(`opencode/recordings/2.2.2-${name}.ansi`)));
   const queue = (many: number, screen: string): string => `  ┃  1 queued · said long ago\n  ┃  ${many} queued · The first one\n${screen}`;

@@ -14,7 +14,7 @@ it("the new screens find each setting they know where these screens write it", a
   try {
     expect(saveSettings({
       ...DEFAULT_SETTINGS, theme: "light", language: "ko", density: "compact", uiFontSize: 14, chatFontSize: 15, chatWidth: "wide", chatFontFamily: "Iowan", uiFontFamily: "Inter",
-      showUsage: true, pcLoad: false, defaultView: "terminal", enterSends: false, composerAttachLongPaste: false, quickReplies: ["ship it"], showThinking: true, expandThinking: true, alertSound: true,
+      showUsage: true, pcLoad: false, defaultView: "terminal", enterSends: false, composerAttachLongPaste: false, quickReplies: ["ship it"], showQuickReplies: true, showThinking: true, expandThinking: true, alertSound: true,
       shortcutOverrides: { palette: "ctrl+j" },
       terminalFontFamily: "Hack", terminalFontSize: 17, terminalLineHeight: 1.3, terminalWheelSpeed: 3, terminalImages: false, paneClipboard: false, terminalScrollbackMb: 50, terminalDisplayMode: "wrap",
       terminalInputMode: "line", terminalSecretField: true, terminalKeyboardOnRequest: true, terminalDoubleTapPaste: true, releasePaneAway: true, codexDrag: true,
@@ -25,7 +25,7 @@ it("the new screens find each setting they know where these screens write it", a
       theme: "light", language: "ko", uiScale: 1, chatScale: 15 / 13 * (14 / 15), chatWidth: "wide", chatFont: "Iowan", uiFont: "Inter",
       usage: true, pcLoad: false, opensWith: "terminal", sound: true, keys: { palette: "ctrl+j" },
     });
-    expect(chatSettings).toMatchObject({ enterSends: false, longPaste: false, quickReplies: ["ship it"], thinking: true, thoughtsOpen: true });
+    expect(chatSettings).toMatchObject({ enterSends: false, longPaste: false, showsReplies: true, quickReplies: ["ship it"], thinking: true, thoughtsOpen: true });
     expect(terminalSettings).toMatchObject({
       size: 17, lineHeight: 1.3, wheelSpeed: 3, pictures: false, copies: false, history: 50_000_000, wide: "wrap", line: true, hiddenField: true, keyboardOnRequest: true, tapsPaste: true,
       shares: true, codexDrag: true, foldBar: true, haptics: true, attaches: true,

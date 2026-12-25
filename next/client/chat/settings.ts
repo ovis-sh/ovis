@@ -1,4 +1,5 @@
-import { all, saved, touch } from "../settings.ts";
+import { useSyncExternalStore } from "react";
+import { all, fields, said, saved, TOOK, touch } from "../settings.ts";
 
 /** What the old client writes down with whatever else somebody changes, in English: no choice of theirs. */
 const REPLIES = '["continue","yes","no","commit and push","retry"]';
@@ -9,7 +10,10 @@ const enter = saved("ovis:enter-sends");
 export const chatSettings = {
   enterSends: typeof enter === "boolean" ? enter : all["enterSends"] === false ? false : !touch,
   longPaste: saved("ovis:composer-attach-long-paste") !== false,
-  /** Texts one tap sends. Shown to everybody: the record's `false` is the old default, no choice to respect. */
+  /** Over the message box stands nothing until somebody turned it on: the replies for all their devices, what the agent suggests for this one, where there is no Tab key to take it with. */
+  get showsReplies() { return all["showQuickReplies"] === true; },
+  get suggests() { return touch && all["suggestionChip"] === true; },
+  /** Texts one tap sends; null for ours. */
   get quickReplies() {
     const replies = all["quickReplies"];
     return Array.isArray(replies) && JSON.stringify(replies) !== REPLIES ? replies.filter((text): text is string => typeof text === "string" && text.trim() !== "") : null;
@@ -20,3 +24,19 @@ export const chatSettings = {
   /** The pages that Claude put on the web are listed at the message box. */
   artifacts: saved("ovis:composer-artifacts") === true,
 };
+
+/** What says which buttons stand over the message box. */
+const OFFERS = ["suggestionChip", "showQuickReplies", "quickReplies"];
+/** They may change in another window of this device, or while no box is there to hear of it. What the PC says goes first. */
+function read(): void {
+  const kept = fields(saved("ovis:settings"));
+  for (const name of OFFERS) if (name in kept && !(name in said.byPc)) all[name] = kept[name];
+}
+function hear(changed: () => void): () => void {
+  const again = (): void => { read(); changed(); }, events = ["storage", "pageshow", TOOK];
+  read();
+  for (const event of events) addEventListener(event, again);
+  return () => { for (const event of events) removeEventListener(event, again); };
+}
+/** Draws anew when they come or go, or are others, while the page is open. */
+export function useOffers(): void { useSyncExternalStore(hear, () => JSON.stringify(OFFERS.map((name) => all[name]))); }
