@@ -36,31 +36,36 @@ async function listed(): Promise<readonly Font[]> {
   return ((await answer.json()) as { fonts: Font[] }).fonts;
 }
 
-/** By their file and version: one that is no font is not asked for again. */
-const faces = new Map<string, Promise<boolean>>();
+/** By their file and version: one that is no font is not asked for again, nor one that did not come so many times. */
+const faces = new Map<string, Promise<boolean>>(), fails = new Map<string, number>(), TRIES = 3;
 const add = (font: Font): Promise<boolean> => {
-  const key = `${font.file} ${font.version}`, coming = faces.get(key) ?? bytesOf(font).then(async (bytes) => {
+  const key = `${font.file} ${font.version}`, failed = fails.get(key) ?? 0;
+  if (failed === TRIES) return Promise.resolve(false);
+  const coming = faces.get(key) ?? bytesOf(font).then(async (bytes) => {
     const face = new FontFace(font.family, bytes, { weight: String(font.weight), style: font.style });
     if (!await face.load().then(() => true, () => false)) { console.warn(`${font.file} is no font`); return false; }
     document.fonts.add(face);
     return true;
-  });
+  }).catch((error: unknown) => { faces.delete(key); fails.set(key, failed + 1); throw error; });
   faces.set(key, coming);
-  coming.catch(() => { faces.delete(key); });
   return coming;
 };
 
 /**
  * The fonts among `wanted`, as a style names them, that the PC of this page has for its devices: a phone has none of a
- * PC's own. It says once whether any is here now, however long that takes: where the PC is not reached it is asked again.
+ * PC's own. `came` hears of each file once the page draws with it, the others may be long after it. Where the PC is not
+ * reached it is asked again for as long as that takes; a file that does not come over a line that is there is
+ * megabytes each time, and soon left alone.
  */
-export async function fontsOfPc(wanted: string): Promise<boolean> {
-  const names = new Set(wanted.split(",").map(plain));
+export async function fontsOfPc(wanted: string, came?: () => void): Promise<void> {
+  const names = new Set(wanted.split(",").map(plain)), here = new Set<string>();
   for (let wait = AGAIN_MS; ; wait = Math.min(2 * wait, MOST_MS)) {
     try {
-      const all = await Promise.allSettled((await listed()).filter(({ family }) => names.has(plain(family))).map(add)), missing = all.find((one) => one.status === "rejected");
-      if (missing) throw missing.reason;
-      return all.some((one) => one.status === "fulfilled" && one.value);
+      const all = await Promise.allSettled((await listed()).filter(({ family }) => names.has(plain(family))).map(async (font) => {
+        if (await add(font) && !here.has(font.file)) { here.add(font.file); came?.(); }
+      })), missing = all.find((one) => one.status === "rejected");
+      if (!missing) return;
+      throw missing.reason;
     } catch (error) {
       console.warn(error);
       await new Promise((done) => setTimeout(done, wait));

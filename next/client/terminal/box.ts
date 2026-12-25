@@ -123,7 +123,7 @@ const fonts = (): Promise<void> => Promise.all([addKorean(), document.fonts.load
 /** The font somebody chose, where the PC has it for this device. It may come long after ours, and every terminal that is there is measured again. */
 const measured = new Set<() => void>();
 let chosen: Promise<void> | undefined, patience: Promise<unknown> | undefined;
-const chosenFont = (): Promise<void> => chosen ??= import("../pc-fonts.ts").then(({ fontsOfPc }) => fontsOfPc(settings.ownFont!)).then((came) => { if (came) for (const again of measured) again(); }, () => { chosen = undefined; });
+const chosenFont = (): Promise<void> => chosen ??= import("../pc-fonts.ts").then(({ fontsOfPc }) => fontsOfPc(settings.ownFont!, () => { for (const again of measured) again(); })).catch(() => { chosen = undefined; });
 const soon = (): Promise<unknown> => new Promise((done) => setTimeout(done, 1_500));
 /** A slow line must not hold the terminal back for long: one that is there before them is measured again. The PC's own is waited for once. */
 export const fontsReady = (): Promise<unknown> => Promise.all([Promise.race([fonts(), soon()]), settings.ownFont && Promise.race([chosenFont(), patience ??= soon()])]);
