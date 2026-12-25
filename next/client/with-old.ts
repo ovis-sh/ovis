@@ -39,10 +39,9 @@ export function follow(all: Pcs, opened: string, ws: string): void {
     end();
     if (screenAt(location.href) !== opened) return;
     const id = decodeURIComponent(pane), other = meant(workspacesOf(pc), id, ws);
-    if (other === id) return history.replaceState(history.state, "", opened);
     // it may only have gone to another workspace: it keeps the id it was told by first, and herdr's own of it is another one then
-    const moved = paneOf(pc, id)?.own === undefined ? toldBy(pc, id) : id;
-    if (moved === id) return history.replaceState(history.state, "", opened);
+    const kept = paneOf(pc, id), moved = kept && (other === id || kept.own !== undefined) ? id : toldBy(pc, id);
+    if ((moved ?? other) === id) return history.replaceState(history.state, "", opened);
     go(linkTo(pc, moved ?? other), true);
     if (moved === undefined) tellClosed();
   };

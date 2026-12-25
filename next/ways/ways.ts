@@ -5334,7 +5334,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const count = pc.entities.get("pane:count") as Pane;
     pc.put({ ...count, own: "w7:p2" });
     for (const link of ["count", "w7:p2"]) {
-      await open(`/next/pane/${link}?ws=gone-gone`);
+      await open(`/next/pane/${link}?ws=checkout-checkout-api`);
       await until(() => page.url().endsWith("/next/pane/count"));
       equal(await said.count(), 0);
     }
