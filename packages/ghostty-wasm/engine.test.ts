@@ -987,6 +987,7 @@ describe("the engine's row reading and search", () => {
       `${"0123456789".repeat(9)}\r\nend`,
       "before\x1b[?1049h\x1b[2J\x1b[3;5H\x1b[33mTUI\x1b[0m\x1b[12;1H──\x1b[5;9H\x1b[?25l",
       "\x1b]8;;https://a.example\x1b\\a link\x1b]8;;\x1b\\ and after it",
+      "\x1b[?2004h> ",
     ];
     for (const scene of scenes) {
       const { engine } = screenEngine(40, 14, { scrollbackBytes: 1_000_000 }), { engine: other } = screenEngine(40, 14);
@@ -995,7 +996,7 @@ describe("the engine's row reading and search", () => {
         other.write(bytesOf(engine.printed()));
         const shown = (of: GhosttyEngine) => {
           const links = Array.from({ length: 14 }, (_, y) => [...of.rowText(of.history().scrollback + y)!.hyperlinks]);
-          return { rows: screenRows(of), links, cursor: of.screenCursor(), shown: of.cursorShown() };
+          return { rows: screenRows(of), links, cursor: of.screenCursor(), shown: of.cursorShown(), pastes: of.bracketedPaste() };
         };
         expect(shown(other)).toEqual(shown(engine));
         expect(other.history().scrollback).toBe(0);

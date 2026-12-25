@@ -3,7 +3,7 @@ import { copy } from "../copy.ts";
 import { within } from "../outbox.ts";
 import { touch } from "../settings.ts";
 import { t } from "./words.ts";
-import { type Grid, isHere, TerminalConnection } from "./connection.ts";
+import { type Grid, isHere, type Screen, TerminalConnection } from "./connection.ts";
 import { type Count, Finder } from "./finder.ts";
 import { keyboardIsUp, keyboardTakes } from "./keyboard.ts";
 import { addKorean } from "./korean.ts";
@@ -55,9 +55,11 @@ export interface Opened {
   keeps: boolean;
   pc: string;
   pane: string;
-  /** What its runtime runs as: it gives the ids of its panes out again when it is started anew (run.ts). */
+  /** What its runtime runs as, where that is known: it gives the ids of its panes out again when it is started anew (run.ts). */
   run: string | undefined;
   agent: () => string | null;
+  /** Its agent waits for an answer, or nobody knows whether it does. */
+  asks: () => boolean;
   /** Nothing is above what its agent shows (`Pane.whole`). */
   whole: () => boolean;
   link: (target: Link) => void;
@@ -115,7 +117,10 @@ const fonts = (): Promise<void> => Promise.all([addKorean(), ...["400", "700"].m
 /** A slow line must not hold the terminal back for long: one that is there before them is measured again. */
 export const fontsReady = (): Promise<unknown> => Promise.race([fonts(), new Promise((done) => setTimeout(done, 1_500))]);
 
-/** What each terminal showed when somebody left it last: who comes back sees that until the PC has said what it shows now. */
+/**
+ * What each terminal showed when somebody left it last: who comes back sees that until the PC has said what it shows now. Never a
+ * question: it may be answered by now, and what is pressed on it would go to the next one.
+ */
 const left = new Map<string, { grid: Grid; whose: "yours" | "theirs" | null; bytes: Uint8Array }>();
 const LEFT_MOST = 20, leftAs = ({ url, run }: Opened): string => `${url} ${run}`;
 
@@ -251,8 +256,8 @@ export class TerminalBox {
       twice: settings.tapsPaste ? () => this.pastes() : null,
     });
     else if (shares) this.#shares();
-    const before = left.get(leftAs(opened));
-    if (before) void this.#screen(before.grid, before.whose, before.bytes);
+    const before = opened.asks() ? undefined : left.get(leftAs(opened));
+    if (before) void this.#put(before.grid, before.whose, before.bytes);
   }
 
   #marksItself = (): boolean => MARK_THEMSELVES.has(this.opened.agent() ?? "");
@@ -284,9 +289,12 @@ export class TerminalBox {
   }
 
   #leave(): void {
-    const place = leftAs(this.opened), screen = this.#shown.ready ? this.view.screen() : null;
+    const { opened } = this, { ready, question, theirs } = this.#shown, place = leftAs(opened);
+    // nothing newer than what was left before
+    if (!ready) return;
+    const screen = question === null && opened.run !== undefined && !opened.asks() ? this.view.screen() : null;
     left.delete(place);
-    if (screen) left.set(place, { grid: { columns: screen.columns, rows: screen.rows }, whose: this.#mine ? "yours" : this.#shown.theirs ? "theirs" : null, bytes: screen.bytes });
+    if (screen) left.set(place, { grid: { columns: screen.columns, rows: screen.rows }, whose: this.#mine ? "yours" : theirs ? "theirs" : null, bytes: screen.bytes });
     if (left.size > LEFT_MOST) left.delete(left.keys().next().value!);
   }
 
@@ -462,7 +470,12 @@ export class TerminalBox {
     this.#look();
   }
 
-  #screen = async (grid: Grid, whose: "yours" | "theirs" | null, bytes: Uint8Array): Promise<void> => {
+  #screen = async (...screen: Parameters<Screen["show"]>): Promise<void> => {
+    await this.#put(...screen);
+    if (!this.#shown.ready) this.#show({ ready: true });
+  };
+  /** Puts one up: what the PC shows, or what was left here before it says so. */
+  async #put(grid: Grid, whose: "yours" | "theirs" | null, bytes: Uint8Array): Promise<void> {
     this.#show({ grid, theirs: whose === "theirs" });
     this.#mine = whose === "yours";
     this.#taken = -Infinity;
@@ -470,8 +483,7 @@ export class TerminalBox {
     this.#fit();
     this.#touch?.replaced();
     await this.view.show({ ...grid, bytes, history: this.opened.keeps ? settings.history : 0 });
-    if (!this.#shown.ready) this.#show({ ready: true });
-  };
+  }
 
   #draw(size: number): void { if (size !== this.#size) this.view.look({ size: this.#size = size }); }
 

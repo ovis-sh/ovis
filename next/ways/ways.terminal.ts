@@ -1,7 +1,7 @@
 import { deepEqual, equal, notEqual, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
 import { panesIn } from "../protocol/shape.ts";
-import type { Pane, Shape, Tab, Workspace } from "../protocol/v1.ts";
+import type { Pane, Pc, Shape, Tab, Workspace } from "../protocol/v1.ts";
 import { talk } from "./shop.ts";
 import type { ScriptedPc } from "./server.ts";
 import type { ScriptedTerminal } from "./terminal.ts";
@@ -179,21 +179,47 @@ export const TERMINAL_WAYS: Ways = {
     await gone(face(page));
   } },
 
-  "a terminal one comes back to shows what it showed, until the PC says what it shows now": { async walk({ page, pc, open }) {
-    const terminal = pc.terminal("pay");
-    terminal.print("$ here it is");
+  "a terminal one comes back to shows what it showed, until the PC says what it shows now": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), goes = (name: string): Promise<void> => page.getByRole("link", { name }).first().click();
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    terminal.print("\x1b[?2004h$ here it is");
     await open(TERMINAL);
     await shows(page, "$ here it is");
-    await tap(page.getByRole("link", { name: "Chat" }));
+    await goes("Chat");
     await gone(face(page));
     terminal.print("\r\n$ and more");
     // the PC is there, and nothing of what it says comes
     terminal.misses = true;
-    await tap(page.getByRole("link", { name: "Terminal" }));
+    await goes("Terminal");
     await shows(page, "$ here it is");
+    // what is pasted then is one piece for it, as it would be a moment later
+    await page.evaluate("{ const data = new DataTransfer(); data.setData('text/plain', 'one\\ntwo'); document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); }");
+    await see(page.getByText("Opening the terminal…"));
     terminal.misses = false;
     terminal.cut();
     await shows(page, "$ and more");
+    await until(() => terminal.typed === "\x1b[200~one\rtwo\x1b[201~");
+  } },
+
+  "who comes back to a terminal is shown no question, which may be answered by now, and nothing of another run": { async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), goes = (name: string): Promise<void> => tap(page.getByRole("link", { name }));
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    terminal.print("$ here it is");
+    await open(TERMINAL);
+    for (const comes of [() => pc.change("pay", { status: "blocked" }), () => { pc.change("pay", { status: "idle" }); pc.put({ ...pc.entities.get("pc") as Pc, run: "second" }); }]) {
+      await shows(page, "$ here it is");
+      await goes("Chat");
+      await gone(face(page));
+      comes();
+      terminal.misses = true;
+      await goes("Terminal");
+      await see(page.getByText("Opening the terminal…"));
+      equal((await face(page).textContent())!.trim(), "");
+      terminal.misses = false;
+      terminal.cut();
+    }
   } },
 
   "who had the terminal open beside the chat has the chat and the other boxes": { size: { width: 1400, height: 800 }, async walk({ page, pc, open }) {
