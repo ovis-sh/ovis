@@ -52,7 +52,7 @@ beforeEach(() => {
   for (const k of Object.keys(settingsMod.all)) delete settingsMod.all[k];
   for (const k of Object.keys(settingsMod.heard)) delete settingsMod.heard[k];
   settingsMod.said.byPc = {};
-  globalThis.fetch = (async () => new Response(JSON.stringify({ revision: 1, settings: {} }), { status: 200 })) as unknown as typeof fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ revision: 1, settings: {}, fonts: [] }), { status: 200 })) as unknown as typeof fetch;
 });
 
 afterEach(() => {

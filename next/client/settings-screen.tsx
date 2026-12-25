@@ -46,7 +46,7 @@ let returnTo: string | undefined;
 
 const Card = ({ title, children }: { title?: string; children: ReactNode }) => <section className="flex min-w-0 flex-col gap-2">{title && <h2 className="px-4 text-xs font-semibold text-dim">{title}</h2>}<div className={CARD}>{children}</div></section>;
 const Row = ({ icon: Icon, label, note, wide, children }: { icon?: LucideIcon; label: string; note?: ReactNode; wide?: boolean; children: ReactNode }) => (
-  <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 touch:py-3">
+  <div className="flex min-w-0 flex-wrap items-center justify-between px-4 py-2.5 touch:py-3" style={{ columnGap: "1rem", rowGap: "0.5rem" }}>
     <div className={`flex min-w-0 flex-col gap-0.5 ${wide ? "flex-none" : "flex-1"}`}>
       <span className="flex items-center gap-2 text-sm font-medium text-strong">{Icon && <Icon size={16} className="flex-none text-dim" aria-hidden="true" />}<span className="min-w-0">{label}</span></span>
       {note && <span className={`text-xs text-dim ${Icon ? "pl-6" : ""}`}>{note}</span>}
@@ -56,8 +56,8 @@ const Row = ({ icon: Icon, label, note, wide, children }: { icon?: LucideIcon; l
 );
 const Toggle = ({ label, checked, disabled = false, onChange }: { label: string; checked: boolean; disabled?: boolean | undefined; onChange: (on: boolean) => void }) => (
   <Switch.Root nativeButton render={<button type="button" />} aria-label={label} checked={checked} disabled={disabled} onCheckedChange={onChange}
-    className="relative inline-flex h-5 w-9 flex-none items-center rounded-full border border-line-strong bg-input p-0.5 data-checked:border-accent data-checked:bg-accent disabled:opacity-50">
-    <Switch.Thumb className="block size-3.5 rounded-full bg-dim transition-transform data-checked:translate-x-4 data-checked:bg-on-primary" />
+    className={`relative inline-flex h-5 w-9 flex-none items-center rounded-full border p-0.5 disabled:opacity-50 ${checked ? "border-accent bg-accent" : "border-line-strong bg-input"}`}>
+    <Switch.Thumb className={`block size-3.5 rounded-full transition-transform ${checked ? "bg-on-primary" : "bg-dim"}`} style={{ transform: checked ? "translateX(1rem)" : undefined }} />
   </Switch.Root>
 );
 const SwitchRow = ({ icon, label, note, checked, disabled, onChange }: { icon: LucideIcon; label: string; note?: ReactNode; checked: boolean; disabled?: boolean | undefined; onChange: (v: boolean) => void }) => <Row icon={icon} label={label} note={note}><Toggle label={label} checked={checked} disabled={disabled} onChange={onChange} /></Row>;
@@ -69,7 +69,7 @@ function Choice({ label, value, disabled = false, options, onChange }: { label: 
         <Select.Value>{() => current}</Select.Value><Select.Icon className="text-dim"><ChevronDown size={14} aria-hidden="true" /></Select.Icon>
       </Select.Trigger>
       <Select.Portal><Select.Positioner sideOffset={4} alignItemWithTrigger={false} className="z-50"><Select.Popup className="min-w-40 overflow-y-auto rounded-lg border border-hair-strong bg-pop p-1 shadow-menu outline-none"><Select.List>
-        {options.map((opt) => <Select.Item key={opt.value} value={opt.value} className="flex min-h-8.5 cursor-pointer items-center justify-between gap-2 rounded-sm px-2.5 text-sm text-text outline-none data-highlighted:bg-hover aria-selected:font-semibold aria-selected:text-strong touch:min-h-11"><Select.ItemText>{opt.label}</Select.ItemText><Select.ItemIndicator><Check size={14} className="text-accent" aria-hidden="true" /></Select.ItemIndicator></Select.Item>)}
+        {options.map((opt) => <Select.Item key={opt.value} value={opt.value} className={`flex min-h-8.5 cursor-pointer items-center justify-between gap-2 rounded-sm px-2.5 text-sm outline-none data-highlighted:bg-hover touch:min-h-11 ${opt.value === value ? "font-semibold text-strong" : "text-text"}`}><Select.ItemText>{opt.label}</Select.ItemText><Select.ItemIndicator><Check size={14} className="text-accent" aria-hidden="true" /></Select.ItemIndicator></Select.Item>)}
       </Select.List></Select.Popup></Select.Positioner></Select.Portal>
     </Select.Root>
   );
