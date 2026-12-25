@@ -5,22 +5,19 @@
  * It opens the page while its PC is off or far: keeps the newest one and its own files, and nothing of /v1.
  */
 const PAGE = "/next/", OURS = /^\/next(?:\/|$)/;
-/** So long the PC may take before the kept page is shown instead. */
-const PATIENCE_MS = 1_500;
-const cache = caches.open("ovis-next");
+/** So long the PC may take before the kept page is shown instead, and that one until it says that it stands. */
+const PATIENCE_MS = 1_500, WORD_MS = 20_000;
+const cache = caches.open("ovis-next"), pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 /** Under this name it has what the PC was told of this device for its alerts (next/client/alerts.ts). */
 const DEVICE = "/v1/alerts";
 
 self.addEventListener("install", () => { self.skipWaiting(); });
 self.addEventListener("activate", (event) => { event.waitUntil(self.clients.claim()); });
-/** What the PC said when a page was opened last. */
+/** What the PC said when a page was opened last. The first one came past this. */
 let opened;
-// the page says so once it stands, and is kept then: that takes the line from nothing that somebody waits for. The first one came past this
-self.addEventListener("message", (event) => {
-  if (event.data?.keep !== PAGE) return;
-  event.waitUntil((opened ?? fetch(PAGE)).then(keep).catch(() => {}));
-  opened = undefined;
-});
+const keepOpened = () => { const said = opened ?? fetch(PAGE); opened = undefined; return said.then(keep).catch(() => {}); };
+// a page says so once it stands, and is kept then: that takes the line from nothing that somebody waits for
+self.addEventListener("message", (event) => { if (event.data?.keep === PAGE) event.waitUntil(keepOpened()); });
 
 self.addEventListener("fetch", (event) => {
   const { request } = event, { origin, pathname } = new URL(request.url);
@@ -30,16 +27,17 @@ self.addEventListener("fetch", (event) => {
   else if (pathname.startsWith("/next/assets/")) event.respondWith(file(event));
 });
 
-async function page({ request }) {
-  const kept = await (await cache).match(PAGE), fresh = fetch(request);
-  opened = fresh.then((answer) => answer.clone());
-  opened.catch(() => {});
+async function page(event) {
+  const kept = await (await cache).match(PAGE), fresh = fetch(event.request), said = opened = fresh.then((answer) => answer.clone());
+  said.catch(() => {});
   if (!kept) return fresh;
-  return Promise.race([
-    // what stands between here and the PC says 502 and the like when the PC is off
-    fresh.then((answer) => answer.status >= 500 ? kept : answer, () => kept),
-    new Promise((resolve) => { setTimeout(() => resolve(kept), PATIENCE_MS); }),
-  ]);
+  // what stands between here and the PC says 502 and the like when the PC is off
+  const orKept = fresh.then((answer) => answer.status >= 500 ? kept : answer, () => kept);
+  // one that is not all here yet is for a PC that is off, not for a slow one: what it lacks may be gone from there since
+  const given = await Promise.race([orKept, pause(PATIENCE_MS).then(async () => (await kept.clone().text()).endsWith(" ") ? orKept : kept)]);
+  // one that breaks at its start never says that it stands, and would come again each time: what the PC has now takes its place all the same
+  if (given === kept) event.waitUntil(pause(WORD_MS).then(() => opened === said && keepOpened()));
+  return given;
 }
 
 /** A file's name changes with what is in it, so a kept one is always right. A new one goes to the page as it comes, and is kept beside that. */
@@ -71,14 +69,19 @@ async function keepPage(answer) {
   const files = [...html.matchAll(/"(\/next\/assets\/[^"]+)"/g)].map(([, path]) => path);
   // another page than ours, as one to sign in, or the one that is kept
   if (files.length === 0 || html === before) return;
-  // two at a time, for whoever opens something meanwhile needs the line too. Where the PC goes in the middle of it, the next visit goes on from there
+  // two at a time, for whoever opens something meanwhile needs the line too
   const take = (paths) => { const rest = paths.values(); return Promise.all([1, 2].map(async () => { for (const path of rest) if (!await all.match(path)) await bring(path); })); };
-  const bring = async (path) => { const file = await fetch(path); if (file.status >= 500) throw new Error(`${path}: ${file.status}`); if (isFile(file)) await all.put(path, file); };
+  const bring = async (path) => {
+    const file = await fetch(path).catch(() => null);
+    if (file && file.status < 500) return isFile(file) && all.put(path, file);
+    // one that alone is not to be had takes no other with it. Where the PC has gone in the middle of it, the next visit goes on from there
+    if (!(await fetch(PAGE)).ok) throw new Error(path);
+  };
   await take(files);
+  // its pictures and the parts it fetches later came before this was there to keep them; only its code names them. Where one of its own files is not here this ends: nothing opens without them
+  const code = await Promise.all(files.map(async (path) => (await all.match(path)).text()));
   // the first one opens without a connection from here on. The blank says that some of its parts are not here yet
   if (before === undefined) await all.put(PAGE, new Response(`${html} `, answer));
-  // its pictures and the parts it fetches later came before this was there to keep them; only its code names them
-  const code = await Promise.all(files.map(async (path) => (await all.match(path)).text()));
   const named = [...new Set([...code.join().matchAll(/(?:assets|[`"']\.)\/([\w.-]+\.(?:png|svg|js|css|wasm))/g)].map(([, name]) => `/next/assets/${name}`))];
   // what draws terminals is as large as all of these together, and the last
   await take(named.filter((path) => !LARGE.test(path)).sort((a, b) => a.endsWith(".wasm") - b.endsWith(".wasm")));
@@ -131,7 +134,7 @@ const moved = ({ newSubscription, oldSubscription }) => navigator.locks.request(
 async function reach(path, method = "GET", wanted) {
   const asks = wanted ? { method, headers: { "content-type": "application/json" }, body: JSON.stringify(wanted) } : { method };
   for (const wait of [0, 2_000, 5_000]) {
-    await new Promise((resolve) => { setTimeout(resolve, wait); });
+    await pause(wait);
     const over = new AbortController(), timer = setTimeout(() => { over.abort(); }, 10_000);
     try {
       const answer = await fetch(path, { ...asks, signal: over.signal });

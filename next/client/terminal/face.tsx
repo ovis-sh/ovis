@@ -97,12 +97,9 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, offer }: Fa
       setBox(null);
     };
   }, [address, id, keeps, round]);
-  // without a connection what draws it did not come either: with one it is opened once more
-  const live = pc.connection === "live", was = useRef(live);
-  useEffect(() => {
-    if (broken && live && !was.current) anew((before) => before + 1);
-    was.current = live;
-  }, [broken, live]);
+  // without a connection what draws it did not come either, which may be known only once there is one again: with one it is opened once more
+  const live = pc.connection === "live", cut = useRef(false);
+  useEffect(() => { if (!live) cut.current = true; else if (broken && cut.current) { cut.current = false; anew((before) => before + 1); } }, [broken, live]);
   const quote = pane.agent && types ? (text: string): void => {
     const to = `${address}|${id}`, draft = drafts.of(to), words = quoted(pane.title, text), all = behind(draft.text, words);
     if (!words) return box!.unmark();

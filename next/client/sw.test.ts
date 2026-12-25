@@ -41,6 +41,8 @@ const push = (alert: Alert) => happen("push", { data: { json: () => alert } });
 const tap = (at: number, action = "") => happen("notificationclick", { notification: { ...shown[at], close: () => { shown[at]!.closed = true; } }, action });
 const standing = () => shown.filter(({ closed }) => !closed).map(({ tag, body }) => `${tag}: ${body}`);
 const call = (tag: string, mark: string, since?: number): Alert => ({ kind: "call", since, language: "en", tag, mark, pane: tag, title: "Fix", text: `Run ${mark}?`, question: `q-${mark}`, buttons: [{ option: "0", label: "Yes" }, { option: "2", label: "No" }] });
+/** Somebody opens these screens, and sees this. */
+const visit = async () => await (await new Promise<Response>((given) => { void happen("fetch", { request: { method: "GET", mode: "navigate", url: "https://pc/next/" }, respondWith: given }); })).text();
 const over = (tag: string, mark: string): Alert => ({ kind: "over", language: "en", tag, mark });
 
 it("takes back only the call that is over, and shows a push that would leave nothing a word of its own for a while", async () => {
@@ -130,35 +132,63 @@ it("gives the page a file as it comes, and does not hold it back until it is kep
   await work;
 });
 
+/** A page of one version of the client, which names these files. */
+const page = (...names: string[]) => new Response(names.map((name) => `<script src="/next/assets/${name}"></script>`).join(""), { headers: { "content-type": "text/html" } });
+const GONE = () => new Response(null, { status: 502 });
+const isPage = () => asked.at(-1)!.path === "/next/";
+const keptPage = async () => await files.get("/next/")!.clone().text();
+
 it("keeps a page once it says that it stands, two files at a time and none that is here, goes on where the PC went away, and lets go of those of the one before", async () => {
-  const page = (...names: string[]) => new Response(names.map((name) => `<script src="/next/assets/${name}"></script>`).join(""), { headers: { "content-type": "text/html" } });
-  let now = 0, most = 0, html = ["a.js"], left = 4;
+  let now = 0, most = 0, names = ["a.js"], left = 5;
   answer = async () => {
     const { path } = asked.at(-1)!, comes = left-- > 0;
-    if (path === "/next/") return page(...html);
+    if (isPage()) return comes ? page(...names) : GONE();
     most = Math.max(most, now += 1);
     await Bun.sleep(1);
     now -= 1;
-    return comes ? new Response(path.endsWith("/a.js") ? '"./engine-1.wasm" "./1.js" "./2.js" "./3.js" "./4.js" "./diagram-1.js"' : "") : new Response(null, { status: 502 });
+    if (!comes || path.endsWith("/lost.js")) return GONE();
+    return path.endsWith("/none.js") ? new Response(null, { status: 404 }) : new Response(path.endsWith("/a.js") ? '"./engine-1.wasm" "./1.js" "./2.js" "./3.js" "./4.js" "./diagram-1.js"' : path.endsWith("/b.js") ? '"./lost.js" "./5.js"' : "");
   };
   const keep = async () => { asked = []; await happen("message", { data: { keep: "/next/" } }); while (now) await Bun.sleep(1); return asked.map(({ path }) => path.split("/").at(-1)); };
   // at a first visit it opens without a connection as soon as its own files are here
-  expect(await keep()).toEqual(["", "a.js", "1.js", "2.js", "3.js", "4.js"]);
-  expect(await files.get("/next/")!.clone().text()).toContain("a.js");
+  expect((await keep()).slice(0, 6)).toEqual(["", "a.js", "1.js", "2.js", "3.js", "4.js"]);
+  expect(await keptPage()).toMatch(/a\.js.* $/);
   left = 99;
   // the engine of the terminals is the last, and what few ever need waits until they do
-  expect(await keep()).toEqual(["", "3.js", "4.js", "engine-1.wasm"]);
+  expect(await keep()).toEqual(["", "4.js", "engine-1.wasm"]);
   expect([await keep(), most]).toEqual([[""], 2]);
   // one that is opened is not read once more for that
-  await new Promise((given) => { void happen("fetch", { request: { method: "GET", mode: "navigate", url: "https://pc/next/" }, respondWith: (response: Promise<Response>) => given(response) }); });
+  await visit();
   expect(await keep()).toEqual([]);
   expect(await keep()).toEqual([""]);
-  // the page of the next version takes the place of this one once all of it is here
-  html = ["b.js"];
-  left = 0;
+  // the page of the next version takes the place of this one once its files are here, but for one that alone is not to be had
+  names = ["b.js"];
+  left = 1;
   await keep();
-  expect(await files.get("/next/")!.clone().text()).toContain("a.js");
+  expect(await keptPage()).toContain("a.js");
   left = 99;
   await keep();
-  expect([...files.keys()]).toEqual(["/next/", "/next/assets/b.js"]);
+  expect([...files.keys()]).toEqual(["/next/", "/next/assets/b.js", "/next/assets/5.js"]);
+  // without a file of its own a page is none to keep
+  names = ["b.js", "none.js"];
+  await keep();
+  expect(await keptPage()).not.toContain("none.js");
+  files.clear();
+  await keep();
+  expect(files.has("/next/")).toBe(false);
+});
+
+it("shows the page that is kept where the PC is off or slow, one that is not all here only where it is off, and none for good that never says that it stands", async () => {
+  let there = GONE;
+  answer = async () => { await Bun.sleep(2); return isPage() ? there() : new Response(""); };
+  files.set("/next/", page("a.js"));
+  expect(await visit()).toContain("a.js");
+  there = () => page("b.js");
+  expect(await visit()).toContain("a.js");
+  await Bun.sleep(30);
+  expect(await keptPage()).toBe(await page("b.js").text());
+  files.set("/next/", new Response(`${await page("a.js").text()} `));
+  expect(await visit()).toContain("b.js");
+  there = GONE;
+  expect(await visit()).toContain("a.js");
 });
