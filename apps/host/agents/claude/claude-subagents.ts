@@ -848,8 +848,9 @@ async function readParent(path: string, wanted: () => boolean): Promise<void> {
 async function readWorks(files: readonly Looked[], budget: Required<Budget>, wanted: () => boolean): Promise<boolean> {
   const unread = ({ path, stat }: Looked): number => {
     const work = works.get(path);
-    // read further than this look saw: by another poll, unless it was written anew
-    if (work?.id !== stat.id || (work.offset > stat.size && stat.mtimeMs > work.version.mtimeMs)) return stat.size;
+    // longer by now than this look saw: read on by another poll
+    const later = work !== undefined && work.version.size > stat.size && work.version.mtimeMs >= stat.mtimeMs;
+    if (work?.id !== stat.id || !(later || sameHistory(work.version, stat))) return stat.size;
     return stat.size <= (budget.over.get(work) ?? -1) ? 0 : Math.max(0, stat.size - work.offset);
   };
   const had = budget.left, passed = new Set<Looked>();

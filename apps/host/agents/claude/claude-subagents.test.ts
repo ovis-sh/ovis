@@ -3581,7 +3581,9 @@ describe("ClaudeSubagentStatus async off-event-loop polling and parity (#5891)",
   it("reads the ends of many files, and a transcript that was written anew, in pieces too", async () => {
     const s = session();
     for (let n = 0; n < 60; n++) writeFileSync(s.agent(`a${n}`), says(3, "x".repeat(4000)).repeat(40));
-    const reads = countReads();
+    const long = s.agent("a0");
+    padTranscript(long, 3, 5);
+    using reads = countReads();
     expect((await claudeSubagentStateAsync(s.path, true, Date.now())).running).toBe(60);
     expect(reads.seen.most).toBeLessThan(2 * MIB);
     padTranscript(s.path, 2, 6);
@@ -3591,7 +3593,11 @@ describe("ClaudeSubagentStatus async off-event-loop polling and parity (#5891)",
     writeFileSync(s.path, now);
     reads.seen.all = 0;
     await claudeSubagentStateAsync(s.path, true, Date.now());
-    reads[Symbol.dispose]();
+    expect(reads.seen.all).toBeGreaterThan(5 * MIB);
+    // an agent's file as long as it was, but of another time
+    utimesSync(long, new Date(), new Date(Date.now() - 60_000));
+    reads.seen.all = 0;
+    await claudeSubagentStateAsync(s.path, true, Date.now());
     expect(reads.seen.all).toBeGreaterThan(5 * MIB);
     expect(reads.seen.most).toBeLessThan(2 * MIB);
   }, 30_000);
