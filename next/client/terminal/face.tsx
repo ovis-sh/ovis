@@ -130,7 +130,7 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, offer }: Fa
     drafts.put(to, { ...draft, text: all });
   } : null;
   return (
-    <section className="terminal relative isolate flex min-h-0 flex-1 flex-col px-safe-0" style={{ background: colorsNow().background }}>
+    <section className="terminal relative flex min-h-0 flex-1 flex-col px-safe-0" style={{ background: colorsNow().background }}>
       <div ref={room} data-finding={(finding > 0 && !keys) || undefined} className="pane-canvas group/canvas relative min-h-0 flex-1 overflow-hidden"><div className="pane-frame h-full"><div ref={host} className="pane-terminal h-full" /></div>
         {box && <Over box={box} quote={quote} again={() => anew(round + 1)} trouble={troubleAt(pcs, pc)}>{opened?.what.kind === "message" && <Said><span className="min-w-0 flex-1 truncate">{t.viewOf(opened.what.text.trim().split(/\s/)[0]!)}</span>
           <a className={`${SMALL} grid place-items-center bg-hover text-strong`} href={linkTo(pc, id, "")} data-replace>{t.backToChat}</a>
