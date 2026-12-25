@@ -1,5 +1,4 @@
 import { inTime, kept, keptUnder, onKept, STORE_MS, write } from "./kept.ts";
-import { later } from "./later.ts";
 import type { PcView } from "./pc.ts";
 import { paneOf } from "./pcs.ts";
 import { isTaken, leased, LEASE_MS, oldName, oldPane, recall, remember } from "./remember.ts";
@@ -37,9 +36,6 @@ function put(place: string, words: string | null): boolean {
   if (message) remember(only, null);
   return words === null;
 }
-
-/** Says where words are that no box shows. */
-export const useLeft = later(() => import("./left.tsx"));
 
 /** The drafts of this device, by pane. They are read before the first screen, so a box never fills under one's hands. */
 export class Drafts {

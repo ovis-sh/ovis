@@ -50,9 +50,10 @@ export interface Layout {
   said: ReactNode;
 }
 
-export function useLayout(pc: PcView | undefined, workspace: Workspace | undefined, shown: Pane | undefined, drafts: Drafts): Layout {
+export function useLayout(pc: PcView | undefined, workspace: Workspace | undefined, shown: Pane | undefined, drafts: Drafts | null, wantDrafts?: () => Promise<unknown>): Layout {
   const [made, setMade] = useState<{ pane: string; from: string } | null>(null), [naming, name] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null), [asked, setAsked] = useState<{ tab: Tab; pane: string | undefined; ending: string; text: string; /** It says what an agent does there: the PC need not look once more. */ told: boolean; /** What was looked at then. */ on: string | undefined } | null>(null);
+  const [waitsClose, setWaitsClose] = useState<{ tab: Tab; pane: string | undefined } | null>(null);
   /** What is being closed, tabs and panes, by its PC: it does not count for what is left. */
   const [going, setGoing] = useState<readonly string[]>([]), ahead = useAhead();
   useSyncExternalStore(placings.subscribe, placings.now);
@@ -74,7 +75,7 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
   const now = useRef(shown?.id), stands = `${pc?.address}|${workspace?.id}`, there = useRef(stands), open = useRef(false);
   there.current = stands;
   open.current = asked !== null;
-  useEffect(() => { now.current = shown?.id; setAsked((asked) => asked?.on === shown?.id ? asked : null); }, [pc?.address, shown?.id]);
+  useEffect(() => { now.current = shown?.id; setAsked((asked) => asked?.on === shown?.id ? asked : null); setWaitsClose(null); }, [pc?.address, shown?.id]);
 
   const send = async (what: Change): Promise<Outcome> => {
     setFailed(null);
@@ -92,7 +93,7 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
   };
   const say = (outcome: Outcome): void => { if ("unsure" in outcome) setFailed(t.maybeDone); else if ("failed" in outcome) setFailed(`${t.notDone} ${outcome.failed}`); };
   const looks = (pc?.entities.get("pc") as Pc | undefined)?.looks === true;
-  const unsent = (panes: readonly string[]): string | false => panes.some((id) => drafts.holds(`${pc?.address}|${id}`)) && t.losesUnsent;
+  const unsent = (panes: readonly string[]): string | false => panes.some((id) => drafts?.holds(`${pc?.address}|${id}`) ?? false) && t.losesUnsent;
   /** What closing it does as things are now. null: there is no such tab any more. `text`: what is to be asked first. */
   const closing = (id: string, pane?: string) => {
     const isGoing = (id: string): boolean => going.includes(`${pc?.address}|${id}`);
@@ -132,9 +133,16 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
   const close = (tab: Tab, pane?: string): void => {
     // what is shown of a PC that is away may be long gone, and an agent run where a shell was
     if (pc?.connection !== "live") return setFailed(`${t.notDone} ${t.connection.lost}`);
+    if (!drafts && wantDrafts) { setWaitsClose({ tab, pane }); void wantDrafts().catch(() => { setWaitsClose(null); setFailed(t.notLoaded); }); return; }
     const it = closing(tab.id, pane);
     if (it?.text) setAsked({ tab, pane, ending: it.ending.join(), text: it.text, told: it.told, on: shown?.id }); else if (it) void end(tab.id, pane, true);
   };
+  useEffect(() => {
+    if (!waitsClose || !drafts) return;
+    const { tab, pane } = waitsClose;
+    setWaitsClose(null);
+    close(tab, pane);
+  }, [waitsClose, drafts]);
   const sureOf = asked && closing(asked.tab.id, asked.pane);
   // another pane or agent came to it while it was asked: that is another question
   const stale = asked !== null && sureOf?.ending.join() !== asked.ending;
