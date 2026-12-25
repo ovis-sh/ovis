@@ -92,7 +92,7 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
   };
   const say = (outcome: Outcome): void => { if ("unsure" in outcome) setFailed(t.maybeDone); else if ("failed" in outcome) setFailed(`${t.notDone} ${outcome.failed}`); };
   const looks = (pc?.entities.get("pc") as Pc | undefined)?.looks === true;
-  const unsent = (panes: readonly string[]): string | false => panes.some((id) => drafts.holds(`${pc?.address}|${id}`)) && t.unsent;
+  const unsent = (panes: readonly string[]): string | false => panes.some((id) => drafts.holds(`${pc?.address}|${id}`)) && t.losesUnsent;
   /** What closing it does as things are now. null: there is no such tab any more. `text`: what is to be asked first. */
   const closing = (id: string, pane?: string) => {
     const isGoing = (id: string): boolean => going.includes(`${pc?.address}|${id}`);
