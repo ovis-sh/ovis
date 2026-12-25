@@ -301,6 +301,9 @@ func TestAnotherProgramAtTheDoorIsToldNothing(t *testing.T) {
 	if now == at || now[len(now)-26:] == at[len(at)-26:] {
 		t.Errorf("still %s", now)
 	}
+	if moved, _ := url.Parse(now); p.Doors() != moved.Port() {
+		t.Errorf("pages may ask at %s, and the door is at %s", p.Doors(), moved.Port())
+	}
 	gets(t, now+"/b", "/b")
 	for len(heard) > 0 {
 		if said := <-heard; said != "" {
@@ -374,9 +377,11 @@ func TestNothingHangsWhereTheNetworkChanges(t *testing.T) {
 		eventually(t, 5*time.Second, p, `"connected"`)
 		gets(t, at+"/a", "/a")
 		var all sync.WaitGroup
+		var over atomic.Int32
 		before := o.sent.Load()
 		for range 6 {
 			all.Go(func() {
+				defer over.Add(1)
 				ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
 				defer cancel()
 				r, _ := http.NewRequestWithContext(ctx, "GET", at+"/v1/slow", nil)
@@ -386,7 +391,8 @@ func TestNothingHangsWhereTheNetworkChanges(t *testing.T) {
 				}
 			})
 		}
-		for o.sent.Load() < before+6 {
+		// they wait at the PC, or gave up before they came there, as on a machine that has much to do
+		for o.sent.Load() < before+6 && over.Load() < 6 {
 			time.Sleep(time.Millisecond)
 		}
 		p.Network()
@@ -669,7 +675,11 @@ func TestWhatIsKept(t *testing.T) {
 		t.Error("a PC that has no such way any more")
 	}
 	p.Keep("other", `["tcx"]`)
-	if p.Drop("other") != nil || p.Drop("nobody") != nil || knows("other") {
+	p.File("other", "/a")
+	if len(strings.Split(p.Doors(), ",")) != 1 || p.Doors() == "" {
+		t.Errorf("one door for the files, and pages may ask at %q", p.Doors())
+	}
+	if p.Drop("other") != nil || p.Doors() != "" || p.Drop("nobody") != nil || knows("other") {
 		t.Error("the key is there still")
 	}
 	fresh, _ := p.Key("other")

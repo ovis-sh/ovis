@@ -5802,12 +5802,15 @@ export const WAYS: Ways = {
       meanwhile();
       pc.delayMs = 300;
       const seen = page.evaluate((words) => new Promise<{ gone: number; tops: number[] }>((done) => {
-        const all = { gone: 0, tops: new Array<number>() }, look = (): void => {
+        const all = { gone: 0, tops: new Array<number>() };
+        let end = 0;
+        const look = (): void => {
           const chat = document.querySelector(".chat .scroller");
           if (chat && !chat.textContent!.includes("All of export.")) {
             const line = [...chat.querySelectorAll("p")].find((one) => one.textContent!.startsWith("Answer 12."));
             if (line) all.tops.push(line.getBoundingClientRect().top); else all.gone += 1;
-            if (chat.textContent!.includes(words)) return void setTimeout(() => done(all), 500);
+            if (chat.textContent!.includes(words)) end ||= performance.now() + 500;
+            if (end && performance.now() >= end) return done(all);
           }
           requestAnimationFrame(look);
         };
@@ -5816,7 +5819,7 @@ export const WAYS: Ways = {
       await tab("pay").click();
       return seen;
     };
-    const isThere = ({ gone, tops }: { gone: number; tops: number[] }): void => { equal(gone, 0); ok(tops.length > 5 && tops.every((top) => Math.abs(top - at) <= 2), `${at}, and then ${[...new Set(tops.map(Math.round))].join(", ")}`); };
+    const isThere = ({ gone, tops }: { gone: number; tops: number[] }): void => { equal(gone, 0); ok(tops.length > 5 && tops.every((top) => Math.abs(top - at) <= 2), `${tops.length} frames: ${at}, and then ${[...new Set(tops.map(Math.round))].join(", ")}`); };
     isThere(await back(() => pc.say("pay", ...since("Since", 60)), "Since 59."));
     await see(news);
     deepEqual([...new Set(asked)], ["what came since"]);
@@ -10193,7 +10196,13 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     let read = Promise.withResolvers<void>();
     const fetch = pc.fetch.bind(pc);
     pc.fetch = async (request, path, query, behind) => { const file = await fetch(request, path, query, behind); if (path === "/v1/files") await read.promise; return file; };
+    const settled = async (): Promise<void> => {
+      const card = page.locator("[data-box]");
+      await see(card);
+      await until(() => card.evaluate((one) => one.getAnimations().length === 0));
+    };
     await open("/next/pane/pay/file/README.md");
+    await settled();
     await page.getByRole("button", { name: "Keep it here" }).hover();
     await page.mouse.down();
     const here = page.waitForResponse(/\/v1\/files\?/);
@@ -10206,6 +10215,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // where nothing tells of its end, as over a page within this one, the file comes all the same
     read = Promise.withResolvers();
     await page.reload();
+    await settled();
     await page.getByText("Opening…").hover();
     await page.mouse.down();
     read.resolve();

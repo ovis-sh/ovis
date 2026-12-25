@@ -1,11 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { createServer as listen, type AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { assetsRoot, COMPILED, ENTRIES, entryCommand, ROOT, serverRoot, threadEntry, type EntryName } from "./entries.ts";
 import { launcherAction } from "../herdr-host/windows-herdr-start.ts";
 import { withTempDir } from "../../../packages/protocol/fs-test-helpers.ts";
+import { quietPort } from "../../../scripts/quiet-port.ts";
 
 const root = join(import.meta.dir, "../../..");
 
@@ -40,10 +40,7 @@ describe("server entries", () => {
   });
 
   it("prints the usage for -h or --help instead of running the entry, so serve exits without listening", () => withTempDir("ovis-entry-help-", async (dir) => {
-    const probe = listen();
-    await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-    const port = (probe.address() as AddressInfo).port;
-    await new Promise<void>((resolve) => probe.close(() => resolve()));
+    const port = quietPort();
     // were the entry to run, it would serve this throwaway state and home, and reach no herdr
     const isolated = { HOST: "127.0.0.1", PORT: String(port), HOME: dir, USERPROFILE: dir, OVIS_STATE_DIR: dir, HERDR_SOCKET: join(dir, "none.sock"), HERDR_SOCKET_PATH: join(dir, "none.sock") };
     for (const args of [["serve", "--help"], ["serve", "-h"], ["machine", "--help"]]) {
