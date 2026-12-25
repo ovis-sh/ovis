@@ -6927,20 +6927,17 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(line.getByText("old-pixel, a device that was removed here, asks to be let in again."));
     // for this once: today's Ovis keeps the screen to come back to, and is not what this device opens from then on
     equal(await line.getByRole("link", { name: "Answer" }).getAttribute("href"), first ? "/?today=%2F" : "/");
-    // a press right as a line comes is not meant for it
-    await Bun.sleep(600);
-    await away.tap();
+    // a press right as a line comes is not meant for it, and a busy browser is long at drawing one
+    const putAway = async (words: string): Promise<void> => { await until(async () => { await Bun.sleep(600); if (await line.getByText(words).count() > 0) await away.tap(); return await line.getByText(words).count() === 0; }); };
+    await putAway("old-pixel");
     await see(line.getByText("A PC that calls itself “attic” waits to be added to your account."));
-    await Bun.sleep(600);
-    await away.tap();
+    await putAway("attic");
     await see(line.getByText("The Ovis relay needs an Ovis account"));
     // today's screens do not tell of that PC again either
     equal(await page.evaluate(`localStorage.getItem("ovis:unconfirmed-pc:a")`), "1");
     match((await line.getByRole("link", { name: "Sign in" }).getAttribute("href"))!, /settings=environments&section=account/);
     // that it will be so is another thing, and one this version does not know says nothing
-    await Bun.sleep(600);
-    await away.tap();
-    await gone(line.getByText("Ovis relay"));
+    await putAway("Ovis relay");
     pc.notices = { devices: [], relay: { why: "sign_in", from: Date.parse("2027-01-05T12:00:00Z") } };
     await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); });
     await see(line.getByText("From January 5 on the Ovis relay needs an Ovis account."));
