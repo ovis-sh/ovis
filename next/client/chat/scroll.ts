@@ -195,10 +195,11 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
       if (Math.abs(moved) >= 1) put(box, to + moved);
       const nextTop = topOf(row);
       held.current = { ...now, top: nextTop, foot: footOf(box), at: box.scrollTop, last: lastOf(box), width: box.clientWidth };
+      left.current = null;
       const place = placeOf(row, nextTop - topOf(box));
       if (place && key !== null && places.has(key)) leave(key, place);
       setAtEnd(restIn(box) < NEAR);
-      return false;
+      return now.went;
     }
     // whoever has come down to where the end was as they set out is at the end, also where something has come below that by now
     if (to - at >= 1 && restAt(to, last) < AT_END && !marking.current) { toEnd(); return true; }
@@ -220,11 +221,11 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     }
     // what somebody opened there moved the end so little out of sight that no button tells of it: they go on with it
     if (grew >= 2 && fromEnd.current && !pressed.current && !marking.current && Math.abs(scrolled) < 1 && restAt(at, last) < NEAR) { toFoot(); hold(false); return false; }
-    if (Math.abs(moved) < 2 && taken === 0) { now.last = end; setAtEnd(restIn(box) < NEAR); return went; }
+    if (Math.abs(moved) < 2 && taken === 0) { if (!went && end !== last) now.block = blockIn(box, row); now.last = end; setAtEnd(restIn(box) < NEAR); return went; }
     if (Math.abs(moved) >= 2) put(box, to + moved);
     // the wanted place and not the one it got: WebKit scrolls by whole pixels, and what it drops would add up. And what
     // cannot be reached at the very beginning can be once older ones have come in
-    held.current = { ...now, top: wanted, foot: footOf(box), at: box.scrollTop, last: lastOf(box), went };
+    held.current = { ...now, top: wanted, foot: footOf(box), at: box.scrollTop, last: lastOf(box), went, block: went ? now.block : blockIn(box, row) };
     setAtEnd(restIn(box) < NEAR);
     return went;
   }, [scroller, key, hold, isBack, setAtEnd, put, toFoot, toEnd]);

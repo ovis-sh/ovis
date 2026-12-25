@@ -5871,6 +5871,62 @@ export const WAYS: Ways = {
     await stays("file box opened beside chat");
   } },
 
+  "a phone turned while the code block being read still grows keeps its lines at the upper edge": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    pc.chats.set("pay", talk({ type: "user", text: "Write a long script" }));
+    await open();
+    const log = page.getByRole("log");
+    const lines = (n: number): string => `\`\`\`js\n${Array.from({ length: n }, (_, i) => `const line_${String(i + 1).padStart(3, "0")} = ${i + 1};`).join("\n")}\n\`\`\``;
+    pc.writes("pay", lines(100));
+    const pre = log.locator("pre").first();
+    await see(pre);
+    // scroll to the middle of the 100-line code block (line 50 near the upper edge)
+    await pre.evaluate((el) => { const box = el.closest(".scroller")!, { top, height } = el.getBoundingClientRect(); box.scrollTop += top - box.getBoundingClientRect().top + height * 0.5; });
+    await see(page.getByRole("button", { name: /To the newest|New below/ }));
+    const preTop = (): Promise<number> => pre.evaluate((el) => Math.round(el.getBoundingClientRect().top - el.closest(".scroller")!.getBoundingClientRect().top));
+    const before = await preTop();
+    // grow the SAME code block from 100 lines to 400 lines without scrolling
+    pc.writes("pay", lines(400));
+    await until(async () => await pre.evaluate((el) => el.textContent?.includes("line_400") ?? false));
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    const afterGrow = await preTop();
+    ok(Math.abs(afterGrow - before) <= 4, `shifted while growing: ${afterGrow} vs ${before}`);
+    // turn the phone: line 50 must stay at the upper edge instead of jumping to line 200
+    const wPhone = await log.evaluate((box) => box.clientWidth);
+    await page.setViewportSize({ width: 844, height: 390 });
+    await until(async () => await log.evaluate((box) => box.clientWidth) > wPhone);
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    const afterTurn = await preTop();
+    ok(Math.abs(afterTurn - afterGrow) <= 24, `jumped after turning while code block grew: ${afterTurn} vs ${afterGrow}`);
+  } },
+
+  "reopening a chat left mid-answer and turning the phone within 5 seconds keeps its place": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const fetch = pc.fetch.bind(pc);
+    const older = Promise.withResolvers<void>();
+    pc.chats.set("pay", talk(...Array.from({ length: 160 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(40)}` }))));
+    await page.addInitScript(() => { sessionStorage.setItem("ovis:next-places", '[["|pay|c0",{"row":"e110","below":380}]]'); });
+    pc.fetch = async (request, path, query, behind) => { if (path.endsWith("/chat") && query.has("before")) await older.promise; return fetch(request, path, query, behind); };
+    await open();
+    const log = page.getByRole("log"), line = page.getByText("Line 110.").first();
+    await see(line);
+    const below = async (): Promise<number> => Math.round(await rest(line) - (await log.boundingBox())!.y);
+    ok(await below() < 100, `expected short start near top, got ${await below()}`);
+    // turn the phone within 5 seconds while older rows are still on their way
+    const wPhone = await log.evaluate((box) => box.clientWidth);
+    await page.setViewportSize({ width: 844, height: 390 });
+    await until(async () => await log.evaluate((box) => box.clientWidth) > wPhone);
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    const afterTurn = await below();
+    // once older rows arrive, left.current must not yank the row back to its pre-turn below (380 px)
+    older.resolve();
+    await page.getByText("Line 100.").first().waitFor({ state: "attached" });
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    const afterOlder = await below();
+    ok(Math.abs(afterOlder - afterTurn) <= 24, `yanked after older rows arrived: ${afterOlder} vs ${afterTurn}`);
+  } },
+
   "what is read stays where it is as the work before it goes on further up than the page that was here": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.page = 60;
