@@ -52,3 +52,55 @@ it("sends no more of what another tab has settled, and leaves it so", async () =
   expect(outbox.items()).toMatchObject([{ state: "delivered", entry: "entry" }, { state: "delivered" }]);
   expect(typed).toHaveLength(1);
 });
+
+it("expires a message without a known conversation or to a gone PC after 10 minutes, leaving known conversations waiting", async () => {
+  const outbox = await Outbox.open(), typed: string[] = [], recovered: Sent[] = [];
+  let status = 503;
+  server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(request) {
+    if (status !== 200) return new Response("", { status });
+    const { request: id, text } = await request.json() as { request: string; text: string };
+    typed.push(text);
+    return Response.json({ request: id, result: "delivered" });
+  } });
+  const origin = server.url.origin;
+  outbox.onGone = async (sent) => { recovered.push(sent); return true; };
+  outbox.know(new Set([origin]));
+  const now = Date.now;
+  let clock = now();
+  Date.now = () => clock;
+  try {
+    void outbox.send(origin, "p1", message("No record", []));
+    void outbox.send(origin, "p2", { kind: "message", text: "Known chat", files: [], conversation: "c1", after: "e1" });
+    void outbox.send(origin, "p3", { kind: "message", text: "Gone pc", files: [], conversation: "c2", after: "e2" });
+    await Bun.sleep(50);
+    expect(outbox.items().map(({ state }) => state)).toEqual(["waiting", "waiting", "waiting"]);
+    // p1 & p2 stay on a known PC, while p3's PC leaves the list before the 10 minutes are up
+    clock += 10 * 60_000 + 1_000;
+    outbox.know(new Set([origin]));
+    status = 200;
+    outbox.wake();
+    await Bun.sleep(50);
+    expect(outbox.items().find(({ pane }) => pane === "p1")).toMatchObject({ state: "expired" });
+    expect(outbox.items().find(({ pane }) => pane === "p2")).toMatchObject({ state: "delivered" });
+    expect(typed).toEqual(["Known chat", "Gone pc"]);
+    // now send one to a PC that leaves the list while offline, and verify it expires and is recovered once
+    status = 503;
+    const before = clock;
+    void outbox.send(origin, "p4", { kind: "message", text: "Removed pc", files: [], conversation: "c4", after: "e4" });
+    await Bun.sleep(50);
+    expect(outbox.items().find(({ pane }) => pane === "p4")).toMatchObject({ state: "waiting" });
+    clock = before + 10 * 60_000 + 1_000;
+    status = 200;
+    outbox.know(new Set([""]));
+    await Bun.sleep(50);
+    expect(outbox.items().find(({ pane }) => pane === "p4")).toMatchObject({ state: "expired", left: true });
+    expect(recovered.map(({ what }) => what.kind === "message" ? what.text : "")).toEqual(["No record", "Removed pc"]);
+    // calling know again does not recover already-left messages a second time
+    outbox.know(new Set([""]));
+    await Bun.sleep(20);
+    expect(recovered).toHaveLength(2);
+    expect(typed).toEqual(["Known chat", "Gone pc"]);
+  } finally {
+    Date.now = now;
+  }
+});

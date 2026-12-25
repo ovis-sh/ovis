@@ -50,6 +50,7 @@ export class Drafts {
   /** What each PC runs now, by address; `sure` once it said so itself. */
   #runs = new Map<string, { pc: PcView; run: string; sure: boolean }>();
   #left = new Set<string>();
+  #gone = false;
   #changed = new Set<() => void>();
   /** Counts what did not come from the box itself: then the box takes the draft over. */
   #given = 0;
@@ -144,9 +145,10 @@ export class Drafts {
       if (!all) throw new Error("no room for what was not sent");
     }).catch((error: unknown) => { console.warn(error); setTimeout(() => { this.#settle(address, old, title, true); }, 10_000); });
   }
-  /** Whether words left the panes at `address`, as its runtime was started anew, and nobody has read so. */
-  left(address: string): boolean { return this.#left.has(address); }
-  readLeft(address: string): void { this.#left.delete(address); this.#tell(); }
+  /** Whether words left the panes at `address` as its runtime restarted, or a message for a gone PC was kept for recovery. */
+  left(address: string): "restarted" | "gone" | false { return this.#left.has(address) ? "restarted" : this.#gone ? "gone" : false; }
+  addGone(): void { if (!this.#gone) { this.#gone = true; this.#tell(); } }
+  readLeft(address: string): void { if (!this.#left.delete(address)) this.#gone = false; this.#tell(); }
 
   /** Whether a file is on its way into this box, which does not hold it yet, as coming.ts knows. */
   comes = (_pane: string): boolean => false;

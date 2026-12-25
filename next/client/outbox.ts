@@ -1,7 +1,7 @@
 import { Failure, Receipt, type Question } from "../protocol/v1-first.ts";
 import { inTime, keep, keptUnder, onKept, STORE_MS, write } from "./kept.ts";
 import { soon } from "./soon.ts";
-import { fetch } from "./way.ts";
+import { fetch, isElsewhere } from "./way.ts";
 
 /** A file of a message: the bytes until the PC has it, then where the PC keeps it. */
 export interface Attached { name: string; file: File; path?: string }
@@ -18,7 +18,7 @@ export interface Sent {
     /** `after`: the newest entry of the chat when it was written, or of one that was not here yet, when it was typed, as its PC tells. Its own entry comes later than that one. */
     /** `over`: the words in the line of the terminal that this one takes the place of. */
     | { kind: "message"; text: string; files: Attached[]; conversation: string | null; after: string | null; over?: string | undefined; /** The agent was started with it: its record says whether it heard it. */ begun?: true | undefined };
-  /** `waiting`: for a connection. `expired`: an answer that found none in time. `missing`: a message that was delivered, and that the record goes on without. The others are the PC's words. */
+  /** `waiting`: for a connection. `expired`: found none in time and is not sent by itself. `missing`: a message that was delivered, and that the record goes on without. The others are the PC's words. */
   state: "sending" | "waiting" | "expired" | "missing" | "delivered" | "gone" | "refused" | "unclear";
   /** It may have arrived already, though no answer to it did: a connection can end between the two. */
   unsure?: boolean;
@@ -35,11 +35,13 @@ export interface Sent {
   entry?: string;
   /** A command: it opened a view of its own in the terminal. */
   opened?: true | undefined;
+  /** Written where unsent texts are recovered, after its PC left the list. */
+  left?: true | undefined;
   settled?: number;
 }
 
-/** So long an answer is worth something; a message always is. */
-const ANSWER_LIVES_MS = 15 * 60_000;
+/** So long an answer is worth something, and so long a message without a known conversation or PC waits. */
+const ANSWER_LIVES_MS = 15 * 60_000, MESSAGE_LIVES_MS = 10 * 60_000;
 const AGAIN_MS = 3_000;
 /** The PC types and looks for some seconds; one silent for this long was lost on the way. */
 export const PATIENCE_MS = 30_000;
@@ -78,6 +80,11 @@ export class Outbox {
   #loose = new Set<string>();
   /** What was read before that was forgotten may still have it. */
   #forgotten = new Set<string>();
+  /** PCs currently in the list; null until known. */
+  #known: ReadonlySet<string> | null = null;
+  #recovering = new Set<string>();
+  /** Called once an expired message's PC is gone from the list, to keep its words for recovery. */
+  onGone?: (sent: Sent) => Promise<boolean>;
 
   static async open(): Promise<Outbox> {
     const outbox = new Outbox();
@@ -145,6 +152,28 @@ export class Outbox {
   /** For when a connection is there again: whatever waits tries at once. */
   wake(): void { for (const go of [...this.#wake]) go(); }
 
+  /** Tells which PCs are in the list now; null while that is not known yet. */
+  know(addresses: ReadonlySet<string> | null): void {
+    this.#known = addresses;
+    if (!addresses) return;
+    if (this.#items.some((sent) => isOpen(sent) && this.#isGone(sent.address))) this.wake();
+    for (const sent of this.#items) if (sent.what.kind === "message" && sent.state === "expired" && !sent.left && this.#isGone(sent.address)) this.#recover(sent);
+  }
+
+  #isGone(address: string): boolean { return this.#known !== null && !this.#known.has(address) && !isElsewhere(address); }
+
+  #recover(sent: Sent): void {
+    const { request } = sent;
+    if (!this.onGone || this.#recovering.has(request)) return;
+    this.#recovering.add(request);
+    void this.onGone(sent).then((saved) => {
+      if (!saved || !this.#items.some((item) => item.request === request)) return;
+      this.#change(request, { left: true });
+      const now = this.#items.find((item) => item.request === request);
+      if (now && isKept(now)) void keep(`sent:${request}`, now);
+    }).catch(() => {}).finally(() => { this.#recovering.delete(request); });
+  }
+
   async #read(): Promise<void> {
     const now = Date.now(), all = await keptUnder<Sent>("sent:");
     for (const request of this.#forgotten) all.delete(request);
@@ -197,7 +226,12 @@ export class Outbox {
       if (!there) await this.#read();
     };
     while (open()) {
-      if (what.kind === "answer" && Date.now() - sent.made > ANSWER_LIVES_MS) return this.#settle(request, { state: "expired" });
+      const age = Date.now() - sent.made, gonePc = what.kind === "message" && this.#isGone(sent.address);
+      if (what.kind === "answer" ? age > ANSWER_LIVES_MS : (what.conversation === null || gonePc) && age > MESSAGE_LIVES_MS) {
+        await this.#settle(request, { state: "expired" });
+        if (gonePc) this.#recover(this.#items.find((item) => item.request === request) ?? sent);
+        return;
+      }
       let unsure = navigator.onLine;
       const receipt = await ask(sent, open, gone, () => { unsure = false; }, far, goes).catch(() => null);
       // it was not done now, but an earlier try may have been

@@ -284,6 +284,80 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, []);
   } },
 
+  "a message to a screen-only chat that waits 10 minutes is not sent by itself, and can be sent or taken back": { async walk({ page, pc, open }) {
+    await page.clock.install();
+    pc.gone("question:q1");
+    pc.unread.add("pay");
+    await open();
+    await see(page.getByText("No record of this conversation was found."));
+    pc.off = true;
+    pc.cut();
+    await write(page, "Wait for me");
+    const first = page.locator(".mine", { hasText: "Wait for me" });
+    await see(first.getByText("No connection. Goes out as soon as there is one, within 10 minutes."));
+    await page.clock.fastForward("11:00");
+    await see(first.getByText("No connection for 10 minutes, so this message was not sent."));
+    await see(first.getByRole("button", { name: "Send", exact: true }));
+    await see(first.getByRole("button", { name: "Edit", exact: true }));
+    // once the PC is back, and even after a reload, it is never sent by itself
+    pc.off = false;
+    await page.clock.fastForward("00:15");
+    await Bun.sleep(300);
+    deepEqual(pc.typed, []);
+    await page.reload();
+    await see(first.getByText("No connection for 10 minutes, so this message was not sent."));
+    await page.clock.fastForward("00:10");
+    await Bun.sleep(300);
+    deepEqual(pc.typed, []);
+    // take back puts the words into the box without sending
+    await first.getByRole("button", { name: "Edit", exact: true }).tap();
+    await gone(first);
+    equal(await box(page).inputValue(), "Wait for me");
+    deepEqual(pc.typed, []);
+    // a second expired message can be sent once by a press
+    await box(page).fill("");
+    pc.off = true;
+    pc.cut();
+    await write(page, "Send me now");
+    const second = page.locator(".mine", { hasText: "Send me now" });
+    await see(second.getByText("No connection. Goes out as soon as there is one, within 10 minutes."));
+    await page.clock.fastForward("11:00");
+    await see(second.getByText("No connection for 10 minutes, so this message was not sent."));
+    pc.off = false;
+    await page.clock.fastForward("00:15");
+    await Bun.sleep(300);
+    deepEqual(pc.typed, []);
+    await second.getByRole("button", { name: "Send", exact: true }).tap();
+    await until(() => pc.typed.length === 1);
+    await Bun.sleep(300);
+    deepEqual(pc.typed, ["pay gets Send me now"]);
+  } },
+
+  "a message to a PC that left the list waits 10 minutes, is never sent by itself, and is kept for recovery": { async walk({ page, pc, pcs, open }) {
+    await page.clock.install();
+    const mini = pcs.get("mini")!;
+    await open("/next/pc/mini/pane/flag");
+    await see(box(page));
+    mini.off = true;
+    mini.cut();
+    await write(page, "Save this note");
+    await see(page.locator(".mine", { hasText: "Save this note" }).getByText("No connection."));
+    // remove mini from the list of PCs and move back to a pane on the own PC
+    const own = pc.entities.get("pc") as Pc;
+    pc.put({ ...own, others: (own.others ?? []).filter(({ id }) => id !== "mini") });
+    await open("/next/pane/pay");
+    await page.clock.fastForward("11:00");
+    // even if mini answers again, the message is never sent by itself
+    mini.off = false;
+    await page.clock.fastForward("00:15");
+    await Bun.sleep(300);
+    deepEqual(mini.typed, []);
+    // kept where unsent texts are recovered, and told in /next
+    await see(page.getByRole("status").filter({ hasText: "Recover unsent text" }));
+    const kept = await page.evaluate("Object.entries(localStorage).filter(([k]) => k.startsWith('ovis:unsent:')).map(([, v]) => JSON.parse(v))") as { machine_id: string; pane_id: string; text: string }[];
+    deepEqual(kept.map(({ machine_id, pane_id, text }) => ({ machine_id, pane_id, text })), [{ machine_id: "mini", pane_id: "flag", text: "Save this note" }]);
+  } },
+
   "a long question folds, and keeps what was ticked": { async walk({ page, pc, open }) {
     pc.put({ ...push(), many: true, about: Array.from({ length: 80 }, (_, i) => `rm -rf build/part-${i}`).join("\n") });
     await open();

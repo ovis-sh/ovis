@@ -61,8 +61,8 @@ export function saidOf({ state, what, unsure }: Sent): string | null {
   const answer = what.kind === "answer";
   switch (state) {
     case "sending": return t.sending;
-    case "waiting": return answer ? t.waitsForConnection : unsure ? t.messageUnsure : t.messageWaits;
-    case "expired": return t.answerExpired;
+    case "waiting": return answer ? t.waitsForConnection : unsure ? t.messageUnsure : what.conversation === null ? t.messageWaitsBriefly : t.messageWaits;
+    case "expired": return answer ? t.answerExpired : unsure ? t.messageExpiredUnsure : t.messageExpired;
     case "gone": return t.answerGone;
     case "refused": return t.answerRefused;
     case "unclear": return answer ? t.answerUnclear : t.messageUnclear;

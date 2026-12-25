@@ -1,7 +1,7 @@
 import { looksLikeKey } from "../../packages/terminal/index.ts";
 import type { Pc } from "../protocol/v1.ts";
 import { commentsIn, withComments } from "./chat/comments.ts";
-import { PASTED, uuid } from "./outbox.ts";
+import { PASTED, type Sent, uuid } from "./outbox.ts";
 import type { PcView } from "./pc.ts";
 import { oldName, recall, remember, unsentIn } from "./remember.ts";
 import { RUN, RUNTIME } from "./run.ts";
@@ -51,16 +51,35 @@ export const settle = async (
   // the tabs of this client hear of it at once, and what one has written another is to see
   return "locks" in navigator ? navigator.locks.request("ovis-earlier", act) : act();
 };
+const sameText = ({ machine_id, pane_id, kind, text, message_id, agent_only }: Record<string, unknown>): string => JSON.stringify([machine_id, pane_id, kind, text, message_id, agent_only === true]);
+
+/** Keeps an expired message for a PC no longer in the list where unsent texts are recovered. */
+export async function recover(sent: Sent, title?: string): Promise<boolean> {
+  if (sent.what.kind !== "message") return true;
+  const text = await inWords({ text: sent.what.text, files: sent.what.files.map(({ file }) => file) });
+  if (!text.trim()) return true;
+  const act = (): boolean => {
+    const pc = oldName(sent.address), one: Text = { kind: "pending", text, message_id: sent.request };
+    const there = new Set(Object.keys(localStorage).filter((key) => key.startsWith("ovis:unsent:")).map((key) => sameText(json(recall(key) ?? ""))));
+    if (there.has(sameText({ machine_id: pc, pane_id: sent.pane, ...one }))) return true;
+    const key = `ovis:unsent:${uuid()}`, kept = JSON.stringify({ machine_id: pc, pane_id: sent.pane, pane_title: title, at: Date.now(), ...one });
+    remember(key, kept);
+    if (recall(key) !== kept) return false;
+    window.dispatchEvent(new StorageEvent("storage"));
+    return true;
+  };
+  return "locks" in navigator ? navigator.locks.request("ovis-earlier", act) : act();
+}
+
 function leavePanes(address: string, run: string, own: readonly { pane: string; text: Text; left: () => void }[], title: (pane: string) => string | undefined, runtime?: string): { left: number; were: number; all: boolean } {
   const pc = oldName(address), record = recall(RUN + pc), earlier = list(json(recall(EARLIER + pc) ?? "[]"));
-  const same = ({ machine_id, pane_id, kind, text, message_id, agent_only }: Record<string, unknown>): string => JSON.stringify([machine_id, pane_id, kind, text, message_id, agent_only === true]);
-  const there = new Set(Object.keys(localStorage).filter((key) => key.startsWith("ovis:unsent:")).map((key) => same(json(recall(key) ?? ""))));
+  const there = new Set(Object.keys(localStorage).filter((key) => key.startsWith("ovis:unsent:")).map((key) => sameText(json(recall(key) ?? ""))));
   let left = 0, were = 0, all = true;
   const now = (): { left: number; were: number; all: boolean } => ({ left, were, all });
   const leave = (pane: string, texts: readonly Text[]): boolean => texts.every((one) => {
     // what looks like a key to something is written down nowhere
     if (typeof one.text !== "string" || !one.text.trim() || (one.kind === "line" && looksLikeKey(one.text))) return true;
-    if (there.has(same({ machine_id: pc, pane_id: pane, ...one }))) { were += 1; return true; }
+    if (there.has(sameText({ machine_id: pc, pane_id: pane, ...one }))) { were += 1; return true; }
     const key = `ovis:unsent:${uuid()}`, kept = JSON.stringify({ machine_id: pc, pane_id: pane, pane_title: title(pane), at: Date.now(), ...one });
     remember(key, kept);
     if (recall(key) !== kept) return all = false;

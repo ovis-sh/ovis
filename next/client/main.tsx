@@ -262,8 +262,13 @@ async function start(): Promise<void> {
   const [before, outbox, drafts, read] = await Promise.all([soon(keptUnder<PcKept>("pc:"), STORE_MS, "store").then((all) => all ?? new Map<string, PcKept>()), Outbox.open(), Drafts.open(), ReadMarks.open(), learned, Promise.race([themed, wait(500)])]);
   const all = new Pcs(before, settings.usage), begun = screenAt(location.href);
   drafts.follow(all.views());
+  outbox.onGone = async (sent) => {
+    const { recover } = await import("./earlier.ts"), saved = await recover(sent);
+    if (saved) drafts.addGone();
+    return saved;
+  };
 
-  let live = "", found = false, leaving = false, onIcon: number | undefined, taken: object | undefined;
+  let live = "", knownPcs: string | null = null, found = false, leaving = false, onIcon: number | undefined, taken: object | undefined;
   all.subscribe(() => {
     const pcs = all.views(), own = ownOf(pcs);
     // until it answers there is only what it said the last time
@@ -273,6 +278,8 @@ async function start(): Promise<void> {
     read.follow(pcs);
     drafts.follow(pcs);
     shows?.(pcs);
+    const active = pcs.filter(({ twin }) => !twin).map(({ address }) => address), known = own.connection === "live" ? [...active].sort().join("\0") : null;
+    if (known !== knownPcs) { knownPcs = known; outbox.know(known === null ? null : new Set(active)); }
     const now = pcs.filter(({ connection }) => connection === "live").map(({ address }) => `${address}|`).join();
     if (now !== live) { live = now; outbox.wake(); void first.then(fetchChat); }
     const waiting = inNeed(pcs);
