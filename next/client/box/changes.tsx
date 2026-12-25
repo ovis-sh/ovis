@@ -1,14 +1,14 @@
 import { ChevronRight, ExternalLink, GitCompare } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { type Hunk, hunksOf } from "../../protocol/patch.ts";
 import type { Changes } from "../../protocol/v1.ts";
 import type { Token } from "../chat/code.tsx";
-import { TOOL } from "../parts.tsx";
+import { Counts, TOOL } from "../parts.tsx";
 import { t } from "./words.ts";
 import { folderOf, linkToFile, nameOf, patchOf, SIGNS } from "./files.ts";
 import { type BoxProps, Frame, Note, PART_OF_SWITCH, Switch } from "./frame.tsx";
 import { LineNotes } from "./line-notes.tsx";
 import { type Line, Lines, Parts } from "./lines.tsx";
-import { type Hunk, hunksOf } from "./patch.ts";
 import { read } from "./read.ts";
 import { Source, useColours } from "./source.tsx";
 import { useChanges } from "./use-changes.ts";
@@ -44,8 +44,6 @@ export function ChangesBox({ pc, pane, ends }: BoxProps) {
     {pane.agent && !pc.watch ? <LineNotes key={pane.id} pc={pc} pane={pane} ends={ends} changes={changes && "files" in changes ? changes : null} path={file?.path} was={file?.was}>{all}</LineNotes> : all}
   </Frame>;
 }
-
-const Counts = ({ added, removed }: { added: number; removed: number }) => <span className="flex-none font-mono text-xs"><span className="text-done">+{added}</span> <span className="text-blocked">−{removed}</span></span>;
 
 /** The lines of one file that came and went. A long one is folded: what is cut off at the right is lost to whoever reads. */
 function Patch({ pc, pane, changes, file }: Pick<BoxProps, "pc" | "pane"> & { changes: Changes; file: Changed }) {
