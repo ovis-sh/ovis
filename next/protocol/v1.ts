@@ -817,11 +817,18 @@ export type Load = z.infer<typeof Load>;
  *   open      whoever reaches this address of it on its network can type into every pane: no device is paired and no token set
  *   devices   those that were let in and nobody has looked at yet. Somebody did, for every device, once their id went to today's
  *             POST /api/devices/joins/seen. `by`: the device it was allowed on
+ *   waits     a Tailscale device that was removed here asks to be let in again. Only this PC's own window hears of it,
+ *             and answers it in today's Ovis
+ *   relay     Ovis's relay lets this PC's devices in no longer, or will not `from` then on: nobody is signed in on this
+ *             PC, its account does not have it, or has as many PCs or as much data as it may.
+ *             "other": nobody can tell just now, and what was put away of it stays so
  *   version   a newer Ovis can be put on it, by who may type here. Whatever puts it on is asked for elsewhere
  */
 export const Notices = z.object({
   open: z.optional(z.string()),
   devices: z.array(z.object({ id, name: z.string(), at: time, by: z.optional(z.string()) })),
+  waits: z.optional(z.object({ id, name: z.string() })),
+  relay: z.optional(z.object({ why: word(["sign_in", "not_listed", "pcs", "data", "other"], "other"), from: z.optional(time) })),
   version: z.optional(z.object({ id, name: z.nullable(z.string()) })),
 });
 export type Notices = z.infer<typeof Notices>;

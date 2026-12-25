@@ -6902,6 +6902,40 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await page.locator(".list").getByRole("button", { name: "Alerts" }).count(), 0);
   } },
 
+  "a PC that waits to be added, a device that asks to be let in and a relay that stopped are told, and lead to where one answers": { async walk({ page, pc, first, open }) {
+    await page.addInitScript(`globalThis.ovisWay = (near) => ({ ...near, joins: async () => localStorage.getItem("ovis:unconfirmed-pc:a") ? [] : [{ id: "ovis:unconfirmed-pc:a", name: "attic" }] })`);
+    pc.notices = { devices: [], waits: { id: "n1", name: "old-pixel" }, relay: { why: "sign_in" } };
+    await open("/next");
+    const line = page.getByRole("status").filter({ has: page.getByRole("button", { name: "Dismiss" }) }), away = line.getByRole("button", { name: "Dismiss" });
+    await see(line.getByText("old-pixel, a device that was removed here, asks to be let in again."));
+    // for this once: today's Ovis keeps the screen to come back to, and is not what this device opens from then on
+    equal(await line.getByRole("link", { name: "Answer" }).getAttribute("href"), first ? "/?today=%2F" : "/");
+    // a press right as a line comes is not meant for it
+    await Bun.sleep(600);
+    await away.tap();
+    await see(line.getByText("A PC that calls itself “attic” waits to be added to your account."));
+    await Bun.sleep(600);
+    await away.tap();
+    await see(line.getByText("The Ovis relay needs an Ovis account"));
+    // today's screens do not tell of that PC again either
+    equal(await page.evaluate(`localStorage.getItem("ovis:unconfirmed-pc:a")`), "1");
+    match((await line.getByRole("link", { name: "Sign in" }).getAttribute("href"))!, /settings=environments&section=account/);
+    // that it will be so is another thing, and one this version does not know says nothing
+    await Bun.sleep(600);
+    await away.tap();
+    await gone(line.getByText("Ovis relay"));
+    pc.notices = { devices: [], relay: { why: "sign_in", from: Date.parse("2027-01-05T12:00:00Z") } };
+    await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    await see(line.getByText("From January 5 on the Ovis relay needs an Ovis account."));
+    // a day that went by is told as such
+    pc.notices = { devices: [], relay: { why: "sign_in", from: Date.parse("2026-01-05T12:00:00Z") } };
+    await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    await see(line.getByText("needs an Ovis account by now"));
+    pc.notices = { devices: [], relay: { why: "moon" as "other" } };
+    await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    await gone(line.getByText("Ovis relay"));
+  } },
+
   "a device that may only watch is told as well, and a line that was put away is so when the list is opened again": { async walk({ page, pc, first, open }) {
     pc.watch = true;
     pc.notices = { open: "192.168.0.7", devices: [] };
