@@ -523,15 +523,17 @@ export class ScriptedPc {
       this.onAnswer(open, answer);
     } else if (what === "message") {
       if (open) return { request, result: "refused", why: "question" };
-      const message = Message.parse(body);
+      const message = Message.parse(body), into = message.conversation === null && !this.unread.has(pane) ? this.chats.get(pane) : undefined;
       if (message.conversation && message.conversation !== this.#conversationOf(pane)) return { request, result: "refused", why: "conversation" };
+      const place = into && { conversation: this.#conversationOf(pane), after: into.at(-1)?.id ?? null };
       if (this.viewing.has(pane)) return { request, result: "refused", why: "no_input" };
       const held = this.lines.get(pane);
       if (held !== undefined && held !== message.over && (message.stop !== this.#put.stop || held !== this.#put.line)) return { request, result: "refused", why: "draft", draft: held };
       if (this.lines.delete(pane)) this.typed.push(`${pane} clears ${held}`);
       this.typed.push(`${pane} gets ${[message.text, ...message.files].join(" ")}`);
       this.onMessage(pane, message);
-      if (this.opens.has(message.text)) return this.viewing.add(pane), { request, result: "delivered", opened: true };
+      if (this.opens.has(message.text)) this.viewing.add(pane);
+      return { request, result: "delivered", place, ...this.opens.has(message.text) && { opened: true } };
     } else if (what === "model") {
       const to = body as ModelChange, runs = this.runs.get(pane);
       if (open) return { request, result: "refused", why: "question" };
@@ -649,8 +651,8 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       const news = path === "/v1/events" && request.headers.has("upgrade") ? pcs().get(other ?? "") : undefined;
       if (news && !news.hung) return !news.off && !news.requests && server.upgrade(request, { data: telling(news.events(searchParams, pcs())) }) ? undefined : new Response(null, { status: 502 });
       if (path) return await pcs().get(other ?? "")?.fetch(request, path, searchParams, pcs()) ?? new Response(null, { status: 502 });
-      // the first one hands out the page too
-      if (pcs().get("")!.off) return new Response(null, { status: 502 });
+      // the first one hands out the page too. One that is an earlier Ovis now is there again
+      if (pcs().get("")!.off && !pcs().get("")!.old) return new Response(null, { status: 502 });
       if (pathname === "/api/devices/joins/seen") {
         const own = pcs().get("")!, { event_id: seen } = await request.json() as { event_id: string };
         own.notices = { ...own.notices, devices: own.notices.devices.filter(({ id }) => id !== seen) };

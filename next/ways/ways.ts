@@ -2190,12 +2190,16 @@ export const WAYS: Ways = {
     ok(!page.url().includes("terminal"));
   } },
 
-  "a message that the agent took and never wrote down says so, and gives its words back": { async walk({ page, pc, open }) {
+  "a message that the agent took and never wrote down says so, and gives its words back, also where it went before the conversation was here": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
+    const here = Promise.withResolvers<void>(), fetch = pc.fetch.bind(pc);
+    pc.fetch = async (request, path, query, behind) => { if (path.endsWith("/chat")) await here.promise; return fetch(request, path, query, behind); };
     await page.clock.install();
     await open();
     await write(page, "Look into the refunds");
     await until(() => pc.typed.length === 1);
+    here.resolve();
+    await see(page.getByRole("log").getByText("브랜치를 올리겠습니다"));
     await write(page, "/compact");
     await until(() => pc.typed.length === 2);
     pc.change("pay", { status: "working" });
@@ -4765,6 +4769,7 @@ export const WAYS: Ways = {
       await field.fill(words);
       await see(page.getByRole("option").nth(seen.length - 1));
       await field.press("Enter");
+      await gone(field);
       for (const [i, said] of seen.entries()) {
         if (i > 0) await page.keyboard.press("ArrowUp");
         await see(bar.getByText(`${i + 1}/${seen.length}`, { exact: true }));
@@ -4840,7 +4845,7 @@ export const WAYS: Ways = {
     ok(await inView(page.getByRole("log").getByText("Line 190.")));
   } },
 
-  "words are found in the whole conversation, and the chat goes there": { async walk({ page, pc, open }) {
+  "words are found in the whole conversation, and the chat goes there, also with an Enter that comes before they are found": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.chats.set("pay", talk(...Array.from({ length: 200 }, (_, i) => ({ type: i === 180 ? "user" as const : "text" as const, text: `Line ${i}. ${i === 12 ? "A retry **was the cause** of it." : "More words of it."}` }))));
     await open();
@@ -4870,6 +4875,21 @@ export const WAYS: Ways = {
     await gone(field);
     await page.keyboard.type("on I go");
     equal(await page.getByRole("combobox").inputValue(), "on I go");
+    for (const line of ["Line 100.", "Line 20."]) {
+      await page.keyboard.press("ControlOrMeta+Shift+KeyF");
+      await field.fill(line);
+      await field.press("Enter");
+      await gone(field);
+      await until(() => inView(page.getByRole("log").getByText(line)));
+    }
+    // not for whoever types on
+    await page.keyboard.press("ControlOrMeta+Shift+KeyF");
+    await field.fill("Line 5");
+    await field.press("Enter");
+    await field.fill("Line 50.");
+    await see(page.getByRole("option"));
+    await Bun.sleep(300);
+    ok(await field.isVisible() && await inView(page.getByRole("log").getByText("Line 20.")));
   } },
 
   "what was found far up is there at once, and what is left out in between comes from both sides": { async walk({ page, pc, open }) {
@@ -8012,6 +8032,55 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     ok(pc.typed[0]!.endsWith("\n> ```\n>   const cached = await lookup(client.id, key, body);\n> ```\ndrop expired answers here\n\nand test it"), pc.typed[0]);
   } },
 
+  "what is written about a line stands against what another tab wrote before, and nothing of that one is written over unseen": { async walk({ page, open }) {
+    const other = await page.context().newPage(), at = "/next/pane/pay/changes", field = (tab: Page): Locator => tab.getByRole("textbox", { name: "Note" }), press = (tab: Page, name: string): Promise<void> => tab.getByRole("button", { name }).tap();
+    await other.addInitScript(`const { transaction } = IDBDatabase.prototype;
+      let held, go;
+      globalThis.asked = 0;
+      globalThis.hold = () => { held = new Promise((done) => { go = done; }); };
+      globalThis.letGo = () => go();
+      IDBDatabase.prototype.transaction = function (name, mode) {
+        const all = transaction.call(this, name, mode);
+        if (mode === "readonly") Object.defineProperty(all, "oncomplete", { set(done) { all.addEventListener("complete", () => { asked += 1; if (held) void held.then(done); else done(); }); } });
+        return all;
+      };`);
+    /** Written here, and read by the other tab, which is told of it only once it is let go. */
+    const writes = async (words: string): Promise<void> => {
+      await other.evaluate("asked = 0; hold()");
+      await field(page).fill(words);
+      await holds(page, "note:|pay", words);
+      await until(() => other.evaluate<boolean>("asked > 0"));
+    }, begin = async (tab: Page, nth: number): Promise<void> => { await tab.locator('[data-s="+"]').nth(nth).tap(); await press(tab, "Add a note"); };
+    await open(at);
+    await press(page, "payments.ts");
+    await begin(page, 0);
+    await field(page).fill("one");
+    await holds(page, "note:|pay", "one");
+    await other.goto(new URL(at, page.url()).href);
+    await until(async () => await field(other).inputValue() === "one");
+    await press(other, "payments.ts");
+    await writes("one, two");
+    await field(other).fill("three");
+    await other.evaluate("letGo()");
+    await until(async () => await field(page).inputValue() === "three");
+    equal(await field(other).inputValue(), "three");
+    // it was added there while more was written here
+    await writes("three, four");
+    await press(other, "Add to next message");
+    await gone(field(other));
+    await other.evaluate("letGo()");
+    await until(async () => await field(other).inputValue() === "three, four");
+    // and begun there while one was written here
+    await press(page, "Cancel");
+    await gone(field(other));
+    await begin(page, 0);
+    await writes("five");
+    await begin(other, 1);
+    equal(await field(other).inputValue(), "");
+    await other.evaluate("letGo()");
+    await until(async () => await field(other).inputValue() === "five");
+  } },
+
   "of what changed the words are marked and the branch is named it is compared with, and what was read is so until it changes": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.patches.set("src/routes/payments.ts", "@@ -1,2 +1,2 @@\n import x;\n-const price = count * 2;\n+const price = amount * 2;\n");
@@ -8907,6 +8976,13 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
   "seven windows of one browser are all told and all send, though it opens six connections to a PC without https": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
+    // the first WebSocket of each does not open, as where its PC or the network was away for a moment, and what takes its place for 6 s goes at once here
+    await page.context().addInitScript(() => {
+      const wait = globalThis.setTimeout;
+      let first = true;
+      globalThis.setTimeout = ((done: () => void, ms?: number) => wait(done, ms === 6_000 ? 100 : ms)) as typeof setTimeout;
+      globalThis.WebSocket = class extends WebSocket { constructor(url: string) { super(first ? url.replace("/v1/", "/none/") : url); first = false; } } as typeof WebSocket;
+    });
     await open();
     const windows = [page, ...await Promise.all(Array.from({ length: 6 }, async () => {
       const next = await page.context().newPage();
@@ -8917,6 +8993,26 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(() => windows.every((_, i) => pc.typed.includes(`pay gets from ${i}`)));
     pc.change("pay", { status: "blocked" });
     await until(async () => (await Promise.all(windows.map((one) => one.title()))).every((title) => title === "(1) 결제 중복 막기 · Ovis"));
+  } },
+
+  "while its PC is off a page opens no WebSocket for nothing, also when somebody comes back to it": { async walk({ page, pc, open }) {
+    await open();
+    await see(card(page));
+    let opened = 0, asked = 0;
+    page.on("websocket", () => { opened += 1; });
+    page.on("response", (answer) => { if (answer.status() === 502 && answer.url().includes("/api/health")) asked += 1; });
+    pc.off = true;
+    pc.cut();
+    await until(() => asked > 0);
+    for (const before of [asked, asked + 1]) {
+      await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))");
+      await until(() => asked > before);
+    }
+    equal(opened, 0);
+    pc.off = false;
+    pc.gone("question:q1");
+    await gone(card(page));
+    ok(opened > 0);
   } },
 
   "where no WebSocket opens, what a PC tells comes over a request": { async walk({ page, pc, open }) {

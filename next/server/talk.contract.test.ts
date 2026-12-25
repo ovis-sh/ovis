@@ -211,6 +211,15 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     expect(await ovis.agent()).toMatchObject({ typed: ENTER + ENTER, answers: ["npm test: Yes"] });
   }, 60_000);
 
+  it("tells whoever has not read the conversation yet where in it their message went", async () => {
+    await using ovis = await open();
+    await ovis.agent({ said: ovis.record("a", ["Fix the login", "The login works again."]) });
+    const { conversation, entries } = await until(() => ovis.chat(), ({ from }) => from === "record"), place = { conversation, after: entries.at(-1)!.id };
+    expect(await ovis.message("And the logout", { conversation: null })).toMatchObject({ result: "delivered", place });
+    await ovis.agent({ deaf: "enter" });
+    expect(await ovis.message("And the menu", { conversation: null })).toMatchObject({ result: "unclear", place });
+  }, 60_000);
+
   it("shows the conversation that its terminal shows, and sends nothing into another", async () => {
     await using ovis = await open();
     const other = await ovis.another();

@@ -398,23 +398,27 @@ export type Mute = z.infer<typeof Mute>;
 export const PinChange = z.object({ pin: Pin, on: z.boolean(), before: z.optional(z.nullable(Pin)) });
 export type PinChange = z.infer<typeof PinChange>;
 
+/** Where a message went: into this conversation, after this entry, or before there was any. */
+const Place = z.object({ conversation: id, after: z.nullable(id) });
+
 /**
  * What became of an answer, a message or a change of the model, only as far as the PC could see it on the screen:
  *   delivered  the program took it. `back`, of a stop: the messages that the agent then put back into its line, unread, each
  *              with its files as lines. `opened`, of a command: a view of the program's own has come in place of
- *              that line, which only the terminal shows
+ *              that line, which only the terminal shows. `place`, of a message whose `conversation` was null: the one
+ *              that it went into, where that is certain, and the newest entry there before it
  *   gone       the question is not on the screen any more; `now` is the one that is, if any. Nothing was typed
  *   refused    nothing of it was typed, and why: a question waits; somebody's own words stand in the line for messages; that
  *              line is not on the screen, as another view is open in the terminal; no agent runs there; the pane has gone
  *              on with another conversation; the agent works, and takes a change only at rest. `draft` are those words,
  *              where a message can take their place
- *   unclear    it was typed and nothing shows that it was taken: look at the terminal
+ *   unclear    it was typed and nothing shows that it was taken: look at the terminal. `place` as above
  */
 export const Receipt = z.discriminatedUnion("result", [
-  z.object({ request, result: z.literal("delivered"), back: z.optional(z.array(z.object({ request, text: z.string() }))), opened: z.optional(z.literal(true)) }),
+  z.object({ request, result: z.literal("delivered"), back: z.optional(z.array(z.object({ request, text: z.string() }))), opened: z.optional(z.literal(true)), place: z.optional(Place) }),
   z.object({ request, result: z.literal("gone"), now: z.catch(z.nullable(Question), null) }),
   z.object({ request, result: z.literal("refused"), why: word(["question", "draft", "no_input", "no_agent", "conversation", "working", "failed"], "failed"), draft: z.optional(z.string()) }),
-  z.object({ request, result: z.literal("unclear") }),
+  z.object({ request, result: z.literal("unclear"), place: z.optional(Place) }),
 ]);
 export type Receipt = z.infer<typeof Receipt>;
 
