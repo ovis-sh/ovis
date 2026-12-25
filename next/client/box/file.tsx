@@ -1,4 +1,4 @@
-import { Copy, Download, Ellipsis, ExternalLink, FileText, Link, Pencil, RotateCw, WrapText } from "lucide-react";
+import { Copy, Download, Ellipsis, ExternalLink, FileText, Folder, Link, Pencil, RotateCw, WrapText } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { copyTold } from "../copy.ts";
 import { BoxAddress } from "../chat/linked.tsx";
@@ -103,14 +103,14 @@ export function FileBox({ pc, pane, at, named, ends }: BoxProps & { at: string; 
   if (opened?.kind === "text" && edit === undefined && late) return <TextFile {...given} opened={{ ...opened, editable: false }} line={line} onEdit={() => {}} />;
   if (opened?.kind === "text" && edit !== undefined) return edit ? <Editor {...given} opened={opened} edit={edit} write={write} settle={settle} setEdit={setEdit} onSaved={setOpened} /> : <TextFile {...given} opened={opened} line={line} onEdit={() => setEdit({ tag: opened.tag, text: opened.text })} />;
   const url = (more?: Record<string, string>): string => urlOf(pc.address, pane.id, path, more);
-  const name = nameOf(path), shown = opened && "tag" in opened && opened.kind !== "text" ? url({ v: opened.tag }) : null;
+  const name = nameOf(path), Sign = path.endsWith("/") ? Folder : FileText, shown = opened && "tag" in opened && opened.kind !== "text" ? url({ v: opened.tag }) : null;
   const opening = !opened || opened.kind === "text" || meant !== undefined || (none?.files?.length && edit === undefined);
   const fetched = "act" in whole ? <button type="button" className="text-accent" onClick={whole.act}>{t.download}</button> : <a className="text-accent" href={whole.href} download>{t.download}</a>;
   return <Frame icon={FileText} name={name} place={placeIn(pane, path)} said={said} {...ends} onPointerDown={opening ? press : undefined} tools={shown !== null && <Tools pane={pane} path={path} whole={whole} again={again} choices={opened?.kind === "other" || !openAlone ? [] : [{ icon: ExternalLink, label: t.openAlone, act: () => openAlone?.(shown) }]} />}>
     {opening ? <Note>{t.opening}</Note>
       : among.length > 0 ? <div className="min-h-0 flex-1 overflow-y-auto px-safe-2 py-3">
-        <p className="px-2 pb-2 text-sm text-dim wrap-anywhere">{t.severalNamed(name)}</p>
-        <ul>{among.map((one) => <li key={one}><button type="button" className={`${ROW} pl-2`} onClick={() => goOn(one)}><FileText size={16} className="flex-none text-dim" /><span className="min-w-0 wrap-anywhere">{shortOf(pane, one)}</span></button></li>)}</ul>
+        <p className="px-2 pb-2 text-sm text-dim wrap-anywhere">{t.severalNamed(name, path.endsWith("/"))}</p>
+        <ul>{among.map((one) => <li key={one}><button type="button" className={`${ROW} pl-2`} onClick={() => goOn(one)}><Sign size={16} className="flex-none text-dim" /><span className="min-w-0 wrap-anywhere">{shortOf(pane, one)}</span></button></li>)}</ul>
         {none?.more && <p className="px-2 pt-2 text-sm text-dim">{t.moreNamed}</p>}</div>
       : opened.kind === "none" ? <Note>
         <span role="alert">{t.noFile[opened.why as keyof typeof t.noFile] ?? t.noFile.failed}<span className="block pt-2 font-mono text-xs wrap-anywhere">{pane.folder ? wholePath(pane, path) : path}</span></span>

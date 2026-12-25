@@ -151,8 +151,14 @@ it("asks a PC that is quiet once more beside its stream, and reads on whichever 
   expect(looks).toEqual([{ reader: lines[0]!.reader, panes: [] }]);
 });
 
-it("opens no WebSocket for what was given up before", async () => {
-  expect(await overSocket(() => { throw new Error("opened"); }, async () => {}, AbortSignal.abort())).toBeNull();
+it("opens no WebSocket for what was given up before, and none after the first until the PC answers", async () => {
+  let opened = 0;
+  const open = (): never => { opened += 1; throw new Error("Refused"); };
+  expect(await overSocket(open, async () => {}, AbortSignal.abort())).toBeNull();
+  await expect(overSocket(open, () => Promise.reject(new Error("The PC is off")), new AbortController().signal)).rejects.toThrow("The PC is off");
+  expect(opened).toBe(0);
+  expect(await overSocket(open, async () => {}, new AbortController().signal)).toBeNull();
+  expect(opened).toBe(1);
 });
 
 it("shows each PC behind the first as that one tells of it, and only a longer loss", async () => {

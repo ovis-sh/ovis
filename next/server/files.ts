@@ -153,8 +153,9 @@ export class Files {
 
   /**
    * What may be meant by a `path` where nothing is: the same letters as the disk writes them, or else the files further
-   * below the pane's folder that end in `named` (`ending`), the path as an agent wrote it, who leaves out folders. That
-   * is a file of this folder: a pane that has gone elsewhere since has none for it. None that a person may not open.
+   * below the pane's folder that end in `named` (`ending`), the path as an agent wrote it, who leaves out folders; the
+   * folders where it ends in a slash. That is a file of this folder: a pane that has gone elsewhere since has none for it.
+   * None that a person may not open.
    * `more`: there are more.
    */
   async meant(path: string, folder: string, named: string | null, ending: Named["ending"]): Promise<{ files: string[]; more: boolean }> {
