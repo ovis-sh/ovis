@@ -1029,9 +1029,12 @@ export const TERMINAL_WAYS: Ways = {
     await bar.getByRole("link", { name: "Chat", exact: true }).click();
     await see(right.getByRole("combobox"));
     deepEqual(await faces(), ["Chat", toChat, toTerminal]);
+    // on the way to another pane of the same folder it stays, and the switch with it, however late the PC says again what has changed there
+    const answers = pc.hold(/^\/v1\/panes\/pay\/changes$/);
     await left.locator("section.terminal").click();
     await until(async () => page.url().includes("/pane/pay") && (await faces())[0] === "Terminal");
-    await see(counted);
+    equal(await counted.count(), 1);
+    answers();
     await bar.getByRole("link", { name: "Chat", exact: true }).click();
     await see(left.getByRole("combobox"));
     deepEqual(await faces(), ["Chat", toTerminal, toTerminal]);
