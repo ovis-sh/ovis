@@ -2525,6 +2525,30 @@ export const WAYS: Ways = {
     deepEqual([await line.count(), await log.locator(".work li").count()], [1, 2]);
   } },
 
+  "steps that come in before their PC says that the agent works are not folded, and what ended while nobody looked is": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    const step = (name: string) => ({ type: "tool" as const, name, summary: "src/a.ts", ok: true }), says = (text: string, more = {}) => ({ type: "text" as const, text, ...more });
+    pc.another("pay", talk({ type: "user", text: "Fix it" }, step("Read"), step("Edit"), says("It is done.", { ends: true })));
+    await open();
+    const log = page.getByRole("log"), lines = log.locator("[data-turn]");
+    await until(async () => await lines.count() === 1);
+    await log.evaluate((log) => { const seen = Object.assign(globalThis, { most: 1 }); new MutationObserver(() => { seen.most = Math.max(seen.most, log.querySelectorAll("[data-turn]").length); }).observe(log, { childList: true, subtree: true }); });
+    const say = async (id: string, what: object): Promise<void> => { pc.say("pay", { id, at: Date.now(), files: [], detail: true, ...what } as unknown as Entry); await Bun.sleep(120); };
+    for (const [i, what] of [{ type: "user", text: "And the docs?" }, says("I look at them.", { update: true }), step("Read"), step("Edit"), says("One is left.", { update: true }), step("Bash")].entries()) await say(`n${i}`, what);
+    pc.change("pay", { status: "working", since: Date.now() });
+    await see(log.getByText("I look at them."));
+    await Bun.sleep(300);
+    deepEqual([await page.evaluate("most"), await log.getByText("I look at them.").isVisible()], [1, true]);
+    const hide = (hidden: boolean): Promise<unknown> => page.evaluate(`Object.defineProperty(document, "hidden", { configurable: true, value: ${hidden} }); document.dispatchEvent(new Event("visibilitychange"));`);
+    await hide(true);
+    await say("written", says("They are written.", { ends: true }));
+    pc.change("pay", { status: "idle" });
+    await hide(false);
+    await until(async () => await lines.count() === 2 && !await log.getByText("I look at them.").isVisible());
+    ok(await inView(log.getByText("They are written.")));
+  } },
+
   "nothing folds or moves for whoever reads further up, whatever is said meanwhile": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "working", since: Date.now() - 3_600_000 });

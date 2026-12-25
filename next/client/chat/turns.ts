@@ -74,27 +74,33 @@ export interface Watched {
   from: string | null;
   /** The first that was here of the last turn, or the last message from here where the record had not that yet (`isSent`). */
   newest: string | undefined; isSent: boolean;
-  /** The last entry there was when the agent rested. */
-  rest: string | undefined;
+  /** The last that the agent did, said or was told, and what that was when it rested. */
+  last: string | undefined; rest: string | undefined;
 }
+/** `isAtWork` as the PC says, and `rests`: that it is not. `follows`: they are at the end of the chat. `looks`: somebody has looked on since the last time. */
+export interface Seen { isAtWork: boolean; rests: boolean; follows: boolean; looks: boolean }
 
 /**
  * Nothing is folded under somebody's eyes. A turn that they see at work stays as it is until somebody says the next thing. Where
  * the agent goes on by itself the one before stays too: they may be reading that. And for whoever does not follow the end of the
- * chat all of it does. `at` finds the row that an entry is in.
+ * chat all of it does. What was over before they look is folded. `at` finds the row that an entry is in.
  */
-export function watched(rows: readonly Row[], had: Watched | null, isAtWork: boolean, follows: boolean, at: (entry: string) => number): Watched {
-  const tail = rows.at(-1), first = beginOf(rows, rows.findLastIndex(({ kind }) => kind !== "sent")), word = rows[first], end = rows.findLast((row) => row.kind === "entry" || row.kind === "work"), last = end?.kind === "work" ? end.entries.at(-1)!.id : end?.id;
+export function watched(rows: readonly Row[], before: Watched | null, { isAtWork, rests, follows, looks }: Seen, at: (entry: string) => number): Watched {
+  // another record stands there now
+  const had = before && before.from !== null && at(before.from) < 0 ? null : before;
+  const tail = rows.at(-1), first = beginOf(rows, rows.findLastIndex(({ kind }) => kind !== "sent")), word = rows[first];
+  const end = rows.findLast((row) => row.kind === "work" || (row.kind === "entry" && (row.entry.type === "text" || isWord(row)))), last = end?.kind === "work" ? end.entries.at(-1)!.id : end?.id;
   const isSent = tail?.kind === "sent" && tail.sent.what.kind === "message" && !isTrouble(tail.sent), newest = isSent ? tail.id : word?.id, was = had?.newest === undefined ? -1 : at(had.newest);
   // a turn whose beginning comes in from further up is the same one, and a message from here that is in the record now may belong to the one that is there
   const isNew = had !== null && (isSent ? newest !== had.newest : was >= 0 && (had.isSent ? was === first : beginOf(rows, was) !== first));
-  let from = had?.from ?? null;
+  let from = !had || (!looks && follows) ? null : had.from;
   if (from !== null && follows && isNew) {
     if (isSent || (word?.kind === "entry" && isPersons(word.entry))) from = null; else {
       const before = beginOf(rows, rows.findLastIndex(({ kind }, i) => i < first && kind !== "sent"));
       if (before >= 0 && at(from) < before) from = rows[before]!.id;
     }
   }
-  // where nothing came since it had answered, what it is at is not here yet
-  return { from: from ?? (isAtWork && (last !== had?.rest || isWord(end!)) ? word?.id ?? null : null), newest, isSent, rest: isAtWork ? had?.rest : last };
+  // what comes in while they look is at work, though the PC may say so only later. Before anything came what it is at is not here yet
+  const goesOn = last !== had?.last && looks && had !== null && (had.last === undefined || at(had.last) >= 0);
+  return { from: from ?? (goesOn || (isAtWork && last !== had?.rest) ? word?.id ?? null : null), newest, isSent, last, rest: rests ? last : had?.rest };
 }

@@ -23,6 +23,7 @@ import { usePassage } from "./comments.ts";
 import { useFolds } from "./folds.ts";
 import { useReading } from "./scroll.ts";
 import { useSteps } from "./steps.ts";
+import { useShown } from "./task.tsx";
 import { isIn, type Line, type TurnRow } from "./turns.ts";
 
 const useSearch = later(() => import("./search.tsx"));
@@ -60,7 +61,7 @@ function Box({ comes, rests, className, ...rest }: ComponentProps<"div"> & { com
   return <div className={`row ${drawn.current ? "drawn " : ""}${className}`} {...rest} />;
 }
 /** The conversation of a pane. `carded` is the question that stands below on its card, whose answer the card shows. */
-export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draftKey, front, offer }: Pick<FaceProps, "front" | "offer"> & { ref?: Ref<Shown>; reader: ChatReader; pc: PcView; pane: Pane; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
+export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draftKey, front, inSight, offer }: Pick<FaceProps, "front" | "offer"> & { ref?: Ref<Shown>; reader: ChatReader; pc: PcView; pane: Pane; /** Nothing on this page covers it. */ inSight: boolean; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
   // what the PC said of the pane still holds for a moment after a cut
   const connected = pc.connection === "live", known = isOn(pc);
   const failed = useSyncExternalStore(reader.subscribe, reader.failed) && !pc.brief, heard = useSyncExternalStore(reader.subscribe, reader.heard);
@@ -127,7 +128,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   const apart = view?.apart, further = useMemo(() => apart && rowsOf(apart.entries, [], { resting: false, thinking, begun: apart.before === null }), [apart, thinking]), rows = useMemo(() => further ? [...further, GAP, ...own] : own, [further, own]);
   const nameOf = ({ id }: Pick<Row, "id">): string => reader.names.get(id) ?? id, isAtWork = !over || !!writing || (pane.status === "unknown" && !isEnd(lastTold(entries)));
   // what led to the last words of a turn that is over is one line
-  const { toggle, open, touch: keepOpen, ...folds } = useFolds({ key, own, further, isAtWork, follows: atEnd && !held.current, nameOf });
+  const isSeen = useShown() && inSight, { toggle, open, touch: keepOpen, ...folds } = useFolds({ key, own, further, isAtWork, rests: known && !isAtWork, follows: atEnd && !held.current, isSeen, heard, nameOf });
   const lines = useMemo((): (Line | { row: typeof GAP; within?: never })[] => folds.further ? [...folds.further, { row: GAP }, ...folds.own] : folds.own, [folds.further, folds.own]), stand = useMemo(() => lines.map(({ row }) => row), [lines]), shownNow = useRef(stand);
   shownNow.current = stand;
   const { first: from, drawTo } = useSteps(stand, returns, scroller, settle), isWhole = from === 0;
