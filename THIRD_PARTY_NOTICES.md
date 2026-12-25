@@ -3075,7 +3075,7 @@ SOFTWARE.
 
 ## Orca
 
-Agent CLI update release feeds, installation-method detection, and updater safeguards in `next/server/updates.ts` are adapted from [Orca](https://github.com/lovecast/orca):
+Agent CLI update release feeds, installation-method detection, and updater safeguards in `next/server/updates.ts` are adapted from [Orca](https://github.com/stablyai/orca):
 
 ```
 MIT License
