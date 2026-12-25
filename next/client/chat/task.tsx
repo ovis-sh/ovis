@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from "react";
 import type { Step, Task } from "../../protocol/v1.ts";
 import { useNow } from "../parts.tsx";
-import { spent } from "../words.ts";
 import { more } from "./more-words.ts";
+import { spent } from "./words.ts";
 
 const onTurn = (turned: () => void): (() => void) => { document.addEventListener("visibilitychange", turned); return () => document.removeEventListener("visibilitychange", turned); };
 /** Whether this page is one that can be seen, and in no tab behind another. */

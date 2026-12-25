@@ -4,7 +4,12 @@ import type { Load } from "../protocol/v1.ts";
 import type { PcView } from "./pc.ts";
 import { isOn } from "./pcs.ts";
 import { fetch } from "./way.ts";
-import { age, t } from "./words.ts";
+import { age, language } from "./words.ts";
+
+const WORDS = {
+  en: { memory: "Memory", disk: "Disk", load: "Load", loadOf: (name: string) => `What ${name} has to do`, loadAverage: "On average over 1, 5 and 15 minutes", cores: (n: number) => n === 1 ? "1 core" : `${n} cores`, upFor: (time: string) => `up for ${time}` },
+  ko: { memory: "메모리", disk: "디스크", load: "부하", loadOf: (name: string) => `${name}의 상태`, loadAverage: "1분, 5분, 15분 평균", cores: (n: number) => `코어 ${n}개`, upFor: (time: string) => `켜진 지 ${time}` },
+}[language];
 
 const EVERY_MS = 5_000;
 const UNITS = ["B", "KB", "MB", "GB", "TB", "PB"];
@@ -45,18 +50,18 @@ export function PcLoad({ pc }: { pc: PcView }) {
   if (!load) return null;
   const disks = load.disks.map(({ path, used, size }) => ({ path, part: used / size, note: `${bytes(used)} / ${bytes(size)}` })), fullest = [...disks].sort((a, b) => b.part - a.part)[0];
   const memory = load.memory && load.memory.used / load.memory.size;
-  const parts = [...load.cpu === null ? [] : [{ name: "CPU", part: load.cpu }], ...memory === null ? [] : [{ name: t.memory, part: memory }], ...fullest ? [{ name: t.disk, part: fullest.part }] : []];
+  const parts = [...load.cpu === null ? [] : [{ name: "CPU", part: load.cpu }], ...memory === null ? [] : [{ name: WORDS.memory, part: memory }], ...fullest ? [{ name: WORDS.disk, part: fullest.part }] : []];
   return <Popover.Root>
-    <Popover.Trigger className="flex h-6 min-w-0 items-center gap-2 truncate rounded-sm px-1 text-dim tabular-nums hover:bg-hover" title={t.loadOf(pc.name)}>
+    <Popover.Trigger className="flex h-6 min-w-0 items-center gap-2 truncate rounded-sm px-1 text-dim tabular-nums hover:bg-hover" title={WORDS.loadOf(pc.name)}>
       {parts.map(({ name, part }) => <span key={name} className={isHigh(part) ? "text-blocked" : ""}>{name} {percent(part)}</span>)}
     </Popover.Trigger>
     <Popover.Portal><Popover.Positioner side="top" align="start" sideOffset={6}>
       <Popover.Popup className="flex w-80 max-w-[calc(100vw-1rem)] flex-col gap-3 rounded-lg border border-hair-strong bg-pop p-3 text-xs shadow-menu outline-none">
         <Popover.Title className="truncate text-sm font-semibold text-strong">{pc.name}</Popover.Title>
-        {load.cpu !== null && <Bar name="CPU" part={load.cpu} note={t.cores(load.cores)} />}
-        {load.memory && memory !== null && <Bar name={t.memory} part={memory} note={`${bytes(load.memory.used)} / ${bytes(load.memory.size)}`} />}
-        {disks.map(({ path, part, note }) => <Bar key={path} name={disks.length > 1 ? `${t.disk} ${path}` : t.disk} part={part} note={note} />)}
-        <p className="flex flex-wrap gap-x-3 border-t border-hair pt-2 text-dim tabular-nums">{load.waiting && <span title={t.loadAverage}>{t.load} {load.waiting.map((one) => one.toFixed(2)).join(" · ")}</span>}<span>{t.upFor(age(Date.now() - load.since))}</span></p>
+        {load.cpu !== null && <Bar name="CPU" part={load.cpu} note={WORDS.cores(load.cores)} />}
+        {load.memory && memory !== null && <Bar name={WORDS.memory} part={memory} note={`${bytes(load.memory.used)} / ${bytes(load.memory.size)}`} />}
+        {disks.map(({ path, part, note }) => <Bar key={path} name={disks.length > 1 ? `${WORDS.disk} ${path}` : WORDS.disk} part={part} note={note} />)}
+        <p className="flex flex-wrap gap-x-3 border-t border-hair pt-2 text-dim tabular-nums">{load.waiting && <span title={WORDS.loadAverage}>{WORDS.load} {load.waiting.map((one) => one.toFixed(2)).join(" · ")}</span>}<span>{WORDS.upFor(age(Date.now() - load.since))}</span></p>
       </Popover.Popup>
     </Popover.Positioner></Popover.Portal>
   </Popover.Root>;

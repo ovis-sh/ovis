@@ -1,5 +1,5 @@
 import { afterAll, expect, it } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { records } from "./records.ts";
@@ -19,6 +19,21 @@ it("says of its last answer that the turn ends with it, and of no word on the wa
   writeFileSync(file, ["commentary", "final_answer"].map((phase) => `${JSON.stringify({ type: "response_item", payload: { type: "message", role: "assistant", phase, content: [{ type: "output_text", text: phase }] } })}\n`).join(""));
   expect((await records.read(file))!.entries).toMatchObject([{ text: "commentary", update: true }, { text: "final_answer", ends: true }]);
   expect((await records.read(file))!.entries[0]).not.toHaveProperty("ends");
+});
+
+it("tells where a turn ends, and that one began since, though nobody has said a word", async () => {
+  const file = join(folder, "turns.jsonl"), event = (type: string, more = {}): string => `${JSON.stringify({ type: "event_msg", payload: { type, ...more } })}\n`;
+  const over = async (more: string): Promise<unknown> => { appendFileSync(file, more); const { runs, entries } = (await records.read(file))!; return [runs?.over, entries.length]; };
+  writeFileSync(file, "");
+  expect(await over(event("task_started", { collaboration_mode_kind: "default" }))).toEqual([false, 0]);
+  expect(await over(event("task_complete"))).toEqual([true, 0]);
+  expect(await over(event("task_started"))).toEqual([false, 0]);
+  expect(await over(event("turn_aborted", { reason: "interrupted" }))).toEqual([true, 1]);
+  // what came since it was read last says it too, and nothing where nothing of it was told
+  const { after } = (await records.read(file))!;
+  expect((await records.read(file, { after: after! }))!.runs).toBeUndefined();
+  appendFileSync(file, event("task_started"));
+  expect((await records.read(file, { after: after! }))!.runs).toEqual({ over: false });
 });
 
 it("gives nobody the words that Codex tells the model in their place, and them what they did instead", async () => {

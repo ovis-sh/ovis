@@ -2,7 +2,7 @@ import { ArrowUp, ChevronsRight, File as FileIcon, Plus, Square, X } from "lucid
 import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Commands, NamedFiles, type Pane, type Question, type Receipt } from "../protocol/v1.ts";
 import { nameOf } from "./box/files.ts";
-import { askedIn, FRESH_MS } from "./card.tsx";
+import { askedIn, useMeant } from "./card.tsx";
 import { goWith, MOST, useComments, usePassage, went, withComments } from "./chat/comments.ts";
 import { isPicture } from "./chat/rows.ts";
 import { type Drafts, useLeft } from "./drafts.ts";
@@ -13,8 +13,9 @@ import { type ModelControl, ModelPill, type Part } from "./model.tsx";
 import { act, isTrouble, PASTED, type Sent, stops, uuid } from "./outbox.ts";
 import { shortOf, TOOL } from "./parts.tsx";
 import { isTaken, oldPane, recall, unsentIn } from "./remember.ts";
-import { fitting, numberedPictures } from "./photo.ts";
-import { chatSettings as settings } from "./chat/settings.ts";
+import { numberedPictures } from "./photo.ts";
+import { chatSettings as settings, useOffers } from "./chat/settings.ts";
+import { fitting } from "./upload.ts";
 import { shows, use, used } from "./used.ts";
 import { fetch, isOwn, today } from "./way.ts";
 import { t } from "./chat/words.ts";
@@ -146,12 +147,8 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
   };
 
   // as on the card: what was sent just as the question came was not meant for it, nor an answer for what stood here once it went
-  const since = useRef(0), before = useRef<string>(undefined), content = asked && askedIn(asked.question);
-  useLayoutEffect(() => {
-    if (content !== before.current) since.current = Date.now();
-    before.current = content;
-    setRefused(null);
-  }, [content]);
+  const content = asked && askedIn(asked.question), { isMeant, anew } = useMeant(content);
+  useLayoutEffect(() => setRefused(null), [content]);
   const range = asked && (asked.question.options.length > 1 ? `1–${asked.question.options.length}` : "1");
   const hint = !asked ? t.messageTo(pane.agent ? shortOf(pane.agent) : t.terminal) : asked.question.options.length === 0 ? t.typeAnswer
     : asked.question.many ? t.typeNumbers : asked.question.write ? t.typeNumberOrWords(range!) : t.typeNumber(range!);
@@ -180,7 +177,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
     setTimeout(() => composed(then));
   };
   const submit = (): void => {
-    if (Date.now() - since.current < FRESH_MS) return;
+    if (!isMeant()) return anew();
     const field = box.current!;
     if (composing.current) return composed(submit);
     // whatever it was: with an empty box the way to stop comes in place of this one
@@ -189,7 +186,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
     const { files, to } = drafts.of(draftKey);
     if (!field.value.trim() && files.length === 0 && carried.length === 0) return;
     // an answer whose question is gone: said once, and then it is a message for whoever sends it again
-    if (to !== undefined) { drafts.write(draftKey, { text: field.value, files }); since.current = Date.now(); return setRefused(t.answerGone); }
+    if (to !== undefined) { drafts.write(draftKey, { text: field.value, files }); anew(); return setRefused(t.answerGone); }
     // the choice opens here in place of the program's own; a change that still goes on is no message either
     const part = model.program && files.length === 0 && /^\/(model|effort)$/i.exec(field.value.trim())?.[1]!.toLowerCase();
     if (part) {
@@ -320,8 +317,9 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
     attach(event.dataTransfer.files);
   };
 
-  const numbers = numberedPictures(draft.files.map(({ name }) => name)), replies = unsaid ? [] : settings.quickReplies ?? t.quickReplies, left = MOST - withComments(carried, draft.text).length;
-  const offers = empty && !asked && (suggestion || replies.length > 0);
+  useOffers();
+  const numbers = numberedPictures(draft.files.map(({ name }) => name)), replies = unsaid || !settings.showsReplies ? [] : settings.quickReplies ?? t.quickReplies, left = MOST - withComments(carried, draft.text).length;
+  const suggested = settings.suggests && suggestion, offers = empty && !asked && (suggested || replies.length > 0);
   const chips = "flex h-8.5 max-w-[80vw] flex-none items-center gap-1.5 truncate rounded-full border border-line bg-raised px-3 text-sm text-text hover:bg-hover touch:h-9";
   const round = "grid size-8 place-items-center rounded-full bg-primary text-on-primary";
   return (
@@ -336,7 +334,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
       {/* it is there before its words are, or nobody hears them */}
       <p className={unknown ? "absolute inset-x-3 bottom-full z-10 mb-1 rounded-xl border border-hair-strong bg-pop px-3 py-2 text-xs text-dim shadow-menu" : "sr-only"} role="status">{unknown && t.noCommand}</p>
       {offers && <div className="flex gap-2 overflow-x-auto px-1 pb-2 [scrollbar-width:none]">
-        {suggestion && <button type="button" {...use("composer_suggestion")} className={chips} onClick={() => put(suggestion)}><ChevronsRight size={14} className="flex-none text-accent" /><span className="truncate">{suggestion}</span></button>}
+        {suggested && <button type="button" {...use("composer_suggestion")} className={chips} onClick={() => put(suggested)}><ChevronsRight size={14} className="flex-none text-accent" /><span className="truncate">{suggested}</span></button>}
         {replies.map((text, i) => <button key={i} type="button" {...use("composer_quick_reply")} className={chips} onClick={() => chip(text)}>{text}</button>)}
       </div>}
       {many > 0 && old && <old.Left many={many} href={today(address, pane.id, "chat")} />}

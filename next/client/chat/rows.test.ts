@@ -2,7 +2,7 @@ import { expect, it } from "bun:test";
 import type { Entry } from "../../protocol/v1.ts";
 import type { Sent } from "../outbox.ts";
 import type { ChatView } from "./reader.ts";
-import { begunAt, found, isAbove, isMissing, MANY, rowsOf, shown, spent } from "./rows.ts";
+import { begunAt, found, hasEnded, isAbove, isMissing, MANY, rowsOf, shown, spent } from "./rows.ts";
 
 const entry = (id: string, at: number, more: object): Entry => ({ id, at, files: [], name: "Bash", summary: "", ok: true, detail: true, text: id, ...more }) as unknown as Entry;
 
@@ -102,6 +102,19 @@ const said = (id: string, text: string, at = 90): Entry => entry(id, at, { type:
 /** Which of them the chat still shows, while the agent works. */
 const left = (items: Sent[], entries: Entry[], more: Partial<ChatView> = {}, now = 101): string[] => shown(items, viewOf(entries, more), false, now).map(({ request }) => request);
 
+it("says at the last of the messages on their way how many they are, and so of those that wait for the agent", () => {
+  // what an agent carries out at once does not wait
+  const all = [sent("0", "/status", "one"), sent("1", "Fix it", "one"), sent("2", "And this", "one", { settled: 200 }), sent("3", "/config", "one", { opened: true }), sent("4", "And that", "one", { state: "refused" })];
+  const told = (waits: number | null, items = all): object[] => rowsOf([one], items, { thinking: false, resting: false, waits }).flatMap((row) => row.kind === "sent" && row.waits ? [{ [row.id]: row.waits }] : []);
+  expect(told(0)).toEqual([{ 2: { n: 2, since: 100 } }]);
+  // the first is what it is at
+  expect(told(1)).toEqual([{ 2: { n: 1, since: 200 } }]);
+  expect(told(1, all.slice(0, 2))).toEqual([]);
+  expect(told(null)).toEqual([]);
+  const going = [sent("5", "One", "one", { state: "sending", made: 300 }), sent("6", "Two", "one", { state: "sending", made: 400 })];
+  expect(told(0, [...all, ...going])).toEqual([{ 2: { n: 2, since: 100 } }, { 6: { n: 2, since: 300 } }]);
+});
+
 it("keeps a message in sight until the record has it, and never brings one back from before what is here", () => {
   // it works on, and may come to it yet
   expect(left([sent("1", "Fix it", "one")], [one])).toEqual(["1"]);
@@ -171,4 +184,15 @@ it("calls a message missing only where the record goes on without it, and keeps 
   expect([above("Fix it"), above("/compact"), above("Fix it", Array.from({ length: MANY }, (_, i) => entry(`e${i}`, 90, { type: "text" })))]).toEqual([0, 1, 1]);
   expect(isAbove({ ...gone, state: "missing" }, viewOf([three], { before: "9" }))).toBe(true);
   expect(shown([gone, { ...gone, request: "3", state: "missing" }], viewOf([one]), true, later).map(({ request }) => request)).toEqual(["1", "3"]);
+});
+
+it("knows from the record that a turn is over which the PC still tells as going on", () => {
+  const go = entry("go", 1_000, { type: "user" }), end = entry("end", 5_000, { type: "text", ends: true }), stop = entry("stop", 5_000, { type: "note", of: "stop" }), more = entry("more", 5_100, { type: "user" });
+  const over = (entries: Entry[], view: Partial<ChatView> = {}, items: Sent[] = []): boolean => hasEnded(viewOf(entries, view), items), said = { runs: { over: true } };
+  expect([over([go, end], said), over([go, entry("t", 5_000, { type: "text" })], said), over([go, stop]), over([go, stop, entry("files", 5_000, { type: "files" })])]).toEqual([true, true, true, true]);
+  // after its answer alone it may go on by itself, as with what a helper reports
+  expect([hasEnded(null, []), over([go, end]), over([go, end], { runs: { over: false } }), over([go, stop, more])]).toEqual([false, false, false, false]);
+  // something waits that it goes on with, or is being written; what a terminal shows says nothing of it
+  expect([over([go, end], said, [sent("1", "And this", "go")]), over([go, end], { ...said, waits: true }), over([go, end], { ...said, writing: entry("new", Infinity, { type: "text" }) as never }), over([go, end], { ...said, from: "screen" })]).toEqual([false, false, false, false]);
+  expect(over([go, end], said, [sent("1", "And this", "go", { state: "refused" }), sent("2", "And that", "go", { entry: "a that" })])).toBe(true);
 });
