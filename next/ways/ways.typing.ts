@@ -217,6 +217,19 @@ export const TYPING_WAYS: Ways = {
       await page.waitForTimeout(150);
       equal(lineOf(terminal.typed), "전환한글⏎");
 
+      // a second shortcut right behind the first does not take its place: the list is back, and Find is open
+      await field(page).focus();
+      await compose(GEUL);
+      await chord("KeyB");
+      await chord("KeyF");
+      await see(findBox);
+      await see(page.getByRole("button", { name: "Hide workspace list" }));
+      await page.keyboard.press("Escape");
+      await until(() => lineOf(terminal.typed) === "전환한글⏎글");
+      await field(page).focus();
+      await page.keyboard.press("Enter");
+      await until(() => lineOf(terminal.typed) === "전환한글⏎글⏎");
+
       // 4. Terminal -> Ctrl+Shift+K with IME commit arriving 15 ms after keydown/keyup (after focus would have moved if un-deferred)
       await field(page).focus();
       await compose(["ㅂ", "보", "봄"]);
@@ -225,8 +238,8 @@ export const TYPING_WAYS: Ways = {
       await see(searchBox);
       await page.waitForTimeout(150);
       equal(await searchBox.inputValue(), "");
-      await until(() => lineOf(terminal.typed) === "전환한글⏎봄");
-      equal(lineOf(terminal.typed), "전환한글⏎봄");
+      await until(() => lineOf(terminal.typed) === "전환한글⏎글⏎봄");
+      equal(lineOf(terminal.typed), "전환한글⏎글⏎봄");
       await page.keyboard.press("Escape");
 
       // 5. Terminal -> Ctrl+Shift+K with IME commit BEFORE the 229 key
@@ -236,8 +249,8 @@ export const TYPING_WAYS: Ways = {
       await see(searchBox);
       await page.waitForTimeout(150);
       equal(await searchBox.inputValue(), "");
-      await until(() => lineOf(terminal.typed) === "전환한글⏎봄별");
-      equal(lineOf(terminal.typed), "전환한글⏎봄별");
+      await until(() => lineOf(terminal.typed) === "전환한글⏎글⏎봄별");
+      equal(lineOf(terminal.typed), "전환한글⏎글⏎봄별");
       await page.keyboard.press("Escape");
 
       // 6. Terminal -> Ctrl+Shift+J (Switch to chat) with IME commit right behind the 229 key
@@ -248,8 +261,8 @@ export const TYPING_WAYS: Ways = {
       const composer = page.locator(".composer textarea");
       await see(composer);
       await page.waitForTimeout(150);
-      await until(() => lineOf(terminal.typed) === "전환한글⏎봄별긑");
-      equal(lineOf(terminal.typed), "전환한글⏎봄별긑");
+      await until(() => lineOf(terminal.typed) === "전환한글⏎글⏎봄별긑");
+      equal(lineOf(terminal.typed), "전환한글⏎글⏎봄별긑");
       equal(await composer.inputValue(), "");
 
       // 7. Chat message box -> Ctrl+Shift+K (commit right behind 229) and Ctrl+Shift+J (commit 15 ms behind 229)
@@ -267,7 +280,7 @@ export const TYPING_WAYS: Ways = {
       await chord("KeyJ", "하", 15);
       await page.waitForURL((url) => url.pathname === "/next/pane/pay/terminal");
       await page.waitForTimeout(150);
-      equal(lineOf(terminal.typed), "전환한글⏎봄별긑");
+      equal(lineOf(terminal.typed), "전환한글⏎글⏎봄별긑");
       await page.keyboard.press("Control+Shift+KeyJ");
       await page.waitForURL((url) => url.pathname === "/next/pane/pay");
       equal(await composer.inputValue(), "안녕하");

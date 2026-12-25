@@ -73,8 +73,8 @@ function isUnder({ target }: KeyboardEvent, key: Key): boolean {
 export const keyIn = (event: KeyboardEvent): Key | undefined => composes(event) && !(event.metaKey || event.ctrlKey) ? undefined : chords.get(pressed(event));
 
 const acts = new Map<Key, () => void>();
-/** The field whose input method holds an open syllable, and any shortcut waiting for its commit before moving focus. */
-let composing: EventTarget | null = null, waiting: (() => void) | undefined;
+/** The field whose input method holds an open syllable, and the shortcuts that wait for its commit before they move focus. */
+let composing: EventTarget | null = null, waiting: (() => void)[] = [];
 if (typeof window !== "undefined") {
   window.addEventListener("compositionstart", (event) => { composing = event.target; }, true);
   window.addEventListener("compositionend", () => { composing = null; }, true);
@@ -83,14 +83,11 @@ if (typeof window !== "undefined") {
 /** So long a 229 shortcut waits for the input method's own compositionend before acting anyway. */
 const COMPOSE_END_MS = 80;
 
-function afterComposition(run: () => void): void {
-  waiting?.();
+function afterComposition(): void {
   let timer = setTimeout(fire, COMPOSE_END_MS);
-  const stop = (): void => { waiting = undefined; clearTimeout(timer); window.removeEventListener("compositionend", ended); };
-  function fire(): void { stop(); run(); }
+  function fire(): void { clearTimeout(timer); window.removeEventListener("compositionend", ended); for (const run of waiting.splice(0)) run(); }
   // let the field's own compositionend and any deferred terminal commit finish before focus moves
   function ended(): void { window.removeEventListener("compositionend", ended); clearTimeout(timer); timer = setTimeout(fire, 0); }
-  waiting = stop;
   window.addEventListener("compositionend", ended);
 }
 
@@ -102,14 +99,17 @@ export function onKey(event: KeyboardEvent): void {
   event.preventDefault();
   event.stopPropagation();
   if (!act || event.repeat && !HELD.has(key)) return;
-  const run = (): void => {
+  const at = location.pathname, run = (): void => {
+    // what was meant for one pane is not done to the next, which the page may show since
+    if (location.pathname !== at) return;
     acts.get(key)?.();
     // one somebody chose for themselves
     if (isOwn(key)) used("own_shortcut");
   };
   // in Chrome an input method may commit its open syllable right behind a 229 shortcut: moving focus first would double it into the new field
-  if (event.isComposing || composing === event.target) afterComposition(run);
-  else { waiting?.(); run(); }
+  if (waiting.length) waiting.push(run);
+  else if (event.isComposing || composing === event.target) { waiting = [run]; afterComposition(); }
+  else run();
 }
 
 /** What `key` does while this is on the page, from the moment it is drawn; without `act` it does nothing. */
