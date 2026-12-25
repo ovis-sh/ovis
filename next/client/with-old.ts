@@ -1,7 +1,7 @@
 import { meant } from "../protocol/old-link.ts";
 import type { Drafts } from "./drafts.ts";
 import { inWords } from "./earlier.ts";
-import { go } from "./go.ts";
+import { go, isLeaving } from "./go.ts";
 import { isOpen, type Outbox, PASTED } from "./outbox.ts";
 import { linkTo, ownOf, paneOf, pcOf, type Pcs, toldBy, workspacesOf } from "./pcs.ts";
 import { recall, remember } from "./remember.ts";
@@ -31,6 +31,8 @@ export function follow(all: Pcs, opened: string, ws: string): void {
   const [, address = "", pane] = /^((?:\/pc\/[^/]+)?)\/pane\/([^/]+)/.exec(opened.slice(HOME.length)) ?? [];
   if (pane === undefined) return;
   const look = (): void => {
+    // what lay over the screen goes first, and then it is opened
+    if (screenAt(location.href) !== opened && isLeaving()) return addEventListener("popstate", look, { once: true });
     const pcs = all.views(), pc = pcs.find((one) => one.address === address);
     // an alert, say, of a PC with an older Ovis: only today's screens show its panes. Where that is the page's own, `leave` has more to do first
     if (pc?.connection === "update") { end(); if (pc !== ownOf(pcs) && screenAt(location.href) === opened) toEarlier(); return; }
@@ -43,11 +45,13 @@ export function follow(all: Pcs, opened: string, ws: string): void {
     const kept = paneOf(pc, id), moved = kept && (other === id || kept.own !== undefined) ? id : toldBy(pc, id);
     if ((moved ?? other) === id) return history.replaceState(history.state, "", opened);
     go(linkTo(pc, moved ?? other), true);
-    if (moved === undefined) tellClosed();
+    // the way there may be the one back, which takes a moment
+    if (moved !== undefined) return;
+    if (isLeaving()) addEventListener("popstate", tellClosed, { once: true }); else tellClosed();
   };
   // whoever has begun to write is where they want to be, also after a reload
   const stay = (): void => { end(); if (screenAt(location.href) === opened) history.replaceState(history.state, "", opened); };
-  const stop = all.subscribe(look), end = (): void => { stop(); for (const kind of ["input", "keydown"]) removeEventListener(kind, stay, true); };
+  const stop = all.subscribe(look), end = (): void => { stop(); removeEventListener("popstate", look); for (const kind of ["input", "keydown"]) removeEventListener(kind, stay, true); };
   for (const kind of ["input", "keydown"]) addEventListener(kind, stay, true);
   look();
 }
