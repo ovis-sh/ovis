@@ -2416,6 +2416,15 @@ export const WAYS: Ways = {
     // nothing of it stays on the page, and what is marked stays marked
     equal(await page.locator(".katex").count(), 2);
     ok((await page.evaluate("getSelection().toString()") as string).includes("The end."));
+    // from one message into the next: those out of sight are not laid out
+    await page.evaluate(`{ const all = document.querySelector("[role=log]"); getSelection().selectAllChildren(all); }`);
+    await page.keyboard.press("Control+c");
+    const both = await page.evaluate("globalThis.took") as string;
+    for (const line of ["Why?", "The area is $a^2$ here.", "$$E = mc^2$$", "The end."]) ok(both.includes(line), `${line} in ${JSON.stringify(both)}`);
+    // a formula alone keeps both its signs
+    await page.evaluate(`{ const maths = document.querySelector(".katex-display .katex-html"); getSelection().selectAllChildren(maths); }`);
+    await page.keyboard.press("Control+c");
+    equal(await page.evaluate("globalThis.took"), "$$E = mc^2$$");
   } },
 
   "a screenshot opens as a whole, can be kept, and a press beside it closes it": { async walk({ page, pc, open }) {
@@ -2441,7 +2450,7 @@ export const WAYS: Ways = {
   } },
 
   "on a phone the page an agent opened is in reach, and an address written as code is a link": { async walk({ page, pc, open }) {
-    pc.another("count", talk({ type: "user", text: "Where?" }, { type: "text", text: "At `https://example.com/a?b=c`, not at `https://…` or `npm test`." }));
+    pc.another("count", talk({ type: "user", text: "Where?" }, { type: "text", text: "At `https://example.com/a?b=c`, not at `https://…`, `https://example.com/v1/:id`, `https://example.com/$ID` or `npm test`." }));
     pc.change("count", { page: { url: "https://example.com/docs", at: Date.now() } });
     await open("/next/pane/count");
     const link = page.getByRole("link", { name: "example.com/docs", exact: true });

@@ -62,7 +62,7 @@ export function Picture({ src, label, children }: { src: string; label: string |
   );
 }
 
-const STEP = 1.5, EDGE = 16, PAN = 80;
+const STEP = 1.5, EDGE = 16, PAN = 80, TWICE_MS = 400;
 
 /**
  * Moved and made larger with two fingers or one, the mouse and its wheel, or the keys. It opens as a whole; with `at`, the
@@ -70,7 +70,7 @@ const STEP = 1.5, EDGE = 16, PAN = 80;
  */
 export function Viewer({ src, name, at, file, close }: { src: string; name: string; at?: Point; file?: string; close: (at: null) => void }) {
   const stage = useRef<HTMLDivElement>(null), image = useRef<HTMLImageElement>(null), fingers = useRef(new Map<number, Point>());
-  const [view, setView] = useState<View | null>(null), [told, setTold] = useState<string | null>(null), moved = useRef(false);
+  const [view, setView] = useState<View | null>(null), [told, setTold] = useState<string | null>(null), moved = useRef(false), [opened] = useState(Date.now);
   const keep = (): void => { setTold(files.downloading); void download!(file!).then((end) => setTold(end && files.downloaded[end])); };
   const fitted = useCallback((): View => {
     const { clientWidth: width, clientHeight: height } = stage.current!, { naturalWidth: w, naturalHeight: h } = image.current!, scale = Math.min((width - 2 * EDGE) / w, (height - 2 * EDGE) / h, 2);
@@ -123,7 +123,8 @@ export function Viewer({ src, name, at, file, close }: { src: string; name: stri
           <Dialog.Title className="sr-only">{name}</Dialog.Title>
           <div ref={stage} className="absolute inset-0 cursor-grab touch-none overflow-hidden select-none active:cursor-grabbing" onPointerMove={onPointerMove} onPointerUp={up} onPointerCancel={up}
             onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); if (!fingers.current.size) moved.current = false; fingers.current.set(event.pointerId, { x: event.clientX, y: event.clientY }); }}
-            onClick={({ clientX: x, clientY: y }) => { const { left, right, top, bottom } = image.current!.getBoundingClientRect(); if (view && !moved.current && (x < left || x > right || y < top || y > bottom)) close(null); }}
+            // the second press of two that opened it is not for what stands there now
+            onClick={({ clientX: x, clientY: y }) => { if (Date.now() - opened < TWICE_MS) return; const { left, right, top, bottom } = image.current!.getBoundingClientRect(); if (view && !moved.current && (x < left || x > right || y < top || y > bottom)) close(null); }}
             onDoubleClick={({ clientX: x, clientY: y }) => { if (view && view.scale > fitted().scale * 1.01) setView(fitted()); else zoom(2, { x, y }); }}
             onWheel={({ clientX: x, clientY: y, deltaY }) => zoom(Math.exp(-Math.max(-100, Math.min(100, deltaY)) / 300), { x, y })}>
             <img ref={image} src={src} alt={name} draggable={false} onLoad={begin} className="absolute top-0 left-0 max-w-none" style={view ? { width: image.current!.naturalWidth * view.scale, transform: `translate(${view.x}px, ${view.y}px)` } : { visibility: "hidden" }} />

@@ -1,7 +1,7 @@
 import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import type { Attached } from "../outbox.ts";
 import { isHeic, photo } from "../photo.ts";
-import { address } from "../way.ts";
+import { address, download } from "../way.ts";
 import { BoxAddress } from "./linked.tsx";
 import { Live } from "./markdown.tsx";
 import { more } from "./more-words.ts";
@@ -53,7 +53,7 @@ export function Shot({ url, label, look, room = "", sign, early, children }: { u
       onClick={() => setLarge(true)}>
       {src && <img loading={first ? "eager" : "lazy"} decoding={first ? "sync" : "auto"} src={src} alt="" draggable={false} className={look} onError={() => { if (here) setOver(true); else setBroken(url); }} />}{sign}
     </button>
-    {large && src && <Viewer src={src} name={label || more.picture} {...!url.startsWith("blob:") && { file: url }} close={() => setLarge(false)} />}
+    {large && src && <Viewer src={src} name={label || more.picture} {...!(download ? isHere(url) : url.startsWith("blob:")) && { file: url }} close={() => setLarge(false)} />}
   </>;
 }
 

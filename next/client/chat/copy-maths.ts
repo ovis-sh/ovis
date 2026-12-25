@@ -5,7 +5,7 @@
 document.addEventListener("copy", (event) => {
   const selection = getSelection(), marked = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0).cloneRange() : null;
   if (!marked || !event.clipboardData || event.defaultPrevented) return;
-  const formula = (at: Node): Element | null => (at instanceof Element ? at : at.parentElement)?.closest(".katex") ?? null;
+  const formula = (at: Node): Element | null => { const one = (at instanceof Element ? at : at.parentElement)?.closest(".katex"); return one?.closest(".katex-display") ?? one ?? null; };
   // half a formula is none
   const [first, last] = [formula(marked.startContainer), formula(marked.endContainer)];
   if (first) marked.setStartBefore(first);
@@ -19,10 +19,15 @@ document.addEventListener("copy", (event) => {
   }
   // only what is laid out has lines. It stands where it was, for its look, and nobody sees it
   copied.style.cssText = "position:fixed;top:0;left:-300vw;width:200vw";
+  // a message out of sight is not laid out, and has no words then
+  for (const row of copied.querySelectorAll<HTMLElement>(".row, .part")) row.style.contentVisibility = "visible";
   (inside.closest(".says, article") ?? document.body).append(copied);
   try {
     for (const one of copied.querySelectorAll("*")) { const { userSelect, webkitUserSelect } = getComputedStyle(one); if ((userSelect || webkitUserSelect) === "none") one.remove(); }
-    event.clipboardData.setData("text/plain", copied.innerText.trim());
+    const text = copied.innerText.trim();
+    // the browser's own copy is better than none
+    if (!text) return;
+    event.clipboardData.setData("text/plain", text);
     event.clipboardData.setData("text/html", copied.innerHTML);
     event.preventDefault();
   } finally { copied.remove(); }
