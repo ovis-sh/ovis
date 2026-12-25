@@ -370,12 +370,14 @@ export const isSaid = (entry: Entry): entry is Extract<Entry, { type: "user" | "
 /**
  * What a program runs: the model by the name it takes itself and as a person reads it, and how hard it thinks, null where
  * nothing says so. `context`: how many tokens the conversation takes of the `window` there is for it, null where
- * that is not known now. `plans`: it is in plan mode, where it changes nothing. What is left out is not known or, after
- * `after`, as it was.
+ * that is not known now. `plans`: it is in plan mode, where it changes nothing. `over`: its record says that its turn has
+ * ended, which its status tells a little later; only of a program that writes down where each one begins and ends. What is
+ * left out is not known or, after `after`, as it was.
  */
 export const Runs = z.object({
   model: z.optional(z.object({ id: z.string(), name: z.string() })), effort: z.optional(z.nullable(z.string())),
   context: z.optional(z.nullable(z.object({ used: z.number(), window: z.number() }))), plans: z.optional(z.boolean()),
+  over: z.optional(z.boolean()),
 });
 export type Runs = z.infer<typeof Runs>;
 

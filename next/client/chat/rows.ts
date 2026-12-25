@@ -94,6 +94,18 @@ export const lastTold = (entries: readonly Entry[]): Entry | undefined => entrie
 /** Whether nothing is to be done after it: an answer, a stop, an error, or what a command of the person's own printed. */
 export const isEnd = (last: Entry | undefined): boolean => last !== undefined && (last.type === "note" && last.of === "output" || (isDone(last) && isOver(last)));
 
+/**
+ * Whether the record says that the turn is over: somebody stopped it, or its program wrote that it is. An answer alone does
+ * not, as an agent may go on by itself after it. Nor is it over where a message waits that it takes up at once.
+ */
+export function hasEnded(view: ChatView | null, sent: readonly Sent[]): boolean {
+  if (view?.from !== "record" || view.writing || view.waits) return false;
+  const last = lastTold(view.entries);
+  if (!view.runs?.over && !(last?.type === "note" && last.of === "stop")) return false;
+  const has = found(sent, view);
+  return !sent.some(({ request, what, state, entry, opened }) => what.kind === "message" && state === "delivered" && !opened && entry === undefined && !has.has(request));
+}
+
 /** What its program notes beside a turn, as what was done while nobody looked. */
 export const isAside = (entry: Entry): boolean => entry.type === "note" && !entry.failed && (entry.of === undefined || entry.of === "summary");
 /** Whether the agent did or said it, or was kept from it. */

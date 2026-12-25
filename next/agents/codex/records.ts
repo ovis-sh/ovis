@@ -93,6 +93,7 @@ const ASIDE = "request_user_input_async";
 const editedBy = (changes: Record<string, Json>): Told[] => [{ type: "edited", edits: Object.entries(changes).flatMap(([path, { type, move_path, unified_diff: patch, content: all }]) => patched(type, path, move_path, { patch, all })) }];
 
 const planning = (mode: unknown): Told[] => typeof mode === "string" ? [{ type: "runs", runs: { plans: mode === "plan" } }] : [];
+const turnIs = (over: boolean): Told => ({ type: "runs", runs: { over } });
 
 /** Which of its memories an answer used is for itself, and its own screen leaves that out; in code it is somebody's word. */
 const MEMORIES = /(`+)[^]*?\1(?!`)|<oai-mem-citation>[^]*?(?:<\/oai-mem-citation>|$)/g;
@@ -115,10 +116,11 @@ function tell(line: Json): Told[] {
       const { objective, status }: Json = payload["goal"] ?? {};
       return !payload["turnId"] && status === "active" && Buffer.byteLength(JSON.stringify(objective)) > GOAL_BYTES ? [{ type: "user", at, text: `/goal ${objective}`, files: [] }] : [];
     }
-    case "task_started": return planning(payload["collaboration_mode_kind"]);
+    // a goal, for one, begins a turn without a word of anybody
+    case "task_started": return [...planning(payload["collaboration_mode_kind"]), turnIs(false)];
     case "thread_settings_applied": return planning(payload["thread_settings"]?.collaboration_mode?.mode);
-    case "turn_aborted": return [...note(payload["reason"] === "interrupted" ? "Conversation interrupted" : null).map((told) => ({ ...told, of: "stop" as const })), { type: "over" }];
-    case "task_complete": return [...note(payload["error"]?.message).map((told) => ({ ...told, failed: true as const })), { type: "over" }];
+    case "turn_aborted": return [...note(payload["reason"] === "interrupted" ? "Conversation interrupted" : null).map((told) => ({ ...told, of: "stop" as const })), { type: "over" }, turnIs(true)];
+    case "task_complete": return [...note(payload["error"]?.message).map((told) => ({ ...told, failed: true as const })), { type: "over" }, turnIs(true)];
     case "reasoning": return text("thinking", textOf(payload["summary"]));
     case "message": return payload["role"] === "user" ? said(payload["content"], at, payload["internal_chat_message_metadata_passthrough"]?.content_item_kinds)
       : payload["role"] === "assistant" ? text(payload["channel"] === "analysis" ? "thinking" : "text", withoutMemories(textOf(payload["content"])), payload["phase"] === "commentary").map((told) => payload["phase"] === "final_answer" ? { ...told, ends: true as const } : told) : [];
