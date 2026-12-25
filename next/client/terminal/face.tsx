@@ -12,6 +12,7 @@ import { cameAlone } from "../go.ts";
 import { press, useKey, written } from "../keys.ts";
 import { type Attached, openedIn, uuid } from "../outbox.ts";
 import { isOn, linkTo, pcOf } from "../pcs.ts";
+import { isHeic } from "../photo.ts";
 import { handOver, leave, typesAhead } from "../typed-ahead.ts";
 import { oldName } from "../remember.ts";
 import type { FaceProps } from "../screens/pane.tsx";
@@ -286,7 +287,7 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
   const upload = async (files: readonly File[], there = to): Promise<void> => {
     if (files.length === 0 || !box) return;
     if (shown.question !== null) return box.note(t.asksSecret);
-    const { fit, large } = fitting(files), tell = (trouble = ""): void => box.note([trouble, large && t.tooLarge(large)].filter(Boolean).join(" · ") || null);
+    const { fit, large } = fitting(files), tell = (trouble = "", same = ""): void => box.note([trouble, large && t.tooLarge(large), same && t.unchanged(same)].filter(Boolean).join(" · ") || null);
     if (fit.length === 0) return tell();
     box.note(t.uploading, true);
     const all = fit.map((file): Attached => ({ name: file.name, file })), id = uuid();
@@ -303,7 +304,7 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
     }
     // a line break in it would be an Enter
     if (!done || all.some(({ path }) => CONTROL.test(path!))) return tell(t.notUploaded);
-    tell();
+    tell("", all.filter(({ file, path }) => isHeic(file) && !path!.endsWith(".jpg")).map(({ name }) => name).join(", "));
     put.current(`${all.map(({ path }) => `'${path!.replaceAll("'", "'\\''")}'`).join(" ")} `, there);
   };
   const paste = async (): Promise<void> => {

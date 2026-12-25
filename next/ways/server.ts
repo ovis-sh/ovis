@@ -50,6 +50,8 @@ export class ScriptedPc {
   readonly pictures = new Map<string, string>();
   /** A save is answered only after this. */
   saving: Promise<void> = Promise.resolve();
+  /** What is in a file goes out no sooner than this. */
+  reading: Promise<void> = Promise.resolve();
   /** The same for a new file or folder, and how many were asked for. */
   making: Promise<void> = Promise.resolve();
   /** Folders in which it makes nothing. */
@@ -117,6 +119,8 @@ export class ScriptedPc {
   requests = false;
   /** Loses the next so many: the answer to one that types or opens something, after it was carried out, or the word that a pane was looked at. */
   loseNext = 0;
+  /** So many stops end nothing. */
+  goesOn = 0;
   /** Before every answer, and before another PC says what it has. */
   delayMs = 0;
   /** What the next answer or message comes to instead of being taken. */
@@ -415,6 +419,7 @@ export class ScriptedPc {
       await this.saving;
       return new Response(null, { status: 204, headers: { etag: tag(this.files.get(path)!) } });
     }
+    await this.reading;
     const part = Number(/^bytes=0-(\d+)$/.exec(request.headers.get("range") ?? "")?.[1] ?? NaN) + 1, long = text.length > 8 * 1024 * 1024;
     if (long && !part) return none(413, "too_large");
     return send({ "content-type": path.endsWith(".svg") ? "image/svg+xml" : "text/plain; charset=utf-8", etag: tag(text), allow: long ? "GET" : "GET, PUT", ...long && { "content-range": `bytes 0-${part - 1}/${text.length}` } }, long ? text.slice(0, part) : text, long ? 206 : 200);
@@ -481,6 +486,7 @@ export class ScriptedPc {
       this.change(pane, { chat: `${this.#conversation.get(pane) ?? 0}.runs.${Math.random()}` });
     } else {
       this.typed.push(`${pane} stops`);
+      if (this.goesOn > 0) { this.goesOn -= 1; return { request, result: "unclear" }; }
       this.change(pane, { status: "idle" });
       if (this.back.length > 0) {
         this.#put = { stop: request, line: this.back.map(({ text }) => text).join(" ") };
