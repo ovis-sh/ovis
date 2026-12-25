@@ -222,9 +222,11 @@ export const TERMINAL_WAYS: Ways = {
       await goes("Chat");
       await gone(face(page));
       await meanwhile();
+      const { opened } = terminal;
       terminal.misses = true;
       await goes("Terminal");
-      await see(page.getByText("Opening the terminal…"));
+      await until(() => terminal.opened > opened);
+      await Bun.sleep(300);
       ok(!(await face(page).textContent())!.includes("here it is"));
       terminal.misses = false;
       terminal.cut();
