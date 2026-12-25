@@ -110,7 +110,7 @@ it("blocks shared setting edits on watch-only PCs without sending PUT", async ()
   expect(calls.some((c) => c.startsWith("PUT"))).toBe(false);
 });
 
-it("changedReading() emits only allowlisted names and fixed words, never personal text", () => {
+it("changedReading() emits only allowlisted names and fixed words, never personal text", async () => {
   settingsMod.set("theme", "light");
   settingsMod.set("darkTheme", "amber");
   settingsMod.set("quickReplies", ["my secret api key"]);
