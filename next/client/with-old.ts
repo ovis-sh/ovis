@@ -3,9 +3,27 @@ import type { Drafts } from "./drafts.ts";
 import { inWords } from "./earlier.ts";
 import { go } from "./go.ts";
 import { isOpen, type Outbox, PASTED } from "./outbox.ts";
-import { linkTo, ownOf, pcOf, type Pcs, workspacesOf } from "./pcs.ts";
+import { linkTo, ownOf, pcOf, type Pcs, toldBy, workspacesOf } from "./pcs.ts";
 import { recall, remember } from "./remember.ts";
+import { say } from "./spoken.tsx";
 import { HOME, screenAt, today, visit } from "./way.ts";
+import { language } from "./words.ts";
+
+const CLOSED = { en: "The terminal of this link is closed. This is another one of its workspace.", ko: "이 링크의 터미널은 닫혔어요. 같은 워크스페이스의 다른 터미널이에요." }[language];
+/** So long it stays, or until somebody presses it. */
+const CLOSED_MS = 8_000;
+/** Whoever writes next should know that it is not the one they came for. */
+function tellClosed(): void {
+  const line = document.createElement("button");
+  line.type = "button";
+  line.className = "note fixed inset-x-3 top-[calc(4rem+var(--top))] z-10 mx-auto w-fit max-w-85 rounded-2xl bg-bg px-4 py-2.5 text-left text-sm text-text";
+  line.textContent = CLOSED;
+  const end = (): void => { line.remove(); };
+  line.addEventListener("click", end);
+  setTimeout(end, CLOSED_MS);
+  document.body.append(line);
+  say(CLOSED);
+}
 
 /** Looks, once the PC's list is there, whether `opened`, the pane the page was opened at, is the one that its link meant, and goes to that one, in today's screens where these cannot show it. */
 export function follow(all: Pcs, opened: string, ws: string): void {
@@ -20,7 +38,11 @@ export function follow(all: Pcs, opened: string, ws: string): void {
     end();
     if (screenAt(location.href) !== opened) return;
     const id = decodeURIComponent(pane), other = meant(workspacesOf(pc), id, ws);
-    if (other === id) history.replaceState(history.state, "", opened); else go(linkTo(pc, other), true);
+    if (other === id) return history.replaceState(history.state, "", opened);
+    // it may only have gone to another workspace
+    const moved = toldBy(pc, id);
+    go(linkTo(pc, moved ?? other), true);
+    if (moved === undefined) tellClosed();
   };
   // whoever has begun to write is where they want to be, also after a reload
   const stay = (): void => { end(); if (screenAt(location.href) === opened) history.replaceState(history.state, "", opened); };
