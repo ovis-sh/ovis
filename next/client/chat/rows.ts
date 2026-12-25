@@ -10,7 +10,7 @@ export type Row =
   | { kind: "foot"; id: string; of: string; text: string; at: number | null }
   | SentRow;
 /** `took`: how long it was from what stands before it until what stands after it; null while it goes on, and where nobody can tell. `turn`, with the last of a turn that took much longer: how long all of that did. */
-type WorkRow = { kind: "work"; id: string; of: string; entries: Extract<Entry, { type: "tool" | "thinking" }>[]; took: number | null; turn?: number };
+export type WorkRow = { kind: "work"; id: string; of: string; entries: Extract<Entry, { type: "tool" | "thinking" }>[]; took: number | null; turn?: number };
 /** `waits`, at the last of the messages that are on their way, and of those that wait for the agent, which is at something else: how many they are, and since when. */
 type SentRow = { kind: "sent"; id: string; sent: Sent; waits?: { n: number; since: number } };
 
@@ -146,7 +146,7 @@ function asking(since?: number): (entry: Entry | null, how: How) => number {
     return waited;
   };
 }
-const isAsk = (entry: Entry): boolean => entry.type === "tool" && kindOf(entry.name) === "ask";
+export const isAsk = (entry: Entry): boolean => entry.type === "tool" && kindOf(entry.name) === "ask";
 
 /** The last of them that tells how the agent stands: not what its program notes beside it, nor what changed, which is told after its last words. */
 export const lastTold = (entries: readonly Entry[]): Entry | undefined => entries.findLast((entry) => entry.type !== "files" && !isAside(entry));

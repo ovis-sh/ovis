@@ -1,6 +1,6 @@
 import type { Entry } from "../../protocol/v1.ts";
 import { isTrouble } from "../outbox.ts";
-import { isPersons, type Row } from "./rows.ts";
+import { isAsk, isPersons, type Row, type WorkRow } from "./rows.ts";
 
 type Tool = Extract<Entry, { type: "tool" }>;
 
@@ -14,8 +14,14 @@ export const isIn = (row: Row | TurnRow, id: string): boolean => row.kind === "w
 /** The ids of all that a line stands for. */
 export const idsOf = ({ way }: Pick<TurnRow, "way">): string[] => way.flatMap((row) => row.kind === "work" ? row.entries.map(({ id }) => id) : row.id);
 
-/** The calls of tools in it. */
-export const toolsOf = (way: readonly Row[]): Tool[] => way.flatMap((row) => row.kind === "work" ? row.entries.filter((entry): entry is Tool => entry.type === "tool") : []);
+/** The calls of tools in it, but for questions: those stay in sight. */
+export const toolsOf = (way: readonly Row[]): Tool[] => way.flatMap((row) => row.kind === "work" ? row.entries.filter((entry): entry is Tool => entry.type === "tool" && !isAsk(entry)) : []);
+/** What it asked somebody there, each in a row of its own. Where that was answered from here the `next` row tells it. */
+function asksOf(row: Row, next: Row | undefined): Row[] {
+  const asks = row.kind === "work" ? row.entries.filter(isAsk) : [];
+  if (next?.kind === "sent") asks.pop();
+  return asks.map((ask) => ({ kind: "work", id: ask.id, of: (row as WorkRow).of, entries: [ask], took: null }));
+}
 
 /** Whether somebody's word stands there, or one from outside with which a turn begins: the agent answers that by itself. */
 const isWord = (row: Row): boolean => row.kind === "sent" ? row.sent.what.kind === "message" : row.kind === "entry" && (row.begins === true || isPersons(row.entry));
@@ -50,9 +56,9 @@ function folded(part: readonly Row[], isOpen: (entry: string) => boolean, isWhol
   const ids = idsOf({ way });
   if (ids.some(isWhole)) return part.map((row) => ({ row }));
   const id = `turn:${ids.at(-1)!}`, open = ids.some(isOpen), turn: TurnRow = { kind: "turn", id, way, took: said.after, open }, on = new Set(way), { text } = said.entry;
-  return part.flatMap((row): Line[] => {
+  return part.flatMap((row, i): Line[] => {
     // what is copied is what one sees
-    const own: Line[] = on.has(row) ? open ? [{ row, within: id }] : [] : [{ row: row.kind === "foot" && !open ? { ...row, text } : row }];
+    const own: Line[] = !on.has(row) ? [{ row: row.kind === "foot" && !open ? { ...row, text } : row }] : open ? [{ row, within: id }] : asksOf(row, part[i + 1]).map((row) => ({ row }));
     return row === way[0] ? [{ row: turn }, ...own] : own;
   });
 }
@@ -62,8 +68,15 @@ const turnOf = (row: Row | undefined): string | undefined => row === undefined |
 /** The first row of the turn that this one stands in; -1 where it is in none. */
 export const beginOf = (rows: readonly Row[], at: number): number => { const turn = turnOf(rows[at]); return turn === undefined ? -1 : rows.findIndex((row) => turnOf(row) === turn); };
 
-/** `from`: from the turn on that this entry is in nothing is folded, as somebody saw that at work; null where all is. `newest`: the turn, or the message from here, that was the last one when that was told. */
-export interface Watched { from: string | null; newest: string | undefined }
+/** What somebody saw at work, as of the last time that it was told. */
+export interface Watched {
+  /** From the turn on that this entry is in nothing is folded; null where all is. */
+  from: string | null;
+  /** The first that was here of the last turn, or the last message from here where the record had not that yet (`isSent`). */
+  newest: string | undefined; isSent: boolean;
+  /** The last entry there was when the agent rested. */
+  rest: string | undefined;
+}
 
 /**
  * Nothing is folded under somebody's eyes. A turn that they see at work stays as it is until somebody says the next thing. Where
@@ -71,14 +84,17 @@ export interface Watched { from: string | null; newest: string | undefined }
  * chat all of it does. `at` finds the row that an entry is in.
  */
 export function watched(rows: readonly Row[], had: Watched | null, isAtWork: boolean, follows: boolean, at: (entry: string) => number): Watched {
-  const tail = rows.at(-1), last = rows.findLastIndex(({ kind }) => kind !== "sent"), first = beginOf(rows, last), word = rows[first];
-  const sent = tail?.kind === "sent" && tail.sent.what.kind === "message" && !isTrouble(tail.sent) ? tail.id : undefined, newest = sent ?? turnOf(word);
+  const tail = rows.at(-1), first = beginOf(rows, rows.findLastIndex(({ kind }) => kind !== "sent")), word = rows[first], end = rows.findLast((row) => row.kind === "entry" || row.kind === "work"), last = end?.kind === "work" ? end.entries.at(-1)!.id : end?.id;
+  const isSent = tail?.kind === "sent" && tail.sent.what.kind === "message" && !isTrouble(tail.sent), newest = isSent ? tail.id : word?.id, was = had?.newest === undefined ? -1 : at(had.newest);
+  // a turn whose beginning comes in from further up is the same one, and a message from here that is in the record now may belong to the one that is there
+  const isNew = had !== null && (isSent ? newest !== had.newest : was >= 0 && (had.isSent ? was === first : beginOf(rows, was) !== first));
   let from = had?.from ?? null;
-  if (from !== null && follows && newest !== had!.newest) {
-    if (sent !== undefined || (word?.kind === "entry" && isPersons(word.entry))) from = null; else {
+  if (from !== null && follows && isNew) {
+    if (isSent || (word?.kind === "entry" && isPersons(word.entry))) from = null; else {
       const before = beginOf(rows, rows.findLastIndex(({ kind }, i) => i < first && kind !== "sent"));
       if (before >= 0 && at(from) < before) from = rows[before]!.id;
     }
   }
-  return { from: from ?? (isAtWork ? word?.id ?? null : null), newest };
+  // where nothing came since it had answered, what it is at is not here yet
+  return { from: from ?? (isAtWork && (last !== had?.rest || isWord(end!)) ? word?.id ?? null : null), newest, isSent, rest: isAtWork ? had?.rest : last };
 }

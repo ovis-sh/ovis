@@ -39,6 +39,14 @@ it("keeps what somebody said or decided in sight, and what the turn ended with",
   // a card that somebody answered
   const answer = { request: "yes", made: 3, state: "delivered", what: { kind: "answer", question: { id: "q", asked: 3 } } } as unknown as Sent;
   expect(folded([user("go", 1), tool("t1", 2), tool("t2", 4), text("Done.", 5)], { sent: [answer] })).toEqual(["go", "(t1 t2)", "yes", "Done.", "= Done."]);
+  // what it asked and was answered elsewhere, also where that was two things; a question is no step, so one beside it stands there itself
+  const ask = (id: string, at: number): Entry => tool(id, at, { name: "AskUserQuestion" }), asked = [user("go", 1), tool("t1", 2), ask("which", 3), tool("t2", 4), ask("how", 5), ask("when", 6), text("Done.", 7)];
+  expect(folded(asked)).toEqual(["go", "(t1 which t2 how when)", "which", "how", "when", "Done.", "= Done."]);
+  expect(folded(asked, {}, (one) => one === "which")).toEqual(["go", "(t1 which t2 how when)", "> t1", "Done.", "= Done."]);
+  expect(folded(asked, { sent: [answer] })).toEqual(["go", "(t1 which t2 how when)", "yes", "how", "when", "Done.", "= Done."]);
+  expect(folded([user("go", 1), text("I look.", 2), tool("t1", 3), ask("which", 4), text("Done.", 5)])).toEqual(["go", "(I look. t1 which)", "which", "Done.", "= Done."]);
+  expect(folded([user("go", 1), tool("t1", 2), ask("which", 3), text("Done.", 5)])).toEqual(["go", "t1", "Done.", "= Done."]);
+  expect(toolsOf(rows(asked)).map(({ id }) => id)).toEqual(["t1", "t2"]);
   // a request that failed and that it got over, and one that it did not; a limit; what changed
   const failed = { failed: true }, limit = { failed: true, limit: { opens: null } };
   expect(folded([user("go", 1), tool("t1", 2), note("lost", 3, failed), tool("t2", 4), text("Done.", 5), entry("changed", 6, "files")])).toEqual(["go", "(t1 lost t2)", "Done.", "changed", "= Done."]);
@@ -79,6 +87,10 @@ it("folds nothing that somebody saw at work, until they say the next thing", () 
   // over when it is opened, all of it is folded; seen at work it stays, from the message on that is folded
   expect(seen([done], [next, work])).toEqual([null, "And?"]);
   expect(seen([at, work], [done], [done, { sent: [said] }], [next], [next, work], [more])).toEqual(["go", "go", null, null, "And?", "And?"]);
+  // a message is the next thing before the record has it, and the agent may be at it by then
+  expect(seen([at, work], [done], [done, { sent: [said] }], [done, { ...work, sent: [said] }], [next, work])).toEqual(["go", "go", null, null, "And?"]);
+  // sent while the agent works, it is that once it is its turn
+  expect(seen([at, work], [at, { ...work, sent: [said] }], [done, { sent: [said] }], [next, work], [more])).toEqual(["go", "go", "go", "And?", "And?"]);
   // one that never got there is no word
   expect(seen([at, work], [done], [done, { sent: [{ ...said, state: "refused" }] }])).toEqual(["go", "go", "go"]);
   // whoever reads further up keeps all of it, and once they are at the end again until the next word
@@ -93,4 +105,5 @@ it("keeps the turn before one that an agent began by itself, and finds what was 
   expect(seen([one], [two], [three, work])).toEqual([null, null, "t4"]);
   // it began further up, and what is seen of it first is no beginning any more then
   expect(seen([one.slice(2, 3), work], [one.slice(1), work], [one, work], [two])).toEqual(["t2", "t2", "t2", "t2"]);
+  expect(seen([one.slice(2, 3), work], [one.slice(1)], [one], [[...one, user("Fine.", 5)]])).toEqual(["t2", "t2", "t2", null]);
 });

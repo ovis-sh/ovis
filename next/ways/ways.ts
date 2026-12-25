@@ -2417,7 +2417,7 @@ export const WAYS: Ways = {
 
   "a folded line counts files and not calls, and tells how long just that took; a single step stands there itself": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    pc.change("pay", { status: "idle" });
+    pc.change("pay", { status: "working", since: Date.now() - 3_600_000 });
     const step = (name: string, summary = name, ok = true): { type: "tool"; name: string; summary: string; ok: boolean } => ({ type: "tool", name, summary, ok });
     // a minute lies between each of them and the next
     pc.another("pay", talk({ type: "user", text: "Fix it" }, step("Read", "/home/me/shop/src/a.ts"), step("Read", "src/a.ts"), step("Read", "src/b.ts"), step("Edit", "src/a.ts"), step("Edit", "src/a.ts"), step("Grep", "total"), step("Bash", "bun test"), { type: "text", text: "Found it." },
@@ -2426,6 +2426,9 @@ export const WAYS: Ways = {
     await open();
     const lines = page.locator(".work > button");
     await until(async () => await lines.count() === 3);
+    // a turn that somebody saw at work is not folded at its end
+    pc.change("pay", { status: "idle" });
+    await until(async () => (await lines.last().textContent())!.endsWith("in all)"));
     deepEqual(await lines.allTextContents(), ["1 file edited, 2 read · 1 search · 1 command · 8m", "2 files edited · Updated the plan · brave ×2 · Skill · 6m", "Ran bun run build· failed · 2m (16m in all)"]);
     await lines.nth(1).tap();
     deepEqual(await page.locator(".work li").allTextContents(), ["brave: navigate_page http://localhost:3000", "brave: click", "Edited src/b.ts, src/c.ts", "Skill review", "Updated the plan"]);
@@ -2463,6 +2466,159 @@ export const WAYS: Ways = {
     pc.say("pay", { type: "tool", id: "next", at: Date.now(), name: "Edit", summary: "/home/me/shop/src/a.ts", ok: true, detail: true });
     await until(async () => await line.textContent() === "Needs you · 1 file edited · 1 command");
     ok(await answer.isVisible());
+  } },
+
+  "what led to the last words of a turn is one line once it is over, and a press brings all of it back in its order": { size: { width: 1100, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    const step = (name: string, summary: string, ok = true) => ({ type: "tool" as const, name, summary, ok }), a = "/home/me/shop/src/a.ts";
+    pc.another("pay", talk({ type: "user", text: "Fix it" }, { type: "text", text: "I look first." }, step("Read", a), step("Edit", a), { type: "note", text: "Overloaded", failed: true }, { type: "text", text: "Found it." }, step("Bash", "bun test", false), step("Bash", "bun run fix"), { type: "text", text: "It is done." },
+      { type: "files", changed: [a] }, { type: "user", text: "And the docs?" }, step("Bash", "bun run docs"), { type: "text", text: "They are fine." }));
+    await page.addInitScript("Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { globalThis.taken = text; } } })");
+    await open();
+    const log = page.getByRole("log"), line = log.getByRole("button", { name: /^Worked/ }), steps = log.locator("[data-within] li");
+    const ids = (): Promise<(string | null)[]> => log.locator(".row:not(.ends)").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-id"))), folded = ["e0", "turn:e7", "e8", "e9", "e10", "e11", "e12"];
+    const copy = log.locator("[data-id='foot:e1']").getByRole("button", { name: "Copy as markdown" }), copies = async (words: string): Promise<void> => { await show(copy); await copy.click(); await until(async () => await page.evaluate("globalThis.taken") === words); };
+    await see(line);
+    // what went wrong on the way counts, also a request that it got over; and a single step stands there itself
+    deepEqual([await line.allTextContents(), await ids()], [["Worked 8m · 1 file edited, 1 read · 2 commands · 2 failed"], folded]);
+    for (const words of ["I look first.", "Overloaded", "Found it."]) equal(await log.getByText(words).filter({ visible: true }).count(), 0);
+    await log.getByText("It is done.").tap();
+    await copies("It is done.");
+    await line.tap();
+    await until(async () => (await ids()).join() === ["e0", "turn:e7", "e1", "e2", "e4", "e5", "e6", "e8", ...folded.slice(3)].join());
+    for (const words of ["I look first.", "Overloaded", "Found it."]) await see(log.getByText(words));
+    deepEqual([await steps.count(), (await steps.last().textContent())!], [4, "Ran bun run fix"]);
+    await copies("I look first.\n\nFound it.\n\nIt is done.");
+    await line.tap();
+    await until(async () => (await ids()).join() === folded.join());
+  } },
+
+  "a turn that one saw at work stays as it is at its end, and is one line from the next word on, but for one in which they opened something": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", since: Date.now() - 600_000 });
+    const step = (name: string, summary: string) => ({ type: "tool" as const, name, summary, ok: true });
+    pc.another("pay", talk({ type: "user", text: "Fix it" }, { type: "text", text: "I look first.", update: true }, step("Read", "src/a.ts"), step("Edit", "src/a.ts"), step("Bash", "bun test")));
+    await open();
+    const log = page.getByRole("log"), line = log.getByRole("button", { name: /^Worked/ }), first = log.getByText("I look first.");
+    await see(first);
+    const ends = async (id: string, text: string): Promise<void> => { pc.say("pay", { type: "text", id, at: Date.now(), text, ends: true }); pc.change("pay", { status: "idle" }); await see(log.getByText(text)); };
+    await ends("done", "It is done.");
+    await Bun.sleep(800);
+    deepEqual([await line.count(), await first.isVisible()], [0, true]);
+    // what one reads last stands right above what one says next
+    await write(page, "And the docs?");
+    await see(line);
+    await until(async () => !await first.isVisible());
+    ok(await inView(log.getByText("It is done.")));
+    pc.say("pay", { type: "user", id: "next", at: Date.now(), text: "And the docs?", files: [] });
+    pc.change("pay", { status: "working", since: Date.now() });
+    for (const [i, name] of ["Read", "Edit"].entries()) pc.say("pay", { type: "tool", id: `docs${i}`, at: Date.now(), name, summary: "docs/a.md", ok: true, detail: true });
+    const work = log.locator(".work:not([data-turn]) > button").last();
+    await until(async () => await work.textContent().then((text) => text!.includes("1 file edited")));
+    await work.tap();
+    await until(async () => await log.locator(".work li").count() === 2);
+    await ends("written", "They are written.");
+    await write(page, "Thanks");
+    await see(log.getByText("Thanks"));
+    await Bun.sleep(800);
+    deepEqual([await line.count(), await log.locator(".work li").count()], [1, 2]);
+  } },
+
+  "nothing folds or moves for whoever reads further up, whatever is said meanwhile": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", since: Date.now() - 3_600_000 });
+    pc.another("pay", talk({ type: "user", text: "Fix it" }, ...Array.from({ length: 40 }, (_, i) => i % 2 ? { type: "tool" as const, name: "Bash", summary: `bun test ${i}`, ok: true } : { type: "text" as const, text: `Step ${i}. ${"More words of it. ".repeat(i % 7)}`, update: true as const })));
+    await open();
+    const log = page.getByRole("log"), line = log.getByRole("button", { name: /^Worked/ }), at = log.getByText("Step 8.");
+    await see(log.getByText("Step 38."));
+    await show(at);
+    const before = await rest(at);
+    const now = (): number => Date.now(), ends = (id: string, text: string): void => { pc.say("pay", { type: "text", id, at: now(), text, ends: true }); pc.change("pay", { status: "idle" }); };
+    ends("done", "It is done.");
+    pc.say("pay", { type: "user", id: "next", at: now(), text: "And the docs?", files: [] });
+    pc.change("pay", { status: "working", since: now() });
+    pc.say("pay", { type: "text", id: "on", at: now(), text: "I look at the docs.", update: true });
+    await log.getByText("I look at the docs.").waitFor({ state: "attached" });
+    ok(Math.abs(await rest(at) - before) <= 2);
+    equal(await line.count(), 0);
+    // at the end again they may still go back to it
+    await page.getByRole("button", { name: "New below" }).tap();
+    await see(log.getByText("I look at the docs."));
+    await Bun.sleep(300);
+    equal(await line.count(), 0);
+    ends("fine", "They are fine.");
+    await see(log.getByText("They are fine."));
+    await write(page, "Thanks");
+    await until(async () => await line.count() === 1 && await log.getByText("Step 38.").filter({ visible: true }).count() === 0);
+    ok(await inView(log.getByText("They are fine.")));
+  } },
+
+  "the search opens the turn that it leads to, and that stays open": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    const turn = (i: number) => [{ type: "user" as const, text: `Order ${i}` }, { type: "text" as const, text: i === 3 ? "A retry was the cause of it." : `I look at ${i}.`, update: true as const }, { type: "tool" as const, name: "Read", summary: `src/${i}.ts` }, { type: "tool" as const, name: "Edit", summary: `src/${i}.ts` }, { type: "text" as const, text: `Order ${i} is done.` }];
+    pc.another("pay", talk(...Array.from({ length: 30 }, (_, i) => turn(i)).flat()));
+    await open();
+    const log = page.getByRole("log"), found = log.getByText("A retry was the cause of it.").filter({ visible: true }), opened = log.locator("button[aria-expanded=true]", { hasText: "Worked" });
+    await see(log.getByText("Order 29 is done."));
+    equal(await opened.count(), 0);
+    await page.keyboard.press("ControlOrMeta+Shift+KeyF");
+    const field = page.getByRole("combobox", { name: "Search conversation" });
+    await field.fill("the cause");
+    await see(page.getByRole("option"));
+    await field.press("Enter");
+    await gone(field);
+    await until(() => inView(found));
+    deepEqual([await log.locator("[data-found]").textContent(), await opened.count()], ["A retry was the cause of it.", 1]);
+    const before = await rest(found);
+    for (let i = 0; i < 3; i++) pc.say("pay", { type: "text", id: `new${i}`, at: Date.now(), text: `News ${i}` });
+    await log.getByText("News 2").waitFor({ state: "attached" });
+    await Bun.sleep(300);
+    ok(Math.abs(await rest(found) - before) <= 2);
+    // the line above it closes it, and is where it was
+    await show(opened);
+    const at = await rest(opened), closed = log.locator("[data-turn='turn:e18'] > button");
+    await opened.tap();
+    await until(async () => await found.count() === 0);
+    ok(Math.abs(await rest(closed) - at) <= 2);
+  } },
+
+  "the browser's own search finds what is folded, and opens its turn there": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    const turn = (i: number) => [{ type: "user" as const, text: `Order ${i}` }, ...Array.from({ length: 12 }, (_, n) => n % 2 ? { type: "tool" as const, name: "Bash", summary: `bun test ${i}` } : { type: "text" as const, text: `Look ${i}, ${n}.`, update: true as const }), { type: "text" as const, text: `Order ${i} is done. ${"More words of it. ".repeat(60)}` }];
+    pc.another("pay", talk(...Array.from({ length: 8 }, (_, i) => turn(i)).flat()));
+    await open();
+    const log = page.getByRole("log");
+    await see(log.getByText("Order 7 is done."));
+    // a browser without this shows nothing of it, and has nothing of it in the page either
+    if (!await page.evaluate("'onbeforematch' in document.body")) { equal(await log.getByText("Look 5, 6.").count(), 0); return; }
+    const folded = log.locator("[data-said]", { hasText: "Look 5, 6." }), found = log.locator("[data-within] .says", { hasText: "Look 5, 6." });
+    deepEqual([await folded.count(), await folded.isVisible(), await folded.getAttribute("hidden")], [1, false, "until-found"]);
+    // as the browser tells of it before it shows what it found
+    await folded.evaluate((words) => { words.dispatchEvent(new Event("beforematch", { bubbles: true })); });
+    await until(() => inView(found));
+    equal(await folded.count(), 0);
+  } },
+
+  "where a chat was left holds over a reload, also in a turn that one opened": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    const turn = (i: number) => [{ type: "user" as const, text: `Order ${i}` }, ...Array.from({ length: 12 }, (_, n) => n % 2 ? { type: "tool" as const, name: "Bash", summary: `bun test ${i}` } : { type: "text" as const, text: `Look ${i}, ${n}.`, update: true as const }), { type: "text" as const, text: `Order ${i} is done. ${"More words of it. ".repeat(60)}` }];
+    pc.another("pay", talk(...Array.from({ length: 8 }, (_, i) => turn(i)).flat()));
+    await open();
+    // one on the screen: of those above it WebKit only guesses how high they are
+    const log = page.getByRole("log"), left = log.getByText("Look 5, 10.").filter({ visible: true }), line = log.locator(".row", { has: page.locator("[data-turn]") }).filter({ hasText: "Worked" }).nth(-3).getByRole("button");
+    await see(log.getByText("Order 7 is done."));
+    await show(line);
+    await line.tap();
+    await see(log.getByText("Look 5, 0.").filter({ visible: true }));
+    await log.getByText("Look 5, 4.").filter({ visible: true }).evaluate((row) => row.scrollIntoView());
+    const at = await rest(left);
+    ok(await inView(left));
+    await page.reload();
+    await until(async () => await left.count() === 1 && Math.abs(await rest(left) - at) <= 2);
   } },
 
   "how a command ended and why a tool failed is seen at once, however long the rest is, and a file from its beginning": { async walk({ page, pc, open }) {
@@ -2794,7 +2950,8 @@ export const WAYS: Ways = {
     pc.another("pay", talk({ type: "user", text: long }, { type: "text", text: "I look first.", update: true }, { type: "tool", name: "Bash", summary: "bun test", ok: false }, { type: "text", text: "**Two** orders\n\n```sh\n# __init__\n```" }, { type: "user", text: "1. yes\n3. no" }));
     await page.addInitScript("Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { globalThis.taken = text; } } })");
     await open();
-    await see(page.getByText(/· failed/));
+    await page.getByRole("button", { name: "Worked 3m · 1 command · 1 failed" }).tap();
+    await see(page.getByText("failed", { exact: true }));
     const taken = (): Promise<unknown> => page.evaluate("globalThis.taken"), foot = page.locator(".foot"), shown = (at: number): Promise<string> => foot.nth(at).evaluate((one) => (globalThis as unknown as { getComputedStyle(one: unknown): { opacity: string } }).getComputedStyle(one).opacity);
     equal(await foot.count(), 3);
     await page.getByText("I look first.").tap();
