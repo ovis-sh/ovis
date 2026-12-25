@@ -415,13 +415,13 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     <div className={`composer relative mx-auto w-full max-w-[calc(var(--chat-width)+1.5rem)] ${attached > 0 ? "flex min-h-0 flex-col" : "flex-none"} px-safe-3 pb-safe ${asked || offers || comments.length > 0 || trouble || model.trouble ? "" : OVER}`} onDragOver={onDrag} onDragLeave={onDrag} onDrop={onDrop}
       // held on a button, Enter would press it again and again
       onKeyDown={(event) => { if (event.repeat && event.key === "Enter" && event.target instanceof HTMLButtonElement) event.preventDefault(); }}>
-      {menu.length > 0 && <div className="absolute inset-x-3 bottom-full z-10 mb-1 overflow-hidden rounded-xl border border-hair-strong bg-pop shadow-menu"><ul className="max-h-[40vh] overflow-y-auto overscroll-contain p-1" role="listbox" id="commands">{menu.map((offer, i) => (
+      {menu.length > 0 && <div className="absolute inset-x-3 bottom-full z-20 mb-1 overflow-hidden rounded-xl border border-hair-strong bg-pop shadow-menu"><ul className="max-h-[40vh] overflow-y-auto overscroll-contain p-1" role="listbox" id="commands">{menu.map((offer, i) => (
         <li key={offer.words} role="option" aria-selected={i === chosen} ref={i === Math.max(chosen, 0) ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined}
           className="flex min-h-8.5 cursor-pointer items-center gap-x-3 rounded-lg pr-10 pl-3 aria-selected:bg-hover touch:min-h-11 touch:pr-13 max-wide:flex-wrap max-wide:content-center max-wide:py-1.5"
           onMouseDown={(event) => event.preventDefault()} onClick={() => choose(offer)}><b className="max-w-full flex-none truncate text-sm font-medium text-strong touch:text-lg wide:min-w-[min(12em,38%)]">{offer.file && <><Kind of={offer.file} /> </>}{offer.name}</b><span className="truncate text-xs text-dim max-wide:basis-full touch:text-base">{offer.about}</span></li>
       ))}</ul><button type="button" className={`${TOOL} absolute! top-1 right-1 bg-pop text-dim`} aria-label={t.closeList} title={t.closeList} onMouseDown={(event) => event.preventDefault()} onClick={() => setClosed(draft.text)}><X size={14} /></button></div>}
       {/* it is there before its words are, or nobody hears them */}
-      <p className={unknown ? "absolute inset-x-3 bottom-full z-10 mb-1 rounded-xl border border-hair-strong bg-pop px-3 py-2 text-xs text-dim shadow-menu" : "sr-only"} role="status">{unknown && t.noCommand}</p>
+      <p className={unknown ? "absolute inset-x-3 bottom-full z-20 mb-1 rounded-xl border border-hair-strong bg-pop px-3 py-2 text-xs text-dim shadow-menu" : "sr-only"} role="status">{unknown && t.noCommand}</p>
       {offers && <div className="flex gap-2 overflow-x-auto px-1 pb-2 [scrollbar-width:none]">
         {suggested && <button type="button" {...use("composer_suggestion")} className={chips} onClick={() => put(suggested)}><ChevronsRight size={14} className="flex-none text-accent" /><span className="truncate">{suggested}</span></button>}
         {replies.map((text, i) => <button key={i} type="button" {...use("composer_quick_reply")} className={chips} onClick={() => chip(text)}>{text}</button>)}

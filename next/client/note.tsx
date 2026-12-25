@@ -22,12 +22,12 @@ const LINE_REM = 4.5;
 /** A finger that goes up this far puts the note away. */
 const SWIPE_PX = 18;
 
-/** What happened in a pane that is not on the screen, on top of the one that is, a question with its answers. One at a time; the others are a number. */
+/** What happened in a pane that is not on the screen, on top of the one that is, a question with its answers: nothing of that one covers it, as what is covered would be answered unread. One at a time; the others are a number. */
 export function Note({ pcs, news, outbox }: { pcs: readonly PcView[]; news: News; outbox: Outbox }) {
   const items = useSyncExternalStore(news.subscribe, news.items), item = items[0], all = useSyncExternalStore(outbox.subscribe, outbox.items);
   const place = useRef<HTMLDivElement>(null);
   return (
-    <div ref={place} className="absolute inset-x-3 top-[calc(4rem+var(--top))] z-1 mx-auto max-w-85 wide:top-[calc(3.375rem+var(--top))] wide:max-w-99">
+    <div ref={place} className="absolute inset-x-3 top-[calc(4rem+var(--top))] z-10 mx-auto max-w-85 wide:top-[calc(3.375rem+var(--top))] wide:max-w-99">
       {item && <Held key={item.key} instead={() => <Gone news={news} item={item} />}><One {...{ item, news, outbox, place }} sent={item.question && answerTo(all, item.address, item.question)} pc={pcs.find(({ address }) => address === item.address)} many={pcs.length > 1} others={items.length - 1} /></Held>}
     </div>
   );
