@@ -1,14 +1,30 @@
 name: New client
 # The ways people use the new client (next/ways/ways.ts), at the size of a phone, on Chromium and on WebKit, the engine
 # of every browser on an iPhone. Not a required check while /next is being built; the merge queue does not run it.
+# Each engine has a runner of its own, as both take one more than twenty minutes.
 on:
   pull_request:
     paths:
       - 'next/client/**'
       - 'next/protocol/**'
       - 'next/ways/**'
+      # what the client is built from beside its own folders. Of today's client (apps/web/src/lib) only what a page has
+      # before it reaches a PC by an account or a pairing, which no way does
+      - 'packages/account/**'
+      - 'packages/crypto/**'
+      - 'packages/ghostty-wasm/**'
+      - 'packages/mux/**'
+      - 'packages/protocol/**'
+      - 'packages/sdk/**'
+      - 'packages/terminal/**'
+      - 'apps/web/src/next/**'
+      - 'apps/web/src/lib/nextKept.ts'
+      - 'apps/web/src/lib/relay/device.ts'
+      - 'apps/web/vite.next.config.ts'
       - 'package.json'
       - 'bun.lock'
+      - 'scripts/ci-drop-microsoft-apt.sh'
+      - 'scripts/ci-bounded-retry.sh'
       - '.github/workflows/next-ways.yml'
 permissions:
   contents: read
@@ -17,9 +33,13 @@ concurrency:
   cancel-in-progress: true
 jobs:
   ways:
-    name: Ways through the new client
+    name: Ways through the new client (${{ matrix.browser }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,12 +50,16 @@ jobs:
           no-cache: true
       - name: Install the packages
         run: bun install --frozen-lockfile
-      - name: Build the client
-        run: bun --bun vite build next/client
-      - name: Install the browsers
+      - name: Build the client as a PC serves it
+        run: bun --bun vite build next/client --config apps/web/vite.next.config.ts
+      # letters of all languages come with it: without them a page of a PDF in Korean is empty
+      - name: Install what the browser needs
         run: |
           bash scripts/ci-drop-microsoft-apt.sh
-          sudo bash scripts/ci-bounded-retry.sh 120 "$(command -v bun)" node_modules/playwright-core/cli.js install-deps webkit
-          bun node_modules/playwright-core/cli.js install --only-shell chromium webkit
+          sudo bash scripts/ci-bounded-retry.sh 120 "$(command -v bun)" node_modules/playwright-core/cli.js install-deps ${{ matrix.browser }}
+      - name: Install the browser
+        run: bun node_modules/playwright-core/cli.js install --only-shell ${{ matrix.browser }}
       - name: Walk them
         run: bun next/ways/run.ts
+        env:
+          OVIS_WAYS_BROWSER: ${{ matrix.browser }}

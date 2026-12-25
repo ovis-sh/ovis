@@ -8,8 +8,8 @@ import type { ScriptedPc } from "./server.ts";
 import { push, talk } from "./shop.ts";
 
 /** The ways people use the client. Each stands for a promise somebody relies on; the faults they once met are in the names. */
-/** `device`: what the page takes itself to be on, over a phone; `on`: the one browser that has it; `noise`: faults that are not Ovis's. */
-export type Ways = Record<string, { size?: { width: number; height: number }; on?: "chromium" | "webkit"; device?: Device; noise?: RegExp; walk(way: Way): Promise<void> }>;
+/** `device`: what the page takes itself to be on, over a phone; `on`: the one browser that has it; `both`: something in it differs where the PC opens today's screens and not these `first`; `noise`: faults that are not Ovis's. */
+export type Ways = Record<string, { size?: { width: number; height: number }; on?: "chromium" | "webkit"; device?: Device; noise?: RegExp } & ({ both?: never; walk(way: Way): Promise<void> } | { both: true; walk(way: Way & { first: boolean }): Promise<void> })>;
 export interface Device { userAgent?: string; platform: string; touch: number }
 /** The last words of a chat, looked at after every frame: before it is drawn they may still be put back. */
 async function still({ page, pc, open }: Way): Promise<void> {
@@ -1424,6 +1424,7 @@ export const WAYS: Ways = {
     pc.gone("question:q1");
     pc.change("pay", { status: "working", since: Date.now() });
     await open();
+    await see(box(page));
     const row = page.locator(".mine"), tells = (...all: string[]): Promise<void> => until(async () => JSON.stringify(await row.getByRole("status").allTextContents()) === JSON.stringify(all));
     pc.delayMs = 5_000;
     await write(page, "Fix it");
@@ -1667,6 +1668,7 @@ export const WAYS: Ways = {
   "a message that the store tells of only after the start stands before one that went meanwhile, which nobody takes back": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();
+    await see(box(page));
     const at = page.url(), other = await page.context().newPage(), mine = (words: string): Locator => page.locator(".mine", { hasText: words }), cancel = (words: string): Locator => mine(words).getByRole("button", { name: "Cancel" });
     await other.goto(new URL("/v1/load", at).href);
     pc.off = true;
@@ -2278,6 +2280,7 @@ export const WAYS: Ways = {
     pc.chats.get("pay")!.pop();
     await page.clock.install();
     await open();
+    await see(page.getByRole("log").getByText("브랜치를 올리겠습니다"));
     for (const [i, text] of ["Look into the refunds", "And into the invoices"].entries()) {
       await write(page, text);
       await until(() => pc.typed.length === i + 1);
@@ -3221,9 +3224,8 @@ export const WAYS: Ways = {
     await see(image);
     const { x, y, width, height } = (await image.boundingBox())!;
     ok(x >= 0 && y >= 0 && x + width <= room.width && y + height <= room.height, JSON.stringify([x, y, width, height]));
-    const keep = whole.getByRole("link", { name: "Download" });
-    equal(await keep.getAttribute("download"), "phone.svg");
-    const [file] = await Promise.all([page.waitForEvent("download"), keep.click()]);
+    // a link, or a button in a client that a PC serves; the PC gives the file its name
+    const [file] = await Promise.all([page.waitForEvent("download"), whole.getByLabel("Download", { exact: true }).click()]);
     equal(file.suggestedFilename().endsWith("phone.svg"), true);
     // on the picture a press does nothing, beside it one is done with it
     await page.touchscreen.tap(room.width / 2, room.height / 2);
@@ -3250,9 +3252,11 @@ export const WAYS: Ways = {
     await until(async () => await wide() === 200);
     if (page.context().browser()!.browserType().name() === "chromium") {
       await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+      // all pages share the clipboard, and another one may copy at any time: what the browser took from this one is looked at
+      await page.evaluate("{ const { clipboard } = navigator, { write } = clipboard; clipboard.write = async (all) => { await write.call(clipboard, all); globalThis.took = all; }; }");
       await large.getByRole("button", { name: "Copy image" }).tap();
       await see(large.getByText("Image copied."));
-      equal(await page.evaluate(`navigator.clipboard.read().then((all) => all[0].getType("image/png")).then(createImageBitmap).then(({ width }) => width)`), 200);
+      equal(await page.evaluate(`took[0].getType("image/png").then(createImageBitmap).then(({ width }) => width)`), 200);
     }
     // back closes it once, however many were seen
     await page.goBack();
@@ -5607,7 +5611,7 @@ export const WAYS: Ways = {
     equal(await page.evaluate("document.documentElement.style.getPropertyValue('--own-bg')"), "");
   } },
 
-  "on a PC where nothing was begun yet, the guide for the first run comes once, from today's screens": { async walk({ page, pc, first, open }) {
+  "on a PC where nothing was begun yet, the guide for the first run comes once, from today's screens": { both: true, async walk({ page, pc, first, open }) {
     pc.gone(...[...pc.entities.keys()].filter((key) => !key.startsWith("pc")));
     const asked: string[] = [];
     // right after somebody was let in there
@@ -6187,7 +6191,7 @@ export const WAYS: Ways = {
     // one that is none says so, and can be had all the same
     await open(`/next/pane/pay/file/${encodeURIComponent("/home/me/shop/broken.pdf")}`);
     await see(page.getByText("Ovis cannot show this file."));
-    await see(page.getByRole("link", { name: "Download" }));
+    await see(page.getByText("Download", { exact: true }));
   } },
 
   "files: a PDF that asks for more than there is says so": { async walk({ page, pc, open }) {
@@ -6207,7 +6211,7 @@ export const WAYS: Ways = {
     await page.getByRole("button", { name: "Try again" }).tap();
     // nobody can look at so many pages, nor can a phone hold them
     await see(page.getByText("Only the first 2000 pages are shown."));
-    await see(page.getByRole("link", { name: "Download" }));
+    await see(page.getByText("Download", { exact: true }));
     equal(await document.getByRole("group").count(), 2_000);
     ok(await document.locator("canvas").count() < 10);
     await open(file("huge"));
@@ -8180,7 +8184,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(main.getByText("Could not start the saved shell: no such file"));
   } },
 
-  "one connection tells of every PC, also why one is away, and an old Ovis there is updated from here": { async walk({ page, pc, pcs, first, open }) {
+  "one connection tells of every PC, also why one is away, and an old Ovis there is updated from here": { both: true, async walk({ page, pc, pcs, first, open }) {
     const asked: string[] = [], hatch = pcs.get("hatch")!, desk = pc.entities.get("pc") as Pc;
     page.on("websocket", (socket) => { if (socket.url().includes("/v1/events")) asked.push(socket.url()); });
     hatch.old = true;
@@ -9068,7 +9072,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await line.count(), 0);
   } },
 
-  "a PC that waits to be added, a device that asks to be let in and a relay that stopped are told, and lead to where one answers": { async walk({ page, pc, first, open }) {
+  "a PC that waits to be added, a device that asks to be let in and a relay that stopped are told, and lead to where one answers": { both: true, async walk({ page, pc, first, open }) {
     await page.addInitScript(`globalThis.ovisWay = (near) => ({ ...near, joins: async () => localStorage.getItem("ovis:unconfirmed-pc:a") ? [] : [{ id: "ovis:unconfirmed-pc:a", name: "attic" }] })`);
     pc.notices = { devices: [], waits: { id: "n1", name: "old-pixel" }, relay: { why: "sign_in" } };
     await open("/next");
@@ -9100,7 +9104,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await gone(line.getByText("Ovis relay"));
   } },
 
-  "a device that may only watch is told as well, and a line that was put away is so when the list is opened again": { async walk({ page, pc, first, open }) {
+  "a device that may only watch is told as well, and a line that was put away is so when the list is opened again": { both: true, async walk({ page, pc, first, open }) {
     pc.watch = true;
     pc.notices = { open: "192.168.0.7", devices: [] };
     await page.addInitScript(() => { localStorage.setItem("ovis:last-viewed-pane", "[]"); });
@@ -9146,7 +9150,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     deepEqual(told.slice(3), [`DELETE ${name}`, `POST ${name}`, `POST ${name}`]);
   } },
 
-  "one line at the foot of the list tells what somebody ought to know, the weightiest first, until it is put away": { async walk({ page, pc, first, open }) {
+  "one line at the foot of the list tells what somebody ought to know, the weightiest first, until it is put away": { both: true, async walk({ page, pc, first, open }) {
     pc.notices = { open: "192.168.0.7", devices: [{ id: "j1", name: "Pixel", at: Date.now() - 60_000, by: "iPhone" }], version: { id: "r6", name: "0.6.1" } };
     await page.addInitScript(() => {
       Object.assign(globalThis, { Notification: class { static permission = "granted"; }, PushManager: class {} });
