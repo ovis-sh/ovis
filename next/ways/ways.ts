@@ -648,8 +648,12 @@ export const WAYS: Ways = {
     pc.change("retry", { status: "blocked" });
     await see(page.locator(".note").getByRole("link", { name: "View", exact: true }));
     equal(await page.locator(".note").getByRole("button", { name: "Yes", exact: true }).count(), 0);
+    pc.queue("export", ["Then push it"], true);
     await open("/next/pane/export");
     await see(page.getByText("This device can only watch."));
+    // it sees what the agent has not read yet
+    await see(page.getByText("has not read this yet"));
+    equal(await page.getByRole("button", { name: "Read now", exact: true }).count(), 0);
     // nor does new work begin on any PC
     await page.getByRole("button", { name: "More" }).tap();
     await see(page.getByText("Copy link"));
@@ -1238,6 +1242,155 @@ export const WAYS: Ways = {
     pc.off = true;
     pc.cut();
     await tells("", "", "");
+  } },
+
+  "what waits for an agent stands as one quiet block, not read yet, and can be read at once only while a command runs": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", since: Date.now() });
+    await open();
+    const block = page.getByRole("log"), press = page.getByRole("button", { name: "Read now", exact: true }), line = page.getByRole("status").filter({ hasText: "has not read" }), alert = page.getByRole("alert"), bubble = (words: string) => block.getByText(words, { exact: true });
+    const says = (words: string): Promise<void> => until(async () => (await line.allTextContents()).join() === words);
+    await write(page, "Run the tests too");
+    pc.queue("pay", ["Run the tests too"]);
+    await says("Claude has not read this yet");
+    equal(await press.count(), 0);
+    // the button comes and goes with each command, and moves nothing
+    await Bun.sleep(300);
+    const top = (await bubble("Run the tests too").boundingBox())!.y;
+    pc.queue("pay", ["Run the tests too"], true);
+    await see(press);
+    equal((await bubble("Run the tests too").boundingBox())!.y, top);
+    pc.queue("pay", ["Run the tests too"]);
+    await gone(press);
+    // others wait too, one from another device before the last of this one
+    await write(page, "And the linter");
+    pc.queue("pay", ["Run the tests too", "Look at the log", "And the linter"], true);
+    await says("Claude has not read 3 messages yet");
+    const said = await block.innerText(), at = ["Run the tests too", "Look at the log", "And the linter", "Claude has not read 3 messages yet", "Read now"].map((words) => said.indexOf(words));
+    ok(at[0]! >= 0 && at.every((i, n) => n === 0 || i > at[n - 1]!) && said.indexOf("Look at the log") === said.lastIndexOf("Look at the log"));
+    // somebody types at the terminal: nothing is pressed, and that is said, also when another message comes
+    pc.next = (request) => ({ request, result: "refused", why: "draft" });
+    await press.tap();
+    await see(alert.getByText("Not done: somebody's words stand in the terminal's input line."));
+    await see(alert.getByRole("link", { name: "See the terminal" }));
+    pc.queue("pay", ["From the PC", "Run the tests too", "Look at the log", "And the linter"], true);
+    await says("Claude has not read 4 messages yet");
+    equal(await alert.count(), 1);
+    // the command ends: nothing is there to press, and nothing is said of a press
+    pc.queue("pay", ["From the PC", "Run the tests too", "Look at the log", "And the linter"]);
+    await gone(alert);
+    pc.queue("pay", ["From the PC", "Run the tests too", "Look at the log", "And the linter"], true);
+    await see(press);
+    equal(await alert.count(), 0);
+    // its answer is lost on the way: nobody knows whether it was done
+    pc.next = (request) => { pc.loseNext = 1; return { request, result: "delivered" }; };
+    await press.tap();
+    await see(alert.getByText("Not sure that was done."));
+    deepEqual(pc.typed, ["pay gets Run the tests too", "pay gets And the linter"]);
+    // one press is one, however long it takes and whatever comes meanwhile
+    pc.delayMs = 2_000;
+    await press.tap();
+    await until(async () => await press.getAttribute("aria-disabled") === "true");
+    pc.delayMs = 0;
+    pc.queue("pay", ["Run the tests too", "Look at the log", "And the linter"]);
+    await says("Claude has not read 3 messages yet");
+    equal(await press.getAttribute("aria-disabled"), "true");
+    await press.tap({ force: true });
+    await Bun.sleep(300);
+    equal(pc.typed.length, 2);
+    await until(() => pc.typed.at(-1) === "pay reads now");
+    pc.say("pay", ...["Run the tests too", "Look at the log", "And the linter"].map((text, i): Entry => ({ type: "user", id: `read${i}`, at: Date.now(), text, files: [] })));
+    await gone(line);
+    for (const words of ["Run the tests too", "Look at the log", "And the linter"]) await until(async () => await bubble(words).count() === 1);
+    // an answer is being written: it would be cut off
+    pc.queue("pay", ["Then push it"]);
+    await see(line);
+    equal(await press.count(), 0);
+    equal(pc.typed.length, 3);
+  } },
+
+  "nothing is said of what waits for an agent while nobody knows what became of it": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", since: Date.now() });
+    const all = ["From the PC", "Run the tests too"], line = page.getByRole("status").filter({ hasText: "has not read" }), bubble = page.getByRole("log").getByText("From the PC", { exact: true });
+    const says = (words: string): Promise<void> => until(async () => (await line.allTextContents()).join() === words);
+    pc.queue("pay", all, true);
+    await open();
+    await says("Claude has not read 2 messages yet");
+    pc.off = true;
+    pc.cut();
+    await gone(line);
+    await see(bubble);
+    // one was read meanwhile: what stood there before is not said again
+    pc.queue("pay", ["From the PC"]);
+    pc.delayMs = 1_500;
+    pc.off = false;
+    await see(line);
+    equal((await line.allTextContents()).join(), "Claude has not read this yet");
+    pc.delayMs = 0;
+    pc.queue("pay", all, true);
+    await says("Claude has not read 2 messages yet");
+  } },
+
+  "nothing is said of what the device kept of the messages that wait, before the PC has told": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", since: Date.now() });
+    const press = page.getByRole("button", { name: "Read now", exact: true }), line = page.getByRole("status").filter({ hasText: "has not read" }), bubble = page.getByRole("log").getByText("From the PC", { exact: true });
+    const says = (words: string): Promise<void> => until(async () => (await line.allTextContents()).join() === words);
+    pc.queue("pay", ["From the PC", "Run the tests too"], true);
+    await open();
+    await says("Claude has not read 2 messages yet");
+    await written(page);
+    pc.off = true;
+    pc.cut();
+    await page.reload();
+    await see(bubble);
+    await Bun.sleep(500);
+    equal(await line.count() + await press.count(), 0);
+    pc.off = false;
+    await says("Claude has not read 2 messages yet");
+    pc.delayMs = 1_500;
+    await page.reload();
+    await see(bubble);
+    await Bun.sleep(300);
+    equal(await line.count() + await press.count(), 0);
+    pc.delayMs = 0;
+    await says("Claude has not read 2 messages yet");
+    await see(press);
+  } },
+
+  "a message that somebody took back at the terminal is told to who sent it, unless it was said with something else": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", since: Date.now() });
+    await open();
+    const line = page.getByRole("status").filter({ hasText: "has not read" }), missing = page.getByText("Not in the conversation."), turn = page.getByText(/its turn/), bubble = (words: string) => page.getByRole("log").getByText(words, { exact: true });
+    const says = (words: string): Promise<void> => until(async () => (await line.allTextContents()).join() === words);
+    // one is said with something more at once: there is nothing to tell
+    await write(page, "And tag it");
+    pc.queue("pay", ["Then push it", "And tag it"]);
+    await says("Claude has not read 2 messages yet");
+    pc.queue("pay", ["Then push it\nAnd tag it now"]);
+    await says("Claude has not read this yet");
+    await see(bubble("And tag it"));
+    pc.queue("pay", ["Then push it\nAnd tag it"]);
+    await gone(bubble("And tag it"));
+    equal(await missing.count(), 0);
+    // several are taken back and not said: who sent them is told of all at once, while the agent works on. Till then nothing is said of them
+    await write(page, "Call it 2.1");
+    await write(page, "And tell the others");
+    pc.queue("pay", ["Call it 2.1", "And tell the others"]);
+    await says("Claude has not read 2 messages yet");
+    pc.queue("pay", []);
+    await gone(line);
+    await until(async () => { equal(await turn.count(), 0); return await missing.count() > 0; });
+    equal(await missing.count(), 2);
+    // they stay until all their lines are said with something else
+    pc.say("pay", { type: "user", id: "like", at: Date.now(), text: "Call it 2.1 or 3", files: [] });
+    await see(bubble("Call it 2.1 or 3"));
+    await Bun.sleep(300);
+    equal(await missing.count(), 2);
+    pc.say("pay", { type: "user", id: "both", at: Date.now(), text: "Call it 2.1\nAnd tell the others", files: [] });
+    await gone(missing);
   } },
 
   "a message says when it takes long and what it waits for, and the last of those that wait for the agent how many they are": { async walk({ page, pc, open }) {
@@ -2119,13 +2272,21 @@ export const WAYS: Ways = {
   "a command is found by its letters and its description, /resume opens the list here, and what one printed stands below it": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "done" });
-    pc.commands = [{ name: "compact", about: "Summarize the conversation" }, { name: "review", about: "Look at a pull request" }, { name: "simplify", about: "Review the changed code" }, { name: "resume", about: "Go on with an earlier one" }];
+    pc.commands = [{ name: "autocompact", about: "When it does so by itself" }, { name: "compact", about: "Summarize the conversation" }, { name: "review", about: "Look at a pull request" }, { name: "simplify", about: "Review the changed code" }, { name: "resume", about: "Go on with an earlier one" }];
     await open();
     const rows = page.getByRole("option"), names = async (): Promise<string[]> => (await rows.allInnerTexts()).map((row) => row.split(/\s/)[0]!);
-    for (const [typed, found] of [["/cmpt", ["/compact"]], ["/rev", ["/review", "/simplify"]], ["/pull", ["/review"]]] as const) {
+    for (const [typed, found] of [["/cmpt", ["/compact", "/autocompact"]], ["/rev", ["/review", "/simplify"]], ["/pull", ["/review"]]] as const) {
       await box(page).fill(typed);
       await until(async () => JSON.stringify(await names()) === JSON.stringify(found));
     }
+    // none of mere guesses looks chosen, for Enter sends what was typed; the first arrow leads to the first
+    await box(page).fill("/cpt");
+    await until(async () => await rows.count() === 2);
+    equal(await page.getByRole("option", { selected: true }).count(), 0);
+    await page.keyboard.press("ArrowDown");
+    await see(page.getByRole("option", { selected: true, name: "/compact" }));
+    await page.keyboard.press("Enter");
+    match(await box(page).inputValue(), /^\/compact/);
     // in the middle of a sentence nothing is guessed
     await box(page).fill("see /cmpt");
     await Bun.sleep(200);
@@ -3008,17 +3169,17 @@ export const WAYS: Ways = {
   } },
 
   "an answer with a formula in it is copied with its lines, its table and the formula as it was written": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
-    pc.another("count", talk({ type: "user", text: "Why?" }, { type: "text", text: "## What I found\n\nTwo things.\n\nThe area is $a^2$ here.\n\n- one\n- two\n\n| Step | Before |\n| --- | --- |\n| Install | 41 s |\n\n$$E = mc^2$$\n\nThe end." }));
+    pc.another("count", talk({ type: "user", text: "Why?" }, { type: "text", text: "## What I found\n\nTwo things.\n\nThe area is $a^2$ here.\n\nSee [the guide](https://example.com/b), `https://example.com/a` and `src/pay.ts` for $x$.\n\n- one\n- two\n\n| Step | Before |\n| --- | --- |\n| Install | 41 s |\n\n$$E = mc^2$$\n\nThe end." }));
     await open("/next/pane/count");
-    await until(async () => await page.locator(".katex").count() === 2);
+    await until(async () => await page.locator(".katex").count() === 3);
     await page.evaluate(`addEventListener("copy", ({ clipboardData }) => { globalThis.took = clipboardData.getData("text/plain"); });
       { const says = document.querySelector(".says:has(.katex)"); getSelection().setBaseAndExtent(says, 0, says, says.childNodes.length); }`);
     await page.keyboard.press("Control+c");
     const took = await page.evaluate("globalThis.took") as string, lines = took.split(/\n+/).map((line) => line.trim());
-    for (const line of ["What I found", "Two things.", "The area is $a^2$ here.", "one", "two", "Step\tBefore", "Install\t41 s", "$$E = mc^2$$", "The end."]) ok(lines.includes(line), `${line} in ${JSON.stringify(took)}`);
+    for (const line of ["What I found", "Two things.", "The area is $a^2$ here.", "See the guide, https://example.com/a and src/pay.ts for $x$.", "one", "two", "Step\tBefore", "Install\t41 s", "$$E = mc^2$$", "The end."]) ok(lines.includes(line), `${line} in ${JSON.stringify(took)}`);
     equal(/MD|CSV/.test(took), false);
     // nothing of it stays on the page, and what is marked stays marked
-    equal(await page.locator(".katex").count(), 2);
+    equal(await page.locator(".katex").count(), 3);
     ok((await page.evaluate("getSelection().toString()") as string).includes("The end."));
     // from one message into the next: those out of sight are not laid out
     await page.evaluate(`{ const all = document.querySelector("[role=log]"); getSelection().selectAllChildren(all); }`);
@@ -6588,6 +6749,18 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(said);
     await said.tap();
     await gone(said);
+    // also to whoever looks at that other one already, and with something open over it
+    for (const over of [false, true]) {
+      if (over) await page.getByRole("button", { name: "More", exact: true }).tap();
+      if (over) await see(page.getByRole("dialog"));
+      await page.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: '/next/pane/w9:p9?ws=checkout-checkout-api' } }))");
+      await see(said);
+      // longer than it takes to see that the screen is another one
+      await page.waitForTimeout(700);
+      equal(await said.count(), 1);
+      await said.tap();
+      await gone(said);
+    }
     // one that went to another workspace is found by the id it had and by the one it has now
     const count = pc.entities.get("pane:count") as Pane;
     pc.put({ ...count, own: "w7:p2" });
@@ -6608,6 +6781,93 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.mouse.down();
     await until(async () => await pale() === "0.55");
     await page.mouse.up();
+  } },
+
+  "an agent starts with its first message, the model and the effort that somebody chose, and an old PC is not asked for them": { async walk({ page, pc, open }) {
+    const [claude, ...others] = pc.agents, start = page.getByRole("button", { name: "Start", exact: true }), startOf = () => (pc.layouts.at(-1) as { start?: Start } | undefined)?.start;
+    pc.agents = [{ ...claude!, efforts: ["low", "high", "max"], models: true, first: true }, ...others];
+    pc.offers.set("claude", { models: [{ id: "opus", name: "Opus 5.6", efforts: ["low", "high", "max"], usual: "high" }, { id: "haiku", name: "Haiku 5.5", efforts: ["low"], usual: null }] });
+    await open("/next/new");
+    const model = page.getByRole("combobox", { name: "Model" }), effort = page.getByRole("combobox", { name: "Effort" }), first = page.getByRole("textbox", { name: "First message (optional)" });
+    await model.selectOption("Opus 5.6");
+    await effort.selectOption("max");
+    // an effort that the next model does not have does not go along
+    await model.selectOption("Haiku 5.5");
+    equal(await effort.inputValue(), "");
+    deepEqual(await effort.getByRole("option").allTextContents(), ["Agent default", "low"]);
+    await effort.selectOption("low");
+    await first.fill("Fix the login\nand its tests");
+    // it waits here for whoever looks something up in between
+    await open("/next/");
+    await open("/next/new");
+    equal(await first.inputValue(), "Fix the login\nand its tests");
+    await model.selectOption("Haiku 5.5");
+    await effort.selectOption("low");
+    await start.tap();
+    await until(() => pc.typed.some((line) => line.endsWith("gets Fix the login\nand its tests")));
+    const { first: told, ...how } = startOf()!;
+    deepEqual([how, told?.text], [{ agent: "claude", model: "haiku", effort: "low" }, "Fix the login\nand its tests"]);
+    // it is one message, though the page and the PC both send it
+    await see(page.getByRole("heading", { name: "Claude Code" }));
+    await until(() => (pc.asked.get(told!.request) ?? 0) > 1);
+    equal(pc.typed.filter((line) => line.includes("Fix the login\nand its tests") && line.includes(" gets ")).length, 1);
+    await open("/next/new");
+    equal(await first.inputValue(), "");
+    // more than a message holds is not cut, and does not go
+    await first.fill("x".repeat(20_001));
+    await see(page.getByText(/a message has 20,000 characters at most/));
+    equal(await start.isDisabled(), true);
+    // whoever comes back while it starts, and writes only a name, finds the message again where it was refused
+    await first.fill("And the footer");
+    pc.delayMs = 3_000;
+    pc.refuses = "No";
+    await start.tap();
+    await see(page.getByText("Starting…"));
+    pc.delayMs = 0;
+    await page.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: '/next/pane/count' } }))");
+    await until(() => page.url().endsWith("/next/pane/count"));
+    await page.goBack();
+    const name = page.getByRole("textbox", { name: "Workspace name (optional)" });
+    await name.fill("footer");
+    equal(await first.inputValue(), "");
+    await until(async () => (await page.evaluate<string>("sessionStorage.getItem('ovis:next-new-work') ?? ''")).includes("And the footer") && !(await page.evaluate<string>("sessionStorage.getItem('ovis:next-new-work') ?? ''")).includes("going:"));
+    pc.refuses = null;
+    await open("/next/new");
+    deepEqual([await name.inputValue(), await first.inputValue()], ["footer", "And the footer"]);
+    await name.fill("");
+    // a phone throws the page away while the PC starts it: nobody knows what came of it, and the words are there
+    await first.fill("And the logout");
+    pc.delayMs = 3_000;
+    await start.tap();
+    await see(page.getByText("Starting…"));
+    pc.delayMs = 0;
+    await open("/next/new");
+    await see(page.getByText(/It may have started all the same/));
+    equal(await first.inputValue(), "And the logout");
+    // a plain terminal hears nothing
+    await page.getByRole("button", { name: "Terminal only" }).tap();
+    equal(await first.count() + await model.count(), 0);
+  } },
+
+  "what an agent was started with is there in its terminal once it ended before anybody saw it take that": { async walk({ page, pc, open }) {
+    const [claude, ...others] = pc.agents;
+    pc.agents = [{ ...claude!, first: true }, ...others];
+    await page.clock.install();
+    await open("/next/new");
+    await page.getByRole("textbox", { name: "First message (optional)" }).fill("Fix the login");
+    await page.getByRole("button", { name: "Start", exact: true }).tap();
+    await see(page.getByRole("heading", { name: "Claude Code" }));
+    const pane = decodeURIComponent(new URL(page.url()).pathname.split("/").at(-1)!);
+    await see(page.getByText("Fix the login"));
+    await page.clock.fastForward("01:00");
+    await see(page.getByText("Fix the login"));
+    pc.change(pane, { agent: null, title: "sh" });
+    await open(`/next/pane/${encodeURIComponent(pane)}/terminal`);
+    await page.clock.fastForward("01:00");
+    const line = page.getByRole("status").filter({ hasText: "It was started with: Fix the login" });
+    await see(line);
+    await line.getByRole("button", { name: "Dismiss" }).tap();
+    await gone(line);
   } },
 
   "an agent starts as the settings of today's client say, unless somebody chooses otherwise this once": { async walk({ page, pc, open }) {
@@ -8334,9 +8594,10 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     match((await line.getByRole("link", { name: "Sign in" }).getAttribute("href"))!, /settings=environments&section=account/);
     // that it will be so is another thing, and one this version does not know says nothing
     await putAway("Ovis relay");
-    pc.notices = { devices: [], relay: { why: "sign_in", from: Date.parse("2027-01-05T12:00:00Z") } };
+    const soon = new Date(Date.now() + 12 * 86_400_000);
+    pc.notices = { devices: [], relay: { why: "sign_in", from: soon.getTime() } };
     await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); });
-    await see(line.getByText("From January 5 on the Ovis relay needs an Ovis account."));
+    await see(line.getByText(`From ${await page.evaluate((at) => new Date(at).toLocaleDateString("en", { month: "long", day: "numeric" }), soon.getTime())} on the Ovis relay needs an Ovis account.`));
     // a day that went by is told as such
     pc.notices = { devices: [], relay: { why: "sign_in", from: Date.parse("2026-01-05T12:00:00Z") } };
     await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); });

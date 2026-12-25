@@ -116,8 +116,9 @@ export const isOn = ({ connection, brief, cut }: PcView): boolean => connection 
 /** It does not answer, and that is not for this device having no connection: what stood there last asks nobody now. */
 export const isAway = (pcs: readonly PcView[], pc: PcView): boolean => !isOn(pc) && pc.connection !== "connecting" && (isSaid(pc) || pcs.some(isOn));
 
+export const pinKey = ({ pc, kind, id }: Pin): string => JSON.stringify([pc ?? null, kind, id]);
 /** What is pinned, in its order, each with the PC it is on: the one the page belongs to keeps that for all of them, as in today's Ovis. */
-export const pinsIn = (pcs: readonly PcView[]): (Pin & { on: PcView })[] => (pcOf(ownOf(pcs))?.pins ?? []).flatMap((pin) => {
+export const pinsIn = (pcs: readonly PcView[]): (Pin & { on: PcView })[] => standing("pins", pcOf(ownOf(pcs))?.pins ?? [], pinKey).flatMap((pin) => {
   const named = pcs.find(({ id }) => id === (pin.pc ?? null)), on = named?.twin ? pcs.find(({ twin, server }) => !twin && server === named.server) : named;
   return on ? [{ ...pin, on }] : [];
 });
@@ -129,14 +130,14 @@ export const paneOf = ({ entities }: PcView, id: string): Pane | undefined => en
 /** The id by which the pane is told that herdr itself has as `own`, where that is another one: it went to another workspace. */
 export const toldBy = ({ entities }: PcView, own: string): string | undefined => [...entities.values()].find((entity): entity is Pane => entity.kind === "pane" && entity.own === own)?.id;
 export const panesOf = (pc: PcView, workspace: Workspace): Pane[] => workspace.panes.flatMap((id) => paneOf(pc, id) ?? []);
-export const workspacesOf = (pc: PcView): Workspace[] =>
-  (pcOf(pc)?.workspaces ?? []).flatMap((id) => pc.entities.get(`workspace:${id}`) as Workspace | undefined ?? []);
+const named = ({ id }: { id: string }): string => id;
+export const workspacesOf = (pc: PcView): Workspace[] => standing(`${pc.address} workspaces`, (pcOf(pc)?.workspaces ?? []).flatMap((id) => pc.entities.get(`workspace:${id}`) as Workspace | undefined ?? []), named);
 export const tabOf = ({ entities }: PcView, { id }: Pane): Tab | undefined => [...entities.values()].find((entity): entity is Tab => entity.kind === "tab" && panesIn(entity.shape).includes(id));
 export const questionIn = ({ entities }: PcView, pane: string): Question | undefined =>
   [...entities.values()].find((entity): entity is Question => entity.kind === "question" && entity.pane === pane);
 /** Under which its tabs are given another order. */
 export const orderOf = (pc: PcView, workspace: Workspace): string => `${pc.address}|${workspace.id}`;
-export const tabsOf = (pc: PcView, workspace: Workspace): Tab[] => standing(orderOf(pc, workspace), workspace.tabs.flatMap((id) => pc.entities.get(`tab:${id}`) as Tab | undefined ?? []));
+export const tabsOf = (pc: PcView, workspace: Workspace): Tab[] => standing(orderOf(pc, workspace), workspace.tabs.flatMap((id) => pc.entities.get(`tab:${id}`) as Tab | undefined ?? []), named);
 /** What is left beside `pane`, which ended: in its tab, or else in the next one or the one before, as they stood while it `was` there, or in a newer one. undefined: nothing in its workspace. */
 export function besideOf(was: PcView, now: PcView, pane: string): string | undefined {
   const workspace = workspacesOf(was).find(({ panes }) => panes.includes(pane)), tabs = workspace ? tabsOf(was, workspace).map(({ shape }) => panesIn(shape)) : [];

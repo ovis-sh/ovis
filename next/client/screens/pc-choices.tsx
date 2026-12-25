@@ -1,9 +1,10 @@
 import { ArrowDownAZ, EyeOff, Pencil, Plug, Plus, Trash2, Unplug } from "lucide-react";
 import { type ReactNode, useState } from "react";
+import { mayOrder, orderAll } from "../arranged.ts";
 import { go, removed } from "../go.ts";
 import type { Choice } from "../more.tsx";
 import type { PcView } from "../pc.ts";
-import { canBegin, isOn, ownOf, pcOf, shownOf, tabsOf, workspacesOf } from "../pcs.ts";
+import { canBegin, isOn, ownOf, pcOf, shownOf, workspacesOf } from "../pcs.ts";
 import { refused } from "../refused.ts";
 import { LAST, recall, remember } from "../remember.ts";
 import { Rename } from "../rename.tsx";
@@ -35,6 +36,8 @@ export function usePcChoices(pcs: readonly PcView[], layout: Layout): [choices: 
     return false;
   };
 
+  /** What went wrong with it the layout says. A move before it that is not done takes along what went on from there, but this is an order of its own. */
+  const sort = (pc: PcView, workspaces: string[], again = true): void => void orderAll(pc, workspaces, async () => { const done = await layout.change({ do: "order_workspaces", workspaces }); return done ? { pane: null } : done === null ? { unsure: true } : { failed: "" }; }).then((outcome) => { if (outcome === null && again) sort(pc, workspaces, false); });
   const pathOf = ({ id }: PcView): string => `/api/machines/${encodeURIComponent(id!)}`;
   const choices = (pc: PcView): Choice[] => {
     const own = workspacesOf(pc), byName = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }), shown = shownOf(pcs), begins = isOn(pc) && canBegin(pcs, pc), kept = !isReached(pc.address) && pc.way !== "hc" && !ownOf(pcs).watch;
@@ -42,8 +45,7 @@ export function usePcChoices(pcs: readonly PcView[], layout: Layout): [choices: 
     return [
       ...begins ? [
         { icon: Plus, label: words.newWorkspace, href: `${HOME}${pc.address}/new` },
-        // where somebody else says which tab a terminal is in, there is no order to change here
-        ...own.length > 1 && own.some((workspace) => tabsOf(pc, workspace).some((tab) => !tab.fixed)) ? [{ icon: ArrowDownAZ, label: words.sortWorkspaces, act: () => void layout.change({ do: "order_workspaces", workspaces: inOrder.map(({ id }) => id) }) }] : [],
+        ...own.length > 1 && mayOrder(pcs, pc) ? [{ icon: ArrowDownAZ, label: words.sortWorkspaces, act: () => sort(pc, inOrder.map(({ id }) => id)) }] : [],
       ] : [],
       ...kept ? [
         { ...begins && { part: "" }, icon: Pencil, label: words.rename, act: () => ask({ pc, name: pcOf(ownOf(pcs))?.others?.find(({ id }) => id === pc.id)?.name ?? pc.name }) },
