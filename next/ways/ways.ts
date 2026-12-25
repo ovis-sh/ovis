@@ -100,7 +100,7 @@ export const WAYS: Ways = {
     const chat = pc.hold(/\/markdown-.*\.js$/), opened = open();
     await until(() => asked(/\/markdown-/));
     await Bun.sleep(500);
-    equal(asked(/\/(?:count|note|pane-menu)-/), false);
+    equal(asked(/\/(?:count|note|pane-menu)-|\.wasm$/), false);
     chat();
     await opened;
     await until(() => asked(/\/pane-menu-/));
