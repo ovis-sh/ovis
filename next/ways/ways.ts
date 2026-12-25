@@ -1011,6 +1011,29 @@ export const WAYS: Ways = {
     equal(await news.count(), 0);
   } },
 
+  "the button to the end does not lie over the pane's head where a card fills the pane": { size: { width: 960, height: 700 }, device: { platform: "MacIntel", touch: 0 }, async walk({ page, pc, open }) {
+    const down = page.getByRole("button", { name: "To the newest" }), news = page.getByRole("button", { name: "New below" });
+    pc.chats.set("pay", talk(...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(i % 9)}` }))));
+    await open();
+    await see(page.getByText("Line 59."));
+    await show(page.getByText("Line 10."));
+    await see(down);
+    pc.say("pay", { type: "text", id: "n1", at: Date.now(), text: "Fresh line.", ends: true });
+    await see(news);
+    // in a low window the question card and composer leave too little room for the button: it must not rise over the head
+    await page.setViewportSize({ width: 960, height: 340 });
+    await until(() => page.locator(".chat").evaluate((chat) => chat.clientHeight < 56));
+    await gone(news);
+    // folding the card gives the chat room again, and the button comes back inside it
+    await page.getByRole("button", { name: "Whole question" }).click();
+    await see(news);
+    const inside = await page.locator(".chat").evaluate((chat) => {
+      const box = chat.getBoundingClientRect(), button = chat.querySelector<HTMLElement>("button[aria-label='New below']")!.getBoundingClientRect();
+      return button.top >= box.top && button.bottom <= box.bottom;
+    });
+    ok(inside);
+  } },
+
   "a usage limit is told in plain words with the time it opens, and an agent goes on after it once, where somebody asked for that": { async walk({ page, pc, open }) {
     const { card, button, says, reached } = limitOf(page, pc);
     reached(Date.now() + 170_000);
