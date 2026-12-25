@@ -8021,7 +8021,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.addInitScript(() => {
       const store = window as unknown as { __chatScans?: number };
       store.__chatScans = 0;
-      const getAll = IDBObjectStore.prototype.getAll;
+      const getAll = Object.getOwnPropertyDescriptor(IDBObjectStore.prototype, "getAll")!.value as (this: IDBObjectStore, query?: IDBValidKey | IDBKeyRange | null, count?: number) => IDBRequest<unknown[]>;
       IDBObjectStore.prototype.getAll = function (query?: IDBValidKey | IDBKeyRange | null, count?: number) {
         if (query instanceof IDBKeyRange && query.lower === "chat:") store.__chatScans = (store.__chatScans ?? 0) + 1;
         return getAll.call(this, query, count);

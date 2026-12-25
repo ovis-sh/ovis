@@ -263,7 +263,7 @@ const words = (text: string): string => text.replace(/\s+/g, " ").trim().replace
 
 /** What stands in a chat for an agent of which no record is found: it is no conversation yet. */
 const SCREEN = "terminal";
-type Of = Pick<ChatView, "conversation" | "entries" | "before" | "after" | "queue" | "gone">;
+type Of = Pick<ChatView, "conversation" | "entries" | "queue" | "gone">;
 /** By its request, what a message sent from here is now: the entry it is, or which one of those that wait in the agent's own queue. */
 export type Places = ReadonlyMap<string, string | number>;
 
@@ -283,8 +283,7 @@ function placeOf({ after }: Message, { entries, gone }: Of): number | null | und
 /** What came after it was written; nothing where that place is not here. */
 function sinceIn({ made }: Sent, what: Message, view: Of): readonly Entry[] {
   const place = placeOf(what, view);
-  if (place === undefined) return view.entries.filter(({ at }) => (at ?? Infinity) > made - CLOCKS_MS);
-  return place === null ? [] : view.entries.slice(place);
+  return place === undefined ? view.entries.filter(({ at }) => (at ?? Infinity) > made - CLOCKS_MS) : place === null ? [] : view.entries.slice(place);
 }
 
 /** What `Sent.entry` calls an entry. */
@@ -319,7 +318,7 @@ export function found(sent: readonly Sent[], view: Of): Map<string, string | num
     const place = placeOf(what, view);
     return [{ item, what, rank: place === null ? 4 : place === undefined ? 3 : state === "delivered" ? 0 : state === "unclear" || state === "missing" ? 2 : 1 }];
   });
-  for (const { item, what } of open.sort((a, b) => a.rank - b.rank || (a.rank >= 3 ? b.item.made - a.item.made : 0))) {
+  for (const { item, what } of open.sort((a, b) => a.rank - b.rank || (a.rank === 3 ? b.item.made - a.item.made : 0))) {
     const entry = sinceIn(item, what, view).find((entry) => isSaid(entry, what) && !taken.has(nameOf(entry))), place = entry ? nameOf(entry) : view.queue?.findIndex((text, i) => isQueued(text, what) && !taken.has(i)) ?? -1;
     if (place === -1) continue;
     taken.add(place);
