@@ -312,8 +312,9 @@ export const PAGE_WAYS: Ways = {
     // and is not taken for it once the words go to the agent again, though that press was only just now
     await field.click();
     await page.keyboard.press("End");
-    await page.keyboard.type(" on");
     await loses();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" on");
     equal(await field.inputValue(), "First and then on");
   } },
 
