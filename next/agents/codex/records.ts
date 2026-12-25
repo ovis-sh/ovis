@@ -252,7 +252,12 @@ const textOf = (content: unknown): string => typeof content === "string" ? conte
   : Array.isArray(content) ? content.map((part) => part.text ?? `[${part.type}]`).join("\n") : "";
 
 /** Its last command looked for something that is not there, or for a difference and found one: Claude Code calls neither a failure. */
-const foundNothing = ({ exit_code: code, command }: Json): boolean => code === 1 && /(?:^|[|&;\n({]|\b(?:then|do)\b)\s*(?:git\s+)?(?:[efuz]?grep|rg|diff)\b[^|&;\n]*$/.test(String(command?.at?.(-1) ?? "").replace(/"(?:\\[^]|[^"\\])*"|'[^']*'/g, "…").replace(/\d?>&?\s*[\w/.]+/g, "").trimEnd());
+function foundNothing({ exit_code: code, command }: Json): boolean {
+  const all = String(command?.at?.(-1) ?? "").replace(/"(?:\\[^]|[^"\\])*"|'[^']*'/g, "…").replace(/\d?>&?\s*[\w/.]+/g, "").trimEnd();
+  // behind `&&` it may never have run, for what stands before it failed. Of a folder that is not there it would be said seldom
+  const last = all.split(/;|\n|\|\|/).at(-1)!.replace(/^\s*cd\s+\S+\s*&&/, "");
+  return code === 1 && !last.includes("&&") && /(?:^|[|&({]|\b(?:then|do)\b)\s*(?:(?:git\s+)?[efuz]?grep|rg|diff|git\s+diff(?=.*\s--(?:exit-code|quiet|check|no-index)\b))\b[^|&]*$/.test(last);
+}
 /** By the words its runner puts first: an older Codex keeps no other sign, and of a script that broke off no newer one does. */
 const failed = (answer: string): boolean => /^(?:Script failed\b|(?:Process exited with code|Exit code:) [1-9]|apply_patch verification failed|(?:patch|exec command) rejected\b|(?:command )?aborted by user\b)/m.test(answer.slice(0, 2000)) && !/^Script completed\b/m.test(answer.slice(0, 2000));
 /** The patch itself did not go in, or a person did not let it. */

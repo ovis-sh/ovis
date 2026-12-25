@@ -41,7 +41,7 @@ it("says of a step that a command failed in it, though its script is over and sa
   expect(oks((await records.read(file))!)).toEqual([true, false, false]);
   // that nothing was found, or that two files differ, is no failure, but that the place to look in is not there is one
   const searched = (command: string, code: number): boolean | undefined => { writeFileSync(file, ran("s", code).join("").replace('"exit_code"', `"command":${JSON.stringify(["/bin/bash", "-lc", command])},"exit_code"`)); return undefined; };
-  for (const [command, code, ok] of [["cat a | grep -E 'x|y' ", 1, true], ["ls; rg -n \"a|b\" src 2>/dev/null", 1, true], ["diff a b", 1, true], ["rg x nowhere", 2, false], ["grep x a && bun test", 1, false]] as const) { searched(command, code); expect(oks((await records.read(file))!)).toEqual([ok]); }
+  for (const [command, code, ok] of [["cat a | grep -E 'x|y' ", 1, true], ["ls; rg -n \"a|b\" src 2>/dev/null", 1, true], ["diff a b", 1, true], ["cd shop && rg x src", 1, true], ["git diff --exit-code a", 1, true], ["bun test && git diff --stat", 1, false], ["git diff a", 1, false], ["bun run types && rg x src", 1, false], ["rg x nowhere", 2, false], ["grep x a && bun test", 1, false]] as const) { searched(command, code); expect(oks((await records.read(file))!)).toEqual([ok]); }
   // whoever reads on between the command and the end of its script is told the same
   writeFileSync(file, lines.slice(0, 5).join(""));
   const { after } = (await records.read(file))!;
