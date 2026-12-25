@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { SHORTCUTS, bindingDisplayKeys, closePaneKeyStep, isAppShortcut, shortcutEventKey, isMacPlatform, matchShortcut, type ShortcutEventLike, keepsArrowsForText, keepsKeyForText, settingsCommaHere, shortcutConflict, shortcutDisplayKeys, shortcutKeys } from "./shortcuts.ts";
+import { SHORTCUTS, bindingDisplayKeys, closePaneKeyStep, defaultShortcutTaken, isAppShortcut, shortcutEventKey, isMacPlatform, matchShortcut, type ShortcutEventLike, keepsArrowsForText, keepsKeyForText, settingsCommaHere, shortcutConflict, shortcutDisplayKeys, shortcutKeys } from "./shortcuts.ts";
 import { isReservedShortcutKey, sanitizeShortcutOverrides } from "./shortcutBindings.ts";
 import { sanitizeSettings } from "./settings-sanitize.ts";
 
@@ -420,6 +420,9 @@ describe("previous and next tab and workspace", () => {
     expect(matchShortcut(pressed, true, { "next-tab": null })).toBeNull();
     expect(matchShortcut(pressed, true, { "next-workspace": "ctrl+shift+]" })).toBe("next-workspace");
     expect(shortcutConflict("next-workspace", ["ctrl+shift+]"], {}, true)).toBe(true);
+    // whoever gave the usual one to something else before has this one all the same
+    expect(defaultShortcutTaken("next-tab", { "next-workspace": "]" }, true)).toBe(false);
+    expect(defaultShortcutTaken("next-tab", { "next-workspace": "ctrl+shift+]" }, true)).toBe(true);
     expect(matchShortcut(bracket("}", "BracketRight", { ctrlKey: true, altKey: true }), true)).toBeNull();
   });
 
