@@ -29,8 +29,8 @@ export type Told =
    * what was asked for; or only that this was a file that was not there before.
    */
   | { type: "answer"; call: string; ok: boolean | null; text: string; pictures?: Picture[]; background?: string | undefined; makes?: boolean; /** The agent stopped until others have something to say to it. */ waits?: true; edits?: unknown[] | "added" | undefined }
-  /** It started these too. */
-  | { type: "began"; at: number | null; tasks: { id: string; title: string }[] }
+  /** It started these too. `by`: only where this call is one of that name, as the same is told of others that start nothing. */
+  | { type: "began"; at: number | null; tasks: { id: string; title: string }[]; by?: { call: string; name: string } }
   | { type: "edited"; edits: unknown[] }
   /** The turn ends here. One that does not say so ends with the next message. */
   | { type: "over" }
@@ -308,21 +308,42 @@ export async function reading<Result>(record: string, read: (file: FileHandle, s
 export const beside = (path: string): Promise<string> => reading(path, async (file, size) => { if (size > 1_000_000) throw new Error("This is too large"); return await file.readFile("utf8"); });
 
 /** `about`: what the first and the last lines of a file say of it. Without a title it is called by the first words of the person's. */
-export function jsonlRecords({ of, tell: told, place: placed = () => null, about = () => null, steers = false }: {
+export function jsonlRecords({ of, tell: told, place: placed = () => null, about = () => null, steers = false, copied }: {
   of: Records["of"]; /** Its lines do not say of a message that it got in on the way of a turn. */ steers?: boolean; tell: (line: Json) => Told[]; place?: (line: Json) => Place | null;
   about?: (record: string, lines: readonly Json[]) => Promise<Named | null> | Named | null;
+  /** By the first line of a record, whether another one is of a conversation that it was given a copy of, before its own lines. */
+  copied?: (first: Json, line: Json) => boolean;
 }): Records {
   /** A line of a shape that is not known tells nothing, and keeps nobody from reading the others. */
   const tell = (line: Json): Told[] => { try { return told(line); } catch { return []; } };
   const place = (line: Json): Place | null => { try { return placed(line); } catch { return null; } };
+  /** By record, where its own lines begin. */
+  const begins = new Map<string, number>();
+  const beginOf = async (record: string, file: FileHandle, size: number): Promise<number> => {
+    if (!copied || begins.has(record)) return begins.get(record) ?? 0;
+    let first: Json | undefined, at = 0;
+    for (let window = WINDOW / 4; at < size;) {
+      const lines = await linesIn(file, at, Math.min(size, at + window));
+      first ??= lines[0]?.value;
+      const own = lines.find(({ value }) => !copied(first!, value));
+      if (own) {
+        if (begins.size > FOLLOWED) begins.clear();
+        begins.set(record, own.at);
+        return own.at;
+      }
+      // a line that is longer than this, or is still being written
+      if (lines.length > 0) [at, window] = [lines.at(-1)!.end, WINDOW]; else if (at + window >= size) break; else window *= 4;
+    }
+    return at;
+  };
   /** What the lines before `lines` tell of the turn that ends in them. */
-  const begun = async (file: FileHandle, lines: readonly Line[], { files }: { files?: boolean }): Promise<Told[] | null> => {
+  const begun = async (file: FileHandle, begin: number, lines: readonly Line[], { files }: { files?: boolean }): Promise<Told[] | null> => {
     if (!files) return null;
     let told: Told[] = [];
     if (!endsIn(lines, tell)) return told;
     const at = lines[0]!.at;
-    for (let window = WINDOW / 4, to = at, start = at; start > Math.max(0, at - LONG) && !told.some(isEnd); window *= 4) {
-      start = Math.max(0, to - window);
+    for (let window = WINDOW / 4, to = at, start = at; start > Math.max(begin, at - LONG) && !told.some(isEnd); window *= 4) {
+      start = Math.max(begin, to - window);
       const more = await linesIn(file, start, to);
       told = [...more.flatMap(({ value }) => tell(value)), ...told];
       // the line in whose midst this began comes whole with the next ones
@@ -374,6 +395,7 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
       return (await now).work;
     },
     read: (record, from = {}) => reading(record, async (file, size) => {
+      const begin = await beginOf(record, file, size);
       if ("after" in from) {
         const after = Number(from.after);
         if (after > size) return null;
@@ -381,20 +403,20 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
         let window = WINDOW, near = await linesIn(file, Math.max(0, after - window), size);
         while (window < after && !near.some(({ at }) => at < after)) near = await linesIn(file, Math.max(0, after - (window *= 4)), size);
         const lines = standing(near, place, after);
-        const next = lines?.filter(({ at }) => at >= after);
-        return next ? stretch(next, tell, null, near.at(-1)?.end ?? after, await begun(file, next, from)) : null;
+        const next = lines?.filter(({ at }) => at >= Math.max(after, begin));
+        return next ? stretch(next, tell, null, near.at(-1)?.end ?? after, await begun(file, begin, next, from)) : null;
       }
       const end = from.before === undefined ? size : Number(from.before);
       for (let window = WINDOW; ; window *= 4) {
-        const start = Math.max(0, end - window);
-        const all = await linesIn(file, start, end), lines = standing(all, place, start === 0 ? Infinity : 0);
+        const start = Math.max(begin, end - window), whole = start === begin;
+        const all = await linesIn(file, start, end), lines = standing(all, place, whole ? Infinity : 0);
         // somebody went back to a line before these
         if (!lines) continue;
-        const first = start === 0 ? 0 : closed(lines, tell);
-        const cut = start === 0 ? null : String(first > 0 ? lines[first - 1]!.end : lines[0]?.at ?? start);
+        const first = whole ? 0 : closed(lines, tell);
+        const cut = whole ? null : String(first > 0 ? lines[first - 1]!.end : lines[0]?.at ?? start);
         const own = lines.slice(first), read = (earlier: Told[] | null): Stretch => stretch(own, tell, cut, all.at(-1)?.end ?? start, earlier);
-        if (start === 0) return read(from.files ? [] : null);
-        if (read(null).entries.length >= PAGE) return read(await begun(file, own, from));
+        if (whole) return read(from.files ? [] : null);
+        if (read(null).entries.length >= PAGE) return read(await begun(file, begin, own, from));
       }
     }),
     detail: async (record, entry) => {

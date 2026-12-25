@@ -21,7 +21,7 @@ export class Work {
   /** By its name, with the turn that started it. The one that began or ended last stands last. */
   readonly #tasks = new Map<string, Task & Kind & { turn: number }>();
   /** By a call that has no answer yet, what it is about, and what it says of what it starts. */
-  readonly #calls = new Map<string, { title: string } & Pick<Call, "at"> & Kind>();
+  readonly #calls = new Map<string, { title: string } & Pick<Call, "at" | "name"> & Kind>();
   /** The helpers it made, also those that ended long ago. */
   readonly made = new Set<string>();
   #plan = new Map<string, Step>();
@@ -39,10 +39,10 @@ export class Work {
     if (item.type === "call" || item.type === "over" || item.type === "user" || (item.type === "ended" && item.background === null)) this.#waits = null;
     if (item.type === "call") {
       this.#over = false;
-      this.#calls.set(item.call, { title: summaryOf(item), at: item.at, apart: item.apart, until: item.until });
+      this.#calls.set(item.call, { title: summaryOf(item), at: item.at, name: item.name, apart: item.apart, until: item.until });
     } else if (item.type === "over") this.#over = true;
     else if (item.type === "answer") this.#answered(item);
-    else if (item.type === "began") for (const { id, title } of item.tasks) this.#began(id, title, item.at);
+    else if (item.type === "began") { if (!item.by || this.#calls.get(item.by.call)?.name === item.by.name) for (const { id, title } of item.tasks) this.#began(id, title, item.at); }
     else if (item.type === "ended") for (const id of item.background === null ? [...this.#tasks.keys()] : [item.background]) this.#ended(id, item);
     else if (item.type === "wakes") this.#wakes = item.at;
     else if (item.type === "plan") {
@@ -60,7 +60,7 @@ export class Work {
   }
 
   #answered({ call, background, makes, waits }: Extract<Told, { type: "answer" }>): void {
-    const { title, at = null, ...kind } = this.#calls.get(call) ?? {};
+    const { title, at = null, name: _name, ...kind } = this.#calls.get(call) ?? {};
     this.#calls.delete(call);
     if (waits) this.#waits = { began: at };
     if (background && makes) this.made.add(background);
