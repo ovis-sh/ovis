@@ -1692,20 +1692,28 @@ export const TERMINAL_WAYS: Ways = {
     const bar = page.locator(".pane > header nav").filter({ has: switches }), faces = async (): Promise<(string | null)[]> => [await bar.locator("[aria-current]").getAttribute("aria-label"), ...await Promise.all([left, right].map((pane) => pane.getByRole("link", { name: /^Switch to/ }).getAttribute("aria-label")))];
     const [toChat, toTerminal] = ["Switch to the chat", "Switch to the terminal"];
     deepEqual(await faces(), ["Terminal", toChat, toChat]);
-    // how many files have changed comes a moment later, and moves nothing that somebody may be about to press
-    const counted = page.getByRole("link", { name: /^Changed files \d/ }), end = async (): Promise<number> => { const { x, width } = (await bar.boundingBox())!; return x + width; }, before = await end();
-    equal(await counted.count(), 0);
+    // Changed files lives in More, not the header bar: when it arrives late, nothing in the bar moves and it appears first in More
+    const more = page.locator(".pane > header").getByRole("button", { name: "More", exact: true }).last(), end = async (): Promise<number> => { const { x, width } = (await bar.boundingBox())!; return x + width; }, before = await end();
+    equal(await page.locator(".pane > header").getByRole("link", { name: /^Changed files/ }).count(), 0);
+    await more.click();
+    // before the PC has told how many, the row stands there without a count, so that no other one moves
+    await see(page.getByRole("menuitem", { name: "Changed files", exact: true }));
     known();
-    await see(counted);
+    await see(page.getByRole("menuitem", { name: "Changed files 3", exact: true }));
+    equal((await page.getByRole("menuitem").first().textContent())?.trim(), "Changed files 3");
+    await page.keyboard.press("Escape");
+    equal(await page.locator(".pane > header").getByRole("link", { name: /^Changed files/ }).count(), 0);
     equal(await end(), before);
     await bar.getByRole("link", { name: "Chat", exact: true }).click();
     await see(right.getByRole("combobox"));
     deepEqual(await faces(), ["Chat", toChat, toTerminal]);
-    // on the way to another pane of the same folder it stays, and the switch with it, however late the PC says again what has changed there
+    // on the way to another pane of the same folder it stays in More, and the switch with it, however late the PC says again what has changed there
     const answers = pc.hold(/^\/v1\/panes\/pay\/changes$/);
     await left.locator("section.terminal").click();
     await until(async () => page.url().includes("/pane/pay") && (await faces())[0] === "Terminal");
-    equal(await counted.count(), 1);
+    await more.click();
+    await see(page.getByRole("menuitem", { name: "Changed files 3", exact: true }));
+    await page.keyboard.press("Escape");
     answers();
     await bar.getByRole("link", { name: "Chat", exact: true }).click();
     await see(left.getByRole("combobox"));
@@ -1732,7 +1740,7 @@ export const TERMINAL_WAYS: Ways = {
       if (notch && !own) continue;
       await own?.send("Emulation.setSafeAreaInsetsOverride", { insets: { left: notch, leftMax: notch, right: notch, rightMax: notch } });
       await page.setViewportSize({ width, height });
-      await see(bar.getByRole("link", { name: "Changed files 3" }));
+      equal(await bar.getByRole("link", { name: /^Changed files/ }).count(), 0);
       const button = bar.getByRole("button", { name: "More", exact: true }).last();
       await see(button);
       const within = (await row.boundingBox())!;

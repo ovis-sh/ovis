@@ -751,6 +751,14 @@ export function createServer(
       seen: (pane) => { core.workers.seen(pane); },
       asks,
       stopped: nextStopped(stoppedSessions),
+      installedAgents: async () => {
+        const platform = catalogPlatform(process.platform);
+        const rows = await Promise.all(AGENT_CATALOG.map(async (entry) => {
+          const { executable, reportedVersion, state } = await agentDetector.probe(entry, platform, false);
+          return executable ? { id: entry.id, executable, version: reportedVersion ?? state.version, path: agentDetector.commandPath(executable) } : null;
+        }));
+        return rows.filter((row) => row !== null);
+      },
       pins: nextPins(preferences),
       ...nextHost(machines),
       alerts: {

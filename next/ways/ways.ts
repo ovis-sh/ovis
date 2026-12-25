@@ -710,7 +710,8 @@ export const WAYS: Ways = {
     pc.watch = false;
     pc.cut();
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.locator("main > header").getByRole("link", { name: /^Changed files/ }).click();
+    await page.locator("main > header").getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("menuitem", { name: /^Changed files/ }).click();
     await see(page.locator("[data-box]"));
     pc.watch = true;
     pc.cut();
@@ -7479,6 +7480,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   } },
   "boxes beside a pane on a PC: the next file takes the place of the last, never that of a pinned one, and all stand there after a reload": { size: { width: 1280, height: 800 }, async walk({ page, open }) {
     const boxes = page.locator("[data-box]"), names = () => page.locator("[data-box] h2 > span").allTextContents(), stand = (...wanted: string[]) => until(async () => String(await names()) === String(wanted));
+    const openChanges = async (): Promise<void> => { await page.locator("main > header").getByRole("button", { name: "More", exact: true }).click(); await page.getByRole("menuitem", { name: /^Changed files/ }).click(); };
     using served = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("<h1>Payments</h1><input aria-label=note>", { headers: { "content-type": "text/html" } }) });
     await open("/next/pane/pay");
     await page.getByRole("link", { name: "Files", exact: true }).click();
@@ -7489,13 +7491,13 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await boxes.getByRole("link", { name: "처음 답" }).click();
     await stand("README.md", "idempotency.ts");
     // the next one takes the place of the one that is not pinned, and the arrow brings that back
-    await page.locator("main > header").getByRole("link", { name: /^Changed files/ }).click();
+    await openChanges();
     await stand("README.md", "Changed files 3");
     await boxes.nth(1).getByRole("button", { name: "Back" }).click();
     await stand("README.md", "idempotency.ts");
     // one that is being written in stays too
     await boxes.nth(1).getByRole("button", { name: "Edit" }).click();
-    await page.locator("main > header").getByRole("link", { name: /^Changed files/ }).click();
+    await openChanges();
     await stand("README.md", "idempotency.ts", "Changed files 3");
     await boxes.nth(2).getByRole("button", { name: "Close" }).click();
     // a page the PC serves, which is not loaded anew because another box closes
@@ -7520,13 +7522,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(frame.getByRole("heading", { name: "Payments" }));
     await stand("README.md", `localhost:${served.port}`);
     equal(await width(), before - 90);
-    // the button is each pane's own: it does not close what is open of another one
-    const changes = page.locator("main > header").getByRole("link", { name: /^Changed files/ });
-    await changes.click();
+    // each pane opens its own changes box from More, pressing it again leaves it open, and its Close button closes it
+    await openChanges();
     await page.locator("main > header").getByRole("link", { name: "내보내기 버튼" }).click();
-    await changes.click();
+    await openChanges();
     await stand("README.md", `localhost:${served.port}`, "Changed files 3");
-    await changes.click();
+    await openChanges();
+    await stand("README.md", `localhost:${served.port}`, "Changed files 3");
+    await boxes.nth(2).getByRole("button", { name: "Close" }).click();
     await stand("README.md", `localhost:${served.port}`);
   } },
 
@@ -7765,8 +7768,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(new URL(page.url()).pathname, "/next/");
 
     await open("/next/pane/pay");
-    await page.getByRole("button", { name: "More" }).tap();
-    await page.getByRole("button", { name: "New tab here" }).or(page.getByRole("link", { name: "New tab here" })).tap();
+    await tap(page.locator("[data-on] [data-asks]"));
+    await tap(page.getByRole("button", { name: "New tab with agent…" }).or(page.getByRole("link", { name: "New tab with agent…" })));
     await see(page.getByRole("heading", { name: "New tab in checkout-api" }));
     // one that is open now is gone to, not opened twice
     equal(await page.getByRole("link", { name: /결제 중복 막기/ }).last().getAttribute("href"), "/next/pane/pay");
@@ -10561,8 +10564,142 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await at("/pane/count");
     await page.getByRole("button", { name: "More" }).click();
     await see(page.getByRole("menuitem", { name: "Open the next one that waits" }).getByText(/^(Ctrl\+Shift\+|⇧⌘)1$/));
-    await page.getByRole("menuitem", { name: /^Search (?!c)/ }).click();
+    await page.keyboard.press("Escape");
+    await page.getByRole("searchbox", { name: "Search", exact: true }).click();
     await see(search(page));
+  } },
+
+  "More leaves out controls already in sight on a PC, brings Search back while the list is folded, puts changed files first, and buttons carry their shortcuts": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    const head = page.locator(".pane > header"), more = head.getByRole("button", { name: "More", exact: true });
+    await see(more);
+    // Changed files is out of the head, and stands first in More with its count; list open leaves out switch and Search, while New tab with agent stays
+    equal(await head.getByRole("link", { name: /^Changed files/ }).count(), 0);
+    await more.click();
+    const changed = page.getByRole("menuitem", { name: "Changed files 3", exact: true });
+    await see(changed);
+    equal((await page.getByRole("menuitem").first().textContent())?.trim(), "Changed files 3");
+    await see(page.getByRole("menuitem", { name: /^Search conversation/ }));
+    await see(page.getByRole("menuitem", { name: /^To my message above/ }));
+    await see(page.getByRole("menuitem", { name: "New tab with agent…", exact: true }));
+    for (const goneItem of [/^Switch to /, /^Search (?!conversation)/, /^New tab here$/]) equal(await page.getByRole("menuitem", { name: goneItem }).count(), 0);
+    // pressing it opens the changes box beside the pane, which closes with its own Close button
+    await changed.click();
+    const box = page.locator("[data-box]");
+    await see(box.getByRole("heading", { name: "Changed files 3" }));
+    await box.getByRole("button", { name: "Close", exact: true }).click();
+    await gone(box);
+    // hints carry the shortcuts while accessible names stay plain
+    const toTerminal = head.locator("nav").getByRole("link", { name: "Terminal", exact: true });
+    equal(await toTerminal.getAttribute("aria-label"), "Terminal");
+    equal(await toTerminal.getAttribute("title"), "Switch to the terminal Ctrl+Shift+J");
+    const searchBox = page.getByRole("searchbox", { name: "Search", exact: true });
+    equal(await searchBox.getAttribute("aria-label"), "Search");
+    equal(await searchBox.getAttribute("title"), "Search Ctrl+Shift+K");
+    const plus = head.getByRole("button", { name: "New tab", exact: true });
+    equal(await plus.getAttribute("aria-label"), "New tab");
+    equal(await plus.getAttribute("title"), "New tab");
+    await toTerminal.click();
+    await page.waitForURL("**/pane/pay/terminal");
+    const toChat = head.locator("nav").getByRole("link", { name: "Chat", exact: true });
+    equal(await toChat.getAttribute("aria-label"), "Chat");
+    equal(await toChat.getAttribute("title"), "Switch to the chat Ctrl+Shift+J");
+    // compact header (< 38rem) replaces the segmented switch with one icon link carrying the same shortcut hint, and still has no Changed files button
+    await page.setViewportSize({ width: 820, height: 800 });
+    const compact = head.getByRole("link", { name: "Switch to the chat", exact: true });
+    await see(compact);
+    equal(await compact.getAttribute("title"), "Switch to the chat Ctrl+Shift+J");
+    equal(await head.getByRole("link", { name: /^Changed files/ }).count(), 0);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    // list folded: Search comes back to More and unfolds the list on click; switch and New tab here stay out
+    await page.getByRole("button", { name: "Hide workspace list" }).click();
+    await more.click();
+    const searchRow = page.getByRole("menuitem", { name: /^Search (?!conversation)/ });
+    await see(searchRow);
+    await see(searchRow.getByText("Ctrl+Shift+K"));
+    for (const goneItem of [/^Switch to /, /^New tab here$/]) equal(await page.getByRole("menuitem", { name: goneItem }).count(), 0);
+    await searchRow.click();
+    await see(search(page));
+    // a custom shortcut for New tab stands in the + button's hint while its accessible name stays plain, and does not appear beside New tab with agent
+    await page.evaluate(() => localStorage.setItem("ovis:settings", JSON.stringify({ shortcutOverrides: { "new-tab": "y" } })));
+    await page.reload();
+    await see(plus);
+    equal(await plus.getAttribute("aria-label"), "New tab");
+    equal(await plus.getAttribute("title"), "New tab Ctrl+Shift+Y");
+    await more.click();
+    const agentTab = page.getByRole("menuitem", { name: "New tab with agent…", exact: true });
+    await see(agentTab);
+    equal((await agentTab.textContent())?.trim(), "New tab with agent…");
+    await agentTab.click();
+    await see(page.getByRole("heading", { name: "New tab in checkout-api" }));
+    await page.goBack();
+    await see(more);
+    // nothing uncommitted: Changed files stays without a count, and leads to where the whole branch is compared
+    const had = pc.changes!;
+    pc.changes = { ...had, files: [] };
+    await page.reload();
+    await more.click();
+    await page.getByRole("menuitem", { name: "Changed files", exact: true }).click();
+    await see(box.getByRole("heading", { name: "Changed files", exact: true }));
+    await see(box.getByRole("button", { name: "Whole branch", exact: true }));
+    await box.getByRole("button", { name: "Close", exact: true }).click();
+    await gone(box);
+    // watch-only has neither + nor New tab with agent nor Changed files
+    pc.changes = had;
+    pc.watch = true;
+    pc.cut();
+    await gone(plus);
+    await more.click();
+    await see(page.getByRole("menuitem", { name: "Copy link" }));
+    for (const goneItem of [/^New tab with agent…$/, /^New tab here$/, /^Changed files/]) equal(await page.getByRole("menuitem", { name: goneItem }).count(), 0);
+  } },
+
+  "on a phone More shows New tab with agent and changed files first with its count, and keeps rows without a button": { async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab", "tab:retry-tab");
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay"], tabs: ["pay-tab"] });
+    await open("/next/pane/pay");
+    await see(page.getByRole("button", { name: "New tab", exact: true }));
+    equal(await page.locator(".pane > header").getByRole("link", { name: /^Changed files/ }).count(), 0);
+    await page.getByRole("button", { name: "More", exact: true }).tap();
+    const sheet = page.getByRole("dialog", { name: "More" });
+    await see(sheet);
+    await see(sheet.getByText("Changed files 3", { exact: true }));
+    // one Changed files row, first in the sheet, with its count
+    equal((await sheet.getByRole("button").first().textContent())?.trim(), "Changed files 3");
+    equal(await sheet.getByText(/^Changed files/).count(), 1);
+    for (const kept of ["Search conversation", "To my message above", "Files", "Web page", "New tab with agent…", "Copy link", "Close workspace"]) await see(sheet.getByText(kept, { exact: true }));
+    equal(await sheet.getByText("New tab here", { exact: true }).count(), 0);
+    // tapping Changed files opens the changes screen, whose Back button returns to the pane
+    await tap(sheet.getByRole("button", { name: "Changed files 3", exact: true }));
+    await see(page.getByRole("heading", { name: "Changed files 3" }));
+    await tap(page.getByRole("link", { name: "Back", exact: true }));
+    await see(page.getByRole("button", { name: "More", exact: true }));
+    // tapping New tab with agent opens the new-tab screen for this workspace
+    await tap(page.getByRole("button", { name: "More", exact: true }));
+    await see(sheet);
+    await tap(sheet.getByRole("button", { name: "New tab with agent…", exact: true }));
+    await see(page.getByRole("heading", { name: "New tab in checkout-api" }));
+    await page.goBack();
+    await see(page.getByRole("button", { name: "More", exact: true }));
+    // nothing uncommitted: Changed files stays on a phone too, without a count
+    const had = pc.changes!;
+    pc.changes = { ...had, files: [] };
+    await page.reload();
+    await tap(page.getByRole("button", { name: "More", exact: true }));
+    await see(sheet);
+    await see(sheet.getByText("Files", { exact: true }));
+    await see(sheet.getByText("Changed files", { exact: true }));
+    await tap(sheet.getByRole("button", { name: "Cancel", exact: true }));
+    await gone(sheet);
+    // watch-only hides New tab with agent on a phone as well
+    pc.changes = had;
+    pc.watch = true;
+    pc.cut();
+    await tap(page.getByRole("button", { name: "More", exact: true }));
+    await see(sheet);
+    await see(sheet.getByText("Copy link", { exact: true }));
+    for (const goneItem of ["New tab with agent…", "Changed files 3"]) equal(await sheet.getByText(goneItem, { exact: true }).count(), 0);
   } },
 
   "the keys of today's Ovis lead to the next tab and pane, turn a page, fold the list, and go to the message box, to new work and to the settings": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
@@ -10745,6 +10882,272 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByText("landing"));
     pcs.get("")!.hung = true;
     await page.locator(".connection").getByText(/No answer/).waitFor({ timeout: 15_000 });
+  } },
+
+  "agent updates: nothing to update stays quiet": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    pc.agentUpdates = [];
+    await open("/next/pane/pay");
+    await see(page.locator("main footer").getByText("Connected"));
+    await until(() => pc.agentUpdatesAsked.length >= 1);
+    equal(await page.locator("main footer").getByRole("button", { name: /update/i }).count(), 0);
+  } },
+
+  "agent updates: a watching device asks nothing and sees no update pill": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    pc.watch = true;
+    pc.agentUpdates = [{ id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" }];
+    await open("/next/pane/pay");
+    await see(page.locator("main footer").getByText("Connected"));
+    await Bun.sleep(400);
+    equal(pc.agentUpdatesAsked.length, 0);
+    equal(pc.forbidden, 0);
+    equal(await page.locator("main footer").getByRole("button", { name: /update/i }).count(), 0);
+  } },
+
+  "agent updates: two updates open from the bottom line, run one to done, and show failure with tail and retry": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    pc.agentUpdates = [
+      { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },
+      { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0" },
+    ];
+    let codexTries = 0;
+    pc.onAgentUpdate = (agent) => {
+      if (agent === "claude") {
+        pc.agentUpdates = pc.agentUpdates.map((row) => row.id === "claude" ? { ...row, state: "running" } : row);
+        setTimeout(() => { pc.agentUpdates = pc.agentUpdates.map((row) => row.id === "claude" ? { ...row, state: "done", installed: "2.1.357" } : row); }, 350);
+      } else if (agent === "codex") {
+        codexTries += 1;
+        pc.agentUpdates = pc.agentUpdates.map((row) => row.id === "codex"
+          ? codexTries === 1 ? { ...row, state: "failed", error: "Update exited with code 1.", tail: "error: ETIMEDOUT\nretrying failed" } : { ...row, state: "done", installed: "0.179.0", error: undefined, tail: undefined }
+          : row);
+      }
+    };
+    await open("/next/pane/pay");
+    const foot = page.locator("main footer"), pill = foot.getByRole("button", { name: "2 updates" }), conn = foot.getByText("Connected");
+    await see(pill);
+    // pill stands in the bottom line left of connection, never in the sidebar
+    ok((await pill.boundingBox())!.x < (await conn.boundingBox())!.x);
+    equal(await page.locator(".list").getByRole("button", { name: /2 updates/ }).count(), 0);
+    await pill.click();
+    await see(page.getByText("Agent updates"));
+    await until(() => pc.agentUpdatesAsked.includes(true));
+    await see(page.getByRole("button", { name: "Update all" }));
+    await see(page.getByText("2.1.350 → 2.1.357"));
+    await see(page.getByText("0.178.0 → 0.179.0"));
+    await see(page.getByText("Open agents keep using the old version until you restart them."));
+    // run Claude: spinner, then green check + new version
+    const claudeRow = page.locator("li", { hasText: "Claude Code" });
+    await claudeRow.getByRole("button", { name: "Update" }).click();
+    await see(claudeRow.getByText("Updating…"));
+    await see(claudeRow.getByText("2.1.357", { exact: true }));
+    // run Codex: fails with plain message + expandable tail, then retries cleanly
+    const codexRow = page.locator("li", { hasText: "Codex" });
+    await codexRow.getByRole("button", { name: "Update" }).click();
+    await see(codexRow.getByText("Update exited with code 1."));
+    await codexRow.getByRole("button", { name: "Output" }).click();
+    await see(codexRow.getByText(/error: ETIMEDOUT/));
+    await codexRow.getByRole("button", { name: "Again" }).click();
+    await see(codexRow.getByText("0.179.0", { exact: true }));
+    // closing the card clears finished updates and hides the pill
+    await page.keyboard.press("Escape");
+    await gone(pill);
+  } },
+
+  "agent updates: unwritable or unknown installs say so without a command, known managers offer a copyable command, and PCs group by name": { size: { width: 1200, height: 800 }, async walk({ page, pc, pcs, open }) {
+    pc.agentUpdates = [
+      { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357", why: "no_rights" },
+      { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0", command: "brew upgrade --cask codex", why: "managed" },
+    ];
+    pcs.get("mini")!.agentUpdates = [{ id: "agy", name: "Antigravity", installed: "1.6.3", latest: "1.6.4" }];
+    await open("/next/pane/pay");
+    const pill = page.locator("main footer").getByRole("button", { name: "3 updates" });
+    await see(pill);
+    await pill.click();
+    await see(page.getByRole("heading", { name: "쓰래드리퍼" }));
+    await see(page.getByRole("heading", { name: "맥미니" }));
+    equal(await page.getByRole("button", { name: "Update all" }).count(), 0);
+    const claudeRow = page.locator("li", { hasText: "Claude Code" });
+    await see(claudeRow.getByText("Update with what installed it."));
+    equal(await claudeRow.getByRole("button", { name: "Update" }).count(), 0);
+    equal(await claudeRow.getByRole("button", { name: "Copy" }).count(), 0);
+    const codexRow = page.locator("li", { hasText: "Codex" });
+    await see(codexRow.getByText("brew upgrade --cask codex"));
+    equal(await codexRow.getByRole("button", { name: "Update" }).count(), 0);
+    await codexRow.getByRole("button", { name: "Copy" }).click();
+    await see(codexRow.getByRole("button", { name: "Copied" }));
+    deepEqual(pc.agentUpdatesRun, []);
+  } },
+
+  "agent updates: hidden PCs stay out of the list and Update all, unless looked at directly": { size: { width: 1200, height: 800 }, async walk({ page, pc, pcs, open }) {
+    pc.agentUpdates = [
+      { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },
+      { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0" },
+    ];
+    const mini = pcs.get("mini")!;
+    mini.agentUpdates = [{ id: "agy", name: "Antigravity", installed: "1.6.3", latest: "1.6.4" }];
+    await page.addInitScript(() => { localStorage.setItem("ovis:hidden-pcs", '["mini"]'); });
+    await open("/next/pane/pay");
+    const pill = page.locator("main footer").getByRole("button", { name: "2 updates" });
+    await see(pill);
+    await pill.click();
+    equal(await page.getByRole("heading", { name: "맥미니" }).count(), 0);
+    equal(mini.agentUpdatesAsked.length, 0);
+    await page.getByRole("button", { name: "Update all" }).click();
+    await until(() => pc.agentUpdatesRun.includes("claude"));
+    deepEqual(mini.agentUpdatesRun, []);
+    // navigating directly to a pane on the hidden PC still shows its updates
+    await open("/next/pc/mini/pane/flag");
+    await see(page.locator("main footer").getByRole("button", { name: "3 updates" }));
+    ok(mini.agentUpdatesAsked.length >= 1);
+  } },
+
+  "agent updates: Update all posts every runnable agent at once and shows waiting rows without a button": { size: { width: 1200, height: 800 }, async walk({ page, pc, pcs, open }) {
+    pc.agentUpdates = [
+      { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },
+      { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0" },
+    ];
+    const mini = pcs.get("mini")!;
+    mini.agentUpdates = [{ id: "agy", name: "Antigravity", installed: "1.6.3", latest: "1.6.4" }];
+    pc.onAgentUpdate = (agent) => {
+      const busy = pc.agentUpdates.some((row) => row.state === "running" || row.state === "waiting");
+      pc.agentUpdates = pc.agentUpdates.map((row) => row.id === agent ? { ...row, state: busy ? "waiting" : "running" } : row);
+    };
+    mini.onAgentUpdate = (agent) => {
+      mini.agentUpdates = mini.agentUpdates.map((row) => row.id === agent ? { ...row, state: "running" } : row);
+    };
+    await open("/next/pane/pay");
+    const pill = page.locator("main footer").getByRole("button", { name: "3 updates" });
+    await see(pill);
+    await pill.click();
+    await page.getByRole("button", { name: "Update all" }).click();
+    // all runnable ids are posted at once so the PC's server-side queue runs even when the page is locked
+    await until(() => pc.agentUpdatesRun.includes("claude") && pc.agentUpdatesRun.includes("codex") && mini.agentUpdatesRun.includes("agy"));
+    const [first, second] = pc.agentUpdatesRun as [string, string];
+    const labelOf = (id: string) => id === "claude" ? "Claude Code" : "Codex";
+    const doneVer = (id: string) => id === "claude" ? "2.1.357" : "0.179.0";
+    const firstRow = page.locator("li", { hasText: labelOf(first) }), secondRow = page.locator("li", { hasText: labelOf(second) });
+    await see(firstRow.getByText("Updating…"));
+    await see(secondRow.getByText("Waiting…"));
+    equal(await secondRow.getByRole("button").count(), 0);
+    equal(await page.getByRole("button", { name: "Update all" }).count(), 0);
+    // once the server finishes the first and starts the waiting one, polling picks up the transition
+    pc.agentUpdates = pc.agentUpdates.map((row) => row.id === first ? { ...row, state: "done", installed: doneVer(first) } : row.id === second ? { ...row, state: "running" } : row);
+    await see(firstRow.getByText(doneVer(first), { exact: true }));
+    await see(secondRow.getByText("Updating…"));
+    pc.agentUpdates = pc.agentUpdates.map((row) => row.id === second ? { ...row, state: "done", installed: doneVer(second) } : row);
+    await see(secondRow.getByText(doneVer(second), { exact: true }));
+  } },
+
+  "agent updates: failed and stale answers retry, and a visible window checks again while resting when hidden": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    pc.agentUpdatesFail = true;
+    pc.agentUpdates = [{ id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" }];
+    await page.addInitScript(() => {
+      const w = window as unknown as { __clockOffset?: number; __hidden?: boolean };
+      w.__clockOffset = 0;
+      w.__hidden = false;
+      const realNow = Date.now.bind(Date), realSetInterval = window.setInterval.bind(window);
+      Date.now = () => realNow() + (w.__clockOffset ?? 0);
+      window.setInterval = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => realSetInterval(handler, typeof timeout === "number" && timeout >= 60_000 ? 150 : timeout, ...args)) as typeof window.setInterval;
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => Boolean(w.__hidden) });
+    });
+    await open("/next/pane/pay");
+    await see(page.locator("main footer").getByText("Connected"));
+    await until(() => pc.agentUpdatesAsked.length >= 1);
+    equal(await page.locator("main footer").getByRole("button", { name: /update/i }).count(), 0);
+    // once the PC answers with a stale snapshot, becoming visible retries immediately and then re-asks shortly after for the fresh result
+    pc.agentUpdatesFail = false;
+    pc.agentUpdatesStale = true;
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    const pill = page.locator("main footer").getByRole("button", { name: "1 update" });
+    await see(pill);
+    pc.agentUpdatesStale = false;
+    pc.agentUpdates = [
+      { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },
+      { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0" },
+    ];
+    await see(page.locator("main footer").getByRole("button", { name: "2 updates" }));
+    // while hidden, the slow timer rests even past six hours
+    await page.evaluate(() => {
+      const w = window as unknown as { __clockOffset: number; __hidden: boolean };
+      w.__hidden = true;
+      document.dispatchEvent(new Event("visibilitychange"));
+      w.__clockOffset = 15 * 60_000;
+    });
+    const whileHidden = pc.agentUpdatesAsked.length;
+    await Bun.sleep(400);
+    equal(pc.agentUpdatesAsked.length, whileHidden);
+    // once visible again after 15 minutes (well under 6 hours), it asks right away
+    pc.agentUpdates = [
+      { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },
+      { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0" },
+      { id: "agy", name: "Antigravity", installed: "1.6.3", latest: "1.6.4" },
+    ];
+    await page.evaluate(() => {
+      const w = window as unknown as { __hidden: boolean };
+      w.__hidden = false;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await see(page.locator("main footer").getByRole("button", { name: "3 updates" }));
+    // staying visible, each beat of the slow timer asks again without waiting 6 hours (so a server 10-minute feed retry is picked up)
+    const afterWake = pc.agentUpdatesAsked.length;
+    pc.agentUpdates = [
+      { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },
+      { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0" },
+      { id: "agy", name: "Antigravity", installed: "1.6.3", latest: "1.6.4" },
+      { id: "opencode", name: "OpenCode", installed: "2.0.1", latest: "2.1.0" },
+    ];
+    await until(() => pc.agentUpdatesAsked.length > afterWake);
+    await see(page.locator("main footer").getByRole("button", { name: "4 updates" }));
+  } },
+
+  "agent updates: a fresh look asked while an ordinary one is under way runs afterwards": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    pc.agentUpdates = [{ id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" }];
+    let ordinarySeen = 0, releaseOrdinary!: () => void;
+    const ordinaryGate = new Promise<void>((r) => { releaseOrdinary = r; });
+    pc.onAgentUpdatesGet = async (fresh) => {
+      if (!fresh) {
+        ordinarySeen += 1;
+        if (ordinarySeen === 2) await ordinaryGate;
+      } else {
+        pc.agentUpdates = [
+          { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },
+          { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0" },
+        ];
+      }
+    };
+    await page.addInitScript(() => {
+      const realSetInterval = window.setInterval.bind(window);
+      window.setInterval = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => realSetInterval(handler, typeof timeout === "number" && timeout >= 60_000 ? 150 : timeout, ...args)) as typeof window.setInterval;
+    });
+    await open("/next/pane/pay");
+    const pill = page.locator("main footer").getByRole("button", { name: "1 update" });
+    await see(pill);
+    // wait until the second ordinary GET is held in flight
+    await until(() => ordinarySeen >= 2);
+    // opening the card asks for ?fresh=1 while the ordinary GET is still under way
+    await pill.click();
+    await see(page.getByText("Agent updates"));
+    await Bun.sleep(100);
+    equal(pc.agentUpdatesAsked.includes(true), false);
+    // releasing the ordinary GET triggers the deferred ?fresh=1 look right afterwards
+    releaseOrdinary();
+    await until(() => pc.agentUpdatesAsked.includes(true));
+    await see(page.getByText("0.178.0 → 0.179.0"));
+  } },
+
+  "agent updates: on a 390 px phone, one row in the PCs window opens a sheet": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    pc.agentUpdates = [
+      { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },
+      { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0" },
+    ];
+    await open("/next/pane/pay");
+    equal(await page.locator("main footer").count(), 0);
+    await open("/next/");
+    const row = page.locator(".list").getByRole("button", { name: "2 updates" });
+    await see(row);
+    await row.tap();
+    await see(page.getByRole("heading", { name: "Agent updates" }));
+    await see(page.getByRole("button", { name: "Update all" }));
+    await see(page.getByText("2.1.350 → 2.1.357"));
+    await see(page.getByText("0.178.0 → 0.179.0"));
   } },
 
   "the mark of a rarer agent has its room before it comes": { async walk({ page, pc, open }) {

@@ -1,4 +1,4 @@
-import { Again, Answer, Change, Later, Mute, type Pin, PinChange } from "../../../../next/protocol/v1.ts";
+import { Again, Answer, Change, Later, Mute, type Pin, PinChange, RunAgentUpdate } from "../../../../next/protocol/v1.ts";
 
 /**
  * What the remote action log (./audit-log.ts) writes of a request to the new Ovis (next/protocol/v1.ts), of this PC or,
@@ -16,7 +16,7 @@ const ASKED = /^(?:\/pc\/([^/]+))?\/v1\/(?:panes\/([^/]+)\/)?(.+)$/;
 /** The page's own bookkeeping, and where a pane's view is scrolled to. */
 const QUIET = new Set(["look", "here", "counts", "late", "alerts/opened", "seen", "find", "lines"]);
 /** Read as the route reads them: what else somebody puts there means nothing, and is not to stand in the log as if it did. */
-const SAYS = new Map<string, typeof Change | typeof Again | typeof Answer | typeof Mute | typeof PinChange | typeof Later>([["layout", Change], ["stopped", Again], ["answer", Answer], ["later", Later], ["mute", Mute], ["pin", PinChange]]);
+const SAYS = new Map<string, typeof Change | typeof Again | typeof Answer | typeof Mute | typeof PinChange | typeof Later | typeof RunAgentUpdate>([["layout", Change], ["stopped", Again], ["answer", Answer], ["later", Later], ["mute", Mute], ["pin", PinChange], ["updates", RunAgentUpdate]]);
 const HANDLED = new Set(["answer", "message", "stop", "now", "later", "model", "stopped", "aside"]);
 
 /** null for one that leaves no line, and undefined for one that is none of the new Ovis. */
@@ -32,7 +32,7 @@ export function nextAction(method: string, { pathname, searchParams }: URL): Nex
   return {
     says: says !== undefined,
     line(body) {
-      const said = says?.safeParse(body).data as { do?: string; on?: boolean; off?: true; pin?: Pin; pc?: string; pane?: string; panes?: string[]; beside?: string; with?: string; workspace?: string; tab?: string; folder?: string; path?: unknown; start?: { agent: string }; options?: string[]; screen?: string } | undefined;
+      const said = says?.safeParse(body).data as { agent?: string; do?: string; on?: boolean; off?: true; pin?: Pin; pc?: string; pane?: string; panes?: string[]; beside?: string; with?: string; workspace?: string; tab?: string; folder?: string; path?: unknown; start?: { agent: string }; options?: string[]; screen?: string } | undefined;
       // in a dialog that Ovis cannot read they are the keys that were pressed there, maybe for a number nobody is to know
       const keys = said?.screen !== undefined, chosen = keys ? [] : said?.options ?? [];
       return {
@@ -41,7 +41,7 @@ export function nextAction(method: string, { pathname, searchParams }: URL): Nex
         fields: {
           machine_id: decoded(pc) ?? said?.pc ?? said?.pin?.pc, pane_id: decoded(pane) ?? said?.pane ?? (said?.pin?.kind === "pane" ? said.pin.id : undefined) ?? said?.panes?.join(",") ?? (opens ? searchParams.get("pane") : undefined),
           target_pane_id: said?.beside ?? said?.with, workspace_id: said?.workspace ?? (said?.pin?.kind === "workspace" ? said.pin.id : undefined), tab_id: said?.tab, cwd: said?.folder,
-          path: opens ? searchParams.get("path") : said?.path, command: said?.start?.agent,
+          path: opens ? searchParams.get("path") : said?.path, command: said?.start?.agent ?? said?.agent,
           ...chosen.every((id) => /^\d+$/.test(id)) ? { option_indices: chosen.map(Number) } : { option_id: chosen.join("/") },
         },
         outcome: HANDLED.has(at) ? "handled" : "ok",
