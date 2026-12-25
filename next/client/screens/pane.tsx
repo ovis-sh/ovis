@@ -50,8 +50,9 @@ const PHONE = Math.min(screen.width, screen.height) < 500 && matchMedia("(pointe
 /** What a face of a pane is given. `front`: it is the one shown of the pane the address names, and so what somebody types into. `behind`: the other face covers it. `offer` puts what else can be done with it into the pane's menu. */
 export interface FaceProps extends ScreenProps { pc: PcView; pane: Pane; front: boolean; behind: boolean; offer: ((choices: readonly Choice[]) => void) | undefined }
 
-/** The engine that draws a terminal is as large as all the rest: it comes with the first terminal somebody opens. */
+/** The engine that draws a terminal is as large as all the rest: it comes with the first terminal somebody opens, and is asked for as they begin to press. To read and compile it takes about as long as a press. */
 export const useTerminal = later(() => import("../terminal/face.tsx"));
+addEventListener("pointerdown", ({ target }) => { if ((target as Element).closest?.("a[href$='/terminal']")) useTerminal.want(); });
 /** What reads and draws a conversation. The list alone does without it; main.tsx fetches it at once where the page opens at a chat, and else after the list. */
 export const useChat = later(() => import("../chat/face.tsx"));
 /** A face that comes later. What stands there until then is where the chat says that it is read. */

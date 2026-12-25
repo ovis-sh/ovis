@@ -120,7 +120,7 @@ let newest: { readonly all: string | Promise<string> } = { all: "" };
  * one with the signs of a prompt is among them, as it stands first in the list: Safari 26 takes the height of a row from it.
  */
 let here = false;
-export const fonts = (): Promise<void> => Promise.all([addKorean(), document.fonts.load('16px "Ovis Powerline"', "\ue0b0").catch(() => {}), ...["400", "700"].map((weight) => document.fonts.load(`${weight} 16px "Ovis Mono"`))]).then(() => { here = true; }, () => {});
+const fonts = (): Promise<void> => Promise.all([addKorean(), document.fonts.load('16px "Ovis Powerline"', "\ue0b0").catch(() => {}), ...["400", "700"].map((weight) => document.fonts.load(`${weight} 16px "Ovis Mono"`))]).then(() => { here = true; }, () => {});
 /** The font somebody chose, where the PC has it for this device. It may come long after ours, and every terminal that is there is measured again. */
 const measured = new Set<() => void>();
 let chosen: Promise<void> | undefined, patience: Promise<unknown> | undefined;

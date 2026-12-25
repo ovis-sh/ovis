@@ -342,16 +342,12 @@ const { uiFont, chatFont } = settings;
 if (uiFont || chatFont) void first.then(() => import("./pc-fonts.ts")).then(({ fontsOfPc }) => fontsOfPc([uiFont, chatFont].filter(Boolean).join())).catch(() => {});
 const { userAgent, maxTouchPoints } = navigator;
 if (/Macintosh/.test(userAgent) && /Version\/[\d.]+ Safari\//.test(userAgent) && !/Chrom|Edg|OPR/.test(userAgent) && maxTouchPoints === 0) void first.then(() => import("./lost-press.ts")).catch(() => {});
-/** Not a first visit, in which the worker takes this page over as soon as it is there: whoever asks later is told of one all the same. */
-const again = navigator.serviceWorker?.controller;
 // these come one after the other, for whoever opens something meanwhile needs the line too, and at the first visit once what is read has come
 void first.then(async () => {
   await withOld().catch(() => {});
-  if (!again) await wait(3_000);
+  if (!navigator.serviceWorker?.controller) await wait(3_000);
   await import("./count.tsx").catch(() => {});
   for (const part of [useNote, useListMenu, useUsage, usePaneMenu, useArrange, useBroken, useBoxes, useNotice]) await part.get().catch(part.want);
-  // on this device since a visit before: to read and compile it takes as long as all else that a first terminal waits for
-  if (again) await useTerminal.get().catch(() => {});
 });
 // it keeps this page for a time without a connection, but none that broke; after the fonts, lest they share a slow line
 if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(async ({ active }) => {
