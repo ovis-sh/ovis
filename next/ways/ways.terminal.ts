@@ -291,6 +291,29 @@ export const TERMINAL_WAYS: Ways = {
     equal(new URL(page.url()).pathname, TERMINAL);
   } },
 
+  "a program that empties its screen for a new size is shown once it has drawn it": { size: { width: 1400, height: 900 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), rows = (words: string, count: number): string => Array.from({ length: count }, (_, row) => `${words} ${row}`).join("\r\n");
+    terminal.print(rows("agy row", 13));
+    await open(TERMINAL);
+    await shows(page, "agy row 12");
+    await page.evaluate(() => {
+      const seen: number[] = Object.assign(globalThis, { rows: [] }).rows;
+      const look = (): void => { seen.push([...document.querySelectorAll(".ghostty-text .ghostty-row")].filter((row) => row.textContent!.trim()).length); requestAnimationFrame(look); };
+      look();
+    });
+    await page.setViewportSize({ width: 1240, height: 860 });
+    await until(() => terminal.sizes.length > 0);
+    await Bun.sleep(80);
+    // the bytes of agy 1.5.25
+    terminal.print("\x1b[?2026h\x1b[?25l\x1b[0 q\r\x1b[12A\x1b[J\x1b[A\x1b[115C\x1b[38;2;95;99;104mGemini 4 Neon · xhigh\r\x1b[m\x1b[?2026l");
+    await Bun.sleep(140);
+    terminal.print("\x1b[2J\x1b[3J\x1b[H");
+    await Bun.sleep(10);
+    terminal.print(rows("agy redrawn", 9));
+    await shows(page, "agy redrawn 8");
+    ok(Math.min(...await page.evaluate<number[]>("rows")) >= 9, "It was empty meanwhile");
+  } },
+
   "a phone that looks and types changes the size for nobody, until it is asked to": { async walk({ page, pc, open }) {
     // every save of the old client writes this, whoever chose it or not
     await page.addInitScript(() => { localStorage.setItem("ovis:terminal-display-mode", '"fit"'); });

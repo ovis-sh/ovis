@@ -6,7 +6,7 @@ import { paneOf, pcAt } from "../pcs.ts";
 import { runOf } from "../run.ts";
 import { touch } from "../settings.ts";
 import { t } from "./words.ts";
-import { type Grid, isHere, type Screen, TerminalConnection } from "./connection.ts";
+import { type Grid, isHere, same, type Screen, TerminalConnection } from "./connection.ts";
 import { type Count, Finder } from "./finder.ts";
 import { keyboardIsUp, keyboardTakes } from "./keyboard.ts";
 import { addKorean } from "./korean.ts";
@@ -87,7 +87,6 @@ const WHEEL = /^\p{Cc}\[(?:<6([45]);|([56])~)/u;
 const SETTLED_MS = 100, NOTE_MS = 2_000, SIGN_MS = 60;
 /** What was marked can be quoted for so long after a move of the mouse has taken the mark away. */
 const MOVED_MS = 10_000;
-const same = (a: Grid | null, b: Grid | null): boolean => a?.columns === b?.columns && a?.rows === b?.rows;
 
 /**
  * The browser takes a copy only at once: it holds the place for `late`, what is to be there in place of `text` a moment
@@ -196,6 +195,7 @@ export class TerminalBox {
       // the other way to copy takes the focus, in the middle of what somebody types: that is for a tap
       copies: (text) => { if (settings.copies) void (async () => navigator.clipboard.writeText(text))().catch(() => this.#show({ copy: { text } })); },
       secret: (question) => this.#show({ question }),
+      roundTrip: () => this.line.roundTrip(),
       drawn: () => {
         // before a key can come: without the mark Ctrl+C is the program's
         queueMicrotask(() => this.#long?.drawn());
@@ -212,7 +212,7 @@ export class TerminalBox {
     this.#room = this.#fits() ?? { columns: 80, rows: 24 };
     // herdr-core has no window of its own
     const shares = settings.shares && !touch && !opened.keeps;
-    this.line = new TerminalConnection(opened.url, { show: this.#screen, print: (bytes) => this.view.write(bytes) }, this.#room, opened.keeps ? HISTORY_LINES : 0, settings.wide === "fit" && !(shares && !isHere()) ? "always" : "alone");
+    this.line = new TerminalConnection(opened.url, { show: this.#screen, print: (bytes) => this.view.write(bytes), resized: () => this.view.resized() }, this.#room, opened.keeps ? HISTORY_LINES : 0, settings.wide === "fit" && !(shares && !isHere()) ? "always" : "alone");
 
     const behind = (lines: number): void => {
       this.#up = Math.ceil(lines / HERDR_MOUSE_SCROLL_LINES);

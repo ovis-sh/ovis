@@ -4,12 +4,15 @@ import { uuid } from "../outbox.ts";
 import { openSocket } from "../way.ts";
 
 export interface Grid { columns: number; rows: number }
+export const same = (a: Grid | null, b: Grid | null): boolean => a?.columns === b?.columns && a?.rows === b?.rows;
 
 /** Where what the PC tells is shown. Each says when that is done. */
 export interface Screen {
   /** A whole screen in place of the one before, in one step. `whose`: the terminal has this size because it is wanted here, or by another program, which alone can change it. */
   show(grid: Grid, whose: "yours" | "theirs" | null, bytes: Uint8Array): Promise<void>;
   print(bytes: Uint8Array): Promise<void>;
+  /** The terminal was asked for another size: what its program draws next is all of its screen. */
+  resized(): void;
 }
 
 /** What a person is told of the connection. */
@@ -63,7 +66,7 @@ export class TerminalConnection {
   #spoke = 0;
   #asking = setInterval(() => {
     if (document.hidden || this.#line.state !== "live" || this.#quiet !== undefined || Date.now() - this.#spoke < ASK_MS) return;
-    this.#say({ type: "there" });
+    this.#ask();
     this.#listen();
   }, SEE_MS);
 
@@ -92,6 +95,9 @@ export class TerminalConnection {
   #typing: Typed[] = [];
   #held: Typed[] = [];
   #quiet: ReturnType<typeof setTimeout> | undefined;
+  /** When the oldest word went out that has no answer yet, and how long an answer takes. */
+  #asked: number | undefined;
+  #takes: number | undefined;
 
   /** null: somebody here gave the size back. */
   #fit: "always" | "alone" | null;
@@ -117,6 +123,8 @@ export class TerminalConnection {
   }
 
   readonly line = (): Line => this.#line;
+  /** How long a word to the PC and back takes, in milliseconds; undefined until one has. */
+  readonly roundTrip = (): number | undefined => this.#takes;
   readonly subscribe = (changed: () => void): (() => void) => {
     this.#changed.add(changed);
     return () => { this.#changed.delete(changed); };
@@ -223,6 +231,7 @@ export class TerminalConnection {
     socket.binaryType = "arraybuffer";
     this.#socket = socket;
     this.#greeted = false;
+    this.#asked = undefined;
     this.#told = { wish: this.#wish, grid: this.grid };
     before?.close();
     // one that never answers is given up like one that fell silent
@@ -263,6 +272,11 @@ export class TerminalConnection {
     const word = TerminalWord.safeParse(JSON.parse(data)).data;
     if (word?.type === "here") return this.#here(word);
     if (word?.type === "typed") {
+      if (this.#asked !== undefined) {
+        const now = performance.now() - this.#asked;
+        this.#takes = this.#takes === undefined ? now : this.#takes + (now - this.#takes) / 8;
+        this.#asked = undefined;
+      }
       this.#hasTyped(word.bytes);
       this.#heard();
       if (this.#typing.some(({ went }) => went)) this.#listen();
@@ -352,7 +366,7 @@ export class TerminalConnection {
       this.#typing = [];
     }
     this.#show({ state: "live", types, caught: false, held: this.#words(this.#held), unsure: lost.length ? (this.#line.unsure ?? "") + this.#words(lost)! : this.#line.unsure });
-    if (goes_on) this.#say({ type: "there" });
+    this.#ask();
     this.#sized();
     // somebody came while it was opened
     if (isHere()) this.#front();
@@ -376,6 +390,7 @@ export class TerminalConnection {
     if (!this.#greeted) return;
     typed.went = true;
     this.#socket?.send(typed.bytes);
+    this.#asked ??= performance.now();
     this.#listen();
   }
 
@@ -389,6 +404,9 @@ export class TerminalConnection {
     this.#quiet = undefined;
   }
 
+  /** The PC answers that it is there. */
+  #ask(): void { if (this.#say({ type: "there" })) this.#asked ??= performance.now(); }
+
   /** Whether it could be said now. */
   #say(word: ViewerWord): boolean {
     if (this.#line.state !== "live" || !this.#greeted || this.#socket?.readyState !== WebSocket.OPEN) return false;
@@ -398,10 +416,11 @@ export class TerminalConnection {
 
   /** Says what the PC has not been told of the size. */
   #sized(): void {
-    const { grid } = this, fit = this.#fit, always = fit === "always";
+    const { grid } = this, before = this.#told.grid, fit = this.#fit, always = fit === "always";
     if (this.#told.wish !== this.#wish && this.#say(always ? { type: "size", ...grid, wish: this.#wish } : { type: fit ?? "own", wish: this.#wish })) this.#told = { wish: this.#wish, grid: always ? grid : this.#told.grid };
-    const { columns, rows } = this.#told.grid;
-    if ((columns !== grid.columns || rows !== grid.rows) && this.#say({ type: "size", ...grid })) this.#told.grid = grid;
+    if (!same(this.#told.grid, grid) && this.#say({ type: "size", ...grid })) this.#told.grid = grid;
+    // it has its size from here only so
+    if (fit !== null && !same(before, this.#told.grid)) this.screen.resized();
   }
 
   /** What is typed here and not there: without a connection that is all of it. */
