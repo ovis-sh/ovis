@@ -1,5 +1,5 @@
 import { ChevronDown, LoaderCircle, TriangleAlert } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Pane, Runs } from "../protocol/v1.ts";
 import type { ChatReader } from "./chat/reader.ts";
 import { later } from "./later.ts";
@@ -73,10 +73,12 @@ export function makerOf(id: string): "claude" | "codex" | "agy" | null {
   return name.startsWith("claude-") ? "claude" : /^(?:gpt-|codex-|o\d+(?:-|$))/.test(name) ? "codex" : /^gemini(?:-|\s|$)/i.test(name) ? "agy" : null;
 }
 
-/** The model at the left, and how it stands with its program at the right. Between them, and with no ground of its own, nobody sees what room its words leave. */
-const ROW = "flex h-8.5 min-w-0 flex-auto items-center gap-2 pr-1 text-xs text-dim touch:gap-1", BUTTON = "flex h-full min-w-0 items-center gap-2 px-2 touch:px-1";
+/** The model at the left, and at the right how the agent stands. Between them, and with no ground of its own, nobody sees what room its words leave. */
+const ROW = "flex h-8.5 min-w-0 flex-auto items-center gap-2 pr-1 text-xs text-dim touch:gap-1";
+/** Its words give way before all others in the row do, and its sign never. */
+const BUTTON = "flex h-full min-w-5.5 shrink-[99999999] items-center gap-2 px-2 @max-[24rem]:gap-1 @max-[24rem]:px-1";
 /** What the pane runs, in the message box, and how it stands with its program; where the model can be changed from here a press opens the choice. */
-export function ModelPill({ control, pane }: { control: ModelControl; pane: Pane }) {
+export function ModelPill({ control, pane, children }: { control: ModelControl; pane: Pane; /** What stands with the ring. */ children: ReactNode }) {
   const { runs: { model, effort, plans, context }, program, changing, trouble, open, look } = control, picker = usePicker(), button = useRef<HTMLButtonElement>(null);
   const [slow, setSlow] = useState(false);
   // a quick change does not flicker
@@ -85,11 +87,11 @@ export function ModelPill({ control, pane }: { control: ModelControl; pane: Pane
     const timer = setTimeout(() => setSlow(true), 1_000);
     return () => clearTimeout(timer);
   }, [changing]);
-  const ring = useRing(plans === true || !!context), stands = ring && (plans || context) && <span className="ml-auto flex flex-none items-center gap-2"><ring.Standing plans={plans} context={context} /></span>;
-  if (!model && !effort && !program) return stands ? <span className={ROW}>{stands}</span> : null;
+  const ring = useRing(plans === true || !!context), stands = <span className="ml-auto flex min-w-0 items-center gap-2">{children}{ring && <ring.Standing plans={plans} context={context} />}</span>;
+  if (!model && !effort && !program) return <span className={ROW}>{stands}</span>;
   const says = changing ? t.changing[changing] : trouble, sign = changing && slow ? <LoaderCircle size={12} className="flex-none animate-spin" /> : trouble && <TriangleAlert size={12} className="flex-none text-blocked" />;
   // what stands behind the name goes to a second line, which is not seen, before that loses a letter
-  const inside = <><span className="flex-none"><Mark agent={model && makerOf(model.id) === "agy" ? { id: "agy", name: "" } : pane.agent} size={14} /></span>
+  const inside = <><Mark agent={model && makerOf(model.id) === "agy" ? { id: "agy", name: "" } : pane.agent} size={14} />
     <span className="flex h-5 min-w-0 flex-wrap gap-x-2 overflow-hidden text-left leading-5">
       <span className={`max-w-full truncate text-text group-hover:text-strong ${!model ? "" : model.name === model.id ? "font-mono" : "font-medium"}`} title={model?.id}>{model?.name ?? t.chooseModel}</span>
       {/* behind a name alone, "off" would be said of the model */}

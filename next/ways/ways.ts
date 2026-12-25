@@ -1800,17 +1800,25 @@ export const WAYS: Ways = {
     const said = (await trouble.boundingBox())!;
     ok(said.y + said.height <= before[4]!.y && await trouble.evaluate((words: HTMLElement) => words.scrollWidth <= words.clientWidth), "all of it above the box");
     deepEqual(await places(), before);
-    // nor while it stops, which a screen reader hears. The keyboard stays away
+    // nor while it stops, which a screen reader hears, and which stands there in words where there is room. The keyboard stays away
     pc.delayMs = 400;
     await box(page).evaluate((field) => field.blur());
-    await stop.tap();
-    await page.locator("[role=status]", { hasText: "Stopping…" }).waitFor({ state: "attached" });
-    deepEqual(await places(), before);
-    await until(() => pc.typed.length === 2);
-    await gone(stop);
-    await gone(trouble);
-    deepEqual(await places(), before);
-    deepEqual(pc.typed, ["pay stops", "pay stops"]);
+    for (const width of [360, 900]) {
+      await page.setViewportSize({ width, height: 740 });
+      pc.change("pay", { status: "working", background: false });
+      await see(stop);
+      await rest(all[3]!);
+      before = await places();
+      await stop.tap();
+      const stopping = page.locator("[role=status]", { hasText: "Stopping…" });
+      await stopping.waitFor({ state: "attached" });
+      equal((await stopping.boundingBox())!.width > 40, width === 900);
+      deepEqual(await places(), before);
+      await gone(stop);
+      await gone(trouble);
+      deepEqual(await places(), before);
+    }
+    deepEqual(pc.typed, ["pay stops", "pay stops", "pay stops"]);
     equal(await box(page).inputValue(), "wait");
     ok(await box(page).evaluate((field) => field !== document.activeElement), "nobody asked for the keyboard");
   } },
