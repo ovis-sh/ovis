@@ -51,17 +51,21 @@ function useKeyboard(frame: RefObject<HTMLIFrameElement | null>, scripts: boolea
       back.current = null;
       return;
     }
-    let last = document.activeElement, tabbed = -Infinity, over = false;
+    let last = document.activeElement, tabbed = -Infinity, over = false, away = false;
     const gone = new AbortController(), { signal } = gone;
     document.addEventListener("pointerover", ({ target }) => { over = target === frame.current; }, { signal });
     document.addEventListener("focusin", ({ target }) => { if (target !== frame.current) last = target as Element; }, { signal });
     // who left the field for nothing types nowhere
     document.addEventListener("focusout", () => { setTimeout(() => { if (document.activeElement === document.body) last = null; }); }, { signal });
     window.addEventListener("keydown", ({ key }) => { if (key === "Tab") tabbed = performance.now(); }, { signal, capture: true });
+    window.addEventListener("focus", () => { away = false; }, { signal });
     window.addEventListener("blur", () => {
+      // the browser's own search has the keyboard, or another window. What the search finds in the page has it next
+      if (document.activeElement !== frame.current) { away = true; return; }
       const field = last, isIn = (): boolean => !signal.aborted && document.activeElement === frame.current;
-      // without the focus of the window it is the browser's own search, which goes to what it has found
-      if (!isIn() || !document.hasFocus() || !(field instanceof HTMLElement) || !field.matches(TYPED) || performance.now() - tabbed < TAB_MS) return;
+      // it is in the page from here on, whatever becomes of the window
+      last = null;
+      if (away || !(field instanceof HTMLElement) || !field.matches(TYPED) || performance.now() - tabbed < TAB_MS) return;
       const takes = (): void => {
         if (!isIn()) return;
         back.current = field;
