@@ -1,13 +1,11 @@
 import { CircleHelp, Ellipsis, ExternalLink, FolderOpen, GitBranch, GitCompare, Globe, Link, type LucideIcon, Menu, MessageCircle, Monitor, Plus, Search, SquareTerminal, Undo2, X } from "lucide-react";
-import { type ComponentType, type MouseEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type ComponentType, type MouseEvent, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { SCREENS } from "../../protocol/first.ts";
 import { panesIn } from "../../protocol/shape.ts";
 import type { Pane } from "../../protocol/v1.ts";
 import { fixed, linkToFile } from "../box/first.ts";
 import { change, NO_PAGE, type Place, placeOf, useOpen, withOpen } from "../box/open.ts";
-import { useChanges } from "../box/use-changes.ts";
 import { Awaited } from "../awaited.tsx";
-import { copyTold } from "../copy.ts";
 import { useLeft } from "../drafts.ts";
 import { go } from "../go.ts";
 import { Held } from "../held.tsx";
@@ -18,7 +16,6 @@ import type { ScreenProps } from "../main.tsx";
 import { type Choice, More } from "../more.tsx";
 import { stands } from "../moves.ts";
 import icon from "../icon.png?no-inline";
-import { useAwake } from "../awake.ts";
 import { Mark, SMALL, TOOL, useNarrow, useRoomy } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { faceOf, isAway, isOn, lastLooked, linkTo, linkToNew, needs, ownOf, paneOf, tabsOf, waitingAfter, workspacesOf } from "../pcs.ts";
@@ -42,6 +39,7 @@ const useClose = later(() => import("./close.tsx"));
 export const useBoxes = later(() => import("../box/boxes.tsx"));
 const useLoad = later(() => import("../load.tsx"));
 const useSteps = later(() => import("../steps.ts"));
+const useBoxChanges = later(() => import("../box/use-changes.ts"));
 const useAlertSwitch = later(() => import("../alert-switch.tsx"));
 const never = () => () => {}, none = () => null;
 
@@ -80,8 +78,13 @@ export function PaneScreen(props: ScreenProps) {
   const { face: shown } = named(at["face"]);
   const narrow = useNarrow(), roomy = useRoomy(), load = useLoad(!narrow && settings.pcLoad), why = useAway(), alertSwitch = useAlertSwitch(), alerts = useSyncExternalStore(alertSwitch?.listen ?? never, alertSwitch?.snapshot ?? none), seen = useSyncExternalStore(read.subscribe, read.panes);
   const gone = useSyncExternalStore(drafts.subscribe, () => drafts.left(address)), left = useLeft(gone);
-  const [offered, offer] = useState<readonly Choice[]>([]);
-  useAwake(settings.staysLit && pane !== undefined && !covered);
+  const [offered, offer] = useState<readonly Choice[]>([]), lit = settings.staysLit && pane !== undefined && !covered;
+  useEffect(() => {
+    if (!lit) return;
+    let gone = false, stop = (): void => {};
+    void import("../awake.ts").then(({ stayAwake }) => { if (!gone) stop = stayAwake(); }).catch(() => {});
+    return () => { gone = true; stop(); };
+  }, [lit]);
 
   // read is what somebody comes to, or touches the page at: one that merely stands open says nothing of a person, and the alert is still to come
   const came = useRef<{ place: string; at: number }>(undefined), done = pane?.status === "done";
@@ -132,7 +135,7 @@ export function PaneScreen(props: ScreenProps) {
   // it asks about the workspace that is shown, and of nobody who may only watch
   if (closing !== null && (closing !== home || pc?.watch)) setClosing(null);
 
-  const changes = useChanges(pc, narrow || pc?.watch ? undefined : pane, false), changed = changes && "files" in changes ? changes.files.length : 0;
+  const boxChanges = useBoxChanges(!narrow && !pc?.watch && pane !== undefined);
   const other = FACES.find(({ face }) => face !== shown)!;
   const boxed = !narrow && open.length > 0 && loaded;
   const layout = useLayout(pc, workspace, pane, drafts);
@@ -164,9 +167,11 @@ export function PaneScreen(props: ScreenProps) {
   };
   // a device that may only watch is given no files
   const boxes = pc && pane && !pc.watch ? [{ icon: GitCompare, label: t.changes, href: linkTo(pc, pane.id, "changes") }, { icon: FolderOpen, label: t.files, href: linkToFile(pc, pane.id, pane.folder || "."), uses: isOwn(address) && use(narrow ? "files_by_menu" : "files_by_button") }] : [];
-  const beside = boxes.map(({ icon: Icon, label, href, uses }, i) => i === 0 && changed > 0
-    ? <a key={label} data-toggle className="flex h-7 flex-none items-center gap-1.5 rounded-md border border-hair-strong px-2.5 text-xs font-semibold tracking-tight text-strong hover:bg-hover" href={href} aria-label={t.changedFiles(changed)} title={t.changedFiles(changed)}><Icon size={14} /><span className="@min-[48rem]:hidden">{changed}</span><span className="hidden @min-[48rem]:inline">{t.changedFiles(changed)}</span></a>
-    : <a key={label} data-toggle={i === 0 || undefined} {...uses} className={TOOL} href={href} aria-label={label} title={label}><Icon size={16} /></a>);
+  const plainChanges = boxes[0] && <a key={boxes[0].label} data-toggle className={TOOL} href={boxes[0].href} aria-label={t.changes} title={t.changes}><GitCompare size={16} /></a>;
+  const beside = pc && pane && !pc.watch ? [
+    boxChanges ? <ChangedLink key={boxes[0]!.label} use={boxChanges.useChanges} pc={pc} pane={pane} href={boxes[0]!.href} plain={plainChanges} /> : plainChanges,
+    <a key={boxes[1]!.label} {...boxes[1]!.uses} className={TOOL} href={boxes[1]!.href} aria-label={boxes[1]!.label} title={boxes[1]!.label}><FolderOpen size={16} /></a>,
+  ] : [];
   const more = pc && pane && <More label={t.more} head={pane.folder} trigger={<><Ellipsis size={18} />{count > 0 && <b className="absolute top-0.5 right-0.5 min-w-4 rounded-full bg-blocked px-1 text-center text-xs/4 font-semibold text-bg">{count}</b>}</>}
     choices={[
       ...elsewhere[0] ? [{ icon: CircleHelp, label: t.nextWaiting, hint: String(elsewhere.length), keys: written("waiting"), href: elsewhere[0] }] : [],
@@ -180,7 +185,7 @@ export function PaneScreen(props: ScreenProps) {
       ],
       { icon: Globe, label: t.webPage, href: linkTo(pc, pane.id, `web/${NO_PAGE}`) },
       ...workspace && !pc.watch ? [{ icon: Plus, label: t.newHere, href: linkToNew(pc, workspace.id) }] : [],
-      { icon: Link, label: t.copyLink, act: () => void copyTold(location.href, "link") },
+      { icon: Link, label: t.copyLink, act: () => void import("../copy.ts").then(({ copyTold }) => copyTold(location.href, "link")).catch(() => {}) },
       // from then on this device stays with those
       FIRST_HERE ? { icon: Undo2, label: t.toEarlier, href: today(address, pane.own ?? pane.id, shown || "chat"), act: () => remember(SCREENS, "today") } : { icon: ExternalLink, label: t.openInOld, href: today(address, pane.own ?? pane.id, shown || "chat") },
       ...narrow && pulls ? pullChoices(pulls) : [],
@@ -233,6 +238,14 @@ export function PaneScreen(props: ScreenProps) {
       </footer>}
     </main>
   );
+}
+
+/** The changed-files button in the wide header, once `useChanges` has loaded. */
+function ChangedLink({ use, pc, pane, href, plain }: { use: typeof import("../box/use-changes.ts").useChanges; pc: PcView; pane: Pane; href: string; plain: ReactNode }) {
+  const changes = use(pc, pane, false), count = changes && "files" in changes ? changes.files.length : 0;
+  return count > 0
+    ? <a data-toggle className="flex h-7 flex-none items-center gap-1.5 rounded-md border border-hair-strong px-2.5 text-xs font-semibold tracking-tight text-strong hover:bg-hover" href={href} aria-label={t.changedFiles(count)} title={t.changedFiles(count)}><GitCompare size={14} /><span className="@min-[48rem]:hidden">{count}</span><span className="hidden @min-[48rem]:inline">{t.changedFiles(count)}</span></a>
+    : plain;
 }
 
 /** The face shown of a pane, and behind it those that stay. */

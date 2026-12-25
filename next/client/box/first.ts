@@ -1,7 +1,6 @@
-import type { Changes, Failure, Pane } from "../../protocol/v1.ts";
+import type { Pane } from "../../protocol/v1.ts";
 import type { PcView } from "../pc.ts";
 import { linkTo } from "../pcs.ts";
-import { fetch } from "../way.ts";
 
 /** What a page needs of files before a box is open: how they are named, and what changed. It comes with the first picture; files.ts, which has the rest of them, with the first chat, terminal or window for new work. */
 export const WHOLE = /^(?:[\\/]|~(?:[\\/]|$)|[a-z]:(?:[\\/]|$))/i;
@@ -32,12 +31,4 @@ export const wholePath = (pane: Pane, path: string): string => WHOLE.test(path) 
 export function fixed(pane: Pane, at: string): string {
   const [, path, named] = /^file\/([^;]*)(.*)$/.exec(at) ?? [];
   return path !== undefined && pane.folder ? `file/${encodeURIComponent(wholePath(pane, decodeURIComponent(path)))}${named}` : at;
-}
-
-export const refusalOf = async (answer: Response): Promise<Partial<Failure["error"]>> => ((await answer.json().catch(() => null)) as Failure | null)?.error ?? {};
-export const whyOf = async (answer: Response): Promise<string> => (await refusalOf(answer)).code ?? "failed";
-
-export async function changesOf(pc: string, pane: string, branch: boolean, signal: AbortSignal): Promise<Changes | { why: string }> {
-  const answer = await fetch(`${pc}/v1/panes/${encodeURIComponent(pane)}/changes${branch ? "?of=branch" : ""}`, { signal });
-  return answer.ok ? await answer.json() as Changes : { why: await whyOf(answer) };
 }

@@ -1,11 +1,19 @@
-import type { Changes, NamedFiles, Pane } from "../../protocol/v1.ts";
+import type { Changes, Failure, NamedFiles, Pane } from "../../protocol/v1.ts";
 import type { PcView } from "../pc.ts";
 import { linkTo } from "../pcs.ts";
 import { PICTURE } from "../chat/attached.ts";
 import { fetch } from "../way.ts";
-import { bare, nameOf, part, placed, WHOLE, wholePath, whyOf } from "./first.ts";
+import { bare, nameOf, part, placed, WHOLE, wholePath } from "./first.ts";
 import { isLocalPage } from "./pages.ts";
 export * from "./first.ts";
+
+export const refusalOf = async (answer: Response): Promise<Partial<Failure["error"]>> => ((await answer.json().catch(() => null)) as Failure | null)?.error ?? {};
+export const whyOf = async (answer: Response): Promise<string> => (await refusalOf(answer)).code ?? "failed";
+
+export async function changesOf(pc: string, pane: string, branch: boolean, signal: AbortSignal): Promise<Changes | { why: string }> {
+  const answer = await fetch(`${pc}/v1/panes/${encodeURIComponent(pane)}/changes${branch ? "?of=branch" : ""}`, { signal });
+  return answer.ok ? await answer.json() as Changes : { why: await whyOf(answer) };
+}
 
 /** Git's letter for what happened to a file, where it is more than a change, and its colour. */
 export const SIGNS: Partial<Record<Changes["files"][number]["what"], [letter: string, tint: string]>> = {
