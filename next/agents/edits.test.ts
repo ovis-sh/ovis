@@ -159,14 +159,17 @@ it("tells no file that a turn left as it found it, and one of which nobody knows
   // where the record has all that stood in it, that tells: also of tabs, of the end of the last line, and of the same words written once more
   const told = (type: string | undefined, filePath: string, originalFile: string, more: Json, ...lines: string[]): Json => claude({ role: "user", content: [{ type: "tool_result", tool_use_id: "1", content: "" }] }, { toolUseResult: { type, filePath, originalFile, ...more, structuredPatch: lines.length > 0 ? [{ newStart: 1, lines }] : [] } });
   const swap = (originalFile: string, oldString: string, newString: string, replaceAll: boolean, ...lines: string[]): Json => told(undefined, "/shop/a.ts", originalFile, { oldString, newString, replaceAll }, ...lines), write = (originalFile: string, content: string, ...lines: string[]): Json => told("update", "/shop/a.ts", originalFile, { content }, ...lines);
-  const isTold = async (...edits: Json[]): Promise<boolean> => (await filesOf(...edits)).length > 0;
-  expect(await isTold(swap("a\n", "a", "b", false, "-a", "+b"), swap("b\n", "b", "a", false, "-b", "+a"))).toBe(false);
-  expect(await isTold(swap("a a\nc\n", "a", "b", true, "-a a", "+b b"), swap("b b\nc\n", "b", "a", true, "-b b", "+a a"))).toBe(false);
+  const linesOf = async (...edits: Json[]): Promise<unknown[]> => (await filesOf(...edits)).flatMap((entry) => entry.type === "files" ? entry.lines ?? [] : []), one = [{ added: 1, removed: 1 }];
+  expect(await linesOf(swap("a\n", "a", "b", false, "-a", "+b"), swap("b\n", "b", "a", false, "-b", "+a"))).toEqual([]);
+  expect(await linesOf(swap("a a\nc\n", "a", "b", true, "-a a", "+b b"), swap("b b\nc\n", "b", "a", true, "-b b", "+a a"))).toEqual([]);
   // a line that was put in and taken out, with its end
-  expect(await isTold(swap("a\nc\n", "a", "a\nlog()", false, " a", "+log()"), swap("a\nlog()\nc\n", "log()", "", false, " a", "-log()"))).toBe(false);
-  expect(await isTold(write("a\n", "a\n"))).toBe(false);
-  expect(await isTold(swap("\ta\n", "\ta", "b", false, "-  a", "+b"), swap("b\n", "b", "  a", false, "-b", "+  a"))).toBe(true);
-  expect(await isTold(write("a\n", "b\n", "-a", "+b"), write("b\n", "a", "-b", "+a"))).toBe(true);
+  expect(await linesOf(swap("a\nc\n", "a", "a\nlog()", false, " a", "+log()"), swap("a\nlog()\nc\n", "log()", "", false, " a", "-log()"))).toEqual([]);
+  expect(await linesOf(write("a\n", "a\n"))).toEqual([]);
+  expect(await linesOf(swap("\ta\n", "\ta", "  a", false, "-  a", "+  a"))).toEqual(one);
+  expect(await linesOf(swap("\ta\n", "\ta", "b", false, "-  a", "+b"), swap("b\n", "b", "  a", false, "-b", "+  a"))).toEqual(one);
+  expect(await linesOf(write("a\n", "b\n", "-a", "+b"), write("b\n", "a", "-b", "+a"))).toEqual(one);
+  // what it says that it took does not stand there: only the patch tells what it did
+  expect(await linesOf(swap("“a”\n", '"a"', '"b"', false, "-“a”", "+“b”"))).toEqual(one);
 });
 
 it("tells no file of an edit that waits until somebody has looked at it, and the lines of a notebook", async () => {
