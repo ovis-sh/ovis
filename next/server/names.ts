@@ -20,17 +20,23 @@ export class Names {
   /** By pane, the agent there, in which terminal, and what it called its conversation last: at times a title tells only what it does. */
   #topics = new Map<string, { agent: string; terminal: string; topic: string }>();
 
+  /** The agents at the last reading that nobody has named, nor they themselves: each with the terminal it is in. */
+  bare: ReadonlyMap<string, string> = new Map();
+
   of(found: readonly Found[], tabs: readonly Tab[]): Pane[] {
     const topics = new Map(found.flatMap((pane) => {
       const topic = this.#topicOf(pane);
       return pane.agent && topic ? [[pane.id, { agent: pane.agent.id, terminal: pane.terminal, topic }] as const] : [];
     }));
     this.#topics = topics;
-    return found.map(({ given, titled: _titled, terminal: _terminal, ...pane }) => {
+    const bare = new Map<string, string>();
+    this.bare = bare;
+    return found.map(({ given, titled: _titled, terminal, ...pane }) => {
       const topic = topics.get(pane.id)?.topic, tab = tabs.find(({ shape }) => panesIn(shape).includes(pane.id));
       // beside an agent a terminal is not what its tab was named for
       const byTab = tab && (pane.agent || "pane" in tab.shape) ? tab.name : null;
       const title = given || byTab || topic || folderName(pane.folder);
+      if (pane.agent && !given && !byTab && !topic) bare.set(pane.id, terminal);
       return { ...pane, title, ...topic && topic !== title ? { topic } : {} };
     });
   }

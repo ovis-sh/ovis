@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Kind } from "../kind.tsx";
 import { isSure, nameFrom } from "./paths.ts";
+import "../written.css";
 
 /**
  * A file or a folder by the sign of its kind and its bare name, in an element of the class `file`; with as much of its folder as
