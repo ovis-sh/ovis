@@ -8527,6 +8527,13 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
   "seven windows of one browser are all told and all send, though it opens six connections to a PC without https": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
+    // the first WebSocket of each does not open, as where its PC or the network was away for a moment, and what takes its place for 6 s goes at once here
+    await page.context().addInitScript(() => {
+      const wait = globalThis.setTimeout;
+      let first = true;
+      globalThis.setTimeout = ((done: () => void, ms?: number) => wait(done, ms === 6_000 ? 100 : ms)) as typeof setTimeout;
+      globalThis.WebSocket = class extends WebSocket { constructor(url: string) { super(first ? url.replace("/v1/", "/none/") : url); first = false; } } as typeof WebSocket;
+    });
     await open();
     const windows = [page, ...await Promise.all(Array.from({ length: 6 }, async () => {
       const next = await page.context().newPage();

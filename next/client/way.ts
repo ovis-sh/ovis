@@ -1,6 +1,6 @@
 import { FIRST, SCREENS, TODAY } from "../protocol/first.ts";
 import type { Entity } from "../protocol/v1.ts";
-import { overSocket } from "./over-socket.ts";
+import { inItsPlace, overSocket } from "./over-socket.ts";
 import { remember } from "./remember.ts";
 
 /**
@@ -72,8 +72,12 @@ const browsers: Way = {
   home: "/next",
   served: true,
   page: null,
-  fetch: async (url, init) => init?.signal && url.startsWith("/v1/events?") && areFew()
-    && await overSocket(() => browsers.openSocket(url), () => globalThis.fetch("/api/health", init), init.signal) || globalThis.fetch(url, init),
+  fetch: async (url, init) => {
+    if (!init?.signal || !url.startsWith("/v1/events?") || !areFew()) return globalThis.fetch(url, init);
+    // where the PC is off, what stands before it answers in its place
+    const isThere = async (): Promise<void> => { const { status } = await globalThis.fetch("/api/health?scope=bridge", init); if (status >= 500) throw new Error(`No PC is there: ${status}`); };
+    return await overSocket(() => browsers.openSocket(url), isThere, init.signal) ?? globalThis.fetch(url, { ...init, signal: inItsPlace(init.signal) });
+  },
   openSocket: (url) => new WebSocket(location.origin.replace("http", "ws") + url),
   openAlone: (url) => { window.open(url, "_blank", "noopener"); },
   // with the workspace of the pane, today's Ovis has somewhere to go if the pane is closed; without it, it shows nothing

@@ -631,8 +631,8 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       const news = path === "/v1/events" && request.headers.has("upgrade") ? pcs().get(other ?? "") : undefined;
       if (news && !news.hung) return !news.off && !news.requests && server.upgrade(request, { data: telling(news.events(searchParams, pcs())) }) ? undefined : new Response(null, { status: 502 });
       if (path) return await pcs().get(other ?? "")?.fetch(request, path, searchParams, pcs()) ?? new Response(null, { status: 502 });
-      // the first one hands out the page too
-      if (pcs().get("")!.off) return new Response(null, { status: 502 });
+      // the first one hands out the page too. One that is an earlier Ovis now is there again
+      if (pcs().get("")!.off && !pcs().get("")!.old) return new Response(null, { status: 502 });
       if (pathname === "/api/devices/joins/seen") {
         const own = pcs().get("")!, { event_id: seen } = await request.json() as { event_id: string };
         own.notices = { ...own.notices, devices: own.notices.devices.filter(({ id }) => id !== seen) };
