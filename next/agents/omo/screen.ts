@@ -21,7 +21,7 @@ function formOn(screen: Screen): Form | null {
   const title = inner.findIndex(Boolean), bar = inner.findIndex((line, at) => at > title && / Submit$/.test(line));
   const hint = inner.findLastIndex((line) => /^ (?:↑↓ move|enter (?:save and next|submit)) /.test(line)), submit = inner.findLastIndex((line, at) => at < hint && /^ Submit \(\d+\/\d+ answered\)/.test(line));
   if (!/^ Ask user(?: ·|$)/.test(inner[title] ?? "") || bar < 0 || submit < bar) return null;
-  const page = inner.slice(title + 1, bar + 1).join("").replace(/ ✓/g, "").trim(), keys = joined(inner.slice(hint));
+  const page = inner.slice(title + 1, bar + 1).join(" ").replace(/ ✓/g, "").trim(), keys = joined(inner.slice(hint));
   const drawn = inner.slice(bar + 1, submit), body = drawn.filter(Boolean), isFirst = (line: string): boolean => /^ [→ ] 1\. /.test(line);
   if (REVIEW.test(keys)) {
     const comment = body.findIndex((line) => line.startsWith(" Comment ("));

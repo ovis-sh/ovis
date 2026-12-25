@@ -162,11 +162,14 @@ export const WAYS: Ways = {
     pc.gone("question:q2");
     await see(page.locator(".answered", { hasText: "Leave it and stop · Auto mode can't check actions" }));
     // of a file the last line says nothing
-    pc.put({ ...push(), id: "q3", text: "Do you want to create note.md?", about: "Create file\nnote.md\n\nThe last line of it" });
-    await tap(option(page, 1));
-    await until(() => pc.typed.length === 3);
-    pc.gone("question:q3");
-    await see(page.locator(".answered", { hasText: /Yes · Do you want to create note\.md\?$/ }));
+    for (const [id, text, about, told] of [["q3", "Do you want to create Makefile?", "Create file\nMakefile\n\n1 all:\n2   bun run build", "Do you want to create Makefile?"], ["q4", "Accept this file edit?", "~/shop/notes.txt  +1 -1\n  1  -  hi\n  1  +  bye", "~/shop/notes.txt +1 -1"]] as const) {
+      const before = pc.typed.length;
+      pc.put({ ...push(), id, text, about });
+      await tap(option(page, 1));
+      await until(() => pc.typed.length > before);
+      pc.gone(`question:${id}`);
+      await see(page.locator(".answered").getByText(`Yes · ${told}`, { exact: true }));
+    }
   } },
 
   "a command that waits for a yes stands first on its card and alone in the row of the answer, with all else that was said under it": { async walk({ page, pc, open }) {

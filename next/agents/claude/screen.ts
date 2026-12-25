@@ -89,7 +89,7 @@ function dialogOn(screen: Screen): Dialog | null {
 
   if (asks) {
     // behind "Ask", one tab for each question and one to hand them in, in as many rows as they need
-    const from = top + 1 + body.findIndex(Boolean), tabs = /\bSubmit$/.test(title) ? tabsIn(screen.split(/\r?\n/).slice(from, from + head[0]!.length).flatMap(cells)) : null;
+    const from = top + 1 + body.findIndex(Boolean), tabs = /\bSubmit$/.test(title) ? tabsIn(screen.split(/\r?\n/).slice(from, from + head[0]!.length).flatMap((line) => within(line, width))) : null;
     const dialog = asked(on, head.slice(1), width - 6, /^\s*❯ +(?:Submit|Next)$/.test(body[cursorAt]!), tabs !== null);
     // on the row for own words the key moves in those
     return dialog && tabs ? { ...dialog, asked: { ...dialog.asked, ...placed(tabs.before, tabs.all - 2), ...tabs.before > 1 && dialog.cursor !== dialog.write ? { back: "left" } : {} } } : dialog;
@@ -208,10 +208,13 @@ function box(screen: Screen): Cell[][] | null {
   const top = plain.findLastIndex((line, at) => at < end && isRule(line));
   if (top < 0 || !/^[❯!]/.test(plain[top + 1]!)) return null;
   const width = openingRule(plain[end]!) ?? Infinity;
-  return raw.slice(top + 1, end).map((line) => {
-    let column = 0;
-    return cells(line).filter(({ char }) => (column += Bun.stringWidth(char)) <= width);
-  });
+  return raw.slice(top + 1, end).map((line) => within(line, width));
+}
+
+/** Beside it may stand a panel. */
+function within(line: string, width: number): Cell[] {
+  let column = 0;
+  return cells(line).filter(({ char }) => (column += Bun.stringWidth(char)) <= width);
 }
 
 /** What an editor beside Claude has selected is told in the box, and is nothing typed. */

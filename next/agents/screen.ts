@@ -153,7 +153,7 @@ export function tabsIn(row: readonly Cell[]): { before: number; all: number } | 
 }
 
 /** Which of `all` questions the one at `at` is, from 1 on. One alone has no place, nor has what stands behind the last. */
-export const placed = (at: number, all: number): { place?: string } => all > 1 && at <= all ? { place: `${at}/${all}` } : {};
+export const placed = (at: number, all: number): { place?: string } => all > 1 && at > 0 && at <= all ? { place: `${at}/${all}` } : {};
 
 /** The look at all answers before several of them go. */
 export const SENDS = { text: "Submit these answers?", sends: true, many: false, write: false } as const;

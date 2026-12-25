@@ -66,8 +66,9 @@ function form(box: readonly Cell[][], parts: string[][]): Dialog | null {
   if (!does || parts.length === 0) return null;
   const several = keys.includes("⇆"), writing = keys.endsWith("close");
   const [title] = parts[0]!, head = parts.length > 2 && title === "Questions" ? parts.slice(1) : parts, pages = several ? head.shift()! : [];
-  // one tab for each question and one to hand them in
-  const tabs = tabsIn(box.filter((row) => pages.includes(words(row).replace(/^ {1,2}/, ""))).flat()), place = tabs ? placed(tabs.before + 1, tabs.all - 1) : {};
+  // one tab for each question and one to hand them in, or how far one is where those have no room
+  const [, at, all] = /^(?:Field (\d+) of \d+|Review) +· \d+\/(\d+) completed$/.exec(pages.join(" ").trim()) ?? [];
+  const tabs = all ? { before: Number(at ?? Number(all) + 1) - 1, all: Number(all) + 1 } : tabsIn(box.filter((row) => pages.includes(words(row).replace(/^ {1,2}/, ""))).flat()), place = tabs ? placed(tabs.before + 1, tabs.all - 1) : {};
   // at the first one the key leads to the last
   const back = !writing && tabs?.before ? { back: "left" } : {};
   if (several && does === "submit" && !writing) {

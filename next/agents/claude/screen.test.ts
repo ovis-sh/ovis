@@ -109,6 +109,9 @@ const inColor = (name: string): string => readFileSync(new URL(name, FOLDER), "u
 it("says which one of several questions it is, also where their tabs take more than one row, and sends all answers with one", () => {
   const names = ["2.1.340-ask-tabs-first-50.ansi", "2.1.357-ask-second-34.ansi", "2.1.357-ask-second-24.ansi", "2.1.340-ask-tabs-review-120.ansi", "2.1.340-ask-multi-120.ansi"];
   expect(names.map((name) => { const { place, back, sends } = question(inColor(name))!; return [place, back, sends]; })).toEqual([["1/2", undefined, undefined], ["2/2", "left", undefined], ["2/2", "left", undefined], [undefined, "left", true], [undefined, undefined, undefined]]);
+  // what stands beside Claude has no part in it
+  const beside = inColor(names[1]!).split(/\r?\n/).map((line) => `${line}\x1b[0m${" ".repeat(Math.max(0, 36 - Bun.stringWidth(Bun.stripANSI(line))))}│  Files   \x1b[7m Notes \x1b[0m   Mail`).join("\n");
+  expect(question(beside)).toEqual(question(inColor(names[1]!)));
   // Cancel stands under it, and would throw all of them away
   expect(question(inColor(names[3]!))!.options).toEqual([{ id: "1", label: "Submit answers", detail: null }]);
 });

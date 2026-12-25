@@ -176,7 +176,7 @@ export const Question = z.object({
   plan: z.optional(z.literal(true)),
   /** Which one it is of several that are asked together, such as `1/2`. */
   place: z.optional(z.string()),
-  /** All of those are answered, as `about` tells, and its one option sends them. */
+  /** It comes behind the last of those: its one option sends the answers, which `about` tells, also where some have none. */
   sends: z.optional(z.literal(true)),
   /** Empty together with `write: false`: this dialog cannot be read, and is answered key by key where `screen` is told, else in the terminal. */
   options: z.array(z.object({ id, label: z.string(), detail: z.nullable(z.string()) })),
