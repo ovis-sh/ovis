@@ -4181,35 +4181,37 @@ export const WAYS: Ways = {
     await see(page.getByText("Ovis cannot show this file."));
   } },
 
-  "files: a PDF that is heavy holds up nobody, and all that works on it goes with its box": { async walk({ page, pc, open }) {
-    const document = page.getByRole("document", { name: /\.pdf$/ }), { file, put, stream } = pdfsOf(pc);
-    // a page full of small words, and one with thousands of triangles over one another, each as large as the page
-    const lines = Array.from({ length: 200 }, (_, line) => `1 0 0 1 5 ${395 - 1.9 * line} Tm [${Array.from({ length: 30 }, (_, n) => `(w${line}n${n}) -900`).join(" ")}] TJ`);
-    put("full", 1, "", "/Resources<</Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>>>/Contents 4 0 R", stream("", `BT /F 1 Tf ${lines.join(" ")} ET`));
-    const triangles = "00000000ff00ff00000ff0000080ffff00ff".repeat(4_000), shaded = "/ShadingType 4/ColorSpace/DeviceRGB/BitsPerCoordinate 8/BitsPerComponent 8/BitsPerFlag 8/Decode[0 300 0 400 0 1 0 1 0 1]/Filter/ASCIIHexDecode";
+  "files: a PDF full of small words holds up nobody, and they are marked from the first to the last": { async walk({ page, pc, open }) {
+    const { file, put, stream } = pdfsOf(pc), lines = Array.from({ length: 200 }, (_, line) => `1 0 0 1 5 ${395 - 1.9 * line} Tm [${Array.from({ length: 30 }, (_, n) => `(w${line}n${n}) -900`).join(" ")}] TJ`);
+    put("full", 1, "", "/Resources<</Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>>>/Contents 4 0 R", stream("", `BT /F 12 Tf 1 0 0 1 200 380 Tm (first) Tj /F 1 Tf ${lines.join(" ")} /F 12 Tf 1 0 0 1 200 100 Tm (last) Tj ET`));
+    await open("/next/pane/pay/chat");
+    await see(page.getByRole("combobox"));
+    const answers = await goAndWatch(page, file("full"));
+    await until(async () => await page.locator(".pdf-words span", { hasText: "last" }).count() === 1);
+    await answers();
+    // and on to where there are no words
+    const over = async (word: string, further = 0): Promise<void> => { const [x, y] = await page.evaluate<[number, number]>(`{ const { x, y, width, height } = [...document.querySelectorAll(".pdf-words span")].find((one) => one.textContent === "${word}").getBoundingClientRect(); [x + width / 2, y + height / 2]; }`); await page.mouse.move(x, y + further, { steps: 3 }); };
+    await over("first");
+    await page.mouse.down();
+    await over("last");
+    await over("last", 60);
+    await page.mouse.up();
+    match(await page.evaluate<string>("getSelection().toString()"), /^\w{2,3}\s+w0n0 [^]* w199n29\s+\w{1,2}$/);
+  } },
+
+  "files: a PDF that takes long to draw holds up nobody, and all that works on it goes with its box": { async walk({ page, pc, open }) {
+    // thousands of triangles over one another, each as large as the page
+    const { file, put, stream } = pdfsOf(pc), triangles = "00000000ff00ff00000ff0000080ffff00ff".repeat(4_000), shaded = "/ShadingType 4/ColorSpace/DeviceRGB/BitsPerCoordinate 8/BitsPerComponent 8/BitsPerFlag 8/Decode[0 300 0 400 0 1 0 1 0 1]/Filter/ASCIIHexDecode";
     put("slow", 1, "", "/Resources<</Shading<</S 5 0 R>>>>/Contents 4 0 R", stream("", "/S sh"), stream(shaded, `${triangles}>`));
     await open("/next/pane/pay/chat");
     await see(page.getByRole("combobox"));
-    await page.evaluate("window.longest = 0; { let last = performance.now(); setInterval(() => { const now = performance.now(); window.longest = Math.max(window.longest, now - last); last = now; }, 10); }");
-    const goTo = (name: string): Promise<unknown> => page.evaluate(`{ const link = Object.assign(document.createElement("a"), { href: ${JSON.stringify(file(name))} }); document.body.append(link); link.click(); }`), answers = async (): Promise<void> => { const longest = await page.evaluate<number>("window.longest"); ok(longest < 3_000, `The page stood still for ${Math.round(longest)} ms`); };
-    await goTo("full");
-    await until(async () => await page.locator(".pdf-words span", { hasText: "w199n29" }).count() === 1);
-    await answers();
-    // somebody marks from a word to one much further down, and goes on past the end of its line
-    const over = async (word: string, right = 0): Promise<void> => { const { x, y, width, height } = (await page.locator(".pdf-words span").getByText(word, { exact: true }).boundingBox())!; await page.mouse.move(x + width / 2 + right, y + height / 2, { steps: 5 }); };
-    await over("w0n2");
-    await page.mouse.down();
-    await over("w90n2");
-    await over("w90n29", 40);
-    await page.mouse.up();
-    match(await page.evaluate<string>("getSelection().toString()"), /n2 ?w0n3 [^]*w45n0 [^]*w90n1/);
-    await goTo("slow");
-    await see(page.getByRole("document", { name: "slow.pdf" }).getByRole("group"));
+    const answers = await goAndWatch(page, file("slow")), document = page.getByRole("document", { name: "slow.pdf" });
+    await see(document.getByRole("group"));
     await Bun.sleep(1_500);
     await answers();
     // it is still being drawn
     equal(page.workers().length, 2);
-    await page.evaluate("history.go(-2)");
+    await page.evaluate("history.back()");
     await gone(document);
     await until(() => page.workers().length === 0);
   } },
@@ -6942,6 +6944,12 @@ const rowOf = (agents: Locator, name: string): Locator => agents.locator("li > d
 const search = (page: Page): Locator => page.locator("input[type=search]:focus");
 /** The browser goes back in its history once it is let: `ways` has each step that waits. */
 const slowBack = (page: Page): Promise<unknown> => page.addInitScript(`window.ways = []; for (const name of ["back", "go"]) { const own = History.prototype[name]; History.prototype[name] = function (...to) { ways.push(() => own.apply(this, to)); }; }`);
+
+/** Goes to `address` as a link here does. What comes back says whether the page answered all the while. */
+async function goAndWatch(page: Page, address: string): Promise<() => Promise<void>> {
+  await page.evaluate(`window.longest = 0; { let last = performance.now(); setInterval(() => { const now = performance.now(); window.longest = Math.max(window.longest, now - last); last = now; }, 10); const link = Object.assign(document.createElement("a"), { href: ${JSON.stringify(address)} }); document.body.append(link); link.click(); }`);
+  return async () => { const longest = await page.evaluate<number>("window.longest"); ok(longest < 3_000, `The page stood still for ${Math.round(longest)} ms`); };
+}
 
 /** Opens a pane at rest, and waits until what is there already is no news. */
 async function elsewhere(page: Page, open: Way["open"]): Promise<void> {
