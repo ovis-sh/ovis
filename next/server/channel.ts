@@ -194,7 +194,7 @@ export class Channel {
       id: `${request_id}.${Object.keys(this.#answers).length}`,
       pane: this.pane,
       asked: Date.now(),
-      text: next?.question ?? description ?? tool_name ?? "Claude asks for permission",
+      text: next?.question ?? [description ?? tool_name ?? "Claude asks for permission", input?.command].filter(Boolean).join(" · "),
       about: next ? null : input?.command ?? JSON.stringify(input ?? {}, null, 2),
       options: next ? next.options.map(({ label, description: detail }: Json, at: number) => ({ id: String(at + 1), label, detail: detail ?? null })) : [{ id: "yes", label: "네", detail: "허용" }, { id: "no", label: "아니요", detail: "거부" }],
       many: next?.multiSelect ?? false,
