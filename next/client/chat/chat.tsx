@@ -182,6 +182,10 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   const [searching, setSearching] = useState(false), [marked, setMarked] = useState<string | null>(null), search = useSearch(searching), left = useRef<Element | null>(null);
   const find = useCallback((): void => { left.current = document.activeElement; setSearching(true); }, []);
   useKey("find", offer && front ? find : undefined);
+  // a page less two lines, to read on from
+  const turnPage = (by: -1 | 1) => (): void => { const box = scroller.current; box?.scrollBy({ top: by * Math.max(box.clientHeight - 48, box.clientHeight / 2), behavior: "instant" }); };
+  useKey("up", front ? turnPage(-1) : undefined);
+  useKey("down", front ? turnPage(1) : undefined);
   useEffect(() => {
     if (!offer || !pane.agent) return;
     offer([{ icon: TextSearch, label: t.findInChat, keys: front ? written("find") : undefined, act: find }]);
