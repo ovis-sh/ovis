@@ -102,7 +102,7 @@ it("stops Claude even when closing an open list reveals an older Interrupted lin
   tick = 0;
   const atOpen = plain
     .replace(/^.*Understood: hello.*$/m, spin(0))
-    .replace(/(?=\x1b\[0m\x1b\[38;2;136;136;136m─)/, "\x1b[0m\x1b[38;2;168;168;168m    + 옛-글/\x1b[0m\n\x1b[0m\x1b[38;2;168;168;168m    + README.md\x1b[0m\n\x1b[0m\x1b[38;2;168;168;168m    * Explore (agent)   Fast agent\x1b[0m\n")
+    .replace("\x1b[0m\x1b[38;2;136;136;136m─", "\x1b[0m\x1b[38;2;168;168;168m    + 옛-글/\x1b[0m\n\x1b[0m\x1b[38;2;168;168;168m    + README.md\x1b[0m\n\x1b[0m\x1b[38;2;168;168;168m    * Explore (agent)   Fast agent\x1b[0m\n\x1b[0m\x1b[38;2;136;136;136m─")
     .replace("/mo", "@");
   const atStops = pane("claude", (typed) => typed === 0 ? atOpen : typed === 1 ? closed.replace(spin(0), spin(++tick)) : "", (typed) => ({ status: typed >= 2 ? "idle" : "working" }));
   expect([await atStops.stop(), atStops.typed]).toEqual(["delivered", [{ key: "esc" }, { key: "esc" }]]);

@@ -1011,7 +1011,7 @@ try {
         let go!: () => void, f = window.fetch.bind(window);
         const hold = new Promise<void>((r) => { go = r; });
         (window as unknown as { go: () => void }).go = () => go();
-        const gated = ((i: RequestInfo | URL, init?: RequestInit) => String(i).includes("/api/agent-catalog") ? hold.then(() => f(i, init)) : f(i, init)) as typeof window.fetch;
+        const gated = ((i: RequestInfo | URL, init?: RequestInit) => (typeof i === "string" ? i : i instanceof URL ? i.href : i.url).includes("/api/agent-catalog") ? hold.then(() => f(i, init)) : f(i, init)) as typeof window.fetch;
         Object.defineProperty(window, "fetch", { configurable: true, get: () => gated, set: (n: typeof window.fetch) => { f = n; } });
       }, [WELCOME] as const);
       const p = await ctx.newPage();
