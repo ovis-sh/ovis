@@ -1968,7 +1968,8 @@ export const WAYS: Ways = {
     await until(() => used().length > 0);
     deepEqual([used(), pc.told.at(-1)!.width], [["composer_suggestion", "view_terminal_by_header", "view_terminal_claude"], "narrow"]);
     ok(shown().includes("composer_suggestion"));
-    await page.getByRole("link", { name: "Chat", exact: true }).tap();
+    // with the list beside it the bar has one sign for both faces
+    await page.locator(".pane > header").getByRole("link", { name: "Switch to the chat" }).tap();
     // as somebody leaves
     await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))");
     await until(() => used().length > 3);
@@ -5944,6 +5945,32 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(() => pc.typed.length === 1);
     ok(pc.typed[0]!.startsWith('pay gets > Diff note on "src/routes/payments.ts", additions side, line 13 (added)\n> PC "쓰래드리퍼", repository "/home/me/shop"\n'), pc.typed[0]);
     ok(pc.typed[0]!.endsWith("\n> ```\n>   const cached = await lookup(client.id, key, body);\n> ```\ndrop expired answers here\n\nand test it"), pc.typed[0]);
+  } },
+
+  "of what changed the words are marked and the branch is named it is compared with, and what was read is so until it changes": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.patches.set("src/routes/payments.ts", "@@ -1,2 +1,2 @@\n import x;\n-const price = count * 2;\n+const price = amount * 2;\n");
+    await open("/next/pane/pay/changes");
+    const file = (name: string): Locator => page.getByRole("button", { name: new RegExp(name) }).first(), tick = (name: string): Locator => page.getByRole("checkbox", { name: new RegExp(`^Viewed: .*${name}$`) });
+    await file("payments\\.ts").tap();
+    await until(async () => (await page.locator(".lines mark").allTextContents()).join() === "count,amount");
+    await tick("payments.ts").tap();
+    await see(page.getByText("1 of 3 viewed"));
+    // the next one is there to be read
+    await until(async () => await file("refund-old").getAttribute("aria-current") === "true");
+    pc.changes = { ...pc.changes!, main: "origin/release/2" };
+    await page.reload();
+    await see(page.getByText("Compared with origin/release/2"));
+    equal(await tick("payments.ts").getAttribute("aria-checked"), "false");
+    pc.changes = { ...pc.changes, main: null };
+    await page.reload();
+    await see(page.getByText("1 of 3 viewed"));
+    equal(await tick("payments.ts").getAttribute("aria-checked"), "true");
+    // the agent goes on with it
+    pc.changes = { ...pc.changes, files: pc.changes.files.map((one) => one.now === "b1" ? { ...one, now: "b2" } : one) };
+    await page.reload();
+    await see(tick("payments.ts"));
+    equal(await tick("payments.ts").getAttribute("aria-checked"), "false");
   } },
 
   "a line that the agent moves is no longer picked: the note would be about another one": { async walk({ page, pc, open }) {
