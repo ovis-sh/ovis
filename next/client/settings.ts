@@ -21,8 +21,8 @@ const oneOf = <T extends string>(name: string, words: readonly T[]): T | null =>
 const sized = (name: string, least: number, most: number): number | null => Number.isFinite(all[name]) ? Math.min(most, Math.max(least, Math.round(all[name] as number))) : null;
 /** What the sizes somebody chose are measured against: the old client's body text, which was smaller where it was "compact". */
 const small = all["density"] === "compact", body = small ? 13 : 14, ui = sized("uiFontSize", 9, 20) ?? body;
-/** One the browser cannot read would take the fonts behind it along. */
-const font = (name: unknown): string | null => typeof name === "string" && name !== "" && CSS.supports("font-family", name) ? name : null;
+/** One the browser cannot read would take the fonts behind it along. The old client has ours too, as it came and under its own name. */
+export const font = (name: unknown): string | null => typeof name === "string" && name !== "" && CSS.supports("font-family", name) ? name.replace(/(^|,)\s*(["']?)Pretendard Variable\2\s*(?=,|$)/gi, '$1"Ovis Sans"') : null;
 const heard = fields(saved("ovis:alert-filters"));
 const own = all["shortcutOverrides"];
 const ids = (key: string): readonly string[] => { const kept = saved(key); return Array.isArray(kept) ? kept.filter((id) => typeof id === "string") : []; };

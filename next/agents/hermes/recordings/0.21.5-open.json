@@ -2,6 +2,7 @@
  "question": {
   "text": "What is its name?",
   "about": null,
+  "prose": true,
   "options": [],
   "many": false,
   "write": true

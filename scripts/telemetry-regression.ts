@@ -123,6 +123,8 @@ export async function checkTelemetrySettings(browser: Browser): Promise<void> {
         return settings?.palette === "catppuccin" && settings.terminalFontSize === 17;
       }, "the server receives the full initial settings snapshot");
       await waitUntil(async () => (await statusAt(origin)).settings_use?.computer?.states.quickReplies === "new", "the page tells which settings are changed once it was open for a moment");
+      // the server is in this process and may know of a request before the browser has told of it
+      await waitUntil(() => changes.some((change) => change.settings_reading !== undefined), "the reading is among what the browser sent");
       const told = (await statusAt(origin)).settings_use!;
       assert.equal(told.phone, null, "nothing is said of a phone that was never used");
       assert.deepEqual([told.computer?.values.chatFontSize, told.computer?.values.terminalFontSize, told.computer?.values.language], ["larger", "larger", "en"], "a size is told as a range and a language by its code");

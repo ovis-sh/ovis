@@ -5,6 +5,7 @@
   "cut": true,
   "many": false,
   "write": true,
+  "prose": true,
   "options": [
    {
     "id": "1",
