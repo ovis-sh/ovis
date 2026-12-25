@@ -1,5 +1,6 @@
 import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
+import type { Pc } from "../protocol/v1.ts";
 import { fingers, middle, wordAt } from "./ways.terminal.ts";
 import { gone, see, tap, until, type Ways } from "./ways.ts";
 
@@ -589,5 +590,26 @@ export const THUMB_WAYS: Ways = {
     pc.watch = true;
     await open();
     await rested(link);
+  } },
+
+  "a page loaded again with a menu open still navigates when traverseTo sends no popstate": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const pane = "/next/pane/pay/chat", more = page.locator("main > header").getByRole("button", { name: "More", exact: true }), sheet = page.getByRole("dialog", { name: "More" });
+    await page.addInitScript(() => {
+      if (!sessionStorage.getItem("silent-traverse")) return;
+      const entries = [{ key: "e0" }, { key: "e1" }, { key: "e2" }];
+      const fake = { currentEntry: { index: 2, key: "e2" }, entries: () => entries, traverseTo: () => ({ committed: Promise.resolve(), finished: Promise.resolve() }) };
+      Object.defineProperty(window, "navigation", { configurable: true, value: fake });
+    });
+    await open(pane);
+    await tap(more);
+    await see(sheet);
+    await until(() => page.evaluate<boolean>("history.state?.over === 1"));
+    await page.evaluate("sessionStorage.setItem('silent-traverse', '1')");
+    await page.reload();
+    await see(more);
+    await until(() => page.evaluate<boolean>("!history.state?.over"));
+    await tap(page.locator(".back"));
+    await until(() => path(page) === "/next/");
   } },
 };
