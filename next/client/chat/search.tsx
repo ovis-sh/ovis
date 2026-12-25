@@ -58,7 +58,7 @@ export function Search({ asked, at, conversation, agent, reveal, onClose }: { /*
   // with other words, or without this window, nobody waits for the chat to go there any more
   useEffect(() => () => goes.current?.abort(), [wanted]);
 
-  useEffect(() => { setOpen(true); }, [asked]);
+  useEffect(() => showAll(), [asked]);
   // Enter goes on from the one that was chosen. With a finger no button is to look as if it were pressed
   useEffect(() => { if (open) chosen.current = false; else if (chosen.current) (touch ? bar : up).current?.focus({ preventScroll: true }); }, [open]);
   useEffect(() => there ? mark(there.row, wanted) : undefined, [there, wanted]);
@@ -91,11 +91,20 @@ export function Search({ asked, at, conversation, agent, reveal, onClose }: { /*
     setActive(there.index);
     setOpen(false);
   };
+  /** Whoever wants to see all of them again waits no longer for the chat to get to one. */
+  const showAll = (): void => {
+    goes.current?.abort();
+    setGoing(null);
+    setOpen(true);
+  };
   const close = (): void => onClose(document.activeElement === document.body || bar.current?.contains(document.activeElement) ? "chat" : undefined);
   const onBarKey = (event: KeyboardEvent): void => {
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
     // a button of it takes Enter for itself
     const { key, shiftKey, target, currentTarget } = event, by = key === "ArrowUp" ? 1 : key === "ArrowDown" ? -1 : key !== "Enter" ? 0 : shiftKey ? -1 : target === currentTarget ? 1 : 0;
-    if (key === "Escape") close(); else if (by) goOn(by); else return;
+    // with the others somebody reads on in the chat, which has no key while this has them
+    const box = bar.current!.parentElement!.querySelector(".scroller")!, page = box.clientHeight - 48, top = key === "PageUp" ? -page : key === "PageDown" ? page : key === "Home" ? -box.scrollHeight : key === "End" ? box.scrollHeight : 0;
+    if (key === "Escape") close(); else if (by) goOn(by); else if (top) box.scrollBy({ top, behavior: "instant" }); else return;
     event.preventDefault();
   };
   const onKeyDown = (event: KeyboardEvent): void => {
@@ -111,12 +120,13 @@ export function Search({ asked, at, conversation, agent, reveal, onClose }: { /*
   const says = going === "goes" ? more.loadsEarlier : going === "missing" ? more.notThere : going === "failed" ? more.earlierFailed
     : conversation === null ? more.noRecord : !wanted ? more.findsWhat : wanted.length < LEAST ? more.atLeast(LEAST) : !state || state === "looks" ? more.searching
     : state === "gone" ? more.conversationGone : state === "failed" ? more.searchFailed : state === "many" ? more.newestFinds(MOST) : finds.length === 0 ? more.noFinds : more.searchedAll;
-  useBack(close, handy() && there !== null);
+  // the bar covers nothing: what leads on from the chat still does
+  useBack(close, handy() && there !== null, true);
   useBack(leave, handy() && open);
   const button = (label: string, Icon: typeof X, act: () => void, ref?: Ref<HTMLButtonElement>) => <button ref={ref} type="button" className={`${TOOL} text-dim`} aria-label={label} title={label} onClick={act}><Icon size={16} /></button>;
   return <>
     {there && <div ref={bar} role="search" tabIndex={-1} aria-label={more.findInChat} className="absolute top-2 right-2 z-10 flex max-w-[calc(100%-1rem)] items-center gap-0.5 rounded-lg border border-hair-strong bg-raised p-1 shadow-card outline-none" onMouseDown={(event) => event.preventDefault()} onKeyDown={onBarKey}>
-      <button type="button" className="flex h-8.5 min-w-0 items-center gap-2 rounded-md px-2 text-sm hover:bg-hover touch:h-11 touch:outline-none" aria-label={`${more.allFinds}: ${wanted}`} title={more.allFinds} onClick={() => setOpen(true)}><Glass size={14} className="flex-none text-dim" /><span className="max-w-60 truncate">{wanted}</span></button>
+      <button type="button" className="flex h-8.5 min-w-0 items-center gap-2 rounded-md px-2 text-sm hover:bg-hover touch:h-11 touch:outline-none" aria-label={`${more.allFinds}: ${wanted}`} title={more.allFinds} onClick={showAll}><Glass size={14} className="flex-none text-dim" /><span className="max-w-60 truncate">{wanted}</span></button>
       <span role="status" className={`flex-none px-1 text-xs text-dim tabular-nums ${going === "goes" ? "opacity-50" : ""}`}>{(open ? there.index : active) + 1}/{finds.length}{state === "looks" ? "…" : state === "many" ? "+" : ""}</span>
       {button(more.olderFind, ArrowUp, () => goOn(1), up)}{button(more.newerFind, ArrowDown, () => goOn(-1))}{button(more.close, X, close)}
     </div>}

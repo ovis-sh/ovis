@@ -3,7 +3,8 @@ import { Broken } from "../broken.tsx";
 import { type Back, Composer } from "../composer.tsx";
 import type { Pane } from "../../protocol/v1.ts";
 import type { Draft } from "../drafts.ts";
-import { go, led, overlays } from "../go.ts";
+import { isCovered } from "../back.ts";
+import { go, led } from "../go.ts";
 import { Held } from "../held.tsx";
 import { useModel } from "../model.tsx";
 import { brought, useViewEnds } from "../view.ts";
@@ -85,7 +86,7 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
   useViewEnds(`${address}/v1/panes/${encodeURIComponent(pane.id)}`, view?.request, seen && connected && isShown, (request) => outbox.forget(request));
   useEffect(() => {
     const next = drafts.of(draftKey), writes = next.text !== "" || next.files.length > 0 || document.activeElement?.matches(":read-write:not(.composer [role=combobox])");
-    if (!view || !front || document.hidden || overlays() || writes || Date.now() - view.made > LEADS_MS) return;
+    if (!view || !front || document.hidden || isCovered() || writes || Date.now() - view.made > LEADS_MS) return;
     led.at = performance.now();
     brought.by = view.request;
     go(linkTo(pc, pane.id, "terminal"), true);

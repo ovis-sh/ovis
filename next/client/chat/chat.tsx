@@ -46,6 +46,8 @@ const GAP = { kind: "gap", id: "gap" } as const;
 type AnyRow = Row | TurnRow | typeof GAP;
 /** Whether a person said it, or ran it. */
 const isMine = (row: AnyRow | undefined): boolean => row?.kind === "sent" ? row.sent.what.kind === "message" : row?.kind === "entry" && isPersons(row.entry);
+/** Whether a person wrote it: not what a command of theirs printed. */
+const isWritten = (row: AnyRow): boolean => isMine(row) && !(row.kind === "entry" && row.entry.type === "note");
 /** What nobody of this chat said: after it the agent's name stands anew. */
 const isOutside = (row: AnyRow | undefined): boolean => row?.kind === "entry" && row.begins === true;
 /** The line across the chat where it was made shorter, which nobody said. */
@@ -63,7 +65,8 @@ export interface Shown { toEnd: () => void }
 /** A row. One that `comes` is drawn from its first frame on, for a browser may see only in the next one that it is near; once it `rests` the browser looks after it, as after all others. */
 function Box({ comes, rests, className, ...rest }: ComponentProps<"div"> & { comes: boolean; rests: boolean }) {
   const drawn = useRef(comes);
-  if (rests) drawn.current = false;
+  // while it still comes, what stands above it would be moved by what a browser guesses
+  if (rests && !comes) drawn.current = false;
   return <div className={`row ${drawn.current ? "drawn " : ""}${className}`} {...rest} />;
 }
 /** The conversation of a pane. `carded` is the question that stands below on its card, whose answer the card shows. */
@@ -195,18 +198,39 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   const turnPage = (by: -1 | 1) => (): void => { const box = scroller.current; box?.scrollBy({ top: by * Math.max(box.clientHeight - 48, box.clientHeight / 2), behavior: "instant" }); };
   useKey("up", front ? turnPage(-1) : undefined);
   useKey("down", front ? turnPage(1) : undefined);
-  /** To the last that a person said above what is read now, and from there to the one before. Where none is here, to where that begins: that brings older ones. */
-  const toMine = (): void => {
-    const drawn = content.current!.children, row = stand[Math.max(0, stand.findLastIndex((row, i) => isMine(row) && (i < from || isPast(drawn[i - from]!))))];
+  /** To the last that a person wrote above this row, or above what is read now. Where none is here, to where that begins; then it gives back that row, and what reads on from there. */
+  const nearMine = (above?: string): { above: string; more: Promise<void> } | null => {
+    // a row that only just came onto the screen may have another height by now
+    settle();
+    const drawn = content.current!.children, end = above === undefined ? -1 : stand.findIndex((row) => row.kind !== "gap" && isIn(row, above));
+    const at = stand.findLastIndex((row, i) => (row.kind === "gap" || isWritten(row)) && (end >= 0 ? i < end : i < from || isPast(drawn[i - from]!)));
+    const isHere = at >= 0 && stand[at]!.kind !== "gap", row = stand[isHere ? at : at + 1];
     if (row && !toRow(row.id)) { drawTo(row.id); toRow(row.id); }
-  }, mine = useRef(toMine);
-  useLayoutEffect(() => { mine.current = toMine; });
-  useKey("mine", offer && front ? toMine : undefined);
+    if (!row || isHere || (at < 0 && before == null) || !connected || failed) return null;
+    const more = at < 0 ? reader.older() : reader.fill();
+    goOn(() => read(at < 0 ? "older" : "between", more));
+    return { above: above ?? row.id, more };
+  }, nearest = useRef(nearMine), seeksMine = useRef<AbortController>(undefined);
+  useLayoutEffect(() => { nearest.current = nearMine; });
+  useEffect(() => () => seeksMine.current?.abort(), [key]);
+  /** To the last that a person wrote above what is read now, and from there to the one before. What is not here yet is read until there is one or nothing more, or they do anything else. */
+  const toMine = useCallback(async (): Promise<void> => {
+    seeksMine.current?.abort();
+    const over = seeksMine.current = new AbortController(), { signal } = over;
+    // the key itself, held down, is nothing else
+    for (const what of ["wheel", "pointerdown", "keydown"]) addEventListener(what, (event) => { if (!(event instanceof KeyboardEvent && event.repeat)) over.abort(); }, { signal, capture: true, passive: true });
+    for (let step = nearest.current(); step && !signal.aborted; step = signal.aborted ? null : nearest.current(step.above)) {
+      await step.more;
+      await new Promise(requestAnimationFrame);
+    }
+    over.abort();
+  }, []);
+  useKey("mine", offer && front ? () => void toMine() : undefined);
   useEffect(() => {
     if (!offer || !pane.agent) return;
-    offer([{ icon: TextSearch, label: t.findInChat, keys: front ? written("find") : undefined, act: find }, { icon: ArrowUp, label: t.toMine, keys: front ? written("mine") : undefined, act: () => mine.current() }]);
+    offer([{ icon: TextSearch, label: t.findInChat, keys: front ? written("find") : undefined, act: find }, { icon: ArrowUp, label: t.toMine, keys: front ? written("mine") : undefined, act: () => void toMine() }]);
     return () => offer([]);
-  }, [offer, front, pane.agent, find]);
+  }, [offer, front, pane.agent, find, toMine]);
   /** Brings an entry that is here to the reader, out of the turn it is folded in where it has no row of its own. */
   const goTo = useCallback((entry: string, below?: (row: HTMLElement) => number | undefined): boolean => {
     if (!shownNow.current.some((row) => row.kind !== "turn" && row.kind !== "gap" && isIn(row, entry))) flushSync(() => open(entry));
@@ -301,7 +325,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
               </Box>;
             })}
             {/* where a row of work has it, which may stand here next. An agent can be done a moment before its answer is there: that finds its name and its room, until nobody waits for one any more */}
-            {isTold ? <div className="mt-3">{(isMine(newestRow) || isOutside(newestRow)) && who}<p className={`${SAYS} pr-1 pl-[calc(13px+.75rem)]`}><Working since={live.since} says={live.says} /></p></div>
+            {isTold ? <div className="mt-3">{(isMine(newestRow) || isOutside(newestRow) || unnamed) && who}<p className={`${SAYS} pr-1 pl-[calc(13px+.75rem)]`}><Working since={live.since} says={live.says} /></p></div>
               : ((isKept && !inFoot) || (cut && view && !live)) && <div className="mt-3">{isKept && isAsked(newestRow) && <div className={rested ? "invisible" : ""}>{who}</div>}<p className={`${SAYS} px-1`} role="status">{cut}</p></div>}
           </div>
         </div>

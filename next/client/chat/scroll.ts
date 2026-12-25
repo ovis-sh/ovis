@@ -13,6 +13,8 @@ const NEAR = 32;
 const AT_END = 4;
 /** So far below the upper edge stands what somebody looked for. */
 const UPPER = 80;
+/** By less than this it stands off that: where it was the first row that is drawn there was less room above it, and browsers round. */
+const OFF = 24;
 /** So much further up what it opened stands clear of the button that leads to the end. */
 const CLEAR = 40;
 /** So long after the PC answered older rows are read for the place that was left: later somebody reads at the end already. */
@@ -276,14 +278,15 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     if (key !== null && held.current) leave(key, placeOf(held.current.row, id, held.current.top - topOf(scroller.current!)));
     return true;
   }, [scroller, key, rowOf, stand]);
-  const isAbove = useCallback((row: Element): boolean => topOf(row) < topOf(scroller.current!) + UPPER - 1, [scroller]);
+  const isAbove = useCallback((row: Element): boolean => topOf(row) < topOf(scroller.current!) + UPPER - OFF, [scroller]);
   const onPress = useCallback((target: Element): void => {
     const line = target.closest("[aria-expanded], details > summary"), within = line?.closest("figure, li, .work, .me, .row"), box = scroller.current;
     if (!line || !within || !box) return;
     // what grew since the last look moves nothing
     settle();
     if (line.matches("[aria-expanded=true], [open] > summary")) {
-      const own = line.closest("[data-id]");
+      const own = line.closest("[data-id]"), turn = (within as HTMLElement).dataset["turn"], last = turn === undefined ? undefined : Array.from(content.current!.children).findLast((row) => turnOf(row) === turn);
+      if (last) { drawFrom(last.nextElementSibling, box.clientHeight); settle(); }
       // the rows that it stands for go, and it stays under the finger
       if (held.current && own && readFrom(own) !== own) held.current = heldIn(box, own);
       // whoever closes again what they opened at the end is there again, also where more has come since, as long as the line is still seen from there
@@ -366,6 +369,11 @@ function drawnFrom(first: Element | undefined, box: HTMLElement): Element | unde
   const foot = box.getBoundingClientRect().bottom;
   if ((HANGS ? box.scrollTop - lastOf(box) : box.scrollTop) > 1) for (let row = first; row && row.getBoundingClientRect().top < foot; row = row.nextElementSibling ?? undefined) if (row.firstElementChild?.checkVisibility?.({ contentVisibilityAuto: true }) !== false) return row;
   return first;
+}
+
+/** Draws the rows from there on that are to come up, as many as fill so much: a browser takes what was never on the screen for as high as it guesses, until the next picture. */
+function drawFrom(first: Element | null, room: number): void {
+  for (let row = first as HTMLElement | null, left = room; row && left > 0; row = row.nextElementSibling as HTMLElement | null) { row.style.contentVisibility = "visible"; left -= row.offsetHeight; }
 }
 
 /** Back to the beginning of what was folded, where that has gone out above: once the chat has put its rows where they were. */

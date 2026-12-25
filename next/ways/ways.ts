@@ -3503,14 +3503,17 @@ export const WAYS: Ways = {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
     const turn = (i: number, n: number) => [{ type: "user" as const, text: `Order ${i}` }, ...Array.from({ length: n }, (_, n) => n % 2 ? { type: "tool" as const, name: "Bash", summary: `bun test ${n}`, ok: true } : { type: "text" as const, text: `Look ${i}, ${n}.`, update: true as const }), { type: "text" as const, text: `Order ${i} is done.` }];
-    pc.another("pay", talk(...turn(0, 6), ...turn(1, 30), ...turn(2, 6), ...turn(3, 14)));
+    pc.page = 300;
+    // the last one has only a few steps more than are drawn at once: those come while the chat still finds its place
+    pc.another("pay", talk(...turn(0, 6), ...turn(1, 60), ...Array.from({ length: 12 }, (_, i) => turn(2 + i, 6)).flat(), ...turn(14, 48)));
     await open();
     const log = page.getByRole("log"), lines = log.locator("[data-turn] > button"), moves: string[] = [];
-    await see(log.getByText("Order 3 is done."));
-    await until(async () => await lines.count() === 4);
-    for (const i of [1, 3]) {
+    await see(log.getByText("Order 14 is done."));
+    await until(async () => await lines.count() === 15);
+    for (const i of [1, 14]) {
       const line = lines.nth(i);
-      await show(line);
+      // so far down it comes up as it opens, and then rows are below it that nobody has seen. Above the button that leads to the end, and the last one at the end itself
+      await line.evaluate((line, by) => { line.scrollIntoView({ block: "end" }); line.closest(".scroller")!.scrollBy(0, by); }, i === 1 ? 90 : 10_000);
       for (const what of ["opens", "closes"]) {
         const at = await rest(line);
         await line.evaluate((line) => {
@@ -3742,6 +3745,73 @@ export const WAYS: Ways = {
     await page.keyboard.press("ControlOrMeta+Shift+KeyM");
     await Bun.sleep(300);
     ok(Math.abs(await rest(page.getByText("The first")) - at) < 2);
+  } },
+
+  "the key to what one said above is there with the first that comes in, also where that stands in the middle of the screen": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", since: Date.now() - 600_000 });
+    pc.page = 40;
+    pc.another("pay", talk(...Array.from({ length: 20 }, (_, i) => [{ type: "user" as const, text: `Order ${i}` }, { type: "text" as const, text: `Order ${i} is done. ${"many words ".repeat(60)}` }]).flat(), { type: "user", text: "The long one" }, ...Array.from({ length: 600 }, (_, i) => ({ type: "tool" as const, name: "Bash", summary: `bun test ${i}` })), { type: "text", text: "It goes on.", update: true }));
+    await open();
+    await see(page.getByText("It goes on."));
+    const own = page.getByText("The long one"), log = page.getByRole("log");
+    await page.keyboard.press("ControlOrMeta+Shift+KeyM");
+    await until(async () => await own.count() === 1);
+    await rest(own);
+    deepEqual([await inView(own), await leftBelow(log) < 4], [true, true]);
+  } },
+
+  "the key to what one said above reads on until that is there: over a turn of many steps, what a command printed, and what is left out": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", since: Date.now() - 600_000 });
+    pc.page = 40;
+    const order = (i: number) => [{ type: "user" as const, text: `Order ${i}` }, { type: "text" as const, text: `Order ${i} is done. ${"many words ".repeat(60)}` }];
+    pc.another("pay", talk(...Array.from({ length: 160 }, (_, i) => order(i)).flat(), { type: "user", text: "/model opus" }, { type: "note", of: "output", text: "Set model to Opus" }, { type: "user", text: "The long one" }, ...Array.from({ length: 700 }, (_, i) => ({ type: "tool" as const, name: "Bash", summary: `bun test ${i}` })), { type: "text", text: Array.from({ length: 40 }, (_, i) => `It goes on ${i}.`).join("\n\n"), update: true }));
+    const soon = Promise.withResolvers<void>(), fetch = pc.fetch.bind(pc), log = page.getByRole("log");
+    let gate = soon.promise;
+    pc.fetch = async (request, path, query, behind) => { if (path.endsWith("/chat") && query.has("before")) await gate; return fetch(request, path, query, behind); };
+    await open();
+    await see(page.getByText("It goes on 39."));
+    /** What stands where a found one does. */
+    const at = (): Promise<string> => log.evaluate((log) => { const row = Array.from(log.querySelectorAll(".row")).find((row) => Math.abs(row.getBoundingClientRect().top - log.getBoundingClientRect().top - 80) < 16); return /^(?:Order \d+|The long one|\/model opus)/.exec(row?.textContent ?? "")?.[0] ?? ""; });
+    const leads = async (to: string): Promise<void> => { let last = ""; await until(async () => (last = await at()) === to).catch(async () => { throw new Error(`At "${last}" and not at "${to}" after ${pressed}: ${await log.evaluate((log) => Array.from(log.querySelectorAll(".row")).map((row) => [Math.round(row.getBoundingClientRect().top - log.getBoundingClientRect().top), row.textContent!.slice(0, 14)]).filter(([top]) => Math.abs(top as number) < 700).join(" | "))}`); }); }, up = (): Promise<void> => { pressed += 1; return page.keyboard.press("ControlOrMeta+Shift+KeyM"); };
+    let pressed = 0;
+    // whoever does something else before it comes is not led there
+    await up();
+    await page.keyboard.press("Shift");
+    soon.resolve();
+    await Bun.sleep(700);
+    equal(await page.getByText("The long one").count(), 0);
+    for (const said of ["The long one", "/model opus", "Order 159", "Order 158"]) { await up(); await leads(said); }
+    // far above that something was found: what is left out between comes late
+    await page.keyboard.press("ControlOrMeta+Shift+KeyF");
+    const field = page.getByRole("combobox", { name: "Search conversation" }), later = Promise.withResolvers<void>();
+    await field.fill("order 30 is");
+    await see(page.getByRole("option"));
+    await field.press("Enter");
+    await gone(field);
+    await until(() => inView(page.getByText("Order 30 is done.")));
+    gate = later.promise;
+    await page.keyboard.press("Escape");
+    // whoever reads right below it is led to the first one that is here, and from there to the one before
+    let first = 0;
+    await until(async () => {
+      const [order, off] = await log.evaluate((log): [number, number] => {
+        const row = log.querySelector("[data-gap]")!.nextElementSibling!, own = row.querySelector(".me") ? row : row.nextElementSibling!, below = own.nextElementSibling!.getBoundingClientRect().top - log.getBoundingClientRect().top;
+        log.scrollBy(0, below);
+        return [Number(/^Order (\d+)/.exec(own.textContent!)![1]), below];
+      });
+      first = order;
+      await Bun.sleep(100);
+      return Math.abs(off) < 2;
+    });
+    await up();
+    await leads(`Order ${first}`);
+    await up();
+    await Bun.sleep(400);
+    equal(await at(), `Order ${first}`);
+    later.resolve();
+    await leads(`Order ${first - 1}`);
   } },
 
   "what is opened at the end of a chat is seen clear of the button that leads there, or the chat is at its end with it": { async walk({ page, pc, open }) {
@@ -4439,15 +4509,13 @@ export const WAYS: Ways = {
     await see(page.getByText("Line 159."));
     await page.keyboard.press("ControlOrMeta+Shift+KeyF");
     const field = page.getByRole("combobox", { name: "Search conversation" }), bar = page.getByRole("search", { name: "Search conversation" }), older = bar.getByRole("button", { name: "Previous match" }), newer = bar.getByRole("button", { name: "Next match" });
-    /** What is marked, and whether it is seen: below the bar, and above what lies over the end. */
-    const marked = (): Promise<unknown> => page.evaluate(`(() => { const { top, bottom } = document.querySelector("[role=log]").getBoundingClientRect(); return [...CSS.highlights.get("found")].map((place) => { const at = place.getBoundingClientRect(); return [place.toString().replace(/\\s+/g, " "), at.height > 0 && at.top > top + 60 && at.bottom < bottom - 50]; }); })()`);
-    const stands = async (n: number, words: string): Promise<void> => { await see(bar.getByText(`${n}/5`, { exact: true })); await until(async () => JSON.stringify(await marked()) === JSON.stringify([[words, true]])); };
+    const stands = async (n: number, words: string): Promise<void> => { await see(bar.getByText(`${n}/5`, { exact: true })); await until(async () => JSON.stringify(await marked(page)) === JSON.stringify([[words, true]])); };
     await field.fill("the cause");
     await see(page.getByRole("option").nth(4));
     await field.press("Enter");
     await gone(field);
     await see(bar.getByText("1/5", { exact: true }));
-    deepEqual((await marked() as [string][]).map(([words]) => words), ["the cause"]);
+    deepEqual((await marked(page)).map(([words]) => words), ["the cause"]);
     // and on with the same key, which goes further up
     await until(() => bar.evaluate((bar) => bar.contains(document.activeElement)));
     await page.keyboard.press("Enter");
@@ -4479,9 +4547,78 @@ export const WAYS: Ways = {
     const before = await rest(page.getByText("Is THE CAUSE known?"));
     await bar.getByRole("button", { name: "Close" }).tap();
     await gone(bar);
-    deepEqual(await marked(), []);
+    deepEqual(await marked(page), []);
     ok(Math.abs(await rest(page.getByText("Is THE CAUSE known?")) - before) < 2);
     await until(() => page.getByRole("log").evaluate((log) => log === document.activeElement));
+  } },
+
+  "what was found is seen wherever it stands: in a note's first line, a path that stands there short, long code of one's own, a wide drawing, and over two lines": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    const long = Array.from({ length: 40 }, (_, i) => `Look ${i} at it.`).join("\n\n"), wide = "─".repeat(200), told: Record<number, Parameters<typeof talk>[0]> = {
+      6: { type: "note", of: "session", title: "docs", text: `┌${wide}┐\n│${" ".repeat(185)}retries${" ".repeat(8)}│\n└${wide}┘` },
+      26: { type: "user", text: `${long}\n\n\`\`\`sh\n${Array.from({ length: 50 }, (_, i) => i === 45 ? "echo retries" : `echo ${i}`).join("\n")}\n\`\`\`` },
+      46: { type: "text", text: `${long}\n\nIt is in \`src/retries/pay.ts\` now.` },
+      66: { type: "note", of: "session", title: "docs", text: `The retries are the cause.\n\n${long}` },
+      // and there the name of who speaks stands over it
+      85: { type: "user", text: "And then?" }, 86: { type: "text", text: `${long}\n\nIt is tried once\nmore, says Claude.` },
+    };
+    pc.another("pay", talk(...Array.from({ length: 100 }, (_, i) => told[i] ?? { type: "text" as const, text: `Line ${i}.` })));
+    await open();
+    await see(page.getByText("Line 99."));
+    const field = page.getByRole("combobox", { name: "Search conversation" }), bar = page.getByRole("search", { name: "Search conversation" });
+    for (const [words, seen] of [["retries", ["retries", "retries/pay.ts", "retries", "retries"]], ["once more", ["oncemore"]], ["claude", ["Claude"]]] as const) {
+      await page.keyboard.press("ControlOrMeta+Shift+KeyF");
+      await field.fill(words);
+      await see(page.getByRole("option").nth(seen.length - 1));
+      await field.press("Enter");
+      for (const [i, said] of seen.entries()) {
+        if (i > 0) await page.keyboard.press("ArrowUp");
+        await see(bar.getByText(`${i + 1}/${seen.length}`, { exact: true }));
+        let last: unknown;
+        await until(async () => JSON.stringify(last = await marked(page)) === JSON.stringify([[said, true]])).catch(() => { throw new Error(`${words}, ${i + 1}: ${JSON.stringify(last)}`); });
+      }
+    }
+  } },
+
+  "the bar of a search leaves the chat its keys, is left for the list of all, and stands in the way of no command": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.opens.add("/config");
+    pc.page = 40;
+    pc.another("pay", talk(...Array.from({ length: 300 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${i === 40 || i === 280 ? "It was the cause. " : ""}${"More words of it. ".repeat(1 + i % 5)}` }))));
+    const { promise: gate, resolve: come } = Promise.withResolvers<void>(), fetch = pc.fetch.bind(pc);
+    pc.fetch = async (request, path, query, behind) => { if (path.endsWith("/chat") && query.has("before")) await gate; return fetch(request, path, query, behind); };
+    await open();
+    await see(page.getByText("Line 299."));
+    await page.keyboard.press("ControlOrMeta+Shift+KeyF");
+    const field = page.getByRole("combobox", { name: "Search conversation" }), bar = page.getByRole("search", { name: "Search conversation" }), log = page.getByRole("log");
+    await field.fill("the cause");
+    await see(page.getByRole("option").nth(1));
+    await field.press("Enter");
+    await see(bar.getByText("1/2", { exact: true }));
+    await until(() => bar.evaluate((bar) => bar.contains(document.activeElement)));
+    // up and down by the page, to the end and to the beginning
+    const found = page.getByText("Line 280."), before = await rest(found), high = await log.evaluate((log) => log.clientHeight);
+    await page.keyboard.press("PageUp");
+    ok(Math.abs(await rest(found) - before - high + 48) < 40, `${await rest(found) - before} of ${high}`);
+    await page.keyboard.press("End");
+    await until(async () => await leftBelow(log) < 2);
+    await page.keyboard.press("Home");
+    await until(() => inView(page.getByText("Line 260.")));
+    // the other one is still to come: whoever asks for the list again meanwhile keeps it
+    await page.keyboard.press("ArrowUp");
+    await see(bar.getByText("2/2", { exact: true }));
+    await bar.getByRole("button", { name: "All matches" }).tap();
+    await see(field);
+    come();
+    await Bun.sleep(800);
+    ok(await field.isVisible());
+    await field.press("Escape");
+    await gone(field);
+    await see(bar);
+    await write(page, "/config");
+    await page.waitForURL("**/pane/pay/terminal");
   } },
 
   "words are found in the whole conversation, and the chat goes there": { async walk({ page, pc, open }) {
@@ -4589,9 +4726,13 @@ export const WAYS: Ways = {
     deepEqual([await works.count(), await shorter.locator("..").textContent()], [0, "Compacting the conversation…"]);
     pc.say("pay", { type: "note", of: "summary", id: "e3", at: Date.now(), text: "The gist of it." }, { type: "user", id: "e4", at: Date.now() - 9_000, text: "/compact", files: [] }, { type: "note", of: "output", id: "e5", at: Date.now(), text: "Compacted (ctrl+o to see full summary)" });
     pc.compacts("pay", false);
+    await see(log.getByText("Conversation compacted"));
+    // who goes on after it has its name, before it says anything
+    await see(works);
+    equal(await works.evaluate((works) => works.closest("div")!.querySelectorAll("[data-who]").length), 1);
     pc.change("pay", { status: "idle", since: undefined });
     await gone(shorter);
-    await see(log.getByText("Conversation compacted"));
+    await gone(works);
     match((await log.locator(".row").allTextContents()).slice(-2).join(" | "), /^\/compact.* \| Conversation compacted/);
     equal(await log.getByText("ctrl+o").count(), 0);
   } },
@@ -9165,6 +9306,9 @@ async function watched(page: Page): Promise<() => Promise<number[]>> {
   });
   return () => page.evaluate(() => (window as unknown as { went: number[] }).went.map(Math.round));
 }
+
+/** What is marked as found, and whether it is seen: below the bar of the search, above what lies over the end of the chat, and at no side out of it. */
+const marked = (page: Page): Promise<[words: string, seen: boolean][]> => page.evaluate(`(() => { const box = document.querySelector("[role=log]").getBoundingClientRect(); return [...CSS.highlights.get("found")].map((place) => { const at = place.getBoundingClientRect(); return [place.toString().replace(/\\s+/g, " "), at.height > 0 && at.top > box.top + 60 && at.bottom < box.bottom - 50 && at.left >= box.left && at.right <= box.right]; }); })()`);
 
 /** How much of a chat is left below what is seen: its box hangs on its end, but in Chrome. */
 const leftBelow = (log: Locator): Promise<number> => log.evaluate((box) => Math.round(getComputedStyle(box).flexDirection === "column-reverse" ? Math.abs(box.scrollTop) : box.scrollHeight - box.clientHeight - box.scrollTop));
