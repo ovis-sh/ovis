@@ -28,7 +28,7 @@ import { remember } from "../remember.ts";
 import { Restarted } from "../restarted.tsx";
 import { settings } from "../settings.ts";
 import { shows, use, used, viewed } from "../used.ts";
-import { FIRST_HERE, HOME, isOwn, screenAt, today } from "../way.ts";
+import { FIRST_HERE, HOME, isOwn, screenAt, SERVED, today } from "../way.ts";
 import { None, useAway } from "../why.tsx";
 import { t } from "../words.ts";
 import { onOf } from "../workspaces.ts";
@@ -203,7 +203,7 @@ export function PaneScreen(props: ScreenProps) {
             ? FACES.map(({ face, icon: Icon, label }) => face !== shown && <a key={face} className={TOOL} href={linkTo(pc, pane.id, face)} data-replace {...shows("view_switch_header")} {...views(face)} aria-label={label} title={label}><Icon size={18} /></a>)
             // the first one grows when the number of files is known: away from the others, which somebody may be about to press
             : <>{beside[0]}{switchOf(pane)}{turnOf(pane, `${TOOL} @min-[38rem]:hidden`, 16)}{beside[1]}</>)}
-          {roomy && alerts && alertSwitch && <alertSwitch.AlertButton {...alerts} />}
+          {roomy && SERVED && !("Capacitor" in window) && (alerts && alertSwitch ? <alertSwitch.AlertButton {...alerts} /> : <span className="size-8.5 flex-none touch:size-11" aria-hidden />)}
           {more}
         </div>
       </header>
