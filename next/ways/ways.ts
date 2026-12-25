@@ -8919,6 +8919,10 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       for (const name of ["getRegistration", "register"]) Object.defineProperty(navigator.serviceWorker, name, { value: () => Promise.resolve(one) });
     });
     await page.clock.install();
+    // what the list asked at first, before that was known, is answered last
+    const { promise: isKnown, resolve: answer } = Promise.withResolvers<void>();
+    let asked = 0;
+    await page.route(/\/v1\/notices/, async (route) => { if (asked++ === 0) await isKnown; await route.continue(); });
     await elsewhere(page, open);
     const shown = (): Promise<unknown[]> => page.evaluate("navigator.serviceWorker.getRegistration('/').then((one) => one.getNotifications()).then((all) => all.map(({ title, body, data }) => [title, body, data.pc ?? '', data.pane]))");
     const hide = (hidden: boolean): Promise<void> => page.evaluate(`Object.defineProperty(document, "hidden", { configurable: true, value: ${hidden} }); document.dispatchEvent(new Event("visibilitychange"));`);
@@ -8928,7 +8932,13 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(async () => (await shown()).length === 0);
     // and it says so, and the bell is not lit
     const bell = page.locator(".pane header").getByRole("button", { name: "Alerts on this device" }), said = page.locator(".pane header").getByRole("status");
-    await see(page.locator(".list").getByText("Alerts come only while this page is open"));
+    const line = page.locator(".list").getByText("Alerts come only while this page is open");
+    await see(line);
+    const late = page.waitForResponse(/\/v1\/notices/);
+    answer();
+    await (await late).finished();
+    await Bun.sleep(200);
+    equal(await line.isVisible(), true);
     equal(await bell.getAttribute("aria-pressed"), "mixed");
     // while somebody sees the page its own note tells them
     asks(pc, "refund");

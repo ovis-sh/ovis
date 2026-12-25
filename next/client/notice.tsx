@@ -108,14 +108,17 @@ export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[
   const [turning, setTurning] = useState(false), [asked, ask] = useState(0);
   useEffect(() => {
     if (!live) return;
-    let over = false;
+    let over = false, begun = 0, shown = 0;
     const look = async (): Promise<void> => {
       if (document.hidden) return;
+      const which = ++begun;
       const [answer, alerts] = await Promise.all([fetch(`${address}/v1/notices?age=${Math.round(performance.now())}`), alertTrouble()]);
       // an Ovis from before these has none to tell, or none to who may only watch
       if (!answer.ok && answer.status !== 404 && answer.status !== 403) return;
       const now: Found = { ...answer.ok ? await answer.json() as Notices : { devices: [] }, alerts };
-      if (over) return;
+      // what a later look found stands already
+      if (over || which < shown) return;
+      shown = which;
       setFound(now);
       // what is so no longer is told again if it comes back
       const told = new Set(linesOf(now).map(({ name }) => name)), kept = putAway();
