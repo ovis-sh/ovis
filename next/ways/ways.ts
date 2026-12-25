@@ -6067,6 +6067,17 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     for (const name of ["맥미니", "호스트해치"]) await see(page.getByRole("region", { name }).getByText(/^No answer\..* · Last seen/));
   } },
 
+  "that herdr has stopped stands at the foot of a wide window too, where the list is folded away": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    const desk = pc.entities.get("pc") as Pc, foot = page.locator("main > footer");
+    await open("/next/pane/pay");
+    await see(foot.getByText("Connected", { exact: true }));
+    pc.put({ ...desk, problem: "session.snapshot: Failed to connect", off: true });
+    await see(foot.getByText("herdr is not running. Start it on the PC."));
+    equal(await foot.getByText("Connected", { exact: true }).count(), 0);
+    pc.put(desk);
+    await see(foot.getByText("Connected", { exact: true }));
+  } },
+
   "why a PC is not reached stands over a pane on a phone and in the list, with what helps": { async walk({ page, pc, open }) {
     const desk = pc.entities.get("pc") as Pc, says = page.locator("main p[role=status]"), foot = page.locator(".connection");
     // as in the apps, whose way to a PC goes by a relay and waits longer after each try
