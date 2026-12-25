@@ -1,4 +1,4 @@
-import { Failure } from "../protocol/v1.ts";
+import { Failure } from "../protocol/v1-first.ts";
 import { language } from "./words.ts";
 
 /** A PC says in English why it did not do something: the same in the words of who reads. */
