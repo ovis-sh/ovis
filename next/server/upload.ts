@@ -82,10 +82,14 @@ export class Pieces {
         there = Math.max(there, at + piece.byteLength);
       }
     } finally { await file.close(); }
-    if (there < size) return there;
-    const whole = this.#whole.get(of) ?? keeps(Bun.file(path).stream()).then(async (kept) => { await unlink(path).catch(() => {}); return kept; });
-    this.#whole.set(of, whole);
-    whole.catch(() => this.#whole.delete(of));
+    // the same piece may have come twice at once, and the other one was the last: then this one has made the file anew that was taken away
+    const known = this.#whole.get(of);
+    if (!known && there < size) return there;
+    const whole = (known ?? keeps(Bun.file(path).stream())).then(async (kept) => { await unlink(path).catch(() => {}); return kept; });
+    if (!known) {
+      this.#whole.set(of, whole);
+      whole.catch(() => this.#whole.delete(of));
+    }
     return whole;
   }
 
