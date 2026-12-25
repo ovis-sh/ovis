@@ -58,6 +58,22 @@ const facesEarly: Plugin = {
   } },
 };
 
+/**
+ * All style but the entry's own comes as text, within the part that needs it. While a file of style is on its way that was asked for
+ * later, Safari draws nothing that is new on the page: a chat somebody opened would wait for the letters of the terminals.
+ */
+const styleWithin: Plugin = {
+  name: "next-style-within", apply: "build", enforce: "pre",
+  resolveId: { filter: { id: { include: /\.css$/, exclude: /^\.\/style\.css$/ } }, async handler(name, importer) {
+    const file = await this.resolve(name, importer, { skipSelf: true });
+    return file && `\0${file.id}.js`;
+  } },
+  load: { filter: { id: /^\0.+\.css\.js$/ }, handler(id) {
+    const [style, settings] = [`${id.slice(1, -3)}?inline`, `${import.meta.dirname}/settings.ts`].map((file) => JSON.stringify(file));
+    return `import css from ${style}; import { addStyle } from ${settings}; addStyle(css);`;
+  } },
+};
+
 /** A sign of lucide's gives each of its lines a `key`, which React asks for only while one develops: half a kilobyte before the first picture. */
 const keylessSigns: Plugin = {
   name: "next-keyless-signs", apply: "build",
@@ -71,7 +87,7 @@ const keylessSigns: Plugin = {
 export default defineConfig({
   root: import.meta.dirname,
   base: "/next/",
-  plugins: [tailwindcss(), react(), facesEarly, keylessSigns],
+  plugins: [styleWithin, tailwindcss(), react(), facesEarly, keylessSigns],
   // the sign-in to an account again is the old host's
   server: { proxy: Object.fromEntries(["/v1", "/api/usage/login"].map((path) => [path, { target: process.env["OVIS_URL"] ?? "http://localhost:7317", changeOrigin: false, ws: true }])) },
   // the phones the apps run on today

@@ -53,9 +53,11 @@ function bottomOf(screen: Screen) {
   // of a dialog higher than the pane Claude draws the lower part, or leaves out some of the answers, and says so
   const left = all.map((line) => /^ *(↑ \d+ more lines?)?(?: · )?(\+\d+ (?:more options?|.*…))?$/.exec(line)), drawn = all.map((line, at) => left[at] ? "" : line);
   const low = left.some((one) => one?.[1]);
-  const top = low ? -1 : drawn.findLastIndex((line) => openingRule(line) !== null);
-  if (top < 0 && !low) return null;
-  const width = top < 0 ? Math.max(...drawn.map((line) => Bun.stringWidth(line))) : openingRule(drawn[top]!)!;
+  const rule = low ? -1 : drawn.findLastIndex((line) => openingRule(line) !== null);
+  if (rule < 0 && !low) return null;
+  const width = rule < 0 ? Math.max(...drawn.map((line) => Bun.stringWidth(line))) : openingRule(drawn[rule]!)!;
+  // over what it asks in plan mode stands the file of the plan, on the next line where that has more room for it
+  const top = /^\s*Planning:(?: \/| [A-Z]:\\|$)/.test(drawn[rule + 1] ?? "") ? drawn.indexOf("", rule + 1) : rule;
   const lines = drawn.slice(top + 1).map((line) => upTo(line, width));
 
   const end = lines.findLastIndex((line) => !UNDER.test(line));

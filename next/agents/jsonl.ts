@@ -34,6 +34,8 @@ export type Told =
   /** It started these too. `by`: only where this call is one of that name, as the same is told of others that start nothing. */
   | { type: "began"; at: number | null; tasks: { id: string; title: string }[]; by?: { call: string; name: string } }
   | { type: "edited"; edits: unknown[] }
+  /** Something of this call went wrong, or of the last one that is open, whatever its answer says of itself. */
+  | { type: "failed"; what: string }
   /** The turn ends here. One that does not say so ends with the next message. */
   | { type: "over" }
   /** That, or all of it, and how, where not well. */
@@ -239,7 +241,7 @@ export function rowsBefore(lines: readonly Line[], tell: (line: Json) => Told[],
  */
 export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], before: string | null, end: number, earlier: Earlier | null): Stretch {
   const entries: Entry[] = [], shown: string[] = [], opened: NonNullable<Stretch["opened"]> = [];
-  const open = new Map<string, { entry: Tool; line: number; opens: boolean; hands: string | undefined }>();
+  const open = new Map<string, { entry: Tool; line: number; opens: boolean; hands: string | undefined; failed?: true }>();
   let ran: { at: number } | null = null, runs: Runs | undefined;
   const waits: string[] = [], leaves = (text: string): void => { const at = waits.indexOf(text); if (at >= 0) waits.splice(at, 1); };
   const edits = new Edits(earlier?.whole ?? false);
@@ -252,12 +254,13 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
       if (earlier && changed) entries.push({ type: "files", id: `${line.at}.${index}f`, at: entries.at(-1)?.at ?? null, ...changed });
       if (item.type === "over" && words) words.ends = true;
       if (item.type === "queued" && item.text) if (item.out) leaves(item.text); else waits.push(item.text);
+      if (item.type === "failed") { const asked = open.get(item.what) ?? [...open.values()].at(-1); if (asked) asked.failed = true; continue; }
       if (item.type === "over" || item.type === "edited" || item.type === "ended" || item.type === "wakes" || item.type === "queued" || item.type === "began" || item.type === "plan" || item.type === "step") continue;
       // its place is there before its words are
       if (item.type === "text" && !item.text.trim() && !item.pictures) continue;
       if (item.type === "answer") {
         const asked = open.get(item.call);
-        if (asked) Object.assign(asked.entry, { ok: item.ok }, item.pictures && { pictures: item.pictures.length });
+        if (asked) Object.assign(asked.entry, { ok: asked.failed ? false : item.ok }, item.pictures && { pictures: item.pictures.length });
         if (asked?.opens) opened.push({ at: asked.entry.at, text: item.text });
         if (asked?.hands && item.ok) entries.push({ type: "text", id: `${id}h`, at: asked.entry.at, text: asked.hands, update: true });
         open.delete(item.call);
