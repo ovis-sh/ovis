@@ -34,7 +34,7 @@ enum OvisSsh {
     /// through; a port another app took stays blocked, and its PC opens nothing.
     @MainActor
     static func loopbackRules() async -> WKContentRuleList? {
-        let ports = await tunnels.listenAll().union(doors.values)
+        let ports = await tunnels.listenAll().union(doors.values.flatMap(\.values))
         if let rules, rules.ports == ports { return rules.list }
         // WebKit's rule patterns have no alternation: each case is a rule of its own, and a URL always has "/" after its host
         // web schemes only: the app's own pages are capacitor://localhost, which must load
@@ -63,13 +63,28 @@ enum OvisSsh {
     }
 
     /// Where the way to a PC from any network listens on this phone (OvisWayPlugin). It asks for a secret in the path and
-    /// passes no cookie on. By PC: a door that another app took the port of is at another one from then on.
-    private static var doors: [String: Int] = [:]
+    /// passes no cookie on. By PC and by what is asked there, its page's requests or its files: each has a port of its
+    /// own, and may be at another one after the system shut it.
+    private static var doors: [String: [String: Int]] = [:]
 
     /// Lets the pages of `webView` ask at this door too, where it has the rule.
     @MainActor
-    static func letIn(door port: Int, to pc: String, _ webView: WKWebView?) async {
-        guard doors.updateValue(port, forKey: pc) != port else { return }
+    static func letIn(door port: Int, to pc: String, for what: String, _ webView: WKWebView?) async {
+        guard doors[pc, default: [:]].updateValue(port, forKey: what) != port else { return }
+        await ruleAnew(webView)
+    }
+
+    /// The doors to the PCs that are `gone` are shut: whatever listens there from now on is none of this app.
+    @MainActor
+    static func shut(_ gone: (String) -> Bool, _ webView: WKWebView?) async {
+        let left = doors.filter { !gone($0.key) }
+        guard left.count < doors.count else { return }
+        doors = left
+        await ruleAnew(webView)
+    }
+
+    @MainActor
+    private static func ruleAnew(_ webView: WKWebView?) async {
         guard rules != nil, let list = await loopbackRules(), let controller = webView?.configuration.userContentController else { return }
         controller.removeAllContentRuleLists()
         controller.add(list)

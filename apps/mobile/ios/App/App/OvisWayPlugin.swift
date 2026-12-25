@@ -2,6 +2,7 @@ import Capacitor
 import Foundation
 import OvisHomeCore
 import OvisWay
+import WebKit
 
 /// The way to a PC from any network for the app's own page (apps/web/src/next/tunnel.ts), in a build that has it. What a
 /// PC has is asked through a door on 127.0.0.1 that `open` names, not through here. BridgeGate lets only the shell's
@@ -20,8 +21,8 @@ public class OvisWayPlugin: CAPPlugin, CAPBridgedPlugin {
     private var last: Task<Void, Never>?
 
     public override func load() {
-        tunnels?.changed = { [weak self] pc, state in
-            self?.tell(pc, state) { self?.notifyListeners("changed", data: ["pc": pc, "state": state]) }
+        tunnels?.hears { [weak self] pc, state in
+            self?.tell({ if let port = Self.port(state) { await OvisSsh.letIn(door: port, to: pc, for: "page", $0) } }) { self?.notifyListeners("changed", data: ["pc": pc, "state": state]) }
         }
         // whatever the page before it held open, in the web view before this one or in this
         tunnels?.left()
@@ -32,20 +33,23 @@ public class OvisWayPlugin: CAPPlugin, CAPBridgedPlugin {
         if let pageObserver { NotificationCenter.default.removeObserver(pageObserver) }
     }
 
-    /// Lets the page ask at the door to `pc` that `said` names, then tells it, one after the other. Not a page that came
+    /// Tells the page once `doors` has let it ask where it may from now on, one after the other. Not a page that came
     /// instead: it may be a PC's own.
-    private func tell(_ pc: String, _ said: String?, _ how: @escaping () -> Void) {
-        let port = said.flatMap { said in
-            Self.door?.firstMatch(in: said, range: NSRange(said.startIndex..., in: said)).flatMap { Range($0.range(at: 1), in: said) }.flatMap { Int(said[$0]) }
-        }
+    private func tell(_ doors: @escaping @MainActor (WKWebView?) async -> Void, _ how: @escaping () -> Void) {
         DispatchQueue.main.async {
             let before = self.last
             self.last = Task { @MainActor in
                 await before?.value
-                if let port { await OvisSsh.letIn(door: port, to: pc, self.webView) }
+                await doors(self.webView)
                 if Home.sameOrigin(self.webView?.url, PCStore.shellOrigin) { how() }
             }
         }
+    }
+
+    /// Where the door is that `said` names: the state of a line, or the address of a file.
+    private static func port(_ said: String?) -> Int? {
+        guard let said, let found = door?.firstMatch(in: said, range: NSRange(said.startIndex..., in: said)), let port = Range(found.range(at: 1), in: said) else { return nil }
+        return Int(said[port])
     }
 
     private func ask(_ call: CAPPluginCall, more: String = "") {
@@ -53,10 +57,15 @@ public class OvisWayPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("This build has no page of its own")
             return
         }
-        let pc = call.getString("pc") ?? ""
-        tunnels.ask(call.methodName, pc: pc, more: more, origin: "\(scheme)://\(host)") { [weak self] answer in
+        let pc = call.getString("pc") ?? "", method = call.methodName
+        tunnels.ask(method, pc: pc, more: more, origin: "\(scheme)://\(host)") { [weak self] answer in
             switch answer {
-            case let .success(said): self?.tell(pc, said) { call.resolve(["is": said.map { $0 as Any } ?? NSNull()]) }
+            case let .success(said):
+                self?.tell({ webView in
+                    if let port = Self.port(said) { await OvisSsh.letIn(door: port, to: pc, for: method == "file" ? "files" : "page", webView) }
+                    if method == "drop" { await OvisSsh.shut({ $0 == pc }, webView) }
+                    if method == "only", let left = try? JSONDecoder().decode([String].self, from: Data(more.utf8)) { await OvisSsh.shut({ !left.contains($0) }, webView) }
+                }) { call.resolve(["is": said.map { $0 as Any } ?? NSNull()]) }
             case let .failure(error): call.reject(error.localizedDescription)
             }
         }

@@ -11,8 +11,7 @@ public final class Tunnels: NSObject, PhoneListenerProtocol {
     /// Nil in a build without the core.
     public static let shared: Tunnels? = Tunnels()
 
-    /// Hears of a PC whose line is another one, and how it is now; on a queue of its own.
-    public var changed: ((_ pc: String, _ state: String) -> Void)?
+    private var hears: ((_ pc: String, _ state: String) -> Void)?
     /// Everything that is asked of the core, in the order it was asked.
     private let queue = DispatchQueue(label: "sh.ovis.way")
     private var ways: PhoneWays?
@@ -31,6 +30,11 @@ public final class Tunnels: NSObject, PhoneListenerProtocol {
     /// `method` of the page's plugin for the PC `pc`. `origin`: of the only pages that may ask a PC through this.
     public func ask(_ method: String, pc: String, more: String, origin: String, then: @escaping (Result<String?, Error>) -> Void) {
         queue.async { then(Result { try self.answer(method, pc, more, self.core(origin)) }) }
+    }
+
+    /// `hears` is told of a PC whose line is another one, and how it is now, on a queue of its own: who said so last.
+    public func hears(_ hears: @escaping (_ pc: String, _ state: String) -> Void) {
+        queue.async { self.hears = hears }
     }
 
     /// The page that wanted the lines is gone.
@@ -68,7 +72,7 @@ public final class Tunnels: NSObject, PhoneListenerProtocol {
     public func changed(_ pc: String?) {
         guard let pc else { return }
         // as it is by then, and one after the other: two changes may come at once
-        queue.async { if let state = self.ways?.state(pc) { self.changed?(pc, state) } }
+        queue.async { if let state = self.ways?.state(pc) { self.hears?(pc, state) } }
     }
 
     /// The phone is in another network. A VPN that comes up is none: what is below it stays the same.
@@ -113,7 +117,7 @@ public final class Tunnels: NSObject, PhoneListenerProtocol {
 /// A build without the core has no such way.
 public final class Tunnels {
     public static let shared: Tunnels? = nil
-    public var changed: ((_ pc: String, _ state: String) -> Void)?
+    public func hears(_ hears: @escaping (_ pc: String, _ state: String) -> Void) {}
     public func ask(_ method: String, pc: String, more: String, origin: String, then: @escaping (Result<String?, Error>) -> Void) {}
     public func left() {}
 }
