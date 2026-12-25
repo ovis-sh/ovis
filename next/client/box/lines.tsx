@@ -1,5 +1,5 @@
 import { type CSSProperties, memo, type ReactNode, useEffect, useRef, useState } from "react";
-import type { Token } from "../chat/code.tsx";
+import type { Token } from "../chat/colours.ts";
 import type { Mark } from "./marked.ts";
 import "../chat/code.css";
 import "./lines.css";

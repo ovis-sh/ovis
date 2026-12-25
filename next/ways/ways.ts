@@ -50,6 +50,33 @@ async function still({ page, pc, open }: Way): Promise<void> {
   await until(() => inView(page.getByText("News 4")));
 }
 
+/** Seven languages, wherever code is shown. */
+async function colours({ page, pc, open }: Way): Promise<void> {
+  const codes = [["csharp", "Pay.cs", "return", "//"], ["php", "pay.php", "return", "//"], ["ruby", "pay.rb", "return", "#"], ["scala", "Pay.scala", "return", "//"], ["dart", "pay.dart", "return", "//"], ["groovy", "build.gradle", "return", "//"], ["powershell", "Pay.ps1", "return", "#"]] as const;
+  const written = (word: string, sign: string): string => `${word} 42 ${sign} as it was paid`;
+  const seen = async (where: Locator, word: string): Promise<void> => { await see(where.locator(".c-kwd", { hasText: word })); await see(where.locator(".c-num", { hasText: "42" })); await see(where.locator(".c-cmnt", { hasText: "as it was paid" })); };
+  pc.gone("question:q1");
+  pc.chats.set("pay", talk({ type: "text", text: codes.map(([language, , word, sign]) => `\`\`\`${language}\n${written(word, sign)}\n\`\`\``).join("\n\n") }));
+  await open();
+  for (const [i, [, , word]] of codes.entries()) await seen(page.getByRole("log").locator("figure").nth(i), word);
+  pc.changes = { ...pc.changes!, files: codes.map(([, path]) => ({ path, was: null, what: "changed", added: 1, removed: 1 })) };
+  for (const [, path, word, sign] of codes) {
+    pc.files.set(`/home/me/shop/${path}`, `${written(word, sign)}\n`);
+    pc.patches.set(path, `--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-old\n+${written(word, sign)}\n`);
+  }
+  // as a link does: to load the page anew each time takes a busy machine too long
+  const goes = (to: string): Promise<void> => page.evaluate((to) => { history.pushState(null, "", to); dispatchEvent(new PopStateEvent("popstate")); }, to);
+  for (const [, path, word] of codes) {
+    await goes(`/next/pane/pay/file/${path}`);
+    await seen(page.locator(".lines"), word);
+  }
+  await goes("/next/pane/pay/changes");
+  for (const [, path, word] of codes) {
+    await page.getByRole("button", { name: path }).tap();
+    await seen(page.getByLabel(path, { exact: true }).locator('[data-s="+"]'), word);
+  }
+}
+
 export const WAYS: Ways = {
   "from an alert to an answer": { async walk({ page, pc, open }) {
     await open();
@@ -5976,6 +6003,9 @@ export const WAYS: Ways = {
     equal(pc.sent.get(log), times);
     await page.getByText("Load again", { exact: true }).tap();
     await until(() => pc.sent.get(log) === times + 1);
+    // nobody knows how many lines it has
+    await open(`/next/pane/pay/file/${encodeURIComponent(`${log}#L199999`)}`);
+    await see(page.getByText("Line 199999 is not in the part shown here."));
   } },
 
   "files: found by a part of the name in all folders, and a new file or folder where one was opened": { async walk({ page, pc, open }) {
@@ -6187,6 +6217,47 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.reload();
     await until(async () => await field.last().inputValue() === "second");
   } },
+
+  "a file that is not there is named, and looked for again": { size: { width: 360, height: 780 }, async walk({ page, pc, open }) {
+    const gone = `/home/me/shop/${"a/long/way/".repeat(6)}gone.ts`;
+    const none = page.getByRole("alert").filter({ hasText: "There is no such file." }), again = page.getByRole("button", { name: "Try again" });
+    for (const width of [360, 1280]) {
+      await page.setViewportSize({ width, height: 780 });
+      pc.files.delete(gone);
+      await open(`/next/pane/pay/file/${encodeURIComponent(gone)}`);
+      await see(none.getByText(gone));
+      ok(await none.evaluate((words) => { const { left, right } = words.getBoundingClientRect(); return left >= 0 && right <= innerWidth; }));
+      ok(await inView(again));
+      // still nothing there: it is looked for, and says so once more
+      await Promise.all([page.waitForRequest((request) => request.url().includes("/v1/files?")), tap(again)]);
+      await see(none.getByText(gone));
+      // in a low window, as in a box of three, one can still get to it
+      await page.setViewportSize({ width, height: 200 });
+      await again.scrollIntoViewIfNeeded();
+      ok(await inView(again));
+      await page.setViewportSize({ width, height: 780 });
+      pc.files.set(gone, "it is back");
+      await tap(again);
+      await see(page.getByText("it is back"));
+    }
+  } },
+
+  "a line past the end of a file is told": { size: { width: 360, height: 780 }, async walk({ page, pc, open }) {
+    const short = "/home/me/shop/src/short.ts", at = (line: number): string => `/next/pane/pay/file/${encodeURIComponent(`${short}#L${line}`)}`;
+    pc.files.set(short, "const a = 1;\n".repeat(24));
+    for (const width of [360, 1280]) {
+      await page.setViewportSize({ width, height: 780 });
+      await open(at(999));
+      await see(page.getByText("This file has 24 lines; there is no line 999."));
+      await see(page.locator('[data-n="24"]'));
+      await open(at(24));
+      await see(page.locator('[data-n="24"]'));
+      equal(await page.getByText("there is no line").count(), 0);
+    }
+  } },
+
+  "code in C#, PHP, Ruby, Scala, Dart, Groovy and PowerShell has its colours in the chat, in a file and in what changed": { size: { width: 360, height: 780 }, walk: colours },
+  "code in C#, PHP, Ruby, Scala, Dart, Groovy and PowerShell has its colours in the chat, in a file and in what changed, also on a PC": { size: { width: 1280, height: 780 }, walk: colours },
 
   "what changed: each file with what Git says of it, and a link in a text on the PC opens its file": { async walk({ page, open }) {
     await open("/next/pane/pay/changes");

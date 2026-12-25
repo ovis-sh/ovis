@@ -40,7 +40,8 @@ const bring = async (): Promise<NonNullable<typeof far>> => {
  */
 const inApp = (globalThis as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.() === true, onHome = (navigator as { standalone?: boolean }).standalone === true, linksSave = !inApp && !onHome;
 if (onHome) import("./safari.ts").then(({ linksToSafari }) => { linksToSafari(); }).catch(failed);
-if (inApp) import("./app.ts").then(({ useAppsClipboard }) => { useAppsClipboard(); }).catch(failed);
+const app = inApp ? import("./app.ts") : undefined;
+app?.then(({ lookAfterAlerts, useAppsClipboard }) => { useAppsClipboard(); lookAfterAlerts(); }).catch(failed);
 
 const isItself = (url: string): boolean => ITSELF.test(url);
 /** As one that is refused: whoever opened it tries again. */
@@ -63,7 +64,7 @@ document.addEventListener("visibilitychange", () => { seek().catch(warn); });
 (globalThis as { ovisWay?: Handed }).ovisWay ??= (near) => ({
   ...near,
   pcs: shown,
-  shows,
+  ...app ? { shows: (now) => { shows(now); app.then(({ appHears }) => { appHears(now); }).catch(failed); }, troubled: async () => (await app).troubledHere(), choosePc: () => { app.then(({ chooseAnotherPc }) => chooseAnotherPc()).catch(failed); } } : { shows },
   fetch: async (url, init = {}) => {
     if (!isItself(url)) return await near.fetch(url, init);
     if (!far && !looks(init)) return says(503, "machine_offline");
