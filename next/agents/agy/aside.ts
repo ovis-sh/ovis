@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Aside } from "../agent.ts";
 import { run } from "../homes.ts";
 import { jsonOf } from "../models.ts";
-import { BESIDE, BRAIN } from "./records.ts";
+import { BESIDE, brain } from "./records.ts";
 
 /** Refused whatever the person's own settings allow. One that does not know `--settings` yet does not start. */
 const READS = JSON.stringify({ permissions: { deny: ["command", "write_file", "mcp", "execute_url", "download_url"].map((act) => `${act}(*)`) } });
@@ -18,6 +18,6 @@ export const aside: Aside = {
   // its command leaves the folder there, which is ours whether that worked or not
   clear: async (left, signal) => {
     for (let tries = 0; tries < 3 && !signal.aborted; tries++) if (await run(["agy", "conversations", "clean", "-y", left], 10_000, { signal }) !== null) break;
-    await rm(join(BRAIN, left), { recursive: true, force: true });
+    await rm(join(brain(), left), { recursive: true, force: true });
   },
 };
