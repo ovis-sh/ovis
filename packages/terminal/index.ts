@@ -29,6 +29,8 @@ import { HERDR_MOUSE_SCROLL_LINES } from "./wheelSteps.ts";
  * can take its place behind this interface. The old client uses the files beside this one directly.
  */
 
+/** The agents that answer a step of the wheel with whole rows. */
+const WHOLE_ROWS: Record<string, true | undefined> = { codex: true };
 /** The row where an agent heeds the wheel that does not do so everywhere: Codex between its head and the line one types in. */
 const WHEEL_ROW: Record<string, typeof codexTranscriptRow | undefined> = { codex: codexTranscriptRow };
 
@@ -219,8 +221,8 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
   attachTerminalWheel(term, { current: { speed: options.wheelSpeed, omoQuestion: false } }, {
     drag: () => false, adopted: () => false, mirrored: () => false, scroll: () => {},
     oneRow: (mouse) => oneRowWheel(options.agent(), term.options.scrollback > 0, term.isAlternate, mouse),
-    // Codex answers a step of the wheel with whole rows: they glide to their place, as old lines do
-    onAppWheel: (delta) => { if (options.agent() === "codex" && term.options.scrollback > 0 && term.isAlternate && !fold.active && !larger()) term.noteAppWheel(delta); },
+    // those rows glide to their place, as old lines do
+    onAppWheel: (delta) => { if (WHOLE_ROWS[options.agent() ?? ""] && term.options.scrollback > 0 && term.isAlternate && !fold.active && !larger()) term.noteAppWheel(delta); },
     pan: (event) => {
       if (past || !larger() || !canPanTerminalGrid(host, event.deltaY)) return false;
       moved = true;
