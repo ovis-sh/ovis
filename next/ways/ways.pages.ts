@@ -228,7 +228,7 @@ export const PAGE_WAYS: Ways = {
     await open();
     has(pc, reaches(new URL(page.url()).origin, elsewhere.url.origin));
     const heard = (): Promise<[string, string][]> => page.evaluate("heard");
-    // and once more without the policy of the document around it: the page's own holds by itself
+    // and once more without the headers of the document around it: what that says itself holds too
     for (pc.bare of [false, true]) {
       await open(AT);
       await run(page);
@@ -238,7 +238,8 @@ export const PAGE_WAYS: Ways = {
       // it did run, and all it learned is that it is nobody
       deepEqual(Object.fromEntries(all.filter(([, what]) => what !== "held" && what !== "")), Object.fromEntries([["element", "null"], ["eval", "2"], ["opener", "null"], ["origin", "null"], ["rtc", "undefined"]]));
       ok(all.length > 40);
-      deepEqual([asked, pc.came.filter((url) => url.includes("out="))], [[], []]);
+      // the one hint that only the header holds, where a browser follows it: Google Chrome does
+      deepEqual([...asked, ...pc.came].filter((url) => url.includes("out=") && !(pc.bare && url.endsWith("link-prerender"))), []);
       equal(page.context().pages().length, 1);
     }
   } },
