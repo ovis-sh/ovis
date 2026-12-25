@@ -234,10 +234,8 @@ it("drops note cuts and conflicting page cursors so kept slices never skip earli
     );
     await reader.read();
     left = "e225";
-    await reader.older();
     saved.length = 0;
-    reader.keep();
-    await Promise.resolve();
+    await reader.older();
     expect(saved.length).toBe(1);
     // must not slice at `task.a.1` with before "100" (which would skip e101..e199)
     expect([saved[0]!.entries[0]!.id, saved[0]!.before]).toEqual(["e101", "100"]);
@@ -251,10 +249,8 @@ it("drops note cuts and conflicting page cursors so kept slices never skip earli
     );
     await reader2.read();
     left = "e248";
-    await reader2.older();
     saved.length = 0;
-    reader2.keep();
-    await Promise.resolve();
+    await reader2.older();
     expect(saved.length).toBe(1);
     // snaps to the valid non-note page start e200 ("200"), not the note cut ("100")
     expect([saved[0]!.entries[0]!.id, saved[0]!.before]).toEqual(["e200", "200"]);
@@ -271,11 +267,70 @@ it("drops note cuts and conflicting page cursors so kept slices never skip earli
     await reader3.read();
     left = "e225";
     await reader3.older();
-    await reader3.older();
     saved.length = 0;
-    reader3.keep();
-    await Promise.resolve();
+    await reader3.older();
     expect(saved.length).toBe(1);
     expect([saved[0]!.entries[0]!.id, saved[0]!.before]).toEqual(["e50", "50"]);
+  } finally { globalThis.fetch = fetched; }
+});
+
+it("retries keeping a scrolled-up view when an earlier save was skipped or failed", async () => {
+  const fetched = globalThis.fetch;
+  const text = (from: number, to: number): Entry[] => Array.from({ length: to - from }, (_, i) => ({ type: "text", id: `e${from + i}`, at: from + i, text: `Line ${from + i}` }));
+  const answers: object[] = [
+    { from: "record", conversation: "c-retry", fresh: true, entries: text(0, 120), before: null, after: "120" },
+    { from: "record", conversation: "c-retry", fresh: false, entries: text(120, 125), before: null, after: "125" },
+  ];
+  globalThis.fetch = (async () => Response.json(answers.shift())) as unknown as typeof fetch;
+  let allow = true;
+  let pending: PromiseWithResolvers<boolean> | null = null;
+  const saved: ChatView[] = [];
+  let left: string | undefined;
+  const settled = (): Promise<void> => new Promise((done) => queueMicrotask(() => queueMicrotask(done)));
+  try {
+    const reader = new ChatReader("", "p-retry", undefined, () => left, async (_k, view) => {
+      saved.push(view);
+      if (pending) return pending.promise;
+      return allow;
+    });
+    await reader.read();
+    await settled();
+    expect(saved.length).toBe(1);
+
+    // scroll up while storage skips the save (e.g. isLate() returns true)
+    left = "e20";
+    allow = false;
+    reader.keep();
+    await settled();
+    expect(saved.length).toBe(2);
+
+    // storage recovers: keep(true) with the same row and entries must retry
+    allow = true;
+    reader.keep(true);
+    await settled();
+    expect(saved.length).toBe(3);
+    expect([saved[2]!.entries[0]!.id, saved[2]!.entries.length]).toEqual(["e0", 120]);
+
+    // once persisted, scrolling within the same cut does not write again
+    left = "e25";
+    reader.keep(true);
+    await settled();
+    expect(saved.length).toBe(3);
+
+    // while a save is in-flight, duplicate keep() calls do not double-write; if it fails, retry works
+    await reader.read();
+    expect(saved.length).toBe(3);
+    pending = Promise.withResolvers<boolean>();
+    left = undefined;
+    reader.keep();
+    reader.keep();
+    expect(saved.length).toBe(4);
+    pending.resolve(false);
+    pending = null;
+    await settled();
+    reader.keep();
+    await settled();
+    expect(saved.length).toBe(5);
+    expect(saved[4]!.entries.at(-1)!.id).toBe("e124");
   } finally { globalThis.fetch = fetched; }
 });
