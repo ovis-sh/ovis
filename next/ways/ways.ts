@@ -1957,7 +1957,8 @@ export const WAYS: Ways = {
     await until(() => used().length > 0);
     deepEqual([used(), pc.told.at(-1)!.width], [["composer_suggestion", "view_terminal_by_header", "view_terminal_claude"], "narrow"]);
     ok(shown().includes("composer_suggestion"));
-    await page.getByRole("link", { name: "Chat", exact: true }).tap();
+    // with the list beside it the bar has one sign for both faces
+    await page.locator(".pane > header").getByRole("link", { name: "Switch to the chat" }).tap();
     // as somebody leaves
     await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))");
     await until(() => used().length > 3);
