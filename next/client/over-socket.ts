@@ -2,7 +2,7 @@
 const OPEN_MS = 5_000;
 /** So long a request takes the place of one that did not open, and then half as long again each time, to an hour. */
 const FIRST_MS = 6_000, MOST_MS = 3_600_000;
-/** Whether this page asked for one before, whether the last one opened, and how long the next request takes the place of one. */
+/** Whether this page asked for one before, whether one opened at the last try, and how long the next request takes the place of one. */
 let again = false, opened = false, stands = FIRST_MS;
 /** For so long after somebody came back to the page their PC is taken to be there, if it was. */
 const BACK_MS = 1_000;
@@ -17,9 +17,10 @@ globalThis.document?.addEventListener("visibilitychange", () => { back = perform
  * the PC is there again.
  */
 export async function overSocket(open: () => WebSocket, isThere: () => Promise<unknown>, signal: AbortSignal): Promise<Response | null> {
-  if (again && !(opened && performance.now() - back < BACK_MS)) await isThere();
+  const asks = again && !(opened && performance.now() - back < BACK_MS);
   again = true;
   opened = false;
+  if (asks) await isThere();
   // an old Safari throws where the page's rules name no WebSocket
   const answer = await answered(open, signal).catch(() => null);
   if (answer) { opened = true; stands = FIRST_MS; }

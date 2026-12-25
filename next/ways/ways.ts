@@ -8984,6 +8984,26 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(async () => (await Promise.all(windows.map((one) => one.title()))).every((title) => title === "(1) 결제 중복 막기 · Ovis"));
   } },
 
+  "while its PC is off a page opens no WebSocket for nothing, also when somebody comes back to it": { async walk({ page, pc, open }) {
+    await open();
+    await see(card(page));
+    let opened = 0, asked = 0;
+    page.on("websocket", () => { opened += 1; });
+    page.on("response", (answer) => { if (answer.status() === 502 && answer.url().includes("/api/health")) asked += 1; });
+    pc.off = true;
+    pc.cut();
+    await until(() => asked > 0);
+    for (const before of [asked, asked + 1]) {
+      await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))");
+      await until(() => asked > before);
+    }
+    equal(opened, 0);
+    pc.off = false;
+    pc.gone("question:q1");
+    await gone(card(page));
+    ok(opened > 0);
+  } },
+
   "where no WebSocket opens, what a PC tells comes over a request": { async walk({ page, pc, open }) {
     pc.requests = true;
     await open();
