@@ -26,17 +26,19 @@ export const MAC = /Mac|iP/.test(navigator.platform);
 export const asksMenu = ({ button, ctrlKey }: { button: number; ctrlKey: boolean }): boolean => button === 2 || (MAC && ctrlKey && button === 0);
 const NAMES: Readonly<Record<string, string>> = MAC ? { ctrl: "⌃", alt: "⌥", shift: "⇧", meta: "⌘" } : { ctrl: "Ctrl", alt: "Alt", shift: "Shift", meta: "Meta" };
 
+/** On a Mac a browser takes ⇧⌘[ and ⇧⌘] for its own tabs before the page hears of them; its own app has none. */
+const APP = /\bOvisMac\//.test(navigator.userAgent), TABS = MAC && !APP;
 /** As the old client keeps a key somebody chose instead: `k` goes with Ctrl or ⌘ and Shift, `ctrl+alt+k` is all of it, null is none. */
 function chordOf(key: Key): string | null {
   const [usual, name] = KEYS[key], own = name === null ? undefined : settings.keys[name], wanted = own === undefined ? usual : own;
-  return wanted === null || wanted.includes("+") ? wanted : MAC ? `shift+meta+${wanted}` : `ctrl+shift+${wanted}`;
+  return wanted === null || wanted.includes("+") ? wanted : MAC && !(TABS && own === undefined && /[[\]]/.test(wanted)) ? `shift+meta+${wanted}` : `ctrl+shift+${wanted}`;
 }
 const isOwn = (key: Key): boolean => { const [, name] = KEYS[key]; return name !== null && settings.keys[name] !== undefined; };
 // what somebody chose comes before the usual one of another
 const chords = new Map((Object.keys(KEYS) as Key[]).sort((a, b) => Number(isOwn(a)) - Number(isOwn(b))).map((key) => [chordOf(key), key]));
 chords.delete(null);
 /** The app on a Mac has its settings there, as every app has. Chrome keeps Ctrl+Shift+N for itself; where it is let through, it begins new work as it did before O. */
-for (const [chord, key] of [[MAC ? "shift+meta+n" : "ctrl+shift+n", "begin"], ...MAC && /\bOvisMac\//.test(navigator.userAgent) ? [["meta+,", "settings"] as const] : []] as const) if (!isOwn(key) && !chords.has(chord)) chords.set(chord, key);
+for (const [chord, key] of [[MAC ? "shift+meta+n" : "ctrl+shift+n", "begin"], ...MAC && APP ? [["meta+,", "settings"] as const] : [], ...TABS ? [["shift+meta+[", "tabBefore"], ["shift+meta+]", "tabAfter"]] as const : []] as const) if (!isOwn(key) && !chords.has(chord)) chords.set(chord, key);
 
 const SIGNS: Readonly<Record<string, string>> = { Comma: ",", Period: ".", Slash: "/", Semicolon: ";", Quote: "'", BracketLeft: "[", BracketRight: "]", Backslash: "\\", IntlBackslash: "§", Minus: "-", Equal: "=", Backquote: "`" };
 /** A Latin letter is the one that was typed, and so is a sign that lies on the key of one, as the comma of a French keyboard. Any other key is known by its place: so are Hangul, a shifted 1 or comma, and the signs a Mac types with ⌥. */

@@ -71,6 +71,8 @@ body {
 /* what opens over the page, a menu or a sheet, stands after it and lies over all that is in it */
 #root { height: 100%; height: var(--height, 100dvh); isolation: isolate; }
 button { touch-action: manipulation; cursor: pointer; }
+/* a finger sees at once that it pressed something: what comes of it may take a second. The keys of a terminal say so themselves */
+@media (pointer: coarse) { :where(a[href], button, summary, label):active:where(:not(:disabled, [aria-disabled="true"], [data-key])) { opacity: .55; } }
 [aria-disabled="true"], :disabled { cursor: default; }
 code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 /* a finger that rests on a row asks for its menu, and marks or drags nothing */
@@ -150,6 +152,12 @@ textarea::placeholder { transform: translateZ(0); }
 .says ul { list-style: disc; }
 .says ul > li::marker { color: var(--accent); }
 .says .task { margin-left: -1.25rem; list-style: none; }
+/* the browser's own is grey and as good as none in the dark */
+.says .task > input { appearance: none; -webkit-appearance: none; width: 1em; height: 1em; margin: 0 .5em 0 0; border: 1.5px solid var(--dim); border-radius: .25em; vertical-align: -.125em; }
+.says .task > input:checked { border-color: var(--accent); background: var(--accent); -webkit-mask: linear-gradient(#000 0 0), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12 5 5L20 7'/%3E%3C/svg%3E") center / 80% no-repeat; -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12 5 5L20 7'/%3E%3C/svg%3E") center / 80% no-repeat; mask-composite: exclude; }
+/* where the words are a paragraph */
+.says .task > input + p { display: inline; }
+@media (forced-colors: active) { .says .task > input:checked { forced-color-adjust: none; } }
 .says strong { color: var(--strong); font-weight: 600; }
 /* in the room before the first word, so that no line ends between the two */
 .says .web { position: relative; padding-left: 1.18em; }
@@ -185,7 +193,7 @@ textarea::placeholder { transform: translateZ(0); }
 :is(.says :not(pre)) > code { padding: 2px 6px; border-radius: 6px; background: var(--code-word); color: var(--strong); font-size: .87em; -webkit-box-decoration-break: slice; }
 .me :not(pre) > code { background: var(--hover); }
 .says table { width: 100%; border-collapse: collapse; font-size: calc(.8125rem * var(--chat)); }
-.says :is(th, td) { min-width: 5rem; padding: .5rem; border-bottom: 1px solid var(--line); overflow-wrap: normal; text-align: left; vertical-align: top; }
+.says :is(th, td) { min-width: 3.5rem; padding: .5rem; border-bottom: 1px solid var(--line); overflow-wrap: normal; text-align: left; vertical-align: top; }
 .says.plan :is(th, td) { min-width: 0; overflow-wrap: anywhere; }
 .says tbody tr:last-child td { border-bottom: 0; }
 .says th { background: var(--well); color: var(--strong); font-weight: 600; }
