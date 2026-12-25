@@ -3367,13 +3367,13 @@ export const WAYS: Ways = {
       await Bun.sleep(i === 1 ? 100 : 400);
       pc.say("pay", { type: "tool", id: `step${i}`, name: "Bash", summary: `step ${i}`, ok: null, detail: true, at: Date.now() });
       await until(() => inView(page.getByRole("listitem").filter({ hasText: `step ${i}` })));
-      equal(await log.evaluate((log) => Math.round(log.scrollTop)), 0);
+      ok(await isAtEnd(log));
     }
     // and what it says right after such a press
     for (const count of [0, 5]) { await works.tap(); await until(async () => await page.getByRole("listitem").count() === count); }
     pc.say("pay", { type: "text", id: "words", at: Date.now(), text: "One is left.\n\nI go on with it." });
     await see(page.getByText("I go on with it."));
-    await until(async () => await log.evaluate((log) => Math.round(log.scrollTop)) === 0);
+    await until(() => isAtEnd(log));
   } },
 
   "a question and its answer, opened again, are words and choices": { async walk({ page, pc, open }) {
@@ -7945,7 +7945,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const once = await from();
     await press("PageUp");
     await until(async () => await from() > once);
-    await until(async () => { await press("PageDown"); return await from() === 0; });
+    await until(async () => { await press("PageDown"); return await isAtEnd(log); });
     await mine.fill("");
     await press("BracketRight");
     await at("retry");
@@ -8209,6 +8209,9 @@ async function written(page: Page): Promise<void> {
   await until(() => page.evaluate<boolean>(`caches.open("ovis-next").then((all) => all.match("/next/")).then((kept) => kept !== undefined)`));
   await Bun.sleep(1_200);
 }
+
+/** The end of a chat, which in WebKit can be a pixel further on than nought. */
+const isAtEnd = (log: Locator): Promise<boolean> => log.evaluate((log) => Math.round(log.scrollTop) >= 0);
 
 /** Where a line is once it stays: the rows around it are drawn as they come into view, which may take a slow machine a while. */
 async function rest(line: Locator): Promise<number> {
