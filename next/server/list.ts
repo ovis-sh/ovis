@@ -1,4 +1,5 @@
-import { type Entity, type Event, keyOf, type Pane, type Pc, type Question, type Status } from "../protocol/v1.ts";
+import { panesIn } from "../protocol/shape.ts";
+import { type Entity, type Event, keyOf, type Pane, type Pc, type Question, type Status, type Tab } from "../protocol/v1.ts";
 import { Refusal } from "./ask.ts";
 import { Chats } from "./chats.ts";
 import { Names } from "./names.ts";
@@ -41,7 +42,7 @@ export class List {
 
   constructor(private readonly runtime: Runtime, name: string, private readonly everyMs = 1_000, private readonly chats = new Chats(runtime), private readonly questions = new Questions(runtime, chats), private readonly rests = new Rests(runtime, chats), private readonly limits: Limits | null = null, private readonly known: (pane: string) => Pick<Pane, "quiet" | "finish" | "parent" | "page"> = () => ({}), private readonly told: () => Pick<Pc, "run" | "server" | "others" | "usage" | "stopped" | "settings"> = () => ({})) {
     this.#pulls = new Pulls(chats);
-    this.#pc = { kind: "pc", name, runtime: runtime.kind, version: null, problem: null, workspaces: [] };
+    this.#pc = { kind: "pc", name, runtime: runtime.kind, version: null, problem: null, workspaces: [], looks: true };
   }
 
   /** Somebody who is told now has the accounts shown. */
@@ -61,6 +62,15 @@ export class List {
   pane(id: string): Pane | undefined {
     return this.#entities.get(`pane:${id}`)?.entity as Pane | undefined;
   }
+
+  /** The panes of a tab, as they were at the last reading. */
+  panesOf(tab: string): Pane[] {
+    const entity = this.#entities.get(`tab:${tab}`)?.entity as Tab | undefined;
+    return entity ? panesIn(entity.shape).flatMap((id) => this.pane(id) ?? []) : [];
+  }
+
+  /** Whether the runtime has not answered the last time. */
+  get isStale(): boolean { return this.#pc.problem !== null; }
 
   all(): Event & { type: "all" } {
     // what the host says does not wait for the runtime to be read
@@ -155,6 +165,8 @@ export class List {
       const look = await ((before ? !before.options.length : status !== "blocked") ? this.questions.look(id) : this.questions.settled(id, this.#instead.has(key(id)))).catch(() => void failed.add(id));
       const now = look === undefined ? this.#instead.get(key(id)) : look && !look.question && (look.state.otherwise || look.state.status === "working") ? look.state.status : undefined;
       if (status === "blocked" && now) instead.set(key(id), now);
+      // herdr says so for some seconds of a Claude that runs a command, whose own line goes on counting them
+      if (status === "unknown" && (look === undefined ? now === "working" : look?.agent?.turn?.(look.screen)?.seconds != null)) instead.set(key(id), "working");
       return [id, look === undefined ? before : look?.question] as const;
     });
     const asking = await Promise.all(looks);

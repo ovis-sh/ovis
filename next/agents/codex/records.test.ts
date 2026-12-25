@@ -29,11 +29,37 @@ it("tells of a command what it printed, and of what Codex's runner says before t
   expect(entries.map((entry) => entry.type === "tool" && entry.ok)).toEqual([true, false, true, true, false, true, false, true]);
 });
 
+it("says of a step that a command failed in it, though its script is over and says nothing of that", async () => {
+  const file = join(folder, "scripts.jsonl"), line = (type: string, payload: object): string => `${JSON.stringify({ type, payload })}\n`;
+  const ran = (id: string, ...codes: number[]): string[] => [
+    line("response_item", { type: "custom_tool_call", call_id: id, name: "exec", input: "await tools.exec_command({ cmd: 'bun test' })" }),
+    ...codes.map((code) => line("event_msg", { type: "item_completed", item: { type: "CommandExecution", id: `exec-${id}`, status: code ? "failed" : "completed", exit_code: code } })),
+    line("response_item", { type: "custom_tool_call_output", call_id: id, output: "Script completed\nWall time 0.3 seconds\nOutput:\n\n1 fail" }),
+  ];
+  const lines = [...ran("c1", 0), ...ran("c2", 1), ...ran("c3", 0, 101, 0)], oks = ({ entries }: { entries: unknown[] }) => entries.map((entry) => (entry as { ok: boolean }).ok);
+  writeFileSync(file, lines.join(""));
+  expect(oks((await records.read(file))!)).toEqual([true, false, false]);
+  // that nothing was found, or that two files differ, is no failure, but that the place to look in is not there is one
+  const searched = (command: string, code: number): boolean | undefined => { writeFileSync(file, ran("s", code).join("").replace('"exit_code"', `"command":${JSON.stringify(["/bin/bash", "-lc", command])},"exit_code"`)); return undefined; };
+  for (const [command, code, ok] of [["cat a | grep -E 'x|y' ", 1, true], ["ls; rg -n \"a|b\" src 2>/dev/null", 1, true], ["diff a b", 1, true], ["cd shop && rg x src", 1, true], ["git diff --exit-code a", 1, true], ["bun test && git diff --stat", 1, false], ["git diff a", 1, false], ["bun run types && rg x src", 1, false], ["rg x nowhere", 2, false], ["grep x a && bun test", 1, false]] as const) { searched(command, code); expect(oks((await records.read(file))!)).toEqual([ok]); }
+  // whoever reads on between the command and the end of its script is told the same
+  writeFileSync(file, lines.slice(0, 5).join(""));
+  const { after } = (await records.read(file))!;
+  appendFileSync(file, lines.slice(5).join(""));
+  expect(oks((await records.read(file, { after: after! }))!)).toEqual([false, false]);
+});
+
 it("says of its last answer that the turn ends with it, and of no word on the way", async () => {
   const file = join(folder, "phases.jsonl");
   writeFileSync(file, ["commentary", "final_answer"].map((phase) => `${JSON.stringify({ type: "response_item", payload: { type: "message", role: "assistant", phase, content: [{ type: "output_text", text: phase }] } })}\n`).join(""));
   expect((await records.read(file))!.entries).toMatchObject([{ text: "commentary", update: true }, { text: "final_answer", ends: true }]);
   expect((await records.read(file))!.entries[0]).not.toHaveProperty("ends");
+});
+
+it("says of a question that Codex goes on without that it is one", async () => {
+  const file = join(folder, "aside.jsonl");
+  writeFileSync(file, `${JSON.stringify({ type: "response_item", payload: { type: "function_call", call_id: "c1", name: "request_user_input_async", arguments: JSON.stringify({ questions: [{ title: "Which colour?", options: ["Red", "Blue"] }] }) } })}\n`);
+  expect((await records.read(file))!.entries).toMatchObject([{ type: "text", text: "Which colour?\n- Red\n- Blue", asks: true }]);
 });
 
 it("tells where a turn ends, and that one began since, though nobody has said a word", async () => {
@@ -200,4 +226,22 @@ it("finds what a helper of the conversation says, without what it was given of t
   expect(await records.read(file, { files: true })).toMatchObject({ entries: [{ text: "The tax adds up." }], before: null });
   // all that was said stands in the conversation itself
   expect((await records.read(at("a")))!.entries).toHaveLength(61);
+});
+
+it("knows whether a command was left running whose end it does not tell", async () => {
+  const file = join(folder, "left.jsonl"), at = "2026-12-25T06:00:00.000Z", since = Date.parse(at);
+  const call = (id: string, name: string, given: object, how: string) => [{ type: "function_call", call_id: id, name, arguments: JSON.stringify(given) }, { type: "function_call_output", call_id: id, output: `Chunk ID: 1\nWall time: 1 seconds\n${how}\nOutput:\n` }].map((payload) => `${JSON.stringify({ timestamp: at, type: "response_item", payload })}\n`).join("");
+  writeFileSync(file, call("a", "exec_command", { cmd: "make" }, "Process running with session ID 7"));
+  expect([await records.leaves!(file, 0), await records.leaves!(file, since + 1)]).toEqual([true, false]);
+  writeFileSync(file, call("a", "exec_command", { cmd: "make" }, "Process running with session ID 7") + call("b", "write_stdin", { session_id: 7, chars: "" }, "Process exited with code 0"));
+  expect(await records.leaves!(file, 0)).toBe(false);
+  // as Codex 0.179 has its commands run by a script
+  const script = (id: string, input: string, ...said: string[]) => [{ type: "custom_tool_call", call_id: id, name: "exec", input }, { type: "custom_tool_call_output", call_id: id, output: said.map((text) => ({ type: "input_text", text })) }].map((payload) => `${JSON.stringify({ timestamp: at, type: "response_item", payload })}\n`).join("");
+  const began = script("a", 'const r = await tools.exec_command({cmd:"sleep 200",yield_time_ms:1000});\ntext(r);\n', "Script completed\nWall time 1.4 seconds\nOutput:\n", '{"chunk_id":"009f75","wall_time_seconds":1.001768724,"session_id":83314,"original_token_count":0,"output":""}');
+  const after = async (text: string) => { writeFileSync(file, text); return records.leaves!(file, 0); };
+  expect(await after(began)).toBe(true);
+  expect(await after(began + script("b", "text(await tools.write_stdin({session_id: 83314, chars: ''}))", "Script completed\nOutput:\n", '{"wall_time_seconds":1,"exit_code":0,"output":""}'))).toBe(false);
+  expect(await after(script("a", "text(await tools.exec_command({cmd:'cat a.json'}))", "Script completed\nOutput:\n", '{"wall_time_seconds":1,"exit_code":0,"output":"{\\"session_id\\": 5}"}'))).toBe(false);
+  const waits = script("a", "await tools.exec_command({cmd:'make'})", "Script running with cell ID 3\nWall time 10 seconds\nOutput:\n");
+  expect([await after(waits), await after(waits + call("b", "wait", { cell_id: "3" }, "").replace(/Chunk ID: 1/, "Script completed"))]).toEqual([true, false]);
 });

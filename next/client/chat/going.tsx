@@ -1,6 +1,6 @@
 /** What an agent works through beside its answer, at the message box: the plan it keeps, what it started in the background, and the pages it put on the web. The looks are the old client's. */
 import { Popover } from "@base-ui/react/popover";
-import { AppWindow, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleSlash, CircleX, ExternalLink, Layers, ListChecks, type LucideIcon } from "lucide-react";
+import { AppWindow, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleSlash, CircleX, ExternalLink, Layers, ListChecks, type LucideIcon } from "lucide-react";
 import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 import { type Page, type Pane, type Step, type Task, Work } from "../../protocol/v1.ts";
 import { handy, useBack } from "../back.ts";
@@ -11,7 +11,7 @@ import { Sheet } from "../sheet.tsx";
 import { fetch, HOME } from "../way.ts";
 import { since } from "../words.ts";
 import { more } from "./more-words.ts";
-import { Stands, useShown } from "./task.tsx";
+import { goesOn, Stands, useShown } from "./task.tsx";
 import { t } from "./words.ts";
 
 /** So long at least between two looks, as an agent at work writes all the time; and until the next one where no answer came. */
@@ -34,7 +34,7 @@ function useWork(at: string, { chat, status, background }: Pane, asks: boolean, 
       if (told !== undefined) setWork(told);
       // one that does not know what is asked will not learn it on the way
       if (told === null) return;
-      if (!told || (steps && told.tasks.some(({ state, talks }) => talks && state === "runs"))) wanted = true;
+      if (!told || (steps && told.tasks.some((task) => task.talks && goesOn(task)))) wanted = true;
       timer = setTimeout(() => { busy = false; if (wanted) void read(); }, told ? PAUSE_MS : AGAIN_MS);
     };
     look.current = () => { if (busy) wanted = true; else void read(); };
@@ -48,6 +48,7 @@ type State = Task["state"] | Step["state"];
 /** Where the conversation of a helper is shown. */
 type TalkOf = (task: string) => string;
 const SIGNS: Readonly<Record<State, [LucideIcon, string]>> = {
+  unknown: [CircleDashed, "text-dim"],
   runs: [CircleDot, "text-working"], now: [CircleDot, "text-working"], open: [Circle, "text-dim"], done: [CircleCheck, "text-done"],
   failed: [CircleX, "text-blocked"], lost: [CircleAlert, "text-blocked"], cancelled: [CircleSlash, "text-dim"],
 };
@@ -66,11 +67,11 @@ export function Going({ address, pane, seen, live }: { address: string; pane: Pa
 
 /** `tight`: another one stands beside it, and the name of the model has its place too. */
 function Beside({ tasks, plan, pane, seen, tight, talkOf, onOpen }: Pick<Work, "tasks" | "plan"> & { pane: Pane; seen: boolean; tight: boolean; talkOf: TalkOf; onOpen: (open: boolean) => void }) {
-  const run = tasks.filter(({ state }) => state === "runs").length, done = plan.filter(({ state }) => state === "done").length, current = plan.find(({ state }) => state === "now")?.title;
-  const works = pane.status === "working" && !pane.background, goesOn = run > 0 || done < plan.length;
+  const run = tasks.filter(goesOn).length, done = plan.filter(({ state }) => state === "done").length, current = plan.find(({ state }) => state === "now")?.title;
+  const works = pane.status === "working" && !pane.background, left = run > 0 || done < plan.length;
   const label = plan.length === 0 ? more.behind : tasks.length === 0 ? more.plan : more.planAndBehind;
   const says = [...plan.length > 0 ? [`${more.plan}: ${more.doneOf(done, plan.length)}`] : [], ...current ? [current] : [], ...run > 0 ? [more.run(run)] : plan.length === 0 ? [more.behind] : []].join(" · ");
-  return <Chip label={label} says={says} look={!goesOn ? "text-dim hover:bg-hover" : pane.status === "blocked" ? "bg-blocked-soft text-blocked" : works ? "bg-working-soft text-working" : "bg-pill text-text"} seen={seen} onOpen={onOpen} inside={(ref, close) => <All ref={ref} tasks={tasks} plan={plan} done={done} talkOf={talkOf} close={close} />}>
+  return <Chip label={label} says={says} look={!left ? "text-dim hover:bg-hover" : pane.status === "blocked" ? "bg-blocked-soft text-blocked" : works ? "bg-working-soft text-working" : "bg-pill text-text"} seen={seen} onOpen={onOpen} inside={(ref, close) => <All ref={ref} tasks={tasks} plan={plan} done={done} talkOf={talkOf} close={close} />}>
     {plan.length > 0 && <><ListChecks size={14} className="hidden flex-none @min-[24rem]:block" /><span className="flex-none"><span className="hidden @min-[28rem]:inline">{more.plan} </span>{done}/{plan.length}</span>{current && <span className={`hidden max-w-56 truncate ${tight ? "@min-[48rem]:block" : "@min-[40rem]:block"}`}>· {current}</span>}</>}
     {plan.length > 0 && run > 0 && <i className="hidden h-4 w-px flex-none bg-current opacity-40 @min-[24rem]:block" />}
     {(run > 0 || plan.length === 0) && <>{run > 0 ? <StatusSign status="working" background={!works} /> : <Layers size={14} className="flex-none" />}
@@ -102,7 +103,7 @@ function Chip({ label, says, look, seen, onOpen, inside, children }: { label: st
 const HEAD = "flex items-baseline gap-2 px-2 pt-2 pb-1 text-xs font-medium text-dim", LIST = "min-h-0 overflow-y-auto overscroll-contain p-1 outline-none max-wide:px-2 max-wide:pb-4 [scrollbar-width:thin]";
 
 function All({ ref, tasks, plan, done, talkOf, close }: Pick<Work, "tasks" | "plan"> & { ref: Ref<HTMLDivElement>; done: number; talkOf: TalkOf; close: () => void }) {
-  const run = tasks.filter(({ state }) => state === "runs"), ended = tasks.filter(({ state }) => state !== "runs"), failed = ended.filter(({ state }) => state === "failed" || state === "lost").length;
+  const run = tasks.filter(goesOn), ended = tasks.filter((task) => !goesOn(task)), failed = ended.filter(({ state }) => state === "failed" || state === "lost").length;
   const talk = ({ id, talks }: Task) => talks && { href: talkOf(id), close };
   const [unfolded, unfold] = useState(run.length + plan.length === 0), Fold = unfolded ? ChevronDown : ChevronRight;
   return (
