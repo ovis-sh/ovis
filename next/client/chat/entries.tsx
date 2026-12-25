@@ -253,7 +253,7 @@ function newsOf(sent: Sent, n = 0): string | null {
   return n === 0 ? null : sent.state === "sending" ? t.sendingMany(n) : t.waitsTurn(n);
 }
 /** What became of it, and what can still be done with it. It is there before there is anything to say, or nobody hears it. `far`: so much of its files has gone. */
-function Went({ sent, act, said, far }: { sent: Sent; act: Acts; said: string | null; far: number | undefined }) {
+function Went({ sent, act, said, far }: { sent: Sent; act: Acts; said: string | null; far?: number | undefined }) {
   const missing = sent.state === "missing";
   return <p className={`text-right text-xs not-empty:mt-1 ${isTrouble(sent) ? "text-blocked" : "text-dim"}`} role="status">{said}{far !== undefined && <span aria-hidden="true"> {far} %</span>}{sent.draft?.trim() && <q className="block max-h-24 overflow-y-auto break-words text-text">{sent.draft}</q>}
     {sent.state === "refused" && act.again && <><button type="button" className={DO} onClick={() => act.again!(sent)}>{sent.draft === undefined ? t.tryAgain : t.clearAndSend}</button><button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button></>}
