@@ -168,12 +168,12 @@ const focus = (box: HTMLElement | null): void => box?.focus();
 
 /** The list of a phone, over the pane: a drawer, or before that has come only a box, which stays one until it is closed. */
 function Over({ open, alone, onClose, children }: { open: boolean; /** Nothing is open below it: it takes all the width. */ alone: boolean; onClose: () => void; children: ReactNode }) {
-  const come = useSheet(), [sheet, setSheet] = useState(come), [whole, setWhole] = useState(alone), width = whole ? "w-full" : "w-75 max-w-[85vw]";
-  // on its way out it stays as wide as it was
+  const come = useSheet(), [sheet, setSheet] = useState(come), [whole, setWhole] = useState(alone), width = whole ? "w-full" : "w-75 max-w-[80vw]";
+  // on its way out it stays as wide as it was, and then something is open below it
   if (open && whole !== alone) setWhole(alone);
   // never while somebody looks at the list: what is under the finger would be made anew
-  if (!open && sheet !== come) setSheet(come);
-  if (sheet) return <sheet.Side label={t.workspaces} {...{ open, onClose, width }}>{children}</sheet.Side>;
+  if (!open && sheet !== come) { setSheet(come); setWhole(false); }
+  if (sheet) return <sheet.Side label={t.workspaces} {...{ open, onClose, width }} onGone={() => setWhole(false)}>{children}</sheet.Side>;
   return open && <div role="dialog" aria-modal aria-label={t.workspaces} tabIndex={-1} ref={focus} className={`fixed inset-0 bg-scrim outline-none ${UNDER}`} onKeyDown={({ key }) => { if (key === "Escape") onClose(); }}
     onClick={({ target, currentTarget }) => { if (target === currentTarget) onClose(); }}><div className={`h-full ${width}`}>{children}</div></div>;
 }

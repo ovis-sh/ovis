@@ -8,6 +8,8 @@ const list = (page: Page): Locator => page.getByRole("dialog", { name: "Workspac
 /** So far the list stands in sight, in parts of its width; null where it is not there. */
 const out = (page: Page): Promise<number | null> => page.locator("[role=dialog]:has(.list)").evaluateAll(([list]) => { const { right, width } = list?.getBoundingClientRect() ?? { right: 0, width: 0 }; return width ? right / width : null; });
 const path = (page: Page): string => new URL(page.url()).pathname;
+/** So many pixels of it are in sight. */
+const shown = (page: Page): Promise<number> => page.locator("[role=dialog]:has(.list)").evaluateAll(([list]) => Math.round(Math.max(0, list?.getBoundingClientRect().right ?? 0)));
 /** It is not there, also not on its way back to its side, where it would take the next touch. */
 const away = async (page: Page): Promise<boolean> => await out(page) === null;
 /** The list a finger draws out is there. */
@@ -15,6 +17,15 @@ const ready = (page: Page): Promise<void> => page.locator("[role=dialog]:has(.li
 /** A finger goes from one place to another in so many steps, and stays there for some of them before it is lifted. */
 const stroke = (page: Page, [x, y]: At, across: number, down = 0, stays = 0): Promise<void> =>
   fingers(page, [...Array.from({ length: 11 }, (_, step) => ({ 1: [x + across * step / 10, y + down * step / 10] as At })), ...Array.from({ length: stays }, () => ({ 1: [x + across, y + down] as At }))]);
+/** One finger comes down, goes to these places, and is lifted or taken away, or stays for the next words of it. What it came down on hears of it to the end. */
+const finger = (page: Page, ...words: readonly ["down" | "to" | "up" | "taken", x?: number][]): Promise<void> => page.locator("body").evaluate((body, words) => {
+  const kept = body as typeof body & { finger?: { target: Element; x: number } }, types = { down: "touchstart", to: "touchmove", up: "touchend", taken: "touchcancel" };
+  for (const [word, to] of words) {
+    if (word === "down") kept.finger = { target: body.ownerDocument.elementFromPoint(to!, 300)!, x: to! };
+    const { target } = kept.finger!, x = kept.finger!.x = to ?? kept.finger!.x, touch = { identifier: 1, target, clientX: x, clientY: 300, pageX: x, pageY: 300 }, touches = word === "up" || word === "taken" ? [] : [touch];
+    target.dispatchEvent(Object.assign(new Event(types[word], { bubbles: true, cancelable: true }), { touches, targetTouches: touches, changedTouches: [touch] }));
+  }
+}, words);
 /** A page that was busy hears of where the finger went, and that it is lifted, in one go: so long after it came down. */
 const atOnce = (page: Page, [x, y]: At, ms: number, ...to: number[]): Promise<void> => page.locator("main").evaluate(async (main, { x, y, ms, to }) => {
   const target = main.ownerDocument.elementFromPoint(x, y)!, tell = (type: string, clientX: number): void => {
@@ -41,14 +52,17 @@ export const THUMB_WAYS: Ways = {
     await ready(page);
     const at: At = [120, 300], pane = "/next/pane/pay/chat";
     await see(page.getByRole("log"));
-    // it is under the finger, and goes back from there when that did not take it far
-    const drawn = stroke(page, at, 150, 0, 20);
-    await until(async () => { const part = await out(page); return part !== null && part > .3 && part < .5; });
+    // from the side it is under the finger, and goes back from there when that did not take it far
+    const drawn = stroke(page, [12, 300], 120, 0, 20);
+    await until(async () => await shown(page) === 120);
     equal(path(page), pane);
     await drawn;
     await until(() => away(page));
     equal(path(page), pane);
-    await stroke(page, at, 230, 0, 10);
+    // from the middle a short one is enough, but not one that turns back
+    await fingers(page, [...[0, 30, 60, 90, 120, 100, 80, 60, 40, 20], ...Array<number>(10).fill(20)].map((across) => ({ 1: [at[0] + across, at[1]] as At })));
+    await nothing(page, pane);
+    await stroke(page, at, 70, 0, 10);
     await see(list(page));
     await until(async () => path(page) === "/next/" && await out(page) === 1);
     // it is the list one comes to by its button: back leads to the pane
@@ -72,6 +86,57 @@ export const THUMB_WAYS: Ways = {
     await block.evaluate((block) => { block.scrollLeft = 0; });
     await stroke(page, await middle(block), 180, 0, 10);
     await until(() => path(page) === "/next/");
+  } },
+
+  "the list has one width beside a pane, and a finger holds it at any moment, turns it back and puts it away": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const whole = page.viewportSize()!.width, wide = Math.min(300, .8 * whole), rests = (): Promise<unknown> => page.evaluate("new Promise((done) => setTimeout(done, 150))");
+    // with nothing open below it, it had all the width
+    await open("/next/");
+    equal(await list(page).evaluate((list) => list.getBoundingClientRect().width), whole);
+    await tap(page.locator(".agents").getByRole("link", { name: "결제 중복 막기" }));
+    await until(async () => path(page).startsWith("/next/pane/pay") && await away(page));
+    await ready(page);
+    const here = path(page);
+    await finger(page, ["down", 12], ["to", 30], ["to", 132]);
+    await until(async () => await shown(page) === 120);
+    equal(await page.locator("[role=dialog]:has(.list)").evaluate((list) => list.getBoundingClientRect().width), wide);
+    await finger(page, ["to", 12 + wide], ["up"]);
+    await until(async () => path(page) === "/next/" && await out(page) === 1);
+    // to the left it goes with the finger too
+    await finger(page, ["down", 200], ["to", 180], ["to", 60]);
+    equal(await shown(page), wide - 140);
+    // and is there again when Android, or a second finger, takes that away
+    await finger(page, ["taken"]);
+    await until(async () => await out(page) === 1);
+    equal(path(page), "/next/");
+    await finger(page, ["down", 200], ["to", 180], ["to", 20]);
+    await rests();
+    await finger(page, ["up"]);
+    await until(async () => path(page) === here && await away(page));
+    // now it stays halfway, for a finger to come down on it there, until `goesOn`
+    const stays = (): Promise<unknown> => page.addStyleTag({ content: "[role=dialog] { transition-duration: 60s !important; transition-timing-function: steps(1, jump-both) !important; }" }), goesOn = (): Promise<void> => page.evaluate("document.querySelector('head').lastElementChild.remove()"), halfway = (): Promise<void> => until(async () => await shown(page) === wide / 2);
+    await stays();
+    await tap(page.locator(".back"));
+    await halfway();
+    await finger(page, ["down", 5], ["to", 35]);
+    equal(await shown(page), wide / 2 + 30);
+    await finger(page, ["to", 6]);
+    equal(await shown(page), wide / 2 + 1);
+    await goesOn();
+    await finger(page, ["to", -wide / 2], ["up"]);
+    await until(async () => path(page) === here && await away(page));
+    // on its way back to its side it is caught, and comes again
+    await tap(page.locator(".back"));
+    await until(async () => await out(page) === 1);
+    await stays();
+    await page.touchscreen.tap(whole - 20, 500);
+    await halfway();
+    await finger(page, ["down", 2], ["to", 330]);
+    equal(await shown(page), wide);
+    await goesOn();
+    await finger(page, ["up"]);
+    await until(async () => path(page) === "/next/" && await out(page) === 1);
   } },
 
   "a list that a finger let go of before it was ever there comes with its button, whole": { async walk({ page, pc, open }) {
