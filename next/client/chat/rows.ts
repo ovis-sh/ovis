@@ -108,6 +108,17 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   return [...retried(rows), ...news];
 }
 
+/**
+ * The rows, where a stretch of work of which earlier steps have come in since keeps the id that it had: on the screen it stays
+ * the same one, as high as it was and with what is open in it. `names` has the ids so far, by the step that each began with.
+ */
+export const steady = (rows: readonly Row[], names: Map<string, string>): Row[] => rows.map((row) => {
+  if (row.kind !== "work") return row;
+  const had = row.entries.find(({ id }) => names.has(id)), name = had && names.get(had.id), id = row.entries.find((step) => step.id === name)?.id ?? row.id;
+  names.set(row.id, id);
+  return { ...row, id };
+});
+
 /** What was sent from here, those marked that wait in the agent's own queue, with what waits there from elsewhere in its place among them. */
 function queued(own: SentRow[], queue: readonly string[], has: Places | null | undefined, now: boolean | null): Row[] {
   const rows: Row[] = [], times = new Map<string, number>();
@@ -393,7 +404,7 @@ export function spent(sent: readonly Sent[], view: ChatView, resting: boolean, n
   const has = found(sent, view), opened = openedIn(sent, now), carried = printedBy(sent, view, has), last = sent.findLastIndex(({ request, entry }) => entry !== undefined || typeof has.get(request) === "string");
   const isOver = (item: Sent, at: number): boolean => item.what.kind === "message" && item.entry === undefined && !has.has(item.request)
     && !carried.get(item.request) && !(carried.has(item.request) && now - item.settled! < SILENT_FOR_MS) && (item.state === "missing" ? isJoined(item, view, sent, has) : item.state === "delivered"
-    && (((resting || view.from !== "record") && now - item.settled! > GONE_MS && item !== opened && !isAbove(item, view) && !isMissing(item, view, sent, has) && !isUnheard(item, view)) || (at < last && isUnwritten(item))));
+    && (((resting || view.from !== "record") && now - item.settled! > GONE_MS && item !== opened && !isAbove(item, view, now) && !isMissing(item, view, sent, has) && !isUnheard(item, view)) || (at < last && isUnwritten(item))));
   return new Set(sent.filter(isOver).map(({ request }) => request));
 }
 
@@ -416,17 +427,19 @@ export function aboveOf(sent: readonly Sent[], view: Of, has: Places): Map<strin
 const sinceOf = (entries: readonly Entry[]): number => entries.find(({ at }) => at !== null)?.at ?? Infinity;
 /** The clocks of two devices differ by less. */
 const CLOCKS_MS = 10 * 60_000;
-/** So many entries are read by themselves for the beginning of a turn, or for what was sent further up. */
+/** So many entries are read by themselves from where somebody last went, for the place where they left, or for what was sent further up. */
 export const MANY = 400;
+/** Whether it went just now, and what it comes after, as its PC told, is not here yet. That of one that was written before all that is here stands further up. */
+const isAhead = ({ made, settled }: Sent, what: Message, view: Of, now: number): boolean => placeOf(what, view) === null && !isElsewhere(what, view) && sinceOf(view.entries) <= made && now - settled! < GONE_MS;
 /** Whether it was written further up in this conversation than what is here, so that only older entries tell what became of it. */
-export const isAbove = (item: Sent, view: ChatView): boolean => item.what.kind === "message" && item.entry === undefined && (item.state === "delivered" || item.state === "unclear" || item.state === "missing")
-  && !isUnwritten(item) && view.entries.length < MANY && view.from === "record" && view.before !== null && !isElsewhere(item.what, view) && placeOf(item.what, view) === null && sinceOf(view.entries) > item.made - CLOCKS_MS;
+export const isAbove = (item: Sent, view: ChatView, now = Date.now()): boolean => item.what.kind === "message" && item.entry === undefined && (item.state === "delivered" || item.state === "unclear" || item.state === "missing")
+  && !isUnwritten(item) && view.entries.length < MANY && view.from === "record" && view.before !== null && !isElsewhere(item.what, view) && placeOf(item.what, view) === null && !isAhead(item, item.what, view, now) && sinceOf(view.entries) > item.made - CLOCKS_MS;
 
 /**
  * What of a pane's sent things the chat still shows: all that is open or went wrong, the answers since its oldest entry
  * here, as those before it are of another conversation or stand further up, and messages until the record has them. One
- * that was delivered is not shown while its place is not here, nor once it is `spent`, and `/clear` as soon as nothing is
- * left of the conversation it was said in, with all that was said there before it.
+ * that was delivered is not shown while its place is not here, unless it `isAhead`, nor once it is `spent`, and `/clear` as
+ * soon as nothing is left of the conversation it was said in, with all that was said there before it.
  * A key that went into a dialog only where that went wrong: the dialog showed itself what came of it.
  */
 export const shown = (sent: readonly Sent[], view: ChatView | null, resting: boolean, now = Date.now()): Sent[] => {
@@ -439,7 +452,7 @@ export const shown = (sent: readonly Sent[], view: ChatView | null, resting: boo
     if (place !== undefined) return typeof place === "number";
     // it stands above what it printed
     if (carried?.get(item.request)) return true;
-    return state !== "delivered" || !((view !== null && isEarlier(item, what, view)) || done?.has(item.request) || (i <= cleared && (resting || (view !== null && isElsewhere(what, view)))));
+    return state !== "delivered" || !((view !== null && isEarlier(item, what, view) && !isAhead(item, what, view, now)) || done?.has(item.request) || (i <= cleared && (resting || (view !== null && isElsewhere(what, view)))));
   });
 };
 /** So long after it was delivered, and in a rest of the agent, the record has a message or never will. */

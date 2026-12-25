@@ -49,9 +49,19 @@ export function LineNotes({ pc, pane, ends, changes, path, was, children }: BoxP
   const key = `note:${pc.address}|${pane.id}`, box = useRef<HTMLDivElement>(null), field = useRef<HTMLTextAreaElement>(null), marked = useRef<Element>(null);
   const [picked, setPicked] = useState<Picked | null>(null), [said, setSaid] = useState("");
   /** Undefined until the device has told what it kept: nothing is written over that unseen. */
-  const [draft, setDraft] = useState<Draft | null>();
+  const [draft, setDraft] = useState<Draft | null>(), turn = useRef(0), begun = useRef<Draft>(undefined);
+  /** What somebody wrote or dropped here: what was asked of the device before does not take its place. */
+  const put = (now: Draft | null): void => { turn.current += 1; setDraft(now); };
+  /** What the device has now. That it has none closes no field in which nobody has written yet. */
+  const look = (): void => {
+    const asked = turn.current += 1;
+    void kept<Draft>(key).catch(() => undefined).then((before) => {
+      if (turn.current !== asked) return;
+      setDraft((now) => before ?? (now && now === begun.current ? now : null));
+      if (before) setSaid("");
+    });
+  };
   useEffect(() => {
-    const look = (): void => { void kept<Draft>(key).catch(() => undefined).then((before) => { setDraft(before ?? null); if (before) setSaid(""); }); };
     look();
     // written, added or dropped in another tab, it is so in this one
     return onKept((changed) => { if (changed === key) look(); });
@@ -86,11 +96,11 @@ export function LineNotes({ pc, pane, ends, changes, path, was, children }: BoxP
   const begin = (): void => {
     if (!now || draft !== null) return;
     // in this very press, or a phone does not open its keyboard
-    flushSync(() => { setDraft({ ...now, text: "" }); setSaid(""); });
+    flushSync(() => { setDraft(begun.current = { ...now, text: "" }); setSaid(""); });
     field.current?.focus();
   };
-  /** Only what stands here: another tab may have gone on with it. */
-  const clear = ({ quote, text }: Draft): void => { setDraft(null); void keep(key, undefined, (now) => (now as Draft | undefined)?.quote === quote && (now as Draft).text === text); };
+  /** Only what stands here: another tab may have gone on with it, and then that stands here. */
+  const clear = ({ quote, text }: Draft): void => { put(null); void keep(key, undefined, (now) => (now as Draft | undefined)?.quote === quote && (now as Draft).text === text).then(look); };
   /** Whoever has a keyboard goes on from the line they wrote about. */
   const back = (): void => { if (draft) setPicked(draft); if (!matchMedia("(pointer: coarse)").matches) requestAnimationFrame(() => box.current?.querySelector<HTMLElement>(".lines")?.focus({ preventScroll: true })); };
   const add = (): void => {
@@ -123,7 +133,7 @@ export function LineNotes({ pc, pane, ends, changes, path, was, children }: BoxP
       <p className="flex-none text-xs text-dim [overflow-wrap:anywhere]">{pane.title} · {draft.path} · {t.lineAt[draft.line.what](draft.line.n)}</p>
       {draft.line.text.trim() && <p className="line-clamp-2 flex-none rounded-sm bg-panel px-2 py-1 font-mono text-xs text-text [overflow-wrap:anywhere]">{draft.line.text.trim().slice(0, 400)}</p>}
       <textarea ref={field} rows={2} className="max-h-40 w-full flex-none resize-none rounded-md border border-line-strong bg-input px-3 py-2 text-sm text-text outline-none focus:border-accent touch:text-field" aria-label={t.note} placeholder={t.aboutThisLine} value={draft.text}
-        onChange={({ target }) => { const written = { ...draft, text: target.value }; setDraft(written); void keep(key, written); }}
+        onChange={({ target }) => { const written = { ...draft, text: target.value }; put(written); void keep(key, written); }}
         onKeyDown={(event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); add(); } }} />
       <div className="flex flex-none items-center justify-end gap-2">
         <p role="alert" className="min-w-0 flex-1 text-sm text-blocked">{said}</p>

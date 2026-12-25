@@ -22,7 +22,7 @@ it("takes the heading a link names off its file, and leaves a line of it", () =>
 });
 
 it("tells the folder of a file, also of one that stands at the root", () => {
-  expect(["/README.md", "/a/b.ts", "a.ts", "C:\\a.ts", "C:\\x\\a.ts"].map(folderOf)).toEqual(["/", "/a", "", "C:", "C:\\x"]);
+  expect(["/README.md", "/a/b.ts", "a.ts", "C:\\a.ts", "C:\\x\\a.ts", "/a/b/", "a/b/"].map(folderOf)).toEqual(["/", "/a", "", "C:", "C:\\x", "/a", "a"]);
 });
 
 it("shows the chat whatever a file in it is called", () => {

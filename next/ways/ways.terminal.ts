@@ -122,7 +122,7 @@ const chosen = (page: Page, all: Record<string, unknown>): Promise<unknown> => p
 const hold = async (page: Page, word: string): Promise<void> => fingers(page, [{ 1: await wordAt(page, word) }], 700);
 
 /** What was measured before the letters were here is in the end as with a page that has them from its start. `before`: the font that stands in for them, where some machines have one as wide as they are. */
-const lettersLate = (measured: (terminal: ScriptedTerminal) => string | undefined, before?: string): Ways[string]["walk"] => async ({ page, pc, open }) => {
+const lettersLate = (measured: (terminal: ScriptedTerminal) => string | undefined, before?: string) => async ({ page, pc, open }: Way): Promise<void> => {
   if (before) await chosen(page, { settings: { terminalFontFamily: `"Ovis Mono", ${before}` } });
   const terminal = pc.terminal("pay"), letters = pc.hold(/\/JetBrainsMono-/), opened = open(TERMINAL);
   await until(() => !!measured(terminal));
@@ -152,6 +152,9 @@ const quickSpaces = (touch: number, arrives: string): Ways[string] => ({ size: {
     return "new";
   };
   await open(TERMINAL);
+  // what takes the keys comes behind the first picture
+  await until(() => page.evaluate<boolean>("performance.getEntriesByType('resource').some(({ name, responseEnd }) => name.includes('/typed-ahead-') && responseEnd > 0)"));
+  await Bun.sleep(200);
   await page.getByRole("button", { name: "New tab" }).click();
   // no browser of a trial makes the full stop: Safari tells of it as the first, and Chrome as the second
   for (const [words, inputType] of [["ls ", "insertReplacementText"], ["-l ", "insertText"], ["x", undefined]] as const) {

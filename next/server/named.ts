@@ -34,11 +34,16 @@ export class Named {
 
   /**
    * The files whose path ends in `end`, as an agent writes it who leaves out the folders before it: whole names with the
-   * same capitals. Also of what Git ignores, as something recorded, but for SKIPPED and second worktrees.
+   * same capitals. With a slash behind it, `chat/`, the folders. Also of what Git ignores, as something recorded, but for
+   * SKIPPED and second worktrees.
    */
   async ending(folder: string, end: string): Promise<string[]> {
-    const whole = `/${end.normalize("NFC")}`, lower = whole.toLowerCase();
-    return (await this.#of(folder, true)).filter((file) => `/${file.lower}`.endsWith(lower) && `/${file.path.normalize("NFC")}`.endsWith(whole)).map(({ path }) => path).slice(0, MOST_ENDING);
+    const whole = `/${end.normalize("NFC")}`, lower = whole.toLowerCase(), files = await this.#of(folder, true), ends = (path: string): boolean => `/${path.normalize("NFC")}`.endsWith(whole);
+    if (!end.endsWith("/")) return files.filter((file) => `/${file.lower}`.endsWith(lower) && ends(file.path)).map(({ path }) => path).slice(0, MOST_ENDING);
+    const folders = new Set<string>();
+    // of each file the folders it lies in, up to the first that is there already
+    for (const { path } of files) for (let at = path.lastIndexOf("/"); at > 0 && !folders.has(path.slice(0, at + 1)); at = path.lastIndexOf("/", at - 1)) folders.add(path.slice(0, at + 1));
+    return [...folders].filter(ends).sort().slice(0, MOST_ENDING);
   }
 
   /** `ignored`: with what Git ignores. This is made anew each time, as an agent names what it has only just made, but for all the names of one chat. */
