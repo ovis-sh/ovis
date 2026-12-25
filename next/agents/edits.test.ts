@@ -127,7 +127,9 @@ it("sums a patch of other agents up by its files", () => {
 it("gives no numbers where a turn is too long to be read from its beginning", async () => {
   const edit = (line: number): Json => claude({ role: "user", content: [{ type: "tool_result", tool_use_id: `${line}`, content: "" }] }, { toolUseResult: { filePath: "/shop/a.ts", structuredPatch: [{ newStart: line, lines: [`+${line}`] }] } });
   // what a command printed, a megabyte at a time, and then more words than a page has
-  const turn = (times: number): Json[] => [claude({ role: "user", content: "Go on" }), edit(1), ...Array.from({ length: times }, () => claude({ role: "user", content: [{ type: "tool_result", tool_use_id: "0", content: "x".repeat(1_048_576) }] })), edit(2),
+  // as it stood right before the last edit, but maybe not before the turn
+  const same = claude({ role: "user", content: [{ type: "tool_result", tool_use_id: "3", content: "" }] }, { toolUseResult: { type: "update", filePath: "/shop/b.ts", originalFile: "b\n", content: "b\n", structuredPatch: [] } });
+  const turn = (times: number): Json[] => [claude({ role: "user", content: "Go on" }), edit(1), ...Array.from({ length: times }, () => claude({ role: "user", content: [{ type: "tool_result", tool_use_id: "0", content: "x".repeat(1_048_576) }] })), edit(2), same,
     ...Array.from({ length: 300 }, (_, i) => claude({ role: "assistant", stop_reason: "tool_use", content: [{ type: "text", text: `Step ${i}` }] })), claude({ role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "Done" }] })];
   const filesAfter = async (times: number): Promise<Entry | undefined> => {
     const file = join(folder, `long-${times}.jsonl`);
@@ -135,7 +137,7 @@ it("gives no numbers where a turn is too long to be read from its beginning", as
     return (await agentOf("claude")!.records!.read(file, { files: true }))!.entries.at(-1);
   };
   expect(await filesAfter(3)).toMatchObject({ type: "files", changed: ["/shop/a.ts"], lines: [{ added: 2, removed: 0 }] });
-  expect(await filesAfter(20)).toEqual({ type: "files", id: expect.any(String), at: expect.any(Number), changed: ["/shop/a.ts"] });
+  expect(await filesAfter(20)).toEqual({ type: "files", id: expect.any(String), at: expect.any(Number), changed: ["/shop/a.ts", "/shop/b.ts"] });
 });
 
 it("tells no file that a turn left as it found it, and one of which nobody knows what an edit did", async () => {
@@ -154,6 +156,17 @@ it("tells no file that a turn left as it found it, and one of which nobody knows
   const spaced = patch("/shop/tabs.ts", "-  a", "+  a");
   expect(await filesOf(spaced)).toMatchObject([{ changed: ["/shop/tabs.ts"] }]);
   expect(await filesOf(spaced, spaced)).toMatchObject([{ changed: ["/shop/tabs.ts"] }]);
+  // where the record has all that stood in it, that tells: also of tabs, of the end of the last line, and of the same words written once more
+  const told = (type: string | undefined, filePath: string, originalFile: string, more: Json, ...lines: string[]): Json => claude({ role: "user", content: [{ type: "tool_result", tool_use_id: "1", content: "" }] }, { toolUseResult: { type, filePath, originalFile, ...more, structuredPatch: lines.length > 0 ? [{ newStart: 1, lines }] : [] } });
+  const swap = (originalFile: string, oldString: string, newString: string, replaceAll: boolean, ...lines: string[]): Json => told(undefined, "/shop/a.ts", originalFile, { oldString, newString, replaceAll }, ...lines), write = (originalFile: string, content: string, ...lines: string[]): Json => told("update", "/shop/a.ts", originalFile, { content }, ...lines);
+  const isTold = async (...edits: Json[]): Promise<boolean> => (await filesOf(...edits)).length > 0;
+  expect(await isTold(swap("a\n", "a", "b", false, "-a", "+b"), swap("b\n", "b", "a", false, "-b", "+a"))).toBe(false);
+  expect(await isTold(swap("a a\nc\n", "a", "b", true, "-a a", "+b b"), swap("b b\nc\n", "b", "a", true, "-b b", "+a a"))).toBe(false);
+  // a line that was put in and taken out, with its end
+  expect(await isTold(swap("a\nc\n", "a", "a\nlog()", false, " a", "+log()"), swap("a\nlog()\nc\n", "log()", "", false, " a", "-log()"))).toBe(false);
+  expect(await isTold(write("a\n", "a\n"))).toBe(false);
+  expect(await isTold(swap("\ta\n", "\ta", "b", false, "-  a", "+b"), swap("b\n", "b", "  a", false, "-b", "+  a"))).toBe(true);
+  expect(await isTold(write("a\n", "b\n", "-a", "+b"), write("b\n", "a", "-b", "+a"))).toBe(true);
 });
 
 it("tells no file of an edit that waits until somebody has looked at it, and the lines of a notebook", async () => {

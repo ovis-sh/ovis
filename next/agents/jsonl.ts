@@ -216,7 +216,7 @@ class Edits {
       if (typeof path === "string" && isAbsolute(path)) this.#files.set(path, { was: last?.was ?? !added, is: !deleted, edits: [...last?.edits ?? [], Object(edit)] });
     }
     if (!isEnd(item)) return null;
-    const files = [...this.#files].filter(([, { was, is }]) => was || is).map(([path, file]) => ({ path, ...file, lines: this.whole ? linesOf(file.edits) : null })).filter(({ was, is, edits, lines }) => !(was && is && isUndone(edits, lines)));
+    const files = [...this.#files].filter(([, { was, is }]) => was || is).map(([path, file]) => ({ path, ...file, lines: this.whole ? linesOf(file.edits) : null })).filter(({ was, is, edits, lines }) => !(this.whole && was && is && isUndone(edits, lines)));
     const added = files.filter(({ was }) => !was).map(({ path }) => path), deleted = files.filter(({ is }) => !is).map(({ path }) => path), lines = files.map(({ lines }) => lines);
     this.whole = true;
     this.#files.clear();

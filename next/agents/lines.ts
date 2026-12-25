@@ -107,10 +107,20 @@ export function linesOf(edits: readonly Json[]): Counted | null {
   return file.count();
 }
 
+/** All that stands in a file since an edit, where its record tells that: what it `took` out of what stood there `before`, and what it `put` in its place. */
+function sinceOf({ before, all, took, put, each }: Json): string | null {
+  if (typeof all === "string") return all;
+  if (![before, took, put].every((words) => typeof words === "string")) return null;
+  // of a line that is to go Claude Code takes the end too
+  const words = put === "" && !took.endsWith("\n") && before.includes(`${took}\n`) ? `${took}\n` : took;
+  return each ? before.replaceAll(words, () => put) : before.replace(words, () => put);
+}
 const isNothing = (lines: Counted | null): boolean => lines?.added === 0 && lines.removed === 0;
 /**
- * Whether later edits took back what the earlier ones did, by the `lines` they make together: the file stands as it did
- * before the turn. An edit that comes to nothing by itself is one that its record does not tell all of, as where tabs
- * became spaces.
+ * Whether the edits of a turn left a file as they found it. Where the record does not tell all that stood in it, by the
+ * `lines` they make together: one that comes to nothing by itself is told only in part there, as where tabs became spaces.
  */
-export const isUndone = (edits: readonly Json[], lines: Counted | null): boolean => isNothing(lines) && !edits.some((edit) => isNothing(linesOf([edit])));
+export function isUndone(edits: readonly Json[], lines: Counted | null): boolean {
+  const was: unknown = edits[0]!["before"], is = sinceOf(edits.at(-1)!);
+  return typeof was === "string" && is !== null ? was === is : isNothing(lines) && !edits.some((edit) => isNothing(linesOf([edit])));
+}
