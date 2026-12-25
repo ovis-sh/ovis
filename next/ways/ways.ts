@@ -8247,6 +8247,69 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await kept((entries) => entries.at(-1)?.id === "later-59" && entries.length === 50);
   } },
 
+  "returning to the end of a chat saves entries received while scrolled up, both by button and by scrolling": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => ({ type: "text" as const, text: `Turn ${i}. ${"Details for reading. ".repeat(5)}` }))));
+    await page.addInitScript(() => {
+      const store = window as unknown as { __chatPuts?: number };
+      store.__chatPuts = 0;
+      const put = Object.getOwnPropertyDescriptor(IDBObjectStore.prototype, "put")!.value as (this: IDBObjectStore, value: unknown, key?: IDBValidKey) => IDBRequest<IDBValidKey>;
+      IDBObjectStore.prototype.put = function (value: unknown, key?: IDBValidKey) {
+        if (key === "chat:|pay") store.__chatPuts = (store.__chatPuts ?? 0) + 1;
+        return put.call(this, value, key);
+      };
+    });
+    const fetch = pc.fetch.bind(pc);
+    let offline = false;
+    pc.fetch = (request, path, query, behind) => offline && path.endsWith("/chat") ? new Response("offline", { status: 503 }) : fetch(request, path, query, behind);
+    const log = page.getByRole("log"), mark = log.getByText(/^Turn 20\./);
+    const stored = (): Promise<{ id: string }[]> => page.evaluate(() => new Promise<{ id: string }[]>((done) => {
+      indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+        const db = (target as IDBOpenDBRequest).result, got = db.transaction("kept").objectStore("kept").get("chat:|pay");
+        got.onsuccess = () => { db.close(); done(got.result?.view?.entries ?? []); };
+      };
+    }));
+    const scrollUp = async (): Promise<void> => {
+      await until(async () => {
+        await log.evaluate((el) => { el.scrollBy(0, -el.scrollHeight); });
+        return await mark.count() > 0;
+      });
+      await mark.evaluate((el) => el.scrollIntoView());
+      await until(() => inView(mark));
+      await until(async () => (await stored()).length >= 100);
+    };
+    await open();
+    await see(log.getByText(/^Turn 119\./));
+    // 1. return via "New below" button after scrolled-up reads
+    await scrollUp();
+    const putsBeforeButton = await page.evaluate(() => (window as unknown as { __chatPuts: number }).__chatPuts);
+    for (let i = 0; i < 5; i += 1) pc.say("pay", { type: "text", id: `btn-${i}`, at: Date.now() + i, text: `Button ${i}.` });
+    await until(async () => await log.getByText("Button 4.").count() === 1);
+    await Bun.sleep(100);
+    equal(await page.evaluate(() => (window as unknown as { __chatPuts: number }).__chatPuts), putsBeforeButton);
+    await page.getByRole("button", { name: /New below|To the newest/ }).click();
+    await until(async () => { const all = await stored(); return all.at(-1)?.id === "btn-4" && all.length === 50; });
+    offline = true;
+    await page.reload();
+    await see(log.getByText("Button 4."));
+    // 2. return via manual scroll after scrolled-up reads
+    offline = false;
+    await page.reload();
+    await see(log.getByText("Button 4."));
+    await scrollUp();
+    const putsBeforeManual = await page.evaluate(() => (window as unknown as { __chatPuts: number }).__chatPuts);
+    for (let i = 0; i < 5; i += 1) pc.say("pay", { type: "text", id: `man-${i}`, at: Date.now() + 100 + i, text: `Manual ${i}.` });
+    await until(async () => await log.getByText("Manual 4.").count() === 1);
+    await Bun.sleep(100);
+    equal(await page.evaluate(() => (window as unknown as { __chatPuts: number }).__chatPuts), putsBeforeManual);
+    await log.evaluate((el) => { el.scrollBy(0, el.scrollHeight); });
+    await until(async () => { const all = await stored(); return all.at(-1)?.id === "man-4" && all.length === 50; });
+    offline = true;
+    await page.reload();
+    await see(log.getByText("Manual 4."));
+  } },
+
   "a chat left further up keeps its place over a reload even when more than 50 entries came since": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
