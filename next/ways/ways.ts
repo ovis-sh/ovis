@@ -3246,6 +3246,53 @@ export const WAYS: Ways = {
     equal(await own.count(), 6);
   } },
 
+  "the words under a picture in an answer stay where they are as it comes again": { /* a picture out of sight is not fetched */ size: { width: 1280, height: 1400 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    // `shape` has no size of its own, and `broad` stands in a table
+    const drawings = { wide: 'width="1600" height="900"', tall: 'width="300" height="400"', broad: 'width="1280" height="720"', shape: 'viewBox="0 0 80 40"' }, names = Object.keys(drawings);
+    for (const [name, size] of Object.entries(drawings)) pc.files.set(`/home/me/shop/${name}.svg`, `<svg xmlns="http://www.w3.org/2000/svg" ${size}/>`);
+    pc.another("count", talk({ type: "text", text: "First\n\n![wide](wide.svg)\n\nSecond\n\n![tall](tall.svg)\n\nThird\n\n| Before | After |\n|---|---|\n| ![broad](broad.svg) | ![shape](shape.svg) |\n\nFourth" }));
+    // an app that reaches the PC by itself has to bring them again each time; the browser may still have them
+    await page.addInitScript(`globalThis.ovisWay = (near) => ({ ...near, address: async (url, over) => {
+      const made = URL.createObjectURL(await (await near.fetch(url, { signal: over })).blob());
+      over.addEventListener("abort", () => URL.revokeObjectURL(made));
+      return made;
+    } });`);
+    const picture = (name: string): Locator => page.getByRole("log").getByRole("button", { name, exact: true }), goes = (to: RegExp): Promise<void> => page.locator(".agents").getByRole("link", { name: to }).click();
+    /** How far the words stand from each other in every frame since it was asked last. */
+    const rooms = (): Promise<string[]> => page.evaluate<string[]>("[...rooms.splice(0)]");
+    const areDrawn = (): Promise<void> => until(async () => (await Promise.all(names.map((name) => picture(name).locator("img").evaluate((one) => (one as unknown as { currentSrc: string; naturalWidth: number }).currentSrc.startsWith("blob:") && (one as unknown as { naturalWidth: number }).naturalWidth)))).join() === "1600,300,1280,300");
+    await open("/next/pane/count");
+    await areDrawn();
+    await page.evaluate(`rooms = []; (function look() {
+      const tops = ["First", "Second", "Third", "Fourth"].map((words) => [...document.querySelectorAll("[role=log] p")].find((one) => one.textContent === words)?.getBoundingClientRect().top), room = tops.slice(1).map((top, i) => Math.round(top - tops[i])).join();
+      if (tops.at(-1) && rooms.at(-1) !== room) rooms.push(room);
+      requestAnimationFrame(look);
+    })();`);
+    await until(async () => await page.evaluate("rooms.length") !== 0);
+    const [room] = await rooms();
+    await goes(/재시도 테스트/);
+    await gone(picture("tall"));
+    const { promise, resolve } = Promise.withResolvers<void>();
+    pc.reading = promise;
+    await goes(/재고 세기/);
+    await see(picture("tall"));
+    await Bun.sleep(300);
+    resolve();
+    await areDrawn();
+    await Bun.sleep(300);
+    deepEqual(await rooms(), [room]);
+    // the file is another one by now, and shown again: the one that stands there keeps its shape, also where it is drawn anew
+    pc.files.set("/home/me/shop/tall.svg", `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300"/>`);
+    pc.say("count", { type: "text", id: "later", at: Date.now(), text: "Fifth\n\n![later](tall.svg)" });
+    await until(async () => await picture("later").locator("img").evaluate((one) => (one as unknown as { naturalWidth: number }).naturalWidth) === 1200);
+    await picture("tall").click();
+    await see(page.getByRole("dialog"));
+    await page.keyboard.press("Escape");
+    await gone(page.getByRole("dialog"));
+    await Bun.sleep(300);
+    deepEqual(await rooms(), [room]);
+  } },
+
   "a diagram, a formula and a drawing are drawn, and nothing in them reaches the page or another server": { async walk({ page, pc, open }) {
     const away: string[] = [], evil = "<img src='https://away.example/a.png' onerror='document.title=1'>";
     page.on("request", (request) => { if (request.url().includes("away.example")) away.push(request.url()); });
@@ -4661,6 +4708,36 @@ export const WAYS: Ways = {
     await until(() => inView(page.getByText("The very last")));
   } },
 
+  "whoever comes down to the end of a chat has seen all of it, and follows it again, also where something is written as they come": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Line ${i}.` }))));
+    await open();
+    await see(page.getByText("Line 59."));
+    const log = page.getByRole("log"), news = page.getByRole("button", { name: "New below" }), below = page.getByRole("button", { name: "To the newest" });
+    const by = async (y: number): Promise<void> => { await log.evaluate((box, y) => new Promise((done) => { box.scrollBy(0, y); requestAnimationFrame(() => requestAnimationFrame(done)); }), y); };
+    await by(-500);
+    await see(below);
+    pc.say("pay", { type: "text", id: "new1", at: Date.now(), text: "News one." });
+    await see(news);
+    // as a wheel comes down: not in one go
+    await by(await leftBelow(log) - 16);
+    await gone(news);
+    await by(16);
+    equal(await leftBelow(log), 0);
+    await by(-500);
+    await see(below);
+    // the last row grows in the very moment in which they come to the end
+    await log.evaluate((box) => {
+      const row = [...box.querySelectorAll<HTMLElement>("[data-id]")].at(-1)!;
+      box.scrollBy(0, box.scrollHeight);
+      row.style.paddingBottom = "300px";
+    });
+    await gone(below);
+    await until(async () => await leftBelow(log) === 0);
+    pc.say("pay", { type: "text", id: "new2", at: Date.now(), text: "News two." });
+    await until(() => inView(page.getByText("News two.")));
+  } },
+
   "a chat comes onto the screen from its end upwards, some rows at a time, and so does what is further up in it": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.chats.set("pay", talk(...Array.from({ length: 150 }, (_, i) => ({ type: i % 5 ? "text" as const : "user" as const, text: `Line ${i}. ${"More words of it. ".repeat(90)}` }))));
@@ -5463,10 +5540,33 @@ export const WAYS: Ways = {
     ok(Math.abs(after - before) <= 2, `${before}, and with the older ones ${after}`);
   } },
 
+  "a chat one comes back to is there in the first frame": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    const tab = (pane: string): Locator => page.locator(`.pane nav a[href$="/pane/${pane}"]`);
+    pc.gone("question:q1");
+    for (const pane of ["pay", "export"]) pc.chats.set(pane, talk({ type: "text", text: `All of ${pane}.` }));
+    await open();
+    await see(page.getByText("All of pay."));
+    await tab("export").click();
+    await see(page.getByText("All of export."));
+    const frames = page.evaluate(() => new Promise<string[]>((done) => {
+      const all: string[] = [], look = (): void => {
+        const text = document.querySelector(".chat .scroller")?.textContent ?? "";
+        all.push(text);
+        if (text.includes("All of pay.")) done(all); else requestAnimationFrame(look);
+      };
+      look();
+    }));
+    await tab("pay").click();
+    deepEqual((await frames).filter((text) => !text.includes("All of ")), []);
+  } },
+
   "where a chat was left holds over a reload, also further up than what comes first": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     // the last word of a person comes at once: nothing but the place asks for what is older
     pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => i === 110 ? { type: "user" as const, text: "Go on." } : { type: "text" as const, text: `Line ${i}.` })));
+    // Safari keeps nothing that is written as somebody goes on to an address they have typed
+    await page.addInitScript(`for (const over of ["pagehide", "visibilitychange"]) addEventListener(over, () => { Storage.prototype.setItem = () => {}; }, true);`);
+    const isNoted = (): Promise<boolean> => page.evaluate<boolean>(`(sessionStorage.getItem("ovis:next-places") ?? "").includes("|pay|")`);
     await open();
     await see(page.getByText("Line 119."));
     // the first of what comes at once, and with that the older ones are read
@@ -5477,6 +5577,7 @@ export const WAYS: Ways = {
     // one on the screen: of those above it WebKit only guesses how high they are
     const line = page.getByText("Line 46.", { exact: true }), at = await rest(line);
     ok(await inView(line));
+    await until(isNoted);
     // and over the next one too, where nobody scrolled meanwhile
     for (let times = 0; times < 2; times += 1) {
       await page.reload();
@@ -5484,7 +5585,7 @@ export const WAYS: Ways = {
     }
     // who went to the end is there again
     await page.getByRole("button", { name: "To the newest" }).tap();
-    await until(() => inView(page.getByText("Line 119.")));
+    await until(async () => await inView(page.getByText("Line 119.")) && !await isNoted());
     await page.reload();
     await see(page.getByText("Line 119."));
     await Bun.sleep(1_000);
@@ -5509,6 +5610,56 @@ export const WAYS: Ways = {
     await line.waitFor({ state: "attached" });
     await until(async () => await page.getByText("Line 35.").count() === 1);
     ok(Math.abs(await rest(line) - at) <= 2);
+  } },
+
+  "a chat that somebody left further up is as they left it when they come back from another tab, and what was said since is new": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    const tab = (pane: string): Locator => page.locator(`.pane nav a[href$="/pane/${pane}"]`), news = page.getByRole("button", { name: "New below" });
+    pc.gone("question:q1");
+    // turns that are one line each, and their answers
+    pc.chats.set("pay", talk(...Array.from({ length: 40 }, (_, i) => [{ type: "user" as const, text: `Ask ${i}.` }, { type: "tool" as const, name: "Bash", summary: `Step ${i}` }, { type: "text" as const, text: `Between ${i}.` }, { type: "text" as const, text: `Answer ${i}. ${"More words of it. ".repeat(i % 7 * 9)}` }]).flat()));
+    pc.chats.set("export", talk({ type: "text", text: "All of export." }));
+    await open();
+    await see(page.getByText("Answer 39."));
+    const line = page.getByText("Answer 12.");
+    // older ones come as one goes up
+    await until(async () => { await page.getByRole("log").evaluate((box) => { box.scrollBy(0, -3_000); }); return await line.count() === 1; });
+    await line.evaluate((line) => line.scrollIntoView({ block: "center" }));
+    const at = await rest(line), asked: string[] = [], fetch = pc.fetch.bind(pc);
+    await gone(news);
+    pc.fetch = (request, path, query, behind) => { if (path === "/v1/panes/pay/chat") asked.push(query.has("after") ? "what came since" : `${query}`); return fetch(request, path, query, behind); };
+    const since = (what: string, many: number): { type: "text"; id: string; at: number; text: string }[] => Array.from({ length: many }, (_, i) => ({ type: "text", id: `${what}${i}`, at: Date.now(), text: `${what} ${i}. ${"More words of it. ".repeat(20)}` }));
+    /** Goes to the other tab, and back once something was said here: where the line stands in every frame, from the first in which there is a chat until these words are. */
+    const back = async (meanwhile: () => void, words: string): Promise<{ gone: number; tops: number[] }> => {
+      pc.delayMs = 0;
+      await tab("export").click();
+      await see(page.getByText("All of export."));
+      meanwhile();
+      pc.delayMs = 300;
+      const seen = page.evaluate((words) => new Promise<{ gone: number; tops: number[] }>((done) => {
+        const all = { gone: 0, tops: new Array<number>() }, look = (): void => {
+          const chat = document.querySelector(".chat .scroller");
+          if (chat && !chat.textContent!.includes("All of export.")) {
+            const line = [...chat.querySelectorAll("p")].find((one) => one.textContent!.startsWith("Answer 12."));
+            if (line) all.tops.push(line.getBoundingClientRect().top); else all.gone += 1;
+            if (chat.textContent!.includes(words)) return void setTimeout(() => done(all), 500);
+          }
+          requestAnimationFrame(look);
+        };
+        look();
+      }), words);
+      await tab("pay").click();
+      return seen;
+    };
+    const isThere = ({ gone, tops }: { gone: number; tops: number[] }): void => { equal(gone, 0); ok(tops.length > 5 && tops.every((top) => Math.abs(top - at) <= 2), `${at}, and then ${[...new Set(tops.map(Math.round))].join(", ")}`); };
+    isThere(await back(() => pc.say("pay", ...since("Since", 60)), "Since 59."));
+    await see(news);
+    deepEqual([...new Set(asked)], ["what came since"]);
+    // somebody took back what was said last, and the PC tells the newest page anew
+    isThere(await back(() => { pc.chats.get("pay")!.splice(-20); pc.say("pay", ...since("Right", 2)); }, "Right 1."));
+    equal(await page.getByText("Since 59.").count(), 0);
+    // also where so much was said after that, that nothing in it was here before
+    await back(() => { pc.chats.get("pay")!.splice(100); pc.say("pay", ...since("Later", 50)); }, "Later 49.");
+    await until(async () => await line.count() === 1 && Math.abs(await rest(line) - at) <= 2);
   } },
 
   "a place further up is found also where the PC is slow, and the window becomes another one meanwhile": { async walk({ page, pc, open }) {
@@ -8820,10 +8971,10 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.getByRole("searchbox").fill("#482");
     await see(page.locator(".workspace a").filter({ hasText: "환불 화면" }));
     equal(await page.locator(".pc").count(), 1);
-    // several are one mark, which tells how many there are and lists them
+    // several are one mark, which tells how many there are, and a press on it lists them
     await open("/next/pane/pay");
     await line.getByRole("button", { name: "2 pull requests, first: Checks are running" }).click();
-    await see(page.getByRole("menuitem", { name: /#479 A retry waits longer each time.*Merged/ }));
+    equal(await page.getByRole("dialog", { name: "2 pull requests, first: Checks are running" }).getByRole("link", { name: "#479 A retry waits longer each time Merged" }).getAttribute("href"), "https://github.com/me/shop/pull/479");
   } },
 
   "back closes the numbers of a PC on a tablet, and they stay closed when it was away": { size: { width: 1024, height: 768 }, async walk({ page, pc, open }) {

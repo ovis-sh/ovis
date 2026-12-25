@@ -54,13 +54,22 @@ async function withSizeScope(tempPrefix: string, run: (scope: SizeScope) => Prom
 }
 
 /**
- * Installs the page clock and pauses it. The pause time is read from the page, plus a margin for the
- * round trip: the installed clock follows the page's real time, which can already be past a time
- * taken here, and pausing at a past time throws (#766).
+ * Pauses an already-installed page clock without racing the page's real time: fixing the clock at
+ * the page's current time first keeps it from advancing across the Playwright round trip, so
+ * pauseAt() never sees a past timestamp even on a loaded runner, and setSystemTime() restores
+ * advancing behaviour for subsequent runFor() calls.
  */
+async function freezeClock(page: Page): Promise<void> {
+  const at = await page.evaluate(() => Date.now());
+  await page.clock.setFixedTime(at);
+  await page.clock.pauseAt(at);
+  await page.clock.setSystemTime(at);
+}
+
+/** Installs the page clock and pauses it at the page's current time. */
 async function pauseClock(page: Page): Promise<void> {
   await page.clock.install();
-  await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 1_000);
+  await freezeClock(page);
 }
 
 async function stopHolder(holder: PtySession): Promise<void> {
@@ -381,7 +390,8 @@ export async function checkBackgroundTabKeepsTerminalSize(browser: Browser, orig
     const desktop = await open({ viewport: { width: 1280, height: 800 } }, { terminalFontFamily: "ovis-test-no-such-font" });
     await attached(desktop);
     const desktopSize = await size();
-    const phone = await open({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    // the phone stays attached throughout the desktop's background checks rather than timing out on its own idle timer
+    const phone = await open({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }, { releasePaneAway: false });
     await attached(phone);
     const deadline = Date.now() + 10_000;
     let phoneSize = desktopSize;
@@ -715,7 +725,7 @@ export async function checkInactiveAttachLifecycle(browser: Browser, origin: str
           // window on, the tab lets go of the pane after 10 s without typing or a click in it, and the key that
           // takes it back reaches the pane, once, through the new attach. Off, nothing changes.
           await attached(page);
-          await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 1_000);
+          await freezeClock(page);
           await page.clock.runFor(6_000);
           const idlePage = page;
           const detaches = async () => (await framesOf(idlePage)).filter((f) => f.dir === "out" && f.type === "detach").length;
