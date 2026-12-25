@@ -158,6 +158,16 @@ it("calls for the end of a long turn and for an error, not for what was there be
   expect(phone).toHaveLength(2);
 });
 
+it("calls while there is time to answer for what is denied by itself, though somebody uses Ovis", async () => {
+  const ovis = await start(pane("working")), phone = await subscribe(ovis, "phone");
+  busy = true;
+  put(pane("blocked"), question({ ends: Date.now() + 120_000 }));
+  await pass(55);
+  expect(phone).toEqual([]);
+  await pass(10);
+  expect(phone).toMatchObject([{ kind: "call", question: "q1" }]);
+});
+
 it("leaves the end of handed over work to the agent that gave it, and calls for it after all where that one tells none", async () => {
   const ovis = await start(pane("working"), pane("working", { id: "left" }), pane("working", { id: "boss" })), phone = await subscribe(ovis, "phone"), every = await subscribe(ovis, "every", { wishes: { questions: true, finished: "long", failed: true, workers: true } });
   await pass(70);

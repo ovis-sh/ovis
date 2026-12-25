@@ -220,6 +220,44 @@ it("shows the screen of a dialog that it cannot read, and types only the key or 
   expect(typed).toEqual([{ key: "down" }, { text: "a big one" }, { key: "enter" }]);
 });
 
+it("keeps a question the same one while a clock in it runs on, and no longer", async () => {
+  const drawn = readFileSync(join(import.meta.dir, "../agents/claude/recordings/2.1.357-approve-ends.ansi"), "utf8"), none = (): never => { throw new Error("Only looks"); };
+  const at = (left: string, words = drawn): string => words.replace("1:56", left), other = drawn.replace("automatically block", "soon block");
+  let screen = drawn, now = 1_000_000;
+  const runtime: Runtime = {
+    kind: "herdr", read: none, open: none, change: none, watched: none, seen: none, history: none, running: none, type: none,
+    state: async () => ({ agent: "claude", status: "blocked", mark: "a.1", since: 1 }), screen: async () => screen,
+  };
+  const questions = new Questions(runtime, new Chats(runtime)), look = async (shows: string, seconds = 1) => { screen = shows; setSystemTime(now += seconds * 1_000); return (await questions.look("a"))!.question!; };
+  try {
+    const first = await look(drawn);
+    expect(first).toMatchObject({ ends: now + 116_000, about: expect.not.stringContaining("automatically") });
+    expect([await look(at("1:55")), await look(at("1:54")), await look(at("0:00"), 114)]).toEqual([first, first, first]);
+    // Claude waits as long as it takes once somebody pressed a key there
+    expect(await look(drawn.replace(/^.*⚠.*\n/m, ""))).toEqual({ ...first, ends: undefined });
+    // in words that nobody knows
+    const unknown = await look(other);
+    expect([unknown.id === first.id, unknown.about!.includes("1:56")]).toEqual([false, true]);
+    expect([await look(at("1:55", other)), await look(at("1:50", other), 5)]).toEqual([unknown, unknown]);
+    const second = await look(at("0:20", other));
+    expect(second.id).not.toBe(unknown.id);
+    expect((await look(at("0:19", other).replace("Delete the two", "Delete the three"))).id).not.toBe(second.id);
+  } finally { setSystemTime(); }
+});
+
+it("takes two requests in a row for two where they differ in a time alone, and nobody tells their command apart", async () => {
+  const drawn = readFileSync(join(import.meta.dir, "../agents/opencode/recordings/2.2.2-permission.ansi"), "utf8"), none = (): never => { throw new Error("Only looks"); };
+  let screen = "";
+  const runtime: Runtime = {
+    kind: "herdr", read: none, open: none, change: none, watched: none, seen: none, history: none, running: none, type: none,
+    state: async () => ({ agent: "opencode", status: "blocked", mark: "a.1", since: 1 }), screen: async () => screen,
+  };
+  const questions = new Questions(runtime, new Chats(runtime)), look = async (command: string) => { screen = drawn.replaceAll("echo one && ls", command); return (await questions.look("a"))!.question!; };
+  const first = await look("rm -10:30:01");
+  expect(first.about).toContain("rm -10:30:01");
+  expect((await look("rm -10:30:02")).id).not.toBe(first.id);
+});
+
 it("tells of a dialog that is there for certain though nobody can read it and herdr calls its agent at rest", async () => {
   const recorded = (name: string): string => readFileSync(join(import.meta.dir, `../agents/claude/recordings/2.1.357-${name}.ansi`), "utf8"), none = (): never => { throw new Error("Only looks"); };
   let screen = recorded("ask-folded-24-rows");

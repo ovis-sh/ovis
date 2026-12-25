@@ -20,8 +20,8 @@ function rangeOf(mem: EngineMemory, terminal: number, selection: number): Screen
   return { start: screenPoint(mem, terminal, selection + s.start), end: screenPoint(mem, terminal, selection + s.end) };
 }
 
-/** The text of a range, soft wraps joined and trailing blanks dropped; "" when either end is outside the kept rows. */
-export function textOf(mem: EngineMemory, terminal: number, range: ScreenRange): string {
+/** The text of a range, soft wraps joined and trailing blanks dropped; "" when either end is outside the kept rows. `VT`: with its styles, row by row, as a program prints it. */
+export function textOf(mem: EngineMemory, terminal: number, range: ScreenRange, as: "PLAIN" | "VT" = "PLAIN"): string {
   const x = mem.x, scratch = mem.scratch;
   const selection = scratch + AT.selection, s = mem.f.GhosttySelection;
   if (!gridRef(mem, terminal, range.start, scratch + AT.refStart) || !gridRef(mem, terminal, range.end, scratch + AT.refEnd)) return "";
@@ -32,8 +32,8 @@ export function textOf(mem: EngineMemory, terminal: number, range: ScreenRange):
   dv.setUint8(selection + s.rectangle, 0);
   const options = scratch + AT.formatOptions, o = mem.f.GhosttyTerminalSelectionFormatOptions;
   dv.setUint32(options + o.size, mem.module.sizes.GhosttyTerminalSelectionFormatOptions, true);
-  dv.setUint32(options + o.emit, mem.e.GhosttyFormatterFormat.PLAIN, true);
-  dv.setUint8(options + o.unwrap, 1);
+  dv.setUint32(options + o.emit, mem.e.GhosttyFormatterFormat[as], true);
+  dv.setUint8(options + o.unwrap, as === "PLAIN" ? 1 : 0);
   dv.setUint8(options + o.trim, 1);
   dv.setUint32(options + o.selection, selection, true);
   const outPtr = scratch + AT.outPtr, outLen = scratch + AT.outLen;

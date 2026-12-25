@@ -119,7 +119,7 @@ function noto(): string {
 export const brought: { terminal?: Readonly<Record<string, string>> } = {};
 
 /** Safari counts a `<style>` only once no style sheet is on its way any more, and a phone's bars would keep the colours from before. */
-export function addColors(css: string): void {
+export function addStyle(css: string): void {
   try {
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(css);
@@ -131,7 +131,7 @@ export function addColors(css: string): void {
 }
 let added: Promise<void> | undefined;
 /** The themes beside Codex. */
-const palettes = (): Promise<void> => added ??= styleIn(palettesAt).then(addColors).catch((error: unknown) => { added = undefined; throw error; });
+const palettes = (): Promise<void> => added ??= styleIn(palettesAt).then(addStyle).catch((error: unknown) => { added = undefined; throw error; });
 /** Both halves of a pair have one name there. */
 const paletteOf = (theme: string): string => theme.replace(/-(?:latte|day)$/, "");
 
