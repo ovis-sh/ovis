@@ -264,7 +264,7 @@ export function isMissing({ request, what, state, entry, settled }: Sent, view: 
   const holds = (said: string): boolean => mine ? ` ${said} `.includes(` ${mine} `) : what.files.some(({ name, path }) => said.includes(words(path ?? name)));
   return place !== null && view.entries.slice(place).every((said) => {
     const other = others.get(nameOf(said));
-    return said.type !== "user" || (other !== undefined && (words(said.text) === other || !holds(words(said.text))));
+    return said.type !== "user" || (what.begun ? !holds(words(said.text)) : other !== undefined && (words(said.text) === other || !holds(words(said.text))));
   });
 }
 

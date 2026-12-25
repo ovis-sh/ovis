@@ -159,7 +159,7 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, outb
     if (wrote) write(begun + GOING, wrote);
     const outcome = await ask(pc.address, change);
     // the words of a message are not lost where nobody can say what became of it
-    if (!("pane" in outcome) && wrote && !written.has(begun)) write(begun, "failed" in outcome ? wrote : { first: wrote.first ?? "" });
+    if (!("pane" in outcome) && wrote && !written.has(begun)) write(begun, "failed" in outcome ? wrote : { first: wrote.first ?? "", began: Boolean(wrote.first?.trim()) });
     if ("pane" in outcome && asks && "folder" in change && change.folder) rememberFolder(pc, change.folder);
     // it was started with that: this is where one sees it, until it is in the record, and gets it back where that could not be
     const told = "start" in change ? change.start?.first : undefined;

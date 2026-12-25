@@ -7,20 +7,20 @@ import type { Receipt } from "../protocol/v1.ts";
 import { createNext } from "./index.ts";
 import type { Runtime } from "./runtime.ts";
 
-const root = mkdtempSync(join(tmpdir(), "ovis-begun-")), claude = agentOf("claude")!, { start } = claude;
+const root = mkdtempSync(join(tmpdir(), "ovis-begun-")), claude = agentOf("claude")!, was = { ...claude };
 // one that is on every PC
 Object.assign(claude, { start: () => ["expr"] });
-afterAll(() => { Object.assign(claude, { start }); rmSync(root, { recursive: true }); });
+afterAll(() => { Object.assign(claude, was); rmSync(root, { recursive: true }); });
 
 /** Starts an agent with `text` where the shell calls itself so, and sends the same message as the page does. */
 async function begin(shell: string, text: string) {
   const typed: string[] = [], folder = mkdtempSync(join(root, "pc-")), none = (): never => { throw new Error("Nothing else is asked for"); };
-  const runtime: Runtime = {
+  const runtime = {
     kind: "herdr", history: none, open: none, watched: none, seen: none, state: async () => ({ agent: null, status: "idle", mark: "1", since: null }),
     read: async () => ({ version: "1", workspaces: [], tabs: [], marks: new Map(), panes: [{ kind: "pane", id: "p", agent: null, status: "idle", given: null, titled: null, terminal: "1", folder: root }] }),
     screen: async () => "$", change: async () => "p", running: async () => ({ folder: root, processes: [{ pid: 2 ** 30, argv: [shell] }], session: null }),
-    type: async (_, input) => { typed.push("command" in input ? input.command! : JSON.stringify(input)); },
-  } as Runtime;
+    type: async (_: string, input: Parameters<Runtime["type"]>[1]) => { typed.push("command" in input ? input.command! : JSON.stringify(input)); },
+  } as unknown as Runtime;
   const next = createNext(runtime, folder), request = crypto.randomUUID();
   const post = async (path: string, body: object) => await (await next.fetch(new Request(`http://pc/v1/${path}`, { method: "POST", body: JSON.stringify(body) })))!.json();
   const made = await post("layout", { do: "new_workspace", folder: root, start: { agent: "claude", first: { request, text } } });

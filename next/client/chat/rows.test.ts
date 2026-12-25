@@ -231,7 +231,7 @@ it("keeps what an agent was started with until its record has it, and calls it m
   expect(what([entry("s", 90, { type: "text", text: "> Fix the lo\n  gin\n\nI look." })], { from: "screen" })).toEqual([false, 1]);
   expect([what([said("a", "Fix the login", 110)]), what([said("a", "What is this?", 110)]), what([said("a", "Much later", 110 + 3_600_000)])]).toEqual([[false, 0], [true, 0], [false, 1]]);
   // a command leaves nothing there
-  expect(what([], {}, { ...first, what: { ...first.what, text: "/init" } } as Sent)).toEqual([false, 1]);
+  expect(what([], {}, { ...first, what: { ...first.what, text: "!ls" } } as Sent)).toEqual([false, 1]);
 });
 
 it("knows from the record that a turn is over which the PC still tells as going on", () => {
