@@ -39,29 +39,39 @@ it("knows a conversation that nobody has begun, also under what is left of anoth
   } finally { rmSync(home, { recursive: true, force: true }); delete process.env["CLAUDE_CONFIG_DIR"]; }
 });
 
-it("stays with a pane's own conversation while words stand in its line that begin like what was said in another one", async () => {
+it("stays with a pane's own conversation while words that begin like what was said in another one stand in its line, and once they are sent", async () => {
   const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-"));
   try {
     mkdirSync(join(home, "projects/-shop"), { recursive: true });
     const path = "/home/sam/shop/.ovis/worktrees/quiet-river/uploads/", write = (name: string, ...said: string[]): void => writeFileSync(join(home, `projects/-shop/${name}.jsonl`), said.map((text, at) => `${JSON.stringify({ type: at % 2 ? "assistant" : "user", uuid: `${at}`, message: { content: [{ type: "text", text }] } })}\n`).join(""));
-    write("own", "Look at the door", "Done.");
-    write("other", `${path}a1.png`, "Done.");
-    let line = "";
+    const own = ["Look at the door", "Done."], other = [`${path}a1.png`, "Done."], sent = `${path}b2.png`;
+    write("own", ...own);
+    write("other", ...other);
+    const wide = (text: string): string => text.match(/.{1,38}/g)?.join("\n  ") ?? "", said = (text: string, at: number): string => `${at % 2 ? "●" : "❯"} ${wide(text)}\n`;
+    let line = "", shows = own;
     const none = (): never => { throw new Error("Only looks"); };
     const chats = new Chats({
       kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, screen: none,
       state: async () => ({ agent: "claude", status: "idle", background: false, mark: "1", since: 1 }),
-      history: async () => `❯ Look at the door\n\n● Done.\n\n${"─".repeat(40)}\n❯ ${line.match(/.{1,38}/g)?.join("\n  ") ?? ""}\n${"─".repeat(40)}\n  ⏵⏵ auto mode on`,
+      history: async () => [...shows.map(said), "─".repeat(40), `❯ ${wide(line)}`, "─".repeat(40), "  ⏵⏵ auto mode on"].join("\n"),
       running: async () => ({ folder: "/shop", processes: [], session: null }),
     });
-    const found: unknown[] = [], look = async (said?: string): Promise<void> => { const { chat } = await chats.find("p", said); found.push([/[a-z]+(?=\.jsonl$)/.exec(chat?.record ?? "")?.[0], chat?.sure]); };
-    await look();
-    // sent from here, and typed by a person, who has no more than the beginning yet
-    line = `${path}b2.png`;
-    await look(line);
+    const look = async (): Promise<unknown[]> => { const { chat } = await chats.find("p"); return [/[a-z]+(?=\.jsonl$)/.exec(chat?.record ?? "")?.[0], chat?.sure]; };
+    expect(await look()).toEqual(["own", true]);
+    // typed by a person, who has no more than the beginning yet, and from here
     line = path;
-    await look();
-    expect(found).toEqual(Array.from({ length: 3 }, () => ["own", true]));
+    expect(await look()).toEqual(["own", true]);
+    line = sent;
+    chats.typed.set("p", sent);
+    expect(await look()).toEqual(["own", true]);
+    // sent: it is on the screen, and then in the record
+    [line, shows] = ["", [...own, sent]];
+    expect([await look(), chats.typed.size]).toEqual([["own", true], 1]);
+    write("own", ...own, sent);
+    expect([await look(), chats.typed.size]).toEqual([["own", true], 0]);
+    // and who goes to the other one is there
+    shows = other;
+    expect(await look()).toEqual(["other", true]);
   } finally { rmSync(home, { recursive: true, force: true }); delete process.env["CLAUDE_CONFIG_DIR"]; }
 });
 

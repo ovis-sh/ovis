@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { belongs, holds, without } from "./belongs.ts";
+import { belongs, holds, unheard, without } from "./belongs.ts";
 
 const login = ["Fix the login", "npm test -- login", "**The login** works again, see [the test](login.test.ts)."];
 const invoice = ["Write the invoice", "npm test -- login", "The invoice is in out/invoice.pdf."];
@@ -50,13 +50,17 @@ it("takes what stands in the line for messages for no evidence, however much of 
     expect(rows(without(screen(...line), typed))).toEqual(rows(screen()));
     for (const just of [true, false]) expect(belongs(without(screen(...line), typed), [other, own], 1, just).at).toBe(1);
   }
-  // once it is sent it is on the screen before it is in its own record. Somebody who went to the other one sees that
-  const sent = shown(said, "⏺ Done.", end, `❯ ${PLEASE} receipts`, "✻ Working…"), went = shown(`❯ ${other[0]!}`, "⏺ Done.", end);
-  expect([belongs(sent, [other, own], 1, true), belongs(sent, [other, [...own, `${PLEASE} receipts`]], 1, true)]).toEqual([{ at: 1, ahead: true, thin: true }, { at: 1, ahead: false, thin: false }]);
-  expect(belongs(went, [other, own], 1, true).at).toBe(0);
+  // before it stands what an editor has selected
+  expect(rows(without(screen(`❯ [⧉ 3 lines selected] ${own[0]}`), own[0]!))).toEqual(rows(screen()));
   // the lowest of several, and nothing where it is not there or there is nothing
   expect(rows(without(screen(said), own[0]!))).toEqual(rows(screen()));
+  // the same twice is cut out once
+  expect(rows(without(shown("● Shall I put it live now, yes or", "  no?", "❯ no"), "no", "No"))).toEqual(["● Shall I put it live now, yes or", "  no?"]);
   for (const [line, words] of [["❯ [Pasted text #1 +30 lines]", typed], ["❯", ""], ["❯ on", "Go on and on"]] as const) expect(without(screen(line), words)).toBe(screen(line));
+});
+
+it("takes what was said for unheard until the record has all of it", () => {
+  expect([unheard("Fix  it\n\nand that", ["Fix it."]), unheard("Fix  it\n\nand that", ["And so on", "Fix it", "and that"]), unheard("Fix it"), unheard("")]).toEqual(["Fix  it\n\nand that", "", "Fix it", ""]);
 });
 
 it("tells two agents that gave the same long answer apart by what was said before it, and by what is known, or likelier, where nothing else is there", () => {

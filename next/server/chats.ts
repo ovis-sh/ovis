@@ -4,7 +4,7 @@ import { agentOf } from "../agents/index.ts";
 import { typedByCore } from "../agents/jsonl.ts";
 import type { GoesOn } from "../agents/work.ts";
 import { type Chat, type Detail, type Entry, type Finds, isWord, limitIn, type Runs, type Task, type Work } from "../protocol/v1.ts";
-import { belongs, holds, without } from "./belongs.ts";
+import { belongs, holds, unheard, without } from "./belongs.ts";
 import { besideFiles } from "./names.ts";
 import type { Running, Runtime } from "./runtime.ts";
 import { search } from "./search.ts";
@@ -49,10 +49,12 @@ export class Chats {
   /** By pane, when its agent is told to go on, and after which entry. */
   later: ReadonlyMap<string, { conversation: string; entry: string; at: number }> = new Map();
 
+  /** By pane, what was typed into its line from here last, until its record has it: it is on the screen before that. */
+  readonly typed = new Map<string, string>();
+
   constructor(private readonly runtime: Runtime) {}
 
-  /** `said`: words of ours that stand in the pane's line for messages now. */
-  async find(pane: string, said = ""): Promise<Found> {
+  async find(pane: string): Promise<Found> {
     const at = Date.now();
     const [state, running, terminal] = await Promise.all([this.runtime.state(pane), this.runtime.running(pane), this.runtime.history(pane, LINES)]);
     const agent = state && agentOf(state.agent), records = agent?.records;
@@ -75,8 +77,9 @@ export class Chats {
     }
     const lines = await Promise.all(paths.map(async (path) => [...await this.#linesOf(records, path), ...this.writes.get(path)?.split("\n") ?? []]));
     // where nobody has said anything since it started, what stands further up is of another conversation
-    const since = agent.unsaid?.(terminal) ?? null;
-    const { at: shown, ahead, thin } = belongs(without(without(since ?? terminal, said), agent.written?.(terminal) ?? ""), lines, paths.indexOf(known!), just, said, Boolean(running.session && paths[0]?.includes(running.session)));
+    const since = agent.unsaid?.(terminal) ?? null, said = unheard(this.typed.get(pane) ?? "", lines[paths.indexOf(known!)]);
+    if (!said) this.typed.delete(pane);
+    const { at: shown, ahead, thin } = belongs(without(since ?? terminal, agent.written?.(terminal) ?? "", said), lines, paths.indexOf(known!), just, said, Boolean(running.session && paths[0]?.includes(running.session)));
     // a long answer fills the terminal before it is in the record, and a dialog may cover all of it: within one turn it stays the same.
     // One that another pane is in is not believed at once: that agent has written the same, unless it wants ours, as we did its own before: then each was taken for the other
     const stays = busy && agent?.staysAtWork === true, sameStatus = stays && status !== "unknown" && last?.mark === mark, moves = known !== undefined && shown >= 0 && paths[shown] !== known;

@@ -19,19 +19,29 @@ const LONG = 12, HEAD = 40;
 const LOW = 8;
 
 /**
- * The terminal without the rows that show `typed`, what stands in the line for messages. That is no evidence, whoever typed it: it is
- * the lowest there is, and any conversation may have words that begin like it. Of a long one only the end may be in sight.
+ * The terminal without the rows that show what was `typed`: what stands in the line for messages, or was sent just now. That is no
+ * evidence, whoever typed it: it is the lowest there is, and any conversation may have words that begin like it. Of a long one only
+ * the end may be in sight, and before it may stand what an editor has selected.
  */
-export function without(terminal: string, typed: string): string {
-  const rows = terminal.split("\n"), all = rows.map(bare), own = bare(typed);
-  let most = 0, begin = 0, end = 0;
-  for (let to = rows.length; to > 0; to--) {
-    let from = to, much = 0;
-    while (from > 0 && own.endsWith(all[from - 1]! + own.slice(own.length - much))) much += all[--from]!.length;
-    if (much > most) [most, begin, end] = [much, from, to];
+export function without(terminal: string, ...typed: readonly string[]): string {
+  let rows = terminal.split("\n");
+  for (const own of new Set(typed.map(bare))) {
+    const all = rows.map(bare);
+    let most = 0, begin = 0, end = 0;
+    for (let to = rows.length; to > 0; to--) {
+      let from = to, left = own;
+      while (from > 0 && left.endsWith(all[from - 1]!)) left = left.slice(0, left.length - all[--from]!.length);
+      if (from > 0 && left.length >= LONG && all[from - 1]!.endsWith(left)) [from, left] = [from - 1, ""];
+      if (own.length - left.length > most) [most, begin, end] = [own.length - left.length, from, to];
+    }
+    if (most >= Math.min(own.length, LONG)) rows = rows.toSpliced(begin, end - begin);
   }
-  if (most >= Math.min(own.length, LONG)) rows.splice(begin, end - begin);
   return rows.join("\n");
+}
+/** What was `said`, until all its lines are in the record; then nothing. */
+export function unheard(said: string, record: readonly string[] = []): string {
+  const has = new Set(["", ...record.map(bare)]);
+  return said.split("\n").every((line) => has.has(bare(line))) ? "" : said;
 }
 
 interface Fits { at: number; ahead: boolean; thin: boolean }
@@ -62,8 +72,8 @@ export function belongs(...[terminal, records, known = -1, just = false, said = 
  * lines decide: those of a conversation that was left stand further up, and one line alone may be anybody's. Where lines
  * of two records begin alike, a place is only that one's which goes on there as the terminal does. `known` is the one
  * that agreed last, `just` when that was only a moment ago. `ahead`: it is `known`, though a fork of it has more of what is
- * there. `thin`: so little speaks for it that the program itself knows better, where it tells. `said` stands in the line for
- * messages and is no evidence: any conversation may have had the same words. `named`: herdr names the first of
+ * there. `thin`: so little speaks for it that the program itself knows better, where it tells. `said` was typed
+ * just now and is no evidence: any conversation may have had the same words. `named`: herdr names the first of
  * them. That is no word against the known one, as Codex names another only once something is said in it, and a fork never.
  */
 function fits(terminal: string, records: readonly (readonly string[])[], known = -1, just = false, said = "", named = false): Fits {
@@ -96,11 +106,10 @@ function fits(terminal: string, records: readonly (readonly string[])[], known =
   const found = records.map((lines, index) => {
     const all = lines.map(bare).filter(Boolean).reverse(), newest = [...new Set(all)].slice(0, NEWEST).filter((line) => !unsent.includes(line)), stand = newest.map(place), places = new Map<number, number>();
     // other lines may end like it, so that counts only for the likely one, and only where all that came later is there
-    const above = index === likely ? stand.findIndex(([at]) => at < 0) : -1, begun = new Set<number>();
+    const above = index === likely ? stand.findIndex(([at]) => at < 0) : -1;
     if (above >= 0) stand[above] = rest(newest[above]!);
-    for (const [nth, [at, much]] of stand.entries()) {
+    for (const [at, much] of stand) {
       if (at < 0) continue;
-      if (much < newest[nth]!.length) begun.add(at);
       places.set(at, Math.max(much, places.get(at) ?? 0));
       top.set(at, Math.max(much, top.get(at) ?? 0));
     }
@@ -111,7 +120,7 @@ function fits(terminal: string, records: readonly (readonly string[])[], known =
     // they stand there counts: they leave no room for the others
     const there = new Set([...unsent, ...newest.filter((_, at) => stand[at]![0] >= 0)]), end = index === likely ? all.slice(0, [...all, ""].findIndex((line) => !line || !there.has(line))) : [];
     const more = end.length === 0 ? 0 : newest.reduce((sum, line) => sum + Math.max(1, Math.min(times(end, line), line.length < LONG ? times(rows, line) : text.split(line).length - 1)) - 1, 0);
-    return { all: newest.length, fit, more, places, begun, ends: stand[0] !== undefined && stand[0][0] >= 0, last: newest[0]?.length ?? 0 };
+    return { all: newest.length, fit, more, places, ends: stand[0] !== undefined && stand[0][0] >= 0, last: newest[0]?.length ?? 0 };
   });
   const lowest = [...top.keys()].sort((a, b) => b - a).slice(0, LOWEST), alone = found.filter(({ places }) => places.has(lowest[0]!)).length === 1;
   /** Where the newest lines are the same, as of two agents that gave the same long answer: in how many places they stand with those before them. */
@@ -136,12 +145,7 @@ function fits(terminal: string, records: readonly (readonly string[])[], known =
   const told = (at: number, ahead = false) => ({ at, ahead, thin: at >= 0 && found[at]!.places.size * 3 < found[at]!.all });
   // what was said just now is on the screen before it is in the pane's own record. One that began as that did, a fork say,
   // may have the same words ("go on") and be ahead by them: the pane is in that one only if its newest line is there too
-  if (best === known || !just || !agrees) return told(best);
-  /** Where one of the two has more of what is there than the other. */
-  const beats = (one: number, other: number): number[] => [...found[one]!.places].flatMap(([at, much]) => much > (found[other]!.places.get(at) ?? 0) ? [at] : []), leads = beats(best, known);
-  // nor in one of which there is nothing more than words that begin like one of its own
-  if (leads.length === 1 && found[best]!.begun.has(leads[0]!) && beats(known, best).length > 0) return { at: known, ahead: true, thin: true };
-  if (found[best]!.ends) return told(best);
+  if (best === known || !just || !agrees || found[best]!.ends) return told(best);
   const shown = [...found[best]!.places.keys()], shared = shown.filter((at) => found[known]!.places.has(at)).length;
   return shared * 2 >= shown.length ? { at: known, ahead: shared < shown.length, thin: true } : told(best);
 }
