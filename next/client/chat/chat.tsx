@@ -19,6 +19,7 @@ import type { ChatReader } from "./reader.ts";
 import type { Place, Revealed } from "./search.tsx";
 import { aboveOf, begunAt, found, GONE_MS, isAbove, isAside, isEnd, isMissing, isPersons, isUnwritten, lastTold, MANY, type Row, rowsOf, shown, spent } from "./rows.ts";
 import { usePassage } from "./comments.ts";
+import { putsKeyboardAway } from "./reads.ts";
 import { useReading } from "./scroll.ts";
 import { useSteps } from "./steps.ts";
 
@@ -156,6 +157,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   }, [before, view?.before, apart?.end, connected, failed, heard, reading, lacks, isShort, isWhole, atEnd, seeks, reader, read, readOlder, readBetween]);
   /** What somebody found in it: only the part around it is read. */
   const [searching, setSearching] = useState(false), [marked, setMarked] = useState<string | null>(null), search = useSearch(searching), left = useRef<Element | null>(null);
+  useEffect(() => putsKeyboardAway(scroller.current!), []);
   const find = useCallback((): void => { left.current = document.activeElement; setSearching(true); }, []);
   useKey("find", offer && front ? find : undefined);
   useEffect(() => {

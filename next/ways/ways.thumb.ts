@@ -325,4 +325,30 @@ export const THUMB_WAYS: Ways = {
     await gone(sheet);
   } },
 
+  "a finger that reads back in a chat, or taps on it, puts the phone's keyboard away, and what was written stays": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.another("pay", Array.from({ length: 40 }, (_, i) => ({ id: `e${i}`, at: Date.now(), type: "text" as const, text: `Before ${i}.` })));
+    await open("/next/pane/pay/chat");
+    const box = page.getByRole("combobox"), log = page.getByRole("log"), size = page.viewportSize()!, writes = (): Promise<boolean> => box.evaluate((box) => box === document.activeElement), at = async (): Promise<At> => [120, (await log.boundingBox())!.y + 60];
+    await see(log.getByText("Before 39."));
+    await tap(box);
+    await page.keyboard.type("half");
+    // there is no keyboard of the phone's: somebody writes with one of their own
+    await stroke(page, await at(), 0, 110);
+    ok(await writes());
+    for (const does of [async () => stroke(page, await at(), 0, 110), async () => log.getByText(/^Before \d+\.$/).last().click({ force: true })]) {
+      await tap(box);
+      await page.setViewportSize({ ...size, height: size.height - 320 });
+      await until(async () => (await box.boundingBox())!.y < size.height - 320);
+      // on is no way back
+      await stroke(page, [120, (await log.boundingBox())!.y + 120], 0, -60);
+      ok(await writes());
+      await does();
+      await until(async () => !await writes());
+      equal(await box.inputValue(), "half");
+      await page.setViewportSize(size);
+      await until(async () => (await box.boundingBox())!.y > size.height - 320);
+    }
+  } },
+
 };
