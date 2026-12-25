@@ -2622,6 +2622,20 @@ export const WAYS: Ways = {
     await stop.tap();
     await until(() => pc.typed.length > 1);
     deepEqual(pc.typed, ["pay gets continue", "pay stops"]);
+    // sending with Enter after an earlier tap on Send does not hold back the next Stop
+    pc.typed.length = 0;
+    pc.change("pay", { status: "idle" });
+    await box(page).fill("첫째");
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    await until(() => pc.typed.length === 1);
+    await box(page).fill("둘째");
+    await box(page).press("Control+Enter");
+    await until(() => pc.typed.length === 2);
+    pc.change("pay", { status: "working" });
+    await see(stop);
+    await stop.tap();
+    await until(() => pc.typed.length === 3);
+    deepEqual(pc.typed, ["pay gets 첫째", "pay gets 둘째", "pay stops"]);
   } },
 
   "a file is found behind @ by a few letters, anywhere in a message": { async walk({ page, pc, open }) {
@@ -7701,6 +7715,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // what was begun does not wait any more
     await page.getByRole("button", { name: "Start", exact: true }).tap();
     await until(() => pc.typed.at(-1)?.includes('"refunds"') === true);
+    await until(() => new URL(page.url()).pathname.startsWith("/next/pane/"));
     await open("/next/new");
     await see(name);
     equal(await name.inputValue(), "");
@@ -7818,16 +7833,48 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.refuses = null;
     await open("/next/new");
     deepEqual([await name.inputValue(), await first.inputValue()], ["footer", "And the footer"]);
-    await name.fill("");
-    // a phone throws the page away while the PC starts it: nobody knows what came of it, and the words are there
+    // a phone throws the page away while the PC starts it: nobody knows what came of it, and the folder and words stay without the name
+    const folder = page.getByRole("textbox", { name: "Folder", exact: true });
+    await folder.fill("/home/me/notes");
     await first.fill("And the logout");
     pc.delayMs = 3_000;
     await start.tap();
     await see(page.getByText("Starting…"));
+    const withFirst = await page.evaluate<string>("sessionStorage.getItem('ovis:next-new-work') ?? ''");
+    ok(withFirst.includes("going:") && withFirst.includes("/home/me/notes") && withFirst.includes("And the logout") && !withFirst.includes("footer"), withFirst);
     pc.delayMs = 0;
     await open("/next/new");
     await see(page.getByText(/It may have started all the same/));
-    equal(await first.inputValue(), "And the logout");
+    deepEqual([await folder.inputValue(), await name.inputValue(), await first.inputValue()], ["/home/me/notes", "", "And the logout"]);
+    // also where the page died before the request could reject, leaving the going entry in storage
+    await page.evaluate((kept) => { sessionStorage.setItem("ovis:next-new-work", kept); }, withFirst);
+    await open("/next/new");
+    await see(page.getByText(/It may have started all the same/));
+    deepEqual([await folder.inputValue(), await name.inputValue(), await first.inputValue()], ["/home/me/notes", "", "And the logout"]);
+    equal((await page.evaluate<string>("sessionStorage.getItem('ovis:next-new-work') ?? ''")).includes("going:"), false);
+    // without a first message, a changed folder still stays with the warning while the name does not leak
+    await first.fill("");
+    await name.fill("Diary");
+    pc.delayMs = 3_000;
+    await start.tap();
+    await see(page.getByText("Starting…"));
+    const onlyFolder = await page.evaluate<string>("sessionStorage.getItem('ovis:next-new-work') ?? ''");
+    ok(onlyFolder.includes("going:") && onlyFolder.includes("/home/me/notes") && !onlyFolder.includes("Diary"), onlyFolder);
+    pc.delayMs = 0;
+    await open("/next/new");
+    await see(page.getByText(/It may have started all the same/));
+    deepEqual([await folder.inputValue(), await name.inputValue()], ["/home/me/notes", ""]);
+    await page.evaluate((kept) => { sessionStorage.setItem("ovis:next-new-work", kept); }, onlyFolder);
+    await open("/next/new");
+    await see(page.getByText(/It may have started all the same/));
+    deepEqual([await folder.inputValue(), await name.inputValue()], ["/home/me/notes", ""]);
+    equal((await page.evaluate<string>("sessionStorage.getItem('ovis:next-new-work') ?? ''")).includes("going:"), false);
+    // and starting then runs in the restored folder without the old name
+    await start.tap();
+    await until(() => (pc.layouts.at(-1) as { folder?: string; name?: string } | undefined)?.folder === "/home/me/notes");
+    equal((pc.layouts.at(-1) as { name?: string }).name, undefined);
+    await see(page.getByRole("heading", { name: "Claude Code" }));
+    await open("/next/new");
     // a plain terminal hears nothing
     await page.getByRole("button", { name: "Terminal only" }).tap();
     equal(await first.count() + await model.count(), 0);
@@ -7855,7 +7902,10 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   } },
 
   "an agent starts as the settings of today's client say, unless somebody chooses otherwise this once": { async walk({ page, pc, open }) {
-    const folder = "/home/me/notes", begins = async (more: object) => { await until(() => pc.typed.at(-1) === JSON.stringify({ do: "new_workspace", folder, ...more })); };
+    const folder = "/home/me/notes", begins = async (more: object) => {
+      await until(() => pc.typed.at(-1) === JSON.stringify({ do: "new_workspace", folder, ...more }));
+      await until(() => new URL(page.url()).pathname.startsWith("/next/pane/"));
+    };
     await page.addInitScript(`localStorage.setItem("ovis:settings", '{"claudeLaunchMode":"bypassPermissions","claudeLaunchModel":"opus[1m]","claudeLaunchEffort":"high","codexLaunchMode":"fullAccess"}'); localStorage.setItem("ovis:recent-directories:local", '["${folder}","${folder}/","/tmp/once"]')`);
     await open("/next/new");
     await page.getByRole("button", { name: "notes", exact: true }).tap();
@@ -7875,6 +7925,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
     // nothing goes along that this PC does not know of it
     await open("/next/new");
+    equal(await page.getByText(/It may have started all the same/).count(), 0);
     await page.getByRole("button", { name: "notes", exact: true }).tap();
     await page.getByRole("button", { name: "Codex" }).tap();
     equal(await may.count(), 0);
@@ -8036,6 +8087,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
     // what this phone kept holds until the PC answers, whatever that said the last time; then its word does
     const keeps = (theme: string) => page.evaluate(`localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings")), theme: "${theme}" }))`);
+    await written(page);
     pc.off = true;
     for (const does of [() => keeps("dark"), () => looks("ko", "dark", "tokyo-night")]) {
       await page.reload();
@@ -8940,6 +8992,29 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.put({ ...pc.entities.get("pc") as Pc, run: "fourth" });
     await until(async () => (await kept() as { text: string }[]).some(({ text }) => text === "a long paste"));
     await gone(page.getByText("pasted-text.txt"));
+    // switching from herdr to herdr-core and back to the same running herdr clears retired runs so words written in between leave their panes
+    pc.put({ ...pc.entities.get("pc") as Pc, runtime: "herdr-core", run: "core-1" });
+    await until(() => page.evaluate<boolean>("localStorage['ovis:pane-lifetime:local'] === 'core-1'"));
+    await box(page).fill("written on core");
+    equal(await page.evaluate("localStorage['ovis:composer-draft:export']"), "written on core");
+    pc.put({ ...pc.entities.get("pc") as Pc, runtime: "herdr", run: "fourth" });
+    await until(async () => (await kept() as { text: string }[]).some(({ text }) => text === "written on core"));
+    equal(await box(page).inputValue(), "");
+    deepEqual(await page.evaluate("['ovis:pane-lifetime:local', 'ovis:pane-lifetimes-retired:local', 'ovis:composer-draft:export'].map((key) => localStorage[key] ?? null)"), ["fourth", '["core-1"]', null]);
+    // also where the switch back happened while this page was closed
+    pc.put({ ...pc.entities.get("pc") as Pc, runtime: "herdr-core", run: "core-2" });
+    await until(() => page.evaluate<boolean>("localStorage['ovis:pane-lifetime:local'] === 'core-2'"));
+    await box(page).fill("written on core while away");
+    await page.evaluate(() => { window.dispatchEvent(new Event("pagehide")); });
+    await until(() => page.evaluate<boolean>(`new Promise((done) => { const asked = indexedDB.open("ovis-next"); asked.onsuccess = () => { const got = asked.result.transaction("kept").objectStore("kept").get("pc:"); got.onsuccess = () => { asked.result.close(); done(JSON.stringify(got.result).includes('"core-2"')); }; }; })`));
+    pc.off = true;
+    pc.cut();
+    pc.put({ ...pc.entities.get("pc") as Pc, runtime: "herdr", run: "fourth" });
+    pc.off = false;
+    await page.reload();
+    await until(async () => (await kept() as { text: string }[]).some(({ text }) => text === "written on core while away"));
+    equal(await box(page).inputValue(), "");
+    deepEqual(await page.evaluate("['ovis:pane-lifetime:local', 'ovis:pane-lifetimes-retired:local', 'ovis:composer-draft:export'].map((key) => localStorage[key] ?? null)"), ["fourth", '["core-2"]', null]);
   } },
 
   "with one PC as well, the title and the icon of the app say how many agents need somebody: that ask, or whose turn failed": { async walk({ page, pc, open }) {
@@ -9923,6 +9998,64 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const most = asked() + 1;
     for (let i = 0; i < 4; i++) await passes();
     ok(asked() <= most, `${asked()} of ${most}`);
+  } },
+
+  "the worker keeps the page only once its fonts have come": { async walk({ page, open }) {
+    await page.addInitScript(() => {
+      const kept: unknown[] = [];
+      Object.assign(globalThis, { kept });
+      const one = { scope: "", active: { postMessage: (message: unknown) => { kept.push(message); } }, update: () => Promise.resolve() };
+      for (const name of ["getRegistration", "register"]) Object.defineProperty(navigator.serviceWorker, name, { value: () => Promise.resolve(one) });
+    });
+    let release!: () => void, fontsAsked = 0;
+    const hold = new Promise<void>((resolve) => { release = resolve; });
+    await page.route(/\/next\/assets\/.*\.woff2$/, async (route) => {
+      fontsAsked += 1;
+      await hold;
+      await route.continue();
+    });
+    await open("/next/pane/pay");
+    await see(page.getByText("결제 중복 막기"));
+    await until(() => fontsAsked > 0);
+    await page.waitForTimeout(300);
+    deepEqual(await page.evaluate("kept"), []);
+    release();
+    await until(async () => (await page.evaluate<unknown[]>("kept")).length === 1);
+    deepEqual(await page.evaluate("kept"), [{ keep: "/next/" }]);
+  } },
+
+  "the worker still keeps the page when the fonts sheet hangs": { async walk({ page, open }) {
+    await page.addInitScript(() => {
+      const kept: unknown[] = [];
+      Object.assign(globalThis, { kept });
+      const one = { scope: "", active: { postMessage: (message: unknown) => { kept.push(message); } }, update: () => Promise.resolve() };
+      for (const name of ["getRegistration", "register"]) Object.defineProperty(navigator.serviceWorker, name, { value: () => Promise.resolve(one) });
+    });
+    await page.clock.install();
+    // a hanging font sheet does not stop the worker from keeping the page after 10 s
+    let sheetAsked = 0;
+    await page.route(/\/next\/assets\/font-.*\.css$/, async () => { sheetAsked += 1; await new Promise(() => {}); });
+    await open("/next/pane/pay");
+    await see(page.getByText("결제 중복 막기"));
+    await until(() => sheetAsked > 0);
+    deepEqual(await page.evaluate("kept"), []);
+    await page.clock.fastForward(10_500);
+    await until(async () => (await page.evaluate<unknown[]>("kept")).length === 1);
+    deepEqual(await page.evaluate("kept"), [{ keep: "/next/" }]);
+  } },
+
+  "where the browser refuses the service worker, the page asks only once": { async walk({ page, pc, open }) {
+    await page.addInitScript(() => {
+      const registered: number[] = [];
+      Object.assign(globalThis, { registered });
+      Object.defineProperty(navigator.serviceWorker, "register", { value: () => { registered.push(Date.now()); return Promise.reject(new DOMException("ServiceWorker refused", "SecurityError")); } });
+    });
+    await page.clock.install();
+    await open("/next/pane/pay");
+    await see(page.getByText("결제 중복 막기"));
+    for (let i = 0; i < 7; i++) { await page.clock.fastForward(5_000); await Bun.sleep(50); }
+    equal(await page.evaluate<number>("registered.length"), 1);
+    equal(pc.parts.filter((part) => part === "page").length, 1);
   } },
 
   "terminals that stopped all at once are told of for a day, and that they would with the last login, each until it is put away": { async walk({ page, pc, pcs, open }) {
