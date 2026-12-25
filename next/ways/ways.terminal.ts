@@ -1476,15 +1476,20 @@ export const TERMINAL_WAYS: Ways = {
     const part = page.getByRole("region", { name: "결제 중복 막기", exact: true }), box = part.getByRole("combobox"), asked = page.getByRole("alertdialog");
     await box.fill("not sent yet");
     await part.getByRole("button", { name: "Close pane" }).click();
-    await see(asked.getByText("What you wrote there and did not send goes with it."));
+    await see(asked.getByText("A message or a file there is not sent yet"));
     await asked.getByRole("button", { name: "Cancel" }).click();
     await gone(asked);
     equal(await box.inputValue(), "not sent yet");
+    // the same from another tab, where that box is not to be seen
+    await page.locator("[data-tab='retry-tab']").getByRole("link").first().click();
+    await page.waitForURL("**/next/pane/retry");
     await page.locator("[data-tab='pay-tab']").getByRole("button", { name: /^Close/ }).click();
-    await see(asked.getByText("What you wrote there and did not send goes with it."));
+    await see(asked.getByText("A message or a file there is not sent yet"));
     await asked.getByRole("button", { name: "Cancel" }).click();
     await gone(asked);
     deepEqual(pc.layouts, []);
+    await page.locator("[data-tab='pay-tab']").getByRole("link").first().click();
+    await see(box);
     // nothing written, nothing asked
     await box.fill("");
     await part.getByRole("button", { name: "Close pane" }).click();

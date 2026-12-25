@@ -201,7 +201,7 @@ export function PaneScreen(props: ScreenProps) {
           {more}
         </div>
       </header>
-      {closing !== null && close && pc && workspace && <close.CloseWorkspace key={home} {...{ pc, workspace }} onClose={() => setClosing(null)} />}
+      {closing !== null && close && pc && workspace && <close.CloseWorkspace key={home} {...{ pc, workspace, layout }} onClose={() => setClosing(null)} />}
       {menu && pc && pane && workspace && <menu.PaneMenu key={`menu ${home}`} {...{ pc, workspace, layout, offered }} shown={pane} />}
       {steps && !covered && pc && pane && workspace && <steps.Steps {...{ pcs, pc, workspace, pane, layout }} />}
       <Restarted pcs={pcs} />

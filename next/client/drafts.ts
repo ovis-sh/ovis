@@ -130,9 +130,13 @@ export class Drafts {
   left(address: string): boolean { return this.#left.has(address); }
   readLeft(address: string): void { this.#left.delete(address); this.#tell(); }
 
-  /** Whether something is written for `pane` that nobody has sent: a message, an answer, a line for its terminal, or what was noted on a passage. */
+  /** Whether something is written for `pane` that nobody has sent: a message with its files, an answer, a line for its terminal, or what is said on a passage, saved or half written. */
   holds(pane: string): boolean {
-    return ["", LINE, "|card"].some((what) => { const { text, files } = this.of(pane + what); return text.trim() !== "" || files.length > 0; }) || (recall(`ovis:reply-comments:${oldPane(pane)}`) ?? "[]") !== "[]";
+    if (["", LINE, "|card"].some((what) => { const { text, files } = this.of(pane + what); return text.trim() !== "" || files.length > 0; })) return true;
+    // as chat/comments.ts and chat/passage.tsx keep them. The old client may be sending them just now
+    const said = `ovis:reply-comments:${oldPane(pane)}`;
+    if ((recall(said) ?? "[]") !== "[]" && !isTaken(placeOf(pane))) return true;
+    try { return Object.keys(sessionStorage).some((key) => key.startsWith(`ovis:reply-comment-draft:${said}\n`)); } catch { return false; }
   }
 
   of(pane: string): Draft {

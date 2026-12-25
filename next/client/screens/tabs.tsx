@@ -41,6 +41,8 @@ export interface Layout {
   place(tab: string, before: string | null): void;
   /** Closes a tab, or one pane of it. Asked first where an agent ends with it, or the workspace. */
   close(tab: Tab, pane?: string): void;
+  /** What is to be said before these panes are closed, where something for them is not sent. */
+  unsent(panes: readonly string[]): string | false;
   /** The tab or the pane whose name is written now, by its key. */
   naming: string | null;
   name(key: string | null): void;
@@ -90,6 +92,7 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
   };
   const say = (outcome: Outcome): void => { if ("unsure" in outcome) setFailed(t.maybeDone); else if ("failed" in outcome) setFailed(`${t.notDone} ${outcome.failed}`); };
   const looks = (pc?.entities.get("pc") as Pc | undefined)?.looks === true;
+  const unsent = (panes: readonly string[]): string | false => panes.some((id) => drafts.holds(`${pc?.address}|${id}`)) && t.unsent;
   /** What closing it does as things are now. null: there is no such tab any more. `text`: what is to be asked first. */
   const closing = (id: string, pane?: string) => {
     const isGoing = (id: string): boolean => going.includes(`${pc?.address}|${id}`);
@@ -102,7 +105,7 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
       : are("unknown") || (agents.length > 0 && !looks) ? t.cuts.unknown : null;
     const beside = whole ? tabs[at + 1] ?? tabs[at - 1] : tab;
     return {
-      tab, last, told: asks !== null, ending, title: t.closeWhat((whole ? tab.name : null) ?? paneOf(pc, ending[0]!)?.title ?? ""), text: [last && t.closesWorkspace(workspace.name), asks, ending.some((id) => drafts.holds(`${pc.address}|${id}`)) && t.unsent].filter(Boolean).join(" ") || null,
+      tab, last, told: asks !== null, ending, title: t.closeWhat((whole ? tab.name : null) ?? paneOf(pc, ending[0]!)?.title ?? ""), text: [last && t.closesWorkspace(workspace.name), asks, unsent(ending)].filter(Boolean).join(" ") || null,
       next: beside && lastOf(pc.address, panesIn(beside.shape).filter((id) => !ending.includes(id) && !isGoing(id))), // one beside it that is on its way out may stay after all, if the PC sees that something goes on there
       what: (pane === undefined || panesIn(tab.shape).length === 1 ? { do: "close_tab", tab: id } : { do: "close", pane }) satisfies Change,
     };
@@ -140,7 +143,7 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
     setFailed(null);
     void place(pc!.address, orderOf(pc!, workspace!), tabsOf(pc!, workspace!), tab, before).then((outcome) => { if (outcome) say(outcome); });
   };
-  return { may: pc?.watch === false, change, place: move, close, naming, name, said: <>
+  return { may: pc?.watch === false, change, place: move, close, unsent, naming, name, said: <>
     {failed !== null && <Failed why={failed} onClose={() => setFailed(null)} />}
     {asked && sureOf && !stale && <Ask title={sureOf.title} text={/* one that came to rest meanwhile leaves the question to whoever reads it */ sureOf.told ? sureOf.text! : asked.text} yes={t.close} act={() => void end(asked.tab.id, asked.pane, !asked.told && !sureOf.told)} onClose={() => setAsked(null)} />}
   </> };

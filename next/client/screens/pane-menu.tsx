@@ -72,6 +72,6 @@ export function PaneMenu({ pc, workspace, shown, layout, offered }: { pc: PcView
     {asked?.open && <AskedMenu asked={asked} subject={subject()} onClose={close} />}
     {renamed && <Rename {...renamed.kind === "tab" ? { title: t.renameTab, label: words.tabName, name: renamed.name ?? nameOfTab(pc, renamed, tabs.findIndex(({ id }) => id === renamed.id)) } : { title: t.renamePane, label: words.paneName, name: renamed.title, empty: true }} save={words.save}
       onName={(name) => void layout.change(renamed.kind === "tab" ? { do: "name_tab", tab: renamed.id, name } : { do: "name", pane: renamed.id, name })} onClose={() => rename(null)} />}
-    {ending && going.length > 0 && tabs.some(({ id }) => id === ending.stays.id) && <Sure title={words.closeTabs(going.length)} text={words.closesTabs(agents)} yes={words.close} act={() => void closeAll(ending.stays)} onClose={() => end(null)} />}
+    {ending && going.length > 0 && tabs.some(({ id }) => id === ending.stays.id) && <Sure title={words.closeTabs(going.length)} text={[words.closesTabs(agents), layout.unsent(going.flatMap(({ shape }) => panesIn(shape)))].filter(Boolean).join(" ")} yes={words.close} act={() => void closeAll(ending.stays)} onClose={() => end(null)} />}
   </>;
 }

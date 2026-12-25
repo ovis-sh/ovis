@@ -69,7 +69,7 @@ export function ListMenu({ pcs, drafts, chosen, isOpen, fold }: { pcs: readonly 
     {asksOfPc}
     {renamed && <Rename {...renamed.kind === "tab" ? { title: t.renameTab, label: words.tabName } : { title: words.renameWorkspace, label: words.workspaceName }} save={words.save} name={renamed.name ?? pane?.title ?? ""}
       onName={(name) => void layout.change(renamed.kind === "tab" ? { do: "name_tab", tab: renamed.id, name } : { do: "name_workspace", workspace: renamed.id, name })} onClose={() => rename(null)} />}
-    {closes === key && pc && workspace && <CloseWorkspace key={key} {...{ pc, workspace, under }} onClose={() => setCloses(null)} />}
+    {closes === key && pc && workspace && <CloseWorkspace key={key} {...{ pc, workspace, layout, under }} onClose={() => setCloses(null)} />}
     {deletes === key && pc && workspace && <DeleteWorktree key={key} {...{ pc, workspace }} onClose={() => setDeletes(null)} />}
   </>;
 }
