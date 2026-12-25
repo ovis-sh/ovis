@@ -2129,6 +2129,7 @@ export const TERMINAL_WAYS: Ways = {
       { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
     pc.terminal("export").print("a harbour\r\n$ ");
     await open("/next/pane/pay/chat");
+    // the pane beside it stands as its terminal by itself
     await page.getByRole("region", { name: "결제 중복 막기", exact: true }).getByRole("link", { name: "Switch to the terminal" }).click();
     await until(async () => await page.locator("section.terminal").count() === 2);
     const first = page.locator("section.terminal", { hasText: "row 199" });

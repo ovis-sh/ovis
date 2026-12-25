@@ -78,6 +78,8 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 /* weighs nothing, so that a class can take it away */
 :where(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 ::placeholder { color: var(--dim); opacity: 1; }
+/* with no layer of its own Safari draws a hint anew only where the words stood that were sent */
+textarea::placeholder { transform: translateZ(0); }
 [data-theme="light"] .for-dark, [data-theme="dark"] .for-light { display: none; }
 .mark svg, .kind svg { display: block; width: 100%; height: 100%; }
 /* the sign of what kind of file it is, as high as the words it stands before */
