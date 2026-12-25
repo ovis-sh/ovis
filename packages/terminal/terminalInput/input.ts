@@ -370,7 +370,7 @@ export class TerminalInput {
     textarea.addEventListener("blur", () => {
       this._sendTextKey();
       this._keyAwaitsKeyPress = false;
-      this._composition.commitNow();
+      this._composition.finishReplacement();
       textarea.value = "";
       if (this.host.modes().sendFocus) this.triggerData(C0.ESC + "[O");
       element.classList.remove("focus");
