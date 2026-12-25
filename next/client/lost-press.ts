@@ -1,3 +1,5 @@
+import { beganAt } from "./card.tsx";
+
 /**
  * In Safari on a Mac the first press of the mouse while a syllable is open (Korean, Japanese, Chinese) only ends that
  * syllable: the page hears of its end and of the button that is let go, and of no press. Here it is one for what it was on.
@@ -31,7 +33,7 @@ window.addEventListener("mouseup", (event) => {
     // a drag off what was pressed, or onto another control, is no click
     if (start || end ? start !== end : from.target !== elementOf(event.target) || Math.hypot(event.clientX - from.at.x, event.clientY - from.at.y) > 8) return;
   }
+  beganAt(from.time);
   const { bubbles, cancelable, composed, view, screenX, screenY, clientX, clientY, ctrlKey, altKey, shiftKey, metaKey, button, buttons } = event;
   event.target.dispatchEvent(new MouseEvent("click", { bubbles, cancelable, composed, view, detail: event.detail || 1, screenX, screenY, clientX, clientY, ctrlKey, altKey, shiftKey, metaKey, button, buttons }));
 }, true);
-export {};
