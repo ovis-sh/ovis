@@ -16,7 +16,10 @@ import { formulas } from "./formula.ts";
 import { isFolder, isPath, pathsIn, sharedEnds } from "./paths.ts";
 
 /** Reads the text only; what is shown is made here from what it read, so nothing an agent writes becomes HTML. */
-const reader = new Marked(cjkFriendly(), { breaks: true, extensions: formulas });
+const reader = new Marked(cjkFriendly(), { breaks: true, extensions: formulas, tokenizer: {
+  // only two strike out: with one, Korean and Japanese write from where to where ("3~6개를 300~800줄")
+  del: (from) => from.startsWith("~~") ? false : undefined,
+} });
 const read = (text: string): ReactNode => inline(reader.Lexer.lexInline(text, reader.defaults));
 /** A few words on something that is pressed itself: no link is in them. */
 export const Words = ({ text }: { text: string }) => <Within.Provider value>{read(text)}</Within.Provider>;

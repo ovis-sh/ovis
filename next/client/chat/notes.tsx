@@ -43,9 +43,11 @@ export function NoteRow({ note }: { note: Note }) {
       <div className="says py-1 text-dim [--chat-size:calc(.8125rem*var(--chat))]"><Markdown text={text} /></div>
     </Folded>
   );
-  if (of === "stop" || of === "summary" || (!of && !text.includes("\n") && text.length <= 160))
+  if (of === "stop" || of === "summary" || (!of && text && !text.includes("\n") && text.length <= 160))
     return <p className={RULED}><span className="min-w-0 text-center">{of === "stop" ? t.stoppedHere : of ? t.compacted : text}{time && <> · {time}</>}</span></p>;
 
+  // of a newer PC, which has more kinds of entries
+  if (!of && !text) return <p className={RULED}><span className="min-w-0 text-center">{t.newerEntry}{time && <> · {time}</>}</span></p>;
   const lines = text.split("\n").map((line) => line.replace(/^\s*(?:#+|[-*+>])\s+|\*\*|`/g, "").trim()).filter((line) => /[\p{L}\p{N}]/u.test(line));
   const [name, icon, about]: [string, LucideIcon, string | undefined] = of === "task" ? [title ?? t.taskEnded, GitBranch, lines[0]]
     : of === "session" ? [t.fromSession(title), Bell, lines[0]] : [lines[0] ?? text, Bell, lines[1]];

@@ -101,7 +101,7 @@ function Card({ account: whole, chosen: { count }, now, renew }: { account: Acco
   const left = !spare ? 0 : spare.count - (spare.ends !== null && spare.ends <= now ? 1 : 0);
   const row = (window: Window, label = window.of === null ? t.spans[window.span] : `${t.spans[window.span]} · ${partOf(window)}`): ReactNode => {
     const over = isOver(window, now), part = over ? 0 : percentOf(window.used, count);
-    return <Row key={label} label={label} value={over ? "—" : t.counted(percent(part), count)} part={part} tone={over ? null : toneOf(window.used)} old={old}
+    return <Row key={`${label} ${windows.indexOf(window)}`} label={label} value={over ? "—" : t.counted(percent(part), count)} part={part} tone={over ? null : toneOf(window.used)} old={old}
       back={over ? t.resetSince : window.resets !== null && <Back at={window.resets} now={now} say={t.resetsIn} />} />;
   };
   return (

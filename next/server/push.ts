@@ -4,7 +4,7 @@ import { isIP } from "node:net";
 import { join } from "node:path";
 import webpush from "web-push";
 import * as z from "zod/mini";
-import { type Alert, AlertDevice } from "../protocol/v1.ts";
+import { type Alert, AlertDevice, known } from "../protocol/v1.ts";
 import { writePrivate } from "./private.ts";
 
 /** What waits for a person still waits when the phone has signal again; that something is finished is no news after an hour. */
@@ -30,6 +30,8 @@ export type Access = "all" | "watch" | null;
 /** The devices that want alerts, and the way to each. Only the device can read what it is sent. */
 export class Push {
   #devices: Device[] | undefined;
+  /** What a newer version wrote and this one cannot read: it stays in the file. */
+  #strange: unknown[] = [];
   #topics = new Map<string, Map<string, number>>();
   #since = new Map<string, number>();
 
@@ -47,13 +49,16 @@ export class Push {
   #all(): Device[] {
     if (!this.#devices) {
       const path = this.#path();
-      this.#devices = existsSync(path) ? z.array(Device).parse(JSON.parse(readFileSync(path, "utf8"))) : [];
+      const all = existsSync(path) ? z.array(z.unknown()).parse(JSON.parse(readFileSync(path, "utf8"))) : [];
+      this.#strange = all.filter((one) => !Device.safeParse(one).success);
+      // with what else a newer version keeps of it
+      this.#devices = all.flatMap((one) => known(Device, [one]).map((device) => ({ ...one as object, ...device })));
     }
     return this.#devices;
   }
   #path = (): string => join(this.folder, "next-alerts.json");
   #put(devices: Device[]): void {
-    writePrivate(this.#path(), JSON.stringify(devices));
+    writePrivate(this.#path(), JSON.stringify([...devices, ...this.#strange]));
     this.#devices = devices;
   }
 
@@ -77,6 +82,7 @@ export class Push {
     if (protocol !== "https:" || isIP(hostname.replace(/^\[|\]$/g, "")) || !/\.(?!local$|localhost$|internal$)[a-z][a-z\d-]*$/i.test(hostname)) return "invalid";
     if (Buffer.from(device.keys.p256dh, "base64url").length !== 65 || Buffer.from(device.keys.auth, "base64url").length !== 16) return "invalid";
     if (this.#all().some(({ endpoint, gone }) => gone && endpoint === device.endpoint)) return "gone";
+    this.#strange = this.#strange.filter((one) => (one as { endpoint?: unknown } | null)?.endpoint !== device.endpoint);
     if (!this.has(device.endpoint)) this.#since.set(device.endpoint, Date.now());
     this.#put([...this.#all().filter(({ endpoint }) => endpoint !== device.endpoint), { ...device, owner, ...this.refused(device.endpoint, null) ? { refused: true } : {} }]);
     return "taken";
