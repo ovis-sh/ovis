@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createNext } from "./index.ts";
 import type { Runtime } from "./runtime.ts";
-import { AgentUpdatesService, CHECK_MS, compareVersions, parseVersion, planOf, SPECS } from "./updates.ts";
+import { AgentUpdatesService, CHECK_MS, compareVersions, parseVersion, planOf, SPECS, updateEnv } from "./updates.ts";
 
 const tempDirs: string[] = [];
 const makeTemp = (): string => { const dir = mkdtempSync(join(tmpdir(), "ovis-updates-test-")); tempDirs.push(dir); return dir; };
@@ -59,16 +59,28 @@ describe("parseVersion and compareVersions", () => {
 describe("planOf", () => {
   it("chooses runnable self-updates or copyable commands by installation kind and permissions", () => {
     expect(planOf(specOf("claude"), "2.1.350", "/home/u/.local/bin/claude", true, "linux")).toEqual({ runnable: true, args: ["update"] });
-    expect(planOf(specOf("claude"), "2.1.350", "/usr/local/bin/claude", false, "linux")).toEqual({ runnable: false, command: "claude update", why: "no_rights" });
+    expect(planOf(specOf("claude"), "2.1.350", "/usr/local/bin/claude", false, "linux")).toEqual({ runnable: false, why: "no_rights" });
     expect(planOf(specOf("claude"), "2.1.350", "/opt/homebrew/Caskroom/claude-code/2.1.350/claude", true, "darwin")).toEqual({ runnable: false, command: "brew upgrade --cask claude-code", why: "managed" });
     expect(planOf(specOf("claude"), "2.1.350", "C:\\Users\\u\\AppData\\Local\\Microsoft\\WinGet\\Packages\\Anthropic.ClaudeCode_1\\claude.exe", true, "win32")).toEqual({ runnable: false, command: "winget upgrade --id Anthropic.ClaudeCode -e", why: "managed" });
     expect(planOf(specOf("codex"), "0.179.0", "/opt/homebrew/Caskroom/codex/0.179.0/codex", true, "darwin")).toEqual({ runnable: true, args: ["update"] });
     expect(planOf(specOf("codex"), "0.179.0", "/home/linuxbrew/.linuxbrew/Caskroom/codex/0.179.0/codex", true, "linux")).toEqual({ runnable: false, command: "brew upgrade --cask codex", why: "managed" });
     expect(planOf(specOf("codex"), "0.120.0", "/home/u/.nvm/lib/node_modules/@openai/codex/bin/codex", true, "linux")).toEqual({ runnable: false, command: "npm install -g @openai/codex@latest", why: "managed" });
-    expect(planOf(specOf("codex"), "0.179.0", "/nix/store/abc-codex/bin/codex", true, "linux")).toEqual({ runnable: false, command: "codex update", why: "managed" });
-    expect(planOf(specOf("copilot"), "1.0.100", "/usr/lib/node_modules/@github/copilot/bin.js", false, "linux")).toEqual({ runnable: true, args: ["update"] });
+    expect(planOf(specOf("codex"), "0.179.0", "/nix/store/abc-codex/bin/codex", true, "linux")).toEqual({ runnable: false, why: "managed" });
+    expect(planOf(specOf("codex"), "0.179.0", "/home/u/.local/share/mise/installs/npm-openai-codex/0.179.0/bin/codex", true, "linux")).toEqual({ runnable: false, why: "managed" });
+    expect(planOf(specOf("codex"), "0.179.0", "/home/u/.volta/tools/image/shared/volta-shim", true, "linux")).toEqual({ runnable: false, why: "managed" });
+    expect(planOf(specOf("claude"), "2.1.350", "/home/u/.local/share/claude/bin/claude", true, "linux", "/home/u/.volta/bin/claude")).toEqual({ runnable: false, why: "managed" });
+    expect(planOf(specOf("claude"), "2.1.350", "/home/u/.asdf/installs/claude/2.1.350/bin/claude", true, "linux")).toEqual({ runnable: false, why: "managed" });
+    expect(SPECS.some((spec) => spec.id === "copilot")).toBe(false);
     expect(planOf(specOf("hermes"), "0.1.0", "/home/u/.local/bin/hermes", true, "linux")).toEqual({ runnable: false, command: "hermes update", why: "managed" });
     expect(planOf(specOf("agy"), "1.6.3", "/home/u/.local/bin/agy", true, "linux")).toEqual({ runnable: true, args: ["update"] });
+  });
+
+  it("leaves inherited Windows Path alone without adding a duplicate PATH key", () => {
+    const winEnv = updateEnv("C:\\Users\\u\\AppData\\Local\\claude\\claude.exe", { platform: "win32", path: "C:\\Extra", env: { Path: "C:\\Windows\\System32" } });
+    expect(winEnv["Path"]).toBe("C:\\Windows\\System32");
+    expect("PATH" in winEnv).toBe(false);
+    const linuxEnv = updateEnv("/home/u/.local/bin/claude", { platform: "linux", path: "/usr/bin", env: { PATH: "/bin" } });
+    expect(linuxEnv["PATH"]).toBe("/home/u/.local/bin:/usr/bin");
   });
 });
 
@@ -162,7 +174,7 @@ describe("AgentUpdatesService with stand-in executables", () => {
     }
   });
 
-  it("refuses running non-writable installs and exposes the copyable command", async () => {
+  it("refuses running non-writable installs without offering a failing command", async () => {
     const dir = makeTemp();
     const claude = standIn(dir, "claude", "2.1.350", "ok");
     const service = new AgentUpdatesService({
@@ -172,9 +184,133 @@ describe("AgentUpdatesService with stand-in executables", () => {
     });
     try {
       const { updates } = await service.list(false);
-      expect(updates).toEqual([{ id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357", command: "claude update", why: "no_rights" }]);
+      expect(updates).toEqual([{ id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357", why: "no_rights" }]);
       expect((await service.start("claude")).status).toBe(409);
       expect(readFileSync(claude.logFile, "utf8")).toBe("");
+    } finally {
+      service.stop();
+    }
+  });
+
+  it("does not start two updaters when two start() calls race on a cold refresh", async () => {
+    const dir = makeTemp();
+    const claude = standIn(dir, "claude", "2.1.350", "ok");
+    let runs = 0;
+    const service = new AgentUpdatesService({
+      writable: async () => true,
+      detect: async () => [{ id: "claude", executable: claude.bin, version: "2.1.350" }],
+      fetch: async () => { await Bun.sleep(20); return new Response("2.1.357\n"); },
+      run: async (_exe, args) => {
+        if (args[0] === "update") { runs += 1; await Bun.sleep(40); return { exitCode: 0, stdout: "", stderr: "" }; }
+        return { exitCode: 0, stdout: "2.1.357", stderr: "" };
+      },
+    });
+    try {
+      const [a, b] = await Promise.all([service.start("claude"), service.start("claude")]);
+      expect([a.status, b.status]).toEqual([202, 202]);
+      await waitUntil(async () => (await service.list(false)).updates.find((u) => u.id === "claude")?.state === "done");
+      expect(runs).toBe(1);
+    } finally {
+      service.stop();
+    }
+  });
+
+  it("asks Hermes and standalone Qwen for --version anew even when host detect caches an unchanged launcher", async () => {
+    const dir = makeTemp();
+    const hermes = standIn(dir, "hermes", "0.2.0", "ok");
+    const qwen = standIn(dir, "qwen", "0.21.0", "ok");
+    const service = new AgentUpdatesService({
+      writable: async () => true,
+      // simulate host AgentDetector returning stale cached versions for unchanged launcher scripts
+      detect: async () => [
+        { id: "hermes", executable: hermes.bin, version: "0.1.0" },
+        { id: "qwen", executable: qwen.bin, version: "0.20.0" },
+      ],
+      fetch: async (url) => url.includes("hermes-agent")
+        ? Response.json({ tag_name: "v0.2.0" })
+        : Response.json({ version: "0.21.0" }),
+    });
+    try {
+      const { updates } = await service.list(true);
+      expect(updates).toEqual([]);
+    } finally {
+      service.stop();
+    }
+  });
+
+  it("clears a failed run once installed version changes or nothing newer remains", async () => {
+    const dir = makeTemp();
+    const claude = standIn(dir, "claude", "2.1.350", "fail");
+    let detected = "2.1.350", release = "2.1.357", now = 1_000_000;
+    const service = new AgentUpdatesService({
+      now: () => now,
+      writable: async () => true,
+      detect: async () => [{ id: "claude", executable: claude.bin, version: detected }],
+      fetch: async () => new Response(`${release}\n`),
+    });
+    try {
+      await service.list(false);
+      expect((await service.start("claude")).status).toBe(202);
+      await waitUntil(async () => (await service.list(false)).updates[0]?.state === "failed");
+      // manual partial update changes installed version: stale failure and old installed version must clear
+      detected = "2.1.355";
+      now += 60_000;
+      const partial = (await service.list(true)).updates;
+      expect(partial).toEqual([{ id: "claude", name: "Claude Code", installed: "2.1.355", latest: "2.1.357" }]);
+      // fail again at 2.1.355, then update to current 2.1.357, then a newer 2.1.358 arrives without stale failure
+      expect((await service.start("claude")).status).toBe(202);
+      await waitUntil(async () => (await service.list(false)).updates[0]?.state === "failed");
+      detected = "2.1.357";
+      now += 60_000;
+      expect((await service.list(true)).updates).toEqual([]);
+      release = "2.1.358";
+      now += 60_000;
+      expect((await service.list(true)).updates).toEqual([{ id: "claude", name: "Claude Code", installed: "2.1.357", latest: "2.1.358" }]);
+    } finally {
+      service.stop();
+    }
+  });
+
+  it("keeps the previous entry when a feed fails and retries sooner than 6 hours", async () => {
+    const dir = makeTemp();
+    const claude = standIn(dir, "claude", "2.1.350", "ok");
+    let now = 1_000_000, failFeed = false, release = "2.1.357", fetches = 0;
+    const service = new AgentUpdatesService({
+      now: () => now,
+      writable: async () => true,
+      detect: async () => [{ id: "claude", executable: claude.bin, version: "2.1.350" }],
+      fetch: async () => { fetches += 1; return failFeed ? new Response(null, { status: 503 }) : new Response(`${release}\n`); },
+    });
+    try {
+      expect((await service.list(false)).updates).toHaveLength(1);
+      failFeed = true;
+      now += 60_000;
+      const duringOutage = await service.list(true);
+      expect(duringOutage.updates).toEqual([{ id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" }]);
+      // recovers and retries well before 6 hours
+      failFeed = false;
+      release = "2.1.358";
+      now += 15 * 60_000;
+      const stale = await service.list(false);
+      expect(stale.stale).toBe(true);
+      await waitUntil(async () => (await service.list(false)).updates[0]?.latest === "2.1.358");
+      expect(fetches).toBeGreaterThanOrEqual(3);
+    } finally {
+      service.stop();
+    }
+  });
+
+  it("reports a final Codex release as newer than a Codex prerelease", async () => {
+    const dir = makeTemp();
+    const codex = standIn(dir, "codex", "codex-cli 0.181.0-alpha.3", "ok");
+    const service = new AgentUpdatesService({
+      writable: async () => true,
+      detect: async () => [{ id: "codex", executable: codex.bin, version: "0.181.0-alpha.3" }],
+      fetch: async () => Response.json({ tag_name: "rust-v0.181.0" }),
+    });
+    try {
+      const { updates } = await service.list(false);
+      expect(updates).toEqual([{ id: "codex", name: "Codex", installed: "0.181.0-alpha.3", latest: "0.181.0" }]);
     } finally {
       service.stop();
     }

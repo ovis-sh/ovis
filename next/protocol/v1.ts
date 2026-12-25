@@ -507,7 +507,7 @@ export type Load = z.infer<typeof Load>;
  */
 export const AgentUpdate = z.object({
   id, name: z.string(), installed: z.string(), latest: z.string(),
-  /** Absent when Ovis can run the update itself; otherwise the exact command to copy and run in a terminal. */
+  /** Absent when Ovis can run the update itself or no single command is known to work; otherwise the command to copy. */
   command: z.optional(z.string()),
   /** Why Ovis cannot run it itself: `no_rights` for an unwritable install folder, `managed` for a package manager or app. */
   why: z.optional(z.enum(["no_rights", "managed"])),
@@ -519,7 +519,11 @@ export const AgentUpdate = z.object({
   tail: z.optional(z.string()),
 });
 export type AgentUpdate = z.infer<typeof AgentUpdate>;
-export const AgentUpdates = z.object({ updates: z.array(AgentUpdate) });
+export const AgentUpdates = z.object({
+  updates: z.array(AgentUpdate),
+  /** True while the PC is refreshing release information in the background; the client asks once more shortly. */
+  stale: z.optional(z.literal(true)),
+});
 export type AgentUpdates = z.infer<typeof AgentUpdates>;
 export const RunAgentUpdate = z.object({ agent: id });
 

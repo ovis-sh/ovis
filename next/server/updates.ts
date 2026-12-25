@@ -9,8 +9,8 @@ import { delimiter, dirname, join } from "node:path";
 import { locate } from "../agents/homes.ts";
 import type { AgentUpdate, AgentUpdates } from "../protocol/v1.ts";
 
-/** Background check cadence: at most once every six hours unless the card is opened. */
-export const CHECK_MS = 6 * 3_600_000;
+/** Background check cadence: 6 hours after a clean check, 10 minutes after a feed failure. */
+export const CHECK_MS = 6 * 3_600_000, RETRY_MS = 10 * 60_000;
 const FRESH_MS = 30_000, FEED_MS = 8_000, VERSION_MS = 5_000, UPDATE_MS = 10 * 60_000, GRACE_MS = 5_000, TAIL_BYTES = 64 * 1024, TAIL_LINES = 12;
 const AGY_MANIFESTS = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests";
 const CLAUDE_RELEASES = "https://downloads.claude.ai/claude-code-releases";
@@ -18,13 +18,20 @@ const PROMPT = /Install anyways\?/;
 const SEMVER = /(?<![\w.-])v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?![\w+-]|\.\w)/;
 export interface DetectedAgent { id: string; executable: string; version: string | null; path?: string | undefined }
 export interface CommandOutput { exitCode: number | null; stdout: string; stderr: string; timedOut?: boolean; stopped?: string | null }
-export type UpdatePlan = { runnable: true; args: readonly string[] } | { runnable: false; command: string; why: "no_rights" | "managed" };
+export type UpdatePlan = { runnable: true; args: readonly string[] } | { runnable: false; command?: string | undefined; why: "no_rights" | "managed" };
 type Feed = { kind: "claude"; channel: "latest" | "stable" } | { kind: "npm"; pkg: string; tag?: string } | { kind: "brew-cask"; cask: string } | { kind: "brew-formula"; formula: string } | { kind: "github"; repo: string; prefix: string } | { kind: "agy" };
-interface Spec { id: string; name: string; bin: string; args: readonly string[]; npm?: string; cask?: readonly string[]; formula?: string; winget?: string; since?: string; formulaSince?: string; cacheOnly?: true; manualOnly?: true; feed(v: string, real: string, ch: "latest" | "stable"): Feed | null }
-const isNpm = (p: string): boolean => /[/\\]node_modules[/\\]/.test(p), isManaged = (p: string): boolean => /^\/(?:nix\/store|snap)\//.test(p.replaceAll("\\", "/")), isCodexApp = (p: string): boolean => /\/Codex\.app\/Contents\/Resources\//i.test(p.replaceAll("\\", "/"));
-const brewOf = (p: string): { keg: string; cask: boolean } | null => { const m = /\/(Caskroom|Cellar)\/([^/]+)\//.exec(p.replaceAll("\\", "/")); return m ? { keg: m[2]!, cask: m[1] === "Caskroom" } : null; };
+interface Spec { id: string; name: string; bin: string; args: readonly string[]; npm?: string; cask?: readonly string[]; formula?: string; winget?: string; since?: string; formulaSince?: string; manualOnly?: true; versionTimeoutMs?: number; feed(v: string, real: string, ch: "latest" | "stable"): Feed | null }
+const norm = (p: string): string => p.replaceAll("\\", "/");
+const isNpm = (p: string): boolean => /[/\\]node_modules[/\\]/.test(p), isCodexApp = (p: string): boolean => /\/Codex\.app\/Contents\/Resources\//i.test(norm(p));
+const isOtherManager = (p: string): boolean => {
+  const n = norm(p).toLowerCase();
+  return /(?:^|\/)(?:\.?(?:mise|asdf|volta|rtx|nix-profile)|nix\/store|snap|scoop\/(?:shims|apps)|chocolatey|homebrew\/(?:cellar|caskroom)|\.linuxbrew\/(?:cellar|caskroom)|cellar|caskroom|pkgx|pixi|flatpak|pnpm|yarn|\.bun\/install)\//.test(n)
+    || /(?:^|\/)volta-shim(?:\.exe)?$/.test(n)
+    || /^\/(?:usr\/)?s?bin\//.test(n);
+};
+const brewOf = (p: string): { keg: string; cask: boolean } | null => { const m = /\/(Caskroom|Cellar)\/([^/]+)\//.exec(norm(p)); return m ? { keg: m[2]!, cask: m[1] === "Caskroom" } : null; };
 const brewCmd = ({ keg, cask }: { keg: string; cask: boolean }): string => `brew upgrade ${cask ? "--cask " : ""}${keg}`;
-const wingetOf = (p: string, pkg: string): string | null => p.replaceAll("\\", "/").toLowerCase().includes(`/winget/packages/${pkg.toLowerCase()}_`) ? `winget upgrade --id ${pkg} -e` : null;
+const wingetOf = (p: string, pkg: string): string | null => norm(p).toLowerCase().includes(`/winget/packages/${pkg.toLowerCase()}_`) ? `winget upgrade --id ${pkg} -e` : null;
 
 export const SPECS: readonly Spec[] = [
   { id: "claude", name: "Claude Code", bin: "claude", args: ["update"], npm: "@anthropic-ai/claude-code", cask: ["claude-code", "claude-code@latest"], winget: "Anthropic.ClaudeCode", feed: (_v, real, ch) => isNpm(real) ? { kind: "npm", pkg: "@anthropic-ai/claude-code", tag: ch } : { kind: "claude", channel: ch } },
@@ -32,9 +39,8 @@ export const SPECS: readonly Spec[] = [
   { id: "agy", name: "Antigravity", bin: "agy", args: ["update"], feed: () => ({ kind: "agy" }) },
   { id: "opencode", name: "OpenCode", bin: "opencode", args: ["upgrade"], formula: "opencode", formulaSince: "2.0.0", feed: (v) => ({ kind: "npm", pkg: compareVersions(v, "2.0.0") >= 0 ? "@opencode/cli" : "opencode-ai" }) },
   { id: "omp", name: "Oh My Pi", bin: "omp", args: ["update"], npm: "@oh-my-pi/pi-coding-agent", feed: () => ({ kind: "npm", pkg: "@oh-my-pi/pi-coding-agent" }) },
-  { id: "copilot", name: "GitHub Copilot", bin: "copilot", args: ["update"], npm: "@github/copilot", cacheOnly: true, feed: () => ({ kind: "npm", pkg: "@github/copilot" }) },
   { id: "qwen", name: "Qwen Code", bin: "qwen", args: ["update"], npm: "@qwen-code/qwen-code", formula: "qwen-code", since: "0.20.0", feed: () => ({ kind: "npm", pkg: "@qwen-code/qwen-code" }) },
-  { id: "hermes", name: "Hermes", bin: "hermes", args: ["update"], manualOnly: true, feed: () => ({ kind: "github", repo: "NousResearch/hermes-agent", prefix: "v" }) },
+  { id: "hermes", name: "Hermes", bin: "hermes", args: ["update"], manualOnly: true, versionTimeoutMs: 15_000, feed: () => ({ kind: "github", repo: "NousResearch/hermes-agent", prefix: "v" }) },
 ];
 const SPEC_BY_ID = new Map(SPECS.map((s) => [s.id, s]));
 
@@ -62,18 +68,21 @@ function matchingBrew(spec: Spec, installed: string, realPath: string): { keg: s
   if (!owner || (owner.cask ? !spec.cask?.includes(owner.keg) : spec.formula !== owner.keg)) return null;
   return spec.formulaSince && compareVersions(installed, spec.formulaSince) < 0 ? null : owner;
 }
-/** Decides whether Ovis may run the agent's own update command or show a command to copy instead. */
-export function planOf(spec: Spec, installed: string, realPath: string, writable: boolean, platform: NodeJS.Platform = process.platform): UpdatePlan {
+/** Decides whether Ovis may run the agent's own update command, offer a known working command, or tell the user in plain words. */
+export function planOf(spec: Spec, installed: string, realPath: string, writable: boolean, platform: NodeJS.Platform = process.platform, executable = realPath): UpdatePlan {
   const brew = matchingBrew(spec, installed, realPath);
   if (brew) {
-    const runsBrew = spec.id === "opencode" || (spec.id === "codex" && platform === "darwin" && /^\/(?:opt\/homebrew|usr\/local)\//.test(realPath));
-    if (!runsBrew || !writable) return { runnable: false, command: brewCmd(brew), why: writable ? "managed" : "no_rights" };
+    if (!writable) return { runnable: false, why: "no_rights" };
+    const runsBrew = spec.id === "opencode" || (spec.id === "codex" && platform === "darwin" && /^\/(?:opt\/homebrew|usr\/local)\//.test(norm(realPath)));
+    return runsBrew ? { runnable: true, args: spec.args } : { runnable: false, command: brewCmd(brew), why: "managed" };
   }
   const winget = spec.winget && wingetOf(realPath, spec.winget);
   if (winget) return { runnable: false, command: winget, why: "managed" };
-  const manual = brew ? brewCmd(brew) : isNpm(realPath) && spec.npm ? `npm install -g ${spec.npm}@latest` : `${spec.bin} ${spec.args.join(" ")}`;
-  if (spec.manualOnly || (spec.since && compareVersions(installed, spec.since) < 0) || isManaged(realPath)) return { runnable: false, command: manual, why: "managed" };
-  return !writable && !spec.cacheOnly ? { runnable: false, command: manual, why: "no_rights" } : { runnable: true, args: spec.args };
+  if (isOtherManager(executable) || isOtherManager(realPath)) return { runnable: false, why: "managed" };
+  if (!writable) return { runnable: false, why: "no_rights" };
+  if (spec.manualOnly) return { runnable: false, command: `${spec.bin} ${spec.args.join(" ")}`, why: "managed" };
+  if (spec.since && compareVersions(installed, spec.since) < 0) return isNpm(realPath) && spec.npm ? { runnable: false, command: `npm install -g ${spec.npm}@latest`, why: "managed" } : { runnable: false, why: "managed" };
+  return { runnable: true, args: spec.args };
 }
 function agyPlatform(platform: NodeJS.Platform, arch: string): string | null {
   const cpu = arch === "x64" ? "amd64" : arch === "arm64" ? "arm64" : null;
@@ -88,11 +97,17 @@ function killTree(pid: number): void {
   else try { process.kill(-pid, "SIGKILL"); } catch { /* already gone */ }
 }
 
+/** Child environment: on Windows leave inherited Path untouched (as the detector does) instead of adding a duplicate PATH key. */
+export function updateEnv(executable: string, { path, platform = process.platform, env = process.env }: { path?: string | undefined; platform?: NodeJS.Platform; env?: Record<string, string | undefined> } = {}): Record<string, string | undefined> {
+  if (platform === "win32") return { ...env, NO_COLOR: "1", CI: "1" };
+  const PATH = [dirname(executable), path ?? env["PATH"] ?? ""].filter(Boolean).join(delimiter);
+  return { ...env, PATH, NO_COLOR: "1", CI: "1" };
+}
+
 async function runProcess(executable: string, args: readonly string[], opts: { timeoutMs: number; path?: string | undefined; signal?: AbortSignal; watchPrompt?: boolean }): Promise<CommandOutput> {
   const winBatch = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(executable);
   const cmd = winBatch ? [process.env["ComSpec"] || "cmd.exe", "/d", "/s", "/c", `"${[executable, ...args].map((w) => `"${w.replaceAll('"', '""')}"`).join(" ")}"`] : [executable, ...args];
-  const PATH = [dirname(executable), opts.path ?? process.env["PATH"] ?? ""].filter(Boolean).join(delimiter);
-  const child = Bun.spawn(cmd, { cwd: homedir(), stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: process.platform !== "win32", windowsVerbatimArguments: winBatch, windowsHide: true, env: { ...process.env, PATH, NO_COLOR: "1", CI: "1" } });
+  const child = Bun.spawn(cmd, { cwd: homedir(), stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: process.platform !== "win32", windowsVerbatimArguments: winBatch, windowsHide: true, env: updateEnv(executable, { path: opts.path }) });
   let timedOut = false, stopped: string | null = null, grace: ReturnType<typeof setTimeout> | undefined, end!: () => void;
   const done = new Promise<void>((resolve) => { end = resolve; });
   const halt = (reason?: string): void => { if (reason) stopped ??= reason; killTree(child.pid); end(); };
@@ -120,6 +135,9 @@ async function runProcess(executable: string, args: readonly string[], opts: { t
   } finally { opts.signal?.removeEventListener("abort", onAbort); clearTimeout(timer); clearTimeout(grace); if (process.platform !== "win32") killTree(child.pid); }
 }
 const cleanTail = (stdout: string, stderr: string): string | undefined => Bun.stripANSI(`${stderr}\n${stdout}`).replaceAll("\r", "\n").split("\n").map((l) => l.trimEnd()).filter((l) => l.trim() !== "").slice(-TAIL_LINES).join("\n") || undefined;
+const entryOf = (spec: Spec, agent: DetectedAgent, plan: UpdatePlan, installed: string, latest: string): Entry => ({
+  agent, plan, update: { id: spec.id, name: spec.name, installed, latest, ...plan.runnable ? {} : { ...plan.command ? { command: plan.command } : {}, why: plan.why } },
+});
 export interface UpdatesDeps { detect?: () => Promise<readonly DetectedAgent[]>; fetch?: (url: string, init?: RequestInit) => Promise<Response>; run?: typeof runProcess; real?: (p: string) => Promise<string>; writable?: (d: string) => Promise<boolean>; channel?: () => Promise<"latest" | "stable">; now?: () => number; platform?: NodeJS.Platform; arch?: string }
 interface Entry { agent: DetectedAgent; plan: UpdatePlan; update: AgentUpdate }
 
@@ -128,6 +146,7 @@ export class AgentUpdatesService {
   readonly #deps: Required<UpdatesDeps>;
   readonly #stop = new AbortController();
   #checkedAt = 0;
+  #nextCheckAt = 0;
   #checking: Promise<void> | null = null;
   #entries = new Map<string, Entry>();
   #runs = new Map<string, Pick<AgentUpdate, "state" | "installed" | "error" | "tail">>();
@@ -137,13 +156,13 @@ export class AgentUpdatesService {
   }
   stop(): void { this.#stop.abort(); }
 
-  /** Current updates; refreshes in the background every 6h, or immediately when `fresh` is set. */
+  /** Current updates; refreshes in the background when due (returning `stale: true`), or immediately when `fresh` is set. */
   async list(fresh = false): Promise<AgentUpdates> {
     if (fresh) for (const [id, run] of this.#runs) if (run.state === "done") { this.#runs.delete(id); this.#entries.delete(id); }
-    const age = this.#deps.now() - this.#checkedAt;
+    const now = this.#deps.now(), age = now - this.#checkedAt;
     if (this.#checkedAt === 0 || (fresh && age >= FRESH_MS)) await this.#refresh(fresh);
-    else if (age >= CHECK_MS) void this.#refresh(false);
-    return this.#snapshot();
+    else if (now >= this.#nextCheckAt) void this.#refresh(false);
+    return this.#snapshot(this.#checking !== null);
   }
 
   /** Starts the server's fixed update command for `id`; rejects unknown or non-runnable agents. */
@@ -152,9 +171,10 @@ export class AgentUpdatesService {
     if (!spec) return { status: 404, body: { error: { code: "unknown_agent", message: `Unknown agent: ${id}` } } };
     if (this.#runs.get(id)?.state === "running") return { status: 202, body: this.#snapshot() };
     if (this.#checkedAt === 0 || !this.#entries.has(id)) await this.#refresh(false);
+    if (this.#runs.get(id)?.state === "running") return { status: 202, body: this.#snapshot() };
     const entry = this.#entries.get(id);
     if (!entry) return { status: 404, body: { error: { code: "not_found", message: `${spec.name} has no available update` } } };
-    if (!entry.plan.runnable) return { status: 409, body: { error: { code: "not_runnable", message: `Run in terminal: ${entry.plan.command}` } } };
+    if (!entry.plan.runnable) return { status: 409, body: { error: { code: "not_runnable", message: entry.plan.command ? `Run in terminal: ${entry.plan.command}` : "Update with what installed it." } } };
     this.#runs.set(id, { state: "running", installed: entry.update.installed });
     void this.#execute(spec, entry.agent, entry.plan.args, entry.update.installed, entry.update.latest);
     return { status: 202, body: this.#snapshot() };
@@ -168,38 +188,63 @@ export class AgentUpdatesService {
       if (result.stopped) return fail(result.stopped, tail);
       if (result.timedOut) return fail("The update timed out.", tail);
       if (result.exitCode !== 0) return fail(`Update exited with code ${result.exitCode ?? "unknown"}.`, tail);
-      const read = await this.#deps.run(agent.executable, ["--version"], { timeoutMs: VERSION_MS, path: agent.path, signal: this.#stop.signal });
+      const read = await this.#deps.run(agent.executable, ["--version"], { timeoutMs: spec.versionTimeoutMs ?? VERSION_MS, path: agent.path, signal: this.#stop.signal });
       const after = read.exitCode === 0 ? parseVersion(read.stdout) : null;
       if (!after || (compareVersions(before, after) >= 0 && compareVersions(after, latest) < 0)) return fail("Finished, but the installed version did not change.", tail);
       this.#runs.set(spec.id, { state: "done", installed: after });
       this.#verified.set(spec.id, after);
       this.#checkedAt = 0;
+      this.#nextCheckAt = 0;
     } catch { fail("Could not start the update command."); }
   }
 
-  #snapshot(): AgentUpdates { return { updates: [...this.#entries.values()].map(({ update }) => { const run = this.#runs.get(update.id); return run ? { ...update, ...run } : update; }) }; }
+  #snapshot(stale = false): AgentUpdates {
+    return { updates: [...this.#entries.values()].map(({ update }) => { const run = this.#runs.get(update.id); return run ? { ...update, ...run } : update; }), ...stale ? { stale: true as const } : {} };
+  }
   #refresh(clearDone: boolean): Promise<void> { return this.#checking ??= this.#check(clearDone).finally(() => { this.#checking = null; }); }
 
   async #check(clearDone: boolean): Promise<void> {
     const byId = new Map((await this.#deps.detect().catch(() => [] as readonly DetectedAgent[])).map((one) => [one.id, one]));
     const channel = byId.has("claude") ? await this.#deps.channel() : "latest", foundEntries = new Map<string, Entry>();
+    let feedFailed = false;
     await Promise.allSettled(SPECS.map(async (spec) => {
       const found = byId.get(spec.id);
-      if (!found) return;
+      if (!found) { if (this.#runs.get(spec.id)?.state === "failed") this.#runs.delete(spec.id); return; }
+      const realPath = await this.#deps.real(found.executable);
       let raw = found.version;
       const verified = this.#verified.get(spec.id), reported = raw ? parseVersion(raw) : null;
-      if (verified) {
-        if (reported && compareVersions(reported, verified) >= 0) this.#verified.delete(spec.id);
-        else { const r = await this.#deps.run(found.executable, ["--version"], { timeoutMs: VERSION_MS, path: found.path, signal: this.#stop.signal }).catch(() => null); if (r?.exitCode === 0) raw = r.stdout; }
+      // Hermes and standalone Qwen update behind an unchanged launcher script, so ask --version anew
+      const freshLauncher = spec.id === "hermes" || (spec.id === "qwen" && !isNpm(realPath));
+      if (freshLauncher || (verified && (!reported || compareVersions(reported, verified) < 0))) {
+        const r = await this.#deps.run(found.executable, ["--version"], { timeoutMs: spec.versionTimeoutMs ?? VERSION_MS, path: found.path, signal: this.#stop.signal }).catch(() => null);
+        if (r?.exitCode === 0) raw = r.stdout;
       }
       const installed = raw ? parseVersion(raw) : null;
       if (!installed) return;
-      const realPath = await this.#deps.real(found.executable), brew = matchingBrew(spec, installed, realPath);
+      if (verified && reported && compareVersions(reported, verified) >= 0) this.#verified.delete(spec.id);
+      const brew = matchingBrew(spec, installed, realPath);
       const feed: Feed | null = brew ? (brew.cask ? { kind: "brew-cask", cask: brew.keg } : { kind: "brew-formula", formula: brew.keg }) : spec.feed(installed, realPath, channel);
-      const latest = feed ? await this.#latest(feed).catch(() => null) : null;
-      if (!latest || compareVersions(installed, latest) >= 0) { if (clearDone && this.#runs.get(spec.id)?.state === "done") this.#runs.delete(spec.id); return; }
-      const plan = planOf(spec, installed, realPath, await this.#deps.writable(dirname(realPath)), this.#deps.platform);
-      foundEntries.set(spec.id, { agent: found, plan, update: { id: spec.id, name: spec.name, installed, latest, ...plan.runnable ? {} : { command: plan.command, why: plan.why } } });
+      let latest: string | null = null;
+      if (feed) {
+        try { latest = await this.#latest(feed); } catch {
+          feedFailed = true;
+          const had = this.#entries.get(spec.id), run = this.#runs.get(spec.id);
+          if (had && compareVersions(installed, had.update.latest) < 0) {
+            if (run?.state === "failed" && run.installed !== installed) this.#runs.delete(spec.id);
+            const plan = planOf(spec, installed, realPath, await this.#deps.writable(dirname(realPath)), this.#deps.platform, found.executable);
+            foundEntries.set(spec.id, entryOf(spec, found, plan, installed, had.update.latest));
+          } else if (run?.state === "failed") this.#runs.delete(spec.id);
+          return;
+        }
+      }
+      const run = this.#runs.get(spec.id);
+      if (!latest || compareVersions(installed, latest) >= 0) {
+        if (run?.state === "failed" || (clearDone && run?.state === "done")) this.#runs.delete(spec.id);
+        return;
+      }
+      if (run?.state === "failed" && run.installed !== installed) this.#runs.delete(spec.id);
+      const plan = planOf(spec, installed, realPath, await this.#deps.writable(dirname(realPath)), this.#deps.platform, found.executable);
+      foundEntries.set(spec.id, entryOf(spec, found, plan, installed, latest));
     }));
     const next = new Map<string, Entry>();
     for (const spec of SPECS) {
@@ -207,8 +252,10 @@ export class AgentUpdatesService {
       if (entry) next.set(spec.id, entry);
       else if (had && run && (run.state === "running" || (run.state === "done" && !clearDone))) next.set(spec.id, had);
     }
+    const now = this.#deps.now();
     this.#entries = next;
-    this.#checkedAt = this.#deps.now();
+    this.#checkedAt = now;
+    this.#nextCheckAt = now + (feedFailed ? RETRY_MS : CHECK_MS);
   }
 
   async #latest(feed: Feed): Promise<string | null> {
@@ -232,7 +279,7 @@ export class AgentUpdatesService {
     await Promise.allSettled(SPECS.map(async (spec) => {
       const located = await locate(spec.bin);
       if (!located) return;
-      const run = await this.#deps.run(located.path, ["--version"], { timeoutMs: VERSION_MS, path: located.env["PATH"], signal: this.#stop.signal });
+      const run = await this.#deps.run(located.path, ["--version"], { timeoutMs: spec.versionTimeoutMs ?? VERSION_MS, path: located.env["PATH"], signal: this.#stop.signal });
       if (run.exitCode === 0) found.push({ id: spec.id, executable: located.path, version: parseVersion(run.stdout), path: located.env["PATH"] });
     }));
     return found;
