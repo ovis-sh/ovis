@@ -190,9 +190,9 @@ export type Screen = string;
  * A question as far as its screen tells it: which time it was asked is the server's to know. `cut`: the screen shows only
  * a part of `about`, or of an answer that ends with `…`. The whole is the `detail` of the record's call that has no
  * answer yet, and holds that part; where none does, the question is for the terminal. `plan`: the same call has as Markdown
- * what the screen shows drawn, and where none does, that has to do.
+ * what the screen shows drawn, and where none does, that has to do. `left`: for so many seconds its program still waits.
  */
-export type Asked = Omit<Question, "kind" | "id" | "pane" | "asked" | "screen"> & { cut?: true };
+export type Asked = Omit<Question, "kind" | "id" | "pane" | "asked" | "ends" | "screen"> & { cut?: true; left?: number };
 export type Choice = Pick<Answer, "options" | "text" | "over">;
 
 /**
