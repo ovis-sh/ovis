@@ -67,6 +67,21 @@ it("shows a table in a plan with its left side, and a quoted command without its
   expect(question(recorded("2.1.356-approve-long-46.txt"))?.about).not.toContain("│");
 });
 
+it("tells which of its words are the command, with every sign in it that looks like one of Claude's own", () => {
+  expect(question(recorded("2.1.357-approve-gaps.ansi"))).toMatchObject({ command: "cat > notes.txt <<EOF\nFirst part of the notes\n\nSecond part of the notes\nEOF\n\nrm -rf dist", about: expect.stringMatching(/^Bash command\nWrite the notes, then empty the output folder\n\ncat >/) });
+  expect(question(recorded("2.1.357-approve-signs.ansi"))).toMatchObject({ command: "cat > a.txt <<EOF\none\n────────────\n╌╌╌╌╌╌╌╌╌╌╌╌\ntwo  ↑\n│ three\nEOF" });
+  // what for is the agent's own word, with a command in it too
+  expect(question(recorded("2.1.357-approve-said-twice.ansi"))).toMatchObject({ command: "npm view left-pad", about: "Bash command\nTidy\n\nnpm view left-pad\n\nAuto mode checked this: it only lists files\n\nnpm view left-pad" });
+});
+
+it("offers no yes without the no that a pane of few rows leaves out", () => {
+  expect(recorded("2.1.357-approve-few-rows.ansi")).toContain("❯ 2. Yes, and don’t ask again for: npm view *\n ↑ 7 more lines");
+  expect(question(recorded("2.1.357-approve-few-rows.ansi"))).toBeNull();
+  // there the first line may be the agent's, and look like the title of another dialog
+  const low = recorded("2.1.357-approve-gaps.ansi").replace(/^[^]*(?=\n─{8,}\n Bash command)/, "\n ↑ 3 more lines").replace(/\n─{8,}(?=\n Bash)/, "");
+  for (const title of ["  Ask\n  Shall I list the files?", "   Ready to code?"]) expect(question(`${title}\n${low}`)).toMatchObject({ cut: true, write: false, options: [{ label: "Yes" }, { label: "No" }] });
+});
+
 it("hands in one's own words, alone and beside ticks", () => {
   for (const name of ["2.1.340-ask-one-50.ansi", "2.1.356-plan.txt", "2.1.340-ask-multi-120.ansi"]) {
     expect(handedIn(recorded(name), { options: [], text: "only on Friday" })).toBe("only on Friday");
