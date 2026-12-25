@@ -30,6 +30,8 @@ import { HERDR_MOUSE_SCROLL_LINES } from "./wheelSteps.ts";
  * can take its place behind this interface. The old client uses the files beside this one directly.
  */
 
+/** The agents that answer a step of the wheel with whole rows. */
+const WHOLE_ROWS: Record<string, true | undefined> = { codex: true };
 /** The row where an agent heeds the wheel that does not do so everywhere: Codex between its head and the line one types in. */
 const WHEEL_ROW: Record<string, typeof codexTranscriptRow | undefined> = { codex: codexTranscriptRow };
 
@@ -76,6 +78,8 @@ export interface TerminalOptions extends Look, TypingOptions {
   copies: (text: string) => void;
   /** the question for a password on the screen, whose answer is not shown; null once it is answered */
   secret: (question: string | null) => void;
+  /** how long a word to the runtime and back takes, in milliseconds, as far as that is known: a picture that comes in parts is waited for longer on a slow line */
+  roundTrip: () => number | undefined;
   /** something was drawn: new output, another part of the history, another mark */
   drawn: () => void;
   /** the engine broke down, and what it showed is gone. `again`: a new one is there, and waits for the whole screen */
@@ -109,7 +113,7 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
   let inputs = 0, over = false;
   const term = new GhosttyTerminal({
     fontFamily: options.font, fontSize: options.size, theme: options.colors, cursorStyle: "block", cursorBlink: true,
-    minimumContrastRatio: 4.5, macOptionClickForcesSelection: true, secretUp: () => secret !== null,
+    minimumContrastRatio: 4.5, macOptionClickForcesSelection: true, secretUp: () => secret !== null, syncHoldSrtt: options.roundTrip,
   });
   // the runtime answers what a program asks of its terminal; a second answer from here would be typed into it
   term.replyGate = () => false;
@@ -234,6 +238,8 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
   attachTerminalWheel(term, { current: { speed: options.wheelSpeed, omoQuestion: false } }, {
     drag: () => false, adopted: () => false, mirrored: () => false, scroll: () => {},
     oneRow: (mouse) => oneRowWheel(options.agent(), term.options.scrollback > 0, term.isAlternate, mouse),
+    // those rows glide to their place, as old lines do
+    onAppWheel: (delta) => { if (WHOLE_ROWS[options.agent() ?? ""] && term.options.scrollback > 0 && term.isAlternate && !fold.active && !larger()) term.noteAppWheel(delta); },
     pan: (event) => {
       if (past || !larger() || !canPanTerminalGrid(host, event.deltaY)) return false;
       moved = true;
@@ -413,6 +419,8 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     get rows() { return term.rows; },
     /** the pixels of a cell on this device, across and down */
     get cell(): [number, number] { const { width, height } = term.pixelCell(); return [width, height]; },
+    /** the program was asked for another size: one that erases its screen and draws it a moment later is shown once it has */
+    resized: (): void => term.resizeSent(),
     /** the grid that would fill the box with letters of this size */
     room: (): { columns: number; rows: number } | null => {
       const room = term.proposeDimensions();
