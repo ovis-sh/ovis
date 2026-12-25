@@ -6905,7 +6905,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       }
       await open(`/next/pane/pay/file/${encodeURIComponent(gone)}`);
       await see(none.getByText(gone));
-      ok(await none.evaluate((words) => { const { left, right } = words.getBoundingClientRect(); return left >= 0 && right <= innerWidth; }));
+      // beside a chat it comes in from the side
+      await until(() => none.evaluate((words) => { const { left, right } = words.getBoundingClientRect(); return left >= 0 && right <= innerWidth; }));
       ok(await inView(again));
       // still nothing there: it is looked for, and says so once more
       await Promise.all([page.waitForRequest((request) => request.url().includes("/v1/files?")), tap(again)]);
@@ -9176,6 +9177,48 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     deepEqual(pc.typed, []);
     await see(note(page));
     equal(new URL(page.url()).pathname, "/next/pane/count");
+  } },
+
+  "a note covers what stands in the page, all but the list of commands, and is pressed in its very middle": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab");
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
+      { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
+    const middle = async (what: Locator): Promise<number> => { const { x, width } = (await what.boundingBox())!; return x + width / 2; };
+    // the line beside a box of files, and that between two panes in one tab
+    for (const [pane, divides] of [["count", /^Width of the boxes/], ["pay", "Resize split"]] as const) {
+      await open(`/next/pane/${pane}`);
+      if (pane === "count") await page.getByRole("link", { name: "Files", exact: true }).click();
+      const line = page.getByRole("separator", { name: divides }), view = note(page).getByRole("link", { name: "View", exact: true });
+      // that of the boxes has no width of its own, so none is seen
+      await line.waitFor({ state: "attached" });
+      asks(pc, "refund", { id: `beside ${pane}`, text: "", about: null, options: [] });
+      await see(view);
+      const apart = Math.abs(await middle(view) - await middle(line));
+      ok(apart < 3, `${apart} px`);
+      await tap(view);
+      await see(page.getByRole("heading", { name: "환불 단추 만들기" }));
+    }
+    // what a program wants to copy, over the first lines of a terminal: the words of a question are read there
+    const terminal = pc.terminal("retry"), copies = page.getByText("The program wants to copy"), words = note(page).getByText("Delete the refunds?");
+    terminal.print("$ ");
+    // a browser lets a page copy only after a tap, but for the Safari of these ways
+    await page.addInitScript(() => { navigator.clipboard.writeText = () => Promise.reject(new Error("no tap")); });
+    await open("/next/pane/retry/terminal");
+    await until(async () => (await page.locator("section.terminal").textContent())!.includes("$"));
+    terminal.print(`\x1b]52;c;${btoa("some words")}\x07`);
+    await see(copies);
+    asks(pc, "refund", { id: "over a line", text: "Delete the refunds?" });
+    await words.click({ trial: true });
+    await tap(note(page).getByRole("button", { name: "Dismiss", exact: true }));
+    await gone(note(page));
+    await see(copies);
+    // over a phone's keyboard there is no room for both
+    await page.setViewportSize({ width: 390, height: 480 });
+    await open("/next/pane/count");
+    await box(page).fill("/");
+    asks(pc, "refund", { id: "under a list", text: "Delete the refunds?" });
+    await see(words);
+    await page.getByRole("option").first().click({ trial: true });
   } },
 
   "a press on a note counts for what stood there when it began": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {

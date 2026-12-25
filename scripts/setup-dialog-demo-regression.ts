@@ -115,6 +115,8 @@ try {
           assert.deepEqual([Math.round(box.width), Math.round(box.height) <= 675 && Math.round(box.height) >= 440], [1200, true], `the same card at 1280x720 ${at}`);
         } else {
           assert.ok(Math.abs(box.y + box.height - size.height) <= 1 && Math.round(box.width) === size.width, `a bottom sheet at 390 ${at}: ${JSON.stringify(box)}`);
+          // the list of agents that comes into it moves its buttons from under no finger
+          assert.equal(Math.round(box.height), Math.round(size.height * 0.92), `as high from the start as it gets ${at}`);
         }
         const title = dialog.getByRole("heading", { name: "Pick an agent", exact: true });
         await title.waitFor();
