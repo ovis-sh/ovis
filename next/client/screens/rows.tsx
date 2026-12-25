@@ -1,7 +1,7 @@
 import { Ellipsis } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Pane, Status, Workspace } from "../../protocol/v1.ts";
-import type { Sent } from "../outbox.ts";
+import { isTrouble, type Sent } from "../outbox.ts";
 import { StatusSign } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { t } from "../words.ts";
@@ -27,7 +27,6 @@ export const TREE = "relative before:absolute before:top-0 before:bottom-0 befor
 // the first in it has the type of the name, whose line the smaller type then stands on
 export const Behind = ({ lit, children }: { lit: boolean; children?: ReactNode }) => <span className="-ml-2 flex h-5 min-w-0 flex-[1_99999999_auto] flex-wrap items-baseline overflow-hidden pl-2 leading-5"><i aria-hidden className="w-0">{"\u200b"}</i>{children && <span className={`max-w-max min-w-0 flex-[1_1_4.5em] truncate ${SMALL} ${lit ? "text-dim" : "text-faint"}`}>{children}</span>}</span>;
 
-const isTrouble = ({ state }: Sent): boolean => state === "expired" || state === "missing" || state === "gone" || state === "refused" || state === "unclear";
 export const troubleIn = (sent: readonly Sent[], { pc, pane }: Place): boolean => sent.some((item) => item.address === pc.address && item.pane === pane.id && isTrouble(item));
 export const openIn = (sent: readonly Sent[], { pc, pane }: Place): boolean => sent.some((item) => item.address === pc.address && item.pane === pane.id && item.state === "waiting");
 

@@ -1,4 +1,5 @@
-import { fetch, within } from "../way.ts";
+import { within } from "../outbox.ts";
+import { fetch } from "../way.ts";
 
 /** Answers that were asked for before what reads and draws a chat is here, by the address of the chat. */
 const asked = new Map<string, Promise<unknown>>();
