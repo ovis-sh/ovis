@@ -4,6 +4,7 @@ import { type Cell, cells, UNREADABLE } from "../agents/screen.ts";
 import type { Question, Status } from "../protocol/v1.ts";
 import type { Chats } from "./chats.ts";
 import type { Runtime, State } from "./runtime.ts";
+import type { Channel } from "./channel.ts";
 
 /** One look at a pane with an agent: all of it from one moment. */
 export interface Look {
@@ -116,13 +117,14 @@ export class Questions {
   /** By pane, the mark with which it is called blocked while its line for messages is there, and since when. */
   #bare = new Map<string, { mark: string; at: number }>();
 
-  constructor(private readonly runtime: Runtime, private readonly chats: Chats) {}
+  constructor(private readonly runtime: Runtime, private readonly chats: Chats, private readonly channel?: Channel) {}
 
   /** null for a pane without an agent. Fails where the status never rests long enough to read a screen. */
   async look(pane: string): Promise<Look | null> {
     for (let tries = 0; tries < 10; tries++) {
       const state = await this.runtime.state(pane);
       if (!state) return null;
+      if (pane === this.channel?.pane) return { state, agent: undefined, screen: "", question: this.channel.question };
       let screen = await this.runtime.screen(pane);
       const agent = agentOf(state.agent), shown = agent?.question?.(screen), last = this.#last.get(pane);
       // no answer to a question in the agent's own words allows anything: for herdr one that reads the same may have it, unless it had one. One that nobody can read may be to allow

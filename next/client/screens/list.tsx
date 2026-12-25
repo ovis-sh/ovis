@@ -10,7 +10,7 @@ import { type Choice, More } from "../more.tsx";
 import { joins } from "../moves.ts";
 import { SettingsLink, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { canBegin, isAway, isOn, linkTo, needs, ownOf, panesOf as panesNow, pcAt, pcOf, pinsIn, shownOf, tabOf, todays, workspacesOf } from "../pcs.ts";
+import { canBegin, collieOf, isAway, isOn, linkTo, needs, ownOf, panesOf as panesNow, pcAt, pcOf, pinsIn, shownOf, tabOf, todays, workspacesOf } from "../pcs.ts";
 import { placings } from "../placing.ts";
 import { PullMark } from "../pull.tsx";
 import { standOf } from "../read.ts";
@@ -41,6 +41,8 @@ const OPENS = "hover:bg-row-hover aria-[current]:bg-row aria-[current]:font-semi
 /** The workspaces of every PC with their worktrees, and below them every agent. `chosen` is the pane shown beside it, and `hide` folds the list away. */
 export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: ScreenProps & { chosen?: string | undefined; hide?: (() => void) | undefined }) {
   const pcs = shownOf(all), own = ownOf(all);
+  const [kind, setKind] = useState<"work" | "collie">("work");
+  const collies = pcs.flatMap((pc) => { const collie = collieOf(pc); return collie ? [{ pc, collie }] : []; });
   // nobody knows what an agent does on a PC that is off
   const panesOf = (pc: PcView, workspace: Workspace): Pane[] => panesNow(pc, workspace).map((pane) => isAway(all, pc) ? { ...pane, status: "idle", failed: false, background: false, since: undefined } : pane);
   const sent = useSyncExternalStore(outbox.subscribe, outbox.items);
@@ -144,7 +146,16 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: 
         {plus}
         {folds}
       </div>
-      <div className="flex min-h-0 flex-1 basis-0 flex-col" style={height && agents ? { flex: `0 1 ${height}px` } : undefined}>
+      <div className="flex flex-none gap-1 px-2 pb-2" role="group" aria-label={t.workOrCollie}>
+        {(["work", "collie"] as const).map((which) => <button key={which} type="button" className={`rounded-md px-3 py-1.5 text-xs touch:min-h-9 touch:text-sm ${kind === which ? "bg-row text-strong" : "text-dim hover:bg-row-hover"}`} aria-pressed={kind === which} onClick={() => setKind(which)}>{which === "work" ? t.work : t.collie}</button>)}
+      </div>
+      {kind === "collie" && <div className="min-h-0 flex-1 overflow-auto px-2 pb-2">
+        {collies.length === 0 && <p className="p-2 text-dim">{t.collieUnavailable}</p>}
+        {collies.map(({ pc, collie }) => <a key={pc.address} href={`${HOME}${pc.address}/collie`} className={`${ROW} ${OPENS} min-h-14 touch:min-h-16`}>
+          <span className={`${SIGN} text-accent`}>●</span><span className="min-w-0 flex-1"><strong className="block truncate">{t.collieName}</strong><small className="block truncate text-dim">{collie.away ? t.collieAway : t.collieGreeting}</small></span>
+        </a>)}
+      </div>}
+      {kind === "work" && <div className="flex min-h-0 flex-1 basis-0 flex-col" style={height && agents ? { flex: `0 1 ${height}px` } : undefined}>
         <div className="scrolls min-h-0 flex-1 pb-2 pl-2">
           {(word || !many) && nothing && pcs.some((pc) => pc.seen !== null && (word || !isOn(pc) || !pcOf(pc)?.problem)) && <p className="p-2 text-dim">{word ? t.nothingFound : t.nothingOpen}</p>}
           {!word && !many && nothing && plus && <a className={`${ROW} ${OPENS} min-h-7 touch:min-h-11`} href={`${HOME}/new`}><span className={SIGN}><Plus size={16} className="text-dim" /></span>{t.newWork}</a>}
@@ -177,10 +188,10 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: 
             </section>;
           })}
         </div>
-      </div>
-      {everyone.length > 0 && <Edge way="down" label={t.agentsHeight} size={height} least={90} most={(room) => room - 90} resize={resize} onMove={() => { if (!isOpen(half)) fold(half, true); }}
+      </div>}
+      {kind === "work" && everyone.length > 0 && <Edge way="down" label={t.agentsHeight} size={height} least={90} most={(room) => room - 90} resize={resize} onMove={() => { if (!isOpen(half)) fold(half, true); }}
         className="relative z-10 h-px flex-none cursor-row-resize bg-line outline-none before:absolute before:inset-x-0 before:-top-1 before:h-2 hover:bg-line-strong focus-visible:bg-accent active:bg-accent touch:before:inset-x-[calc(50%-3rem)] touch:before:-top-6 touch:before:h-8 touch:after:absolute touch:after:top-1/2 touch:after:left-1/2 touch:after:h-1 touch:after:w-8 touch:after:-translate-1/2 touch:after:rounded-full touch:after:bg-line-strong" />}
-      {everyone.length > 0 && <Agents places={everyone} pinned={pins.flatMap(({ on, kind, id }) => kind === "pane" ? everyone.filter(({ pc, pane }) => pc === on && todays(pane) === id).map(keyOf) : [])} searching={word !== ""} open={agents} turn={() => fold(half, !isOpen(half))} menuOf={({ pc, pane }) => menuOf("agent", pc, pane.id)} {...{ statusOf, chosen, sent, isOpen, fold }} asks={menu !== null} />}
+      {kind === "work" && everyone.length > 0 && <Agents places={everyone} pinned={pins.flatMap(({ on, kind, id }) => kind === "pane" ? everyone.filter(({ pc, pane }) => pc === on && todays(pane) === id).map(keyOf) : [])} searching={word !== ""} open={agents} turn={() => fold(half, !isOpen(half))} menuOf={({ pc, pane }) => menuOf("agent", pc, pane.id)} {...{ statusOf, chosen, sent, isOpen, fold }} asks={menu !== null} />}
       {notice && !away && <notice.Notice pc={own} pcs={all} newHere={NEW_HERE} />}
       <footer className="flex-none border-t border-line pb-safe">
         <div className="relative flex h-9.5 items-center pr-2 pl-1.75 touch:h-14 touch:pl-1">

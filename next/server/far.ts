@@ -50,12 +50,12 @@ export class Far {
   #hear = (said: unknown): void => {
     const event = Event.safeParse(said).data as Event | undefined;
     // of the PCs behind it nobody asked, and an event of another kind is a newer PC's
-    if (!event || event.pc !== undefined || event.type === "away") return;
+    if (!event || event.pc !== undefined || (event.type !== "all" && event.type !== "change")) return;
     // a kind of thing this PC does not know is passed on all the same: the client may be newer
     this.#take(event.type === "all" ? { ...event, entities: event.entities.map(this.#ours) } : { ...event, put: event.put.map(this.#ours) });
   };
 
-  #take(event: Exclude<Event, Away>): void {
+  #take(event: Extract<Event, { type: "all" | "change" }>): void {
     if (event.type === "all") { this.#watch = event.watch ? { watch: true } : {}; this.#known = new Map(event.entities.map((entity) => [keyOf(entity), entity])); }
     else if (this.#known instanceof Map) {
       for (const entity of event.put) this.#known.set(keyOf(entity), entity);

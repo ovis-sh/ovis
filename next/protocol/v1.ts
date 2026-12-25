@@ -10,7 +10,7 @@
  */
 import * as z from "zod/mini";
 import { id, known, MOST_LOOKS, pc, Pin, Question, request, time, word } from "./v1-first.ts";
-export { Changed, Entity, entitiesIn, Event, Failure, keyOf, known, Limit, MOST_LOOKS, OtherPc, Pane, Pc, Pin, Question, Receipt, Shape, Status, Stopped, Tab, Workspace, Writing } from "./v1-first.ts";
+export { Changed, Collie, Entity, entitiesIn, Event, Failure, keyOf, known, Limit, MOST_LOOKS, OtherPc, Pane, Pc, Pin, Question, Receipt, Shape, Status, Stopped, Tab, Workspace, Writing } from "./v1-first.ts";
 
 /** Columns or rows of a terminal, also as an address says them. */
 const cells = z.coerce.number().check(z.int(), z.gte(1), z.lte(1_000));
@@ -45,6 +45,10 @@ export type Answer = z.infer<typeof Answer>;
  */
 export const Message = z.object({ request, conversation: z.optional(z.nullable(id)), text: z.string(), files: z.array(z.string()), over: z.optional(z.string()), stop: z.optional(request) });
 export type Message = z.infer<typeof Message>;
+
+/** POST /v1/collie. Wakes the persisted Collie with a first message, or puts it away. */
+export const CollieCall = z.object({ request, act: z.enum(["wake", "away"]), text: z.optional(z.string()) });
+export type CollieCall = z.infer<typeof CollieCall>;
 
 /** So large a file may be that somebody sends along. */
 export const MOST_BYTES = 32 * 1024 * 1024;

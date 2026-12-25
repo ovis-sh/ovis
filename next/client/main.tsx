@@ -41,7 +41,7 @@ export interface ScreenProps { pcs: readonly PcView[]; at: Record<string, string
 /** Every screen beside the list and the path it stands at, after the address of its PC. A new one is its file and its line; any other path is the list alone. */
 const SCREENS: readonly (readonly [path: string, screen: ComponentType<ScreenProps>])[] = [
   ["/pane/:pane/file/:path", BoxScreen], ["/pane/:pane/web/:page", BoxScreen], ["/pane/:pane/helper/:task", BoxScreen], ["/pane/:pane/changes", BoxScreen], ["/pane/:pane", PaneScreen], ["/pane/:pane/:face", PaneScreen],
-  ["/new", NewScreen], ["/new/:workspace", NewScreen], ["/new/:workspace/:for", NewScreen],
+  ["/new", NewScreen], ["/new/:workspace", NewScreen], ["/new/:workspace/:for", NewScreen], ["/collie", CollieRoute],
 ];
 
 /** What `path` names in `pattern`, and as `pc` the address of the PC it begins with, or null when it is another path. */
@@ -52,6 +52,11 @@ function match(pattern: string, path: string): Record<string, string> | null {
 }
 
 const useSheet = later(() => import("./sheet.tsx"));
+const useCollie = later(() => import("./screens/collie.tsx"));
+function CollieRoute(props: ScreenProps) {
+  const loaded = useCollie(), Screen = loaded?.CollieScreen;
+  return Screen ? <Screen {...props} /> : <main className="flex h-full items-center justify-center text-dim">{t.loading}</main>;
+}
 /** Comes after the first picture, or with the first thing it has to tell. */
 const useNote = later(() => import("./note.tsx"));
 const useSpoken = later(() => import("./spoken.tsx"));

@@ -8,6 +8,7 @@ import { belongs, holds, without } from "./belongs.ts";
 import { besideFiles } from "./names.ts";
 import type { Running, Runtime } from "./runtime.ts";
 import { search } from "./search.ts";
+import type { Channel } from "./channel.ts";
 
 /**
  * A pane's terminal, and the record that agrees with it, where one does; `sure` unless it only did a
@@ -54,7 +55,7 @@ export class Chats {
   /** By pane, what was sent from here last. It is on the screen before it is in the record. */
   readonly sent = new Map<string, { text: string; at: number }>();
 
-  constructor(private readonly runtime: Runtime) {}
+  constructor(private readonly runtime: Runtime, private readonly channel?: Channel) {}
 
   /** `said`: words of ours that stand in the pane's line for messages now. */
   async find(pane: string, said = ""): Promise<Found> {
@@ -65,6 +66,14 @@ export class Chats {
     // the records of another machine are not on this PC, nor is what its program can be asked
     if (this.runtime.elsewhere) return { terminal, folder: running.folder, processes: running.processes, agent: agent ?? undefined, program: undefined, chat: null };
     if (!state || !records) return { terminal, folder: running.folder, processes: running.processes, agent: agent ?? undefined, program, chat: null };
+    if (pane === this.channel?.pane) {
+      // A channel does not have a terminal record until Claude has emitted its session id.
+      // Once it has one, only that session is ever selected, even if an older record is visible.
+      const session = this.channel.session;
+      const record = session ? (await records.of({ ...running, session })).find((path) => path.includes(session)) : undefined;
+      if (record) this.#known.set(pane, { record, sure: true, wants: undefined, pid: undefined, mark: "", busy: false, at });
+      return { terminal, folder: running.folder, processes: running.processes, agent, program, chat: record ? { conversation: nameOf(record), records, record, agrees: true, sure: true } : null };
+    }
     // what is known of the pane, and what its program tells, is of the conversation that is not on the screen then
     const beside = agent.isBeside?.(terminal) === true, last = beside ? undefined : this.#known.get(pane), told = async () => beside ? undefined : await records.own?.(running, paths);
     const known = last?.pid === pid ? last?.record : undefined;
@@ -120,6 +129,14 @@ export class Chats {
   }
 
   #watch(pane: string): void { this.#watched = [pane, ...this.#watched.filter((other) => other !== pane)].slice(0, WATCHED); }
+
+  /** Records of conversations whose panes are currently watched by the list. */
+  open(): string[] {
+    return this.#watched.flatMap((pane) => {
+      const record = this.#known.get(pane)?.record;
+      return record ? [record] : [];
+    });
+  }
 
   /** What a helper of the pane's agent says, that it started as this task; null where the agent has none of it. */
   async helper(pane: string, id: string, from: From): Promise<Chat | null> {

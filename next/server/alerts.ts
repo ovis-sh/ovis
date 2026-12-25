@@ -54,6 +54,7 @@ class Caller {
 
   readonly hear = (event: Event): void => {
     // a runtime that has not answered since its Ovis was started does not say that nothing waits: once it has, all that is there is told
+    if (event.type === "live") return;
     if (event.type !== "change") this.away = event.type === "away" || event.entities.some((entity) => entity.kind === "pc" && entity.version === null);
     if (event.type === "all") this.watch = event.watch === true;
     if (event.type === "away" || this.away) return;

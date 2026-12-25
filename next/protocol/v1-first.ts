@@ -73,6 +73,19 @@ export const Pc = z.object({
 });
 export type Pc = z.infer<typeof Pc>;
 
+/** The Collie belonging to this PC. It is present before its process is started. */
+export const Collie = z.object({
+  kind: z.literal("collie"),
+  id: z.literal("collie"),
+  /** The pane holding its process, or null before the first message starts it. */
+  pane: z.nullable(id),
+  /** The channel selected on this PC. */
+  with: z.nullable(z.enum(["claude", "codex"])),
+  /** The person put this Collie away. Its folder and memory remain. */
+  away: z.boolean(),
+});
+export type Collie = z.infer<typeof Collie>;
+
 export const Workspace = z.object({
   kind: z.literal("workspace"),
   id,
@@ -132,6 +145,8 @@ export const Pane = z.object({
   own: z.optional(id),
   /** The agent that runs in it; null for a plain terminal. */
   agent: z.nullable(z.object({ id, name: z.string() })),
+  /** The runtime's display name, when one was assigned independently of its title. */
+  name: z.optional(z.string()),
   status: Status,
   /** Told with `working`: its turn has ended, and what it started in the background goes on, which wakes it when it ends. It has not finished before that. */
   background: z.optional(z.boolean()),
@@ -247,7 +262,7 @@ export const Limit = z.object({
 });
 export type Limit = z.infer<typeof Limit>;
 
-export const Entity = z.discriminatedUnion("kind", [Pc, Workspace, Tab, Pane, Question, Limit]);
+export const Entity = z.discriminatedUnion("kind", [Pc, Workspace, Tab, Pane, Question, Limit, Collie]);
 export type Entity = z.infer<typeof Entity>;
 
 /** Every pane that is named somewhere in it. */
@@ -284,8 +299,10 @@ export const Event = z.discriminatedUnion("type", [
   z.object({ type: z.literal("all"), pc, entities: z.array(z.unknown()), watch: z.optional(z.literal(true)) }),
   z.object({ type: z.literal("change"), pc, put: z.array(z.unknown()), gone: z.array(z.string()) }),
   z.object({ type: z.literal("away"), pc: id, why: word(["off", "update", "refused"], "off") }),
+  /** The whole text currently streamed by a Collie before its record catches up. */
+  z.object({ type: z.literal("live"), pc, pane: id, text: z.string() }),
 ]);
-export type Event = { type: "all"; pc?: string; entities: Entity[]; watch?: true } | { type: "change"; pc?: string; put: Entity[]; gone: string[] } | { type: "away"; pc: string; why: "off" | "update" | "refused" };
+export type Event = { type: "all"; pc?: string; entities: Entity[]; watch?: true } | { type: "change"; pc?: string; put: Entity[]; gone: string[] } | { type: "away"; pc: string; why: "off" | "update" | "refused" } | { type: "live"; pc?: string; pane: string; text: string };
 
 /** So many chats at once tell what is written in them. */
 export const MOST_LOOKS = 12;

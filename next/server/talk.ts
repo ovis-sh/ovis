@@ -7,6 +7,7 @@ import { alike, type Look, type Questions } from "./questions.ts";
 import type { Receipts, Result } from "./receipts.ts";
 import type { Input, Runtime } from "./runtime.ts";
 import type { Turns } from "./turns.ts";
+import type { Channel } from "./channel.ts";
 
 /** How long an answer may take from its first key to its last, and how long a program may take to draw what a key did. */
 const ANSWER_MS = 10_000, DRAWN_MS = 1_000, TAKEN_MS = 3_000, LOOK_MS = 30;
@@ -96,7 +97,7 @@ export class Talk {
   #put = new Map<string, { stop: string; line: string }>();
 
   /** `writes` is told of each pane that somebody writes into or stops, in the moment they do. An answer is none: with it the agent goes on with the work it has. */
-  constructor(private readonly runtime: Runtime, private readonly questions: Questions, private readonly chats: Chats, private readonly receipts: Receipts, private readonly turns: Turns, private readonly writes: (pane: string) => void = () => {}) {}
+  constructor(private readonly runtime: Runtime, private readonly questions: Questions, private readonly chats: Chats, private readonly receipts: Receipts, private readonly turns: Turns, private readonly writes: (pane: string) => void = () => {}, private readonly channel?: Channel) {}
 
   /**
    * Whether something else stands where the agent has its line for messages, as a view does or a question of one; and whether
@@ -111,12 +112,14 @@ export class Talk {
 
   /** `access` ends when the one who asks may type no more: from then on no key goes in for them. */
   answer(pane: string, given: Answer, access?: AbortSignal, begins?: Begins): Promise<Receipt> {
-    return this.#once(pane, given.request, () => given.screen === undefined && !given.back ? this.#answer(pane, given, access) : this.#key(pane, given, access), begins);
+    const channel = this.#own(pane);
+    return this.#once(pane, given.request, () => channel?.answer(given) ?? (given.screen === undefined && !given.back ? this.#answer(pane, given, access) : this.#key(pane, given, access)), begins);
   }
 
   /** Into the terminal at once: what works on something else puts it into its own queue. */
   message(pane: string, given: Message, access?: AbortSignal, begins?: Begins): Promise<Receipt> {
-    return this.#once(pane, given.request, () => this.#message(pane, given, access), begins);
+    const channel = this.#own(pane);
+    return this.#once(pane, given.request, () => channel?.message(given) ?? this.#message(pane, given, access), begins);
   }
 
   /** What became of the first message that a new agent was started with: whoever sends the same one hears it, and nothing is typed for it. */
@@ -125,7 +128,13 @@ export class Talk {
   }
 
   stop(pane: string, { request }: Stop, access?: AbortSignal, begins?: Begins): Promise<Receipt> {
-    return this.#once(pane, request, () => this.#stop(pane, request, access), begins);
+    const channel = this.#own(pane);
+    return this.#once(pane, request, () => channel?.stop() ?? this.#stop(pane, request, access), begins);
+  }
+
+  /** The pane spoken to over a Collie channel, if this is that pane. */
+  #own(pane: string): Channel | undefined {
+    return pane === this.channel?.pane ? this.channel : undefined;
   }
 
   /** Lets the agent read what waits in its queue, as long as that cuts nothing off. Where it does, or nothing waits, nothing is pressed. */
