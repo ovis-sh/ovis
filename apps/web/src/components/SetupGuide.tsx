@@ -213,7 +213,7 @@ function SetupGuidePopup({ hidden, onClose, firstFocus, surfaceRef, children }: 
         ref={setSurface}
         initialFocus={false}
         finalFocus={false}
-        className="modal setup-dialog flex flex-col overflow-hidden rounded-xl border border-border-hairline-active bg-panel shadow-dialog max-[640px]:rounded-b-none [@media(max-width:640px)]:h-[92%] w-[min(100%,1200px)] min-[641px]:h-auto min-[641px]:min-h-[min(100%,440px)] min-[641px]:max-h-[min(100%,675px)] focus:outline-none"
+        className="modal setup-dialog flex flex-col overflow-hidden rounded-xl border border-border-hairline-active bg-panel shadow-dialog max-[640px]:rounded-b-none [@media(max-width:640px)]:h-[92%] w-[min(100%,1200px)] min-[641px]:h-[min(100%,675px)] focus:outline-none"
         render={(popupProps) => (
           // stepped aside (hidden) it is no dialog: the app's checks for an open modal (typing, the drawer, Escape) must not
           // find it, as the drawer and the docked WebPanel drop theirs

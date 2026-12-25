@@ -5596,15 +5596,16 @@ export const WAYS: Ways = {
   "what is read stays where it is as the work before it goes on further up than the page that was here": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.page = 60;
-    pc.chats.set("pay", talk(...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Before ${i}.` })), ...Array.from({ length: 40 }, (_, i) => ({ type: "tool" as const, name: "Bash", summary: `Step ${i}` })), ...Array.from({ length: 40 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(i % 9)}` }))));
+    const entries = talk(...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Before ${i}.` })), ...Array.from({ length: 40 }, (_, i) => ({ type: "tool" as const, name: "Bash", summary: `Step ${i}` })), ...Array.from({ length: 40 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(i % 9)}` })));
     const fetch = pc.fetch.bind(pc), work = page.getByRole("log").getByRole("button", { name: /20 commands/ }), line = page.getByText("Line 2.");
     // one line of a turn that is over, and a row of its own while the agent is at it
     for (const status of ["idle", "working"] as const) {
+      pc.another("pay", entries);
       const { promise: comes, resolve: come } = Promise.withResolvers<void>();
       pc.fetch = async (request, path, query, behind) => { if (query.has("before")) await comes; return fetch(request, path, query, behind); };
       pc.change("pay", { status });
       await open();
-      await see(page.getByText("Line 39."));
+      await see(work);
       // the work is the first row on the screen
       await work.evaluate((element) => { element.scrollIntoView({ block: "start" }); });
       const at = await rest(line);
@@ -7874,6 +7875,23 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.mouse.down();
     await until(async () => await pale() === "0.55");
     await page.mouse.up();
+  } },
+
+  "a note lies over the hint for an old link to a closed terminal": { async walk({ page, pc, open }) {
+    await open("/next/pane/w9:p9?ws=checkout-checkout-api");
+    const said = page.getByRole("button", { name: /^The terminal of this link is closed\./ });
+    await see(said);
+    asks(pc, "refund");
+    const who = note(page).getByRole("link", { name: /환불 단추 만들기/ });
+    await see(who);
+    const top = await who.evaluate((link) => {
+      const { left, top, width, height } = link.getBoundingClientRect();
+      return document.elementFromPoint(left + width / 2, top + height / 2)?.closest("[aria-label='News from other panes']") !== null;
+    });
+    equal(top, true);
+    await tap(who);
+    await see(page.getByRole("heading", { name: "환불 단추 만들기" }));
+    await gone(said);
   } },
 
   "an agent starts with its first message, the model and the effort that somebody chose, and an old PC is not asked for them": { async walk({ page, pc, open }) {

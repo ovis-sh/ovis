@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import type { Choice } from "../agent.ts";
 import { UNREADABLE } from "../screen.ts";
 import { claude } from "./agent.ts";
-import { input, press, question, readsNow, staysPut, suggestion } from "./screen.ts";
+import { covers, input, press, question, readsNow, staysPut, suggestion } from "./screen.ts";
 
 const FOLDER = new URL("recordings/", import.meta.url);
 const recorded = (name: string): string => Bun.stripANSI(readFileSync(new URL(name, FOLDER), "utf8")).replaceAll("\r", "");
@@ -231,4 +231,33 @@ it("knows from under its box alone that Claude goes on by itself once a limit is
 it("offers to read what waits only while nothing but commands runs, for as long as its record has them", () => {
   const [runs, soon] = ["runs", "soon"].map((name) => recorded(`2.1.357-queued-${name}.ansi`)), keys = "ctrl+x ctrl+s";
   for (const [screen, calls, reads] of [[runs, ["Bash"], keys], [runs, ["Bash", "Bash"], keys], [runs, [], null], [runs, ["Bash", "Agent"], null], [soon, ["Bash"], null], [runs!.replace("Queued · ", ""), ["Bash"], null]] as const) expect([calls, readsNow(screen!, calls)]).toEqual([calls, reads]);
+});
+
+it("recognises Claude's @ file list as covering the screen, and not a + or * in somebody's words or an answer", () => {
+  const rule = `\x1b[0m\x1b[38;2;136;136;136m${"─".repeat(90)}\x1b[0m`, grey = (line: string): string => `\x1b[0m\x1b[38;2;168;168;168m${line}\x1b[0m`;
+  const at = (rows: readonly string[], typed: string, under = grey("  ⏵⏵ accept edits on (shift+tab to cycle)")): string =>
+    ["❯ HOLD x", "", ...rows, rule, `❯ ${typed}`, rule, under].join("\r\n");
+  // real rows of Claude Code 2.1.355's @ list (grey, right above the box's upper rule, no ❯ until an arrow is pressed)
+  const files = [grey("    + 옛-글/"), grey("    + README.md"), grey("    * Explore (agent)   Fast agent for exploring codebases")];
+  expect(covers(at(files, "@"))).toBe(true);
+  expect(covers(at(files, "check @"))).toBe(true);
+  // matched letters may be bold while the rest of the row stays in the same grey
+  expect(covers(at([`${grey("    + ")}\x1b[1mRE\x1b[0m${grey("ADME.md")}`], "@RE"))).toBe(true);
+  // wrapped description line in the same grey, dim styling, and plain uncolored screen
+  expect(covers(at([...files, grey("                        codebase search")], "@"))).toBe(true);
+  expect(covers(at(["\x1b[2m    + README.md\x1b[0m", "\x1b[2m    * Explore (agent)\x1b[0m"], "@", "  ⏵⏵ accept edits on"))).toBe(true);
+  expect(covers(["❯ HOLD x", "", "    + 옛-글/", "    + README.md", "─".repeat(90), "❯ @", "─".repeat(90), "  ⏵⏵ accept edits on"].join("\r\n"))).toBe(true);
+  // a + or * in somebody's own words or in an answer must not count as such a list
+  expect(covers(at(files, ""))).toBe(false);
+  expect(covers(at(files, "hello"))).toBe(false);
+  expect(covers(at(files, "mail a@b.test"))).toBe(false);
+  expect(covers(at(files, `\x1b[7mT\x1b[0m${grey("ry @README.md")}`))).toBe(false);
+  expect(covers(at(["● Here are the files:", "    + README.md", "    * Explore (agent)"], "@"))).toBe(false);
+  expect(covers(at(["    + README.md", "    * Explore (agent)"], "@"))).toBe(false);
+  expect(covers(at(["\x1b[38;2;255;255;255m\x1b[48;2;50;50;50m    + README.md\x1b[0m"], "@"))).toBe(false);
+  expect(covers(at(["\x1b[38;2;100;220;100m    + README.md\x1b[0m"], "@"))).toBe(false);
+  expect(covers(at([grey("  + README.md"), grey("  * Explore (agent)")], "@"))).toBe(false);
+  expect(covers(at(["✶ Shimmying…"], "@"))).toBe(false);
+  expect(covers(at([], "+ README.md"))).toBe(false);
+  expect(covers(at([], "* Explore"))).toBe(false);
 });
