@@ -49,7 +49,7 @@ beforeEach(async () => {
 afterEach(() => { line.close(); clock.mockReset(); Object.assign(globalThis, before); });
 
 const opens = (left?: number): void => { line = new TerminalConnection("/v1/panes/p/terminal", { show: async () => {}, print: async () => {}, resized() {} }, { columns: 80, rows: 24 }, 0, "alone", { hasAgent: () => agent, hides: () => hides, question: () => question }, left); };
-const there = async (): Promise<void> => { while (!line.line().caught) await Bun.sleep(1); };
+const there = async (): Promise<void> => { while (line.line().state !== "live" || !line.line().caught) await Bun.sleep(1); };
 /** Each of these is a key, but `whole` ones are a line that is sent. */
 const press = (keys: readonly string[], { secret = false, whole = false } = {}): void => { for (const key of keys) line.type(new TextEncoder().encode(key), secret, whole); };
 /** The line is gone for so long, and this is pressed as it goes. */
