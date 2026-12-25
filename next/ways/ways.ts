@@ -7,8 +7,8 @@ import type { ScriptedPc } from "./server.ts";
 import { push, talk } from "./shop.ts";
 
 /** The ways people use the client. Each stands for a promise somebody relies on; the faults they once met are in the names. */
-/** `device`: what the page takes itself to be on, over a phone; `on`: the one browser that has it; `both`: something in it differs where the PC opens today's screens first (`Way.first`). */
-export type Ways = Record<string, { size?: { width: number; height: number }; on?: "chromium" | "webkit"; both?: true; device?: Device; walk(way: Way): Promise<void> }>;
+/** `device`: what the page takes itself to be on, over a phone; `on`: the one browser that has it; `both`: something in it differs where the PC opens today's screens and not these `first`. */
+export type Ways = Record<string, { size?: { width: number; height: number }; on?: "chromium" | "webkit"; device?: Device } & ({ both?: never; walk(way: Way): Promise<void> } | { both: true; walk(way: Way & { first: boolean }): Promise<void> })>;
 export interface Device { userAgent?: string; platform: string; touch: number }
 /** The last words of a chat, looked at after every frame: before it is drawn they may still be put back. */
 async function still({ page, pc, open }: Way): Promise<void> {

@@ -21,8 +21,6 @@ export interface Way {
   /** The PC the page comes from; `pcs` has the others. */
   pc: ScriptedPc;
   pcs: Map<string, ScriptedPc>;
-  /** The PC opens these screens first. */
-  first: boolean;
   open: (path?: string) => Promise<void>;
 }
 
