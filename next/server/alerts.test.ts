@@ -371,3 +371,22 @@ it("asks for a permission or for a word, as each device wishes", async () => {
   const texts = (heard: Alert[]): number => heard.filter(({ kind }) => kind === "call").length;
   expect([texts(both), texts(words)]).toEqual([2, 1]);
 });
+
+it("calls for a question of a newer PC that is made otherwise, with no buttons, and for all else there", async () => {
+  const ovis = await start(pane("blocked"), { ...question(), options: { from: 0, to: 10 } } as unknown as Question), heard = await subscribe(ovis, "phone");
+  put(pane("blocked", { id: "o" }), { ...question({ id: "q2", pane: "o" }), options: [{ id: "1", says: "Yes" }] } as unknown as Question);
+  await pass(12);
+  expect(heard.map((alert) => [alert.kind === "call" && alert.pane, alert.kind === "call" && alert.text, alert.kind === "call" && alert.buttons])).toEqual([["p", "Do you want to proceed?", []], ["o", "Do you want to proceed?", []]]);
+});
+
+it("keeps the devices it can read where one has a wish of a newer version", async () => {
+  const { device } = browser("phone"), kept = { ...device, owner: null, tone: "low" };
+  await Bun.write(join(folder, "next-alerts.json"), JSON.stringify([{ ...kept, endpoint: "https://push.example/other", wishes: { ...device.wishes, finished: "at night" } }, kept]));
+  const push = new Push(folder, () => "all"), file = (): Promise<{ endpoint: string }[]> => Bun.file(join(folder, "next-alerts.json")).json();
+  expect(push.devices().map(({ endpoint }) => endpoint)).toEqual([device.endpoint]);
+  // and it writes over nothing that only the newer one reads, until that device subscribes here
+  push.wish(device.endpoint, { ...device.wishes, finished: "off" });
+  expect(await file()).toMatchObject([{ endpoint: device.endpoint, wishes: { finished: "off" }, tone: "low" }, { endpoint: "https://push.example/other", wishes: { finished: "at night" } }]);
+  expect(push.subscribe({ ...device, endpoint: "https://push.example/other" }, null)).toBe("taken");
+  expect((await file()).map(({ endpoint }) => endpoint)).toEqual([device.endpoint, "https://push.example/other"]);
+});
