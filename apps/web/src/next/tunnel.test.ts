@@ -4,20 +4,21 @@ import { CarrierDownError } from "../lib/transport.ts";
 import { onlyTunnels, type Opens, withTunnel } from "./tunnel.ts";
 
 const PC = "a".repeat(32), saved = { server_id: PC, saved: { deviceId: "d1" } } as OtherPcCandidate, ID = `${PC}.d1`;
-const UP = { phase: "connected", path: "lan", ms: 4 }, turn = (): Promise<void> => new Promise((done) => { setImmediate(done); });
+const UP = { phase: "connected", path: "lan", ms: 4 };
 const json = (body: unknown): Response => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
 
 /** The phone's own end, as the app has it: `state` is what it says of the line, or null where it does not know the PC. */
 let calls: string[], state: object | null, hears: (event: { pc: string; state: string }) => void, door: ReturnType<typeof Bun.serve>, answer: (request: Request) => Response;
 const told = (next: object): void => { state = next; hears({ pc: ID, state: says() }); };
 const says = (): string => JSON.stringify({ door: `http://127.0.0.1:${door.port}/secret`, ...state });
-let page: EventTarget & { hidden: boolean };
+let page: EventTarget & { hidden: boolean }, lookers: number;
 const hide = (hidden: boolean): void => { page.hidden = hidden; page.dispatchEvent(new Event("visibilitychange")); };
 
 beforeEach(() => {
-  calls = []; state = null; answer = () => new Response("ok");
+  calls = []; state = null; lookers = 0; answer = () => new Response("ok");
   door = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (request) => answer(request) });
-  page = Object.assign(new EventTarget(), { hidden: false });
+  const target = new EventTarget(), listens = target.addEventListener.bind(target);
+  page = Object.assign(target, { hidden: false, addEventListener: (...of: Parameters<typeof listens>) => { lookers++; listens(...of); } });
   Object.assign(globalThis, { document: page, Capacitor: {
     isNativePlatform: () => true, PluginHeaders: [{ name: "OvisWay" }],
     addListener: (_: string, __: string, listener: typeof hears) => { hears = listener; },
@@ -31,15 +32,14 @@ beforeEach(() => {
 });
 afterEach(async () => { await door.stop(true); for (const name of ["document", "Capacitor"]) Reflect.deleteProperty(globalThis, name); });
 
-/** Once the page holds a tunnel to a PC that was told of this phone after the first `from` calls. */
-async function stands(from = 0): Promise<void> {
-  const since = (): number => calls.findIndex((call, at) => at >= from && call.startsWith("keep"));
-  while (since() < 0 || calls.slice(since()).filter((call) => call.startsWith("open")).length < 2) await turn();
-  await turn();
+async function until(is: () => boolean): Promise<void> {
+  for (const end = Date.now() + 10_000; !is();) {
+    if (Date.now() > end) throw new Error("It did not come to that");
+    await Bun.sleep(2);
+  }
 }
-
-/** Once the page has let go of a tunnel so often. */
-async function closed(times: number): Promise<void> { while (calls.filter((call) => call === `close ${ID}`).length < times) await turn(); }
+/** How often the page has called for that. */
+const called = (what: string): number => calls.filter((call) => call.startsWith(what)).length;
 
 /** A PC as it is reached without the tunnel. */
 function before(version = "0.6.0", addresses: string[] = ["tc1"]) {
@@ -64,10 +64,10 @@ it("leaves a browser, and an app without it, as they are", () => {
 
 it("tells a PC its key over the way it has, keeps where it is, and goes over once nobody looks and nothing is on its way", async () => {
   const { opens, is } = before(), left = Promise.withResolvers<unknown>(), pc = await open(opens, undefined, left.resolve);
-  while (!calls.some((call) => call.startsWith("keep"))) await turn();
+  // it looks whether somebody else does, once it holds a tunnel
+  await until(() => lookers === 1);
   expect(is.asked).toEqual(['/v1/way {"key":"the-key"}']);
   expect(calls).toContain(`keep ${ID} ["tc1"]`);
-  await stands();
   told(UP);
   // the line stands, and somebody looks: this one stays
   const held = Promise.withResolvers<void>();
@@ -75,12 +75,10 @@ it("tells a PC its key over the way it has, keeps where it is, and goes over onc
   const last = pc.fetch("/v1/look", { method: "POST" });
   is.pending = undefined;
   hide(true);
-  await turn();
   expect(is.closed).toBe(0);
   const file = await pc.fetch("/v1/file");
   held.resolve();
-  await last;
-  await turn();
+  expect(await (await last).text()).toBe("before");
   // nor before what it answers is read to its end
   expect(is.closed).toBe(0);
   const text = file.text();
@@ -97,8 +95,8 @@ it("says nothing of a key to an Ovis from before it, and stays where a PC knows 
   await open(old.opens);
   const none: Opens = (away) => async (...of) => Object.assign(await off.opens(away)(...of), { fetch: async (target: string) => { off.is.asked.push(target); return new Response("not found", { status: 404 }); } });
   await open(none);
-  while (!off.is.asked.length) await turn();
-  await turn();
+  await until(() => called(`keep ${ID} []`) === 2);
+  expect(off.is.asked).toEqual(["/v1/way"]);
   expect(old.is.asked).toEqual([]);
   expect(calls.some((call) => call.includes("tc1"))).toBe(false);
 });
@@ -108,8 +106,7 @@ it("forgets where a PC was to be found that has no such way any more", async () 
   const off = before();
   const none: Opens = (away) => async (...of) => Object.assign(await off.opens(away)(...of), { fetch: async () => new Response("{}", { status: 404 }) });
   await open(none);
-  while (state) await turn();
-  await turn();
+  await until(() => called("close") === 1);
   expect(calls.slice(-2)).toEqual([`keep ${ID} []`, `close ${ID}`]);
 });
 
@@ -120,7 +117,7 @@ it("opens it as before where this page may not ask at the door", async () => {
   expect((await open(opens)).route).toBe("relay");
   expect(is.opened).toBe(1);
   // nor once the PC was told of this phone
-  await closed(2);
+  await until(() => called("close") === 2);
 });
 
 it("lets go of a line that went while nobody looked, once somebody has looked for a while, and still takes it where it comes first", async () => {
@@ -142,21 +139,22 @@ it("lets go of a line that went while nobody looked, once somebody has looked fo
     expect(calls).not.toContain(`close ${ID}`);
   } finally { jest.useRealTimers(); }
   // and it is opened as before, with no wait for a line that was just down
-  const { opens, is } = before(), began = performance.now(), from = calls.length;
+  const { opens, is } = before(), began = performance.now(), were = lookers;
   await open(opens);
   expect(is.opened).toBe(1);
   expect(performance.now() - began).toBeLessThan(1_000);
   // until it stands again
-  await stands(from);
+  await until(() => lookers > were);
   told(UP);
-  while (!is.closed) { hide(true); await turn(); }
+  hide(true);
+  expect(is.closed).toBe(1);
   told({ phase: "connecting" });
   hide(false);
-  const waits = open(opens);
-  await Bun.sleep(50);
-  expect(is.opened).toBe(1);
+  const opened = called("open"), waits = open(opens);
+  await until(() => called("open") === opened + 2);
   told(UP);
-  await waits;
+  expect((await waits).route).toBe("direct");
+  expect(is.opened).toBe(1);
 });
 
 it("opens a PC it knows by the tunnel alone, and says when what somebody asked for was asked", async () => {
@@ -169,7 +167,6 @@ it("opens a PC it knows by the tunnel alone, and says when what somebody asked f
   expect([pc.route, pc.answeredRoute, pc.rttMs]).toEqual(["direct", "lan", 4]);
   told({ ...UP, path: "internet" });
   expect([pc.route, pc.answeredRoute]).toEqual(["direct", undefined]);
-  await Bun.sleep(0);
   expect(is.opened).toBe(0);
 });
 
@@ -195,7 +192,7 @@ it("opens it as before where the tunnel has a problem, at once, and lets go of t
   over.abort();
   expect(calls).toContain(`close ${ID}`);
   // also of the one that the PC was being asked about meanwhile
-  await closed(2);
+  await until(() => called("close") === 2);
 });
 
 it("takes the tunnel where that comes after the other way has failed, and at once, whenever that is", async () => {
@@ -204,7 +201,7 @@ it("takes the tunnel where that comes after the other way has failed, and at onc
   expect(await open(refused, undefined, left).catch((error: unknown) => String(error))).toContain("the relay is not reached");
   expect(left).not.toHaveBeenCalled();
   told(UP);
-  await turn();
+  await until(() => left.mock.calls.length > 0);
   expect(left).toHaveBeenCalledTimes(1);
 });
 
@@ -212,20 +209,18 @@ it("does not take a PC away that was opened anew meanwhile", async () => {
   const { opens, is } = before(), left = mock();
   let ends: (error: Error) => void = () => {};
   await open((away) => async (id, signal, fatal, candidate) => { ends = fatal; return opens(away)(id, signal, fatal, candidate); }, undefined, left);
-  await stands();
+  await until(() => lookers === 1);
   ends(new Error("the relay says no"));
   expect(left).toHaveBeenCalledTimes(1);
   told(UP);
   hide(true);
-  await turn();
   expect([left.mock.calls.length, is.closed]).toEqual([1, 0]);
 });
 
 it("does not wait for a line that is made while the other way stands", async () => {
   state = { phase: "connecting" };
   const { opens, is } = before(), opened = open(opens);
-  await turn();
-  expect(is.opened).toBe(0);
+  await until(() => called("open") === 2);
   told(UP);
   expect((await opened).route).toBe("direct");
   expect(is.opened).toBe(0);
