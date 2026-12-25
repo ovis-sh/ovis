@@ -1,4 +1,4 @@
-import { expect, it, setSystemTime } from "bun:test";
+import { expect, it, setSystemTime, spyOn } from "bun:test";
 import { join } from "node:path";
 import { Event, type Pane } from "../protocol/v1.ts";
 import { arrange, stateOf } from "./core.ts";

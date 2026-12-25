@@ -6577,12 +6577,12 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const said = page.locator(".pane header").getByText("This browser does not allow alerts from Ovis.");
     await open();
     await page.getByRole("button", { name: "More", exact: true }).tap();
-    await tap(page.getByRole("button", { name: "Alerts on this device Off" }));
+    await tap(page.getByRole("button", { name: "Alerts on this device On in the app" }));
     await see(said);
     // on an iPad held upright it would leave the tabs no room
     await page.setViewportSize({ width: 820, height: 1180 });
     await page.getByRole("button", { name: "More", exact: true }).tap();
-    await see(page.getByRole("menuitem", { name: "Alerts on this device Off" }));
+    await see(page.getByRole("menuitem", { name: "Alerts on this device On in the app" }));
     await page.keyboard.press("Escape");
     await page.setViewportSize({ width: 1280, height: 800 });
     await gone(said);
@@ -6721,7 +6721,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // the bell does not say that they come, wherever the page was opened
     await open("/next/pane/count");
     await page.getByRole("button", { name: "More", exact: true }).tap();
-    await see(page.getByRole("button", { name: "Alerts on this device Off" }));
+    await see(page.getByRole("button", { name: "Alerts on this device On in the app" }));
     told.length = 0;
     await open("/next/");
     const line = page.getByRole("status").getByText("The push service refused the last alert to this device.");
@@ -6786,7 +6786,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next/pane/count");
     await bell.tap();
     await see(said.getByText("only to the app on the Home Screen: Share > Add to Home Screen"));
-    equal(await bell.getAttribute("aria-pressed"), "false");
+    equal(await bell.getAttribute("aria-pressed"), "mixed");
     await page.evaluate("sessionStorage.setItem('http', '1')");
     await page.reload();
     await bell.tap();
@@ -6875,7 +6875,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await hide(false);
     await bell.click();
     await see(said.getByText("Alerts are off."));
-    equal(await bell.getAttribute("aria-pressed"), "false");
+    equal(await bell.getAttribute("aria-pressed"), "mixed");
     await bell.click();
     await see(said.getByText("Check that push messaging is allowed"));
     equal(await bell.getAttribute("aria-pressed"), "mixed");
@@ -6884,7 +6884,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.alertsFail = true;
     await bell.click();
     await see(said.getByText("The alerts could not be turned on."));
-    equal(await bell.getAttribute("aria-pressed"), "false");
+    equal(await bell.getAttribute("aria-pressed"), "mixed");
   } },
 
   "what somebody turned off is not told": { async walk({ page, pc, open }) {
