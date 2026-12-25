@@ -38,8 +38,8 @@ public final class AlertAnswers extends BroadcastReceiver {
     private static final int UNLOCKS_MS = 2_000, SECONDS = 6;
     /** An opened alert with buttons shows nine rows (Android 11) or ten (17), or fewer where the letters are large. */
     private static final int MOST_ROWS = 8, MOST_DP = 170;
-    /** The panel of a tablet is as wide as a phone; and what stands beside an alert's text, with some to spare. */
-    private static final int PHONE_DP = 411, BESIDE_DP = 135;
+    /** The panel of a tablet is as wide as a phone; and what stands beside the text of an alert that is opened, and of one that is not, with some to spare. */
+    private static final int PHONE_DP = 411, BESIDE_DP = 135, BESIDE_ONE_DP = 175;
     private static final Pattern RELAY_PC = Pattern.compile("/s/([0-9a-f]{32})/");
     /** The alerts that were answered here: of two presses the first one counts. */
     private static final Set<String> answered = Collections.synchronizedSet(new HashSet<>());
@@ -84,8 +84,9 @@ public final class AlertAnswers extends BroadcastReceiver {
         String server = serverOf(PushStore.pagesOf(context, ShownAlerts.field(alert, "endpoint"))), text = ShownAlerts.field(alert, "body");
         if (server == null || text == null || !way(context).has(server)) return;
         String[] lines = text.split("\n");
-        int allows = alert.optInt("allows"), rows = allows < 1 ? 0 : rows(context, String.join("\n", Arrays.copyOf(lines, Math.min(allows, lines.length))));
-        if (rows == 0) return;
+        int allows = alert.optInt("allows");
+        String allowed = String.join("\n", Arrays.copyOf(lines, Math.max(0, Math.min(allows, lines.length))));
+        if (allows < 1 || rows(context, allowed, BESIDE_DP) == 0) return;
         for (int i = 0; i < Math.min(answers.length(), MOST); i++) {
             JSONObject answer = answers.optJSONObject(i);
             String label = ShownAlerts.field(answer, "label");
@@ -105,15 +106,15 @@ public final class AlertAnswers extends BroadcastReceiver {
                 .setAuthenticationRequired(true).setAllowGeneratedReplies(false).build());
         }
         // until it is opened it shows one
-        if (rows > 1) shown.setSubText(context.getString(R.string.ovis_push_answer_more));
+        if (rows(context, allowed, BESIDE_ONE_DP) != 1) shown.setSubText(context.getString(R.string.ovis_push_answer_more));
     }
 
-    /** The rows that `text` takes in an alert that is opened. 0 where Android would cut it off, which it does without a sign. */
-    static int rows(Context context, String text) {
+    /** The rows that `text` takes with `beside` it. 0 where Android would cut it off in an alert that is opened, which it does without a sign. */
+    static int rows(Context context, String text, int beside) {
         DisplayMetrics screen = context.getResources().getDisplayMetrics();
         TextPaint letters = new TextPaint();
         letters.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 14, screen));
-        int wide = Math.round((Math.min(context.getResources().getConfiguration().smallestScreenWidthDp, PHONE_DP) - BESIDE_DP) * screen.density);
+        int wide = Math.round((Math.min(context.getResources().getConfiguration().smallestScreenWidthDp, PHONE_DP) - beside) * screen.density);
         StaticLayout all = StaticLayout.Builder.obtain(text, 0, text.length(), letters, wide).build();
         return all.getLineCount() <= MOST_ROWS && all.getHeight() <= MOST_DP * screen.density ? all.getLineCount() : 0;
     }

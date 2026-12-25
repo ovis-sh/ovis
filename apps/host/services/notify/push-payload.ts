@@ -507,7 +507,7 @@ export function promptActions(prompt: InteractivePrompt | null, screen?: string)
   if (prompt.multi_select || prompt.custom_option_index !== null || prompt.queued !== undefined || prompt.checks_with_text) return null;
   if (prompt.steps !== undefined || prompt.answers !== undefined || prompt.can_step_back || prompt.can_step_next) return null;
   // a sign that nobody sees may make it read as something else
-  if (/[\p{Cc}\p{Cf}\u115F\u1160\u3164\uFFA0]/u.test([prompt.title, prompt.question, prompt.body ?? ""].join("").replaceAll("\n", ""))) return null;
+  if (/[\p{Cc}\p{Cf}\u115F\u1160\u2800\u3164\uFFA0]/u.test([prompt.title, prompt.question, prompt.body ?? ""].join("").replaceAll("\n", ""))) return null;
   if (prompt.options.length > 2) {
     const answer = plain({ about: prompt.body || null, many: false, write: false, options: prompt.options.map(({ label, description }, index) => ({ id: String(index), label, detail: description })) });
     return answer && [{ option_index: Number(answer.yes), label: "Yes" }, { option_index: Number(answer.no), label: "No" }];
@@ -518,7 +518,7 @@ export function promptActions(prompt: InteractivePrompt | null, screen?: string)
   return prompt.options.map((option, index) => ({ option_index: index, label: option.label.trim() }));
 }
 
-/** A row of the screen without its frame. `barred`: it began with a bar, which Claude Code puts before each row of a command that takes more than one. `own`: from the first column, where agents draw their own rules and never what they show. */
+/** A row of the screen without its frame. `barred`: it began with a bar, which Claude Code puts before each row of a command that takes more than one. `own`: from the first column, where Claude Code draws its own rules and never what it shows. */
 interface ScreenRow { text: string; barred: boolean; own: boolean }
 const isDashed = ({ text, barred }: ScreenRow): boolean => !barred && /^╌{3,}$/.test(text);
 const linesOf = (text: string | null): string[] => (text ?? "").split("\n").map((line) => line.trim()).filter((line) => line !== "");
@@ -532,22 +532,26 @@ const closed = (text: string): string => text.replace(/\s+/g, "");
  * line a reader dropped, filtered, joined or cut fails this, whichever agent's reader it is: a button
  * must approve only what the alert shows. Null where it fails, else the `lines` in the order an alert says
  * them: some show only the first, so for something to allow that is never the question, nor words that the
- * agent chose for what it does. `allows`: so many of the first say all that a yes allows.
+ * agent chose for what it does. `allows`: so many of the first say all that a yes allows, none where that is not sure.
  */
 export function shownWhole(prompt: InteractivePrompt, screen: string): { lines: string[]; allows: number } | null {
   const rows = Bun.stripANSI(screen).split(/\r?\n/).map((line): ScreenRow => ({ text: cleanLine(line), barred: /^\s*│/.test(line), own: isDivider(line) && !/^[\s│]/.test(line) })).filter(({ text }) => text !== "");
   const body = linesOf(prompt.body), title = prompt.title.trim(), question = prompt.question.trim(), asks = questionIn(rows, question);
   if (!asks || !optionsUnder(prompt, rows.slice(asks.end))) return null;
-  const { at } = asks, head = title === question ? [question] : [title, question];
+  const { at } = asks, head = title === question ? [question] : [title, question], ofFile = / file$/i.test(title);
   const told = (allowed: string[], rest: string[]): { lines: string[]; allows: number } | null =>
-    // blanks in the middle of a row push what follows them out of sight; those after a number are a file's own
-    allowed.some((line) => /\S\s{8,}\S/.test(line.replace(/^\d+\s*[+-]?\s*/, ""))) ? null : { lines: [...allowed, ...rest], allows: allowed.length || rest.length };
+    // blanks in the middle of a row push what follows them out of sight; those after a file's number are its own
+    allowed.some((line) => /\S\s{8,}\S/.test(ofFile ? line.replace(/^\d+\s*[+-]?\s*/, "") : line)) ? null : { lines: [...allowed, ...rest], allows: allowed.length || rest.length };
   if (!rows.slice(0, at).some(isDashed)) {
     const start = at - body.length, over = rows[start - 1];
     // the screen's first line has nothing over it to say it is where the prompt begins
     if (!over || !body.every((line, index) => rows[start + index]!.text === line)) return null;
     if (!(over.text === title ? rows[start - 2] : over)?.own) return null;
-    return prompt.kind === "approval" ? told(body, head) : told([], [...head, ...body]);
+    if (prompt.kind !== "approval") return told([], [...head, ...body]);
+    const said = told(body, head);
+    // without the dashes nothing says for sure where it begins: Antigravity goes on in the first column with what it breaks over
+    // several rows, so what it shows may draw a dialog like its own
+    return said && { ...said, allows: 0 };
   }
   // Claude Code: a rule, the title, what it or the agent says of it, then between two dashed rules what is to be allowed. Dashes
   // over the title say that the title is itself a part of what another dialog shows
@@ -557,8 +561,9 @@ export function shownWhole(prompt: InteractivePrompt, screen: string): { lines: 
   if (rules.length !== 2 || !rules.every((index) => within[index]!.own) || rows.slice(at).some(({ text }) => /^↑ \d+ more lines?$/.test(text))) return null;
   const [about, asked, notes] = ([[0, first], [first! + 1, last], [last! + 1]] as const).map(([from, to]) => within.slice(from, to).map(({ text }) => text)) as [string[], string[], string[]];
   if (asked.length === 0 || [...about, ...asked, ...notes].join("\n") !== body.join("\n")) return null;
-  // over a change is the file it goes to, and over what is handed to a tool its name: nothing the agent words
-  return / file$|^Tool use$/i.test(title) ? told([...about, ...asked], [...notes, ...head]) : told(asked, [...about, ...notes, ...head]);
+  // over a change is the file it goes to, and over what is handed to a tool its name. What the agent words stands apart from what
+  // is asked for, or it would read as the end of it
+  return ofFile || title === "Tool use" ? told([...about, ...asked], [...notes, ...head]) : told(asked, [title, ...about, ...notes, ...head.slice(1)]);
 }
 
 /** The rows `at` to `end` that ask `question`, the last ones that do. A narrow screen breaks it over several. */
