@@ -85,10 +85,10 @@ const drawnAt = async (page: Page, word: string): Promise<At> => {
   await until(async () => (at = await wordAt(page, word).catch(() => null)) !== null);
   return at!;
 };
-/** A terminal of herdr 1 with 200 lines, of which it keeps the old ones and shows what is asked for. `taken`: the last copy, once there are so many. As in Safari one that is still to come is lost with any that ends or begins meanwhile, and it has to begin within two seconds of a press, which letting go of a button is not. */
+/** A terminal of herdr 1 with 200 lines, of which it keeps the old ones and shows what is asked for. `taken`: the last copy, once there are so many. As in Safari one that is still to come is lost with any that ends or begins meanwhile, and it has to begin within two seconds of a press, which letting go of a button is not; `lax`: as in Chrome it is not lost. */
 async function oldLines(page: Page, pc: ScriptedPc) {
   await page.addInitScript(`globalThis.taken = []; globalThis.touched = 0; let pressed = -Infinity; addEventListener("copy", () => { touched += 1; }); for (const of of ["mousedown", "keydown"]) addEventListener(of, () => { pressed = performance.now(); }, true); Object.defineProperty(navigator, "clipboard", { value: {
-    writeText: async (text) => { touched += 1; taken.push(text); }, write: async ([item]) => { if (globalThis.old || performance.now() - pressed > 2_000) throw new Error("not here"); const before = touched += 1, text = await (await item.getType("text/plain")).text(); if (touched !== before) throw new Error("changed"); taken.push(text); },
+    writeText: async (text) => { touched += 1; taken.push(text); }, write: async ([item]) => { if (globalThis.old || performance.now() - pressed > 2_000) throw new Error("not here"); const before = touched += 1, text = await (await item.getType("text/plain")).text(); if (touched !== before && !globalThis.lax) throw new Error("changed"); taken.push(text); },
   } }); localStorage["ovis:terminal-display-mode"] = '"original"';`);
   const terminal = pc.terminal("pay"), all = Array.from({ length: 200 }, (_, row) => `row ${row}`), now = { behind: 0, above: 180 };
   let printed = all.length;
@@ -2052,6 +2052,32 @@ export const TERMINAL_WAYS: Ways = {
     await page.mouse.up();
     await Bun.sleep(200);
     equal(await page.evaluate("taken.length"), 3);
+  } },
+  "what was marked last is copied, also where the text of a long mark in the terminal beside it comes only after that": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    const { now, taken } = await oldLines(page, pc);
+    pc.gone("question:q1", "tab:export-tab");
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
+      { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
+    pc.terminal("export").print("a harbour\r\n$ ");
+    await open("/next/pane/pay/chat");
+    for (const [at, name] of ["내보내기 버튼", "결제 중복 막기"].entries()) {
+      await page.getByRole("region", { name, exact: true }).getByRole("link", { name: "Terminal", exact: true }).click();
+      await until(async () => await page.locator("section.terminal").count() === at + 1);
+    }
+    const first = page.locator("section.terminal", { hasText: "row 199" });
+    await see(first);
+    const word = await drawnAt(page, "harbour"), screen = (await first.locator(".xterm-screen").boundingBox())!, x = screen.x + 4.2 * screen.width / 60, asked = pc.reached.length;
+    await page.evaluate("globalThis.lax = true");
+    await page.mouse.move(x, screen.y + 15.5 * screen.height / 20);
+    await page.mouse.down();
+    await until(() => pc.reached.length > asked);
+    await page.mouse.move(x, screen.y - 30);
+    await until(() => now.behind >= 5);
+    pc.delayMs = 1_000;
+    await page.mouse.up();
+    await page.mouse.dblclick(...word);
+    equal(await taken(1), "harbour");
+    equal(await taken(2), "harbour");
   } },
   "a file's name and an address in the output are links, the address without the Korean right behind it": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay");

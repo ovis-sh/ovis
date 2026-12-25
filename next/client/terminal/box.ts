@@ -104,6 +104,9 @@ async function copyLate(text: string, late: Promise<string>, isLast: () => boole
   }
 }
 
+/** What was copied last out of any terminal of this page. */
+let newest: { readonly all: string | Promise<string> } = { all: "" };
+
 /** The fonts it is measured with are here. `document.fonts.check` says so in Safari while they are still on their way. */
 let here = false;
 const fonts = (): Promise<void> => Promise.all([addKorean(), ...["400", "700"].map((weight) => document.fonts.load(`${weight} 16px "Ovis Mono"`))]).then(() => { here = true; }, () => {});
@@ -138,7 +141,7 @@ export class TerminalBox {
   #hearing: Promise<readonly string[]> | null = null;
   #hasMark = false;
   /** The last that was copied: `all` of it, once that is there. */
-  #copied: { readonly all: string | Promise<string> } = { all: "" };
+  #copied = newest;
   #touch: ReturnType<typeof attachTouch> | null = null;
   /** Two taps paste, as the paste button does. */
   pastes = (): void => {};
@@ -346,10 +349,10 @@ export class TerminalBox {
   }
   /** Whether it is copied; "early" and null as with `copyLate`. */
   async copy(text: string, late?: Promise<string>): Promise<boolean | "early" | null> {
-    const mine = this.#copied = { all: late ?? text }, isLast = (): boolean => this.#copied === mine;
+    const mine = newest = this.#copied = { all: late ?? text }, isLast = (): boolean => newest === mine;
     this.#show({ copy: null });
     const typing = document.activeElement === this.view.field, held = this.#place?.take() ?? null;
-    const done = await (late || held ? copyLate(text, Promise.resolve(late ?? text).then((now) => isLast() ? now : this.#copied.all), isLast, held) : copy(text));
+    const done = await (late || held ? copyLate(text, Promise.resolve(late ?? text).then((now) => isLast() ? now : newest.all), isLast, held) : copy(text));
     if (this.#closed || done === null) return done;
     // without HTTPS a copy takes the focus, and the keyboard with it. Who is somewhere else by now stays there
     if (typing && document.activeElement === document.body) this.view.focus();
