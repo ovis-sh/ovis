@@ -5594,15 +5594,16 @@ export const WAYS: Ways = {
   "what is read stays where it is as the work before it goes on further up than the page that was here": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.page = 60;
-    pc.chats.set("pay", talk(...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Before ${i}.` })), ...Array.from({ length: 40 }, (_, i) => ({ type: "tool" as const, name: "Bash", summary: `Step ${i}` })), ...Array.from({ length: 40 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(i % 9)}` }))));
+    const entries = talk(...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Before ${i}.` })), ...Array.from({ length: 40 }, (_, i) => ({ type: "tool" as const, name: "Bash", summary: `Step ${i}` })), ...Array.from({ length: 40 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(i % 9)}` })));
     const fetch = pc.fetch.bind(pc), work = page.getByRole("log").getByRole("button", { name: /20 commands/ }), line = page.getByText("Line 2.");
     // one line of a turn that is over, and a row of its own while the agent is at it
     for (const status of ["idle", "working"] as const) {
+      pc.another("pay", entries);
       const { promise: comes, resolve: come } = Promise.withResolvers<void>();
       pc.fetch = async (request, path, query, behind) => { if (query.has("before")) await comes; return fetch(request, path, query, behind); };
       pc.change("pay", { status });
       await open();
-      await see(page.getByText("Line 39."));
+      await see(work);
       // the work is the first row on the screen
       await work.evaluate((element) => { element.scrollIntoView({ block: "start" }); });
       const at = await rest(line);
