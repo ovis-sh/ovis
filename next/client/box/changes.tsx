@@ -55,7 +55,7 @@ export function ChangesBox({ pc, pane, ends }: BoxProps) {
     said={[main !== null && t.comparedWith(main), seen > 0 && t.seenOf(seen, files!.length)].filter(Boolean).join(" · ")}
     tools={<Switch label={t.changes}>{[false, true].map((of) => <button key={String(of)} type="button" className={PART_OF_SWITCH} aria-pressed={branch === of} onClick={() => setBranch(of)}>{of ? t.wholeBranch : t.notCommitted}</button>)}</Switch>}>
     {/* without an agent nobody would read a note */}
-    {pane.agent && !pc.watch ? <LineNotes key={pane.id} pc={pc} pane={pane} ends={ends} changes={changes && "files" in changes ? changes : null} path={file?.path} was={file?.was}>{all}</LineNotes> : all}
+    {pane.agent && !pc.watch ? <LineNotes key={`${pc.address}|${pane.id}`} pc={pc} pane={pane} ends={ends} changes={changes && "files" in changes ? changes : null} path={file?.path} was={file?.was}>{all}</LineNotes> : all}
   </Frame>;
 }
 

@@ -7626,6 +7626,55 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     ok(pc.typed[0]!.endsWith("\n> ```\n>   const cached = await lookup(client.id, key, body);\n> ```\ndrop expired answers here\n\nand test it"), pc.typed[0]);
   } },
 
+  "what is written about a line stands against what another tab wrote before, and nothing of that one is written over unseen": { async walk({ page, open }) {
+    const other = await page.context().newPage(), at = "/next/pane/pay/changes", field = (tab: Page): Locator => tab.getByRole("textbox", { name: "Note" }), press = (tab: Page, name: string): Promise<void> => tab.getByRole("button", { name }).tap();
+    await other.addInitScript(`const { transaction } = IDBDatabase.prototype;
+      let held, go;
+      globalThis.asked = 0;
+      globalThis.hold = () => { held = new Promise((done) => { go = done; }); };
+      globalThis.letGo = () => go();
+      IDBDatabase.prototype.transaction = function (name, mode) {
+        const all = transaction.call(this, name, mode);
+        if (mode === "readonly") Object.defineProperty(all, "oncomplete", { set(done) { all.addEventListener("complete", () => { asked += 1; if (held) void held.then(done); else done(); }); } });
+        return all;
+      };`);
+    /** Written here, and read by the other tab, which is told of it only once it is let go. */
+    const writes = async (words: string): Promise<void> => {
+      await other.evaluate("asked = 0; hold()");
+      await field(page).fill(words);
+      await holds(page, "note:|pay", words);
+      await until(() => other.evaluate<boolean>("asked > 0"));
+    }, begin = async (tab: Page, nth: number): Promise<void> => { await tab.locator('[data-s="+"]').nth(nth).tap(); await press(tab, "Add a note"); };
+    await open(at);
+    await press(page, "payments.ts");
+    await begin(page, 0);
+    await field(page).fill("one");
+    await holds(page, "note:|pay", "one");
+    await other.goto(new URL(at, page.url()).href);
+    await until(async () => await field(other).inputValue() === "one");
+    await press(other, "payments.ts");
+    await writes("one, two");
+    await field(other).fill("three");
+    await other.evaluate("letGo()");
+    await until(async () => await field(page).inputValue() === "three");
+    equal(await field(other).inputValue(), "three");
+    // it was added there while more was written here
+    await writes("three, four");
+    await press(other, "Add to next message");
+    await gone(field(other));
+    await other.evaluate("letGo()");
+    await until(async () => await field(other).inputValue() === "three, four");
+    // and begun there while one was written here
+    await press(page, "Cancel");
+    await gone(field(other));
+    await begin(page, 0);
+    await writes("five");
+    await begin(other, 1);
+    equal(await field(other).inputValue(), "");
+    await other.evaluate("letGo()");
+    await until(async () => await field(other).inputValue() === "five");
+  } },
+
   "of what changed the words are marked and the branch is named it is compared with, and what was read is so until it changes": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.patches.set("src/routes/payments.ts", "@@ -1,2 +1,2 @@\n import x;\n-const price = count * 2;\n+const price = amount * 2;\n");
