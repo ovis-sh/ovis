@@ -153,7 +153,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
   }, [draft.text, given]);
 
   /** When the one button turned under a finger that may come down again. By what somebody does elsewhere in the box it does not: they look for it anew. */
-  const mine = useRef(false), turned = useRef(-Infinity), byHand = (): void => { mine.current = true; turned.current = -Infinity; landed.current = false; setTimeout(() => { mine.current = false; }); };
+  const mine = useRef(false), turned = useRef(-Infinity), came = useRef(-Infinity), byHand = (): void => { mine.current = true; turned.current = came.current = -Infinity; setTimeout(() => { mine.current = false; }); };
   const write = (text: string, files = drafts.of(draftKey).files): void => { setMarked(0); setMoved(false); setClosed(""); setRefused(null); if (model.trouble) model.look(null); drafts.write(draftKey, { text, files, to: !text.trim() ? undefined : draft.text.trim() ? draft.to : asked?.question.id }); };
   // a question takes no files, and they must not go out with the message after it
   const attach = (files: Iterable<File>, made = false): void => {
@@ -295,13 +295,13 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     // one that gave nothing back leaves the words of the one before in the box
     stops.set(draftKey, answer.then((receipt) => receipt?.result === "delivered" && receipt.back ? request : before));
     const receipt = await answer, back = receipt?.result === "delivered" && receipt.back;
-    if (back) composed(() => { turned.current = performance.now(); returned(back); });
+    if (back) composed(() => { turned.current = came.current = performance.now(); returned(back); });
     // it may come when what was to end is over, and another has begun
     if (turn.current === of) setStopped(!receipt ? t.notStopped : receipt.result === "delivered" ? null : t.stopUnclear);
   };
 
   /** When it was pressed last to send. */
-  const pressed = useRef(-Infinity), landed = useRef(false), did = useRef(does);
+  const pressed = useRef(-Infinity), did = useRef(does);
   useLayoutEffect(() => {
     const before = did.current;
     did.current = does;
@@ -314,7 +314,6 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
   /** Where the one button turns into the other under somebody's keys, the box has them. Enter pressed once more was meant for it, and sends nothing. */
   const button = useCallback((one: HTMLElement | null) => () => {
     if (!one?.matches(":focus-visible")) return;
-    landed.current = true;
     box.current?.focus({ preventScroll: true });
   }, []);
 
@@ -348,7 +347,8 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     if (plain && (event.key === "Tab" || event.key === "ArrowRight") && suggestion && empty && !asked && event.currentTarget instanceof HTMLTextAreaElement && event.currentTarget.value === "") { event.preventDefault(); put(suggestion); return; }
     if (!sends) return;
     event.preventDefault();
-    if (landed.current && !isFor(event)) return;
+    // words that a stop gave back a moment ago were not there for whoever pressed it
+    if (event.timeStamp - came.current < TWICE_MS) return;
     byHand();
     submit();
   };

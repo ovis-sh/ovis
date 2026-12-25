@@ -2602,6 +2602,16 @@ export const WAYS: Ways = {
     await page.keyboard.press("Enter");
     await Bun.sleep(100);
     deepEqual(pc.typed.splice(0), ["pay stops"]);
+    // nor where Escape stopped it and Enter was for what stood there
+    await box(page).fill("mine");
+    pc.change("pay", { status: "working" });
+    pc.back.push({ request: crypto.randomUUID(), text: "Theirs" });
+    await Bun.sleep(700);
+    await page.keyboard.press("Escape");
+    await until(async () => await box(page).inputValue() === "Theirs\nmine");
+    await page.keyboard.press("Enter");
+    await Bun.sleep(300);
+    deepEqual(pc.typed.splice(0), ["pay stops"]);
     await box(page).fill("");
     // what is typed next goes into the box
     await page.keyboard.type("half a thought");
