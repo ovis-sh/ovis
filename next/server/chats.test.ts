@@ -559,25 +559,18 @@ it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("finds 
   process.env["ANTIGRAVITY_APP_DATA_DIR"] = home;
   forgetPresenceCache();
   const holderScript = `
-    import { dlopen, FFIType } from "bun:ffi";
-    import { closeSync, constants, openSync } from "node:fs";
-    const { symbols } = dlopen(process.platform === "darwin" ? "libSystem.B.dylib" : "libc.so.6", {
-      flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
-    });
-    let fd = -1;
-    const drop = () => { if (fd >= 0) { try { symbols.flock(fd, 8); } catch {} try { closeSync(fd); } catch {} fd = -1; } };
+    import { closeSync, openSync } from "node:fs";
+    const fds = [];
+    const drop = () => { while (fds.length) { try { closeSync(fds.pop()); } catch {} } };
     process.stdin.setEncoding("utf8");
     let buf = "";
     process.stdin.on("data", (chunk) => {
       buf += chunk;
       for (let nl; (nl = buf.indexOf("\\n")) >= 0;) {
-        const path = buf.slice(0, nl);
+        const line = buf.slice(0, nl);
         buf = buf.slice(nl + 1);
         drop();
-        if (path) {
-          fd = openSync(path, constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
-          if (symbols.flock(fd, 6) !== 0) throw new Error("flock failed");
-        }
+        for (const path of line ? line.split("\\t") : []) fds.push(openSync(path, "r"));
         process.stdout.write("ok\\n");
       }
     });
@@ -599,7 +592,7 @@ it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("finds 
     expect(await line()).toBe("ready");
     return {
       pid: child.pid,
-      hold: async (lock: string) => { await child.stdin.write(`${lock}\n`); await child.stdin.flush(); expect(await line()).toBe("ok"); },
+      hold: async (...locks: string[]) => { await child.stdin.write(`${locks.join("\t")}\n`); await child.stdin.flush(); expect(await line()).toBe("ok"); },
       stop: async () => { child.kill(); await child.exited; },
     };
   };
@@ -692,8 +685,13 @@ it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("finds 
     screens["a"] = "do work";
     expect((await chats.find("a")).chat?.record).not.toBe(helper.path);
 
-    // 7. Pane whose process is gone falls back cleanly to screen matching
+    // 7. Two open locks fall back to screen matching
     const fallback = conv(8, 2_600, [["Fallback screen question", "Fallback screen answer."]]);
+    await p1.hold(fresh.lock, fallback.lock);
+    screens["a"] = "Fallback screen question\nFallback screen answer.";
+    expect((await chats.find("a")).chat?.record).toBe(fallback.path);
+
+    // 8. Pane whose process is gone falls back cleanly to screen matching
     await p1.hold(fresh.lock);
     expect((await chats.find("a")).chat?.record).toBe(fresh.path);
     await p1.stop();

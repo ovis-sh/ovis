@@ -1,12 +1,11 @@
 import { Database } from "bun:sqlite";
-import { statSync } from "node:fs";
-import { lstat, readdir, stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Records, Running } from "../agent.ts";
 import { homedir } from "../homes.ts";
 import { type Json, jsonlRecords, type Named, planOf, type Told } from "../jsonl.ts";
-import { ownedLock, recordFromLock } from "./presence.ts";
+import { ownedLock } from "./presence.ts";
 
 const homeDir = (): string => process.env["ANTIGRAVITY_APP_DATA_DIR"] || join(homedir(), ".gemini", "antigravity-cli");
 export const brain = (): string => join(homeDir(), "brain");
@@ -15,73 +14,63 @@ const LOG = join(".system_generated", "logs", "transcript_full.jsonl");
 
 /** How a side question begins: never the conversation of a pane, whatever words of one stand in it. */
 export const BESIDE = "<ovis-side-question/>";
-/** Whether a transcript is a side question or a helper's (first line SYSTEM_MESSAGE), cached once line 1 is written. */
+
+async function firstLine(path: string): Promise<Json | null> {
+  try {
+    const decode = new TextDecoder();
+    let text = "";
+    for await (const chunk of Bun.file(path).stream()) {
+      text += decode.decode(chunk, { stream: true });
+      const end = text.indexOf("\n");
+      if (end >= 0) return JSON.parse(text.slice(0, end)) as Json;
+      if (text.length > 2_000_000) return null;
+    }
+    text += decode.decode();
+    return text.trim() ? JSON.parse(text) as Json : null;
+  } catch { return null; }
+}
+
 const ignored = new Map<string, boolean>();
+/** Whether a transcript is a side question or a helper's (first line SYSTEM_MESSAGE). */
 async function isIgnored(path: string): Promise<boolean> {
   const known = ignored.get(path);
   if (known !== undefined) return known;
-  const head = await Bun.file(path).slice(0, 1_000).text().catch(() => ""), first = head.split("\n", 1)[0] ?? "";
-  const isBeside = head.split(`"content":"<USER_REQUEST>\\n`)[1]?.startsWith(BESIDE) === true || head.split(`"content":"`)[1]?.startsWith(BESIDE) === true;
-  const meta = first.split(`"content":`, 1)[0] ?? "";
-  let isHelperLine = /"step_index"\s*:\s*0\b/.test(meta) && /"source"\s*:\s*"SYSTEM"/.test(meta) && /"type"\s*:\s*"SYSTEM_MESSAGE"/.test(meta);
-  if (!isHelperLine && head.includes("\n")) {
-    try { const line = JSON.parse(first) as Json; isHelperLine = line["step_index"] === 0 && line["source"] === "SYSTEM" && line["type"] === "SYSTEM_MESSAGE"; } catch { /* truncated */ }
-  }
-  const is = isBeside || isHelperLine;
-  if (is || head.includes("\n") || head.length > 500) {
-    if (ignored.size > 1_000) ignored.clear();
-    ignored.set(path, is);
-  }
+  const line = await firstLine(path);
+  if (!line) return false;
+  const words = String(line["content"] ?? "");
+  const is = (line["type"] === "SYSTEM_MESSAGE" && line["source"] === "SYSTEM") || words.startsWith(`<USER_REQUEST>\n${BESIDE}`) || words.startsWith(BESIDE);
+  ignored.set(path, is);
   return is;
 }
 
-/** By `root\0session`, whether conversation_summaries.db marks it as a helper; cached once a row exists, or by db mtime on miss. */
-const helperDb = new Map<string, boolean | number>();
-function isHelperInDb(root: string, session: string): boolean {
-  const key = `${root}\0${session}`, known = helperDb.get(key);
-  if (typeof known === "boolean") return known;
-  const dbPath = join(root, "conversation_summaries.db");
-  let mtime: number;
-  try { mtime = statSync(dbPath).mtimeMs; } catch { return false; }
-  if (known === mtime) return false;
-  try {
-    using list = new Database(dbPath, { readonly: true });
-    const row = list.query<{ parent: string | null; depth: number | null }, [string]>("SELECT parent_conversation_id AS parent, nesting_depth AS depth FROM conversation_summaries WHERE conversation_id = ?").get(session);
-    if (helperDb.size > 2_000) helperDb.clear();
-    if (!row) { helperDb.set(key, mtime); return false; }
-    const is = Boolean(row.parent || row.depth);
-    helperDb.set(key, is);
-    return is;
-  } catch { return false; }
-}
-
-function helpersIn(home: string): Set<string> {
+/** Helper conversation IDs in Antigravity's summary database (all, or whether one `id` is a helper). */
+function helpersIn(home: string, id?: string): Set<string> {
   try {
     using list = new Database(join(home, "conversation_summaries.db"), { readonly: true });
-    const rows = list.query<{ id: string }, []>("SELECT conversation_id AS id FROM conversation_summaries WHERE parent_conversation_id != '' OR nesting_depth > 0").all();
+    const sql = `SELECT conversation_id AS id FROM conversation_summaries WHERE (parent_conversation_id != '' OR nesting_depth > 0)${id ? " AND conversation_id = ?" : ""}`;
+    const rows = id ? list.query<{ id: string }, [string]>(sql).all(id) : list.query<{ id: string }, []>(sql).all();
     return new Set(rows.map(({ id }) => id));
   } catch { return new Set(); }
 }
 
-/** The conversation this pane's process locks now: a path, "" for unwritten, null for none, undefined when unknown. */
+/** The conversation this pane's process holds open: a path, "" for unwritten, null for none, undefined when unknown. */
 async function ownRecord(running: Running): Promise<string | null | undefined> {
-  const found = await ownedLock(running, homeDir());
-  if (found.status === "unknown") return undefined;
-  if (found.status === "none") return null;
-  const record = recordFromLock(found.lock);
-  if (!record || isHelperInDb(record.root, record.session)) return undefined;
-  if (!record.exists) return "";
-  return await isIgnored(record.path) ? undefined : record.path;
+  const found = await ownedLock(running);
+  if (!found) return undefined;
+  if (found === "none") return null;
+  if (helpersIn(found.root, found.session).size > 0) return undefined;
+  if (!found.exists) return "";
+  return await isIgnored(found.path) ? undefined : found.path;
 }
 
-/** The one this process locks or herdr names, then the newest of all: in Antigravity's own list, which knows the folders, one stands only later. */
+/** The one this process holds or herdr names, then the newest of all: in Antigravity's own list, which knows the folders, one stands only later. */
 const of: Records["of"] = async ({ session, folder, past, processes }) => {
   const home = homeDir(), dir = join(home, "brain");
   const own = !past && processes.length > 0 ? await ownRecord({ folder, processes, session }) : undefined;
   const here = past && inFolder(home, folder), helpers = helpersIn(home);
   const found = await Promise.all((await readdir(dir).catch(() => [])).filter((name) => (!here || here.has(name)) && !helpers.has(name)).map(async (name) => {
     const path = join(dir, name, LOG);
-    return await lstat(path).then((file) => file.isFile() && file.nlink === 1 ? { path, at: name === session ? Infinity : file.mtimeMs } : null, () => null);
+    return await stat(path).then(({ mtimeMs }) => ({ path, at: name === session ? Infinity : mtimeMs }), () => null);
   }));
   const newest = found.flatMap((file) => file ?? []).sort((a, b) => b.at - a.at).slice(0, 60).map(({ path }) => path), skip = await Promise.all(newest.map(isIgnored));
   const list = newest.filter((_, i) => !skip[i]).slice(0, 40);
