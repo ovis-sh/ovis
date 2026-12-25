@@ -197,3 +197,32 @@ it("keeps what somebody looked at, also after a restart, until the agent worked 
     expect(await status("done")).toBe("idle");
   } finally { rmSync(folder, { recursive: true }); }
 });
+
+it("tells how many questions an agent asks and goes on without, for as long as its screen shows them", async () => {
+  const [asking, open, none] = await Promise.all(["aside", "aside-open", "input-idle"].map((name) => Bun.file(join(import.meta.dir, `../agents/codex/recordings/0.179.0-${name}.ansi`)).text()));
+  const start = Date.now(), codex = { ...pane, agent: { id: "codex", name: "Codex" }, since: 5 };
+  let screen = none!, reads = 0, records = 0;
+  const rests = new Rests({ screen: async () => { reads++; return screen; } } as unknown as Runtime, { last: async () => { records++; return { entries: [asked] }; } } as unknown as Chats);
+  const at = async (seconds: number, status: Pane["status"] = "working", mark = "1"): Promise<number | undefined> => {
+    setSystemTime(start + seconds * 1_000);
+    const now = async (): Promise<Pane[]> => await rests.of([{ ...codex, status }], new Map([["p", mark]]));
+    await now();
+    await Bun.sleep(0);
+    return (await now())[0]!.asks;
+  };
+  expect(await at(0)).toBeUndefined();
+  screen = asking!;
+  // it is looked at every few seconds and no more, and its record not at all
+  expect([await at(2), await at(6), reads, records]).toEqual([undefined, 1, 2, 0]);
+  // whoever has it open at the PC covers the count: it still waits
+  screen = open!;
+  expect(await at(12)).toBe(1);
+  screen = asking!.replace("? 1 question", "? 2 questions");
+  expect(await at(18)).toBe(2);
+  // its turn is over, and they wait on
+  expect(await at(24, "idle", "2")).toBe(2);
+  screen = none!;
+  expect(await at(120, "idle", "2")).toBeUndefined();
+  // nobody asks a screen for them where the program has none
+  expect((await told([asked], "working")).asks).toBeUndefined();
+});

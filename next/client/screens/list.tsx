@@ -10,9 +10,9 @@ import { type Choice, More } from "../more.tsx";
 import { joins } from "../moves.ts";
 import { SettingsLink, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { canBegin, isAway, isOn, linkTo, ownOf, panesOf as panesNow, pcAt, pcOf, pinsIn, shownOf, tabOf, todays, workspacesOf } from "../pcs.ts";
+import { canBegin, isAway, isOn, linkTo, needs, ownOf, panesOf as panesNow, pcAt, pcOf, pinsIn, shownOf, tabOf, todays, workspacesOf } from "../pcs.ts";
 import { PullMark } from "../pull.tsx";
-import { isRead } from "../read.ts";
+import { standOf } from "../read.ts";
 import { oldName, recall, remember } from "../remember.ts";
 import { Restarted } from "../restarted.tsx";
 import { saved } from "../settings.ts";
@@ -75,7 +75,7 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
   const allOf = (pc: PcView, workspace: Workspace): Place[] => panesOf(pc, workspace).map((pane) => ({ pc, workspace, pane })), placesOf = (pc: PcView, workspace: Workspace): Place[] => allOf(pc, workspace).filter(fits);
   const places = pcs.flatMap((pc) => workspacesOf(pc).flatMap((workspace) => placesOf(pc, workspace)));
   /** Finished and looked at on this device is as good as at rest. */
-  const statusOf = ({ pc, pane }: Place): Status => isRead(seen, `${pc.address}|${pane.id}`, pane) ? "idle" : pane.status;
+  const statusOf = ({ pc, pane }: Place): Status => standOf(seen, `${pc.address}|${pane.id}`, pane);
   const everyone = places.filter(({ pane }) => pane.agent), pins = pinsIn(all);
   const pinnedOn = (pc: PcView): string[] => pins.flatMap(({ on, kind, id }) => on === pc && kind === "workspace" ? [id] : []);
   // what is looked for shows also where it was folded away; a phone has less room for both, so it has a fold of its own
@@ -194,7 +194,7 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
 /** The other PCs: a press goes to what was open last on one, or to new work where nothing is; one that is off and of which nothing is known leads nowhere. It says on which one is, where that is not the PC the page came from. */
 function PcButton({ all, pcs, on, own, backAt }: { all: readonly PcView[]; pcs: readonly PcView[]; on: PcView; own: PcView; backAt: (pc: PcView) => Place | undefined }) {
   const hint = (pc: PcView): string => {
-    const waiting = workspacesOf(pc).flatMap((workspace) => panesNow(pc, workspace)).filter(({ agent, status, failed }) => agent && (status === "blocked" || failed)).length;
+    const waiting = workspacesOf(pc).flatMap((workspace) => panesNow(pc, workspace)).filter((pane) => pane.agent && (needs(pane) || pane.failed)).length;
     return isAway(all, pc) ? pc.connection === "update" ? t.updateOvis : t.connection[pc.connection] : waiting > 0 ? t.needYou(waiting) : "";
   };
   return <More label={t.pcsNow(on.name)} align="start" look={on === own ? `${TOOL} text-dim aria-expanded:bg-hover` : "flex h-8.5 max-w-28 min-w-8.5 flex-none items-center gap-1.5 rounded-sm px-2.25 text-accent hover:bg-hover aria-expanded:bg-hover touch:h-11 touch:px-3.25"}

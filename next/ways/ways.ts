@@ -4466,6 +4466,25 @@ export const WAYS: Ways = {
     await see(row("checkout-api").getByRole("img", { name: "Question" }));
   } },
 
+  "an agent that asks and goes on working says so in the list, at its tab and in the count, and its chat goes on": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    await open("/next/pane/pay");
+    const foot = page.locator("main > footer"), tab = page.locator(".pane").getByRole("img", { name: "Question" });
+    await see(page.locator(".list").getByRole("img", { name: "Working" }).first());
+    const before = await foot.getByText(/needs? you/).count();
+    equal(await tab.count(), 0);
+    pc.change("pay", { status: "working", asks: 1 });
+    await see(page.locator(".list").getByRole("img", { name: "Question" }).first());
+    await see(foot.getByText(/needs? you/));
+    equal(before, 0);
+    // it still works, and takes a message, which is the answer
+    await see(page.getByRole("button", { name: "Stop" }).first());
+    await see(box(page));
+    pc.change("pay", { status: "working", asks: undefined });
+    await gone(foot.getByText(/needs? you/));
+  } },
+
   "however many agents work, the browser has no more layers to put together for each frame": { on: "chromium", size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open("/next/pane/pay");

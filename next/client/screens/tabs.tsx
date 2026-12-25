@@ -14,7 +14,7 @@ import { Mark, SMALL, StatusSign, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { linkTo, orderOf, paneOf, tabsOf } from "../pcs.ts";
 import { place, placings } from "../placing.ts";
-import { isRead } from "../read.ts";
+import { standOf } from "../read.ts";
 import { screenAt } from "../way.ts";
 import { t } from "../words.ts";
 import { lastOf, viewed } from "../workspaces.ts";
@@ -176,7 +176,7 @@ export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView;
   const tabs = tabsOf(pc, workspace).flatMap((tab, place) => {
     const ids = panesIn(tab.shape), on = ids.includes(pane.id), panes = ids.flatMap((id) => paneOf(pc, id) ?? []), front = on ? pane : paneOf(pc, lastOf(pc.address, ids, were)!);
     if (!front) return [];
-    const states = panes.filter(({ agent }) => agent).map((one) => isRead(seen, `${pc.address}|${one.id}`, one) ? "idle" : one.status);
+    const states = panes.filter(({ agent }) => agent).map((one) => standOf(seen, `${pc.address}|${one.id}`, one));
     const agent = front.agent ? front : panes.find((one) => one.agent), background = panes.every((one) => one.status !== "working" || one.background);
     return [{ tab, ids, on, panes, front, agent, label: nameOfTab(pc, tab, place, agent), sign: away ? null : <StatusSign status={PRESSING.find((state) => states.includes(state)) ?? "idle"} failed={panes.some((one) => one.failed)} background={background} /> }];
   });

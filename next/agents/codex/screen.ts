@@ -24,7 +24,7 @@ const KEYS = /^(?:press enter to confirm or esc to cancel|enter to submit [|]? ?
 /** `[… 76 lines] ^a view all` under the part of a long command that is shown. */
 const CUT = /^\s*\[… \d+ lines\]/;
 /** Over its input line, while it goes on with its work: a question that waits for no answer. */
-const ASIDE = /^ {2}\? \d+ questions?(?: · \d+s)?\n {4}\S+ to answer$/m;
+const ASIDE = /^ {2}\? (\d+) questions?(?: · \d+s)?\n {4}\S+ to answer$/m;
 
 function dialogOn(screen: Screen): Dialog | null {
   const lines = linesOf(screen);
@@ -104,6 +104,9 @@ function columns(rows: readonly Row[], pane: number): Asked["options"] | null {
 
 export const question = (screen: Screen): Asked | null | false =>
   dialogOn(screen)?.asked ?? (ASIDE.test(linesOf(screen).join("\n")) && input(screen) !== null ? false : null);
+
+/** Those that wait beside its work. Where its line for messages stands they would be right above it. */
+export const asides = (screen: Screen): number | null => dialogOn(screen) || input(screen) === null ? null : Number(ASIDE.exec(linesOf(screen).join("\n"))?.[1] ?? 0);
 
 export function press(screen: Screen, { options, text, over }: Choice): Press | null {
   const dialog = dialogOn(screen);

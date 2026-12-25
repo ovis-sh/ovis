@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { Choice } from "../agent.ts";
-import { input, isBeside, isUp, leaves, press, question } from "./screen.ts";
+import { asides, input, isBeside, isUp, leaves, press, question } from "./screen.ts";
 
 const recorded = (name: string): string => readFileSync(new URL(`recordings/0.179.0-${name}.ansi`, import.meta.url), "utf8");
 const option = (id: string): Choice => ({ options: [id], text: null });
@@ -89,6 +89,7 @@ it("shows as the command all that may be it, whatever the agent wrote around it"
 it("knows a question that Codex goes on without from a dialog that cannot be read", () => {
   const working = recorded("aside");
   expect(question(working)).toBe(false);
+  expect([working, working.replace("? 1 question", "? 12 questions"), recorded("input-idle"), recorded("aside-open")].map(asides)).toEqual([1, 12, 0, null]);
   // another dialog in the place of the input line
   expect(question(working.replace(/›[^›]*$/, "› 1. Something new\n  2. Another\n\n  enter go on · esc close"))).toBeNull();
 });

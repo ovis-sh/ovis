@@ -20,7 +20,7 @@ const MENDED_MS = 10_000;
 const MOST_LINES = 4, MOST_TEXT = 300;
 
 /** What a pane calls for: `mark` stays the same as long as it is the same thing, also when Ovis was started anew meanwhile. */
-interface Call { mark: string; kind: "question" | "finished" | "failed"; pane: Pane; question?: Question; due: number; to: string[]; /** It worked long enough that somebody has gone away. */ long: boolean; /** The agent that gave it the work has finished too, which was told. */ told: boolean; /** It was there as its PC was first heard. */ first: boolean; /** Whom the earlier screens had told of it. */ passed: string[] }
+interface Call { mark: string; kind: "question" | "finished" | "failed"; pane: Pane; /** None where the pane only says that it asks. */ question?: Question; due: number; to: string[]; /** It worked long enough that somebody has gone away. */ long: boolean; /** The agent that gave it the work has finished too, which was told. */ told: boolean; /** It was there as its PC was first heard. */ first: boolean; /** Whom the earlier screens had told of it. */ passed: string[] }
 
 /** A PC whose panes may call: this one, whose `id` is null, or another one of its list. */
 export interface Source extends Omit<OtherPc, "id"> { id: string | null; listen(listener: (event: Event) => void): (() => void) | Promise<() => void> }
@@ -93,8 +93,8 @@ class Caller {
     // while the screen is read the question may be missing for a moment: the pane says that it still waits
     if (status === "blocked" && !question && before?.kind === "question") return;
     const ended = status === "done" ? pane.failed ? "failed" : "finished" : null;
-    const kind = question ? "question" : ended, mark = question ? markOf(question) : ended;
-    if (before && before.mark === mark && (question || (pane.since ?? 0) - (before.pane.since ?? 0) < MENDED_MS)) {
+    const asks = question ? markOf(question) : pane.asks ? `asks ${pane.asks}` : null, kind = asks ? "question" : ended, mark = asks ?? ended;
+    if (before && before.mark === mark && (asks || (pane.since ?? 0) - (before.pane.since ?? 0) < MENDED_MS)) {
       // who wants to hear of it again hears of what comes from now on
       if (before.pane.quiet && !pane.quiet) before.due = Infinity;
       Object.assign(before, { pane, question, told: before.told || pane.finish === "told" });
@@ -195,7 +195,7 @@ export class Alerts {
       const wants = ({ finished, questions, permissions = questions, failed, workers, off = of.id === null ? [] : undefined }: AlertWishes): boolean => {
         const { finish } = call.pane;
         if (off?.every((pc) => pc !== of.server && pc !== of.name) !== true) return false;
-        if (call.kind !== "finished") return call.question ? asksToAllow(call.question) ? permissions : questions : failed;
+        if (call.kind !== "finished") return call.kind === "failed" ? failed : call.question && asksToAllow(call.question) ? permissions : questions;
         // one that is held is due later: the agent that heard of it tells its own finish, or never will
         return (workers || !(call.told || finish === "held")) && (finished === "always" || (finished === "long" && (call.long || finish === "long")));
       };
@@ -259,7 +259,7 @@ const WORDS = {
 function alertOf(of: Source, { kind, mark, pane, question }: Call, { language, answers }: { language: string; answers: boolean }, since: number | undefined): Alert {
   const words = language === "ko" ? WORDS.ko : WORDS.en, title = [...of.id === null ? [] : [of.name], pane.title || pane.agent?.name || "Ovis"].join(" · ");
   const base = { language, tag: tagOf(of, pane), mark, ...of.id !== null && { pc: of.id }, pane: pane.id, title: short(title, 200), since };
-  if (!question) return { kind: "call", ...base, text: short(pane.said ?? (words[kind]), MOST_TEXT) };
+  if (!question) return { kind: "call", ...base, text: short((kind !== "question" && pane.said) || words[kind], MOST_TEXT) };
   const whole = [question.text, question.about ?? ""].map((text) => text.trim()).filter(Boolean).join("\n");
   const fits = whole.length <= MOST_TEXT && whole.split("\n").length <= MOST_LINES && !/[\p{Cc}\p{Cf}]/u.test(whole.replaceAll("\n", ""));
   // to be answered here it must have a plain yes and a plain no, and what it is about must be read whole
