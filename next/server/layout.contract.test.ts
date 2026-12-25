@@ -214,7 +214,7 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens a wor
     const first = { request: crypto.randomUUID(), text }, fresh = (await begin(runtime, { do: "new_tab", workspace: made.id, start: { agent: "claude", first } }, new Turns(), stays, undefined, tells))!;
     await until(() => runtime.history(fresh, 50), (shown) => shown.includes(` ${text}`));
     expect([went, statSync(join(place, first.request)).mode & 0o777]).toEqual([[true], 0o600]);
-    await begin(runtime, { do: "new_tab", workspace: made.id, start: { agent: "claude", resume: "2", first: { ...first, request: crypto.randomUUID() } } }, new Turns(), stays, undefined, tells);
+    const again = await begin(runtime, { do: "new_tab", workspace: made.id, start: { agent: "claude", resume: "2", first: { ...first, request: crypto.randomUUID() } } }, new Turns(), stays, undefined, tells);
     expect(went).toEqual([true, false]);
     Object.assign(claude, { start: ({ resume }: { resume?: string }) => ["expr", "40", "+", resume ?? "0"] });
 
@@ -222,7 +222,7 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens a wor
     expect(await said({ do: "new_workspace", folder: join(root, "nowhere") })).toContain("There is no folder");
     expect(await said({ do: "new_tab", workspace: made.id, start: { agent: "nobody" } })).toBe("Nobody knows how to start nobody");
     expect(await said({ do: "new_tab", workspace: made.id, start: { agent: "claude", permission: "toString" } })).toContain("cannot be started with toString");
-    expect((await runtime.read()).workspaces.find(({ id }) => id === made.id)!.panes).toEqual([pane, beside, asks]);
+    expect((await runtime.read()).workspaces.find(({ id }) => id === made.id)!.panes).toEqual([pane, beside, asks, fresh, again!]);
     // one that lost its access meanwhile starts nothing any more
     const over = new AbortController(), losing: Runtime = { ...runtime, type: (...typed) => { over.abort(new Error("no access")); return runtime.type(...typed); } };
     expect(await begin(losing, { do: "new_tab", workspace: made.id, start: { agent: "claude" } }, new Turns(), over.signal).catch((error: Error) => error.message)).toMatch(/nothing was started.*no access/);
