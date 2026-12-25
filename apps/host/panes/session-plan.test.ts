@@ -5,6 +5,7 @@ import type { HerdrPane, PaneContext, PlanSummary } from "../../../packages/prot
 import { transcriptPage } from "./transcript-pages.ts";
 import { paneAfterStatus } from "../../../packages/protocol/pane-status.ts";
 import type { ServedStatus } from "../approvals/codex-status.ts";
+import { piece } from "../platform/pieces.ts";
 import { readPlan, SessionPlans } from "./session-plan.ts";
 import { at, claude, file } from "./session-plan.fixture.ts";
 
@@ -580,8 +581,10 @@ describe("SessionPlans", () => {
       records[1]!.create("New", 4);
       await until("p1 3");
     } finally { plans.stop(); }
-    expect(changes).toEqual(["p1 2", "p1 3"]);
-    await Bun.sleep(60);
+    using reads = spyOn(fs, "readSync");
+    // whoever still read would have had its turn many times
+    for (let turn = 0; turn < 50; turn++) await piece(() => undefined);
+    expect(reads).not.toHaveBeenCalled();
     expect(changes).toEqual(["p1 2", "p1 3"]);
   });
 

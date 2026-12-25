@@ -144,6 +144,24 @@ export async function folderIdAsync(path: string): Promise<string | null> {
   } catch { return null; }
 }
 
+/** What tells whether anything came to a folder or went. */
+export function folderVersion(dir: string): { sig: string; latestMs: number } {
+  try {
+    const stat = lstatSync(dir);
+    // a link leads to another session's folder, whose agents are none of this one's
+    if (!stat.isDirectory()) return { sig: "-", latestMs: 0 };
+    return { sig: `${stat.dev}:${stat.ino}:${stat.mtimeMs}:${stat.ctimeMs}`, latestMs: Math.max(stat.mtimeMs, stat.ctimeMs) };
+  } catch { return { sig: "-", latestMs: 0 }; }
+}
+
+export async function folderVersionAsync(dir: string): Promise<{ sig: string; latestMs: number }> {
+  try {
+    const stat = await lstat(dir);
+    if (!stat.isDirectory()) return { sig: "-", latestMs: 0 };
+    return { sig: `${stat.dev}:${stat.ino}:${stat.mtimeMs}:${stat.ctimeMs}`, latestMs: Math.max(stat.mtimeMs, stat.ctimeMs) };
+  } catch { return { sig: "-", latestMs: 0 }; }
+}
+
 /** Whether an error says only that nothing is there (a missing entry, or a missing folder on its way), not that it cannot be read. */
 const absent = (error: unknown): boolean => {
   const code = (error as NodeJS.ErrnoException | null)?.code;

@@ -6,13 +6,16 @@ let last: Promise<void> = Promise.resolve();
 /**
  * Does `work`, a piece of something long, once whoever asked before has had their turn. After it the thread is free for a quarter
  * of the time it took: whoever waits for a page gets on, and whoever waits for all of this (today's list does) not much later.
- * With `rests` whoever asks sees to that itself, and those who stand behind it go on.
+ * With `alone`, for what nobody waits for, the others in the line go on at once, and who asked rests as long as it took.
  */
-export async function piece<T>(work: () => T, rests = false): Promise<T> {
-  const before = last;
-  let free!: () => void;
-  last = new Promise((resolve) => { free = resolve; });
+export async function piece<T>(work: () => T, alone = false): Promise<T> {
+  const before = last, free = Promise.withResolvers<void>(), rested = Promise.withResolvers<void>();
+  last = free.promise;
   await before;
   const began = performance.now();
-  try { return work(); } finally { if (rests) setImmediate(free); else setTimeout(free, (performance.now() - began) / 4); }
+  try { return work(); } finally {
+    const took = performance.now() - began;
+    if (alone) setImmediate(free.resolve); else setTimeout(free.resolve, took / 4);
+    if (alone) { setTimeout(rested.resolve, took); await rested.promise; }
+  }
 }

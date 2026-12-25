@@ -1,14 +1,14 @@
 import { PIECE, piece } from "../../platform/pieces.ts";
 import { remember } from "../../platform/remember.ts";
-import { closeSync, type Dir, lstatSync, opendirSync } from "node:fs";
-import { lstat, opendir } from "node:fs/promises";
+import { closeSync, type Dir, opendirSync } from "node:fs";
+import { opendir } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { AGENT_ID, blocksIn, commandEnds, row, stamp, taskNotification, type Row } from "./claude-command-ends.ts";
 import { commandHistory, resetCommandHistory, sameHistory, vouchedEnds, type HistoryEvidence, type HistoryVersion } from "./claude-command-history.ts";
 import type { OmoTask } from "../../../../packages/protocol/protocol.ts";
 import type { SubagentDetail, TaskNotification } from "../common/subagent-detail.ts";
 import { hcNotes } from "../common/transcript-records.ts";
-import { FD_DIR, folderId, folderIdAsync, heldFolder, intact, intactAsync, openIn, openPlain, plain, plainAsync, type PlainStat, READ_BUDGET, readAt, readBytes, readLines, readPiece, sessionFolder, stillThere, type Folder } from "./claude-subagent-files.ts";
+import { FD_DIR, type Folder, folderId, folderIdAsync, folderVersion, folderVersionAsync, heldFolder, intact, intactAsync, openIn, openPlain, plain, plainAsync, type PlainStat, READ_BUDGET, readAt, readBytes, readLines, readPiece, sessionFolder, stillThere } from "./claude-subagent-files.ts";
 
 /**
  * Claude keeps, beside the session's
@@ -539,12 +539,12 @@ interface Work {
 }
 const works = new Map<string, Work>();
 
-/** So many bytes of the subagents' files one poll reads. `over`: those of which it took nothing, their next line being longer than what was left or not ended, until they are longer than this. */
+/** So many bytes of the subagents' files a poll reads. `over`: up to which size a file is not tried again in it, as nothing of it could be taken. */
 interface Budget { left: number; over?: Map<Work, number> }
 
 function scanWork(path: string, where: string, budget: Budget, prefetched?: PlainStat | null, readPart = readLines): Work | null {
   let stat = prefetched !== undefined ? prefetched : plain(where), work = works.get(path);
-  // another poll may have looked later and read on: that is no other file, to be read from its beginning
+  // another poll looked later and read on: that is no new file
   if (stat && work && !sameHistory(work.version, stat) && sameHistory(stat, work.version)) stat = plain(where);
   if (stat === null) return null;
   if (!work || work.id !== stat.id || work.offset > stat.size || !sameHistory(work.version, stat)) {
@@ -618,15 +618,15 @@ function turnAfter(entry: Row, at: number | null, turnEndedAt: number | null): n
 interface Tail { known: boolean; firstAt: number | null; lastAt: number | null; dispatchAt: number | null; turnEndedAt: number | null }
 const tails = new Map<string, { id: string; key: string; tail: Tail }>();
 
-function keptTail(path: string, stat: { size: number; mtimeMs: number; id: string }): Tail | undefined {
+function keptTail(path: string, stat: { size: number; mtimeMs: number; id: string }): boolean {
   const kept = tails.get(path);
-  return kept?.id === stat.id && kept.key === `${stat.size}:${stat.mtimeMs}` ? kept.tail : undefined;
+  return kept?.id === stat.id && kept.key === `${stat.size}:${stat.mtimeMs}`;
 }
 
 function readTail(path: string, where: string, stat: { size: number; mtimeMs: number; id: string; exact: string }): Tail {
   const key = `${stat.size}:${stat.mtimeMs}`;
-  const same = keptTail(path, stat), kept = tails.get(path);
-  if (same) return same;
+  const kept = tails.get(path);
+  if (keptTail(path, stat)) return kept!.tail;
   const tail: Tail = { known: false, firstAt: kept?.id === stat.id ? kept.tail.firstAt : null, lastAt: null, dispatchAt: null, turnEndedAt: null };
   if (stat.size === 0) { tail.known = true; return tail; }
   const from = Math.max(0, stat.size - TAIL_BYTES);
@@ -658,23 +658,6 @@ function readTail(path: string, where: string, stat: { size: number; mtimeMs: nu
 }
 
 const subagentsDir = (parentPath: string): string => join(parentPath.replace(/\.jsonl$/, ""), "subagents");
-
-function folderVersion(dir: string): { sig: string; latestMs: number } {
-  try {
-    const stat = lstatSync(dir);
-    // a link leads to another session's folder, whose agents are none of this one's
-    if (!stat.isDirectory()) return { sig: "-", latestMs: 0 };
-    return { sig: `${stat.dev}:${stat.ino}:${stat.mtimeMs}:${stat.ctimeMs}`, latestMs: Math.max(stat.mtimeMs, stat.ctimeMs) };
-  } catch { return { sig: "-", latestMs: 0 }; }
-}
-
-async function folderVersionAsync(dir: string): Promise<{ sig: string; latestMs: number }> {
-  try {
-    const stat = await lstat(dir);
-    if (!stat.isDirectory()) return { sig: "-", latestMs: 0 };
-    return { sig: `${stat.dev}:${stat.ino}:${stat.mtimeMs}:${stat.ctimeMs}`, latestMs: Math.max(stat.mtimeMs, stat.ctimeMs) };
-  } catch { return { sig: "-", latestMs: 0 }; }
-}
 
 async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   if (items.length === 0) return [];
@@ -849,7 +832,7 @@ const GIVEN_UP: ClaudeSubagentStateResult = { tasks: [], historyNeeded: false, h
 
 /** Reads the end of the session's transcript in pieces, all but the last one. */
 async function readParent(path: string, wanted: () => boolean): Promise<void> {
-  // one that is written anew all the time has an end too
+  // one written anew all the time has an end too
   for (let from = -1, pieces = 4 * PARENT_WINDOW / PIECE; pieces > 0 && wanted(); pieces--) {
     const stat = plain(path), parent = parents.get(path);
     if (stat === null) return;
@@ -865,7 +848,7 @@ async function readParent(path: string, wanted: () => boolean): Promise<void> {
 async function readWorks(files: readonly Looked[], budget: Required<Budget>, wanted: () => boolean): Promise<boolean> {
   const unread = ({ path, stat }: Looked): number => {
     const work = works.get(path);
-    // read further than it was long at this look: by another poll, unless it was written anew since
+    // read further than this look saw: by another poll, unless it was written anew
     if (work?.id !== stat.id || (work.offset > stat.size && stat.mtimeMs > work.version.mtimeMs)) return stat.size;
     return stat.size <= (budget.over.get(work) ?? -1) ? 0 : Math.max(0, stat.size - work.offset);
   };

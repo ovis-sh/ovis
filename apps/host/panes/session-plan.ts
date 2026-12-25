@@ -153,16 +153,13 @@ export class SessionPlans {
   private async catchUp(): Promise<void> {
     this.reading = true;
     try {
-      for (let more = true, took = 0; (more || this.due) && !this.stopped; await Bun.sleep(took)) {
+      for (let more = true; (more || this.due) && !this.stopped;) {
         more = await piece(() => {
           if (this.stopped) return false;
-          const began = performance.now();
           // while a long one is read, the others are looked at as often as ever
           const on = !this.due;
           this.due = false;
-          const further = this.poll(on);
-          took = performance.now() - began;
-          return further;
+          return this.poll(on);
         }, true);
       }
     } finally { this.reading = false; }
