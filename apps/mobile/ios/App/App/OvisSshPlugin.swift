@@ -34,7 +34,7 @@ enum OvisSsh {
     /// through; a port another app took stays blocked, and its PC opens nothing.
     @MainActor
     static func loopbackRules() async -> WKContentRuleList? {
-        let ports = await tunnels.listenAll()
+        let ports = await tunnels.listenAll().union(doors)
         if let rules, rules.ports == ports { return rules.list }
         // WebKit's rule patterns have no alternation: each case is a rule of its own, and a URL always has "/" after its host
         // web schemes only: the app's own pages are capacitor://localhost, which must load
@@ -60,6 +60,20 @@ enum OvisSsh {
         guard let list else { return nil }
         rules = (ports, list)
         return list
+    }
+
+    /// Where the way to a PC from any network listens on this phone (OvisWayPlugin). It asks for a secret in the path and
+    /// passes no cookie on.
+    private static var doors = Set<Int>()
+
+    /// Lets the pages of `webView` ask at these doors too, where it has the rule.
+    @MainActor
+    static func letIn(doors ports: [Int], _ webView: WKWebView?) async {
+        guard !doors.isSuperset(of: ports) else { return }
+        doors.formUnion(ports)
+        guard rules != nil, let list = await loopbackRules(), let controller = webView?.configuration.userContentController else { return }
+        controller.removeAllContentRuleLists()
+        controller.add(list)
     }
 
     /// The SSH PC saved under `key`, or nil for any other PC.

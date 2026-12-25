@@ -12,6 +12,8 @@ It is off unless `OVIS_TUNNEL=1` is set for a PC, and always on Windows: the fil
   nothing on the disk and ends when Ovis does.
 - `phone/` is the other end, one for the Android and the iPhone app, which `gomobile` builds into them. It keeps the key
   and the PC's addresses, makes the line anew when it breaks and gives the app's page a door on `127.0.0.1`.
+  `./build-android.sh` and, on a Mac with Xcode, `./build-ios.sh` put it into the next build of the app; one that is
+  built without it, as every release is, has no such way.
 
 `./build.sh OUT` builds the program, also for another system (`GOOS`, `GOARCH`). `go test -race ./...` tries it over a
 relay that it starts by itself. Both need the Go version in `go.mod`. `OVIS_TUNNEL_BIN` names a program that you built;

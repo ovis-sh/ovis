@@ -3,6 +3,7 @@ import WebKit
 import Capacitor
 import OvisHomeCore
 import OvisSshCore
+import OvisWay
 
 /// The PCs this app knows, kept in UserDefaults. The WebView's cookies (a paired device's
 /// sign-in) live in WebKit's own store, not here.
@@ -862,6 +863,7 @@ class HerdrBridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(OvisClipboardPlugin())
         bridge?.registerPluginInstance(OvisDirectPlugin())
         bridge?.registerPluginInstance(OvisLayoutPlugin())
+        if let tunnels = Tunnels.shared { bridge?.registerPluginInstance(OvisWayPlugin(tunnels)) }
         if OvisSsh.supported { bridge?.registerPluginInstance(OvisSshPlugin()) }
         // on the web view's own content controller (Capacitor puts its own in the configuration it is given), before
         // the first page loads
