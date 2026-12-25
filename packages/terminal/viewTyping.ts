@@ -50,8 +50,8 @@ const ENTER_AFTER_MS = 150;
 export interface TypingOptions {
   touch: boolean;
   agent: () => string | null;
-  /** what the person typed, pasted or clicked, as the program is to read it. `mouse`: it is a report of the mouse */
-  typed: (bytes: Uint8Array<ArrayBuffer>, mouse: boolean) => void;
+  /** what the person typed, pasted or clicked, as the program is to read it. `mouse`: it is a report of the mouse; `whole`: a line that is sent, whose Enter comes next */
+  typed: (bytes: Uint8Array<ArrayBuffer>, mouse: boolean, whole: boolean) => void;
   /** a key pressed on the terminal: false keeps it from the program */
   key: (event: KeyboardEvent) => boolean;
   /** Ctrl, Alt and Shift held on a key bar for the next key; `used` when that was pressed */
@@ -111,12 +111,12 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
     const typed = said(data);
     if (typed === null) return;
     if (!byMouse) noteTyped(options.pc, options.pane, typed, secret(), (line) => echoed(beforeCursor(text.active()), line));
-    options.typed(utf8.encode(typed), byMouse);
+    options.typed(utf8.encode(typed), byMouse, whole);
   });
   // a mouse report in the old encoding: one byte a character
   term.onBinary((data) => {
     byPerson = false;
-    options.typed(Uint8Array.from(data, (letter) => letter.charCodeAt(0)), true);
+    options.typed(Uint8Array.from(data, (letter) => letter.charCodeAt(0)), true, false);
   });
 
   // ── Keys the engine types as less than they are ──
@@ -224,7 +224,7 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
     try { term.paste(pasted); } finally { pasting = false; }
   };
   const press = (key: string, held: StickyModifiers): void => type(keyBytes(key, held, modes()));
-  let sent: Promise<void> = Promise.resolve(), over = false;
+  let sent: Promise<void> = Promise.resolve(), over = false, whole = false;
   return {
     type, paste, press, commit,
     /** Settles once the Enter of the last line is out. */
@@ -232,13 +232,13 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
     /** A whole line, and the Enter that ends it. */
     send: (line: string): void => {
       const from = cursorRow(term);
-      if (line.includes("\n") || options.agent()) paste(line);
-      else type(line);
+      whole = true;
+      try { if (line.includes("\n") || options.agent()) paste(line); else type(line); } finally { whole = false; }
       forgetTyped(options.pane);
       const enter = (): void => press("Enter", NO_STICKY_MODIFIERS);
       if (options.agent()) sent = new Promise((done) => { setTimeout(() => {
         // also of a line that was the last thing done here
-        if (over) options.typed(utf8.encode("\r"), false); else enter();
+        if (over) options.typed(utf8.encode("\r"), false, false); else enter();
         done();
       }, ENTER_AFTER_MS); });
       else enter();
