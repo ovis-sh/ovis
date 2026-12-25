@@ -327,6 +327,21 @@ export const TERMINAL_WAYS: Ways = {
     equal(await page.locator("[data-box]").count(), 1);
   } },
 
+  "a terminal beside a box takes its final width from the start, without resizing twice": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay");
+    terminal.print("ready\r\n");
+    await page.addInitScript(() => { localStorage.setItem("ovis:next-boxes", JSON.stringify([["|checkout", [{ id: 1, pane: "pay", at: "file/README.md", was: [] }]]])); });
+    const release = pc.hold(/\/boxes-/), opened = open(TERMINAL);
+    await see(face(page));
+    await until(() => terminal.sizes.length >= 1 && pc.parts.some((p) => /\/boxes-/.test(p)));
+    await Bun.sleep(200);
+    release();
+    await opened;
+    await see(page.locator("[data-box]").getByText("checkout-api"));
+    await Bun.sleep(300);
+    equal(terminal.sizes.length, 1, `resized twice: ${terminal.sizes.join(" -> ")}`);
+  } },
+
   "a pane opens with the face it was left with": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();
