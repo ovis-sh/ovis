@@ -15,7 +15,6 @@ on:
       - 'packages/ghostty-wasm/**'
       - 'packages/mux/**'
       - 'packages/protocol/**'
-      - 'packages/sdk/**'
       - 'packages/terminal/**'
       - 'apps/web/src/next/**'
       - 'apps/web/src/lib/nextKept.ts'
@@ -23,6 +22,8 @@ on:
       - 'apps/web/vite.next.config.ts'
       - 'package.json'
       - 'bun.lock'
+      - 'scripts/ci-drop-microsoft-apt.sh'
+      - 'scripts/ci-bounded-retry.sh'
       - '.github/workflows/next-ways.yml'
 permissions:
   contents: read
