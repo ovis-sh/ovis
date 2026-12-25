@@ -321,6 +321,15 @@ export type Piece = z.infer<typeof Piece>;
 export const Stop = z.object({ request });
 export type Stop = z.infer<typeof Stop>;
 
+/**
+ * POST /v1/panes/:pane/later, of a chat that ends with a `limit` (`limitIn`): says `text` to the agent once that is over, though nobody
+ * has Ovis open then or it started anew. Once, and only where the pane is in that chat still and nobody has said anything
+ * there since `entry`. `delivered`: it is kept, and `Chat.later` tells until when. With `off` it is taken back; or, where
+ * the program would go on by itself, that is.
+ */
+export const Later = z.union([z.object({ request, off: z.literal(true) }), z.object({ request, conversation: id, entry: id, text: z.string().check(z.regex(/\S/), z.maxLength(2_000)) })]);
+export type Later = z.infer<typeof Later>;
+
 /** POST /v1/panes/:pane/seen, of a pane that is `done`: somebody looked at the work that ended at its `since`. It is `idle` then, on every device. */
 export const Seen = z.object({ since: z.nullable(time) });
 export type Seen = z.infer<typeof Seen>;
@@ -371,12 +380,21 @@ export const Entry = z.discriminatedUnion("type", [
    *   summary  the conversation goes on from this summary of it, which may be empty
    *   output   what a command printed that the person ran
    *   stop     the person ended the turn
+   * `limit`: what the account may use up is used up, until it `opens` again; null where nothing says when.
    */
-  z.object({ type: z.literal("note"), id, at: z.nullable(time), text: z.string(), failed: z.optional(z.literal(true)), of: z.optional(z.enum(["session", "task", "summary", "output", "stop"])), title: z.optional(z.string()), ended: z.optional(z.enum(["failed", "cancelled"])) }),
+  z.object({ type: z.literal("note"), id, at: z.nullable(time), text: z.string(), failed: z.optional(z.literal(true)), of: z.optional(z.enum(["session", "task", "summary", "output", "stop"])), title: z.optional(z.string()), ended: z.optional(z.enum(["failed", "cancelled"])), limit: z.optional(z.object({ opens: z.nullable(time) })) }),
 ]);
 export type Entry = z.infer<typeof Entry>;
 /** Whether it is words to the agent or from it: somebody's, its own, or another session's. */
 export const isSaid = (entry: Entry): entry is Extract<Entry, { type: "user" | "text" | "note" }> => entry.type === "user" || entry.type === "text" || (entry.type === "note" && entry.of === "session");
+
+/** The limit a chat ends with, whatever its program has noted since; undefined where somebody said something after it, or stopped the agent, or that went on or failed at something else. `entry` and `Chat.later` of /v1/panes/:pane/later are about this one. */
+export function limitIn(entries: readonly Entry[]): Extract<Entry, { type: "note" }> & { limit: { opens: number | null } } | undefined {
+  const last = entries.findLast((entry) => entry.type !== "note" || entry.limit || entry.failed || isWord(entry));
+  return last?.type === "note" && last.limit ? { ...last, limit: last.limit } : undefined;
+}
+/** Whether somebody said something with it, if only that the agent is to stop. */
+export const isWord = (entry: Entry): boolean => entry.type === "user" || (entry.type === "note" && (entry.of === "session" || entry.of === "stop"));
 
 /**
  * What a program runs: the model by the name it takes itself and as a person reads it, and how hard it thinks, null where
@@ -424,6 +442,8 @@ export const Chat = z.object({
   program: z.optional(z.string()),
   /** Its screen shows messages that wait in the agent's own queue. */
   waits: z.optional(z.literal(true)),
+  /** When its agent is told to go on, as somebody asked for at /v1/panes/:pane/later; null where its program says that it goes on by itself once the limit is over. */
+  later: z.optional(z.nullable(time)),
   /** Whose it is: with `?helper=` the id of a task that `talks`, all that is at /v1/panes/:pane/chat but the search is of its conversation. A PC that knows no helpers tells that of the pane. */
   helper: z.optional(z.string()),
   /** What that one works on, where that is not long ago. */

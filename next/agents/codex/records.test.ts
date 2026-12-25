@@ -67,6 +67,14 @@ it("reads a heartbeat that never ends at once", async () => {
   expect(performance.now() - from).toBeLessThan(2_000);
 });
 
+it("knows from a limit's words when it is over, by the clock of this PC", async () => {
+  // one that is past already is that of an hour that comes twice, as summer time ends
+  const at = new Date(2026, 11, 24, 22, 48, 18), ends = (error: object | null): string => `${JSON.stringify({ timestamp: at.toISOString(), type: "event_msg", payload: { type: "task_complete", error } })}\n`, file = join(folder, "limits.jsonl");
+  const limit = (when: string): string => ends({ message: `You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again ${when}.`, codex_error_info: "usage_limit_exceeded" });
+  writeFileSync(file, [limit("at 10:58 PM"), ends({ message: "You've hit your usage limit. Try again at 10:58 PM.", codex_error_info: "usage_limit_exceeded" }), limit("at Dec 29th, 2026 1:54 PM"), limit("later"), limit("at 9:58 PM"), ends({ message: "stream disconnected", codex_error_info: "other" }), ends(null)].join(""));
+  expect((await records.read(file))!.entries.map((entry) => entry.type === "note" && entry.failed && entry.limit)).toEqual([...Array(2).fill({ opens: +new Date(2026, 11, 24, 22, 58) }), { opens: +new Date(2026, 11, 29, 13, 54) }, ...Array(2).fill({ opens: null }), undefined]);
+});
+
 const lined = (type: string, payload: object, { at = 0, ...more }: { at?: number; ordinal?: number } = {}): string => `${JSON.stringify({ timestamp: new Date(START + at * 1000).toISOString(), type, payload, ...more })}\n`;
 const START = Date.UTC(2026, 11, 25), event = (type: string, at: number, more = {}): string => lined("event_msg", { type, ...more }, { at });
 const item = (item: object, at = 0): string => event("item_completed", at, { item });
