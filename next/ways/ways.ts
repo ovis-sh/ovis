@@ -5979,6 +5979,10 @@ export const WAYS: Ways = {
     await until(async () => await page.locator("[data-id=late]").count() === 1);
     await stays("Late 59.");
     await goes("tab", () => {});
+    // also where they folded that code themselves
+    await page.locator("[data-id=late]").getByRole("button", { name: "Show less" }).click();
+    await reads();
+    await goes("tab", () => {});
 
     const ends = async (): Promise<void> => {
       await until(async () => await line.count() === 0 && await inView(page.getByText("Late 59.", { exact: true })));

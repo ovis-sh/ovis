@@ -38,10 +38,14 @@ export const Code = memo(function Code(written: Written) {
   return drawn && part ? <part.Figure code={written.code}>{plain}</part.Figure> : plain;
 });
 
+/** By its first lines, long code that stands open: it does so for whoever comes back to it, or what they read below it would have moved. */
+const opened = new Set<string>();
+
 function Listing({ code: whole, language, title }: Written) {
-  const lines = whole.replace(/\n$/, "").split("\n"), long = lines.length > (/[┌╭╔][─━═]/.test(whole) ? WHOLE : LONG);
+  const lines = whole.replace(/\n$/, "").split("\n"), long = lines.length > (/[┌╭╔][─━═]/.test(whole) ? WHOLE : LONG), head = lines.slice(0, HEAD).join("\n");
   // what somebody sees being written is not folded under their eyes
-  const [open, setOpen] = useState(useContext(Unfolded)), code = long && !open ? lines.slice(0, HEAD).join("\n") : whole, box = useRef<HTMLElement>(null);
+  const [open, setOpen] = useState(useContext(Unfolded) || opened.has(head)), code = long && !open ? head : whole, box = useRef<HTMLElement>(null);
+  useEffect(() => { if (long && open) opened.add(head); else opened.delete(head); }, [long, open, head]);
   const fold = (): void => { setOpen(!open); if (open) upTo(box.current!); };
   const [done, setDone] = useState<{ code: string; tokens: Token[] } | null>(null);
   const drawn = isDrawing(code);
