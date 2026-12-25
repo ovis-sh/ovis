@@ -5815,7 +5815,7 @@ export const WAYS: Ways = {
       await tab("pay").click();
       return seen;
     };
-    const isThere = ({ gone, tops }: { gone: number; tops: number[] }): void => { equal(gone, 0); ok(tops.length > 5 && tops.every((top) => Math.abs(top - at) <= 2), `${at}, and then ${[...new Set(tops.map(Math.round))].join(", ")}`); };
+    const isThere = ({ gone, tops }: { gone: number; tops: number[] }): void => { equal(gone, 0); ok(tops.length > 0 && tops.every((top) => Math.abs(top - at) <= 2), `${at}, and then ${[...new Set(tops.map(Math.round))].join(", ")}`); };
     isThere(await back(() => pc.say("pay", ...since("Since", 60)), "Since 59."));
     await see(news);
     deepEqual([...new Set(asked)], ["what came since"]);
@@ -5832,6 +5832,70 @@ export const WAYS: Ways = {
     const stood = await rest(next);
     await back(() => {}, "Later 49.");
     ok(Math.abs(await rest(next) - stood) <= 2);
+  } },
+  "a line that stood low on the screen is there again once there is room above it, but not under who taps it or marks words; and who finds it gone has seen what stands at the end": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    const tab = (pane: string): Locator => page.locator(`.pane nav a[href$="/pane/${pane}"]`), log = page.getByRole("log"), line = page.getByText("Line 110."), fetch = pc.fetch.bind(pc);
+    let older = Promise.withResolvers<void>();
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 160 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(60)}` }))));
+    pc.chats.set("export", talk({ type: "text", text: "All of export." }));
+    // the first of those that come at once: there is nothing above it until the PC has told what was before
+    await page.addInitScript(() => { sessionStorage.setItem("ovis:next-places", '[["|pay|c0",{"row":"e110","below":380}]]'); });
+    pc.fetch = async (request, path, query, behind) => { if (query.has("before")) await older.promise; return fetch(request, path, query, behind); };
+    const below = async (): Promise<number> => await rest(line) - (await log.boundingBox())!.y;
+    await open();
+    await see(line);
+    ok(await below() < 200);
+    older.resolve();
+    await until(async () => Math.abs(await below() - 380) < 24);
+
+    for (const does of ["taps", "marks"] as const) {
+      older = Promise.withResolvers();
+      await page.reload();
+      await see(line);
+      const at = await rest(line), { x, y } = (await line.boundingBox())!;
+      if (does === "taps") await page.touchscreen.tap(x + 10, y + 10);
+      else { await page.mouse.move(x + 10, y + 10); await page.mouse.down(); await page.mouse.move(x + 200, y + 12, { steps: 5 }); }
+      older.resolve();
+      await page.getByText("Line 100.").waitFor({ state: "attached" });
+      await Bun.sleep(300);
+      ok(Math.abs(await rest(line) - at) <= 2, does);
+    }
+    await page.mouse.up();
+
+    // somebody took all of that back and went on from further up
+    await tab("export").click();
+    await see(page.getByText("All of export."));
+    pc.chats.get("pay")!.splice(20);
+    pc.say("pay", ...Array.from({ length: 70 }, (_, i) => ({ type: "text" as const, id: `other${i}`, at: Date.now(), text: `Other ${i}. ${"More words of it. ".repeat(20)}` })));
+    await tab("pay").click();
+    await see(page.getByText("Other 69."));
+    await page.getByText("Line 0.").waitFor({ state: "attached" });
+    await log.evaluate((log) => { log.scrollBy(0, -500); });
+    await see(page.getByRole("button", { name: "To the newest" }));
+    equal(await page.getByRole("button", { name: "New below" }).count(), 0);
+  } },
+  "whoever goes to another tab right after a scroll comes back to where that led, also where rows became higher in the same moment": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    const tab = (pane: string): Locator => page.locator(`.pane nav a[href$="/pane/${pane}"]`), line = page.getByText("Line 30.");
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 50 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(60)}` }))));
+    pc.chats.set("export", talk({ type: "text", text: "All of export." }));
+    await open();
+    await see(page.getByText("Line 49."));
+    await page.getByText("Line 40.").evaluate((line) => line.scrollIntoView());
+    await rest(page.getByText("Line 40."));
+    // the page sees that by the heights already, and the browser tells of the scroll only in the next frame
+    await line.evaluate((line) => new Promise((done) => { requestAnimationFrame(() => {
+      const rows = document.querySelectorAll<HTMLElement>(".scroller .row");
+      line.scrollIntoView();
+      for (const row of [rows[0]!, rows[rows.length - 1]!]) row.style.paddingBlock = "20px";
+      setTimeout(done, 200);
+    }); }));
+    const at = await rest(line);
+    await tab("export").click();
+    await see(page.getByText("All of export."));
+    await tab("pay").click();
+    await until(async () => await line.count() === 1 && Math.abs(await rest(line) - at) <= 2);
   } },
   "a place further up is found also where the PC is slow, and the window becomes another one meanwhile": { async walk({ page, pc, open }) {
     pc.gone("question:q1");

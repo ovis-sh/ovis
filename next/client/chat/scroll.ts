@@ -74,7 +74,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   const pressed = useRef<{ line: Element; within: Element; below: number } | null>(null);
   /** The first line that somebody pressed at the end of the chat, until they scroll: what it opened may lead above the end, and they belong there all the same. */
   const fromEnd = useRef<Element | null>(null);
-  /** The place somebody left whose row is not here yet: the PC may tell of it in a moment. `since`: when it was first asked for more. */
+  /** The place somebody left whose row is not here yet, or has too little above it: the PC may tell of it in a moment. `since`: when it was first asked for more, or the row was there. */
   const left = useRef<Place & { since: number | null } | null>(null);
 
   /** Whether somebody reads after what is left out, and comes to it from there. While it is on the screen that stays as it was. */
@@ -266,7 +266,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
       const from = follows.current;
       if (now) {
         // above the end a row is held anyway, and nobody is led back but who belongs there
-        if (held.current && restIn(box) >= (fromEnd.current ? NEAR : AT_END)) return;
+        if (held.current && restIn(box) >= (fromEnd.current ? NEAR : AT_END)) { if (left.current) hold(); return; }
         follows.current = restIn(box);
         hold();
       } else if (from !== null) {
@@ -294,7 +294,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
       toEnd();
     }
     // it holds until it is known that it is gone, or somebody goes on: the page may be loaded anew before
-    if (key !== null && place) { left.current = { ...place, since: null }; leave(key, place); }
+    if (key !== null && place) { left.current = { ...place, since: stands && Date.now() }; leave(key, place); }
   }, [scroller, content, key, stand, toEnd]);
   // another conversation begins where it was left, or at its end, whatever was read in the one before
   useLayoutEffect(begin, [begin]);
@@ -310,9 +310,12 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   const isAbove = useCallback((row: Element): boolean => topOf(row) < topOf(scroller.current!) + UPPER - OFF, [scroller]);
   const onPress = useCallback((target: Element): void => {
     const line = target.closest("[aria-expanded], details > summary"), within = line?.closest("figure, li, .work, .me, .row"), box = scroller.current;
-    if (!line || !within || !box) return;
+    if (!box) return;
     // what grew since the last look moves nothing
     settle();
+    // and whoever is at something here is led nowhere else
+    if (left.current) hold();
+    if (!line || !within) return;
     if (line.matches("[aria-expanded=true], [open] > summary")) {
       const own = line.closest("[data-id]"), turn = (within as HTMLElement).dataset["turn"], last = turn === undefined ? undefined : Array.from(content.current!.children).findLast((row) => turnOf(row) === turn);
       if (last) { drawFrom(last.nextElementSibling, box.clientHeight); settle(); }
