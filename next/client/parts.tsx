@@ -27,6 +27,9 @@ export const settingsLink = (on: boolean, page?: string) => ({ href: settingsAt(
 } });
 export const SettingsLink = ({ size, on }: { size: number; on: boolean }) => <a className={`${TOOL} text-dim`} {...use("settings_by_button")} aria-label={t.settings} title={t.settings} {...settingsLink(on)}><Settings size={size} /></a>;
 
+/** How many lines came and went. */
+export const Counts = ({ added, removed }: { added: number; removed: number }) => <span className="flex-none font-mono text-xs"><span className="text-done">+{added}</span> <span className="text-blocked">−{removed}</span></span>;
+
 /** Where a phone's header ends. */
 export const UNDER = "top-[calc(3.25rem+var(--top))]";
 

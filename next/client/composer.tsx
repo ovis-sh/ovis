@@ -3,6 +3,7 @@ import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useCallback, u
 import { Commands, NamedFiles, type Pane, type Question, type Receipt } from "../protocol/v1.ts";
 import { nameOf } from "./box/files.ts";
 import { askedIn, useMeant } from "./card.tsx";
+import { cardOf } from "./chat/card.tsx";
 import { goWith, MOST, useComments, usePassage, went, withComments } from "./chat/comments.ts";
 import { isPicture } from "./chat/rows.ts";
 import { type Drafts, useLeft } from "./drafts.ts";
@@ -13,7 +14,7 @@ import { type ModelControl, ModelPill, type Part } from "./model.tsx";
 import { act, isTrouble, PASTED, type Sent, stops, uuid } from "./outbox.ts";
 import { shortOf, TOOL } from "./parts.tsx";
 import { isTaken, oldPane, recall, unsentIn } from "./remember.ts";
-import { numberedPictures } from "./photo.ts";
+import { isHeic, numberedPictures } from "./photo.ts";
 import { chatSettings as settings, useOffers } from "./chat/settings.ts";
 import { fitting } from "./upload.ts";
 import { shows, use, used } from "./used.ts";
@@ -83,7 +84,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
   /** Why what was typed to a question went nowhere. */
   const [refused, setRefused] = useState<string | null>(null);
   const empty = !draft.text.trim() && draft.files.length === 0;
-  const comments = useComments(draftKey), passage = usePassage(), shots = useShots(draft.files.some(isPicture)), going = useGoing(pane.agent !== null);
+  const comments = useComments(draftKey), passage = usePassage(), shots = useShots(draft.files.some((file) => isPicture(file) || isHeic(file))), going = useGoing(pane.agent !== null);
   // none goes before somebody could see that it waits
   const waiting = (text: string) => asked || !passage ? [] : goWith(draftKey, text), carried = waiting(draft.text), nothing = empty && carried.length === 0;
   const at = `${address}/v1/panes/${encodeURIComponent(pane.id)}`;
@@ -151,13 +152,15 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
   useLayoutEffect(() => setRefused(null), [content]);
   const range = asked && (asked.question.options.length > 1 ? `1–${asked.question.options.length}` : "1");
   const hint = !asked ? t.messageTo(pane.agent ? shortOf(pane.agent) : t.terminal) : asked.question.options.length === 0 ? t.typeAnswer
-    : asked.question.many ? t.typeNumbers : asked.question.write ? t.typeNumberOrWords(range!) : t.typeNumber(range!);
+    : !asked.question.prose ? asked.question.write ? t.typeAnswer : t.answerAbove : asked.question.many ? t.typeNumbers : asked.question.write ? t.typeNumberOrWords(range!) : t.typeNumber(range!);
 
   const reply = ({ question, answered, answer }: Asked): void => {
     const field = box.current!, picked = numbered(question, field.value);
     if ((answered && !isTrouble(answered)) || !field.value.trim()) return;
     // begun before the question came, or put here to be mended: it is a message, and no answer to it
     if (drafts.of(draftKey).to !== question.id) return setRefused(t.why.question);
+    // a stray number lets an agent do nothing: only what somebody presses on the card does
+    if (!question.prose && (picked || !question.write)) return setRefused(t.allowsNothing);
     if (!picked && !question.write) return setRefused(t.chooseFirst(range!));
     answer(picked ?? [], picked ? null : field.value.trim());
     field.value = "";
@@ -173,6 +176,19 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
     field.focus();
     setTimeout(() => composed(then));
   };
+  // words on the card of a question that is gone go into the box, as in today's Ovis
+  const card = cardOf(draftKey), begunFor = useSyncExternalStore(drafts.subscribe, () => drafts.of(card).to);
+  useEffect(() => {
+    if (!live || begunFor === undefined || begunFor === asked?.question.id) return;
+    // one that is not drawn for a moment comes back, but the next one has words of its own
+    const wait = setTimeout(() => composed(() => {
+      const left = drafts.of(card);
+      drafts.write(card, { text: "", files: [] });
+      // another window may have put them there already
+      if (!`\n${drafts.of(draftKey).text}`.endsWith(`\n${left.text}`)) drafts.add(draftKey, left);
+    }), asked ? 0 : 1_000);
+    return () => clearTimeout(wait);
+  }, [live, begunFor, asked?.question.id, card, draftKey]);
   const submit = (): void => {
     if (!isMeant()) return anew();
     const field = box.current!;
@@ -349,6 +365,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
         {draft.files.length > 0 && <ul className="flex flex-wrap gap-1.5 px-3 pt-3">{draft.files.map((file, i) => <li key={i} className="flex max-w-full items-center gap-1.5 rounded-md bg-hover pl-2 text-xs">{shots && isPicture(file) ? <shots.Thumb file={file} /> : <FileIcon size={14} className="flex-none text-dim" />}{numbers[i] && <b className="flex-none font-medium text-strong">{t.image(numbers[i])}</b>}<span className="truncate">{file.name}</span>
           {PASTED.test(file.name) && <button type="button" className="min-h-8 flex-none rounded-sm px-1 text-accent touch:min-h-10" aria-label={`${t.asText}: ${file.name}`} onClick={() => void unfold(file)}>{t.asText}</button>}
           <button type="button" className="grid size-8 flex-none place-items-center text-dim touch:size-10" aria-label={t.removeFile(file.name)} onClick={() => write(box.current!.value, draft.files.filter((other) => other !== file))}><X size={14} /></button></li>)}</ul>}
+        {shots && <shots.Unchanged files={draft.files} />}
         <textarea ref={box} rows={1} maxLength={MOST} placeholder={suggestion && empty && !asked ? suggestion : hint} aria-label={hint} className="block max-h-[40vh] min-h-11 w-full resize-none overflow-x-hidden bg-transparent px-4 pt-4 pb-1 text-[length:max(11px,var(--chat-size))]/normal text-strong outline-none [field-sizing:content] touch:px-3 touch:pt-3 touch:pb-0 touch:text-[length:max(16px,var(--chat-size))]"
           enterKeyHint={settings.enterSends ? "send" : "enter"} autoCapitalize="sentences" role="combobox" aria-expanded={menu.length > 0} aria-controls="commands"
           onChange={(event) => { write(event.target.value); setCaret(event.target.selectionStart); }} onSelect={(event) => setCaret(event.currentTarget.selectionStart)} onKeyDown={onKeyDown} onPaste={onPaste}

@@ -1724,6 +1724,10 @@ unchanged, plus `pretendard-hangul.css` which aliases the 86 Hangul-bearing chun
 blocks. It is the app's interface, chat and terminal Hangul typeface, under the SIL Open Font
 License 1.1 below (the package's `dist/LICENSE.txt`).
 
+`next/client/fonts/sans/` is a modified version, under the same license and, as that asks, under
+another name: "Ovis Sans". `next/client/fonts/cut.py` cuts it out of `public/variable/PretendardVariable.ttf`
+of the 1.3.9 release: the weights from 400 up and the 12,029 letters that the web font has, in 33 files.
+
 ```
 Copyright (c) 2021, Kil Hyung-jin (https://github.com/orioncactus/pretendard),
 with Reserved Font Name Pretendard.

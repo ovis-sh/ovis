@@ -1,4 +1,5 @@
 import { settings } from "./settings.ts";
+import { pageIsThere } from "./way.ts";
 import type { words } from "./words/en.ts";
 
 /** Each language is a file of its own: a page fetches the one it shows, and beside the entry (vite.config.ts). */
@@ -15,8 +16,12 @@ export type Words = typeof words;
  * It is here once `learn` is through, before anything is drawn: a file of the entry can read it in its functions, and not while it is loaded.
  */
 export let t: Words;
-/** Without its words the page says nothing at all: they are asked for until they come. */
-export const learn = (): Promise<void> => LANGUAGES[language]().then((of) => { t = of.words; }, () => new Promise<void>((again) => { setTimeout(again, 1_000); }).then(learn));
+/** Without its words the page says nothing at all: they are asked for until they come. Chrome before 156 remembers that they did not, and asks for them no more until the page begins anew. */
+export const learn = (tries = 1): Promise<void> => LANGUAGES[language]().then((of) => { t = of.words; }, async () => {
+  await new Promise((again) => { setTimeout(again, 1_000); });
+  // this one is over then, though its words may still come
+  return tries % 3 === 0 && await pageIsThere() ? new Promise(() => location.reload()) : learn(tries + 1);
+});
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 

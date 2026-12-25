@@ -274,10 +274,10 @@ if (opened) { fetchChat(); askAhead(opened["pc"]!, opened["pane"]!); }
 const first = learned.then(() => match("/pane/:pane/terminal", screenAt(location.href).slice(HOME.length))
   ? Promise.race([useTerminal.get().then(({ engine }) => engine).catch(() => {}), new Promise((done) => setTimeout(done, 10_000))]) : undefined);
 start().catch(async (error: unknown) => { console.error(error); await learned; root.render(<Broke as="page" error={error} />); });
-// the page is read in the device's own letters until these are here, or without a connection. At the first visit they
-// are many files on their way, and wait until what is read has come
+// it only says which letters are in which file: the browser asks for those it draws, and until they are here, or without a connection, draws them with the device's own
+void first.then(() => import("./fonts/sans/font.css")).catch(() => {});
+// at the first visit these are many files on their way, and wait until what is read has come
 void first.then(() => setTimeout(() => {
-  import("./fonts/pretendard/pretendardvariable-dynamic-subset.css").catch(() => {});
   import("./count.tsx").catch(() => {});
   withOld().catch(() => {});
   for (const part of [useNote, useListMenu, useUsage, usePaneMenu, useArrange, useBroken, useBoxes]) part.want();

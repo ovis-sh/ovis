@@ -176,6 +176,8 @@ export const Question = z.object({
   many: z.boolean(),
   /** An answer in one's own words is possible. */
   write: z.boolean(),
+  /** The agent asks it in words of its own, its `text` is Markdown, and no answer allows it anything. `about` is then a word on it, as which of how many it is. */
+  prose: z.optional(z.literal(true)),
   /** What the terminal shows of a dialog that cannot be read. `id` is another one whenever that is, but for a time that runs on: the question stays the same one while somebody moves in it. */
   screen: z.optional(z.object({ id, text: z.string() })),
 });
@@ -300,10 +302,14 @@ export type Uploaded = z.infer<typeof Uploaded>;
 /**
  * POST /v1/panes/:pane/pieces?name=&of=&at=&size=, a piece of such a file as the body: over a slow line a file takes
  * minutes, and a cut is to cost no more than a piece. `of` is an id that whoever sends it makes up for the file, which has
- * `size` bytes, and the piece begins after the first `at` of them. The answer says how much is `there` from its beginning,
- * which is where the next piece begins, whatever was lost on the way; and once all of it is, where the PC keeps it.
+ * `size` bytes, and the piece begins after the first `at` of them; without `at` none is sent, that only asks. The answer
+ * says how much is `there` from its beginning, which is where the next piece begins, whatever was lost on the way; and
+ * once all of it is, where the PC keeps it. `sum` tells other bytes of the same file apart, as of a photo drawn once more.
+ *
+ * A message lies in every window of a device, and each hands it over, so `by` names the one that sends. One has the turn
+ * at a time, and the others are told how long to `waits` before they ask again: whichever does so once it is silent goes on.
  */
-export const Piece = z.object({ there: z.int(), path: z.optional(z.string()) });
+export const Piece = z.object({ there: z.int(), path: z.optional(z.string()), waits: z.optional(z.int()) });
 export type Piece = z.infer<typeof Piece>;
 
 /** POST /v1/panes/:pane/stop ends what the agent does now. `delivered`: its turn is over; what it started in the background goes on. */
@@ -351,8 +357,8 @@ export const Entry = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text"), id, at: z.nullable(time), text: z.string(), update: z.optional(z.literal(true)), ends: z.optional(z.literal(true)), pictures: z.optional(z.number()) }),
   z.object({ type: z.literal("thinking"), id, at: z.nullable(time), text: z.string() }),
   z.object({ type: z.literal("tool"), id, at: z.nullable(time), name: z.string(), summary: z.string(), ok: z.nullable(z.boolean()), detail: z.boolean(), pictures: z.optional(z.number()) }),
-  // at the end of a turn, the files its tools changed, each by its whole path, and which of them are new or gone now, as far as the record tells. What a command changed no record tells
-  z.object({ type: z.literal("files"), id, at: z.nullable(time), changed: z.array(z.string()), added: z.optional(z.array(z.string())), deleted: z.optional(z.array(z.string())) }),
+  // at the end of a turn, the files its tools changed, each by its whole path, and which of them are new or gone now, as far as the record tells. What a command changed no record tells. `lines`: of each of `changed`, in its order, how many lines are new since the turn began and how many gone, null where the record does not tell
+  z.object({ type: z.literal("files"), id, at: z.nullable(time), changed: z.array(z.string()), added: z.optional(z.array(z.string())), deleted: z.optional(z.array(z.string())), lines: z.optional(z.array(z.nullable(z.object({ added: z.number(), removed: z.number() })))) }),
   /**
    * What no person and no model said. `failed`: an error, which ends the turn where nothing comes after it. `of` tells what else it is:
    *   session  another session's message; `title` is the name of that one

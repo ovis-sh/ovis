@@ -514,7 +514,7 @@ export const TERMINAL_WAYS: Ways = {
     await gone(page.getByText("This terminal could not be drawn."));
   } },
 
-  "who types goes on where the line is opened and closed, and a file and a line sent before go into it": { async walk({ page, pc, open }) {
+  "who types goes on where the line is opened and closed, a file and a line sent before go into it, and a photo that goes as it is says so": { async walk({ page, pc, open }) {
     await chosen(page, { "sent-history": [{ machine: "local", lines: ["cd shop\nbun test"] }], "terminal-attach-button": true });
     const terminal = pc.terminal("pay"), line = page.getByRole("textbox", { name: "Input line" }), turn = page.getByRole("button", { name: "Input line" });
     terminal.print("$ ");
@@ -545,6 +545,9 @@ export const TERMINAL_WAYS: Ways = {
     await tap(page.getByRole("button", { name: "Send" }));
     await until(() => terminal.typed.endsWith("bun test\r"));
     await gone(line);
+    await page.locator("section.terminal input[type=file]").setInputFiles({ name: "IMG_2035.HEIC", mimeType: "image/heic", buffer: Buffer.from("x") });
+    await see(page.getByText("Goes unchanged, as this browser cannot turn HEIC into JPEG: IMG_2035.HEIC. The place a photo was taken at may still be in it."));
+    await until(() => terminal.typed.endsWith("'/shop/.ovis/IMG_2035.HEIC' "));
   } },
 
   "a picture that was copied is pasted as the file it is put into, and as text where there is some": { async walk({ page, pc, open }) {
@@ -1017,16 +1020,17 @@ export const TERMINAL_WAYS: Ways = {
     const switches = page.getByRole("link", { name: "Terminal", exact: true });
     await see(right.locator("section.terminal"));
     // the one in the bar stands where it stands over one pane alone, and says and changes what the pane shows that somebody is in
-    const bar = page.locator(".pane > header nav").filter({ has: switches }), faces = async (at: Locator): Promise<(string | null)[]> => await at.locator("[aria-current]").evaluateAll((links) => links.map((link) => link.getAttribute("aria-label")));
-    deepEqual([await faces(bar), await faces(left), await faces(right)], [["Terminal"], ["Terminal"], ["Terminal"]]);
+    const bar = page.locator(".pane > header nav").filter({ has: switches }), faces = async (): Promise<(string | null)[]> => [await bar.locator("[aria-current]").getAttribute("aria-label"), ...await Promise.all([left, right].map((pane) => pane.getByRole("link", { name: /^Switch to/ }).getAttribute("aria-label")))];
+    const [toChat, toTerminal] = ["Switch to the chat", "Switch to the terminal"];
+    deepEqual(await faces(), ["Terminal", toChat, toChat]);
     await bar.getByRole("link", { name: "Chat", exact: true }).click();
     await see(right.getByRole("combobox"));
-    deepEqual([await faces(bar), await faces(left), await faces(right)], [["Chat"], ["Terminal"], ["Chat"]]);
+    deepEqual(await faces(), ["Chat", toChat, toTerminal]);
     await left.locator("section.terminal").click();
-    await until(async () => page.url().includes("/pane/pay") && (await faces(bar))[0] === "Terminal");
+    await until(async () => page.url().includes("/pane/pay") && (await faces())[0] === "Terminal");
     await bar.getByRole("link", { name: "Chat", exact: true }).click();
     await see(left.getByRole("combobox"));
-    deepEqual([await faces(bar), await faces(left), await faces(right)], [["Chat"], ["Chat"], ["Chat"]]);
+    deepEqual(await faces(), ["Chat", toTerminal, toTerminal]);
     // where the bar is tight its words give way, and nothing goes past the edge
     const wide = (await bar.boundingBox())!.width;
     const edge = page.getByRole("separator", { name: /^Width of the list/ });
@@ -1037,19 +1041,31 @@ export const TERMINAL_WAYS: Ways = {
     ok(last.x + last.width <= 770, `${last.x} ${last.width}`);
   } },
 
-  "each pane of a tab goes between chat and terminal in its own head, and one alone has no head": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+  "each pane of a tab goes between chat and terminal in its own head, and one alone has the same head": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1", "tab:export-tab");
     pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
       { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
     for (const pane of ["pay", "export"]) pc.terminal(pane).print(`$ ${pane}`);
     await open("/next/pane/pay/chat");
     const left = page.getByRole("region", { name: "결제 중복 막기", exact: true }), right = page.getByRole("region", { name: "내보내기 버튼", exact: true });
-    const switches = page.getByRole("link", { name: "Terminal", exact: true });
     await see(left.getByRole("combobox"));
-    equal(await switches.count(), 3);
-    await right.getByRole("link", { name: "Terminal", exact: true }).click();
+    // one button, of where it leads: it changes the pane it stands over alone, and stays where it is, so that a mouse that rests there goes there and back
+    const turn = right.getByRole("link", { name: /^Switch to/ }), at = (await turn.boundingBox())!, press = (): Promise<void> => page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+    equal(await turn.getAttribute("title"), "Switch to the chat");
+    await press();
+    await see(right.getByRole("combobox"));
+    ok(page.url().endsWith("/pane/export"), page.url());
+    equal(await turn.getAttribute("title"), "Switch to the terminal");
+    await press();
     await see(right.locator("section.terminal"));
     ok(page.url().endsWith("/pane/export/terminal"), page.url());
+    deepEqual(await turn.boundingBox(), at);
+    // by the keyboard one stays on it, and the next Enter leads back and types nothing into the terminal
+    await turn.focus();
+    for (const there of [right.getByRole("combobox"), right.locator("section.terminal"), right.getByRole("combobox")]) { await page.keyboard.press("Enter"); await see(there); await Bun.sleep(200); }
+    equal(pc.terminal("export").typed, "");
+    await press();
+    await see(right.locator("section.terminal"));
     await see(left.getByRole("combobox"));
     // the buttons ask the PC for the pane they stand over
     await left.getByRole("button", { name: "Split down" }).click();
@@ -1060,17 +1076,70 @@ export const TERMINAL_WAYS: Ways = {
     await until(() => page.url().includes("/pane/export"));
     await page.getByRole("link", { name: "재시도 테스트" }).first().click();
     await until(() => page.url().includes("/pane/retry"));
-    await see(switches);
-    equal(await switches.count(), 1);
-    equal(await page.getByRole("region").getByRole("button", { name: "Close pane" }).count(), 0);
-    // an agent's pane is closed: one is at the pane beside it, and can type there
+    const lone = page.getByRole("region", { name: "재시도 테스트", exact: true });
+    await see(lone.getByRole("button", { name: "Close pane" }));
+    await see(lone.getByRole("link", { name: /^Switch to/ }));
+    // an agent's pane is closed: one is at the pane beside it, and can type there. That keeps its head as it was, but for what does nothing with one pane, whose place stays empty, and nothing marks it as the one in use
     pc.onChange = ({ do: what }) => { if (what === "close") { pc.put({ kind: "tab", id: "pay-tab", name: "Both", shape: { pane: "pay" }, alone: null }); pc.gone("pane:export"); } return null; };
     await open("/next/pane/export/terminal");
+    /** All that is seen of the head: what, and how far from the end of the pane that is nearer to it. What stands behind the name is told from the end of that, whose letters may come late. */
+    const parts = (): Promise<string[]> => left.evaluate((pane) => {
+      const head = pane.querySelector("header")!, { left, right, top } = head.getBoundingClientRect(), name = head.querySelector("b")!.parentElement!;
+      return [...head.querySelectorAll("button, a[aria-label], b, small, [role=img]"), head.firstElementChild!].filter((one) => getComputedStyle(one).visibility === "visible").map((one) => { const at = one.getBoundingClientRect(); return `${one.getAttribute("aria-label") ?? one.textContent} ${Math.round(one.matches("small") ? at.left - one.previousElementSibling!.getBoundingClientRect().right : name.contains(one) || one === head.firstElementChild ? at.left - left : right - at.right)} ${Math.round(at.top - top)}`; });
+    });
+    const marked = (): Promise<number> => page.locator("section[data-menu] > [data-on]").count();
+    await see(left.getByRole("button", { name: "Zoom pane" }));
+    const before = await parts();
+    for (const part of ["결제 중복 막기", "shop", "Switch to", "Split right", "Split down", "Zoom pane", "Close pane"]) ok(before.some((one) => one.startsWith(part)), `${part}: ${before.join(", ")}`);
+    equal(await marked(), 1);
     await right.getByRole("button", { name: "Close pane" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Close" }).click();
     await gone(right);
     ok(page.url().includes("/pane/pay"), page.url());
+    const alone = before.filter((one) => !one.startsWith("Zoom"));
+    await until(async () => (await parts()).join() === alone.join());
+    equal(await marked(), 0);
+    // one whose tab has its place from somebody else is not split either
+    const own = pc.entities.get("tab:pay-tab") as Tab;
+    pc.put({ ...own, fixed: true });
+    await until(async () => (await parts()).length === alone.length - 2);
+    for (const part of ["결제 중복 막기", "shop", "Switch to", "Close pane"]) ok((await parts()).some((one) => one.startsWith(part)), part);
+    pc.put(own);
+    await until(async () => (await parts()).join() === alone.join());
     await until(() => left.evaluate((pane) => pane.contains(document.activeElement) && document.activeElement!.matches("textarea, input, [contenteditable]")));
+    // its menu has no more than its head, and closing it closes its tab
+    await left.getByRole("button", { name: /^Pane actions/ }).press("Enter");
+    await see(page.getByRole("menuitem", { name: "Rename pane" }));
+    deepEqual(await page.getByRole("menuitem").allInnerTexts(), ["Rename pane", "Split right", "Split down", "Close pane"]);
+    await page.getByRole("menuitem", { name: "Close pane" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Close" }).click();
+    await until(() => pc.layouts.at(-1)?.do === "close_tab");
+    deepEqual(pc.layouts.at(-1), { do: "close_tab", tab: "pay-tab" });
+  } },
+
+  "a message that is begun gets nothing of what is typed once the terminal covers it": { size: { width: 1024, height: 768 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.terminal("pay").print("$ pay");
+    await open("/next/pane/pay/chat");
+    const pane = page.getByRole("region", { name: "결제 중복 막기", exact: true }), box = pane.getByRole("combobox");
+    await box.tap();
+    await page.keyboard.type("half");
+    await pane.getByRole("link", { name: "Switch to the terminal" }).tap();
+    await see(pane.locator("section.terminal"));
+    await page.keyboard.type("hello");
+    await pane.getByRole("link", { name: "Switch to the chat" }).tap();
+    await see(box);
+    equal(await box.inputValue(), "half");
+  } },
+
+  "a phone has no head over one pane, also held on its side": { size: { width: 844, height: 390 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.terminal("pay").print("$ pay");
+    await open(TERMINAL);
+    const pane = page.getByRole("region", { name: "결제 중복 막기", exact: true });
+    await see(pane.locator("section.terminal"));
+    await see(page.getByRole("link", { name: "Chat", exact: true }));
+    equal(await pane.locator("header").count(), 0);
   } },
 
   "a pane that comes or goes moves the others, tells each terminal one size, and holds up nobody who types": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
