@@ -5773,7 +5773,8 @@ export const WAYS: Ways = {
     const line = page.getByText("Answer 12.");
     // older ones come as one goes up
     await until(async () => { await page.getByRole("log").evaluate((box) => { box.scrollBy(0, -3_000); }); return await line.count() === 1; });
-    await line.evaluate((line) => line.scrollIntoView({ block: "center" }));
+    // with much of what is above it on the screen
+    await line.evaluate((line) => line.scrollIntoView({ block: "end" }));
     const at = await rest(line), asked: string[] = [], fetch = pc.fetch.bind(pc);
     await gone(news);
     pc.fetch = (request, path, query, behind) => { if (path === "/v1/panes/pay/chat") asked.push(query.has("after") ? "what came since" : `${query}`); return fetch(request, path, query, behind); };
@@ -5810,6 +5811,13 @@ export const WAYS: Ways = {
     // also where so much was said after that, that nothing in it was here before
     await back(() => { pc.chats.get("pay")!.splice(100); pc.say("pay", ...since("Later", 50)); }, "Later 49.");
     await until(async () => await line.count() === 1 && Math.abs(await rest(line) - at) <= 2);
+    await see(news);
+    // of a long answer no more is in sight than was
+    const next = page.getByText("Ask 14.");
+    await page.getByText("Answer 13.").evaluate((line) => { const box = line.closest(".scroller")!; box.scrollBy(0, line.closest(".row")!.getBoundingClientRect().bottom - box.getBoundingClientRect().top - 18); });
+    const stood = await rest(next);
+    await back(() => {}, "Later 49.");
+    ok(Math.abs(await rest(next) - stood) <= 2);
   } },
   "a place further up is found also where the PC is slow, and the window becomes another one meanwhile": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
