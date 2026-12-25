@@ -161,6 +161,15 @@ it("answers a question also where the runtime calls the agent done once the poin
   expect(await answered(written, "blocked")).toBe("unclear");
 }, 15_000);
 
+it("waits with Enter where its first key ended the countdown of a request, as Claude takes none right after that", async () => {
+  const counts = await recorded("claude/recordings/2.1.357-approve-ends.ansi"), moved = counts.replace(/^.*⚠.*\n/m, "").replace(/❯(?=\S* \S*1\. )/, " ").replace(/^ {3}(?=\S*2\. )/m, " ❯ ");
+  const seen: number[] = [];
+  const { answer, typed } = pane("claude", (keys) => { seen[keys] ??= Date.now(); return [counts, moved][keys] ?? ""; }, (keys) => keys < 2 ? { status: "blocked" } : { status: "working", mark: "2" });
+  expect(await answer(null, { options: ["2"] })).toBe("delivered");
+  expect(typed).toEqual([{ key: "down" }, { key: "enter" }]);
+  expect(seen[2]! - seen[1]!).toBeGreaterThan(300);
+}, 10_000);
+
 it("goes back to the question before where there is one, and puts other words in the place of those it was answered with", async () => {
   const [second, first, own] = await Promise.all(["many", "option", "own"].map((name) => recorded(`claude/recordings/2.1.357-ask-back-${name}.ansi`))) as [string, string, string];
   const asks = (...screens: string[]) => pane("claude", (after) => screens[after] ?? "", (after) => ({ status: after < screens.length ? "blocked" : "working", mark: `p.${after < screens.length ? 0 : 1}` }));

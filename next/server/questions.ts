@@ -130,7 +130,7 @@ export class Questions {
       const any = this.writing.has(pane) || (this.runtime.kind === "herdr" && last?.id !== undefined && state.status !== "working" && (last.asked.prose === true || (isUnread(last.asked) && !(last.status === "blocked" && state.status === "blocked"))));
       const stands = last && (last.mark === state.mark || (Date.now() < last.until && goesOn(last, state, any)));
       // what its pointer has left a program may cut short: that is still the question of the last look, whole as it was
-      const said = shown && saidIn(shown), same = shown && said && stands && (shown.cut || !last.asked.cut) && (sameQuestion(last.asked, shown) || goesOnly(last.said, said)), told = same ? { ...last.asked, back: shown.back, given: shown.given } : shown;
+      const said = shown && saidIn(shown), same = shown && said && stands && (shown.cut || !last.asked.cut) && (sameQuestion(last.asked, shown) || goesOnly(last.said, said)), told = same ? { ...last.asked, back: shown.back, given: shown.given, left: shown.left } : shown;
       let whole: { text: string; changed: boolean } | null = null;
       if (told && (told.cut || told.plan)) {
         whole = await this.chats.whole(pane, told.about ?? "", told.plan).catch(() => null);
@@ -151,7 +151,7 @@ export class Questions {
       if (!read) return { state: blocked ? { ...state, status: state.otherwise ?? "working" } : state, agent, screen, early, question: null };
       // where the line for messages is there all the same, a key would go into that: no `screen`
       // nobody may answer the whole who saw only a part of it, or another whole. A plan is the same one as the terminal draws it, until somebody changes its file
-      const { cut, plan, left: _left, ...asked } = read, question = this.#question(pane, { ...state, ...first }, whole && (cut || whole.changed) ? { ...asked, about: whole.text } : asked), shows = this.#last.get(pane);
+      const { cut, plan, left, ...asked } = read, question = this.#question(pane, { ...state, ...first, ...left === undefined && { ends: undefined } }, whole && (cut || whole.changed) ? { ...asked, about: whole.text } : asked), shows = this.#last.get(pane);
       if (told && shows) shows.id = question.id;
       return { state, agent, screen, question: isUnread(read) || (cut && !whole) ? { ...question, ...UNREADABLE, ...line ? {} : { screen: this.#screen(pane, question.id, screen) } } : plan && whole ? { ...question, about: whole.text, plan } : question };
     }

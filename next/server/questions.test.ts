@@ -233,6 +233,8 @@ it("keeps a question the same one while a clock in it runs on, and no longer", a
     const first = await look(drawn);
     expect(first).toMatchObject({ ends: now + 116_000, about: expect.not.stringContaining("automatically") });
     expect([await look(at("1:55")), await look(at("1:54")), await look(at("0:00"), 114)]).toEqual([first, first, first]);
+    // Claude waits as long as it takes once somebody pressed a key there
+    expect(await look(drawn.replace(/^.*⚠.*\n/m, ""))).toEqual({ ...first, ends: undefined });
     // in words that nobody knows
     const unknown = await look(other);
     expect([unknown.id === first.id, unknown.about!.includes("1:56")]).toEqual([false, true]);
