@@ -1416,6 +1416,52 @@ export const WAYS: Ways = {
     deepEqual(await struck(), []);
   } },
 
+  "many files stand in one row on a phone, the last one in sight, and the way to send stays where it is": { size: { width: 360, height: 480 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    const many = (n: number, from = 0) => Array.from({ length: n }, (_, i) => ({ name: `Screenshot of the till ${from + i}.png`, mimeType: "image/png", buffer: Buffer.from("12345") }));
+    const picker = page.locator("input[type=file]"), rows = page.locator("li").filter({ hasText: "Screenshot of the till" }), send = page.getByRole("button", { name: "Send", exact: true });
+    const seen = (one: Locator): Promise<boolean> => one.evaluate((it) => { const { left, right, top, bottom } = (it as unknown as { getBoundingClientRect(): { left: number; right: number; top: number; bottom: number } }).getBoundingClientRect(), view = globalThis as unknown as { innerWidth: number; innerHeight: number }; return left >= 0 && top >= 0 && right <= view.innerWidth && bottom <= view.innerHeight; });
+    await picker.setInputFiles(many(2));
+    await until(async () => await rows.count() === 2);
+    const before = (await send.boundingBox())!;
+    await picker.setInputFiles(many(18, 2));
+    await until(async () => await rows.count() === 20);
+    deepEqual(await send.boundingBox(), before);
+    ok(await seen(send));
+    equal(new Set(await rows.evaluateAll((all) => all.map((one) => (one as unknown as { offsetTop: number }).offsetTop))).size, 1);
+    await until(() => seen(rows.last()));
+    // the first one is a swipe away, and can be taken out there
+    await page.getByRole("button", { name: "Remove Screenshot of the till 0.png" }).tap();
+    await until(async () => await rows.count() === 19);
+    await write(page, "Look");
+    await until(() => pc.typed.length === 1);
+    equal(pc.uploads.length, 19);
+    // also where they are the first pictures of all, and their names are short
+    await page.reload();
+    await picker.setInputFiles(Array.from({ length: 12 }, (_, i) => ({ name: `a${i}.png`, mimeType: "image/png", buffer: Buffer.from("12345") })));
+    const short = page.locator("form li").filter({ hasText: /a\d+\.png/ });
+    await until(async () => await short.locator("img").count() === 12);
+    await until(() => seen(short.last()));
+  } },
+
+  "many files take a part of a PC's window, or of a low pane, and the way to send stays in sight": { size: { width: 1200, height: 600 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    await page.locator("input[type=file]").first().setInputFiles(Array.from({ length: 60 }, (_, i) => ({ name: `Screenshot of the till ${i}.png`, mimeType: "image/png", buffer: Buffer.from("12345") })));
+    const rows = page.locator("li").filter({ hasText: "Screenshot of the till" });
+    await until(async () => await rows.count() === 60);
+    const send = (await page.getByRole("button", { name: "Send", exact: true }).first().boundingBox())!, list = (await rows.first().locator("xpath=..").boundingBox())!;
+    ok(send.y + send.height <= 600 && list.height <= 181 && list.y >= 0, JSON.stringify([send, list]));
+    pc.gone("tab:pay-tab", "tab:export-tab");
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export"], tabs: ["both-tab"] }, { kind: "tab", id: "both-tab", name: "Both", shape: { split: "down", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
+    const part = page.getByRole("region", { name: "결제 중복 막기", exact: true });
+    await see(page.getByRole("region").nth(1));
+    await until(async () => { const pane = (await part.boundingBox())!; return pane.height < 320 && await part.locator("form li").count() === 60; });
+    const pane = (await part.boundingBox())!, low = (await part.getByRole("button", { name: "Send", exact: true }).boundingBox())!, files = (await part.locator("form ul").first().boundingBox())!;
+    ok(low.y + low.height <= pane.y + pane.height && files.y >= pane.y && files.height >= 40, JSON.stringify([pane, low, files]));
+  } },
+
   "a picture somebody sent stands over their words, in its room before it is there, and a press makes it large": { async walk({ page, pc, open }) {
     const sent = (name: string): string => `/home/me/shop/.ovis/${name}`;
     let come = (): void => {};
@@ -1437,6 +1483,19 @@ export const WAYS: Ways = {
     deepEqual(await places(), before);
     await pictures[1]!.tap();
     await see(page.getByRole("dialog", { name: "Image 2: door.svg" }));
+  } },
+
+  "a picture that was sent from today's screens is drawn, and one without words has no bubble beside it": { async walk({ page, pc, open }) {
+    const sent = (name: string): string => `/home/me/my shop/.ovis/${name}`, one = sent("paste-20261225-050324-ca3ed08f.png"), two = sent("paste-20261225-050325-0a3ed08f.png");
+    for (const name of [one, two]) pc.files.set(name, '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="300"/>');
+    await open("/next/pane/count");
+    pc.another("count", talk({ type: "user", text: `Make @${one} look like @${two}` }, { type: "text", text: "It does now." }, { type: "user", text: `@${one}` }, { type: "text", text: "Seen." },
+      { type: "user", text: "[Image #1]", pictures: 1 }, { type: "text", text: "Seen too." }));
+    const chat = page.getByRole("log");
+    await see(chat.getByText("Seen too."));
+    await see(chat.getByText("Make Image 1 look like Image 2", { exact: true }));
+    for (const name of ["Image 1: paste.png", "Image 2: paste.png", "paste.png"]) await see(chat.getByLabel(name, { exact: true }).or(chat.getByRole("link", { name, exact: true })));
+    equal(await chat.locator(".me").count(), 1);
   } },
 
   "a picture somebody sends stays drawn in every frame as the record takes its message over": { async walk({ page, pc, open }) {
@@ -4824,6 +4883,28 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await stand("README.md", `localhost:${served.port}`);
   } },
 
+  "who followed links in the box of a web page gets out of it at once, and everything still leads somewhere": { async walk({ page, open }) {
+    using served = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: ({ url }) => new Response(`<h1>${new URL(url).pathname}</h1><a href=/two>On</a><a href=/three>Further</a>`, { headers: { "content-type": "text/html" } }) });
+    const frame = page.frameLocator("iframe"), chat = card(page), head = page.locator("main > header");
+    await open("/next/pane/pay");
+    await see(chat);
+    for (const steps of [["On"], ["On", "Further"], ["Further", "On"]]) {
+      // an older browser does not say which of the places are these screens' own
+      if (steps[0] === "Further") await page.evaluate("Object.defineProperty(window, 'navigation', { value: undefined, configurable: true })");
+      await tap(page.getByRole("button", { name: "More" }).first());
+      await tap(page.getByText("Web page"));
+      await page.getByRole("textbox", { name: "Address on this PC" }).fill(String(served.port));
+      await page.keyboard.press("Enter");
+      await see(frame.getByRole("heading", { name: "/", exact: true }));
+      for (const step of steps) { await frame.getByRole("link", { name: step }).tap(); await see(frame.getByRole("heading", { name: step === "On" ? "/two" : "/three" })); }
+      await tap(page.getByRole("link", { name: "Back", exact: true }));
+      await see(chat);
+    }
+    await tap(head.getByRole("link", { name: /^Back/ }));
+    await see(page.getByRole("heading", { name: "Agents" }).or(page.locator(".list")).first());
+    ok(page.url().endsWith("/next/"));
+  } },
+
   "a page the agent opened is told in one line over the message, which a press opens, and not again once somebody knows of it": { size: { width: 1400, height: 800 }, async walk({ page, pc, open }) {
     using served = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("<h1>Payments</h1>", { headers: { "content-type": "text/html" } }) });
     const url = `http://localhost:${served.port}/shop`, line = page.getByText("Opened a page"), link = page.getByRole("link", { name: `localhost:${served.port}/shop`, exact: true }), opens = (page: string): void => pc.change("export", { page: { url: page, at: Date.now() } });
@@ -5413,7 +5494,11 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
   "what comes in while a phone goes back from a pane that ended does not leave that behind its list": { async walk({ page, pc, open }) {
     // a phone takes a moment for it
-    await page.addInitScript(() => { const back = history.back.bind(history); history.back = () => { setTimeout(back, 500); }; });
+    await page.addInitScript(() => {
+      const go = history.go.bind(history), { navigation } = window as unknown as { navigation?: { traverseTo(key: string): unknown } }, to = navigation?.traverseTo.bind(navigation);
+      history.go = (by) => { setTimeout(go, 500, by); };
+      if (navigation) navigation.traverseTo = (key) => { const committed = new Promise<void>((done) => { setTimeout(() => { to!(key); done(); }, 500); }); return { committed, finished: committed }; };
+    });
     pc.gone("question:q1");
     await open("/next/");
     await page.getByRole("link", { name: /환불 화면/ }).first().tap();
@@ -6928,6 +7013,18 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(search(page));
   } },
 
+  // until the last of them was here Safari on a Mac or an iPhone would draw no frame of the page, which WebKit does not do on a CI runner
+  "what comes after the first picture brings no file of style, and letters that were lost on their way come with a terminal": { async walk({ page, pc, open }) {
+    await page.route(/\/font-[^/]+\.css$/, (route) => route.abort(), { times: 1 });
+    const lost = page.waitForEvent("requestfailed", (request) => request.url().includes("/font-"));
+    await open();
+    await lost;
+    equal(pc.parts.some((path) => path.includes("/font-")), false);
+    await tap(page.getByRole("link", { name: "Terminal" }));
+    await until(() => page.evaluate(() => [...document.fonts].some(({ family }) => family.includes("Ovis Korean"))));
+    equal(await page.locator("link[rel=stylesheet]").count(), 1);
+  } },
+
   "the sizes, the font and the width somebody chose for their chats hold here too": { async walk({ page, open }) {
     const measure = async (): Promise<{ said: number; app: number; font: string; wide: string }> => {
       await page.locator(".says").first().waitFor();
@@ -6983,7 +7080,8 @@ const rowOf = (agents: Locator, name: string): Locator => agents.locator("li > d
 /** The field of the search, while one types into it. */
 const search = (page: Page): Locator => page.locator("input[type=search]:focus");
 /** The browser goes back in its history once it is let: `ways` has each step that waits. */
-const slowBack = (page: Page): Promise<unknown> => page.addInitScript(`window.ways = []; for (const name of ["back", "go"]) { const own = History.prototype[name]; History.prototype[name] = function (...to) { ways.push(() => own.apply(this, to)); }; }`);
+const slowBack = (page: Page): Promise<unknown> => page.addInitScript(`window.ways = []; for (const name of ["back", "go"]) { const own = History.prototype[name]; History.prototype[name] = function (...to) { ways.push(() => own.apply(this, to)); }; }
+  if (window.Navigation) { const own = Navigation.prototype.traverseTo; Navigation.prototype.traverseTo = function (key) { const committed = new Promise((done) => { ways.push(() => { own.call(this, key).committed.then(done); }); }); return { committed, finished: committed }; }; }`);
 
 /** Opens a pane at rest, and waits until what is there already is no news. */
 async function elsewhere(page: Page, open: Way["open"]): Promise<void> {
