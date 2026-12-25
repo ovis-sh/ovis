@@ -76,7 +76,9 @@ function dialogOn(screen: Screen): Dialog | null {
   // whether a tool of an MCP server may be used
   const text = field ? joined(title.slice(1), pane - 4) : joined(title);
   const options = /^ {2}(?:Would|Do) you/.test(title[0]!) ? plain(rows, pane) : columns(rows, pane);
-  return options && text ? { ...on, asked: { text, about: told, ...cut ? { cut } : {}, many: false, write: false, options } } : null;
+  // its reason is the agent's own word: from the first of such signs on, all may be the command
+  const [, command] = !cut && /^ {2}Would you like to run\b/.test(title[0]!) && /(?:^|\n\n)(\$ [^]*)$/.exec(told ?? "") || [];
+  return options && text ? { ...on, asked: { text, about: told, ...command ? { command } : {}, ...cut ? { cut } : {}, many: false, write: false, options } } : null;
 }
 
 /** The number of the answer that `›` stands at. */

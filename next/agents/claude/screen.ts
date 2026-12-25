@@ -96,20 +96,25 @@ function dialogOn(screen: Screen): Dialog | null {
   if (under || rows.some(({ ticked }) => ticked !== null)) return null;
 
   // of a long plan a part is shown, and no dashes under that
-  const cut = low || above.filter((line) => DASHES.test(line)).length % 2 === 1;
+  const dashes = above.flatMap((line, at) => DASHES.test(line) ? [at] : []), cut = low || dashes.length % 2 === 1;
   const about = [...head];
   const question = joined(about.at(-1)!).endsWith("?") ? about.pop()! : about.shift()!;
+  const command = !cut && dashes.length === 2 && about[0]?.[0]?.trim() === "Bash command" ? inWhole(paragraphs(above.slice(dashes[0]! + 1, dashes[1]))) : null;
+  // that says it by itself
+  if (command) about[0] = about[0]!.slice(1);
   const plan = /^Ready to code\?/.test(title);
   if (plan && !rows.at(-1)!.more.length) return null;
   const options = plan ? rows.slice(0, -1) : rows;
   return {
     ...on, write: plan ? rows.length - 1 : null,
     asked: {
-      text: joined(question), about: about.map(dedented).join("\n\n") || null, ...cut ? { cut } : {}, many: false, write: plan,
+      text: joined(question), about: inWhole(about) || null, ...command ? { command } : {}, ...cut ? { cut } : {}, many: false, write: plan,
       options: options.map(({ label, more }, at) => ({ id: String(at + 1), label: joined([label, ...more], width - 1 - indent), detail: null })),
     },
   };
 }
+
+const inWhole = (parts: readonly string[][]): string => parts.filter((part) => part.length > 0).map(dedented).join("\n\n");
 
 /** What it asks where the safety check of auto mode does not get through: without rows, only the keys say what there is to choose. What Escape would cancel nobody says, so that is no answer. */
 function byKeys(body: readonly string[], keys: readonly string[], width: number): Dialog | null {

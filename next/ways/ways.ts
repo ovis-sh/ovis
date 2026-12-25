@@ -163,6 +163,19 @@ export const WAYS: Ways = {
     await see(page.locator(".answered", { hasText: "Leave it and stop · Auto mode can't check actions" }));
   } },
 
+  "a command that waits for a yes stands first on its card and alone in the row of the answer, with all else that was said under it": { async walk({ page, pc, open }) {
+    const command = "cat > notes.txt <<EOF\nFirst part\n\nSecond part\nEOF\n\nrm -rf dist", why = "A here-document can run commands of its own";
+    pc.put({ ...push(), text: "Do you want to proceed?", about: `Empty dist, rm -rf dist\n\n${command}\n\n${why}`, command });
+    pc.onAnswer = () => {};
+    await open();
+    const [first, under] = await Promise.all([page.locator(".card pre"), page.locator(".card pre + p")].map((part) => part.innerText()));
+    deepEqual([first, under], [command, `Empty dist, rm -rf dist\n${why}`]);
+    await tap(option(page, 1));
+    await until(() => pc.typed.length === 1);
+    pc.gone("question:q1");
+    await see(page.locator(".answered", { hasText: "Yes · cat > notes.txt" }));
+  } },
+
   "a late answer says that it was too late": { async walk({ page, pc, open }) {
     pc.next = (request) => { pc.gone("question:q1"); return { request, result: "gone", now: null }; };
     await open();
