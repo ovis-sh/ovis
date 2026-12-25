@@ -76,11 +76,10 @@ function dialogOn(screen: Screen): Dialog | null {
   const list = one >= 0 ? numbered(block) : null, indent = list?.[0]?.indent ?? 0;
   const rows = one >= 0 ? list?.map(ticked) ?? null : bare(block, width, keys);
   const under = body.slice(start + block.length).some(Boolean);
-  // a bar stands before what it quotes, but in a plan, which its keys name the file of, before a row of a table
-  const isPlan = keys.some((key) => key.endsWith(".md")), above = plain.slice(0, start).map((line) => isPlan ? line : line.replace(/^\s*│ ?/, ""));
-  const said = above.map((line) => /^\s*[╌─]{8,}$/.test(line) ? "" : line.replace(/ {2,}[↑↓]$/, "")), head = paragraphs(said);
-  // no question has one answer alone: a terminal of few rows leaves out the others
-  if (!rows || rows.length < 2 || marked.length !== 1 || marked[0]! < start || head.length === 0) return null;
+  // a bar stands before what it quotes, of which nothing is its own sign, but in a plan, which its keys name the file of, before a row of a table
+  const isPlan = keys.some((key) => key.endsWith(".md")), above = plain.slice(0, start);
+  const said = above.map((line) => !isPlan && /^\s*│/.test(line) ? line.replace(/│ ?/, "") : /^\s*[╌─]{8,}$/.test(line) ? "" : line.replace(/ {2,}[↑↓]$/, "")), head = paragraphs(said);
+  if (!rows || marked.length !== 1 || marked[0]! < start || head.length === 0) return null;
 
   const row = (at: number) => body.slice(start, at + 1).filter((line) => NUMBERED.test(line.replace("❯", " ")) || one < 0).length - 1;
   const cursorAt = marked[0]!;
@@ -102,7 +101,8 @@ function dialogOn(screen: Screen): Dialog | null {
   const question = joined(about.at(-1)!).endsWith("?") ? about.pop()! : about.shift()!;
   const command = !cut && dashes.length === 2 && about[0]?.[0]?.trim() === "Bash command" ? inWhole(paragraphs(said.slice(dashes[0]! + 1, dashes[1]))) : null;
   const plan = /^Ready to code\?/.test(title);
-  if (plan && !rows.at(-1)!.more.length) return null;
+  // where a dialog is higher than the pane, "↑ 4 more lines" may stand in the place of the last answer
+  if (plan ? !rows.at(-1)!.more.length : /^Yes\b/.test(rows[0]!.label) && !/^No\b/.test(rows.at(-1)!.label)) return null;
   const options = plan ? rows.slice(0, -1) : rows;
   return {
     ...on, write: plan ? rows.length - 1 : null,

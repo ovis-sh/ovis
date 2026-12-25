@@ -67,15 +67,16 @@ it("shows a table in a plan with its left side, and a quoted command without its
   expect(question(recorded("2.1.356-approve-long-46.txt"))?.about).not.toContain("│");
 });
 
-it("tells which of its words are the command, and none where a line in it looks like the end of it", () => {
-  const screen = recorded("2.1.357-approve-gaps.ansi"), asked = question(screen)!;
-  expect(asked.command).toBe("cat > notes.txt <<EOF\nFirst part of the notes\n\nSecond part of the notes\nEOF\n\nrm -rf dist");
-  expect(asked.about).toStartWith("Bash command\nWrite the notes, then empty the output folder\n\ncat >");
-  for (const lines of ["╌╌╌╌╌╌╌╌", "╌╌╌╌╌╌╌╌\n │ ╌╌╌╌╌╌╌╌"]) expect(question(screen.replace("│ EOF", `│ ${lines}`))).not.toHaveProperty("command");
+it("tells which of its words are the command, with every sign in it that looks like one of Claude's own", () => {
+  expect(question(recorded("2.1.357-approve-gaps.ansi"))).toMatchObject({ command: "cat > notes.txt <<EOF\nFirst part of the notes\n\nSecond part of the notes\nEOF\n\nrm -rf dist", about: expect.stringMatching(/^Bash command\nWrite the notes, then empty the output folder\n\ncat >/) });
+  expect(question(recorded("2.1.357-approve-signs.ansi"))).toMatchObject({ command: "cat > a.txt <<EOF\none\n────────────\n╌╌╌╌╌╌╌╌╌╌╌╌\ntwo  ↑\n│ three\nEOF" });
+  // what for is the agent's own word, with a command in it too
+  expect(question(recorded("2.1.357-approve-said-twice.ansi"))).toMatchObject({ command: "npm view left-pad", about: "Bash command\nTidy\n\nnpm view left-pad\n\nAuto mode checked this: it only lists files\n\nnpm view left-pad" });
 });
 
-it("takes no question for whole that has one answer alone, as in a terminal of few rows", () => {
-  expect(question(recorded("2.1.357-approve-gaps.ansi").replace(/^ +2\. No\n/m, ""))).toBeNull();
+it("offers no yes without the no that a pane of few rows leaves out", () => {
+  expect(recorded("2.1.357-approve-few-rows.ansi")).toContain("❯ 2. Yes, and don’t ask again for: npm view *\n ↑ 7 more lines");
+  expect(question(recorded("2.1.357-approve-few-rows.ansi"))).toBeNull();
 });
 
 it("hands in one's own words, alone and beside ticks", () => {

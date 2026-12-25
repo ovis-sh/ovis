@@ -165,11 +165,11 @@ export const WAYS: Ways = {
 
   "a command that waits for a yes stands first on its card and alone in the row of the answer, with all else that was said under it": { async walk({ page, pc, open }) {
     const command = "cat > notes.txt <<EOF\nFirst part\n\nSecond part\nEOF\n\nrm -rf dist", why = "A here-document can run commands of its own";
-    pc.put({ ...push(), text: "Do you want to proceed?", about: `Empty dist, rm -rf dist\n\n${command}\n\n${why}`, command });
+    pc.put({ ...push(), text: "Do you want to proceed?", about: `Empty dist\n\n${command}\n\nIt was checked\n\n${command}\n\n${why}`, command });
     pc.onAnswer = () => {};
     await open();
     await see(page.locator(".card pre"));
-    deepEqual([await page.locator(".card pre").innerText(), await page.locator(".card pre ~ p").allInnerTexts()], [command, [why, "Empty dist, rm -rf dist"]]);
+    deepEqual([await page.locator(".card pre").innerText(), await page.locator(".card pre ~ p:not([role])").allInnerTexts()], [command, [why, `Empty dist\n\n${command}\n\nIt was checked`]]);
     await tap(option(page, 1));
     await until(() => pc.typed.length === 1);
     pc.gone("question:q1");
