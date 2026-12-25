@@ -1449,12 +1449,16 @@ export const WAYS: Ways = {
     const other = await page.context().newPage(), mine = (on: Page): Locator => on.locator(".mine", { hasText: "take me back" });
     await other.goto(page.url());
     await see(box(other));
+    await other.evaluate(`localStorage["ovis:reply-comments:pay"] = JSON.stringify([{ id: "one", quote: "a word", comment: "This one" }])`);
+    await see(page.getByRole("button", { name: /1 comment / }));
     pc.off = true;
     pc.cut();
     await blocks(other);
     await write(page, "take me back");
     await see(mine(page).getByText("No connection. Goes out as soon as there is one."));
     await letsGo(other);
+    // written down with its comment, which goes with no other one from then on
+    await until(() => page.evaluate<boolean>("localStorage.getItem('ovis:reply-comments:pay') === null"));
     await mine(other).getByRole("button", { name: "Cancel" }).tap();
     await gone(mine(page));
     pc.off = false;
@@ -1542,6 +1546,24 @@ export const WAYS: Ways = {
     await page.reload();
     await until(async () => (await chips.allTextContents()).join() === "first.pdf");
     deepEqual(pc.typed, ["pay gets Read it /shop/.ovis/second.pdf"]);
+  } },
+
+  "words from before a PC said what it runs come into their box also where the store tells of them late": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    await box(page).fill("this");
+    await written(page);
+    const other = await page.context().newPage();
+    await other.goto(new URL("/v1/load", page.url()).href);
+    // by its pane alone, and with words of its own, as where the old client could not take them
+    await other.evaluate(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => { const all = target.result.transaction("kept", "readwrite"); all.objectStore("kept").put({ files: [], text: "from long ago" }, "draft:|pay"); all.oncomplete = () => done(null); }; })`);
+    await blocks(other);
+    await page.reload();
+    await see(box(page));
+    await Bun.sleep(3_500);
+    equal(await box(page).inputValue(), "this");
+    await letsGo(other);
+    await until(async () => await box(page).inputValue() === "from long ago\n\nthis");
   } },
 
   "words that are typed before the store said so stand in the box with an answer that was begun before the start": { async walk({ page, pc, open }) {
@@ -1637,9 +1659,11 @@ export const WAYS: Ways = {
     await write(page, "Read these");
     await see(waits);
     equal(await without.count(), 0);
-    // whoever writes on has not finished
-    await box(page).fill("Read these two");
+    // whoever writes on has not finished, nor who adds a file
+    await picker.setInputFiles(file("c.txt"));
     await gone(waits);
+    await page.getByRole("button", { name: "Remove c.txt" }).tap();
+    await box(page).fill("Read these two");
     await page.getByRole("button", { name: "Send", exact: true }).tap();
     await see(waits);
     equal(pc.typed.length, 0);
@@ -4902,6 +4926,29 @@ export const WAYS: Ways = {
     equal(await page.evaluate("localStorage['ovis:composer-draft:export']"), "sent while it was away");
   } },
 
+  "a PC that went back to an Ovis from before these screens opens its own also where the store of the device goes silent after a message was written down": { async walk({ page, pc, open }) {
+    await page.context().route(/\/\?machine=/, (route) => route.fulfill({ contentType: "text/html", body: "The earlier screens" }));
+    await open("/next/pane/export");
+    await see(box(page));
+    pc.off = true;
+    pc.cut();
+    await write(page, "sent while it was away");
+    await see(page.getByText("No connection. Goes out as soon as there is one."));
+    await written(page);
+    const other = await page.context().newPage();
+    await blocks(other);
+    pc.old = true;
+    await see(page.getByText("The earlier screens"));
+    equal(await page.evaluate("localStorage['ovis:composer-draft:export']"), "sent while it was away");
+    // nor does it go by itself once these screens are back
+    await letsGo(other);
+    pc.off = pc.old = false;
+    await open("/next/pane/export");
+    await until(async () => await box(page).inputValue() === "sent while it was away");
+    await Bun.sleep(500);
+    deepEqual(pc.typed, []);
+  } },
+
   "a link of the old client to a PC with an Ovis from before these screens opens it there": { async walk({ page, pcs, open }) {
     pcs.get("hatch")!.old = true;
     await page.context().route(/\/\?machine=/, (route) => route.fulfill({ contentType: "text/html", body: "The earlier screens" }));
@@ -6954,6 +7001,22 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(() => pc.typed.length === 1);
     ok(pc.typed[0]!.startsWith('pay gets > Diff note on "src/routes/payments.ts", additions side, line 13 (added)\n> PC "쓰래드리퍼", repository "/home/me/shop"\n'), pc.typed[0]);
     ok(pc.typed[0]!.endsWith("\n> ```\n>   const cached = await lookup(client.id, key, body);\n> ```\ndrop expired answers here\n\nand test it"), pc.typed[0]);
+  } },
+
+  "a note on a changed line is begun also while the store is late, and loses nothing of the one that was begun before": { async walk({ page, pc, open }) {
+    const note = page.getByRole("textbox", { name: "Note" }), begins = async (): Promise<void> => { await page.getByRole("button", { name: /payments\.ts/ }).tap(); await page.locator('[data-s="+"]').first().tap(); await page.getByRole("button", { name: "Add a note" }).tap(); };
+    pc.gone("question:q1");
+    await open("/next/pane/pay/changes");
+    await begins();
+    await note.fill("drop expired answers here");
+    await written(page);
+    const other = await page.context().newPage();
+    await blocks(other);
+    await page.reload();
+    await begins();
+    await note.fill("and test it");
+    await letsGo(other);
+    await until(async () => await note.inputValue() === "drop expired answers here\n\nand test it");
   } },
 
   "of what changed the words are marked and the branch is named it is compared with, and what was read is so until it changes": { async walk({ page, pc, open }) {

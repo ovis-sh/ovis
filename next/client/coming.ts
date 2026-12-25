@@ -23,10 +23,13 @@ export const isReading = ({ read, failed }: Coming): boolean => !read && failed 
  * gone by the time they are sent: nobody could read them any more, and the browser would wait for it without an end.
  */
 export function attach(drafts: Drafts, pane: string, files: readonly File[]): void {
+  if (files.length === 0) return;
   const put = drafts.late(pane);
   afresh();
   drafts.comes = isComing;
   change(pane, { files: [...of(pane).files, ...files.map((file): One => { let leave = (): void => {}; const left = new Promise<void>((resolve) => { leave = resolve; }); return { file, put, left, leave }; })] });
+  // whoever adds one has not finished, as whoever writes on
+  end(pane);
   if (!busy.has(pane)) void readAll(pane);
 }
 

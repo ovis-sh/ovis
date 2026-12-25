@@ -12,7 +12,7 @@ const exif = (order: "II" | "MM", turn: number): string => {
 };
 // a sign that stands for itself and one that starts anew are of the picture, and a table comes between two of its parts
 const picture = [part(0xdb, "table"), part(0xda, "one"), latin("\x01\xff\0\x02\xff\xd3\x03"), part(0xc4, "more"), part(0xda, "two"), latin("\x04\x05")];
-const jpeg = (order: "II" | "MM", turn: number): File => new File([Buffer.concat([latin("\xff\xd8"), part(0xe0, "JFIF\0"), part(0xe1, exif(order, turn)), part(0xe1, "http GPS"), part(0xe2, "ICC_PROFILE"), part(0xe2, "MPF GPS"), part(0xed, "GPS"), part(0xfe, "GPS"), ...picture, latin("\xff\xd9"), latin("a film, GPS")])], "a.jpg");
+const jpeg = (order: "II" | "MM", turn: number): File => new File([Buffer.concat([latin("\xff\xd8"), part(0xe0, "JFIF\0"), part(0xe1, exif(order, turn)), part(0xe1, "http GPS"), part(0xe2, "ICC_PROFILE"), part(0xe0, "HEAPJPGM GPS"), part(0xe2, "I GPS"), part(0xe2, "MPF GPS"), part(0xee, "GPS"), part(0xed, "GPS"), part(0xfe, "GPS"), ...picture, latin("\xff\xd9"), latin("a film, GPS")])], "a.jpg");
 const read = async (file: File): Promise<Buffer<ArrayBuffer>> => Buffer.from(await file.arrayBuffer());
 
 it("takes out of a JPEG all that its camera wrote beside the picture, but for which way up it is", async () => {
@@ -27,6 +27,9 @@ it("takes out of a JPEG all that its camera wrote beside the picture, but for wh
   // what stands between two parts, or is said to be shorter than it is, is passed over as whoever draws it does
   const stray = Buffer.concat([latin("\xff\xd8\0\xff\0"), part(0xe1, exif("II", 6)), latin("\xff\xe2\0\x04ICC_PROFILE\xff\xd3\xff\x01"), part(0xe1, exif("II", 6)), ...picture, latin("\xff\xd9")]), left = await read(await bare(new File([stray], "a.jpg")));
   expect([left.includes("GPS"), left.subarray(-Buffer.concat(picture).length - 2)]).toEqual([false, Buffer.concat([...picture, latin("\xff\xd9")])]);
+  // a list that is said to stand outside of its own part tells nothing, or each of many such parts would look through all of it
+  const far = (at: number): File => new File([Buffer.concat([latin("\xff\xd8"), part(0xe1, `Exif\0\0MM\0*\0\0\0${String.fromCharCode(at)}`), part(0xc4, "\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06"), ...picture, latin("\xff\xd9")])], "a.jpg");
+  for (let at = 8; at < 30; at++) expect((await read(await bare(far(at)))).includes("Exif")).toBe(false);
   const other = new File(["words"], "a.txt");
   expect(await bare(other)).toBe(other);
 });

@@ -99,10 +99,10 @@ export class Outbox {
     const written = isKept(sent) ? write(`sent:${sent.request}`, sent) : Promise.resolve(true);
     return inTime(written).then((kept) => {
       this.#writing.delete(sent.request);
-      // once it is written down after all another tab may take it back
-      if (!kept) { this.#loose.add(sent.request); void written.then((kept) => { if (kept) this.#loose.delete(sent.request); }); }
+      if (!kept) this.#loose.add(sent.request);
       this.#work();
-      if (!kept) return this.#settled(sent.request);
+      // once it is written down after all another tab may take it back
+      if (!kept) return Promise.race([this.#settled(sent.request), written.then((kept) => kept ? void this.#loose.delete(sent.request) : this.#settled(sent.request))]);
     });
   }
 
@@ -120,11 +120,11 @@ export class Outbox {
     void keep(`sent:${request}`, undefined);
     this.#tell();
   }
-  /** Takes one back for good, and says whether it is this tab's to go on with: not where another was first, or where it stays kept and is handed over later all the same. */
-  async take(request: string): Promise<boolean> {
+  /** Takes one back for good, and says whether it is this tab's to go on with: not where another was first, or where it stays kept and is handed over later all the same. `leaves`: no tab hands anything over any more. */
+  async take(request: string, leaves = false): Promise<boolean> {
     let there = false;
     // no other tab has one that is not written down: it waits for no store that gives no answer
-    const asked = write(`sent:${request}`, undefined, (now) => there = now !== undefined && isOpen(now as Sent)), done = await (this.#loose.has(request) ? inTime(asked) : asked);
+    const asked = write(`sent:${request}`, undefined, (now) => there = now !== undefined && isOpen(now as Sent)), done = await (leaves || this.#loose.has(request) ? inTime(asked) : asked);
     // without a look at what is there this lands also once the page is gone
     if (done === undefined) void write(`sent:${request}`, undefined);
     this.#items = this.#items.filter((sent) => sent.request !== request);

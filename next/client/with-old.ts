@@ -68,7 +68,7 @@ export async function leave(outbox: Outbox, drafts: Drafts): Promise<void> {
       // that box cannot have files: they wait in the one of these screens, and their names say so there. A long paste is text again, where that box takes it
       const box = `${address}|${pane}`, files = what.kind === "message" ? what.files.map(({ file }) => file) : [], words = await inWords({ text: what.text ?? "", files }), fits = drafts.of(box).text.length + words.length < MOST;
       const text = fits ? words : [what.text, ...files.map(({ name }) => `[${name}]`)].filter(Boolean).join("\n\n");
-      if (await outbox.take(request) && text) drafts.add(box, { text, files: fits ? files.filter(({ name }) => !PASTED.test(name)) : files });
+      if (await outbox.take(request, true) && text) drafts.add(box, { text, files: fits ? files.filter(({ name }) => !PASTED.test(name)) : files });
     }
     await drafts.saved();
   };
