@@ -93,13 +93,6 @@ export async function darwinLocks(pid: number, list = lsof, exclusive = darwinEx
   return paths;
 }
 
-/** An open but unconfirmed presence file proves neither a session nor an unused start screen. */
-export async function heldPaths(pid: number): Promise<string[] | null> {
-  if (process.platform === "darwin") return darwinLocks(pid);
-  if (process.platform !== "linux") return null;
-  return scanLinuxFds(pid)?.map((hit) => hit.raw) ?? null;
-}
-
 let linuxBootId: string | undefined;
 function linuxIdentity(pid: number): string | null {
   try {
