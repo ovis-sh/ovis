@@ -136,7 +136,7 @@ export function PaneScreen(props: ScreenProps) {
   // it asks about the workspace that is shown, and of nobody who may only watch
   if (closing !== null && (closing !== home || pc?.watch)) setClosing(null);
 
-  const watchChanges = !narrow && !pc?.watch && pane !== undefined, changesPart = useChangesPart(watchChanges);
+  const watchChanges = !narrow && pc !== undefined && !pc.watch && pane !== undefined, changesPart = useChangesPart(watchChanges);
   const [changesFound, setChangesFound] = useState<{ of: string; count: number }>({ of: "", count: 0 });
   const setChanged = useCallback((of: string, count: number) => setChangesFound((was) => was.of === of && was.count === count ? was : { of, count }), []);
   const changed = watchChanges && changesFound.of === `${pc.address}|${pane.folder}` ? changesFound.count : 0;
