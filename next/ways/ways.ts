@@ -2565,6 +2565,9 @@ export const WAYS: Ways = {
     await open();
     const log = page.getByRole("log"), line = log.getByRole("button", { name: /^Worked/ }), first = log.getByText("I look first.");
     await see(first);
+    // what is told while they look comes before their eyes
+    pc.say("pay", { type: "tool", id: "more", at: Date.now(), name: "Bash", summary: "bun lint", ok: true, detail: true });
+    await see(log.getByText("bun lint"));
     const ends = async (id: string, text: string): Promise<void> => { pc.say("pay", { type: "text", id, at: Date.now(), text, ends: true }); pc.change("pay", { status: "idle" }); await see(log.getByText(text)); };
     await ends("done", "It is done.");
     await Bun.sleep(800);

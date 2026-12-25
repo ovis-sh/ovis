@@ -114,8 +114,8 @@ export function watched(rows: readonly Row[], before: Watched | null, { isAtWork
   // what comes in while they look is at work, though the PC may say so only later. Before anything came what it is at is not here yet
   const goesOn = last !== had?.last && looks && had !== null && (had.last === undefined || at(had.last) >= 0);
   if (from === null && (goesOn || (isAtWork && last !== had?.rest))) {
-    // it had been over with an answer, and goes on without a word of anybody. After a step it had not: its PC only says late that it works
-    const over = had?.rest === undefined ? -1 : at(had.rest), answer = first < 0 || over < first ? null : textIn(rows[over]!), on = answer && !answer.update ? rows.findIndex((row, i) => i > over && row.kind !== "sent") : -1;
+    // it had been over, and goes on without a word of anybody
+    const over = had?.rest === undefined ? -1 : at(had.rest), on = first < 0 || over < first ? -1 : rows.findIndex((row, i) => row.kind !== "sent" && (i > over || (i === over && lastIn(row) !== had!.rest)));
     mid = on >= 0;
     from = (rows[on] ?? word)?.id ?? null;
   }
