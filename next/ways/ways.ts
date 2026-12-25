@@ -3470,6 +3470,14 @@ export const WAYS: Ways = {
     pc.writes("pay", Array.from({ length: 30 }, (_, i) => `Answer ${i}.`).join("\n\n"));
     await until(async () => await log.getByText("Answer 29.").count() === 1);
     await isAtEnd("it is answered");
+    // the last of those that wait says how many they are, a moment after the one before it no longer does. Other parts of the page read where everything stands meanwhile
+    await page.evaluate("new MutationObserver(() => document.body.offsetHeight).observe(document.body, { subtree: true, childList: true, characterData: true })");
+    pc.onMessage = () => {};
+    for (const [words, told] of [["And this", "Waits its turn"], ["And that", "2 messages wait their turn"], ["And more", "3 messages wait their turn"]] as const) {
+      await write(page, words);
+      await see(log.getByText(told));
+      await isAtEnd(`${told}: ${words}`);
+    }
     const { width, height } = page.viewportSize()!;
     for (const size of [{ width: height, height: width }, { width, height }]) {
       await page.setViewportSize(size);
@@ -3497,6 +3505,27 @@ export const WAYS: Ways = {
     pc.say("pay", { type: "note", id: "last", at: Date.now(), text: "The last" });
     await failed.waitFor({ state: "attached" });
     ok(Math.abs(await rest(line) - at) <= 2, "nor by what is told above all rows");
+  } },
+
+  "a short chat that was left at its very beginning is followed again once all of it is seen": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 12 }, (_, i) => ({ type: "text" as const, text: `Line ${i}.` }))));
+    const { width, height } = page.viewportSize()!, log = page.getByRole("log");
+    // as with the keyboard
+    await page.setViewportSize({ width, height: height / 2 });
+    await open();
+    await see(page.getByText("Line 11."));
+    await log.evaluate((box) => { box.scrollTop -= box.scrollHeight; });
+    await see(page.getByRole("button", { name: "To the end" }));
+    await page.reload();
+    await see(page.getByText("Line 0."));
+    ok(await leftBelow(log) > 100, "it is found where it was left");
+    await page.setViewportSize({ width, height });
+    await until(async () => await leftBelow(log) === 0);
+    pc.writes("pay", Array.from({ length: 60 }, (_, i) => `Answer ${i}.`).join("\n\n"));
+    await until(async () => await log.getByText("Answer 59.").count() === 1);
+    await Bun.sleep(300);
+    equal(await leftBelow(log), 0);
   } },
 
   "what is read stays where it is as the work before it goes on further up than the page that was here": { async walk({ page, pc, open }) {

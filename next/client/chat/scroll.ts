@@ -83,7 +83,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     left.current = null;
     if (end) fromEnd.current = null;
     // where nobody scrolled, what was wanted holds, and not what the browser made of it
-    if (end && box.scrollTop !== ended.current.at) ended.current = endOf(box);
+    if (end && (held.current || box.scrollTop !== ended.current.at)) ended.current = endOf(box);
     setAtEnd(near);
     // more comes in between it and the rows after it, where those are read
     const row = end ? undefined : at && at.bottom > edge && under.current ? gap!.nextElementSibling ?? undefined : drawnFrom(firstBelow(rows.children, edge), box), top = row ? topOf(row) : 0;
@@ -198,7 +198,11 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     });
     sizes.observe(rows.parentElement!, { box: "border-box" });
     sizes.observe(box);
-    return () => sizes.disconnect();
+    // and at each change, also of what stands around the box: where there is less for a moment and as much again before anybody
+    // looks, the browser has taken the box back meanwhile, and it seems that somebody has gone up
+    const changes = new MutationObserver(() => { settle(); });
+    if (!HANGS) changes.observe(box.closest(".chat")!.parentElement!, { childList: true, characterData: true, subtree: true });
+    return () => { sizes.disconnect(); changes.disconnect(); };
   }, [scroller, content, hold, settle]);
 
   const toEnd = useCallback((): void => {
