@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, minifySync, type Plugin } from "vite";
@@ -80,6 +83,24 @@ const keylessSigns: Plugin = {
   transform: { filter: { id: /lucide-react\/dist\/esm\/icons\// }, handler: (code) => ({ code: code.replace(/,\s*key: "[^"]*"/g, ""), map: null }) },
 };
 
+/** What pdf.js asks for by its own names while it reads a document (box/pdf.tsx): what draws scanned pages, and what tells the letters of Korean, Chinese and Japanese fonts. They keep those names, under that of their version: a browser keeps for a year what it has of a name. */
+const pdfFiles = (): Plugin => {
+  const own = createRequire(import.meta.url).resolve("pdfjs-dist/package.json"), library = dirname(own), { version } = JSON.parse(readFileSync(own, "utf8")) as { version: string }, files = new Map<string, string>();
+  for (const [folder, wanted] of [["wasm", /^(?:jbig2|openjpeg)/], ["cmaps", /\.bcmap$/]] as const) for (const name of readdirSync(join(library, folder))) if (wanted.test(name)) files.set(`assets/pdfjs-${version}/${name}`, join(library, folder, name));
+  return {
+    name: "next-pdf-files",
+    generateBundle() { for (const [fileName, path] of files) this.emitFile({ type: "asset", fileName, source: readFileSync(path) }); },
+    configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        const path = files.get(request.url?.split("?")[0]?.replace(/^.*(?=assets\/pdfjs-)/, "") ?? "");
+        if (path === undefined) { next(); return; }
+        response.setHeader("content-type", path.endsWith(".wasm") ? "application/wasm" : path.endsWith(".js") ? "text/javascript" : "application/octet-stream");
+        response.end(readFileSync(path));
+      });
+    },
+  };
+};
+
 /**
  * The new client, built into the old one's folder and served by the same host at /next. `bun --bun vite next/client`
  * shows it while it is written, on the terminals of the Ovis that runs on this PC (OVIS_URL names another).
@@ -87,7 +108,7 @@ const keylessSigns: Plugin = {
 export default defineConfig({
   root: import.meta.dirname,
   base: "/next/",
-  plugins: [styleWithin, tailwindcss(), react(), facesEarly, keylessSigns],
+  plugins: [styleWithin, tailwindcss(), react(), pdfFiles(), facesEarly, keylessSigns],
   // the sign-in to an account again is the old host's
   server: { proxy: Object.fromEntries(["/v1", "/api/usage/login"].map((path) => [path, { target: process.env["OVIS_URL"] ?? "http://localhost:7317", changeOrigin: false, ws: true }])) },
   // the phones the apps run on today
