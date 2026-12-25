@@ -1,4 +1,4 @@
-import { language, t as all } from "../words.ts";
+import { language, lasted, t as all } from "../words.ts";
 
 /** The words of the chat and its composer, fetched with it. */
 const en = {
@@ -58,3 +58,9 @@ const ko: Words = {
 
 /** Every word this part says: its own, and those all of Ovis has. */
 export const t = { ...all, ...language === "ko" ? ko : en };
+
+/** How long something took, with its seconds: `2m 36s`. */
+export function spent(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000)), rest = seconds % 60, whole = lasted((seconds - rest) * 1000);
+  return [...whole ? [whole] : [], ...!whole || (rest > 0 && seconds < 3600) ? [t.seconds(rest)] : []].join(" ");
+}

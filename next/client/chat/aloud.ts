@@ -2,6 +2,7 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { Pane, Question } from "../../protocol/v1.ts";
 import { isOpen, type Sent } from "../outbox.ts";
 import { say } from "../spoken.tsx";
+import { t as card } from "../card-words.ts";
 import { plainly } from "./foot.tsx";
 import type { ChatReader } from "./reader.ts";
 import { isPersons } from "./rows.ts";
@@ -25,7 +26,7 @@ export function Aloud({ reader, address, pane, question, sent, here, live }: { r
   useEffect(() => {
     if (!hears || !question || asked.has(key!)) return;
     asked.add(key!);
-    say(`${t.question}: ${[question.text || t.unreadable, question.about].filter(Boolean).join(" ")}`);
+    say(`${card.question}: ${[question.text || card.unreadable, question.about].filter(Boolean).join(" ")}`);
   }, [hears, key]);
 
   // who sees the page sees no word of it
