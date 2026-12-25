@@ -2530,6 +2530,53 @@ export const WAYS: Ways = {
     pc.say("pay", { type: "text", id: "more", at: Date.now(), text: "One thing more.", ends: true });
     await see(page.getByText("One thing more."));
     await until(async () => await left() <= 1);
+    // words that are marked then stay under the finger, and it goes on once they are not any more
+    await step.tap();
+    await gone(page.getByText("There is nothing more."));
+    await step.tap();
+    await see(page.getByText("There is nothing more."));
+    const said = log.getByText("It is done."), at = await rest(said);
+    ok(await left() > 4 && await left() < 32);
+    await said.evaluate((words) => { getSelection()!.selectAllChildren(words); });
+    pc.say("pay", { type: "text", id: "last", at: Date.now(), text: "The last thing.", ends: true });
+    await log.getByText("The last thing.").waitFor({ state: "attached" });
+    ok(Math.abs(await rest(said) - at) < 2, `${at}, and with more below ${await rest(said)}`);
+    await page.evaluate(() => getSelection()!.removeAllRanges());
+    await until(async () => await left() <= 1);
+  } },
+
+  "a step opened again at the end of a chat shows also what it has to tell since it was closed": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 14 }, (_, i) => ({ type: "text" as const, text: `Before ${i}.` })), { type: "user", text: "Go on" }, { type: "tool", name: "Bash", summary: "Look around" }, { type: "tool", name: "Bash", summary: "Build it" }, { type: "text", text: "It is built.\n\nNothing had to be changed.\n\nThe tests can run now.\n\nThey take a while.\n\nAsk for them.", ends: true }));
+    pc.details.set("e16", { given: { command: "make" }, answer: "begun" });
+    await open();
+    const log = page.getByRole("log"), step = log.getByRole("listitem").getByRole("button", { name: /Build it/ }), last = log.getByText("made 14");
+    await log.getByRole("button", { name: /2 commands/ }).tap();
+    await step.tap();
+    await see(log.getByText("begun"));
+    await step.tap();
+    await gone(log.getByText("begun"));
+    pc.details.set("e16", { given: { command: "make" }, answer: Array.from({ length: 15 }, (_, i) => `made ${i}`).join("\n") });
+    pc.delayMs = 300;
+    await step.tap();
+    await see(last);
+    await until(async () => { const line = (await last.boundingBox())!, box = (await log.boundingBox())!; return line.y + line.height <= box.y + box.height; });
+  } },
+
+  "a step whose part of the page does not come keeps nobody from what is new": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.lacks = /\/step-/;
+    pc.chats.set("pay", talk(...Array.from({ length: 14 }, (_, i) => ({ type: "text" as const, text: `Before ${i}.` })), { type: "user", text: "Go on" }, { type: "tool", name: "Bash", summary: "Look around" }, { type: "tool", name: "Bash", summary: "Build it" }));
+    pc.details.set("e16", { given: { command: "make" }, answer: "begun" });
+    await open();
+    const log = page.getByRole("log"), step = log.getByRole("listitem").getByRole("button", { name: /Build it/ }), left = (): Promise<number> => log.evaluate((log) => -log.scrollTop);
+    await log.getByRole("button", { name: /2 commands/ }).tap();
+    await step.tap();
+    await until(() => pc.parts.some((path) => /\/step-/.test(path)));
+    await rest(step);
+    pc.say("pay", { type: "text", id: "more", at: Date.now(), text: "One thing more.\n\nAnd another.", ends: true });
+    await see(page.getByText("And another."));
+    await until(async () => await left() <= 1);
   } },
 
   "of an agent at work the steps that one opened at the end of the chat go on in sight": { async walk({ page, pc, open }) {

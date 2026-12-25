@@ -140,7 +140,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     }
     if (Math.abs(moved) < 2 && taken === 0) return Math.abs(scrolled) >= 1;
     // what somebody opened there moved the end so little out of sight that no button tells of it: they go on with it
-    if (moved < 0 && fromEnd.current && !pressed.current && Math.abs(scrolled) < 1 && at > -NEAR) { box.scrollTop = 0; hold(false); return false; }
+    if (moved < 0 && fromEnd.current && !pressed.current && !marking.current && Math.abs(scrolled) < 1 && at > -NEAR) { box.scrollTop = 0; hold(false); return false; }
     if (Math.abs(moved) >= 2) box.scrollTop += moved;
     // the wanted place and not the one it got: WebKit scrolls by whole pixels, and what it drops would add up. And what
     // cannot be reached at the very beginning can be once older ones have come in
@@ -195,8 +195,8 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
       marking.current = now;
       const from = follows.current;
       if (now) {
-        // above the end a row is held anyway
-        if (held.current && box.scrollTop <= -AT_END) return;
+        // above the end a row is held anyway, and nobody is led back but who belongs there
+        if (held.current && box.scrollTop <= (fromEnd.current ? -NEAR : -AT_END)) return;
         follows.current = box.scrollTop;
         hold();
       } else if (from !== null) {

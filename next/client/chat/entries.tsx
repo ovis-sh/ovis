@@ -77,8 +77,8 @@ const useFoot = later(() => import("./foot.tsx")), useShots = later(() => import
 const SHOTS = "mb-2 flex min-h-36 flex-wrap gap-2", NO_FILES: readonly Attached[] = [];
 /** The pictures in what somebody said or a tool answered, and those that the agent drew. Their room is there before them. */
 function Pictures({ of: { id, pictures = 0 }, reader, look = "" }: { of: Tool | Extract<Entry, { type: "user" | "text" }>; reader: Reader; look?: string }) {
-  const part = useShots(pictures > 0);
-  return pictures > 0 && <div className={`${SHOTS} ${look}`}>{part && <part.Shots urls={Array.from({ length: pictures }, (_, n) => reader.picture(id, n))} />}</div>;
+  const part = useShots(pictures > 0), late = useShots.useFailed();
+  return pictures > 0 && <div className={`${SHOTS} ${look}`} aria-busy={!part && !late}>{part && <part.Shots urls={Array.from({ length: pictures }, (_, n) => reader.picture(id, n))} />}</div>;
 }
 /** When it was said, and copies of it. With a mouse its room is there before it. */
 function Foot(what: { text: string; at: number | null; own?: boolean }) {
@@ -217,22 +217,25 @@ const Thought = ({ text }: { text: string }) => <details className="group" open=
 </details>;
 
 function ToolRow({ tool, shared, working, reader }: { tool: Tool; shared: string; working: boolean; reader: Reader }) {
-  const [more, setMore] = useState<Detail | string | null>(null), part = useStep(more !== null && typeof more !== "string");
-  const [open, setOpen] = useState(false);
+  const [more, setMore] = useState<Detail | string | null>(null), part = useStep(more !== null && typeof more !== "string"), late = useStep.useFailed();
+  /** `asked`: since it was opened its answer has not come. What it had before is shown until then. */
+  const [open, setOpen] = useState(false), [asked, setAsked] = useState(false);
   // a call that goes on has more to tell once it has ended
   useEffect(() => {
     if (!open) return;
     let over = false;
-    const show = (more: Detail | string): void => { if (!over) setMore(more); };
+    const show = (more: Detail | string): void => { if (!over) { setMore(more); setAsked(false); } };
     reader.detail(tool.id).then((all) => show(all.answer?.trim() || Object.keys(all.given).length > 0 ? all : t.nothingMore), () => show(t.chatFailed));
     return () => { over = true; };
   }, [open, reader, tool.id, tool.summary, tool.ok]);
   const { icon: Icon, tint, words } = told(tool, working);
   const line = <>{working && tool.ok === null ? <Turning /> : <Icon size={13} className={`flex-none ${tint}`} />}<Given words={words} tool={tool} shared={shared} />{tool.ok === false && <b className="flex-none text-xs font-medium text-blocked">{t.failedTool}</b>}{tool.pictures && <Images size={13} className="flex-none" />}</>;
   return tool.detail
-    ? <><button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => setOpen(!open)}>{line}<ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} /></button>
-      {open && (part && more !== null && typeof more !== "string" ? <part.Step detail={more} ok={tool.ok} summary={tool.summary} command={kindOf(tool.name) === "command"} /> : <p className="px-3 pb-2 text-xs text-dim" aria-busy={typeof more !== "string"}>{typeof more === "string" ? more : "…"}</p>)}
-      {open && <Pictures of={tool} reader={reader} />}</>
+    ? <><button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => { setOpen(!open); setAsked(!open); }}>{line}<ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} /></button>
+      {open && <div aria-busy={asked || (typeof more !== "string" && !part && !late)}>
+        {part && more !== null && typeof more !== "string" ? <part.Step detail={more} ok={tool.ok} summary={tool.summary} command={kindOf(tool.name) === "command"} /> : <p className="px-3 pb-2 text-xs text-dim">{typeof more === "string" ? more : "…"}</p>}
+        <Pictures of={tool} reader={reader} />
+      </div>}</>
     : <div className={LINE}>{line}</div>;
 }
 
