@@ -1392,6 +1392,39 @@ export const WAYS: Ways = {
     await gone(same);
   } },
 
+  "many files stand in one row on a phone, the last one in sight, and the way to send stays where it is": { size: { width: 360, height: 480 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    const many = (n: number, from = 0) => Array.from({ length: n }, (_, i) => ({ name: `Screenshot of the till ${from + i}.png`, mimeType: "image/png", buffer: Buffer.from("12345") }));
+    const picker = page.locator("input[type=file]"), rows = page.locator("li").filter({ hasText: "Screenshot of the till" }), send = page.getByRole("button", { name: "Send", exact: true });
+    const seen = (one: Locator): Promise<boolean> => one.evaluate((it) => { const { left, right, top, bottom } = (it as unknown as { getBoundingClientRect(): { left: number; right: number; top: number; bottom: number } }).getBoundingClientRect(), view = globalThis as unknown as { innerWidth: number; innerHeight: number }; return left >= 0 && top >= 0 && right <= view.innerWidth && bottom <= view.innerHeight; });
+    await picker.setInputFiles(many(2));
+    await until(async () => await rows.count() === 2);
+    const before = (await send.boundingBox())!;
+    await picker.setInputFiles(many(18, 2));
+    await until(async () => await rows.count() === 20);
+    deepEqual(await send.boundingBox(), before);
+    ok(await seen(send));
+    equal(new Set(await rows.evaluateAll((all) => all.map((one) => (one as unknown as { offsetTop: number }).offsetTop))).size, 1);
+    await until(() => seen(rows.last()));
+    // the first one is a swipe away, and can be taken out there
+    await page.getByRole("button", { name: "Remove Screenshot of the till 0.png" }).tap();
+    await until(async () => await rows.count() === 19);
+    await write(page, "Look");
+    await until(() => pc.typed.length === 1);
+    equal(pc.uploads.length, 19);
+  } },
+
+  "many files take a part of a PC's window, and the way to send stays in sight": { size: { width: 1200, height: 600 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    await page.locator("input[type=file]").first().setInputFiles(Array.from({ length: 60 }, (_, i) => ({ name: `Screenshot of the till ${i}.png`, mimeType: "image/png", buffer: Buffer.from("12345") })));
+    const rows = page.locator("li").filter({ hasText: "Screenshot of the till" });
+    await until(async () => await rows.count() === 60);
+    const send = (await page.getByRole("button", { name: "Send", exact: true }).first().boundingBox())!, list = (await rows.first().locator("xpath=..").boundingBox())!;
+    ok(send.y + send.height <= 600 && list.height <= 181 && list.y >= 0, JSON.stringify([send, list]));
+  } },
+
   "a picture somebody sent stands over their words, in its room before it is there, and a press makes it large": { async walk({ page, pc, open }) {
     const sent = (name: string): string => `/home/me/shop/.ovis/${name}`;
     let come = (): void => {};

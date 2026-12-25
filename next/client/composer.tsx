@@ -337,6 +337,10 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
     attach(event.dataTransfer.files);
   };
 
+  // many files keep to one row, or to a part of the window, so that the way to send stays in sight. What came last is seen
+  const fileRow = useRef<HTMLUListElement>(null), attached = draft.files.length, had = useRef(attached);
+  useEffect(() => { if (attached > had.current) fileRow.current?.lastElementChild?.scrollIntoView({ block: "nearest", inline: "nearest" }); had.current = attached; }, [attached]);
+
   useOffers();
   const numbers = numberedPictures(draft.files.map(({ name }) => name)), replies = unsaid || !settings.showsReplies ? [] : settings.quickReplies ?? t.quickReplies, left = MOST - withComments(carried, draft.text).length;
   const suggested = settings.suggests && suggestion, offers = empty && !asked && (suggested || replies.length > 0), trouble = refused ?? (stopping ? null : stopped) ?? (model.open ? null : model.trouble);
@@ -361,7 +365,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
       {trouble && <p className="px-3 pb-2 text-xs text-notice" role="alert">{trouble}</p>}
       {aside && <aside.Sides chat={draftKey} drafts={drafts} />}
       <form className={`mb-4 rounded-2xl border ${dragged ? "border-accent [box-shadow:0_0_0_1px_var(--accent)]" : "border-line-strong"} bg-box shadow-card focus-within:border-accent focus-within:[box-shadow:var(--shadow-card),0_0_0_3px_var(--accent-soft)] ${asked ? "" : GLASS}`} onSubmit={(event) => { event.preventDefault(); submit(); }} onClick={(event) => { if (event.target === event.currentTarget) box.current!.focus(); }}>
-        {draft.files.length > 0 && <ul className="flex flex-wrap gap-1.5 px-3 pt-3">{draft.files.map((file, i) => <li key={i} className="flex max-w-full items-center gap-1.5 rounded-md bg-hover pl-2 text-xs">{shots && isPicture(file) ? <shots.Thumb file={file} /> : <FileIcon size={14} className="flex-none text-dim" />}{numbers[i] && <b className="flex-none font-medium text-strong">{t.image(numbers[i])}</b>}<span className="truncate">{file.name}</span>
+        {draft.files.length > 0 && <ul ref={fileRow} className="flex max-h-[30vh] flex-wrap gap-1.5 overflow-y-auto px-3 pt-3 [scrollbar-width:none] touch:max-h-none touch:flex-nowrap touch:overflow-x-auto touch:overscroll-x-contain">{draft.files.map((file, i) => <li key={i} className="flex max-w-full items-center gap-1.5 rounded-md bg-hover pl-2 text-xs touch:max-w-[75%] touch:flex-none">{shots && isPicture(file) ? <shots.Thumb file={file} /> : <FileIcon size={14} className="flex-none text-dim" />}{numbers[i] && <b className="flex-none font-medium text-strong">{t.image(numbers[i])}</b>}<span className="truncate">{file.name}</span>
           {PASTED.test(file.name) && <button type="button" className="min-h-8 flex-none rounded-sm px-1 text-accent touch:min-h-10" aria-label={`${t.asText}: ${file.name}`} onClick={() => void unfold(file)}>{t.asText}</button>}
           <button type="button" className="grid size-8 flex-none place-items-center text-dim touch:size-10" aria-label={t.removeFile(file.name)} onClick={() => write(box.current!.value, draft.files.filter((other) => other !== file))}><X size={14} /></button></li>)}</ul>}
         {shots && <shots.Unchanged files={draft.files} />}
