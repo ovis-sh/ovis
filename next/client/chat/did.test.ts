@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
 import type { Entry } from "../../protocol/v1.ts";
-import { type Did, didOf, kindOf, pathsOf, workOf } from "./did.ts";
+import { type Did, didOf, kindOf, ownName, pathsOf, serverOf, workOf } from "./did.ts";
 
 type Tool = Extract<Entry, { type: "tool" }>;
 const step = (name: string, summary = name, ok: boolean | null = true): Tool => ({ type: "tool", id: summary, at: 1, name, summary, ok, detail: true });
@@ -50,4 +50,9 @@ it("finds the files of a step, and none in what it looks for or says it is for",
   expect([step("Read", "/shop/Makefile"), step("Write", "~/결제 메모.md"), step("Read", "/shop/My Files/a copy"), step("list_dir", "/shop/src"), step("apply_patch", "src/a.ts, src/b.ts"), step("edit", "src/a.ts, src/b.ts"), step("Edit", "/shop/a, b.ts"), step("mcp__fs__read_file", "src/a.ts")].map(pathsOf))
     .toEqual([["/shop/Makefile"], ["~/결제 메모.md"], ["/shop/My Files/a copy"], ["/shop/src"], ["src/a.ts", "src/b.ts"], ["src/a.ts", "src/b.ts"], ["/shop/a, b.ts"], ["src/a.ts"]]);
   expect([step("Grep", "src/a.ts"), step("apply_patch"), step("edit", "Fixing the total in cart.ts"), step("Read", "https://example.com/a.ts"), step("mcp__shop__read_order", "a/b"), step("Bash", "cat a.ts")].flatMap(pathsOf)).toEqual([]);
+});
+
+it("names the server of a tool as a person knows it, also one that a plugin or an account brought along", () => {
+  expect(["mcp__linear__create_issue", "mcp__plugin_playwright_playwright__browser_click", "mcp__plugin_shop_orders__read", "mcp__claude_ai_Gmail__search", "Read"].map(serverOf)).toEqual(["linear", "playwright", "shop_orders", "Gmail", null]);
+  expect(["mcp__custom-tools__a__b", "mcp__linear__create_issue", "Read"].map(ownName)).toEqual(["a__b", "create_issue", "Read"]);
 });

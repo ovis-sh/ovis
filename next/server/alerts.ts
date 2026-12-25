@@ -130,6 +130,9 @@ export class Alerts {
    */
   constructor(private readonly push: Push, private readonly file: string, private readonly sources: () => Source[], private readonly busy: () => boolean, private readonly counts?: Pick<Counts, "alert" | "now">, private readonly before?: { told(endpoint: string, pane: string, pc: string | null): boolean; tell(endpoint: string, pane: string, pc: string | null): void }) {}
 
+  /** Whether the device subscribed here last. */
+  has(endpoint: string): boolean { return this.push.has(endpoint); }
+
   /** Whether the device is told here of the pane, which today's Ovis asks: it subscribed here, and that PC is heard. Of a question (`asks`) only where it is seen here too. */
   tells(endpoint: string, pc: string | null, pane: string, asks: boolean): boolean {
     const caller = this.#callers.get(pc ?? "")?.caller, known = caller?.named(pane);

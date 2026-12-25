@@ -31,5 +31,6 @@
  "runs": {
   "plans": false,
   "over": true
- }
+ },
+ "over": true
 }

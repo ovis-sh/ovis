@@ -5,7 +5,7 @@ import { withHeld } from "./input.ts";
 
 test("a frame draws held text over the guesses it covers and keeps every guess outside it, the cursor after the held text", () => {
   const guesses = { rows: new Map([[0, [{ x: 0, text: "a" }]], [2, [{ x: 3, text: "b" }, { x: 5, text: "c" }, { x: 6, text: "d" }, { x: 8, text: "e" }]]]), cursor: { x: 9, y: 2 } };
-  const held = { y: 2, cells: [{ x: 5, text: "\ud55c", wide: true as const, held: true as const }, { x: 7, text: " ", held: true as const }], cursor: { x: 8, y: 2 } };
+  const held = { rows: new Map([[2, [{ x: 5, text: "\ud55c", wide: true as const, held: true as const }, { x: 7, text: " ", held: true as const }]]]), cursor: { x: 8, y: 2 } };
   const patch = withHeld(guesses, held);
   expect([...patch.rows]).toEqual([
     [0, [{ x: 0, text: "a" }]],
