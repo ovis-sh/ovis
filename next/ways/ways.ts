@@ -4003,8 +4003,10 @@ export const WAYS: Ways = {
     await up();
     await page.keyboard.down("PageUp");
     soon.resolve();
-    await Bun.sleep(700);
-    equal(await page.getByText("The long one").count(), 0);
+    // the chat reads the turn it is at from its beginning, and so that comes all the same
+    await until(async () => await page.getByText("The long one").count() === 1);
+    await Bun.sleep(300);
+    ok(await at() !== "The long one", "led there");
     await page.keyboard.up("PageUp");
     for (const said of ["The long one", "/model opus", "Order 159.", "Order 158."]) { await up(); await leads(said); }
     // far above that something was found: what is left out between comes late

@@ -32,7 +32,7 @@ const useSearch = later(() => import("./search.tsx"));
 
 /** So near its beginning, the chat reads on by itself; further from it for whoever goes up, so that it is there before them. */
 const EARLY = 400, SOONER = 2_000;
-/** So many entries it reads by itself for the beginning of the newest turn, for the place where somebody left, and until there is enough to scroll: for one question an agent may do some hundred things, and all of them are one line. */
+/** So many entries it reads by itself for the beginning of the newest turn, and until there is enough to scroll: for one question an agent may do some hundred things, and all of them are one line. */
 const FAR = 1_600;
 /** An agent whose answer has stood for longer than this and that is at work was woken since. */
 const WOKEN_MS = 10_000;
@@ -198,7 +198,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   }, [reader, read, under]);
   // told by the browser: to measure it at each scroll moves what is read in WebKit
   const before = apart ? apart.before : view?.before, gap = useRef<HTMLButtonElement>(null), unbegun = entries.length > 0 && entries.length < FAR && !turn, more = useRef<HTMLButtonElement>(null);
-  const isShort = entries.length < FAR, isLost = view !== null && sent.some((item) => !has!.has(item.request) && isAbove(item, view));
+  const isShort = entries.length < MANY, isLost = view !== null && sent.some((item) => !has!.has(item.request) && isAbove(item, view));
   const lacks = view?.before != null && (unbegun || isLost);
   useEffect(() => {
     if (!connected || failed || reading) return;
@@ -209,15 +209,19 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
     // what is here comes onto the screen first
     if (!isWhole) return;
     next.current = null;
-    const watch = new IntersectionObserver((seen) => {
-      const near = seen.find(({ isIntersecting }) => isIntersecting), read = near?.target === gap.current ? readBetween : readOlder;
-      if (!near) return;
-      // more where there is not enough to scroll; and to whoever went up to where it begins, what is before that comes however much lies between
-      const { top, bottom } = scroller.current!.getBoundingClientRect(), isIn = near.boundingClientRect.bottom > top && near.boundingClientRect.top < bottom;
-      if (many.current - went.current.at < (!isIn ? MANY : atEnd ? FAR : Infinity)) read(); else next.current = read;
-    }, { root: scroller.current, rootMargin: `${atEnd ? EARLY : SOONER}px 0px` });
-    for (const mark of [more.current, gap.current]) if (mark) watch.observe(mark);
-    return () => watch.disconnect();
+    let isAsked = false;
+    // in sight it is more: where there is not enough to scroll, and to whoever went up to where it begins, however much lies before that
+    const watches = ([[atEnd ? EARLY : SOONER, MANY], [0, atEnd ? FAR : Infinity]] as const).map(([margin, most]) => {
+      const watch = new IntersectionObserver((seen) => {
+        const near = seen.find(({ isIntersecting }) => isIntersecting), read = near?.target === gap.current ? readBetween : readOlder;
+        if (!near || isAsked) return;
+        isAsked = many.current - went.current.at < most;
+        if (isAsked) read(); else next.current = read;
+      }, { root: scroller.current, rootMargin: `${margin}px 0px` });
+      for (const mark of [more.current, gap.current]) if (mark) watch.observe(mark);
+      return watch;
+    });
+    return () => { for (const watch of watches) watch.disconnect(); };
   }, [before, view?.before, apart?.end, connected, failed, heard, reading, lacks, isShort, isWhole, atEnd, seeks, reader, read, readOlder, readBetween]);
   /** What somebody found in it: only the part around it is read. */
   const [searching, setSearching] = useState(0), [marked, setMarked] = useState<string | null>(null), search = useSearch(searching > 0), left = useRef<Element | null>(null);

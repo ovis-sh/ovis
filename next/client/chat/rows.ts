@@ -416,7 +416,7 @@ export function aboveOf(sent: readonly Sent[], view: Of, has: Places): Map<strin
 const sinceOf = (entries: readonly Entry[]): number => entries.find(({ at }) => at !== null)?.at ?? Infinity;
 /** The clocks of two devices differ by less. */
 const CLOCKS_MS = 10 * 60_000;
-/** So many entries are read by themselves from where somebody last went, or for what was sent further up. */
+/** So many entries are read by themselves from where somebody last went, for the place where they left, or for what was sent further up. */
 export const MANY = 400;
 /** Whether it was written further up in this conversation than what is here, so that only older entries tell what became of it. */
 export const isAbove = (item: Sent, view: ChatView): boolean => item.what.kind === "message" && item.entry === undefined && (item.state === "delivered" || item.state === "unclear" || item.state === "missing")
