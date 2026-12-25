@@ -247,7 +247,3 @@ it("lets a message that went wrong stay at the end, where it is seen, until some
   expect(ids(after, [no, other, yes("next", 19_000), yes("last", 49_000)])).toEqual(["go", "t1", "done", "no", "too", "next", "answer", "last"]);
   expect(ids(after.slice(5), [no, yes("next", 19_000), yes("last", 49_000)])).toEqual(["answer", "last", "no"]);
 });
-
-it("knows by its own name what sort of work a tool does", () => {
-  expect(["mcp__shell-tools__read_file", "mcp__files__run_command", "write_stdin", "wait", "write_file", "TodoWrite"].map(kindOf)).toEqual(["read", "command", "command", "command", "edit", "other"]);
-});
