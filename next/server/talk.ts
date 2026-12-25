@@ -469,13 +469,13 @@ export class Talk {
 
   /** Whether the terminal shows for certain that the pane is in this conversation, whatever `words` stand in its line. */
   async #isIn(pane: string, conversation: string, words?: string): Promise<boolean> {
-    const { chat } = await this.chats.find(pane, words);
+    const { chat } = await this.chats.find(pane, words, true);
     return chat !== null && chat.sure && chat.conversation === conversation;
   }
 
   /** The conversation that the pane is in and the newest entry there; undefined where its terminal does not show that for certain. */
   async #placeIn(pane: string): Promise<Place> {
-    const { chat } = await this.chats.find(pane);
+    const { chat } = await this.chats.find(pane, "", true);
     return chat?.sure ? { conversation: chat.conversation, after: (await chat.records.read(chat.record))?.entries.at(-1)?.id ?? null } : undefined;
   }
 

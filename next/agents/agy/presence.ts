@@ -8,16 +8,16 @@ const isPresence = (path: string): boolean => basename(dirname(path)) === "prese
 
 const linuxCache = new Map<number, { fd: string; path: string; fds: number }>();
 
-function linuxLocks(pid: number): string[] | null {
+function linuxLocks(pid: number, fresh = false): string[] | null {
   const kept = linuxCache.get(pid);
-  if (kept) {
+  if (!fresh && kept) {
     try {
       if (statSync(`/proc/${pid}/fd`).size === kept.fds && readlinkSync(`/proc/${pid}/fd/${kept.fd}`) === kept.path) return [kept.path];
     } catch { /* moved or exited */ }
     linuxCache.delete(pid);
   }
   let names: string[], fds: number;
-  try { fds = statSync(`/proc/${pid}/fd`).size; names = readdirSync(`/proc/${pid}/fd`); } catch { return null; }
+  try { fds = statSync(`/proc/${pid}/fd`).size; names = readdirSync(`/proc/${pid}/fd`); } catch { linuxCache.delete(pid); return null; }
   const unique = new Map<string, string>();
   for (const fd of names) {
     let path: string;
@@ -32,6 +32,8 @@ function linuxLocks(pid: number): string[] | null {
         linuxCache.set(pid, { fd, path, fds });
       }
     } catch { /* exited */ }
+  } else {
+    linuxCache.delete(pid);
   }
   return [...unique.keys()];
 }
@@ -45,27 +47,36 @@ async function lsofNames(pid: number): Promise<string[] | null> {
 }
 
 const darwinCache = new Map<number, { at: number; paths: string[] }>();
+const darwinPending = new Map<number, Promise<string[] | null>>();
 
-export async function darwinLocks(pid: number, list = lsofNames, now = Date.now): Promise<string[] | null> {
-  const kept = darwinCache.get(pid);
-  if (kept && now() - kept.at < 5_000) return kept.paths;
-  const names = await list(pid);
-  if (!names) { darwinCache.delete(pid); return null; }
-  const paths = [...new Set(names.filter(isPresence))];
-  if (darwinCache.size > 256) darwinCache.clear();
-  darwinCache.set(pid, { at: now(), paths });
-  return paths;
+export function darwinLocks(pid: number, fresh = false, list = lsofNames, now = Date.now): Promise<string[] | null> {
+  if (!fresh) {
+    const kept = darwinCache.get(pid);
+    if (kept && now() - kept.at < 5_000) return Promise.resolve(kept.paths);
+  }
+  const running = darwinPending.get(pid);
+  if (running) return running;
+  const at = now();
+  const pending = list(pid).then((names) => {
+    if (!names) { darwinCache.delete(pid); return null; }
+    const paths = [...new Set(names.filter(isPresence))];
+    if (darwinCache.size > 256) darwinCache.clear();
+    darwinCache.set(pid, { at, paths });
+    return paths;
+  }).finally(() => { if (darwinPending.get(pid) === pending) darwinPending.delete(pid); });
+  darwinPending.set(pid, pending);
+  return pending;
 }
 
 export type Owned = { session: string; root: string; path: string; exists: boolean } | undefined;
 
 /** The one conversation whose presence lock this pane's process holds open, or undefined. */
-export async function ownedLock({ processes, past }: Pick<Running, "processes" | "past">): Promise<Owned> {
+export async function ownedLock({ processes, past }: Pick<Running, "processes" | "past">, fresh = false): Promise<Owned> {
   if (past || processes.length === 0 || (process.platform !== "linux" && process.platform !== "darwin")) return undefined;
   const locks = new Set<string>();
   for (const { pid } of processes) {
     if (!Number.isSafeInteger(pid) || pid <= 1) continue;
-    const found = process.platform === "linux" ? linuxLocks(pid) : await darwinLocks(pid);
+    const found = process.platform === "linux" ? linuxLocks(pid, fresh) : await darwinLocks(pid, fresh);
     if (!found) continue;
     for (const lock of found) locks.add(lock);
   }
@@ -74,4 +85,4 @@ export async function ownedLock({ processes, past }: Pick<Running, "processes" |
   return { session, root, path, exists: existsSync(path) };
 }
 
-export function forgetPresenceCache(): void { linuxCache.clear(); darwinCache.clear(); }
+export function forgetPresenceCache(): void { linuxCache.clear(); darwinCache.clear(); darwinPending.clear(); }

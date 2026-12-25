@@ -8,7 +8,11 @@ import { forgetPresenceCache } from "../agents/agy/presence.ts";
 import { agentOf } from "../agents/index.ts";
 import { Chats } from "./chats.ts";
 import { createNext, type Host } from "./index.ts";
-import type { Runtime } from "./runtime.ts";
+import { Questions } from "./questions.ts";
+import { Receipts } from "./receipts.ts";
+import type { Input, Runtime } from "./runtime.ts";
+import { Talk } from "./talk.ts";
+import { Turns } from "./turns.ts";
 
 /** A program that was given this folder, once it stands there. */
 async function given(home: string): Promise<Bun.Subprocess> {
@@ -706,6 +710,73 @@ it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("finds 
     expect((await chats.read("a")).from).toBe("screen");
   } finally {
     await Promise.all([p1.stop().catch(() => {}), p2.stop().catch(() => {})]);
+    forgetPresenceCache();
+    if (before === undefined) delete process.env["ANTIGRAVITY_APP_DATA_DIR"]; else process.env["ANTIGRAVITY_APP_DATA_DIR"] = before;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+it("refuses a message on macOS when the agy conversation changed within the 5-second lock cache", async () => {
+  const before = process.env["ANTIGRAVITY_APP_DATA_DIR"], home = realpathSync(mkdtempSync(join(tmpdir(), "chats-agy-mac-")));
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  process.env["ANTIGRAVITY_APP_DATA_DIR"] = home;
+  forgetPresenceCache();
+  const make = (n: number, prompt: string, reply: string) => {
+    const id = `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+    const lock = join(home, "presence", `${id}.lock`);
+    const path = join(home, "brain", id, ".system_generated", "logs", "transcript_full.jsonl");
+    mkdirSync(dirname(lock), { recursive: true });
+    writeFileSync(lock, "");
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, [
+      { step_index: 0, source: "USER_EXPLICIT", type: "USER_INPUT", status: "DONE", content: `<USER_REQUEST>\n${prompt}\n</USER_REQUEST>` },
+      { step_index: 1, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", content: reply },
+    ].map((line) => `${JSON.stringify(line)}\n`).join(""));
+    return { lock, path };
+  };
+  const a = make(1, "Alpha prompt", "Alpha reply."), b = make(2, "Beta prompt", "Beta reply.");
+  let currentLock = a.lock, lsofCalls = 0;
+  const typed: Input[] = [];
+  const rawIdle = readFileSync(new URL("../agents/agy/recordings/1.6.3-input-idle-46.ansi", import.meta.url), "utf8");
+  const realSpawn = Bun.spawn;
+  const spawnSpy = spyOn(Bun, "spawn").mockImplementation(((cmd: unknown, opts?: unknown) => {
+    if (Array.isArray(cmd) && cmd[0] === "/usr/sbin/lsof") {
+      lsofCalls++;
+      return { stdout: new Response(`p4242\nf3\nn${currentLock}\n`).body!, exited: Promise.resolve(0) } as unknown as ReturnType<typeof Bun.spawn>;
+    }
+    return realSpawn(cmd as Parameters<typeof Bun.spawn>[0], opts as Parameters<typeof Bun.spawn>[1]);
+  }) as typeof Bun.spawn);
+  Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
+  try {
+    const none = (): never => { throw new Error("Only looks"); };
+    const runtime: Runtime = {
+      kind: "herdr", read: none, open: none, change: none, watched: none, seen: none,
+      state: async () => ({ agent: "agy", status: "idle", background: false, mark: "1", since: 1 }),
+      screen: async () => rawIdle,
+      history: async () => "Alpha prompt\nAlpha reply.\n",
+      running: async () => ({ folder: "/shop", processes: [{ pid: 4242, argv: ["agy"] }], session: null }),
+      type: async (_, input) => { typed.push(input); },
+    };
+    const chats = new Chats(runtime), questions = new Questions(runtime, chats);
+    const talk = new Talk(runtime, questions, chats, new Receipts(null), new Turns());
+
+    const first = await chats.read("a");
+    expect(first).toMatchObject({ from: "record", entries: [{ type: "user", text: "Alpha prompt" }, { type: "text", text: "Alpha reply." }] });
+    expect(lsofCalls).toBe(1);
+
+    // Conversation switches within 5 s: drawn read still reuses cache, but sending asks anew and refuses
+    currentLock = b.lock;
+    expect((await chats.read("a")).conversation).toBe(first.conversation);
+    expect(lsofCalls).toBe(1);
+
+    const receipt = await talk.message("a", { request: "r1", conversation: first.conversation!, text: "Still in A?", files: [] });
+    expect(receipt).toMatchObject({ result: "refused", why: "conversation" });
+    expect(typed).toEqual([]);
+    expect(lsofCalls).toBe(2);
+    expect((await chats.read("a")).entries).toMatchObject([{ type: "user", text: "Beta prompt" }, { type: "text", text: "Beta reply." }]);
+  } finally {
+    spawnSpy.mockRestore();
+    if (platform) Object.defineProperty(process, "platform", platform);
     forgetPresenceCache();
     if (before === undefined) delete process.env["ANTIGRAVITY_APP_DATA_DIR"]; else process.env["ANTIGRAVITY_APP_DATA_DIR"] = before;
     rmSync(home, { recursive: true, force: true });

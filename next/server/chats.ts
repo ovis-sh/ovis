@@ -56,8 +56,8 @@ export class Chats {
 
   constructor(private readonly runtime: Runtime) {}
 
-  /** `said`: words of ours that stand in the pane's line for messages now. */
-  async find(pane: string, said = ""): Promise<Found> {
+  /** `said`: words of ours that stand in the pane's line for messages now. `fresh`: set aside cached lock answers before typing. */
+  async find(pane: string, said = "", fresh = false): Promise<Found> {
     const at = Date.now();
     const [state, running, terminal] = await Promise.all([this.runtime.state(pane), this.runtime.running(pane), this.runtime.history(pane, LINES)]);
     const agent = state && agentOf(state.agent), records = agent?.records;
@@ -71,7 +71,7 @@ export class Chats {
     // herdr says for seconds of an agent at work that it does not know what that does, and so it does of one at rest
     const { mark, status, background } = state, busy = (status === "working" && !background) || status === "blocked" || (status === "unknown" && last?.pid === pid && last?.busy === true);
     if (!beside && records.holds && records.own) {
-      const held = await records.own(running, []);
+      const held = await records.own(running, [], fresh);
       if (held !== undefined) {
         const record = held || undefined;
         if ((this.#known.get(pane)?.at ?? 0) <= at) this.#known.set(pane, { record, sure: record !== undefined, wants: undefined, pid, mark, busy, at });
@@ -79,7 +79,7 @@ export class Chats {
       }
     }
     const paths = [...new Set([...await records.of(running), ...known ? [known] : []])];
-    const told = async (): Promise<string | undefined> => beside ? undefined : await records.own?.(running, paths) || undefined;
+    const told = async (): Promise<string | undefined> => beside ? undefined : await records.own?.(running, paths, fresh) || undefined;
     const just = last !== undefined && at - last.at < CLOSE_MS;
     // what came last is not on the screen while somebody looks further up, and what came before a fork stands in two: it stays the one it was just now
     if (agent.isUp?.(terminal)) {

@@ -238,24 +238,37 @@ it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("names 
   }
 });
 
-it("reads macOS presence locks from lsof -Fn and keeps the answer for 5 seconds", async () => {
+it("reads macOS presence locks from lsof -Fn, shares in-flight calls, keeps answers for 5 seconds, and asks anew with fresh", async () => {
   forgetPresenceCache();
   try {
     const a = "/Users/me/.gemini/antigravity-cli/presence/00000000-0000-4000-8000-000000000001.lock";
     const b = "/Users/me/.gemini/antigravity-cli/presence/00000000-0000-4000-8000-000000000002.lock";
     let calls = 0, now = 1_000, current: string[] | null = ["/dev/null", a, a];
     const list = async () => { calls++; return current; };
-    expect(await darwinLocks(42, list, () => now)).toEqual([a]);
+    // Concurrent callers share one in-flight lsof call
+    let release!: (value: string[] | null) => void;
+    const slow = () => { calls++; return new Promise<string[] | null>((r) => { release = r; }); };
+    const [p1, p2] = [darwinLocks(42, false, slow, () => now), darwinLocks(42, false, slow, () => now)];
     expect(calls).toBe(1);
-    now = 5_999;
-    expect(await darwinLocks(42, list, () => now)).toEqual([a]);
+    release(["/dev/null", a, a]);
+    expect(await Promise.all([p1, p2])).toEqual([[a], [a]]);
+    // Within 5 s: drawn call reuses cached answer, fresh call asks anew
+    now = 3_000;
+    current = [b];
+    expect(await darwinLocks(42, false, list, () => now)).toEqual([a]);
     expect(calls).toBe(1);
-    now = 6_000;
-    current = [a, b];
-    expect(await darwinLocks(42, list, () => now)).toEqual([a, b]);
+    expect(await darwinLocks(42, true, list, () => now)).toEqual([b]);
     expect(calls).toBe(2);
-    now = 12_000;
+    // Cache is refreshed with the new answer for the next 5 s
+    now = 7_999;
+    current = [a, b];
+    expect(await darwinLocks(42, false, list, () => now)).toEqual([b]);
+    expect(calls).toBe(2);
+    now = 8_000;
+    expect(await darwinLocks(42, false, list, () => now)).toEqual([a, b]);
+    expect(calls).toBe(3);
+    now = 14_000;
     current = null;
-    expect(await darwinLocks(42, list, () => now)).toBeNull();
+    expect(await darwinLocks(42, false, list, () => now)).toBeNull();
   } finally { forgetPresenceCache(); }
 });
