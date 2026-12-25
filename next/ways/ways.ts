@@ -962,6 +962,29 @@ export const WAYS: Ways = {
     await see(page.getByRole("dialog", { name: "Image 2: door.svg" }));
   } },
 
+  "a picture somebody sends stays drawn in every frame as the record takes its message over": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const name = "0a1b2c3d-shot.svg", path = `/shop/.ovis/${name}`, picture = '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="300"/>', drawn = page.getByRole("log").locator("img");
+    let come = (): void => {};
+    pc.reading = new Promise((done) => { come = done; });
+    pc.files.set(path, picture);
+    await open();
+    await page.locator("input[type=file]").setInputFiles({ name, mimeType: "image/svg+xml", buffer: Buffer.from(picture) });
+    await write(page, "Look at this");
+    await until(() => pc.typed.length === 1);
+    const isWhole = (): Promise<boolean> => drawn.evaluate((image) => (image as unknown as { naturalWidth: number }).naturalWidth === 900);
+    await until(isWhole);
+    await page.evaluate(`window.blank = 0; (function look() { const image = document.querySelector("[role=log] img"); if (!image?.complete || image.naturalWidth !== 900) blank += 1; requestAnimationFrame(look); })()`);
+    pc.say("pay", { type: "user", id: "look", at: Date.now(), text: `Look at this\n${path}`, files: [] });
+    await see(page.getByRole("button", { name: "shot.svg", exact: true }));
+    await Bun.sleep(300);
+    deepEqual([await isWhole(), await page.evaluate("blank")], [true, 0]);
+    // large it is the PC's own, as for everybody else
+    come();
+    await drawn.tap();
+    await until(() => page.getByRole("dialog", { name: "shot.svg" }).locator("img").evaluate((image) => (image as unknown as { src: string; naturalWidth: number }).src.includes("/v1/files") && (image as unknown as { naturalWidth: number }).naturalWidth === 900));
+  } },
+
   "a command that opens a view of its own leads to the terminal, and back": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.opens.add("/config");

@@ -1,4 +1,5 @@
-import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import type { Attached } from "../outbox.ts";
 import { isHeic, photo } from "../photo.ts";
 import { address } from "../way.ts";
 import { BoxAddress } from "./linked.tsx";
@@ -28,17 +29,18 @@ function useSource(url: string, live: boolean): string | null | undefined {
   return address && !isHere(url) ? made?.url === url ? made.src : undefined : url;
 }
 
-/** One picture; a press shows it over the whole window. `children` stand there where it did not come or the browser cannot draw it, and `sign` upon it. */
-export function Shot({ url, label, look, room = "", sign, children }: { url: string; label: string; look: string; room?: string; sign?: ReactNode; children?: ReactNode }) {
-  const [at, setAt] = useState<Point | null>(null), [broken, setBroken] = useState(""), live = useContext(Live), src = useSource(url, live);
+/** One picture; a press shows it over the whole window. `children` stand there where it did not come or the browser cannot draw it, and `sign` upon it. `early` is the same one on this device, for the row that is there while it still stands in another: nobody waits for what they have. */
+export function Shot({ url, label, look, room = "", sign, early, children }: { url: string; label: string; look: string; room?: string; sign?: ReactNode; early?: string | undefined; children?: ReactNode }) {
+  const [at, setAt] = useState<Point | null>(null), [broken, setBroken] = useState(""), live = useContext(Live), there = useSource(url, live);
+  const [here, setHere] = useState(early), src = here ?? there;
   useEffect(() => { if (live) setBroken(""); }, [live]);
   if (broken === url || src === null) return <>{children}</>;
   return <>
     <button type="button" aria-label={label || more.picture} className={`${room} relative max-w-full min-w-11 cursor-zoom-in overflow-hidden rounded-md border border-hair-strong bg-raised align-top hover:border-line-strong`}
       onClick={({ clientX, clientY, currentTarget }) => { const { left, top, width, height } = currentTarget.getBoundingClientRect(); setAt(clientX ? { x: (clientX - left) / width, y: (clientY - top) / height } : { x: .5, y: 0 }); }}>
-      {src && <img loading="lazy" src={src} alt="" draggable={false} className={look} onError={() => setBroken(url)} />}{sign}
+      {src && <img loading={here ? "eager" : "lazy"} decoding={here ? "sync" : "auto"} src={src} alt="" draggable={false} className={look} onError={() => { if (here) setHere(undefined); else setBroken(url); }} />}{sign}
     </button>
-    {at && src && <Viewer src={src} name={label || more.picture} at={at} close={setAt} />}
+    {at && src && <Viewer src={there ?? src} name={label || more.picture} at={at} close={setAt} />}
   </>;
 }
 
@@ -48,27 +50,35 @@ export function Shots({ urls, names, paths }: { urls: readonly string[]; names?:
   const several = names !== undefined && urls.length > 1, address = useContext(BoxAddress), room = several ? "size-36" : "";
   return <>{urls.map((url, i) => {
     const label = !names ? more.pictureOf(i + 1, urls.length) : several ? `${t.image(i + 1)}: ${names[i]!}` : names[i]!, file = paths && address(paths[i]!, true);
-    return <Shot key={i} url={url} label={label} room={room} look={several ? "size-full object-cover" : "h-35.5 w-auto min-w-11 max-w-full object-cover object-top"}
+    return <Shot key={i} url={url} label={label} room={room} early={paths && [...lately].find(([, { path }]) => path === paths[i])?.[0]} look={several ? "size-full object-cover" : "h-35.5 w-auto min-w-11 max-w-full object-cover object-top"}
       sign={several && <b className="absolute bottom-1 left-1 rounded-sm bg-raised px-1.5 text-xs font-medium text-strong">{t.image(i + 1)}</b>}>
       <span className={`flex max-w-full items-end self-end ${room}`}>{file ? <a className={`${NAME} hover:text-strong hover:underline touch:py-3`} href={file} title={paths![i]}>{label}</a> : <span className={NAME}>{label}</span>}</span>
     </Shot>;
   })}</>;
 }
 
-/** Addresses of files that are still on this device, as long as they are shown. */
-function useUrls(files: readonly Blob[]): readonly string[] {
+/** The pictures that went from here a moment ago, by their addresses on this device. */
+const lately = new Map<string, Attached>(), LATELY_MS = 30_000;
+/** The pictures of a message that is on its way. */
+export function Leaving({ files }: { files: readonly Attached[] }) {
   const [urls, setUrls] = useState<readonly string[]>([]);
   useEffect(() => {
-    const made = files.map((file) => URL.createObjectURL(file));
+    const made = files.map((one) => { const url = URL.createObjectURL(one.file); lately.set(url, one); return url; });
     setUrls(made);
-    return () => made.forEach((url) => URL.revokeObjectURL(url));
+    return () => { setTimeout(() => { for (const url of made) { URL.revokeObjectURL(url); lately.delete(url); } }, LATELY_MS); };
   }, [files]);
-  return urls;
+  return <Shots urls={urls} names={files.map(({ name }) => name)} />;
 }
-/** The pictures of a message that is on its way. */
-export const Leaving = ({ files }: { files: readonly { name: string; file: Blob }[] }) => <Shots urls={useUrls(useMemo(() => files.map(({ file }) => file), [files]))} names={files.map(({ name }) => name)} />;
 /** One that waits in the box to be sent. */
-export const Thumb = ({ file }: { file: Blob }) => <img src={useUrls(useMemo(() => [file], [file]))[0]} alt="" className="-ml-1 size-8 flex-none rounded-sm object-cover" />;
+export function Thumb({ file }: { file: Blob }) {
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    const made = URL.createObjectURL(file);
+    setUrl(made);
+    return () => URL.revokeObjectURL(made);
+  }, [file]);
+  return <img src={url} alt="" className="-ml-1 size-8 flex-none rounded-sm object-cover" />;
+}
 /** Which photos in the box go as they are, since this browser cannot draw them. */
 export function Unchanged({ files }: { files: readonly File[] }) {
   const [names, setNames] = useState<readonly string[]>([]);
