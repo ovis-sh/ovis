@@ -1,37 +1,79 @@
 import { Database } from "bun:sqlite";
 import { readdir, stat } from "node:fs/promises";
-import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Records } from "../agent.ts";
+import type { Records, Running } from "../agent.ts";
+import { homedir } from "../homes.ts";
 import { type Json, jsonlRecords, type Named, planOf, type Told } from "../jsonl.ts";
+import { ownedLock } from "./presence.ts";
 
-const HOME = join(homedir(), ".gemini", "antigravity-cli");
-export const BRAIN = join(HOME, "brain");
+const homeDir = (): string => process.env["ANTIGRAVITY_APP_DATA_DIR"] || join(homedir(), ".gemini", "antigravity-cli");
+export const brain = (): string => join(homeDir(), "brain");
 /** The record of a conversation, in its folder there. */
 const LOG = join(".system_generated", "logs", "transcript_full.jsonl");
 
 /** How a side question begins: never the conversation of a pane, whatever words of one stand in it. */
 export const BESIDE = "<ovis-side-question/>";
-/** Whether it is one, by its path, once its first line is there. */
-const beside = new Map<string, boolean>();
-async function isBeside(path: string): Promise<boolean> {
-  const known = beside.get(path);
+
+async function firstLine(path: string): Promise<Json | null> {
+  try {
+    const decode = new TextDecoder();
+    let text = "";
+    for await (const chunk of Bun.file(path).stream()) {
+      text += decode.decode(chunk, { stream: true });
+      const end = text.indexOf("\n");
+      if (end >= 0) return JSON.parse(text.slice(0, end)) as Json;
+      if (text.length > 2_000_000) return null;
+    }
+    text += decode.decode();
+    return text.trim() ? JSON.parse(text) as Json : null;
+  } catch { return null; }
+}
+
+const ignored = new Map<string, boolean>();
+/** Whether a transcript is a side question or a helper's (first line SYSTEM_MESSAGE). */
+async function isIgnored(path: string): Promise<boolean> {
+  const known = ignored.get(path);
   if (known !== undefined) return known;
-  const head = await Bun.file(path).slice(0, 1_000).text().catch(() => ""), is = head.split(`"content":"<USER_REQUEST>\\n`)[1]?.startsWith(BESIDE) ?? false;
-  if (is || head.length > 500) beside.set(path, is);
+  const line = await firstLine(path);
+  if (!line) return false;
+  const words = String(line["content"] ?? "");
+  const is = (line["type"] === "SYSTEM_MESSAGE" && line["source"] === "SYSTEM") || words.startsWith(`<USER_REQUEST>\n${BESIDE}`) || words.startsWith(BESIDE);
+  ignored.set(path, is);
   return is;
 }
 
-/** The one herdr names, then the newest of all: in Antigravity's own list, which knows the folders, one stands only later. */
-const of: Records["of"] = async ({ session, folder, past }) => {
-  const here = past && inFolder(folder);
-  const found = await Promise.all((await readdir(BRAIN).catch(() => [])).filter((name) => !here || here.has(name)).map(async (name) => {
-    const path = join(BRAIN, name, LOG);
+/** Helper conversation IDs in Antigravity's summary database (all, or whether one `id` is a helper). */
+function helpersIn(home: string, id?: string): Set<string> {
+  try {
+    using list = new Database(join(home, "conversation_summaries.db"), { readonly: true });
+    const sql = `SELECT conversation_id AS id FROM conversation_summaries WHERE (parent_conversation_id != '' OR nesting_depth > 0)${id ? " AND conversation_id = ?" : ""}`;
+    const rows = id ? list.query<{ id: string }, [string]>(sql).all(id) : list.query<{ id: string }, []>(sql).all();
+    return new Set(rows.map(({ id }) => id));
+  } catch { return new Set(); }
+}
+
+/** The conversation this pane's process holds open: a path, "" for unwritten, undefined when unknown. */
+async function ownRecord(running: Running, _records?: readonly string[], fresh = false): Promise<string | undefined> {
+  const found = await ownedLock(running, homeDir(), fresh);
+  if (!found) return undefined;
+  if (helpersIn(found.root, found.session).size > 0) return undefined;
+  if (!found.exists) return "";
+  return await isIgnored(found.path) ? undefined : found.path;
+}
+
+/** The one this process holds or herdr names, then the newest of all: in Antigravity's own list, which knows the folders, one stands only later. */
+const of: Records["of"] = async ({ session, folder, past, processes }) => {
+  const home = homeDir(), dir = join(home, "brain");
+  const own = !past && processes.length > 0 ? await ownRecord({ folder, processes, session }) : undefined;
+  const here = past && inFolder(home, folder), helpers = helpersIn(home);
+  const found = await Promise.all((await readdir(dir).catch(() => [])).filter((name) => (!here || here.has(name)) && !helpers.has(name)).map(async (name) => {
+    const path = join(dir, name, LOG);
     return await stat(path).then(({ mtimeMs }) => ({ path, at: name === session ? Infinity : mtimeMs }), () => null);
   }));
-  const newest = found.flatMap((file) => file ?? []).sort((a, b) => b.at - a.at).slice(0, 60).map(({ path }) => path), aside = await Promise.all(newest.map(isBeside));
-  return newest.filter((_, i) => !aside[i]).slice(0, 40);
+  const newest = found.flatMap((file) => file ?? []).sort((a, b) => b.at - a.at).slice(0, 60).map(({ path }) => path), skip = await Promise.all(newest.map(isIgnored));
+  const list = newest.filter((_, i) => !skip[i]).slice(0, 40);
+  return typeof own === "string" && own ? [own, ...list.filter((path) => path !== own)] : list;
 };
 
 /** `file:` and each folder it works in, in the list's words. */
@@ -42,9 +84,9 @@ function foldersIn(uris: string | null): string[] {
 /** On Windows letters are the same in either case, and so are `/` and `\\`. */
 const same = (folder: string): string => process.platform === "win32" ? resolve(folder).toLowerCase() : folder;
 
-function inFolder(folder: string): Set<string> {
+function inFolder(home: string, folder: string): Set<string> {
   try {
-    using list = new Database(join(HOME, "conversation_summaries.db"), { readonly: true });
+    using list = new Database(join(home, "conversation_summaries.db"), { readonly: true });
     const rows = list.query<{ id: string; uris: string | null }, []>("SELECT conversation_id AS id, workspace_uris AS uris FROM conversation_summaries").all();
     return new Set(rows.filter(({ uris }) => foldersIn(uris).some((one) => same(one) === same(folder))).map(({ id }) => id));
   } catch { return new Set(); /* no such list yet */ }
@@ -52,8 +94,8 @@ function inFolder(folder: string): Set<string> {
 
 /** Its folder is only in Antigravity's own list, which it writes later than the conversation. */
 function about(record: string): Named | null {
-  const resume = basename(join(record, "../../.."));
-  using list = new Database(join(HOME, "conversation_summaries.db"), { readonly: true });
+  const resume = basename(join(record, "../../..")), home = join(record, "../../../../..");
+  using list = new Database(join(home, "conversation_summaries.db"), { readonly: true });
   const row = list.query<Json, [string]>("SELECT * FROM conversation_summaries WHERE conversation_id = ?").get(resume), [folder, ...others] = foldersIn(row?.["workspace_uris"] ?? null);
   // a helper's has a parent
   return folder === undefined || row!["parent_conversation_id"] || row!["nesting_depth"] ? null : { resume, folder, others, title: row!["title"] };
@@ -137,7 +179,7 @@ const kept = jsonlRecords({
   place: (line) => ({ id: String(line["step_index"]), parent: line["step_index"] > 0 ? String(line["step_index"] - 1) : null, prompt: line["type"] === "USER_INPUT" }),
 });
 export const records: Records = {
-  ...kept, anywhere: true,
+  ...kept, anywhere: true, holds: true, own: ownRecord,
   async helper(record, task) {
     // the conversations of everybody lie side by side, and a helper writes to who made it, as that one writes to the helper
     const isIts = (await kept.work!(record, true)).made.has(task), path = join(record, "../../../..", task, LOG);
