@@ -28,6 +28,8 @@ const useAside = later(() => import("./chat/aside.tsx")), useShots = later(() =>
 
 /** So much pasted text comes as a file, which `PASTED` tells from others: that can be put into the box after all. */
 const LONG_SIGNS = 1_500, LONG_LINES = 25;
+/** A second tap comes within this. */
+const TWICE_MS = 1_000;
 /** So near the limit the box says how much fits. */
 const FEW_LEFT = 200;
 
@@ -36,6 +38,9 @@ const leftIn = (chat: string): number => (["pending", "queue"] as const).flatMap
 
 /** Where a keyboard is at hand a pane is opened to write to it. */
 const typing = matchMedia("(pointer: fine) and (min-width: 769px)");
+
+/** The one button at the end of the row. */
+const ROUND = "grid size-8.5 flex-none place-items-center touch:size-11 [&>i]:grid [&>i]:size-8 [&>i]:place-items-center [&>i]:rounded-full [&>i]:bg-primary [&>i]:text-on-primary aria-disabled:[&>i]:opacity-70";
 
 type Command = Commands["commands"][number];
 
@@ -208,10 +213,14 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     }), asked ? 0 : 1_000);
     return () => clearTimeout(wait);
   }, [live, begunFor, asked?.question.id, card, draftKey]);
+  /** When something was sent, and when words came into the box that nobody typed there: the one button may have turned into the other one under a finger that comes down again. */
+  const sent = useRef(-Infinity), gave = useRef(-Infinity);
   const submit = (): void => {
     if (!isMeant()) return anew();
     const field = box.current!;
     if (composing.current) return composed(submit);
+    // whatever it was, a message or a command: with an empty box the way to stop comes in place of this one
+    sent.current = Date.now();
     if (asked) return reply(asked);
     const { files, to } = drafts.of(draftKey), many = files.length + coming.filter(({ failed }) => !failed).length;
     if (!field.value.trim() && many === 0 && carried.length === 0) return;
@@ -247,6 +256,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
       // a comment that was written since stays for the next message
       const { text, files } = drafts.of(draftKey), along = waiting(text).filter(({ id }) => first.some((one) => one.id === id));
       if (!text.trim() && files.length === 0 && along.length === 0) return;
+      sent.current = Date.now();
       say(text, files, along);
       drafts.put(draftKey, { text: "", files: [] });
     }));
@@ -255,7 +265,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     write("", []);
   };
   // what goes on in the background is no turn, and nothing here ends it
-  const working = pane.status === "working" && !pane.background, { suggestion } = pane;
+  const working = pane.status === "working" && !pane.background, { suggestion } = pane, stoppable = working && model.known && nothing;
   /** Asks beside the conversation what begins with `/btw`; Oh My Pi does so itself in its terminal. */
   const asking = useRef(false);
   const beside = (text: string, files: number): boolean => {
@@ -277,6 +287,11 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
   /** Ends what the agent does now. It is worth nothing later, so without a connection it only says so. */
   const [stopped, setStopped] = useState<string | null>(null), stopping = stopped === t.stopping, turn = useRef(0);
   useEffect(() => { turn.current += 1; setStopped(null); }, [working]);
+  // an agent that takes a while to begin on what was sent puts the way to stop under a finger that has grown impatient
+  const stood = useRef(false);
+  useLayoutEffect(() => { if (stood.current && !stoppable) gave.current = Date.now(); }, [given]);
+  useLayoutEffect(() => { stood.current = stoppable; });
+  useLayoutEffect(() => { if (working && Date.now() - sent.current < 5 * TWICE_MS) sent.current = Date.now(); }, [working]);
   const stop = async (): Promise<void> => {
     if (stopping) return;
     const of = turn.current;
@@ -286,14 +301,14 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     // one that gave nothing back leaves the words of the one before in the box
     stops.set(draftKey, answer.then((receipt) => receipt?.result === "delivered" && receipt.back ? request : before));
     const receipt = await answer, back = receipt?.result === "delivered" && receipt.back;
-    if (back) composed(() => returned(back));
+    if (back) composed(() => { gave.current = Date.now(); returned(back); });
     // it may come when what was to end is over, and another has begun
     if (turn.current === of) setStopped(!receipt ? t.notStopped : receipt.result === "delivered" ? null : t.stopUnclear);
   };
 
-  /** Where it goes away under somebody's keys, the box has them. Enter pressed once more was meant for it, and sends nothing. */
-  const stopButton = useCallback((stop: HTMLElement | null) => () => {
-    if (!stop?.matches(":focus-visible")) return;
+  /** Where the one button turns into the other under somebody's keys, the box has them. Enter pressed once more was meant for it, and sends nothing. */
+  const button = useCallback((one: HTMLElement | null) => () => {
+    if (!one?.matches(":focus-visible")) return;
     anew();
     box.current?.focus({ preventScroll: true });
   }, []);
@@ -406,7 +421,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
       {comments.length > 0 && passage && <div className="px-1 pb-2"><passage.Comments chat={draftKey} comments={comments} wait={carried.length === 0} /></div>}
       {trouble && <p className="px-3 pb-2 text-xs text-notice" role="alert">{trouble}</p>}
       {aside && <aside.Sides chat={draftKey} drafts={drafts} />}
-      <form className={`mb-4 ${attached > 0 ? "flex min-h-0 flex-col" : ""} rounded-2xl border ${dragged ? "border-accent [box-shadow:0_0_0_1px_var(--accent)]" : "border-line-strong"} bg-box shadow-card focus-within:border-accent focus-within:[box-shadow:var(--shadow-card),0_0_0_3px_var(--accent-soft)] ${asked ? "" : GLASS}`} onSubmit={(event) => { event.preventDefault(); submit(); }} onClick={(event) => { if (event.target === event.currentTarget) box.current!.focus(); }}>
+      <form className={`mb-4 ${attached > 0 ? "flex min-h-0 flex-col" : ""} rounded-2xl border ${dragged ? "border-accent [box-shadow:0_0_0_1px_var(--accent)]" : "border-line-strong"} bg-box shadow-card focus-within:border-accent focus-within:[box-shadow:var(--shadow-card),0_0_0_3px_var(--accent-soft)] ${asked ? "" : GLASS}`} onSubmit={(event) => { event.preventDefault(); if (Date.now() - gave.current >= TWICE_MS) submit(); }} onClick={(event) => { if (event.target === event.currentTarget) box.current!.focus(); }}>
         {attached > 0 && <ul ref={fileRow} className="flex max-h-[30vh] min-h-13 flex-wrap gap-1.5 overflow-y-auto px-3 pt-3 pb-1 [scrollbar-width:thin] touch:max-h-none touch:flex-none touch:flex-nowrap touch:overflow-x-auto touch:overscroll-x-contain touch:[scrollbar-width:none]">{draft.files.map((file, i) => <li key={i} className="flex max-w-full items-center gap-1.5 rounded-md bg-hover pl-2 text-xs touch:max-w-[75%] touch:flex-none touch:only:max-w-full">{!isPicture(file) ? <FileIcon size={14} className="flex-none text-dim" /> : shots ? <shots.Thumb file={file} /> : /* as wide as it will be */ <i className="-ml-1 size-8 flex-none" />}{numbers[i] && <b className="flex-none font-medium text-strong">{t.image(numbers[i])}</b>}<span className="truncate">{file.name}</span>
           {PASTED.test(file.name) && <button type="button" className="min-h-8 flex-none rounded-sm px-1 text-accent touch:min-h-10" aria-label={`${t.asText}: ${file.name}`} onClick={() => void unfold(file)}>{t.asText}</button>}
           <button type="button" className="grid size-8 flex-none place-items-center text-dim touch:size-10" aria-label={t.removeFile(file.name)} onClick={() => write(box.current!.value, draft.files.filter((other) => other !== file))}><X size={14} /></button></li>)}
@@ -421,16 +436,15 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
         <div className="@container flex flex-none items-center gap-2 px-2.5 pt-1.5 pb-2 touch:gap-1 touch:px-1 touch:pt-1.5">
           <button type="button" {...use("composer_attach")} className="grid size-8.5 flex-none place-items-center rounded-full text-dim hover:bg-hover touch:size-11" aria-label={t.attach} disabled={asked !== undefined} onClick={() => picker.current!.click()}><Plus size={18} /></button>
           <input ref={picker} type="file" multiple hidden onChange={(event) => { attach(event.target.files ?? []); event.target.value = ""; }} />
-          <ModelPill control={model} pane={pane}>
-            {/* these words have the free room, so that nothing moves for them. A narrow box has no place for the chip beside those of the message */}
-            <span className="min-w-0 truncate text-xs text-dim empty:sr-only" role="status">{left > FEW_LEFT ? null : left > 0 ? t.signsLeft(left) : t.noneLeft(MOST)}</span>
-            <span className="sr-only text-xs text-dim @min-[28rem]:not-empty:not-sr-only @min-[28rem]:not-empty:whitespace-nowrap" role="status">{stopping && stopped}</span>
-            {going && pane.agent && <span className={left > FEW_LEFT ? "contents" : "hidden @min-[28rem]:contents"}><going.Going address={address} pane={pane} seen={seen} live={live} /></span>}
-          </ModelPill>
-          {/* the way to stop has its place also while there is nothing to stop, so that nothing moves. What somebody writes need not go before the agent can be stopped */}
-          {!working || !model.known ? <i className="size-8.5 flex-none touch:size-11" /> : <button ref={stopButton} type="button" {...shows("composer_stop")} className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.stop} aria-disabled={stopping} onMouseDown={(event) => event.preventDefault()} onClick={() => void stop()}><i className="grid size-8 place-items-center rounded-full bg-pill text-strong group-hover:bg-hover group-aria-disabled:opacity-70">{stopping ? <LoaderCircle size={16} className="animate-spin" /> : <Square size={14} fill="currentColor" />}</i></button>}
-          {/* it is there with nothing to send too: a finger's second tap would else go to what stands next to it */}
-          <button type="submit" className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.send} aria-disabled={nothing} onMouseDown={(event) => event.preventDefault()}><i className="grid size-8 place-items-center rounded-full bg-primary text-on-primary group-aria-disabled:opacity-70"><ArrowUp size={16} /></i></button>
+          {/* a narrow box has no place for it beside the words of the message */}
+          {going && pane.agent && <span className={left > FEW_LEFT ? "contents" : "hidden @min-[28rem]:contents"}><going.Going address={address} pane={pane} seen={seen} live={live} /></span>}
+          <span className="min-w-0 truncate text-xs text-dim empty:sr-only" role="status">{left > FEW_LEFT ? null : left > 0 ? t.signsLeft(left) : t.noneLeft(MOST)}</span>
+          {/* the free room, which is all these words may have, so that nothing moves for them */}
+          <span className="min-w-0 flex-1 truncate text-right text-xs text-dim"><span className="@max-[32rem]:sr-only" role="status">{stopping && stopped}</span></span>
+          <ModelPill control={model} pane={pane} />
+          {/* one of the two, as in today's box: with something written Escape still stops */}
+          {stoppable ? <button key="stop" ref={button} type="button" {...shows("composer_stop")} className={ROUND} aria-label={t.stop} title={t.stop} aria-disabled={stopping} onMouseDown={(event) => event.preventDefault()} onClick={() => { if (Date.now() - sent.current >= TWICE_MS) void stop(); }}><i>{stopping ? <LoaderCircle size={16} className="animate-spin" /> : <Square size={16} />}</i></button>
+            : <button key="send" ref={button} type="submit" className={ROUND} aria-label={t.send} title={t.send} aria-disabled={nothing} onMouseDown={(event) => event.preventDefault()}><i><ArrowUp size={16} /></i></button>}
         </div>
       </form>
     </div>
