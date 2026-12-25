@@ -1,12 +1,13 @@
 import "./old.ts";
 import { type ComponentType, type ReactNode, StrictMode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
-import { alertsNow, alertTrouble, stayOn, tellHere, TURNED } from "./alerts.ts";
+import { alertsNow, alertTrouble, stayOn, TURNED } from "./alerts.ts";
 import { Beside } from "./beside.tsx";
 import { askAhead } from "./chat/ahead.ts";
 import { Drafts } from "./drafts.ts";
 import { cameAlone, go, isLeaving, led, onNavigate, removed } from "./go.ts";
 import { Broke, Held, useBroken } from "./held.tsx";
+import { arrive, tellHere } from "./here.ts";
 import { keptUnder } from "./kept.ts";
 import { useKey } from "./keys.ts";
 import { later } from "./later.ts";
@@ -207,11 +208,12 @@ async function start(): Promise<void> {
   // an iPad, which may have an app in a window
   if ("ongesturestart" in window && navigator.maxTouchPoints > 1) import("./window-buttons.ts").catch(() => {});
   // somebody tapped an alert, which may be while this still starts
-  navigator.serviceWorker?.addEventListener("message", ({ data }: MessageEvent<{ open?: string }>) => { if (data.open?.startsWith(`${HOME}/`)) go(data.open); });
+  navigator.serviceWorker?.addEventListener("message", ({ data }: MessageEvent<{ open?: string }>) => { if (data.open?.startsWith(`${HOME}/`)) { arrive(); go(data.open); } });
   // and a phone app that shows this page says it so, as it does to today's. Whoever hands in the way hears it themselves
   if (SERVED) window.addEventListener("ovis-select-pane", (event) => {
     const { pane_id: pane, machine_id: pc } = (event as MessageEvent<{ pane_id: string; machine_id?: string }>).data;
     event.preventDefault();
+    arrive();
     go(`${HOME}${pc && pc !== "local" ? `/pc/${encodeURIComponent(pc)}` : ""}/pane/${encodeURIComponent(pane)}`);
   });
   const [before, outbox, drafts, read] = await Promise.all([keptUnder<PcKept>("pc:"), Outbox.open(), Drafts.open(), ReadMarks.open(), learned, Promise.race([themed, new Promise((resolve) => { setTimeout(resolve, 500); })])]);

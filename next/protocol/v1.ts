@@ -186,6 +186,8 @@ export const Question = z.object({
   write: z.boolean(),
   /** The agent asks it in words of its own, its `text` is Markdown, and no answer allows it anything. `about` is then a word on it, as which of how many it is. */
   prose: z.optional(z.literal(true)),
+  /** Its program waits no longer than this, and then denies it by itself. */
+  ends: z.optional(time),
   /** The key that leads back to the question before this one, where there is one now. */
   back: z.optional(z.string()),
   /** What it is answered with already, as its program shows that: somebody has come back to it. `text` is only there while nobody can be writing it in the terminal. */

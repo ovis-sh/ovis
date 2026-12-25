@@ -109,32 +109,3 @@ export const turnOff = (): Promise<void> => inTurn(async () => {
 export const turnOnAnew = (): Promise<boolean> => { remember(FAILED, "failed"); return inTurn(async () => { await leave(); return subscribe(); }); };
 
 const text = (key: ArrayBuffer | null): string => btoa(String.fromCharCode(...new Uint8Array(key ?? new ArrayBuffer(0)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-
-/** So long after the last touch or key somebody still counts as here, as in the old client; the PC is told again so often. */
-const USED_MS = 2 * 60_000, HERE_MS = 30_000;
-/** Tells the PC while somebody uses this page: alerts wait meanwhile, on every device. */
-export function tellHere(): void {
-  let used = Date.now(), told = -Infinity, timer: ReturnType<typeof setTimeout> | undefined;
-  const tell = (): void => {
-    timer = undefined;
-    if (document.hidden || !document.hasFocus() || Date.now() - used > USED_MS) return;
-    const wait = told + HERE_MS - Date.now();
-    if (wait <= 0) {
-      told = Date.now();
-      void fetch("/v1/here", { method: "POST" }).catch(() => {});
-    }
-    timer = setTimeout(tell, wait > 0 ? wait : HERE_MS);
-  };
-  const use = (event: Event): void => {
-    // a page that moves under a pointer that lies still says so too
-    if (event instanceof PointerEvent && event.type === "pointermove" && !event.movementX && !event.movementY) return;
-    used = Date.now();
-    if (timer === undefined) tell();
-  };
-  // who comes back within the time is here still, before any touch
-  const back = (): void => { if (timer === undefined) tell(); };
-  window.addEventListener("focus", back);
-  document.addEventListener("visibilitychange", back);
-  for (const kind of ["keydown", "pointerdown", "pointermove", "wheel"]) window.addEventListener(kind, use, { capture: true, passive: true });
-  tell();
-}

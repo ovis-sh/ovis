@@ -175,11 +175,11 @@ export const WAYS: Ways = {
   "a command that waits for a yes stands first on its card and alone in the row of the answer, with all else that was said under it": { async walk({ page, pc, open }) {
     // what for is the agent's word, and may have the command in it, as the program's rule may
     const command = "cat > notes.txt <<EOF\nFirst part\n\nSecond part\nEOF", what = `Write notes\n\n${command}\n\nIt was checked`, why = `Rule Bash(${command}:*) says to ask.`;
-    pc.put({ ...push(), text: "Do you want to proceed?", about: `${what}\n\n${command}\n\n${why}`, command });
+    pc.put({ ...push(), text: "Do you want to proceed?", about: `${what}\n\n${command}\n\n${why}`, command, ends: new Date().setHours(23, 58) });
     pc.onAnswer = () => {};
     await open();
     await see(page.locator(".card pre"));
-    deepEqual([await page.locator(".card pre").innerText(), await page.locator(".card pre ~ p:not([role])").allInnerTexts()], [command, [why, what]]);
+    deepEqual([await page.locator(".card pre").innerText(), await page.locator(".card pre ~ p:not([role])").allInnerTexts()], [command, [why, what, "Without an answer it is denied at 11:58 PM."]]);
     await tap(option(page, 1));
     await until(() => pc.typed.length === 1);
     pc.gone("question:q1");
@@ -3893,20 +3893,61 @@ export const WAYS: Ways = {
     pc.cut();
     await open("/next/pane/export");
     await see(page.getByText("내보내기 버튼"));
+    await page.keyboard.press("Shift");
     await Bun.sleep(500);
     pc.off = false;
     await until(() => status() === "idle");
     // a word that was lost is said again, though nothing else happens there
     pc.loseNext = 1;
     pc.change("export", { status: "done", since: Date.now() });
-    await until(() => status() === "idle");
+    await until(async () => { await page.keyboard.press("Shift"); return status() === "idle"; });
     equal(pc.loseNext, 0);
     // one that never arrives is not said with every word of the PC
     pc.loseNext = Infinity;
     pc.looked = 0;
     pc.change("export", { status: "done", since: Date.now() });
+    await until(async () => { await page.keyboard.press("Shift"); return pc.looked === 1; });
     for (let i = 0; i < 20; i++) { await Bun.sleep(100); pc.change("retry", { said: `Step ${i}` }); }
     equal(pc.looked, 1);
+  } },
+
+  "what finishes in a pane that merely stands open is read only once somebody is there": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    const status = (): string => (pc.entities.get("pane:export") as { status: string }).status, row = rowOf(page.locator(".agents"), "내보내기 버튼");
+    // a page that loads by itself, as after an update, is nobody
+    await open("/next/pane/export");
+    await see(row.getByRole("img", { name: "Done" }));
+    await Bun.sleep(1_000);
+    equal(pc.looked, 0);
+    await page.mouse.move(600, 300);
+    await page.mouse.move(610, 310);
+    await until(() => status() === "idle");
+    // who came a while ago may have gone: only what they do after it finished says that they saw it
+    await page.evaluate("{ const now = Date.now; Date.now = () => now() + 15_000; }");
+    pc.change("export", { status: "working", since: Date.now() });
+    await gone(row.getByRole("img", { name: "Done" }));
+    pc.change("export", { status: "done", since: Date.now() });
+    await see(row.getByRole("img", { name: "Done" }));
+    await Bun.sleep(1_000);
+    equal(status(), "done");
+    await page.keyboard.press("Shift");
+    await until(() => status() === "idle");
+    await gone(row.getByRole("img", { name: "Done" }));
+    // and who comes to one that has finished sees it at once
+    await rowOf(page.locator(".agents"), "결제 중복 막기").click();
+    pc.change("export", { status: "done", since: Date.now() });
+    await see(row.getByRole("img", { name: "Done" }));
+    equal(status(), "done");
+    await row.click();
+    await until(() => status() === "idle");
+    // also where a phone that was asleep hears of it a moment later
+    await rowOf(page.locator(".agents"), "결제 중복 막기").click();
+    pc.change("export", { status: "working", since: Date.now() });
+    await gone(row.getByRole("img", { name: "Done" }));
+    await row.click();
+    await see(page.locator("main > header").getByText("내보내기 버튼").first());
+    await Bun.sleep(500);
+    pc.change("export", { status: "done", since: Date.now() });
+    await until(() => status() === "idle");
   } },
 
   "a light page is light from its first picture on": { async walk({ page, open }) {
