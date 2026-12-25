@@ -2,21 +2,27 @@
 const OPEN_MS = 5_000;
 /** So long a request takes the place of one that did not open, and then half as long again each time, to an hour. */
 const FIRST_MS = 6_000, MOST_MS = 3_600_000;
-/** Whether this page asked for one before, and how long the next request takes the place of one. */
-let again = false, stands = FIRST_MS;
+/** Whether this page asked for one before, whether the last one opened, and how long the next request takes the place of one. */
+let again = false, opened = false, stands = FIRST_MS;
+/** For so long after somebody came back to the page their PC is taken to be there, if it was. */
+const BACK_MS = 1_000;
+let back = -BACK_MS;
+globalThis.document?.addEventListener("visibilitychange", () => { back = performance.now(); });
 
 /**
  * What a PC tells without an end, over a WebSocket, and as the answer to a request would have it. null where none opens:
- * a request then says why, or brings the same. `isThere` fails where the PC is off, and is asked before each but the first,
- * right after the page came from there: a browser holds WebSockets back for seconds after some that failed, Firefox for
- * most of a minute after those of ten windows, also once the PC is there again.
+ * a request then says why, or brings the same. `isThere` fails where the PC is off. It is asked before each but the first,
+ * right after the page came from there, and the one for somebody who comes back, who would wait for that: a browser holds
+ * WebSockets back for seconds after some that failed, Firefox for most of a minute after those of ten windows, also once
+ * the PC is there again.
  */
 export async function overSocket(open: () => WebSocket, isThere: () => Promise<unknown>, signal: AbortSignal): Promise<Response | null> {
-  if (again) await isThere();
+  if (again && !(opened && performance.now() - back < BACK_MS)) await isThere();
   again = true;
+  opened = false;
   // an old Safari throws where the page's rules name no WebSocket
   const answer = await answered(open, signal).catch(() => null);
-  if (answer) stands = FIRST_MS;
+  if (answer) { opened = true; stands = FIRST_MS; }
   return answer;
 }
 
@@ -28,8 +34,8 @@ export function inItsPlace(left: AbortSignal): AbortSignal {
   const over = new AbortController(), end = (): void => over.abort();
   if (left.aborted) end();
   left.addEventListener("abort", end);
-  setTimeout(end, stands);
-  stands = Math.min(1.5 * stands, MOST_MS);
+  // one that was refused at once says nothing of how long the next may stand
+  setTimeout(() => { if (left.aborted) return; stands = Math.min(1.5 * stands, MOST_MS); end(); }, stands);
   return over.signal;
 }
 
