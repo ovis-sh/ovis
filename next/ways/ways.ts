@@ -10554,7 +10554,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next/pane/pay");
     const head = page.locator(".pane > header"), more = head.getByRole("button", { name: "More", exact: true });
     await see(more);
-    // Changed files is out of the head, and stands first in More with its count; list open leaves out switch, Search and New tab here
+    // Changed files is out of the head, and stands first in More with its count; list open leaves out switch and Search, while New tab with agent stays
     equal(await head.getByRole("link", { name: /^Changed files/ }).count(), 0);
     await more.click();
     const changed = page.getByRole("menuitem", { name: "Changed files 3", exact: true });
@@ -10562,6 +10562,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal((await page.getByRole("menuitem").first().textContent())?.trim(), "Changed files 3");
     await see(page.getByRole("menuitem", { name: /^Search conversation/ }));
     await see(page.getByRole("menuitem", { name: /^To my message above/ }));
+    await see(page.getByRole("menuitem", { name: "New tab with agent…", exact: true }));
     for (const goneItem of [/^Switch to /, /^Search (?!conversation)/, /^New tab here$/]) equal(await page.getByRole("menuitem", { name: goneItem }).count(), 0);
     // pressing it opens the changes box beside the pane, which closes with its own Close button
     await changed.click();
@@ -10600,12 +10601,20 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     for (const goneItem of [/^Switch to /, /^New tab here$/]) equal(await page.getByRole("menuitem", { name: goneItem }).count(), 0);
     await searchRow.click();
     await see(search(page));
-    // a custom shortcut for New tab stands in the + button's hint while its accessible name stays plain
+    // a custom shortcut for New tab stands in the + button's hint while its accessible name stays plain, and does not appear beside New tab with agent
     await page.evaluate(() => localStorage.setItem("ovis:settings", JSON.stringify({ shortcutOverrides: { "new-tab": "y" } })));
     await page.reload();
     await see(plus);
     equal(await plus.getAttribute("aria-label"), "New tab");
     equal(await plus.getAttribute("title"), "New tab Ctrl+Shift+Y");
+    await more.click();
+    const agentTab = page.getByRole("menuitem", { name: "New tab with agent…", exact: true });
+    await see(agentTab);
+    equal((await agentTab.textContent())?.trim(), "New tab with agent…");
+    await agentTab.click();
+    await see(page.getByRole("heading", { name: "New tab in checkout-api" }));
+    await page.goBack();
+    await see(more);
     // nothing changed: Changed files leaves More as well
     const had = pc.changes!;
     pc.changes = { ...had, files: [] };
@@ -10614,17 +10623,17 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByRole("menuitem", { name: "Copy link" }));
     equal(await page.getByRole("menuitem", { name: /^Changed files/ }).count(), 0);
     await page.keyboard.press("Escape");
-    // watch-only has neither + nor New tab here nor Changed files
+    // watch-only has neither + nor New tab with agent nor Changed files
     pc.changes = had;
     pc.watch = true;
     pc.cut();
     await gone(plus);
     await more.click();
     await see(page.getByRole("menuitem", { name: "Copy link" }));
-    for (const goneItem of [/^New tab here$/, /^Changed files/]) equal(await page.getByRole("menuitem", { name: goneItem }).count(), 0);
+    for (const goneItem of [/^New tab with agent…$/, /^New tab here$/, /^Changed files/]) equal(await page.getByRole("menuitem", { name: goneItem }).count(), 0);
   } },
 
-  "on a phone More leaves out New tab here while the tab bar shows plus, puts changed files first with its count, and keeps rows without a button": { async walk({ page, pc, open }) {
+  "on a phone More shows New tab with agent and changed files first with its count, and keeps rows without a button": { async walk({ page, pc, open }) {
     pc.gone("question:q1", "tab:export-tab", "tab:retry-tab");
     pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay"], tabs: ["pay-tab"] });
     await open("/next/pane/pay");
@@ -10637,20 +10646,38 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // one Changed files row, first in the sheet, with its count
     equal((await sheet.getByRole("button").first().textContent())?.trim(), "Changed files 3");
     equal(await sheet.getByText(/^Changed files/).count(), 1);
-    for (const kept of ["Search conversation", "To my message above", "Files", "Web page", "Copy link", "Close workspace"]) await see(sheet.getByText(kept, { exact: true }));
+    for (const kept of ["Search conversation", "To my message above", "Files", "Web page", "New tab with agent…", "Copy link", "Close workspace"]) await see(sheet.getByText(kept, { exact: true }));
     equal(await sheet.getByText("New tab here", { exact: true }).count(), 0);
-    // tapping it opens the changes screen, whose Back button returns to the pane
+    // tapping Changed files opens the changes screen, whose Back button returns to the pane
     await tap(sheet.getByRole("button", { name: "Changed files 3", exact: true }));
     await see(page.getByRole("heading", { name: "Changed files 3" }));
     await tap(page.getByRole("link", { name: "Back", exact: true }));
     await see(page.getByRole("button", { name: "More", exact: true }));
-    // nothing changed: the row is gone on a phone too
-    pc.changes = { ...pc.changes!, files: [] };
+    // tapping New tab with agent opens the new-tab screen for this workspace
+    await tap(page.getByRole("button", { name: "More", exact: true }));
+    await see(sheet);
+    await tap(sheet.getByRole("button", { name: "New tab with agent…", exact: true }));
+    await see(page.getByRole("heading", { name: "New tab in checkout-api" }));
+    await page.goBack();
+    await see(page.getByRole("button", { name: "More", exact: true }));
+    // nothing changed: Changed files is gone on a phone too
+    const had = pc.changes!;
+    pc.changes = { ...had, files: [] };
     await page.reload();
     await tap(page.getByRole("button", { name: "More", exact: true }));
     await see(sheet);
     await see(sheet.getByText("Files", { exact: true }));
     equal(await sheet.getByText(/^Changed files/).count(), 0);
+    await tap(sheet.getByRole("button", { name: "Cancel", exact: true }));
+    await gone(sheet);
+    // watch-only hides New tab with agent on a phone as well
+    pc.changes = had;
+    pc.watch = true;
+    pc.cut();
+    await tap(page.getByRole("button", { name: "More", exact: true }));
+    await see(sheet);
+    await see(sheet.getByText("Copy link", { exact: true }));
+    for (const goneItem of ["New tab with agent…", "Changed files 3"]) equal(await sheet.getByText(goneItem, { exact: true }).count(), 0);
   } },
 
   "the keys of today's Ovis lead to the next tab and pane, turn a page, fold the list, and go to the message box, to new work and to the settings": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
