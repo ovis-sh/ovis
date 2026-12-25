@@ -427,7 +427,7 @@ export const Entry = z.discriminatedUnion("type", [
    *   stop     the person ended the turn
    * `limit`: what the account may use up is used up, until it `opens` again; null where nothing says when.
    */
-  z.object({ type: z.literal("note"), id, at: z.nullable(time), text: z.string(), failed: z.optional(z.literal(true)), of: z.optional(word(["session", "task", "summary", "output", "stop"], undefined)), title: z.optional(z.string()), ended: z.optional(word(["failed", "cancelled"], undefined)), limit: z.optional(z.object({ opens: z.nullable(time) })) }),
+  z.object({ type: z.literal("note"), id, at: z.nullable(time), text: z.string(), failed: z.optional(z.literal(true)), of: z.optional(word(["session", "task", "summary", "output", "stop"], undefined)), title: z.optional(z.string()), ended: z.optional(word(["failed", "cancelled"], "failed")), limit: z.optional(z.object({ opens: z.nullable(time) })) }),
 ]);
 export type Entry = z.infer<typeof Entry>;
 /** The entries of a chat. One this version does not know stands there as a note, with its text where it has one. */

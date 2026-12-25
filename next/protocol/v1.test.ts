@@ -33,6 +33,8 @@ it("keeps the place of an entry of a newer PC in the chat, with its words", () =
   const said = { type: "text", id: "a", at: 1, text: "Done" } as const;
   expect(entriesIn([said, { type: "drawing", id: "b", at: 2, text: "A till" }, { type: "sound", id: "c", seconds: 3 }, { type: "note", id: "d", at: 4, text: "It rains", of: "weather" }, { type: "nothing" }]))
     .toEqual([said, { type: "note", id: "b", at: 2, text: "A till" }, { type: "note", id: "c", at: null, text: "" }, { type: "note", id: "d", at: 4, text: "It rains" }]);
+  // that it did not end well is known, in whatever way
+  expect(entriesIn([{ type: "note", id: "e", at: 5, text: "", of: "task", ended: "abandoned" }])).toEqual([{ type: "note", id: "e", at: 5, text: "", of: "task", ended: "failed" }]);
   const clear = { name: "clear", about: "Empties it" };
   expect(Commands.parse({ commands: [clear, { ...clear, sign: "@" }] })).toEqual({ commands: [clear] });
   expect(Event.parse({ type: "away", pc: "far", why: "on holiday" })).toEqual({ type: "away", pc: "far", why: "off" });
