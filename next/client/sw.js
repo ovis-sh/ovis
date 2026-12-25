@@ -5,19 +5,25 @@
  * It opens the page while its PC is off or far: keeps the newest one and its own files, and nothing of /v1.
  */
 const PAGE = "/next/", OURS = /^\/next(?:\/|$)/;
-/** So long the PC may take before the kept page is shown instead, and that one until it says that it stands. */
-const PATIENCE_MS = 1_500, WORD_MS = 20_000;
+/** So long the PC may take before the kept page is shown instead. Longer where that is not all here yet: what it lacks may be gone from a PC that is only slow. */
+const PATIENCE_MS = 1_500, HALF_MS = 10_000;
+/** So long a kept page may take to say that it stands. */
+const WORD_MS = 20_000;
 const cache = caches.open("ovis-next"), pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 /** Under this name it has what the PC was told of this device for its alerts (next/client/alerts.ts). */
 const DEVICE = "/v1/alerts";
 
 self.addEventListener("install", () => { self.skipWaiting(); });
 self.addEventListener("activate", (event) => { event.waitUntil(self.clients.claim()); });
-/** What the PC said when a page was opened last. The first one came past this. */
-let opened;
-const keepOpened = () => { const said = opened ?? fetch(PAGE); opened = undefined; return said.then(keep).catch(() => {}); };
-// a page says so once it stands, and is kept then: that takes the line from nothing that somebody waits for
-self.addEventListener("message", (event) => { if (event.data?.keep === PAGE) event.waitUntil(keepOpened()); });
+/** What the PC said when a page was opened last, and how many pages have said that they stand. */
+let opened, standing = 0;
+// a page says so once it stands, and is kept then: that takes the line from nothing that somebody waits for. The first one came past this
+self.addEventListener("message", (event) => {
+  if (event.data?.keep !== PAGE) return;
+  standing += 1;
+  event.waitUntil((opened ?? fetch(PAGE)).then(keep).catch(() => {}));
+  opened = undefined;
+});
 
 self.addEventListener("fetch", (event) => {
   const { request } = event, { origin, pathname } = new URL(request.url);
@@ -28,15 +34,15 @@ self.addEventListener("fetch", (event) => {
 });
 
 async function page(event) {
-  const kept = await (await cache).match(PAGE), fresh = fetch(event.request), said = opened = fresh.then((answer) => answer.clone());
+  const kept = await (await cache).match(PAGE), fresh = fetch(event.request), said = opened = fresh.then((answer) => answer.clone()), before = standing;
   said.catch(() => {});
   if (!kept) return fresh;
   // what stands between here and the PC says 502 and the like when the PC is off
-  const orKept = fresh.then((answer) => answer.status >= 500 ? kept : answer, () => kept);
-  // one that is not all here yet is for a PC that is off, not for a slow one: what it lacks may be gone from there since
-  const given = await Promise.race([orKept, pause(PATIENCE_MS).then(async () => (await kept.clone().text()).endsWith(" ") ? orKept : kept)]);
-  // one that breaks at its start never says that it stands, and would come again each time: what the PC has now takes its place all the same
-  if (given === kept) event.waitUntil(pause(WORD_MS).then(() => opened === said && keepOpened()));
+  const orKept = fresh.then((answer) => answer.status >= 500 ? kept : answer, () => kept), late = kept.clone().text().then((html) => pause(html.endsWith(" ") ? HALF_MS : PATIENCE_MS));
+  const given = await Promise.race([orKept, late.then(() => kept)]);
+  // one that breaks at its start never says that it stands, and would come again each time: what the PC has now takes its place all the same.
+  // Each opening counts by itself: a phone ends this soon after its page, and an empty one is closed and opened again
+  if (given === kept) event.waitUntil(pause(WORD_MS).then(() => before === standing && said.then(keep)).catch(() => {}));
   return given;
 }
 
@@ -72,7 +78,8 @@ async function keepPage(answer) {
   // two at a time, for whoever opens something meanwhile needs the line too
   const take = (paths) => { const rest = paths.values(); return Promise.all([1, 2].map(async () => { for (const path of rest) if (!await all.match(path)) await bring(path); })); };
   const bring = async (path) => {
-    const file = await fetch(path).catch(() => null);
+    // all of it: one can be cut on its way, too
+    const file = await fetch(path).then(async (answer) => new Response(await answer.blob(), answer)).catch(() => null);
     if (file && file.status < 500) return isFile(file) && all.put(path, file);
     // one that alone is not to be had takes no other with it. Where the PC has gone in the middle of it, the next visit goes on from there
     if (!(await fetch(PAGE)).ok) throw new Error(path);

@@ -7,11 +7,11 @@ interface Shown { title: string; body: string; tag: string; silent: boolean; act
 type Handler = (event: object) => void;
 
 /** The worker in a browser that shows what it is told, as Chrome does: one alert for each tag, which a handle from before closes too. */
-let shown: Shown[], handlers: Record<string, Handler>, pages: { url: string; visibilityState: string; focused: boolean; heard: unknown[]; postMessage(said: unknown): void; focus(): Promise<void> }[], opened: string[], asked: { path: string; body: Record<string, unknown> }[], answer: () => Response | Promise<Response>, told: object | null, turn: Promise<unknown>, keeping: Promise<unknown>, kept: string[], files: Map<string, Response>;
+let shown: Shown[], handlers: Record<string, Handler>, pages: { url: string; visibilityState: string; focused: boolean; heard: unknown[]; postMessage(said: unknown): void; focus(): Promise<void> }[], opened: string[], asked: { path: string; body: Record<string, unknown> }[], answer: () => Response | Promise<Response>, told: object | null, turn: Promise<unknown>, keeping: Promise<unknown>, kept: string[], files: Map<string, Response>, speed: number;
 const source = await Bun.file(join(import.meta.dir, "sw.js")).text();
 
 beforeEach(() => {
-  [shown, handlers, pages, opened, asked, told, turn, keeping, kept, files, answer] = [[], {}, [], [], [], null, Promise.resolve(), Promise.resolve(), [], new Map(), () => Response.json({ request: "r", result: "delivered" })];
+  [shown, handlers, pages, opened, asked, told, turn, keeping, kept, files, speed, answer] = [[], {}, [], [], [], null, Promise.resolve(), Promise.resolve(), [], new Map(), Infinity, () => Response.json({ request: "r", result: "delivered" })];
   const standing = (): Shown[] => shown.filter(({ closed }) => !closed);
   const self = {
     addEventListener: (name: string, handler: Handler) => { handlers[name] = handler; },
@@ -33,7 +33,7 @@ beforeEach(() => {
     keys: async () => [...files.keys()].map((path) => ({ url: `https://pc${path}` })),
     delete: async (url: string) => files.delete(at(url)),
   };
-  runInNewContext(source, { self, URL, Response, crypto, AbortController, clearTimeout, navigator: { locks: { request: async (_: string, work: () => Promise<unknown>) => turn = turn.then(work) } }, caches: { open: async () => cache }, location: { origin: "https://pc" }, fetch: ask, setTimeout: (go: () => void) => setTimeout(go, 0) });
+  runInNewContext(source, { self, URL, Response, crypto, AbortController, clearTimeout, navigator: { locks: { request: async (_: string, work: () => Promise<unknown>) => turn = turn.then(work) } }, caches: { open: async () => cache }, location: { origin: "https://pc" }, fetch: ask, setTimeout: (go: () => void, ms: number) => setTimeout(go, ms / speed) });
 });
 
 const happen = async (name: string, event: object): Promise<void> => { let done: unknown; handlers[name]!({ ...event, waitUntil: (work: unknown) => { done = work; } }); await done; };
@@ -147,7 +147,8 @@ it("keeps a page once it says that it stands, two files at a time and none that 
     await Bun.sleep(1);
     now -= 1;
     if (!comes || path.endsWith("/lost.js")) return GONE();
-    return path.endsWith("/none.js") ? new Response(null, { status: 404 }) : new Response(path.endsWith("/a.js") ? '"./engine-1.wasm" "./1.js" "./2.js" "./3.js" "./4.js" "./diagram-1.js"' : path.endsWith("/b.js") ? '"./lost.js" "./5.js"' : "");
+    if (path.endsWith("/cut.js")) return new Response(new ReadableStream({ start: (line) => { line.enqueue(new Uint8Array(3)); line.error(new Error("cut")); } }));
+    return path.endsWith("/none.js") ? new Response(null, { status: 404 }) : new Response(path.endsWith("/a.js") ? '"./engine-1.wasm" "./1.js" "./2.js" "./3.js" "./4.js" "./diagram-1.js"' : path.endsWith("/b.js") ? '"./lost.js" "./cut.js" "./5.js"' : "");
   };
   const keep = async () => { asked = []; await happen("message", { data: { keep: "/next/" } }); while (now) await Bun.sleep(1); return asked.map(({ path }) => path.split("/").at(-1)); };
   // at a first visit it opens without a connection as soon as its own files are here
@@ -161,7 +162,7 @@ it("keeps a page once it says that it stands, two files at a time and none that 
   await visit();
   expect(await keep()).toEqual([]);
   expect(await keep()).toEqual([""]);
-  // the page of the next version takes the place of this one once its files are here, but for one that alone is not to be had
+  // the page of the next version takes the place of this one once its files are here, but for those that alone are not to be had
   names = ["b.js"];
   left = 1;
   await keep();
@@ -178,17 +179,18 @@ it("keeps a page once it says that it stands, two files at a time and none that 
   expect(files.has("/next/")).toBe(false);
 });
 
-it("shows the page that is kept where the PC is off or slow, one that is not all here only where it is off, and none for good that never says that it stands", async () => {
-  let there = GONE;
-  answer = async () => { await Bun.sleep(2); return isPage() ? there() : new Response(""); };
+it("shows the page that is kept where the PC is off or slow, one that is not all here only once it is as good as off, and none for good that never says that it stands", async () => {
+  let there = (): Response | Promise<Response> => GONE();
+  answer = async () => { const what = isPage() ? there : () => new Response(""); await Bun.sleep(4); return what(); };
+  // a second is a thousandth of one
+  speed = 1_000;
   files.set("/next/", page("a.js"));
   expect(await visit()).toContain("a.js");
   there = () => page("b.js");
   expect(await visit()).toContain("a.js");
-  await Bun.sleep(30);
-  expect(await keptPage()).toBe(await page("b.js").text());
+  while (!(await keptPage()).includes("b.js")) await Bun.sleep(1);
   files.set("/next/", new Response(`${await page("a.js").text()} `));
   expect(await visit()).toContain("b.js");
-  there = GONE;
+  there = () => new Promise(() => {});
   expect(await visit()).toContain("a.js");
 });
