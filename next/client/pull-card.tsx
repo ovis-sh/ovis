@@ -1,7 +1,7 @@
 import { Popover } from "@base-ui/react/popover";
 import { PreviewCard } from "@base-ui/react/preview-card";
 import { ExternalLink } from "lucide-react";
-import { type ReactElement, type ReactNode, useRef, useState } from "react";
+import { type ReactElement, type ReactNode, useEffect, useRef, useState } from "react";
 import { handy, useBack } from "./back.ts";
 import { ICONS, type Pulls, reposOf, TINTS } from "./pull.tsx";
 import { t } from "./words.ts";
@@ -25,30 +25,39 @@ function Entries({ pulls }: { pulls: Pulls }) {
 }
 
 /**
- * What a mark shows that is pressed for something else, itself a link or in one: Base UI's preview of a link, which the
- * keyboard gets too where it goes to that link. A press is the link's own, and what it opens is not covered.
+ * What a mark shows while a pointer rests on it, or the keyboard is at the link that it is: Base UI's preview of a link. A
+ * press is the mark's own, and what it opens is not covered. `listed` is for a button that lists them itself, and says whether it does.
  */
-export function PullCard({ pulls, side, mark }: { pulls: Pulls; side: "right" | "top"; mark: ReactElement }) {
-  const card = useRef<PreviewCard.Root.Actions>(null);
-  return <PreviewCard.Root actionsRef={card}>
-    <PreviewCard.Trigger {...RESTS} render={mark} onPointerDown={() => card.current?.close()} />
+export function PullCard({ pulls, side, mark, listed }: { pulls: Pulls; side: "right" | "top"; mark: ReactElement; listed?: boolean }) {
+  const [open, setOpen] = useState(false), card = useRef<PreviewCard.Root.Actions>(null), close = (): void => card.current?.close();
+  // Escape closes this and stops no agent, and in a terminal it is the program's
+  useEffect(() => {
+    if (!open) return;
+    const heard = new AbortController();
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || (event.target as Element).closest(".terminal")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    }, { signal: heard.signal, capture: true });
+    return () => heard.abort();
+  }, [open]);
+  // a button has a key of its own that lists them, and its list stands where the card does
+  return <PreviewCard.Root actionsRef={card} open={open} onOpenChange={(opens, { reason }) => setOpen(opens && (listed === undefined || !listed && reason === "trigger-hover"))}>
+    <PreviewCard.Trigger {...RESTS} render={mark} {...listed === undefined ? { onPointerDown: close } : { onClick: close }} />
     <PreviewCard.Portal><PreviewCard.Positioner side={side} align="start" sideOffset={8}>
       <PreviewCard.Popup className={LOOK}><Entries pulls={pulls} /></PreviewCard.Popup>
     </PreviewCard.Positioner></PreviewCard.Portal>
   </PreviewCard.Root>;
 }
 
-/** The mark of several where it is a button of its own: resting on it shows them too, and a press or a key opens them to stay. */
+/** The mark of several where it is a button of its own: a press or a key lists them, where the card is while a pointer rests there, and they stay until they are closed. */
 export function PullList({ pulls, label, look, tapped, children }: { pulls: Pulls; label: string; look: string; tapped: boolean; children: ReactNode }) {
-  const [open, setOpen] = useState(tapped), stays = useRef(tapped);
+  const [open, setOpen] = useState(tapped);
   useBack(() => setOpen(false), open && handy());
-  return <Popover.Root open={open} onOpenChange={(opens, by) => {
-    // Base UI closes them on a press that comes half a second after the pointer, and knows of none from before it was here
-    const rests = by.reason === "trigger-hover", keeps = !opens && (stays.current ? rests : by.reason === "trigger-press");
-    stays.current = keeps || opens && !rests;
-    if (keeps) by.cancel(); else setOpen(opens);
-  }}>
-    <Popover.Trigger openOnHover {...RESTS} className={look} aria-label={label}>{children}</Popover.Trigger>
+  // it has all presses beside it, also those in a web page there, of which nobody here is told
+  return <Popover.Root modal open={open} onOpenChange={setOpen}>
+    <PullCard pulls={pulls} side="top" listed={open} mark={<Popover.Trigger className={look} aria-label={label}>{children}</Popover.Trigger>} />
     <Popover.Portal><Popover.Positioner side="top" align="start" sideOffset={8}>
       <Popover.Popup aria-label={label} className={LOOK}><Entries pulls={pulls} /></Popover.Popup>
     </Popover.Positioner></Popover.Portal>
