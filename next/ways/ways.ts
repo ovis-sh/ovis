@@ -7002,6 +7002,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   "what is asked elsewhere while the page still fetches what finds out the news is told once that is here": { async walk({ page, pc, open }) {
     let come = (): void => {};
     const here = new Promise<void>((resolve) => { come = resolve; });
+    // what the page's own worker fetches goes by no route of a test
+    await page.addInitScript("delete Navigator.prototype.serviceWorker");
     await page.route(/\/news-[^/]+\.js$/, async (route) => { await here; await route.continue(); });
     await elsewhere(page, open);
     // the title counts it: the page has heard of it, and there is no note yet
