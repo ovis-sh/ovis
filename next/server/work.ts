@@ -6,7 +6,7 @@ import { locate } from "../agents/homes.ts";
 import type { About, Agent } from "../agents/agent.ts";
 import { AGENTS, agentOf } from "../agents/index.ts";
 import { type Agents, type Change, Conversation, type Conversations, type Start } from "../protocol/v1.ts";
-import { Refusal } from "./ask.ts";
+import { closedFolder, Refusal } from "./ask.ts";
 import type { Chats } from "./chats.ts";
 import { besideFiles } from "./names.ts";
 import { writePrivate } from "./private.ts";
@@ -38,7 +38,7 @@ export async function change(runtime: Runtime, wanted: Change, turns: Turns, acc
   }
   if ("folder" in wanted && wanted.folder && !runtime.elsewhere) {
     const folder = wanted.folder.replace(/^~(?=[\\/]|$)/, homedir());
-    if (!isAbsolute(folder) || !(await stat(folder).catch(() => null))?.isDirectory()) throw new Error(`There is no folder ${wanted.folder}`);
+    if (!isAbsolute(folder) || !(await stat(folder).catch((error: NodeJS.ErrnoException) => error.code === "EACCES" ? closedFolder(error) : null))?.isDirectory()) throw new Error(`There is no folder ${wanted.folder}`);
     wanted = { ...wanted, folder };
   }
   const [program, ...rest] = argv ?? [], path = program && (await places()).get(program);

@@ -10,9 +10,9 @@ export interface TurnRow { kind: "turn"; id: string; way: readonly Row[]; took: 
 export interface Line { row: Row | TurnRow; within?: string; out?: true }
 
 /** Whether it is this row, by the id of any entry in it: a stretch of work that goes on further up since has another id then. */
-export const isIn = (row: Row | TurnRow, id: string): boolean => row.kind === "work" ? row.entries.some((entry) => entry.id === id) : row.kind === "turn" ? row.id === id || row.way.some((one) => isIn(one, id)) : row.id === id;
+export const isIn = (row: Row | TurnRow, id: string): boolean => row.kind === "work" ? row.entries.some((entry) => entry.id === id) : row.kind === "turn" ? row.id === id || row.way.some((one) => isIn(one, id)) : row.id === id || (row.kind === "entry" && row.tries?.some((one) => one.id === id) === true);
 /** The ids of all that a line stands for. */
-export const idsOf = ({ way }: Pick<TurnRow, "way">): string[] => way.flatMap((row) => row.kind === "work" ? row.entries.map(({ id }) => id) : row.id);
+export const idsOf = ({ way }: Pick<TurnRow, "way">): string[] => way.flatMap((row) => row.kind === "work" ? row.entries.map(({ id }) => id) : row.kind === "entry" && row.tries ? row.tries.map(({ id }) => id) : row.id);
 
 /** The calls of tools in it, but for questions: those stay in sight. */
 export const toolsOf = (way: readonly Row[]): Tool[] => way.flatMap((row) => row.kind === "work" ? row.entries.filter((entry): entry is Tool => entry.type === "tool" && !isAsk(entry)) : []);

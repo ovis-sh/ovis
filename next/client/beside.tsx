@@ -9,7 +9,7 @@ import { stands } from "./moves.ts";
 import { Mark, SettingsLink, StatusSign, TOOL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { canBegin, isAway, isOn, linkTo, ownOf, panesOf, pcAt, shownOf, workspacesOf } from "./pcs.ts";
-import { isRead, type ReadMarks } from "./read.ts";
+import { standOf, type ReadMarks } from "./read.ts";
 import { recall, remember } from "./remember.ts";
 import { use } from "./used.ts";
 import { FIRST_HERE, HOME, SERVED, settingsAt } from "./way.ts";
@@ -66,7 +66,7 @@ function Strip({ pcs, read, chosen, open, plus, unfold }: StripProps & { open: R
           const key = `${pc.address}|${pane.id}`, name = [...new Set([pane.title, pane.topic, workspace.name, pc.name])].filter(Boolean).join(" · ");
           return <li key={key}><a href={linkTo(pc, pane.id)} title={name} aria-current={chosen === key ? "page" : undefined} className={`${TOOL} text-dim aria-[current]:bg-row ${isOn(pc) ? "" : "opacity-60"}`}>
             {pane.agent ? <Mark agent={pane.agent} size={16} /> : <Terminal size={16} />}<span className="sr-only">{name}</span>
-            {pane.agent && !isAway(pcs, pc) && <span className="absolute right-0.5 bottom-0.5 grid h-3 min-w-3 place-items-center rounded-full bg-chrome empty:hidden"><StatusSign status={isRead(seen, key, pane) ? "idle" : pane.status} failed={pane.failed} background={pane.background} /></span>}
+            {pane.agent && !isAway(pcs, pc) && <span className="absolute right-0.5 bottom-0.5 grid h-3 min-w-3 place-items-center rounded-full bg-chrome empty:hidden"><StatusSign status={standOf(seen, key, pane)} failed={pane.failed} background={pane.background} /></span>}
           </a></li>;
         })))}
       </ul>

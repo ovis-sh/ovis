@@ -300,6 +300,9 @@ const first = learned.then(() => match("/pane/:pane/terminal", screenAt(location
 start().catch(async (error: unknown) => { console.error(error); await learned; root.render(<Broke as="page" error={error} />); });
 // until they are here, or without a connection, the browser draws them with the device's own
 void first.then(letters).catch(() => {});
+// a font somebody chose may be on the PC alone; until it is here the words are drawn as on a device without it
+const { uiFont, chatFont } = settings;
+if (uiFont || chatFont) void first.then(() => import("./pc-fonts.ts")).then(({ fontsOfPc }) => fontsOfPc([uiFont, chatFont].filter(Boolean).join())).catch(() => {});
 // at the first visit these are many files on their way, and wait until what is read has come
 void first.then(() => setTimeout(() => {
   import("./count.tsx").catch(() => {});
