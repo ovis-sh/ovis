@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpat
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { quietPort } from "../../../../scripts/quiet-port.ts";
 import { launcherPaths } from "./launcher-bin.ts";
 
 // The Rust launcher (crates/ovis-launcher) as it runs: OVIS_LAUNCHER_BIN (CI's build), else a local cargo build.
@@ -69,13 +70,6 @@ console.log(process.env.TEST_PLAN);
 interface Run { dir: string; state: string; source: string; port: number; events: string; launcher: Bun.Subprocess<"ignore", "pipe", "pipe">; env: Record<string, string> }
 const runs: Run[] = [];
 
-async function freePort(): Promise<number> {
-  const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
-  const port = probe.port!;
-  await probe.stop(true);
-  return port;
-}
-
 function seen(run: Run): Seen[] {
   try { return readFileSync(run.events, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as Seen); }
   catch { return []; }
@@ -126,7 +120,7 @@ async function launch({ saved, env: extra = {}, binary }: { saved?: (state: stri
   const source = join(dir, "source");
   mkdirSync(state, { recursive: true });
   mkdirSync(source, { recursive: true });
-  const port = await freePort();
+  const port = quietPort();
   const events = join(dir, "events.jsonl");
   writeFileSync(join(dir, "server.ts"), SERVER);
   writeFileSync(join(dir, "plan.ts"), PLAN);

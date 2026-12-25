@@ -36,6 +36,7 @@ import { buildBinary } from "./server-artifact.ts";
 import { DEFAULT_RELEASES, download, hostPlatform, installServer } from "./server-install.ts";
 import { checkLauncherManifest, checkManifest, generateKeyPair, MANIFEST, PTY_ASSETS, ptyAssetFor, ptyFile, RELEASE_PUBLIC_KEY, releaseFile, SERVER_PLATFORMS, type ServerManifest, type ServerPlatform, signManifest, sourceTrees, writeManifest } from "./server-manifest.ts";
 import { checked } from "./server-release-files.ts";
+import { quietPort } from "./quiet-port.ts";
 
 /**
  * The first release whose compiled server updates itself: v0.5.15 brought server/binary-updates.ts and the launcher's
@@ -215,10 +216,7 @@ async function tagRepository(dir: string, version: string, revision: string): Pr
 }
 
 function freePort(): number {
-  const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
-  const { port } = listener;
-  listener.stop(true);
-  return port;
+  return quietPort();
 }
 
 async function get(port: number, path: string): Promise<{ status: number; body: string } | null> {
