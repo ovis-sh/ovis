@@ -33,16 +33,14 @@ function useWhole(pc: PcView, pane: Pane, path: string, text: string): { html: s
 
 /** So long after Tab the keyboard may have gone into the page by that. */
 const TAB_MS = 150;
-/** Whose last key was so long ago is in the middle of a word. */
-const TYPING_MS = 1_000;
 /** Where somebody types. */
 const TYPED = "textarea, input, [contenteditable]";
 /**
  * A page whose scripts run can take the keyboard, and again as often as it is taken back: what somebody types to an agent
- * then goes to the page, which can send it nowhere, but it is lost. Whether somebody has pressed something in the page
- * only the document around it knows, and it says so of the last seconds, and of a key too that came after the page took the
- * keyboard. With the mouse elsewhere nobody has, unless by a finger, and that not in the middle of a word. Then `took` is
- * called, which has to take the scripts away, and the keyboard goes back to where it was.
+ * then goes to the page, which can send it nowhere, but it is lost. With the mouse elsewhere, and no finger that could have
+ * been there, nobody has pressed in the page. Otherwise the document around it is asked, which knows it of the last seconds.
+ * Where nobody has, `took` is called, which has to take the scripts away, and the keyboard goes back to where it was.
+ * In doubt the page has it: an honest one that loses its scripts is worse than letters that lead nowhere.
  */
 function useKeyboard(frame: RefObject<HTMLIFrameElement | null>, scripts: boolean, took: () => void): void {
   const back = useRef<HTMLElement | null>(null);
@@ -53,22 +51,27 @@ function useKeyboard(frame: RefObject<HTMLIFrameElement | null>, scripts: boolea
       back.current = null;
       return;
     }
-    let last = document.activeElement, tabbed = -Infinity, typed = -Infinity, over = false;
+    let last = document.activeElement, tabbed = -Infinity, over = false;
     const gone = new AbortController(), { signal } = gone;
     document.addEventListener("pointerover", ({ target }) => { over = target === frame.current; }, { signal });
     document.addEventListener("focusin", ({ target }) => { if (target !== frame.current) last = target as Element; }, { signal });
-    window.addEventListener("keydown", ({ key }) => { typed = performance.now(); if (key === "Tab") tabbed = typed; }, { signal, capture: true });
+    // who left the field for nothing types nowhere
+    document.addEventListener("focusout", () => { setTimeout(() => { if (document.activeElement === document.body) last = null; }); }, { signal });
+    window.addEventListener("keydown", ({ key }) => { if (key === "Tab") tabbed = performance.now(); }, { signal, capture: true });
     window.addEventListener("blur", () => {
       const field = last, isIn = (): boolean => !signal.aborted && document.activeElement === frame.current;
-      if (!isIn() || !(field instanceof HTMLElement) || !field.matches(TYPED) || performance.now() - tabbed < TAB_MS) return;
-      const { port1, port2 } = new MessageChannel(), elsewhere = !over && (navigator.maxTouchPoints === 0 || performance.now() - typed < TYPING_MS);
-      port1.onmessage = ({ data: pressed }) => {
-        port1.close();
-        if ((pressed !== false && !elsewhere) || !isIn()) return;
+      // without the focus of the window it is the browser's own search, which goes to what it has found
+      if (!isIn() || !document.hasFocus() || !(field instanceof HTMLElement) || !field.matches(TYPED) || performance.now() - tabbed < TAB_MS) return;
+      const takes = (): void => {
+        if (!isIn()) return;
         back.current = field;
         say(t.tookKeyboard);
         took();
       };
+      // not asked where that is plain: a page can keep the answer waiting
+      if (!over && navigator.maxTouchPoints === 0) return takes();
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = ({ data: pressed }) => { port1.close(); if (pressed === false) takes(); };
       frame.current!.contentWindow!.postMessage({ type: "ovis-pressed" }, "*", [port2]);
     }, { signal });
     return () => gone.abort();

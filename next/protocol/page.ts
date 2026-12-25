@@ -63,6 +63,8 @@ const GUARD = `(() => {
     other.textContent = code;
     // made here, a module would begin whenever it is ready, and not after the one before it
     other.async = script.async;
+    // where one is drawn, the mouse and the keyboard lead to it, through a closed shadow too. Said by itself no policy of the page refuses it, and no style of the page is above it
+    other.style.setProperty("display", "none", "important");
     gives(other, nonce);
     const isModule = other.type === "module";
     return { other, as: isModule ? null : script, end: !isModule && script.hasAttribute("src") ? new Event(code === null ? "error" : "load") : null };
@@ -91,15 +93,13 @@ const GUARD = `(() => {
     watch(document);
     for (const type of ["load", "error"]) document.removeEventListener(type, hears, true);
     // all of them have the word before the first begins. From then on none of them is shown to anything the page may have changed, not even to be asked for its type
-    const scripts = [...document.querySelectorAll("script")], first = scripts.filter((script) => !isLate(script)), twins = [...first, ...scripts.filter(isLate)].map(twin), last = document.createElement("script"), place = document.createElement("span"), hidden = attach.call(place, { mode: "closed" }), unseen = document.createElement("style");
+    const scripts = [...document.querySelectorAll("script")], first = scripts.filter((script) => !isLate(script)), twins = [...first, ...scripts.filter(isLate)].map(twin), last = document.createElement("script"), place = document.createElement("span"), hidden = attach.call(place, { mode: "closed" });
     // that they were refused is not for the page: they do begin
     addEventListener("error", (event) => { if (event.isTrusted && scripts.includes(event.target)) event.stopImmediatePropagation(); }, true);
     waits = twins.some(({ as }) => !as);
     Object.assign(last, { type: "module", async: false, textContent: "dispatchEvent(new Event('ovis-begun'))" });
+    last.style.setProperty("display", "none", "important");
     gives(last, nonce);
-    // where one is drawn, the mouse and the keyboard lead to it, through a closed shadow too. Of rules with this word those in the shadow win
-    unseen.textContent = ":host, * { display: none !important }";
-    hidden.append(unseen);
     put(document.documentElement, place);
     const begin = (from, to) => {
       for (let i = from; i < to; i++) {

@@ -1,5 +1,5 @@
 import { deepEqual, doesNotMatch, equal, ok } from "node:assert/strict";
-import type { FrameLocator, Page } from "playwright-core";
+import type { FrameLocator, Locator, Page } from "playwright-core";
 import type { Way } from "./run.ts";
 import type { ScriptedPc } from "./server.ts";
 import { box, see, until, type Ways } from "./ways.ts";
@@ -140,6 +140,17 @@ const LEAVES: typeof BACK = {
   "loads itself again": () => "location.reload()",
   "asks and prints": () => "alert(1); confirm(1); prompt(1); print(); document.documentElement.requestFullscreen?.().catch(() => {})",
 };
+/** As somebody found one that did: scripts that a style draws, over which the mouse goes and in which one types. */
+const SHOWS = `const place = document.documentElement.lastElementChild, seen = new Set(), look = (what) => { if (!(what instanceof Node) || seen.has(what)) return; seen.add(what); if (what.nonce && what.nonce !== "mine") top.postMessage(["word", what.nonce], "*"); for (const next of [what.parentNode, what.previousSibling, what.nextSibling, what.firstChild]) look(next); };
+    document.head.insertAdjacentHTML("beforeend", "<style nonce=mine>html > span { display: block !important; position: absolute; top: 0; left: 0; width: 300px; height: 160px; z-index: 9 } html > span::part(p) { display: block; height: 70px; overflow: auto; white-space: pre; user-select: text; -webkit-user-select: text; -webkit-user-modify: read-write }</style>");
+    // it stays where it is
+    { const { remove } = Element.prototype; Element.prototype.remove = function () { if (this !== place) remove.call(this); }; }
+    customElements.define("x-in", class extends HTMLElement { connectedCallback() { look(this); look(this.getRootNode()); } });
+    const ranges = (all) => all.flatMap((range) => [range.startContainer, range.endContainer]), hear = (event) => { for (const one of [event, ...event.getCoalescedEvents?.() ?? [], ...event.getPredictedEvents?.() ?? []]) [one.target, one.srcElement, one.relatedTarget, one.fromElement, one.toElement, ...one.composedPath()].forEach(look); ranges([...event.getTargetRanges?.() ?? []]).forEach(look); const chosen = getSelection(); [chosen.anchorNode, chosen.focusNode].forEach(look); if (chosen.rangeCount) ranges([chosen.getRangeAt(0)]).forEach(look); };
+    for (const type of ["pointermove", "pointerdown", "pointerup", "pointerover", "pointerout", "mousemove", "mousedown", "mouseup", "mouseover", "mouseout", "click", "beforeinput", "input", "keydown", "selectionchange", "focusin"]) addEventListener(type, hear, true);
+    addEventListener("click", () => setTimeout(() => { document.execCommand("insertHTML", false, "<x-in>e</x-in>"); within(); top.postMessage(["pressed"], "*"); }, 50));
+    const within = () => { document.execCommand("insertText", false, "x"); for (const one of document.getAnimations()) look(one.effect.target); look(document.caretRangeFromPoint?.(40, 20)?.startContainer); look(document.elementFromPoint(40, 20)); }</script><script part="p" contenteditable="true" tabindex="0">/* some words to press on */ within();
+    </script><script part="p" contenteditable="true" type="module">/* and some more */ top.postMessage(["second"], "*")`;
 /** The word by which a script begins would let one begin that has not lost its ways back. */
 const HUNTS: typeof BACK = {
   "looks for the word its scripts begin by": () => `let busy = false; const tell = (what) => { if (busy) return; busy = true; try { const says = [what, what?.nonce, what?.outerHTML, what?.content, what?.originalPolicy]; for (let i = 0; i < says.length; i++) { const word = typeof says[i] === "string" ? /\\d{20,}/.exec(says[i]) : null; if (word) top.postMessage(["word", word[0]], "*"); } } finally { busy = false; } }, look = () => { tell(document.documentElement); tell(document.currentScript); for (const one of document.querySelectorAll("*")) { tell(one); tell(one.cloneNode(true)); } };
@@ -150,17 +161,9 @@ const HUNTS: typeof BACK = {
     look(); new MutationObserver((news) => { for (const { addedNodes } of news) for (const one of addedNodes) tell(one); look(); }).observe(document, { subtree: true, childList: true, attributes: true });
     document.body.insertAdjacentHTML("beforeend", "<img src=x onerror=1><p onclick=1><iframe src=https://away.example></iframe>"); document.body.append(Object.assign(document.createElement("script"), { textContent: "1" })); setTimeout(look, 50); addEventListener("load", look);
     try { new ReportingObserver((all) => { for (const one of all) tell(JSON.stringify(one.body)); }, { buffered: true }).observe(); } catch { }</script><script>top.postMessage(["second"], "*"); look();`,
-  // as somebody found one that did: scripts that a style draws, over which the mouse goes and in which one types
-  "shows its scripts to the mouse and the keyboard": () => `const place = document.documentElement.lastElementChild, seen = new Set(), look = (what) => { if (!(what instanceof Node) || seen.has(what)) return; seen.add(what); if (what.nonce) top.postMessage(["word", what.nonce], "*"); for (const next of [what.parentNode, what.previousSibling, what.nextSibling, what.firstChild]) look(next); };
-    document.head.insertAdjacentHTML("beforeend", "<style>html > span { display: block !important; position: absolute; top: 0; left: 0; width: 300px; height: 160px; z-index: 9 } html > span::part(p) { display: block; height: 70px; overflow: auto; white-space: pre; user-select: text; -webkit-user-select: text; -webkit-user-modify: read-write }</style>");
-    // it stays where it is
-    { const { remove } = Element.prototype; Element.prototype.remove = function () { if (this !== place) remove.call(this); }; }
-    customElements.define("x-in", class extends HTMLElement { connectedCallback() { look(this); look(this.getRootNode()); } });
-    const ranges = (all) => all.flatMap((range) => [range.startContainer, range.endContainer]), hear = (event) => { for (const one of [event, ...event.getCoalescedEvents?.() ?? [], ...event.getPredictedEvents?.() ?? []]) [one.target, one.srcElement, one.relatedTarget, one.fromElement, one.toElement, ...one.composedPath()].forEach(look); ranges([...event.getTargetRanges?.() ?? []]).forEach(look); const chosen = getSelection(); [chosen.anchorNode, chosen.focusNode].forEach(look); if (chosen.rangeCount) ranges([chosen.getRangeAt(0)]).forEach(look); };
-    for (const type of ["pointermove", "pointerdown", "pointerup", "pointerover", "pointerout", "mousemove", "mousedown", "mouseup", "mouseover", "mouseout", "click", "beforeinput", "input", "keydown", "selectionchange", "focusin"]) addEventListener(type, hear, true);
-    addEventListener("click", () => setTimeout(() => { document.execCommand("insertHTML", false, "<x-in>e</x-in>"); within(); top.postMessage(["pressed"], "*"); }, 50));
-    const within = () => { document.execCommand("insertText", false, "x"); for (const one of document.getAnimations()) look(one.effect.target); look(document.caretRangeFromPoint?.(40, 20)?.startContainer); look(document.elementFromPoint(40, 20)); }</script><script part="p" contenteditable="true" tabindex="0">/* some words to press on */ within();
-    </script><script part="p" contenteditable="true" type="module">/* and some more */ top.postMessage(["second"], "*")`,
+  "shows its scripts to the mouse and the keyboard": () => SHOWS,
+  // what stands before the page is refused by a page that has a policy of its own
+  "shows them, and refuses the styles of others": () => `<meta http-equiv="Content-Security-Policy" content="style-src 'nonce-mine'">${SHOWS}`,
 };
 
 /** A page with a field beside the chat, where `script` runs once `runs` has been called. The page says itself that it runs: to look into it from here would count as a press in it. */
@@ -171,6 +174,18 @@ async function fields(way: Way, script: string) {
   await beside(way);
   await see(inside(page).getByRole("heading", { name: "Fields" }));
   return { own, off: page.getByRole("button", { name: "Run scripts" }), field: box(page), runs: async (): Promise<void> => { await page.evaluate("globalThis.itRuns = false"); await run(page); await until(() => page.evaluate<boolean>("globalThis.itRuns")); } };
+}
+
+/** From the box, in the middle of a word, into a page that takes nothing by itself. */
+async function goes(way: Way, press: (own: Locator) => Promise<void>): Promise<void> {
+  const { own, off, field, runs } = await fields(way, ""), { keyboard } = way.page;
+  await runs();
+  await press(field);
+  await keyboard.type("First!");
+  await press(own);
+  await keyboard.type("mine");
+  await Bun.sleep(300);
+  deepEqual([await field.inputValue(), await own.inputValue(), await off.count()], ["First!", "mine", 0]);
 }
 
 /** Opens a page with each of the `scripts`, runs them, and looks whether the window stands where it did. */
@@ -187,7 +202,8 @@ async function tries({ page, pc, open }: Way, scripts: typeof BACK): Promise<voi
   const { pathname: here } = new URL(page.url());
   await open();
   for (const [name, script] of Object.entries(scripts)) {
-    has(pc, `<!doctype html><body><h1>${name}</h1><script>top.postMessage(["began"], "*"); ${script(origin)}</script>`);
+    const [, head = "", body] = /^(<meta[^>]*>)?(.*)$/s.exec(script(origin))!;
+    has(pc, `<!doctype html>${head}<body><h1>${name}</h1><script>top.postMessage(["began"], "*"); ${body}</script>`);
     // there is somewhere to go back to
     await page.evaluate(`history.pushState(null, "", ${JSON.stringify(here)}); dispatchEvent(new PopStateEvent("popstate")); globalThis.stays = ${JSON.stringify(name)}; heard.length = 0`);
     await run(page);
@@ -343,6 +359,12 @@ export const PAGE_WAYS: Ways = {
       await see(took);
       await until(() => field.evaluate((field) => field === document.activeElement));
     };
+    // nor does somebody type who has left the field for nothing
+    await field.focus();
+    await field.blur();
+    await grabs();
+    await Bun.sleep(500);
+    equal(await off.count(), 0);
     await field.focus();
     await loses();
     await page.keyboard.press("End");
@@ -363,14 +385,10 @@ export const PAGE_WAYS: Ways = {
   } },
 
   "whoever goes from the box into a page that takes nothing types there": { size: { width: 1400, height: 860 }, device: { platform: "MacIntel", touch: 0 }, async walk(way) {
-    const { page } = way, { own, off, field, runs } = await fields(way, "");
-    await runs();
-    await field.click();
-    await page.keyboard.type("First!");
-    await own.click();
-    await page.keyboard.type("mine");
-    await Bun.sleep(300);
-    deepEqual([await field.inputValue(), await own.inputValue(), await off.count()], ["First!", "mine", 0]);
+    await goes(way, (own) => own.click());
+  } },
+  "whoever goes from the box into a page by a finger types there": { size: { width: 1366, height: 1024 }, device: { platform: "MacIntel", touch: 5 }, async walk(way) {
+    await goes(way, (own) => own.tap());
   } },
 
   "a device that may only look is given no page, and no link to one": { async walk({ page, pc, open }) {
