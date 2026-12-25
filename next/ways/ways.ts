@@ -1,7 +1,7 @@
 import { deepEqual, doesNotMatch, equal, match, ok } from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { Locator, Page } from "playwright-core";
-import type { Entry, Limit, Pane, Pc, Question, Shape, Start, Step, Tab, Task, Workspace } from "../protocol/v1.ts";
+import type { Answer, Entry, Limit, Pane, Pc, Question, Shape, Start, Step, Tab, Task, Workspace } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
 import type { ScriptedPc } from "./server.ts";
 import { push, talk } from "./shop.ts";
@@ -364,7 +364,7 @@ export const WAYS: Ways = {
   "one goes back to the question before, which shows what it was answered with": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.put(inWords({ id: "q2", write: true, back: "left" }));
-    let over: string | undefined;
+    let over: Answer["over"];
     pc.onAnswer = (question, answer) => {
       over = answer.over;
       pc.gone(`question:${question.id}`);
@@ -409,7 +409,7 @@ export const WAYS: Ways = {
     await tap(card(page).getByRole("button", { name: "Send answer" }));
     await gone(card(page));
     deepEqual(pc.typed, ["pay answers q2: back", "pay answers q1: 3", "pay answers q1: 1", "pay answers q3: the large one"]);
-    equal(over, "the small one");
+    deepEqual(over, { options: [], text: "the small one" });
   } },
 
   "what comes from a card into the box takes no syllable that is being composed there, nor is taken by it": { on: "chromium", async walk({ page, pc, open }) {

@@ -158,7 +158,7 @@ function columns(on: Omit<Dialog, "asked">, title: string): Dialog | null {
 
 export const question = (screen: Screen): Asked | null => dialogOn(screen)?.asked ?? null;
 
-export function press(screen: Screen, { options, text, over }: Choice): Press | null {
+export function press(screen: Screen, { options, text, over: was }: Choice): Press | null {
   const dialog = dialogOn(screen);
   if (!dialog) return null;
   const { asked: { many, options: offered }, rows, cursor, write, submit, take } = dialog;
@@ -172,7 +172,7 @@ export function press(screen: Screen, { options, text, over }: Choice): Press | 
   const row = write === null ? null : rows[write]!, words = row ? ownIn(row) : [], drawn = row ? [row.label, ...row.more] : [];
   const shows = (own: string): boolean => showsText(words, own) || showsText(drawn, own) || showsText(drawn, `${own} ${PLAN_HINT}`);
   const typed = Boolean(text && shows(text));
-  if (text ? !typed && !PLACEHOLDERS.some(shows) : many && rows[write!]!.ticked) return over && beginsText(words, over) ? on(write!, { key: "ctrl+u" }) : null;
+  if (text ? !typed && !PLACEHOLDERS.some(shows) : many && rows[write!]!.ticked) return was?.text && beginsText(words, was.text) ? on(write!, { key: "ctrl+u" }) : null;
   if (many) {
     const other = offered.findIndex((_, row) => rows[row]!.ticked !== chosen.includes(row));
     if (other >= 0) return on(other, { key: "space" });

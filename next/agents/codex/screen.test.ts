@@ -6,6 +6,8 @@ import { input, press, question } from "./screen.ts";
 const recorded = (name: string): string => readFileSync(new URL(`recordings/0.179.0-${name}.ansi`, import.meta.url), "utf8");
 const option = (id: string): Choice => ({ options: [id], text: null });
 const own = (text: string): Choice => ({ options: [], text });
+/** What the question was answered with before. */
+const was = (text: string, ...options: string[]): Choice["over"] => ({ options, text });
 
 it("goes to the chosen answer and takes it there", () => {
   const screen = recorded("approve-escalated-2");
@@ -35,16 +37,19 @@ it("goes back to a question, and takes another answer in the place of its note",
   expect(question(first)).toMatchObject({ about: "Question 1/2", given: { options: [], text: over } });
   expect(question(first)).not.toHaveProperty("back");
   // the keys are on the answers there: the first one goes to the note, the next one takes that away
-  expect(press(first, { ...option("1"), over })).toMatchObject({ key: "tab" });
-  expect(press(first, { ...own("redis"), over })).toMatchObject({ key: "tab" });
+  expect(press(first, { ...option("1"), over: was(over) })).toMatchObject({ key: "tab" });
+  expect(press(first, { ...own("redis"), over: was(over) })).toMatchObject({ key: "tab" });
   expect(press(first, option("1"))).toBeNull();
   expect(press(first, own(over))).toMatchObject({ key: "tab" });
   // a note may stand beside an answer too
   const beside = recorded("ask-back-beside"), note = "on the old machine";
   expect(question(beside)).toMatchObject({ given: { options: ["2"], text: note } });
-  for (const answer of [{ options: ["1"], text: null }, own("redis")]) expect([press(beside, { ...answer, over: note }), press(beside, answer)]).toMatchObject([{ key: "tab" }, null]);
+  for (const answer of [{ options: ["1"], text: null }, own("redis")]) expect([press(beside, { ...answer, over: was(note, "2") }), press(beside, answer)]).toMatchObject([{ key: "tab" }, null]);
   // and goes with that answer where nobody changes it
-  expect(press(beside, own(note))).toMatchObject({ key: "enter", last: true });
+  expect(press(beside, { ...own(note), over: was(note, "2") })).toMatchObject({ key: "enter", last: true });
+  // but with no other one, where the pointer has moved since
+  for (const seen of [was(note, "1"), was(note)]) expect(press(beside, { ...own(note), over: seen })).toBeNull();
+  expect(press(first, { ...own(over), over: was(over, "1") })).toBeNull();
 });
 
 it("reads the same dialog in a narrow pane as in a wide one, and goes to the same answer", () => {

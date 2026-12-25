@@ -2,6 +2,7 @@ import { expect, it } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Answer } from "../protocol/v1.ts";
 import { Chats } from "./chats.ts";
 import { type Counts, delivered } from "./counts.ts";
 import { Questions } from "./questions.ts";
@@ -23,7 +24,7 @@ function pane(agent: string, screen: (typed: number) => string, state: (typed: n
   return {
     typed, written, talk, look: async () => { program = (await chats.program("p"))!; }, change: async (to: { model: string } | { effort: string }) => await talk.model("p", { request: crypto.randomUUID(), program, ...to }), stop: async () => (await talk.stop("p", { request: crypto.randomUUID() })).result,
     message: async (text: string, over?: string) => (await talk.message("p", { request: crypto.randomUUID(), text, files: [], conversation: null, over })).result,
-    answer: async (text: string | null, more: { back?: true; over?: string } = {}) => (await talk.answer("p", { request: crypto.randomUUID(), question: (await questions.look("p"))!.question!.id, options: [], text, ...more })).result,
+    answer: async (text: string | null, more: Pick<Answer, "back" | "over"> = {}) => (await talk.answer("p", { request: crypto.randomUUID(), question: (await questions.look("p"))!.question!.id, options: [], text, ...more })).result,
   };
 }
 const recorded = (name: string): Promise<string> => Bun.file(join(import.meta.dir, "../agents", name)).text();
@@ -158,11 +159,11 @@ it("goes back to the question before where there is one, and puts other words in
   // the pointer stands in the line for own words
   const line = own.replace("❯ \x1b[0m\x1b[38;2;168;168;168m1. ", "  1. ").replace("    \x1b[0m\x1b[38;2;168;168;168m3. ", "  ❯ 3. ");
   const says = (words: string): string => line.replace("mongo, please", words), again = asks(line, says("Type something else"), says("sqlite, please"));
-  expect(await again.answer("sqlite, please", { over: "mongo, please" })).toBe("delivered");
+  expect(await again.answer("sqlite, please", { over: { options: [], text: "mongo, please" } })).toBe("delivered");
   expect(again.typed).toEqual([{ key: "ctrl+u" }, { text: "sqlite, please" }, { key: "enter" }]);
   // somebody at the terminal wrote others there meanwhile: those stay
   const other = asks(says("their own"));
-  expect(await other.answer("sqlite, please", { over: "mongo, please" })).toBe("refused");
+  expect(await other.answer("sqlite, please", { over: { options: [], text: "mongo, please" } })).toBe("refused");
   expect(other.typed).toEqual([]);
 }, 15_000);
 

@@ -88,14 +88,14 @@ it("goes back, says what a question was answered with, and takes another answer 
   expect(handedIn(recorded("2.1.357-ask-back-many.ansi"), { options: ["2"], text: null })).toBe("Checkout");
   expect(press(own, { options: ["1"], text: null })).toMatchObject({ key: "enter", last: true });
   // own words go only as what they were said to be
-  expect(press(own, { options: [], text: "redis", over: "mongo, please" })).toMatchObject({ key: "down" });
-  expect(press(recorded("2.1.340-ask-tabs-typed-120.ansi"), { options: [], text: "others", over: "docs" })).toMatchObject({ key: "ctrl+u" });
+  expect(press(own, { options: [], text: "redis", over: { options: [], text: "mongo, please" } })).toMatchObject({ key: "down" });
+  expect(press(recorded("2.1.340-ask-tabs-typed-120.ansi"), { options: [], text: "others", over: { options: [], text: "docs" } })).toMatchObject({ key: "ctrl+u" });
   expect(press(own, { options: [], text: "redis" })).toBeNull();
 });
 
 it("changes own words that take several rows, and no others", () => {
   const over = "mongo, on the machine of the team that has it already, as nobody wants to look after another one of those, and then there is the matter of the backups, which somebody has to look after too, so ask them first and write down what they say";
-  const rows = colored("own-rows"), writing = recorded("2.1.357-ask-back-own-rows-writing.ansi"), redis = { options: [], text: "redis", over };
+  const rows = colored("own-rows"), writing = recorded("2.1.357-ask-back-own-rows-writing.ansi"), redis = { options: [], text: "redis", over: { options: [], text: over } };
   expect(question(rows)).toMatchObject({ given: { options: [], text: over } });
   // with the pointer in them somebody may be writing: nobody says then that they may go
   expect(question(colored("own-rows-writing"))!.given).toBeUndefined();
@@ -110,7 +110,7 @@ it("changes own words that take several rows, and no others", () => {
   // as the last one is before it goes
   const many = recorded("2.1.340-ask-tabs-typed-120.ansi"), line = many.replace("] docs", "] docs\n");
   expect(question(line)!.options).toEqual(question(many)!.options);
-  expect(press(line, { options: ["1"], text: "others", over: "docs\nand more" })).toMatchObject({ key: "ctrl+u" });
+  expect(press(line, { options: ["1"], text: "others", over: { options: [], text: "docs\nand more" } })).toMatchObject({ key: "ctrl+u" });
   // the sign is not theirs, but words may end so
   for (const label of ["mongo ✔", "mongo ✔ ✔"]) {
     const checked = recorded("2.1.357-ask-back-own.ansi").replace("❯ 1.", "  1.").replace("  3. mongo, please ✔", `❯ 3. ${label}`);

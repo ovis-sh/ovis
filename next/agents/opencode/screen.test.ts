@@ -6,6 +6,8 @@ import { input, press, question } from "./screen.ts";
 const recorded = (name: string): string => readFileSync(new URL(`recordings/${name}`, import.meta.url), "utf8");
 const option = (...ids: string[]): Choice => ({ options: ids, text: null });
 const own = (text: string): Choice => ({ options: [], text });
+/** What the question was answered with before. */
+const was = (text: string, ...options: string[]): Choice["over"] => ({ options, text });
 
 it("goes to a button only where the colours tell which one the keys are on", () => {
   const screen = recorded("2.2.2-permission.ansi"), plain = Bun.stripANSI(screen);
@@ -41,17 +43,17 @@ it("goes back, says what a question was answered with, and takes another answer 
   expect(press(typed, option("1"))).toMatchObject({ key: "up" });
   expect(press(many, { options: ["1"], text: "the invoices" })).toMatchObject({ key: "tab", last: true });
   // own words go only as what they were said to be
-  for (const [screen, key] of [[first, "3"], [typed, "up"]] as const) expect([press(screen, { ...own("redis"), over: words }), press(screen, own("redis"))]).toMatchObject([{ key }, null]);
-  expect([press(many, { ...option("1"), over: "the invoices" }), press(many, option("1"))]).toMatchObject([{ key: "up" }, null]);
+  for (const [screen, key] of [[first, "3"], [typed, "up"]] as const) expect([press(screen, { ...own("redis"), over: was(words) }), press(screen, own("redis"))]).toMatchObject([{ key }, null]);
+  expect([press(many, { ...option("1"), over: was("the invoices") }), press(many, option("1"))]).toMatchObject([{ key: "up" }, null]);
   // the same question while they are open to be written, or its id would be another one
   const writing = recorded("2.2.2-question-back-writing.ansi");
   expect(question(writing)!.options).toEqual(question(first)!.options);
-  expect(press(writing, { ...own("by hand"), over: words })).toMatchObject({ key: "ctrl+u" });
+  expect(press(writing, { ...own("by hand"), over: was(words) })).toMatchObject({ key: "ctrl+u" });
   expect(press(writing, own("by hand"))).toBeNull();
 });
 
 it("takes own words that are let go out of their line, or the next ones would stand behind them", () => {
-  const words = "4the invoices, and the letters that go with them to everybody", go = { ...option("2", "3"), over: words };
+  const words = "4the invoices, and the letters that go with them to everybody", go = { ...option("2", "3"), over: was(words) };
   const without = recorded("2.2.2-question-back-let-go.ansi"), open = recorded("2.2.2-question-back-let-go-open.ansi"), clean = recorded("2.2.2-question-back-emptied.ansi");
   expect(question(without)!.given).toEqual({ options: ["2", "3"], text: null });
   expect(press(without, go)).toMatchObject({ key: "up" });
@@ -73,8 +75,24 @@ it("reads own words of several lines, one of them empty, and leaves those that w
   expect(press(writing, own("the bills\n\nand the letters"))).toMatchObject({ key: "enter", last: true });
   expect(question(given)).toMatchObject({ options: [{ label: "Postgres (Recommended)" }, { label: "SQLite" }], given: { options: [], text: over } });
   // the key takes out one line only, and half of them would stay
-  for (const screen of [writing, given]) expect(press(screen, { ...own("short"), over })).toBeNull();
-  expect(press(given, { ...option("1"), over })).toMatchObject({ key: "up" });
+  for (const screen of [writing, given]) expect(press(screen, { ...own("short"), over: was(over) })).toBeNull();
+  expect(press(given, { ...option("1"), over: was(over) })).toMatchObject({ key: "up" });
+  // nor does one key go in before that is known, or half of an answer would stand there
+  const parted = recorded("2.2.2-question-back-many.ansi").replace(/^.*the invoices.*$/m, (row) => `${row}\n${row.replace("4.", "  ").replace("[✓]", "   ").replace("the invoices", "the letters ")}`);
+  expect(question(parted)!.given).toEqual({ options: ["1"], text: "the invoices the letters" });
+  expect(press(parted, { options: ["2"], text: "short", over: was("the invoices the letters", "1") })).toBeNull();
+});
+
+it("tells own words of several lines from an answer also where the first one has two rows, or something has no description", () => {
+  // the pointer is on another line
+  const given = recorded("2.2.2-question-back-parted-given.ansi").replace(/250;178;131(m\S*?(?:3\.|the bills|and the letters))/g, "238;238;238$1");
+  const rows = given.split("\n"), at = rows.findIndex((row) => row.includes("Postgres (Recommended)"));
+  const label = rows[at]!.replace(/Postgres \(Recommended\)(\S+?)( +)/, (_, codes, blanks) => { const long = "Postgres, " + "as it is ".repeat(10).trim(); return long + codes + blanks.slice(long.length - 22); });
+  const more = rows[at + 1]!.replace("128;128;128", "238;238;238").replace(/The one the .* runs\./, (words) => "everywhere on the machine that has it".padEnd(words.length));
+  expect(question(rows.toSpliced(at, 1, label, more).join("\n"))).toMatchObject({ options: [{ label: expect.stringMatching(/machine that has it$/) }, { label: "SQLite" }], given: { options: [], text: "the bills and the letters" } });
+  // its number would open the line only
+  const bare = rows.toSpliced(at + 1, 1).join("\n");
+  expect([press(bare, option("2")), press(bare, option("3"))]).toMatchObject([{ key: "2" }, null]);
 });
 
 it("hands in no reason that somebody has only begun in the terminal", () => {
