@@ -145,18 +145,22 @@ export function besideOf(was: PcView, now: PcView, pane: string): string | undef
   const left = [...tabs.slice(at), ...tabs.slice(0, at).reverse(), newer].map((panes) => panes.filter((id) => paneOf(now, id)));
   return lastOf(now.address, left.find((panes) => panes.length > 0) ?? []);
 }
-/** Where a window goes that was not told where: to the pane that was looked at last on this device, of those there are; where these screens are new to it, to the one today's showed last; else to the first agent of its own PC, or its first terminal. */
-export function lastLooked(pcs: readonly PcView[]): string | undefined {
+/** Where a window goes that was not told where: to the pane that was looked at last on this device, of those there are; where these screens are new to it, to the one today's showed last; else to the first agent of its own PC, or its first terminal. `waits`: wait for a PC that is still connecting instead of skipping to an earlier one. */
+export function lastLooked(pcs: readonly PcView[], waits = true): string | undefined {
   // the page's own PC comes back first, and says a moment later how the others do
   const page = ownOf(pcs), shown = shownOf(pcs), on = shown.filter((pc) => !isAway(pcs, pc) || (pc.connection === "lost" && page.connection === "live"));
   // on app.ovis.sh somebody chose this PC: a pane of another one is not to stand in its place
-  const all = (!SERVED ? [page] : on.length > 0 ? on : shown).flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace)).map((pane) => ({ pc, pane }))), own = all.filter(({ pc }) => pc === page);
-  const seen = viewed().map((key) => all.find(({ pc, pane }) => key === `${pc.address}|${pane.id}`)).find(Boolean);
-  if (seen) return linkTo(seen.pc, seen.pane.id);
+  const held = !SERVED ? [page] : on.length > 0 ? on : shown;
+  const all = held.flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace)).map((pane) => ({ pc, pane }))), own = all.filter(({ pc }) => pc === page);
+  for (const key of viewed()) {
+    const found = all.find(({ pc, pane }) => key === `${pc.address}|${pane.id}`);
+    if (found) return linkTo(found.pc, found.pane.id);
+    if (waits && pcAt(held, key)?.connection === "connecting") return undefined;
+  }
   // with a `page` it was kept on app.ovis.sh, where each page calls another PC its own
-  const kept = (saved("ovis:selection") ?? {}) as { machine_id?: string; pane_id?: string; page?: string }, there = kept.page === undefined && kept.pane_id ? pcs.find(({ address }) => oldName(address) === (kept.machine_id ?? "local")) : undefined;
+  const kept = (saved("ovis:selection") ?? {}) as { machine_id?: string; pane_id?: string; page?: string }, there = kept.page === undefined && kept.pane_id ? held.find(({ address }) => oldName(address) === (kept.machine_id ?? "local")) : undefined;
   // that PC says what it has a moment after this one
-  if (there?.connection === "connecting") return undefined;
+  if (waits && there?.connection === "connecting") return undefined;
   const found = all.find(({ pc, pane }) => pc === there && [pane.id, pane.own].includes(kept.pane_id)) ?? own.find(({ pane }) => pane.agent) ?? own[0];
   return found && linkTo(found.pc, found.pane.id);
 }

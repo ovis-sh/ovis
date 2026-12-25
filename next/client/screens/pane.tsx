@@ -103,7 +103,7 @@ export function PaneScreen(props: ScreenProps) {
     };
   });
 
-  const last = !pane && isOn(pc ?? ownOf(pcs)) ? lastLooked(pcs) : undefined;
+  const last = !pane && isOn(pc ?? ownOf(pcs)) ? lastLooked(pcs, false) : undefined;
   const away = pc !== undefined && isAway(pcs, pc), elsewhere = waitingAfter(pcs, `${address}|${at["pane"]}`);
   const waiting = elsewhere.length + (pane?.agent && needs(pane) && !away ? 1 : 0);
   /** The PC answers, but not what runs the terminals there: with the list folded away nothing else tells that. */
