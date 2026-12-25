@@ -26,9 +26,9 @@ export interface ModelControl {
   asks: (question: string) => boolean;
   /** Why the last change came to nothing, until somebody looks again. */
   trouble: string | null;
-  /** Which part somebody looks at. */
   /** The chat was read, which tells what runs, or cannot be. */
   known: boolean;
+  /** Which part somebody looks at. */
   open: Part | null;
   look: (part: Part | null) => void;
   change: (to: Pick) => Promise<void>;

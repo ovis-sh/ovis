@@ -216,7 +216,7 @@ async function ask({ request, address, pane, what }: Sent, open: () => boolean, 
     if (!done) return { request, result: "refused", why: "failed" };
     await goes();
   }
-  const stop = await stops.get(`${address}|${pane}`);
+  const stop = what.kind === "message" ? await stops.get(`${address}|${pane}`) : undefined;
   // somebody took it back while its files were on their way
   if (!open()) { never(); return null; }
   const numbers = what.kind === "message" ? pictures?.numberedPictures(what.files.map(({ name }) => name)) ?? [] : [];
