@@ -3667,6 +3667,8 @@ export const WAYS: Ways = {
     /** The next page comes in, and all after it. */
     const come = async (): Promise<void> => { held.resolve(); await until(async () => /^300 commands/.test(await work.textContent() ?? "")); };
     pc.another("pay", talk({ type: "user", text: "Look at all of it" }, ...steps, { type: "text", text: Array.from({ length: 60 }, (_, i) => `It goes on ${i}.`).join("\n\n"), update: true }));
+    // as on a slow phone, which paints between any two steps
+    await page.addInitScript("{ const soon = setTimeout; window.setTimeout = (act, ms = 0, ...given) => soon(act, Math.max(ms, 40), ...given); }");
     await open();
     await see(log.getByText("It goes on 59."));
     equal(await work.textContent(), "39 commands");
