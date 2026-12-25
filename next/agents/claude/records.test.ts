@@ -178,3 +178,15 @@ it("tells the words of a team's agents without what frames them, in the chat of 
     ["user", pasted],
   ]);
 });
+
+it("tells a limit from any other error, and when it is over", async () => {
+  const error = (text: string, more: Json): Json => line({ type: "assistant", isApiErrorMessage: true, error: "rate_limit", message: { model: "<synthetic>", content: [{ type: "text", text }] }, ...more });
+  const reached = (more: Json = {}): Json => error("You've hit your 5-hour limit · resets 10:55pm (UTC)", { apiError: "usage_limit_reached", ...more }), says = (content: string): Json => line({ type: "system", subtype: "informational", content });
+  const { notes } = await shown(
+    reached({ apiErrorParams: { rate_limit_info: { status: "rejected", resetsAt: 1798152900, rateLimitType: "five_hour" }, limit_kind: "session" } }), says("Usage limit reached · set to continue automatically at 10:55pm"),
+    says("Automatic continue cancelled · /rate-limit-options to wait again"), reached(), says("Usage limit reached again · set to continue automatically at 10:55pm"), says("Usage limit reset · Continuing automatically"),
+    error("API Error: Server is temporarily limiting requests (not your usage limit)", {}),
+  );
+  expect(notes).toMatchObject([{ failed: true, limit: { opens: 1798152900000 } }, { failed: true, limit: { opens: null } }, { text: "Usage limit reset · Continuing automatically" }, { failed: true }]);
+  expect(notes[3]).not.toHaveProperty("limit");
+});
