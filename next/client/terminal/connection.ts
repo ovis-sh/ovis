@@ -95,9 +95,11 @@ export class TerminalConnection {
   #typing: Typed[] = [];
   #held: Typed[] = [];
   #quiet: ReturnType<typeof setTimeout> | undefined;
-  /** When the oldest word went out that has no answer yet, and how long an answer takes. */
-  #asked: number | undefined;
+  /** One word at a time is timed: when it went out, and how many bytes its answer counts at least. */
+  #asked: { at: number; bytes: number } | undefined;
   #takes: number | undefined;
+  /** The size of the last whole screen, which this viewer has made (`yours`) or somebody else. */
+  #has: { grid: Grid; yours: boolean } | undefined;
 
   /** null: somebody here gave the size back. */
   #fit: "always" | "alone" | null;
@@ -272,9 +274,10 @@ export class TerminalConnection {
     const word = TerminalWord.safeParse(JSON.parse(data)).data;
     if (word?.type === "here") return this.#here(word);
     if (word?.type === "typed") {
-      if (this.#asked !== undefined) {
-        const now = performance.now() - this.#asked;
-        this.#takes = this.#takes === undefined ? now : this.#takes + (now - this.#takes) / 8;
+      if (this.#asked && word.bytes >= this.#asked.bytes) {
+        const now = performance.now() - this.#asked.at;
+        // longer it was no line, but a page or a PC that slept
+        if (now < QUIET_MS) this.#takes = this.#takes === undefined ? now : this.#takes + (now - this.#takes) / 8;
         this.#asked = undefined;
       }
       this.#hasTyped(word.bytes);
@@ -286,6 +289,7 @@ export class TerminalConnection {
       // it takes the place of one that was not whole yet, whose frames need not be shown any more
       if (this.#whole) this.#shown += this.#whole.parts.length + 1;
       this.#came++;
+      this.#has = { grid: { columns: word.columns, rows: word.rows }, yours: word.yours === true };
       this.#whole = { grid: word, whose: word.yours ? "yours" : word.theirs ? "theirs" : null, parts: [] };
     }
     if (word?.type === "shown" && this.#whole) {
@@ -390,7 +394,7 @@ export class TerminalConnection {
     if (!this.#greeted) return;
     typed.went = true;
     this.#socket?.send(typed.bytes);
-    this.#asked ??= performance.now();
+    this.#timed();
     this.#listen();
   }
 
@@ -405,7 +409,8 @@ export class TerminalConnection {
   }
 
   /** The PC answers that it is there. */
-  #ask(): void { if (this.#say({ type: "there" })) this.#asked ??= performance.now(); }
+  #ask(): void { if (this.#say({ type: "there" })) this.#timed(); }
+  #timed(): void { this.#asked ??= { at: performance.now(), bytes: this.#typed + this.#typing.reduce((sum, { bytes, went }) => went ? sum + bytes.length : sum, 0) }; }
 
   /** Whether it could be said now. */
   #say(word: ViewerWord): boolean {
@@ -416,11 +421,11 @@ export class TerminalConnection {
 
   /** Says what the PC has not been told of the size. */
   #sized(): void {
-    const { grid } = this, before = this.#told.grid, fit = this.#fit, always = fit === "always";
+    const { grid } = this, before = this.#told, wished = before.wish !== this.#wish, told = before.grid, fit = this.#fit, always = fit === "always";
     if (this.#told.wish !== this.#wish && this.#say(always ? { type: "size", ...grid, wish: this.#wish } : { type: fit ?? "own", wish: this.#wish })) this.#told = { wish: this.#wish, grid: always ? grid : this.#told.grid };
     if (!same(this.#told.grid, grid) && this.#say({ type: "size", ...grid })) this.#told.grid = grid;
-    // it has its size from here only so
-    if (fit !== null && !same(before, this.#told.grid)) this.screen.resized();
+    // where it has its size from here, or gets it now, its program draws anew
+    if ((wished ? always : this.#has?.yours && !same(told, this.#told.grid)) && !same(this.#has?.grid ?? null, grid)) this.screen.resized();
   }
 
   /** What is typed here and not there: without a connection that is all of it. */
