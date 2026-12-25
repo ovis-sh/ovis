@@ -170,10 +170,15 @@ export class TerminalConnection {
   /** `secret`: an answer the screen does not show, so no word of it is shown here either. `whole`: a line that is sent, and not written there. false: it goes nowhere. */
   type(bytes: Uint8Array<ArrayBuffer>, secret: boolean, whole = false): boolean {
     this.#doubt();
-    const { state, types } = this.#line, goes = this.#goes(), mouse = isMouse(bytes), stops = this.#stops(bytes);
+    const { state, types } = this.#line, goes = this.#goes(), mouse = isMouse(bytes), stops = this.#stops(bytes), ends = stops && this.#isThere();
     // there is nobody to type it to, and the screen says so; and where the mouse was is worth nothing later
     if (this.#closed || !bytes.length || !types || state === "exited" || state === "gone" || state === "taken" || state === "ended" || (mouse && !goes)) return false;
     const typed: Typed = { n: ++this.#count, bytes, at: Date.now(), secret, went: false };
+    // whoever stops what runs there decides again on what was still to go in, as to an agent one line goes after the other
+    if (ends) {
+      this.#held = inOrder(this.#typing.filter(({ went }) => !went), this.#held);
+      this.#typing = this.#typing.filter(({ went }) => went);
+    }
     // what was typed ahead goes with the program that is stopped, as in any terminal; what was written to an agent does not. And where only
     // Enters wait, and the person has seen that, this is what they do instead: they press it now, or write on
     if (!mouse && ((stops && !this.pane.hasAgent()) || (goes && !whole && Date.now() - this.#seen > SEEN_MS && this.#held.every((one) => this.#enters(one.bytes) || (stops && this.#stops(one.bytes)))))) this.#held = [];
@@ -181,7 +186,7 @@ export class TerminalConnection {
     if (this.#held.length && !mouse && !stops && !(goes && secret && !this.#held.some((one) => one.secret))) this.#held.push(typed);
     else {
       this.#typing.push(typed);
-      if (goes) this.#send(typed); else this.#decide();
+      if (goes || ends) this.#send(typed); else this.#decide();
     }
     this.#show(this.#waiting());
     return true;
@@ -227,21 +232,26 @@ export class TerminalConnection {
     // that is pressed again where nothing seems to happen: more than one at once would end what the first one stops
     let waits = this.#typing.filter((one, n, all) => !one.went && !(stops(one) && all.some(({ bytes }, m) => m > n && String(bytes) === String(one.bytes))));
     if (!waits.length) return this.#show(this.#waiting());
-    // in a shell what was typed ahead goes with the program that is stopped, and to an agent the line that it empties at a Ctrl+C
-    const last = waits.findLastIndex((one) => hasAgent ? String(one.bytes) === "3" : stops(one)), sent = hasAgent ? waits.findLastIndex(({ bytes }, n) => n < last && this.#enters(bytes)) : -1;
+    // in a shell what was typed ahead goes with the program that is stopped, and to an agent the line that it empties at a Ctrl+C: not where the Enter of that line is held
+    const last = waits.findLastIndex((one) => hasAgent ? !this.#held.length && String(one.bytes) === "3" : stops(one)), sent = hasAgent ? waits.findLastIndex(({ bytes }, n) => n < last && this.#enters(bytes)) : -1;
     waits = waits.filter((one, n) => n > last || n <= sent || stops(one));
     const question = same ? null : caught ? this.pane.question() : undefined, isOpen = question === undefined && !this.#late && Date.now() < this.#by;
     const isNew = question !== null && (question === undefined || question !== this.#question), hides = asks || (!same && waits.some(({ secret }) => secret));
     const [goes, left] = isOpen || isNew || hides ? [[], waits] : same || this.#meant ? [waits, []] : atEnter(waits);
     // the one word of a PC that was only quiet, and may be gone, is all that a stop waits for
     const now = !isOpen || caught || this.#stood < 0 ? left.filter((one) => stops(one) && Date.now() - one.at <= SAME_MOMENT_MS) : [], stays = left.filter((one) => !now.includes(one));
-    // an Enter goes to an agent by itself, though not where a password is asked: no agent reads that. It is for what the terminal shows then, which is the text before it by that time
-    const enters = goes.map(({ bytes }) => hasAgent && !this.pane.hides() && this.#enters(bytes)), until = performance.now() < this.#apart ? 0 : enters.findIndex((one, n) => n > 0 && (one || enters[n - 1])), next = until < 0 ? [] : goes.splice(until);
+    // an Enter goes to an agent by itself, though not where a password is asked: no agent reads that. It is for what the terminal shows then, which is the text before it by that time.
+    // But one key answers a question, and the next one may be there then: its Enter goes with it
+    const enters = goes.map(({ bytes }, n) => hasAgent && !this.pane.hides() && this.#enters(bytes) && !(n === 1 && goes[0]!.bytes.length === 1 && this.pane.question())), until = performance.now() < this.#apart ? 0 : enters.findIndex((one, n) => n > 0 && (one || enters[n - 1])), next = until < 0 ? [] : goes.splice(until);
     if (next.length) this.#meant = true;
     if (next.length && goes.length) this.#apart = performance.now() + APART_MS;
     goes.push(...now);
     this.#typing = [...this.#typing.filter(({ went }) => went), ...goes, ...next, ...isOpen ? stays : []];
-    if (next.length || (isOpen && stays.length)) this.#deciding = setTimeout(this.#decide, next.length ? this.#apart - performance.now() : 100);
+    if (next.length || (isOpen && stays.length)) this.#deciding = setTimeout(() => {
+      // the machine may have slept since
+      this.#doubt();
+      this.#decide();
+    }, next.length ? this.#apart - performance.now() : 100);
     for (const typed of goes) this.#send(typed);
     if (isOpen) return;
     this.#held = inOrder(stays, this.#held);

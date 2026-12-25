@@ -247,6 +247,13 @@ it("stops a program at once, and once, and with it what was typed ahead in a she
   await gap(2_000, "one", "\r", "two", "\x03", "three", "\r");
   await is("\x1bgo\x1b\x1b\x03one", "⏎three⏎");
   line.settle(false);
+  // which it does not where the Enter of that line is held, as this one was lost on its way
+  slow = [];
+  await gap(2_000, "four", "\r");
+  slow = null;
+  await gap(12_000, "\x03");
+  await is("\x1bgo\x1b\x1b\x03one", "four⏎^C");
+  line.settle(false);
   typed = typed.replace("\x03one", "");
   from -= 4;
   [agent, question] = [false, null];
@@ -262,8 +269,13 @@ it("stops a program at once, and once, and with it what was typed ahead in a she
   await gap(12_000, "rm x");
   await is("\x1bgo\x1b\x1b\x03ls\x03", "rm x");
   press(["\x03"]);
+  // nor does it wait for the list of the PC
+  question = undefined;
+  await gap(2_000, "make");
+  press(["\x03"]);
+  question = null;
   await gap(2_000, "i", "\x1b", "u");
-  await is("\x1bgo\x1b\x1b\x03ls\x03\x03i\x1bu");
+  await is("\x1bgo\x1b\x1b\x03ls\x03\x03\x03i\x1bu");
 });
 
 it("has an Enter come to an agent by itself, which would take it for one more line of a text it comes with", async () => {
@@ -287,12 +299,23 @@ it("has an Enter come to an agent by itself, which would take it for one more li
   slow = null;
   for (const one of waited) one();
   await comes("go on", "\r", "x!");
+  // so has one after a single letter, also where the list of the PC tells only a moment later whether anything is asked there
+  question = undefined;
+  await gap(12_000, "y", "\r");
+  line.settle(true);
+  setTimeout(() => { question = null; }, 200);
+  await comes("y", "\r", "!");
   await gap(12_000, "yes", "\r");
   await is(typed, "yes⏎");
   // the list of the PC tells of it after the screen, and they have seen it
   question = "new";
   line.settle(true);
   await comes("yes", "\r", "!");
+  // but where one key answers that, the next one may be there by then
+  await gap(12_000, "1", "\r");
+  line.settle(true);
+  await Bun.sleep(1);
+  expect(typed).toBe("go on\rx!y\r!yes\r!1\r");
   // a shell reads one after the other, and so does what asks for a password
   for (const asks of [false, true]) {
     [agent, hides, question] = [asks, asks, null];
@@ -300,7 +323,23 @@ it("has an Enter come to an agent by itself, which would take it for one more li
     line.settle(true);
     await Bun.sleep(1);
   }
-  expect(typed).toBe("go on\rx!yes\r!ls\rls\r");
+  expect(typed).toBe("go on\rx!y\r!yes\r!1\rls\rls\r");
+});
+
+it("leaves to the person again what still goes to an agent, one line after the other, once they stop it or the machine has slept", async () => {
+  await gap(12_000, "one", "\r", "two", "\r");
+  line.settle(true);
+  await is("one");
+  press(["\x1b"]);
+  await is("one\x1b", "⏎two⏎");
+  line.settle(true);
+  await is("one\x1b\r");
+  ahead += 60_000;
+  question = "new";
+  await is("one\x1b\r", "two⏎");
+  line.settle(true);
+  await is("one\x1b\rtwo");
+  await is("one\x1b\rtwo\r");
 });
 
 it("asks a PC that was quiet for long before anything goes to it: what was typed on the screen of now goes in whole", async () => {
