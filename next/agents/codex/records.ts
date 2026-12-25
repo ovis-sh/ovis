@@ -5,6 +5,7 @@ import type { Records, Running } from "../agent.ts";
 import { type Home, homesFor } from "../homes.ts";
 import { modelOf } from "./models.ts";
 import { type Json, jsonlRecords, newestOf, patched, pictureOf, picturesOf, planOf, titled, type Told, unescaped } from "../jsonl.ts";
+import { patchedIn } from "../summary.ts";
 
 /** Codex's own list of its conversations in this home; null where there is none yet. */
 function threads(home: string): Database | null {
@@ -169,13 +170,15 @@ function tell(line: Json): Told[] {
       const input = inputOf(payload["arguments"] ?? payload["input"]);
       // a question it goes on without: a message answers it
       if (payload["name"] === ASIDE) return text("text", ((input["questions"] ?? []) as Json[]).map(({ title, options }) => [title, ...(options ?? []).map((option: string) => `- ${option}`)].join("\n")).join("\n\n")).map((told) => ({ ...told, call: payload["call_id"] }));
-      // a patch is one, also where the shell or a script is given it
-      const name = input["patch"] && !input["script"] && /^(?:exec|shell)/.test(payload["name"]) ? "apply_patch" : payload["name"];
-      return [{ type: "call", at, call: payload["call_id"], name, input }, ...payload["name"] === "update_plan" ? planOf(at, input["plan"], "step") : []];
+      // a patch is one, also where the shell or a script is given it. What else such a script does is a call of its own
+      const { path, patch, ...rest }: Json = input, call = { type: "call" as const, at, call: payload["call_id"], name: payload["name"], input }, isPatch = patch && /^(?:exec|shell)/.test(call.name);
+      if (isPatch && input["script"]) return [{ ...call, call: `${call.call}${IN_SCRIPT}`, name: "apply_patch", input: { path, patch } }, { ...call, input: rest }];
+      return [isPatch ? { ...call, name: "apply_patch" } : call, ...call.name === "update_plan" ? planOf(at, input["plan"], "step") : []];
     }
     case "function_call_output": case "custom_tool_call_output": {
-      const answer = textOf(payload["output"]);
-      return [{ type: "answer", call: payload["call_id"], ok: !failed(answer), text: printed(answer), ...picturesOf(payload["output"]) }];
+      const answer = textOf(payload["output"]), call = payload["call_id"];
+      // where the patch did not go in, what stands behind it never ran
+      return [{ type: "answer", call: `${call}${IN_SCRIPT}`, ok: !UNPATCHED.test(answer), text: "" }, { type: "answer", call, ok: !failed(answer), text: printed(answer), ...picturesOf(payload["output"]) }];
     }
     default: return [];
   }
@@ -220,22 +223,26 @@ const unquoted = (text: string): string => text.replace(/\\(u[\da-f]{4}|[^])/gi,
 
 /** A command that is nothing but a patch: `apply_patch <<'PATCH'`. Codex puts it in itself. */
 const SHELL_PATCH = /^\s*(?:cd\s+([^\s'"$&;]+)\s*&&\s*)?apply_?patch\s*<<\s*(["']?)(\w+)\2\n([^]*?)\n\3\s*$/;
-const patchedIn = (patch: string): string[] => [...patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map(([, file]) => file!);
+/** By this name goes the patch of a script that does something else too. */
+const IN_SCRIPT = "+patch";
 
 /** What a tool was given: JSON, or a script or a patch as it is. */
 function inputOf(given: unknown): Json {
   if (typeof given !== "string") return {};
   try {
-    const { cmd, ...rest } = JSON.parse(given);
-    if (cmd === undefined) return rest;
-    const [, folder, , , patch = ""] = SHELL_PATCH.exec(cmd) ?? [], files = patchedIn(patch);
-    return files.length > 0 ? { path: files.map((file) => folder ? `${folder}/${file}` : file).join(", "), patch, ...rest } : { command: cmd, ...rest };
+    const { cmd, command: said = cmd, ...rest } = JSON.parse(given);
+    if (said === undefined) return rest;
+    // one of its shells is given a program with all that it is to do: `bash -lc "…"`, or the patch itself
+    const isPatch = Array.isArray(said) && /^apply_?patch$/.test(said[0]), command = Array.isArray(said) ? /^-\w*c$/.test(said[1]) || isPatch ? said.at(-1) : said.join(" ") : said;
+    const [, folder, , , patch = isPatch ? command : ""] = SHELL_PATCH.exec(command) ?? [], files = patchedIn(patch);
+    return files.length > 0 ? { path: files.map((file) => folder ? `${folder}/${file}` : file).join(", "), patch, ...rest } : { command, ...rest };
   } catch {
     const { patches, around } = patchesIn(given), patch = patches.length > 0 ? patches.join("\n") : given, files = patchedIn(patch);
     // a script is known by the first command it runs
-    const [, , cmd] = /\bcmd["']?\s*:\s*(["'`])((?:\\[^]|(?!\1)[^\\])*)\1/.exec(given) ?? [];
+    const [, , cmd] = /\bcmd["']?\s*:\s*(["'`])((?:\\[^]|(?!\1)[^\\])*)\1/.exec(around) ?? [];
     const command = cmd?.replace(/\\([^])/g, (_, char: string) => ({ n: "\n", t: "\t" })[char] ?? char);
-    return files.length > 0 ? { path: files.join(", "), patch, ...patches.length > 0 && /\btools(?:\.|\[["'`])(?!apply_patch\b)/.test(around) && { script: around } } : { ...command ? { command } : {}, script: given };
+    const script = { ...command ? { command } : {}, script: around };
+    return files.length > 0 ? { path: files.join(", "), patch, ...patches.length > 0 && /\btools(?:\.|\[["'`])(?!apply_patch\b)/.test(around) && script } : { ...script, script: given };
   }
 }
 
@@ -243,7 +250,9 @@ const textOf = (content: unknown): string => typeof content === "string" ? conte
   : Array.isArray(content) ? content.map((part) => part.text ?? `[${part.type}]`).join("\n") : "";
 
 /** Codex keeps no sign of a failure but the words its runner puts first. */
-const failed = (answer: string): boolean => /^(?:Script failed\b|(?:Process exited with code|Exit code:) [1-9]|apply_patch verification failed)/m.test(answer.slice(0, 2000)) && !/^Script completed\b/m.test(answer.slice(0, 2000));
+const failed = (answer: string): boolean => /^(?:Script failed\b|(?:Process exited with code|Exit code:) [1-9]|apply_patch verification failed|(?:patch|exec command) rejected\b|(?:command )?aborted by user\b)/m.test(answer.slice(0, 2000)) && !/^Script completed\b/m.test(answer.slice(0, 2000));
+/** The patch itself did not go in, or a person did not let it. */
+const UNPATCHED = /\b(?:apply_patch verification failed|patch rejected)\b/;
 
 /** What a command printed. Of what Codex's runner says before that a person needs only that it goes on, or how it ended where that was not well. */
 function printed(answer: string): string {

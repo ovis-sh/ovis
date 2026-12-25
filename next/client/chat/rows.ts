@@ -30,8 +30,9 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   let part: Entry[] = [], whole = begun, since: number | null = null, timed = begun;
   // the last stretch of work of this turn; whether it goes on: since when, for how long a person was asked in it, and when something was told beside it
   let work: WorkRow | undefined, open: { since: number | null; asked: number; beside?: number | null } | null = null;
-  // for how long a person was asked in this turn; what came last; and when what stands before the next stretch was told, undefined where that is not here
-  let asked = 0, before: Entry | undefined, from: number | null | undefined = begun ? null : undefined;
+  // for how long a person was asked in this turn, and when what stands before the next stretch was told, undefined where that is not here
+  let asked = 0, from: number | null | undefined = begun ? null : undefined;
+  const askedFor = asking();
   const close = (at: number | null | undefined): void => {
     if (work && open?.since && at && at < Infinity && at - open.asked > open.since) work.took = at - open.asked - open.since;
     open = null;
@@ -42,7 +43,8 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
     if (whole && last) rows.splice(rows.findLastIndex((row) => row.kind !== "entry" || !isAside(row.entry)) + 1, 0, { kind: "foot", id: `foot:${part[0]!.id}`, text: said.map(({ text }) => text).join("\n\n"), at: last.at });
   };
   const over = (): void => {
-    const end = (part.findLast(isDone) ?? part.at(-1))?.at, start = since ?? part[0]?.at, took = timed && start && end ? end - asked - start : 0;
+    // of a call it is told when it began, and of the last one nothing when it was over; but with a question its work was
+    const last = part.findLast(isDone) ?? part.at(-1), end = last?.type === "tool" && !isAsk(last) ? null : last?.at, start = since ?? part[0]?.at, took = timed && start && end ? end - asked - start : 0;
     close(end);
     if (work && took - (work.took ?? 0) >= 5_000 && took * .9 > (work.took ?? 0)) work.turn = took;
     told();
@@ -51,12 +53,12 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
     asked = 0;
   };
   for (const [entry, how] of heard(entries, begun)) {
-    for (; answers[0] && entry.at !== null && askedAt(answers[0]) < entry.at; from = null) { close(askedAt(answers[0])); rows.push(row(answers.shift()!)); }
+    // what a yes allowed runs from then on, and nobody knows for how long the person was asked for it
+    for (; answers[0] && entry.at !== null && askedAt(answers[0]) < entry.at; from = null) { close(isProse(answers[0]) ? askedAt(answers[0]) : null); rows.push(row(answers.shift()!)); }
     if (how === "during") told(); else if (how) { over(); since = entry.at; from = null; }
-    const waited = how && how !== "during" ? 0 : askedFor(before, entry);
+    const waited = askedFor(entry, how);
     asked += waited;
     if (open) open.asked += waited;
-    before = entry;
     if (how) { part = []; whole = true; }
     if (how && above?.size) {
       const isBelow = ({ id }: SentRow): boolean => above.get(id) === entry.id;
@@ -66,8 +68,8 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
     if (!how || how === "woken") part.push(entry);
     const last = rows.at(-1);
     if (entry.type !== "tool" && entry.type !== "thinking") {
-      // what is told beside the work may come long after it
-      if (open && (entry.type === "files" || isAside(entry))) open.beside ??= entry.at; else close(entry.at);
+      // what is told beside the work may come long after it, and with what changed no time is told
+      if (!open || !(entry.type === "files" || isAside(entry))) close(entry.at); else if (entry.type !== "files") open.beside ??= entry.at;
       from = entry.at;
       rows.push({ kind: "entry", id: entry.id, entry, begins: how === "begins" && !isPersons(entry), during: how === "during" });
     } else if (entry.type === "thinking" && !thinking) continue;
@@ -114,16 +116,34 @@ function* heard(entries: readonly Entry[], begun: boolean): Generator<[Entry, Ho
  */
 export function begunAt(entries: readonly Entry[], begun: boolean, since?: number): { at: number | null } | null {
   let from: { at: number | null } | null = null, last: Entry | undefined;
+  const askedFor = asking(since);
   for (const [entry, how] of heard(entries, begun)) {
+    const waited = askedFor(entry, how);
     if (how === "woken" && last?.at && entry.at && since && since > last.at && since < entry.at) from = { at: since }; else if (how && how !== "during") from = { at: entry.at };
-    else if (from?.at) from.at += askedFor(last, entry);
+    else if (from?.at) from.at += waited;
     last = entry;
   }
+  // it has the answer, and has done nothing with it yet
+  if (from?.at) from.at += askedFor(null, null);
   return from;
 }
 
-/** For how long a person was asked before this one: that was their time, and not the agent's. */
-const askedFor = (before: Entry | undefined, { at }: Entry): number => before?.type === "tool" && kindOf(before.name) === "ask" && before.at && at && at < Infinity && at > before.at ? at - before.at : 0;
+/**
+ * Tells of one entry after the other for how long a person was asked before it: that was their time, and not the agent's.
+ * What it called beside the question began in the same moment. The agent set to work again at `since` by its status, which is
+ * nearer to the answer than the first that is seen of it.
+ */
+function asking(since?: number): (entry: Entry | null, how: How) => number {
+  let from: number | null = null;
+  return (entry, how) => {
+    if (how && how !== "during") from = null;
+    const at = entry ? entry.at : since, until = from && since && since > from && at && since < at ? since : at, waited = from && until && until < Infinity ? Math.max(0, until - from) : 0;
+    if (waited > 0) from = null;
+    if (entry && isAsk(entry)) from ??= entry.at;
+    return waited;
+  };
+}
+const isAsk = (entry: Entry): boolean => entry.type === "tool" && kindOf(entry.name) === "ask";
 
 /** The last of them that tells how the agent stands: not what its program notes beside it, nor what changed, which is told after its last words. */
 export const lastTold = (entries: readonly Entry[]): Entry | undefined => entries.findLast((entry) => entry.type !== "files" && !isAside(entry));
@@ -157,6 +177,8 @@ const isCut = (last: Entry, { at }: Entry): boolean => (last.type === "tool" && 
 /** Whether a person said it, or ran it. */
 export const isPersons = (entry: Entry): boolean => entry.type === "user" || (entry.type === "note" && entry.of === "output");
 
+/** Whether the agent asked it itself, which its record tells, and not its program before a call. */
+const isProse = ({ what }: Sent): boolean => what.kind === "answer" && what.question.prose === true;
 /** By the PC's clock, as the entries are: a phone's own may be minutes off. */
 const askedAt = ({ what, made }: Sent): number => what.kind === "answer" ? what.question.asked : made;
 

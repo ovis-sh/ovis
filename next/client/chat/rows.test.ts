@@ -46,7 +46,7 @@ it("counts a turn from its beginning, also over what somebody said while the age
   expect(rows.flatMap((row) => row.kind === "foot" ? [[row.text, row.at]] : [])).toEqual([["done", 100_000], ["first\n\nlast", 210_000]]);
   // closed in the middle of its work, and taken up on the next day
   const cut = (more: object, at: number): unknown[] => times(rowsOf([entry("go", 1, { type: "user" }), entry("t1", 1_000, { type: "tool", ...more }), entry("on", at, { type: "user" }), entry("t2", at + 1_000, { type: "tool" }), entry("done", at + 9_000, { type: "text" })], [], { resting: true, thinking: false }));
-  expect([cut({}, 86_400_000), cut({ ok: null }, 60_000), cut({}, 60_000)]).toEqual([[999, 9_000], [999, 9_000], [59_999, [9_000, 68_999]]]);
+  expect([cut({}, 86_400_000), cut({ ok: null }, 60_000), cut({}, 60_000)]).toEqual([[null, 9_000], [null, 9_000], [59_999, [9_000, 68_999]]]);
   // with its beginning further up nobody says how long it took
   const later = rowsOf([entry("t1", 1_000, { type: "tool" }), entry("also", 60_000, { type: "user" }), entry("t2", 61_000, { type: "tool" }), entry("done", 100_000, { type: "text" })], [], { resting: true, thinking: false, begun: false });
   expect(later.flatMap((row): unknown[] => row.kind === "work" ? times([row]) : row.kind === "foot" ? [row.text] : [])).toEqual([null, 40_000, "done"]);
@@ -65,7 +65,9 @@ it("ends a turn with the last thing the agent did, and takes what was said to it
   expect(turns(go, work("t1", 1_000), entry("also", 240_000, { type: "user" }), entry("and", 240_001, { type: "user" }), entry("! ls", 240_002, { type: "user" }), entry("a b", 240_003, { type: "note", of: "output" }), entry("report", 240_004, { type: "note", of: "task" }), work("t2", 250_000), done("done", 600_001)))
     .toMatchObject({ took: [239_999, [359_997, 600_000]], during: ["also", "and", "! ls", "a b"] });
   // its program was closed in the middle of a step, after it had changed a file
-  expect(turns(go, work("t1", 1_000), entry("changed", 1_000, { type: "files" }), work("t2", 20_001, { ok: null }), entry("on", 320_000, { type: "user" }), work("t3", 321_000), done("done", 380_000))).toMatchObject({ took: [999, 19_001, 60_000], during: [] });
+  expect(turns(go, work("t1", 1_000), entry("changed", 1_000, { type: "files" }), work("t2", 20_001, { ok: null }), entry("on", 320_000, { type: "user" }), work("t3", 321_000), done("done", 380_000))).toMatchObject({ took: [null, null, 60_000], during: [] });
+  // of a call nobody knows when it was over, but where something came after it
+  expect(turns(go, work("t1", 1_000), work("t2", 20_001))).toMatchObject({ took: [null] });
 });
 
 it("does not count what a person was asked for as time that the agent worked", () => {
@@ -73,12 +75,23 @@ it("does not count what a person was asked for as time that the agent worked", (
   const all = [go, entry("t1", 2_000, { type: "tool" }), asks, ...on], turn = { resting: true, thinking: false };
   expect(times(rowsOf(all, [], turn))).toEqual([10_000]);
   expect([begunAt(all, true), begunAt(all.slice(0, 3), true)]).toEqual([{ at: 601_000 }, { at: 1_000 }]);
+  // its clock goes on from the answer, and not from the first that it does then
+  expect([begunAt(all.slice(0, 3), true, 600_000), begunAt(all, true, 600_000)]).toEqual([{ at: 596_000 }, { at: 596_000 }]);
+  // so does what waits for a yes to a plan, whatever the agent, and also where it called something else in the same moment
+  for (const name of ["ask", "clarify", "ExitPlanMode"]) expect(times(rowsOf([...all.slice(0, 2), { ...asks, name } as Entry, entry("beside", 5_000, { type: "tool" }), ...on], [], turn))).toEqual([10_000]);
   // answered from here, where that stands between the two
-  const answer = { request: "a", made: 604_000, settled: 604_500, state: "delivered", what: { kind: "answer", question: { id: "q", asked: 5_100 } } } as unknown as Sent;
+  const answer = { request: "a", made: 604_000, settled: 604_500, state: "delivered", what: { kind: "answer", question: { id: "q", asked: 5_100, prose: true } } } as unknown as Sent;
   expect(rowsOf(all, [answer], turn).map(({ id }) => id)).toEqual(["go", "t1", "a", "t2", "done", "foot:t1"]);
   expect(times(rowsOf(all, [answer], turn))).toEqual([4_100, 6_000]);
   // somebody said something else instead, and with that another turn began
   expect(times(rowsOf([go, { ...asks, ok: null } as Entry, entry("no", 605_000, { type: "user" }), ...on.map((one) => ({ ...one, at: one.at! + 5_000 }))], [], turn))).toEqual([4_000, 11_000]);
+});
+
+it("does not take the time until a call was allowed for the time that it ran", () => {
+  const yes = { request: "yes", made: 9_000, settled: 9_200, state: "delivered", what: { kind: "answer", question: { id: "q", asked: 4_000 } } } as unknown as Sent, turn = { resting: true, thinking: false };
+  const all = (...more: Entry[]): Entry[] => [entry("go", 1_000, { type: "user" }), entry("t1", 3_000, { type: "tool" }), ...more, entry("done", 620_000, { type: "text" })];
+  expect(times(rowsOf(all(), [yes], turn))).toEqual([[null, 619_000]]);
+  expect(times(rowsOf(all(entry("t2", 610_000, { type: "tool" })), [yes], turn))).toEqual([null, [10_000, 619_000]]);
 });
 
 it("says of a stretch how long it took once what follows it is there, and not from what is still being written", () => {
