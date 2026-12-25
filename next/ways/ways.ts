@@ -10059,7 +10059,13 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     let read = Promise.withResolvers<void>();
     const fetch = pc.fetch.bind(pc);
     pc.fetch = async (request, path, query, behind) => { const file = await fetch(request, path, query, behind); if (path === "/v1/files") await read.promise; return file; };
+    const settled = async (): Promise<void> => {
+      const card = page.locator("[data-box]");
+      await see(card);
+      await until(() => card.evaluate((one) => one.getAnimations().length === 0));
+    };
     await open("/next/pane/pay/file/README.md");
+    await settled();
     await page.getByRole("button", { name: "Keep it here" }).hover();
     await page.mouse.down();
     const here = page.waitForResponse(/\/v1\/files\?/);
@@ -10072,6 +10078,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // where nothing tells of its end, as over a page within this one, the file comes all the same
     read = Promise.withResolvers();
     await page.reload();
+    await settled();
     await page.getByText("Opening…").hover();
     await page.mouse.down();
     read.resolve();
