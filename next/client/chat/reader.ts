@@ -58,6 +58,8 @@ export class ChatReader {
   /** How many times it was asked what is new, and which of these the PC answered last. */
   #asked = 0;
   #told = 0;
+  /** It tells nothing any more, for longer than a moment. */
+  #isCut = false;
   /** The last thing asked of the PC: one at a time, or an older page and the news could cross. */
   #last: Promise<unknown> = Promise.resolve();
   #changed = new Set<() => void>();
@@ -89,8 +91,8 @@ export class ChatReader {
   /** The conversation; null until something of it is known. */
   readonly view = (): ChatView | null => this.#view;
   readonly failed = (): boolean => this.#failed;
-  /** Whether the PC has told what is new: until then this is what the device kept. */
-  readonly heard = (): boolean => this.#told > 0;
+  /** Whether the PC has told what is new: until then this is what the device kept, or what it told once. */
+  readonly heard = (): boolean => this.#told > 0 && !this.#isCut;
   /** Which reading of what is new was asked for last, and which one was answered last; 0 for none. */
   readonly asked = (): number => this.#asked;
   readonly told = (): number => this.#told;
@@ -102,10 +104,9 @@ export class ChatReader {
   /** Where a message written now belongs: in this conversation, after its newest entry. */
   end(): { conversation: string | null; after: string | null } { return { conversation: this.#view?.conversation ?? null, after: this.#view?.entries.at(-1)?.id ?? null }; }
 
-  /** The PC tells nothing for longer than a moment: what stands here is what it told once. */
   cut(): void {
-    if (!this.#heard) return;
-    this.#heard = false;
+    if (!this.heard()) return;
+    this.#isCut = true;
     this.#tell();
   }
 
@@ -151,6 +152,7 @@ export class ChatReader {
       // another program goes on with the same conversation: what the last one ran says nothing of it
       if (!chat.fresh && chat.program !== now?.program) chat = { ...await this.#ask({}), fresh: true };
       this.#told = which;
+      this.#isCut = false;
       // what stood apart may have been left meanwhile
       const here = this.#view;
       this.#show(chat.fresh || !here ? this.#anew(chat)

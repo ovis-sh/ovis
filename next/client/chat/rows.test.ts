@@ -165,7 +165,7 @@ it("marks what waits in the agent's own queue by its record, with what was sent 
   });
   const all = [sent("no", "First", "one", { state: "refused" }), sent("1", "Fix  it", "one", { settled: 200 }), sent("2", "And this", "one", { state: "unclear", settled: 300 }), sent("read", "And that", "one", { settled: 350 }), sent("3", "Fix it", "one", { state: "sending", made: 400 })];
   expect(told(["Fix it", "From the PC", "And this"], all, true)).toEqual([
-    ["no", "", "refused"], ["1", "waits", "delivered"], ["queued:From the PC:0", "waits", "From the PC"], ["2", "waits", "delivered"], { kind: "unread", id: "unread", n: 3, since: 200, now: true }, ["read", "", "delivered"], ["3", "", "sending", 1],
+    ["no", "", "refused"], ["1", "waits", "delivered"], ["queued:From the PC:0", "waits", "From the PC"], ["2", "waits", "delivered"], { kind: "unread", id: "unread", n: 3, since: 200, now: true }, ["read", "", "delivered"], ["3", "", "sending"],
   ]);
   const waiting = (queue: string[], items: Sent[], entries?: Entry[]): unknown[] => told(queue, items, null, entries).flatMap((row) => (row as unknown[])[1] === "waits" ? [(row as unknown[])[0]] : []);
   // it is there, though nobody has heard yet that it arrived; and in an order that is another than here
