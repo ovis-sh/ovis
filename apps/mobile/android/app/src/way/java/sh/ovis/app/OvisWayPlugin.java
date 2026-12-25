@@ -73,6 +73,15 @@ public class OvisWayPlugin extends Plugin {
         answer(call, (ways, pc) -> ways.key(pc));
     }
 
+    /** Forgets the key to a PC: the next one is new. */
+    @PluginMethod
+    public void drop(PluginCall call) {
+        answer(call, (ways, pc) -> {
+            ways.drop(pc);
+            return null;
+        });
+    }
+
     /** Where a PC is to be found, as it says itself: a JSON list. */
     @PluginMethod
     public void keep(PluginCall call) {

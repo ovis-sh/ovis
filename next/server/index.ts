@@ -28,7 +28,7 @@ import { Talk } from "./talk.ts";
 import { Terminals, type Wired } from "./terminals.ts";
 import { Turns } from "./turns.ts";
 import { keep, Pieces } from "./upload.ts";
-import { asking, change as begin, conversations, installed } from "./work.ts";
+import { asking, change as begin, conversations, installed, sweepFirsts } from "./work.ts";
 import { FarWriting, type Source as Writes, telling, Writing } from "./writing.ts";
 
 /** Ends a stream, or what is about to be typed, when the right to it ends: takes what ends it, answers how to stop waiting for that. */
@@ -66,7 +66,7 @@ export interface Host {
   /** Keeps whether that is so, by the id today's Ovis has for the pane. When it cannot, the error says why. */
   mute(pane: string, on: boolean, pc?: string): void;
   /** What today's list has pinned, and a change to that, with which those go that are `gone`. When it cannot be made, the error says why. */
-  pins?: { all(): Pin[]; pin(pin: Pin, on: boolean, gone: (pin: Pin) => boolean): void };
+  pins?: { all(): Pin[]; pin(pin: Pin, on: boolean, gone: (pin: Pin) => boolean, before?: Pin | null): void };
   /** Somebody uses Ovis on a device, `until` then at least: the host's own alerts wait as well. */
   here?(until: number): void;
   /** Whose the finish of a pane of this PC is, and that a person typed into one or read it, which may change that. */
@@ -136,6 +136,8 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   const pieces = new Pieces(join(folder ?? join(tmpdir(), "ovis"), "next-pieces"));
   const asides = new Asides(chats), named = new Named(files.closed);
   const turns = new Turns(), terminals = new Terminals(runtime, turns, (pane) => host?.typed(pane), folder && join(folder, "next-sizes.json"));
+  const firstsIn = folder && join(folder, "next-first");
+  if (firstsIn) sweepFirsts(firstsIn);
   const receipts = new Receipts(folder && join(folder, "next-requests.jsonl")), talk = new Talk(runtime, questions, chats, receipts, turns, (pane) => host?.typed(pane));
   const later = new Later(chats, talk, receipts, turns, folder && join(folder, "next-later.json"), (owner) => !host || host.access(owner) === "all");
   /** What types: each checks its body, and answers with a receipt. */
@@ -246,7 +248,12 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     try {
       const wanted = Change.safeParse(await request.json().catch(() => null));
       if (!wanted.success) return failure(400, "invalid", "This is no change of a layout");
-      const pane = await begin(counted, wanted.data, turns, access.signal, asking(folder, (agent) => host?.asks?.(agent) ?? true));
+      const tells = { place: firstsIn, went: (request: string, went: boolean) => { firsts.push({ request, went }); } }, firsts: { request: string; went: boolean }[] = [];
+      const pane = await begin(counted, wanted.data, turns, access.signal, asking(folder, (agent) => host?.asks?.(agent) ?? true), tells);
+      for (const { request: id, went } of pane ? firsts : []) {
+        talk.begun(id, went);
+        if (went) { counts?.used(request, ["chat_send"]); list.expect(pane!); writing.expect(pane!); void list.refresh(); }
+      }
       if ("start" in wanted.data && wanted.data.start?.resume) counts?.used(request, ["session_resume"]);
       return Response.json({ pane } satisfies Changed);
     } catch (error) {
@@ -304,6 +311,12 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       : failure(known ? 502 : 404, known ? "not_told" : "not_found", known ? "The program did not say which models it has" : `The model of ${pane} is chosen in its terminal`);
   }
 
+  /** What a program offers that is not started yet. */
+  async function modelsOf(id: string): Promise<Response> {
+    const known = runtime.elsewhere ? undefined : agentOf(id)?.models, listed = await known?.list();
+    return known && listed?.length ? Response.json({ models: listed, ...known.keeps && { keeps: true } } satisfies Models) : failure(known ? 502 : 404, known ? "not_told" : "not_found", `Nobody knows the models of ${id}`);
+  }
+
   /** The lists of the other PCs, with the accounts and without. */
   const lists = new Map<string, Far>();
   const far = (id: string, usage: string): Far => {
@@ -335,8 +348,9 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     const { entities } = list.all(), here = entities.find((entity) => entity.kind === "pc"), there = new Set(entities.flatMap((entity) => entity.kind === "pane" ? `pane ${entity.own ?? entity.id}` : entity.kind === "workspace" ? `workspace ${entity.id}` : []));
     // herdr gives an id out again, whose pin would then be another one's. Of the panes of another PC nobody here knows that they are closed
     const gone = ({ pc, kind, id }: Pin): boolean => pc === undefined && here?.problem === null && !there.has(`${kind} ${id}`);
-    try { host.pins.pin(given.data.pin, given.data.on, gone); } catch (error) { return failure(500, "failed", error instanceof Error ? error.message : String(error)); } finally { void list.news(); }
-    return new Response(null, { status: 204 });
+    try { host.pins.pin(given.data.pin, given.data.on, gone, given.data.before); } catch (error) { return failure(500, "failed", error instanceof Error ? error.message : String(error)); } finally { void list.news(); }
+    // an Ovis from before does not know `before`, and says nothing of it
+    return given.data.before === undefined ? new Response(null, { status: 204 }) : Response.json({ placed: true });
   }
 
   /** What the agents of the other PCs write. */
@@ -444,6 +458,8 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (pathname === "/v1/limits") return use("GET") ?? list.readLimits().then(() => new Response(null, { status: 204 }));
       if (pathname === "/v1/load") return use("GET") ?? Response.json(await load() satisfies Load, { headers: { "cache-control": "no-store" } });
       if (pathname === "/v1/agents") return use("GET") ?? Response.json(await installed(runtime) satisfies Agents);
+      const program = /^\/v1\/agents\/([^/]+)\/models$/.exec(pathname)?.[1];
+      if (program) return use("GET") ?? modelsOf(decodeURIComponent(program));
       if (pathname === "/v1/conversations") {
         const of = searchParams.get("folder");
         return use("GET") ?? (of ? Response.json(await conversations(runtime, chats, of) satisfies Conversations) : failure(400, "invalid", "Say of which folder"));

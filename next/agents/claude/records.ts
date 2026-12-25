@@ -212,7 +212,7 @@ function tell(line: Json): Told[] {
     }), ...ranOn(line)];
     // where a conversation is shortened its summary follows
     // whether it goes on by itself then its screen tells, as long as that is so
-    case "system": return /^(?:Usage limit reached(?: again)? · set to continue automatically|Automatic continue cancelled)\b/.test(line["content"]) ? [] : line["subtype"] === "local_command" ? answered(line["content"]) : line["subtype"] === "compact_boundary" ? [{ type: "runs", runs: { context: null } }] : note(line["content"]);
+    case "system": return /^(?:Usage limit reached(?: again)? · set to continue automatically|Automatic continue cancelled)\b/.test(line["content"]) ? [] : line["subtype"] === "local_command" ? answered(line["content"]) : line["subtype"] === "compact_boundary" ? [{ type: "runs", runs: { context: null } }] : note(line["content"], /^Unknown command: /.test(line["content"]) ? { of: "output" } : {});
     default: return [];
   }
 }
@@ -239,7 +239,7 @@ const ranOn = (line: Json): Told[] => {
 /** Whether its model is asked with this line, or answers: also a command that ended, an event it watches for and thinking without a word set it to work, of which nothing else is told. Not what somebody does in its line without it, as `/model`. */
 const asked = (line: Json, told: readonly Told[]): Told[] => {
   const { type, attachment } = line, content = line["message"]?.content, first = typeof content === "string" ? content : content?.[0]?.text;
-  const asks = type === "assistant" ? !told.some((item) => item.type === "over") : type === "user" ? !/^\s*<(?:local-command|command-name|command-message|bash-)/.test(first ?? "") : type === "attachment" && attachment?.type === "queued_command";
+  const asks = told.some((item) => item.type === "over") ? false : type === "assistant" ? true : type === "user" ? !/^\s*<(?:local-command|command-name|command-message|bash-)/.test(first ?? "") : type === "attachment" && attachment?.type === "queued_command";
   return asks ? [{ type: "asked" }] : [];
 };
 const planning = ({ permissionMode: mode }: Json): Told[] => typeof mode === "string" ? [{ type: "runs", runs: { plans: mode === "plan" } }] : [];
