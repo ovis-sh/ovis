@@ -284,6 +284,11 @@ export function createPushService(options: PushServiceOptions): PushService {
       // the phone app shows the alerts of all its PCs side by side, and one replaces another of its tag
       ...(toApp ? { tag: `${pcMark()}-${sent.tag}` } : {}),
     };
+    // what the new screens do not call for themselves, in the form of theirs (`Alert` in next/protocol/v1.ts), so that a press opens them and not today's in a second window
+    if (!toApp && (message.kind === "ended" || message.pane_id === null) && newScreens?.has(subscription.endpoint)) {
+      const { pane_id: pane, machine_id: pc, body: text } = message;
+      Object.assign(message, { mark: "ended", text, ...(pane === null ? {} : { pane }), ...(pc === undefined ? {} : { pc }) });
+    }
     // denied here, nothing went out: not a delivery, so nothing is recorded
     if (options.canDeliver && !options.canDeliver(subscription.device_id)) return { delivery: { ok: false, status: null, gone: false }, again: null };
     // what the push goes to, taken now: by the time the answer comes the endpoint may be

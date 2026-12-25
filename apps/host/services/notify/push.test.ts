@@ -370,7 +370,7 @@ describe("push delivery", () => {
 
   it("leaves to the new screens what they call a device for, and tells it all that they do not know of", async () => {
     const push = subscribed(), wished: unknown[] = [], { endpoint } = fake.subscription;
-    push.besideNew({ tells: (to, pc, name) => to === endpoint && `${pc} ${name}` === "local w1:p1", wish: (_, alerts) => { wished.push(alerts); }, drop: () => {} });
+    push.besideNew({ has: (to) => to === endpoint, tells: (to, pc, name) => to === endpoint && `${pc} ${name}` === "local w1:p1", wish: (_, alerts) => { wished.push(alerts); }, drop: () => {} });
     push.seed([{ ...pane("w1:p1", "working", "claude"), agent: "claude" }]);
     await push.onStatus("w1:p1", "blocked");
     await push.settled();
@@ -384,6 +384,8 @@ describe("push delivery", () => {
     await push.onEnded("w1:p1");
     await push.settled();
     expect(fake.received.map(({ payload }) => payload.kind)).toEqual(["ended"]);
+    // in the form of their own, so that a press opens them
+    expect(fake.received[0]!.payload).toMatchObject({ mark: "ended", pane: "w1:p1", text: fake.received[0]!.payload.body });
     // a PC with an older Ovis, whose panes the new screens never see
     push.seed([{ ...pane("w1:p1", "working", "claude"), agent: "claude" }], "old");
     await push.onStatus("w1:p1", "blocked", "old");
