@@ -23,6 +23,7 @@ import { BoxScreen } from "./screens/box.tsx";
 import { List, useListMenu, useNotice, useUsage } from "./screens/list.tsx";
 import { NewScreen } from "./screens/new.tsx";
 import { PaneScreen, useBoxes, useChat, usePaneMenu, useTerminal } from "./screens/pane.tsx";
+import { SettingsScreen } from "./screens/settings.tsx";
 import { LAST, recall, remember } from "./remember.ts";
 import { Restarted } from "./restarted.tsx";
 import { followTheme, settings } from "./settings.ts";
@@ -42,6 +43,7 @@ export interface ScreenProps { pcs: readonly PcView[]; at: Record<string, string
 const SCREENS: readonly (readonly [path: string, screen: ComponentType<ScreenProps>])[] = [
   ["/pane/:pane/file/:path", BoxScreen], ["/pane/:pane/web/:page", BoxScreen], ["/pane/:pane/helper/:task", BoxScreen], ["/pane/:pane/changes", BoxScreen], ["/pane/:pane", PaneScreen], ["/pane/:pane/:face", PaneScreen],
   ["/new", NewScreen], ["/new/:workspace", NewScreen], ["/new/:workspace/:for", NewScreen],
+  ["/settings", SettingsScreen], ["/settings/:page", SettingsScreen],
 ];
 
 /** What `path` names in `pattern`, and as `pc` the address of the PC it begins with, or null when it is another path. */
@@ -146,7 +148,7 @@ function App({ all, useNews, outbox, drafts, read }: { all: Pcs; useNews: Later<
     stood.current = { ...gone, key, next: beside === undefined ? "" : `${pc!.address}|${beside}`, mine };
     go(HOME + next, true, !mine);
   });
-  useEffect(() => { if (here && !gone && pc) remember(LAST, path); });
+  useEffect(() => { if (here && !gone && pc && here.Screen !== SettingsScreen) remember(LAST, path); });
   const at = shown?.at ?? {}, given = { pcs, at, path: shown?.path ?? "", outbox, drafts, read, covered: !here };
   // a pane opened by its address comes first; the list behind it is made ready once it stands
   const [ready, setReady] = useState(false);
