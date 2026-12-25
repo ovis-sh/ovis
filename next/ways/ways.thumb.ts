@@ -646,4 +646,49 @@ export const THUMB_WAYS: Ways = {
     await see(page.locator(".list").getByText("1 agent session was stopped by the restart."));
     deepEqual(await safeInsideList(), []);
   } },
+
+  "on Safari a left-edge swipe is not prevented by a sheet, while pulling it down still closes it": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript("window.ongesturestart = null");
+    const more = page.locator("main > header").getByRole("button", { name: "More", exact: true }), sheet = page.getByRole("dialog", { name: "More" });
+    await open("/next/pane/pay/chat");
+    await tap(more);
+    await see(sheet.getByRole("button", { name: "Copy link" }));
+    const height = await settled(sheet);
+    const { x, y } = (await sheet.boundingBox())!;
+    // left-edge horizontal swipe must not have preventDefault() called by Base UI's Drawer
+    const prevented = await page.evaluate(({ sy }) => {
+      const target = document.elementFromPoint(10, sy)!;
+      const fire = (type: string, cx: number): boolean => {
+        const touch = { identifier: 7, target, clientX: cx, clientY: sy, pageX: cx, pageY: sy };
+        const touches = type === "touchend" ? [] : [touch];
+        const ev = Object.assign(new Event(type, { bubbles: true, cancelable: true }), { touches, targetTouches: touches, changedTouches: [touch] });
+        target.dispatchEvent(ev);
+        return ev.defaultPrevented;
+      };
+      fire("touchstart", 10);
+      const moves = [25, 50, 90, 140].map((cx) => fire("touchmove", cx));
+      fire("touchend", 140);
+      return moves;
+    }, { sy: y + 40 });
+    deepEqual(prevented, [false, false, false, false]);
+    // iOS back swipe triggers popstate -> closes sheet alone and keeps the chat
+    await page.goBack();
+    await gone(sheet);
+    equal(path(page), "/next/pane/pay/chat");
+    // pulling down away from the left edge still closes the sheet
+    await tap(more);
+    await see(sheet.getByRole("button", { name: "Copy link" }));
+    await settled(sheet);
+    await stroke(page, [x + 180, y + 12], 0, height * .4, 20);
+    await gone(sheet);
+    // tapping a button near the left edge still works
+    await tap(more);
+    const cancel = sheet.getByRole("button", { name: "Cancel" });
+    await see(cancel);
+    await settled(sheet);
+    const cb = (await cancel.boundingBox())!;
+    await page.mouse.click(Math.max(cb.x + 2, 15), cb.y + cb.height / 2);
+    await gone(sheet);
+  } },
 };
