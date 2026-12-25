@@ -6078,6 +6078,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const reply = page.getByRole("button", { name: "continue" }), suggested = page.getByRole("button", { name: "run the load test" });
     pc.gone("question:q1");
     pc.change("pay", { status: "idle", suggestion: "run the load test" });
+    // what its service worker fetches cannot be held back
+    await page.context().addInitScript("delete Navigator.prototype.serviceWorker");
     await open();
     // what the agent suggests stands in the empty box as before, where it takes no room
     await until(async () => await box(page).getAttribute("placeholder") === "run the load test");
@@ -6086,9 +6088,16 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     chosen(true);
     await see(reply);
     equal(await suggested.count(), 0);
-    // this one is each device's own: another window of it has today's settings open
-    const other = await page.context().newPage();
+    // another window of this device hears of others while it still loads what takes them over, and goes by the last
+    const other = await page.context().newPage(), loaded = Promise.withResolvers<void>(), asked = other.waitForRequest(/\/assets\/taken-/);
+    await other.route(/\/assets\/taken-/, async (route) => { await loaded.promise; await route.continue(); });
     await other.goto(page.url());
+    await asked;
+    for (let left = 19; left >= 0; left--) { chosen(left === 0); await Bun.sleep(20); }
+    loaded.resolve();
+    await see(other.getByRole("button", { name: "continue" }));
+    await see(reply);
+    // this one is each device's own: that window has today's settings open
     await other.evaluate(`localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings")), suggestionChip: true }))`);
     await see(suggested);
     chosen(false);
