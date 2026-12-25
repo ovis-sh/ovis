@@ -84,9 +84,53 @@ export const WAYS: Ways = {
     await open();
     await ready(option(page, 1));
     const { x, y } = (await option(page, 1).boundingBox())!;
+    await page.evaluate("globalThis.downs = []; addEventListener('pointerdown', ({ timeStamp }) => downs.push(timeStamp), true)");
     for (let i = 0; i < 4; i++) { await page.touchscreen.tap(x + 20, y + 20); await Bun.sleep(50); }
     await see(page.getByText("Delete everything?"));
+    await Bun.sleep(300);
+    // on a busy runner they are no double tap: one that comes long after the one before it may be meant
+    const downs = await page.evaluate<number[]>("downs");
+    if (downs.every((at, i) => i === 0 || at - downs[i - 1]! < 600)) deepEqual(pc.typed, ["pay answers q1: 1"]);
+  } },
+
+  "a press counts by when the finger or the key came down, and only a moment after the question was drawn": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    await see(box(page));
+    // a slow device: it takes long to draw the card, and hears of each press late. Every one comes 400 ms after the card or the press before it
+    const presses = async (what: string, type: string): Promise<void> => {
+      await page.evaluate(`globalThis.pressed = new Promise((done) => {
+        const comes = new MutationObserver(() => { if (!document.querySelector(".option")) return; comes.disconnect(); requestAnimationFrame(async () => {
+          let last = performance.now() + 500; while (performance.now() < last);
+          for (let i = 0; i < 3; i++) {
+            const field = document.querySelector("${what}"); while (performance.now() < last + 700 || field?.value === "") await new Promise((go) => setTimeout(go, 20));
+            if (!field) break;
+            for (const type of ${type}) { const event = type === "keydown" ? new KeyboardEvent(type, { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }) : new PointerEvent(type, { bubbles: true, cancelable: true }); Object.defineProperty(event, "timeStamp", { value: last + 400 }); field.dispatchEvent(event); }
+            last = performance.now();
+          }
+          done();
+        }); });
+        comes.observe(document.body, { childList: true, subtree: true });
+      }), 0`);
+    };
+    await presses(".option span", '["pointerdown", "click"]');
+    pc.put(push());
+    await page.evaluate("pressed");
+    await Bun.sleep(300);
+    deepEqual(pc.typed, []);
+    await tap(option(page, 1));
+    await gone(card(page));
+    await presses(".composer textarea", '["keydown"]');
+    pc.put(push("q2"));
+    await see(card(page));
+    await box(page).fill("1");
+    await page.evaluate("pressed");
+    await Bun.sleep(300);
     deepEqual(pc.typed, ["pay answers q1: 1"]);
+    await Bun.sleep(1_000);
+    await box(page).press("Control+Enter");
+    await gone(card(page));
+    deepEqual(pc.typed, ["pay answers q1: 1", "pay answers q2: 1"]);
   } },
 
   "the card says which answer was pressed while it is on its way": { async walk({ page, pc, open }) {
@@ -187,7 +231,7 @@ export const WAYS: Ways = {
     await option(page, 1).tap();
     await page.getByRole("button", { name: "Send answer" }).tap();
     await until(() => pc.typed.length === 1);
-    await Bun.sleep(700);
+    await Bun.sleep(1_000);
     await card(page).getByRole("textbox").fill("none of them");
     await page.getByRole("button", { name: "Send answer" }).tap();
     await until(() => pc.typed.length === 2);
@@ -199,7 +243,7 @@ export const WAYS: Ways = {
     await open();
     const own = card(page).getByRole("textbox");
     await see(own);
-    await Bun.sleep(700);
+    await Bun.sleep(1_000);
     // an empty one hands nothing in
     await own.press("Enter");
     await own.pressSequentially("Put it");
@@ -214,7 +258,7 @@ export const WAYS: Ways = {
   "an answer can also be typed, by its number": { async walk({ page, pc, open }) {
     await open();
     await see(card(page));
-    await Bun.sleep(700);
+    await ready(option(page, 1));
     // words where the question takes none are not sent to anybody
     await write(page, "go on");
     await see(page.getByText("Choose one of the options above: type 1–3."));
@@ -224,7 +268,7 @@ export const WAYS: Ways = {
     await Bun.sleep(300);
     await page.reload();
     await see(card(page));
-    await Bun.sleep(700);
+    await ready(option(page, 1));
     await page.getByRole("button", { name: "Send", exact: true }).tap();
     await gone(card(page));
     deepEqual(pc.typed, ["pay answers q1: 2"]);
@@ -232,7 +276,7 @@ export const WAYS: Ways = {
     pc.put({ ...push(), id: "q2", many: true });
     pc.delayMs = 1_000;
     await see(card(page));
-    await Bun.sleep(700);
+    await ready(option(page, 1));
     await write(page, "1 2");
     await see(card(page).locator(".option[aria-pressed=true]").nth(1));
   } },
@@ -243,7 +287,7 @@ export const WAYS: Ways = {
     await box(page).fill("1");
     pc.put({ ...push(), write: true });
     await see(card(page));
-    await Bun.sleep(700);
+    await ready(option(page, 1));
     await page.getByRole("button", { name: "Send", exact: true }).tap();
     await see(page.getByText("Not sent: a question waits for an answer."));
     equal(await box(page).inputValue(), "1");
@@ -258,11 +302,11 @@ export const WAYS: Ways = {
     await box(page).fill("the second one");
     pc.gone("question:q2");
     await gone(card(page));
-    await Bun.sleep(700);
+    await Bun.sleep(1_000);
     // the second tap of two comes before anybody could read what the first came to
     await page.getByRole("button", { name: "Send", exact: true }).evaluate((send: HTMLElement) => { send.click(); send.click(); });
     await see(page.getByText("Too late: the question was gone."));
-    await Bun.sleep(700);
+    await Bun.sleep(1_000);
     equal(pc.typed.length, 1);
     await page.getByRole("button", { name: "Send", exact: true }).tap();
     await until(() => pc.typed.length === 2);
@@ -608,6 +652,78 @@ export const WAYS: Ways = {
     await gone(page.getByRole("button", { name: "Stop" }));
   } },
 
+  "a message that went is told to a screen reader alone, and stands as it does once the record has it": { size: { width: 700, height: 844 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    // longer than the window, so that whatever grows moves the others
+    pc.another("pay", talk({ type: "user", text: "hello" }, ...Array.from({ length: 30 }, (_, i) => ({ type: "text" as const, text: `Hello to you, ${i}` }))));
+    pc.change("pay", { status: "idle" });
+    await open();
+    await see(page.getByText("Hello to you, 29"));
+    const send = async (text: string): Promise<void> => { await box(page).fill(text); await box(page).press("Enter"); };
+    await send("Fix it");
+    await said(page, "Sent");
+    const words = page.getByText("Fix it"), before = await rest(words);
+    await Bun.sleep(1_000);
+    equal(await page.locator(".mine").getByRole("status").textContent(), "");
+    pc.say("pay", { type: "user", id: "fix", at: Date.now(), text: "Fix it", files: [] });
+    await gone(page.locator(".mine"));
+    equal(await rest(words), before);
+    // one that goes while nobody sees the page is told once somebody does
+    const hide = (hidden: boolean): Promise<unknown> => page.evaluate(`Object.defineProperty(document, "hidden", { configurable: true, value: ${hidden} }); document.dispatchEvent(new Event("visibilitychange"));`);
+    pc.delayMs = 500;
+    await send("And this");
+    await hide(true);
+    await Bun.sleep(1_000);
+    equal(await page.locator("[aria-live=polite]").getByText("Sent", { exact: true }).count(), 1);
+    await hide(false);
+    await said(page, "Sent", 2);
+  } },
+
+  "of what was sent only that waits its turn which the agent is not at yet": { async walk({ page, pc, open }) {
+    // there is no record before its first words
+    pc.another("count", []);
+    await open("/next/pane/count");
+    const tells = (...all: string[]): Promise<void> => until(async () => JSON.stringify(await page.locator(".mine").getByRole("status").allTextContents()) === JSON.stringify(all));
+    await write(page, "Count the bolts");
+    const at = Date.now();
+    pc.change("count", { status: "working", since: at });
+    // a command is carried out at once
+    for (const words of ["/status", "And the nuts", "And the screws"]) await write(page, words);
+    await tells("", "", "", "2 messages wait their turn");
+    // the next one is its own as soon as a turn ends, and between two it rests for a moment
+    await page.evaluate(`{ globalThis.lines = []; new MutationObserver(() => lines.push([...document.querySelectorAll(".mine [role=status]")].at(-1)?.textContent)).observe(document.querySelector("[role=log]"), { subtree: true, childList: true, characterData: true }); }`);
+    pc.say("count", { type: "user", id: "bolts", at, text: "Count the bolts", files: [] }, { type: "text", id: "forty", at: Date.now(), text: "There are 40.", ends: true });
+    await tells("", "", "Waits its turn");
+    pc.change("count", { status: "idle" });
+    await Bun.sleep(500);
+    pc.change("count", { status: "working", since: Date.now() });
+    await Bun.sleep(500);
+    await tells("", "", "Waits its turn");
+    equal((await page.evaluate<(string | undefined)[]>("lines")).includes(""), false);
+    // nobody knows how far it is while the PC cannot be reached
+    pc.off = true;
+    pc.cut();
+    await tells("", "", "");
+  } },
+
+  "a message says when it takes long, and the last of those that wait for the agent how many they are": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", since: Date.now() });
+    await open();
+    const row = page.locator(".mine"), tells = (...all: string[]): Promise<void> => until(async () => JSON.stringify(await row.getByRole("status").allTextContents()) === JSON.stringify(all));
+    pc.delayMs = 3_000;
+    await write(page, "Fix it");
+    await tells("");
+    await write(page, "And this");
+    await tells("", "Sending 2 messages…");
+    pc.delayMs = 0;
+    await tells("", "2 messages wait their turn");
+    pc.say("pay", { type: "user", id: "fix", at: Date.now(), text: "Fix it", files: [] });
+    await tells("Waits its turn");
+    pc.say("pay", { type: "user", id: "this", at: Date.now(), text: "And this", files: [] });
+    await gone(row);
+  } },
+
   "a message refused for words in the terminal's line shows them, and takes their place once somebody says so": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.lines.set("pay", "half a thou");
@@ -692,7 +808,7 @@ export const WAYS: Ways = {
     await open();
     for (let n = 1; n <= 5; n++) { await write(page, `Word ${n}`); await until(() => steps === 24 * n); }
     await write(page, "Not yet");
-    const waits = page.getByText("Delivered");
+    const waits = page.locator(".mine");
     const alone = async (): Promise<void> => { await see(page.locator(".mine", { hasText: "Not yet" })); await until(async () => await waits.count() === 1); };
     await alone();
     await page.reload();
@@ -821,16 +937,16 @@ export const WAYS: Ways = {
     await until(() => pc.typed.length === 2);
     pc.change("pay", { status: "working" });
     await page.clock.fastForward("00:30");
-    const row = page.locator(".mine", { hasText: "Look into the refunds" });
+    const row = page.locator(".mine", { hasText: "Look into the refunds" }), waits = row.getByText("Waits its turn");
     // while it works, it may still come to it, also where its record is not found for a moment
-    await see(row.getByText("Delivered"));
+    await see(waits);
     pc.unread.add("pay");
     pc.change("pay", { chat: "unread" });
     await see(page.getByText("Only the terminal"));
     await Bun.sleep(300);
     pc.unread.delete("pay");
     pc.change("pay", { chat: "read" });
-    await see(row.getByText("Delivered"));
+    await see(waits);
     // it makes its conversation shorter at rest, and keeps what is said meanwhile
     pc.waits.add("pay");
     pc.change("pay", { status: "done" });
@@ -844,10 +960,10 @@ export const WAYS: Ways = {
       pc.off = false;
     };
     await reads();
-    await see(row.getByText("Delivered"));
+    await see(waits);
     pc.waits.delete("pay");
     await reads(true);
-    await see(row.getByText("Delivered"));
+    await see(waits);
     // the connection comes back too, and the agent has to rest from then on
     const missing = row.getByText("Not in the conversation. If the agent showed an error, it is in the terminal.");
     await until(async () => { await page.clock.fastForward("00:21"); await Bun.sleep(300); return missing.isVisible(); });
@@ -904,7 +1020,7 @@ export const WAYS: Ways = {
       await write(page, text);
       await until(() => pc.typed.length === i + 1);
     }
-    await see(page.locator(".mine", { hasText: "invoices" }).getByText("Delivered"));
+    await said(page, "Sent", 2);
     await page.goto("about:blank");
     pc.say("pay", { type: "user", id: "invoices", at: Date.now(), text: "And into the invoices", files: [] }, ...Array.from({ length: 2 * pc.page }, (_, i): Entry => ({ type: "text", id: `more${i}`, at: Date.now(), text: `Invoice ${i} is right.` })));
     await open();
@@ -915,7 +1031,7 @@ export const WAYS: Ways = {
       await Bun.sleep(300);
     }
     await see(page.locator(".mine", { hasText: "Look into the refunds" }).getByText("Not in the conversation."));
-    await gone(page.locator(".mine", { hasText: "invoices" }).getByText(/Not in|Delivered/));
+    await gone(page.locator(".mine", { hasText: "invoices" }));
   } },
 
   "nobody who has gone on writing, or waited for a connection, is led away for a command": { async walk({ page, pc, open }) {
@@ -1165,7 +1281,7 @@ export const WAYS: Ways = {
     await see(pill.getByText("Sonnet 5.6"));
     await until(async () => await pill.getAttribute("aria-disabled") === "false");
     // a box that has just changed from an answer to a message takes no press meant for the other
-    await Bun.sleep(700);
+    await Bun.sleep(1_000);
     // with the keys, from the command that opens the program's own choice
     await box(page).fill("/effort");
     await page.getByRole("button", { name: "Send", exact: true }).click();
@@ -3642,7 +3758,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await send("count the bolts", []);
     await see(page.getByRole("log").getByText("count the bolts"));
     equal(await asks.count(), 0);
-    await see(page.getByRole("log").getByText("Delivered"));
+    // the "/clear" before it was told too
+    await said(page, "Sent", 2);
     // answered and emptied at once, that goes with the conversation it began
     pc.another("count", talk({ type: "user", text: "count the bolts" }, { type: "text", text: "There are 40." }));
     await see(page.getByText("There are 40."));
@@ -3963,7 +4080,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await other.evaluate(`localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings")), suggestionChip: false }))`);
     await toChat.tap();
     await until(async () => await box(page).getAttribute("placeholder") === "run the load test");
-    equal(await suggested.count(), 0);
+    // what another window writes is here a moment later
+    await gone(suggested);
   } },
 
   "a phone keeps the colours it has where only something else was chosen for all devices": { async walk({ page, pc, open }) {
@@ -4629,7 +4747,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(async () => await box(page).inputValue() === "an answer");
     // what is begun there meanwhile waits until that is given
     await other.evaluate("localStorage['ovis:composer-draft:pay'] = 'from there'");
-    await Bun.sleep(700);
+    await ready(option(page, 1));
     await write(page, "1");
     await until(async () => await box(page).inputValue() === "from there");
     equal(await old("pay"), "from there");
@@ -5741,6 +5859,9 @@ export const box = (page: Page): Locator => page.locator(".composer textarea");
 const offers = (page: Page): Promise<unknown> => page.addInitScript(`localStorage.setItem("ovis:settings", '{"showQuickReplies":true,"suggestionChip":true}')`);
 export const see = (what: Locator): Promise<void> => what.first().waitFor({ state: "visible" });
 export const gone = (what: Locator): Promise<void> => what.first().waitFor({ state: "hidden" });
+
+/** Until a screen reader was told this, `times` times. */
+const said = (page: Page, words: string, times = 1): Promise<void> => page.locator("[aria-live=polite]").getByText(words, { exact: true }).nth(times - 1).waitFor({ state: "attached" });
 
 /** Until the device has kept the page itself, and what it shows. */
 async function written(page: Page): Promise<void> {

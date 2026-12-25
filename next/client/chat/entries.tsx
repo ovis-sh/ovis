@@ -6,7 +6,7 @@ import { broken } from "../broken-words.ts";
 import { answerOf, saidOf } from "../card.tsx";
 import { Held } from "../held.tsx";
 import { later } from "../later.ts";
-import { isOpen, isTrouble, type Sent } from "../outbox.ts";
+import { isTrouble, type Sent } from "../outbox.ts";
 import { useNow } from "../parts.tsx";
 import { chatSettings as settings } from "./settings.ts";
 import { spent, t } from "./words.ts";
@@ -26,7 +26,6 @@ type Tool = Extract<Entry, { type: "tool" }>;
 /** What the agent does now, for the row that says so: since when it works, or that it waits for an answer. */
 export type Live = { status: "working" | "blocked" | "cut"; since: number | undefined; /** Why nobody can say how it goes on. */ says?: string } | null;
 
-const BUBBLE = "me ml-auto w-fit max-w-[92%] rounded-xl rounded-br-sm border border-bubble-line bg-bubble px-4 py-3 text-chat/[1.65] text-strong wide:max-w-[80%]";
 const LINE = "flex min-h-8.5 w-full items-center gap-2 rounded-md px-1 text-left text-sm text-dim touch:min-h-11";
 
 /** One row of the chat. It is drawn again only when something in it changed, however long the chat is. */
@@ -38,12 +37,12 @@ function RowBroke({ row, act, again }: RowProps & { again: () => void }) {
   const text = row.kind === "entry" && "text" in row.entry ? row.entry.text : row.kind === "sent" && row.sent.what.kind === "message" ? row.sent.what.text : "";
   // of one's own message the same word sends it again
   const own = row.kind === "sent" && row.sent.what.kind === "message";
-  return <><p className="text-sm text-dim">{broken.part} {!own && <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={again}>{t.tryAgain}</button>}</p>{text && <p className="text-chat break-words whitespace-pre-wrap">{text}</p>}{own && <Went sent={row.sent} act={act} />}</>;
+  return <><p className="text-sm text-dim">{broken.part} {!own && <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={again}>{t.tryAgain}</button>}</p>{text && <p className="text-chat break-words whitespace-pre-wrap">{text}</p>}{own && <Went sent={row.sent} act={act} said={newsOf(row.sent, row.waits?.n)} />}</>;
 }
 function RowIn({ row, live = null, reader, act }: RowProps) {
   if (row.kind === "work") return <WorkRow work={row} live={live} reader={reader} />;
   if (row.kind === "foot") return <Foot text={row.text} at={row.at} />;
-  if (row.kind === "sent") return row.sent.what.kind === "answer" ? <AnswerRow sent={row.sent} act={act} /> : <MessageRow sent={row.sent} act={act} />;
+  if (row.kind === "sent") return row.sent.what.kind === "answer" ? <AnswerRow sent={row.sent} act={act} /> : <MessageRow sent={row.sent} waits={row.waits} act={act} />;
   const { entry } = row;
   switch (entry.type) {
     case "user": return <Mine entry={entry} reader={reader} />;
@@ -53,6 +52,11 @@ function RowIn({ row, live = null, reader, act }: RowProps) {
   }
 }
 
+/** A message of a person, with its time and a copy of it: the same on its way and once the record has it. */
+const Bubble = ({ text, files, sent = [], at, look = "" }: { text: string; files: readonly string[]; /** Paths of files they sent along. */ sent?: readonly string[]; at: number | null; look?: string }): ReactNode => <div className="flex flex-col items-end gap-1 wide:flex-row-reverse wide:gap-2 touch:flex-col">
+  <div className={`me m-0 ml-auto w-fit max-w-[92%] min-w-0 rounded-xl rounded-br-sm border border-bubble-line bg-bubble px-4 py-3 text-chat/[1.65] text-strong wide:max-w-[80%] ${look}`}><Said text={text} /><Files names={files} /><Files names={sent} called={sentAs} open /></div><Foot text={text} at={at} own />
+</div>;
+
 type Reader = Pick<ChatReader, "detail" | "picture">;
 
 /** What somebody said. The pictures they sent along stand over it as they did on their way, the other files under it. */
@@ -61,9 +65,7 @@ function Mine({ entry, reader }: { entry: Extract<Entry, { type: "user" }>; read
   return <>
     <Pictures of={entry} reader={reader} look="justify-end" />
     {pictures.length > 0 && <div className={`${SHOTS} justify-end`}>{shots ? <shots.Shots urls={pictures.map((file) => address(file)!)} names={pictures.map(sentAs)} paths={pictures} /> : pictures.length > 1 && pictures.map((file) => <i key={file} className="size-36" />)}</div>}
-    {(words !== "" || others.length > 0 || !(entry.pictures || pictures.length > 0)) && <div className="flex flex-col items-end gap-1 wide:flex-row-reverse wide:gap-2 touch:flex-col">
-      <div className={`${BUBBLE} m-0 min-w-0`}><Said text={words} /><Files names={entry.files} /><Files names={others} called={sentAs} open /></div><Foot text={words} at={entry.at} own />
-    </div>}
+    {(words !== "" || others.length > 0 || !(entry.pictures || pictures.length > 0)) && <Bubble text={words} files={entry.files} sent={others} at={entry.at} />}
   </>;
 }
 
@@ -107,7 +109,7 @@ function Said({ text }: { text: string }) {
 /** Rows are made anew at each reading, from entries that stay the same objects. */
 function same(a: Row, b: Row): boolean {
   if (a.kind === "entry" && b.kind === "entry") return a.entry === b.entry;
-  if (a.kind === "sent" && b.kind === "sent") return a.sent === b.sent;
+  if (a.kind === "sent" && b.kind === "sent") return a.sent === b.sent && a.waits?.n === b.waits?.n && a.waits?.since === b.waits?.since;
   if (a.kind === "foot" && b.kind === "foot") return a.text === b.text && a.at === b.at;
   return a.kind === "work" && b.kind === "work" && a.took === b.took && a.entries.length === b.entries.length && a.entries.every((entry, i) => entry === b.entries[i]);
 }
@@ -243,10 +245,25 @@ function AnswerRow({ sent, act }: { sent: Sent; act: Acts }) {
 
 const DO = "min-h-8.5 px-2 font-medium text-accent touch:min-h-11";
 
-/** Whether it went, and what can still be done with it. */
-function Went({ sent, act }: { sent: Sent; act: Acts }) {
-  const said = sent.state === "refused" ? t.why[sent.why ?? "failed"] : saidOf(sent) ?? (sent.opened ? t.opensThere : t.delivered), far = sent.state === "sending" ? sent.far : undefined, missing = sent.state === "missing";
-  return <p className={`mt-1 text-right text-xs ${isTrouble(sent) ? "text-blocked" : "text-dim"}`} role="status">{said}{far !== undefined && <span aria-hidden="true"> {far} %</span>}{sent.draft?.trim() && <q className="block max-h-24 overflow-y-auto break-words text-text">{sent.draft}</q>}
+/** So long nothing is said of a message on its way: by then most have gone, and an agent at work has read them. */
+const WHILE_MS = 2_000;
+/** Whether it is a while since then. Once it is, it stays so: what is told by it does not go for a moment because the first of several was read. */
+function useWhile(since: number): boolean {
+  const [over, setOver] = useState(() => Date.now() - since >= WHILE_MS);
+  useEffect(() => { const timer = setTimeout(() => setOver(true), since + WHILE_MS - Date.now()); return () => clearTimeout(timer); }, [since]);
+  return over;
+}
+/** What is to be told of a message, but for one that simply goes or went: only where that takes a while, and at the last of so many (`n`). */
+function newsOf(sent: Sent, n = 0): string | null {
+  if (sent.state === "refused") return t.why[sent.why ?? "failed"];
+  if (sent.opened) return t.opensThere;
+  if (sent.state !== "sending" && sent.state !== "delivered") return saidOf(sent);
+  return n === 0 ? null : sent.state === "sending" ? t.sendingMany(n) : t.waitsTurn(n);
+}
+/** What became of it, and what can still be done with it. It is there before there is anything to say, or nobody hears it. `far`: so much of its files has gone. */
+function Went({ sent, act, said, far }: { sent: Sent; act: Acts; said: string | null; far?: number | undefined }) {
+  const missing = sent.state === "missing";
+  return <p className={`text-right text-xs not-empty:mt-1 ${isTrouble(sent) ? "text-blocked" : "text-dim"}`} role="status">{said}{far !== undefined && <span aria-hidden="true"> {far} %</span>}{sent.draft?.trim() && <q className="block max-h-24 overflow-y-auto break-words text-text">{sent.draft}</q>}
     {sent.state === "refused" && act.again && <><button type="button" className={DO} onClick={() => act.again!(sent)}>{sent.draft === undefined ? t.tryAgain : t.clearAndSend}</button><button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button></>}
     {missing && act.again && <button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button>}
     {(sent.opened || missing || (sent.state === "refused" && (sent.why === "draft" || sent.why === "no_input"))) && <span className="[&>a]:inline-flex [&>a]:min-h-8.5 [&>a]:items-center [&>a]:px-2 [&>a]:font-medium touch:[&>a]:min-h-11">{act.terminal}</span>}
@@ -254,14 +271,17 @@ function Went({ sent, act }: { sent: Sent; act: Acts }) {
     {(missing || sent.state === "unclear" || (sent.state === "refused" && !act.again)) && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}
   </p>;
 }
-function MessageRow({ sent, act }: { sent: Sent; act: Acts }) {
+function MessageRow({ sent, waits, act }: { sent: Sent; waits: Extract<Row, { kind: "sent" }>["waits"]; act: Acts }) {
+  const late = useWhile(waits?.since ?? sent.made), slow = useWhile(sent.made), look = sent.state === "waiting" || (slow && sent.state === "sending") ? "opacity-65" : "";
+  // the one whose files are on their way says so itself, whichever goes last
+  const far = slow && sent.state === "sending" ? sent.far : undefined, said = newsOf(sent, (late && waits?.n) || (far === undefined ? 0 : 1));
   const files = sent.what.kind === "message" ? sent.what.files : NO_FILES, others = files.filter(({ name }) => !PICTURE.test(name)), pictures = useMemo(() => files.filter(({ name }) => PICTURE.test(name)), [files]), shots = useShots(pictures.length > 0);
   if (sent.what.kind !== "message") return null;
   return (
     <div className="mine">
-      {pictures.length > 0 && <div className={`${SHOTS} justify-end ${isOpen(sent) ? "opacity-65" : ""}`}>{shots && <shots.Leaving files={pictures} />}</div>}
-      {(sent.what.text !== "" || others.length > 0) && <div className={`${BUBBLE} ${isOpen(sent) ? "opacity-65" : ""}`}><Said text={sent.what.text} /><Files names={others.map(({ name }) => name)} /></div>}
-      <Went sent={sent} act={act} />
+      {pictures.length > 0 && <div className={`${SHOTS} justify-end ${look}`}>{shots && <shots.Leaving files={pictures} />}</div>}
+      {(sent.what.text !== "" || others.length > 0) && <Bubble text={sent.what.text} files={others.map(({ name }) => name)} at={sent.made} look={look} />}
+      <Went sent={sent} act={act} said={said} far={far} />
     </div>
   );
 }
