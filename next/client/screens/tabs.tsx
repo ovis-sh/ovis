@@ -92,7 +92,7 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
   /** What closing it does as things are now. null: there is no such tab any more. `text`: what is to be asked first. */
   const closing = (id: string, pane?: string) => {
     const isGoing = (id: string): boolean => going.includes(`${pc?.address}|${id}`);
-    const tabs = pc && workspace ? tabsOf(pc, workspace).filter((tab) => tab.id === id || !isGoing(tab.id)) : [], at = tabs.findIndex((tab) => tab.id === id), tab = tabs[at];
+    const tabs = pc && workspace ? tabsOf(pc, workspace).filter((tab) => tab.id === id || !(isGoing(tab.id) || panesIn(tab.shape).every(isGoing))) : [], at = tabs.findIndex((tab) => tab.id === id), tab = tabs[at];
     if (!pc || !workspace || !tab) return null;
     const all = panesIn(tab.shape).filter((id) => id === pane || !isGoing(id)), whole = pane === undefined || all.length === 1, ending = whole ? all : [pane], last = whole && tabs.length === 1;
     const agents = ending.flatMap((id) => paneOf(pc, id) ?? []).filter(({ agent }) => agent), are = (status: Pane["status"]): boolean => agents.some((one) => one.status === status && !one.background);

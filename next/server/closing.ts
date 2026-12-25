@@ -20,6 +20,8 @@ export async function mayClose(wanted: Change, runtime: Runtime, list: Pick<List
   await list.news();
   const panes = wanted.do === "close" ? [list.pane(wanted.pane)].flatMap((pane) => pane ?? []) : list.panesOf(wanted.tab), agents = panes.filter(({ agent }) => agent);
   const cuts = await Promise.all(agents.map(async (pane) => list.isStale ? "unknown" : await cutOff(pane, runtime, chats).catch(() => "unknown" as const)));
+  // meanwhile somebody may have said something to one of them
+  if (agents.some(({ id, status }) => list.pane(id)?.status !== status)) cuts.push("unknown");
   const worst = CUTS.find((one) => cuts.includes(one));
   if (worst) throw new Refusal(`${WHY[worst]}.`, `cuts ${worst}`);
 }

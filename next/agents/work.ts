@@ -33,6 +33,8 @@ export class Work {
   #wakes: number | undefined;
   /** The same, whatever was said since: a message takes no wake-up back. */
   #rings = 0;
+  /** By its name, when each was made that wakes it on its own days and hours. */
+  readonly #schedules = new Map<string, number | null>();
   /** It has stopped for a word of others, since then. */
   #waits: Pick<Task, "began"> | null = null;
   /** The turn is over, and the next message begins one. */
@@ -51,6 +53,7 @@ export class Work {
     else if (item.type === "began") { if (!item.by || this.#calls.get(item.by.call)?.name === item.by.name) for (const { id, title } of item.tasks) this.#began(id, title, item.at); }
     else if (item.type === "ended") for (const id of item.background === null ? [...this.#tasks.keys()] : [item.background]) this.#ended(id, item);
     else if (item.type === "wakes") { this.#wakes = item.at; this.#rings = item.at ?? 0; }
+    else if (item.type === "schedule") { if (item.off) this.#schedules.delete(item.id); else this.#schedules.set(item.id, item.at); }
     else if (item.type === "queued") {
       this.#waiting = Math.max(0, this.#waiting + (item.out ? -1 : 1));
       if (item.text !== null) if (item.out) this.#read(item.text); else this.#queue.push({ text: item.text, began: item.at });
@@ -138,8 +141,8 @@ export class Work {
   get calls(): ReadonlyMap<string, string> { return new Map([...this.#calls].map(([call, { name }]) => [call, name])); }
   /** What a person said that waits for it, the oldest first. `since`: what waited in the program before this one is gone. */
   queue(since = 0): string[] { return this.#queue.filter((one) => !isLost(one, since)).map(({ text }) => text); }
-  /** Whether it is to go on by itself, whichever turn set that. */
-  get rings(): boolean { return this.#rings > Date.now(); }
+  /** Whether it is to go on by itself, whichever turn set that. A schedule ends with the program that has it. */
+  rings(since = 0): boolean { return this.#rings > Date.now() || [...this.#schedules.values()].some((began) => !isLost({ began }, since)); }
   get plan(): Step[] { return [...this.#plan.values()]; }
 }
 

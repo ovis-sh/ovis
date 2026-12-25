@@ -1,13 +1,18 @@
 import { expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { Choice } from "../agent.ts";
-import { input, isBeside, isUp, press, question } from "./screen.ts";
+import { input, isBeside, isUp, leaves, press, question } from "./screen.ts";
 
 const recorded = (name: string): string => readFileSync(new URL(`recordings/0.179.0-${name}.ansi`, import.meta.url), "utf8");
 const option = (id: string): Choice => ({ options: [id], text: null });
 const own = (text: string): Choice => ({ options: [], text });
 /** What the question was answered with before. */
 const was = (text: string, ...options: string[]): Choice["over"] => ({ options, text });
+
+it("knows by its own count that commands run on", () => {
+  const rests = (count: string): string => `• started.\n\n${count}\n\n› Ask Codex to do anything\n\n  gpt-5.6 high · ~/shop\n  ? for shortcuts\n`;
+  expect(["  1 background terminal running · /ps to view · /stop to close", "  12 background terminals running · /ps…", "", "• 1 background terminal is what it needs"].map((count) => leaves(rests(count)))).toEqual([true, true, false, false]);
+});
 
 it("goes to the chosen answer and takes it there", () => {
   const screen = recorded("approve-escalated-2");

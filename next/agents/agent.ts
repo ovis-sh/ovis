@@ -78,6 +78,8 @@ export interface Agent {
    * too, which nobody waits for: the record leaves that out.
    */
   background?: { told?(words: string): boolean; shown?(screen: Screen): boolean | null };
+  /** Whether its terminal counts commands that it left running, by its last lines without colours: they end with it, and nobody waits for them. */
+  leaves?(terminal: string): boolean;
   /**
    * What it calls the conversation, by the title it gives its terminal: null while that has no name, undefined where the
    * title only tells what it does now. Without this function all of the title is the name.

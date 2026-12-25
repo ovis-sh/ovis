@@ -147,8 +147,9 @@ export class Chats {
   async closes(pane: string): Promise<{ goesOn: boolean | "unknown"; record: string | undefined; unsaid: boolean }> {
     const { terminal, agent, processes, unsaid, chat } = await this.find(pane), end = endOf(terminal), told = chat && await chat.records.work?.(chat.record, true), since = chat ? await this.#startOf(pane, processes) : 0;
     const { background } = told?.goesOn(since) ?? {}, runs = told?.tasks(since).some(({ state }) => state === "runs");
-    const goesOn = runs || background === true || told?.rings || this.later.has(pane) || agent?.staysPut?.(end) || agent?.background?.shown?.(terminal);
-    const unknown = background === "unknown" || chat?.records.leaves && await chat.records.leaves(chat.record, since);
+    const goesOn = runs || background === true || told?.rings(since) || this.later.has(pane) || agent?.staysPut?.(end) || agent?.leaves?.(end) || agent?.background?.shown?.(terminal);
+    // of an agent whose record says nothing of such work nobody can say that there is none
+    const unknown = background === "unknown" || (chat && !chat.records.work) || chat?.records.leaves && await chat.records.leaves(chat.record, since);
     return { goesOn: goesOn ? true : unknown ? "unknown" : false, record: chat?.sure ? chat.record : undefined, unsaid: unsaid === true };
   }
 

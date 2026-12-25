@@ -209,4 +209,13 @@ it("knows whether a command was left running whose end it does not tell", async 
   expect([await records.leaves!(file, 0), await records.leaves!(file, since + 1)]).toEqual([true, false]);
   writeFileSync(file, call("a", "exec_command", { cmd: "make" }, "Process running with session ID 7") + call("b", "write_stdin", { session_id: 7, chars: "" }, "Process exited with code 0"));
   expect(await records.leaves!(file, 0)).toBe(false);
+  // as Codex 0.179 has its commands run by a script
+  const script = (id: string, input: string, ...said: string[]) => [{ type: "custom_tool_call", call_id: id, name: "exec", input }, { type: "custom_tool_call_output", call_id: id, output: said.map((text) => ({ type: "input_text", text })) }].map((payload) => `${JSON.stringify({ timestamp: at, type: "response_item", payload })}\n`).join("");
+  const began = script("a", 'const r = await tools.exec_command({cmd:"sleep 200",yield_time_ms:1000});\ntext(r);\n', "Script completed\nWall time 1.4 seconds\nOutput:\n", '{"chunk_id":"009f75","wall_time_seconds":1.001768724,"session_id":83314,"original_token_count":0,"output":""}');
+  const after = async (text: string) => { writeFileSync(file, text); return records.leaves!(file, 0); };
+  expect(await after(began)).toBe(true);
+  expect(await after(began + script("b", "text(await tools.write_stdin({session_id: 83314, chars: ''}))", "Script completed\nOutput:\n", '{"wall_time_seconds":1,"exit_code":0,"output":""}'))).toBe(false);
+  expect(await after(script("a", "text(await tools.exec_command({cmd:'cat a.json'}))", "Script completed\nOutput:\n", '{"wall_time_seconds":1,"exit_code":0,"output":"{\\"session_id\\": 5}"}'))).toBe(false);
+  const waits = script("a", "await tools.exec_command({cmd:'make'})", "Script running with cell ID 3\nWall time 10 seconds\nOutput:\n");
+  expect([await after(waits), await after(waits + call("b", "wait", { cell_id: "3" }, "").replace(/Chunk ID: 1/, "Script completed"))]).toEqual([true, false]);
 });
