@@ -5736,17 +5736,19 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.change("export", { page: undefined });
   } },
 
-  "an agent that uses a browser is told in one line, which leads to its pane in today's screens, where that is seen": { size: { width: 360, height: 740 }, async walk({ page, pc, open }) {
+  "an agent that uses a browser is told in one line, which leads to its pane in today's screens, where that is seen": { size: { width: 1000, height: 740 }, async walk({ page, pc, open }) {
     const line = page.getByText("Using a browser"), shows = page.getByRole("link", { name: "Show in the old Ovis" }), url = "http://localhost:5173/";
     pc.change("export", { page: { url, at: 1, driven: true } });
     await open("/next/pane/export");
     await see(line);
     const { pathname, searchParams } = new URL((await shows.getAttribute("href"))!, page.url());
     deepEqual([pathname, searchParams.get("machine"), searchParams.get("pane"), searchParams.get("view")], ["/", "local", "export", "chat"]);
+    // a phone has no room there for both: the page itself is one press away, as one that was only opened
+    await page.setViewportSize({ width: 360, height: 740 });
+    await until(async () => await shows.count() === 0);
+    await see(line);
+    await see(page.getByRole("link", { name: "localhost:5173" }));
     equal(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
-    // all of the words stand there, with room for a finger
-    ok(await line.evaluate((words) => words.scrollWidth <= words.clientWidth));
-    ok((await shows.boundingBox())!.height >= 44);
     // it is through with that: what it opened is told as before, and once that was put away the next browser is told again
     pc.change("export", { page: { url, at: 2 } });
     await see(page.getByText("Opened a page"));

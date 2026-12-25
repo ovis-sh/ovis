@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { act, createElement } from "react";
+import { translate } from "../lib/i18n.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { loadSettings, MOBILE_TERMINAL_QUERY, SettingsProvider, TERMINAL_LINE_HEIGHT_STORAGE_KEY } from "../lib/settings.ts";
 import { AppearancePage } from "./SettingsAppearancePage.tsx";
@@ -126,12 +127,12 @@ describe("SettingsAppearancePage terminal line height", () => {
   });
 
   it("offers the rows of the list only where these screens open, and leaves the choice as it is", async () => {
-    const offers = async (): Promise<boolean> => {
+    const offers = async (language: "en" | "ja" = "en"): Promise<boolean> => {
       await page.render(createElement("div"));
       await page.render(createElement(SettingsProvider, null, createElement(AppearancePage)));
       // the rest of the group stays
-      page.one('[role="group"][aria-label="Agents order"]');
-      return page.container.querySelector('[role="group"][aria-label="Sidebar rows"]') !== null;
+      page.one(`[role="group"][aria-label="${translate(language, "Agents order")}"]`);
+      return page.container.querySelector(`[role="group"][aria-label="${translate(language, "Sidebar rows")}"]`) !== null;
     };
     page.setGlobals({ localStorage: page.window.localStorage });
     page.window.localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", sidebarRows: "two" }));
@@ -144,6 +145,6 @@ describe("SettingsAppearancePage terminal line height", () => {
     expect(await offers()).toBe(true);
     page.window.localStorage.removeItem("ovis:screens");
     page.window.localStorage.setItem("ovis:settings", JSON.stringify({ language: "ja", sidebarRows: "two" }));
-    expect(await offers()).toBe(true);
+    expect(await offers("ja")).toBe(true);
   });
 });
