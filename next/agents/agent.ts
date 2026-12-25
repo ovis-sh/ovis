@@ -192,7 +192,7 @@ export type Screen = string;
  * answer yet, and holds that part; where none does, the question is for the terminal. `plan`: the same call has as Markdown
  * what the screen shows drawn, and where none does, that has to do. `left`: for so many seconds its program still waits.
  */
-export type Asked = Omit<Question, "kind" | "id" | "pane" | "asked" | "ends" | "screen"> & { cut?: true; left?: number };
+export type Asked = Omit<Question, "kind" | "id" | "pane" | "asked" | "ends" | "screen"> & { cut?: true; left?: number | undefined };
 export type Choice = Pick<Answer, "options" | "text" | "over">;
 
 /**
