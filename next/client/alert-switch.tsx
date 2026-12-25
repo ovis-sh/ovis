@@ -6,13 +6,17 @@ import { alertsOff, setAlerts } from "./settings.ts";
 import { SERVED } from "./way.ts";
 import { t } from "./words.ts";
 
+const CAN = SERVED && !("Capacitor" in window);
 /** `here`: none reaches this device, but the open page tells of them all the same. */
 const stands = (): "on" | "page" | "here" | "off" => { const is = pushed(); return is === "off" && !alertsOff() ? "here" : is; };
 /** How it is with the alerts of this device, and what is to be said of that for a moment. To turn them on may take longer than somebody stays on the screen they did it from. */
 let now = { is: stands(), said: "" }, silence: ReturnType<typeof setTimeout> | undefined;
+const view = () => ({ can: CAN, icon: now.is === "off" ? BellOff : now.is === "on" ? BellRing : Bell, is: now.is, turn: () => void turn(), said: now.said });
+let shown = view();
 const listeners = new Set<() => void>();
-const set = (change: Partial<typeof now>): void => { now = { ...now, ...change }; for (const listener of listeners) listener(); };
-const listen = (listener: () => void): (() => void) => { listeners.add(listener); return () => listeners.delete(listener); };
+const set = (change: Partial<typeof now>): void => { now = { ...now, ...change }; shown = view(); for (const listener of listeners) listener(); };
+export const listen = (listener: () => void): (() => void) => { listeners.add(listener); return () => listeners.delete(listener); };
+export const snapshot = () => shown;
 // another window turned them on or off, perhaps one of the old client
 for (const type of ["storage", TURNED]) window.addEventListener(type, () => set({ is: stands() }));
 
@@ -36,9 +40,8 @@ async function turn(): Promise<void> {
 }
 
 export function useAlerts() {
-  const { is, said } = useSyncExternalStore(listen, () => now);
   // an app that shows this page has its own, and nothing of them can be turned here
-  return { can: SERVED && !("Capacitor" in window), icon: is === "off" ? BellOff : is === "on" ? BellRing : Bell, is, turn: () => void turn(), said };
+  return useSyncExternalStore(listen, snapshot);
 }
 
 export const AlertButton = ({ can, icon: Icon, is, turn }: ReturnType<typeof useAlerts>) => can && <button type="button" className={TOOL} aria-label={t.alerts} title={`${t.alerts} · ${t.alertsNow(is)}`} aria-pressed={is === "page" || is === "here" ? "mixed" : is === "on"} onClick={turn}><Icon size={16} /></button>;

@@ -1,7 +1,6 @@
 import "./old.ts";
 import { type ComponentType, type ReactNode, StrictMode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
-import { alertsNow, alertTrouble, stayOn, TURNED } from "./alerts.ts";
 import { Beside } from "./beside.tsx";
 import { askAhead } from "./chat/ahead.ts";
 import { Drafts } from "./drafts.ts";
@@ -29,7 +28,6 @@ import { followTheme, settings } from "./settings.ts";
 import { soon } from "./soon.ts";
 import { FIRST_HERE, HOME, isOwn, pcIn, screenAt, SERVED, shows, unlock } from "./way.ts";
 import { language, learn, t } from "./words.ts";
-import { worker } from "./worker.ts";
 import { say } from "./writing.ts";
 import { None } from "./why.tsx";
 import { view } from "./workspaces.ts";
@@ -307,13 +305,15 @@ async function start(): Promise<void> {
     document.removeEventListener("visibilitychange", forget);
     return new News(all, outbox, (item, where) => { useSpoken.get().then(({ tell }) => tell(item, where), () => {}); }, sounds, told, looks);
   });
-  const look = (): void => { if (alertsNow() === "page") Promise.all([import("./alone.ts"), useNews.get()]).then(([{ begin }, news]) => { begin(news, all); }).catch(warn); };
-  for (const type of ["storage", TURNED]) window.addEventListener(type, look);
-  look();
-  // the bell is not to say that they come where the last one was refused
-  const ask = (): void => { if (SERVED && !document.hidden) alertTrouble().catch(warn); };
-  void stayOn().catch(warn).then(ask);
-  document.addEventListener("visibilitychange", ask);
+  void first.then(() => import("./alerts.ts")).then(({ alertsNow, alertTrouble, stayOn, TURNED }) => {
+    const look = (): void => { if (alertsNow() === "page") Promise.all([import("./alone.ts"), useNews.get()]).then(([{ begin }, news]) => { begin(news, all); }).catch(warn); };
+    for (const type of ["storage", TURNED]) window.addEventListener(type, look);
+    look();
+    // the bell is not to say that they come where the last one was refused
+    const ask = (): void => { if (SERVED && !document.hidden) alertTrouble().catch(warn); };
+    void stayOn().catch(warn).then(ask);
+    document.addEventListener("visibilitychange", ask);
+  }).catch(warn);
   root.render(<StrictMode><Held as="page"><App all={all} useNews={useNews} outbox={outbox} drafts={drafts} read={read} /></Held></StrictMode>);
 }
 const wait = (ms: number): Promise<void> => new Promise((done) => { setTimeout(done, ms); });
@@ -339,8 +339,8 @@ void first.then(async () => {
   for (const part of [useNote, useListMenu, useUsage, usePaneMenu, useArrange, useBroken, useBoxes, useNotice]) await part.get().catch(part.want);
 });
 // it keeps this page for a time without a connection, but none that broke; after the fonts, lest they share a slow line
-if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(async ({ active }) => {
-  await standing; await first; await typed;
+if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void first.then(() => import("./worker.ts")).then(({ worker }) => worker()).then(async ({ active }) => {
+  await standing; await typed;
   // one frame lets the drawn screen begin its font files before fonts.ready settles
   await Promise.race([new Promise((done) => { (document.hidden ? setTimeout : requestAnimationFrame)(() => { document.body.offsetWidth; void document.fonts.ready.then(done); }); }), wait(10_000)]);
   active?.postMessage({ keep: `${HOME}/` });
