@@ -63,6 +63,8 @@ export interface Opened {
   /** What its runtime runs as, where that is known: it gives the ids of its panes out again when it is started anew (run.ts). */
   run: string | undefined;
   agent: () => string | null;
+  /** Whether its agent waits for an answer; null while the list of its PC is not here. */
+  asks: () => boolean | null;
   /** Nothing is above what its agent shows (`Pane.whole`). */
   whole: () => boolean;
   link: (target: Link) => void;
@@ -124,7 +126,7 @@ const fonts = (): Promise<void> => Promise.all([addKorean(), document.fonts.load
 export const fontsReady = (): Promise<unknown> => Promise.race([fonts(), new Promise((done) => setTimeout(done, 1_500))]);
 
 /** What each terminal showed when somebody left it last, by its place: who comes back sees that until the PC has said what it shows now. */
-const left = new Map<string, { run: string | undefined; grid: Grid; whose: "yours" | "theirs" | null; bytes: Uint8Array }>();
+const left = new Map<string, { run: string | undefined; at: number; grid: Grid; whose: "yours" | "theirs" | null; bytes: Uint8Array }>();
 const LEFT_MOST = 20;
 /**
  * Never a question: it may be answered by now, and what is pressed on it would go to the next one. The page hears of one up to a
@@ -211,8 +213,8 @@ export class TerminalBox {
     if (settings.wide !== "fit") this.view.fold(this.#shown.wraps);
     this.#room = this.#fits() ?? { columns: 80, rows: 24 };
     // herdr-core has no window of its own
-    const shares = settings.shares && !touch && !opened.keeps;
-    this.line = new TerminalConnection(opened.url, { show: this.#screen, print: (bytes) => this.view.write(bytes) }, this.#room, opened.keeps ? HISTORY_LINES : 0, settings.wide === "fit" && !(shares && !isHere()) ? "always" : "alone");
+    const shares = settings.shares && !touch && !opened.keeps, before = left.get(opened.place);
+    this.line = new TerminalConnection(opened.url, { show: this.#screen, print: (bytes) => this.view.write(bytes) }, this.#room, opened.keeps ? HISTORY_LINES : 0, settings.wide === "fit" && !(shares && !isHere()) ? "always" : "alone", () => this.view.asks() || opened.asks(), before?.at);
 
     const behind = (lines: number): void => {
       this.#up = Math.ceil(lines / HERDR_MOUSE_SCROLL_LINES);
@@ -270,7 +272,6 @@ export class TerminalBox {
       twice: settings.tapsPaste ? () => this.pastes() : null,
     });
     else if (shares) this.#shares();
-    const before = left.get(opened.place);
     if (before) void this.#put(before.grid, before.whose, before.bytes);
   }
 
@@ -309,7 +310,7 @@ export class TerminalBox {
     // what it shows while it is away may be over by now, as a question that was answered elsewhere
     const screen = state === "live" && caught ? this.view.screen() : null;
     left.delete(place);
-    if (screen) left.set(place, { run, grid: { columns: screen.columns, rows: screen.rows }, whose: this.#mine ? "yours" : theirs ? "theirs" : null, bytes: screen.bytes });
+    if (screen) left.set(place, { run, at: this.line.fresh, grid: { columns: screen.columns, rows: screen.rows }, whose: this.#mine ? "yours" : theirs ? "theirs" : null, bytes: screen.bytes });
     if (left.size > LEFT_MOST) left.delete(left.keys().next().value!);
   }
 
