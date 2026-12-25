@@ -7,8 +7,6 @@ import { useNarrow } from "./parts.tsx";
 const RESTS_MS = 450, SLOP = 8;
 /** Two presses that are closer are one double press. */
 const DOUBLE_MS = 400;
-/** The WebView of the Android app has no menu of its own for a link that a finger rests on. */
-const NO_LINK_MENU = "Capacitor" in window && /Android/.test(navigator.userAgent);
 
 /** A menu somebody asked for: over what (its `data-menu`, and the very element), where, and by what. It is kept once it is closed, for what the menu began. */
 export interface Asked { key: string; on: Element; x: number; y: number; by: "mouse" | "finger" | "keys"; open: boolean }
@@ -53,9 +51,8 @@ export function useAsked(...kinds: readonly string[]): [asked: Asked | null, clo
     document.addEventListener("mouseup", button, early);
     document.addEventListener("contextmenu", (event) => {
       const on = over(event.target);
-      // a finger marks text in a pane, and Android says that with this too: at the end of a stroke over words as of a mouse
-      const link = NO_LINK_MENU && by === "finger" && (event as PointerEvent).pointerType !== "mouse" && event.target instanceof Element && event.target.closest("a[href]") !== null;
-      if (!on || isPane(on) && (by === "finger" && !link || marked)) return;
+      // a finger marks text in a pane, and Android says that with this too
+      if (!on || isPane(on) && (by === "finger" || marked)) return;
       event.preventDefault();
       event.stopPropagation();
       if (held) return;

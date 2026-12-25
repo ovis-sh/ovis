@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowLeftRight, ArrowRight, ArrowRightToLine, Bot, Copy, CopyX, Eraser, ExternalLink, Maximize2, Minimize2, Pencil, Share2, SquareTerminal, X } from "lucide-react";
+import { ArrowLeft, ArrowLeftRight, ArrowRight, ArrowRightToLine, Bot, Copy, CopyX, Eraser, ExternalLink, Maximize2, Minimize2, Pencil, SquareTerminal, X } from "lucide-react";
 import { useState } from "react";
 import { panesIn } from "../../protocol/shape.ts";
 import type { Pane, Tab, Workspace } from "../../protocol/v1.ts";
@@ -47,11 +47,6 @@ export function PaneMenu({ pc, workspace, shown, layout, offered }: { pc: PcView
     }
     // the title over a pane is one only for the pane itself
     const link = asked?.on.closest<HTMLAnchorElement>("a[href]:not(header *)"), whole = tab.alone !== null;
-    // what a finger rested on is the link, and not the pane it is in
-    if (link && asked?.by === "finger") return { title: link.textContent?.trim() || link.href, choices: [
-      { icon: Copy, label: words.copyLink, act: () => void copyTold(link.href, "link") }, { icon: ExternalLink, label: words.openLink, act: () => link.click() },
-      ...typeof navigator.share === "function" ? [{ icon: Share2, label: words.shareLink, act: () => { navigator.share({ url: link.href }).catch(() => {}); } }] : [],
-    ] };
     return pane ? { title: pane.title, choices: [
       ...link ? [{ icon: ExternalLink, label: words.openLink, act: () => link.click() }, { icon: Copy, label: words.copyLink, act: () => void copyTold(link.href, "link") }] : [],
       ...pane.id === shown.id ? offered : [],

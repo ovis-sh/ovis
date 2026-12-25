@@ -419,7 +419,6 @@ export const THUMB_WAYS: Ways = {
     await page.addInitScript(() => {
       Object.assign(globalThis, { Capacitor: {} });
       Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (Linux; Android 16; wv)" });
-      Object.defineProperty(navigator, "share", { value: undefined, configurable: true });
     });
     await open("/next/pane/pay/chat");
     const link = page.getByRole("log").getByRole("link", { name: "the docs" }), sheet = page.getByRole("dialog", { name: "the docs" });
@@ -428,11 +427,18 @@ export const THUMB_WAYS: Ways = {
     await until(async () => { await rests(link, "touch"); return await sheet.isVisible(); });
     await see(sheet.getByText("Copy link", { exact: true }));
     await see(sheet.getByText("Open link", { exact: true }));
-    equal(await sheet.getByText("Share link").count(), 0);
     await tap(sheet.getByRole("button", { name: "Cancel" }));
     await gone(sheet);
     // the words beside it are marked as ever, and so is what a finger drew over them
     equal(await rests(page.getByRole("log").getByText("See the docs for it."), "touch"), true);
     equal(await rests(link, "mouse"), true);
+    // a device that may only watch, and a file on a screen of its own, have it too
+    pc.watch = true;
+    pc.files.set("/home/me/shop/notes.md", "See [the docs](https://docs.test/guide).");
+    await open(`/next/pane/pay/file/${encodeURIComponent("/home/me/shop/notes.md")}`);
+    const there = page.locator(".of-file, .says").getByRole("link", { name: "the docs" });
+    await see(there);
+    await until(async () => { await rests(there, "touch"); return await sheet.isVisible(); });
+    await see(sheet.getByText("Copy link", { exact: true }));
   } },
 };
