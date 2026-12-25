@@ -7675,7 +7675,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   } },
 
   "resting, hub sign-in, hub down, and slow-down limits say the same in the strip and on the card": { size: { width: 1280, height: 800 }, async walk({ page, pc, pcs, open }) {
-    const now = Date.now(), min = 60_000, hour = 60 * min;
+    const now = Math.floor(Date.now() / 60_000) * 60_000, min = 60_000, hour = 60 * min;
+    await page.addInitScript((fixed) => { Date.now = () => fixed; }, now);
     // replace default limits across all PCs with one of each state: resting (>10m old), fresh slow_down (<1h), old slow_down (>=1h), hub_signed_out + expired
     for (const one of pcs.values()) for (const [key] of [...one.entities]) if (key.startsWith("limit:")) one.gone(key);
     const putStates = (): void => pc.put(
