@@ -135,6 +135,8 @@ it("knows a first answer whose links are drawn as nothing but their words, where
     ["See [the plan](</home/me/shop/docs/my plan.md>) for it.", "See the plan for it."],
     ["See [the guide](https://example.com/guide \"The Guide\") for it.", "See the guide (https://example.com/guide) for it."],
     ["**Done**: see [`src/app.ts`](src/app.ts), [app.ts:2](/home/me/shop/src/app.ts:2).", "Done: see src/app.ts, app.ts:2."],
+    // in code it is no link
+    ["Write `[the plan](docs/plan.md)` and see [src/app.ts](/home/me/shop/src/app.ts:2).", "Write [the plan](docs/plan.md) and see src/app.ts."],
   ] as const;
   for (const [says, draws] of all) {
     const terminal = shown("› Fix it", `• ${draws}`, "  Worked for <1s • 2:38 PM", "› Ask Codex to do anything"), own = ["Fix it", says];

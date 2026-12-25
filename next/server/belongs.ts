@@ -1,9 +1,10 @@
 /** Of a line only its letters and digits: a terminal wraps, marks and colours it, and leaves out what Markdown says with signs, or draws `a^2` as `a²`. */
 const bare = (line: string): string => line.normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, "");
 
-const LINK = /\[((?:[^[\]]|\[[^[\]]*\])+)\]\(\s*(<[^<>]*>|(?:[^\s()]|\([^\s()]*\))+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g;
+/** A link, or code, in which one is an example and stays as it is. */
+const LINK = /`+[^`]*`+|\[((?:[^[\]]|\[[^[\]]*\])+)\]\(\s*(<[^<>]*>|(?:[^\s()]|\([^\s()]*\))+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g;
 /** A line as Codex draws it: of a link to a file only its words are there, and of one to a page not its title. One that is nothing but links is any file's name then, and stays. */
-const drawn = (line: string): string => line.length > 5_000 || !bare(line.replace(LINK, "")) ? line : line.replace(LINK, (_, words: string, to: string) => /^<?[a-z][a-z\d+.-]+:/i.test(to) ? `${words} ${to}` : words);
+const drawn = (line: string): string => line.length > 5_000 || !bare(line.replace(LINK, (all, words?: string) => words === undefined ? all : "")) ? line : line.replace(LINK, (all, words: string | undefined, to: string) => words === undefined ? all : /^<?[a-z][a-z\d+.-]+:/i.test(to) ? `${words} ${to}` : words);
 
 const times = (lines: readonly string[], line: string): number => lines.filter((other) => other === line).length;
 
@@ -35,9 +36,9 @@ export function belongs(...[terminal, records, known = -1, just = false, said = 
   }
   // a low terminal has room for nothing but a short last answer: in rows of its own, and below nothing that is not of this conversation
   const rows = terminal.split("\n").map(bare).filter(Boolean), end = bare(asDrawn.at(-1) ?? "");
+  if (known !== 0 || rows.length > LOW || end.length < LONG || went.has(last) || went.has(end) || bare(said) === last) return found;
   const from = rows.findIndex((_, at) => rows.slice(at).some((_, more) => rows.slice(at, at + more + 1).join("") === end)), all = own.map(bare);
-  const isLast = known === 0 && rows.length <= LOW && end.length >= LONG && !went.has(last) && !went.has(end) && bare(said) !== last && from >= 0 && rows.slice(0, from).every((row) => all.some((line) => line.includes(row)));
-  return isLast ? { at: 0, ahead: false, thin: true } : found;
+  return from >= 0 && rows.slice(0, from).every((row) => all.some((line) => line.includes(row))) ? { at: 0, ahead: false, thin: true } : found;
 }
 
 /**
