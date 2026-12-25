@@ -6338,6 +6338,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const file = (name: string): Locator => page.getByRole("button", { name: new RegExp(name) }).first(), tick = (name: string): Locator => page.getByRole("checkbox", { name: new RegExp(`^Viewed: .*${name}$`) });
     await file("payments\\.ts").tap();
     await until(async () => (await page.locator(".lines mark").allTextContents()).join() === "count,amount");
+    // the scroll bar of a Mac, which comes with each scroll, has a place beside the signs and not over them
+    equal(await page.locator("ul").filter({ has: tick("payments.ts") }).evaluate((list) => getComputedStyle(list, "::-webkit-scrollbar").width), "8px");
     await tick("payments.ts").tap();
     await see(page.getByText("1 of 3 viewed"));
     // the next one is there to be read
