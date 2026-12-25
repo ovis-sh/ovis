@@ -10,9 +10,9 @@ import { Broke, Held, useBroken } from "./held.tsx";
 import { arrive, tellHere } from "./here.ts";
 import { keptUnder } from "./kept.ts";
 import { onKey, useKey } from "./keys.ts";
-import { later } from "./later.ts";
+import { type Later, later } from "./later.ts";
 import { letters } from "./letters.ts";
-import { News } from "./news.ts";
+import type { News } from "./news.ts";
 import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
@@ -57,6 +57,12 @@ const useSpoken = later(() => import("./spoken.tsx"));
 const useLinks = later(() => import("./link-menu.tsx"));
 /** The WebView of the Android app has no menu of its own for a link that a finger rests on. */
 const NO_LINK_MENU = "Capacitor" in window && /Android/.test(navigator.userAgent);
+/** Loaded only where somebody wants it, and at once: the first press on the page lets it sound. */
+const sounds = settings.sound ? import("./sound.ts").catch(() => null) : null;
+/** Until what finds out the news is here there is none. */
+const never = () => () => {};
+/** The pane somebody looks at, also before that is here. */
+let looks: string | undefined;
 
 /**
  * The Enter or Ctrl+D somebody pressed last in a terminal or the line for messages: whoever ends a pane by their own hand
@@ -78,7 +84,7 @@ window.addEventListener("keydown", (event) => {
 let stands!: () => void;
 const standing = new Promise<void>((resolve) => { stands = resolve; });
 
-function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pick<ScreenProps, "outbox" | "drafts" | "read">) {
+function App({ all, useNews, outbox, drafts, read }: { all: Pcs; useNews: Later<News> } & Pick<ScreenProps, "outbox" | "drafts" | "read">) {
   const views = useSyncExternalStore(all.subscribe, all.views);
   const path = useSyncExternalStore(onNavigate, () => screenAt(location.href).slice(HOME.length));
   const narrow = useNarrow();
@@ -147,7 +153,8 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
     else if (told && of.connection === "live" && !had.has(chosen)) go(HOME + path.replace(/\/pane\/[^/]+/, `/pane/${encodeURIComponent(told)}`), true);
   });
   const looked = here && chosen, waiting = waitingAfter(pcs, looked)[0];
-  useEffect(() => { news.look(looked); });
+  const news = useNews();
+  useEffect(() => { looks = looked; news?.look(looked); });
   const needs = inNeed(views), title = here && of && at["pane"] !== undefined && paneOf(of, at["pane"])?.title;
   useEffect(() => { document.title = `${needs > 0 ? `(${needs}) ` : ""}${title ? `${title} · ` : ""}Ovis`; }, [needs, title]);
   useEffect(stands, []);
@@ -157,7 +164,7 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   const list = (hide?: () => void) => <Held as="list"><List {...given} chosen={chosen} hide={hide} /></Held>;
   const screen = shown ? <Held of={`${!here} ${shown.path}`} as="screen"><shown.Screen {...given} /></Held> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim"><Nothing pcs={pcs} /></p></main>;
   // under the open list of a phone it waits: the list itself tells who asks
-  const top = useNote(useSyncExternalStore(news.subscribe, () => news.items().length > 0)), note = top && (here || !narrow) && <top.Note pcs={pcs} news={news} outbox={outbox} />;
+  const top = useNote(useSyncExternalStore(news?.subscribe ?? never, () => (news?.items().length ?? 0) > 0)), note = news && top && (here || !narrow) && <top.Note pcs={pcs} news={news} outbox={outbox} />;
   const spoken = useSpoken(), links = useLinks(NO_LINK_MENU);
   // the screen stands at the same place in both, so that a phone that is turned loses nothing that was begun on it
   return <>{spoken && <spoken.Spoken />}{links && <links.LinkMenu />}<Left all={all} pcs={views} /><Beside {...{ pcs, read, chosen, list: narrow ? null : list }} toList={() => { if (here) go(`${HOME}/`); else if (shown) go(`${HOME}${shown.path}`); }}><div className="relative flex h-full min-w-0 flex-col">
@@ -286,15 +293,26 @@ async function start(): Promise<void> {
   const ws = new URLSearchParams(location.search).get("ws");
   lead = (opened, ws) => { void withOld().then(({ follow }) => { follow(all, opened, ws); }).catch(warn); };
   if (named) lead(...named); else if (ws !== null) lead(begun, ws);
-  const news = new News(all, outbox, (item, where) => { useSpoken.get().then(({ tell }) => tell(item, where), () => {}); });
-  const look = (): void => { if (alertsNow() === "page") import("./alone.ts").then(({ begin }) => { begin(news, all); }).catch(warn); };
+  // the first picture does not wait for what finds out the news, which hears then all that the PCs told since somebody looks
+  let told: PcView[] = [];
+  const hear = (): void => { if (!document.hidden) told.push(...all.views().filter((view) => view.connection === "live" && !told.includes(view))); }, forget = (): void => { told = []; };
+  const heard = all.subscribe(hear);
+  document.addEventListener("visibilitychange", forget);
+  hear();
+  const useNews = later(async () => {
+    const { News } = await import("./news.ts");
+    heard();
+    document.removeEventListener("visibilitychange", forget);
+    return new News(all, outbox, (item, where) => { useSpoken.get().then(({ tell }) => tell(item, where), () => {}); }, sounds, told, looks);
+  });
+  const look = (): void => { if (alertsNow() === "page") Promise.all([import("./alone.ts"), useNews.get()]).then(([{ begin }, news]) => { begin(news, all); }).catch(warn); };
   for (const type of ["storage", TURNED]) window.addEventListener(type, look);
   look();
   // the bell is not to say that they come where the last one was refused
   const ask = (): void => { if (SERVED && !document.hidden) alertTrouble().catch(warn); };
   void stayOn().catch(warn).then(ask);
   document.addEventListener("visibilitychange", ask);
-  root.render(<StrictMode><Held as="page"><App all={all} news={news} outbox={outbox} drafts={drafts} read={read} /></Held></StrictMode>);
+  root.render(<StrictMode><Held as="page"><App all={all} useNews={useNews} outbox={outbox} drafts={drafts} read={read} /></Held></StrictMode>);
 }
 const at = screenAt(location.href).slice(HOME.length), opened = match("/pane/:pane", at);
 // opened at a chat, as from an alert: what is said in it comes beside what draws it

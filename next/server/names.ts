@@ -8,7 +8,7 @@ import { type Found, folderName, isShells } from "./runtime.ts";
  * them, and what either Ovis put into its folder `.ovis`, several pictures with their numbers, in whichever folder. A path may hold blanks after an `@`, and where it is the pane's folder.
  */
 const PATH = String.raw`(?:[\\/]|~[\\/]|[A-Za-z]:[\\/])`, SENT = String.raw`[\\/]\.ovis[\\/]\S+`;
-const attached = (folder: string): RegExp => new RegExp(String.raw`(?<=^|\s)(?:(?:Image \d+: )?(?:@?${RegExp.escape(folder)}${SENT}|@${PATH}(?:(?!\s@?${PATH}).)*?${SENT}|@?${PATH}\S*${SENT}|@${PATH}\S*)|Image \d+: ${PATH}\S*)(?:\s+|$)`, "g");
+const attached = (folder: string): RegExp => new RegExp(String.raw`(?<=^|\s)(?:(?:Image \d+: )?(?:@?${RegExp.escape(folder)}${SENT}|@${PATH}(?:(?!\s@?${PATH}).)*?${SENT}|@?${PATH}\S*${SENT}|@${PATH}\S*|@"${PATH}[^"]*(?:"|$))|Image \d+: ${PATH}\S*)(?:\s+|$)`, "g");
 /** What a message says beside its files; "" where it has only those. */
 export const besideFiles = (text: string, folder: string): string => text.replace(attached(folder), "").trim();
 
