@@ -373,7 +373,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
       // held on a button, Enter would press it again and again
       onKeyDown={(event) => { if (event.repeat && event.key === "Enter" && event.target instanceof HTMLButtonElement) event.preventDefault(); }}>
       {menu.length > 0 && <div className="absolute inset-x-3 bottom-full z-10 mb-1 overflow-hidden rounded-xl border border-hair-strong bg-pop shadow-menu"><ul className="max-h-[40vh] overflow-y-auto overscroll-contain p-1" role="listbox" id="commands">{menu.map((offer, i) => (
-        <li key={offer.words} role="option" aria-selected={i === chosen} ref={i === chosen ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined}
+        <li key={offer.words} role="option" aria-selected={i === chosen} ref={i === Math.max(chosen, 0) ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined}
           className="flex min-h-8.5 cursor-pointer items-center gap-x-3 rounded-lg pr-10 pl-3 aria-selected:bg-hover touch:min-h-11 touch:pr-13 max-wide:flex-wrap max-wide:content-center max-wide:py-1.5"
           onMouseDown={(event) => event.preventDefault()} onClick={() => choose(offer)}><b className="max-w-full flex-none truncate text-sm font-medium text-strong touch:text-lg wide:min-w-[min(12em,38%)]">{offer.file && <><Kind of={offer.file} /> </>}{offer.name}</b><span className="truncate text-xs text-dim max-wide:basis-full touch:text-base">{offer.about}</span></li>
       ))}</ul><button type="button" className={`${TOOL} absolute! top-1 right-1 bg-pop text-dim`} aria-label={t.closeList} title={t.closeList} onMouseDown={(event) => event.preventDefault()} onClick={() => setClosed(draft.text)}><X size={14} /></button></div>}

@@ -32,8 +32,8 @@ interface Known {
   at: number;
   /** When it was first seen like this, and until when it counts as going on in the background: for ever while something it started there does. */
   from: number; busy: number;
-  /** Whether it rests; and of an agent at work since when it had rested before: what somebody said until then began another turn. */
-  rests: boolean; before: number | undefined;
+  /** Whether it rests, and the last thing it did before it did so last; and when it was first seen not to rest. */
+  rests: boolean; rested: number | undefined; began: number;
   /** It rested before anybody asked, so its last line is long said: once its record ends with that it is looked at no more. */
   old: boolean;
   /** Each `since` told of it, for the record may tell a better one within the first seconds. */
@@ -94,7 +94,7 @@ export class Rests {
     for (const pane of panes) {
       if (!pane.agent) { all.delete(pane.id); continue; }
       const resting = pane.status === "idle" || pane.status === "done", mark = marks.get(pane.id) ?? pane.status, before = all.get(pane.id), same = before?.mark === mark && before?.agent === pane.agent.id;
-      const known: Known = same ? before! : { mark, agent: pane.agent.id, looks: 0, looking: false, looked: false, more: before?.agent === pane.agent.id && before.more.asks && pane.status === "working" ? { asks: before.more.asks } : {}, at: 0, from: now, before: before?.agent === pane.agent.id && before.rests && pane.status === "working" ? before.more.since : undefined, rests: resting, busy: 0, old: old && pane.status !== "working", told: new Set(), seen: false, over: false };
+      const known: Known = same ? before! : { mark, agent: pane.agent.id, looks: 0, looking: false, looked: false, more: before?.agent === pane.agent.id && before.more.asks && pane.status === "working" ? { asks: before.more.asks } : {}, at: 0, from: now, began: before?.agent !== pane.agent.id || before.rests ? now : before.began, rested: before?.agent === pane.agent.id ? before.rested : undefined, rests: resting, busy: 0, old: old && pane.status !== "working", told: new Set(), seen: false, over: false };
       all.set(pane.id, known);
       const works = pane.status === "working" && !pane.background, asks = works && agentOf(pane.agent.id)?.background && now - known.at >= (known.over ? BEGINS_MS : ENDS_MS);
       const wanted = asks || (known.looks < LOOKS ? resting || (works && !pane.since) : goesOn(known) && now - known.at >= AGAIN_MS);
@@ -151,8 +151,9 @@ export class Rests {
     const goesOnWithout = !resting && over === true && started === true, begins = known.over && !goesOnWithout;
     // for a runtime that does not know since when: an agent works since it was written to, and rests since its last line
     const at = (resting ? last : entries.findLast(({ type }) => type === "user"))?.at;
-    // its record may not have yet what this turn began with
-    const from = at && known.before !== undefined && !resting && at <= known.before ? undefined : at;
+    if (resting) known.rested = entries.findLast(({ type }) => type !== "files" && type !== "user")?.at ?? known.rested;
+    // what was said before it rested last began another turn: the record has not got the message yet, or nobody said one
+    const from = !resting && known.rested !== undefined && (at ?? 0) <= known.rested ? known.began : at;
     // while a turn goes on it began when that was first seen: what somebody says on the way begins none, and the beginning may be too far back later
     const since = resting || begins ? from : known.more.since ?? from;
     const said = resting ? lineOf(failed ? last : entries.findLast((entry) => entry.type === "text" && entry.text !== "")) : undefined;

@@ -1721,16 +1721,16 @@ export const WAYS: Ways = {
   "a command is found by its letters and its description, /resume opens the list here, and what one printed stands below it": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "done" });
-    pc.commands = [{ name: "compact", about: "Summarize the conversation" }, { name: "review", about: "Look at a pull request" }, { name: "simplify", about: "Review the changed code" }, { name: "resume", about: "Go on with an earlier one" }];
+    pc.commands = [{ name: "autocompact", about: "When it does so by itself" }, { name: "compact", about: "Summarize the conversation" }, { name: "review", about: "Look at a pull request" }, { name: "simplify", about: "Review the changed code" }, { name: "resume", about: "Go on with an earlier one" }];
     await open();
     const rows = page.getByRole("option"), names = async (): Promise<string[]> => (await rows.allInnerTexts()).map((row) => row.split(/\s/)[0]!);
-    for (const [typed, found] of [["/cmpt", ["/compact"]], ["/rev", ["/review", "/simplify"]], ["/pull", ["/review"]]] as const) {
+    for (const [typed, found] of [["/cmpt", ["/compact", "/autocompact"]], ["/rev", ["/review", "/simplify"]], ["/pull", ["/review"]]] as const) {
       await box(page).fill(typed);
       await until(async () => JSON.stringify(await names()) === JSON.stringify(found));
     }
     // none of mere guesses looks chosen, for Enter sends what was typed; the first arrow leads to the first
     await box(page).fill("/cpt");
-    await until(async () => await rows.count() === 1);
+    await until(async () => await rows.count() === 2);
     equal(await page.getByRole("option", { selected: true }).count(), 0);
     await page.keyboard.press("ArrowDown");
     await see(page.getByRole("option", { selected: true, name: "/compact" }));
