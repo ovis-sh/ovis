@@ -109,7 +109,7 @@ export const ENGINE_ENUMS = {
   GhosttyStyleColorTag: ["PALETTE", "RGB"],
   GhosttyPointTag: ["SCREEN"],
   GhosttyRowData: ["WRAP_CONTINUATION"],
-  GhosttyFormatterFormat: ["PLAIN"],
+  GhosttyFormatterFormat: ["PLAIN", "VT"],
   GhosttySearchOption: ["NEEDLE"],
   GhosttySearchData: ["MATCHES"],
 } as const;
