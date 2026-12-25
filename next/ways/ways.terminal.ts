@@ -671,9 +671,11 @@ export const TERMINAL_WAYS: Ways = {
     const terminal = pc.terminal("pay"), now = page.getByRole("button", { name: "Type it now" });
     const keys = page.context().browser()!.browserType().name() === "chromium" ? await page.context().newCDPSession(page) : null;
     /** The PC is away for a minute. As it comes back something is typed, then pasted, and a syllable is begun that ends on the screen it has now. */
-    const wakes = async (typed: string, pasted: string, meanwhile: string): Promise<void> => {
+    const wakes = async (typed: string, pasted: string, meanwhile: string, asks?: string): Promise<void> => {
       pc.off = true;
       pc.cut();
+      // the list tells of it once nobody hears that, or it would be one that was seen
+      if (asks) pc.put(push(asks));
       await page.clock.fastForward(60_000);
       terminal.print(meanwhile);
       terminal.late = true;
@@ -697,11 +699,15 @@ export const TERMINAL_WAYS: Ways = {
     await page.clock.runFor(1_000);
     await shows(page, "$");
     await canvas(page).click();
+    // a machine that slept has the line begun anew though nobody types
+    const before = terminal.opened;
+    await page.clock.fastForward(60_000);
+    await until(() => terminal.opened > before);
+    await page.clock.runFor(500);
     await wakes("ls", " -a", "\r\nready");
     await until(() => terminal.typed === "ls -a한");
     terminal.typed = "";
-    pc.put(push("q2"));
-    await wakes("y", "es", "\r\nDelete it all?");
+    await wakes("y", "es", "\r\nDelete it all?", "q2");
     await see(now);
     await see(page.getByText("yes한", { exact: true }));
     equal(terminal.typed, "");

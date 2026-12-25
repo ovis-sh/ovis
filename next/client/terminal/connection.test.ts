@@ -8,6 +8,8 @@ let typed: string, agent: boolean, question: string | null | undefined, hides: b
 let up: boolean, slow: (() => void)[] | null, sockets: Socket[], line: TerminalConnection;
 /** How much was typed before this viewer came. */
 let from: number;
+/** What the PC tells whoever comes back, where it goes on from what was shown there; null: a whole new screen. */
+let goesOn: ((socket: Socket) => void) | null;
 
 /** The connection of the browser, with the PC behind it. */
 class Socket {
@@ -21,18 +23,22 @@ class Socket {
       if (!up) return this.cut();
       const known = new URL(url).searchParams.has("mark");
       if (!known) from = typed.length;
-      this.#says({ type: "here", mark: "one", typed: known ? typed.length - from : null, goes_on: false, types: true });
-      this.#says({ type: "screen", columns: 80, rows: 24, yours: false });
-      this.prints("$ ");
-      this.#says({ type: "shown" });
+      this.says({ type: "here", mark: "one", typed: known ? typed.length - from : null, goes_on: known && goesOn !== null, types: true });
+      if (known && goesOn) return goesOn(this);
+      this.shows("$ ");
     });
   }
-  #says(word: TerminalWord): void { this.onmessage?.({ data: JSON.stringify(word) }); }
+  shows(text: string): void {
+    this.says({ type: "screen", columns: 80, rows: 24, yours: false });
+    this.prints(text);
+    this.says({ type: "shown" });
+  }
+  says(word: TerminalWord): void { this.onmessage?.({ data: JSON.stringify(word) }); }
   prints(text: string): void { this.onmessage?.({ data: new TextEncoder().encode(text).buffer }); }
   send(said: string | Uint8Array): void {
     const comes = (): void => {
       if (typeof said !== "string") typed += new TextDecoder().decode(said);
-      if (typeof said !== "string" || said.includes("there")) this.#says({ type: "typed", bytes: typed.length - from });
+      if (typeof said !== "string" || said.includes("there")) this.says({ type: "typed", bytes: typed.length - from });
     };
     if (slow) slow.push(comes); else queueMicrotask(comes);
   }
@@ -44,7 +50,7 @@ const real = Date.now.bind(Date), clock = spyOn(Date, "now"), before = { window:
 /** Time that has gone by, though nobody waits for it here. */
 let ahead = 0;
 beforeEach(async () => {
-  [typed, agent, question, hides, up, slow, sockets] = ["", true, null, false, true, null, []];
+  [typed, agent, question, hides, up, slow, sockets, goesOn] = ["", true, null, false, true, null, [], null];
   clock.mockImplementation(() => real() + ahead);
   Object.assign(globalThis, { window: new EventTarget(), document: Object.assign(new EventTarget(), { hidden: false, hasFocus: () => true }), location: { origin: "http://desk.test" }, WebSocket: Socket });
   opens();
@@ -66,8 +72,12 @@ const gap = async (ms: number, ...keys: string[]): Promise<void> => {
   window.dispatchEvent(new Event("online"));
   await there();
 };
-/** What is typed there, and what is left to the person. */
-const is = async (there: string, here: string | null = null): Promise<void> => { await Bun.sleep(0); expect([typed, line.line().held]).toEqual([there, here]); };
+/** What is typed there, or is in a moment, and what is left to the person. */
+const is = async (there: string, here: string | null = null): Promise<void> => {
+  await Bun.sleep(0);
+  for (const until = performance.now() + 500; performance.now() < until && (typed !== there || line.line().held !== here);) await Bun.sleep(5);
+  expect([typed, line.line().held]).toEqual([there, here]);
+};
 
 it("types what was pressed before the first screen as it is, and leaves an Enter of a gap to the person, with all that came after it", async () => {
   line.close();
@@ -151,6 +161,59 @@ it("leaves to the person what is long ago, and an answer that no screen shows", 
   await is("", "ls");
 });
 
+it("shows nothing of what may be a password that was typed blind, keeps none of it, and has it for that question alone", async () => {
+  agent = false;
+  hides = true;
+  await gap(2_000, "pw", "\r");
+  await is("", "••⏎");
+  // `secret`: it is offered only while the screen asks for one
+  expect(line.line().secret).toBe(true);
+  line.settle(true);
+  await is("pw\r");
+  // also where that is long ago
+  await gap(12_000, "pw");
+  await is("pw\r", "••");
+  expect(line.close()).toBe("");
+});
+
+it("keeps what was typed in its order, also what went past the rest and was lost with its line", async () => {
+  question = "new";
+  await gap(2_000, "one");
+  await is("", "one");
+  // nobody knows yet that this line is dead
+  slow = [];
+  press(["\x1b"]);
+  slow = null;
+  up = false;
+  sockets.at(-1)!.cut();
+  press(["two"]);
+  expect(line.line().held).toBe("oneEsc two");
+  ahead += 12_000;
+  up = true;
+  window.dispatchEvent(new Event("online"));
+  await there();
+  await is("", "oneEsc two");
+  line.settle(true);
+  await is("one\x1btwo");
+});
+
+it("takes the screen for the one of now only once all that was missed has come, also where a whole one is among it", async () => {
+  agent = false;
+  // what was asked for with the greeting is answered behind all of it
+  goesOn = (socket) => {
+    socket.shows("$ make");
+    setTimeout(() => {
+      hides = true;
+      socket.prints("Password: ");
+      for (const comes of slow!.splice(0)) comes();
+      slow = null;
+    }, 20);
+  };
+  slow = [];
+  await gap(2_000, "ls");
+  await is("", "••");
+});
+
 it("stops a program at once, and once, and with it what was typed ahead in a shell, but not what is written to an agent", async () => {
   await gap(12_000, "ls");
   press(["\x03", "\x1b"]);
@@ -159,18 +222,75 @@ it("stops a program at once, and once, and with it what was typed ahead in a she
   press(["pw"], { secret: true });
   await is("\x03\x1bpw", "ls");
   line.settle(false);
-  agent = false;
-  await gap(2_000, "rm x", "\r", "\x03", "\x03", "pw");
-  // it may be a password that stands behind an Enter
-  await is("\x03\x1bpwrm x", "⏎••••");
-  press(["\x03"]);
-  await is("\x03\x1bpwrm x\x03");
+  typed = "";
+  from -= 4;
+  // so what was pressed in a gap, as soon as there is a line: before the screen, and an Enter and what follows that
+  goesOn = (socket) => { socket.says({ type: "screen", columns: 80, rows: 24, yours: false }); };
+  const back = gap(2_000, "go", "\r", "\x1b", "x", "\x1b");
+  await is("\x1b");
+  sockets.at(-1)!.says({ type: "shown" });
+  await back;
+  await is("\x1bgo", "⏎x");
+  goesOn = null;
+  line.settle(false);
+  // and where the list says nothing, or tells of a question that nobody has seen
+  question = undefined;
+  await gap(2_000, "\x1b");
+  await is("\x1bgo\x1b");
+  question = "new";
+  await gap(2_000, "y", "\x1b");
+  await is("\x1bgo\x1b\x1b", "y");
+  line.settle(false);
+  // but for the line that the agent empties at a Ctrl+C
+  question = null;
+  await gap(2_000, "one", "\r", "two", "\x03", "three", "\r");
+  await is("\x1bgo\x1b\x1b\x03one", "⏎three⏎");
+  line.settle(false);
+  typed = typed.replace("\x03one", "");
+  from -= 4;
+  [agent, question] = [false, null];
+  await gap(2_000, "rm x", "\r", "\x03", "\x03", "ls");
+  await is("\x1bgo\x1b\x1b\x03ls");
   // pressed again on a line that is dead, though nobody knows it yet, both would come at once
   slow = [];
   press(["\x03", "\x03"]);
   slow = null;
   await gap(2_000);
-  await is("\x03\x1bpwrm x\x03\x03");
+  await is("\x1bgo\x1b\x1b\x03ls\x03");
+});
+
+it("has an Enter come to an agent by itself, which would take it for one more line of a text it comes with", async () => {
+  const at: number[] = [], comes = async (...parts: string[]): Promise<void> => {
+    for (let n = 0, all = typed; n < parts.length; n++) {
+      all += parts[n];
+      await is(all);
+      at.push(performance.now());
+      // the agent writes it into its line, and somebody types on meanwhile
+      if (n === 0) { sockets.at(-1)!.prints("> "); press(["!"]); }
+    }
+    expect(Math.min(...at.slice(1).map((one, n) => one - at[n]!))).toBeGreaterThan(100);
+    at.length = 0;
+  };
+  // on a slow line all of it waits for the word of a PC that was quiet for long
+  slow = [];
+  ahead += 11_000;
+  press(["go on"], { whole: true });
+  press(["\r", "x"]);
+  const waited = slow;
+  slow = null;
+  for (const one of waited) one();
+  await comes("go on", "\r", "x!");
+  question = "new";
+  await gap(12_000, "yes", "\r");
+  await is(typed, "yes⏎");
+  line.settle(true);
+  await comes("yes", "\r", "!");
+  // a shell reads one after the other
+  [agent, question] = [false, null];
+  await gap(12_000, "ls", "\r");
+  line.settle(true);
+  await Bun.sleep(1);
+  expect(typed).toBe("go on\rx!yes\r!ls\r");
 });
 
 it("asks a PC that was quiet for long before anything goes to it: what was typed on the screen of now goes in whole", async () => {

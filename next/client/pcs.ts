@@ -40,7 +40,7 @@ export class Pcs {
     this.#changed.add(changed);
     return () => { this.#changed.delete(changed); };
   };
-  wake(): void { for (const connection of this.#connections.values()) connection.wake(); }
+  wake(anew = false): void { for (const connection of this.#connections.values()) connection.wake(anew); }
 
   /** Writes down what the PCs show, at once: a page put away may never come back. */
   keepNow = (): void => {
