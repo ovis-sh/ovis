@@ -94,7 +94,14 @@ export class ChatReader {
     this.names = here?.names ?? new Map();
     if (helper !== undefined) return;
     // all that they had read stands there then, and the PC is asked for what came since. At the end only the newest page counts
-    if (here) this.#show(isLeft?.(here.view.conversation) ? here.view : endOf(here.view));
+    if (here) {
+      const keepAll = isLeft?.(here.view.conversation);
+      if (!keepAll) {
+        for (const { id } of here.view.entries.slice(0, -KEPT_ENTRIES)) this.names.delete(id);
+        for (const { id } of here.view.apart?.entries ?? []) this.names.delete(id);
+      }
+      this.#show(keepAll ? here.view : endOf(here.view));
+    }
     const before = here ? undefined : kept<{ form?: number; view: ChatView }>(this.#key).then((before) => {
       if (!before || this.#view) return;
       const view = { ...before.view, ...before.form !== FORM && { after: null }, entries: entriesIn(before.view.entries) };

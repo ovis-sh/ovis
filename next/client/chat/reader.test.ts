@@ -1,6 +1,7 @@
 import { expect, it } from "bun:test";
 import type { Entry } from "../../protocol/v1.ts";
 import { ChatReader, type ChatView, met } from "./reader.ts";
+import { rowsOf, steady } from "./rows.ts";
 
 it("joins the part that stood apart to the rest only where nothing is left out in between", () => {
   const said = (...ids: string[]): Entry[] => ids.map((id) => ({ type: id.startsWith("n") ? "note" : "text", id, at: 1, text: id }) as Entry);
@@ -120,5 +121,29 @@ it("keeps taken-back entry mappings when cutting a chat to its end", async () =>
     expect(reader.view()!.gone?.get("9")).toBe("5");
     // returning at the end runs endOf(), which must keep `gone` so a message sent before the rewind still resolves
     expect(new ChatReader("", "p-gone").view()!.gone?.get("9")).toBe("5");
+  } finally { globalThis.fetch = fetched; }
+});
+
+it("drops names of entries cut away when returning to the end of a long chat", async () => {
+  const fetched = globalThis.fetch;
+  const all = [
+    { type: "user", id: "go", at: 1, text: "Check", files: [] },
+    ...Array.from({ length: 60 }, (_, n) => ({ type: "tool", id: `t${n}`, at: n + 2, name: "Read", summary: `f${n}`, ok: true, detail: false })),
+  ];
+  globalThis.fetch = (async () => Response.json({ from: "record", conversation: "c-cut", fresh: true, entries: all, before: null, after: "t59" })) as unknown as typeof fetch;
+  try {
+    const first = new ChatReader("", "p-cut");
+    await first.read();
+    const ids = (reader: ChatReader): string[] => steady(rowsOf(reader.view()!.entries, [], { resting: false, thinking: false }), reader.names).map(({ id }) => id);
+    expect(ids(first)).toEqual(["go", "t0"]);
+    first.names.set("t55", "writing 1");
+    // returning at the end cuts to the last 50 entries (t10..t59): t0 was cut away so its name is deleted, while t55 stays
+    const returned = new ChatReader("", "p-cut");
+    expect(returned.names.has("t0")).toBe(false);
+    expect(returned.names.get("t55")).toBe("writing 1");
+    expect(ids(returned)).toEqual(["t10"]);
+    await returned.read();
+    // once the full page arrives again, the stretch keeps the id ("t10") opened on the cut tail
+    expect(ids(returned)).toEqual(["go", "t10"]);
   } finally { globalThis.fetch = fetched; }
 });
