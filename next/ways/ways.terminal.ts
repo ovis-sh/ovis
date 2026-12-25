@@ -788,6 +788,12 @@ export const TERMINAL_WAYS: Ways = {
     await drop("ls");
     await until(() => terminal.typed !== typed);
     equal(terminal.typed, `${typed}\x1b[200~ls\x1b[201~`);
+    // a program that does not take several lines as one would run each of them
+    terminal.print("\x1b[?2004l\r\n# ");
+    await shows(page, "#");
+    await drop("make clean\nmake");
+    await until(async () => /make clean\s+make/.test(await page.getByRole("textbox", { name: "Input line" }).inputValue()));
+    equal(terminal.typed, `${typed}\x1b[200~ls\x1b[201~`);
   } },
 
   "the line of a terminal is left as it was typed: a phone's keyboard mends no flag and no path in it": { async walk({ page, pc, open }) {

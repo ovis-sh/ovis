@@ -372,6 +372,8 @@ export class TerminalConnection {
     this.#show({ state: "live", types, caught: false, held: this.#words(this.#held), unsure: lost.length ? (this.#line.unsure ?? "") + this.#words(lost)! : this.#line.unsure });
     this.#ask();
     this.#sized();
+    // it was told of the size with the greeting: its program draws anew for that as well
+    if (goes_on && this.#has?.yours && !same(this.#has.grid, this.grid)) this.screen.resized();
     // somebody came while it was opened
     if (isHere()) this.#front();
     if (this.#looks) this.#say(this.#looks);
