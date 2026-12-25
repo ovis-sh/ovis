@@ -1,10 +1,37 @@
 import { Bell, BellOff, BellRing } from "lucide-react";
 import { useSyncExternalStore } from "react";
-import { alertsNow as pushed, canAlert, TURNED, turnOff, turnOn } from "./alerts.ts";
+import { alertsNow as pushed, canAlert, clearRefused, FAILED, inTurn, isRefused, kept, subscribe, TURNED, where } from "./alerts.ts";
 import { TOOL } from "./parts.tsx";
+import { remember } from "./remember.ts";
 import { alertsOff, setAlerts } from "./settings.ts";
-import { SERVED } from "./way.ts";
+import { fetch, SERVED } from "./way.ts";
 import { t } from "./words.ts";
+
+/** Gives this device's address up, here and at the PC. */
+async function leave(): Promise<void> {
+  clearRefused();
+  const subscription = await (await navigator.serviceWorker.getRegistration("/"))?.pushManager.getSubscription();
+  if (!subscription) return;
+  // a PC that is off finds the address gone when it uses it next
+  void fetch(where(subscription.endpoint), { method: "DELETE", keepalive: true }).catch(() => {});
+  await subscription.unsubscribe();
+}
+/** Asks the browser and tells the PC; false where the person or the browser says no. */
+export async function turnOn(): Promise<boolean> {
+  // before any wait: Safari and Firefox ask only on a press
+  if (!canAlert() || await Notification.requestPermission() !== "granted") return false;
+  setAlerts(true);
+  remember(FAILED, "failed");
+  // the address that was refused would be refused again
+  return isRefused() ? turnOnAnew() : inTurn(subscribe);
+}
+export const turnOff = (): Promise<void> => inTurn(async () => {
+  setAlerts(false);
+  await kept().then((all) => all.delete(where())).catch((error: unknown) => { console.warn(error); });
+  await leave();
+});
+/** For another address, where the push service does not take the one there was. They stay on: with the page closed before it is done, the next start goes on with it. */
+export const turnOnAnew = (): Promise<boolean> => { remember(FAILED, "failed"); return inTurn(async () => { await leave(); return subscribe(); }); };
 
 const CAN = SERVED && !("Capacitor" in window);
 /** `here`: none reaches this device, but the open page tells of them all the same. */

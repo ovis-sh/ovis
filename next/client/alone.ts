@@ -1,8 +1,7 @@
-import { alertsNow } from "./alerts.ts";
+import { alertsNow, useWorker } from "./alerts.ts";
 import type { Item, News } from "./news.ts";
 import type { Pcs } from "./pcs.ts";
 import { language } from "./words.ts";
-import { worker } from "./worker.ts";
 
 const WORDS = { en: { done: "Finished.", failed: "Stopped on an error", asks: "Waits for an answer" }, ko: { done: "다 끝났어요.", failed: "오류로 멈췄어요", asks: "답을 기다려요" } }[language];
 const MOST = 200, TAG = "alone ";
@@ -17,7 +16,7 @@ const up = new Map<string, { item: Item; timer: ReturnType<typeof setTimeout>; s
 let last = Promise.resolve();
 const inTurn = (next: () => Promise<void>): void => { last = last.then(next).catch((error: unknown) => { console.warn(error); }); };
 // the one that is there does: to look for a newer one takes the PC, which may be away
-const workerNow = async (): Promise<ServiceWorkerRegistration> => { const one = await navigator.serviceWorker.getRegistration("/"); return one?.active ? one : worker(); };
+const workerNow = async (): Promise<ServiceWorkerRegistration> => { const one = await navigator.serviceWorker.getRegistration("/"); return one?.active ? one : useWorker.get().then(({ worker }) => worker()); };
 const close = async (tag?: string): Promise<void> => { for (const one of await (await workerNow()).getNotifications(tag === undefined ? {} : { tag })) if (one.tag.startsWith(TAG)) one.close(); };
 
 let begun = false;

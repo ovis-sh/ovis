@@ -9863,6 +9863,53 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     deepEqual(await page.evaluate("kept"), [{ keep: "/next/" }]);
   } },
 
+  "the worker keeps the page even if its part fails once or the fonts sheet hangs": { async walk({ page, pc, open }) {
+    await page.addInitScript(() => {
+      const kept: unknown[] = [];
+      Object.assign(globalThis, { kept });
+      const one = { scope: "", active: { postMessage: (message: unknown) => { kept.push(message); } }, update: () => Promise.resolve() };
+      for (const name of ["getRegistration", "register"]) Object.defineProperty(navigator.serviceWorker, name, { value: () => Promise.resolve(one) });
+    });
+    await page.clock.install();
+    // a hanging font sheet does not stop the worker from keeping the page after 10 s
+    let sheetAsked = 0;
+    await page.route(/\/next\/assets\/font-.*\.css$/, async () => { sheetAsked += 1; await new Promise(() => {}); });
+    await open("/next/pane/pay");
+    await see(page.getByText("결제 중복 막기"));
+    await until(() => sheetAsked > 0);
+    deepEqual(await page.evaluate("kept"), []);
+    await page.clock.fastForward(10_500);
+    await until(async () => (await page.evaluate<unknown[]>("kept")).length === 1);
+    deepEqual(await page.evaluate("kept"), [{ keep: "/next/" }]);
+    await page.unroute(/\/next\/assets\/font-.*\.css$/);
+    // and if the worker chunk fails once, registration retries once it comes back
+    pc.lacks = /\/worker-/;
+    await open("/next/pane/pay");
+    await see(page.getByText("결제 중복 막기"));
+    await until(() => pc.parts.some((path) => path.includes("/worker-")));
+    pc.lacks = null;
+    await until(async () => { await page.clock.fastForward(10_500); return (await page.evaluate<unknown[]>("kept")).length === 1; });
+    deepEqual(await page.evaluate("kept"), [{ keep: "/next/" }]);
+  } },
+
+  "where no push brings them, alerts still begin even while the bell's part does not load": { async walk({ page, pc, open }) {
+    await page.addInitScript(() => {
+      let up: { tag: string; close(): void }[] = [{ tag: "alone |gone", close: () => { up = up.slice(1); } }];
+      Object.assign(globalThis, { Notification: class { static permission = "granted"; static requestPermission = () => Promise.resolve("granted"); }, PushManager: class {} });
+      const one = { scope: "", active: { postMessage() {} }, update: () => Promise.resolve(),
+        pushManager: { getSubscription: () => Promise.resolve(null), subscribe: () => Promise.reject(new DOMException("Registration failed", "AbortError")) },
+        getNotifications: () => Promise.resolve(up),
+        showNotification: () => Promise.resolve(),
+      };
+      for (const name of ["getRegistration", "register"]) Object.defineProperty(navigator.serviceWorker, name, { value: () => Promise.resolve(one) });
+    });
+    pc.lacks = /\/(?:alerts|alert-switch)-/;
+    await open("/next/pane/pay");
+    await see(page.getByText("결제 중복 막기"));
+    await until(async () => await page.evaluate("localStorage.getItem('ovis:next-alerts')") === "push");
+    await until(async () => await page.evaluate<number>("navigator.serviceWorker.getRegistration('/').then((one) => one.getNotifications()).then((all) => all.length)") === 0);
+  } },
+
   "terminals that stopped all at once are told of for a day, and that they would with the last login, each until it is put away": { async walk({ page, pc, pcs, open }) {
     const tell = (where: typeof pc, more: Partial<Pc>): void => where.put({ ...where.entities.get("pc") as Pc, ...more });
     await page.addInitScript(() => { localStorage.setItem("ovis:next-told", "1"); });

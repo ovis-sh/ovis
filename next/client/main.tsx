@@ -1,6 +1,7 @@
 import "./old.ts";
 import { type ComponentType, type ReactNode, StrictMode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
+import { alertsNow, alertTrouble, stayOn, TURNED, useWorker } from "./alerts.ts";
 import { Beside } from "./beside.tsx";
 import { askAhead } from "./chat/ahead.ts";
 import { Drafts } from "./drafts.ts";
@@ -13,6 +14,7 @@ import { type Later, later } from "./later.ts";
 import { letters } from "./letters.ts";
 import type { News } from "./news.ts";
 import { Outbox } from "./outbox.ts";
+import { newerPage } from "./page.ts";
 import { Logo, UNDER, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
 import { besideOf, canBegin, inNeed, isAway, isOn, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, seenWith, shownOf, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
@@ -314,15 +316,13 @@ async function start(): Promise<void> {
     document.removeEventListener("visibilitychange", forget);
     return new News(all, outbox, (item, where) => { useSpoken.get().then(({ tell }) => tell(item, where), () => {}); }, sounds, told, looks);
   });
-  void first.then(() => import("./alerts.ts")).then(({ alertsNow, alertTrouble, stayOn, TURNED }) => {
-    const look = (): void => { if (alertsNow() === "page") Promise.all([import("./alone.ts"), useNews.get()]).then(([{ begin }, news]) => { begin(news, all); }).catch(warn); };
-    for (const type of ["storage", TURNED]) window.addEventListener(type, look);
-    look();
-    // the bell is not to say that they come where the last one was refused
-    const ask = (): void => { if (SERVED && !document.hidden) alertTrouble().catch(warn); };
-    void stayOn().catch(warn).then(ask);
-    document.addEventListener("visibilitychange", ask);
-  }).catch(warn);
+  const look = (): void => { if (alertsNow() === "page") Promise.all([import("./alone.ts"), useNews.get()]).then(([{ begin }, news]) => { begin(news, all); }).catch(warn); };
+  for (const type of ["storage", TURNED]) window.addEventListener(type, look);
+  look();
+  // the bell is not to say that they come where the last one was refused
+  const ask = (): void => { if (SERVED && !document.hidden) alertTrouble().catch(warn); };
+  void stayOn().catch(warn).then(ask);
+  document.addEventListener("visibilitychange", ask);
   root.render(<StrictMode><Held as="page"><App all={all} useNews={useNews} outbox={outbox} drafts={drafts} read={read} /></Held></StrictMode>);
 }
 const wait = (ms: number): Promise<void> => new Promise((done) => { setTimeout(done, ms); });
@@ -348,9 +348,15 @@ void first.then(async () => {
   for (const part of [useNote, useListMenu, useUsage, usePaneMenu, useArrange, useBroken, useBoxes, useNotice]) await part.get().catch(part.want);
 });
 // it keeps this page for a time without a connection, but none that broke; after the fonts, lest they share a slow line
-if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void import("./worker.ts").then(({ worker }) => worker()).then(async ({ active }) => {
-  await standing; await first; await typed;
-  // one frame lets the drawn screen begin its font files before fonts.ready settles
-  await Promise.race([new Promise((done) => { (document.hidden ? setTimeout : requestAnimationFrame)(() => { void document.body.offsetWidth; void document.fonts.ready.then(done); }); }), wait(10_000)]);
-  active?.postMessage({ keep: `${HOME}/` });
-}).catch((error: unknown) => { console.warn(error); });
+const keep = (): void => {
+  void useWorker.get().then(({ worker }) => worker()).then(async ({ active }) => {
+    await standing; await first;
+    // one frame lets the drawn screen begin its font files before fonts.ready settles; a hanging sheet does not hold caching for ever
+    await Promise.race([typed.then(() => new Promise((done) => { (document.hidden ? setTimeout : requestAnimationFrame)(() => { void document.body.offsetWidth; void document.fonts.ready.then(done); }); })), wait(10_000)]);
+    active?.postMessage({ keep: `${HOME}/` });
+  }).catch(async (error: unknown) => {
+    console.warn(error);
+    if (await newerPage() === undefined) setTimeout(keep, 10_000);
+  });
+};
+if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) keep();

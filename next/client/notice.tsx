@@ -1,7 +1,8 @@
 import { X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import type { Notices } from "../protocol/v1.ts";
-import { alertTrouble, TURNED, turnOn, turnOnAnew } from "./alerts.ts";
+import { alertTrouble, TURNED } from "./alerts.ts";
+import { turnOn, turnOnAnew } from "./alert-switch.tsx";
 import { useMeant } from "./card.tsx";
 import { settingsLink, TOOL } from "./parts.tsx";
 import { whyNone } from "./no-alerts.ts";
