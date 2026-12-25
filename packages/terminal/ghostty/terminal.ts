@@ -197,6 +197,8 @@ export class GhosttyTerminal {
   get scrollOffsetPixels(): number { return this.subRow; }
 
   search(query: string) { return this.vt?.search(query) ?? []; }
+  /** its screen as a program would print it (GhosttyEngine.printed), "" where there is no engine */
+  printed(): string { try { return this.vt?.printed() ?? ""; } catch { return ""; } }
   /** pixels the view sits further up than `fromBottom`, under one row: a trackpad or a swipe scrolls between rows */
   private subRow = 0;
   /** the view the row drawn over the first was read for (renderer.shift), or null */

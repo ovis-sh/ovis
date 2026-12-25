@@ -1,7 +1,7 @@
 import { deepEqual, equal, notEqual, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
 import { panesIn } from "../protocol/shape.ts";
-import type { Pane, Shape, Tab, Workspace } from "../protocol/v1.ts";
+import type { Pane, Pc, Shape, Tab, Workspace } from "../protocol/v1.ts";
 import { talk } from "./shop.ts";
 import type { ScriptedPc } from "./server.ts";
 import type { ScriptedTerminal } from "./terminal.ts";
@@ -198,6 +198,64 @@ export const TERMINAL_WAYS: Ways = {
     const now = Math.round((await line.boundingBox())!.y);
     ok(Math.abs(now - before) <= 2, `moved from ${before} to ${now}`);
     await gone(face(page));
+  } },
+
+  "a terminal one comes back to shows what it showed, until the PC says what it shows now": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), goes = (name: string): Promise<void> => page.getByRole("link", { name }).first().click();
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    terminal.print("\x1b[?2004h\x1b[?1h\x1b[>4;2m$ here it is");
+    await open(TERMINAL);
+    await shows(page, "$ here it is");
+    await goes("Chat");
+    await gone(face(page));
+    terminal.print("\r\n$ and more");
+    // the PC is there, and nothing of what it says comes
+    terminal.misses = true;
+    await goes("Terminal");
+    await shows(page, "$ here it is");
+    // what is pasted then is one piece for it, and a key what the program asked for, as they would be a moment later
+    await page.evaluate("{ const data = new DataTransfer(); data.setData('text/plain', 'one\\ntwo'); document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); }");
+    for (const key of ["ArrowUp", "Control+Enter"]) await page.keyboard.press(key);
+    await see(page.getByText("Opening the terminal…"));
+    terminal.misses = false;
+    terminal.cut();
+    await shows(page, "$ and more");
+    await until(() => terminal.typed === "\x1b[200~one\rtwo\x1b[201~\x1bOA\x1b[27;5;13~");
+  } },
+
+  "who comes back to a terminal is shown no question, which may be answered by now, and nothing of another run": { async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), goes = (name: string): Promise<void> => tap(page.getByRole("link", { name })), field = page.getByLabel("Password or PIN");
+    const works = (): void => pc.change("pay", { status: "working" });
+    const asks = async (): Promise<void> => { pc.change("pay", { status: "blocked" }); await until(async () => /^\(1\)/.test(await page.title())); };
+    pc.gone("question:q1");
+    works();
+    terminal.print("$ here it is");
+    await open(TERMINAL);
+    for (const [before, meanwhile] of [
+      [works, () => pc.put({ ...pc.entities.get("pc") as Pc, run: "second" })],
+      [asks, works],
+      // the list tells of a question a moment after it stands on the terminal
+      [works, async () => { await asks(); works(); }],
+      // its connection breaks, and the list is there again before it, by when the question is answered
+      [async () => { await asks(); terminal.misses = true; terminal.cut(); works(); await until(async () => !/^\(1\)/.test(await page.title())); }, () => {}],
+      [works, () => { pc.cut(); }],
+      [async () => { terminal.print("\r\nPassword: "); await field.fill("hidden"); await field.press("Enter"); await until(() => terminal.typed === "hidden\r"); terminal.print("\r\n"); await gone(field); }, works],
+    ] as const) {
+      await shows(page, "$ here it is");
+      await before();
+      await goes("Chat");
+      await gone(face(page));
+      await meanwhile();
+      const { opened } = terminal;
+      terminal.misses = true;
+      await goes("Terminal");
+      await until(() => terminal.opened > opened);
+      await Bun.sleep(300);
+      ok(!(await face(page).textContent())!.includes("here it is"));
+      terminal.misses = false;
+      terminal.cut();
+    }
   } },
 
   "who had the terminal open beside the chat has the chat and the other boxes": { size: { width: 1400, height: 800 }, async walk({ page, pc, open }) {
@@ -1052,7 +1110,7 @@ export const TERMINAL_WAYS: Ways = {
     await see(right);
   } },
 
-  "over several panes the switch in the bar changes the one somebody is in, and its words give way where the bar is tight": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+  "over several panes the switch in the bar changes the one somebody is in, and is one sign where the bar is tight": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1", "tab:export-tab");
     pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
       { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
@@ -1084,14 +1142,38 @@ export const TERMINAL_WAYS: Ways = {
     await bar.getByRole("link", { name: "Chat", exact: true }).click();
     await see(left.getByRole("combobox"));
     deepEqual(await faces(), ["Chat", toTerminal, toTerminal]);
-    // where the bar is tight its words give way, and nothing goes past the edge
-    const wide = (await bar.boundingBox())!.width;
+    // where the bar is tight one sign that leads to the other face stands for it, and nothing goes past the edge
     const edge = page.getByRole("separator", { name: /^Width of the list/ });
     await page.setViewportSize({ width: 770, height: 800 });
     for (let i = 0; i < 6; i++) await edge.press("ArrowRight");
-    await until(async () => (await bar.boundingBox())!.width < wide);
+    await gone(bar);
+    await see(page.locator(".pane > header").getByRole("link", { name: toTerminal, exact: true }));
     const last = (await page.locator(".pane > header").getByRole("button", { name: "More" }).last().boundingBox())!;
     ok(last.x + last.width <= 770, `${last.x} ${last.width}`);
+  } },
+
+  "the open tab and the next one stay in the bar of a small window and of a phone on its side, with a list and changed files beside them": { size: { width: 820, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab");
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
+      { kind: "tab", id: "pay-tab", name: "Payments", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null }, { kind: "tab", id: "retry-tab", name: "Again", shape: { pane: "retry" }, alone: null });
+    await open("/next/pane/pay");
+    const bar = page.locator(".pane > header"), strip = bar.getByRole("navigation", { name: "checkout-api" }), row = strip.locator("div").first();
+    // a phone's notch takes some of it, on either side
+    const own = page.context().browser()!.browserType().name() === "chromium" ? await page.context().newCDPSession(page) : null;
+    for (const [width, height, notch] of [[820, 800, 0], [844, 390, 0], [844, 390, 47], [852, 393, 59], [1024, 800, 0]] as const) {
+      if (notch && !own) continue;
+      await own?.send("Emulation.setSafeAreaInsetsOverride", { insets: { left: notch, leftMax: notch, right: notch, rightMax: notch } });
+      await page.setViewportSize({ width, height });
+      await see(bar.getByRole("link", { name: "Changed files 3" }));
+      const button = bar.getByRole("button", { name: "More", exact: true }).last();
+      await see(button);
+      const within = (await row.boundingBox())!;
+      const shown = await row.locator("[data-tab]").evaluateAll((tabs) => tabs.map((tab) => { const { left, right } = (tab as unknown as { getBoundingClientRect(): { left: number; right: number } }).getBoundingClientRect(); return [left, right] as const; }));
+      equal(shown.length, 2);
+      // the open one whole, and of the other enough to see that it is there
+      ok(shown[0]![0] >= within.x - 1 && shown[0]![1] <= within.x + within.width + 1 && within.x + within.width - shown[1]![0] >= 40, `${width} ${notch}: ${JSON.stringify([within, shown])}`);
+      await until(async () => { const more = await button.boundingBox(); return more !== null && more.x + more.width <= width - notch; });
+    }
   } },
 
   "each pane of a tab goes between chat and terminal in its own head, and one alone has the same head": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
@@ -1193,7 +1275,7 @@ export const TERMINAL_WAYS: Ways = {
     await open(TERMINAL);
     const pane = page.getByRole("region", { name: "결제 중복 막기", exact: true });
     await see(pane.locator("section.terminal"));
-    await see(page.getByRole("link", { name: "Chat", exact: true }));
+    await see(page.getByRole("link", { name: "Switch to the chat", exact: true }));
     equal(await pane.locator("header").count(), 0);
   } },
 
