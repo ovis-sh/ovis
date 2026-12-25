@@ -1683,12 +1683,12 @@ export const WAYS: Ways = {
   } },
 
   "a helper in the list says what it does now, and a press opens what it was told and does, as it goes on": { async walk({ page, pc, open }) {
-    const began = Date.now() - 65_000, helper = (more: object): Task => ({ id: "h1", title: "Read how the till rounds", state: "runs", began, ended: null, talks: true, ...more });
+    const began = Date.now() - 65_000, helper = (more: object): Task => ({ id: "/root/till", title: "Read how the till rounds", state: "runs", began, ended: null, talks: true, ...more });
     const works = (more: object): void => { pc.work.set("pay", { tasks: [helper(more), { id: "t1", title: "bun test --watch", state: "runs", began, ended: null }], plan: [] }); };
     pc.gone("question:q1");
     pc.change("pay", { status: "working", background: true });
     works({ step: "src/till.ts" });
-    pc.chats.set("pay/h1", talk({ type: "user", id: "h0", text: "Find out how the till rounds" }, { type: "tool", id: "h1", name: "Read", kind: "read", summary: "src/till.ts" }));
+    pc.chats.set("pay//root/till", talk({ type: "user", id: "h0", text: "Find out how the till rounds" }, { type: "tool", id: "h1", name: "Read", kind: "read", summary: "src/till.ts" }));
     await open();
     await tap(page.locator(".composer").getByRole("button", { name: "2 background tasks" }));
     const all = page.getByRole("dialog", { name: "Background tasks" }), link = all.getByRole("link", { name: /Read how the till rounds/ });
@@ -1702,9 +1702,9 @@ export const WAYS: Ways = {
     const its = page.getByRole("region", { name: "Read how the till rounds" });
     await see(its.getByText("Find out how the till rounds"));
     await see(its.getByText(/^running · 1m \d+s$/));
-    equal(new URL(page.url()).pathname, "/next/pane/pay/helper/h1");
+    equal(new URL(page.url()).pathname, "/next/pane/pay/helper/%2Froot%2Ftill");
     // it goes on, though nothing says so either; and nobody writes to it here
-    pc.chats.get("pay/h1")!.push(...talk({ type: "text", id: "h2", text: "It rounds each line." }));
+    pc.chats.get("pay//root/till")!.push(...talk({ type: "text", id: "h2", text: "It rounds each line." }));
     works({ state: "done", ended: began + 70_000 });
     await see(its.getByText("It rounds each line."));
     await see(its.getByText("done · 1m 10s"));
@@ -1722,8 +1722,8 @@ export const WAYS: Ways = {
     pc.gone("question:q1");
     pc.change("pay", { status: "working" });
     const helper = (id: string, title: string, ends: Pick<Task, "state" | "ended">): Task => ({ id, title, began: Date.now() - 65_000, talks: true, ...ends });
-    pc.work.set("pay", { tasks: [helper("h1", "Read the till", { state: "runs", ended: null }), helper("h2", "Read the tax", { state: "done", ended: Date.now() - 5_000 })], plan: [] });
-    for (const [id, text] of [["h1", "It rounds each line."], ["h2", "It rounds the sum in `src/tax.ts`."]] as const) pc.chats.set(`pay/${id}`, talk({ type: "user", text: "How does it round?" }, { type: "text", text }));
+    pc.work.set("pay", { tasks: [helper("/root/till", "Read the till", { state: "runs", ended: null }), helper("h2", "Read the tax", { state: "done", ended: Date.now() - 5_000 })], plan: [] });
+    for (const [id, text] of [["/root/till", "It rounds each line."], ["h2", "It rounds the sum in `src/tax.ts`."]] as const) pc.chats.set(`pay/${id}`, talk({ type: "user", text: "How does it round?" }, { type: "text", text }));
     await open();
     const chip = page.locator(".composer").getByRole("button", { name: "1 background task" }), all = page.getByRole("dialog", { name: "Background tasks" }), beside = page.locator("[data-box]");
     // a PC from before knows no helpers, and tells what is said in the pane: those are not the words of one
@@ -1747,7 +1747,7 @@ export const WAYS: Ways = {
     await see(beside.getByText("It rounds each line."));
     await see(beside.getByText(/^running · /));
     // the pane goes on to another conversation, whose agent has no such helper: what is here stays, says that it is not read any more, and nobody asks again and again
-    pc.chats.delete("pay/h1");
+    pc.chats.delete("pay//root/till");
     pc.another("pay", talk({ type: "user", text: "Something else" }));
     await see(beside.getByRole("alert"));
     await see(beside.getByText("It rounds each line."));
@@ -2387,6 +2387,26 @@ export const WAYS: Ways = {
     await until(() => inView(page.getByText("The very last")));
   } },
 
+  "a chat comes onto the screen from its end upwards, some rows at a time, and so does what is further up in it": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 150 }, (_, i) => ({ type: i % 5 ? "text" as const : "user" as const, text: `Line ${i}. ${"More words of it. ".repeat(90)}` }))));
+    // each change of the page, by how many rows came with it
+    await page.addInitScript(() => {
+      const came: number[] = (window as unknown as { came: number[] }).came = [];
+      new MutationObserver((changes) => {
+        const rows = changes.flatMap(({ addedNodes }) => Array.from(addedNodes)).reduce((sum, node) => sum + (node instanceof Element ? node.matches(".row") ? 1 : node.querySelectorAll(".row").length : 0), 0);
+        if (rows > 0) came.push(rows);
+      }).observe(document, { childList: true, subtree: true });
+    });
+    await open();
+    const lines = async (): Promise<number[]> => (await page.locator(".row").allTextContents()).flatMap((text) => /Line (\d+)\./.exec(text)?.[1] ?? []).map(Number), from = async (first: number): Promise<void> => until(async () => (await lines()).join() === Array.from({ length: 150 - first }, (_, i) => first + i).join());
+    await from(100);
+    await page.locator(".scroller").evaluate((box) => { box.scrollTop = -box.scrollHeight; });
+    await from(50);
+    const came = await page.evaluate(() => (window as unknown as { came: number[] }).came);
+    ok(Math.max(...came) < 20, `so many rows at a time: ${came.join()}`);
+  } },
+
   "who sends something from further up is with it at the end, and what another window sends moves nobody": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.chats.set("pay", talk(...Array.from({ length: 40 }, (_, i) => ({ type: i === 30 ? "user" as const : "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(i % 9)}` }))));
@@ -2698,6 +2718,8 @@ export const WAYS: Ways = {
     pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => ({ type: "text" as const, text: `Line ${i}.` }))));
     await open();
     await see(page.getByText("Line 119."));
+    // all that comes at once
+    await page.getByText("Line 70.").waitFor({ state: "attached" });
     pc.delayMs = 2_500;
     await page.locator(".scroller").evaluate((box) => { box.scrollTop = -box.scrollHeight; });
     const line = page.getByText("Line 72."), before = await rest(line);
@@ -2734,6 +2756,26 @@ export const WAYS: Ways = {
     await see(page.getByText("Line 119."));
     await Bun.sleep(1_000);
     ok(await inView(page.getByText("Line 119.")));
+  } },
+
+  "where a chat was left holds where its PC tells the newest page anew, and that begins further down than what the device kept": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.page = 45;
+    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(20)}` }))));
+    await open();
+    await page.getByText("Line 76.").waitFor({ state: "attached" });
+    await page.getByText("Line 76.").evaluate((line) => line.scrollIntoView());
+    await page.getByText("Line 35.").waitFor({ state: "attached" });
+    pc.say("pay", { type: "text", id: "more", at: Date.now(), text: "One more." });
+    // the last fifty of them, without a word of what came before those
+    await until(() => page.evaluate<boolean>(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => { const got = target.result.transaction("kept").objectStore("kept").get("chat:|pay"); got.onsuccess = () => { target.result.close(); done(got.result?.view.entries.at(-1).id === "more"); }; }; })`));
+    const line = page.getByText("Line 90.");
+    await line.evaluate((line) => line.scrollIntoView());
+    const at = await rest(line);
+    await page.reload();
+    await line.waitFor({ state: "attached" });
+    await until(async () => await page.getByText("Line 35.").count() === 1);
+    ok(Math.abs(await rest(line) - at) <= 2);
   } },
 
   "a place further up is found also where the PC is slow, and the window becomes another one meanwhile": { async walk({ page, pc, open }) {
