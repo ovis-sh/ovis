@@ -39,7 +39,7 @@ const goesOn = (was: Pick<State, "status" | "mark">, now: State, any: boolean): 
 
 /** Whether two questions read the same: one asked again, or still the same one. */
 export const alike = (one: Question, other: Question): boolean =>
-  JSON.stringify([one.text, one.about, one.command, one.options]) === JSON.stringify([other.text, other.about, other.command, other.options]);
+  JSON.stringify([one.text, one.about, one.command, one.place, one.options]) === JSON.stringify([other.text, other.about, other.command, other.place, other.options]);
 
 /** What stands around a dialog and is no word of it: the sides of a box, and a row that is only a line. */
 const SIDES = /^\s*[│┃]|[│┃]\s*$/g, LINE = /^[\s\u2500-\u257f▔▁-]*$/;

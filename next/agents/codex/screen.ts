@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { asProse, cells, joined, linesOf, numbered, paragraphs, parted, type Row, showsText, unsaidUnder } from "../screen.ts";
+import { asProse, cells, joined, linesOf, numbered, paragraphs, parted, placed, type Row, showsText, unsaidUnder } from "../screen.ts";
 
 /**
  * Codex puts a dialog in the place of its input line: a title out of a few, what it is about, numbered answers with `›`
@@ -56,11 +56,11 @@ function dialogOn(screen: Screen): Dialog | null {
     const words = [title.slice(1), ...about].filter((part) => part.length > 0), options = columns(rows, pane);
     const open = /^tab or esc/i.test(keys);
     if (!options || words.length === 0 || options.at(-1)!.label !== "None of the above" || (typed.length > 0) !== open || (open && !/^ {2}› /.test(typed[0]!))) return null;
-    const count = /^ {2}(Question \d+\/(?!1\b)\d+)/.exec(title[0]!)?.[1], beside = !open || keys.includes("←"), back = keys.includes("←") && count !== undefined && !count.startsWith("Question 1/");
+    const [, at, all] = /^ {2}Question (\d+)\/(\d+)/.exec(title[0]!)!.map(Number), beside = !open || keys.includes("←"), back = keys.includes("←") && at! > 1;
     const note = open ? [typed[0]!.slice(4), ...typed.slice(1)] : null, own = joined(note ?? []).replace(/^Add notes$/, "");
     return {
       ...on, write: rows.length - 1, note, beside,
-      asked: { text: asProse(words, pane - 2), about: count ?? null, many: false, write: true, prose: true, ...back ? { back: "left" } : {}, ...own && beside ? { given: { options: cursor < rows.length - 1 ? [String(cursor + 1)] : [], text: own } } : {}, options: options.slice(0, -1) },
+      asked: { text: asProse(words, pane - 2), about: null, ...placed(at!, all!), many: false, write: true, prose: true, ...back ? { back: "left" } : {}, ...own && beside ? { given: { options: cursor < rows.length - 1 ? [String(cursor + 1)] : [], text: own } } : {}, options: options.slice(0, -1) },
     };
   }
   if (typed.length > 0) return null;

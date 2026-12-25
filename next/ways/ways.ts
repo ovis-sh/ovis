@@ -161,6 +161,12 @@ export const WAYS: Ways = {
     await until(() => pc.typed.length === 2);
     pc.gone("question:q2");
     await see(page.locator(".answered", { hasText: "Leave it and stop · Auto mode can't check actions" }));
+    // of a file the last line says nothing
+    pc.put({ ...push(), id: "q3", text: "Do you want to create note.md?", about: "Create file\nnote.md\n\nThe last line of it" });
+    await tap(option(page, 1));
+    await until(() => pc.typed.length === 3);
+    pc.gone("question:q3");
+    await see(page.locator(".answered", { hasText: /Yes · Do you want to create note\.md\?$/ }));
   } },
 
   "a command that waits for a yes stands first on its card and alone in the row of the answer, with all else that was said under it": { async walk({ page, pc, open }) {
@@ -396,6 +402,29 @@ export const WAYS: Ways = {
     await Bun.sleep(1_500);
     equal(await box(page).inputValue(), "");
     deepEqual(pc.typed, ["pay answers q2: the small one"]);
+  } },
+
+  "of several questions the card says which one it is, and one button sends all their answers": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.put(inWords({ place: "1/2" }));
+    pc.onAnswer = ({ id }) => {
+      pc.gone(`question:${id}`);
+      if (id === "q1") pc.put(inWords({ id: "q2", place: "2/2", back: "left" }));
+      if (id === "q2") pc.put({ ...push(), id: "q3", text: "Submit these answers?", about: "Parts:  Cart\nFirst:  Search", sends: true, back: "left", options: [{ id: "1", label: "Submit answers", detail: null }] });
+    };
+    await open();
+    for (const place of ["1/2", "2/2"]) {
+      await see(card(page).getByText(place, { exact: true }));
+      await tap(option(page, 1));
+      await gone(card(page).getByText(place, { exact: true }));
+    }
+    await see(card(page).getByText("Send these answers?"));
+    await see(card(page).getByText("First: Search"));
+    equal(await card(page).locator(".option").count(), 0);
+    await tap(card(page).getByRole("button", { name: "Send answer" }));
+    await until(() => pc.typed.at(-1) === "pay answers q3: 1");
+    await gone(card(page));
+    await see(page.locator(".answered", { hasText: /^Send answer$/ }));
   } },
 
   "one goes back to the question before, which shows what it was answered with": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {

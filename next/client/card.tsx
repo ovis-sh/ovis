@@ -9,6 +9,9 @@ export const FRESH_MS = 600;
 /** All that is asked, as one text: the same question may be drawn anew with other words, and is then as new as another one. */
 export const askedIn = ({ id, text, about, options, given, screen }: Question): string => JSON.stringify([id, text, about, options, given, screen?.id]);
 
+/** What a question asks: in the words of its agent, but where those are Ovis's own. */
+export const wordsOf = ({ text, sends }: Question): string => sends ? t.sendsAll : text;
+
 /** When the press that is under way began, on the clock of the events: on a slow device its handler runs much later. A held Enter presses again and again, and none of those is one. */
 let pressed: number | undefined;
 const presses = ({ key }: KeyboardEvent): boolean => key === "Enter" || key === " ";

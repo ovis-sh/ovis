@@ -104,7 +104,14 @@ it("offers what its keys do where the safety check of auto mode does not get thr
 });
 
 /** Which tab is the open one, only its colour tells. */
-const colored = (name: string): string => readFileSync(new URL(`2.1.357-ask-back-${name}.ansi`, FOLDER), "utf8");
+const inColor = (name: string): string => readFileSync(new URL(name, FOLDER), "utf8"), colored = (name: string): string => inColor(`2.1.357-ask-back-${name}.ansi`);
+
+it("says which one of several questions it is, also where their tabs take more than one row, and sends all answers with one", () => {
+  const names = ["2.1.340-ask-tabs-first-50.ansi", "2.1.357-ask-second-34.ansi", "2.1.357-ask-second-24.ansi", "2.1.340-ask-tabs-review-120.ansi", "2.1.340-ask-multi-120.ansi"];
+  expect(names.map((name) => { const { place, back, sends } = question(inColor(name))!; return [place, back, sends]; })).toEqual([["1/2", undefined, undefined], ["2/2", "left", undefined], ["2/2", "left", undefined], [undefined, "left", true], [undefined, undefined, undefined]]);
+  // Cancel stands under it, and would throw all of them away
+  expect(question(inColor(names[3]!))!.options).toEqual([{ id: "1", label: "Submit answers", detail: null }]);
+});
 
 it("goes back, says what a question was answered with, and takes another answer in its place", () => {
   const own = colored("own"), many = colored("many");
