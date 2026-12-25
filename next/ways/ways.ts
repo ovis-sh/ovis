@@ -723,6 +723,45 @@ export const WAYS: Ways = {
     await gone(row);
   } },
 
+  "an agent works no longer once its record says so, though its PC sees that later, and still does with an answer it may go on after": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const since = Date.now() - 60_000, over = (is: boolean): void => { pc.runs.set("pay", { over: is }); pc.change("pay", { chat: `${Math.random()}` }); };
+    pc.another("pay", [{ type: "user", id: "ask", at: since, text: "Look into the refunds", files: [] }, { type: "tool", id: "look", at: since + 1_000, name: "Bash", summary: "make test", ok: true, detail: true }]);
+    pc.change("pay", { status: "working", since });
+    over(false);
+    await open();
+    const works = page.getByText("Working…"), stop = page.getByRole("button", { name: "Stop" }), ends = (id: string, text: string): void => pc.say("pay", { type: "text", id, at: Date.now(), text, ends: true });
+    await see(works);
+    await see(stop);
+    ends("first", "Three were paid twice.");
+    await see(page.getByText("Three were paid twice."));
+    await Bun.sleep(300);
+    await see(works);
+    await see(stop);
+    over(true);
+    await gone(works);
+    await gone(stop);
+    // nobody has said a word, and yet it goes on
+    over(false);
+    await see(works);
+    await see(stop);
+    // that somebody stopped it any record tells
+    pc.say("pay", { type: "note", id: "stop", at: Date.now(), text: "", of: "stop" });
+    await gone(works);
+    // a PC that says for longer that it works is right
+    await see(works);
+    // with a message that waits it goes on at once
+    pc.say("pay", { type: "user", id: "again", at: Date.now(), text: "All but the last", files: [] });
+    await write(page, "And tell them");
+    await until(() => pc.typed.length === 1);
+    await said(page, "Sent");
+    pc.runs.set("pay", { over: true });
+    ends("second", "Two are paid back.");
+    await see(page.getByText("Two are paid back."));
+    await Bun.sleep(300);
+    await see(works);
+  } },
+
   "a message refused for words in the terminal's line shows them, and takes their place once somebody says so": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.lines.set("pay", "half a thou");
