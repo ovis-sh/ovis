@@ -219,8 +219,16 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
           rows: rows && (open || (framed && near)) ? rows : height - (framed ? 2 : 0),
         };
       };
+      /**
+       * With no window of its own open herdr leaves a program the size it was given last, also that of a small screen. So
+       * it has at least the pane's place, which a scrollbar takes from and the borders of several panes.
+       */
+      const own = windows ? size : async (): Promise<Grid> => {
+        const [now, { area, rect: { width, height, panes } }] = await Promise.all([size(), stands()]), framed = panes > 1;
+        return hasWindow(area) ? now : { columns: Math.max(now.columns, width - (framed ? 3 : 1)), rows: Math.max(now.rows, height - (framed ? 2 : 0)) };
+      };
       return await herdrTerminal({
-        hold: windows ? controlling(command, socket, terminal) : attaching(command, socket, terminal, size), size,
+        hold: windows ? controlling(command, socket, terminal) : attaching(command, socket, terminal, size), size, own,
         watch: watching(command, socket, terminal, async (typed) => {
           await ask("pane.scroll", { pane_id, offset_from_bottom: 0 });
           await ask("pane.send_text", { pane_id, text: typed });

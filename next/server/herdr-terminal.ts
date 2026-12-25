@@ -58,6 +58,8 @@ export interface Asked {
   watch?(grid: Grid, take: boolean, took: Took): Hold;
   /** The size it has now. */
   size(): Promise<Grid>;
+  /** The one it is to have where nobody wants another. */
+  own(): Promise<Grid>;
   /** Changes when herdr's window gives the pane another place. */
   place(): Promise<string>;
   /** What stands in it now, with its styles. */
@@ -136,9 +138,9 @@ function pastes(bytes: Uint8Array): Uint8Array {
 
 /**
  * A terminal of herdr 1, through one of its own commands. herdr lets only one in, so it is one for all who look
- * here. It holds the terminal at a size of its own: the one somebody wants, else the one the pane had without it, which
- * it also leaves behind, as herdr gives the size back only where a window of its own is open. While another program is
- * in, as today's screens of this Ovis, it looks on.
+ * here. It holds the terminal at a size of its own: the one somebody wants, else that of the pane itself, which it also
+ * leaves behind, as herdr gives the size back only where a window of its own is open. While another program is in, as
+ * today's screens of this Ovis, it looks on.
  */
 export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boolean): Promise<Terminal> {
   /** `waits`: for a whole screen. `ahead`: what it was sent and has not read. */
@@ -146,7 +148,7 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
   const modes = new Map<string, string>();
   // in this order: a window that changes meanwhile is found to have done so. What is taken from somebody has their size
   // until then: it is asked for once more
-  let place = take ? "" : await asked.place(), own = least(await asked.size());
+  let place = take ? "" : await asked.place(), own = least(await asked.own());
   if (wanted) wanted = least(wanted);
   let grid = wanted ?? own, rest = "", words = "", over = false, again: ReturnType<typeof setTimeout> | undefined;
   /** Whether somebody else holds it, and this only looks on. `shows`: it has shown something. */
@@ -343,7 +345,7 @@ export async function herdrTerminal(asked: Asked, wanted: Grid | null, take: boo
       await (left = writing.then(letGo));
       await Bun.sleep(LAID_OUT_MS);
       // asked again at the next look where herdr did not say
-      own = await asked.size().then(least, () => { place = ""; return own; });
+      own = await (looks ? asked.size() : asked.own()).then(least, () => { place = ""; return own; });
       if (over) return;
       grid = looks ? own : wanted ?? own;
       for (const state of readers.values()) state.waits = true;
