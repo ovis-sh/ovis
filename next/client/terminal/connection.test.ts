@@ -142,11 +142,12 @@ it("answers no question with a key that was pressed before it was seen, and the 
 
 it("leaves to the person what is long ago, and an answer that no screen shows", async () => {
   // whatever the list of the PC has to say of it, which may come later
-  question = undefined;
-  await gap(12_000, "ls");
-  await is("", "ls");
-  question = null;
-  line.settle(false);
+  for (const said of [undefined, null]) {
+    question = said;
+    await gap(12_000, "ls");
+    await is("", "ls");
+    line.settle(false);
+  }
   up = false;
   sockets.at(-1)!.cut();
   press(["pw"], { secret: true });
@@ -257,6 +258,12 @@ it("stops a program at once, and once, and with it what was typed ahead in a she
   slow = null;
   await gap(2_000);
   await is("\x1bgo\x1b\x1b\x03ls\x03");
+  // what was left to the person goes with it too, and Esc belongs to what is written there
+  await gap(12_000, "rm x");
+  await is("\x1bgo\x1b\x1b\x03ls\x03", "rm x");
+  press(["\x03"]);
+  await gap(2_000, "i", "\x1b", "u");
+  await is("\x1bgo\x1b\x1b\x03ls\x03\x03i\x1bu");
 });
 
 it("has an Enter come to an agent by itself, which would take it for one more line of a text it comes with", async () => {
@@ -280,17 +287,20 @@ it("has an Enter come to an agent by itself, which would take it for one more li
   slow = null;
   for (const one of waited) one();
   await comes("go on", "\r", "x!");
-  question = "new";
   await gap(12_000, "yes", "\r");
   await is(typed, "yes⏎");
+  // the list of the PC tells of it after the screen, and they have seen it
+  question = "new";
   line.settle(true);
   await comes("yes", "\r", "!");
-  // a shell reads one after the other
-  [agent, question] = [false, null];
-  await gap(12_000, "ls", "\r");
-  line.settle(true);
-  await Bun.sleep(1);
-  expect(typed).toBe("go on\rx!yes\r!ls\r");
+  // a shell reads one after the other, and so does what asks for a password
+  for (const asks of [false, true]) {
+    [agent, hides, question] = [asks, asks, null];
+    await gap(12_000, "ls", "\r");
+    line.settle(true);
+    await Bun.sleep(1);
+  }
+  expect(typed).toBe("go on\rx!yes\r!ls\rls\r");
 });
 
 it("asks a PC that was quiet for long before anything goes to it: what was typed on the screen of now goes in whole", async () => {
@@ -309,12 +319,15 @@ it("asks a PC that was quiet for long before anything goes to it: what was typed
   await is("ls\r");
   await quiet(["pw"], "", true);
   await is("ls\rpw");
+  // pressed again as nothing seems to happen
+  await quiet(["\x03", "\x03"]);
+  await is("ls\rpw\x03");
   await quiet(["y", "\r"], "Overwrite? [Y/n] ");
-  await is("ls\rpwy", "⏎");
+  await is("ls\rpw\x03y", "⏎");
   line.settle(false);
   question = "one";
   await quiet(["1"], "1. Yes 2. No");
-  await is("ls\rpwy", "1");
+  await is("ls\rpw\x03y", "1");
   // the same where it is said that it is to be typed
   await gap(2_000);
   question = "two";
@@ -326,7 +339,18 @@ it("asks a PC that was quiet for long before anything goes to it: what was typed
   slow = null;
   for (const comes of waited) comes();
   await there();
-  await is("ls\rpwy", "1");
+  await is("ls\rpw\x03y", "1");
+});
+
+it("begins anew where the machine slept, which a key finds out, or what was on its way as it fell asleep", async () => {
+  for (const finds of [() => press(["x"]), () => sockets.at(-1)!.prints("from before")]) {
+    const had = sockets.length;
+    ahead += 60_000;
+    finds();
+    expect([sockets.length, line.line().state]).toEqual([had + 1, "lost"]);
+    await there();
+  }
+  await is("x");
 });
 
 it("gives what is not typed as a text to write on, in a shell only up to an Enter", async () => {

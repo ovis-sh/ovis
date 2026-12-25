@@ -227,12 +227,12 @@ export class TerminalConnection {
     // that is pressed again where nothing seems to happen: more than one at once would end what the first one stops
     let waits = this.#typing.filter((one, n, all) => !one.went && !(stops(one) && all.some(({ bytes }, m) => m > n && String(bytes) === String(one.bytes))));
     if (!waits.length) return this.#show(this.#waiting());
-    // in a shell what was typed ahead goes with the program that is stopped, and to an agent the line that it empties at a Ctrl+C, unless something before that is left to the person
-    const last = waits.findLastIndex((one) => hasAgent ? !this.#held.length && String(one.bytes) === "3" : stops(one)), sent = hasAgent ? waits.findLastIndex(({ bytes }, n) => n < last && this.#enters(bytes)) : -1;
+    // in a shell what was typed ahead goes with the program that is stopped, and to an agent the line that it empties at a Ctrl+C
+    const last = waits.findLastIndex((one) => hasAgent ? String(one.bytes) === "3" : stops(one)), sent = hasAgent ? waits.findLastIndex(({ bytes }, n) => n < last && this.#enters(bytes)) : -1;
     waits = waits.filter((one, n) => n > last || n <= sent || stops(one));
     const question = same ? null : caught ? this.pane.question() : undefined, isOpen = question === undefined && !this.#late && Date.now() < this.#by;
     const isNew = question !== null && (question === undefined || question !== this.#question), hides = asks || (!same && waits.some(({ secret }) => secret));
-    const [goes, left] = isOpen || isNew || hides || this.#late ? [[], waits] : same || this.#meant ? [waits, []] : atEnter(waits);
+    const [goes, left] = isOpen || isNew || hides ? [[], waits] : same || this.#meant ? [waits, []] : atEnter(waits);
     // the one word of a PC that was only quiet, and may be gone, is all that a stop waits for
     const now = !isOpen || caught || this.#stood < 0 ? left.filter((one) => stops(one) && Date.now() - one.at <= SAME_MOMENT_MS) : [], stays = left.filter((one) => !now.includes(one));
     // an Enter goes to an agent by itself, though not where a password is asked: no agent reads that. It is for what the terminal shows then, which is the text before it by that time
