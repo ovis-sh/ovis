@@ -311,7 +311,7 @@ export const Stop = z.object({ request });
 export type Stop = z.infer<typeof Stop>;
 
 /**
- * POST /v1/panes/:pane/later, of a chat that ends with a `limit`: says `text` to the agent once that is over, though nobody
+ * POST /v1/panes/:pane/later, of a chat that ends with a `limit` (`limitIn`): says `text` to the agent once that is over, though nobody
  * has Ovis open then or it started anew. Once, and only where the pane is in that chat still and nobody has said anything
  * there since `entry`. `delivered`: it is kept, and `Chat.later` tells until when. With `off` it is taken back; or, where
  * the program would go on by itself, that is.
@@ -376,6 +376,14 @@ export const Entry = z.discriminatedUnion("type", [
 export type Entry = z.infer<typeof Entry>;
 /** Whether it is words to the agent or from it: somebody's, its own, or another session's. */
 export const isSaid = (entry: Entry): entry is Extract<Entry, { type: "user" | "text" | "note" }> => entry.type === "user" || entry.type === "text" || (entry.type === "note" && entry.of === "session");
+
+/** The limit a chat ends with, whatever its program has noted since; undefined where somebody said something after it, or stopped the agent, or that went on. `entry` and `Chat.later` of /v1/panes/:pane/later are about this one. */
+export function limitIn(entries: readonly Entry[]): Extract<Entry, { type: "note" }> & { limit: { opens: number | null } } | undefined {
+  const last = entries.findLast((entry) => entry.type !== "note" || entry.limit || isWord(entry));
+  return last?.type === "note" && last.limit ? { ...last, limit: last.limit } : undefined;
+}
+/** Whether somebody said something with it, if only that the agent is to stop. */
+export const isWord = (entry: Entry): boolean => entry.type === "user" || (entry.type === "note" && (entry.of === "session" || entry.of === "stop"));
 
 /**
  * What a program runs: the model by the name it takes itself and as a person reads it, and how hard it thinks, null where

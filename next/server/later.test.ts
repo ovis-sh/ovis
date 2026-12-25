@@ -13,9 +13,9 @@ afterEach(() => { for (const later of open.splice(0)) later.stop(); rmSync(file,
 
 /** A pane whose chat ends with a limit, `is` what is different there. `left`: what its file held in the moment the agent was told. */
 function pane(is: Partial<{ conversation: string; entry: string; opens: number | null; itself: boolean }> = {}, may: (owner: string | null) => boolean = () => true, path = file) {
-  const said: string[] = [], left: string[] = [], put: boolean[] = [], turns = new Turns(), at = { limit: { conversation: "c", entry: "e", opens: OPENS as number | null, itself: false, ...is } as object | null | Error, since: undefined as string | undefined };
+  const said: string[] = [], left: string[] = [], put: boolean[] = [], turns = new Turns(), at = { limit: { conversation: "c", entry: "e", opens: OPENS as number | null, itself: false, ...is } as object | null | Error, since: undefined as string | undefined, deaf: false };
   const chats = { later: new Map<string, { at: number }>(), limit: async (_: string, since?: string) => { at.since = since; await Bun.sleep(1); if (at.limit instanceof Error) throw at.limit; return at.limit; } };
-  const talk = { goOn: async (_: string, given: { text: string; conversation: string }) => { left.push(readFileSync(path, "utf8")); said.push(`${given.conversation}: ${given.text}`); }, staysPut: async (_: string, enough: boolean) => { put.push(enough); return { result: "delivered" }; } };
+  const talk = { goOn: async (_: string, given: { text: string; conversation: string }) => { left.push(readFileSync(path, "utf8")); if (at.deaf) return { result: "refused", why: "failed" }; said.push(`${given.conversation}: ${given.text}`); return { result: "delivered" }; }, staysPut: async (_: string, enough: boolean) => { put.push(enough); return { result: "delivered" }; } };
   const later = new Later(chats as never, talk as never, new Receipts(null), turns, path, may);
   open.push(later);
   const wish = async (what: object, owner: string | null = null): Promise<string> => { const receipt = await later.wish("p", { request: crypto.randomUUID(), ...what } as never, owner); return "why" in receipt ? receipt.why : receipt.result; };
@@ -99,6 +99,24 @@ it("lets a message that is just going in go first, and says nothing after it", a
   expect(said).toEqual([]);
 });
 
+it("drops it with a word of somebody that the record does not have yet", async () => {
+  const { keep, later, said, chats } = pane();
+  await keep();
+  later.drop("p");
+  later.drop("q");
+  expect([chats.later.size, readFileSync(file, "utf8")]).toEqual([0, "{}"]);
+  await later.look(DUE);
+  expect(said).toEqual([]);
+});
+
+it("does not say it after a longer limit that it met since then, however late that is looked at", async () => {
+  const { keep, later, said, at } = pane();
+  await keep();
+  at.limit = { conversation: "c", entry: "f", opens: DUE + 86_400_000, itself: false };
+  await later.look(DUE + 2 * 86_400_000);
+  expect(said).toEqual([]);
+});
+
 it("says nothing for a device that may type no more by then", async () => {
   const let_in = new Set(["ann"]), { keep, later, said } = pane({}, (owner) => let_in.has(owner!));
   await keep("ann");
@@ -118,8 +136,19 @@ it("waits some looks for a runtime that does not answer, however long the PC sle
   expect(said).toEqual(["c: Go on"]);
   await keep();
   at.limit = new Error("No herdr");
-  for (let looks = 0; looks <= 40; looks++) await later.look(DUE);
+  for (let looks = 0; looks < 40; looks++) await later.look(DUE);
+  expect(chats.later.size).toBe(1);
+  await later.look(DUE);
   expect([said.length, chats.later.size]).toEqual([1, 0]);
+  // it tells of the chat, and then nothing of its screen
+  at.limit = limit;
+  at.deaf = true;
+  await keep();
+  await later.look(DUE);
+  expect(chats.later.size).toBe(1);
+  at.deaf = false;
+  await later.look(DUE);
+  expect([said.length, chats.later.size]).toEqual([2, 0]);
 });
 
 it("begins with none where its file cannot be read", async () => {

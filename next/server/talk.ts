@@ -110,8 +110,12 @@ export class Talk {
 
   /** For ./later.ts, that has the pane's turn already: the same message, but to nobody who is at work by now. */
   async goOn(pane: string, given: Message): Promise<Result> {
-    const look = await this.#look(pane);
-    return look?.state.status === "working" && !look.state.background ? { result: "refused", why: "working" } : this.#message(pane, given);
+    try {
+      const look = await this.#look(pane), status = look?.state.status;
+      // of one that nobody knows to rest or to work its screen may count the seconds
+      if (status === "working" ? !look!.state.background : status === "unknown" && (look!.agent?.turn?.(look!.screen).seconds ?? null) !== null) return { result: "refused", why: "working" };
+    } catch { return { result: "refused", why: "failed" }; }
+    return this.#message(pane, given);
   }
 
   /** For the same: keeps the program from going on by itself once its limit is over. `enough`: it need not be about to. */
@@ -119,17 +123,17 @@ export class Talk {
     let typed = false;
     try {
       const look = await this.#look(pane);
-      if (!look) return enough ? { result: "delivered" } : { result: "refused", why: "no_agent" };
+      // a dialog covers whether it is about to
+      if (!look || look.question) return enough ? { result: "delivered" } : { result: "refused", why: look ? "question" : "no_agent" };
       const key = look.agent?.staysPut?.(look.screen);
       // it has gone on, or somebody kept it from that
       if (!key) return enough || rests(look.state) ? { result: "delivered" } : { result: "refused", why: "working" };
-      if (look.question) return { result: "refused", why: "question" };
       if (line(look) !== "empty") return { result: "refused", why: line(look) === "draft" ? "draft" : "no_input" };
       typed = true;
       await this.#press(pane, key, access);
       return { result: (await this.#see(pane, (now) => !now?.agent?.staysPut?.(now.screen))).seen ? "delivered" : "unclear" };
     } catch {
-      return typed ? { result: "unclear" } : { result: "refused", why: "failed" };
+      return typed ? { result: "unclear" } : enough ? { result: "delivered" } : { result: "refused", why: "failed" };
     }
   }
 

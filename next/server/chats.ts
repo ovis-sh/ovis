@@ -1,7 +1,7 @@
 import type { Agent, Picture, Records } from "../agents/agent.ts";
 import { agentOf } from "../agents/index.ts";
 import type { GoesOn } from "../agents/work.ts";
-import type { Chat, Detail, Entry, Finds, Runs, Task, Work } from "../protocol/v1.ts";
+import { type Chat, type Detail, type Entry, type Finds, isWord, limitIn, type Runs, type Task, type Work } from "../protocol/v1.ts";
 import { belongs, holds } from "./belongs.ts";
 import type { Running, Runtime } from "./runtime.ts";
 import { search } from "./search.ts";
@@ -234,11 +234,10 @@ export class Chats {
   }
 }
 
-/** The limit that a record ends with, whatever its program has noted since; null where something came after it, or somebody has said something since the entry `since`. */
+/** The limit that a record ends with; null where it does not, or somebody has said something since the entry `since`. */
 async function limitOf({ records, record }: Shown, since?: string): Promise<{ entry: string; opens: number | null } | null> {
-  const entries = (await records.read(record))?.entries ?? [], last = entries.findLast((entry) => entry.type !== "note" || entry.limit || entry.of === "session"), from = entries.findIndex(({ id }) => id === since);
-  if (last?.type !== "note" || !last.limit || (since !== undefined && (from < 0 || entries.slice(from).some((entry) => entry.type === "user" || (entry.type === "note" && entry.of === "session"))))) return null;
-  return { entry: last.id, opens: last.limit.opens };
+  const entries = (await records.read(record))?.entries ?? [], last = limitIn(entries), from = entries.findIndex(({ id }) => id === since);
+  return !last || (since !== undefined && (from < 0 || entries.slice(from).some(isWord))) ? null : { entry: last.id, opens: last.limit.opens };
 }
 
 /** Where a terminal has its line for messages, and what stands around that. */

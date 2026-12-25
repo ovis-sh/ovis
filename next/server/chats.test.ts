@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { expect, it, setSystemTime } from "bun:test";
+import { expect, it, setSystemTime, spyOn } from "bun:test";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -320,6 +320,38 @@ it("tells the end of a pane's record and what goes on after it, both anew once i
   } finally { rmSync(home, { recursive: true }); }
 });
 
+it("says by the clock what was asked for, for a device that may type by then, and nothing for others", async () => {
+  const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-")), kept = mkdtempSync(join(tmpdir(), "later-")), file = join(kept, "next-later.json"), none = (): never => { throw new Error("Only looks"); };
+  const clocks = new Map<unknown, () => void>(), set = spyOn(globalThis, "setInterval").mockImplementation(((act: () => void, ms: number) => { const one = {}; if (ms === 15_000) clocks.set(one, act); return one; }) as never), clear = spyOn(globalThis, "clearInterval").mockImplementation((one) => { clocks.delete(one); });
+  try {
+    mkdirSync(join(home, "projects/-shop"), { recursive: true });
+    const opens = Date.now() - 180_000, reached = "You've hit your weekly limit";
+    writeFileSync(join(home, "projects/-shop/a.jsonl"), [{ type: "user", uuid: "1", message: { content: "Fix the login" } }, { type: "assistant", uuid: "2", isApiErrorMessage: true, apiError: "usage_limit_reached", apiErrorParams: { rate_limit_info: { resetsAt: opens / 1_000 } }, message: { content: [{ type: "text", text: reached }] } }].map((line) => `${JSON.stringify(line)}\n`).join(""));
+    let looks = 0, screen: string | null = null;
+    const runtime: Runtime = {
+      kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, screen: async () => { looks++; return screen ?? none(); }, state: async () => ({ agent: "claude", status: "idle", background: false, mark: "1", since: 1 }),
+      history: async () => `❯ Fix the login\n\n● ${reached}\n\n──────────\n❯ \n──────────`, running: async () => ({ folder: "/shop", processes: [], session: null }),
+    };
+    const { conversation, entries } = await new Chats(runtime).read("p"), host = (access: "all" | "watch"): Host => ({ usage: () => false, hidden: () => null, order: () => [], run: () => undefined, access: (owner: string | null) => owner === "phone" ? access : "all", finish: () => undefined, muted: () => false, server: () => undefined, others: () => [] }) as unknown as Host;
+    for (const [access, typed, left] of [["watch", false, "{}"], ["all", true, expect.stringContaining("Go on")]] as const) {
+      writeFileSync(file, JSON.stringify({ p: { conversation, entry: entries.at(-1)!.id, text: "Go on", at: opens + 120_000, owner: "phone" } }));
+      const next = createNext(runtime, kept, host(access));
+      looks = 0;
+      expect(clocks.size).toBe(1);
+      for (const tick of clocks.values()) tick();
+      await Bun.sleep(200);
+      expect([access, looks > 0, readFileSync(file, "utf8")]).toEqual([access, typed, left]);
+      await next.stop();
+      expect(clocks.size).toBe(0);
+    }
+    // what somebody sends there drops it at once, though the record does not have that yet
+    screen = readFileSync(new URL("../agents/claude/recordings/2.1.354-input-draft.ansi", import.meta.url), "utf8").replace("leftover 글", "");
+    const next = createNext(runtime, kept, host("all")), sent = await next.fetch(new Request("http://ovis/v1/panes/p/message", { method: "POST", body: JSON.stringify({ request: crypto.randomUUID(), conversation, text: "Write the changelog", files: [] }) }));
+    expect([(await sent!.json() as { result: string }).result, readFileSync(file, "utf8")]).toEqual(["unclear", "{}"]);
+    await next.stop();
+  } finally { set.mockRestore(); clear.mockRestore(); for (const folder of [home, kept]) rmSync(folder, { recursive: true, force: true }); delete process.env["CLAUDE_CONFIG_DIR"]; }
+});
+
 it("tells until when it waits to go on after a limit, as long as nobody has said anything there since and it will", async () => {
   const kept = mkdtempSync(join(tmpdir(), "later-")), home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-")), none = (): never => { throw new Error("Only looks"); };
   try {
@@ -363,8 +395,15 @@ it("tells until when it waits to go on after a limit, as long as nobody has said
     expect((await ask("later", { conversation, entry: again.entries.at(-1)!.id, text: "Go on" })).result).toBe("delivered");
     limit("6");
     expect((await ask("chat")).later).toBe(opens + 120_000);
+    const sixth = (await ask("chat")).entries.at(-1)!.id;
     put("7", "user", "Another Claude session sent a message:\nI took it over", { isMeta: true, origin: { kind: "peer", from: "a1", name: "helper", body: "I took it over" } });
+    expect((await ask("later", { conversation, entry: sixth, text: "Go on" })).result).toBe("refused");
     limit("8");
+    expect((await ask("chat")).later).toBeUndefined();
+    // nor once somebody has stopped it
+    expect((await ask("later", { conversation, entry: (await ask("chat")).entries.at(-1)!.id, text: "Go on" })).result).toBe("delivered");
+    expect((await ask("chat")).later).toBe(opens + 120_000);
+    put("9", "user", "[Request interrupted by user]");
     expect((await ask("chat")).later).toBeUndefined();
     const still = await marked();
     under = "\n  Continuing automatically at 7pm · esc to cancel";

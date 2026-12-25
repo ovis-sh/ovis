@@ -22,8 +22,8 @@ interface Kept { conversation: string; entry: string; text: string; at: number; 
  */
 export class Later {
   #kept = new Map<string, Kept>();
-  /** How many looks found no runtime for it. */
-  #missed = new WeakMap<Kept, number>();
+  /** How many looks it was due at. */
+  #looks = new WeakMap<Kept, number>();
   #timer: Timer | undefined;
 
   /** `may`: whether that owner may type now. One that came in with this PC's token or a login has no name here (null), and cannot be told from this PC itself. */
@@ -53,6 +53,9 @@ export class Later {
     return { result: "delivered" };
   }
 
+  /** Lets that be, as somebody has said something there: the record may tell it a moment later. For who has the pane's turn. */
+  drop(pane: string): void { if (this.#kept.has(pane)) try { this.#put(pane, null); } catch { /* the record tells it */ } }
+
   /** What cannot be written down stays as it was, and throws. */
   #put(pane: string, kept: Kept | null): void {
     const all = new Map(this.#kept);
@@ -75,17 +78,20 @@ export class Later {
   /** Tells those whose time has come. */
   async look(now = Date.now()): Promise<void> {
     // a message that goes in just now comes first, and is something that somebody said
-    await Promise.all([...this.#kept].filter(([, { at }]) => at <= now).map(([pane, kept]) => this.turns.take(pane, () => this.#say(pane, kept, now)).catch(() => { /* the next look */ })));
+    await Promise.all([...this.#kept].filter(([, { at }]) => at <= now).map(([pane, kept]) => this.turns.take(pane, () => this.#say(pane, kept)).catch(() => { /* where it could not be written down, the next look */ })));
   }
 
-  async #say(pane: string, kept: Kept, now: number): Promise<void> {
+  async #say(pane: string, kept: Kept): Promise<void> {
     if (this.#kept.get(pane) !== kept) return;
-    const { conversation, entry, text, owner } = kept, limit = await this.chats.limit(pane, entry).catch(() => undefined), missed = this.#missed.get(kept) ?? 0;
-    this.#missed.set(kept, missed + 1);
-    if (limit === undefined && missed < LOOKS) return;
+    const { conversation, entry, text, at, owner } = kept, limit = await this.chats.limit(pane, entry).catch(() => undefined), looks = (this.#looks.get(kept) ?? 0) + 1;
+    this.#looks.set(kept, looks);
+    if (limit === undefined && looks <= LOOKS) return;
     this.#put(pane, null);
     // one that it met since then may last longer. A question, or words in its line, keep this from being typed as they do with every message
-    if (limit?.conversation === conversation && !limit.itself && (limit.opens ?? Infinity) < now && this.may(owner)) await this.talk.goOn(pane, { request: crypto.randomUUID(), conversation, text, files: [] });
+    if (limit?.conversation !== conversation || limit.itself || (limit.opens ?? Infinity) >= at || !this.may(owner)) return;
+    const done = await this.talk.goOn(pane, { request: crypto.randomUUID(), conversation, text, files: [] });
+    // nothing was typed, as the runtime gave no answer
+    if (done.result === "refused" && done.why === "failed" && looks <= LOOKS) this.#put(pane, kept);
   }
 
   stop(): void { clearInterval(this.#timer); }
