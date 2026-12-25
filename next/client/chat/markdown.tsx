@@ -139,7 +139,7 @@ function list({ ordered, start, items }: Tokens.List): ReactNode {
   // a person who answers `1.` and `3.` means these; `1. 1. 1.` leaves the counting to who shows it
   const numbers = items.map(({ raw }) => parseInt(raw.trimStart(), 10)), counts = numbers[1] !== numbers[0];
   const rows = items.map((item, i) => <li key={i} value={ordered && counts ? numbers[i] || undefined : undefined} className={item.task ? "task" : undefined}>
-    {item.task && <input type="checkbox" aria-label={plain(item.text).slice(0, 200)} checked={item.checked ?? false} readOnly disabled />}
+    {item.task && <input type="checkbox" aria-label={plain(item.text).trim().slice(0, 200)} checked={item.checked ?? false} readOnly disabled />}
     {blocks(item.tokens)}
   </li>);
   // room for its widest number
