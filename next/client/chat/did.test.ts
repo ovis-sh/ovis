@@ -26,6 +26,12 @@ it("counts files and not how often they were read or changed", () => {
   expect(did(["Grep", "src/a.ts"], ["Glob", "src/**/*.ts"], ["LS", "/shop/src"], ["WebSearch", "bun test"], ["WebFetch", "https://example.com/a.ts"])).toEqual({ searched: 3, looked: 2 });
 });
 
+it("does not count a file that could not be read or changed, but a command that failed, for that ran", () => {
+  const failed = (name: string, summary: string): Tool => ({ ...step(name, summary), ok: false });
+  expect(didOf([failed("Edit", "/shop/a.ts"), step("Read", "/shop/a.ts"), failed("Read", "/shop/b.ts"), failed("Bash", "bun test")])).toMatchObject({ edited: 0, read: 1, ran: 1, others: 0 });
+  expect(didOf([failed("Edit", "/shop/a.ts"), step("Edit", "/shop/a.ts")])).toMatchObject({ edited: 1, read: 0 });
+});
+
 it("counts a command once, however often its agent waits for it", () => {
   expect(did(["exec_command", "bun test"], ["write_stdin"], ["write_stdin"], ["exec_command", "ls"])).toEqual({ ran: 2 });
   expect(did(["write_stdin"], ["write_stdin"])).toEqual({ ran: 1 });

@@ -47,10 +47,10 @@ function filesIn(paths: readonly string[]): number {
   const all = [...new Set(paths)];
   return all.filter((path) => !all.some((other) => other.length > path.length && other.endsWith(`/${path}`))).length;
 }
-/** Files by how many they are, however often one was read or changed. What is none, or nobody knows as one, is told by its name. */
+/** Files by how many they are, however often one was read or changed, and none that could not be. What is none, or nobody knows as one, is told by its name. */
 export function didOf(tools: readonly Tool[]): Did {
   const of = (kind: Kind): Tool[] => tools.filter(({ name }) => kindOf(name) === kind), isNoFile = (tool: Tool): boolean => pathsOf(tool).length === 0;
-  const edits = of("edit"), reads = of("read"), commands = of("command"), begun = commands.filter(({ name }) => !GOES_ON.test(ownName(name))).length;
+  const [edits, reads] = [of("edit"), of("read")].map((all) => all.filter(({ ok }) => ok !== false)) as [Tool[], Tool[]], commands = of("command"), begun = commands.filter(({ name }) => !GOES_ON.test(ownName(name))).length;
   const rest = [...of("other"), ...edits.filter(isNoFile), ...reads.filter(isNoFile)].map(({ name }) => serverOf(name) ?? name);
   return {
     edited: filesIn(edits.flatMap(pathsOf)), read: filesIn(reads.flatMap(pathsOf)), searched: of("search").length, looked: of("web").length, ran: begun || Math.min(1, commands.length),
