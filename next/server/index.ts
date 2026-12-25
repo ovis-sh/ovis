@@ -142,10 +142,14 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   if (collie) {
     const binding = { ...collie, folder: basename(collie.folder) === ".collie" ? collie.folder : collieFiles(collie.folder).dot };
     const base = runtime;
-    channel = new Channel(binding.pane, binding.folder, (live) => live === undefined ? list.grown() : list.live(binding.pane, live), async () => {
+    let pane = binding.pane;
+    channel = new Channel(pane, binding.folder, (live) => live === undefined || pane === null ? list.grown() : list.live(pane, live), async () => {
       try {
-        await base.type(binding.pane, { command: Channel.start(binding.folder, channel?.session ?? undefined) });
-        return true;
+        pane ??= await base.change({ do: "new_workspace", folder: collieFiles(collie!.folder).root, name: "콜리" });
+        if (!pane) return false;
+        list.colliePane(pane);
+        await base.type(pane, { command: Channel.start(binding.folder, channel?.session ?? undefined) });
+        return pane;
       } catch { return false; }
     });
     runtime = channel.over(runtime);

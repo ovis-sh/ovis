@@ -96,6 +96,24 @@ describe("Collie Claude channel", () => {
     } finally { channel.close(); pipe?.close(); rmSync(root, { recursive: true, force: true }); }
   });
 
+  it("can create its hidden pane on the first message", async () => {
+    const root = folder();
+    let started = 0, pipe: ReturnType<typeof readPipe> | undefined;
+    const channel = new Channel(null, root, () => {}, async () => {
+      started += 1;
+      fifo(join(root, "in"));
+      pipe = readPipe(join(root, "in"));
+      return "pane-created";
+    });
+    try {
+      expect(channel.pane).toBeNull();
+      expect(await channel.message({ request: crypto.randomUUID(), conversation: null, text: "first", files: [] })).toEqual({ result: "delivered" });
+      expect(channel.pane).toBe("pane-created");
+      expect(started).toBe(1);
+      expect(JSON.parse(pipe!.read())).toMatchObject({ type: "user", message: { content: "first" } });
+    } finally { channel.close(); pipe?.close(); rmSync(root, { recursive: true, force: true }); }
+  });
+
   it("turns permissions and questions into cards and sends their data answers", async () => {
     const root = folder();
     fifo(join(root, "in"));

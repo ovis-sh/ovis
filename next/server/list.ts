@@ -31,6 +31,7 @@ export class List {
   /** Record files that are open in the current list, watched for a change between runtime polls. */
   #files = new Map<string, FSWatcher>();
   #again = false;
+  #collie: Collie | undefined;
   /** Partial channel answers, replayed to a newly connected event stream. */
   #said = new Map<string, Extract<Event, { type: "live" }>>();
   /** By pane, the agent that was at rest there and asked nothing at the last reading. */
@@ -48,8 +49,9 @@ export class List {
   /** By pane, until when it is looked at because something was typed into it. */
   #expected = new Map<string, number>();
 
-  constructor(private readonly runtime: Runtime, name: string, private readonly everyMs = 1_000, private readonly chats = new Chats(runtime), private readonly questions = new Questions(runtime, chats), private readonly rests = new Rests(runtime, chats), private readonly limits: Limits | null = null, private readonly known: (pane: string) => Pick<Pane, "quiet" | "finish" | "parent" | "page"> = () => ({}), private readonly told: () => Pick<Pc, "run" | "server" | "others" | "usage" | "stopped" | "settings"> = () => ({}), private readonly asksPulls: () => boolean = () => true, private readonly collie?: Collie) {
+  constructor(private readonly runtime: Runtime, name: string, private readonly everyMs = 1_000, private readonly chats = new Chats(runtime), private readonly questions = new Questions(runtime, chats), private readonly rests = new Rests(runtime, chats), private readonly limits: Limits | null = null, private readonly known: (pane: string) => Pick<Pane, "quiet" | "finish" | "parent" | "page"> = () => ({}), private readonly told: () => Pick<Pc, "run" | "server" | "others" | "usage" | "stopped" | "settings"> = () => ({}), private readonly asksPulls: () => boolean = () => true, collie?: Collie) {
     this.#pulls = new Pulls(chats);
+    this.#collie = collie;
     this.#called = new Called(chats);
     this.#pc = { kind: "pc", name, runtime: runtime.kind, version: null, problem: null, workspaces: [], looks: true };
   }
@@ -124,6 +126,13 @@ export class List {
     for (const listener of this.#listeners) listener(event);
   }
 
+  /** Makes a lazily created Collie's pane visible to the list without exposing its hidden workspace. */
+  colliePane(pane: string): void {
+    if (!this.#collie || this.#collie.pane === pane) return;
+    this.#collie = { ...this.#collie, pane };
+    this.#take([...this.#entities.values()].map(({ entity }) => entity.kind === "collie" ? this.#collie! : entity));
+  }
+
   /** A record can be written between two runtime reads. Ask again once that happens. */
   grown(): void {
     if (this.#reading) this.#again = true;
@@ -173,7 +182,7 @@ export class List {
         const { parent: opened, ...all } = this.known(id);
         return { ...all, ...!parent && opened && here.has(opened) ? { parent: opened } : {} };
       };
-      this.#take([this.#pc, ...this.collie ? [this.collie] : [], ...this.runtime.elsewhere || !this.asksPulls() ? placed : this.#pulls.place(placed, new Map(found.flatMap(({ id, agent, terminal }) => agent ? [[id, `${marks.get(id)} ${terminal}`]] : []))), ...tabs, ...rested.map((pane) => ({ ...pane, ...chats.has(pane.id) ? { chat: chats.get(pane.id)! } : {}, ...known(pane) })), ...this.#asking.values(), ...this.limits?.now() ?? []], first);
+      this.#take([this.#pc, ...(this.#collie ? [this.#collie] : []), ...this.runtime.elsewhere || !this.asksPulls() ? placed : this.#pulls.place(placed, new Map(found.flatMap(({ id, agent, terminal }) => agent ? [[id, `${marks.get(id)} ${terminal}`]] : []))), ...tabs, ...rested.map((pane) => ({ ...pane, ...chats.has(pane.id) ? { chat: chats.get(pane.id)! } : {}, ...known(pane) })), ...this.#asking.values(), ...this.limits?.now() ?? []], first);
     } catch (error) {
       // what was known stays: a runtime that restarts must not empty anybody's list
       this.#pc = { ...this.#pc, problem: error instanceof Error ? error.message : String(error), off: this.#isOff(error) || undefined, ...this.told() };

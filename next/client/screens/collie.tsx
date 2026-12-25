@@ -33,10 +33,11 @@ export function CollieScreen({ pcs, at }: ScreenProps) {
   }, [pc, pane]);
   const send = async (): Promise<void> => {
     const text = draft.trim();
-    if (!text || !endpoint || busy) return;
+    if (!text || busy) return;
     setBusy(true); setError(null);
     try {
-      const response = await fetch(`${endpoint}/message`, { method: "POST", body: JSON.stringify({ request: crypto.randomUUID(), conversation: chat?.conversation ?? null, text, files: [] }) });
+      const request = crypto.randomUUID();
+      const response = await fetch(endpoint ? `${endpoint}/message` : `${address}/v1/collie`, { method: "POST", body: JSON.stringify(endpoint ? { request, conversation: chat?.conversation ?? null, text, files: [] } : { request, act: "wake", text }) });
       if (!response.ok) throw new Error("message");
       setDraft("");
     } catch { setError(t.collieSendFailed); }
@@ -51,13 +52,13 @@ export function CollieScreen({ pcs, at }: ScreenProps) {
     <header className="flex flex-none items-center border-b border-hair px-safe-4 py-3"><div><h1 className="font-semibold text-strong">{t.collieName}</h1><p className="text-xs text-dim">{collie.away ? t.collieAway : t.collieGreeting}</p></div></header>
     <div className="min-h-0 flex-1 overflow-auto px-safe-4 py-4">
       {!chat?.entries.length && <p className="mx-auto max-w-prose py-12 text-center text-dim">{isOn(pc) ? t.collieWelcome : t.connection[pc.connection]}</p>}
-      <div className="mx-auto flex max-w-prose flex-col gap-3">{chat?.entries.map((entry) => { const text = wordsOf(entry); return text ? <article key={entry.id} className={`rounded-lg px-3 py-2 ${entry.type === "user" ? "ml-8 bg-row" : "mr-8 bg-chrome"}`}><p className="whitespace-pre-wrap">{text}</p></article> : null; })}{pc.live?.pane === pane && pc.live.text && <article className="mr-8 rounded-lg bg-chrome px-3 py-2"><p className="whitespace-pre-wrap">{pc.live.text}</p></article>}</div>
+      <div className="mx-auto flex max-w-prose flex-col gap-3">{chat?.entries.map((entry) => { const text = wordsOf(entry); return text ? <article key={entry.id} className={`rounded-lg px-3 py-2 ${entry.type === "user" ? "ml-8 bg-row" : "mr-8 bg-chrome"}`}><p className="whitespace-pre-wrap">{text}</p></article> : null; })}{pc.live && pc.live.pane === pane && pc.live.text && <article className="mr-8 rounded-lg bg-chrome px-3 py-2"><p className="whitespace-pre-wrap">{pc.live.text}</p></article>}</div>
       {question && <div className="mx-auto mt-4 max-w-prose rounded-lg border border-accent p-3"><p className="mb-2 font-medium">{question.text}</p><div className="flex flex-wrap gap-2">{question.options.map((option) => <button key={option.id} type="button" className="rounded-md bg-row px-3 py-2 hover:bg-row-hover" onClick={() => void answer(option.id)}>{option.label}</button>)}</div></div>}
       {error && <p className="mx-auto max-w-prose py-2 text-sm text-bad">{error}</p>}
     </div>
     <form className="flex flex-none gap-2 border-t border-hair p-3" onSubmit={(event) => { event.preventDefault(); void send(); }}>
-      <textarea className="min-h-11 min-w-0 flex-1 resize-none rounded-md bg-row-hover p-2 outline-accent" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={t.colliePlaceholder} aria-label={t.colliePlaceholder} disabled={!endpoint || !isOn(pc)} />
-      <button type="submit" className="grid size-11 flex-none place-items-center rounded-md bg-accent text-white disabled:opacity-40" disabled={!draft.trim() || busy || !endpoint || !isOn(pc)} aria-label={t.send}>{busy ? <Square size={16} /> : <Send size={16} />}</button>
+      <textarea className="min-h-11 min-w-0 flex-1 resize-none rounded-md bg-row-hover p-2 outline-accent" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={t.colliePlaceholder} aria-label={t.colliePlaceholder} disabled={!isOn(pc)} />
+      <button type="submit" className="grid size-11 flex-none place-items-center rounded-md bg-accent text-white disabled:opacity-40" disabled={!draft.trim() || busy || !isOn(pc)} aria-label={t.send}>{busy ? <Square size={16} /> : <Send size={16} />}</button>
     </form>
   </main>;
 }

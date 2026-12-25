@@ -8,8 +8,10 @@ import { panesIn } from "../protocol/shape.ts";
 
 /** The files and pane used by a Collie channel. The caller creates the folder before binding it. */
 export interface ChannelBinding {
-  pane: string;
+  pane: string | null;
   folder: string;
+  /** Creates the hidden shell pane on the first message. */
+  start?: () => Promise<string>;
 }
 
 /**
@@ -33,10 +35,10 @@ export class Channel {
   #watcher: FSWatcher;
   #closed = false;
 
-  #start: (() => Promise<boolean>) | undefined;
-  #starting: Promise<boolean> | undefined;
+  #start: (() => Promise<string | boolean>) | undefined;
+  #starting: Promise<string | boolean> | undefined;
 
-  constructor(readonly pane: string, private readonly folder: string, private readonly news: (live?: string) => void = () => {}, start?: () => Promise<boolean>) {
+  constructor(public pane: string | null, private readonly folder: string, private readonly news: (live?: string) => void = () => {}, start?: () => Promise<string | boolean>) {
     this.#start = start;
     this.#file = openSync(join(folder, "out"), "a+");
     this.#watcher = watch(join(folder, "out"), () => this.#hear());
@@ -130,8 +132,8 @@ export class Channel {
   /** Start Claude once, then wait until its FIFO exists and is held open. */
   async #begin(): Promise<boolean> {
     if (!this.#start) return false;
-    this.#starting ??= this.#start().finally(() => { this.#starting = undefined; });
-    if (!await this.#starting) return false;
+    this.#starting ??= this.#start().then((pane) => { if (typeof pane === "string") this.pane = pane; return pane; }).finally(() => { this.#starting = undefined; });
+    if (!await this.#starting || this.pane === null) return false;
     for (let at = 0; at < 200; at++) {
       if (existsSync(join(this.folder, "in"))) return true;
       await Bun.sleep(50);
@@ -147,6 +149,7 @@ export class Channel {
 
   /** Show the next question in a multi-question AskUserQuestion request, or the permission card. */
   #ask(): boolean {
+    if (this.pane === null) return false;
     const { request_id, request: { input, description, tool_name } } = this.#asked;
     const next = input?.questions?.find(({ question }: Json) => !(question in this.#answers));
     if (input?.questions && !next) return false;

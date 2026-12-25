@@ -28,7 +28,7 @@ export interface PcView extends Pick<OtherPc, "server" | "way" | "update" | "cut
   /** This device may only look: the PC takes no answer and no message from it. */
   watch: boolean;
   /** A Collie answer that has not reached its conversation record yet. */
-  live?: { pane: string; text: string };
+  live?: { pane: string; text: string } | null;
 }
 
 /** What is kept of a PC between two visits. */
@@ -171,7 +171,7 @@ export class PcConnection {
     const { data } = event, address = data.pc === undefined ? this.of.address : this.#behind(data.pc);
     if (data.type === "away") return this.#lose(address, data.why);
     if (data.type === "live") { this.#show(address, { live: { pane: data.pane, text: data.text } }); return; }
-    this.#show(address, { live: undefined });
+    this.#show(address, { live: null });
     const before = this.#told.get(address) ?? this.#at(address).entities, closed = this.#closed.get(address), told = byKey(data.type === "all" ? data.entities : data.put), pc = told.get("pc") as Pc | undefined;
     // a runtime that has not answered since its Ovis was started does not say that nothing is open: once it has, all that is there is told
     const unread = pc?.version === null, was = before.get("pc") as Pc | undefined;
