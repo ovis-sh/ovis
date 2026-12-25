@@ -224,8 +224,14 @@ export interface Picture { type: string; data: string }
 export interface Records {
   /** Records that may be the pane's, likeliest first. Which one it is, the screen decides: `read` it and compare. */
   of(running: Running): Promise<string[]>;
-  /** Which of these the pane's program itself says it is in, where it tells that. */
-  own?(running: Running, records: readonly string[]): Promise<string | undefined>;
+  /**
+   * Which of these the pane's program itself says it is in, where it tells that. With `holds` it speaks for itself even
+   * before the screen is read: a path is its record, `""` is an unwritten conversation, `null` is no conversation right now,
+   * and `undefined` leaves it to the screen.
+   */
+  own?(running: Running, records: readonly string[]): Promise<string | null | undefined>;
+  /** Its `own` tracks every change of conversation itself (such as a live process lock), so `Chats` asks it first. */
+  holds?: true;
   /**
    * A stretch of a record: the newest entries, those before `before`, or what came after `after`. null when what stood
    * before `after` is not so any more, as somebody went back to an earlier message: read the newest again. With `files` a
