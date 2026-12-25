@@ -3,9 +3,11 @@ import type { PcView } from "../pc.ts";
 import { linkTo } from "../pcs.ts";
 import { PICTURE } from "../chat/attached.ts";
 import { fetch } from "../way.ts";
-import { bare, nameOf, part, placed, WHOLE, wholePath, whyOf } from "./first.ts";
+import { bare, nameOf, part, placed, WHOLE, wholePath } from "./first.ts";
 import { isLocalPage } from "./pages.ts";
+import { whyOf } from "./use-changes.ts";
 export * from "./first.ts";
+export { changesOf, refusalOf, whyOf } from "./use-changes.ts";
 
 /** Git's letter for what happened to a file, where it is more than a change, and its colour. */
 export const SIGNS: Partial<Record<Changes["files"][number]["what"], [letter: string, tint: string]>> = {

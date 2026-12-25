@@ -1,12 +1,11 @@
 import { CircleHelp, Ellipsis, ExternalLink, FolderOpen, GitBranch, GitCompare, Globe, Link, type LucideIcon, Menu, MessageCircle, Monitor, Plus, Search, SquareTerminal, Undo2, X } from "lucide-react";
-import { type ComponentType, type MouseEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type ComponentType, type MouseEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { SCREENS } from "../../protocol/first.ts";
 import { panesIn } from "../../protocol/shape.ts";
 import type { Pane } from "../../protocol/v1.ts";
 import { AlertButton, useAlerts } from "../alert-switch.tsx";
 import { fixed, linkToFile } from "../box/first.ts";
 import { change, NO_PAGE, type Place, placeOf, useOpen, withOpen } from "../box/open.ts";
-import { useChanges } from "../box/use-changes.ts";
 import { Awaited } from "../awaited.tsx";
 import { copyTold } from "../copy.ts";
 import { useLeft } from "../drafts.ts";
@@ -19,7 +18,6 @@ import type { ScreenProps } from "../main.tsx";
 import { type Choice, More } from "../more.tsx";
 import { stands } from "../moves.ts";
 import icon from "../icon.png?no-inline";
-import { useAwake } from "../awake.ts";
 import { Mark, SMALL, TOOL, useNarrow, useRoomy } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { faceOf, isAway, isOn, lastLooked, linkTo, linkToNew, needs, ownOf, paneOf, tabsOf, waitingAfter, workspacesOf } from "../pcs.ts";
@@ -41,6 +39,7 @@ import { Strip, useLayout } from "./tabs.tsx";
 export const usePaneMenu = later(() => import("./pane-menu.tsx"));
 const useClose = later(() => import("./close.tsx"));
 export const useBoxes = later(() => import("../box/boxes.tsx"));
+const useChangesPart = later(() => import("../box/use-changes.ts"));
 const useLoad = later(() => import("../load.tsx"));
 const useSteps = later(() => import("../steps.ts"));
 
@@ -80,7 +79,13 @@ export function PaneScreen(props: ScreenProps) {
   const narrow = useNarrow(), roomy = useRoomy(), load = useLoad(!narrow && settings.pcLoad), why = useAway(), alerts = useAlerts(), seen = useSyncExternalStore(read.subscribe, read.panes);
   const gone = useSyncExternalStore(drafts.subscribe, () => drafts.left(address)), left = useLeft(gone);
   const [offered, offer] = useState<readonly Choice[]>([]);
-  useAwake(settings.staysLit && pane !== undefined && !covered);
+  const lit = settings.staysLit && pane !== undefined && !covered;
+  useEffect(() => {
+    if (!lit) return;
+    let stop: (() => void) | undefined, gone = false;
+    void import("../awake.ts").then(({ stayAwake }) => { if (!gone) stop = stayAwake(); }).catch(() => {});
+    return () => { gone = true; stop?.(); };
+  }, [lit]);
 
   // read is what somebody comes to, or touches the page at: one that merely stands open says nothing of a person, and the alert is still to come
   const came = useRef<{ place: string; at: number }>(undefined), done = pane?.status === "done";
@@ -131,7 +136,10 @@ export function PaneScreen(props: ScreenProps) {
   // it asks about the workspace that is shown, and of nobody who may only watch
   if (closing !== null && (closing !== home || pc?.watch)) setClosing(null);
 
-  const changes = useChanges(pc, narrow || pc?.watch ? undefined : pane, false), changed = changes && "files" in changes ? changes.files.length : 0;
+  const watchChanges = !narrow && !pc?.watch && pane !== undefined, changesPart = useChangesPart(watchChanges);
+  const [changesFound, setChangesFound] = useState<{ of: string; count: number }>({ of: "", count: 0 });
+  const setChanged = useCallback((of: string, count: number) => setChangesFound((was) => was.of === of && was.count === count ? was : { of, count }), []);
+  const changed = watchChanges && changesFound.of === `${pc.address}|${pane.folder}` ? changesFound.count : 0;
   const other = FACES.find(({ face }) => face !== shown)!;
   const boxed = !narrow && open.length > 0 && loaded;
   const layout = useLayout(pc, workspace, pane, drafts);
@@ -206,6 +214,7 @@ export function PaneScreen(props: ScreenProps) {
           {more}
         </div>
       </header>
+      {watchChanges && changesPart && <changesPart.ChangesCount pc={pc} pane={pane} onCount={setChanged} />}
       {closing !== null && close && pc && workspace && <close.CloseWorkspace key={home} {...{ pc, workspace, layout }} onClose={() => setClosing(null)} />}
       {menu && pc && pane && workspace && <menu.PaneMenu key={`menu ${home}`} {...{ pc, workspace, layout, offered }} shown={pane} />}
       {steps && !covered && pc && pane && workspace && <steps.Steps {...{ pcs, pc, workspace, pane, layout }} />}
