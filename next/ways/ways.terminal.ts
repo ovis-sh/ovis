@@ -1466,6 +1466,33 @@ export const TERMINAL_WAYS: Ways = {
     equal(pc.layouts.length, 3);
   } },
 
+  "what somebody wrote and did not send is not closed with its pane unasked, nor with the tab": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab");
+    pc.put({ ...pc.entities.get("pc") as Pc, looks: true }, { kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
+      { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null }, { kind: "tab", id: "retry-tab", name: "Again", shape: { pane: "retry" }, alone: null });
+    for (const id of ["pay", "export"]) { const { said: _, since: __, failed: ___, background: ____, ...pane } = pc.entities.get(`pane:${id}`) as Pane; pc.put({ ...pane, status: "idle", agent: { id: "claude", name: "Claude Code" } } as Pane); }
+    pc.onChange = () => null;
+    await open("/next/pane/pay");
+    const part = page.getByRole("region", { name: "결제 중복 막기", exact: true }), box = part.getByRole("combobox"), asked = page.getByRole("alertdialog");
+    await box.fill("not sent yet");
+    await part.getByRole("button", { name: "Close pane" }).click();
+    await see(asked.getByText("What you wrote there and did not send goes with it."));
+    await asked.getByRole("button", { name: "Cancel" }).click();
+    await gone(asked);
+    equal(await box.inputValue(), "not sent yet");
+    await page.locator("[data-tab='pay-tab']").getByRole("button", { name: /^Close/ }).click();
+    await see(asked.getByText("What you wrote there and did not send goes with it."));
+    await asked.getByRole("button", { name: "Cancel" }).click();
+    await gone(asked);
+    deepEqual(pc.layouts, []);
+    // nothing written, nothing asked
+    await box.fill("");
+    await part.getByRole("button", { name: "Close pane" }).click();
+    await until(() => pc.layouts.length === 1);
+    deepEqual(pc.layouts, [{ do: "close", pane: "pay", resting: true }]);
+    equal(await asked.count(), 0);
+  } },
+
   "two panes of a tab that are closed at once are two closes: one that the PC refuses is not ended with the other": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1", "tab:export-tab");
     pc.put({ ...pc.entities.get("pc") as Pc, looks: true }, { kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },

@@ -3,6 +3,7 @@ import { type ComponentProps, type ReactNode, useEffect, useRef, useState, useSy
 import { panesIn } from "../../protocol/shape.ts";
 import type { Change, Cuts, Pane, Pc, Tab, Workspace } from "../../protocol/v1.ts";
 import { tellClosed } from "../closed.ts";
+import type { Drafts } from "../drafts.ts";
 import { go } from "../go.ts";
 import { composes } from "../keys.ts";
 import { later } from "../later.ts";
@@ -47,7 +48,7 @@ export interface Layout {
   said: ReactNode;
 }
 
-export function useLayout(pc: PcView | undefined, workspace: Workspace | undefined, shown: Pane | undefined): Layout {
+export function useLayout(pc: PcView | undefined, workspace: Workspace | undefined, shown: Pane | undefined, drafts: Drafts): Layout {
   const [made, setMade] = useState<{ pane: string; from: string } | null>(null), [naming, name] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null), [asked, setAsked] = useState<{ tab: Tab; pane: string | undefined; ending: string; text: string; /** It says what an agent does there: the PC need not look once more. */ told: boolean; /** What was looked at then. */ on: string | undefined } | null>(null);
   /** What is being closed, tabs and panes, by its PC: it does not count for what is left. */
@@ -101,7 +102,7 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
       : are("unknown") || (agents.length > 0 && !looks) ? t.cuts.unknown : null;
     const beside = whole ? tabs[at + 1] ?? tabs[at - 1] : tab;
     return {
-      tab, last, told: asks !== null, ending, title: t.closeWhat((whole ? tab.name : null) ?? paneOf(pc, ending[0]!)?.title ?? ""), text: [last && t.closesWorkspace(workspace.name), asks].filter(Boolean).join(" ") || null,
+      tab, last, told: asks !== null, ending, title: t.closeWhat((whole ? tab.name : null) ?? paneOf(pc, ending[0]!)?.title ?? ""), text: [last && t.closesWorkspace(workspace.name), asks, ending.some((id) => drafts.holds(`${pc.address}|${id}`)) && t.unsent].filter(Boolean).join(" ") || null,
       next: beside && lastOf(pc.address, panesIn(beside.shape).filter((id) => !ending.includes(id) && !isGoing(id))), // one beside it that is on its way out may stay after all, if the PC sees that something goes on there
       what: (pane === undefined || panesIn(tab.shape).length === 1 ? { do: "close_tab", tab: id } : { do: "close", pane }) satisfies Change,
     };

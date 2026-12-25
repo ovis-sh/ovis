@@ -3,6 +3,7 @@ import { useState } from "react";
 import { panesIn } from "../../protocol/shape.ts";
 import type { Mute, PinChange, Tab, Workspace } from "../../protocol/v1.ts";
 import { AskedMenu, type Subject, useAsked } from "../asked.tsx";
+import type { Drafts } from "../drafts.ts";
 import type { Choice } from "../more.tsx";
 import type { PcView } from "../pc.ts";
 import { linkToNew, ownOf, paneOf, pcOf, pinsIn, tabOf, tabsOf, todays, workspacesOf } from "../pcs.ts";
@@ -19,12 +20,12 @@ import { usePcChoices } from "./pc-choices.tsx";
 import { useLayout } from "./tabs.tsx";
 
 /** The menu of a row of the list: a workspace, an agent or a PC. `isOpen` says whether the worktrees under a row show, and nothing while somebody looks for something. */
-export function ListMenu({ pcs, chosen, isOpen, fold }: { pcs: readonly PcView[]; chosen: string | undefined; isOpen: ((pc: PcView, workspace: Workspace) => boolean) | undefined; fold: (key: string, open: boolean) => void }) {
+export function ListMenu({ pcs, drafts, chosen, isOpen, fold }: { pcs: readonly PcView[]; drafts: Drafts; chosen: string | undefined; isOpen: ((pc: PcView, workspace: Workspace) => boolean) | undefined; fold: (key: string, open: boolean) => void }) {
   const [asked, close] = useAsked("pc", "workspace", "agent"), [renamed, rename] = useState<Tab | Workspace | null>(null), [closes, setCloses] = useState<string | null>(null), [deletes, setDeletes] = useState<string | null>(null);
   const [, kind, address, id = ""] = /^([a-z]+):([^|]*)\|(.*)$/s.exec(asked?.key ?? "") ?? [], key = `${address}|${id}`;
   const pc = pcs.find((one) => one.address === address), pane = pc && kind === "agent" ? paneOf(pc, id) : undefined;
   const workspace = pc && workspacesOf(pc).find((one) => pane ? one.panes.includes(pane.id) : one.id === id), tab = pc && pane && tabOf(pc, pane);
-  const shown = chosen?.startsWith(`${address}|`) ? chosen.slice(address!.length + 1) : undefined, layout = useLayout(pc, workspace, pc && shown !== undefined ? paneOf(pc, shown) : undefined);
+  const shown = chosen?.startsWith(`${address}|`) ? chosen.slice(address!.length + 1) : undefined, layout = useLayout(pc, workspace, pc && shown !== undefined ? paneOf(pc, shown) : undefined, drafts);
   const [ofPc, tell, asksOfPc] = usePcChoices(pcs, layout);
   const pins = pinsIn(pcs).filter(({ on }) => on === pc), under = pc && workspace ? treeOf(workspacesOf(pc)).find((branch) => branch.workspace === workspace)?.under ?? [] : [], open = pc && workspace && isOpen?.(pc, workspace);
 

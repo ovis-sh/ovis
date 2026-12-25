@@ -130,6 +130,11 @@ export class Drafts {
   left(address: string): boolean { return this.#left.has(address); }
   readLeft(address: string): void { this.#left.delete(address); this.#tell(); }
 
+  /** Whether something is written for `pane` that nobody has sent: a message, an answer, a line for its terminal, or what was noted on a passage. */
+  holds(pane: string): boolean {
+    return ["", LINE, "|card"].some((what) => { const { text, files } = this.of(pane + what); return text.trim() !== "" || files.length > 0; }) || (recall(`ovis:reply-comments:${oldPane(pane)}`) ?? "[]") !== "[]";
+  }
+
   of(pane: string): Draft {
     let shown = this.#shown.get(pane);
     if (!shown) this.#shown.set(pane, shown = this.#read(pane));
