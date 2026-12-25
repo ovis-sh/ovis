@@ -1,5 +1,5 @@
 import type { Entry } from "../../protocol/v1.ts";
-import { isTrouble, openedIn, type Sent } from "../outbox.ts";
+import { isOpen, isTrouble, openedIn, type Sent } from "../outbox.ts";
 import { kindOf } from "./did.ts";
 import type { ChatView } from "./reader.ts";
 
@@ -12,8 +12,8 @@ export type Row =
   | SentRow;
 /** `took`: how long it was from what stands before it until what stands after it; null while it goes on, and where nobody can tell. `turn`, with the last of a turn that took much longer: how long all of that did. */
 export type WorkRow = { kind: "work"; id: string; of: string; entries: Extract<Entry, { type: "tool" | "thinking" }>[]; took: number | null; turn?: number };
-/** `waits`, at the last of the messages that are on their way, and of those that wait for the agent, which is at something else: how many they are, and since when. */
-type SentRow = { kind: "sent"; id: string; sent: Sent; waits?: { n: number; since: number }; /** A command of which only the terminal has an answer. */ silent?: boolean };
+/** `waits`, at the last of the messages that wait for the agent, which is at something else: how many they are, and since when. `behind`: it goes only after another one that is on its way. */
+type SentRow = { kind: "sent"; id: string; sent: Sent; waits?: { n: number; since: number }; behind?: true; /** A command of which only the terminal has an answer. */ silent?: boolean };
 
 /**
  * The rows of a conversation, with the answers given from this device at their time and its messages at the end until the
@@ -89,7 +89,8 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   rows.push(...answers.map(row));
   if (resting) over();
   const count = (all: SentRow[], since: (sent: Sent) => number): void => { const last = all.at(-1); if (last) last.waits = { n: all.length, since: since(all[0]!.sent) }; };
-  count(own.filter(({ sent }) => sent.state === "sending"), ({ made }) => made);
+  const here = own.filter(({ sent }) => isOpen(sent)), first = here.find(({ sent }) => sent.turn) ?? here[0];
+  for (const one of here) if (one !== first) one.behind = true;
   if (waits !== null) count(own.filter(({ sent }) => sent.state === "delivered" && !sent.opened && !isUnwritten(sent)).slice(waits), ({ settled }) => settled!);
   return [...retried(rows), ...own];
 }
@@ -262,19 +263,28 @@ export function found(sent: readonly Sent[], view: Of): Map<string, string> {
 const UNWRITTEN = /^\s*(?:\/[^\s/]*(?:\s|$)|[!<]|\$\$?\s|[.c]\s*$)/;
 export const isUnwritten = ({ what }: Sent): boolean => what.kind === "message" && UNWRITTEN.test(what.text);
 
+/** Whether somebody has said something in the conversation of an agent that was started at that time. One that began long before or after is another one. */
+const isBegun = (entries: readonly Entry[], started: number): boolean => { const first = entries.find(({ type }) => type === "user"); return first !== undefined && (first.at === null || Math.abs(first.at - started) < CLOCKS_MS); };
+/** Whether nobody has seen yet that a new agent heard what it was started with: it may ask something first, or have ended. */
+function isUnheard(item: Sent, view: ChatView): boolean {
+  if (item.what.kind !== "message" || !item.what.begun || (view.from === "record" && isUnwritten(item))) return false;
+  const bare = (text: string): string => text.replace(/\s+/g, ""), begins = bare(item.what.text).slice(0, 40);
+  return !view.entries.some((entry) => view.from === "record" ? entry.type === "user" : "text" in entry && bare(entry.text).includes(begins));
+}
+
 /**
  * Whether the agent took a message and its record goes on without it: from where that was written, all that somebody said
  * is another message from here. Where that place is not here, or this one may have been joined to another, nobody can tell,
  * nor in a conversation without a word: it may be the one after that.
  */
-export function isMissing({ request, what, state, entry }: Sent, view: ChatView, sent: readonly Sent[], has: ReadonlyMap<string, string>): boolean {
-  if (what.kind !== "message" || state !== "delivered" || entry !== undefined || has.has(request) || UNWRITTEN.test(what.text) || view.from !== "record" || what.conversation !== view.conversation) return false;
-  const place = placeOf(what, view) ?? null, mine = words(what.text), nameOf = nameIn(view);
+export function isMissing({ request, what, state, entry, settled }: Sent, view: ChatView, sent: readonly Sent[], has: ReadonlyMap<string, string>): boolean {
+  if (what.kind !== "message" || state !== "delivered" || entry !== undefined || has.has(request) || UNWRITTEN.test(what.text) || view.from !== "record" || (what.begun ? view.before !== null || !isBegun(view.entries, settled!) : what.conversation !== view.conversation)) return false;
+  const place = what.begun ? 0 : placeOf(what, view) ?? null, mine = words(what.text), nameOf = nameIn(view);
   const others = new Map(sent.flatMap((one) => one.what.kind === "message" ? [[one.entry ?? has.get(one.request), words(one.what.text)] as const] : []));
   const holds = (said: string): boolean => mine ? ` ${said} `.includes(` ${mine} `) : what.files.some(({ name, path }) => said.includes(words(path ?? name)));
   return place !== null && view.entries.slice(place).every((said) => {
     const other = others.get(nameOf(said));
-    return said.type !== "user" || (other !== undefined && (words(said.text) === other || !holds(words(said.text))));
+    return said.type !== "user" || (what.begun ? !holds(words(said.text)) : other !== undefined && (words(said.text) === other || !holds(words(said.text))));
   });
 }
 
@@ -312,7 +322,7 @@ export function spent(sent: readonly Sent[], view: ChatView, resting: boolean, n
   const has = found(sent, view), opened = openedIn(sent, now), carried = printedBy(sent, view, has), last = sent.findLastIndex(({ request, entry }) => entry !== undefined || has.has(request));
   const isOver = (item: Sent, at: number): boolean => item.what.kind === "message" && item.state === "delivered" && item.entry === undefined && !has.has(item.request)
     && !carried.get(item.request) && !(carried.has(item.request) && now - item.settled! < SILENT_FOR_MS)
-    && (((resting || view.from !== "record") && now - item.settled! > GONE_MS && item !== opened && !isAbove(item, view) && !isMissing(item, view, sent, has)) || (at < last && isUnwritten(item)));
+    && (((resting || view.from !== "record") && now - item.settled! > GONE_MS && item !== opened && !isAbove(item, view) && !isMissing(item, view, sent, has) && !isUnheard(item, view)) || (at < last && isUnwritten(item)));
   return new Set(sent.filter(isOver).map(({ request }) => request));
 }
 

@@ -45,12 +45,21 @@ export class Receipts {
 
   /** What became of `request` when it came first, or what `act` makes of it now. */
   async once(request: string, act: () => Promise<Result>): Promise<Receipt> {
-    try { this.#open(); } catch { return { request, result: "refused", why: "failed" }; }
+    try { this.#open(); } catch { return this.#known.get(request) ?? { request, result: "refused", why: "failed" }; }
     const known = this.#known.get(request);
     if (known) return known;
     const receipt = this.#act(request, act);
     this.#keep(request, receipt);
     return receipt;
+  }
+
+  /** What became of `request` without `once`. It is so also where it cannot be written down, as long as this runs. */
+  tell(request: string, result: Result): void {
+    const receipt = { request, ...result } as Receipt;
+    try { this.#open(); } catch { /* nor can it be written */ }
+    if (this.#known.has(request)) return;
+    this.#keep(request, Promise.resolve(receipt));
+    try { this.#write(receipt); } catch { /* as said */ }
   }
 
   async #act(request: string, act: () => Promise<Result>): Promise<Receipt> {

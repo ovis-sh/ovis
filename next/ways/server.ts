@@ -2,7 +2,7 @@ import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
 import { panesIn } from "../protocol/shape.ts";
 import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
-import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Cuts, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, keyOf, Later, limitIn, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, type Piece, PinChange, type Question, type Receipt, type Runs, type Shape, type Tab, type Task, Told, type Work, type Workspace, type Worktrees, type Writing, type Viewing as OfView } from "../protocol/v1.ts";
+import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Cuts, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, keyOf, Late, Later, limitIn, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, type Piece, PinChange, type Question, type Receipt, type Runs, type Shape, type Tab, type Task, Told, type Work, type Workspace, type Worktrees, type Writing, type Viewing as OfView } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
 const without = (shape: Shape, pane: string): Shape | null => {
@@ -59,6 +59,8 @@ export class ScriptedPc {
   made = 0;
   changes: Changes | null = null;
   agents: Agents["agents"] = [];
+  /** What each of those offers before it is started. */
+  readonly offers = new Map<string, Models>();
   /** By folder, the earlier conversations. */
   readonly earlier = new Map<string, Conversations["conversations"]>();
   /** Where something else runs by now, so that no agent is started there again. */
@@ -77,6 +79,8 @@ export class ScriptedPc {
   /** Everything that was typed into a terminal, in order: one line for each time, so that twice shows. */
   readonly typed: string[] = [];
   readonly uploads: { name: string; size: number }[] = [];
+  /** What a page went on without. */
+  readonly late: Late[] = [];
   /** What is there of each file that comes in pieces, and whose turn it is to send it. `takes`: whether the piece that begins there arrives. */
   readonly #pieces = new Map<string, { bytes: Buffer<ArrayBuffer>; by: string; until: number }>();
   takes?: (at: number) => Promise<boolean>;
@@ -282,6 +286,7 @@ export class ScriptedPc {
     if (path === "/v1/here" && request.method === "POST" && this.hereFails > 0) { this.hereFails -= 1; return new Response(null, { status: 503 }); }
     if (path === "/v1/notices") return Response.json(this.notices satisfies Notices);
     if (path === "/v1/alerts") return this.alertsFail ? new Response(null, { status: 503 }) : request.method === "GET" ? Response.json({ key: "", ...this.refusedAlert !== null && query.get("endpoint") === this.refusedAlert && { refused: true } } satisfies AlertKey) : new Response(null, { status: 204 });
+    if (path === "/v1/late") { this.late.push(Late.parse(await request.json())); return new Response(null, { status: 204 }); }
     if (path === "/v1/pin") {
       const { pin, on } = PinChange.parse(await request.json()), now = this.entities.get("pc") as Pc, others = now.pins!.filter((one) => !Bun.deepEquals(one, pin));
       this.put({ ...now, pins: on ? [...others, pin] : others });
@@ -293,6 +298,8 @@ export class ScriptedPc {
       return new Response(null, { status: 204 });
     }
     if (path === "/v1/agents") return Response.json({ agents: this.agents } satisfies Agents);
+    const offers = /^\/v1\/agents\/([^/]+)\/models$/.exec(path)?.[1];
+    if (offers) return this.offers.has(offers) ? Response.json(this.offers.get(offers)) : new Response(null, { status: 502 });
     if (path === "/v1/conversations") return Response.json({ conversations: this.earlier.get(query.get("folder")!) ?? [] } satisfies Conversations);
     if (path === "/v1/worktrees") return Response.json({ worktrees: this.trees } satisfies Worktrees);
     if (path === "/v1/stopped") {
@@ -458,7 +465,12 @@ export class ScriptedPc {
     const agent = this.agents.find((one) => "start" in change && one.id === change.start?.agent) ?? null, tab = { kind: "tab" as const, id: `${id}-tab`, name: null, shape: { pane: id }, alone: null };
     const home: Workspace = before ? { ...before, panes: [...before.panes, id], tabs: [...before.tabs, tab.id] } : { kind: "workspace", id: `${id}-home`, name: folder.split("/").at(-1)!, folder, panes: [id], tabs: [tab.id] };
     // herdr tells of the terminal before it knows what runs in it
-    if (agent) setTimeout(() => { if (this.entities.has(`pane:${id}`)) this.put({ kind: "pane", id, agent, status: "idle", title: agent.name, folder }); }, 200);
+    const first = "start" in change ? change.start?.first : undefined;
+    if (agent) setTimeout(() => {
+      if (!this.entities.has(`pane:${id}`)) return;
+      this.put({ kind: "pane", id, agent, status: "idle", title: agent.name, folder });
+      if (first) this.#act(id, "message", { ...first, conversation: null, files: [] } as Message);
+    }, 200);
     this.put({ kind: "pane", id, agent: null, status: "idle", title: "sh", folder }, tab, home, before ? pc : { ...pc, workspaces: [...pc.workspaces, home.id] });
     return Response.json({ pane: id } satisfies Changed);
   }
