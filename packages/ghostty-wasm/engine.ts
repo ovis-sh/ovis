@@ -604,14 +604,16 @@ export class GhosttyEngine {
 
   /** the cursor's cell on the screen a program writes to, `y` counted from that screen's top row (the first one below the history) */
   screenCursor(): ScreenPoint {
-    return this.guard(() => {
-      const data = this.e.GhosttyTerminalData;
-      const read = (key: number): number => {
-        check(this.x.ghostty_terminal_get(this.terminal, key, this.scratch), `terminal_get ${key}`);
-        return this.mem.view().getUint16(this.scratch, true);
-      };
-      return { x: read(data.CURSOR_X), y: read(data.CURSOR_Y) };
-    });
+    return this.guard(() => this.readScreenCursor());
+  }
+
+  private readScreenCursor(): ScreenPoint {
+    const data = this.e.GhosttyTerminalData;
+    const read = (key: number): number => {
+      check(this.x.ghostty_terminal_get(this.terminal, key, this.scratch), `terminal_get ${key}`);
+      return this.mem.view().getUint16(this.scratch, true);
+    };
+    return { x: read(data.CURSOR_X), y: read(data.CURSOR_Y) };
   }
 
   /** whether a program has the alternate screen up (it keeps no history) */
@@ -638,6 +640,17 @@ export class GhosttyEngine {
   /** The text of a range, soft wraps joined and trailing blanks dropped. */
   textOf(range: ScreenRange): string {
     return this.guard(() => textOf(this.mem, this.terminal, range));
+  }
+
+  /** The screen as a program would print it, row by row and without its pictures: an empty terminal of this size shows the same by it, and has what is pasted and the arrows go out as this one does. */
+  printed(): string {
+    return this.guard(() => {
+      const { cols, rows } = this.grid(), { scrollback: top } = this.readHistory(), { x, y } = this.readScreenCursor();
+      const text = textOf(this.mem, this.terminal, { start: { x: 0, y: top }, end: { x: cols - 1, y: top + rows - 1 } }, "VT");
+      // libghostty begins with what the colours 0 to 255 are here, which is for each terminal to say
+      const modes = `${this.getMode(MODE.cursorShown) ? "" : "\x1b[?25l"}${this.getMode(MODE.bracketedPaste) ? "\x1b[?2004h" : ""}${this.getMode(MODE.appCursor) ? "\x1b[?1h" : ""}`;
+      return `${text.replace(/^(?:\p{Cc}\]4;\P{Cc}*\p{Cc}\\)+/u, "")}\x1b[${y + 1};${x + 1}H${modes}`;
+    });
   }
 
   /**

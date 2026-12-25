@@ -12,6 +12,8 @@ const SHORT_MS = 10_000;
 const LONG_MS = 60_000;
 /** While somebody uses Ovis nothing calls, but no longer than this: they may be busy with something else in it. */
 const HELD_MS = 5 * 60_000;
+/** What ends by itself calls so long before that all the same: whoever is called needs time to answer. */
+const ANSWER_MS = 60_000;
 /** An agent's record tells a little later when its turn really ended. An end this much later is another one. */
 const MENDED_MS = 10_000;
 /** An alert has room for so much. What does not fit gets no buttons: nobody may allow what they have not seen. */
@@ -187,7 +189,7 @@ export class Alerts {
     this.follow();
     for (const told of this.#before ?? []) this.#settle(told, now);
     for (const { of, caller } of this.#callers.values()) for (const call of caller.away ? [] : caller.calls.values()) {
-      if (call.pane.quiet || (busy && now < call.due + HELD_MS)) continue;
+      if (call.pane.quiet || (busy && now < Math.min(call.due + HELD_MS, (call.question?.ends ?? Infinity) - ANSWER_MS))) continue;
       // one that says nothing of other PCs is an older client, which would answer on this one
       const wants = ({ finished, questions, permissions = questions, failed, workers, off = of.id === null ? [] : undefined }: AlertWishes): boolean => {
         const { finish } = call.pane;

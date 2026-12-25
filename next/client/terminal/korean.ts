@@ -1,3 +1,5 @@
+import { letters } from "../letters.ts";
+
 /** The letters of Korean, and the syllables they make. */
 const KOREAN = [[0x3131, 0x318e], [0xac00, 0xd7a3]] as const;
 
@@ -6,8 +8,9 @@ let added: Promise<void> | undefined;
  * Gives the terminals the Korean of the font that the chat is written in, and nothing else of it: its other letters are not as
  * wide as a cell. A device fetches the parts of it that something printed is in, old lines too, and has many from the chat.
  */
-export const addKorean = (): Promise<void> => added ??= import("../fonts/sans/font.css").then(() => {
-  for (const sheet of document.styleSheets) for (const rule of rulesOf(sheet)) {
+export const addKorean = (): Promise<void> => added ??= letters().then(() => {
+  // WebKit until 26.4 tells of what the page added in both, and Firefox until 100 has only the first
+  for (const sheet of new Set([...document.styleSheets, ...document.adoptedStyleSheets ?? []])) for (const rule of rulesOf(sheet)) {
     if (!(rule instanceof CSSFontFaceRule) || !rule.style.getPropertyValue("font-family").includes("Ovis Sans")) continue;
     const ranges = rule.style.getPropertyValue("unicode-range").split(",").flatMap((range) => {
       const [from = 0, to = from] = range.trim().slice("U+".length).split("-").map((digits) => parseInt(digits, 16));

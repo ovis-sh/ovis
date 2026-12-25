@@ -158,6 +158,8 @@ function tell(line: Json): Told[] {
       if (item["type"] === "SubAgentActivity") return helping(at, item);
       if (item["type"] === "CollabAgentToolCall") return helpingBy(at, item);
       if (item["type"] === "FileChange" && item["status"] === "completed") return editedBy(item["changes"]);
+      // it runs its commands in a script, and that one is over says nothing of how they went
+      if ((item["type"] === "CommandExecution" || item["type"] === "McpToolCall") && item["status"] === "failed") return foundNothing(item) ? [] : [{ type: "failed", what: item["id"] }];
       // what it says while its turn goes on. What it asks then is told with the call
       return item["delivery"] === "async" && !item["questions"] ? text("text", textOf(item["content"]), true) : [];
     }
@@ -249,7 +251,14 @@ function inputOf(given: unknown): Json {
 const textOf = (content: unknown): string => typeof content === "string" ? content
   : Array.isArray(content) ? content.map((part) => part.text ?? `[${part.type}]`).join("\n") : "";
 
-/** Codex keeps no sign of a failure but the words its runner puts first. */
+/** Its last command looked for something that is not there, or for a difference and found one: Claude Code calls neither a failure. */
+function foundNothing({ exit_code: code, command }: Json): boolean {
+  const all = String(command?.at?.(-1) ?? "").replace(/"(?:\\[^]|[^"\\])*"|'[^']*'/g, "…").replace(/\d?>&?\s*[\w/.]+/g, "").trimEnd();
+  // behind `&&` it may never have run, for what stands before it failed. Of a folder that is not there it would be said seldom
+  const last = all.split(/;|\n|\|\|/).at(-1)!.replace(/^\s*cd\s+\S+\s*&&/, "");
+  return code === 1 && !last.includes("&&") && /(?:^|[|&({]|\b(?:then|do)\b)\s*(?:(?:git\s+)?[efuz]?grep|rg|diff|git\s+diff(?=.*\s--(?:exit-code|quiet|check|no-index)\b))\b[^|&]*$/.test(last);
+}
+/** By the words its runner puts first: an older Codex keeps no other sign, and of a script that broke off no newer one does. */
 const failed = (answer: string): boolean => /^(?:Script failed\b|(?:Process exited with code|Exit code:) [1-9]|apply_patch verification failed|(?:patch|exec command) rejected\b|(?:command )?aborted by user\b)/m.test(answer.slice(0, 2000)) && !/^Script completed\b/m.test(answer.slice(0, 2000));
 /** The patch itself did not go in, or a person did not let it. */
 const UNPATCHED = /\b(?:apply_patch verification failed|patch rejected)\b/;
