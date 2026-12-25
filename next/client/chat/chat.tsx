@@ -25,6 +25,7 @@ import { useReading } from "./scroll.ts";
 import { useSteps } from "./steps.ts";
 import { useShown } from "./task.tsx";
 import { isIn, type Line, type TurnRow } from "./turns.ts";
+import "./chat.css";
 
 const useSearch = later(() => import("./search.tsx"));
 
