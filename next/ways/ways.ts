@@ -7851,6 +7851,31 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByText("src/f50.ts"));
   } },
 
+  "a chat left further up keeps its place over a reload even when more than 50 entries came since": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => ({ type: "text" as const, text: `Turn ${i}. ${"Details for reading. ".repeat(5)}` }))));
+    await open();
+    const log = page.getByRole("log"), mark = log.getByText(/^Turn 20\./);
+    await see(log.getByText(/^Turn 119\./));
+    // scroll up past more than 50 entries until Turn 20 is in view
+    await until(async () => {
+      await log.evaluate((el) => { el.scrollBy(0, -el.scrollHeight); });
+      return await mark.count() > 0;
+    });
+    await mark.evaluate((el) => el.scrollIntoView());
+    await until(() => inView(mark));
+    await until(() => page.evaluate(() => (sessionStorage.getItem("ovis:next-places") ?? "").includes("pay|")));
+    // hundreds of new entries arrive before a reload (past both the old 50-entry cache and the 400-entry backfill)
+    const extra = talk(...Array.from({ length: 420 }, (_, i) => ({ type: "text" as const, text: `Turn ${120 + i}. ${"Details for reading. ".repeat(5)}` }))).map((entry, i) => ({ ...entry, id: `extra-${i}` }));
+    pc.chats.get("pay")!.push(...extra);
+    await page.reload();
+    await see(mark);
+    await until(async () => await log.getByText(/^Turn 539\./).count() > 0);
+    await until(() => inView(mark));
+    equal(await inView(mark), true);
+  } },
+
   "an agent starts with its first message, the model and the effort that somebody chose, and an old PC is not asked for them": { async walk({ page, pc, open }) {
     const [claude, ...others] = pc.agents, start = page.getByRole("button", { name: "Start", exact: true }), startOf = () => (pc.layouts.at(-1) as { start?: Start } | undefined)?.start;
     pc.agents = [{ ...claude!, efforts: ["low", "high", "max"], models: true, first: true }, ...others];
