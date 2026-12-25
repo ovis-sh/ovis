@@ -320,10 +320,10 @@ export const MENU_WAYS: Ways = {
       { ...SHOP, panes: ids, tabs: ids.map((id) => `${id}-tab`) });
     await open("/next/pane/pay/terminal");
     const strip = page.getByRole("navigation", { name: "checkout-api" }), rest = strip.getByRole("button", { name: /more tabs$/ });
-    /** The tabs that stand in the row with the whole of their width. */
+    /** The tabs that stand in the row with the whole of their width, as the row itself counts them: it may be scrolled to 2 px of one. */
     const whole = (): Promise<string[]> => strip.evaluate((strip) => {
       const box = strip.firstElementChild!.getBoundingClientRect();
-      return [...strip.querySelectorAll<HTMLElement>("[data-tab]")].filter((tab) => { const { left, right } = tab.getBoundingClientRect(); return left >= box.left - 1 && right <= box.right + 1; }).map((tab) => tab.dataset["tab"]!);
+      return [...strip.querySelectorAll<HTMLElement>("[data-tab]")].filter((tab) => { const { left, right } = tab.getBoundingClientRect(); return left >= box.left - 2 && right <= box.right + 2; }).map((tab) => tab.dataset["tab"]!);
     });
     const counted = (): Promise<boolean> => whole().then(async (tabs) => tabs.length > 0 && await rest.innerText() === String(ids.length - tabs.length));
     const inWindow = async (on: Locator): Promise<boolean> => { const { x, width } = (await on.boundingBox())!; return x > 0 && x + width < 1200; };
