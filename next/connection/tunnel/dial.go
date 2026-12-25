@@ -13,13 +13,26 @@ import (
 
 // Way is a phone's tunnel to one PC. It is never mended: whoever doubts it closes it and dials again with the same
 // secret, so there is no half-dead state to know about.
-type Way struct{ client *tailcat.Client }
+type Way struct {
+	client *tailcat.Client
+	ends   context.Context
+	end    context.CancelFunc
+}
+
+// Down stands on an answer that is not Ovis': "unsent" where Ovis has not heard of the request, and "unsure" where the
+// line, or Ovis, broke before there was an answer.
+const Down = "X-Ovis-Way-Down"
+
+// Until says when, in ms by the clock of the PC, a request is not to be passed on to Ovis any more: a phone without
+// network holds what it has sent, and brings it once it has one again.
+const Until = "X-Ovis-Way-Until"
 
 func Dial(address string, mine Secret) (*Way, error) {
 	if _, err := tailcat.ParseAddr(tailcat.Addr(address)); err != nil {
 		return nil, err
 	}
-	return &Way{&tailcat.Client{Server: tailcat.Addr(address), Key: mine.private(), Logf: logger.Discard}}, nil
+	ends, end := context.WithCancel(context.Background())
+	return &Way{&tailcat.Client{Server: tailcat.Addr(address), Key: mine.private(), Logf: logger.Discard}, ends, end}, nil
 }
 
 // Reach returns when the PC has answered through the relay, which is asked about once: later it says nothing new.
@@ -28,7 +41,16 @@ func (w *Way) Reach(ctx context.Context) error {
 	return err
 }
 
-func (w *Way) Open(ctx context.Context) (net.Conn, error) { return w.client.DialTCPPort(ctx, port) }
+func (w *Way) Open(ctx context.Context) (net.Conn, error) {
+	// one that is asked for just as the tunnel closes would keep it from closing for two minutes
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(w.ends, cancel)()
+	return w.client.DialTCPPort(ctx, port)
+}
+
+// Goodbye waits until the PC has heard that all connections are closed.
+func (w *Way) Goodbye(ctx context.Context) { w.client.DrainTCP(ctx) }
 
 // Heard counts the bytes that have come from the PC, also the small ones that only say "got it". It grows as long as the
 // PC is there and something is on its way in either direction. Only after Reach.
@@ -57,4 +79,7 @@ func kind(a netip.Addr) string {
 	return "internet"
 }
 
-func (w *Way) Close() { w.client.Close() }
+func (w *Way) Close() {
+	w.end()
+	w.client.Close()
+}
