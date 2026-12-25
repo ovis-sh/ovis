@@ -1,5 +1,5 @@
 import { ArrowDown, TextSearch } from "lucide-react";
-import { type MouseEvent, type PointerEvent, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type ComponentProps, type MouseEvent, type PointerEvent, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Entry, Pane } from "../../protocol/v1.ts";
 import { nameOf as lastOf } from "../box/files.ts";
 import type { Drafts } from "../drafts.ts";
@@ -29,6 +29,8 @@ const EARLY = 400, SOONER = 2_000;
 /** An agent whose answer has stood for longer than this and that is at work was woken since. */
 const WOKEN_MS = 10_000;
 const NONE: readonly Entry[] = [];
+/** So few of the rows that come at once fill a screen, and so many from the end none is on it any more. */
+const SCREEN = 12, OFF = 40;
 /** As high as the line that says that the agent works, with what parts it from the rows. */
 const ROOM = "min-h-11.5 touch:min-h-14";
 /** Stands where something is left out. */
@@ -45,6 +47,12 @@ const touch = matchMedia("(pointer: coarse)");
 const PRESSED = "a, button, summary, input, textarea, [tabindex], [role=button]";
 
 export interface Shown { toEnd: () => void }
+/** A row. One that `comes` is drawn from its first frame on, for a browser may see only in the next one that it is near; once it `rests` the browser looks after it, as after all others. */
+function Box({ comes, rests, className, ...rest }: ComponentProps<"div"> & { comes: boolean; rests: boolean }) {
+  const drawn = useRef(comes);
+  if (rests) drawn.current = false;
+  return <div className={`row ${drawn.current ? "drawn " : ""}${className}`} {...rest} />;
+}
 /** The conversation of a pane. `carded` is the question that stands below on its card, whose answer the card shows. */
 export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draftKey, front, offer }: Pick<FaceProps, "front" | "offer"> & { ref?: Ref<Shown>; reader: ChatReader; pc: PcView; pane: Pane; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
   // what the PC said of the pane still holds for a moment after a cut
@@ -114,6 +122,11 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   const { first: from, drawTo } = useSteps(rows, returns, scroller, settle), isWhole = from === 0;
   // in the same frame: the browser may tell of the new sizes only after it has drawn them
   useLayoutEffect(() => { settle(); }, [view, from, settle]);
+  // whoever reads further up sees nothing of what comes: drawn, it would move their words by a part of a pixel in WebKit
+  const isThere = useRef(false), looksOn = isThere.current && atEnd;
+  useLayoutEffect(() => { isThere.current = view !== null && isWhole; });
+  // they may have older ones on the screen too, and what is marked in a row is lost in WebKit once it is not drawn
+  const rests = atEnd && getSelection()?.isCollapsed !== false;
   const nameOf = ({ id }: Pick<Row, "id">): string => reader.names.get(id) ?? id, newest = rows.findLast((row) => row.kind !== "foot" && !isWrong(row)), wrong = rows.filter(isWrong).map(({ id }) => id);
   if (key !== null && rows.length > 0 && ((atEnd && !held.current) || !seen.has(key))) seen.set(key, { newest: newest?.id, wrong });
 
@@ -194,6 +207,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   const liveAt = live?.status === "blocked" ? rows.findLastIndex((row) => row.kind === "work" || isMine(row)) : rows.length - 1;
   // it waits for the first word of who may say it. A question of its own comes first
   const empty = view && rows.length === 0, begins = empty && status !== "blocked" && drafts ? pane.agent : null;
+  const who = pane.agent && <p className="mb-2 flex h-4.5 items-center gap-2 pl-1 text-xs font-medium tracking-tight text-dim"><Mark agent={pane.agent} size={13} tint="text-text" />{shortOf(pane.agent)}</p>;
   const note = "py-2 text-center text-sm text-dim", last = key === null ? undefined : seen.get(key), news = (newest !== undefined && newest.id !== last?.newest && nameOf(newest) !== last?.newest) || wrong.some((id) => !last?.wrong.includes(id));
   return (
     <div className="chat relative min-h-0 flex-1">
@@ -212,13 +226,15 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
               const mine = isMine(row), first = i === 0 ? view?.before == null : isMine(rows[i - 1]) !== mine;
               if (mine || first || i === 0 || rows[i - 1]!.kind === "gap" || rows[i - 1]!.kind === "foot" || (isOutside(rows[i - 1]) && !isOutside(row))) part = nameOf(row);
               if (i < from) return null;
-              return <div key={`${conversation}|${nameOf(row)}`} data-id={row.id} data-part={part} data-over={near === part || undefined} aria-busy={row.id === writing?.id || undefined} data-found={`${conversation}|${row.id}` === marked || undefined} className={`row ${row.kind === "foot" ? `ends ${inFoot && row === newestRow ? `flow-root ${ROOM}` : ""}` : i === 0 ? "" : mine && first ? "mt-8" : "mt-3"}`}>
-                {!mine && (first || isOutside(rows[i - 1])) && !isOutside(row) && pane.agent && <p className="mb-2 flex h-4.5 items-center gap-2 pl-1 text-xs font-medium tracking-tight text-dim"><Mark agent={pane.agent} size={13} tint="text-text" />{shortOf(pane.agent)}</p>}
+              const behind = rows.length - 1 - i;
+              return <Box key={`${conversation}|${nameOf(row)}`} comes={looksOn && row.kind !== "foot" && behind < SCREEN} rests={rests && behind >= OFF} data-id={row.id} data-part={part} data-over={near === part || undefined} aria-busy={row.id === writing?.id || undefined} data-found={`${conversation}|${row.id}` === marked || undefined} className={`${row.kind === "foot" ? `ends ${inFoot && row === newestRow ? `flow-root ${ROOM}` : ""}` : i === 0 ? "" : mine && first ? "mt-8" : "mt-3"}`}>
+                {!mine && (first || isOutside(rows[i - 1])) && !isOutside(row) && who}
                 {view?.from === "screen" && row.kind === "entry" && row.entry.type === "text" ? <pre className="overflow-x-auto overscroll-x-contain text-xs/normal"><Drawing text={row.entry.text} /></pre>
                   : <Unfinished.Provider value={row.id === writing?.id}><RowView row={row} live={i === liveAt ? live : null} reader={reader} act={act} /></Unfinished.Provider>}
-              </div>;
+              </Box>;
             })}
-            {isTold && <p className="mt-3 flex min-h-8.5 items-center gap-2 px-1 text-sm text-dim touch:min-h-11"><Working since={live.since} /></p>}
+            {/* where a row of work has it, which may stand here next */}
+            {isTold && <div className="mt-3">{(isMine(newestRow) || isOutside(newestRow)) && who}<p className="flex min-h-8.5 items-center gap-2 pr-1 pl-[calc(13px+.75rem)] text-sm text-dim touch:min-h-11"><Working since={live.since} /></p></div>}
             {isKept && !inFoot && <div className={ROOM} />}
             {cut && view && !live && <p className="mt-3 flex min-h-8.5 items-center px-1 text-sm text-dim touch:min-h-11" role="status">{cut}</p>}
           </div>

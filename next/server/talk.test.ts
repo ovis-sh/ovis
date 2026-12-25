@@ -24,7 +24,7 @@ function pane(agent: string, screen: (typed: number) => string, state: (typed: n
   return {
     typed, written, talk, look: async () => { program = (await chats.program("p"))!; }, change: async (to: { model: string } | { effort: string }) => await talk.model("p", { request: crypto.randomUUID(), program, ...to }), stop: async () => (await talk.stop("p", { request: crypto.randomUUID() })).result,
     message: async (text: string, over?: string) => (await talk.message("p", { request: crypto.randomUUID(), text, files: [], conversation: null, over })).result,
-    answer: async (text: string | null, more: Pick<Answer, "back" | "over"> = {}) => (await talk.answer("p", { request: crypto.randomUUID(), question: (await questions.look("p"))!.question!.id, options: [], text, ...more })).result,
+    answer: async (text: string | null, more: Partial<Pick<Answer, "back" | "options" | "over">> = {}) => (await talk.answer("p", { request: crypto.randomUUID(), question: (await questions.look("p"))!.question!.id, options: [], text, ...more })).result,
   };
 }
 const recorded = (name: string): Promise<string> => Bun.file(join(import.meta.dir, "../agents", name)).text();
@@ -103,6 +103,17 @@ it("lets 2 s pass before it presses again what stops an agent, as twice quits He
   expect(typed.at(-1)).toEqual({ key: "esc" });
   expect(Date.now() - start).toBeGreaterThanOrEqual(2_000);
 }, 10_000);
+
+it("says of boxes too only then that they went, where the runtime calls the agent something else the moment they are handed in", async () => {
+  const first = await recorded("claude/recordings/2.1.357-ask-back-many.ansi"), row = (line: string): boolean => /^ +(?:❯ 1\.|Next)/.test(Bun.stripANSI(line));
+  // the pointer on the last row, and the like of it asked anew
+  const last = first.split("\n").map((line) => !row(line) ? line : line.includes("Next") ? "     ❯ Next" : line.replace("❯", " ")).join("\n"), anew = first.replace("[✔]", "[ ]");
+  for (const [after, status, result] of [["", "working", "delivered"], [anew, "blocked", "delivered"], [last, "blocked", "unclear"]] as const) {
+    const { answer, typed } = pane("claude", (keys) => keys ? after : last, (keys) => ({ status: keys ? status : "done", mark: `p.${keys}` }));
+    expect(await answer(null, { options: ["1"] }), result).toBe(result);
+    expect(typed).toEqual([{ key: "enter" }]);
+  }
+}, 15_000);
 
 it("gives an agent at work the keys that queue a message, and those that stop it, one after the other", async () => {
   const [start, draft] = await Promise.all(["start", "draft"].map((name) => recorded(`opencode/recordings/2.2.2-${name}.ansi`)));

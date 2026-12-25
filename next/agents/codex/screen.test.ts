@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { Choice } from "../agent.ts";
-import { input, press, question } from "./screen.ts";
+import { input, isBeside, isUp, press, question } from "./screen.ts";
 
 const recorded = (name: string): string => readFileSync(new URL(`recordings/0.179.0-${name}.ansi`, import.meta.url), "utf8");
 const option = (id: string): Choice => ({ options: [id], text: null });
@@ -90,4 +90,15 @@ it("takes a message for a draft whatever it looks like", () => {
   const screen = recorded("input-draft");
   expect(input(screen.replace("leftover 글", "1. first"))).toBe("draft");
   expect(input(Bun.stripANSI(screen))).toBeNull();
+});
+
+it("tells a conversation that is scrolled up, and a side chat that fills the terminal, from words like theirs", () => {
+  const sign = "                     ↓ Back to bottom · esc ", line = "\n› Ask Codex to do anything\n\n  gpt-6 · ~/shop\n";
+  for (const up of [`Done.\n${sign}\n   ${line}`, `Done.\n${sign}\n${"─".repeat(40)}${line}`]) expect(isUp(up)).toBe(true);
+  for (const other of [`It draws\n\n${sign}\n\nover the line${line}`, `It draws\n${sign}\n\n› Go on\n\nDone.\n${line}`]) expect(isUp(other)).toBe(false);
+
+  const tabs = " Side chat  ×                               +  ›", under = (row: string): string => `Done.\n${line}${row}`;
+  for (const side of [`${tabs}\n${line}`, `${tabs.slice(0, -1)}\n${line}`, "Done.\n\n› Ask a follow-up question\n\n  gpt-6\n  ← for agents", under("  ← for agents · Side from main thread · ^/ to switch · ^c to archive  ⚠ 1 · f2"), under("  Side 1/1 from main · main finished · ^/ to cycle\n")]) expect(isBeside(side), side).toBe(true);
+  // beside the conversation, and what is only told of one
+  for (const main of [`› Go on                │${tabs}\n${line}`, `It draws\n  ${tabs}\n${line}`, `› Ask a follow-up question\n\nWhich?\n${line}`, under("  ? for shortcuts      │  Side from main thread · ^/ to switch"), `  Side from main thread · ^/ to switch\n${line}`]) expect(isBeside(main), main).toBe(false);
 });

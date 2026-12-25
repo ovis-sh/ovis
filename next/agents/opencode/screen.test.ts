@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { Choice } from "../agent.ts";
-import { input, press, question } from "./screen.ts";
+import { input, isUp, press, question } from "./screen.ts";
 
 const recorded = (name: string): string => readFileSync(new URL(`recordings/${name}`, import.meta.url), "utf8");
 const option = (...ids: string[]): Choice => ({ options: ids, text: null });
@@ -105,4 +105,10 @@ it("hands in no reason that somebody has only begun in the terminal", () => {
 it("takes no message where the shell would get it, or a list lies over the line", () => {
   expect(input(recorded("2.2.2-draft.ansi"))).toBe("draft");
   for (const name of ["2.2.2-shell.ansi", "2.2.2-sessions.ansi"]) expect(input(recorded(name))).toBeNull();
+});
+
+it("tells a conversation that is scrolled up from words like its sign", () => {
+  const sign = "                 Jump to latest ↓", line = "  ┃\n  ┃  Build · Stub\n  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\n  ~/shop";
+  for (const up of [`Done.\n${sign}\n${line}`, `Done.\n${sign}       What is left      \n${line}`]) expect(isUp(up)).toBe(true);
+  for (const other of [`It draws\n${sign}\n\n${line}`, `It draws\n${sign}\n  ┃  Go on\n\nDone.\n${line}`, `Done.\n${line}`]) expect(isUp(other)).toBe(false);
 });

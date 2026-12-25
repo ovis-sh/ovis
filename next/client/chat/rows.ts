@@ -184,7 +184,7 @@ export function found(sent: readonly Sent[], view: Of): Map<string, string> {
 
 /** What agents take without a word of it in their record: a command, but not a path, code for Python, a block of context, and "." or "c", that let Oh My Pi go on. */
 const UNWRITTEN = /^\s*(?:\/[^\s/]*(?:\s|$)|[!<]|\$\$?\s|[.c]\s*$)/;
-const isUnwritten = ({ what }: Sent): boolean => what.kind === "message" && UNWRITTEN.test(what.text);
+export const isUnwritten = ({ what }: Sent): boolean => what.kind === "message" && UNWRITTEN.test(what.text);
 
 /**
  * Whether the agent took a message and its record goes on without it: from where that was written, all that somebody said
@@ -261,8 +261,11 @@ export type Kind = "edit" | "command" | "read" | "other";
 
 /** What sort of work a tool does, by the names the agents give theirs. */
 export function kindOf(name: string): Kind {
-  const word = name.toLowerCase();
+  // of one that somebody brought along, `mcp__shell-tools__read_file`, by its own name and not its server's
+  const word = name.toLowerCase().split("__").at(-1)!;
   if (word.includes("todo")) return "other";
+  // with these an agent goes on with a command that runs: it types into it, or waits for what it prints
+  if (/stdin|^wait$|^process_/.test(word)) return "command";
   if (/edit|write|patch|replace|create_file/.test(word)) return "edit";
   if (/bash|shell|exec|command|terminal|^run/.test(word)) return "command";
   if (/read|grep|glob|search|find|^ls$|list|view|fetch/.test(word)) return "read";
