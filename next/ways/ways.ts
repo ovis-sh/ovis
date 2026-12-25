@@ -5772,6 +5772,11 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       await see(page.getByRole("link", { name: "localhost:5173" }));
       equal(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
     }
+    // whoever has looked at the page is still told that the agent uses it
+    await page.getByRole("link", { name: "localhost:5173" }).click();
+    await until(() => new URL(page.url()).pathname !== "/next/pane/export");
+    await page.goBack();
+    await see(line);
     // it is through with that: what it opened is told as before, and once that was put away the next browser is told again
     pc.change("export", { page: { url, at: 2 } });
     await see(page.getByText("Opened a page"));

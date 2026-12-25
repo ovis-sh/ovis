@@ -30,7 +30,7 @@ export function Opened({ pc, pane, page: { url, at, driven } }: { pc: PcView; pa
     {/* what it presses and types there is shown by today's Ovis alone, beside a pane, and not to who only watches. The line stays for whoever comes back while it does so */}
     {driven && beside && !pc.watch ? <a className="mr-auto min-w-0 truncate py-1.5 text-accent touch:py-3" title={url} href={today(pc.address, driven, "chat")}>{more.showInOld}</a>
       // a site goes to the browser of this device: what the agent has of it is in one of its own
-      : <a className="min-w-0 flex-1 truncate py-1.5 font-mono text-xs text-accent touch:py-3" title={url} onClick={pass} {...isLocalPage(url) ? { href: addressOf(pc, pane, url) } : { href: url, target: "_blank", rel: "noreferrer" }}>{url.replace(/^https?:\/\//i, "").replace(/\/$/, "")}</a>}
+      : <a className="min-w-0 flex-1 truncate py-1.5 font-mono text-xs text-accent touch:py-3" title={url} onClick={driven ? undefined : pass} {...isLocalPage(url) ? { href: addressOf(pc, pane, url) } : { href: url, target: "_blank", rel: "noreferrer" }}>{url.replace(/^https?:\/\//i, "").replace(/\/$/, "")}</a>}
     <button type="button" className="grid size-9 flex-none place-items-center rounded-md hover:bg-hover hover:text-text touch:size-11" aria-label={more.putAway} title={more.putAway} onClick={pass}><X size={14} /></button>
   </p></div>;
 }
