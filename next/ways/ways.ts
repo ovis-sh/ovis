@@ -7949,6 +7949,69 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(() => inView(mark));
     equal(await inView(mark), true);
   } },
+
+  "an old tab with a scrolled-up chat does not overwrite a newer one or push used chats out of the store": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    const long = (prefix: string) => talk(...Array.from({ length: 120 }, (_, i) => ({ type: "text" as const, text: `${prefix} ${i}. ${"Details for reading. ".repeat(5)}` })));
+    pc.chats.set("export", long("Export"));
+    pc.chats.set("pay", long("Pay"));
+    pc.chats.set("retry", talk({ type: "text", text: "Retry fresh." }));
+    const scrollUp = async (pane: string, prefix: string, first: boolean): Promise<void> => {
+      if (first) await open(`/next/pane/${pane}`);
+      else await page.evaluate((id) => navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { open: `/next/pane/${id}` } })), pane);
+      const log = page.getByRole("log"), mark = log.getByText(new RegExp(`^${prefix} 20\\.`));
+      await see(log.getByText(new RegExp(`^${prefix} 119\\.`)));
+      await until(async () => { await log.evaluate((el) => { el.scrollBy(0, -el.scrollHeight); }); return await mark.count() > 0; });
+      await mark.evaluate((el) => el.scrollIntoView());
+      await until(() => inView(mark));
+      await until(() => page.evaluate((id) => new Promise<boolean>((done) => {
+        indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+          const db = (target as IDBOpenDBRequest).result, got = db.transaction("kept").objectStore("kept").get(`chat:|${id}`);
+          got.onsuccess = () => { db.close(); done((got.result?.view?.entries?.length ?? 0) >= 120); };
+        };
+      }), pane));
+    };
+    await scrollUp("export", "Export", true);
+    await scrollUp("pay", "Pay", false);
+    // simulate another tab saving a newer copy of `pay` plus 18 newer used chats (evicting `export`), all strictly older than `pagehide`
+    const newerAt = await page.evaluate(() => new Promise<number>((done) => {
+      indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+        const db = (target as IDBOpenDBRequest).result, store = db.transaction("kept", "readwrite").objectStore("kept");
+        const g1 = store.get("chat:|pay"), g2 = store.get("chat:|export");
+        g2.onsuccess = () => {
+          const base = Math.max(g1.result?.at ?? 0, g2.result?.at ?? 0) + 20, payAt = base + 100;
+          store.put({ at: payAt, form: 8, view: { from: "record", conversation: "newer", entries: [{ type: "text", id: "fresh", at: payAt, text: "From newer tab" }], before: null, after: "fresh" } }, "chat:|pay");
+          for (let i = 0; i < 18; i += 1) store.put({ at: base + 1 + i, form: 8, view: { from: "record", conversation: `used-${i}`, entries: [], before: null, after: null } }, `chat:|used-${i}`);
+          store.delete("chat:|export");
+          store.transaction.oncomplete = () => { db.close(); done(payAt); };
+        };
+      };
+    }));
+    await until(() => page.evaluate((t) => Date.now() > t + 30, newerAt));
+    await page.evaluate(() => { window.dispatchEvent(new Event("pagehide")); });
+    await Bun.sleep(150);
+    // open one more chat so the 20-chat trim runs
+    await open("/next/pane/retry");
+    await see(page.getByText("Retry fresh."));
+    await until(() => page.evaluate(() => new Promise<boolean>((done) => {
+      indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+        const db = (target as IDBOpenDBRequest).result, range = IDBKeyRange.bound("chat:", "chat:\uffff");
+        const keys = db.transaction("kept").objectStore("kept").getAllKeys(range);
+        keys.onsuccess = () => { db.close(); done(keys.result.includes("chat:|retry") && keys.result.length <= 20); };
+      };
+    })));
+    const stored = await page.evaluate(() => new Promise<{ pay: { at: number; conversation: string } | null; keys: string[] }>((done) => {
+      indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+        const db = (target as IDBOpenDBRequest).result, tx = db.transaction("kept").objectStore("kept"), range = IDBKeyRange.bound("chat:", "chat:\uffff");
+        const pay = tx.get("chat:|pay"), keys = tx.getAllKeys(range);
+        tx.transaction.oncomplete = () => { db.close(); done({ pay: pay.result ? { at: pay.result.at, conversation: pay.result.view?.conversation } : null, keys: keys.result.map(String) }); };
+      };
+    }));
+    deepEqual(stored.pay, { at: newerAt, conversation: "newer" });
+    for (let i = 0; i < 18; i += 1) ok(stored.keys.includes(`chat:|used-${i}`), `missing chat:|used-${i} in ${stored.keys.join(", ")}`);
+    equal(stored.keys.includes("chat:|export"), false);
+  } },
   "an agent starts with its first message, the model and the effort that somebody chose, and an old PC is not asked for them": { async walk({ page, pc, open }) {
     const [claude, ...others] = pc.agents, start = page.getByRole("button", { name: "Start", exact: true }), startOf = () => (pc.layouts.at(-1) as { start?: Start } | undefined)?.start;
     pc.agents = [{ ...claude!, efforts: ["low", "high", "max"], models: true, first: true }, ...others];
