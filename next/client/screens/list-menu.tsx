@@ -10,7 +10,7 @@ import { Rename } from "../rename.tsx";
 import { used } from "../used.ts";
 import { isOwn, isReached } from "../way.ts";
 import { t } from "../words.ts";
-import { nameOf, treeOf } from "../workspaces.ts";
+import { nameOf, onOf, treeOf } from "../workspaces.ts";
 import { CloseWorkspace } from "./close.tsx";
 import { DeleteWorktree } from "./delete-worktree.tsx";
 import { words } from "./menu-words.ts";
@@ -40,7 +40,7 @@ export function ListMenu({ pcs, chosen, isOpen, fold }: { pcs: readonly PcView[]
       return [{ icon: is ? PinOff : Pin, label: is ? unpin : pin, act: () => void tell("/v1/pin", "POST", { pin: { kind, id, pc: is ? is.pc : pc.id ?? undefined }, on: !is } satisfies PinChange).then((done) => { if (done && isOwn(pc.address)) used(kind === "pane" ? "agent_pin" : "workspace_pin"); }) }];
     };
     const begin = { icon: Bot, label: words.newAgentTab, href: linkToNew(pc, workspace.id) };
-    if (kind === "workspace") return { title: nameOf(workspace), place: <span className="font-mono">{[workspace.branch, workspace.folder].filter(Boolean).join(" · ")}</span>, choices: [
+    if (kind === "workspace") return { title: nameOf(workspace), place: <span className="font-mono">{[onOf(workspace), workspace.folder].filter(Boolean).join(" · ")}</span>, choices: [
       ...pinned("workspace", workspace.id, words.pinWorkspace, words.unpinWorkspace),
       begin,
       // nor is it named here where somebody else says which tab a terminal is in

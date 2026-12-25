@@ -6374,6 +6374,18 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const usual = await measure({}), chosen = await measure({ fileFontSize: 21, wrapCode: true });
     equal(usual.wraps, false);
     deepEqual({ ...chosen, letters: Math.round(chosen.letters / usual.letters * 100) }, { letters: 150, wraps: true });
+    // a text as it is read, with its headings; and the name of a file keeps its colour
+    pc.files.set("/home/me/shop/read.md", "# Shop\n\nIt sells `src/app.ts`.\n");
+    const read = async (settings: object): Promise<{ sizes: number[]; colour: boolean }> => {
+      await page.addInitScript(`localStorage.setItem("ovis:settings", ${JSON.stringify(JSON.stringify(settings))})`);
+      await open(`/next/pane/pay/file/${encodeURIComponent("/home/me/shop/read.md")}`);
+      await see(page.getByText("It sells"));
+      return await page.locator("article.says").evaluate((text) => ({
+        sizes: [...text.querySelectorAll("p, h3")].map((one) => parseFloat(getComputedStyle(one).fontSize)), colour: CSS.supports("color", getComputedStyle(text).getPropertyValue("--file").trim()),
+      }));
+    };
+    const plain = await read({}), large = await read({ fileFontSize: 21 });
+    deepEqual([plain.sizes.length, plain.colour, large.colour, ...large.sizes.map((size, i) => Math.round(size / plain.sizes[i]! * 10))], [2, true, true, 15, 15]);
   } },
 
   "an answer from a note that came too late says so": { async walk({ page, pc, open }) {
@@ -6786,6 +6798,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next/pane/count");
     await bell.tap();
     await see(said.getByText("only to the app on the Home Screen: Share > Add to Home Screen"));
+    equal(await bell.getAttribute("aria-pressed"), "mixed");
+    // the open page has its own, which are turned off by one press more, and on again
+    await see(said.getByText("Press again to turn off those in the app too."));
+    await bell.tap();
+    await see(said.getByText("Alerts are off."));
+    equal(await bell.getAttribute("aria-pressed"), "false");
+    await bell.tap();
+    await see(said.getByText("Press again to turn off those in the app too."));
     equal(await bell.getAttribute("aria-pressed"), "mixed");
     await page.evaluate("sessionStorage.setItem('http', '1')");
     await page.reload();

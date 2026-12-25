@@ -28,6 +28,7 @@ const own = all["shortcutOverrides"];
 const ids = (key: string): readonly string[] => { const kept = saved(key); return Array.isArray(kept) ? kept.filter((id) => typeof id === "string") : []; };
 
 export const touch = matchMedia("(pointer: coarse)").matches, chat = sized("chatFontSize", 9, 24), file = sized("fileFontSize", 9, 24);
+const tight = small && !touch && !matchMedia("(max-width: 768px)").matches ? 14 / 15 : 1;
 
 /** What somebody wants to be told of: of what an agent asks, may do or stopped on, and of finished work, all of it or what took long; `workers`: also where another agent gave the work and hears of it. */
 export const alertsOf = {
@@ -60,12 +61,12 @@ export const settings = {
   keys: Object.fromEntries(Object.entries(typeof own === "object" && own !== null ? own : {}).filter((key): key is [string, string | null] => key[1] === null || typeof key[1] === "string")) as Readonly<Record<string, string | null | undefined>>,
   /** How much larger than usual the words of the app are, and those of a chat, which follow them where nothing was chosen. */
   uiScale: ui / 14,
-  chatScale: (chat ?? ui) / body * (small && !touch && !matchMedia("(max-width: 768px)").matches ? 14 / 15 : 1),
+  chatScale: (chat ?? ui) / body * tight,
   /** The smaller words of a chat follow its size where one was chosen. */
   chatUi: chat === null ? null : chat / 14,
-  /** The words of a file have a size of their own, or that of the chat; their lines are as code is, in the smaller one. */
-  fileScale: file === null ? null : file / body,
-  fileUi: (file ?? chat) === null ? null : (file ?? chat)! / 14,
+  /** The same for the text of a file and for its lines of code. Where nobody chose a size for files, a text has that of the chat. */
+  fileScale: file === null ? null : file / body * tight,
+  fileUi: file === null ? null : file / 14,
   /** A long line of a file goes on below. */
   wraps: all["wrapCode"] === true,
   uiFont: font(saved("ovis:ui-font")),
@@ -183,7 +184,7 @@ export function followTheme(): Promise<void> {
   if (settings.uiScale !== 1) style.setProperty("--ui", String(settings.uiScale));
   if (settings.chatScale !== 1) style.setProperty("--chat", String(settings.chatScale));
   if (settings.chatUi !== null) style.setProperty("--chat-ui", String(settings.chatUi));
-  if (settings.fileScale !== null) style.setProperty("--file", String(settings.fileScale));
+  if (settings.fileScale !== null) style.setProperty("--file-scale", String(settings.fileScale));
   if (settings.fileUi !== null) style.setProperty("--file-ui", String(settings.fileUi));
   if (settings.chatWidth) dataset["chat"] = settings.chatWidth;
   if (uiFont) style.setProperty("--font-ui", uiFont === "system-ui" ? "system-ui, sans-serif" : uiFont === '"Noto Sans"' ? noto() : withOurs(uiFont));

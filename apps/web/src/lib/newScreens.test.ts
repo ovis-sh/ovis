@@ -5,7 +5,7 @@ import * as first from "../../../../next/protocol/first.ts";
 import { meant } from "../../../../next/protocol/old-link.ts";
 import type { Workspace } from "../../../../next/protocol/v1.ts";
 import { linkSearch, readLink, resolveLink } from "./deepLink.ts";
-import { endVisit, guided, leadTo, NAMES, newAddress, spoken, toGuide } from "./newScreens.ts";
+import { endVisit, leadTo, NAMES, newAddress, spoken } from "./newScreens.ts";
 
 const shows = (address: string): string | null => newAddress(new URL(address, "https://pc.example"));
 
@@ -78,6 +78,4 @@ it("leads whoever came from the new screens for the settings back to them, and t
   kept.set(NAMES.VISIT, "/pane/w1%3Ap2");
   expect(leadTo("build box", "w1:p4")).toBe(true);
   expect(ends()).toBe("/next/pc/build%20box/pane/w1%3Ap4/terminal");
-  expect(guided).toBeFunction();
-  expect(toGuide).toBeFunction();
 });

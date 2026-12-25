@@ -101,7 +101,7 @@ export function stayHere(): void { if (visiting()) setVisit("1"); }
 /** What they came for goes on in this pane, as a sign-in does: its terminal is where they go back to. False where nobody came from there. */
 export function leadTo(machine: string, pane: string): boolean {
   if (!visiting()) return false;
-  const search = `?${new URLSearchParams({ machine, pane, view: "terminal" }).toString()}`, to = served() ? newAddress({ pathname: "/", search, hash: "" })?.slice(HOME.length) : nextAddress(`${location.origin}/${search}`, () => true);
+  const search = `?${new URLSearchParams({ machine, pane, view: "terminal" }).toString()}`, to = served() ? newAddress({ pathname: "/", search, hash: "" })?.slice(HOME.length) : nextAddress(location.origin + location.pathname + search, () => true);
   if (to) setVisit(to);
   return Boolean(to);
 }

@@ -1,6 +1,7 @@
 import type { Workspace } from "../protocol/v1.ts";
 import { remember } from "./remember.ts";
 import { saved } from "./settings.ts";
+import { t } from "./words.ts";
 
 /** A row of the list with the ones under it: a repository's main checkout and its worktrees, or a workspace that stands by itself. */
 export interface Branch { workspace: Workspace; under: Workspace[] }
@@ -32,6 +33,9 @@ export const nameOf = ({ name, repo }: Workspace): string => (repo?.linked && /^
 
 const KIND = /^(?:feat|feature|fix|bugfix|hotfix|chore|docs|refactor|perf|test|tests|ci|build|style|release)\//;
 const dashed = (text: string): string => text.replaceAll("/", "-").toLowerCase();
+
+/** What its checkout is on, in words where that is no branch. */
+export const onOf = ({ branch, detached }: Workspace): string | undefined => branch ?? (detached && t.detached);
 
 /** The branch as a row says it after the name; null for the usual one, and where it only says the name again. */
 export function branchNote(workspace: Workspace): string | null {

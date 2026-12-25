@@ -26,7 +26,7 @@ export const words: Words = {
   attach: "파일 붙이기", send: "보내기",
   showMore: "더 보기",
   edit: "고치기", cancel: "취소",
-  alerts: "이 기기의 알림", alertsNow: (now) => ({ on: "켜짐", page: "Ovis가 열린 동안만", here: "앱 안에서 켜짐", off: "꺼짐" })[now], alertsOn: "알림을 켰어요.", alertsOff: "알림을 껐어요.", alertsBlocked: "이 브라우저가 Ovis의 알림을 막고 있어요.", alertsFailed: "알림을 켜지 못했어요.",
+  alerts: "이 기기의 알림", alertsNow: (now) => ({ on: "켜짐", page: "Ovis가 열린 동안만", here: "앱 안에서 켜짐", off: "꺼짐" })[now], alertsOn: "알림을 켰어요.", alertsOff: "알림을 껐어요.", alertsAgain: "한 번 더 누르면 앱 안의 알림도 꺼져요.", alertsBlocked: "이 브라우저가 Ovis의 알림을 막고 있어요.", alertsFailed: "알림을 켜지 못했어요.",
   files: "파일", changes: "바뀐 파일", opening: "여는 중…", notLoaded: "Ovis의 이 부분을 불러오지 못했어요.",
   what: { new: "새 파일", added: "추가됨", changed: "바뀜", renamed: "이름 바뀜", deleted: "지워짐", conflict: "충돌" },
   copyAll: "전체 복사",

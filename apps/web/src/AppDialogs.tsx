@@ -4,7 +4,6 @@ import { availableTarget, loadRecentTargets, rememberTarget, RECENT_KEY } from "
 import { usePhoneSheetBack } from "./lib/sheetHistory.ts";
 import { liveGroupKeys } from "./lib/namedAgentGroups.ts";
 import { ownWindowHere } from "./lib/account/addThisPc.ts";
-import { leadTo } from "./lib/newScreens.ts";
 import { noteBlock, noteBlockWord } from "./lib/diffLineNotes.ts";
 import { fileViewerKey, type useFilePanels } from "./lib/useFilePanels.ts";
 import { Droplet } from "./components/Droplet.tsx";
@@ -78,6 +77,7 @@ export interface AppDialogsProps {
   closeSettings: ReturnType<typeof useSettingsDialog>["closeSettings"];
   leaveSettings: ReturnType<typeof useSettingsDialog>["leaveSettings"];
   openGuide: ReturnType<typeof useSettingsDialog>["openGuide"];
+  leaveFor: ReturnType<typeof useSettingsDialog>["leaveFor"];
   onSettingsPage: ReturnType<typeof useSettingsDialog>["onSettingsPage"];
   newSessionOpen: ReturnType<typeof useNewSessionState>["newSessionOpen"];
   newPrefill: ReturnType<typeof useNewSessionState>["newPrefill"];
@@ -126,15 +126,14 @@ export function AppDialogs({
   newSessionMachineId, viewOnly, health, shownHealth, readLocalHealth, updates, selectedPaneId, terminalPeek,
   paletteOpen, paletteQuery, setPaletteOpen, setFilesOpen, viewing, openFromPopup, openFilePopup, closeFile, diffViewing, closeDiff,
   webPage, reportFileKind, showFileBeside, diffPaneObserving, settingsOpen, settingsLinkPage, settingsLinkSection,
-  settingsSection, closeSettings, leaveSettings, openGuide, onSettingsPage, newSessionOpen, newPrefill, setNewFields, newSessionPending, newTab, sessionHistory, worktreeFor, setWorktreeFor,
+  settingsSection, closeSettings, leaveSettings, openGuide, leaveFor, onSettingsPage, newSessionOpen, newPrefill, setNewFields, newSessionPending, newTab, sessionHistory, worktreeFor, setWorktreeFor,
   settingsSaveError, settingsSavePaused, settingsSaveRetrying, retrySettingsSave, fileEditable, load, afterTabCreate, enableNotifications, selectTarget, selectTargetRef, selectedPane,
   picturesByDefault, view, pickView, unsentFor, closeUnsent, recover, actions, sidebarMachines, closeNewSession, closeSessionHistory, recentResumes, rememberResume,
   sessionHistoryWorkspace, filesDialog, prOverviewOpen, onClosePrOverview, workspacePrDialog, onCloseWorkspacePr, onOpenGitUrl, onOpenNewWorkspace
 }: AppDialogsProps) {
   const t = useT();
   const openFromSettings = (machineId: string, paneId: string): void => {
-    // whoever came from the new screens has it there
-    if (leadTo(machineId, paneId)) return leaveSettings();
+    if (leaveFor(machineId, paneId)) return;
     closeSettings();
     selectTarget(machineId, paneId, "terminal");
     void load();

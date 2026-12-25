@@ -50,7 +50,7 @@
 @font-face { font-family: "Ovis Mono"; src: url("./fonts/JetBrainsMono-Regular.woff2") format("woff2"); font-display: swap; }
 
 /* how much larger than usual somebody wants the words of the app and of the chat (settings.ts), and how wide a chat may be: with its pane, between two ends */
-:root { --ui: 1; --chat: 1; --top: env(safe-area-inset-top, 0px); --chat-ui: var(--ui); --file: var(--chat); --file-ui: var(--ui); --chat-size: calc(.9375rem * var(--chat)); --chat-width: max(820px, min(60rem, 71.43%)); }
+:root { --ui: 1; --chat: 1; --top: env(safe-area-inset-top, 0px); --chat-ui: var(--ui); --file-scale: var(--chat); --file-ui: var(--ui); --chat-size: calc(.9375rem * var(--chat)); --chat-width: max(820px, min(60rem, 71.43%)); }
 @media (pointer: coarse), (max-width: 768px) { :root { --chat-size: calc(1rem * var(--chat)); } }
 [data-chat="narrow"] { --chat-width: 820px; }
 [data-chat="wide"] { --chat-width: 72rem; }
@@ -110,8 +110,8 @@ textarea::placeholder { transform: translateZ(0); }
 .scroller { overflow-anchor: none; }
 .scroller, .composer { font-family: var(--font-chat, --theme(--font-sans)); }
 .scroller, .composer, .card { --ui: var(--chat-ui); }
-.of-file { --ui: var(--file-ui); --chat-size: calc(.9375rem * var(--file)); }
-@media (pointer: coarse), (max-width: 768px) { .of-file { --chat-size: calc(1rem * var(--file)); } }
+.of-file { --ui: var(--file-ui); --chat: var(--file-scale); --chat-size: calc(.9375rem * var(--file-scale)); }
+@media (pointer: coarse), (max-width: 768px) { .of-file { --chat-size: calc(1rem * var(--file-scale)); } }
 /* what is far off the screen costs nothing until it comes near; its last height is remembered */
 /* a diagram that is measured in the page has words of this class */
 .row:not(tspan) { content-visibility: auto; contain-intrinsic-size: auto 7rem; }
