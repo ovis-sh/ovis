@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { type FileHandle, lstat, mkdir, open, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { type FileHandle, lstat, mkdir, open, readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, normalize, parse, relative, resolve, sep } from "node:path";
 import type { Folder } from "../protocol/v1.ts";
@@ -296,7 +296,11 @@ async function identity(path: string): Promise<string | null> {
     const { dev, ino } = await stat(path, { bigint: true });
     return `${dev}:${ino}`;
   } catch (error) {
-    if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return null;
+    const { code = "" } = error as NodeJS.ErrnoException;
+    if (["ENOENT", "ENOTDIR"].includes(code)) return null;
+    // Windows follows no link there that it does not trust, as the one an Ovis of the earlier name left: it is asked where that leads
+    const to = WINDOWS && code === "EUNKNOWN" ? await readlink(path).catch(() => null) : null;
+    if (to) return identity(resolve(dirname(path), to));
     throw error;
   }
 }
