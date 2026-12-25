@@ -45,7 +45,8 @@ public enum BridgeGate {
             guard fromShell else { return .drop }
             return Decision(pass: true, approve: call && method.map(directMethods.contains) == true, record: false)
         }
-        if plugins.contains("OvisWay") { return fromShell ? Decision(pass: true, approve: false, record: false) : .drop }
+        // by the name of its class too, by which Capacitor makes one of its own
+        if plugins.contains(where: { $0.contains("OvisWay") }) { return fromShell ? Decision(pass: true, approve: false, record: false) : .drop }
         if plugins.contains("OvisClipboard"), method == "read" || method == "readText" {
             return Decision(pass: call, approve: false, record: call)
         }

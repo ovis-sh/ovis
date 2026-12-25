@@ -15,51 +15,48 @@ public class OvisWayPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private static let door = try? NSRegularExpression(pattern: #"http://127\.0\.0\.1:(\d+)/"#)
-    private let tunnels: Tunnels
+    private let tunnels = Tunnels.shared
     private var pageObserver: NSObjectProtocol?
     private var last: Task<Void, Never>?
 
-    init(_ tunnels: Tunnels) {
-        self.tunnels = tunnels
-        super.init()
-    }
-
     public override func load() {
-        tunnels.changed = { [weak self] pc, state in
-            self?.tell(state) { self?.notifyListeners("changed", data: ["pc": pc, "state": state]) }
+        tunnels?.changed = { [weak self] pc, state in
+            self?.tell(pc, state) { self?.notifyListeners("changed", data: ["pc": pc, "state": state]) }
         }
-        // whatever the page before it held open
-        pageObserver = NotificationCenter.default.addObserver(forName: .ovisPageCommitted, object: nil, queue: nil) { [tunnels] _ in tunnels.left() }
+        // whatever the page before it held open, in the web view before this one or in this
+        tunnels?.left()
+        pageObserver = NotificationCenter.default.addObserver(forName: .ovisPageCommitted, object: nil, queue: nil) { [tunnels] _ in tunnels?.left() }
     }
 
     deinit {
         if let pageObserver { NotificationCenter.default.removeObserver(pageObserver) }
     }
 
-    /// Lets the page ask at the doors that `said` names, then tells it, one after the other. Not a page that came instead:
-    /// it may be a PC's own.
-    private func tell(_ said: String?, _ how: @escaping () -> Void) {
-        let ports = said.flatMap { said in
-            Self.door?.matches(in: said, range: NSRange(said.startIndex..., in: said)).compactMap { Range($0.range(at: 1), in: said).flatMap { Int(said[$0]) } }
-        } ?? []
+    /// Lets the page ask at the door to `pc` that `said` names, then tells it, one after the other. Not a page that came
+    /// instead: it may be a PC's own.
+    private func tell(_ pc: String, _ said: String?, _ how: @escaping () -> Void) {
+        let port = said.flatMap { said in
+            Self.door?.firstMatch(in: said, range: NSRange(said.startIndex..., in: said)).flatMap { Range($0.range(at: 1), in: said) }.flatMap { Int(said[$0]) }
+        }
         DispatchQueue.main.async {
             let before = self.last
             self.last = Task { @MainActor in
                 await before?.value
-                await OvisSsh.letIn(doors: ports, self.webView)
+                if let port { await OvisSsh.letIn(door: port, to: pc, self.webView) }
                 if Home.sameOrigin(self.webView?.url, PCStore.shellOrigin) { how() }
             }
         }
     }
 
     private func ask(_ call: CAPPluginCall, more: String = "") {
-        guard let shell = PCStore.shellOrigin, let scheme = shell.scheme, let host = shell.host else {
+        guard let tunnels, let shell = PCStore.shellOrigin, let scheme = shell.scheme, let host = shell.host else {
             call.reject("This build has no page of its own")
             return
         }
-        tunnels.ask(call.methodName, pc: call.getString("pc") ?? "", more: more, origin: "\(scheme)://\(host)") { [weak self] answer in
+        let pc = call.getString("pc") ?? ""
+        tunnels.ask(call.methodName, pc: pc, more: more, origin: "\(scheme)://\(host)") { [weak self] answer in
             switch answer {
-            case let .success(said): self?.tell(said) { call.resolve(["is": said.map { $0 as Any } ?? NSNull()]) }
+            case let .success(said): self?.tell(pc, said) { call.resolve(["is": said.map { $0 as Any } ?? NSNull()]) }
             case let .failure(error): call.reject(error.localizedDescription)
             }
         }

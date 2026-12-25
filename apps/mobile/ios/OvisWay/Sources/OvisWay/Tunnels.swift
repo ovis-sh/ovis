@@ -74,7 +74,9 @@ public final class Tunnels: NSObject, PhoneListenerProtocol {
     /// The phone is in another network. A VPN that comes up is none: what is below it stays the same.
     private func moved(_ path: NWPath) {
         let below = path.availableInterfaces.first { $0.type != .other }
-        let now = path.status == .satisfied ? "\(below?.name ?? "") \(path.gateways)" : "none", before = here
+        // an IPv6 one may come later than the network, and go in it
+        let gateways = path.gateways.filter { if case .hostPort(host: .ipv4, port: _) = $0 { return true } else { return false } }
+        let now = path.status == .satisfied ? "\(below?.name ?? "") \(gateways)" : "none", before = here
         here = now
         if let before, before != now, now != "none" { ways?.network() }
     }

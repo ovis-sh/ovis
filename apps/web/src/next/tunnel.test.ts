@@ -21,7 +21,7 @@ beforeEach(() => {
   door = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (request) => answer(request) });
   const target = new EventTarget(), listens = target.addEventListener.bind(target);
   page = Object.assign(target, { hidden: false, addEventListener: (...of: Parameters<typeof listens>) => { lookers++; listens(...of); } });
-  Object.assign(globalThis, { document: page, Capacitor: {
+  Object.assign(globalThis, { document: page, location: { origin: "https://app.ovis.sh" }, Capacitor: {
     isNativePlatform: () => true, PluginHeaders: [{ name: "OvisWay" }],
     addListener: (_: string, __: string, listener: typeof hears) => { hears = listener; },
     nativePromise: async (_: string, method: string, options: Record<string, string>) => {
@@ -33,7 +33,7 @@ beforeEach(() => {
     },
   } });
 });
-afterEach(async () => { await door.stop(true); for (const name of ["document", "Capacitor"]) Reflect.deleteProperty(globalThis, name); });
+afterEach(async () => { await door.stop(true); for (const name of ["document", "location", "Capacitor"]) Reflect.deleteProperty(globalThis, name); });
 
 async function until(is: () => boolean): Promise<void> {
   for (const end = Date.now() + 10_000; !is();) {
@@ -61,6 +61,14 @@ const open = (opens: Opens, over = new AbortController(), fatal: (error: unknown
 
 it("leaves a browser, and an app without it, as they are", () => {
   const { opens } = before();
+  // the app names it to the page of a PC too
+  globalThis.location = { origin: "https://desk.example" } as Location;
+  expect(withTunnel(opens)).toBe(opens);
+  onlyTunnels([saved]);
+  expect(calls).toEqual([]);
+  Object.assign(globalThis, { __ovisAppShell: { bundled: true, platform: "ios" } });
+  expect(withTunnel(opens)).not.toBe(opens);
+  Reflect.deleteProperty(globalThis, "__ovisAppShell");
   Reflect.deleteProperty(globalThis, "Capacitor");
   expect(withTunnel(opens)).toBe(opens);
 });
