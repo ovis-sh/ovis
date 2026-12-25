@@ -112,14 +112,14 @@ describe("the loopback Pages server", () => {
     const get = shellSite();
     const render = await get(`/s/${ID}/~render`);
     expect(render.status).toBe(200);
-    expect(await render.text()).toContain('"ovis-render"');
+    expect(await render.text()).toContain('type: "ovis-render-ready"');
     expect(render.headers.get("content-security-policy")).toBe(shellPolicies().render);
     // render.html at its own address never runs under the shell's policy either
     expect((await get("/render")).headers.get("content-security-policy")).toBe(shellPolicies().render);
   });
 
   it("answers a rewrite to an .html file as Pages does, with its 308 to the address without .html: the render host's old rule", async () => {
-    const ownBlock = `${RENDER_DOCUMENT}\n  ! Content-Security-Policy\n  Content-Security-Policy: ${shellPolicies().render}\n\n`;
+    const ownBlock = `${RENDER_DOCUMENT}\n  ! Content-Security-Policy\n  Content-Security-Policy: ${shellPolicies().render}\n  Connection-Allowlist: (response-origin)\n\n`;
     expect(shellHeaders()).toContain(ownBlock);
     const get = shellSite({
       _redirects: shellRedirects().replace(`${RENDER_PATH} ${RENDER_DOCUMENT} 200`, `${RENDER_PATH} /render.html 200`),

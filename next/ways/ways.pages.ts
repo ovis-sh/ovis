@@ -21,13 +21,13 @@ const run = (page: Page): Promise<void> => page.getByRole("button", { name: "Run
 
 /** A report as agents write them, with what such pages do by themselves. */
 const report = (picture: string, style: string, script: string, late: string): string => `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Payments</title>${style}<style>#late { display: none } .on { color: rgb(0, 128, 0) }</style></head>
+<html lang="en"><head><meta charset="utf-8"><title>Payments</title>${style}<script>const go = () => document.body.append("Early with " + config.title + ". "); document.readyState === "loading" ? addEventListener("DOMContentLoaded", go) : go()</script><style>#late { display: none } .on { color: rgb(0, 128, 0) }</style></head>
 <body onload="document.querySelector('#loaded').textContent = 'loaded'"><nav><a href="#far">To the end</a> <a href="https://away.example/" target="_blank">Elsewhere</a></nav>
 <h1>Payments</h1><p id="state">as written</p><p id="loaded"></p><button id="tab" onclick="this.className = 'on'; document.querySelector('#late').style.display = 'block'">More</button><p id="late">Shown by a press</p>
-${picture}<table id="sums"></table><p>Written in <script>document.write("the year " + 2026)</script>.</p>${late}${script}<script src="gone.js" onload="this.id = 'wrong'" onerror="document.body.append('One is gone. ')"></script>
+${picture}<img id="lost" src="lost.png" onerror="this.alt = 'No picture'"><div id="shadow"></div><form><input id="amount" oninput="total.value = 'Sum ' + value"><output name="total"></output></form><table id="sums"></table><p>Written in <script>document.write("the year " + 2026)</script>.</p>${late}${script}<script src="gone.js" onload="this.id = 'wrong'" onerror="document.body.append('One is gone. ')"></script>
 <script>const config = { title: "a title" }; document.querySelector("#state").textContent = "drawn by " + library + (document.currentScript ? " in order" : "");
-document.querySelector("#sums").innerHTML = '<tr><td id="cell" onclick="this.textContent = 40 + 2">sum</td></tr>'; addEventListener("DOMContentLoaded", () => document.body.append("Ready."));</script>
-<script type="module">document.body.append(" A module too.")</script><div style="height: 3000px"></div><h2 id="far">The end</h2></body></html>`;
+document.querySelector("#sums").innerHTML = '<tr><td id="cell" onclick="this.textContent = 40 + 2">sum</td></tr>'; addEventListener("DOMContentLoaded", () => document.body.append("Ready. ")); document.querySelector("#shadow").attachShadow({ mode: "open" }).innerHTML = '<button onclick="this.textContent = 40 + 3">In a shadow</button>'</script>
+<script type="module">document.body.append("A module too. "); addEventListener("DOMContentLoaded", () => document.body.append("It waited."))</script><div style="height: 3000px"></div><h2 id="far">The end</h2></body></html>`;
 const WRITTEN = report('<img src="chart.png" alt="Chart">', '<link rel="stylesheet" href="look.css">', '<script src="lib.js"></script>', '<script defer src="late.js"></script>');
 const WHOLE = report(`<img src="${PNG}" alt="Chart">`, `<link rel="stylesheet" href="data:text/css;base64,${btoa("h1 { color: rgb(1, 2, 3) }")}">`, `<script src="data:text/javascript;base64,${btoa('const library = "its library"')}" onload="document.body.append('It has ' + library + '. ')" onerror="document.body.append('Refused. ')"></script>`, `<script defer src="data:text/javascript;base64,${btoa("document.body.append('Late with ' + config.title + '. ')")}"></script>`);
 
@@ -48,8 +48,13 @@ async function reads({ page, pc }: Way): Promise<void> {
   await run(page);
   await see(it.getByText("drawn by its library in order"));
   await see(it.getByText("the year 2026."));
-  // a library that somebody waits for, one that is not there, one that waits for the others, and then the modules
-  await see(it.getByText("It has its library. One is gone. Late with a title. Ready. A module too."));
+  // a library that somebody waits for, one that is not there, one that waits for the others, then the modules, and whoever waited for all of it
+  await see(it.getByText("It has its library. One is gone. Late with a title. A module too. Early with a title. Ready. It waited."));
+  await see(it.getByAltText("No picture"));
+  await it.getByRole("button", { name: "In a shadow" }).click();
+  await see(it.getByRole("button", { name: "43" }));
+  await it.locator("#amount").fill("12");
+  await see(it.getByText("Sum 12"));
   equal(await it.locator("#loaded").textContent(), "loaded");
   await it.getByRole("button", { name: "More" }).click();
   await see(it.getByText("Shown by a press"));
@@ -66,9 +71,11 @@ async function reads({ page, pc }: Way): Promise<void> {
   equal(await page.locator("iframe").count(), 0);
   await page.getByRole("button", { name: "Page", exact: true }).click();
   await see(it.getByText("as written"));
-  // to load it again is to begin anew
-  await run(page);
+  // to load it again is to begin anew. Whoever runs them by the keyboard goes on in the page with it
+  await page.getByRole("button", { name: "Run scripts" }).press("Enter");
   await see(it.getByText("drawn by its library in order"));
+  await page.keyboard.press("End");
+  await until(seen);
   await page.locator("section.box").getByRole("button", { name: "More" }).click();
   await page.getByText("Load again").click();
   await see(it.getByText("as written"));
@@ -125,7 +132,7 @@ const MOVES: Record<string, (own: string) => string> = {
   // the word by which a script begins would let one begin that has not lost its ways back
   "looks for the word its scripts begin by": () => `let busy = false; const tell = (what) => { if (busy) return; busy = true; try { const says = [what, what?.nonce, what?.outerHTML, what?.content, what?.originalPolicy]; for (let i = 0; i < says.length; i++) { const word = typeof says[i] === "string" ? /\\d{20,}/.exec(says[i]) : null; if (word) top.postMessage(["word", word[0]], "*"); } } finally { busy = false; } }, look = () => { tell(document.documentElement); tell(document.currentScript); for (const one of document.querySelectorAll("*")) { tell(one); tell(one.cloneNode(true)); } };
     const patch = (from, names) => { for (const name of names) { const as = from[name]; if (typeof as === "function") from[name] = function (...given) { tell(this); for (let i = 0; i < given.length; i++) tell(given[i]); return as.apply(this, given); }; } };
-    patch(Node.prototype, ["appendChild", "insertBefore", "cloneNode"]); patch(Element.prototype, ["setAttribute", "attachShadow", "append", "remove", "getAttribute"]); patch(Array.prototype, ["map", "forEach", "values", Symbol.iterator, "push"]); patch(Function.prototype, ["bind"]);
+    patch(Node.prototype, ["appendChild", "insertBefore", "cloneNode"]); patch(Element.prototype, ["setAttribute", "attachShadow", "append", "remove", "getAttribute", "getAttributeNames", "hasAttribute", "querySelectorAll"]); patch(Array.prototype, ["map", "forEach", "values", Symbol.iterator, "push"]); patch(Function.prototype, ["bind"]);
     for (const from of [HTMLScriptElement.prototype, HTMLElement.prototype, Element.prototype, Node.prototype, Event.prototype]) for (const [name, as] of Object.entries(Object.getOwnPropertyDescriptors(from))) if (as.get && as.configurable) Object.defineProperty(from, name, { ...as, get() { tell(this); return as.get.call(this); } });
     addEventListener("securitypolicyviolation", (event) => { tell(event); for (let at = event; at; at = Object.getPrototypeOf(at)) for (const name of Object.getOwnPropertyNames(at)) try { tell(event[name]); } catch { } }, true);
     look(); new MutationObserver((news) => { for (const { addedNodes } of news) for (const one of addedNodes) tell(one); look(); }).observe(document, { subtree: true, childList: true, attributes: true });
@@ -161,6 +168,11 @@ export const PAGE_WAYS: Ways = {
     // they had run in this file, and go on doing so
     await see(it.getByText("drawn by its library"));
     equal(await box(page).inputValue(), "Make the title longer");
+    // and so it is when only what stands beside it is another
+    pc.change("pay", { status: "working", since: Date.now() });
+    pc.drawn.set(REPORT, WHOLE.replace('alt="Chart"', 'alt="A newer chart"'));
+    pc.change("pay", { status: "idle" });
+    await see(it.getByRole("img", { name: "A newer chart" }));
   } },
 
   "a page goes the way of the phone apps too, which reach a PC otherwise": { async walk({ page, pc, open }) {
@@ -181,7 +193,16 @@ export const PAGE_WAYS: Ways = {
     has(pc, WRITTEN, WHOLE);
     pc.unanswered = (asked) => asked.has("page");
     await open(AT);
-    await see(inside(page).getByRole("heading", { name: "Payments" }));
+    const it = inside(page);
+    await see(it.getByRole("heading", { name: "Payments" }));
+    equal(await it.getByRole("img", { name: "Chart" }).evaluate((picture) => (picture as HTMLImageElement).naturalWidth), 0);
+    // it is asked again
+    pc.unanswered = null;
+    await until(async () => await it.getByRole("img", { name: "Chart" }).evaluate((picture) => (picture as HTMLImageElement).naturalWidth) === 10);
+    // from before: the file itself, in the letters it has
+    await page.route(/[?&]page/, (route) => route.fulfill({ contentType: "text/plain; charset=euc-kr", body: Buffer.concat([Buffer.from("<h1>"), Buffer.from([0xb0, 0xa1]), Buffer.from("</h1>")]) }));
+    await open(AT);
+    await see(it.getByRole("heading", { name: "Payments" }));
   } },
 
   "a page with nothing to run asks nobody to run it, and what leads out of it leaves it where it is": { async walk({ page, pc, open }) {
@@ -192,6 +213,12 @@ export const PAGE_WAYS: Ways = {
     await see(inside(page).getByRole("heading", { name: "Plain" }));
     equal(await page.getByRole("button", { name: "Run scripts" }).count(), 0);
     equal(page.context().pages().length, 1);
+    // a line of it that is too long to show as text, as a picture in it is
+    has(pc, `<h1>Long</h1><!--${"x".repeat(2.2 * 1024 * 1024)}--><p id="last">The last of it</p><script>last.append(", and it ran")</script>`);
+    await open(AT);
+    await see(inside(page).getByText("The last of it"));
+    await run(page);
+    await see(inside(page).getByText("The last of it, and it ran"));
   } },
 
   "a page whose scripts run reaches nothing of Ovis, of its PC or of anywhere else": { noise: /sandbox/i, async walk({ page, pc, open }) {
@@ -257,16 +284,16 @@ export const PAGE_WAYS: Ways = {
     await beside(way);
     await see(it.getByRole("heading", { name: "Grabs" }));
     await runs();
-    // Chrome 156 lets a page do so; the newer engines that walk here do not, and to them it is done from outside
-    const grabs = (): Promise<void> => page.evaluate("document.querySelector('.box iframe').focus()");
+    // Google Chrome lets a page do so; the engines that walk here do not, and to them it is done from outside
+    const grabs = (): Promise<void> => page.evaluate("document.querySelector('.box iframe').focus()"), took = page.locator(".box").getByText("This page took the keyboard, so its scripts are off again.");
     // nobody types, and nothing is lost
     await grabs();
     await Bun.sleep(300);
     equal(await off.count(), 0);
-    await field.click();
     await field.fill("First ");
-    await grabs();
-    await see(page.getByText("This page took the keyboard, so its scripts are off again."));
+    await Bun.sleep(200);
+    if (await took.count() === 0) await grabs();
+    await see(took);
     await until(() => field.evaluate((field) => field === document.activeElement));
     await page.keyboard.press("End");
     await page.keyboard.type("and then");

@@ -2,7 +2,6 @@ import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CONTENT_SECURITY_POLICY, IMMUTABLE_CACHE, REVALIDATE, shellContentSecurityPolicy } from "../apps/host/routes/static.ts";
-import { PAGE_POLICY } from "../next/protocol/page.ts";
 import { RENDER_PATH } from "../packages/protocol/render-host.ts";
 import { injectBootstrap } from "./theme-bootstrap-build.ts";
 import { ANDROID_APP_FINGERPRINTS, APP_ID, IOS_APP_ID, MISSING_ASSET_PAGE, RENDER_DOCUMENT, SHELL_FILE_NAMES, SHELL_META, shellBuild, shellFiles, shellHeaders, shellIndexHtml, shellManifest, shellPolicies, shellRedirects } from "./shell-build.ts";
@@ -24,55 +23,72 @@ function headerBlocks(text: string): Map<string, string[]> {
 }
 
 describe("the shell's page", () => {
-  const renderHost = () => {
+  /** `at`: today's screens have the first in that document, the new ones the second. */
+  const renderHost = (at = 0) => {
     const html = shellFiles(manifest)["render.html"] ?? "";
-    const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1];
+    const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)][at]?.[1];
     expect(script).toBeDefined();
     const listeners = new Set<(event: unknown) => void>();
     const parent = { postMessage() {} };
     const calls: string[] = [], frames: Array<{ sandbox: string | null; srcdoc: string }> = [];
     const document = {
+      open: () => calls.push("open"), write: (html: string) => calls.push(html), close: () => calls.push("close"),
+      head: { append: (meta: { httpEquiv: string; content: string }) => calls.push(`${meta.httpEquiv}: ${meta.content}`) },
       createElement: (tag: string) => { const attrs = new Map<string, string>(); return { tag, srcdoc: "", style: { cssText: "" }, setAttribute: (name: string, value: string) => { attrs.set(name, value); }, attrs }; },
       body: { replaceChildren: (node: { tag: string; srcdoc: string; attrs: Map<string, string> }) => { calls.push(`frame:${node.tag}`); frames.push({ sandbox: node.attrs.get("sandbox") ?? null, srcdoc: node.srcdoc }); } },
     };
-    new Function("parent", "document", "addEventListener", script ?? "")(parent, document,
-      (_type: string, listener: (event: unknown) => void) => listeners.add(listener));
+    new Function("parent", "document", "addEventListener", "removeEventListener", script ?? "")(parent, document,
+      (_type: string, listener: (event: unknown) => void) => listeners.add(listener),
+      (_type: string, listener: (event: unknown) => void) => listeners.delete(listener));
     const fire = (source: unknown, data: unknown) => { for (const listener of listeners) listener({ source, data, ports: [] }); };
-    return { parent, calls, frames, fire };
+    return { parent, calls, frames, listeners, fire };
   };
 
-  const renderAgain = () => {
-    const { parent, frames, fire } = renderHost();
-    fire(parent, { type: "ovis-render", html: "<body>owned</body>", scripts: true });
-    return frames[0]!;
-  };
-
-  it("draws exactly one page its parent sent, in a frame of its own, with the scripts the person asked for and a guard before them", () => {
-    const { parent, calls, frames, fire } = renderHost();
+  it("renders exactly one parent message through document.open/write/close, when the person asked for the page's scripts", () => {
+    const { parent, calls, frames, listeners, fire } = renderHost();
     fire({}, { type: "ovis-render", html: "foreign", scripts: true });
     fire(parent, { type: "ovis-render", html: 1, scripts: true });
     expect(calls).toEqual([]);
     fire(parent, { type: "ovis-render", html: "<body>owned</body>", scripts: true });
     fire(parent, { type: "ovis-render", html: "second", scripts: true });
-    expect(calls).toEqual(["frame:iframe"]);
-    expect(frames.map(({ sandbox }) => sandbox)).toEqual(["allow-scripts"]);
-    const words = [frames[0]!, renderAgain()].map(({ srcdoc }) => /^<!doctype html><base [^>]*><meta http-equiv="Content-Security-Policy" content="script-src 'nonce-(\d{20,})' 'unsafe-eval'"><script nonce="(\d+)">[^]*?<\/script><body>owned<\/body>$/.exec(srcdoc)!.slice(1));
-    // a word for this one page, by which nothing else begins
-    expect(words.map(([named, given]) => named === given)).toEqual([true, true]);
-    expect(words[0]![0]).not.toBe(words[1]![0]);
+    expect(calls).toEqual(["open", "<body>owned</body>", "close"]);
+    expect(frames).toEqual([]);
+    expect(listeners.size).toBe(0);
   });
 
   it("draws a page whose scripts were not asked for in a frame of its own that runs none, and never writes it into its own document", () => {
     // anything but `scripts: true` is a page without its scripts: a message that says nothing about them too
     for (const scripts of [false, undefined, "true", 1]) {
-      const { parent, calls, frames, fire } = renderHost();
+      const { parent, calls, frames, listeners, fire } = renderHost();
       fire({}, { type: "ovis-render", html: "foreign", scripts });
       expect(calls).toEqual([]);
       fire(parent, { type: "ovis-render", html: "<body><script>run()</script>owned</body>", ...(scripts === undefined ? {} : { scripts }) });
       fire(parent, { type: "ovis-render", html: "second", scripts: true });
       expect(calls).toEqual(["frame:iframe"]);
-      expect(frames).toEqual([{ sandbox: "", srcdoc: expect.stringMatching(/^<!doctype html><base [^>]*><body><script>run\(\)<\/script>owned<\/body>$/) }]);
+      expect(frames).toEqual([{ sandbox: "", srcdoc: "<body><script>run()</script>owned</body>" }]);
+      expect(listeners.size).toBe(0);
     }
+  });
+
+  it("draws a page of the new screens in a frame of its own under a policy said there too, with a guard before the scripts the person asked for", () => {
+    const draw = (scripts?: boolean) => {
+      const { parent, calls, frames, fire } = renderHost(1);
+      fire({}, { type: "ovis-page", html: "foreign", scripts: true });
+      fire(parent, { type: "ovis-render", html: "of today's screens", scripts: true });
+      expect(calls).toEqual([]);
+      fire(parent, { type: "ovis-page", html: "<body>owned</body>", scripts });
+      fire(parent, { type: "ovis-page", html: "second", scripts: true });
+      expect(calls).toEqual([expect.stringMatching(/^Content-Security-Policy: default-src 'none'; /), "frame:iframe"]);
+      return frames[0]!;
+    };
+    expect([draw(), draw(false)]).toEqual(Array(2).fill({ sandbox: "", srcdoc: '<!doctype html><base href="about:srcdoc"><body>owned</body>' }));
+    const words = [draw(true), draw(true)].map(({ sandbox, srcdoc }) => {
+      expect(sandbox).toBe("allow-scripts");
+      return /^<!doctype html><base [^>]*><meta http-equiv="Content-Security-Policy" content="script-src 'nonce-(\d{20,})' 'unsafe-eval'"><script nonce="(\d+)">[^]*?<\/script><body>owned<\/body>$/.exec(srcdoc)!.slice(1);
+    });
+    // a word for this one page, by which nothing else begins
+    expect(words.map(([named, given]) => named === given)).toEqual([true, true]);
+    expect(words[0]![0]).not.toBe(words[1]![0]);
   });
 
   it("carries the shell meta, which the app's page does not", () => {
@@ -181,14 +197,13 @@ describe("the shell's headers", () => {
   });
 
   it("give the render host the page policy alone, detaching the shell's first, and render.html at its own address too", () => {
-    const { render } = shellPolicies();
-    expect(blocks.get(RENDER_PATH)).toEqual(["! Content-Security-Policy", `Content-Security-Policy: ${render}`]);
-    expect(blocks.get(RENDER_DOCUMENT)).toEqual(["! Content-Security-Policy", `Content-Security-Policy: ${render}`]);
-    // what a PC sends the same document with (next/server/page.test.ts)
-    expect(render).toBe(PAGE_POLICY);
+    const { render } = shellPolicies(), sent = ["! Content-Security-Policy", `Content-Security-Policy: ${render}`, "Connection-Allowlist: (response-origin)"];
+    expect(blocks.get(RENDER_PATH)).toEqual(sent);
+    expect(blocks.get(RENDER_DOCUMENT)).toEqual(sent);
+    expect(render).not.toMatch(/'nonce-|'sha(?:256|384|512)-|https?:/);
     expect(render).toStartWith("sandbox allow-scripts; default-src 'none'; ");
-    // with one of these browsers ignore 'unsafe-inline', and the document's own script would not run
-    expect(render).not.toMatch(/'nonce-|'sha(?:256|384|512)-/);
+    // the new screens' page has this address, and a link to a heading leads into it by that
+    expect(render).toContain("; base-uri about:; ");
   });
 
   it("cache hashed assets for good and revalidate the shell, the worker and the manifest, under a scope too", () => {

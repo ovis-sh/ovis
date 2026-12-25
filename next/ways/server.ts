@@ -2,7 +2,7 @@ import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
 import { panesIn } from "../protocol/shape.ts";
 import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
-import { PAGE_HOST, PAGE_POLICY } from "../protocol/page.ts";
+import { NO_CONNECTION, PAGE_HOST, PAGE_POLICY } from "../protocol/page.ts";
 import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Cuts, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, keyOf, Later, limitIn, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, type Piece, PinChange, type Question, type Receipt, type Runs, type Shape, type Tab, type Task, Told, type Work, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
@@ -402,8 +402,8 @@ export class ScriptedPc {
   }
 
   /** The document that a page is drawn in, as a PC sends it. */
-  pageHost(): Response { return new Response(PAGE_HOST, { headers: { "content-type": "text/html; charset=utf-8", ...this.bare ? {} : { "content-security-policy": PAGE_POLICY } } }); }
-  /** Somebody on the way took the policy from that document. */
+  pageHost(): Response { return new Response(PAGE_HOST, { headers: { "content-type": "text/html; charset=utf-8", ...this.bare ? {} : { "content-security-policy": PAGE_POLICY, [NO_CONNECTION[0]]: NO_CONNECTION[1] } } }); }
+  /** Somebody on the way took the headers from that document. */
   bare = false;
 
   async #file(request: Request, query: URLSearchParams): Promise<Response> {

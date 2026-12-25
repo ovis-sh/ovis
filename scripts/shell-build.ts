@@ -13,9 +13,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Plugin } from "vite";
-import { PAGE_HOST, PAGE_POLICY } from "../next/protocol/page.ts";
-import { RENDER_PATH } from "../packages/protocol/render-host.ts";
-import { accountServiceOrigin, DEFAULT_ACCOUNT_SERVICE, IMMUTABLE_CACHE, KEPT_PATH, KEPT_SET_COOKIE, REVALIDATE, shellContentSecurityPolicy } from "../packages/protocol/web-policy.ts";
+import { PAGE_DRAWS } from "../next/protocol/page.ts";
+import { RENDER_HOST_HTML, RENDER_PATH } from "../packages/protocol/render-host.ts";
+import { accountServiceOrigin, DEFAULT_ACCOUNT_SERVICE, IMMUTABLE_CACHE, KEPT_PATH, KEPT_SET_COOKIE, pagePolicy, REVALIDATE, shellContentSecurityPolicy } from "../packages/protocol/web-policy.ts";
 
 export const SHELL_MODE = "shell";
 export const SHELL_OUT_DIR = "dist-shell";
@@ -129,10 +129,11 @@ export function shellRedirects(next = false): string {
 /**
  * The shell's two policies, as every host of it sends them (Pages `_headers`, and the Android app
  * that carries the shell, which reads them back from the `_headers` of the copy it serves):
- * `page` on every path, `render` alone on a PC's render host.
+ * `page` on every path, `render` alone on a PC's render host. There a page of the new screens says itself
+ * that its links to a heading lead into it, which a base of `about:` is for.
  */
 export function shellPolicies(): { page: string; render: string } {
-  return { page: shellContentSecurityPolicy(), render: PAGE_POLICY };
+  return { page: shellContentSecurityPolicy(), render: pagePolicy(null).replace("base-uri 'none'", "base-uri about:") };
 }
 
 /**
@@ -149,8 +150,9 @@ export function shellHeaders(next = false): string {
     "/*",
     `  Content-Security-Policy: ${policies.page}`,
     "",
-    // and render.html at its own address the same, so it never runs under the shell's policy
-    ...[RENDER_PATH, RENDER_DOCUMENT].flatMap((path) => [path, "  ! Content-Security-Policy", `  Content-Security-Policy: ${policies.render}`, ""]),
+    // and render.html at its own address the same, so it never runs under the shell's policy. Chrome from 152 on asks no
+    // other host from there, also for what a policy says nothing about, as `<link rel=prerender>`
+    ...[RENDER_PATH, RENDER_DOCUMENT].flatMap((path) => [path, "  ! Content-Security-Policy", `  Content-Security-Policy: ${policies.render}`, "  Connection-Allowlist: (response-origin)", ""]),
     "/assets/*",
     `  Cache-Control: ${IMMUTABLE_CACHE}`,
     "",
@@ -190,7 +192,8 @@ export const SHELL_FILE_NAMES = {
 
 export function shellFiles(manifest: string, next = false): Record<string, string> {
   return {
-    "render.html": PAGE_HOST,
+    // one document for both: today's screens post `ovis-render` to it, the new ones `ovis-page`
+    "render.html": RENDER_HOST_HTML.replace("</body>", () => `<script>${PAGE_DRAWS}</script></body>`),
     "manifest.webmanifest": shellManifest(manifest),
     [MISSING_ASSET_PAGE]: "<!doctype html><title>Not found</title><p>Not found</p>\n",
     [KEPT_PATH.slice(1)]: "1\n",

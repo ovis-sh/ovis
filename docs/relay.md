@@ -838,14 +838,14 @@ scope, `/s/<server_id>/~/api/…`, which that PC's service worker answers
 - **Rendered HTML pages.** The app fetches the rendered page through the relay, at most 64 MiB, and
   posts it to a render host at `/s/<server_id>/~render` (`render.html` from
   [`scripts/shell-build.ts`](../scripts/shell-build.ts)), in a frame sandboxed with `allow-scripts`
-  alone. The host draws the page in a frame inside its own. Until you press **Run scripts** above the
-  page that inner frame allows no script (`sandbox=""`), so nothing in the page runs; after the press
-  the page is drawn in one that does. A tab beside a pane remembers the press for that file in this browser
-  until **Stop scripts** (`apps/web/src/lib/pageScripts.ts`). The host's document and its Content-Security-Policy are the ones a PC
-  has for the new screens ([`next/protocol/page.ts`](../next/protocol/page.ts)): the sandbox's opaque origin keeps the page
-  away from the app, its device keys and the relay connection, the policy lets it fetch nothing and
-  leave for no address, and a short script that runs before the page's own takes away what neither
-  covers, such as going back in the window's history.
+  alone. Until you press **Run scripts** above the page, the host draws it in a frame of its own
+  that allows no script (`sandbox=""`), so nothing in the page runs; after the press it writes the
+  page into its own document. A tab beside a pane remembers the press for that file in this browser
+  until **Stop scripts** (`apps/web/src/lib/pageScripts.ts`). The host's Content-Security-Policy is the PC's policy for rendered
+  pages (`pagePolicy(null)`), so the page's inline scripts run once you asked for them, while the
+  sandbox's opaque origin keeps it away from the app, its device keys and the relay connection.
+  The new screens have their pages drawn by a second script in that same document, always in a frame inside it and
+  under a policy of their own ([`next/protocol/page.ts`](../next/protocol/page.ts)).
   As on a direct connection, the PC puts the page's own pictures, scripts and media into it, up to
   8 MiB each and 32 MiB in all (for a page of up to 8 MiB); a larger video or sound gets no address
   through the relay (`EMBED_FILE_BYTES`, `EMBED_TOTAL_BYTES` and `EMBED_PAGE_BYTES` in [`apps/host/services/files/file-page.ts`](../apps/host/services/files/file-page.ts)), so it doesn't play.

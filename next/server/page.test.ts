@@ -92,7 +92,10 @@ it("answers a page as a text that runs nowhere by itself, only to Ovis, and not 
 
 it("hands out the document a page is drawn in under a policy that lets it ask nobody for anything", async () => {
   const answer = (await next.fetch(new Request("http://pc/v1/page")))!, policy = answer.headers.get("content-security-policy")!;
-  expect([await answer.text(), policy]).toEqual([PAGE_HOST, PAGE_POLICY]);
+  // Chrome opens a connection for a hint such as `<link rel=prerender>`, which no policy covers, unless it is told of none
+  expect([await answer.text(), policy, answer.headers.get("connection-allowlist")]).toEqual([PAGE_HOST, PAGE_POLICY, "()"]);
+  // and the document says it itself too, but for what only a header can say
+  expect(PAGE_HOST).toContain(JSON.stringify(policy.split("; ").slice(1, -1).join("; ")));
   expect(policy.split("; ")).toEqual(expect.arrayContaining(["sandbox allow-scripts", "default-src 'none'", "script-src 'unsafe-inline' 'unsafe-eval'", "worker-src 'none'", "form-action 'none'", "frame-ancestors 'self'"]));
   // Safari checks no import and no preload where it has the last of these
   expect(policy).not.toMatch(/connect-src|frame-src|child-src|https?:|'self'(?!$)|allow-(?!scripts)|strict-dynamic/);

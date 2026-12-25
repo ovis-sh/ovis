@@ -36,7 +36,8 @@ export async function whole(html: string, page: string, read: (path: string, mos
   const typeOf = (path: string): string => Bun.file(path).type.split(";")[0]!;
   const look = new HTMLRewriter();
   for (const [element, attribute, kind] of TAKES) look.on(`${element}[${attribute}]`, { element: (one) => {
-    const address = one.getAttribute(attribute)!, path = named.size < MOST_NAMED && !named.has(address) ? besideOf(page, address) : null;
+    // "a&b.png" is written so there
+    const address = one.getAttribute(attribute)!, path = named.size < MOST_NAMED && !named.has(address) ? besideOf(page, address.replaceAll("&amp;", "&")) : null;
     if (path !== null && kind.test(typeOf(path))) named.set(address, { path, type: typeOf(path) });
   } });
   look.transform(html);
