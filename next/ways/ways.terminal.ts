@@ -568,10 +568,10 @@ export const TERMINAL_WAYS: Ways = {
       pc.off = true;
       pc.cut();
       await page.keyboard.type(typed);
-      await page.clock.runFor(ms);
+      await page.clock.fastForward(ms);
       terminal.print(meanwhile);
       pc.off = false;
-      await until(async () => { await page.clock.runFor(1_000); return terminal.opened > opened; });
+      await until(async () => { await page.clock.fastForward(1_000); return terminal.opened > opened; });
     };
     pc.gone("question:q1");
     terminal.print("$ ");
