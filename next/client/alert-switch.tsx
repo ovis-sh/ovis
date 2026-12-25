@@ -1,27 +1,46 @@
-import { Bell, BellOff, BellRing } from "lucide-react";
-import { useSyncExternalStore } from "react";
-import { alertsNow as pushed, canAlert, TURNED, turnOff, turnOn } from "./alerts.ts";
-import { TOOL } from "./parts.tsx";
-import { alertsOff, setAlerts } from "./settings.ts";
+import { Bell, BellOff, BellRing, type LucideIcon } from "lucide-react";
+import { alertsOff, setAlerts } from "./alert-settings.ts";
+import { alertsNow as pushed, alertTrouble, canAlert, stayOn, TURNED, turnOff, turnOn } from "./alerts.ts";
+import type { Later } from "./later.ts";
+import type { News } from "./news.ts";
+import type { Pcs } from "./pcs.ts";
 import { SERVED } from "./way.ts";
 import { t } from "./words.ts";
 
+export type AlertState = "on" | "page" | "here" | "off";
 /** `here`: none reaches this device, but the open page tells of them all the same. */
-const stands = (): "on" | "page" | "here" | "off" => { const is = pushed(); return is === "off" && !alertsOff() ? "here" : is; };
+const stands = (): AlertState => { const is = pushed(); return is === "off" && !alertsOff() ? "here" : is; };
 /** How it is with the alerts of this device, and what is to be said of that for a moment. To turn them on may take longer than somebody stays on the screen they did it from. */
-let now = { is: stands(), said: "" }, silence: ReturnType<typeof setTimeout> | undefined;
+let now: { is: AlertState; said: string } = { is: stands(), said: "" }, silence: ReturnType<typeof setTimeout> | undefined, watching = false;
 const listeners = new Set<() => void>();
 const set = (change: Partial<typeof now>): void => { now = { ...now, ...change }; for (const listener of listeners) listener(); };
-const listen = (listener: () => void): (() => void) => { listeners.add(listener); return () => listeners.delete(listener); };
+export const listen = (listener: () => void): (() => void) => { listeners.add(listener); return () => listeners.delete(listener); };
+export const state = () => now;
 // another window turned them on or off, perhaps one of the old client
 for (const type of ["storage", TURNED]) window.addEventListener(type, () => set({ is: stands() }));
 
-async function turn(): Promise<void> {
+export const iconOf = (is: AlertState): LucideIcon => is === "off" ? BellOff : is === "on" ? BellRing : Bell;
+
+/** Keeps this device's push subscription up to date and shows open-page alerts where no push can bring them. */
+export function watch(all: Pcs, useNews: Later<News>): void {
+  if (watching) return;
+  watching = true;
+  const warn = (error: unknown): void => { console.warn(error); };
+  const look = (): void => { if (pushed() === "page") Promise.all([import("./alone.ts"), useNews.get()]).then(([{ begin }, news]) => { begin(news, all); }).catch(warn); };
+  for (const type of ["storage", TURNED]) window.addEventListener(type, look);
+  look();
+  // the bell is not to say that they come where the last one was refused
+  const ask = (): void => { if (SERVED && !document.hidden) alertTrouble().catch(warn); };
+  void stayOn().catch(warn).then(ask);
+  document.addEventListener("visibilitychange", ask);
+}
+
+export async function turn(asked?: Promise<NotificationPermission>): Promise<void> {
   const { is, said } = now, why = async (): Promise<string> => (await import("./no-alerts.ts")).whyNone();
   try {
     // pressed again while it is said why no more than those of the open page can be had
     if (is === "on" || is === "page" || is === "here" && said) { if (canAlert()) await turnOff(); else setAlerts(false); set({ said: t.alertsOff }); }
-    else if (canAlert() && await turnOn()) set({ said: t.alertsOn });
+    else if (canAlert() && await turnOn(asked)) set({ said: t.alertsOn });
     else {
       const words = canAlert() ? t.alertsBlocked : await why();
       // the open page needs nobody's leave
@@ -34,11 +53,3 @@ async function turn(): Promise<void> {
   // as long as it takes to read it
   silence = setTimeout(() => set({ said: "" }), 3_000 + now.said.length * 60);
 }
-
-export function useAlerts() {
-  const { is, said } = useSyncExternalStore(listen, () => now);
-  // an app that shows this page has its own, and nothing of them can be turned here
-  return { can: SERVED && !("Capacitor" in window), icon: is === "off" ? BellOff : is === "on" ? BellRing : Bell, is, turn: () => void turn(), said };
-}
-
-export const AlertButton = ({ can, icon: Icon, is, turn }: ReturnType<typeof useAlerts>) => can && <button type="button" className={TOOL} aria-label={t.alerts} title={`${t.alerts} · ${t.alertsNow(is)}`} aria-pressed={is === "page" || is === "here" ? "mixed" : is === "on"} onClick={turn}><Icon size={16} /></button>;

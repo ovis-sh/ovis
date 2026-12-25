@@ -4,7 +4,7 @@ import type { Pane } from "../protocol/v1.ts";
 import type { PcView } from "./pc.ts";
 import { isOn, pcOf } from "./pcs.ts";
 import { BUTTON, SMALL } from "./screens/rows.tsx";
-import { lastOpen } from "./settings.ts";
+import { saved } from "./settings.ts";
 import { fetch, isReached, SERVED, today } from "./way.ts";
 import { clock, language, t } from "./words.ts";
 
@@ -100,6 +100,12 @@ export function Connection({ pc }: { pc: PcView }) {
   const { connection, brief, seen } = pc, last = connection === "lost" && !brief && seen !== null && words.lastSeen(clock(seen)), said = [troubleOf(pc), last].filter(Boolean).join(" · ");
   return <div className="connection absolute inset-0 z-1 flex items-center bg-chrome pl-1.5 text-xs/tight text-notice not-has-[span]:hidden"><p role="status" className="min-w-0 flex-1">{said && <span className="line-clamp-2" title={said}>{said}</span>}</p>
     {!isOn(pc) && <Helps pc={pc} look={`${BUTTON} text-dim aria-disabled:opacity-50`} sign />}</div>;
+}
+
+/** The pane of the PC `id` that somebody had open last in the old client, on this device. */
+function lastOpen(id: string): string | undefined {
+  const kept = saved("ovis:last-viewed-pane");
+  return Array.isArray(kept) ? kept.find((entry): entry is [string, string] => Array.isArray(entry) && entry[0] === `pc:${id}:${id}` && typeof entry[1] === "string")?.[1] : undefined;
 }
 
 /** This device reaches it by itself, and what keeps it away is no matter of the others. */

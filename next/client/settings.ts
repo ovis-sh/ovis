@@ -17,27 +17,17 @@ export const fields = (kept: unknown): Record<string, unknown> => typeof kept ==
 export const all = fields(record);
 /** What the PC of this page says was chosen for all devices, and the event when that was taken over (taken.ts). */
 export const said: { byPc: Readonly<Record<string, unknown>> } = { byPc: {} }, TOOK = "ovis:took";
-const oneOf = <T extends string>(name: string, words: readonly T[]): T | null => words.find((word) => word === all[name]) ?? null;
+export const oneOf = <T extends string>(name: string, words: readonly T[]): T | null => words.find((word) => word === all[name]) ?? null;
 const sized = (name: string, least: number, most: number, chosen = all[name]): number | null => Number.isFinite(chosen) ? Math.min(most, Math.max(least, Math.round(chosen as number))) : null;
 /** What the sizes somebody chose are measured against: the old client's body text, which was smaller where it was "compact". */
 const small = all["density"] === "compact", body = small ? 13 : 14, ui = sized("uiFontSize", 9, 20) ?? body;
 /** One the browser cannot read would take the fonts behind it along. The old client has ours too, as it came and under its own name. */
 export const font = (name: unknown): string | null => typeof name === "string" && name !== "" && CSS.supports("font-family", name) ? name.replace(/(^|,)\s*(["']?)Pretendard Variable\2\s*(?=,|$)/gi, '$1"Ovis Sans"') : null;
-const heard = fields(saved("ovis:alert-filters"));
 const own = all["shortcutOverrides"];
 const ids = (key: string): readonly string[] => { const kept = saved(key); return Array.isArray(kept) ? kept.filter((id) => typeof id === "string") : []; };
 
 export const touch = matchMedia("(pointer: coarse)").matches, chat = sized("chatFontSize", 9, 24), file = sized("fileFontSize", 9, 24, saved("ovis:file-font-size"));
 const tight = small && !touch && !matchMedia("(max-width: 768px)").matches ? 14 / 15 : 1;
-
-/** What somebody wants to be told of: of what an agent asks, may do or stopped on, and of finished work, all of it or what took long; `workers`: also where another agent gave the work and hears of it. */
-export const alertsOf = {
-  question: all["alertInput"] !== false,
-  permission: (heard["permission"] ?? all["alertInput"]) !== false,
-  error: heard["error"] !== false,
-  workers: heard["workers"] === true,
-  done: oneOf("alertDone", ["off", "long", "always"]) ?? "long",
-};
 
 export const settings = {
   // the oldest records name a palette and no theme: Ovis was dark then
@@ -53,10 +43,6 @@ export const settings = {
   opensWith: oneOf("defaultView", ["chat", "terminal"]),
   /** The PCs by their ids, `local` the one the page came from: in the order somebody put them in, and those they do not want to see here. */
   pcOrder: ids(`ovis:pc-order${PAGE === null ? "" : `:${PAGE}`}`), hiddenPcs: ids("ovis:hidden-pcs"),
-  /** The PCs somebody wants to hear nothing of on this device, each by what it is by itself or, where that was not known, by its name. */
-  silentPcs: Array.isArray(heard["pcsOff"]) ? heard["pcsOff"].filter((pc): pc is string => typeof pc === "string") : [],
-  /** The same while the page is open; null where the alerts are off, which another window may have done. */
-  get alerts() { return alertsOff() ? null : alertsOf; },
   /** An open page sounds for the same, also while nobody looks at it. */
   sound: all["alertSound"] === true,
   /** The keys somebody chose for themselves, by the old client's names; null where they want none. */
@@ -76,18 +62,6 @@ export const settings = {
   chatWidth: oneOf("chatWidth", ["narrow", "wide", "full"]),
 };
 
-/** Whether somebody turned the alerts of this device off, in either client and in whichever window. */
-export const alertsOff = (): boolean => fields(saved("ovis:settings"))["alertsOn"] === false;
-
-/** For both clients. A record without its two themes is one from before there were any: it gets those it stood for, or a theme alone would change them. */
-export function change(news: Record<string, unknown>): void {
-  const kept = fields(saved("ovis:settings")), { theme } = settings, stood = "darkTheme" in kept || "lightTheme" in kept ? {} : { ...theme && { theme }, darkTheme: chosen("dark"), lightTheme: chosen("light") };
-  remember("ovis:settings", JSON.stringify({ ...stood, ...kept, ...news }));
-  // for this page too: now that there is a record, one without them would have others
-  Object.assign(all, stood);
-}
-export function setAlerts(on: boolean): void { if (on === alertsOff()) change({ alertsOn: on }); }
-
 const told = new Set<() => void>();
 /** Hears when other PCs are hidden than before, for as long as the page is open. */
 export const onHidden = (changed: () => void): void => { told.add(changed); };
@@ -101,17 +75,11 @@ export function hidePc(id: string, shown: readonly string[]): void {
   hidden(now);
 }
 
-/** The pane of the PC `id` that somebody had open last in the old client, on this device. */
-export function lastOpen(id: string): string | undefined {
-  const kept = saved("ovis:last-viewed-pane");
-  return Array.isArray(kept) ? kept.find((entry): entry is [string, string] => Array.isArray(entry) && entry[0] === `pc:${id}:${id}` && typeof entry[1] === "string")?.[1] : undefined;
-}
-
 /**
  * The theme somebody chose for light or for dark; one this client has no colours for is Codex. A record from before
  * there was one for each has its palette, and Amber where it names none.
  */
-function chosen(mode: "dark" | "light"): string {
+export function chosen(mode: "dark" | "light"): string {
   const own = mode === "dark" ? "Dark" : "Light", themes = saved("ovis:themes") as Record<string, unknown> | null;
   const name = themes?.[`${mode}Theme`] ?? all[`${mode}Theme`] ?? (all["theme"] === mode ? undefined : all[`palette${own}`]) ?? all["palette"] ?? (saved("ovis:settings") === null ? "codex" : "amber");
   return typeof name === "string" ? name : "codex";
