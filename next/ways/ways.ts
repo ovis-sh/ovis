@@ -2253,6 +2253,7 @@ export const WAYS: Ways = {
     pc.chats.get("pay")!.pop();
     await page.clock.install();
     await open();
+    await see(page.getByRole("log").getByText("브랜치를 올리겠습니다"));
     for (const [i, text] of ["Look into the refunds", "And into the invoices"].entries()) {
       await write(page, text);
       await until(() => pc.typed.length === i + 1);
