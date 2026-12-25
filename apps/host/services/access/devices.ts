@@ -526,6 +526,8 @@ export class DeviceStore {
   /** When the row `id` was added here (an account row: when it was confirmed), or undefined for none. */
   addedAt(id: string): string | undefined { return this.core.anyRow(id)?.created_at; }
 
+  labelOf(id: string): string | undefined { return this.core.anyRow(id)?.label; }
+
   /** When the row `id` was paired here, undefined for an imported row or one whose time this store does not trust. */
   pairedAt(id: string): string | undefined {
     const row = this.state.devices.find((device) => device.id === id);

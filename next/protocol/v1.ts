@@ -781,6 +781,16 @@ export const Notices = z.object({
 });
 export type Notices = z.infer<typeof Notices>;
 
+/**
+ * /v1/way: the way to this PC from any network, which only the app can go (next/connection). A PC that has none does not
+ * have this path. GET: where it is now, one address for each relay it stands on; each is a secret and good until the
+ * next answer, so the app asks again at every greeting. POST a WayKey, base64url of 32 bytes: from now on this device
+ * comes in with that key too, with the rights it has, and the one it had before is out.
+ */
+export const Way = z.object({ addresses: z.array(z.string()) });
+export type Way = z.infer<typeof Way>;
+export const WayKey = z.object({ key: z.string().check(z.regex(/^[\w-]{43}$/)) });
+
 // ── Alerts, of a device that does not show Ovis now ──────────────────────────────────────────────────────────────────
 
 /** What a device speaks, as `en`. One that is newer than its PC may speak what that has no words for: it hears English then. */
