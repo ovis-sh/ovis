@@ -10911,12 +10911,12 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       const w = window as unknown as { __clockOffset: number; __hidden: boolean };
       w.__hidden = true;
       document.dispatchEvent(new Event("visibilitychange"));
-      w.__clockOffset = 7 * 3_600_000;
+      w.__clockOffset = 15 * 60_000;
     });
     const whileHidden = pc.agentUpdatesAsked.length;
     await Bun.sleep(400);
     equal(pc.agentUpdatesAsked.length, whileHidden);
-    // once visible again, it asks and then checks again on the slow timer without leaving the window
+    // once visible again after 15 minutes (well under 6 hours), it asks right away
     pc.agentUpdates = [
       { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },
       { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0" },
@@ -10928,9 +10928,16 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       document.dispatchEvent(new Event("visibilitychange"));
     });
     await see(page.locator("main footer").getByRole("button", { name: "3 updates" }));
+    // staying visible, each beat of the slow timer asks again without waiting 6 hours (so a server 10-minute feed retry is picked up)
     const afterWake = pc.agentUpdatesAsked.length;
-    await page.evaluate(() => { (window as unknown as { __clockOffset: number }).__clockOffset = 14 * 3_600_000; });
+    pc.agentUpdates = [
+      { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },
+      { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0" },
+      { id: "agy", name: "Antigravity", installed: "1.6.3", latest: "1.6.4" },
+      { id: "opencode", name: "OpenCode", installed: "2.0.1", latest: "2.1.0" },
+    ];
     await until(() => pc.agentUpdatesAsked.length > afterWake);
+    await see(page.locator("main footer").getByRole("button", { name: "4 updates" }));
   } },
 
   "agent updates: on a 390 px phone, one row in the PCs window opens a sheet": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
