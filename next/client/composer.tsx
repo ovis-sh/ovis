@@ -1,4 +1,4 @@
-import { ArrowUp, ChevronsRight, File as FileIcon, Plus, Square, X } from "lucide-react";
+import { ArrowUp, ChevronsRight, File as FileIcon, LoaderCircle, Plus, Square, X } from "lucide-react";
 import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Commands, NamedFiles, type Pane, type Question, type Receipt } from "../protocol/v1.ts";
 import { nameOf } from "./box/files.ts";
@@ -224,23 +224,26 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
   /** Ends what the agent does now. It is worth nothing later, so without a connection it only says so. */
   const [stopped, setStopped] = useState<string | null>(null), stopping = stopped === t.stopping, turn = useRef(0);
   useEffect(() => { turn.current += 1; setStopped(null); }, [working]);
-  useEffect(() => { if (live) setStopped((now) => now === t.connection.lost ? null : now); }, [live]);
   const stop = async (): Promise<void> => {
     if (stopping) return;
     const of = turn.current;
+    setRefused(null);
     setStopped(t.stopping);
-    const request = uuid(), before = stops.get(draftKey);
-    stops.set(draftKey, request);
-    const receipt = await act(`${at}/stop`, { request }).catch(() => navigator.onLine ? { result: "unclear" as const } : null);
-    const back = receipt?.result === "delivered" && receipt.back;
+    const request = uuid(), before = stops.get(draftKey), answer = act(`${at}/stop`, { request }).catch(() => navigator.onLine ? { result: "unclear" as const } : null);
     // one that gave nothing back leaves the words of the one before in the box
-    if (back) composed(() => returned(back)); else if (stops.get(draftKey) === request) { if (before) stops.set(draftKey, before); else stops.delete(draftKey); }
+    stops.set(draftKey, answer.then((receipt) => receipt?.result === "delivered" && receipt.back ? request : before));
+    const receipt = await answer, back = receipt?.result === "delivered" && receipt.back;
+    if (back) composed(() => returned(back));
     // it may come when what was to end is over, and another has begun
-    if (turn.current === of) setStopped(!receipt ? t.connection.lost : receipt.result === "delivered" ? null : t.stopUnclear);
+    if (turn.current === of) setStopped(!receipt ? t.notStopped : receipt.result === "delivered" ? null : t.stopUnclear);
   };
 
-  /** Where it goes away with the focus on it, the box has it. */
-  const stopButton = useCallback((stop: HTMLElement | null) => () => { if (stop === document.activeElement && typing.matches) box.current?.focus({ preventScroll: true }); }, []);
+  /** Where it goes away under somebody's keys, the box has them. Enter pressed once more was meant for it, and sends nothing. */
+  const stopButton = useCallback((stop: HTMLElement | null) => () => {
+    if (!stop?.matches(":focus-visible")) return;
+    since.current = Date.now();
+    box.current?.focus({ preventScroll: true });
+  }, []);
 
   /** A double tap sends one of them once, also where another one has come under the finger. */
   const tapped = useRef(0);
@@ -357,11 +360,12 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
           <button type="button" {...use("composer_attach")} className="grid size-8.5 flex-none place-items-center rounded-full text-dim hover:bg-hover touch:size-11" aria-label={t.attach} disabled={asked !== undefined} onClick={() => picker.current!.click()}><Plus size={18} /></button>
           <input ref={picker} type="file" multiple hidden onChange={(event) => { attach(event.target.files ?? []); event.target.value = ""; }} />
           {/* in a narrow box what is said of the message comes before it */}
-          {going && pane.agent && <span className={!stopping && left > FEW_LEFT ? "contents" : "hidden @min-[28rem]:contents"}><going.Going address={address} pane={pane} seen={seen} live={live} /></span>}
-          <span className="min-w-0 truncate text-xs text-dim empty:sr-only" role="status">{stopping ? stopped : left > FEW_LEFT ? null : left > 0 ? t.signsLeft(left) : t.noneLeft(MOST)}</span>
-          {/* the way to stop comes where nothing stood, and nothing moves: what somebody writes need not go before the agent can be stopped */}
+          {going && pane.agent && <span className={left > FEW_LEFT ? "contents" : "hidden @min-[28rem]:contents"}><going.Going address={address} pane={pane} seen={seen} live={live} /></span>}
+          <span className="min-w-0 truncate text-xs text-dim empty:sr-only" role="status">{left > FEW_LEFT ? null : left > 0 ? t.signsLeft(left) : t.noneLeft(MOST)}</span>
+          <span className="sr-only text-xs text-dim @min-[28rem]:not-empty:not-sr-only" role="status">{stopping && stopped}</span>
+          {/* the way to stop has its place also while there is nothing to stop, so that nothing moves. What somebody writes need not go before the agent can be stopped */}
           <span className="flex min-w-0 flex-1 items-center justify-end gap-2">
-            {working && <button ref={stopButton} type="button" {...shows("composer_stop")} className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.stop} aria-disabled={stopping} onMouseDown={(event) => event.preventDefault()} onClick={() => void stop()}><i className="grid size-8 place-items-center rounded-full bg-pill text-strong group-hover:bg-hover group-aria-disabled:opacity-70"><Square size={14} fill="currentColor" /></i></button>}
+            {!working || !model.known ? <i className="size-8.5 flex-none touch:size-11" /> : <button ref={stopButton} type="button" {...shows("composer_stop")} className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.stop} aria-disabled={stopping} onMouseDown={(event) => event.preventDefault()} onClick={() => void stop()}><i className="grid size-8 place-items-center rounded-full bg-pill text-strong group-hover:bg-hover group-aria-disabled:opacity-70">{stopping ? <LoaderCircle size={16} className="animate-spin" /> : <Square size={14} fill="currentColor" />}</i></button>}
             <ModelPill control={model} pane={pane} />
           </span>
           {/* it is there with nothing to send too: a finger's second tap would else go to what stands next to it */}

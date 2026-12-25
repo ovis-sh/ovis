@@ -722,12 +722,10 @@ export const WAYS: Ways = {
     equal(await box(page).inputValue(), "The first one\nAnd this\nTheirs\nOr 한글");
     await see(page.locator("form").getByText("shot.png"));
     equal(await page.locator(".mine", { hasText: "The first one" }).count(), 0);
-    // a second one, that gives nothing back, leaves them theirs
-    pc.delayMs = 0;
+    // a second one, that gives nothing back, leaves them theirs, also for what is sent before that is known
+    pc.delayMs = 500;
     pc.change("pay", { status: "working" });
     await page.getByRole("button", { name: "Stop" }).tap();
-    await until(() => pc.typed.length === 4);
-    await gone(page.getByRole("button", { name: "Stop" }));
     await page.getByRole("button", { name: "Send", exact: true }).tap();
     await until(() => pc.typed.length === 6);
     deepEqual(pc.typed.slice(2), ["pay stops", "pay stops", "pay clears The first one And this\n/shop/.ovis/shot.png Theirs", "pay gets The first one\nAnd this\nTheirs\nOr 한글 /shop/.ovis/shot.png"]);
@@ -742,6 +740,7 @@ export const WAYS: Ways = {
     pc.loseNext = 1;
     pc.delayMs = 1_500;
     await page.getByRole("button", { name: "Stop" }).tap();
+    await write(page, "At once");
     await Bun.sleep(300);
     pc.off = true;
     await write(page, "Another one");
@@ -749,7 +748,7 @@ export const WAYS: Ways = {
     await Bun.sleep(300);
     pc.delayMs = 0;
     pc.off = false;
-    await see(page.locator(".mine", { hasText: "Another one" }).locator("q", { hasText: "Theirs" }));
+    for (const text of ["At once", "Another one"]) await see(page.locator(".mine", { hasText: text }).locator("q", { hasText: "Theirs" }));
     deepEqual(pc.typed, ["pay stops"]);
   } },
 
@@ -1019,13 +1018,6 @@ export const WAYS: Ways = {
     await hold("Enter");
     await until(() => pc.typed.length === 1);
     deepEqual(pc.typed, ["pay gets /clear"]);
-    // the way to stop goes away with the keyboard on it, which the box has then
-    const stop = page.getByRole("button", { name: "Stop" });
-    await stop.focus();
-    await page.keyboard.press("Enter");
-    await gone(stop);
-    await page.keyboard.type("ok");
-    equal(await box(page).inputValue(), "ok");
     // nor does the Escape that gives up a search go on in the terminal, which has the keyboard again after it
     const terminal = pc.terminal("retry"), types = (): Promise<void> => until(() => page.evaluate("document.activeElement?.matches('.terminal textarea') === true"));
     await open("/next/pane/retry/terminal");
@@ -1053,6 +1045,11 @@ export const WAYS: Ways = {
     for (let i = 0; i < 2; i++) await page.touchscreen.tap(x + 20, y + 20);
     await see(page.getByText("세 번."));
     deepEqual(pc.typed, []);
+    await box(page).fill("고마워");
+    for (let i = 0; i < 2; i++) await page.touchscreen.tap(x + 20, y + 20);
+    await until(() => pc.typed.length === 1);
+    await Bun.sleep(300);
+    deepEqual(pc.typed.splice(0), ["pay gets 고마워"]);
     await page.getByRole("button", { name: "continue" }).focus();
     await page.keyboard.down("Enter");
     await until(() => pc.typed.length === 1);
@@ -1128,13 +1125,33 @@ export const WAYS: Ways = {
     equal(await box(page).inputValue(), "wait");
   } },
 
+  "the way to stop goes away under the keyboard, and Enter pressed once more sends nothing": { size: { width: 720, height: 844 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    await open();
+    await box(page).fill("half a thought");
+    await page.keyboard.press("Tab");
+    const stop = page.getByRole("button", { name: "Stop" });
+    while (!await stop.evaluate((button) => button === document.activeElement)) await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await gone(stop);
+    await page.keyboard.press("Enter");
+    await Bun.sleep(300);
+    deepEqual(pc.typed, ["pay stops"]);
+    // what is typed next goes into the box
+    await page.keyboard.type(" more");
+    equal(await box(page).inputValue(), "half a thought more");
+  } },
+
   "an agent can be stopped while somebody writes, and nothing moves for that": { size: { width: 360, height: 740 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
+    pc.runs.set("pay", { model: { id: "claude-opus-5-6", name: "Opus 5.6" }, effort: "medium", context: { used: 42_000, window: 258_000 } });
     pc.change("pay", { status: "idle" });
     await open();
-    const stop = page.getByRole("button", { name: "Stop" }), all = [page.getByRole("button", { name: "Send", exact: true }), page.locator(".composer").getByRole("button", { name: /Opus/ }), page.locator(".composer form")];
+    const stop = page.getByRole("button", { name: "Stop" }), all = [page.getByRole("button", { name: "Send", exact: true }), page.locator(".composer").getByRole("button", { name: /Opus/ }), page.getByRole("button", { name: /^Context/ }), page.locator(".composer form")];
     const places = () => Promise.all(all.map((one) => one.boundingBox()));
-    await rest(all[1]!);
+    await rest(all[2]!);
+    ok(await page.getByText("medium", { exact: true }).evaluate((effort) => { const { bottom } = effort.getBoundingClientRect(); return bottom <= effort.parentElement!.getBoundingClientRect().bottom; }), "how hard it thinks has its place too");
     const before = await places();
     pc.change("pay", { status: "working" });
     await see(stop);
@@ -1149,15 +1166,21 @@ export const WAYS: Ways = {
     const trouble = page.getByText("It may still be working. Look at the terminal.");
     await see(trouble);
     const said = (await trouble.boundingBox())!;
-    ok(said.y + said.height <= before[2]!.y && await trouble.evaluate((words: HTMLElement) => words.scrollWidth <= words.clientWidth), "all of it above the box");
+    ok(said.y + said.height <= before[3]!.y && await trouble.evaluate((words: HTMLElement) => words.scrollWidth <= words.clientWidth), "all of it above the box");
     deepEqual(await places(), before);
+    // nor while it stops, which a screen reader hears. The keyboard stays away
+    pc.delayMs = 400;
+    await box(page).evaluate((field) => field.blur());
     await stop.tap();
+    await page.locator("[role=status]", { hasText: "Stopping…" }).waitFor({ state: "attached" });
+    deepEqual(await places(), before);
     await until(() => pc.typed.length === 2);
     await gone(stop);
     await gone(trouble);
     deepEqual(await places(), before);
     deepEqual(pc.typed, ["pay stops", "pay stops"]);
     equal(await box(page).inputValue(), "wait");
+    ok(await box(page).evaluate((field) => field !== document.activeElement), "nobody asked for the keyboard");
   } },
 
   "what is counted is said before anything is, where somebody can read it, and then only names are told": { async walk({ page, pc, open }) {
