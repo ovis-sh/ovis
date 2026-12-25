@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { version } from "../../package.json";
@@ -95,11 +95,18 @@ describe("the compiled server", () => {
     mkdirSync(join(home, "state-dir"), { recursive: true, mode: 0o700 });
     for (const file of [name, other]) writeFileSync(join(home, "state-dir", file), "#!/bin/sh\nexit 1\n", { mode: 0o600 });
     await serve(home, { OVIS_TUNNEL: "1" });
-    const deadline = Date.now() + 20_000;
-    while (!existsSync(join(home, "told"))) { if (Date.now() > deadline) throw new Error("the program was not started"); await Bun.sleep(20); }
+    const started = async (of: string): Promise<void> => { for (const deadline = Date.now() + 20_000; !existsSync(join(of, "told")); await Bun.sleep(20)) if (Date.now() > deadline) throw new Error("the program was not started"); };
+    await started(home);
     expect(JSON.parse(readFileSync(join(home, "told"), "utf8"))).toMatchObject({ relays: ["free"], keys: [] });
     expect(statSync(program).mode & 0o777).toBe(0o700);
     expect(unpacked(home)).toEqual([other, name].sort());
+    // a link that somebody left at its place, to a file that says the same as yet
+    const linked = mkdtempSync(join(root, "h-")), elsewhere = join(linked, "elsewhere");
+    writeFileSync(elsewhere, PROGRAM, { mode: 0o700 });
+    mkdirSync(join(linked, "state-dir"), { mode: 0o700 }); symlinkSync(elsewhere, join(linked, "state-dir", name));
+    await serve(linked, { OVIS_TUNNEL: "1" });
+    await started(linked);
+    expect([lstatSync(join(linked, "state-dir", name)).isFile(), readFileSync(elsewhere, "utf8")]).toEqual([true, PROGRAM]);
     // what a release is held to before it is signed
     expect([carriesTunnel(binary), carriesTunnel(probe)]).toEqual([true, false]);
   }, 60_000);

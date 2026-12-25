@@ -1,8 +1,9 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { accessSync, chmodSync, constants, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants, lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Brought, Tunnel } from "../../../next/server/tunnel.ts";
 import type { SocketData } from "../core/index.ts";
+import { privateStateRefusal } from "../platform/private-state.ts";
 import { RELAY_ORIGIN } from "../relay/clock.ts";
 import { LISTING_WAIT_MS, relayHeaders } from "../relay/session-policy.ts";
 import type { DeviceStore } from "../services/access/devices.ts";
@@ -31,11 +32,14 @@ function carried(stateDir: string): string | null {
   const packed = (Bun.embeddedFiles as readonly (Blob & { name: string })[]).find(({ name }) => name.startsWith("ovis-tunnel-"));
   if (!packed) return null;
   const program = Bun.gunzipSync(readFileSync(new URL(packed.name, import.meta.url))), file = join(stateDir, `ovis-tunnel-${createHash("sha256").update(program).digest("hex").slice(0, 16)}`), beside = `${file}.${process.pid}.tmp`;
-  if (!existsSync(file) || !readFileSync(file).equals(program)) {
-    try { writeFileSync(beside, program); chmodSync(beside, 0o700); renameSync(beside, file); }
+  // only a file of its own, as it was put there: not a link to one that may be another tomorrow, nor one that others may write to
+  const there = lstatSync(file, { throwIfNoEntry: false });
+  if (!there?.isFile() || there.uid !== process.geteuid?.() || (there.mode & 0o777) !== 0o700 || !readFileSync(file).equals(program)) {
+    // what an Ovis with this number left when it was killed. A new file then, never what a link points to
+    rmSync(beside, { force: true });
+    try { writeFileSync(beside, program, { flag: "wx", mode: 0o700 }); chmodSync(beside, 0o700); renameSync(beside, file); }
     catch (error) { rmSync(beside, { force: true }); throw error; }
   }
-  chmodSync(file, 0o700);
   // fails too where nothing may run from there
   accessSync(file, constants.X_OK);
   return file;
@@ -54,6 +58,9 @@ export function openTunnel(stateDir: string, devices: DeviceStore, context: Omit
   if (serveOnly) return off("OVIS_TAILSCALE_SERVE_ONLY=1 leaves no other way in");
   // whoever reads next-tunnel.json there can stand in for this PC, and Windows does not go by the mode of a file
   if (process.platform === "win32") return off("on Windows other people of this PC could read its secrets");
+  // nor may others write to the folder: they could put keys, or a program, of their own in place of these at any time
+  const unsafe = privateStateRefusal(join(stateDir, "next-tunnel.json"));
+  if (unsafe !== null) return off(unsafe);
   let command: string | null;
   try { command = env["OVIS_TUNNEL_BIN"] || carried(stateDir); }
   catch (error) { return off(`its program cannot be put into ${stateDir} and run there (${error instanceof Error ? error.message : String(error)}); OVIS_TUNNEL_BIN names one elsewhere`); }

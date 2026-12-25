@@ -2,7 +2,8 @@
 
 A phone that is paired with a PC reaches it from any network, with nothing to sign up for and nothing else to install.
 It is off unless `OVIS_TUNNEL=1` is set for a PC, and always on Windows: the file with the PC's secrets
-(`next-tunnel.json`) is kept from the other people of a PC by its mode alone, by which Windows does not go.
+(`next-tunnel.json`) is kept from the other people of a PC by its mode alone, by which Windows does not go. Ovis
+takes from others the right to write to its folder, where the program lies too, or leaves this way off and says why.
 
 - `tunnel/` is the line itself: listen, dial, who is it. [Tailcat](https://github.com/tailscale/tailcat) makes it, and no
   other folder knows that. What goes through is encrypted from end to end. A relay brings both ends together and carries
