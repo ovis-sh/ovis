@@ -75,6 +75,7 @@ export function plainly(markdown: string): string {
     if (mark && !mark[2]!.includes("`")) { fence = mark[1]!; return []; }
     const chart = chartOf(line);
     if (chart) return [chart.title ?? chart.name];
-    return [line.replace(/!?\[([^[\]]*)\]\((?:https?:\/\/|mailto:)[^)\s]{0,2000}\)/gi, "$1").replace(/(\*\*|__|~~|`)(?=\S)(.*?)\1/g, (all: string, mark: string, words: string, at: number, line: string) => mark === "__" && isLined(line.slice(0, at), line.slice(at)) ? all : words).replace(/^(?:#{1,6}[ \t]+|>[ \t]?)/, "")];
+    // the links last: what stands behind one is no part of a path in it
+    return [line.replace(/(\*\*|__|~~|`)(?=\S)(.*?)\1/g, (all: string, mark: string, words: string, at: number, line: string) => mark === "__" && isLined(line.slice(0, at), line.slice(at)) ? all : words).replace(/!?\[([^[\]]*)\]\((?:https?:\/\/|mailto:)[^)\s]{0,2000}\)/gi, "$1").replace(/^(?:#{1,6}[ \t]+|>[ \t]?)/, "")];
   }).join("\n");
 }

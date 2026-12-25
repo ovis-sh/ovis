@@ -4307,7 +4307,7 @@ export const WAYS: Ways = {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
     const long = Array.from({ length: 30 }, (_, i) => `${i + 1}. order ${i + 1}`).join("\n");
-    pc.another("pay", talk({ type: "user", text: long }, { type: "text", text: "I look first.", update: true }, { type: "tool", name: "Bash", summary: "bun test", ok: false }, { type: "text", text: "**Two** orders, __all__ of src/__tests__/a.ts\n\n```sh\n# __init__\n```" }, { type: "user", text: "1. yes\n3. no" }));
+    pc.another("pay", talk({ type: "user", text: long }, { type: "text", text: "I look first.", update: true }, { type: "tool", name: "Bash", summary: "bun test", ok: false }, { type: "text", text: "**Two** orders, __all__ of src/__tests__/a.ts, [docs/](https://example.com/a)__now__\n\n```sh\n# __init__\n```" }, { type: "user", text: "1. yes\n3. no" }));
     await page.addInitScript("Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { globalThis.taken = text; } } })");
     await open();
     await page.getByRole("button", { name: "Worked 3m · 1 command · 1 failed" }).tap();
@@ -4317,9 +4317,9 @@ export const WAYS: Ways = {
     await page.getByText("I look first.").tap();
     await until(async () => await shown(1) === "1" && await shown(2) === "0");
     await page.getByRole("button", { name: "Copy as markdown" }).click();
-    await until(async () => await taken() === "**Two** orders, __all__ of src/__tests__/a.ts\n\n```sh\n# __init__\n```");
+    await until(async () => await taken() === "**Two** orders, __all__ of src/__tests__/a.ts, [docs/](https://example.com/a)__now__\n\n```sh\n# __init__\n```");
     await page.getByRole("button", { name: "Copy as plain text" }).click();
-    await until(async () => await taken() === "Two orders, all of src/__tests__/a.ts\n\n# __init__");
+    await until(async () => await taken() === "Two orders, all of src/__tests__/a.ts, docs/now\n\n# __init__");
     equal(await page.locator(".me li[value='3']").last().textContent(), "no");
     // a long message of one's own is folded, and copied whole
     await show(page.getByRole("button", { name: "Show full message" }));

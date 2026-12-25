@@ -101,7 +101,7 @@ function sinceOf({ deleted, before, all, took, put, each }: Json): string | null
 }
 /** All that stood in a file before the edits of a turn, and since; null where their records do not tell it. */
 function wholeOf(edits: readonly Json[]): [was: string, is: string] | null {
-  const [{ added, before }] = edits as [Json], was: unknown = added ? "" : before, is = sinceOf(edits.at(-1)!);
+  const [{ added, deleted, before, all }] = edits as [Json], was: unknown = added ? "" : deleted ? all : before, is = sinceOf(edits.at(-1)!);
   return typeof was === "string" && is !== null ? [was, is] : null;
 }
 

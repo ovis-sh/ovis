@@ -168,6 +168,12 @@ it("tells no file that a turn left as it found it, and one of which nobody knows
   expect(await linesOf(swap("\ta\n", "\ta", "  a", false, "-  a", "+  a"))).toEqual(one);
   expect(await linesOf(swap("\ta\n", "\ta", "b", false, "-  a", "+b"), swap("b\n", "b", "  a", false, "-b", "+  a"))).toEqual(one);
   expect(await linesOf(write("a\n", "b\n", "-a", "+b"), write("b\n", "a", "-b", "+a"))).toEqual(one);
+  // of a file that is made anew what stood in it when it went tells the same
+  const anew = async (content: string): Promise<unknown> => {
+    writeFileSync(file, [...["delete", "add"].map((type, i) => codex({ type: "item_completed", item: { type: "FileChange", id: `${i}`, status: "completed", changes: { "/shop/a.ts": { type, content: i ? content : "a\n" } } } })), codex({ type: "task_complete" })].map((line) => `${JSON.stringify({ timestamp: "2026-12-24T10:00:00Z", ...line })}\n`).join(""));
+    return (await agentOf("codex")!.records!.read(file, { files: true }))!.entries.flatMap((entry) => entry.type === "files" ? entry.lines : []);
+  };
+  expect([await anew("a\n"), await anew("a")]).toEqual([[], one]);
   // what it says that it took does not stand there: only the patch tells what it did
   expect(await linesOf(swap("“a”\n", '"a"', '"b"', false, "-“a”", "+“b”"))).toEqual(one);
 });
