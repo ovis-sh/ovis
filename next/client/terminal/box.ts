@@ -55,6 +55,8 @@ export interface Opened {
   keeps: boolean;
   pc: string;
   pane: string;
+  /** What its runtime runs as: it gives the ids of its panes out again when it is started anew (run.ts). */
+  run: string | undefined;
   agent: () => string | null;
   /** Nothing is above what its agent shows (`Pane.whole`). */
   whole: () => boolean;
@@ -112,6 +114,10 @@ let here = false;
 const fonts = (): Promise<void> => Promise.all([addKorean(), ...["400", "700"].map((weight) => document.fonts.load(`${weight} 16px "Ovis Mono"`))]).then(() => { here = true; }, () => {});
 /** A slow line must not hold the terminal back for long: one that is there before them is measured again. */
 export const fontsReady = (): Promise<unknown> => Promise.race([fonts(), new Promise((done) => setTimeout(done, 1_500))]);
+
+/** What each terminal showed when somebody left it last: who comes back sees that until the PC has said what it shows now. */
+const left = new Map<string, { grid: Grid; whose: "yours" | "theirs" | null; bytes: Uint8Array }>();
+const LEFT_MOST = 20, leftAs = ({ url, run }: Opened): string => `${url} ${run}`;
 
 /** One terminal on the page: the engine that draws it, its connection, the fingers on it, and how it fits the room there is. */
 export class TerminalBox {
@@ -245,6 +251,8 @@ export class TerminalBox {
       twice: settings.tapsPaste ? () => this.pastes() : null,
     });
     else if (shares) this.#shares();
+    const before = left.get(leftAs(opened));
+    if (before) void this.#screen(before.grid, before.whose, before.bytes);
   }
 
   #marksItself = (): boolean => MARK_THEMSELVES.has(this.opened.agent() ?? "");
@@ -266,12 +274,20 @@ export class TerminalBox {
     clearTimeout(this.#moved);
     cancelAnimationFrame(this.#frame);
     this.#finder.close();
+    this.#leave();
     this.#long?.close();
     this.#place?.close();
     const { sent } = this.view;
     this.view.dispose();
     await sent();
     return this.line.close();
+  }
+
+  #leave(): void {
+    const place = leftAs(this.opened), screen = this.#shown.ready ? this.view.screen() : null;
+    left.delete(place);
+    if (screen) left.set(place, { grid: { columns: screen.columns, rows: screen.rows }, whose: this.#mine ? "yours" : this.#shown.theirs ? "theirs" : null, bytes: screen.bytes });
+    if (left.size > LEFT_MOST) left.delete(left.keys().next().value!);
   }
 
   // ── What the person does ──

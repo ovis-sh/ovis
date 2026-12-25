@@ -179,6 +179,23 @@ export const TERMINAL_WAYS: Ways = {
     await gone(face(page));
   } },
 
+  "a terminal one comes back to shows what it showed, until the PC says what it shows now": { async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay");
+    terminal.print("$ here it is");
+    await open(TERMINAL);
+    await shows(page, "$ here it is");
+    await tap(page.getByRole("link", { name: "Chat" }));
+    await gone(face(page));
+    terminal.print("\r\n$ and more");
+    // the PC is there, and nothing of what it says comes
+    terminal.misses = true;
+    await tap(page.getByRole("link", { name: "Terminal" }));
+    await shows(page, "$ here it is");
+    terminal.misses = false;
+    terminal.cut();
+    await shows(page, "$ and more");
+  } },
+
   "who had the terminal open beside the chat has the chat and the other boxes": { size: { width: 1400, height: 800 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await page.addInitScript(() => { localStorage.setItem("ovis:next-boxes", JSON.stringify([["|checkout", [{ id: 1, pane: "", at: "face", was: [] }, { id: 2, pane: "pay", at: "changes", was: [] }]]])); });
@@ -2129,10 +2146,8 @@ export const TERMINAL_WAYS: Ways = {
       { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
     pc.terminal("export").print("a harbour\r\n$ ");
     await open("/next/pane/pay/chat");
-    for (const [at, name] of ["내보내기 버튼", "결제 중복 막기"].entries()) {
-      await page.getByRole("region", { name, exact: true }).getByRole("link", { name: "Terminal", exact: true }).click();
-      await until(async () => await page.locator("section.terminal").count() === at + 1);
-    }
+    await page.getByRole("region", { name: "결제 중복 막기", exact: true }).getByRole("link", { name: "Switch to the terminal" }).click();
+    await until(async () => await page.locator("section.terminal").count() === 2);
     const first = page.locator("section.terminal", { hasText: "row 199" });
     await see(first);
     const word = await drawnAt(page, "harbour"), screen = (await first.locator(".xterm-screen").boundingBox())!, x = screen.x + 4.2 * screen.width / 60, asked = pc.reached.length;

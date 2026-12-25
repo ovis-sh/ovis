@@ -173,8 +173,6 @@ export class ChatReader {
       const from = { conversation: now.conversation, before }, page = await this.#ask(from).catch(() => this.#ask(from));
       // the pane went on to another conversation meanwhile
       if (page.fresh) { this.#show(this.#anew(page)); return this.#keep(); }
-      // it would be asked for without end
-      if (page.before === before) throw new Error("The page before it is the same one");
       // it was read for a part that somebody has left since
       if (this.#view!.apart === now.apart) this.#show(met(into(this.#view!, page)));
     });

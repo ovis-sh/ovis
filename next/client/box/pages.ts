@@ -2,8 +2,7 @@
 const LOOPBACK = /^(?:localhost|.+\.localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1?\])$/i;
 type App = Pick<Location, "protocol" | "hostname" | "origin">;
 
-// every word of code in a chat is asked about, and what a browser throws takes long
-const read = (text: string): URL | null => { try { return text.includes(":") ? new URL(text) : null; } catch { return null; } };
+const read = (text: string): URL | null => { try { return new URL(text); } catch { return null; } };
 
 /** Whether `href` is a page that a program on the PC of the text serves, and so nothing to be opened on this device as it stands. */
 export function isLocalPage(href: string): boolean {

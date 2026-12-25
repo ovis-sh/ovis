@@ -382,6 +382,11 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
       });
     }),
     write: (bytes: Uint8Array): Promise<void> => new Promise((done) => term.write(bytes, done)),
+    /** the screen it has now, without its old lines and its pictures, for another one to show; null with none */
+    screen: (): Omit<Screen, "history"> | null => {
+      const printed = term.printed();
+      return printed ? { columns: term.cols, rows: term.rows, bytes: new TextEncoder().encode(printed) } : null;
+    },
     /** the grid shown now */
     get columns() { return term.cols; },
     get rows() { return term.rows; },
