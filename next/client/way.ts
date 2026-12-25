@@ -36,6 +36,8 @@ export interface Way {
   pcs?: { list: () => readonly Reached[]; follow: (changed: () => void) => void };
   /** Where the browser finds a file of a PC, for a picture, a player or a frame, until `signal`. Without it, at its `url`. */
   address?: (url: string, signal: AbortSignal) => Promise<string>;
+  /** The address of the document in which an HTML file is drawn as a page (next/protocol/page.ts), by whoever hands out this client. */
+  readonly drawsIn: string;
   /** Puts a file among the downloads of this device and tells what became of it: `again`, where another press hands it on, null where the device shows that itself. Without it a link to its `url` does. */
   download?: (url: string) => Promise<"saved" | "again" | "too_large" | "update" | "failed" | null>;
   /** Is told what the PCs show, whenever that is something else: alerts of them that stand on this device may be over. */
@@ -84,6 +86,7 @@ const browsers: Way = {
   openAlone: (url) => { window.open(url, "_blank", "noopener"); },
   // with the workspace of the pane, today's Ovis has somewhere to go if the pane is closed; without it, it shows nothing
   today: (pc = "", pane, view = "") => pc === "" && pane === undefined ? FIRST_HERE ? `/?${TODAY}=1` : "/" : `/?${new URLSearchParams({ machine: decodeURIComponent(pc.slice("/pc/".length)) || "local", ...pane === undefined ? { sidebar: "shown" } : { ws: pane.split(":")[0]!, pane, view }, ...stay })}`,
+  drawsIn: "/v1/page",
 };
 
 const way = typeof handed === "function" ? handed(browsers) : app ?? browsers;
@@ -107,6 +110,7 @@ export function unlock(): void {
   } catch { /* then it is asked for each time */ }
   visit();
 }
+export const { drawsIn } = way;
 /** Somebody wants today's screens on this device from now on, and this one of them first. */
 export const leaveFor = (href: string): void => { remember(SCREENS, "today"); location.assign(href); };
 /** Every request of the client, whichever way it goes: what all of them say belongs here. */

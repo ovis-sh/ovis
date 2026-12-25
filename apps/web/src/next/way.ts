@@ -70,6 +70,7 @@ export function nextWay(shown: Shown, load: Promise<PhonePcs>): Way {
     ...inNativeApp() ? { app: currentSurface() } : {},
     served: false,
     page: shown.page,
+    drawsIn: `/s/${shown.page}/~render`,
     pcs: shown,
     today: (address, pane, view) => todays(shown.page, address, pane, view, "today"),
   };
