@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Broken } from "../broken.tsx";
-import { Card } from "../card.tsx";
 import { type Back, Composer } from "../composer.tsx";
 import type { Pane } from "../../protocol/v1.ts";
 import type { Draft } from "../drafts.ts";
@@ -16,6 +15,7 @@ import { use, viewed } from "../used.ts";
 import { t } from "./words.ts";
 import { look } from "../writing.ts";
 import { Aloud } from "./aloud.ts";
+import { answerOf, Card, cardOf } from "./card.tsx";
 import { ChatBox, type Shown } from "./chat.tsx";
 import { type Acts, RowView } from "./entries.tsx";
 import { Reaches } from "./reaches.tsx";
@@ -66,7 +66,11 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
     terminal,
     forget: ({ request }) => outbox.forget(request),
     recorded: (sent, entry) => outbox.recorded(sent, entry),
-    again: pc.watch ? null : ({ request, what, draft }) => { outbox.forget(request); void send(what.kind === "message" ? { ...what, ...reader.view() && reader.end(), over: draft ?? what.over } : what); },
+    again: pc.watch ? null : ({ request, what, draft }) => {
+      outbox.forget(request);
+      // an answer goes with what it answers: by now the agent may think of something else
+      void send(what.kind === "message" ? { ...what, ...reader.view() && reader.end(), over: draft ?? what.over } : { kind: "message", text: `${[what.question.prose && what.question.about, what.question.text].filter(Boolean).join("\n").replace(/^/gm, "> ")}\n\n${answerOf(what)}`, files: [], ...reader.end() });
+    },
     edit: ({ request, what }) => { outbox.forget(request); if (what.kind === "message") drafts.add(draftKey, { text: what.text, files: what.files.map(({ file }) => file) }); },
   }), [terminal, outbox, send, drafts, reader, draftKey, pc.watch]);
   // a view that a command opened is only in the terminal: it leads there, but nobody who has gone on to something else
@@ -100,7 +104,7 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
       <Aloud reader={reader} address={address} pane={pane} question={question} sent={sent} here={front} live={connected} />
       {/* one can still answer and write, and sees what did not go */}
       <Held of={conversation} instead={(again, error) => <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-safe-4 pb-2"><Broken again={again} error={error} />{rowsOf([], sent.filter((one) => isOpen(one) || isTrouble(one)), { resting: false, thinking: false }).map((row) => <RowView key={row.id} row={row} reader={reader} act={act} />)}</div>}><ChatBox ref={chat} reader={reader} pc={pc} pane={now} sent={sent} carded={question?.id} act={act} drafts={pc.watch || !pane.agent ? null : drafts} draftKey={draftKey} front={front} offer={offer} /></Held>
-      {question && <Card key={question.id} question={question} behind={behind} sent={answered} answer={answer} watch={pc.watch} terminal={terminal} />}
+      {question && <Card key={question.id} question={question} behind={behind} sent={answered} drafts={drafts} place={cardOf(draftKey)} answer={answer} watch={pc.watch} terminal={terminal} />}
       {pane.page && pane.agent && opened && <opened.Opened key={pane.page.at} pc={pc} pane={pane.id} page={pane.page} />}
       {pc.watch && <p className="flex-none px-safe-4 pt-1 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] text-center text-sm text-dim">{t.onlyWatches}</p>}
       {/* a dialog that only the terminal can answer leaves nothing to write */}

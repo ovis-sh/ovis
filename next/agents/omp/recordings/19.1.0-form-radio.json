@@ -2,6 +2,7 @@
  "question": {
   "text": "Where should sessions persist?",
   "about": "Sessions live in memory and are lost on restart.\n\nQ1 · Session store",
+  "prose": true,
   "many": false,
   "write": true,
   "options": [

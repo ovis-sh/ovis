@@ -4,6 +4,7 @@ import { type FileHandle, open, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import type { Entry, Runs, Step, Task } from "../protocol/v1.ts";
 import type { About, Picture, Records, Stretch } from "./agent.ts";
+import { linesOf } from "./lines.ts";
 import { shownOf, summaryOf } from "./summary.ts";
 import { beginsTurn, begunIn, Work } from "./work.ts";
 
@@ -17,8 +18,9 @@ export type Told =
   // `same`: the id of a note that several lines tell, each time the whole of it as known by then: it is one entry
   | Without<Exclude<Entry, Tool | { type: "files" }>, "id" | "pictures"> & { during?: true; call?: string; same?: string; pictures?: Picture[] }
   /**
-   * `edits`: the files it changes if it goes well: the path of each, or `{ added: path }` or `{ deleted: path }` where that
-   * is told. Only whole paths among them count, as nobody knows the folder of the others. `apart`: nobody
+   * `edits`: the files it changes if it goes well: the path of each, or `{ added: path }`, `{ deleted: path }` or
+   * `{ changed: path }` where that is told, with what became of its lines as linesOf takes it. Only whole paths among
+   * them count, as nobody knows the folder of the others. `apart`: nobody
    * waits for what it starts, as a server. `until`: that is over by then, also where nothing says so. `hands`: what the person
    * gets to read if it goes well.
    */
@@ -173,9 +175,9 @@ export function typedByCore(text: string): Pick<Extract<Told, { type: "note" }>,
   return notes.map((note) => ({ of: "session", title: note.from || "herdr-core", text: note.text }));
 }
 
-/** A file of a patch, as `edits` has it. One that moved is gone from where it was. */
-export const patched = (what: unknown, path: unknown, moved?: unknown): unknown[] =>
-  /^(?:add|added|create)$/.test(String(what)) ? [{ added: path }] : /^deleted?$/.test(String(what)) ? [{ deleted: path }] : moved && moved !== path ? [{ deleted: path }, { added: moved }] : [path];
+/** A file of a patch, as `edits` has it, with what is told of its `lines`. One that moved is gone from where it was. */
+export const patched = (what: unknown, path: unknown, moved?: unknown, lines?: { patch?: unknown; all?: unknown }): unknown[] =>
+  /^(?:add|added|create)$/.test(String(what)) ? [{ added: path, ...lines }] : /^deleted?$/.test(String(what)) ? [{ deleted: path, ...lines }] : moved && moved !== path ? [{ deleted: path }, { added: moved }] : [{ changed: path, ...lines }];
 
 /** A command that opens a pull request, and not one that only looks for such words. */
 const OPENS = /(?:^!?|[\n;&|(])[ \t]*(?:\w+=\S*[ \t]+)*gh(?:[ \t]+(?:-R|--repo)[ \t=]\S+)?[ \t]+pr[ \t]+create\b/;
@@ -185,52 +187,60 @@ const opens = ({ command }: Json): boolean => { const line: unknown = Array.isAr
 
 /** The files a turn changes, taken together over what its lines tell one after the other. */
 class Edits {
-  /** By path, whether there was such a file before the turn, and whether there is one now. */
-  #files = new Map<string, { was: boolean; is: boolean }>();
+  /** By path, whether there was such a file before the turn, whether there is one now, and its edits. */
+  #files = new Map<string, { was: boolean; is: boolean; edits: Json[] }>();
   #calls = new Map<string, unknown[]>();
+  /** `whole`: it is told the turn from its beginning on. Else nobody knows how its files were before. */
+  constructor(private whole: boolean) {}
 
   /** Where a turn ends, what it changed; null before that, and where it changed nothing. */
-  take(item: Told): Pick<Extract<Entry, { type: "files" }>, "changed" | "added" | "deleted"> | null {
+  take(item: Told): Pick<Extract<Entry, { type: "files" }>, "changed" | "added" | "deleted" | "lines"> | null {
     if (item.type === "call" && item.edits) this.#calls.set(item.call, item.edits);
     const asked = item.type === "answer" && this.#calls.get(item.call) || [];
     const edits = item.type === "edited" ? item.edits : item.type !== "answer" || item.ok === false ? [] : item.edits === "added" ? asked.map((added) => ({ added })) : item.edits ?? asked;
     // a program may give the same id to a later call
     if (item.type === "answer") this.#calls.delete(item.call);
     for (const edit of edits as (Json | string | undefined)[]) {
-      const { added, deleted }: Json = Object(edit), path: unknown = added ?? deleted ?? edit;
-      if (typeof path === "string" && isAbsolute(path)) this.#files.set(path, { was: this.#files.get(path)?.was ?? !added, is: !deleted });
+      const { added, deleted, changed }: Json = Object(edit), path: unknown = added ?? deleted ?? changed ?? edit, last = this.#files.get(path as string);
+      if (typeof path === "string" && isAbsolute(path)) this.#files.set(path, { was: last?.was ?? !added, is: !deleted, edits: [...last?.edits ?? [], Object(edit)] });
     }
     if (!isEnd(item)) return null;
     const files = [...this.#files].filter(([, { was, is }]) => was || is), added = files.filter(([, { was }]) => !was).map(([path]) => path), deleted = files.filter(([, { is }]) => !is).map(([path]) => path);
+    const lines = files.map(([, { edits }]) => this.whole ? linesOf(edits) : null);
+    this.whole = true;
     this.#files.clear();
     this.#calls.clear();
-    return files.length > 0 ? { changed: files.map(([path]) => path), ...added.length > 0 && { added }, ...deleted.length > 0 && { deleted } } : null;
+    return files.length > 0 ? { changed: files.map(([path]) => path), ...added.length > 0 && { added }, ...deleted.length > 0 && { deleted }, ...lines.some(Boolean) && { lines } } : null;
   }
 }
 const isEnd = (item: Told): boolean => item.type === "over" || beginsTurn(item);
 /** Whether a turn ends in these lines: only then does it matter what the ones before tell of it. */
 const endsIn = (lines: readonly Line[], tell: (line: Json) => Told[]): boolean => lines.some(({ value }) => tell(value).some(isEnd));
 
+/** What the lines before some others tell of the turn that ends in those. `whole`: from its beginning on, and not only from as far back as was looked for that. */
+interface Earlier { told: readonly Told[]; whole: boolean }
+const NOTHING: Earlier = { told: [], whole: true };
+
 /** What the rows before these tell of the turn that ends in them, for an agent with a database. */
-export function rowsBefore(lines: readonly Line[], tell: (line: Json) => Told[], rows: (from: number, to: number, most: number) => Line[], { files }: { files?: boolean }): Told[] | null {
+export function rowsBefore(lines: readonly Line[], tell: (line: Json) => Told[], rows: (from: number, to: number, most: number) => Line[], { files }: { files?: boolean }): Earlier | null {
   if (!files) return null;
-  if (!endsIn(lines, tell)) return [];
+  if (!endsIn(lines, tell)) return NOTHING;
   for (let most = 20; ; most *= 5) {
-    const before = rows(0, lines[0]!.at, most), told = before.flatMap(({ value }) => tell(value));
-    if (before.length < most || most > 10_000 || told.some(isEnd)) return told;
+    const before = rows(0, lines[0]!.at, most), told = before.flatMap(({ value }) => tell(value)), whole = before.length < most || told.some(isEnd);
+    if (whole || most > 10_000) return { told, whole };
   }
 }
 
 /**
- * The entries these lines tell. `earlier`: what the lines before them tell, back to where the turn began that they go on
- * with; null where nobody asks for the files.
+ * The entries these lines tell. `earlier`: what the lines before them tell of the turn that they go on with; null where
+ * nobody asks for the files.
  */
-export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], before: string | null, end: number, earlier: readonly Told[] | null): Stretch {
+export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], before: string | null, end: number, earlier: Earlier | null): Stretch {
   const entries: Entry[] = [], shown: string[] = [], opened: NonNullable<Stretch["opened"]> = [];
   const open = new Map<string, { entry: Tool; line: number; opens: boolean; hands: string | undefined }>();
   let ran: { at: number } | null = null, runs: Runs | undefined;
-  const edits = new Edits();
-  for (const item of earlier ?? []) edits.take(item);
+  const edits = new Edits(earlier?.whole ?? false);
+  for (const item of earlier?.told ?? []) edits.take(item);
   for (const line of lines) {
     // only by the line itself: whoever reads on from here has none of the entries before it
     let words: Extract<Entry, { type: "text" }> | null = null;
@@ -316,19 +326,19 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
   const tell = (line: Json): Told[] => { try { return told(line); } catch { return []; } };
   const place = (line: Json): Place | null => { try { return placed(line); } catch { return null; } };
   /** What the lines before `lines` tell of the turn that ends in them. */
-  const begun = async (file: FileHandle, lines: readonly Line[], { files }: { files?: boolean }): Promise<Told[] | null> => {
+  const begun = async (file: FileHandle, lines: readonly Line[], { files }: { files?: boolean }): Promise<Earlier | null> => {
     if (!files) return null;
-    let told: Told[] = [];
-    if (!endsIn(lines, tell)) return told;
+    if (!endsIn(lines, tell)) return NOTHING;
     const at = lines[0]!.at;
-    for (let window = WINDOW / 4, to = at, start = at; start > Math.max(0, at - LONG) && !told.some(isEnd); window *= 4) {
+    let told: Told[] = [], start = at;
+    for (let window = WINDOW / 4, to = at; start > Math.max(0, at - LONG) && !told.some(isEnd); window *= 4) {
       start = Math.max(0, to - window);
       const more = await linesIn(file, start, to);
       told = [...more.flatMap(({ value }) => tell(value)), ...told];
       // the line in whose midst this began comes whole with the next ones
       to = more[0]?.at ?? to;
     }
-    return told;
+    return { told, whole: start === 0 || told.some(isEnd) };
   };
   /** What an entry was told as, and for a call the answer to it, if there is one. */
   const found = (record: string, entry: string): Promise<{ item: Told | undefined; answer?: Extract<Told, { type: "answer" }> }> => reading(record, async (file, size) => {
@@ -392,8 +402,8 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
         if (!lines) continue;
         const first = start === 0 ? 0 : closed(lines, tell);
         const cut = start === 0 ? null : String(first > 0 ? lines[first - 1]!.end : lines[0]?.at ?? start);
-        const own = lines.slice(first), read = (earlier: Told[] | null): Stretch => stretch(own, tell, cut, all.at(-1)?.end ?? start, earlier);
-        if (start === 0) return read(from.files ? [] : null);
+        const own = lines.slice(first), read = (earlier: Earlier | null): Stretch => stretch(own, tell, cut, all.at(-1)?.end ?? start, earlier);
+        if (start === 0) return read(from.files ? NOTHING : null);
         if (read(null).entries.length >= PAGE) return read(await begun(file, own, from));
       }
     }),
