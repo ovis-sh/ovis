@@ -2403,6 +2403,58 @@ export const WAYS: Ways = {
     equal(await page.title() === "1", false);
   } },
 
+  "an answer with a formula in it is copied with its lines, its table and the formula as it was written": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.another("count", talk({ type: "user", text: "Why?" }, { type: "text", text: "## What I found\n\nTwo things.\n\nThe area is $a^2$ here.\n\n- one\n- two\n\n| Step | Before |\n| --- | --- |\n| Install | 41 s |\n\n$$E = mc^2$$\n\nThe end." }));
+    await open("/next/pane/count");
+    await until(async () => await page.locator(".katex").count() === 2);
+    await page.evaluate(`addEventListener("copy", ({ clipboardData }) => { globalThis.took = clipboardData.getData("text/plain"); });
+      { const says = document.querySelector(".says:has(.katex)"); getSelection().setBaseAndExtent(says, 0, says, says.childNodes.length); }`);
+    await page.keyboard.press("Control+c");
+    const took = await page.evaluate("globalThis.took") as string, lines = took.split(/\n+/).map((line) => line.trim());
+    for (const line of ["What I found", "Two things.", "The area is $a^2$ here.", "one", "two", "Step\tBefore", "Install\t41 s", "$$E = mc^2$$", "The end."]) ok(lines.includes(line), `${line} in ${JSON.stringify(took)}`);
+    equal(/MD|CSV/.test(took), false);
+    // nothing of it stays on the page, and what is marked stays marked
+    equal(await page.locator(".katex").count(), 2);
+    ok((await page.evaluate("getSelection().toString()") as string).includes("The end."));
+  } },
+
+  "a screenshot opens as a whole, can be kept, and a press beside it closes it": { async walk({ page, pc, open }) {
+    const path = "/home/me/shop/.ovis/2a1b2c3d-phone.svg";
+    pc.files.set(path, '<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="2340"><rect width="1080" height="2340" fill="teal"/></svg>');
+    pc.another("count", talk({ type: "user", text: `What is this?\n${path}` }, { type: "text", text: "A phone." }));
+    await open("/next/pane/count");
+    await page.getByRole("log").getByRole("button", { name: "phone.svg" }).tap();
+    const whole = page.getByRole("dialog", { name: "phone.svg" }), image = whole.getByRole("img"), room = page.viewportSize()!;
+    await see(image);
+    const { x, y, width, height } = (await image.boundingBox())!;
+    ok(x >= 0 && y >= 0 && x + width <= room.width && y + height <= room.height, JSON.stringify([x, y, width, height]));
+    const keep = whole.getByRole("link", { name: "Download" });
+    equal(await keep.getAttribute("download"), "phone.svg");
+    const [file] = await Promise.all([page.waitForEvent("download"), keep.click()]);
+    equal(file.suggestedFilename().endsWith("phone.svg"), true);
+    // on the picture a press does nothing, beside it one is done with it
+    await page.touchscreen.tap(room.width / 2, room.height / 2);
+    await Bun.sleep(400);
+    await see(whole);
+    await page.touchscreen.tap(4, room.height / 2);
+    await until(async () => await whole.count() === 0);
+  } },
+
+  "on a phone the page an agent opened is in reach, and an address written as code is a link": { async walk({ page, pc, open }) {
+    pc.another("count", talk({ type: "user", text: "Where?" }, { type: "text", text: "At `https://example.com/a?b=c`, not at `https://…` or `npm test`." }));
+    pc.change("count", { page: { url: "https://example.com/docs", at: Date.now() } });
+    await open("/next/pane/count");
+    const link = page.getByRole("link", { name: "example.com/docs", exact: true });
+    await see(link);
+    for (const one of [link, page.getByRole("button", { name: "Dismiss" })]) equal(await one.evaluate((at) => { const { left, top, width, height } = (at as unknown as Element).getBoundingClientRect(), hit = document.elementFromPoint(left + width / 2, top + height / 2); return hit !== null && (at as unknown as Element).contains(hit); }), true);
+    // as wide as the box for messages
+    const [line, message] = await Promise.all([page.locator(".opened > p"), page.locator(".composer form")].map(async (one) => (await one.boundingBox())!));
+    ok(Math.abs(line!.x - message!.x) < 2 && Math.abs(line!.width - message!.width) < 4, JSON.stringify([line, message]));
+    equal(await page.getByRole("log").getByRole("link", { name: "https://example.com/a?b=c", exact: true }).getAttribute("href"), "https://example.com/a?b=c");
+    equal(await page.getByRole("log").getByRole("link").count(), 1);
+    pc.change("count", { page: undefined });
+  } },
+
   "what an agent does by a name is picked from a list, at the start of a message and within one": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.commands = [{ name: "compact", about: "Summarize" }, { name: "deploy", about: "Ship it", sign: "$", inside: true }, { name: "review", about: "Look it over", inside: true }];
