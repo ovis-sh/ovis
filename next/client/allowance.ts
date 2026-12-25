@@ -2,7 +2,7 @@ import type { Limit } from "../protocol/v1.ts";
 import type { PcView } from "./pc.ts";
 import { ownOf } from "./pcs.ts";
 import { recall, remember } from "./remember.ts";
-import { saved } from "./settings.ts";
+import { notifySettings, saved } from "./settings.ts";
 
 export type Window = Limit["windows"][number];
 
@@ -25,7 +25,7 @@ export function choice(): Choice {
   const here = record(CHOICE), before = record("ovis:settings"), source = [here["source"], saved("ovis:usage-source"), before["usageSource"]].find((one) => typeof one === "string") as string | undefined;
   return { count: oneOf(["left", "used"], here["count"], before["usageCount"]), sort: oneOf(SORTS, here["sort"], saved("ovis:usage-sort"), before["usageSort"]), source: source === "local" ? "" : source ?? "*" };
 }
-export const choose = (change: Partial<Choice>): void => remember(CHOICE, JSON.stringify({ ...JSON.parse(recall(CHOICE) ?? "{}") as Partial<Choice>, ...change }));
+export const choose = (change: Partial<Choice>): void => { remember(CHOICE, JSON.stringify({ ...JSON.parse(recall(CHOICE) ?? "{}") as Partial<Choice>, ...change })); notifySettings(); };
 /** The window that a small space shows: the session, or the week where somebody chose that. */
 export const glanceAt = (): "session" | "week" => oneOf(["session", "week"], (saved("ovis:settings") as Record<string, unknown> | null)?.["usageGlance"]);
 

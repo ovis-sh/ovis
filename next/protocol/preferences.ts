@@ -9,7 +9,13 @@ export const SHARED_PREFERENCE_KEYS = [
 ] as const;
 export type SharedPreferenceKey = (typeof SHARED_PREFERENCE_KEYS)[number];
 /** Shared settings written by next/client's Settings screen. */
-export const NEXT_SHARED_KEYS = ["theme", "darkTheme", "lightTheme", "customThemes", "language", "showThinking", "showQuickReplies", "quickReplies", "showUsage"] as const satisfies readonly SharedPreferenceKey[];
+export const NEXT_SHARED_KEYS = [
+  "theme", "darkTheme", "lightTheme", "customThemes", "language", "showThinking", "showQuickReplies", "quickReplies", "showUsage",
+  "claudeLaunchMode", "codexLaunchMode", "piApprovals", "agentPermissions",
+  "claudeLaunchModel", "claudeLaunchEffort", "codexLaunchModel", "codexLaunchEffort", "agentModels",
+  "usageCount", "usageGlance", "usageSort", "usageSource",
+  "restoreLostScreen", "agentLocks", "opencodeParentEnds", "ompHeldFiles",
+] as const satisfies readonly SharedPreferenceKey[];
 /** Shared settings projected onto Pc.settings for next/client. */
 export const NEXT_READ_KEYS = [
   "theme", "darkTheme", "lightTheme", "language", "showThinking", "showQuickReplies", "quickReplies",
