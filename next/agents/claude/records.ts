@@ -197,6 +197,12 @@ const ranOn = (line: Json): Told[] => {
   const { model: named, usage }: Json = line["message"], model: string = named ?? "", used = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].reduce((sum, key) => sum + (Number(usage?.[key]) || 0), 0);
   return /^<|^$/.test(model) ? [] : [{ type: "runs", runs: { model: modelOf(model), ..."effort" in line && { effort: line["effort"] ?? null }, ...used > 0 && { context: { used, window: 0 } } } }];
 };
+/** Whether its model is asked with this line, or answers: also a command that ended, an event it watches for and thinking without a word set it to work, of which nothing else is told. Not what somebody does in its line without it, as `/model`. */
+const asked = (line: Json, told: readonly Told[]): Told[] => {
+  const { type, attachment } = line, content = line["message"]?.content, first = typeof content === "string" ? content : content?.[0]?.text;
+  const asks = type === "assistant" ? !told.some((item) => item.type === "over") : type === "user" ? !/^\s*<(?:local-command|command-name|command-message|bash-)/.test(first ?? "") : type === "attachment" && attachment?.type === "queued_command";
+  return asks ? [{ type: "asked" }] : [];
+};
 const planning = ({ permissionMode: mode }: Json): Told[] => typeof mode === "string" ? [{ type: "runs", runs: { plans: mode === "plan" } }] : [];
 
 const Kept = z.object({ session_id: z.string(), model: z.string(), window: z.number() });
@@ -253,7 +259,11 @@ function toldByProgram(words: string): { text: string; ended?: "failed" } | null
 }
 const isHelper = (record: string): boolean => basename(dirname(record)) === "subagents";
 const kept = jsonlRecords({
-  of, tell: (line) => line["isSidechain"] ? [] : [...tell(line), ...planning(line)],
+  of, tell: (line) => {
+    if (line["isSidechain"]) return [];
+    const told = tell(line);
+    return [...told, ...asked(line, told), ...planning(line)];
+  },
   about(record, lines) {
     const resume = basename(record, ".jsonl"), folder = lines.find((line) => typeof line["cwd"] === "string")?.["cwd"] as string | undefined;
     // a conversation that goes on from another begins with that one's lines, its title too

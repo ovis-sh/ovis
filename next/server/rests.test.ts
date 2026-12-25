@@ -52,32 +52,33 @@ it("tells the new last words of an agent that worked while nobody was there, and
 });
 
 it("tells an agent whose turn is over as at rest while its runtime says that it works, as long as its helpers do", async () => {
-  const start = Date.now(), ends: Entry = { ...said, ends: true };
-  let record: { entries: Entry[]; background?: boolean | "unknown" } = { entries: [asked] };
-  const rests = new Rests({ screen: async () => "" } as unknown as Runtime, { last: async () => record } as unknown as Chats);
-  const at = async (second: number): Promise<boolean | undefined> => {
-    setSystemTime(start + second * 1_000);
-    await rests.of([{ ...pane, since: start }], new Map([["p", "1"]]));
-    await Bun.sleep(0);
-    const now = (await rests.of([{ ...pane, since: start }], new Map([["p", "1"]])))[0]!;
-    expect(now.status).toBe("working");
-    return now.background;
-  };
-  expect(await at(0)).toBeUndefined();
-  record = { entries: [asked, said], background: true };
-  // said on the way
-  expect(await at(5)).toBeUndefined();
-  record = { entries: [asked, ends], background: true };
-  expect(await at(10)).toBe(true);
-  expect(await at(100)).toBe(true);
-  // what a helper came to begins its next turn, under the same word of the runtime
-  record = { entries: [asked, ends, { type: "note", id: "3", at: 3_000, text: "Read it", of: "task" }], background: true };
-  expect(await at(102)).toBeUndefined();
-  // nobody is at it: its runtime tells its end in a moment
-  record = { entries: [asked, ends] };
-  expect(await at(110)).toBeUndefined();
-  record = { entries: [asked, ends], background: "unknown" };
-  expect(await at(120)).toBeUndefined();
+  for (const tellsBackground of [undefined, true] as const) {
+    const start = Date.now();
+    let record: { entries: Entry[]; background?: boolean | "unknown"; over?: true } = { entries: [asked] };
+    const rests = new Rests({ screen: async () => "", tellsBackground } as unknown as Runtime, { last: async (_: string, work: boolean) => work ? record : { entries: record.entries } } as unknown as Chats);
+    const at = async (second: number): Promise<Pane> => {
+      setSystemTime(start + second * 1_000);
+      await rests.of([pane], new Map([["p", "1"]]));
+      await Bun.sleep(0);
+      const now = (await rests.of([pane], new Map([["p", "1"]])))[0]!;
+      expect(now.status).toBe("working");
+      return now;
+    };
+    expect(await at(0)).toEqual({ ...pane, since: 1_000 });
+    // said on the way, and somebody said something too: its turn began when it did
+    record = { entries: [asked, said, { ...asked, id: "3", at: 5_000 }, said], background: true };
+    expect(await at(5)).toEqual({ ...pane, since: 1_000 });
+    record = { entries: [asked, said], background: true, over: true };
+    for (const second of [10, 100]) expect((await at(second)).background).toBe(true);
+    // what a helper came to begins its next turn, under the same word of the runtime
+    record = { entries: [asked, said], background: true };
+    expect((await at(102)).background).toBeUndefined();
+    // nobody is at it: its runtime tells its end in a moment
+    for (const background of [undefined, "unknown"] as const) {
+      record = { entries: [asked, said], over: true, ...background && { background } };
+      expect((await at(background ? 120 : 110)).background).toBeUndefined();
+    }
+  }
 });
 
 describe("an agent that ends its turn while a command it started goes on", () => {

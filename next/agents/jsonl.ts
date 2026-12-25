@@ -38,6 +38,8 @@ export type Told =
   | { type: "failed"; what: string }
   /** The turn ends here. One that does not say so ends with the next message. */
   | { type: "over" }
+  /** Its model is asked something, which may stand nowhere else in what is told: where the turn was over one begins. */
+  | { type: "asked" }
   /** That, or all of it, and how, where not well. */
   | { type: "ended"; background: string | null; at?: number | null; how?: Exclude<Task["state"], "runs"> | undefined; /** Only a timer that rang: one that comes back goes on. */ rang?: true }
   /** All of its plan. */
@@ -255,7 +257,7 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
       if (item.type === "over" && words) words.ends = true;
       if (item.type === "queued" && item.text) if (item.out) leaves(item.text); else waits.push(item.text);
       if (item.type === "failed") { const asked = open.get(item.what) ?? [...open.values()].at(-1); if (asked) asked.failed = true; continue; }
-      if (item.type === "over" || item.type === "edited" || item.type === "ended" || item.type === "wakes" || item.type === "queued" || item.type === "began" || item.type === "plan" || item.type === "step") continue;
+      if (item.type === "over" || item.type === "asked" || item.type === "edited" || item.type === "ended" || item.type === "wakes" || item.type === "queued" || item.type === "began" || item.type === "plan" || item.type === "step") continue;
       // its place is there before its words are
       if (item.type === "text" && !item.text.trim() && !item.pictures) continue;
       if (item.type === "answer") {

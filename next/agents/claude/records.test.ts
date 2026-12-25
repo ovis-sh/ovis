@@ -222,3 +222,20 @@ it("knows which of a person's words Claude has not read yet, and which tools hav
   expect(await left(queued("lost"), typed("hello"), queued("<local-command-stdout>ok</local-command-stdout>"), queued("/unknown"), queued("two"), taken)).toEqual(["/unknown", "two"]);
   expect(await left(out("two"), taken)).toEqual([]);
 });
+
+it("knows that a turn is over, and that another one began of which nothing is told", async () => {
+  const file = join(folder, `${crypto.randomUUID()}.jsonl`), over = async (...lines: Json[]): Promise<unknown> => {
+    appendFileSync(file, lines.map((value) => `${JSON.stringify(value)}\n`).join(""));
+    return (await records.work!(file)).goesOn().over;
+  };
+  const says = (type: string, words: object, stop_reason: string | null = null): Json => line({ type: "assistant", message: { stop_reason, content: [{ type, ...words }] } }), last = (): Json => says("text", { text: "It goes on." }, "end_turn");
+  expect(await over(user("go", { permissionMode: "default" }), says("text", { text: "I start it." }))).toBeUndefined();
+  expect(await over(last(), line({ type: "system", subtype: "turn_duration" }))).toBe(true);
+  // somebody looks at the models meanwhile
+  expect(await over(user("<command-name>/model</command-name>"), user("<local-command-stdout>Kept</local-command-stdout>"))).toBe(true);
+  expect(await over(user("A hook says", { isMeta: true }))).toBeUndefined();
+  expect(await over(last())).toBe(true);
+  expect(await over(line({ type: "attachment", attachment: { type: "queued_command", prompt: "<task-notification>\n<task-id>m1</task-id>\n<event>seen</event>\n</task-notification>" } }))).toBeUndefined();
+  expect(await over(last())).toBe(true);
+  expect(await over(says("thinking", { thinking: "" }))).toBeUndefined();
+});

@@ -134,17 +134,20 @@ export class Rests {
   }
 
   async #read(pane: Pane, known: Known): Promise<void> {
-    const { id, agent, status } = pane, resting = status !== "working", program = agentOf(agent!.id), background = this.runtime.tellsBackground && program?.background?.told ? undefined : program?.background;
-    const [{ entries, background: started, wakes }, screen] = await Promise.all([this.chats.last(id, background !== undefined), resting && (program?.suggestion || background?.shown) ? this.runtime.screen(id) : null]);
+    const { id, agent, status } = pane, resting = status !== "working", program = agentOf(agent!.id), background = resting && this.runtime.tellsBackground && program?.background?.told ? undefined : program?.background;
+    const [{ entries, background: started, wakes, over }, screen] = await Promise.all([this.chats.last(id, background !== undefined), resting && (program?.suggestion || background?.shown) ? this.runtime.screen(id) : null]);
     const last = entries.findLast(({ type }) => type !== "files"), failed = resting && last?.type === "note" && last.failed === true;
+    // it has said its last word, and only what it started is at work: its next turn begins under the same word of the runtime
+    const goesOnWithout = !resting && over === true && started === true, begins = known.over && !goesOnWithout;
     // for a runtime that does not know since when: an agent works since it was written to, and rests since its last line
-    const since = (resting ? last : entries.findLast(({ type }) => type === "user"))?.at;
+    const from = (resting ? last : entries.findLast(({ type }) => type === "user"))?.at;
+    // while a turn goes on it began when that was first seen: what somebody says on the way begins none, and the beginning may be too far back later
+    const since = resting || begins ? from : known.more.since ?? from;
     const said = resting ? lineOf(failed ? last : entries.findLast((entry) => entry.type === "text" && entry.text !== "")) : undefined;
     const suggestion = screen === null ? null : program?.suggestion?.(screen);
     // where its record is not found for a moment, what is known stays
     known.more = { ...entries.length === 0 && known.more, ...since ? { since } : {}, ...said ? { said } : {}, ...failed ? { failed } : {}, ...suggestion ? { suggestion } : {} };
-    // its helpers are at work, and it has said its last word: the next turn begins with somebody else's
-    known.over = !resting && started === true && last?.type === "text" && last.ends === true;
+    known.over = goesOnWithout;
     if (!resting) return;
     const now = Date.now(), shown = background ? background.shown?.(screen ?? "") ?? null : false;
     if (wakes !== undefined && wakes > now) known.busy = wakes + WAKES_MS;
