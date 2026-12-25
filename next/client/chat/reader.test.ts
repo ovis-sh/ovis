@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
 import type { Entry } from "../../protocol/v1.ts";
-import { ChatReader, type ChatView, keptView, met } from "./reader.ts";
+import { ChatReader, type ChatView, keepsLonger, keptView, met } from "./reader.ts";
 import { rowsOf, steady } from "./rows.ts";
 
 it("joins the part that stood apart to the rest only where nothing is left out in between", () => {
@@ -215,4 +215,24 @@ it("keeps a scrolled-up chat from a little above the reading place with its afte
   const big: ChatView = { from: "record", conversation: "c", entries: said(2_500), before: null, after: "2500" };
   const bigTrimmed = keptView(big, "e1000", bigCuts);
   expect([bigTrimmed.entries.length, bigTrimmed.entries[0]!.id, bigTrimmed.before, bigTrimmed.after]).toEqual([1_550, "e950", "950", "2500"]);
+});
+
+it("does not shorten a longer stored copy of the same conversation when another tab's tail joins on", () => {
+  const said = (from: number, to: number, more = ""): Entry[] => Array.from({ length: to - from }, (_, i) => ({ type: "text", id: `e${from + i}${more}`, at: from + i, text: "Words" }));
+  const view = (entries: Entry[], extra: Partial<ChatView> = {}): ChatView => ({ from: "record", conversation: "c0", entries, before: null, after: "end", ...extra });
+  const had = view(said(0, 120), { before: null, after: "120" });
+  // overlapping shorter tail from another tab at the end
+  expect(keepsLonger(had, view(said(75, 125), { before: null, after: null }))).toBe(true);
+  // tail further ahead (> 50 entries past `had`) still joins on via `had.after`
+  expect(keepsLonger(had, view(said(135, 185), { before: null, after: null }))).toBe(true);
+  // rewind sharing earlier entries while `had`'s end disappeared does not join on
+  expect(keepsLonger(had, view([...said(40, 80), ...said(80, 85, "b")], { before: "40", after: "85" }))).toBe(false);
+  // whole conversation from start that is shorter was rewound
+  expect(keepsLonger(had, view(said(0, 40), { before: null, after: "40" }))).toBe(false);
+  // explicit `gone` rewind mapping allows overwrite
+  expect(keepsLonger(had, view(said(75, 125), { before: null, after: null, gone: new Map([["e119", "e118"]]) }))).toBe(false);
+  // different conversation, cut-short `had` (after: null), or equal/longer `next` allow overwrite
+  expect(keepsLonger(had, view(said(75, 125), { conversation: "c1", before: null, after: null }))).toBe(false);
+  expect(keepsLonger(view(said(0, 120), { after: null }), view(said(75, 125), { before: null, after: null }))).toBe(false);
+  expect(keepsLonger(had, view(said(0, 125), { after: "125" }))).toBe(false);
 });

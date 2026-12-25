@@ -381,18 +381,33 @@ export class ChatReader {
   }
 }
 
-/** Keeps the view at `at` when nothing newer stands there, and trims kept chats only when adding a new key. */
+/** Keeps the view at `at` when nothing newer (or longer of the same conversation that joins on) stands there, and trims kept chats only when adding a new key. */
 async function keepChat(key: string, view: ChatView, at: number): Promise<void> {
   if (isLate()) return;
   let added = false;
   const saved = await keep(key, { at, form: FORM, view }, (now) => {
-    if (now !== undefined && ((now as { at?: number }).at ?? 0) > at) return false;
+    const stored = now as { at?: number; form?: number; view?: ChatView } | undefined;
+    if (stored !== undefined && (stored.at ?? 0) > at) return false;
+    if (stored?.form === FORM && stored.view && keepsLonger(stored.view, view)) return false;
     added = now === undefined;
     return true;
   });
   if (!saved || !added) return;
   const all = await keptUnder<{ at: number }>("chat:").catch(() => []);
   for (const [one, { at: old }] of [...all].sort(([, a], [, b]) => b.at - a.at).slice(KEPT_CHATS)) void keep(`chat:${one}`, undefined, (now) => ((now as { at?: number } | undefined)?.at ?? 0) <= old);
+}
+
+/** Whether `had` is a longer stored copy of the same conversation that still joins on to `next`, so a shorter tab should not overwrite it. */
+export function keepsLonger(had: ChatView, next: ChatView): boolean {
+  if (had.conversation === null || had.conversation !== next.conversation || had.after === null || had.entries.length <= next.entries.length || next.gone?.size) return false;
+  const last = had.entries.findLast(({ type }) => type !== "note")?.id;
+  if (last === undefined) return false;
+  if (next.entries.some(({ id, type }) => type !== "note" && id === last)) return true;
+  // a whole conversation from its beginning that is shorter than `had` was rewound
+  if (next.before === null && next.after !== null) return false;
+  // sharing an earlier non-note entry while `had`'s last entry disappeared means `had` was rewound
+  const kept = new Set(had.entries.filter(({ type }) => type !== "note").map(({ id }) => id));
+  return !next.entries.some(({ id, type }) => type !== "note" && kept.has(id));
 }
 
 /** The end of it, as the device keeps it. Cut short, it does not tell what came before: without `after` the next visit reads the newest page. */
