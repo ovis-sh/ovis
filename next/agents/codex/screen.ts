@@ -154,6 +154,16 @@ export function written(screen: Screen): string | null {
   return at && lines.slice(...at).join("\n").replace(/^[^!]/, "").trim();
 }
 
+/** Whether a list or view covers part of the screen and takes the first Esc. */
+export function covers(screen: Screen): boolean {
+  const raw = screen.split(/\r?\n/), lines = linesOf(screen), at = composer(lines);
+  if (!at) return true;
+  const rule = at[0] - 1;
+  if (!/^─+$/.test(lines[rule] ?? "")) return false;
+  const from = lines.slice(0, rule).findLastIndex((line) => !line) + 1, styled = screen.includes("\x1b[");
+  return lines.slice(from, rule).some((line, i) => /^› /.test(line) && (!styled || cells(raw[from + i]!).some(({ inverse }) => inverse)));
+}
+
 /** Where the composer begins and ends. */
 function composer(lines: readonly string[]): [from: number, to: number] | null {
   const isRule = (line: string | undefined): boolean => /^─+$/.test(line ?? "");
