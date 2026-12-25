@@ -13,24 +13,39 @@ afterEach(() => { for (const later of open.splice(0)) later.stop(); rmSync(file,
 
 /** A pane whose chat ends with a limit, `is` what is different there. `left`: what its file held in the moment the agent was told. */
 function pane(is: Partial<{ conversation: string; entry: string; opens: number | null; itself: boolean }> = {}, may: (owner: string | null) => boolean = () => true, path = file) {
-  const said: string[] = [], left: string[] = [], put: boolean[] = [], turns = new Turns(), at = { limit: { conversation: "c", entry: "e", opens: OPENS as number | null, itself: false, ...is } as object | null | Error, since: undefined as string | undefined, deaf: false };
+  const said: string[] = [], left: string[] = [], told: number[] = [], put: boolean[] = [], turns = new Turns(), at = { limit: { conversation: "c", entry: "e", opens: OPENS as number | null, itself: false, ...is } as object | null | Error, since: undefined as string | undefined, deaf: false };
   const chats = { later: new Map<string, { at: number }>(), limit: async (_: string, since?: string) => { at.since = since; await Bun.sleep(1); if (at.limit instanceof Error) throw at.limit; return at.limit; } };
-  const talk = { goOn: async (_: string, given: { text: string; conversation: string }) => { left.push(readFileSync(path, "utf8")); if (at.deaf) return { result: "refused", why: "failed" }; said.push(`${given.conversation}: ${given.text}`); return { result: "delivered" }; }, staysPut: async (_: string, enough: boolean) => { put.push(enough); return { result: "delivered" }; } };
+  const talk = { goOn: async (_: string, given: { text: string; conversation: string }) => { left.push(readFileSync(path, "utf8")); told.push(chats.later.size); if (at.deaf) return { result: "refused", why: "failed" }; said.push(`${given.conversation}: ${given.text}`); return { result: "delivered" }; }, staysPut: async (_: string, enough: boolean) => { put.push(enough); return { result: "delivered" }; } };
   const later = new Later(chats as never, talk as never, new Receipts(null), turns, path, may);
   open.push(later);
   const wish = async (what: object, owner: string | null = null): Promise<string> => { const receipt = await later.wish("p", { request: crypto.randomUUID(), ...what } as never, owner); return "why" in receipt ? receipt.why : receipt.result; };
-  return { said, left, put, at, later, chats, turns, keep: (owner?: string | null) => wish({ conversation: "c", entry: "e", text: "Go on" }, owner), off: () => wish({ off: true }) };
+  return { said, left, told, put, at, later, chats, talk, turns, keep: (owner?: string | null) => wish({ conversation: "c", entry: "e", text: "Go on" }, owner), off: () => wish({ off: true }) };
 }
 
 it("says it once, when the limit is over, and forgets it before that", async () => {
-  const { keep, later, said, left, chats } = pane();
+  const { keep, later, said, left, told, chats } = pane();
   expect(await keep()).toBe("delivered");
   expect([...chats.later].map(([name, { at }]) => [name, at])).toEqual([["p", DUE]]);
   await later.look(DUE - 1);
   expect(said).toEqual([]);
   await Promise.all([later.look(DUE), later.look(DUE), later.look(DUE + 15_000)]);
   await later.look(DUE + 30_000);
-  expect([said, left, chats.later.size]).toEqual([["c: Go on"], ["{}"], 0]);
+  // while it is being said the chat still tells of it
+  expect([said, left, told, chats.later.size]).toEqual([["c: Go on"], ["{}"], [1], 0]);
+});
+
+it("goes on telling of one that is being said while that of another pane is done", async () => {
+  const { keep, later, chats, talk } = pane();
+  await keep();
+  await later.wish("other", { request: crypto.randomUUID(), conversation: "c", entry: "e", text: "Go on" } as never, null);
+  const over = Promise.withResolvers<void>(), told: string[][] = [], goOn = talk.goOn;
+  talk.goOn = async (name, given) => { if (name === "other") await over.promise; return goOn(name, given); };
+  const all = later.look(DUE);
+  await Bun.sleep(20);
+  told.push([...chats.later.keys()]);
+  over.resolve();
+  await all;
+  expect([...told, [...chats.later.keys()]]).toEqual([["other"], []]);
 });
 
 it("looks at the clock as long as it keeps something", async () => {

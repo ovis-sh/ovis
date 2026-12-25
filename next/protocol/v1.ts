@@ -170,6 +170,8 @@ export const Question = z.object({
   text: z.string(),
   /** The whole command, file or plan it is about, never shortened. */
   about: z.nullable(z.string()),
+  /** The part of `about` that is the command itself, where that says more: what for, or why it asks. */
+  command: z.optional(z.string()),
   /** Empty together with `write: false`: this dialog cannot be read, and is answered key by key where `screen` is told, else in the terminal. */
   options: z.array(z.object({ id, label: z.string(), detail: z.nullable(z.string()) })),
   /** More than one option may be chosen. */
@@ -390,7 +392,8 @@ export const isSaid = (entry: Entry): entry is Extract<Entry, { type: "user" | "
 
 /** The limit a chat ends with, whatever its program has noted since; undefined where somebody said something after it, or stopped the agent, or that went on or failed at something else. `entry` and `Chat.later` of /v1/panes/:pane/later are about this one. */
 export function limitIn(entries: readonly Entry[]): Extract<Entry, { type: "note" }> & { limit: { opens: number | null } } | undefined {
-  const last = entries.findLast((entry) => entry.type !== "note" || entry.limit || entry.failed || isWord(entry));
+  // the files that the turn changed are told after its last word
+  const last = entries.findLast((entry) => entry.type !== "files" && (entry.type !== "note" || entry.limit || entry.failed || isWord(entry)));
   return last?.type === "note" && last.limit ? { ...last, limit: last.limit } : undefined;
 }
 /** Whether somebody said something with it, if only that the agent is to stop. */

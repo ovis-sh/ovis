@@ -12,11 +12,18 @@ function threads(home: string): Database | null {
   return list ? new Database(join(home, list), { readonly: true }) : null;
 }
 
+/** The conversation its screen is in, by its id: today's Ovis starts Codex through a socket of its own, and notes beside that which one it shows. */
+async function shownBy(processes: Running["processes"]): Promise<string | undefined> {
+  const words = processes.flatMap(({ argv }) => argv), [, folder] = /^unix:\/\/(\/.*\/ovis-codex-\w+)\/view\.sock$/.exec(words[words.indexOf("--remote") + 1] ?? "") ?? [];
+  const { threadId }: Json = folder && await Bun.file(join(folder, "selection.json")).json().catch(() => null) || {};
+  return typeof threadId === "string" ? threadId : undefined;
+}
+
 interface Row { path: string; named: number; here: number; at: number }
-/** The conversation herdr names, then this folder's, the one its command names among them as `/new` leaves that, and all others by Codex's own list: one goes on in any folder. An old one is compressed. */
+/** The conversation that is noted or that herdr names, then this folder's, the one its command names among them as `/new` leaves that, and all others by Codex's own list: one goes on in any folder. An old one is compressed. */
 async function newest({ folder, processes, session, past }: Running): Promise<string[]> {
   const words = processes.flatMap(({ argv }) => argv);
-  const named = [session ?? "", words[words.indexOf("resume") + 1] ?? ""].map((name) => /[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}/.exec(name)?.[0] ?? "");
+  const named = [await shownBy(processes) ?? session ?? "", words[words.indexOf("resume") + 1] ?? ""].map((name) => /[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}/.exec(name)?.[0] ?? "");
   const found = (await homesFor({ processes, past }, ".codex", "CODEX_HOME")).flatMap(({ at }) => {
     try {
       using list = threads(at);
@@ -166,7 +173,7 @@ function tell(line: Json): Told[] {
     }
     case "function_call_output": case "custom_tool_call_output": {
       const answer = textOf(payload["output"]);
-      return [{ type: "answer", call: payload["call_id"], ok: !failed(answer), text: answer, ...picturesOf(payload["output"]) }];
+      return [{ type: "answer", call: payload["call_id"], ok: !failed(answer), text: printed(answer), ...picturesOf(payload["output"]) }];
     }
     default: return [];
   }
@@ -230,6 +237,12 @@ const textOf = (content: unknown): string => typeof content === "string" ? conte
 /** Codex keeps no sign of a failure but the words its runner puts first. */
 const failed = (answer: string): boolean => /^(?:Script failed\b|(?:Process exited with code|Exit code:) [1-9]|apply_patch verification failed)/m.test(answer.slice(0, 2000)) && !/^Script completed\b/m.test(answer.slice(0, 2000));
 
+/** What a command printed. Of what Codex's runner says before that a person needs only that it goes on, or how it ended where that was not well. */
+function printed(answer: string): string {
+  const [head = ""] = /^(?:.+\n){0,4}?Wall time:? [\d.]+ seconds\n(?:.+\n){0,4}?Output:\n?/.exec(answer) ?? [];
+  return head.replace(/^(?:Chunk ID:|Wall time|Original token count:|Total output lines:|Script completed|Output:|(?:Process exited with code|Exit code:) 0$).*\n?/gm, "") + answer.slice(head.length);
+}
+
 const kept = jsonlRecords({
   of: newest, tell,
   // a helper may be given what was said before it
@@ -290,6 +303,11 @@ async function standsOf(helper: string): Promise<Stands | undefined> {
 
 export const records: Records = {
   ...kept, about, anywhere: true, helper: helperOf,
+  async own({ processes }, records) {
+    const id = await shownBy(processes);
+    // after somebody went back in it, the name goes on behind that
+    return id && records.find((path) => path.includes(`-${id}`));
+  },
   /**
    * The conversation names its helpers, and the own record of each says how it stands: of one that fails, or that somebody
    * stops or writes to in its own terminal, nothing is told here. And all terminals share one program, which goes on after theirs.

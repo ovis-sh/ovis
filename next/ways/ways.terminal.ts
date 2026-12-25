@@ -138,6 +138,27 @@ const lettersLate = (measured: (terminal: ScriptedTerminal) => string | undefine
   equal(measured(terminal), theirs);
 };
 
+/** Text with two quick spaces in two places, typed ahead of a new terminal: how it arrives. */
+const quickSpaces = (touch: number, arrives: string): Ways[string] => ({ size: { width: 1200, height: 800 }, device: { platform: "MacIntel", touch }, async walk({ page, pc, open }) {
+  pc.gone("question:q1");
+  pc.onChange = () => {
+    const home = pc.entities.get("workspace:checkout") as Workspace;
+    pc.terminal("new").print("$ ");
+    pc.put({ kind: "pane", id: "new", title: "sh", folder: "/work", agent: null, status: "idle", since: 1, failed: false }, { ...home, panes: [...home.panes, "new"], tabs: [...home.tabs, "new-tab"] }, { kind: "tab", id: "new-tab", name: null, shape: { pane: "new" }, alone: null });
+    return "new";
+  };
+  await open(TERMINAL);
+  pc.delayMs = 700;
+  await page.getByRole("button", { name: "New tab" }).click();
+  // no browser of a trial makes the full stop: Safari tells of it as the first, and Chrome as the second
+  for (const [words, inputType] of [["ls ", "insertReplacementText"], ["-l ", "insertText"], ["x", undefined]] as const) {
+    await page.keyboard.type(words);
+    if (inputType) await page.evaluate((inputType) => { const field = document.activeElement as HTMLTextAreaElement, end = field.value.length; field.setSelectionRange(end - 1, end); if (field.dispatchEvent(new InputEvent("beforeinput", { inputType, data: ". ", cancelable: true }))) field.setRangeText(". ", end - 1, end, "end"); }, inputType);
+  }
+  await until(() => pc.terminal("new").typed !== "");
+  equal(pc.terminal("new").typed, arrives);
+} });
+
 export const TERMINAL_WAYS: Ways = {
   "opened at a terminal, a page asks for what draws that beside its own start, and for the chat and the menus once it is here": { async walk({ page, pc, open }) {
     const asked = (file: RegExp) => new Set(pc.parts.filter((path) => file.test(path))), face = /\/face-.*\.js$/, rest = /\/(?:markdown|pane-menu|count)/;
@@ -1069,17 +1090,21 @@ export const TERMINAL_WAYS: Ways = {
     pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
       { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
     for (const pane of ["pay", "export"]) pc.terminal(pane).print(`$ ${pane}`);
+    const known = pc.hold(/^\/v1\/panes\/export\/changes$/);
     await open("/next/pane/export/terminal");
     const left = page.getByRole("region", { name: "결제 중복 막기", exact: true }), right = page.getByRole("region", { name: "내보내기 버튼", exact: true });
     const switches = page.getByRole("link", { name: "Terminal", exact: true });
     await see(right.locator("section.terminal"));
-    // how many files have changed comes a moment later, and moves what stands left of it: no press before that
-    const counted = page.getByRole("link", { name: /^Changed files \d/ });
-    await see(counted);
     // the one in the bar stands where it stands over one pane alone, and says and changes what the pane shows that somebody is in
     const bar = page.locator(".pane > header nav").filter({ has: switches }), faces = async (): Promise<(string | null)[]> => [await bar.locator("[aria-current]").getAttribute("aria-label"), ...await Promise.all([left, right].map((pane) => pane.getByRole("link", { name: /^Switch to/ }).getAttribute("aria-label")))];
     const [toChat, toTerminal] = ["Switch to the chat", "Switch to the terminal"];
     deepEqual(await faces(), ["Terminal", toChat, toChat]);
+    // how many files have changed comes a moment later, and moves nothing that somebody may be about to press
+    const counted = page.getByRole("link", { name: /^Changed files \d/ }), end = async (): Promise<number> => { const { x, width } = (await bar.boundingBox())!; return x + width; }, before = await end();
+    equal(await counted.count(), 0);
+    known();
+    await see(counted);
+    equal(await end(), before);
     await bar.getByRole("link", { name: "Chat", exact: true }).click();
     await see(right.getByRole("combobox"));
     deepEqual(await faces(), ["Chat", toChat, toTerminal]);
@@ -1373,6 +1398,9 @@ export const TERMINAL_WAYS: Ways = {
     equal(await search.inputValue(), "log");
     deepEqual([before, ...[1, 2, 3, 4, 5, 6].map((which) => pc.terminal(`new${which}`))].map(({ typed }) => typed), ["", "ls -la \r\x1b[Amore", "pwd\r", "who\r", "id\r", "a한", ""]);
   } },
+
+  "two quick spaces that are typed ahead stay two on a Mac, which makes a full stop of them": quickSpaces(0, "ls  -l  x"),
+  "on an iPad, which calls itself a Mac, two quick spaces that are typed ahead are the full stop one sees": quickSpaces(5, "ls. -l. x"),
 
   "what is typed ahead finds a pane that the PC told of before it answered, and the one of two that it was meant for": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");

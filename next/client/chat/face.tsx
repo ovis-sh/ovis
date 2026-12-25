@@ -18,9 +18,10 @@ import { Aloud } from "./aloud.ts";
 import { answerOf, Card } from "./card.tsx";
 import { ChatBox, type Shown } from "./chat.tsx";
 import { type Acts, RowView } from "./entries.tsx";
+import { Limits } from "./notes.tsx";
 import { Reaches } from "./reaches.tsx";
 import { ChatReader } from "./reader.ts";
-import { hasEnded, rowsOf } from "./rows.ts";
+import { hasEnded, isUnwritten, rowsOf } from "./rows.ts";
 
 const useOpened = later(() => import("./opened.tsx"));
 /** So long after they sent a command nobody expects any more to be led anywhere for it. */
@@ -73,6 +74,11 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
     },
     edit: ({ request, what }) => { outbox.forget(request); if (what.kind === "message") drafts.add(draftKey, { text: what.text, files: what.files.map(({ file }) => file) }); },
   }), [terminal, outbox, send, drafts, reader, draftKey, pc.watch]);
+  // of a press and what comes of it nothing may be told twice
+  const busy = question !== undefined || (now.status === "working" && !now.background) || sent.some((one) => one.what.kind === "message" && (isOpen(one) || (one.state === "delivered" && one.entry === undefined && !one.opened && !isUnwritten(one))));
+  const { program, look: lookAt } = model, limits = useMemo(() => ({ reader, live: connected, ways: pc.watch ? null : {
+    at: `${address}/v1/panes/${encodeURIComponent(pane.id)}/later`, word: t.quickReplies[0]!, say: () => send({ kind: "message", text: t.quickReplies[0]!, files: [], ...reader.end() }), models: program ? () => lookAt("model") : null, busy,
+  } }), [reader, connected, address, pane.id, pc.watch, send, program, lookAt, busy]);
   // a view that a command opened is only in the terminal: it leads there, but nobody who has gone on to something else
   const view = openedIn(sent);
   useEffect(() => {
@@ -107,7 +113,7 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
     <Reaches pc={pc} pane={pane}>
       <Aloud reader={reader} address={address} pane={pane} question={question} sent={sent} here={front} live={connected} />
       {/* one can still answer and write, and sees what did not go */}
-      <Held of={conversation} instead={(again, error) => <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-safe-4 pb-2"><Broken again={again} error={error} />{rowsOf([], sent.filter((one) => isOpen(one) || isTrouble(one)), { resting: false, thinking: false }).map((row) => <RowView key={row.id} row={row} reader={reader} act={act} />)}</div>}><ChatBox ref={chat} reader={reader} pc={pc} pane={now} sent={sent} carded={question?.id} act={act} drafts={pc.watch || !pane.agent ? null : drafts} draftKey={draftKey} front={front} offer={offer} /></Held>
+      <Held of={conversation} instead={(again, error) => <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-safe-4 pb-2"><Broken again={again} error={error} />{rowsOf([], sent.filter((one) => isOpen(one) || isTrouble(one)), { resting: false, thinking: false }).map((row) => <RowView key={row.id} row={row} reader={reader} act={act} />)}</div>}><Limits.Provider value={limits}><ChatBox ref={chat} reader={reader} pc={pc} pane={now} sent={sent} carded={question?.id} act={act} drafts={pc.watch || !pane.agent ? null : drafts} draftKey={draftKey} front={front} offer={offer} /></Limits.Provider></Held>
       {question && <Card key={question.id} address={address} question={question} behind={behind} sent={answered} drafts={drafts} answer={answer} watch={pc.watch} terminal={terminal} />}
       {pane.page && pane.agent && opened && <opened.Opened key={pane.page.at} pc={pc} pane={pane.id} page={pane.page} />}
       {pc.watch && <p className="flex-none px-safe-4 pt-1 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] text-center text-sm text-dim">{t.onlyWatches}</p>}

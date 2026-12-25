@@ -147,3 +147,6 @@ export const queued = (screen: Screen): number => Number([...Bun.stripANSI(scree
 
 /** Its first page has its name in large letters, and an example in the line that no other page has. */
 export const unsaid = (terminal: string): string | null => /^ *(?:▀▀▀▀ █▀▀▀ ▀▀▀▀|┃ +Ask anything…)/m.test(terminal) && !isLaidOver(linesOf(terminal)) ? terminal : null;
+
+/** The sign stands right over the line for messages. */
+export const isUp = (terminal: string): boolean => /^ +Jump to latest ↓(?: .*)?\n(?: +┃.*\n)+ +╹▀(?![\s\S]*╹▀)/m.test(terminal);
