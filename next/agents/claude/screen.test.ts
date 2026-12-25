@@ -75,8 +75,11 @@ it("hands in one's own words, alone and beside ticks", () => {
   expect(handedIn(recorded("2.1.356-approve-bash.txt"), { options: [], text: "only on Friday" })).toBeNull();
 });
 
+/** Which tab is the open one, only its colour tells. */
+const colored = (name: string): string => readFileSync(new URL(`2.1.357-ask-back-${name}.ansi`, FOLDER), "utf8");
+
 it("goes back, says what a question was answered with, and takes another answer in its place", () => {
-  const colored = (name: string): string => readFileSync(new URL(`2.1.357-ask-back-${name}.ansi`, FOLDER), "utf8"), own = colored("own"), many = colored("many");
+  const own = colored("own"), many = colored("many");
   expect(question(colored("option"))).toMatchObject({ options: [{ label: "Postgres (Recommended)" }, { label: "SQLite" }], given: { options: ["2"], text: null } });
   expect(question(own)).toMatchObject({ given: { options: [], text: "mongo, please" } });
   expect(question(many)).toMatchObject({ back: "left", given: { options: ["1"], text: null } });
@@ -88,6 +91,24 @@ it("goes back, says what a question was answered with, and takes another answer 
   expect(press(own, { options: [], text: "redis", over: "mongo, please" })).toMatchObject({ key: "down" });
   expect(press(recorded("2.1.340-ask-tabs-typed-120.ansi"), { options: [], text: "others", over: "docs" })).toMatchObject({ key: "ctrl+u" });
   expect(press(own, { options: [], text: "redis" })).toBeNull();
+});
+
+it("changes own words that take several rows, and no others", () => {
+  const over = "mongo, on the machine of the team that has it already, as nobody wants to look after another one of those, and then there is the matter of the backups, which somebody has to look after too, so ask them first and write down what they say";
+  const rows = colored("own-rows"), writing = recorded("2.1.357-ask-back-own-rows-writing.ansi"), redis = { options: [], text: "redis", over };
+  expect(question(rows)).toMatchObject({ given: { options: [], text: over } });
+  // with the pointer in them somebody may be writing: nobody says then that they may go
+  expect(question(colored("own-rows-writing"))!.given).toBeUndefined();
+  expect(press(rows, redis)).toMatchObject({ key: "down" });
+  expect(press(writing, { options: [], text: over })).toMatchObject({ key: "enter", last: true });
+  // the key takes one row at a time
+  for (const left of [writing, writing.replace(/\n +write down what they say.*/, ""), writing.replace(/\n +and then there[^]*?they say.*/, "")]) expect(press(left, redis)).toMatchObject({ key: "ctrl+u" });
+  expect(press(writing.replace("they say", "they say, please"), redis)).toBeNull();
+  // the sign is not theirs, but words may end so
+  for (const label of ["mongo ✔", "mongo ✔ ✔"]) {
+    const checked = recorded("2.1.357-ask-back-own.ansi").replace("❯ 1.", "  1.").replace("  3. mongo, please ✔", `❯ 3. ${label}`);
+    expect(press(checked, { options: [], text: "mongo ✔" })).toMatchObject({ key: "enter", last: true });
+  }
 });
 
 it("leaves alone what somebody typed into the dialog in the terminal", () => {

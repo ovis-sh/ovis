@@ -39,6 +39,10 @@ it("goes back to a question, and takes another answer in the place of its note",
   expect(press(first, { ...own("redis"), over })).toMatchObject({ key: "tab" });
   expect(press(first, option("1"))).toBeNull();
   expect(press(first, own(over))).toMatchObject({ key: "tab" });
+  // a note may stand beside an answer too
+  const beside = recorded("ask-back-beside"), note = "on the old machine";
+  expect(question(beside)).toMatchObject({ given: { options: ["2"], text: note } });
+  for (const answer of [{ options: ["1"], text: null }, own("redis")]) expect([press(beside, { ...answer, over: note }), press(beside, answer)]).toMatchObject([{ key: "tab" }, null]);
 });
 
 it("reads the same dialog in a narrow pane as in a wide one, and goes to the same answer", () => {

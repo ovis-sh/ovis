@@ -127,7 +127,7 @@ function asked(on: Omit<Dialog, "asked">, head: readonly string[][], columns: nu
   const submits = many && /^\s*(?:Submit|Next)$/.test(last.more.pop() ?? "");
   if (rows.length < 2 || head.length === 0 || many !== submits || (!many && rows.some(({ ticked }) => ticked !== null))) return null;
   // who comes back to a question finds a ✔ behind the answer, and own words where they were, also beside another answer. While the pointer is in those somebody may be writing them
-  const taken = rows.map(({ label, more, ticked }, at) => ticked ?? / ✔$/.test(at < rows.length - 1 ? label : [label, ...more].at(-1)!)), counts = taken.pop() || (!many && taken.includes(true) && !PLACEHOLDERS.includes(joined(ownIn(last))));
+  const taken = rows.map(({ label, ticked }) => ticked ?? / ✔$/.test(label)), counts = taken.pop() || (!many && taken.includes(true) && !PLACEHOLDERS.includes(joined(ownIn(last))));
   const own = counts && on.cursor !== rows.length - 1 ? joined(ownIn(last)) : null, given = { options: taken.flatMap((is, at) => is ? [String(at + 1)] : []), text: own };
   return {
     ...on, cursor: onSubmit ? rows.length : on.cursor, write: rows.length - 1, submit: many ? rows.length : null,
@@ -138,8 +138,8 @@ function asked(on: Omit<Dialog, "asked">, head: readonly string[][], columns: nu
   };
 }
 
-/** What stands in the row for own words. */
-const ownIn = ({ label, more }: Row): string[] => [label, ...more].map((line, at) => at === more.length ? line.replace(/ +✔$/, "") : line);
+/** What stands in the row for own words. The ✔ is behind the first line of it. */
+const ownIn = ({ label, more }: Row): string[] => [label.replace(/ +✔$/, ""), ...more];
 
 /** A list with two columns, as /model draws it. `s` takes a row for this session, where Enter would change the default. */
 function columns(on: Omit<Dialog, "asked">, title: string): Dialog | null {

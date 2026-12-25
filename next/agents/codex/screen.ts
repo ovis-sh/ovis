@@ -60,7 +60,7 @@ function dialogOn(screen: Screen): Dialog | null {
     const note = open ? [typed[0]!.slice(4), ...typed.slice(1)] : null, own = joined(note ?? []).replace(/^Add notes$/, "");
     return {
       ...on, write: rows.length - 1, note, beside,
-      asked: { text: asProse(words, pane - 2), about: count ?? null, many: false, write: true, prose: true, ...back ? { back: "left" } : {}, ...own && beside ? { given: cursor === rows.length - 1 ? { options: [], text: own } : { options: [String(cursor + 1)], text: null } } : {}, options: options.slice(0, -1) },
+      asked: { text: asProse(words, pane - 2), about: count ?? null, many: false, write: true, prose: true, ...back ? { back: "left" } : {}, ...own && beside ? { given: { options: cursor < rows.length - 1 ? [String(cursor + 1)] : [], text: own } } : {}, options: options.slice(0, -1) },
     };
   }
   if (typed.length > 0) return null;
