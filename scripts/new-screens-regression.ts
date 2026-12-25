@@ -25,9 +25,11 @@ async function bothClients(): Promise<string> {
 }
 const client = await bothClients();
 
+/** Today's sheets slide in for a third of a second. On a busy machine they stand still for their first pictures, which Playwright takes for rest: its press then goes to where the button was. */
+const AT_REST = { reducedMotion: "reduce" } as const;
 /** `knows`: this phone has seen today's screens before. `serviceWorkers`: a page has its worker, too. */
 const phone = (session: LiveBrowserSession, knows: boolean, walk: (page: Page) => Promise<void>, serviceWorkers: "allow" | "block" = "block"): Promise<void> =>
-  session.openPage({ contextOptions: { serviceWorkers }, url: undefined, phone: true, timeoutMs: 15_000, checkErrors: true, language: "en", ...knows ? { settings: {}, preserveSettings: true, storage: { "ovis:last-viewed-pane": "[]" } } : {} }, ({ page }) => walk(page));
+  session.openPage({ contextOptions: { ...AT_REST, serviceWorkers }, url: undefined, phone: true, timeoutMs: 15_000, checkErrors: true, language: "en", ...knows ? { settings: {}, preserveSettings: true, storage: { "ovis:last-viewed-pane": "[]" } } : {} }, ({ page }) => walk(page));
 const at = (page: Page, path: string): Promise<void> => page.waitForURL((url) => url.pathname + url.search === path);
 /** Today's app is there, and at this pane, which it has also written down for the next time. */
 async function today(page: Page, pane: string): Promise<void> {
@@ -183,7 +185,7 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
   }, "allow");
 
   // in a browser that keeps nothing, today's screens stay for the page that asked for them and lead back
-  await session.openPage({ url: undefined, phone: true, timeoutMs: 15_000, checkErrors: false }, async ({ page }) => {
+  await session.openPage({ contextOptions: AT_REST, url: undefined, phone: true, timeoutMs: 15_000, checkErrors: false }, async ({ page }) => {
     await page.addInitScript(() => { for (const name of ["localStorage", "sessionStorage"]) Object.defineProperty(window, name, { get() { throw new DOMException("denied", "SecurityError"); } }); });
     await page.goto(`${origin}/next/pane/${name}/terminal`);
     await page.getByRole("button", { name: "More", exact: true }).tap();
@@ -204,7 +206,7 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
     assert.equal(new URL(page.url()).pathname, "/");
   });
   // sent here for the guide of the first run: back again where it sees no need, and once it is closed
-  await session.openPage({ settings: false, url: undefined, phone: true, timeoutMs: 15_000, checkErrors: true }, async ({ page }) => {
+  await session.openPage({ contextOptions: AT_REST, settings: false, url: undefined, phone: true, timeoutMs: 15_000, checkErrors: true }, async ({ page }) => {
     for (const guide of [false, true]) {
       if (guide) await page.evaluate(() => localStorage.setItem("ovis:setup-guide", '{"status":"open","state":{"step":"setup"}}'));
       await page.goto(`${origin}/?today=%2F`);
