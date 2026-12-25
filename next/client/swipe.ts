@@ -18,10 +18,12 @@ const GOES_BACK = "ongesturestart" in window && !APP;
 /** The list and what darkens the screen under it. */
 export interface Drawn { list: HTMLElement | null; shade: HTMLElement | null }
 
+const isOn = (from: Element, { list, shade }: Drawn): boolean => from === shade || !!list?.contains(from);
+
 /** Whether a stroke from there is for something else: what lies over the screen or the list, a field, a line that is moved, or what was scrolled sideways and goes back with it. A terminal takes every finger, and has no use for this one. */
-function isTaken(from: Element, x: number, { list, shade }: Drawn): boolean {
+function isTaken(from: Element, x: number, parts: Drawn): boolean {
   if (from.closest("input, textarea, select, [contenteditable], [role=separator]")) return true;
-  if (from === shade || list?.contains(from)) return false;
+  if (isOn(from, parts)) return false;
   if ((x < EDGE && GOES_BACK) || from.closest("[role=dialog], [role=alertdialog]") || !from.closest("#root")) return true;
   for (let at: Element | null = from; at; at = at.parentElement) if ((at.scrollLeft > 0 && at.scrollWidth > at.clientWidth) || (/^(?:none|pan-x)$/.test(getComputedStyle(at).touchAction) && !at.matches(".pane-terminal"))) return true;
   return false;
@@ -112,8 +114,8 @@ export function underFinger(drawn: () => Drawn, isOpen: () => boolean | null, ho
       place(drawn(), Math.max(0, shown + across - begins));
     });
     hears("touchend", (up) => {
-      // what is under it on its way back is not what somebody pressed
-      if (taken || (caught && !open)) { up.preventDefault(); up.stopPropagation(); }
+      // on a list on its way back nobody pressed what is under the finger, but in the head over it they did
+      if (taken || (caught && !open && isOn(target, parts))) { up.preventDefault(); up.stopPropagation(); }
       if (!taken) return lift(open);
       const last = steps.at(-1)!, first = steps.findLast(({ at }) => last.at - at >= LAST_MS) ?? steps[0]!, speed = up.timeStamp - last.at > LAST_MS ? 0 : (last.x - first.x) / Math.max(1, last.at - first.at), now = drawn();
       lift(Math.abs(speed) > THROWS ? speed > 0 : (!shown && !side && last.x - from >= BRINGS) || inSight(now) > (now.list?.offsetWidth || Infinity) / 2, speed);
