@@ -68,8 +68,7 @@ function bottomOf(screen: Screen) {
 
 function dialogOn(screen: Screen): Dialog | null {
   const found = bottomOf(screen);
-  // without its head what it asks may be cut, and no record has it as this would read it
-  if (!found || found.folded || (found.low && found.keys.some((key) => /^(?:enter to select|space to toggle)$/i.test(key)))) return null;
+  if (!found || found.folded) return null;
   const { low, top, width, keys, body } = found, modes = low ? null : byKeys(body, keys, width);
   if (modes) return modes;
   const plain = body.map((line) => line.replace("❯", " "));
@@ -114,7 +113,8 @@ function dialogOn(screen: Screen): Dialog | null {
   // that is no word of the plan
   if (plan && /^Ready to code\?/.test(title)) about.shift();
   // where a dialog is higher than the pane, "↑ 4 more lines" may stand in the place of the last answer
-  if (plan ? !joined(rows.at(-1)!.more).endsWith(PLAN_HINT) : /^Yes\b/.test(rows[0]!.label) && !/^No\b/.test(rows.at(-1)!.label)) return null;
+  // and without its head one of other answers may be a question of which a part is out of sight: no record has that as this would read it
+  if (plan ? !joined(rows.at(-1)!.more).endsWith(PLAN_HINT) : /^Yes\b/.test(rows[0]!.label) ? !/^No\b/.test(rows.at(-1)!.label) : low) return null;
   const options = plan ? rows.slice(0, -1) : rows;
   return {
     ...on, write: plan ? rows.length - 1 : null,

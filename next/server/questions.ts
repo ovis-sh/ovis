@@ -116,8 +116,9 @@ export class Questions {
       if (!state) return null;
       let screen = await this.runtime.screen(pane);
       const agent = agentOf(state.agent), shown = agent?.question?.(screen), last = this.#last.get(pane);
-      // no answer to a question in the agent's own words allows anything, and a key goes only into the screen that was seen: for herdr one that reads the same may have it, unless it had one
-      const any = this.writing.has(pane) || (this.runtime.kind === "herdr" && last?.id !== undefined && (last.asked.prose === true || isUnread(last.asked)) && state.status !== "working");
+      // no answer to a question in the agent's own words allows anything: for herdr one that reads the same may have it, unless it had one. One that nobody can read may be to allow
+      // something, and the next one look the same: herdr calls its agent blocked at both
+      const any = this.writing.has(pane) || (this.runtime.kind === "herdr" && last?.id !== undefined && state.status !== "working" && (last.asked.prose === true || (isUnread(last.asked) && !(last.status === "blocked" && state.status === "blocked"))));
       const stands = last && (last.mark === state.mark || (Date.now() < last.until && goesOn(last, state, any)));
       // what its pointer has left a program may cut short: that is still the question of the last look, whole as it was
       const same = shown && stands && (shown.cut || !last.asked.cut) && sameQuestion(last.asked, shown), told = same ? { ...last.asked, back: shown.back, given: shown.given } : shown;
