@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { coloured, type Token } from "../chat/code.tsx";
+import { coloured, type Token } from "../chat/colours.ts";
 import { nameOf } from "./files.ts";
 import { byLine, type Line, Lines, Parts } from "./lines.tsx";
 import { t } from "./words.ts";

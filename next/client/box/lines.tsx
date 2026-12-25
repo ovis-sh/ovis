@@ -1,5 +1,5 @@
 import { type CSSProperties, memo, type ReactNode, useEffect, useRef, useState } from "react";
-import type { Token } from "../chat/code.tsx";
+import type { Token } from "../chat/colours.ts";
 
 /** A line as it is drawn: its number, its text or that in its colours, and whether it came or went. */
 export interface Line { n: number; text: string | readonly Token[]; sign?: "+" | "-" }

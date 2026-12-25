@@ -4545,6 +4545,27 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     }
   } },
 
+  "code in a language that the small highlighter does not know has its colours in the chat, in a file and in what changed": { size: { width: 360, height: 780 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const code = 'public class Shop { string name = "a"; } // one';
+    pc.say("pay", { type: "text", id: "code", at: Date.now(), text: `\`\`\`csharp\n${code}\n\`\`\`` });
+    pc.files.set("/home/me/shop/Gemfile", 'gem "rails" if true\n');
+    pc.changes = { ...pc.changes!, files: [{ path: "run.ps1", was: null, what: "changed", added: 1, removed: 0 }] };
+    pc.patches.set("run.ps1", '@@ -1 +1,2 @@\n # one\n+if ($name) { Write-Host "a" }\n');
+    await open();
+    const listing = page.locator("figure", { hasText: "public class" }), coloursOf = (where: Locator): Promise<string[]> => where.locator("[class^=c-]").evaluateAll((all) => all.map((one) => `${one.className} ${one.textContent}`));
+    await until(async () => (await coloursOf(listing)).includes("c-kwd public"));
+    equal(await listing.locator("pre").textContent(), code);
+    for (const width of [360, 1280]) {
+      await page.setViewportSize({ width, height: 780 });
+      await open("/next/pane/pay/file/Gemfile");
+      await until(async () => (await coloursOf(page.locator(".lines"))).includes('c-str "rails"'));
+      await open("/next/pane/pay/changes");
+      await page.getByRole("button", { name: /run\.ps1/ }).click();
+      await until(async () => (await coloursOf(page.locator('[data-s="+"]'))).includes("c-var $name"));
+    }
+  } },
+
   "what changed: each file with what Git says of it, and a link in a text on the PC opens its file": { async walk({ page, open }) {
     await open("/next/pane/pay/changes");
     await see(page.getByRole("heading", { name: /Changed files 3/ }));
