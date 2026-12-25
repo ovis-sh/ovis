@@ -30,16 +30,19 @@ const placeOf = (mark: string): string => mark.slice(0, mark.lastIndexOf("."));
 const terminalOf = (mark: string): string => mark.split(".")[0]!;
 /**
  * Whether the same question may stand there still when the runtime says something else of its agent. It calls that blocked
- * a moment after the dialog came up, by which herdr-core counts the turn as over; and while the pointer is in the
- * line for own words of a question of Claude (`writing`), herdr may call that done.
+ * a moment after the dialog came up, by which herdr-core counts the turn as over. herdr calls Claude done at a question with
+ * boxes to tick, and in the line for own words of any: where a change of the status tells nothing, that does not count (`any`).
  */
-const goesOn = (was: Pick<State, "status" | "mark">, now: State, writing: boolean): boolean => writing ? terminalOf(was.mark) === terminalOf(now.mark) : now.status === "blocked"
+const goesOn = (was: Pick<State, "status" | "mark">, now: State, any: boolean): boolean => any ? terminalOf(was.mark) === terminalOf(now.mark) : now.status === "blocked"
   ? (was.status === "working" || was.status === "unknown") && terminalOf(was.mark) === terminalOf(now.mark)
   : OVERLOOKED.has(was.status) && OVERLOOKED.has(now.status) && placeOf(was.mark) === placeOf(now.mark);
 
 /** Whether two questions read the same: one asked again, or still the same one. */
 export const alike = (one: Question, other: Question): boolean =>
   JSON.stringify([one.text, one.about, one.options]) === JSON.stringify([other.text, other.about, other.options]);
+
+/** It is the same one wherever its pointer stands, and whatever is chosen. */
+const likeOf = (pane: string, mark: string, asked: Asked): string => Bun.hash(JSON.stringify([pane, mark, { ...asked, cut: undefined, back: undefined, given: undefined }])).toString(36);
 
 /** What stands around a dialog and is no word of it: the sides of a box, and a row that is only a line. */
 const SIDES = /^\s*[│┃]|[│┃]\s*$/g, LINE = /^[\s\u2500-\u257f▔▁-]*$/;
@@ -117,7 +120,9 @@ export class Questions {
       if (!state) return null;
       let screen = await this.runtime.screen(pane);
       const agent = agentOf(state.agent), shown = agent?.question?.(screen), last = this.#last.get(pane);
-      const stands = last && (last.mark === state.mark || (Date.now() < last.until && goesOn(last, state, this.writing.has(pane))));
+      // no answer to a question in the agent's own words allows anything: one that reads the same may have it, unless it had one
+      const any = this.writing.has(pane) || (last?.asked.prose && state.status !== "working" && !this.#answered.has(likeOf(pane, last.first.mark, last.asked))) === true;
+      const stands = last && (last.mark === state.mark || (Date.now() < last.until && goesOn(last, state, any)));
       // what its pointer has left a program may cut short: that is still the question of the last look, whole as it was
       const same = shown && stands && (shown.cut || !last.asked.cut) && sameQuestion(last.asked, shown), told = same ? { ...last.asked, back: shown.back, given: shown.given } : shown;
       let whole: string | null = null;
@@ -193,9 +198,7 @@ export class Questions {
   }
 
   #question(pane: string, { mark, since }: State, asked: Asked): Question {
-    // it is the same one wherever its pointer stands, and whatever is chosen
-    const like = Bun.hash(JSON.stringify([pane, mark, { ...asked, back: undefined, given: undefined }])).toString(36);
-    const times = this.#answered.get(like);
+    const like = likeOf(pane, mark, asked), times = this.#answered.get(like);
     const id = times ? `${like}~${times}` : like;
     if (!this.#seen.has(id)) keep(this.#seen, id, Date.now());
     return { kind: "question", id, pane, asked: since ?? this.#seen.get(id)!, ...asked };

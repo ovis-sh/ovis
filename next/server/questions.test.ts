@@ -125,6 +125,27 @@ it("knows a question again once the runtime says that its agent waits, and takes
   expect(await id("blocked", 8, dialog)).toBe(fourth);
 });
 
+it("keeps a question in the agent's own words the same one whatever a runtime calls that agent, until it works", async () => {
+  const boxes = readFileSync(join(import.meta.dir, "../agents/claude/recordings/2.1.357-ask-back-many.ansi"), "utf8"), none = (): never => { throw new Error("Only looks"); };
+  let [status, mark] = ["blocked" as State["status"], "a.482"];
+  const runtime: Runtime = {
+    kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, history: none, running: none,
+    state: async () => ({ agent: "claude", status, mark, since: null }), screen: async () => boxes,
+  };
+  const questions = new Questions(runtime, new Chats(runtime));
+  const id = async (...now: [State["status"], string]): Promise<string> => { [status, mark] = now; return (await questions.look("a"))!.question!.id; };
+  const first = await id("blocked", "a.482");
+  // as herdr called the second question of two, while nobody did anything, and once a box was ticked
+  for (const now of [["done", "a.483"], ["blocked", "a.484"], ["idle", "a.485"]] as const) expect(await id(...now), now[0]).toBe(first);
+  const next = await id("working", "a.487");
+  expect(next).not.toBe(first);
+  expect(await id("blocked", "a.488")).toBe(next);
+  // in another terminal, and the like of one that has its answer
+  const other = await id("blocked", "b.488");
+  expect(other).not.toBe(next);
+  expect([other, questions.hand(other)]).not.toContain(await id("blocked", "b.489"));
+});
+
 it("shows the screen of a dialog that it cannot read, and types only the key or the words that somebody chose, while that very screen stands there", async () => {
   const none = (): never => { throw new Error("Only looks and types"); };
   const dialog = (at: number, seconds: number, own = ""): string => ["╭──────────────╮", "│ Which database?   │", ...["Postgres", "SQLite"].map((name, i) => `│ ${i === at ? "❯" : " "} ${i + 1}. ${name} │`), `│ > ${own} │`, "│ │", "│ │", "╰──────────────╯", ` ⠏ Waiting for you... (${seconds}s)`].join("\n");
