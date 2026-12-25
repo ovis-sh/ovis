@@ -43,6 +43,13 @@ it("keeps the week that only an older reading has, until that starts anew", () =
   expect(spans(NOW - 1)).toEqual([["session", .2]]);
 });
 
+it("does not take two windows for one that only a newer PC has words for", () => {
+  const strange = (used: number): Limit["windows"][number] => ({ span: "other", of: null, used, resets: null });
+  const used = (...all: Limit[]): number[] => accountsOf(all.map((one, at) => pc(at === 0 ? "" : `mini${at}`, one)), "manual", "session", NOW)[0]![1][0]!.windows.map(({ used }) => used);
+  expect(used(limit("a", 0, { windows: [strange(.1), strange(.2)] }), limit("a", 0, { read: NOW - 9, windows: [strange(.3), strange(.4)] }))).toEqual([.1, .2]);
+  expect(used(limit("a", .5), limit("a", 0, { read: NOW - 9, windows: [strange(.3), strange(.4)] }))).toEqual([.5, .3, .4]);
+});
+
 it("stands in the order that the PC tells, and believes the last word on what is spare and each window", () => {
   const all = (first: Limit, second: Limit): Limit | undefined => accountsOf([pc("", first), pc("mini", second)], "manual", "session", NOW)[0]![1][0];
   expect(shown([pc("", limit("a", .1, { place: 1 }), limit("b", .2, { place: 0 }))]).map((account) => (account as unknown[])[0])).toEqual(["b", "a"]);
