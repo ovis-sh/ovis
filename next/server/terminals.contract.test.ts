@@ -73,7 +73,7 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
     expect(await one.size()).toBe("90x30");
     expect(one.words.slice(0, 3)).toEqual([{ type: "here", mark: one.mark, typed: null, goes_on: false, types: true }, { type: "screen", columns: 90, rows: 30, yours: true }, { type: "shown" }]);
     expect(typedInto).not.toContain(pane);
-    const start = "stty size; stty raw -echo; printf '\\033[?2004h'; exec cat -v\r";
+    const start = "stty size; stty raw -echo; printf '\\033[?2004h'; exec env LC_ALL=C cat -v\r";
     one.type(start);
     await one.shows("30 90 ");
     expect(typedInto).toContain(pane);
