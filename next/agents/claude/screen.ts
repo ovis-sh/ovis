@@ -53,9 +53,11 @@ function bottomOf(screen: Screen) {
   // of a dialog higher than the pane Claude draws the lower part, or leaves out some of the answers, and says so
   const left = all.map((line) => /^ *(↑ \d+ more lines?)?(?: · )?(\+\d+ (?:more options?|.*…))?$/.exec(line)), drawn = all.map((line, at) => left[at] ? "" : line);
   const low = left.some((one) => one?.[1]);
-  const top = low ? -1 : drawn.findLastIndex((line) => openingRule(line) !== null);
-  if (top < 0 && !low) return null;
-  const width = top < 0 ? Math.max(...drawn.map((line) => Bun.stringWidth(line))) : openingRule(drawn[top]!)!;
+  const rule = low ? -1 : drawn.findLastIndex((line) => openingRule(line) !== null);
+  if (rule < 0 && !low) return null;
+  const width = rule < 0 ? Math.max(...drawn.map((line) => Bun.stringWidth(line))) : openingRule(drawn[rule]!)!;
+  // over what it asks in plan mode stands the file of the plan, on the next line where that has more room for it
+  const top = /^\s*Planning:(?: \/| [A-Z]:\\|$)/.test(drawn[rule + 1] ?? "") ? drawn.indexOf("", rule + 1) : rule;
   const lines = drawn.slice(top + 1).map((line) => upTo(line, width));
 
   const end = lines.findLastIndex((line) => !UNDER.test(line));
@@ -66,10 +68,18 @@ function bottomOf(screen: Screen) {
   return { low, folded: left.slice(top + 1).some((one) => one?.[2]), top, width, keys, body: lines.slice(0, keysAt) };
 }
 
+/** In auto mode Claude denies some requests by itself after a while, as nobody may be there, and counts down under them. */
+const COUNTS = /^⚠ Claude Code will automatically block this request in (\d+):(\d\d), to avoid holding up an unattended session$/;
+/** Without that, and for how many seconds it still waits. */
+function counted(body: string[]): { body: string[]; left?: number } {
+  const from = body.findLastIndex((line) => /^\s*⚠ /.test(line)), to = body.indexOf("", from), [, minutes, seconds] = from >= 0 && COUNTS.exec(joined(body.slice(from, to))) || [];
+  return seconds ? { body: [...body.slice(0, from), ...body.slice(to)], left: Number(minutes) * 60 + Number(seconds) } : { body };
+}
+
 function dialogOn(screen: Screen): Dialog | null {
   const found = bottomOf(screen);
   if (!found || found.folded) return null;
-  const { low, top, width, keys, body } = found, modes = low ? null : byKeys(body, keys, width);
+  const { low, top, width, keys } = found, { body, left } = counted(found.body), modes = low ? null : byKeys(body, keys, width);
   if (modes) return modes;
   const plain = body.map((line) => line.replace("❯", " "));
   const marked = body.flatMap((line, at) => /^\s*❯ /.test(line) ? [at] : []);
@@ -119,7 +129,7 @@ function dialogOn(screen: Screen): Dialog | null {
   return {
     ...on, write: plan ? rows.length - 1 : null,
     asked: {
-      text: joined(question), about: inWhole(about) || null, ...command ? { command } : {}, ...plan ? { plan } : {}, ...cut ? { cut } : {}, many: false, write: plan,
+      text: joined(question), about: inWhole(about) || null, ...command ? { command } : {}, ...plan ? { plan } : {}, ...cut ? { cut } : {}, ...left === undefined ? {} : { left }, many: false, write: plan,
       options: options.map(({ label, more }, at) => ({ id: String(at + 1), label: joined([label, ...more], width - 1 - indent), detail: null })),
     },
   };

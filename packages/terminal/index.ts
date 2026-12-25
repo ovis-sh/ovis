@@ -382,6 +382,15 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
       });
     }),
     write: (bytes: Uint8Array): Promise<void> => new Promise((done) => term.write(bytes, done)),
+    /**
+     * The screen it has now, without its old lines and its pictures, for another one to show. null with none, and where it ends with
+     * the prompt of a password: another one could not know that it is answered.
+     */
+    screen: (): Omit<Screen, "history"> | null => {
+      // an engine that has broken down prints nothing, and is not to be asked for more
+      const printed = term.printed();
+      return printed && asking.peek() === null ? { columns: term.cols, rows: term.rows, bytes: new TextEncoder().encode(printed + typing.asked()) } : null;
+    },
     /** the grid shown now */
     get columns() { return term.cols; },
     get rows() { return term.rows; },
@@ -431,6 +440,8 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
 
     /** who moves the old lines under a finger: the browser itself, `wheel`, `scroll` (`here`), or nobody */
     get swipes() { return swipes(); },
+    /** A program has the whole screen, as an editor or a pager does. */
+    get whole() { return term.isAlternate; },
     /** What a swipe goes to: another one once another program has the terminal, or another part of one. */
     get swipesIn() { return [swipes(), options.agent(), term.isAlternate, term.modes.mouseTrackingMode, oneRow()].join(" "); },
     /** Turns the wheel by one step at a place on the page, up when `step` is -1. It is for the program: `pan` moves what does not fit. */

@@ -70,10 +70,13 @@ export function accountsOf(pcs: readonly PcView[], sort: Choice["sort"], glance:
   for (const readings of read.values()) {
     const [best, ...others] = [...readings].sort((a, b) => worth(b) - worth(a)) as [Account, ...Account[]], newest = best.windows.map((window) => ({ window, read: window.read ?? best.read ?? 0 }));
     // each window as it was read last, wherever that was; what only an older reading has, a week say, holds until it starts anew
-    for (const { read: all, windows } of others) for (const window of windows) {
+    // of two that only a newer PC has a word for nobody knows whether they are one: they are all of one reading
+    const strange = readings.length > 1 && [best, ...others].find(({ windows }) => windows.some(({ span }) => span === "other"));
+    for (const reading of others) for (const window of reading.windows) {
+      const { read: all } = reading;
       const read = window.read ?? all ?? 0;
       const same = newest.find(({ window: { span, of } }) => span === window.span && of === window.of);
-      if (!same) { if (!isOver(window, now)) newest.push({ window, read }); } else if (read > same.read) Object.assign(same, { window, read });
+      if (window.span === "other") { if (reading === strange && !isOver(window, now)) newest.push({ window, read }); } else if (!same) { if (!isOver(window, now)) newest.push({ window, read }); } else if (read > same.read) Object.assign(same, { window, read });
     }
     // none left is an answer too, and the last one counts
     const spare = readings.filter(({ spare }) => spare).sort((a, b) => (b.read ?? 0) - (a.read ?? 0))[0];
