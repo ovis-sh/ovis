@@ -36,7 +36,6 @@ import { buildBinary } from "./server-artifact.ts";
 import { DEFAULT_RELEASES, download, hostPlatform, installServer } from "./server-install.ts";
 import { checkLauncherManifest, checkManifest, generateKeyPair, MANIFEST, PTY_ASSETS, ptyAssetFor, ptyFile, RELEASE_PUBLIC_KEY, releaseFile, SERVER_PLATFORMS, type ServerManifest, type ServerPlatform, signManifest, sourceTrees, writeManifest } from "./server-manifest.ts";
 import { checked } from "./server-release-files.ts";
-import { quietPort } from "./quiet-port.ts";
 
 /**
  * The first release whose compiled server updates itself: v0.5.15 brought server/binary-updates.ts and the launcher's
@@ -215,8 +214,26 @@ async function tagRepository(dir: string, version: string, revision: string): Pr
   await run(["git", "--git-dir", dir, "update-ref", `refs/tags/v${version}`, revision]);
 }
 
+const givenPorts = new Set<number>();
+
+/** A free loopback port below Linux's ephemeral range so another test's port 0 does not take it before the probe's server binds. */
 function freePort(): number {
-  return quietPort();
+  let first = 32_768;
+  try {
+    const read = Number(readFileSync("/proc/sys/net/ipv4/ip_local_port_range", "utf8").trim().split(/\s+/)[0]);
+    if (Number.isInteger(read) && read >= 21_000 && read <= 65_535) first = read;
+  } catch { /* non-Linux */ }
+  const from = 20_000, span = first - from;
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const port = from + Math.floor(Math.random() * span);
+    if (givenPorts.has(port)) continue;
+    try {
+      Bun.listen({ hostname: "127.0.0.1", port, socket: { data() {} } }).stop(true);
+      givenPorts.add(port);
+      return port;
+    } catch {}
+  }
+  throw new Error(`no free port in ${from}..${first - 1}`);
 }
 
 async function get(port: number, path: string): Promise<{ status: number; body: string } | null> {

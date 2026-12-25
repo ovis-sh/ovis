@@ -3,7 +3,6 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpat
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { quietPort } from "../../../../scripts/quiet-port.ts";
 import { launcherPaths } from "./launcher-bin.ts";
 
 // The Rust launcher (crates/ovis-launcher) as it runs: OVIS_LAUNCHER_BIN (CI's build), else a local cargo build.
@@ -113,6 +112,28 @@ function binaryRelease(home: string, name: string): string {
   return release;
 }
 
+const givenPorts = new Set<number>();
+
+/** A free loopback port below Linux's ephemeral range so another test's port 0 does not take it before the launcher binds. */
+function freePort(): number {
+  let first = 32_768;
+  try {
+    const read = Number(readFileSync("/proc/sys/net/ipv4/ip_local_port_range", "utf8").trim().split(/\s+/)[0]);
+    if (Number.isInteger(read) && read >= 21_000 && read <= 65_535) first = read;
+  } catch { /* non-Linux */ }
+  const from = 20_000, span = first - from;
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const port = from + Math.floor(Math.random() * span);
+    if (givenPorts.has(port)) continue;
+    try {
+      Bun.listen({ hostname: "127.0.0.1", port, socket: { data() {} } }).stop(true);
+      givenPorts.add(port);
+      return port;
+    } catch {}
+  }
+  throw new Error(`no free port in ${from}..${first - 1}`);
+}
+
 async function launch({ saved, env: extra = {}, binary }: { saved?: (state: string) => string; env?: Record<string, string>; binary?: boolean } = {}): Promise<Run> {
   // the real path: a server reports its folder as the OS does (macOS's /var is /private/var)
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "ovis-launcher-")));
@@ -120,7 +141,7 @@ async function launch({ saved, env: extra = {}, binary }: { saved?: (state: stri
   const source = join(dir, "source");
   mkdirSync(state, { recursive: true });
   mkdirSync(source, { recursive: true });
-  const port = quietPort();
+  const port = freePort();
   const events = join(dir, "events.jsonl");
   writeFileSync(join(dir, "server.ts"), SERVER);
   writeFileSync(join(dir, "plan.ts"), PLAN);
