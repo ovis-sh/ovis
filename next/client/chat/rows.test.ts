@@ -5,8 +5,8 @@ import type { ChatView } from "./reader.ts";
 import { aboveOf, begunAt, found, hasEnded, isAbove, isMissing, MANY, type Row, rowsOf, shown, spent } from "./rows.ts";
 
 const entry = (id: string, at: number, more: object): Entry => ({ id, at, files: [], name: "Bash", summary: "", ok: true, detail: true, text: id, ...more }) as unknown as Entry;
-/** How long each stretch of work took, and with the last one the whole turn where that took much longer. */
 type Time = number | null | [number | null, number];
+/** How long each stretch of work took, and with the last one the whole turn where that took much longer. */
 const times = (rows: readonly Row[]): Time[] => rows.flatMap((row): Time[] => row.kind !== "work" ? [] : row.turn === undefined ? [row.took] : [[row.took, row.turn]]);
 
 it("counts a turn that another session began from there, and not one that a task spoke into", () => {
