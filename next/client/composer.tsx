@@ -237,7 +237,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
   /** Where it goes away under somebody's keys, the box has them. Enter pressed once more was meant for it, and sends nothing. */
   const stopButton = useCallback((stop: HTMLElement | null) => () => {
     if (!stop?.matches(":focus-visible")) return;
-    since.current = Date.now();
+    anew();
     box.current?.focus({ preventScroll: true });
   }, []);
 
