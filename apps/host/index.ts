@@ -754,8 +754,8 @@ export function createServer(
       installedAgents: async () => {
         const platform = catalogPlatform(process.platform);
         const rows = await Promise.all(AGENT_CATALOG.map(async (entry) => {
-          const { executable, state } = await agentDetector.probe(entry, platform, false);
-          return executable ? { id: entry.id, executable, version: state.version, path: agentDetector.commandPath(executable) } : null;
+          const { executable, reportedVersion, state } = await agentDetector.probe(entry, platform, false);
+          return executable ? { id: entry.id, executable, version: reportedVersion ?? state.version, path: agentDetector.commandPath(executable) } : null;
         }));
         return rows.filter((row) => row !== null);
       },
