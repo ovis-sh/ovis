@@ -1,5 +1,6 @@
 import { Failure, Receipt, type Question } from "../protocol/v1.ts";
 import { inTime, keep, keptUnder, onKept, STORE_MS, write } from "./kept.ts";
+import { recall, remember } from "./remember.ts";
 import { soon } from "./soon.ts";
 import { fetch } from "./way.ts";
 
@@ -62,6 +63,8 @@ export function openedIn(sent: readonly Sent[], now = Date.now()): Sent | undefi
   return last?.opened && now - last.settled! < 10 * 60_000 ? last : undefined;
 }
 
+/** Where the requests stand that somebody took back while the store said nothing. */
+const TAKEN = "ovis:next-taken";
 /** Everything that was sent from this device and not forgotten yet. It outlives the page, so a tap is never lost. */
 export class Outbox {
   #items: readonly Sent[] = [];
@@ -125,8 +128,8 @@ export class Outbox {
     let there = false;
     // no other tab has one that is not written down: it waits for no store that gives no answer
     const asked = write(`sent:${request}`, undefined, (now) => there = now !== undefined && isOpen(now as Sent)), done = await (leaves || this.#loose.has(request) ? inTime(asked) : asked);
-    // without a look at what is there this lands also once the page is gone
-    if (done === undefined) void write(`sent:${request}`, undefined);
+    // where the store is silent until this page is gone the next one is told so, or it would hand it over
+    if (done === undefined) remember(TAKEN, `${recall(TAKEN) ?? ""} ${request}`);
     this.#items = this.#items.filter((sent) => sent.request !== request);
     this.#tell();
     // what another tab knows to have arrived is shown so
@@ -143,7 +146,9 @@ export class Outbox {
 
   async #read(): Promise<void> {
     const now = Date.now(), all = await keptUnder<Sent>("sent:");
-    for (const request of this.#forgotten) all.delete(request);
+    const taken = recall(TAKEN), over = taken?.trim().split(" ") ?? [];
+    for (const request of [...this.#forgotten, ...over]) all.delete(request);
+    if (taken !== null) void Promise.all(over.map((request) => keep(`sent:${request}`, undefined))).then((done) => { if (done.every(Boolean) && recall(TAKEN) === taken) remember(TAKEN, null); });
     for (const [request, { settled }] of all) if (settled && now - settled > REMEMBERED_MS) { all.delete(request); void keep(`sent:${request}`, undefined); }
     // what this tab knows to be settled stays so, whatever it read meanwhile
     const here = new Map(this.#items.map((sent) => [sent.request, sent]));

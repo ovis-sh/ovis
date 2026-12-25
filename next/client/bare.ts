@@ -19,7 +19,7 @@ export async function bare(file: File): Promise<File> {
   const bytes = new Uint8Array(await bytesOf(file)), all = new DataView(bytes.buffer), kept: Uint8Array<ArrayBuffer>[] = [];
   if (bytes.length < 4 || all.getUint16(0) !== 0xffd8) return file;
   let turn = 1;
-  const says = (at: number, name: string): boolean => [...name].every((sign, i) => bytes[at + i] === sign.charCodeAt(0));
+  const says = (at: number, name: string): boolean => String.fromCharCode(...bytes.subarray(at, at + name.length)) === name;
   for (let at = 2, end: number; at + 4 <= bytes.length && !(bytes[at] === 0xff && bytes[at + 1] === 0xd9); at = end) {
     const sign = bytes[at + 1]!;
     // between two parts anything may stand, also signs that have no part, which whoever draws it passes over
