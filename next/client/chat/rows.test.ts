@@ -142,12 +142,14 @@ const left = (items: Sent[], entries: Entry[], more: Partial<ChatView> = {}, now
 it("says at the last of the messages that wait for the agent how many they are, and of those on their way which goes after another", () => {
   // what an agent carries out at once does not wait
   const all = [sent("0", "/status", "one"), sent("1", "Fix it", "one"), sent("2", "And this", "one", { settled: 200 }), sent("3", "/config", "one", { opened: true }), sent("4", "And that", "one", { state: "refused" })];
-  const told = (waits: number | null, items = all): object[] => rowsOf([one], items, { thinking: false, resting: false, waits }).flatMap((row) => row.kind === "sent" && row.waits ? [{ [row.id]: row.waits }] : []);
+  const told = (waits: number | null, items = all, back?: ReadonlySet<string>): object[] => rowsOf([one], items, { thinking: false, resting: false, waits, ...back && { back } }).flatMap((row) => row.kind === "sent" && row.waits ? [{ [row.id]: row.waits }] : []);
   expect(told(0)).toEqual([{ 2: { n: 2, since: 100 } }]);
   // the first is what it is at
   expect(told(1)).toEqual([{ 2: { n: 1, since: 200 } }]);
   expect(told(1, all.slice(0, 2))).toEqual([]);
   expect(told(null)).toEqual([]);
+  // nor does one that somebody took back
+  expect(told(0, all, new Set(["1"]))).toEqual([{ 2: { n: 1, since: 200 } }]);
   const going = [sent("5", "One", "one", { state: "sending", made: 300 }), sent("6", "Two", "one", { state: "sending", made: 400 })];
   // each of these can be taken back by itself, and all but the first wait for the one before
   expect(told(0, [...all, ...going])).toEqual([{ 2: { n: 2, since: 100 } }]);
