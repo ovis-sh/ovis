@@ -331,6 +331,24 @@ export const WAYS: Ways = {
     await until(() => pc.typed.length === 1);
     await Bun.sleep(300);
     deepEqual(pc.typed, ["pay gets Send me now"]);
+    // when the first message expires, a younger one behind it does not go alone and says so
+    pc.off = true;
+    pc.cut();
+    await write(page, "Copy the backup");
+    const m1 = page.locator(".mine", { hasText: "Copy the backup" });
+    await see(m1.getByText("No connection. Goes out as soon as there is one. Stops trying after 10 minutes."));
+    await page.clock.fastForward("08:00");
+    await write(page, "and then delete it");
+    const m2 = page.locator(".mine", { hasText: "and then delete it" });
+    await see(m2);
+    await page.clock.fastForward("03:00");
+    await see(m1.getByText("No connection for 10 minutes, so this message was not sent."));
+    await see(m2.getByText("Not sent — the message before it did not finish."));
+    await see(m2.getByRole("button", { name: "Send", exact: true }));
+    pc.off = false;
+    await page.clock.fastForward("00:15");
+    await Bun.sleep(300);
+    deepEqual(pc.typed, ["pay gets Send me now"]);
   } },
 
   "a message whose receipt was lost before reload after 10 minutes is told as unsure, with no Send button": { async walk({ page, pc, open }) {

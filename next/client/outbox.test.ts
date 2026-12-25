@@ -155,3 +155,47 @@ it("marks an expired message unsure if its state was still sending or went was s
     Date.now = now;
   }
 });
+
+it("holds younger messages behind an expired one for the same conversation so they never go alone", async () => {
+  const outbox = await Outbox.open(), typed: string[] = [];
+  let status = 503;
+  server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(request) {
+    if (status !== 200) return new Response("", { status });
+    const { request: id, text } = await request.json() as { request: string; text: string };
+    typed.push(text);
+    return Response.json({ request: id, result: "delivered" });
+  } });
+  const origin = server.url.origin;
+  outbox.know(new Set([origin]));
+  const now = Date.now;
+  let clock = now();
+  Date.now = () => clock;
+  try {
+    void outbox.send(origin, "p-seq", message("Copy the backup", []));
+    await Bun.sleep(50);
+    // 8 minutes later, user writes a follow-up for the same conversation
+    clock += 8 * 60_000;
+    void outbox.send(origin, "p-seq", message("and then delete it", []));
+    await Bun.sleep(50);
+    // at 10m+1s, the first message expires while the second is only 2m old
+    clock += 2 * 60_000 + 1_000;
+    status = 200;
+    outbox.wake();
+    await Bun.sleep(100);
+    const items = outbox.items().filter(({ pane }) => pane === "p-seq");
+    expect(items.map(({ state, unsure, held }) => ({ state, unsure, held }))).toEqual([
+      { state: "expired", unsure: undefined, held: undefined },
+      { state: "expired", unsure: undefined, held: true },
+    ]);
+    expect(typed).toEqual([]);
+    // forgetting/editing the first does not let the second fire alone
+    outbox.forget(items[0]!.request);
+    await Bun.sleep(50);
+    expect(typed).toEqual([]);
+    // a fresh message written afterwards goes normally
+    await outbox.send(origin, "p-seq", message("Fresh message", []));
+    expect(typed).toEqual(["Fresh message"]);
+  } finally {
+    Date.now = now;
+  }
+});
