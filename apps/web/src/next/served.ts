@@ -1,6 +1,5 @@
 import type { Handed, Way } from "../../../../next/client/way.ts";
 import type { Pc } from "../../../../next/protocol/v1.ts";
-import { inNativeApp } from "../lib/nativeApp.ts";
 import type { PhonePcs } from "./pcs.ts";
 import { ITSELF, looks, says, Shown, until } from "./shown.ts";
 import type { reach } from "./way.ts";
@@ -35,8 +34,11 @@ const bring = async (): Promise<NonNullable<typeof far>> => {
   return far ??= code.reach(pcs);
 };
 
-/** In a phone app, and on an iPhone as an app from the home screen, a link saves no file, or leads out of the page with no way back. */
-const inApp = inNativeApp(), linksSave = !inApp && (navigator as { standalone?: boolean }).standalone !== true;
+/**
+ * In a phone app, and on an iPhone as an app from the home screen, a link saves no file, or leads out of the page with no way back.
+ * Asked for here as `inNativeApp` does: all else of ../lib/nativeApp.ts would come before the first picture with it.
+ */
+const inApp = (globalThis as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.() === true, linksSave = !inApp && (navigator as { standalone?: boolean }).standalone !== true;
 if (inApp) import("./app.ts").then(({ useAppsClipboard }) => { useAppsClipboard(); }).catch(failed);
 
 const isItself = (url: string): boolean => ITSELF.test(url);
