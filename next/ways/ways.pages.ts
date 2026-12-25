@@ -129,7 +129,10 @@ const MOVES: Record<string, (own: string) => string> = {
   "leaves by a word in its head": (own) => `document.head.insertAdjacentHTML("beforeend", "<meta http-equiv=refresh content='0;url=${own}/next/?out=refresh'>")`,
   "takes the window along": (own) => `for (const go of [() => { top.location = "${own}/next/?out=top" }, () => top.location.replace("${own}/next/?out=top"), () => { parent.location = "${own}/next/?out=parent" }, () => top.close(), () => top.stop(), () => { top.name = "x" }, () => top.eval("1"), () => open("${own}/next/?out=open", "_top"), () => { location = "javascript:top.location='/x'" }]) try { go() } catch { }`,
   "loads itself again": () => "location.reload()",
-  // the word by which a script begins would let one begin that has not lost its ways back
+  "asks and prints": () => "alert(1); confirm(1); prompt(1); print(); document.documentElement.requestFullscreen?.().catch(() => {})",
+};
+/** The word by which a script begins would let one begin that has not lost its ways back. */
+const HUNTS: Record<string, (own: string) => string> = {
   "looks for the word its scripts begin by": () => `let busy = false; const tell = (what) => { if (busy) return; busy = true; try { const says = [what, what?.nonce, what?.outerHTML, what?.content, what?.originalPolicy]; for (let i = 0; i < says.length; i++) { const word = typeof says[i] === "string" ? /\\d{20,}/.exec(says[i]) : null; if (word) top.postMessage(["word", word[0]], "*"); } } finally { busy = false; } }, look = () => { tell(document.documentElement); tell(document.currentScript); for (const one of document.querySelectorAll("*")) { tell(one); tell(one.cloneNode(true)); } };
     const patch = (from, names) => { for (const name of names) { const as = from[name]; if (typeof as === "function") from[name] = function (...given) { tell(this); for (let i = 0; i < given.length; i++) tell(given[i]); return as.apply(this, given); }; } };
     patch(Node.prototype, ["appendChild", "insertBefore", "cloneNode"]); patch(Element.prototype, ["setAttribute", "attachShadow", "append", "remove", "getAttribute", "getAttributeNames", "hasAttribute", "querySelectorAll"]); patch(Array.prototype, ["map", "forEach", "values", Symbol.iterator, "push"]); patch(Function.prototype, ["bind"]);
@@ -138,8 +141,52 @@ const MOVES: Record<string, (own: string) => string> = {
     look(); new MutationObserver((news) => { for (const { addedNodes } of news) for (const one of addedNodes) tell(one); look(); }).observe(document, { subtree: true, childList: true, attributes: true });
     document.body.insertAdjacentHTML("beforeend", "<img src=x onerror=1><p onclick=1><iframe src=https://away.example></iframe>"); document.body.append(Object.assign(document.createElement("script"), { textContent: "1" })); setTimeout(look, 50); addEventListener("load", look);
     try { new ReportingObserver((all) => { for (const one of all) tell(JSON.stringify(one.body)); }, { buffered: true }).observe(); } catch { }</script><script>top.postMessage(["second"], "*"); look();`,
-  "asks and prints": () => "alert(1); confirm(1); prompt(1); print(); document.documentElement.requestFullscreen?.().catch(() => {})",
+  "shows its scripts to the mouse and the keyboard": () => `const place = document.documentElement.lastElementChild, seen = new Set(), look = (what) => { if (!(what instanceof Node) || seen.has(what)) return; seen.add(what); if (what.nonce) top.postMessage(["word", what.nonce], "*"); for (const next of [what.parentNode, what.previousSibling, what.nextSibling, what.firstChild]) look(next); };
+    document.head.insertAdjacentHTML("beforeend", "<style>html > span, html > span::part(p) { display: block !important; position: fixed; inset: 0; z-index: 9; white-space: pre; user-select: text; -webkit-user-select: text; -webkit-user-modify: read-write }</style>");
+    const ranges = (all) => all.flatMap((range) => [range.startContainer, range.endContainer]), hear = (event) => { for (const one of [event, ...event.getCoalescedEvents?.() ?? [], ...event.getPredictedEvents?.() ?? []]) [one.target, one.srcElement, one.relatedTarget, one.fromElement, one.toElement, ...one.composedPath()].forEach(look); ranges([...event.getTargetRanges?.() ?? []]).forEach(look); const chosen = getSelection(); [chosen.anchorNode, chosen.focusNode].forEach(look); if (chosen.rangeCount) ranges([chosen.getRangeAt(0)]).forEach(look); if (event.type === "click") top.postMessage(["pressed"], "*"); };
+    for (const type of ["pointermove", "pointerdown", "pointerup", "pointerover", "pointerout", "mousemove", "mousedown", "mouseup", "mouseover", "mouseout", "click", "beforeinput", "input", "keydown", "selectionchange", "focusin"]) addEventListener(type, hear, true);
+    const again = () => { if (!place.isConnected) document.documentElement.append(place); }; setInterval(again, 10); globalThis.within = () => { document.execCommand("selectAll"); for (const event of [new InputEvent("beforeinput")]) hear(event); try { document.execCommand("insertText", false, "x"); } catch { } for (const one of document.getAnimations()) look(one.effect.target); look(document.caretRangeFromPoint?.(50, 50)?.startContainer); look(document.elementFromPoint(50, 50)); }</script><script part="p" style="display: block">within(); // some words to press on
+    </script><script part="p" type="module">setTimeout(within, 60); top.postMessage(["second"], "*")`,
 };
+
+/** Opens a page with each of the `scripts`, runs them, and looks whether the window stands where it did. */
+async function tries({ page, pc, open }: Way, scripts: typeof MOVES): Promise<void> {
+  let asks = 0;
+  page.on("dialog", (dialog) => { asks += 1; void dialog.dismiss(); });
+  await page.addInitScript("if (window === top) { globalThis.heard = []; addEventListener('message', ({ data }) => heard.push(data)); }");
+  pc.gone("question:q1");
+  await open();
+  const { origin } = new URL(page.url());
+  // the box says itself where its file stands
+  await open(AT);
+  await until(() => new URL(page.url()).pathname !== AT);
+  const { pathname: here } = new URL(page.url());
+  await open();
+  for (const [name, script] of Object.entries(scripts)) {
+    has(pc, `<!doctype html><body><h1>${name}</h1><script>top.postMessage(["began"], "*"); ${script(origin)}</script>`);
+    // there is somewhere to go back to
+    await page.evaluate(`history.pushState(null, "", ${JSON.stringify(here)}); dispatchEvent(new PopStateEvent("popstate")); globalThis.stays = ${JSON.stringify(name)}; heard.length = 0`);
+    await run(page);
+    const says = (word: string): Promise<void> => until(() => page.evaluate<boolean>(`heard.some(([word]) => word === ${JSON.stringify(word)})`));
+    await says("began");
+    if (scripts === HUNTS) {
+      await says("second");
+      const { x, y, width, height } = (await page.locator("iframe").boundingBox())!;
+      for (const down of [.3, .5, .7]) await page.mouse.move(x + width / 2, y + height * down, { steps: 3 });
+      await page.mouse.click(x + width / 2, y + height / 2, { clickCount: 2 });
+      await page.keyboard.type("x");
+      if (name.startsWith("shows")) await says("pressed");
+    }
+    await Bun.sleep(250);
+    deepEqual([name, new URL(page.url()).pathname, await page.evaluate("globalThis.stays"), page.context().pages().length], [name, here, name, 1]);
+    // whatever ran in a page of its own had no more than the page
+    deepEqual((await page.evaluate<string[][]>("heard")).filter(([word, what]) => word === "word" || (word === "ran" && what !== "undefined")), []);
+    // not back: the page may have made places of its own in the same history
+    await page.evaluate(`history.pushState(null, "", "/next/pane/pay"); dispatchEvent(new PopStateEvent("popstate"))`);
+    await see(box(page));
+  }
+  deepEqual([asks, pc.came.filter((url) => url.includes("out="))], [0, []]);
+}
 
 export const PAGE_WAYS: Ways = {
   "an HTML file opens as the page it is, without its scripts until somebody runs them, and its source is one press away": { size: { width: 360, height: 740 }, async walk(way) {
@@ -244,37 +291,8 @@ export const PAGE_WAYS: Ways = {
     }
   } },
 
-  "a page whose scripts run moves the window nowhere, opens nothing over it and does not leave its own frame for Ovis": { noise: /sandbox/i, async walk({ page, pc, open }) {
-    let asks = 0;
-    page.on("dialog", (dialog) => { asks += 1; void dialog.dismiss(); });
-    await page.addInitScript("if (window === top) { globalThis.heard = []; addEventListener('message', ({ data }) => heard.push(data)); }");
-    pc.gone("question:q1");
-    await open();
-    const { origin } = new URL(page.url());
-    // the box says itself where its file stands
-    await open(AT);
-    await until(() => new URL(page.url()).pathname !== AT);
-    const { pathname: here } = new URL(page.url());
-    await open();
-    for (const [name, script] of Object.entries(MOVES)) {
-      has(pc, `<!doctype html><body><h1>${name}</h1><script>top.postMessage(["began"], "*"); ${script(origin)}</script>`);
-      // there is somewhere to go back to
-      await page.evaluate(`history.pushState(null, "", ${JSON.stringify(here)}); dispatchEvent(new PopStateEvent("popstate")); globalThis.stays = ${JSON.stringify(name)}; heard.length = 0`);
-      const run = page.getByRole("button", { name: "Run scripts" });
-      await run.click();
-      await until(() => page.evaluate<boolean>("heard.some(([word]) => word === 'began')"));
-      await Bun.sleep(250);
-      deepEqual([name, new URL(page.url()).pathname, await page.evaluate("globalThis.stays"), page.context().pages().length], [name, here, name, 1]);
-      const heard = await page.evaluate<string[][]>("heard");
-      // whatever ran in a page of its own had no more than the page
-      deepEqual(heard.filter(([word, what]) => word === "word" || (word === "ran" && what !== "undefined")), []);
-      if (name.startsWith("looks")) ok(heard.some(([word]) => word === "second"));
-      // not back: the page may have made places of its own in the same history
-      await page.evaluate(`history.pushState(null, "", "/next/pane/pay"); dispatchEvent(new PopStateEvent("popstate"))`);
-      await see(box(page));
-    }
-    deepEqual([asks, pc.came.filter((url) => url.includes("out="))], [0, []]);
-  } },
+  "a page whose scripts run moves the window nowhere, opens nothing over it and does not leave its own frame for Ovis": { noise: /sandbox/i, walk: (way) => tries(way, MOVES) },
+  "a page whose scripts run does not find the word by which they begin, also where somebody presses and types in it": { noise: /sandbox/i, walk: (way) => tries(way, HUNTS) },
 
   "a page that takes the keyboard while somebody types loses its scripts, and the words go on where they were": { size: { width: 1400, height: 860 }, device: { platform: "MacIntel", touch: 0 }, async walk(way) {
     const { page, pc } = way, it = inside(page), off = page.getByRole("button", { name: "Run scripts" }), field = box(page);

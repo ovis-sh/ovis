@@ -13,7 +13,7 @@
  * - `GUARD`: what no sandbox takes away. `history.back()` moves the whole window in Safari, and WebRTC sends without asking
  *   any policy. A page may be written into another of its own in many ways, and each would have a new `history`; so by a
  *   second policy a script begins only with a word made up for this one page. The guard has it and gives it to the page's
- *   scripts, and no script of the page finds out what it is. (`strict-dynamic` is made for this, but where a policy has it
+ *   scripts, and no script of the page finds out what it is: they stand where nothing of the page leads. (`strict-dynamic` is made for this, but where a policy has it
  *   Safari lets a page import and preload from any address.)
  */
 
@@ -52,16 +52,18 @@ const GUARD = `(() => {
     return code === undefined ? null : /;base64$/i.test(type) ? new TextDecoder().decode(Uint8Array.from(atob(code), (sign) => sign.charCodeAt(0))) : decodeURIComponent(code);
   };
   const isLate = (script) => script.hasAttribute("src") && script.defer && !script.async && script.type !== "module";
+  const gives = Function.prototype.call.bind(Object.getOwnPropertyDescriptor(HTMLElement.prototype, "nonce").set);
   /** One that begins in the place of \`script\`, which was refused as it came and stays where it is; \`end\` is what that hears of it. */
   const twin = (script) => {
     const other = document.createElement("script");
     let code = null;
-    for (const { name, value } of script.attributes) if (name !== "src") other.setAttribute(name, value);
+    // no more of its attributes than say what kind it is: by a \`part\`, for one, the page's styles would reach it
+    for (const name of ["type", "language", "nomodule"]) if (script.hasAttribute(name)) other.setAttribute(name, script.getAttribute(name));
     try { code = codeOf(script); } catch (error) { console.error(error); }
     other.textContent = code;
     // made here, a module would begin whenever it is ready, and not after the one before it
     other.async = script.async;
-    other.setAttribute("nonce", nonce);
+    gives(other, nonce);
     const isModule = other.type === "module";
     return { other, as: isModule ? null : script, end: !isModule && script.hasAttribute("src") ? new Event(code === null ? "error" : "load") : null };
   };
@@ -89,17 +91,23 @@ const GUARD = `(() => {
     watch(document);
     for (const type of ["load", "error"]) document.removeEventListener(type, hears, true);
     // all of them have the word before the first begins. From then on none of them is shown to anything the page may have changed, not even to be asked for its type
-    const scripts = [...document.querySelectorAll("script")], first = scripts.filter((script) => !isLate(script)), twins = [...first, ...scripts.filter(isLate)].map(twin), last = document.createElement("script"), place = document.createElement("span"), hidden = attach.call(place, { mode: "closed" });
+    const scripts = [...document.querySelectorAll("script")], first = scripts.filter((script) => !isLate(script)), twins = [...first, ...scripts.filter(isLate)].map(twin), last = document.createElement("script"), place = document.createElement("span"), hidden = attach.call(place, { mode: "closed" }), unseen = document.createElement("style");
     // that they were refused is not for the page: they do begin
     addEventListener("error", (event) => { if (event.isTrusted && scripts.includes(event.target)) event.stopImmediatePropagation(); }, true);
     waits = twins.some(({ as }) => !as);
-    Object.assign(last, { type: "module", async: false, nonce, textContent: "dispatchEvent(new Event('ovis-begun'))" });
+    Object.assign(last, { type: "module", async: false, textContent: "dispatchEvent(new Event('ovis-begun'))" });
+    gives(last, nonce);
+    // where one is drawn, the mouse and the keyboard lead to it, through a closed shadow too. Of rules with this word those in the shadow win
+    unseen.textContent = ":host, * { display: none !important }";
+    hidden.append(unseen);
     put(document.documentElement, place);
     const begin = (from, to) => {
       for (let i = from; i < to; i++) {
         const { other, as, end } = twins[i];
         current = as;
         put(hidden, other);
+        // it has begun, and needs the word no more
+        gives(other, "");
         current = null;
         if (end) tell(as, end);
       }
@@ -110,6 +118,7 @@ const GUARD = `(() => {
     begin(first.length, twins.length);
     for (const [one, type] of early) if (!scripts.includes(one) && one.hasAttribute("on" + type)) tell(one, new Event(type));
     if (waits) put(hidden, last); else isThere();
+    gives(last, "");
     place.remove();
   }, { once: true });
 })();`;
