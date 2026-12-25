@@ -43,13 +43,13 @@ function RowBroke({ row, act, again }: RowProps & { again: () => void }) {
   const text = row.kind === "entry" && "text" in row.entry ? row.entry.text : row.kind === "sent" && row.sent.what.kind === "message" ? row.sent.what.text : "";
   // of one's own message the same word sends it again
   const own = row.kind === "sent" && row.sent.what.kind === "message";
-  return <><p className="text-sm text-dim">{broken.part} {!own && <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={again}>{t.tryAgain}</button>}</p>{text && <p className="text-chat break-words whitespace-pre-wrap">{text}</p>}{own && <Went sent={row.sent} act={act} said={newsOf(row.sent, row.waits?.n)} />}</>;
+  return <><p className="text-sm text-dim">{broken.part} {!own && <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={again}>{t.tryAgain}</button>}</p>{text && <p className="text-chat break-words whitespace-pre-wrap">{text}</p>}{own && <Went sent={row.sent} act={act} slow behind={row.behind} silent={row.silent} n={row.waits?.n} />}</>;
 }
 function RowIn({ row, live = null, reader, act, within = false, onFold }: RowProps) {
   if (row.kind === "turn") return <TurnLine turn={row} reader={reader} onFold={onFold!} />;
   if (row.kind === "work") return <WorkRow work={row} live={live} reader={reader} within={within} />;
   if (row.kind === "foot") return <Foot text={row.text} at={row.at} />;
-  if (row.kind === "sent") return row.sent.what.kind === "answer" ? <AnswerRow sent={row.sent} act={act} /> : <MessageRow sent={row.sent} waits={row.waits} silent={row.silent ?? false} act={act} />;
+  if (row.kind === "sent") return row.sent.what.kind === "answer" ? <AnswerRow sent={row.sent} act={act} /> : <MessageRow sent={row.sent} waits={row.waits} behind={row.behind} silent={row.silent} act={act} />;
   const { entry } = row;
   switch (entry.type) {
     case "user": return <Mine entry={entry} reader={reader} />;
@@ -119,7 +119,7 @@ function Said({ text }: { text: string }) {
 function same(a: Row | TurnRow, b: Row | TurnRow): boolean {
   if (a.kind === "turn" && b.kind === "turn") return a.open === b.open && a.took === b.took && a.way.length === b.way.length && a.way.every((row, i) => same(row, b.way[i]!));
   if (a.kind === "entry" && b.kind === "entry") return a.entry === b.entry && a.tries?.length === b.tries?.length;
-  if (a.kind === "sent" && b.kind === "sent") return a.sent === b.sent && a.waits?.n === b.waits?.n && a.waits?.since === b.waits?.since && a.silent === b.silent;
+  if (a.kind === "sent" && b.kind === "sent") return a.sent === b.sent && a.behind === b.behind && a.silent === b.silent && a.waits?.n === b.waits?.n && a.waits?.since === b.waits?.since;
   if (a.kind === "foot" && b.kind === "foot") return a.text === b.text && a.at === b.at;
   return a.kind === "work" && b.kind === "work" && a.took === b.took && a.turn === b.turn && a.entries.length === b.entries.length && a.entries.every((entry, i) => entry === b.entries[i]);
 }
@@ -304,35 +304,38 @@ function useWhile(since: number): boolean {
   useEffect(() => { const timer = setTimeout(() => setOver(true), since + WHILE_MS - Date.now()); return () => clearTimeout(timer); }, [since]);
   return over;
 }
-/** What is to be told of a message, but for one that simply goes or went: only where that takes a while, and at the last of so many (`n`). */
-function newsOf(sent: Sent, n = 0): string | null {
+interface News { sent: Sent; /** It takes a while. */ slow: boolean; behind: true | undefined; /** Only the terminal has its answer. */ silent: boolean | undefined; /** So many wait for the agent, of which it is the last. */ n: number | undefined }
+/** What is to be told of a message, but for one that simply goes or went. */
+function newsOf({ sent, slow, behind, silent, n }: News): string | null {
+  if (silent) return t.answersThere;
   if (sent.state === "refused") return t.why[sent.why ?? "failed"];
   if (sent.opened) return t.opensThere;
   if (sent.state !== "sending" && sent.state !== "delivered") return saidOf(sent);
-  return n === 0 ? null : sent.state === "sending" ? t.sendingMany(n) : t.waitsTurn(n);
+  if (sent.state === "sending") return !slow ? null : behind ? t.waitsForOne : t.sending;
+  return n ? t.waitsTurn(n) : null;
 }
-/** What became of it, and what can still be done with it. It is there before there is anything to say, or nobody hears it. `far`: so much of its files has gone. */
-function Went({ sent, act, said, far, silent = false }: { sent: Sent; act: Acts; said: string | null; far?: number | undefined; silent?: boolean }) {
-  const missing = sent.state === "missing";
+/** What became of it, and what can still be done with it. It is there before there is anything to say, or nobody hears it. */
+function Went({ act, ...news }: News & { act: Acts }) {
+  const { sent, slow, silent } = news, missing = sent.state === "missing", sending = slow && sent.state === "sending", far = sending ? sent.far : undefined, said = newsOf(news);
+  // once it is their turn words alone may be with the PC, and those with files are not before all of these are
+  const stays = sending && !sent.went && (!sent.turn || (sent.what.kind === "message" && sent.what.files.length > 0));
   return <p className={`text-right text-xs not-empty:mt-1 ${isTrouble(sent) ? "text-blocked" : "text-dim"}`} role="status">{said}{far !== undefined && <span aria-hidden="true"> {far} %</span>}{sent.draft?.trim() && <q className="block max-h-24 overflow-y-auto break-words text-text">{sent.draft}</q>}
     {sent.state === "refused" && act.again && <><button type="button" className={DO} onClick={() => act.again!(sent)}>{sent.draft === undefined ? t.tryAgain : t.clearAndSend}</button><button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button></>}
     {missing && act.again && <button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button>}
     {(sent.opened || silent || missing || (sent.state === "refused" && (sent.why === "draft" || sent.why === "no_input"))) && <span className="[&>a]:inline-flex [&>a]:min-h-8.5 [&>a]:items-center [&>a]:px-2 [&>a]:font-medium touch:[&>a]:min-h-11">{act.terminal}</span>}
-    {(sent.state === "waiting" || far !== undefined) && <button type="button" className={DO} onClick={() => act.edit(sent)}>{t.cancel}</button>}
+    {(sent.state === "waiting" || stays) && <button type="button" className={DO} onClick={() => act.edit(sent)}>{t.cancel}</button>}
     {(missing || sent.state === "unclear" || (sent.state === "refused" && !act.again)) && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}
   </p>;
 }
-function MessageRow({ sent, waits, silent, act }: { sent: Sent; waits: Extract<Row, { kind: "sent" }>["waits"]; silent: boolean; act: Acts }) {
+function MessageRow({ sent, waits, behind, silent, act }: { sent: Sent; waits: Extract<Row, { kind: "sent" }>["waits"]; behind: true | undefined; silent: boolean | undefined; act: Acts }) {
   const late = useWhile(waits?.since ?? sent.made), slow = useWhile(sent.made), isSilent = useWhile(sent.settled ?? sent.made) && silent, look = sent.state === "waiting" || (slow && sent.state === "sending") ? "opacity-65" : "";
-  // the one whose files are on their way says so itself, whichever goes last
-  const far = slow && sent.state === "sending" ? sent.far : undefined, said = isSilent ? t.answersThere : newsOf(sent, (late && waits?.n) || (far === undefined ? 0 : 1));
   const files = sent.what.kind === "message" ? sent.what.files : NO_FILES, others = files.filter(({ name }) => !PICTURE.test(name)), pictures = useMemo(() => files.filter(({ name }) => PICTURE.test(name)), [files]), shots = useShots(pictures.length > 0);
   if (sent.what.kind !== "message") return null;
   return (
     <div className="mine">
       {pictures.length > 0 && <div className={`${SHOTS} justify-end ${look}`}>{shots && <shots.Leaving files={pictures} />}</div>}
       {(sent.what.text !== "" || others.length > 0) && <Bubble text={sent.what.text} files={others.map(({ name }) => name)} at={sent.made} look={look} />}
-      <Went sent={sent} act={act} said={said} far={far} silent={isSilent} />
+      <Went sent={sent} act={act} slow={slow} behind={behind} silent={isSilent} n={late ? waits?.n : 0} />
     </div>
   );
 }

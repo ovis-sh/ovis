@@ -1,5 +1,5 @@
 import type { Entry } from "../../protocol/v1.ts";
-import { isTrouble, openedIn, type Sent } from "../outbox.ts";
+import { isOpen, isTrouble, openedIn, type Sent } from "../outbox.ts";
 import { kindOf } from "./did.ts";
 import type { ChatView } from "./reader.ts";
 
@@ -12,8 +12,8 @@ export type Row =
   | SentRow;
 /** `took`: how long it was from what stands before it until what stands after it; null while it goes on, and where nobody can tell. `turn`, with the last of a turn that took much longer: how long all of that did. */
 export type WorkRow = { kind: "work"; id: string; of: string; entries: Extract<Entry, { type: "tool" | "thinking" }>[]; took: number | null; turn?: number };
-/** `waits`, at the last of the messages that are on their way, and of those that wait for the agent, which is at something else: how many they are, and since when. */
-type SentRow = { kind: "sent"; id: string; sent: Sent; waits?: { n: number; since: number }; /** A command of which only the terminal has an answer. */ silent?: boolean };
+/** `waits`, at the last of the messages that wait for the agent, which is at something else: how many they are, and since when. `behind`: it goes only after another one that is on its way. */
+type SentRow = { kind: "sent"; id: string; sent: Sent; waits?: { n: number; since: number }; behind?: true; /** A command of which only the terminal has an answer. */ silent?: boolean };
 
 /**
  * The rows of a conversation, with the answers given from this device at their time and its messages at the end until the
@@ -93,7 +93,8 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   rows.push(...answers.map(row));
   if (resting) over();
   const count = (all: SentRow[], since: (sent: Sent) => number): void => { const last = all.at(-1); if (last) last.waits = { n: all.length, since: since(all[0]!.sent) }; };
-  count(own.filter(({ sent }) => sent.state === "sending"), ({ made }) => made);
+  const here = own.filter(({ sent }) => isOpen(sent)), first = here.find(({ sent }) => sent.turn) ?? here[0];
+  for (const one of here) if (one !== first) one.behind = true;
   if (waits !== null) count(own.filter(({ sent }) => sent.state === "delivered" && !sent.opened && !isUnwritten(sent)).slice(waits), ({ settled }) => settled!);
   return [...retried(rows), ...own];
 }

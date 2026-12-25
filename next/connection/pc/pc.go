@@ -5,6 +5,7 @@ package pc
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,17 +17,23 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
 	"ovis.sh/connection/tunnel"
 )
 
-var askEvery = 15 * time.Second // but in a test
+// but in a test
+var (
+	askEvery   = 15 * time.Second
+	longSilent = 20 * time.Second // is a phone that slept or had no network: one that is there greets every 10 s (../phone)
+)
 
 const (
-	maxLine    = 4 << 20 // of what Ovis says; a key takes 46 bytes
-	maxFromOne = 200     // connections that one phone may hold
+	maxLine    = 4 << 20  // of what Ovis says; a key takes 46 bytes
+	maxFromOne = 200      // connections that one phone may hold
+	mostAsked  = 64 << 10 // of what somebody asked for; what is longer is a file
 	passHeader = "X-Ovis-Tunnel"
 	keyHeader  = "X-Ovis-Tunnel-Key"
 )
@@ -55,6 +62,7 @@ type program struct {
 	mu    sync.Mutex
 	keys  map[tunnel.Key]bool
 	open  map[tunnel.Key][]*conn
+	heard map[tunnel.Key]time.Time
 	lines []Line
 	pcs   []*tunnel.PC
 }
@@ -70,7 +78,7 @@ func Run(in io.Reader, out io.Writer) error {
 	if err := json.Unmarshal(hears.Bytes(), &first); err != nil {
 		return err
 	}
-	p := &program{open: map[tunnel.Key][]*conn{}, say: func(l []Line) {
+	p := &program{open: map[tunnel.Key][]*conn{}, heard: map[tunnel.Key]time.Time{}, say: func(l []Line) {
 		json.NewEncoder(out).Encode(map[string]any{"lines": l})
 	}}
 	var err, err2 error
@@ -264,7 +272,34 @@ type conn struct {
 	key  tunnel.Key
 	p    *program
 	idle bool // no request is on its way; under p.mu
+	late bool // under p.mu
 	once sync.Once
+}
+
+func (c *conn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	c.p.mu.Lock()
+	defer c.p.mu.Unlock()
+	if n > 0 {
+		c.p.hearsLocked(c.key)
+	}
+	if c.late {
+		return 0, net.ErrClosed
+	}
+	return n, err
+}
+
+// hearsLocked notes that a phone says something. After a long silence all that was open before ends unread: the phone, or
+// the network it comes back to, may have held for long what was typed there.
+func (p *program) hearsLocked(k tunnel.Key) {
+	now := time.Now().Round(0) // the other clock stands still while the PC sleeps
+	if last, known := p.heard[k]; known && now.Sub(last) > longSilent {
+		for _, c := range p.open[k] {
+			c.late = true
+			go c.Close()
+		}
+	}
+	p.heard[k] = now
 }
 
 func (l *listener) Accept() (net.Conn, error) {
@@ -286,15 +321,14 @@ func (l *listener) Addr() net.Addr { return &net.UnixAddr{Name: "tunnel"} }
 func (p *program) enter(c *conn) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	open := p.open[c.key]
 	if !p.keys[c.key] {
 		return false
 	}
+	p.hearsLocked(c.key)
+	open := p.open[c.key]
 	if len(open) >= maxFromOne {
-		oldest := slices.IndexFunc(open, func(o *conn) bool { return o.idle })
-		if oldest < 0 {
-			return false
-		}
+		// with no idle one it is the oldest of all: a phone that has lost its line leaves connections that never end
+		oldest := max(0, slices.IndexFunc(open, func(o *conn) bool { return o.idle }))
 		go open[oldest].Close()
 		open = slices.Delete(open, oldest, oldest+1)
 	}
@@ -315,6 +349,7 @@ func (c *conn) Close() error {
 		left := slices.DeleteFunc(c.p.open[c.key], func(o *conn) bool { return o == c })
 		if c.p.open[c.key] = left; len(left) == 0 {
 			delete(c.p.open, c.key)
+			delete(c.p.heard, c.key)
 		}
 	})
 	return c.Conn.Close()
@@ -333,12 +368,32 @@ func (p *program) toOvis(to, pass string) http.Handler {
 		},
 		Transport:     &http.Transport{MaxIdleConnsPerHost: 32, IdleConnTimeout: time.Minute, DisableCompression: true},
 		FlushInterval: -1,
-		ErrorHandler:  func(w http.ResponseWriter, _ *http.Request, _ error) { w.WriteHeader(http.StatusBadGateway) },
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			down := "unsure"
+			if op := (*net.OpError)(nil); errors.As(err, &op) && op.Op == "dial" {
+				down = "unsent"
+			}
+			w.Header().Set(tunnel.Down, down)
+			w.WriteHeader(http.StatusBadGateway)
+		},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !p.may(r.Context().Value(whose{}).(tunnel.Key)) { // a connection from before the phone was removed
 			w.WriteHeader(http.StatusForbidden)
 			return
+		}
+		if until, err := strconv.ParseInt(r.Header.Get(tunnel.Until), 10, 64); err == nil {
+			// its end may come much later than its beginning
+			if 0 < r.ContentLength && r.ContentLength <= mostAsked {
+				var b []byte
+				b, err = io.ReadAll(r.Body)
+				r.Body = io.NopCloser(bytes.NewReader(b))
+			}
+			if err != nil || time.Now().UnixMilli() > until {
+				w.Header().Set(tunnel.Down, "unsent")
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
 		}
 		proxy.ServeHTTP(w, r)
 	})

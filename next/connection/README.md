@@ -9,6 +9,8 @@ It is off unless `OVIS_TUNNEL=1` is set for a PC.
 - `pc/` and `cmd/ovis-tunnel` are the program that Ovis runs on the PC (`next/server/tunnel.ts`). It holds the line to
   each relay, lets in the keys that Ovis names and passes their requests on to Ovis with the key of who asks. It keeps
   nothing on the disk and ends when Ovis does.
+- `phone/` is the other end, one for the Android and the iPhone app, which `gomobile` builds into them. It keeps the key
+  and the PC's addresses, makes the line anew when it breaks and gives the app's page a door on `127.0.0.1`.
 
 `./build.sh OUT` builds the program, also for another system (`GOOS`, `GOARCH`). `go test -race ./...` tries it over a
 relay that it starts by itself. Both need the Go version in `go.mod`. `OVIS_TUNNEL_BIN` names a program that you built;

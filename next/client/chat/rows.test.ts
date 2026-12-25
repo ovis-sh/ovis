@@ -146,7 +146,7 @@ const said = (id: string, text: string, at = 90): Entry => entry(id, at, { type:
 /** Which of them the chat still shows, while the agent works. */
 const left = (items: Sent[], entries: Entry[], more: Partial<ChatView> = {}, now = 101): string[] => shown(items, viewOf(entries, more), false, now).map(({ request }) => request);
 
-it("says at the last of the messages on their way how many they are, and so of those that wait for the agent", () => {
+it("says at the last of the messages that wait for the agent how many they are, and of those on their way which goes after another", () => {
   // what an agent carries out at once does not wait
   const all = [sent("0", "/status", "one"), sent("1", "Fix it", "one"), sent("2", "And this", "one", { settled: 200 }), sent("3", "/config", "one", { opened: true }), sent("4", "And that", "one", { state: "refused" })];
   const told = (waits: number | null, items = all): object[] => rowsOf([one], items, { thinking: false, resting: false, waits }).flatMap((row) => row.kind === "sent" && row.waits ? [{ [row.id]: row.waits }] : []);
@@ -156,7 +156,11 @@ it("says at the last of the messages on their way how many they are, and so of t
   expect(told(1, all.slice(0, 2))).toEqual([]);
   expect(told(null)).toEqual([]);
   const going = [sent("5", "One", "one", { state: "sending", made: 300 }), sent("6", "Two", "one", { state: "sending", made: 400 })];
-  expect(told(0, [...all, ...going])).toEqual([{ 2: { n: 2, since: 100 } }, { 6: { n: 2, since: 300 } }]);
+  // each of these can be taken back by itself, and all but the first wait for the one before
+  expect(told(0, [...all, ...going])).toEqual([{ 2: { n: 2, since: 100 } }]);
+  expect(rowsOf([one], [...all, ...going], { thinking: false, resting: false }).flatMap((row) => row.kind === "sent" && row.behind ? [row.id] : [])).toEqual(["6"]);
+  // an older one that the store told of late
+  expect(rowsOf([one], [going[0]!, { ...going[1]!, turn: true }], { thinking: false, resting: false }).flatMap((row) => row.kind === "sent" && row.behind ? [row.id] : [])).toEqual(["5"]);
 });
 
 it("keeps a message in sight until the record has it, and never brings one back from before what is here", () => {
