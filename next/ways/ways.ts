@@ -381,6 +381,12 @@ export const WAYS: Ways = {
     await until(async () => await box(page).inputValue() === "half a thought");
     await tap(option(page, 3));
     await gone(card(page));
+    // an Ovis that has begun anew meanwhile no longer knows that it was answered, and calls it as it did then
+    pc.put(inWords({ write: true, given: { options: ["3"], text: null } }));
+    await ready(option(page, 1));
+    equal(await option(page, 3).getAttribute("aria-pressed"), "true");
+    pc.gone("question:q1");
+    await gone(card(page));
     // own words are there to be changed, also where the way back leads nowhere
     pc.put(inWords({ id: "q3", write: true, back: "left", given: { options: [], text: "the small one" } }));
     await see(card(page));
