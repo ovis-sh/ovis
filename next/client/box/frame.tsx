@@ -34,7 +34,7 @@ export const Frame = ({ icon: Icon, name, place, tools, said, before, after, onP
   </section>
 );
 
-export const Note = ({ children }: { children: ReactNode }) => <p className="m-auto max-w-full p-8 text-center text-dim">{children}</p>;
+export const Note = ({ children }: { children: ReactNode }) => <p className="m-auto min-h-0 max-w-full overflow-y-auto p-8 text-center text-dim">{children}</p>;
 /** The two or more faces of one box, one tap apart. */
 export const Switch = ({ label, children }: { label: string; children: ReactNode }) => <nav aria-label={label} className="flex flex-none gap-0.5 rounded-md bg-key p-0.5 shadow-[inset_0_0_0_1px_var(--hair)]">{children}</nav>;
 export const PART_OF_SWITCH = "flex h-6 items-center gap-1.5 rounded-sm px-3 text-xs font-semibold tracking-tight text-dim aria-pressed:bg-tab aria-pressed:text-strong aria-pressed:shadow-[inset_0_0_0_1px_var(--hair-strong)] touch:h-9";
