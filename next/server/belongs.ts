@@ -57,22 +57,23 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
       places.set(at, Math.max(much, places.get(at) ?? 0));
       top.set(at, Math.max(much, top.get(at) ?? 0));
     }
-    // what was said again and again ("go on", "Done.") stands there as often, and leaves no room for the others: where the
-    // likely one ends so, each time speaks for it
-    const there = new Set([...unsent, ...newest.filter((_, at) => stand[at]![0] >= 0)]), end = all.slice(0, index === likely ? [...all, ""].findIndex((line) => !line || !there.has(line)) : 0);
-    const again = newest.map((line) => Math.max(1, Math.min(times(end, line), line.length < LONG ? times(rows, line) : text.split(line).length - 1)) - 1), more = again.reduce((sum, one) => sum + one, 0);
     // on a small terminal only so many of them have room
     let room = text.length;
-    const fit = Math.min(rows.length - more, newest.filter((line, at) => (room -= line.length * (again[at]! + 1)) >= 0).length);
+    const fit = Math.min(rows.length, newest.filter((line) => (room -= line.length) >= 0).length);
+    // where the likely one ends in nothing but lines that are on the screen ("go on", "Done.", "go on", "Done."), each time
+    // they stand there counts: they leave no room for the others
+    const there = new Set([...unsent, ...newest.filter((_, at) => stand[at]![0] >= 0)]), end = index === likely ? all.slice(0, [...all, ""].findIndex((line) => !line || !there.has(line))) : [];
+    const more = end.length === 0 ? 0 : newest.reduce((sum, line) => sum + Math.max(1, Math.min(times(end, line), line.length < LONG ? times(rows, line) : text.split(line).length - 1)) - 1, 0);
     return { all: newest.length, fit, more, places, ends: stand[0] !== undefined && stand[0][0] >= 0, last: newest[0]?.length ?? 0 };
   });
   const lowest = [...top.keys()].sort((a, b) => b - a).slice(0, LOWEST), alone = found.filter(({ places }) => places.has(lowest[0]!)).length === 1;
   /** Where the newest lines are the same, as of two agents that gave the same long answer: in how many places they stand with those before them. */
   const older = (index: number, least = 1): number => new Set([...new Set(records[index]!.map(bare))].flatMap((line) => line.length >= least && !unsent.includes(line) ? place(line)[0] : []).filter((at) => at >= 0)).size;
   let best = -1, most = [0, 0, 0, 0, 0], agrees = false;
-  for (const [index, { all, fit, more, ends, last, places }] of found.entries()) {
-    // a third of them, where two or more have room. Or the very last one with another, or alone where it is a long one of the
-    // known record: a diagram is drawn as no record has it, and may push the rest away
+  for (const [index, { all, fit, ends, last, places, more: again }] of found.entries()) {
+    const more = places.has(lowest[0]!) ? again : 0;
+    // a third of those that have room, or of all where that is one. Or the very last one with another, or alone where it is
+    // a long one of the known record: a diagram is drawn as no record has it, and may push the rest away
     const some = places.size >= (index === known ? 1 : Math.min(all, 2));
     if (!(some && (places.size + more) * 3 >= (fit + more > 1 ? fit : all)) && !(ends && ((index === known && last >= HEAD) || places.size > 1 || older(index, LONG) > (last < LONG ? 0 : 1)))) continue;
     const own = [...places].flatMap(([at, much]) => much === top.get(at) ? [at] : []);
@@ -85,7 +86,7 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
     const differs = here.findIndex((value, at) => value !== most[at]);
     if (differs < 0 ? older(index) + (index === known ? 0.5 : 0) > older(best) : here[differs]! > most[differs]!) { best = index; most = here; }
   }
-  const told = (at: number, ahead = false) => ({ at, ahead, thin: at >= 0 && (found[at]!.places.size + found[at]!.more) * 3 < found[at]!.all });
+  const told = (at: number, ahead = false) => ({ at, ahead, thin: at >= 0 && found[at]!.places.size * 3 < found[at]!.all });
   // what was said just now is on the screen before it is in the pane's own record. One that began as that did, a fork say,
   // may have the same words ("go on") and be ahead by them: the pane is in that one only if its newest line is there too
   if (best === known || !just || !agrees || found[best]!.ends) return told(best);
