@@ -136,7 +136,7 @@ it("keeps a question in the agent's own words the same one whatever a runtime ca
   const id = async (...now: [State["status"], string]): Promise<string> => { [status, mark] = now; return (await questions.look("a"))!.question!.id; };
   const first = await id("blocked", "a.482");
   // as herdr called the second question of two, while nobody did anything, and once a box was ticked
-  for (const now of [["done", "a.483"], ["blocked", "a.484"], ["idle", "a.485"]] as const) expect(await id(...now), now[0]).toBe(first);
+  for (const [now, mark] of [["done", "a.483"], ["blocked", "a.484"], ["idle", "a.485"]] as const) expect(await id(now, mark), now).toBe(first);
   const next = await id("working", "a.487");
   expect(next).not.toBe(first);
   expect(await id("blocked", "a.488")).toBe(next);
