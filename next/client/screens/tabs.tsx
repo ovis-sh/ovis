@@ -5,7 +5,7 @@ import type { Change, Cuts, Pane, Pc, Tab, Workspace } from "../../protocol/v1.t
 import { tellClosed } from "../closed.ts";
 import type { Drafts } from "../drafts.ts";
 import { go } from "../go.ts";
-import { composes, withKey } from "../keys.ts";
+import { composes, written } from "../keys.ts";
 import { later } from "../later.ts";
 import { change as ask, type Outcome } from "../layout.ts";
 import type { ScreenProps } from "../main.tsx";
@@ -262,7 +262,7 @@ export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: P
           );
         })}
       </div>
-      {layout.may && <button type="button" className={`${TOOL} wide:ml-1 wide:size-7.25`} aria-label={t.newTab} title={withKey(t.newTab, "newTab")} onMouseDown={(event) => event.preventDefault()} onClick={() => void layout.change({ do: "new_tab", workspace: workspace.id })}><Plus size={16} /></button>}
+      {layout.may && <button type="button" className={`${TOOL} wide:ml-1 wide:size-7.25`} aria-label={t.newTab} title={written("newTab", t.newTab)} onMouseDown={(event) => event.preventDefault()} onClick={() => void layout.change({ do: "new_tab", workspace: workspace.id })}><Plus size={16} /></button>}
       {rest.length > 0 && <span data-rest className="flex-none"><More label={t.moreTabs(rest.length)} look="flex h-7.25 flex-none items-center gap-0.5 rounded-sm px-1.5 text-xs text-dim tabular-nums hover:bg-hover hover:text-strong aria-expanded:bg-hover touch:h-11" trigger={<><ChevronDown size={14} />{rest.length}</>}
         choices={rest.map(({ front, agent, label, sign, on }): Choice => ({ icon: agent ? () => <Mark agent={agent.agent} size={16} /> : Terminal, label, sign, ...on ? { on, act: () => bring() } : { href: linkTo(pc, front.id), replace: true } }))} /></span>}
     </nav>
