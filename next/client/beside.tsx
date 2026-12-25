@@ -3,6 +3,7 @@ import { type ReactNode, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { Edge, useSize } from "./edge.tsx";
 import { Held } from "./held.tsx";
+import { exit, go } from "./go.ts";
 import { press, useKey, written } from "./keys.ts";
 import { stands } from "./moves.ts";
 import { Mark, SettingsLink, StatusSign, TOOL } from "./parts.tsx";
@@ -11,7 +12,7 @@ import { canBegin, isAway, isOn, linkTo, ownOf, panesOf, pcAt, shownOf, workspac
 import { isRead, type ReadMarks } from "./read.ts";
 import { recall, remember } from "./remember.ts";
 import { use } from "./used.ts";
-import { HOME } from "./way.ts";
+import { FIRST_HERE, HOME, SERVED, settingsAt } from "./way.ts";
 import { t } from "./words.ts";
 
 interface StripProps { pcs: readonly PcView[]; read: ReadMarks; chosen: string | undefined }
@@ -19,14 +20,19 @@ interface StripProps { pcs: readonly PcView[]; read: ReadMarks; chosen: string |
 const FOLDED = "ovis:next-list-folded";
 
 /** The list beside the screen on a PC: as wide as somebody wants it, or folded to a strip of marks. Without a list the screen has all of it. */
-export function Beside({ list, children, ...strip }: StripProps & { /** It has the button that folds it away. */ list: ((hide: () => void) => ReactNode) | null; children: ReactNode }) {
+export function Beside({ list, toList, children, ...strip }: StripProps & { /** Where there is no room beside the screen: opens the list over it, or closes it. */ toList: () => void; /** It has the button that folds it away. */ list: ((hide: () => void) => ReactNode) | null; children: ReactNode }) {
   const [folded, setFolded] = useState(() => recall(FOLDED) === "1");
   const [width, resize] = useSize("ovis:next-list-width", "ovis:sidebar-width");
   const fold = (now: boolean) => (): void => { setFolded(now); remember(FOLDED, now ? "1" : ""); };
   // on the PC of what is open beside the list
   const { pcs, chosen } = strip, on = pcAt(pcs, chosen) ?? ownOf(pcs);
-  const plus = canBegin(pcs, on) && on.connection !== "signed_out" && <a className={`${TOOL} text-dim`} href={`${HOME}${on.address}/new`} aria-label={t.newWork} title={t.newWork}><Plus size={16} /></a>;
-  const open = <button type="button" {...use("sidebar_by_button")} className={`${TOOL} text-dim`} aria-label={t.showList} title={t.showList} onClick={fold(false)}><PanelLeftOpen size={16} /></button>;
+  const begins = canBegin(pcs, on) && on.connection !== "signed_out";
+  useKey("list", list ? fold(!folded) : toList);
+  useKey("begin", begins ? () => go(`${HOME}${on.address}/new`) : undefined);
+  // as its button does (settingsLink)
+  useKey("settings", () => { if (FIRST_HERE && (SERVED || pcs.some(({ connection }) => connection === "live"))) exit(settingsAt(), true); else location.assign(settingsAt()); });
+  const plus = begins && <a className={`${TOOL} text-dim`} href={`${HOME}${on.address}/new`} aria-label={t.newWork} title={t.newWork}><Plus size={16} /></a>;
+  const open = <button type="button" {...use("sidebar_by_button")} className={`${TOOL} text-dim`} aria-label={t.showList} title={[t.showList, written("list")].filter(Boolean).join(" ")} onClick={fold(false)}><PanelLeftOpen size={16} /></button>;
   return (
     <div className="flex h-full overflow-clip bg-chrome">
       {list && (folded ? <Held instead={() => <div className="pt-[calc(.5rem+var(--top))]">{open}</div>}><Strip {...strip} open={open} plus={plus} unfold={fold(false)} /></Held> : <>
@@ -37,7 +43,8 @@ export function Beside({ list, children, ...strip }: StripProps & { /** It has t
         <Edge way="across" label={t.listWidth} size={width} least={240} most={(room) => Math.min(520, room / 2)} resize={resize}
           className="relative z-10 w-0 flex-none cursor-col-resize outline-none before:absolute before:inset-y-0 before:-left-0.5 before:w-2 after:absolute after:inset-y-0 after:-left-px after:w-px hover:after:bg-line-strong focus-visible:after:bg-accent active:after:bg-accent" />
       </>)}
-      <div className="min-w-0 flex-1">{children}</div>
+      {/* what stands left of it keeps clear of the notch of a phone on its side */}
+      <div className={`min-w-0 flex-1 ${list ? "[--beside:0px]" : ""}`}>{children}</div>
     </div>
   );
 }
@@ -50,7 +57,7 @@ function Strip({ pcs, read, chosen, open, plus, unfold }: StripProps & { open: R
   useKey("search", find);
   const line = <hr className="my-1 h-px w-5 flex-none border-0 bg-hair" />;
   return (
-    <nav className="flex w-11 flex-none flex-col items-center gap-1 border-r border-hair bg-chrome pt-[calc(.5rem+var(--top))] pb-2 touch:w-13" aria-label={t.workspaces}>
+    <nav className="box-content flex w-11 flex-none flex-col items-center gap-1 border-r border-hair bg-chrome pt-[calc(.5rem+var(--top))] pb-2 pl-safe touch:w-13" aria-label={t.workspaces}>
       {open}
       {plus}
       {line}

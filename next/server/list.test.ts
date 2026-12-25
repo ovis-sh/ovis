@@ -87,6 +87,26 @@ it("shows the question of an agent that has just started, while the runtime does
   expect(list.all()).toMatchObject({ entities: [{ kind: "pc" }, { kind: "workspace" }, { kind: "tab" }, { kind: "pane" }, { kind: "question", pane: "p", options: [{ label: expect.stringMatching(/^No/) }, { label: expect.stringMatching(/^Yes/) }] }] });
 });
 
+it("tells an agent as working whose own line counts its seconds, while herdr does not know what it does", async () => {
+  const told = async (agent: string, recording: string): Promise<string | undefined> => {
+    const screen = await Bun.file(join(import.meta.dir, `../agents/${agent}/recordings/${recording}.ansi`)).text(), panes = [{ ...reading.panes[0]!, agent: { id: agent, name: agent }, status: "unknown" as const }];
+    const list = new List({ ...fake({ reading: { ...reading, panes } }), state: async () => ({ agent, status: "unknown", mark: "1", since: null }), screen: async () => screen }, "desk");
+    await list.refresh();
+    return list.pane("p")?.status;
+  };
+  expect([await told("claude", "2.1.357-queued-runs"), await told("codex", "0.179.0-input-working-draft"), await told("claude", "2.1.354-input-draft")]).toEqual(["working", "working", "unknown"]);
+});
+
+it("goes on telling it so where its screen cannot be read for once", async () => {
+  const screen = await Bun.file(join(import.meta.dir, "../agents/claude/recordings/2.1.357-queued-runs.ansi")).text(), panes = [{ ...reading.panes[0]!, agent: { id: "claude", name: "Claude" }, status: "unknown" as const }];
+  let fails = false;
+  const list = new List({ ...fake({ reading: { ...reading, panes } }), state: async () => ({ agent: "claude", status: "unknown", mark: "1", since: null }), screen: async () => { if (fails) throw new Error("no answer"); return screen; } }, "desk");
+  await list.refresh();
+  fails = true;
+  await list.refresh();
+  expect(list.pane("p")?.status).toBe("working");
+});
+
 it("tells an agent as working that the runtime calls blocked for a question it goes on without", async () => {
   const screen = await Bun.file(join(import.meta.dir, "../agents/codex/recordings/0.179.0-aside.ansi")).text();
   const panes = [{ ...reading.panes[0]!, agent: { id: "codex", name: "Codex" }, status: "blocked" as const }];

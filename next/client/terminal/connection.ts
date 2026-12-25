@@ -14,7 +14,7 @@ export interface Screen {
 
 /** What a person is told of the connection. */
 export interface Line {
-  state: "opening" | "live" | "lost" | "exited" | "gone" | "taken";
+  state: "opening" | "live" | "lost" | "exited" | "gone" | "taken" | /** For a reason that only a newer PC knows. */ "ended";
   /** Since when there is no connection. */
   since: number;
   /** Typed here, and not there: the connection was away too long to type it unasked. */
@@ -150,7 +150,7 @@ export class TerminalConnection {
     if (!this.#isThere() && Date.now() - this.fresh > SAME_MOMENT_MS) this.#old = true;
     const { state, types } = this.#line, live = state === "live" && !this.#old, mouse = isMouse(bytes);
     // there is nobody to type it to, and the screen says so; and where the mouse was is worth nothing later
-    if (this.#closed || !bytes.length || !types || state === "exited" || state === "gone" || state === "taken" || (mouse && !live)) return false;
+    if (this.#closed || !bytes.length || !types || state === "exited" || state === "gone" || state === "taken" || state === "ended" || (mouse && !live)) return false;
     const typed: Typed = { bytes, at: Date.now(), secret, went: false };
     // where only keys wait, this is what they do instead: they press them now, or write on
     if (live && !mouse && Date.now() - this.#seen > SEEN_MS && areKeys(this.#held)) this.#held = [];
@@ -282,7 +282,7 @@ export class TerminalConnection {
     socket.close();
     this.#heard();
     const { state } = this.#line;
-    if (this.#closed || state === "exited" || state === "gone" || state === "taken") return;
+    if (this.#closed || state === "exited" || state === "gone" || state === "taken" || state === "ended") return;
     if (state === "live") this.#show({ state: "lost", since: Date.now() });
     this.#retry = setTimeout(() => this.#connect(), RETRY_MS[Math.min(this.#tries++, RETRY_MS.length - 1)]);
   }

@@ -1,4 +1,4 @@
-import { Entity, Event, keyOf, known, type OtherPc, type Pc } from "../protocol/v1.ts";
+import { entitiesIn, type Entity, Event, keyOf, type OtherPc, type Pc } from "../protocol/v1.ts";
 import { Stream } from "../protocol/stream.ts";
 import { overSocket } from "./over-socket.ts";
 import { fetch, openSocket, type Reached } from "./way.ts";
@@ -152,4 +152,4 @@ export class PcConnection {
   }
 }
 
-const byKey = (entities: readonly unknown[]): Map<string, Entity> => new Map(known(Entity, entities).map((entity) => [keyOf(entity), entity]));
+const byKey = (entities: readonly unknown[]): Map<string, Entity> => new Map(entitiesIn(entities).map((entity) => [keyOf(entity), entity]));
