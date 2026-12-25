@@ -87,6 +87,8 @@ export const Workspace = z.object({
   checkout: z.optional(z.string()),
   /** The branch checked out there; none is told while no branch is. */
   branch: z.optional(z.string()),
+  /** The branch that the open pull request of its own branch is to go into. */
+  base: z.optional(z.string()),
   /** Its branch's pull requests and those its agents spoke of last, the one that most needs somebody first. Of an open one the state tells what it waits for: `failing` checks, `changes` that were asked for, `pending` checks, or nothing. */
   pulls: z.optional(z.array(z.object({ number: z.number(), url: z.string(), title: z.string(), state: z.enum(["failing", "changes", "pending", "open", "draft", "merged", "closed"]) }))),
 });
@@ -746,8 +748,8 @@ export const Changes = z.object({
   /** What the branch is compared with; null for the last commit. */
   main: z.nullable(z.string()),
   from: z.string(),
-  /** By path. `new`: Git does not know the file yet. The lines `added` and `removed`, null where Git does not count them. */
-  files: z.array(z.object({ path: z.string(), was: z.nullable(z.string()), what: z.enum(["new", "added", "changed", "renamed", "deleted", "conflict"]), added: z.nullable(z.number()), removed: z.nullable(z.number()) })),
+  /** By path. `new`: Git does not know the file yet. `now` is another one once the file is another one. The lines `added` and `removed`, null where Git does not count them. */
+  files: z.array(z.object({ path: z.string(), was: z.nullable(z.string()), what: z.enum(["new", "added", "changed", "renamed", "deleted", "conflict"]), added: z.nullable(z.number()), removed: z.nullable(z.number()), now: z.optional(z.string()) })),
   /** There are more. */
   cut: z.boolean(),
 });

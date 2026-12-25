@@ -5809,6 +5809,32 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     ok(pc.typed[0]!.endsWith("\n> ```\n>   const cached = await lookup(client.id, key, body);\n> ```\ndrop expired answers here\n\nand test it"), pc.typed[0]);
   } },
 
+  "of what changed the words are marked and the branch is named it is compared with, and what was read is so until it changes": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.patches.set("src/routes/payments.ts", "@@ -1,2 +1,2 @@\n import x;\n-const price = count * 2;\n+const price = amount * 2;\n");
+    await open("/next/pane/pay/changes");
+    const file = (name: string): Locator => page.getByRole("button", { name: new RegExp(name) }).first(), tick = (name: string): Locator => page.getByRole("checkbox", { name: `Viewed: ${name}` });
+    await file("payments\\.ts").tap();
+    await until(async () => (await page.locator(".lines mark").allTextContents()).join() === "count,amount");
+    await tick("payments.ts").tap();
+    await see(page.getByText("1 of 3 viewed"));
+    // the next one is there to be read
+    await until(async () => await file("refund-old").getAttribute("aria-current") === "true");
+    pc.changes = { ...pc.changes!, main: "origin/release/2" };
+    await page.reload();
+    await see(page.getByText("Compared with origin/release/2"));
+    equal(await tick("payments.ts").getAttribute("aria-checked"), "false");
+    pc.changes = { ...pc.changes, main: null };
+    await page.reload();
+    await see(page.getByText("1 of 3 viewed"));
+    equal(await tick("payments.ts").getAttribute("aria-checked"), "true");
+    // the agent goes on with it
+    pc.changes = { ...pc.changes, files: pc.changes.files.map((one) => one.now === "b1" ? { ...one, now: "b2" } : one) };
+    await page.reload();
+    await see(tick("payments.ts"));
+    equal(await tick("payments.ts").getAttribute("aria-checked"), "false");
+  } },
+
   "a line that the agent moves is no longer picked: the note would be about another one": { async walk({ page, pc, open }) {
     const file = "src/routes/payments.ts", mark = page.locator("[data-picked]");
     pc.gone("question:q1");

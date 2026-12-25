@@ -37,6 +37,18 @@ it("tells what changed since the last commit and since the branch began, and sho
   expect(await short(false)).toEqual(now);
   expect(await short(true)).toEqual([...now.slice(0, 3), "changed prices.txt 1/1", now[3]!]);
   expect(await changes(shop, true, files)).toMatchObject({ root: shop, branch: "sale", main: "main", from: began, cut: false });
+  // the one that its pull request is to go into comes first, where it is here
+  git("branch", "spring", "HEAD~0");
+  expect(await changes(shop, true, files, (branch) => branch === "sale" ? "spring" : undefined)).toMatchObject({ main: "spring", from: git("rev-parse", "spring") });
+  expect(await changes(shop, true, files, () => "nowhere/*")).toMatchObject({ main: "main", from: began });
+  // each is another one once it was written again
+  const is = async (name: string) => (await changes(shop, true, files)).files.find(({ path }) => path === name)?.now, before = [await is("prices.txt"), await is("note.txt"), await is("old.txt")];
+  expect(before).toEqual([expect.any(String), expect.any(String), "gone"]);
+  expect([await is("prices.txt"), await is("note.txt")]).toEqual(before.slice(0, 2));
+  write("prices.txt", "apple 1\npear 3\n"); write("note.txt", "newer\n");
+  expect([await is("prices.txt") === before[0], await is("note.txt") === before[1]]).toEqual([false, false]);
+  write("prices.txt", "apple 1\npear 1\n"); write("note.txt", "new\n");
+
   expect(await patch(shop, began, "prices.txt", null, files)).toContain("\n-pear 2\n+pear 1\n");
   expect(await patch(shop, began, "사과.txt", "long name.txt", files)).toStartWith("diff --git a/long name.txt b/사과.txt\n");
   expect(await patch(shop, began, "old.txt", null, files)).toContain("\n-old\n");

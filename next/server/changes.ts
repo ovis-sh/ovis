@@ -1,3 +1,4 @@
+import { lstat } from "node:fs/promises";
 import { dirname, isAbsolute, join, normalize } from "node:path";
 import type { Changes } from "../protocol/v1.ts";
 import { type Files, Refused } from "./files.ts";
@@ -35,13 +36,16 @@ async function rootOf(folder: string, files: Files): Promise<string> {
   return await files.reach(normalize(root), folder);
 }
 
-/** The files that differ from the last commit, or from where the branch began: what is committed since, staged, unstaged and new. */
-export async function changes(folder: string, branch: boolean, files: Files): Promise<Changes> {
+/** The files that differ from the last commit, or from where the branch began: what is committed since, staged, unstaged and new. `into`: which branch the pull request of a branch is to go into. */
+export async function changes(folder: string, branch: boolean, files: Files, into: (branch: string) => string | undefined = () => undefined): Promise<Changes> {
   const root = await rootOf(folder, files);
   const [name, head] = await Promise.all([line(root, "symbolic-ref", "--quiet", "--short", "HEAD"), line(root, "rev-parse", "--quiet", "--verify", "HEAD^{commit}")]);
   let main: string | null = null, from = head ?? await line(root, "hash-object", "-t", "tree", "--stdin");
   if (branch) {
-    const there = (await git(root, ["for-each-ref", "--format=%(refname)", ...MAIN]))?.text.split("\n") ?? [], first = MAIN.find((name) => there.includes(name));
+    const base = name === null ? undefined : into(name);
+    // no name of a branch has these in it, and Git would look for others with them
+    const all = [...base && !/[*?[\]\\]/.test(base) ? [`refs/remotes/origin/${base}`, `refs/heads/${base}`] : [], ...MAIN];
+    const there = (await git(root, ["for-each-ref", "--format=%(refname)", ...all]))?.text.split("\n") ?? [], first = all.find((name) => there.includes(name));
     from = first && head ? await line(root, "merge-base", first, "HEAD") : null;
     main = first?.replace(/^refs\/(?:remotes|heads)\//, "") ?? null;
     if (!from) throw new Refused(409, "no_base", "This repository has no main branch to compare with");
@@ -51,7 +55,7 @@ export async function changes(folder: string, branch: boolean, files: Files): Pr
   if (!changed || !fresh) throw new Refused(500, "failed", "Git could not compare this repository");
   const { entries, rest } = raw(changed.text);
   const found = new Map<string, Changes["files"][number]>();
-  for (const { path, was, what } of entries) if (found.get(path)?.what !== "conflict") found.set(path, { path, was, what, added: null, removed: null });
+  for (const { path, was, what, now } of entries) if (found.get(path)?.what !== "conflict") found.set(path, { path, was, what, added: null, removed: null, now });
   // `added<TAB>removed<TAB>path`, where a renamed file has its two names behind it; `-` for what is no text
   const counts = rest.split("\0").slice(0, -1);
   for (let at = 0; at < counts.length; at++) {
@@ -60,8 +64,10 @@ export async function changes(folder: string, branch: boolean, files: Files): Pr
     if (file && added !== "-") Object.assign(file, { added: Number(added), removed: Number(removed) });
   }
   for (const path of fresh.text.split("\0").slice(0, -1)) if (!found.has(path)) found.set(path, { path, was: null, what: "new", added: null, removed: null });
-  const all = [...found.values()].sort((a, b) => a.path < b.path ? -1 : 1);
-  return { root, branch: name, main, from, files: all.slice(0, MOST_FILES), cut: changed.cut || fresh.cut || all.length > MOST_FILES };
+  const all = [...found.values()].sort((a, b) => a.path < b.path ? -1 : 1), told = all.slice(0, MOST_FILES);
+  // of a file that is not in Git as it is now the disk knows when it was written
+  await Promise.all(told.map(async (file) => { file.now ??= await lstat(join(root, file.path)).then(({ size, mtimeMs }) => `${size} ${mtimeMs}`, () => "gone"); }));
+  return { root, branch: name, main, from, files: told, cut: changed.cut || fresh.cut || all.length > MOST_FILES };
 }
 
 /** What changed in one file since the commit `from`; `was` is its name there. */
@@ -88,8 +94,9 @@ async function reachable(path: string, files: Files): Promise<void> {
 }
 
 /** The records at the start of what `--raw -z` prints, `:modes ids letter`, the name, and for a renamed file its new name; and what follows them. */
-function raw(text: string): { entries: { path: string; was: string | null; what: Changes["files"][number]["what"] }[]; rest: string } {
-  const entries: { path: string; was: string | null; what: Changes["files"][number]["what"] }[] = [];
+type Entry = Pick<Changes["files"][number], "path" | "was" | "what" | "now">;
+function raw(text: string): { entries: Entry[]; rest: string } {
+  const entries: Entry[] = [];
   const next = (): string | null => {
     const end = text.indexOf("\0");
     if (end < 0) return null;
@@ -98,9 +105,9 @@ function raw(text: string): { entries: { path: string; was: string | null; what:
     return field;
   };
   while (text.startsWith(":")) {
-    const letter = next()?.split(" ")[4]?.[0] ?? "", first = next(), second = letter === "R" || letter === "C" ? next() : null;
+    const [, , , id = "", word = ""] = next()?.split(" ") ?? [], letter = word[0] ?? "", first = next(), second = letter === "R" || letter === "C" ? next() : null;
     if (first === null) break;
-    entries.push({ path: second ?? first, was: second === null ? null : first, what: WHAT[letter] ?? "changed" });
+    entries.push({ path: second ?? first, was: second === null ? null : first, what: WHAT[letter] ?? "changed", now: /^0*$/.test(id) ? undefined : id });
   }
   return { entries, rest: text };
 }

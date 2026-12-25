@@ -28,11 +28,13 @@ const until = async (is: () => boolean): Promise<void> => { while (!is()) await 
 const told = (pulls: Pulls, all: readonly Workspace[], marks = new Map<string, string>()): unknown[] => pulls.place(all, marks).map((one) => one.pulls?.map(({ number, state }) => `${number} ${state}`).join(", "));
 
 it.skipIf(process.platform === "win32")("asks once for all branches of a repository, once a minute, and tells how each stands", async () => {
-  const { gh, asked } = scripted("gh", { b0: { nodes: [pull(1, { state: "MERGED" }), pull(2, {}, "FAILURE"), pull(3, { isCrossRepository: true })] }, b1: { nodes: [pull(4, { isDraft: true })] }, b2: { nodes: [] } }, {});
+  const { gh, asked } = scripted("gh", { b0: { nodes: [pull(1, { state: "MERGED" }), pull(2, { baseRefName: "feat/below" }, "FAILURE"), pull(3, { isCrossRepository: true, baseRefName: "theirs" })] }, b1: { nodes: [pull(4, { isDraft: true })] }, b2: { nodes: [] } }, {});
   const pulls = new Pulls({ find: async () => ({ chat: null }) }, [gh]), all = [workspace("a", "r", "feat/a"), workspace("b", "r", 'od"d'), workspace("c", "r", "main"), workspace("d", "r"), { ...workspace("e", "r"), repo: undefined }];
   // it asks for the list again and again, and `gh` only once
   await until(() => told(pulls, all)[0] !== undefined);
   expect(told(pulls, all)).toEqual(["2 failing, 1 merged", "4 draft", undefined, undefined, undefined]);
+  // what is merged is compared with nothing any more
+  expect(pulls.place(all, new Map()).map(({ base }) => base)).toEqual(["feat/below", undefined, undefined, undefined, undefined]);
   expect(asked()).toHaveLength(1);
   expect(asked()[0]).toContain('b1:pullRequests(headRefName:"od\\"d",last:5)');
   now.mockImplementation(() => real() + 61_000);

@@ -1,4 +1,4 @@
-import { ChevronRight, ExternalLink, GitCompare } from "lucide-react";
+import { ChevronRight, ExternalLink, GitCompare, Square, SquareCheck } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { type Hunk, hunksOf } from "../../protocol/patch.ts";
 import type { Changes } from "../../protocol/v1.ts";
@@ -9,9 +9,11 @@ import { folderOf, linkToFile, nameOf, patchOf, SIGNS } from "./files.ts";
 import { type BoxProps, Frame, Note, PART_OF_SWITCH, Switch } from "./frame.tsx";
 import { LineNotes } from "./line-notes.tsx";
 import { type Line, Lines, Parts } from "./lines.tsx";
+import { changedIn } from "./marked.ts";
 import { read } from "./read.ts";
 import { Source, useColours } from "./source.tsx";
 import { useChanges } from "./use-changes.ts";
+import { useViewed } from "./viewed.ts";
 
 type Changed = Changes["files"][number];
 const why = (code: string): string => t.noFile[code as keyof typeof t.noFile] ?? t.noFile.failed;
@@ -22,6 +24,14 @@ export function ChangesBox({ pc, pane, ends }: BoxProps) {
   const changes = useChanges(pc, pane, branch), files = changes && "files" in changes ? changes.files : null;
   // the first one is open at once
   const file = files?.find(({ path }) => path === chosen) ?? files?.[0];
+  const main = changes && "files" in changes ? changes.main : null, viewed = useViewed(`${pc.address}|${changes && "files" in changes ? changes.root : ""}|${main ?? ""}`), seen = files?.filter(viewed.is).length ?? 0;
+  /** The next one that is not read yet is opened once this is. */
+  const view = (one: Changed): void => {
+    const on = !viewed.is(one), at = files!.indexOf(one);
+    viewed.set(one, on);
+    const next = [...files!.slice(at + 1), ...files!.slice(0, at)].find((other) => !viewed.is(other));
+    if (on && one === file && next) choose(next.path);
+  };
   const count = (which: "added" | "removed"): number => files?.reduce((sum, file) => sum + (file[which] ?? 0), 0) ?? 0;
   const all = !changes ? <Note>{t.opening}</Note> : !files || "why" in changes ? <Note>{why("why" in changes ? changes.why : "failed")}</Note> : !file ? <Note>{t.nothingChanged}</Note> : <>
       <ul className="max-h-[38%] min-h-0 flex-initial overflow-y-auto overscroll-contain border-b border-hair px-safe-1.5 pb-1.5" aria-label={t.changes}>{files.map((one) => {
@@ -29,16 +39,18 @@ export function ChangesBox({ pc, pane, ends }: BoxProps) {
         return <li key={one.path} className={`flex items-center rounded-md ${on ? "bg-row" : "hover:bg-row-hover"}`}>
           <button type="button" className="flex min-h-8 min-w-0 flex-1 items-center gap-2 px-2 text-left text-sm touch:min-h-11" aria-current={on || undefined} onClick={() => choose(one.path)}>
             {/* a long path loses its start: the name says most */}
-            <span className="flex min-w-0 flex-1" title={one.was ? `${one.was} → ${one.path}` : one.path}><span className="min-w-0 truncate text-dim">{folderOf(one.path)}</span><span className="max-w-full flex-none truncate font-medium text-strong">{folderOf(one.path) && <span className="font-normal text-dim">/</span>}{nameOf(one.path)}</span></span>
+            <span className={`flex min-w-0 flex-1 ${viewed.is(one) ? "opacity-60" : ""}`} title={one.was ? `${one.was} → ${one.path}` : one.path}><span className="min-w-0 truncate text-dim">{folderOf(one.path)}</span><span className="max-w-full flex-none truncate font-medium text-strong">{folderOf(one.path) && <span className="font-normal text-dim">/</span>}{nameOf(one.path)}</span></span>
             {letter && <b className={`flex-none font-mono text-xs font-semibold ${tint}`} title={t.what[one.what]}>{letter}</b>}
             {one.added !== null && one.removed !== null && <Counts added={one.added} removed={one.removed} />}
           </button>
           {on && one.what !== "deleted" && <a className={`${TOOL} size-8 text-dim`} href={href} aria-label={t.openFile(nameOf(one.path))} title={t.openFile(nameOf(one.path))}><ExternalLink size={14} /></a>}
+          {viewed.can(one) && <button type="button" role="checkbox" className={`${TOOL} size-8 ${viewed.is(one) ? "text-done" : "text-dim"}`} aria-checked={viewed.is(one)} aria-label={t.viewedFile(nameOf(one.path))} title={t.viewed} onClick={() => view(one)}>{viewed.is(one) ? <SquareCheck size={15} /> : <Square size={15} />}</button>}
         </li>;
       })}{changes.cut && <li className="p-2 text-sm text-dim">{t.andMore}</li>}</ul>
       <Patch key={JSON.stringify([changes.from, file.was, file.path])} pc={pc} pane={pane} changes={changes} file={file} />
   </>;
   return <Frame icon={GitCompare} name={files?.length ? t.changedFiles(files.length) : t.changes} place={files?.length ? <Counts added={count("added")} removed={count("removed")} /> : undefined} {...ends}
+    said={[main !== null && t.comparedWith(main), seen > 0 && t.seenOf(seen, files!.length)].filter(Boolean).join(" · ")}
     tools={<Switch label={t.changes}>{[false, true].map((of) => <button key={String(of)} type="button" className={PART_OF_SWITCH} aria-pressed={branch === of} onClick={() => setBranch(of)}>{of ? t.wholeBranch : t.notCommitted}</button>)}</Switch>}>
     {/* without an agent nobody would read a note */}
     {pane.agent && !pc.watch ? <LineNotes key={pane.id} pc={pc} pane={pane} ends={ends} changes={changes && "files" in changes ? changes : null} path={file?.path} was={file?.was}>{all}</LineNotes> : all}
@@ -76,12 +88,13 @@ function Hunks({ path, patch, whole }: { path: string; patch: string; whole: (()
 function OneHunk({ hunk: { from, lines }, before, now, old, whole }: { hunk: Hunk; before: number; now: Token[][] | undefined; old: Token[][] | undefined; whole: (() => Promise<string | null>) | null }) {
   const [between, setBetween] = useState<readonly string[] | null>(null);
   const line = useMemo(() => {
+    const marks = changedIn(lines);
     let isNow = 0, wasOld = 0;
-    const all = lines.map(({ text, ...line }): Line => {
+    const all = lines.map(({ text, ...line }, i): Line => {
       const at = { now: isNow, old: wasOld };
       if (line.sign !== "-") isNow++;
       if (line.sign !== "+") wasOld++;
-      return { ...line, text: (line.sign === "-" ? old?.[at.old] : now?.[at.now]) ?? text };
+      return { ...line, text: (line.sign === "-" ? old?.[at.old] : now?.[at.now]) ?? text, mark: marks.get(i) };
     });
     return (at: number): Line => all[at]!;
   }, [lines, now, old]);
