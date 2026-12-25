@@ -5758,28 +5758,53 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
   "an agent that uses a browser is told in one line, which leads to its pane in today's screens, where that is seen": { size: { width: 1000, height: 740 }, async walk({ page, pc, open }) {
     const line = page.getByText("Using a browser"), shows = page.getByRole("link", { name: "Show in the old Ovis" }), url = "http://localhost:5173/";
-    pc.change("export", { page: { url, at: 1, driven: true } });
+    // beside which pane it stands there the PC knows
+    pc.change("export", { page: { url, at: 1, driven: "retry" } });
     await open("/next/pane/export");
     await see(line);
     const { pathname, searchParams } = new URL((await shows.getAttribute("href"))!, page.url());
-    deepEqual([pathname, searchParams.get("machine"), searchParams.get("pane"), searchParams.get("view")], ["/", "local", "export", "chat"]);
-    // a phone has no room there for both: the page itself is one press away, as one that was only opened
-    await page.setViewportSize({ width: 360, height: 740 });
-    await until(async () => await shows.count() === 0);
-    await see(line);
-    await see(page.getByRole("link", { name: "localhost:5173" }));
-    equal(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+    deepEqual([pathname, searchParams.get("machine"), searchParams.get("pane"), searchParams.get("view")], ["/", "local", "retry", "chat"]);
+    // without room there for both the page itself is one press away, as one that was only opened
+    for (const width of [979, 360]) {
+      await page.setViewportSize({ width, height: 740 });
+      await until(async () => await shows.count() === 0);
+      await see(line);
+      await see(page.getByRole("link", { name: "localhost:5173" }));
+      equal(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+    }
     // it is through with that: what it opened is told as before, and once that was put away the next browser is told again
     pc.change("export", { page: { url, at: 2 } });
     await see(page.getByText("Opened a page"));
     equal(await line.count(), 0);
-    pc.change("export", { page: { url, at: 3, driven: true } });
+    pc.change("export", { page: { url, at: 3, driven: "export" } });
     await see(line);
     await page.getByRole("button", { name: "Dismiss" }).click();
     await until(async () => await line.count() === 0);
-    pc.change("export", { page: { url, at: 4, driven: true } });
+    // nor is it news then that this page had been opened before
+    pc.change("export", { page: { url, at: 2 } });
+    await Bun.sleep(300);
+    equal(await page.locator(".opened").count(), 0);
+    pc.change("export", { page: { url, at: 4, driven: "export" } });
     await see(line);
-    pc.change("export", { page: undefined });
+    // one of three panes side by side has room for no more than the link, and the line can be put away there too
+    pc.gone("question:q1", "tab:export-tab", "tab:retry-tab");
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab"] }, { kind: "tab", id: "pay-tab", name: "Three", shape: { split: "right", share: 0.34, first: { pane: "pay" }, second: { split: "right", share: 0.5, first: { pane: "export" }, second: { pane: "retry" } } }, alone: null });
+    await page.setViewportSize({ width: 1000, height: 740 });
+    const pane = page.getByRole("region", { name: "내보내기 버튼", exact: true }), away = pane.getByRole("button", { name: "Dismiss" });
+    await see(pane);
+    const right = async (what: Locator): Promise<number> => { const { x, width } = (await what.boundingBox())!; return x + width; };
+    await until(async () => await right(away) <= await right(pane) && await right(pane.getByRole("link", { name: "Show in the old Ovis" })) <= await right(pane) - 36);
+    await away.click();
+    await until(async () => await line.count() === 0);
+  } },
+
+  "a device that may only look is led to no browser of an agent, which today's screens do not show it": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.watch = true;
+    pc.change("export", { page: { url: "http://localhost:5173/", at: 1, driven: "export" } });
+    await open("/next/pane/export");
+    await see(page.getByText("Using a browser"));
+    await see(page.getByRole("link", { name: "localhost:5173" }));
+    equal(await page.getByRole("link", { name: "Show in the old Ovis" }).count(), 0);
   } },
 
   "what is left of the accounts: the short of it below the list, all of it on a press": { async walk({ page, pc, open }) {
