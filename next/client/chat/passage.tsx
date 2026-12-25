@@ -33,21 +33,33 @@ function wordsOf(selection: Selection, selected: Range, reply: Element): string 
   document.body.append(copy);
   try { return copy.innerText; } finally { copy.remove(); }
 }
-/** The words of one reply that are selected; null where something else is, or something of more than one. */
-function selectedIn(chat: HTMLElement): string | null {
+/** Whether words stand in `range`, which begins behind the `reply`, that can be seen and selected. Those of the row under a reply come and go, and are none. */
+function isSaid(range: Range, reply: Element): boolean {
+  const all = document.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT);
+  all.currentNode = reply;
+  for (let one = all.nextNode(); one && range.comparePoint(one, 0) <= 0; one = all.nextNode()) {
+    if (!range.intersectsNode(one)) continue;
+    const text = one.nodeValue!.slice(0, one === range.endContainer ? range.endOffset : undefined), within = one.parentElement!, { userSelect, webkitUserSelect } = getComputedStyle(within);
+    if (text.trim() && (userSelect || webkitUserSelect) !== "none" && !within.closest(".foot") && within.getClientRects().length > 0) return true;
+  }
+  return false;
+}
+/** The words of one reply that are selected, and where they stand; null where something else is, or something of more than one. */
+function selectedIn(chat: HTMLElement): { quote: string; range: Range } | null {
   const selection = getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
-  const range = selection.getRangeAt(0), start = range.startContainer, reply = (start instanceof Element ? start : start.parentElement)?.closest(REPLY);
+  const range = selection.getRangeAt(0).cloneRange(), start = range.startContainer, reply = (start instanceof Element ? start : start.parentElement)?.closest(REPLY);
   if (!reply || !chat.contains(reply)) return null;
   // three clicks select on to the beginning of what follows, where nothing is selected any more
   const rest = document.createRange();
   rest.setStartAfter(reply);
   if (range.comparePoint(reply, reply.childNodes.length) === 0) {
     rest.setEnd(range.endContainer, range.endOffset);
-    if (rest.toString().trim()) return null;
+    if (isSaid(rest, reply)) return null;
+    range.setEnd(reply, reply.childNodes.length);
   }
   const text = wordsOf(selection, range, reply);
-  return text.trim() ? text : null;
+  return text.trim() ? { quote: text, range } : null;
 }
 
 interface Placed { quote: string; left: number; top: number }
@@ -69,10 +81,10 @@ export function Passage({ chat, scroller, drafts }: { chat: string; scroller: Re
   const pointer = useRef<{ x: number; y: number } | null>(null), touch = useRef(matchMedia("(pointer: coarse)").matches), dragging = useRef(false), pressing = useRef(false);
 
   const place = useCallback((): void => {
-    const text = scroller.current, host = layer.current, quote = text && !dragging.current && selectedIn(text);
+    const text = scroller.current, host = layer.current, found = text && !dragging.current && selectedIn(text);
     // a touch may take the selection away on its way down to the offer
-    if (!quote || !host) { if (!pressing.current) setOffer(null); return; }
-    const all = [...getSelection()!.getRangeAt(0).getClientRects()].filter(({ width, height }) => width > 0 || height > 0), first = all[0], last = all.at(-1);
+    if (!found || !host) { if (!pressing.current) setOffer(null); return; }
+    const { quote, range } = found, all = [...range.getClientRects()].filter(({ width, height }) => width > 0 || height > 0), first = all[0], last = all.at(-1);
     if (!first || !last) return setOffer(null);
     const box = host.getBoundingClientRect(), mouse = touch.current ? null : pointer.current, gap = touch.current ? HANDLES : EDGE, height = touch.current ? 44 : 34;
     const bottom = box.bottom - EDGE - over(host);

@@ -1,10 +1,11 @@
+import { Dialog } from "@base-ui/react/dialog";
 import { Drawer } from "@base-ui/react/drawer";
-import { type MouseEvent, type ReactElement, type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { type MouseEvent, type ReactElement, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { closeLast, useBack } from "./back.ts";
 import { go } from "./go.ts";
 import { type Choice, partsOf } from "./more.tsx";
 import { UNDER } from "./parts.tsx";
-import { drawsOut, letGo } from "./swipe.ts";
+import { clear, underFinger } from "./swipe.ts";
 import { HOME } from "./way.ts";
 import { t } from "./words.ts";
 
@@ -34,39 +35,47 @@ export function Sheet({ label, trigger, tapped, open, onClose, focus, children }
   );
 }
 
-/** The list of a phone: it comes in from the left under the header, over what it was opened from, also under a finger that goes to the right. It stays as it was left. */
-export function Side({ label, open, width, onClose, children }: { label: string; open: boolean; width: string; onClose: () => void; children: ReactNode }) {
+/** The list of a phone: it comes in from the left under the header, over what it was opened from, also under a finger that goes to the right. It stays as it was left. Without `onClose` it has to stay. */
+export function Side({ label, open, width, onClose, onGone, children }: { label: string; open: boolean; width: string; onClose: (() => void) | undefined; onGone: () => void; children: ReactNode }) {
   const list = useRef<HTMLDivElement>(null), shade = useRef<HTMLDivElement>(null), parts = () => ({ list: list.current, shade: shade.current });
-  /** A finger draws it out, and it stands in no address yet. */
-  const [drawn, setDrawn] = useState(false);
+  /** A finger has it, and it may stand in no address yet. */
+  const [held, setHeld] = useState(false), finger = useRef<ReturnType<typeof underFinger>>(undefined), now = useRef({ open, onClose });
+  useLayoutEffect(() => { now.current = { open, onClose }; });
   useLayoutEffect(() => {
-    if (!open) return drawsOut(parts, () => setDrawn(true), (stays) => {
-      letGo(parts(), stays ? "out" : "back");
-      if (stays) go(`${HOME}/`); else setDrawn(false);
+    finger.current = underFinger(parts, () => now.current.open && !now.current.onClose ? null : now.current.open, () => setHeld(true), (out) => {
+      const { open, onClose } = now.current;
+      if (out && !open) return go(`${HOME}/`);
+      setHeld(false);
+      if (!out && open) (onClose ?? (() => clear(parts())))();
     });
-    // a finger may have left it at its side before it was ever shown
-    letGo(parts(), "out");
-    setDrawn(false);
+    return finger.current.end;
+  }, []);
+  useLayoutEffect(() => {
+    if (!open || finger.current!.held()) return;
+    // a finger may have sent it back to its side a moment ago
+    clear(parts());
+    setHeld(false);
   }, [open]);
+  const leaves = open && !!onClose;
+  useEffect(() => {
+    // Android's back is told to the list, also where a menu lies over it, and where the list is the first place of the browser's history
+    if (!leaves || !("CloseWatcher" in window) || !/Android/.test(navigator.userAgent)) return;
+    const watcher = new CloseWatcher();
+    watcher.addEventListener("cancel", (event) => { if (closeLast()) event.preventDefault(); else now.current.onClose?.(); });
+    return () => watcher.destroy();
+  }, [leaves]);
+  const moves = "duration-180 ease-[cubic-bezier(.2,0,0,1)]";
   return (
-    <Drawer.Root swipeDirection="left" open={open || drawn} onOpenChange={(now, how) => {
-      if (now) return;
-      // Android's back is told to the list, also where a menu lies over it
-      if (how.reason === "close-watcher" && closeLast()) return how.cancel();
-      setDrawn(false);
-      onClose();
-    }} onOpenChangeComplete={(now) => { if (!now) letGo(parts(), "gone"); }}>
-      <Drawer.Portal keepMounted>
-        <Drawer.Backdrop ref={shade} className={`fixed inset-0 ${UNDER} bg-scrim opacity-[calc(1-var(--drawer-swipe-progress))] transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0 ${EASE}`} />
-        <Drawer.Viewport className={`fixed inset-0 ${UNDER} flex`}>
-          {/* opened by the key of the search, it has its field already */}
-          <Drawer.Popup ref={list} initialFocus={() => document.querySelector<HTMLElement>(".list input[data-sought]") ?? document.querySelector<HTMLElement>(".list") ?? true} className={`h-full ${width} shadow-drawer outline-none transition-transform [transform:translateX(var(--drawer-swipe-movement-x))] data-starting-style:[transform:translateX(-100%)] data-ending-style:[transform:translateX(-100%)] ${EASE}`}>
-            <Drawer.Title className="sr-only">{label}</Drawer.Title>
-            {children}
-          </Drawer.Popup>
-        </Drawer.Viewport>
-      </Drawer.Portal>
-    </Drawer.Root>
+    <Dialog.Root open={open || held} onOpenChange={(now) => { if (!now) { setHeld(false); if (open) onClose?.(); } }} onOpenChangeComplete={(now) => { if (!now) { clear(parts()); onGone(); } }}>
+      <Dialog.Portal keepMounted>
+        <Dialog.Backdrop ref={shade} className={`fixed inset-0 ${UNDER} touch-none bg-scrim transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0 ${moves}`} />
+        {/* opened by the key of the search, it has its field already */}
+        <Dialog.Popup ref={list} initialFocus={() => document.querySelector<HTMLElement>(".list input[data-sought]") ?? document.querySelector<HTMLElement>(".list") ?? true} className={`fixed bottom-0 left-0 ${UNDER} ${width} touch-pan-y shadow-drawer outline-none transition-transform [transform:translateX(0)] data-starting-style:[transform:translateX(-100%)] data-ending-style:[transform:translateX(-100%)] ${moves}`}>
+          <Dialog.Title className="sr-only">{label}</Dialog.Title>
+          {children}
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
 
