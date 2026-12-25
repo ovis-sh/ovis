@@ -165,8 +165,9 @@ function makeConversation(root: string, n: number, lines?: Json[]) {
   return { id, lock, path };
 }
 
-it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("names the pane's own record from its open lock, follows switches, caches the fd, and leaves out two locks, helpers and side questions", async () => {
+it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("names the pane's own record from its open lock, follows switches, caches the fd, and leaves out non-agy processes, foreign homes, two locks, helpers and side questions", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "agy-own-")));
+  const foreignRoot = realpathSync(mkdtempSync(join(tmpdir(), "agy-foreign-")));
   const before = process.env["ANTIGRAVITY_APP_DATA_DIR"];
   process.env["ANTIGRAVITY_APP_DATA_DIR"] = root;
   forgetPresenceCache();
@@ -176,12 +177,14 @@ it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("names 
   const side = makeConversation(root, 3, [user(`${BESIDE}\nQuick question`)]);
   const helperLine = makeConversation(root, 4, [{ step_index: 0, source: "SYSTEM", type: "SYSTEM_MESSAGE", status: "DONE", content: "[Message] sender=parent content=do work" }]);
   const helperDb = makeConversation(root, 5, [user("Marked helper in sqlite")]);
+  const foreign = makeConversation(foreignRoot, 6, [user("Conversation under another home")]);
   const db = new Database(join(root, "conversation_summaries.db"));
   db.exec("CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, parent_conversation_id TEXT NOT NULL DEFAULT '', nesting_depth INTEGER NOT NULL DEFAULT 0, workspace_uris TEXT NOT NULL DEFAULT '[]', title TEXT NOT NULL DEFAULT '')");
   db.run("INSERT INTO conversation_summaries (conversation_id, parent_conversation_id, nesting_depth) VALUES (?, ?, 1)", [helperDb.id, b.id]);
   db.close();
 
   const holder = await spawnHolder();
+  const other = await spawnHolder();
   const running = (processes = [{ pid: holder.pid, argv: ["agy"] }]) => ({ folder: "/shop", processes, session: null });
   try {
     // before the first message: no open lock yet -> undefined (falls back to screen); unwritten lock -> ""
@@ -191,6 +194,18 @@ it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("names 
     // first message creates transcript -> immediately named
     mkdirSync(dirname(a.path), { recursive: true });
     writeFileSync(a.path, `${JSON.stringify(user("First message"))}\n`);
+    expect(await records.own!(running(), [])).toBe(a.path);
+
+    // non-agy processes and locks outside homeDir() are ignored
+    expect(await records.own!(running([{ pid: holder.pid, argv: ["bash"] }]), [])).toBeUndefined();
+    await other.switchTo(b.lock);
+    expect(await records.own!(running([{ pid: holder.pid, argv: ["agy"] }, { pid: other.pid, argv: ["bash"] }]), [])).toBe(a.path);
+    await other.switchTo("");
+    await holder.switchTo(foreign.lock);
+    expect(await records.own!(running(), [])).toBeUndefined();
+    await holder.add(a.lock);
+    expect(await records.own!(running(), [])).toBe(a.path);
+    await holder.release(foreign.lock);
     expect(await records.own!(running(), [])).toBe(a.path);
 
     // cached fd on Linux: repeated lookups do not re-scan /proc/<pid>/fd; a second lock invalidates immediately
@@ -231,10 +246,11 @@ it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("names 
     expect(await records.own!(running(), [])).toBeUndefined();
     expect(await records.own!(running([]), [])).toBeUndefined();
   } finally {
-    await holder.stop().catch(() => {});
+    await Promise.all([holder.stop().catch(() => {}), other.stop().catch(() => {})]);
     forgetPresenceCache();
     if (before === undefined) delete process.env["ANTIGRAVITY_APP_DATA_DIR"]; else process.env["ANTIGRAVITY_APP_DATA_DIR"] = before;
     rmSync(root, { recursive: true, force: true });
+    rmSync(foreignRoot, { recursive: true, force: true });
   }
 });
 

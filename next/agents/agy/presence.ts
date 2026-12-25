@@ -1,16 +1,24 @@
-import { existsSync, readdirSync, readlinkSync, statSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { existsSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import type { Running } from "../agent.ts";
 
 const LOCK = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.lock$/i;
 const LOG = join(".system_generated", "logs", "transcript_full.jsonl");
 const isPresence = (path: string): boolean => basename(dirname(path)) === "presence" && LOCK.test(basename(path));
+const isAgy = (name: string | undefined): boolean => name !== undefined && /(?:^|[\\/])(?:agy|antigravity)$/i.test(name);
+const comm = (pid: number): string => { try { return readFileSync(`/proc/${pid}/comm`, "utf8").trim(); } catch { return ""; } };
+const isAgyProcess = (pid: number, argv: readonly string[]): boolean => isAgy(argv[0]) || (argv.length === 0 && process.platform === "linux" && isAgy(comm(pid)));
+
+function presenceDir(home: string): string {
+  try { return realpathSync(join(home, "presence")); } catch {}
+  try { return join(realpathSync(home), "presence"); } catch { return resolve(home, "presence"); }
+}
 
 const linuxCache = new Map<number, { fd: string; path: string; fds: number }>();
 
-function linuxLocks(pid: number, fresh = false): string[] | null {
+function linuxLocks(pid: number, want: string, fresh = false): string[] | null {
   const kept = linuxCache.get(pid);
-  if (!fresh && kept) {
+  if (!fresh && kept && dirname(kept.path) === want) {
     try {
       if (statSync(`/proc/${pid}/fd`).size === kept.fds && readlinkSync(`/proc/${pid}/fd/${kept.fd}`) === kept.path) return [kept.path];
     } catch { /* moved or exited */ }
@@ -22,7 +30,7 @@ function linuxLocks(pid: number, fresh = false): string[] | null {
   for (const fd of names) {
     let path: string;
     try { path = readlinkSync(`/proc/${pid}/fd/${fd}`); } catch { continue; }
-    if (isPresence(path)) unique.set(path, fd);
+    if (dirname(path) === want && LOCK.test(basename(path))) unique.set(path, fd);
   }
   if (unique.size === 1) {
     const [path, fd] = unique.entries().next().value!;
@@ -70,19 +78,19 @@ export function darwinLocks(pid: number, fresh = false, list = lsofNames, now = 
 
 export type Owned = { session: string; root: string; path: string; exists: boolean } | undefined;
 
-/** The one conversation whose presence lock this pane's process holds open, or undefined. */
-export async function ownedLock({ processes, past }: Pick<Running, "processes" | "past">, fresh = false): Promise<Owned> {
+/** The one conversation under `home` whose presence lock this pane's agy process holds open, or undefined. */
+export async function ownedLock({ processes, past }: Pick<Running, "processes" | "past">, home: string, fresh = false): Promise<Owned> {
   if (past || processes.length === 0 || (process.platform !== "linux" && process.platform !== "darwin")) return undefined;
-  const locks = new Set<string>();
-  for (const { pid } of processes) {
-    if (!Number.isSafeInteger(pid) || pid <= 1) continue;
-    const found = process.platform === "linux" ? linuxLocks(pid, fresh) : await darwinLocks(pid, fresh);
+  const want = presenceDir(home), locks = new Set<string>();
+  for (const { pid, argv } of processes) {
+    if (!Number.isSafeInteger(pid) || pid <= 1 || !isAgyProcess(pid, argv)) continue;
+    const found = process.platform === "linux" ? linuxLocks(pid, want, fresh) : await darwinLocks(pid, fresh);
     if (!found) continue;
-    for (const lock of found) locks.add(lock);
+    for (const lock of found) if (dirname(lock) === want) locks.add(lock);
   }
   if (locks.size !== 1) return undefined;
-  const lock = locks.values().next().value!, root = dirname(dirname(lock)), session = basename(lock, ".lock"), path = join(root, "brain", session, LOG);
-  return { session, root, path, exists: existsSync(path) };
+  const session = basename(locks.values().next().value!, ".lock"), path = join(home, "brain", session, LOG);
+  return { session, root: home, path, exists: existsSync(path) };
 }
 
 export function forgetPresenceCache(): void { linuxCache.clear(); darwinCache.clear(); darwinPending.clear(); }
