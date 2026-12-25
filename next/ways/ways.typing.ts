@@ -171,74 +171,103 @@ export const TYPING_WAYS: Ways = {
           await page.waitForTimeout(20);
         }
       };
-      // Ctrl+Shift+<code-key> arriving as keyCode 229 / Process while a syllable is still open
-      const chord = async (code: string): Promise<void> => {
+      // Ctrl+Shift+<code-key> arriving as keyCode 229 / Process while a syllable is still open;
+      // real Chrome IMEs send the commit right behind the 229 key (0 ms or a short tick later), or before it, or not at all
+      const chord = async (code: string, commit?: string, lateMs = 0): Promise<void> => {
         await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", modifiers: 10, windowsVirtualKeyCode: 229, key: "Process", code });
+        if (commit !== undefined && lateMs === 0) await cdp.send("Input.insertText", { text: commit });
         await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", modifiers: 10, windowsVirtualKeyCode: 229, key: "Process", code });
+        if (commit !== undefined && lateMs > 0) {
+          await page.waitForTimeout(lateMs);
+          await cdp.send("Input.insertText", { text: commit });
+        }
       };
 
-      // 1. Terminal -> Ctrl+Shift+F (Find in terminal) moves focus to Find input
+      // 1. Terminal -> Ctrl+Shift+F with IME commit right behind the 229 key (0 ms)
       await field(page).focus();
       await compose(["ㅈ", "저", "전"], "전");
       await compose(["ㅎ", "호", "화", "환"]);
-      await chord("KeyF");
+      await chord("KeyF", "환");
       const findBox = page.getByRole("searchbox", { name: "Find in terminal" });
       await see(findBox);
+      await page.waitForTimeout(150);
       equal(await findBox.inputValue(), "");
       await until(() => lineOf(terminal.typed) === "전환");
-      await page.waitForTimeout(150);
       equal(lineOf(terminal.typed), "전환");
       await page.keyboard.press("Escape");
 
-      // 2. Terminal -> Ctrl+Shift+B (Hide workspace list) keeps focus on terminal
+      // 2. Terminal -> Ctrl+Shift+F with NO IME commit behind the 229 key (fallback timeout moves focus, blur commits once)
       await field(page).focus();
       await compose(HAN);
+      await chord("KeyF");
+      await see(findBox);
+      await page.waitForTimeout(150);
+      equal(await findBox.inputValue(), "");
+      await until(() => lineOf(terminal.typed) === "전환한");
+      equal(lineOf(terminal.typed), "전환한");
+      await page.keyboard.press("Escape");
+
+      // 3. Terminal -> Ctrl+Shift+B (focus stays on terminal) with open syllable, then Enter commits once
+      await field(page).focus();
+      await compose(GEUL);
       await chord("KeyB");
       await see(page.getByRole("button", { name: "Show workspace list" }));
       await page.keyboard.press("Enter");
-      await until(() => lineOf(terminal.typed) === "전환한⏎");
+      await until(() => lineOf(terminal.typed) === "전환한글⏎");
       await page.waitForTimeout(150);
-      equal(lineOf(terminal.typed), "전환한⏎");
+      equal(lineOf(terminal.typed), "전환한글⏎");
 
-      // 3. Terminal -> Ctrl+Shift+K (Search dialog) moves focus to dialog search input
+      // 4. Terminal -> Ctrl+Shift+K with IME commit arriving 15 ms after keydown/keyup (after focus would have moved if un-deferred)
       await field(page).focus();
-      await compose(GEUL);
-      await chord("KeyK");
+      await compose(["ㅂ", "보", "봄"]);
+      await chord("KeyK", "봄", 15);
       const searchBox = page.locator("input[type=search]:focus");
       await see(searchBox);
-      equal(await searchBox.inputValue(), "");
-      await until(() => lineOf(terminal.typed) === "전환한⏎글");
       await page.waitForTimeout(150);
-      equal(lineOf(terminal.typed), "전환한⏎글");
+      equal(await searchBox.inputValue(), "");
+      await until(() => lineOf(terminal.typed) === "전환한글⏎봄");
+      equal(lineOf(terminal.typed), "전환한글⏎봄");
       await page.keyboard.press("Escape");
 
-      // 4. Terminal -> Ctrl+Shift+J (Switch to chat) hides terminal and focuses message box
+      // 5. Terminal -> Ctrl+Shift+K with IME commit BEFORE the 229 key
+      await field(page).focus();
+      await compose(["ㅂ", "벼", "별"], "별");
+      await chord("KeyK");
+      await see(searchBox);
+      await page.waitForTimeout(150);
+      equal(await searchBox.inputValue(), "");
+      await until(() => lineOf(terminal.typed) === "전환한글⏎봄별");
+      equal(lineOf(terminal.typed), "전환한글⏎봄별");
+      await page.keyboard.press("Escape");
+
+      // 6. Terminal -> Ctrl+Shift+J (Switch to chat) with IME commit right behind the 229 key
       await field(page).focus();
       await compose(["ㄱ", "그", "긑"]);
-      await chord("KeyJ");
+      await chord("KeyJ", "긑");
       await page.waitForURL((url) => url.pathname === "/next/pane/pay");
       const composer = page.locator(".composer textarea");
       await see(composer);
-      await until(() => lineOf(terminal.typed) === "전환한⏎글긑");
       await page.waitForTimeout(150);
-      equal(lineOf(terminal.typed), "전환한⏎글긑");
+      await until(() => lineOf(terminal.typed) === "전환한글⏎봄별긑");
+      equal(lineOf(terminal.typed), "전환한글⏎봄별긑");
       equal(await composer.inputValue(), "");
 
-      // 5. Chat message box -> Ctrl+Shift+K (Search), then Ctrl+Shift+J (back to terminal)
+      // 7. Chat message box -> Ctrl+Shift+K (commit right behind 229) and Ctrl+Shift+J (commit 15 ms behind 229)
       await composer.focus();
       await compose(["ㅇ", "아", "안"], "안");
       await compose(["ㄴ", "녀", "녕"]);
-      await chord("KeyK");
+      await chord("KeyK", "녕");
       await see(searchBox);
+      await page.waitForTimeout(150);
       equal(await searchBox.inputValue(), "");
       await page.keyboard.press("Escape");
       await until(async () => await composer.inputValue() === "안녕");
       await composer.focus();
       await compose(["ㅎ", "하"]);
-      await chord("KeyJ");
+      await chord("KeyJ", "하", 15);
       await page.waitForURL((url) => url.pathname === "/next/pane/pay/terminal");
       await page.waitForTimeout(150);
-      equal(lineOf(terminal.typed), "전환한⏎글긑");
+      equal(lineOf(terminal.typed), "전환한글⏎봄별긑");
       await page.keyboard.press("Control+Shift+KeyJ");
       await page.waitForURL((url) => url.pathname === "/next/pane/pay");
       equal(await composer.inputValue(), "안녕하");
