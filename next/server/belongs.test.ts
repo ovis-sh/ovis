@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { belongs, holds } from "./belongs.ts";
+import { belongs, holds, without } from "./belongs.ts";
 
 const login = ["Fix the login", "npm test -- login", "**The login** works again, see [the test](login.test.ts)."];
 const invoice = ["Write the invoice", "npm test -- login", "The invoice is in out/invoice.pdf."];
@@ -39,6 +39,24 @@ it("stays in a conversation where another, that began as it did, has the words s
   // one that only says "ok" too is no fork
   const other = ["ok", "Write the invoice", "The invoice is written.", "And the reminder", "One moment."];
   expect(belongs(shown("Fix it", ...other.slice(0, -1)), [["Fix it", "ok"], other], 0, true).at).toBe(1);
+});
+
+it("takes what stands in the line for messages for no evidence, however much of it is in sight", () => {
+  const PLEASE = "Please look at the payments service in this shop and tell me about", end = "✻ Worked for 2s", said = `❯ ${PLEASE} invoices`;
+  const own = [`${PLEASE} invoices`, "Done."], other = [`${PLEASE} refunds`, "Done."];
+  const typed = `${PLEASE} receipts\nand then, without a hurry, about each of the reminders`, screen = (...line: string[]): string => shown(said, "⏺ Done.", end, "────", ...line, "────", "  auto mode on");
+  const rows = (terminal: string): string[] => terminal.split("\n").filter((row) => /\w/.test(row));
+  for (const line of [["❯ Please look at the payments service in", "  this shop and tell me about receipts", "", "  and then, without a hurry, about each of the reminders"], ["┃ and then, without a hurry, about each of", "┃ the reminders"]]) {
+    expect(rows(without(screen(...line), typed))).toEqual(rows(screen()));
+    for (const just of [true, false]) expect(belongs(without(screen(...line), typed), [other, own], 1, just).at).toBe(1);
+  }
+  // before it stands what an editor has selected
+  expect(rows(without(screen(`❯ [⧉ 3 lines selected] ${own[0]}`), own[0]!))).toEqual(rows(screen()));
+  // the lowest of several, and nothing where it is not there or there is nothing
+  expect(rows(without(screen(said), own[0]!))).toEqual(rows(screen()));
+  // the same twice is cut out once
+  expect(rows(without(shown("● Shall I put it live now, yes or", "  no?", "❯ no"), "no", "No"))).toEqual(["● Shall I put it live now, yes or", "  no?"]);
+  for (const [line, words] of [["❯ [Pasted text #1 +30 lines]", typed], ["❯", ""], ["❯ on", "Go on and on"]] as const) expect(without(screen(line), words)).toBe(screen(line));
 });
 
 it("tells two agents that gave the same long answer apart by what was said before it, and by what is known, or likelier, where nothing else is there", () => {

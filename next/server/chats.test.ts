@@ -39,6 +39,56 @@ it("knows a conversation that nobody has begun, also under what is left of anoth
   } finally { rmSync(home, { recursive: true, force: true }); delete process.env["CLAUDE_CONFIG_DIR"]; }
 });
 
+it("stays with a pane's own conversation while words that begin like what was said in another one stand in its line, and once they are sent", async () => {
+  const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-"));
+  try {
+    mkdirSync(join(home, "projects/-shop"), { recursive: true });
+    const path = "/home/sam/shop/.ovis/worktrees/quiet-river/uploads/", write = (name: string, ...said: string[]): void => writeFileSync(join(home, `projects/-shop/${name}.jsonl`), said.map((text, at) => `${JSON.stringify({ type: at % 2 ? "assistant" : "user", uuid: `${at}`, message: { content: [{ type: "text", text }] } })}\n`).join(""));
+    const own = ["Look at the door", "Done."], other = [`${path}a1.png`, "Done."], sent = `${path}b2.png`;
+    write("own", ...own);
+    write("other", ...other);
+    const wide = (text: string): string => text.match(/.{1,38}/g)?.join("\n  ") ?? "", said = (text: string, at: number): string => `${at % 2 ? "●" : "❯"} ${wide(text)}\n`;
+    let line = "", shows = own, status: "idle" | "working" = "idle";
+    const none = (): never => { throw new Error("Only looks"); };
+    const chats = new Chats({
+      kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, screen: none,
+      state: async () => ({ agent: "claude", status, background: false, mark: status, since: 1 }),
+      history: async () => [...shows.map(said), "─".repeat(40), `❯ ${wide(line)}`, "─".repeat(40), "  ⏵⏵ auto mode on"].join("\n"),
+      running: async () => ({ folder: "/shop", processes: [], session: null }),
+    });
+    const look = async (): Promise<unknown[]> => { const { chat } = await chats.find("p"); return [/[a-z]+(?=\.jsonl$)/.exec(chat?.record ?? "")?.[0], chat?.sure]; };
+    expect(await look()).toEqual(["own", true]);
+    // typed by a person, who has no more than the beginning yet, and from here
+    line = path;
+    expect(await look()).toEqual(["own", true]);
+    line = sent;
+    chats.sent.set("p", { text: sent, at: Date.now() });
+    expect(await look()).toEqual(["own", true]);
+    // sent: it is on the screen, and then in the record. Until then nobody knows for sure, and not for long
+    [line, shows] = ["", [...own, sent]];
+    expect(await look()).toEqual(["own", false]);
+    setSystemTime(Date.now() + 5_000);
+    expect(await look()).toEqual(["other", true]);
+    write("own", ...own, sent);
+    expect(await look()).toEqual(["own", true]);
+    // it went into another one that somebody had begun there: nothing is typed for the one before, and soon that is known
+    chats.sent.set("p", { text: "Go on", at: Date.now() });
+    write("begun", "Go on", "It is open.");
+    shows = [...own, sent, "Fine.", "Go on", "It is open."];
+    expect(await look()).toEqual(["own", false]);
+    setSystemTime(Date.now() + 5_000);
+    expect(await look()).toEqual(["begun", true]);
+    // nor is one in doubt held as the one of this turn, where a long answer leaves nothing else on the screen
+    [shows, status] = [[...own, sent], "working"];
+    expect(await look()).toEqual(["own", true]);
+    chats.sent.set("p", { text: "Go on", at: Date.now() });
+    shows = [...own, sent, "Fine.", "Go on", "It is open."];
+    expect(await look()).toEqual(["own", false]);
+    shows = Array.from({ length: 60 }, (_, at) => `Nobody has written this down yet, ${at}`);
+    expect((await look())[1]).not.toBe(true);
+  } finally { setSystemTime(); rmSync(home, { recursive: true, force: true }); delete process.env["CLAUDE_CONFIG_DIR"]; }
+});
+
 it("says that messages wait in the agent's queue, and not that some did further up", async () => {
   let terminal = "";
   const none = (): never => { throw new Error("Only looks"); };
