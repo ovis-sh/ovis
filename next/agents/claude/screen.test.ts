@@ -1,11 +1,12 @@
 import { expect, it } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import type { Choice } from "../agent.ts";
+import { UNREADABLE } from "../screen.ts";
 import { input, press, question, readsNow, staysPut, suggestion } from "./screen.ts";
 
 const FOLDER = new URL("recordings/", import.meta.url);
 const recorded = (name: string): string => Bun.stripANSI(readFileSync(new URL(name, FOLDER), "utf8")).replaceAll("\r", "");
-const dialogs = readdirSync(FOLDER).filter((name) => !name.endsWith(".json") && question(recorded(name)));
+const dialogs = readdirSync(FOLDER).filter((name) => !name.endsWith(".json") && question(recorded(name))?.options.length);
 
 /** What a key makes of a recorded dialog, as Claude Code 2.1.354 did it when it was tried. */
 function after(screen: string, key: string, text = ""): string {
@@ -76,13 +77,25 @@ it("tells which of its words are the command, with every sign in it that looks l
 
 it("offers no yes without the no, or the row for own words, that a pane of few rows leaves out", () => {
   expect(recorded("2.1.357-approve-few-rows.ansi")).toContain("❯ 2. Yes, and don’t ask again for: npm view *\n ↑ 7 more lines");
-  expect(question(recorded("2.1.357-approve-few-rows.ansi"))).toBeNull();
+  expect(question(recorded("2.1.357-approve-few-rows.ansi"))).toEqual(UNREADABLE);
   const whole = recorded("2.1.356-plan-30.txt"), plan = whole.slice(whole.search(/^ +Would you/m)), low = plan.replace(/^ +3\. [^]*?feedback$/m, " ↑ 9 more lines");
   expect(low).toMatch(/1\. Yes[^]*2\. Yes[^]*approve edits\n ↑ 9 more lines\n/);
-  expect(question(low)).toBeNull();
+  expect(question(low)).toEqual(UNREADABLE);
   // there the first line may be the agent's, and look like the title of another dialog
   const gaps = recorded("2.1.357-approve-gaps.ansi").replace(/^[^]*(?=\n─{8,}\n Bash command)/, "\n ↑ 3 more lines").replace(/\n─{8,}(?=\n Bash)/, "");
   for (const title of ["  Ask\n  Shall I list the files?", "   Ready to code?"]) expect(question(`${title}\n${gaps}`)).toMatchObject({ cut: true, write: false, options: [{ label: "Yes" }, { label: "No" }] });
+});
+
+it("tells that it asks where its pane has no room for all of the answers, and reads none of them", () => {
+  for (const name of ["24-rows", "14-rows", "wide-14-rows", "moved", "narrow", "one"]) {
+    const screen = recorded(`2.1.357-ask-folded-${name}.ansi`);
+    expect([question(screen), press(screen, { options: ["1"], text: null })], name).toEqual([UNREADABLE, null]);
+    // the same in an answer, over the line for messages
+    expect(question(`${screen}\n${recorded("2.1.354-input-draft.ansi")}`), name).toBeNull();
+  }
+  // what an answer above it says of more is none of its own
+  const whole = recorded("2.1.356-approve-bash.txt");
+  expect(question(`● Two of them:\n  +2 more options\n\n${whole}`)).toEqual(question(whole));
 });
 
 it("hands in one's own words, alone and beside ticks", () => {

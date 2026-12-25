@@ -219,6 +219,26 @@ it("shows the screen of a dialog that it cannot read, and types only the key or 
   expect(typed).toEqual([{ key: "down" }, { text: "a big one" }, { key: "enter" }]);
 });
 
+it("tells of a dialog that is there for certain though nobody can read it and herdr calls its agent at rest", async () => {
+  const folded = (name: string): string => readFileSync(join(import.meta.dir, `../agents/claude/recordings/2.1.357-ask-folded-${name}.ansi`), "utf8"), none = (): never => { throw new Error("Only looks"); };
+  let screen = folded("24-rows");
+  const typed: Input[] = [];
+  let status: State["status"] = "working", changes = 1;
+  const runtime: Runtime = {
+    kind: "herdr", read: none, open: none, change: none, watched: none, seen: none, history: none, running: none,
+    state: async () => ({ agent: "claude", status, mark: `a.${changes}`, since: null }), screen: async () => screen, type: async (_, input) => { typed.push(input); screen = folded("moved"); },
+  };
+  const chats = new Chats(runtime), questions = new Questions(runtime, chats), first = (await questions.look("a"))!.question!;
+  expect(first).toMatchObject({ text: "", options: [], write: false, screen: { text: expect.stringMatching(/Which of these should[^]*1\. \[ \] Guest checkout[^]*↓ 3 more[^]*Submit/) } });
+  // it stays the same one, whatever herdr calls that agent
+  for (const next of ["idle", "done", "blocked", "done"] as const) {
+    status = next; changes++;
+    expect((await questions.look("a"))!.question, next).toEqual(first);
+  }
+  expect((await new Talk(runtime, questions, chats, new Receipts(null), new Turns()).answer("a", { request: "1", question: first.id, options: ["down"], text: null, screen: first.screen!.id })).result).toBe("delivered");
+  expect(typed).toEqual([{ key: "down" }]);
+});
+
 it("takes a screen for another one whenever something changed in it, though that is a number or only a colour, and once a key went in", async () => {
   const none = (): never => { throw new Error("Only looks"); };
   let screen = "", mark = "1";
