@@ -359,9 +359,9 @@ export const PAGE_WAYS: Ways = {
       await see(took);
       await until(() => field.evaluate((field) => field === document.activeElement));
     };
-    // nor does somebody type who has left the field for nothing
+    // nor does somebody type who has left the field for nothing. Whether it was for nothing is known a turn later, and nobody is quicker than that
     await field.focus();
-    await field.blur();
+    await field.evaluate((field) => new Promise<void>((done) => { field.blur(); setTimeout(done); }));
     await grabs();
     await Bun.sleep(500);
     equal(await off.count(), 0);
