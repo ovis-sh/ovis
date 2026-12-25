@@ -4,7 +4,6 @@ import { isLocalPage } from "../box/pages.ts";
 import type { Token } from "./code.tsx";
 import { Drawing, isDrawing } from "./drawing.tsx";
 import "./code.css";
-import "./chat.css";
 
 /** The address of the box that shows a file or a local page of the PC, as the text names it; null where it has none. `whole`: all of it is the name of a file, also `notes:12`. */
 export const BoxAddress = createContext<(named: string, whole?: boolean) => string | null>(() => null);

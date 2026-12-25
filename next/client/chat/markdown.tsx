@@ -14,7 +14,6 @@ import { BoxAddress, Linked } from "./linked.tsx";
 import { t } from "./words.ts";
 import { formulas } from "./formula.ts";
 import { isFolder, isPath, pathsIn, sharedEnds } from "./paths.ts";
-import "./chat.css";
 
 /** Reads the text only; what is shown is made here from what it read, so nothing an agent writes becomes HTML. */
 const reader = new Marked(cjkFriendly(), { breaks: true, extensions: formulas, tokenizer: {

@@ -1,6 +1,6 @@
 import { flushSync } from "react-dom";
 
-/** All that is marked as found on this page (chat.css), where the browser can. */
+/** All that is marked as found on this page (::highlight), where the browser can. */
 const MARKED = typeof Highlight === "undefined" ? null : new Highlight();
 if (MARKED) CSS.highlights.set("found", MARKED);
 
