@@ -6,7 +6,7 @@ import type { Entry, Runs, Step, Task } from "../protocol/v1.ts";
 import type { About, Picture, Records, Stretch } from "./agent.ts";
 import { breathe } from "./breathe.ts";
 import { isUndone, linesOf } from "./lines.ts";
-import { shownOf, summaryOf } from "./summary.ts";
+import { isSaid, shownOf, summaryOf } from "./summary.ts";
 import { beginsTurn, begunIn, Work } from "./work.ts";
 
 export type Json = Record<string, any>;
@@ -274,7 +274,7 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
       } else if (item.type === "runs") {
         runs = { ...runs, ...item.runs };
       } else if (item.type === "call") {
-        const entry: Tool = { type: "tool", id, at: item.at, name: item.name, summary: summaryOf(item), ok: null, detail: true };
+        const summary = summaryOf(item), entry: Tool = { type: "tool", id, at: item.at, name: item.name, summary, ...isSaid(item, summary) && { says: true }, ok: null, detail: true };
         entries.push(entry);
         words = null;
         open.set(item.call, { entry, line: line.at, opens: opens(item.input), hands: item.hands });

@@ -156,8 +156,10 @@ function Given({ words, tool, shared = "" }: { words: string; tool: Tool; shared
   const paths = pathsOf(tool), { name, summary } = tool, kind = kindOf(name);
   // the folder that it looks through: where there is no room for all of it, the first ones go
   if (paths.length === 0 && kind === "search" && /^[^\s:]*[\\/][^\s:]*$/.test(summary)) return <span className="flex min-w-0 flex-1 items-baseline gap-1"><span className="max-w-full flex-none truncate">{words}</span> <span className="truncate font-mono text-xs [direction:rtl]"><bdi dir="ltr">{summary}</bdi></span></span>;
+  // words are read as words, and only what a program was given is code
+  const isWords = tool.says || kind === "ask" || (kind === "web" && !/^https?:/i.test(summary));
   return <span className="min-w-0 flex-1 truncate">{words}{paths.length > 0 ? paths.map((path, i) => <Fragment key={path}>{i > 0 ? ", " : " "}<span className="file text-xs" title={path}><FileName path={path} shared={shared} sure folder={LISTS.test(ownName(name))} /></span></Fragment>)
-    : summary !== name && kind !== "plan" && <> <span className="font-mono text-xs">{summary}</span></>}</span>;
+    : summary !== name && kind !== "plan" && <> <span className={isWords ? "" : "font-mono text-xs"}>{summary}</span></>}</span>;
 }
 
 /** How long the agent has been at it, by the second. */

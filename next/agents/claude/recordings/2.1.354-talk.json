@@ -33,6 +33,7 @@
    "at": 1798042745709,
    "name": "Bash",
    "summary": "Make a probe file",
+   "says": true,
    "ok": true,
    "detail": true
   },
@@ -62,6 +63,7 @@
    "at": 1798042748205,
    "name": "Bash",
    "summary": "Make a probe file",
+   "says": true,
    "ok": false,
    "detail": true
   },

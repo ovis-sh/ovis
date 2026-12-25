@@ -3662,7 +3662,7 @@ export const WAYS: Ways = {
     pc.gone("question:q1");
     const at = Date.now(), step = (name: string, summary: string): Entry => ({ type: "tool", id: summary, at, name, summary, ok: true, detail: true });
     pc.another("pay", [
-      { type: "user", id: "go", at, text: "Look at @src/web/index.ts", files: [] }, step("Read", "/work/src/api/index.ts"), step("Edit", "/work/src/web/index.ts"), step("Read", "/work/docs/a plan.md"), step("Edit", "/work/app/(auth)/[id]/page.tsx"), step("Bash", "cat docs/plan.md"), step("Grep", "/api/users"),
+      { type: "user", id: "go", at, text: "Look at @src/web/index.ts", files: [] }, step("Read", "/work/src/api/index.ts"), step("Edit", "/work/src/web/index.ts"), step("Read", "/work/docs/a plan.md"), step("Edit", "/work/app/(auth)/[id]/page.tsx"), step("Bash", "cat docs/plan.md"), step("Grep", "/api/users"), { ...step("Bash", "Count the orders of today"), says: true } as Entry,
       { type: "text", id: "done", at, text: "Done" }, { type: "files", id: "changed", at, changed: ["src/web/index.ts", "docs/a plan.md", "old.py"], added: ["docs/a plan.md"], deleted: ["old.py"], lines: [{ added: 4, removed: 1 }, { added: 7, removed: 0 }, { added: 0, removed: 12 }] },
       { type: "user", id: "more", at, text: "And the rest", files: [] }, { type: "text", id: "rest", at, text: "Done too" }, { type: "files", id: "too", at, changed: ["src/web/index.ts", "src/way.ts"], lines: [{ added: 1, removed: 1 }, null] },
     ]);
@@ -3672,10 +3672,11 @@ export const WAYS: Ways = {
     await page.locator(".work").getByRole("button").tap();
     // a command and what is looked for are told as they were given, and the two that are called the same are told apart
     const steps = page.locator(".work li");
-    await until(async () => await steps.count() === 6);
+    await until(async () => await steps.count() === 7);
     deepEqual(await bare(steps.locator(".file")), ["api/index.ts", "web/index.ts", "a plan.md", "page.tsx"]);
-    await see(steps.getByText("cat docs/plan.md"));
-    await see(steps.getByText("/api/users"));
+    // and what the agent says that a command is for has the letters of words, not those of code
+    const letters = (said: string): Promise<string> => steps.getByText(said, { exact: true }).evaluate((said) => getComputedStyle(said).fontFamily), words = await steps.first().evaluate((step) => getComputedStyle(step).fontFamily);
+    deepEqual([await letters("Count the orders of today") === words, await letters("cat docs/plan.md") === words, await letters("/api/users") === words], [true, false, false]);
     await see(page.getByRole("button", { name: "Read /work/src/api/index.ts" }));
     // what became of a file stands before its sign; one that is gone opens nothing
     const changed = page.getByText("3 files changed").locator("xpath=..");
