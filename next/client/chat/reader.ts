@@ -35,6 +35,8 @@ export interface ChatView {
   task?: Task | undefined;
   /** Another one each time that the PC told a newest page which does not reach back to what stood here. */
   round?: number | undefined;
+  /** Entries taken back when the PC told a newest page anew, by the last surviving entry before each (null at the start). */
+  gone?: ReadonlyMap<string, string | null> | undefined;
 }
 
 /** A part further up, where somebody went to what they had found. What is between it and the rest is not here. */
@@ -295,7 +297,7 @@ export class ChatReader {
 
 /** The end of it, as the device keeps it. Cut short, it does not tell what came before: without `after` the next visit reads the newest page. */
 const endOf = (view: ChatView): ChatView =>
-  ({ ...view, entries: view.entries.slice(-KEPT_ENTRIES), ...view.entries.length > KEPT_ENTRIES && { before: null, after: null }, writing: undefined, unsure: undefined, apart: undefined, compacts: undefined, round: undefined });
+  ({ ...view, entries: view.entries.slice(-KEPT_ENTRIES), ...view.entries.length > KEPT_ENTRIES && { before: null, after: null }, writing: undefined, unsure: undefined, apart: undefined, compacts: undefined, round: undefined, gone: undefined });
 
 /** Remembers it as the one that was seen last, and forgets those that there is no room for, first those from longest ago. */
 function remember(key: string, one: { view: ChatView; names: Map<string, string> }): void {
@@ -313,7 +315,13 @@ function onto(here: ChatView, since: readonly Entry[], page: ChatView): ChatView
   const first = page.entries.find(({ type }) => type !== "note")?.id, had = joined(here.entries, since);
   // cut short on the device, it does not tell what came before
   const at = page.conversation === here.conversation && here.after !== null ? had.findIndex(({ id }) => id === first) : -1;
-  return at < 0 ? page : { ...page, entries: without(had.slice(0, at), page.entries), before: here.before, apart: here.apart, round: here.round };
+  const next = at < 0 ? page : { ...page, entries: without(had.slice(0, at), page.entries), before: here.before, apart: here.apart, round: here.round };
+  if (page.conversation !== here.conversation) return next;
+  const kept = new Set(next.entries.map(({ id }) => id)), gone = new Map<string, string | null>();
+  let last: string | null = null;
+  for (const { id } of had) if (kept.has(id)) last = id; else if (at >= 0 || next.before === null) gone.set(id, last);
+  for (const [id, before] of here.gone ?? []) if (!kept.has(id) && (before === null || kept.has(before) || gone.has(before))) gone.set(id, before === null || kept.has(before) ? before : gone.get(before)!);
+  return gone.size > 0 ? { ...next, gone } : next;
 }
 
 /** Whether these words have their place in it. */

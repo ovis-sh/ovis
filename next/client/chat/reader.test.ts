@@ -30,6 +30,7 @@ it("keeps what stands before the newest page where the PC tells that anew, but f
     tells([...said(50, 70), ...said(70, 80, "b")], true, "fifty");
     await reader.read();
     expect(is()).toEqual([70, "79b", "ten", "one", 1]);
+    expect(reader.view()!.gone?.get("89")).toBe("69");
     // the conversation goes on in another program
     tells(said(80, 200), false, null, "two");
     tells(said(160, 200), true, "hundred", "two");

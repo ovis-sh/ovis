@@ -263,7 +263,7 @@ const words = (text: string): string => text.replace(/\s+/g, " ").trim().replace
 
 /** What stands in a chat for an agent of which no record is found: it is no conversation yet. */
 const SCREEN = "terminal";
-type Of = Pick<ChatView, "conversation" | "entries" | "queue">;
+type Of = Pick<ChatView, "conversation" | "entries" | "before" | "after" | "queue" | "gone">;
 /** By its request, what a message sent from here is now: the entry it is, or which one of those that wait in the agent's own queue. */
 export type Places = ReadonlyMap<string, string | number>;
 
@@ -271,14 +271,20 @@ export type Places = ReadonlyMap<string, string | number>;
 const isElsewhere = ({ conversation }: Message, view: Of): boolean => conversation !== null && view.conversation !== null && conversation !== view.conversation;
 
 /** Where the entries begin that came after it was written; null where that place is not here, and undefined where nothing tells it, as before the chat was there. */
-function placeOf({ after }: Message, { entries }: Of): number | null | undefined {
-  return after === null || after === SCREEN ? undefined : entries.findIndex(({ id }) => id === after) + 1 || null;
+function placeOf({ after }: Message, { entries, gone }: Of): number | null | undefined {
+  if (after === null || after === SCREEN) return undefined;
+  const at = entries.findIndex(({ id }) => id === after);
+  if (at >= 0) return at + 1;
+  if (!gone?.has(after)) return null;
+  const before = gone.get(after);
+  return before === null ? 0 : entries.findIndex(({ id }) => id === before) + 1 || null;
 }
 
-/** What came after it was written; nothing where that place is not here. */
+/** What came after it was written; nothing where that place is not here, unless nothing older is left out. */
 function sinceIn({ made }: Sent, what: Message, view: Of): readonly Entry[] {
   const place = placeOf(what, view);
-  return place === undefined ? view.entries.filter(({ at }) => (at ?? Infinity) > made - CLOCKS_MS) : place === null ? [] : view.entries.slice(place);
+  if (place === undefined || (place === null && view.before === null && view.after !== null)) return view.entries.filter(({ at }) => (at ?? Infinity) > made - CLOCKS_MS);
+  return place === null ? [] : view.entries.slice(place);
 }
 
 /** What `Sent.entry` calls an entry. */
@@ -313,7 +319,7 @@ export function found(sent: readonly Sent[], view: Of): Map<string, string | num
     const place = placeOf(what, view);
     return [{ item, what, rank: place === null ? 4 : place === undefined ? 3 : state === "delivered" ? 0 : state === "unclear" || state === "missing" ? 2 : 1 }];
   });
-  for (const { item, what } of open.sort((a, b) => a.rank - b.rank || (a.rank === 3 ? b.item.made - a.item.made : 0))) {
+  for (const { item, what } of open.sort((a, b) => a.rank - b.rank || (a.rank >= 3 ? b.item.made - a.item.made : 0))) {
     const entry = sinceIn(item, what, view).find((entry) => isSaid(entry, what) && !taken.has(nameOf(entry))), place = entry ? nameOf(entry) : view.queue?.findIndex((text, i) => isQueued(text, what) && !taken.has(i)) ?? -1;
     if (place === -1) continue;
     taken.add(place);
