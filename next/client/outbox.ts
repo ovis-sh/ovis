@@ -85,8 +85,8 @@ export class Outbox {
   };
 
   /** It is over once the message cannot go with this page any more: it is written down, or where it cannot be, settled. */
-  send(address: string, pane: string, what: Sent["what"]): Promise<void> {
-    const sent: Sent = { request: uuid(), address, pane, made: Date.now(), what, state: "sending" };
+  send(address: string, pane: string, what: Sent["what"], /** Of one that its PC has already. */ request = uuid()): Promise<void> {
+    const sent: Sent = { request, address, pane, made: Date.now(), what, state: "sending" };
     this.#items = [...this.#items, sent];
     this.#tell();
     // on its way only once it is written down, or a page that dies now would forget it

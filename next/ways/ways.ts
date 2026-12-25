@@ -5172,6 +5172,41 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.mouse.up();
   } },
 
+  "an agent starts with its first message, the model and the effort that somebody chose, and an old PC is not asked for them": { async walk({ page, pc, open }) {
+    const [claude, ...others] = pc.agents, start = page.getByRole("button", { name: "Start", exact: true }), startOf = () => (pc.layouts.at(-1) as { start?: Start } | undefined)?.start;
+    pc.agents = [{ ...claude!, efforts: ["low", "high", "max"], models: true }, ...others];
+    pc.offers.set("claude", { models: [{ id: "opus", name: "Opus 5.6", efforts: ["low", "high", "max"], usual: "high" }, { id: "haiku", name: "Haiku 5.5", efforts: ["low"], usual: null }] });
+    await open("/next/new");
+    const model = page.getByRole("combobox", { name: "Model" }), effort = page.getByRole("combobox", { name: "Effort" }), first = page.getByRole("textbox", { name: "First message (optional)" });
+    await model.selectOption("Opus 5.6");
+    await effort.selectOption("max");
+    // an effort that the next model does not have does not go along
+    await model.selectOption("Haiku 5.5");
+    equal(await effort.inputValue(), "");
+    deepEqual(await effort.getByRole("option").allTextContents(), ["Agent default", "low"]);
+    await effort.selectOption("low");
+    await first.fill("Fix the login\nand its tests");
+    // it waits here for whoever looks something up in between
+    await open("/next/");
+    await open("/next/new");
+    equal(await first.inputValue(), "Fix the login\nand its tests");
+    await model.selectOption("Haiku 5.5");
+    await effort.selectOption("low");
+    await start.tap();
+    await until(() => pc.typed.some((line) => line.endsWith("gets Fix the login\nand its tests")));
+    const { first: told, ...how } = startOf()!;
+    deepEqual([how, told?.text], [{ agent: "claude", model: "haiku", effort: "low" }, "Fix the login\nand its tests"]);
+    // it is one message, though the page and the PC both send it
+    await see(page.getByRole("heading", { name: "Claude Code" }));
+    await until(() => (pc.asked.get(told!.request) ?? 0) > 1);
+    equal(pc.typed.filter((line) => line.includes("Fix the login\nand its tests") && line.includes(" gets ")).length, 1);
+    await open("/next/new");
+    equal(await first.inputValue(), "");
+    // a plain terminal hears nothing
+    await page.getByRole("button", { name: "Terminal only" }).tap();
+    equal(await first.count() + await model.count(), 0);
+  } },
+
   "an agent starts as the settings of today's client say, unless somebody chooses otherwise this once": { async walk({ page, pc, open }) {
     const folder = "/home/me/notes", begins = async (more: object) => { await until(() => pc.typed.at(-1) === JSON.stringify({ do: "new_workspace", folder, ...more })); };
     await page.addInitScript(`localStorage.setItem("ovis:settings", '{"claudeLaunchMode":"bypassPermissions","claudeLaunchModel":"opus[1m]","claudeLaunchEffort":"high","codexLaunchMode":"fullAccess"}'); localStorage.setItem("ovis:recent-directories:local", '["${folder}","${folder}/","/tmp/once"]')`);

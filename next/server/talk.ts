@@ -85,6 +85,9 @@ function rows(screen: string, words: string): [hold: number, begin: number] {
 const more = (now: readonly number[], before: readonly number[]): boolean => now.some((times, at) => times > before[at]!);
 const rests = ({ status }: Look["state"]): boolean => status === "idle" || status === "done";
 
+/** So long the first message waits for a new agent, whose first question somebody may answer only later; and so often it is tried. */
+const FIRST_MS = 15 * 60_000, FIRST_LOOK_MS = 500;
+
 /** The one that types into the panes: one thing at a time in each, and never without having seen what it types into. */
 export class Talk {
   #stopped = new Map<string, number>();
@@ -104,6 +107,28 @@ export class Talk {
   /** Into the terminal at once: what works on something else puts it into its own queue. */
   message(pane: string, given: Message, access?: AbortSignal, begins?: Begins): Promise<Receipt> {
     return this.#once(pane, given.request, () => this.#message(pane, given, access), begins);
+  }
+
+  /**
+   * The first message for an agent that was started just now. It goes in once that has an empty line for it and rests: some
+   * ask first whether they may trust the folder, which a person answers. Until then nobody else is kept from the pane. It is
+   * let be where the agent is gone again, or somebody has said something else to it meanwhile.
+   */
+  first(pane: string, given: Pick<Message, "request" | "text">, access: AbortSignal, begins?: Begins): Promise<Receipt> {
+    return this.receipts.once(given.request, async () => {
+      let there = false;
+      for (const end = Date.now() + FIRST_MS;; await Bun.sleep(FIRST_LOOK_MS)) {
+        if (access.aborted) return { result: "refused", why: "failed" };
+        const result = await this.turns.take(pane, async (): Promise<Result> => {
+          if (there && (await this.chats.last(pane, false).catch(() => null))?.entries.some(({ type }) => type === "user")) return { result: "refused", why: "conversation" };
+          const ends = begins?.(), done = await this.#message(pane, { ...given, conversation: null, files: [] }, access, true);
+          ends?.(done);
+          return done;
+        });
+        if (result.result !== "refused" || result.why === "draft" || result.why === "conversation" || (there && result.why === "no_agent") || Date.now() > end) return result;
+        there ||= result.why !== "no_agent" && result.why !== "failed";
+      }
+    });
   }
 
   stop(pane: string, { request }: Stop, access?: AbortSignal, begins?: Begins): Promise<Receipt> {

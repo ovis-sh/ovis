@@ -139,7 +139,7 @@ function places(): Promise<Map<string, string>> {
 export async function installed(runtime: Runtime): Promise<Agents> {
   if (runtime.elsewhere) return { agents: [] };
   const here = await places();
-  return { takes: true, agents: AGENTS.filter((agent) => agent.start && here.has(agent.start({})[0]!)).map(({ id, name, permissions, efforts }) => ({ id, name, ...permissions && { permissions: Object.keys(permissions) }, ...efforts && { efforts: Object.keys(efforts) } })) };
+  return { takes: true, first: true, agents: AGENTS.filter((agent) => agent.start && here.has(agent.start({})[0]!)).map(({ id, name, permissions, efforts, models }) => ({ id, name, ...permissions && { permissions: Object.keys(permissions) }, ...efforts && { efforts: Object.keys(efforts) }, ...models && { models: true as const } })) };
 }
 
 async function find(): Promise<Map<string, string>> {

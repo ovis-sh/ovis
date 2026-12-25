@@ -281,6 +281,29 @@ it("tells an agent to go on only where it is not at work, whatever goes on in th
   expect([await talk.goOn("p", { request: crypto.randomUUID(), text: "Go on", files: [] }), typed]).toEqual([{ result: "refused", why: "working" }, []]);
 }, 10_000);
 
+it("tells a new agent its first message once that has an empty line, whatever it asks first, and once however often it is asked for", async () => {
+  const [idle, draft] = await Promise.all(["idle", "draft"].map((name) => recorded(`codex/recordings/0.179.0-input-${name}.ansi`)));
+  const begun = Date.now(), at = (): number => Date.now() - begun;
+  // a shell first, then something without a line, then the agent as it rests
+  const { talk, typed } = pane("codex", (after) => after === 1 ? draft!.replace("leftover 글", "Fix the login") : at() < 1_500 ? "loading" : idle!, (after) => ({ ...at() < 700 && { agent: null }, mark: after > 1 ? "3" : "1" }));
+  const request = crypto.randomUUID(), text = "Fix the login", asks = new AbortController();
+  const told = await Promise.all([talk.first("p", { request, text }, asks.signal), talk.message("p", { request, text, files: [], conversation: null })]);
+  expect([told.map(({ result }) => result), typed]).toEqual([["delivered", "delivered"], [{ text }, { key: "enter" }]]);
+  expect(at()).toBeGreaterThan(1_500);
+}, 15_000);
+
+it("does not tell a new agent its first message where somebody began to type, where it is gone again, or where the device may not type any more", async () => {
+  const draft = await recorded("codex/recordings/0.179.0-input-draft.ansi"), given = { request: "", text: "Fix the login" }, asks = new AbortController();
+  const held = pane("codex", () => draft);
+  expect([(await held.talk.first("p", { ...given, request: crypto.randomUUID() }, asks.signal)), held.typed]).toMatchObject([{ result: "refused", why: "draft" }, []]);
+  let looks = 0;
+  const gone = pane("codex", () => "loading", () => ({ ...++looks > 30 && { agent: null } }));
+  expect([(await gone.talk.first("p", { ...given, request: crypto.randomUUID() }, asks.signal)), gone.typed]).toMatchObject([{ result: "refused", why: "no_agent" }, []]);
+  const shut = pane("codex", () => "loading");
+  setTimeout(() => asks.abort(), 800);
+  expect([(await shut.talk.first("p", { ...given, request: crypto.randomUUID() }, asks.signal)), shut.typed]).toMatchObject([{ result: "refused", why: "failed" }, []]);
+}, 30_000);
+
 it("sends what ends in the name of a skill or a file with the agent's list of those closed, and words that its screen showed before", async () => {
   const [idle, draft] = await Promise.all(["idle", "draft"].map((name) => recorded(`codex/recordings/0.179.0-input-${name}.ansi`)));
   for (const [words, goes] of [["Look with $review", "Look with $review "], ["$", "$ "], ["see @", "see @ "], ["It is $5 now", "It is $5 now"], ["?", "?"], ["do anything", "do anything"]] as const) {
