@@ -34,6 +34,8 @@ const CHANGE_MS = 10_000, TOLD_MS = 150, TOLD_LINES = 200;
 const STAYS_EMPTY = 10;
 /** What works moves something on its screen within this time. */
 const STILL_MS = 500;
+/** So long it is tried to have an agent read what waits: of a command that has just begun Claude says only after a moment that it can go on without it, and that hint stands for the record that was read just before. */
+const NOW_MS = 3_000, HINT_MS = 2_000;
 
 /** What the line for messages holds, as `Agent.input` tells it; undefined for an agent that cannot tell. */
 const line = ({ agent, screen }: Look): "empty" | "draft" | null | undefined => agent?.input?.(screen);
@@ -108,6 +110,38 @@ export class Talk {
     return this.#once(pane, request, () => this.#stop(pane, request, access), begins);
   }
 
+  /** Lets the agent read what waits in its queue, as long as that cuts nothing off. Where it does, or nothing waits, nothing is pressed. */
+  now(pane: string, { request }: Stop, access?: AbortSignal): Promise<Receipt> {
+    return this.#once(pane, request, () => this.#now(pane, access));
+  }
+  async #now(pane: string, access?: AbortSignal): Promise<Result> {
+    let typed = false;
+    try {
+      for (const until = performance.now() + NOW_MS; ; await Bun.sleep(TOLD_MS)) {
+        // the screen last, as somebody may type meanwhile
+        const since = performance.now(), told = await this.chats.calls(pane), look = await this.#look(pane);
+        if (!look?.agent?.readsNow) return { result: "refused", why: "no_agent" };
+        if (look.question) return { result: "refused", why: "question" };
+        // it has read them, or writes an answer, which the keys would cut off. The chat shows whether they wait on after that
+        if (told && !(told.waits && told.calls.length)) return { result: "delivered" };
+        // later than that the hint may be of a command that an answer still being written has called
+        const names = told?.calls ?? [], keys = performance.now() - since < HINT_MS && look.agent.readsNow(look.screen, names);
+        if (keys) {
+          // these words would go with them
+          if (line(look) !== "empty") return { result: "refused", why: line(look) === "draft" ? "draft" : "no_input" };
+          access?.throwIfAborted();
+          typed = true;
+          this.writes(pane);
+          await this.#press(pane, keys, access);
+          return { result: (await this.#see(pane, (now) => !now?.agent?.readsNow?.(now.screen, names))).seen ? "delivered" : "unclear" };
+        }
+        if (performance.now() > until) return { result: "refused", why: "failed" };
+      }
+    } catch {
+      return typed ? { result: "unclear" } : { result: "refused", why: "failed" };
+    }
+  }
+
   /** For ./later.ts, that has the pane's turn already: the same message, but to nobody who is at work by now. */
   goOn(pane: string, given: Message): Promise<Result> { return this.#message(pane, given, undefined, true); }
 
@@ -139,7 +173,7 @@ export class Talk {
   }
 
   async #answer(pane: string, { question: id, options, text, over }: Answer, access?: AbortSignal): Promise<Result> {
-    let last: { press: Press; at: number } | undefined;
+    let last: { press: Press; at: number; ends: boolean } | undefined;
     try {
       for (const end = Date.now() + ANSWER_MS; Date.now() < end; await Bun.sleep(LOOK_MS)) {
         let look = await this.questions.look(pane);
@@ -152,18 +186,20 @@ export class Talk {
         if (!press) break;
         // not drawn yet. A key that moves is pressed again when nothing came of it; words never are
         if (last && JSON.stringify(last.press) === JSON.stringify(press) && ("text" in press || Date.now() - last.at < DRAWN_MS)) continue;
-        if (this.questions.shownFor(id) < FRESH_MS) continue;
+        // the first key ends its countdown, and with that it is a new one for Claude
+        if (this.questions.shownFor(id) < FRESH_MS || (last?.ends && Date.now() - last.at < FRESH_MS)) continue;
         access?.throwIfAborted();
         const still = "last" in press ? this.questions.hand(id) : null;
-        last = { press, at: Date.now() };
+        last = { press, at: Date.now(), ends: question.ends !== undefined };
         // from here on its like is another question, asked anew
         if (still) this.questions.writing.delete(pane);
         else if (text || over?.text) this.questions.writing.add(pane);
         await this.runtime.type(pane, "text" in press ? { text: press.text } : { key: press.key });
+        last.at = Date.now();
         if (!still) continue;
         // it is gone, or its like is asked anew: without our words or ticks. One that only is not drawn over yet stands there while the agent works
         const written = (now: Look): boolean => (Boolean(text) || question.many) && "last" in (now.agent?.press?.(now.screen, { options, text }) ?? {});
-        const { seen } = await this.#see(pane, (now) => !now?.question || !alike(now.question, question) || (now.question.id !== still && now.state.status === "blocked" && !written(now)));
+        const { seen } = await this.#see(pane, (now) => !now?.question || (now.question.id !== still && (!alike(now.question, question) || (now.state.status === "blocked" && !written(now)))));
         return { result: seen ? "delivered" : "unclear" };
       }
     } catch {
@@ -455,7 +491,7 @@ export class Talk {
       // two Esc that come together are one key to a program that waits for the rest of one, as OpenCode does for 20 ms
       if (at > 0) await Bun.sleep(KEY_MS);
       access?.throwIfAborted();
-      await this.runtime.type(pane, { key });
+      await this.runtime.type(pane, { key }, access);
     }
   }
 

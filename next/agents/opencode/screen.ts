@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { asProse, beginsText, type Cell, cells, joined, linesOf, numbered, paragraphs, showsText, tabsBefore, unwrapped } from "../screen.ts";
+import { asProse, beginsText, type Cell, cells, joined, linesOf, numbered, paragraphs, placed, SENDS, showsText, tabsIn, unwrapped } from "../screen.ts";
 
 /** A question, and how it stands. `null` in the place of a key: this answer cannot be given with keys. `had`: own words that it was answered with before, and whether they still count. */
 interface Dialog { asked: Asked; ticks: boolean[]; own: string[] | null; had?: { words: string; taken: boolean } | null; /** The words there have several lines, of which no key takes out more than one. */ lines?: boolean; page: string; keys: (string | null)[] }
@@ -66,10 +66,13 @@ function form(box: readonly Cell[][], parts: string[][]): Dialog | null {
   if (!does || parts.length === 0) return null;
   const several = keys.includes("⇆"), writing = keys.endsWith("close");
   const [title] = parts[0]!, head = parts.length > 2 && title === "Questions" ? parts.slice(1) : parts, pages = several ? head.shift()! : [];
+  // one tab for each question and one to hand them in, or how far one is where those have no room
+  const [, at, all] = /^(?:Field (\d+) of \d+|Review) +· \d+\/(\d+) completed$/.exec(pages.join(" ").trim()) ?? [];
+  const tabs = all ? { before: Number(at ?? Number(all) + 1) - 1, all: Number(all) + 1 } : tabsIn(box.filter((row) => pages.includes(words(row).replace(/^ {1,2}/, ""))).flat()), place = tabs ? placed(tabs.before + 1, tabs.all - 1) : {};
   // at the first one the key leads to the last
-  const back = !writing && tabsBefore(box.filter((row) => pages.includes(words(row).replace(/^ {1,2}/, ""))).flat()) ? { back: "left" } : {};
+  const back = !writing && tabs?.before ? { back: "left" } : {};
   if (several && does === "submit" && !writing) {
-    return { asked: { text: "Submit these answers?", about: head.flat().map((line) => line.trim()).join("\n") || null, many: false, write: false, options: options(["Submit"]), ...back }, ticks: [], own: null, page: "submit", keys: ["enter"] };
+    return { asked: { ...SENDS, about: head.flat().map((line) => line.trim()).join("\n") || null, options: options(["Submit"]), ...back }, ticks: [], own: null, page: "submit", keys: ["enter"] };
   }
   // own words may have an empty line
   const first = head.findLastIndex(([line]) => /^1\. /.test(line!)), answers = first < 0 ? null : numbered(head.splice(first).flatMap((part) => ["", ...part]).slice(1));
@@ -93,7 +96,7 @@ function form(box: readonly Cell[][], parts: string[][]): Dialog | null {
   const under = write && !writing && line[0]!.color !== "" && line[0]!.color === line.at(-1)!.color;
   const given = { options: rows.flatMap((_, at) => taken[at] ? String(at + 1) : []), text: had && (had.taken || !many) ? had.words : null }, text = asProse(head, columns - 6);
   return {
-    asked: { text, about: null, many, write, prose: true, ...back, ...several && (given.options.length > 0 || given.text !== null) ? { given } : {}, options: options(labels.slice(0, rows.length), details) },
+    asked: { text, about: null, many, write, prose: true, ...place, ...back, ...several && (given.options.length > 0 || given.text !== null) ? { given } : {}, options: options(labels.slice(0, rows.length), details) },
     ticks: taken.slice(0, rows.length), own: !writing ? null : empty ? [] : typed, had, lines: write && !empty && details.at(-1) !== null,
     page: [...pages, text].join("\n"), keys: rows.map((_, at) => under ? "up" : at < 9 ? String(at + 1) : null),
   };

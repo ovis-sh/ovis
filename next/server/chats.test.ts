@@ -337,6 +337,64 @@ it("tells the end of a pane's record and what goes on after it, both anew once i
   } finally { rmSync(home, { recursive: true }); }
 });
 
+it("tells what waits for Claude, and whether it can read that now", async () => {
+  const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-")), none = (): never => { throw new Error("Only looks"); }, program = await given(home);
+  try {
+    mkdirSync(join(home, "projects/-shop"), { recursive: true });
+    const file = join(home, "projects/-shop/a.jsonl"), put = (line: object, at = Date.now()): void => appendFileSync(file, `${JSON.stringify({ uuid: crypto.randomUUID(), timestamp: new Date(at).toISOString(), ...line })}\n`), waits = (content: string, operation = "enqueue", at?: number): void => put({ type: "queue-operation", operation, content }, at);
+    put({ type: "user", message: { content: "busy sleepy 20" } });
+    put({ type: "assistant", message: { content: [{ type: "text", text: "I run it." }] } });
+    // as in a terminal that is higher than its chat is long
+    const runs = Bun.stripANSI(readFileSync(new URL("../agents/claude/recordings/2.1.357-queued-runs.ansi", import.meta.url), "utf8"));
+    let screen = runs.replace("* Clauding", `${"\n".repeat(60)}* Clauding`), mark = "1";
+    const runtime: Runtime = {
+      kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, screen: none, state: async () => ({ agent: "claude", status: "working", background: false, mark, since: 1 }),
+      history: async () => screen, running: async () => ({ folder: "/shop", processes: [{ pid: program.pid, argv: ["claude"] }], session: null }),
+    }, chats = new Chats(runtime), marked = async (): Promise<string | undefined> => (await chats.marks(["p"])).get("p"), told = async (by = chats): Promise<unknown[]> => { const { queue, now } = await by.read("p"); return [queue, now]; };
+    // what waited in the program before this one is gone
+    waits("lost", "enqueue", Date.now() - 86_400_000);
+    expect(await told()).toEqual([undefined, undefined]);
+    waits("and the tests too");
+    expect(await told()).toEqual([["and the tests too"], undefined]);
+    put({ type: "assistant", message: { content: [{ type: "tool_use", id: "1", name: "Bash", input: { command: "make" } }] } });
+    expect(await told()).toEqual([["and the tests too"], true]);
+    const before = await marked(), there = screen;
+    screen = there.replace("(ctrl+b to run in background)", "");
+    expect([await told(), await marked() === before]).toEqual([[["and the tests too"], undefined], false]);
+    // what another agent of herdr-core typed there is told as its own once it is read
+    waits('<hc from="t2">Done</hc>');
+    expect(await told()).toEqual([["and the tests too"], undefined]);
+    waits('<hc from="t2">Done</hc>', "remove");
+    // another conversation there went on with the same words, for who looks only now too
+    const other = join(home, "projects/-shop/b.jsonl");
+    writeFileSync(other, [["user", "busy sleepy 9"], ["assistant", "I run it."], ["user", "and the tests too"]].map(([type, text], at) => `${JSON.stringify({ uuid: `${at}`, type, message: { content: [{ type: "text", text }] } })}\n`).join(""));
+    utimesSync(other, new Date(), new Date(Date.now() + 10_000));
+    for (const by of [chats, new Chats(runtime)]) expect(await told(by)).toEqual([["and the tests too"], undefined]);
+    // nothing of its conversation is in sight: it may be another one
+    [screen, mark] = ["(ctrl+b to run in background)\n  ⎿  Queued · ctrl+enter to send now", "2"];
+    expect(await told()).toEqual([["and the tests too"], undefined]);
+  } finally { program.kill(); rmSync(home, { recursive: true }); delete process.env["CLAUDE_CONFIG_DIR"]; }
+});
+
+it("stays with a pane's own record, though much waits there that is not in sight", async () => {
+  const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-")), none = (): never => { throw new Error("Only looks"); }, program = await given(home);
+  try {
+    mkdirSync(join(home, "projects/-shop"), { recursive: true });
+    const all = Array.from({ length: 8 }, (_, i) => [["user", `Look into file number ${i}`], ["assistant", `File number ${i} is in order.`]] as const).flat(), file = join(home, "projects/-shop/a.jsonl");
+    const put = (name: string, lines: readonly (readonly [string, string])[], more: object[] = []): void => writeFileSync(join(home, "projects/-shop", name), [...lines.map(([type, text]) => ({ type, message: { content: [{ type: "text", text }] } })), ...more].map((line, at) => `${JSON.stringify({ uuid: `${at}`, ...line })}\n`).join(""));
+    // the one it was forked from has all but the last two
+    put("b.jsonl", all.slice(0, -2));
+    put("a.jsonl", all);
+    const runtime: Runtime = {
+      kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, screen: none, state: async () => ({ agent: "claude", status: "working", background: false, mark: "1", since: 1 }),
+      history: async () => all.map(([type, text]) => type === "user" ? `❯ ${text}` : `● ${text}`).join("\n"), running: async () => ({ folder: "/shop", processes: [{ pid: program.pid, argv: ["claude"] }], session: null }),
+    }, own = (await new Chats(runtime).find("p")).chat?.record;
+    expect(own).toBe(file);
+    put("a.jsonl", all, Array.from({ length: 6 }, (_, i) => ({ type: "queue-operation", operation: "enqueue", content: Array.from({ length: 12 }, (_, n) => `Row ${n} of paste ${i}`).join("\n") })));
+    expect((await new Chats(runtime).find("p")).chat).toMatchObject({ record: file, sure: true });
+  } finally { program.kill(); rmSync(home, { recursive: true }); delete process.env["CLAUDE_CONFIG_DIR"]; }
+});
+
 it("says by the clock what was asked for, for a device that may type by then, and nothing for others", async () => {
   const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-")), kept = mkdtempSync(join(tmpdir(), "later-")), file = join(kept, "next-later.json"), none = (): never => { throw new Error("Only looks"); };
   const clocks = new Map<unknown, () => void>(), set = spyOn(globalThis, "setInterval").mockImplementation(((act: () => void, ms: number) => { const one = {}; if (ms === 15_000) clocks.set(one, act); return one; }) as never), clear = spyOn(globalThis, "clearInterval").mockImplementation((one) => { clocks.delete(one); });
@@ -388,6 +446,7 @@ it("tells until when it waits to go on after a limit, as long as nobody has said
     const { conversation, entries, ...first } = await ask("chat"), last = entries.at(-1)!, entry = last.id;
     expect([first.later, last.limit]).toEqual([undefined, { opens }]);
     expect((await ask("later", { conversation, entry, text: " " })).error.code).toBe("invalid");
+    expect([(await ask("now", { request: 1 })).error.code, (await ask("now", {})).result]).toEqual(["invalid", "refused"]);
     expect((await ask("later", { conversation, entry: entries[0]!.id, text: "Go on" })).result).toBe("refused");
     const before = await marked();
     expect((await ask("later", { conversation, entry, text: "Go on" })).result).toBe("delivered");

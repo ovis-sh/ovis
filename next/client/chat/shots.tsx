@@ -49,7 +49,7 @@ export function Shot({ url, label, look, room = "", sign, early, children }: { u
   useEffect(() => { if (live) setBroken(""); }, [live]);
   if (broken === url || src === null) return <>{children}</>;
   return <>
-    <button type="button" aria-label={label || more.picture} className={`${room} relative max-w-full min-w-11 cursor-zoom-in overflow-hidden rounded-md border border-hair-strong bg-raised align-top hover:border-line-strong`}
+    <button type="button" aria-label={label || more.picture} aria-busy={!src} className={`${room} relative max-w-full min-w-11 cursor-zoom-in overflow-hidden rounded-md border border-hair-strong bg-raised align-top hover:border-line-strong`}
       onClick={({ clientX, clientY, currentTarget }) => { const { left, top, width, height } = currentTarget.getBoundingClientRect(); setAt(clientX ? { x: (clientX - left) / width, y: (clientY - top) / height } : { x: .5, y: 0 }); }}>
       {src && <img loading={first ? "eager" : "lazy"} decoding={first ? "sync" : "auto"} src={src} alt="" draggable={false} className={look} onError={() => { if (here) setOver(true); else setBroken(url); }} />}{sign}
     </button>

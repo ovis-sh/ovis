@@ -1,4 +1,4 @@
-// Ovis Powerline is a ~904 B subset of Symbols Nerd Font Mono covering only the eight Powerline
+// Ovis Powerline is a ~860 B subset of Symbols Nerd Font Mono covering only the eight Powerline
 // separators (U+E0A0-E0A3, U+E0B0-E0B3), placed first so prompts using Powerline separators never
 // fetch the 1.23 MB icon font.
 export const POWERLINE_FONT = '"Ovis Powerline"';

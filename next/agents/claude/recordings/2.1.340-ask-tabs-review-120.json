@@ -1,18 +1,14 @@
 {
  "question": {
   "text": "Submit these answers?",
-  "about": "Checks:  Lint, docs\nBranch:  main",
+  "sends": true,
   "many": false,
   "write": false,
+  "about": "Checks:  Lint, docs\nBranch:  main",
   "options": [
    {
     "id": "1",
     "label": "Submit answers",
-    "detail": null
-   },
-   {
-    "id": "2",
-    "label": "Cancel",
     "detail": null
    }
   ],

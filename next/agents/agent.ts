@@ -34,9 +34,9 @@ export interface Agent {
   signIn?: readonly string[];
 
   /**
-   * The dialog that waits on the screen, whole and for certain; null where there is none, or none that can be read, and
-   * false where nothing waits though the runtime may say so. Whether it is still the one that was read before,
-   * `sameQuestion` tells.
+   * The dialog that waits on the screen, whole and for certain; null where there is none, or none that can be read,
+   * `UNREADABLE` where one waits for certain that cannot, and false where nothing waits though the runtime may say so.
+   * Whether it is still the one that was read before, `sameQuestion` tells.
    */
   question?(screen: Screen): Asked | null | false;
   /**
@@ -52,6 +52,11 @@ export interface Agent {
   input?(screen: Screen): "empty" | "draft" | null;
   /** The key that keeps it from going on by itself once a limit is over; null where its screen does not say that it will. */
   staysPut?(screen: Screen): string | null;
+  /**
+   * The keys that let it read at once what waits in its own queue, while what it runs goes on in the background; null where
+   * nothing waits, or that would cut off what it writes. `calls`: the tools that have not answered yet, by its record.
+   */
+  readsNow?(screen: Screen, calls: readonly string[]): string | null;
   /**
    * All that stands in that line, without the sign before it; null where it is not on the screen, or takes an answer.
    * Ctrl+U takes out what stands before its cursor and Ctrl+K what stands behind it, a row for one or two of either.
@@ -184,9 +189,10 @@ export type Screen = string;
 /**
  * A question as far as its screen tells it: which time it was asked is the server's to know. `cut`: the screen shows only
  * a part of `about`, or of an answer that ends with `…`. The whole is the `detail` of the record's call that has no
- * answer yet, and holds that part; where none does, the question is for the terminal.
+ * answer yet, and holds that part; where none does, the question is for the terminal. `plan`: the same call has as Markdown
+ * what the screen shows drawn, and where none does, that has to do. `left`: for so many seconds its program still waits.
  */
-export type Asked = Omit<Question, "kind" | "id" | "pane" | "asked" | "screen"> & { cut?: true };
+export type Asked = Omit<Question, "kind" | "id" | "pane" | "asked" | "ends" | "screen"> & { cut?: true; left?: number | undefined };
 export type Choice = Pick<Answer, "options" | "text" | "over">;
 
 /**
@@ -210,7 +216,7 @@ export interface Records {
    */
   read(record: string, from?: ({ before?: string } | { after: string }) & { files?: boolean }): Promise<Stretch | null>;
   /** What goes on beside its answers, since its last turn began, or with `far` as far back as somebody looks. It may be asked every few seconds: who is asked again reads only what is new. */
-  work?(record: string, far?: boolean): Promise<Pick<Work, "goesOn" | "tasks" | "plan" | "made">>;
+  work?(record: string, far?: boolean): Promise<Pick<Work, "goesOn" | "tasks" | "plan" | "made" | "calls" | "queue">>;
   /** The pages it has put on the web, the last one first. All of a record is read for them, once. */
   pages?(record: string): Promise<Page[]>;
   /** The record of the helper that one of these tasks is: `read`, and all that reads a record, takes it too. null for a task that is none, or has none yet. */

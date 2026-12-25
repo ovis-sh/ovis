@@ -2,12 +2,14 @@ import { ArrowLeft, Check, ChevronDown, ChevronUp, LoaderCircle } from "lucide-r
 import { type ReactNode, useState } from "react";
 import { grants } from "../../protocol/plain.ts";
 import type { Question } from "../../protocol/v1.ts";
-import { askedIn, saidOf, useRead } from "../card.tsx";
+import { askedIn, saidOf, useRead, wordsOf } from "../card.tsx";
 import { t } from "../card-words.ts";
 import type { Drafts } from "../drafts.ts";
 import { later } from "../later.ts";
 import { act, isOpen, isTrouble, type Sent, uuid } from "../outbox.ts";
 import { TOOL } from "../parts.tsx";
+import { clock } from "../words.ts";
+import { Unfolded } from "./code.tsx";
 import { Drawing } from "./drawing.tsx";
 import { Markdown, Words } from "./markdown.tsx";
 import { chatSettings as settings } from "./settings.ts";
@@ -25,7 +27,7 @@ const nameOf = (label: string): { name: string; pick: boolean } => { const name 
 
 /** The label of what was answered, or the key that was pressed in a dialog that nobody can read. */
 export const answerOf = ({ question, options, text }: Extract<Sent["what"], { kind: "answer" }>): string =>
-  [...options.flatMap((id) => question.screen ? id : question.options.filter((option) => option.id === id).slice(0, 1).map(({ label }) => nameOf(label).name)), ...text ? [text] : []].join(", ");
+  question.sends ? t.submit : [...options.flatMap((id) => question.screen ? id : question.options.filter((option) => option.id === id).slice(0, 1).map(({ label }) => nameOf(label).name)), ...text ? [text] : []].join(", ");
 
 /** What was begun on a card and is on no disk, by its question: it is there again for who has looked at another pane. */
 const begun = new Map<string, unknown>();
@@ -43,7 +45,7 @@ export const cardOf = (chat: string): string => `${chat}|card`;
 export function Card({ address, question, behind, sent, drafts, answer, watch, terminal }: {
   address: string; question: Question; /** Something covers it: nobody has read it before that is gone. */ behind: boolean; sent: Sent | undefined; drafts: Drafts; answer: (options: string[], text: string | null) => void; /** Nobody can answer from here. */ watch: boolean; terminal: ReactNode;
 }) {
-  const { text, about, command, options, many, write, prose, screen, given: before } = question, keyed = useKeyed(screen !== undefined), place = cardOf(`${address}|${question.pane}`);
+  const { text, about, command, plan, place: nth, sends, options, many, write, prose, screen, ends, given: before } = question, keyed = useKeyed(screen !== undefined), place = cardOf(`${address}|${question.pane}`);
   const given = sent?.what.kind === "answer" ? sent.what : undefined;
   /** What is on its way, also from the message box or another tab: it shows instead of what was picked here. A key is that until the screen has changed. */
   const out = sent && !isTrouble(sent) && given?.question.screen?.id === screen?.id ? given : undefined;
@@ -89,19 +91,22 @@ export function Card({ address, question, behind, sent, drafts, answer, watch, t
         <div className="flex min-w-0 flex-1 items-baseline gap-2">
           <i className="size-1.75 flex-none rounded-full bg-accent" />
           {prose ? <div {...!text.includes("\n") && { role: "heading", "aria-level": 2 }} className={`says min-w-0 flex-1 break-words text-strong ${folded ? "max-h-[1lh] overflow-hidden" : ""}`}><Markdown text={text} /></div>
-            : <h2 className={`min-w-0 flex-1 text-sm font-semibold whitespace-pre-wrap text-strong ${folded ? "truncate" : ""}`}>{screen ? t.unreadable : text}</h2>}
+            : <h2 className={`min-w-0 flex-1 text-sm font-semibold whitespace-pre-wrap text-strong ${folded ? "truncate" : ""}`}>{screen ? t.unreadable : wordsOf(question)}</h2>}
+          {nth && <small className="flex-none text-xs text-dim tabular-nums">{nth}</small>}
         </div>
         {/* unfolded, the answers come to stand under the finger: they are new again */}
         <button type="button" className={`${TOOL} mr-1 self-start text-dim`} aria-label={t.wholeQuestion} aria-expanded={!folded} onClick={() => { setFolded(!folded); anew(); }}>{folded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}</button>
       </header>
       {!folded && <>
         {about && prose && <p className="px-2 text-xs whitespace-pre-line text-dim">{about}</p>}
-        {about && !prose && <pre className={`${panel} px-3 py-2 text-xs/normal break-words whitespace-pre-wrap`} tabIndex={0}><Drawing text={command ?? about} /></pre>}
+        {about && plan && <div className={`says plan ${panel} px-3 py-2`} tabIndex={0}><Unfolded.Provider value><Markdown text={about} /></Unfolded.Provider></div>}
+        {about && !prose && !plan && <pre className={`${panel} px-3 py-2 text-xs/normal break-words whitespace-pre-wrap`} tabIndex={0}><Drawing text={command ?? about} /></pre>}
         {about && command && besides(about, command).map((part, at) => <p key={at} className="px-2 text-xs break-words whitespace-pre-line text-dim">{part}</p>)}
+        {ends !== undefined && <p className="px-2 text-xs text-dim">{t.endsAt(clock(ends))}</p>}
         {options.length === 0 && !write && (screen && keyed
           ? <keyed.Keyed {...{ screen, sent, still, terminal }} question={question.id} busy={out !== undefined} press={watch ? null : (key, words, free) => { const goes = isMeant() ? !still : free && !out; if (goes) answer(key ? [key] : [], words); return goes; }} />
           : <p className="px-2 pb-1 text-sm text-dim">{watch ? t.unreadable : t.answerInTerminal} {terminal}</p>)}
-        {options.length > 0 && <div className={`${panel} divide-y divide-hair overflow-hidden`} role={many ? "group" : undefined}>
+        {options.length > 0 && !sends && <div className={`${panel} divide-y divide-hair overflow-hidden`} role={many ? "group" : undefined}>
           {options.map(({ id, label, detail }, i) => {
             const on = (out?.options ?? (many ? chosen : before?.options ?? [])).includes(id), kind = kinds[i], { name, pick } = nameOf(label);
             return (
@@ -125,7 +130,7 @@ export function Card({ address, question, behind, sent, drafts, answer, watch, t
           <textarea className="max-h-36 min-h-8.5 w-full resize-none rounded-md border border-line-strong bg-input px-3 py-1.5 text-text [field-sizing:content] touch:min-h-11 touch:py-2.5 text-chat/normal touch:text-[length:max(16px,var(--chat-size))]" rows={1} value={out ? out.text ?? "" : own} placeholder={t.ownWords} aria-label={t.ownWords} readOnly={out !== undefined} onChange={({ target: { value } }) => { setOwn(value); if (value) begun.delete(emptied); else begun.set(emptied, true); drafts.write(place, { text: value, files: [], to: question.id }); }}
             onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing && event.keyCode !== 229 && (settings.enterSends || event.metaKey || event.ctrlKey)) { event.preventDefault(); if (words) hand(); } }} />
         </label>}
-        {!watch && (many || words) && <button type="button" className="mx-2 mb-1 min-h-8.5 flex-none self-start rounded-md bg-primary px-4 font-medium text-on-primary aria-disabled:opacity-50 touch:min-h-11" aria-disabled={still || (!words && chosen.length === 0)} onClick={hand}>{t.submit}</button>}
+        {!watch && (many || words || sends) && <button type="button" className="mx-2 mb-1 min-h-8.5 flex-none self-start rounded-md bg-primary px-4 font-medium text-on-primary aria-disabled:opacity-50 touch:min-h-11" aria-disabled={still || (!sends && !words && chosen.length === 0)} onClick={sends ? () => press(options[0]!.id) : hand}>{t.submit}</button>}
       </>}
       <p className={`px-2 text-xs/normal empty:hidden ${sent && isTrouble(sent) ? "text-blocked" : "text-dim"}`} role="status">{said}</p>
     </section>

@@ -21,7 +21,8 @@
     "label": "Unit",
     "detail": "Run the unit tests"
    }
-  ]
+  ],
+  "place": "1/2"
  },
  "input": null,
  "suggestion": null

@@ -12,6 +12,7 @@ import { copyTold } from "../copy.ts";
 import { useLeft } from "../drafts.ts";
 import { go } from "../go.ts";
 import { Held } from "../held.tsx";
+import { inFront, isHere, onUse } from "../here.ts";
 import { press, useKey, written } from "../keys.ts";
 import { type Later, later } from "../later.ts";
 import type { ScreenProps } from "../main.tsx";
@@ -64,6 +65,9 @@ const FACES: readonly { face: string; icon: LucideIcon; label: string; Face: Com
 /** What an address ends with names a face, and any other word the first. */
 const named = (word = "") => FACES.find(({ face }) => face === word) ?? FACES[0]!;
 
+/** A device that was asleep hears only so long after somebody came what they came to. */
+const CAME_MS = 10_000;
+
 /** One pane, as the face its address names. */
 export function PaneScreen(props: ScreenProps) {
   const { pcs, read, at, covered, drafts } = props;
@@ -74,12 +78,25 @@ export function PaneScreen(props: ScreenProps) {
   const gone = useSyncExternalStore(drafts.subscribe, () => drafts.left(address)), left = useLeft(gone);
   const [offered, offer] = useState<readonly Choice[]>([]);
 
-  const done = pane?.status === "done";
+  // read is what somebody comes to, or touches the page at: one that merely stands open says nothing of a person, and the alert is still to come
+  const came = useRef<{ place: string; at: number }>(undefined), done = pane?.status === "done";
   useEffect(() => {
-    const look = (): void => { if (done && !covered && !document.hidden) read.add(`${address}|${pane.id}`, pane); };
+    const place = pane && `${address}|${pane.id}`;
+    const add = (): void => { if (place && done && !covered) read.add(place, pane); };
+    const look = (): void => {
+      if (!place || covered || !inFront()) { came.current = undefined; return; }
+      if (came.current?.place !== place) came.current = { place, at: Date.now() };
+      if (isHere() && Date.now() - came.current.at < CAME_MS) add();
+    };
     look();
+    const leave = onUse(add);
     document.addEventListener("visibilitychange", look);
-    return () => document.removeEventListener("visibilitychange", look);
+    for (const kind of ["focus", "blur"]) window.addEventListener(kind, look);
+    return () => {
+      leave();
+      document.removeEventListener("visibilitychange", look);
+      for (const kind of ["focus", "blur"]) window.removeEventListener(kind, look);
+    };
   });
 
   const last = !pane && isOn(pc ?? ownOf(pcs)) ? lastLooked(pcs) : undefined;
