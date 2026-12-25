@@ -167,10 +167,15 @@ interface Known {
 const keptOf = ({ last, limit }: Pick<Known, "last" | "limit">): Limit | null =>
   hasNumbers(limit) && (!hasNumbers(last) || (limit!.read ?? 0) >= (last!.read ?? 0)) ? limit : last ?? limit;
 
-/** Merges passive windows over older ones from `old`, keeping windows the passive source omits (including expired ones). */
+/** Merges passive windows over older ones from `old`, keeping newer matching windows and omitted ones (including expired). */
 function mergeShown(limit: Limit, shown: { windows: Limit["windows"]; read: number }, old: Limit): Limit {
-  const rest = old.windows.map((window) => ({ ...window, read: window.read ?? old.read ?? 0 })).filter(({ span, of }) => !shown.windows.some((window) => window.span === span && window.of === of));
-  return { ...limit, windows: [...shown.windows, ...rest], read: shown.read };
+  const prior = old.windows.map((window) => ({ ...window, read: window.read ?? old.read ?? 0 }));
+  const fresh = shown.windows.map((window) => {
+    const same = prior.find(({ span, of }) => span === window.span && of === window.of);
+    return same && same.read > (window.read ?? shown.read) ? same : window;
+  });
+  const rest = prior.filter(({ span, of }) => !shown.windows.some((window) => window.span === span && window.of === of));
+  return { ...limit, windows: [...fresh, ...rest], read: Math.max(shown.read, old.read ?? 0) };
 }
 
 /** What the program showed last goes before an older reading, or none, while its maker does not answer. */

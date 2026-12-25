@@ -775,3 +775,29 @@ there("keeps newer stand-in numbers during a quiet wait instead of stepping back
   expect(await read(keptNewer)).toEqual(["claude|one@example.com|, session 0.9, week 0.6, week Fable 0.05, slow_down"]);
   expect(asked).toEqual([]);
 });
+
+there("keeps newer general windows when a Codex rollout mixes an older general event with a newer model event", async () => {
+  for (const name of [".claude", ".claude.json", ".codex", ".codex-b", ".herdr", "ovis/cliproxy.json", "ovis/cliproxy-hidden.json"]) rmSync(join(home, name), { recursive: true, force: true });
+  const tok = token({ exp: real() / 1000 + 3600, "https://api.openai.com/auth": { chatgpt_account_user_id: "me__shop", chatgpt_user_id: "me", chatgpt_account_id: "shop" }, "https://api.openai.com/profile": { email: "me@example.com" } });
+  await write(".codex/auth.json", { tokens: { access_token: tok, account_id: "shop" } });
+  const resets = Math.floor((Date.now() + 2 * HOUR) / 1000);
+  maker.mockImplementation((async (url: string) => { asked.push(url); return answers(url); }) as typeof fetch);
+  answers = () => Response.json({ rate_limit: { primary_window: { used_percent: 80, limit_window_seconds: 18_000, reset_at: resets } }, plan_type: "pro" });
+  later = 5 * 60_000;
+  const fullReadAt = Date.now();
+  const limits = new Limits(state, () => new Set());
+  expect(await read(limits)).toEqual(["codex|me@example.com|shop, session 0.8"]);
+  asked = [];
+  later = 11 * 60_000;
+  const file = join(home, ".codex/sessions/2026/12/26/rollout-2026-12-26T05-20-00-mixed.jsonl");
+  await Bun.write(file, [
+    { type: "session_meta", payload: { model_provider: "openai", creator_account_id: "shop", creator_user_id: "me" } },
+    { timestamp: new Date(real() + 2 * 60_000).toISOString(), type: "event_msg", payload: { type: "token_count", rate_limits: { limit_id: "codex", primary: { used_percent: 20, window_minutes: 300, resets_at: resets } } } },
+    { timestamp: new Date(real() + 11 * 60_000).toISOString(), type: "event_msg", payload: { type: "token_count", rate_limits: { limit_id: "spark", limit_name: "Spark", primary: { used_percent: 30, window_minutes: 300, resets_at: resets } } } },
+  ].map((line) => JSON.stringify(line)).join("\n") + "\n");
+  utimesSync(file, Date.now() / 1000, Date.now() / 1000);
+  expect(await read(limits)).toEqual(["codex|me@example.com|shop, session Spark 0.3, session 0.8"]);
+  expect(asked).toEqual([]);
+  const general = limits.now()[0]!.windows.find(({ of }) => of === null)!;
+  expect(general.read).toBeLessThanOrEqual(fullReadAt + 1_000);
+});

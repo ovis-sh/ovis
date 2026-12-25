@@ -51,7 +51,7 @@ async function rolloutLimits(home: string, workspace: string | null, user: strin
         const used = numberOf(part?.used_percent), mins = numberOf(part?.window_minutes);
         if (used === null || (mins !== null && mins <= 0)) continue;
         const span = spanOf((mins ?? fallback) * 60), resets = momentOf(part?.resets_at);
-        if (!windows.some((one) => one.span === span && one.of === of)) { windows.push({ span, of, used: shareOf(used), resets }); read = Math.max(read, when); }
+        if (!windows.some((one) => one.span === span && one.of === of)) { windows.push({ span, of, used: shareOf(used), resets, read: when }); read = Math.max(read, when); }
       }
       if (of === null && windows.length > 0) return { windows, read };
     }
