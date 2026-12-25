@@ -204,7 +204,7 @@ export const TERMINAL_WAYS: Ways = {
     const terminal = pc.terminal("pay"), goes = (name: string): Promise<void> => page.getByRole("link", { name }).first().click();
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
-    terminal.print("\x1b[?2004h$ here it is");
+    terminal.print("\x1b[?2004h\x1b[?1h\x1b[>4;2m$ here it is");
     await open(TERMINAL);
     await shows(page, "$ here it is");
     await goes("Chat");
@@ -214,13 +214,14 @@ export const TERMINAL_WAYS: Ways = {
     terminal.misses = true;
     await goes("Terminal");
     await shows(page, "$ here it is");
-    // what is pasted then is one piece for it, as it would be a moment later
+    // what is pasted then is one piece for it, and a key what the program asked for, as they would be a moment later
     await page.evaluate("{ const data = new DataTransfer(); data.setData('text/plain', 'one\\ntwo'); document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); }");
+    for (const key of ["ArrowUp", "Control+Enter"]) await page.keyboard.press(key);
     await see(page.getByText("Opening the terminal…"));
     terminal.misses = false;
     terminal.cut();
     await shows(page, "$ and more");
-    await until(() => terminal.typed === "\x1b[200~one\rtwo\x1b[201~");
+    await until(() => terminal.typed === "\x1b[200~one\rtwo\x1b[201~\x1bOA\x1b[27;5;13~");
   } },
 
   "who comes back to a terminal is shown no question, which may be answered by now, and nothing of another run": { async walk({ page, pc, open }) {

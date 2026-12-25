@@ -388,7 +388,7 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
      */
     screen: (): Omit<Screen, "history"> | null => {
       const printed = asking.peek() === null ? term.printed() : null;
-      return printed ? { columns: term.cols, rows: term.rows, bytes: new TextEncoder().encode(printed) } : null;
+      return printed ? { columns: term.cols, rows: term.rows, bytes: new TextEncoder().encode(printed + typing.asked()) } : null;
     },
     /** the grid shown now */
     get columns() { return term.cols; },

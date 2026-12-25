@@ -642,13 +642,13 @@ export class GhosttyEngine {
     return this.guard(() => textOf(this.mem, this.terminal, range));
   }
 
-  /** The screen as a program would print it, row by row and without its pictures: an empty terminal of this size shows the same by it, and marks what is pasted if this one does. */
+  /** The screen as a program would print it, row by row and without its pictures: an empty terminal of this size shows the same by it, and has what is pasted and the arrows go out as this one does. */
   printed(): string {
     return this.guard(() => {
       const { cols, rows } = this.grid(), { scrollback: top } = this.readHistory(), { x, y } = this.readScreenCursor();
       const text = textOf(this.mem, this.terminal, { start: { x: 0, y: top }, end: { x: cols - 1, y: top + rows - 1 } }, "VT");
       // libghostty begins with what the colours 0 to 255 are here, which is for each terminal to say
-      const modes = `${this.getMode(MODE.cursorShown) ? "" : "\x1b[?25l"}${this.getMode(MODE.bracketedPaste) ? "\x1b[?2004h" : ""}`;
+      const modes = `${this.getMode(MODE.cursorShown) ? "" : "\x1b[?25l"}${this.getMode(MODE.bracketedPaste) ? "\x1b[?2004h" : ""}${this.getMode(MODE.appCursor) ? "\x1b[?1h" : ""}`;
       return `${text.replace(/^(?:\p{Cc}\]4;\P{Cc}*\p{Cc}\\)+/u, "")}\x1b[${y + 1};${x + 1}H${modes}`;
     });
   }
