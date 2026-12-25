@@ -13,7 +13,7 @@ import type { PcView } from "./pc.ts";
 import { lastLooked, ownOf, pcOf } from "./pcs.ts";
 import { recall } from "./remember.ts";
 import { alertsOf, all, chatSize, chosen, fields, fileSize, heard, pending, saved, set, settings, settingsVersion, subscribeSettings, touch, uiSize } from "./settings.ts";
-import { loadPreferences, RENDERER_CHOICES, RENDERER_KEY, retrySave, storedRenderer, useSaveState } from "./settings-sync.ts";
+import { RENDERER_CHOICES, RENDERER_KEY, retrySave, storedRenderer, syncPc, useSaveState } from "./settings-sync.ts";
 import { HISTORY_MB, SIZES, terminalSettings } from "./terminal/settings.ts";
 import { fetch, HOME } from "./way.ts";
 import { isOutdated, t } from "./words.ts";
@@ -30,12 +30,9 @@ const PALETTES: Record<string, string> = {
   "catppuccin dark": "#1e1e2e #181825 #2c2d3e #313244 #cba6f7 #cdd6f4 #bac2de #d1d5e1", "catppuccin light": "#eff1f5 #e6e9ef #fafbfc #ccd0da #712fc6 #4c4f69 #5c5f77 #4c4f5f",
   "tokyo-night dark": "#1a1b26 #1a1b26 #24283b #414868 #7aa2f7 #c0caf5 #a9b1d6 #c7cbdd", "tokyo-night light": "#e1e2e7 #e1e2e7 #c4c8da #a8aecb #2e7de9 #274dab #41508a #4f5664",
 };
-const usePhone = matching("(pointer: coarse) and (max-width: 500px), (pointer: coarse) and (max-height: 500px)");
-const useDarkSystem = matching("(prefers-color-scheme: dark)");
-const CARD = "overflow-hidden rounded-lg border border-hair bg-frame divide-y divide-hair";
-const BTN = "inline-flex min-h-8.5 items-center justify-center gap-1.5 rounded-md border border-line-strong bg-raised px-3 text-sm text-strong hover:bg-hover disabled:opacity-50 touch:min-h-11";
-const INPUT = "h-8.5 min-w-0 rounded-md border border-line-strong bg-input px-2.5 text-sm text-strong outline-none focus:border-accent disabled:opacity-50 touch:h-11";
-const ARROWS: Record<string, string> = { ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→" };
+const usePhone = matching("(pointer: coarse) and (max-width: 500px), (pointer: coarse) and (max-height: 500px)"), useDarkSystem = matching("(prefers-color-scheme: dark)");
+const CARD = "overflow-hidden rounded-lg border border-hair bg-frame divide-y divide-hair", BTN = "inline-flex min-h-8.5 items-center justify-center gap-1.5 rounded-md border border-line-strong bg-raised px-3 text-sm text-strong hover:bg-hover disabled:opacity-50 touch:min-h-11";
+const INPUT = "h-8.5 min-w-0 rounded-md border border-line-strong bg-input px-2.5 text-sm text-strong outline-none focus:border-accent disabled:opacity-50 touch:h-11", ARROWS: Record<string, string> = { ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→" };
 let returnTo: string | undefined;
 
 const Card = ({ title, children }: { title?: string; children: ReactNode }) => <section className="flex min-w-0 flex-col gap-2">{title && <h2 className="px-4 text-xs font-semibold text-dim">{title}</h2>}<div className={CARD}>{children}</div></section>;
@@ -254,23 +251,15 @@ function AboutPage({ w, own }: { w: SettingsWords; own: PcView }) {
 export function SettingsView({ pcs, at, w }: ScreenProps & { w: SettingsWords }) {
   useSyncExternalStore(subscribeSettings, settingsVersion);
   const narrow = useNarrow(), phone = usePhone(), own = ownOf(pcs), save = useSaveState(), watchOnly = own.watch || save.blocked;
-  useEffect(() => { loadPreferences(own); }, [own.address, own.watch]);
+  useEffect(() => { syncPc(own); }, [own.address, own.watch, own.connection]);
   const on = pcs.some(({ connection }) => connection === "live"), groups = GROUPS.filter(([id]) => id !== "shortcuts" || !phone);
-  const raw = at["page"] as Group | undefined, page = groups.some(([id]) => id === raw) ? raw! : narrow ? null : "appearance";
-  const from = cameFrom();
+  const raw = at["page"] as Group | undefined, page = groups.some(([id]) => id === raw) ? raw! : narrow ? null : "appearance", from = cameFrom();
   if (from && !from.startsWith(`${HOME}/settings`)) returnTo = from;
   const close = (): void => go(returnTo && !returnTo.startsWith(`${HOME}/settings`) ? returnTo : lastLooked(pcs) ?? `${HOME}/`);
   useEffect(() => { const onKey = (e: KeyboardEvent): void => { if (e.key === "Escape" && !e.defaultPrevented && !(e.target instanceof Element && e.target.closest("[role=listbox], input"))) close(); }; window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey); });
-  const navLink = (id: Group, Icon: LucideIcon, replace: boolean) => (
-    <a key={id} href={`${HOME}/settings/${id}`} data-replace={replace ? "" : undefined} aria-current={page === id ? "page" : undefined} className={`flex min-h-9 items-center gap-2.5 rounded-md px-3 text-sm touch:min-h-11 ${page === id ? "bg-row font-medium text-strong" : "text-dim hover:bg-hover hover:text-text"}`}>
-      <Icon size={16} className="flex-none" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">{w.groups[id]}</span>{narrow && <ChevronRight size={16} className="flex-none text-dim" aria-hidden="true" />}
-    </a>
-  );
+  const navLink = (id: Group, Icon: LucideIcon, replace: boolean) => <a key={id} href={`${HOME}/settings/${id}`} data-replace={replace ? "" : undefined} aria-current={page === id ? "page" : undefined} className={`flex min-h-9 items-center gap-2.5 rounded-md px-3 text-sm touch:min-h-11 ${page === id ? "bg-row font-medium text-strong" : "text-dim hover:bg-hover hover:text-text"}`}><Icon size={16} className="flex-none" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">{w.groups[id]}</span>{narrow && <ChevronRight size={16} className="flex-none text-dim" aria-hidden="true" />}</a>;
   const otherLink = <a {...settingsLink(on)} className="flex min-h-9 items-center gap-2.5 rounded-md px-3 text-sm text-dim hover:bg-hover hover:text-text touch:min-h-11"><ExternalLink size={16} className="flex-none" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">{w.otherSettings}</span>{narrow && <ChevronRight size={16} className="flex-none text-dim" aria-hidden="true" />}</a>;
-  const banners = <>
-    {watchOnly && <p role="status" className="rounded-lg border border-hair bg-frame px-4 py-2.5 text-xs text-dim">{w.watchOnly}</p>}
-    {save.failed && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blocked bg-blocked-soft px-4 py-2.5 text-xs"><p className="min-w-0 flex-1 text-strong">{save.retrying ? w.saving : w.saveFailed}</p><button type="button" className={BTN} disabled={save.retrying} onClick={() => void retrySave(own)}>{w.retry}</button></div>}
-  </>;
+  const banners = <>{watchOnly && <p role="status" className="rounded-lg border border-hair bg-frame px-4 py-2.5 text-xs text-dim">{w.watchOnly}</p>}{save.failed && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blocked bg-blocked-soft px-4 py-2.5 text-xs"><p className="min-w-0 flex-1 text-strong">{save.retrying ? w.saving : w.saveFailed}</p><button type="button" className={BTN} disabled={save.retrying} onClick={() => void retrySave(own)}>{w.retry}</button></div>}</>;
   const body = page === "appearance" ? <AppearancePage w={w} own={own} watchOnly={watchOnly} narrow={narrow} />
     : page === "chat" ? <ChatPage w={w} own={own} watchOnly={watchOnly} phone={phone} />
     : page === "terminal" ? <TerminalPage w={w} own={own} pcs={pcs} phone={phone} on={on} />

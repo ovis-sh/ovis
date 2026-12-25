@@ -286,3 +286,205 @@ it("does not pile up chosen fonts across apply() calls and sends zero telemetry 
   await Bun.sleep(50);
   expect(telemetryCalls).toEqual([]);
 });
+
+it("60e A: guards customThemes with expected_revision so a concurrent import on another device is not deleted", async () => {
+  let rev = 1;
+  let serverCustom = { themes: [{ id: "imp1", name: "One" }], dark: "imp1" as string | null, light: null as string | null };
+  const puts: { settings: Record<string, unknown>; expected_revision?: number }[] = [];
+  store.set("ovis:custom-themes", JSON.stringify(serverCustom));
+  settingsMod.said.byPc = { customThemes: { dark: "imp1", light: null } };
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = reqUrl(input);
+    if (url.endsWith("/api/preferences") && (init?.method ?? "GET") === "GET") {
+      return new Response(JSON.stringify({ revision: rev, settings: { customThemes: serverCustom } }), { status: 200 });
+    }
+    if (url.endsWith("/api/preferences") && init?.method === "PUT") {
+      const body = JSON.parse(typeof init.body === "string" ? init.body : "") as { settings: Record<string, unknown>; expected_revision?: number };
+      puts.push(body);
+      if (body.expected_revision !== undefined && body.expected_revision !== rev) {
+        return new Response(JSON.stringify(preferencesConflict({ revision: rev, settings: { customThemes: serverCustom } })), { status: 409 });
+      }
+      rev++;
+      serverCustom = body.settings["customThemes"] as typeof serverCustom;
+      return new Response(JSON.stringify({ revision: rev, settings: { ...body.settings, customThemes: serverCustom } }), { status: 200 });
+    }
+    return new Response("{}", { status: 200 });
+  }) as unknown as typeof fetch;
+
+  syncMod.loadPreferences({ address: "", watch: false });
+  await Bun.sleep(20);
+  // Another device imports imp2 while settings are open here
+  rev = 2;
+  serverCustom = { themes: [{ id: "imp1", name: "One" }, { id: "imp2", name: "Two" }], dark: "imp1", light: null };
+
+  settingsMod.set("darkTheme", "amber");
+  await Bun.sleep(700);
+  expect(puts[0]!.expected_revision).toBe(1);
+  expect(puts.length).toBe(2);
+  expect(serverCustom).toEqual({ themes: [{ id: "imp1", name: "One" }, { id: "imp2", name: "Two" }], dark: null, light: null });
+});
+
+it("60e B: removing or editing a quick reply added by another device after an older base does not bring it back", async () => {
+  let rev = 1;
+  let serverReplies = ["a"];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = reqUrl(input);
+    if (url.endsWith("/api/preferences") && (init?.method ?? "GET") === "GET") {
+      return new Response(JSON.stringify({ revision: rev, settings: { quickReplies: serverReplies } }), { status: 200 });
+    }
+    if (url.endsWith("/api/preferences") && init?.method === "PUT") {
+      const body = JSON.parse(typeof init.body === "string" ? init.body : "") as { settings: Record<string, unknown>; expected_revision?: number };
+      if (body.expected_revision !== undefined && body.expected_revision !== rev) {
+        return new Response(JSON.stringify(preferencesConflict({ revision: rev, settings: { quickReplies: serverReplies } })), { status: 409 });
+      }
+      rev++;
+      serverReplies = body.settings["quickReplies"] as string[];
+      return new Response(JSON.stringify({ revision: rev, settings: { quickReplies: serverReplies } }), { status: 200 });
+    }
+    return new Response("{}", { status: 200 });
+  }) as unknown as typeof fetch;
+
+  syncMod.loadPreferences({ address: "", watch: false });
+  await Bun.sleep(20);
+  // Another device adds "c" and it shows here via take()
+  rev = 2;
+  serverReplies = ["a", "c"];
+  takenMod.take({ quickReplies: ["a", "c"] });
+
+  // Removing "c" here must not bring "c" back on 409
+  settingsMod.set("quickReplies", ["a"]);
+  await Bun.sleep(700);
+  expect(serverReplies).toEqual(["a"]);
+  expect(settingsMod.all["quickReplies"]).toEqual(["a"]);
+
+  // Another device adds "c" again; editing "c" -> "cd" must not leave both
+  rev = 4;
+  serverReplies = ["a", "c"];
+  takenMod.take({ quickReplies: ["a", "c"] });
+  settingsMod.set("quickReplies", ["a", "cd"]);
+  await Bun.sleep(700);
+  expect(serverReplies).toEqual(["a", "cd"]);
+  expect(settingsMod.all["quickReplies"]).toEqual(["a", "cd"]);
+});
+
+it("60e C & G: storage events preserve pending keys across two windows and ignore non-settings keys", () => {
+  settingsMod.set("quickReplies", ["a", "ab"]);
+  const beforeVer = settingsMod.settingsVersion();
+
+  // G: non-settings ovis:* keys do zero work
+  for (const noisy of ["ovis:last-viewed-pane", "ovis:composer-draft:p1", "ovis:next-places"]) {
+    store.set(noisy, '"x"');
+    globalThis.dispatchEvent(Object.assign(new Event("storage"), { key: noisy }));
+  }
+  expect(settingsMod.settingsVersion()).toBe(beforeVer);
+
+  // C: Window B writes an older echo to ovis:settings; Window A keeps its pending quickReplies
+  store.set("ovis:settings", JSON.stringify({ quickReplies: ["a"], density: "compact" }));
+  globalThis.dispatchEvent(Object.assign(new Event("storage"), { key: "ovis:settings" }));
+  expect(settingsMod.settingsVersion()).toBeGreaterThan(beforeVer);
+  expect(settingsMod.all["quickReplies"]).toEqual(["a", "ab"]);
+  expect(settingsMod.all["density"]).toBe("compact");
+});
+
+it("60e D, E, F, H: times out requests, keeps alert retry alive, clears 403 block on grant/reconnect, sends keepalive during in-flight save, and auto-retries on reconnect", async () => {
+  // E: rapid two alert edits where first succeeds and second fails -> Retry still works
+  pushRegistered = true;
+  (globalThis.Notification as { permission: string }).permission = "granted";
+  let alertPutCount = 0;
+  let alertCalls = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = reqUrl(input);
+    if (url.includes("/v1/alerts")) {
+      if (init?.method === "PUT") {
+        const n = ++alertCalls;
+        if (n === 1) { await Bun.sleep(10); alertPutCount++; return new Response(null, { status: 204 }); }
+        if (n === 2) { await Bun.sleep(30); return new Response(null, { status: 503 }); }
+        alertPutCount++; return new Response(null, { status: 204 });
+      }
+      return new Response(JSON.stringify({ key: "" }), { status: 200 });
+    }
+    return new Response("{}", { status: 200 });
+  }) as unknown as typeof fetch;
+
+  settingsMod.set("alertDone", "always", { address: "", watch: true });
+  settingsMod.set("alertInput", false, { address: "", watch: true });
+  await Bun.sleep(80);
+  expect(syncMod.saveStateNow().failed).not.toBeNull();
+  await syncMod.retrySave({ address: "", watch: true });
+  expect(alertPutCount).toBe(2);
+  expect(syncMod.saveStateNow().failed).toBeNull();
+
+  // F: 403 block clears when watch permission is granted back or PC reconnects
+  syncMod.resetSyncForTest();
+  let mode: "403" | "500" | "ok" = "403";
+  let sawSignal = false;
+  let keepalivePuts: Record<string, unknown>[] = [];
+  let releaseHold: (() => void) | null = null;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = reqUrl(input);
+    if (url.endsWith("/api/preferences")) {
+      if (init?.signal instanceof AbortSignal) sawSignal = true;
+      if ((init?.method ?? "GET") === "GET") return new Response(JSON.stringify({ revision: 1, settings: {} }), { status: 200 });
+      if (init?.keepalive) {
+        keepalivePuts.push((JSON.parse(typeof init.body === "string" ? init.body : "{}") as { settings: Record<string, unknown> }).settings);
+        return new Response(JSON.stringify({ revision: 2, settings: {} }), { status: 200 });
+      }
+      if (releaseHold) await new Promise<void>((r) => { const prev = releaseHold!; releaseHold = () => { prev(); r(); }; });
+      if (mode === "403") return new Response(JSON.stringify({ error: { code: "read_only" } }), { status: 403 });
+      if (mode === "500") return new Response(JSON.stringify({ error: { message: "down" } }), { status: 500 });
+      return new Response(JSON.stringify({ revision: 2, settings: (JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { settings: Record<string, unknown> }).settings }), { status: 200 });
+    }
+    return new Response("{}", { status: 200 });
+  }) as unknown as typeof fetch;
+
+  const syncPc = (syncMod as { syncPc?: (pc: { address: string; watch: boolean; connection: string }) => void }).syncPc;
+  syncPc?.({ address: "", watch: false, connection: "live" });
+  settingsMod.set("theme", "light", { address: "", watch: false });
+  await Bun.sleep(700);
+  expect(sawSignal).toBe(true);
+  expect(syncMod.saveStateNow().blocked).toBe(true);
+  // Permission granted back (watch flips true -> false) clears block
+  mode = "ok";
+  syncPc?.({ address: "", watch: true, connection: "live" });
+  syncPc?.({ address: "", watch: false, connection: "live" });
+  expect(syncMod.saveStateNow().blocked).toBe(false);
+  settingsMod.set("theme", "light", { address: "", watch: false });
+  await Bun.sleep(700);
+  expect(settingsMod.settings.theme).toBe("light");
+
+  // H (reconnect auto-retry): failed save retries automatically when PC reconnects
+  mode = "500";
+  settingsMod.set("language", "ko", { address: "", watch: false });
+  await Bun.sleep(700);
+  expect(syncMod.saveStateNow().failed).not.toBeNull();
+  mode = "ok";
+  syncPc?.({ address: "", watch: false, connection: "lost" });
+  syncPc?.({ address: "", watch: false, connection: "live" });
+  await Bun.sleep(50);
+  expect(syncMod.saveStateNow().failed).toBeNull();
+
+  // H (pagehide keepalive while save in flight): edit made during in-flight PUT goes out on pagehide
+  let unblock!: () => void;
+  releaseHold = () => {};
+  const holdPromise = new Promise<void>((r) => { unblock = r; });
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = reqUrl(input);
+    if (url.endsWith("/api/preferences") && init?.method === "PUT") {
+      const body = JSON.parse(typeof init.body === "string" ? init.body : "{}") as { settings: Record<string, unknown> };
+      if (init.keepalive) { keepalivePuts.push(body.settings); return new Response(JSON.stringify({ revision: 3, settings: body.settings }), { status: 200 }); }
+      await holdPromise;
+      return new Response(JSON.stringify({ revision: 3, settings: body.settings }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ revision: 2, settings: {} }), { status: 200 });
+  }) as unknown as typeof fetch;
+
+  settingsMod.set("showThinking", true, { address: "", watch: false });
+  await Bun.sleep(650);
+  // First PUT is now in flight; edit another shared key and close page
+  settingsMod.set("showQuickReplies", true, { address: "", watch: false });
+  globalThis.dispatchEvent(new Event("pagehide"));
+  expect(keepalivePuts.some((p) => p["showQuickReplies"] === true)).toBe(true);
+  unblock();
+  await Bun.sleep(20);
+});
