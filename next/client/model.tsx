@@ -26,6 +26,8 @@ export interface ModelControl {
   asks: (question: string) => boolean;
   /** Why the last change came to nothing, until somebody looks again. */
   trouble: string | null;
+  /** The chat was read, which tells what runs, or cannot be. */
+  known: boolean;
   /** Which part somebody looks at. */
   open: Part | null;
   look: (part: Part | null) => void;
@@ -37,7 +39,7 @@ const NOTHING: Runs = {};
 const STAYS_MS = 2_000;
 
 export function useModel(address: string, pane: Pane, reader: ChatReader, waits: string | undefined): ModelControl {
-  const view = useSyncExternalStore(reader.subscribe, reader.view), at = `${address}/v1/panes/${encodeURIComponent(pane.id)}/model`;
+  const view = useSyncExternalStore(reader.subscribe, reader.view), known = useSyncExternalStore(reader.subscribe, () => reader.view() !== null || reader.failed()), at = `${address}/v1/panes/${encodeURIComponent(pane.id)}/model`;
   const [now, setNow] = useState<{ of: string; part: Part; waited: string | undefined; told?: true } | null>(null), [failed, setFailed] = useState<{ of: string; why: string } | null>(null), [open, setOpen] = useState<Part | null>(null);
   const look = useCallback((part: Part | null) => { setOpen(part); if (!part) setFailed(null); }, []);
   const program = view?.program ?? null, asked = useRef(waits);
@@ -48,7 +50,7 @@ export function useModel(address: string, pane: Pane, reader: ChatReader, waits:
     const mine = ++latest.current;
     setFailed(null);
     setNow({ of: program, part: "model" in to ? "model" : "effort", waited: asked.current });
-    const receipt = await act(at, { request: uuid(), program, stop: stops.get(`${address}|${pane.id}`), ...to }).catch(() => ({ result: "unclear" as const }));
+    const receipt = await act(at, { request: uuid(), program, stop: await stops.get(`${address}|${pane.id}`), ...to }).catch(() => ({ result: "unclear" as const }));
     setNow((now) => now?.of === program ? { ...now, told: true } : now);
     // what it runs now is told with the chat
     if (receipt?.result === "delivered") await reader.read();
@@ -62,7 +64,7 @@ export function useModel(address: string, pane: Pane, reader: ChatReader, waits:
     const timer = setTimeout(() => setStays(came), STAYS_MS);
     return () => clearTimeout(timer);
   }, [came]);
-  return { at, runs: view?.runs ?? NOTHING, program, changing: now?.of === program ? now.part : null, asks: (question) => question === came && question !== stays, trouble: failed?.of === program ? failed.why : null, open, look, change };
+  return { at, runs: view?.runs ?? NOTHING, program, changing: now?.of === program ? now.part : null, asks: (question) => question === came && question !== stays, trouble: failed?.of === program ? failed.why : null, known, open, look, change };
 }
 
 /** The maker of a model, where its name tells one that has a mark. */
@@ -72,6 +74,8 @@ export function makerOf(id: string): "claude" | "codex" | "agy" | null {
 }
 
 const PILL = "flex h-8.5 min-w-0 items-center gap-2 rounded-full bg-pill px-3 text-xs text-dim";
+/** In a narrow box the words have the room of the signs. */
+const SIGN = "hidden flex-none @min-[22rem]:block";
 /** What the pane runs, in the message box, and how it stands with its program; where the model can be changed from here a press opens the choice. */
 export function ModelPill({ control, pane }: { control: ModelControl; pane: Pane }) {
   const { runs: { model, effort, plans, context }, program, changing, trouble, open, look } = control, picker = usePicker(), button = useRef<HTMLButtonElement>(null);
@@ -85,7 +89,7 @@ export function ModelPill({ control, pane }: { control: ModelControl; pane: Pane
   const ring = useRing(plans === true || !!context), stands = ring && (plans || context) && <ring.Standing plans={plans} context={context} />;
   if (!model && !effort && !program) return stands ? <span className={PILL}>{stands}</span> : null;
   // the level goes to a second line, which is not seen, before the name loses a letter
-  const inside = <><Mark agent={model && makerOf(model.id) === "agy" ? { id: "agy", name: "" } : pane.agent} size={14} />
+  const inside = <><span className={SIGN}><Mark agent={model && makerOf(model.id) === "agy" ? { id: "agy", name: "" } : pane.agent} size={14} /></span>
     <span className="flex h-5 min-w-0 flex-wrap gap-x-2 overflow-hidden text-left leading-5">
       <span className={`max-w-full truncate text-text group-hover:text-strong ${!model ? "" : model.name === model.id ? "font-mono" : "font-medium"}`} title={model?.id}>{model?.name ?? t.chooseModel}</span>
       {/* behind a name alone, "off" would be said of the model */}
@@ -96,7 +100,7 @@ export function ModelPill({ control, pane }: { control: ModelControl; pane: Pane
   return <span className={PILL}>
     <button ref={button} type="button" {...shows("model_picker")} className={`group relative -ml-3 flex h-full min-w-0 items-center gap-2 rounded-full pl-3 ${stands ? "" : "-mr-3 pr-3"} touch:after:absolute touch:after:inset-x-0 touch:after:-inset-y-1.25 aria-disabled:cursor-progress`} aria-haspopup="dialog" aria-expanded={open !== null} aria-disabled={changing !== null} title={says ?? t.changeModel} onClick={() => { if (!changing) look(open ? null : "model"); }}>
       {inside}
-      {changing && slow ? <LoaderCircle size={12} className="flex-none animate-spin" /> : trouble ? <TriangleAlert size={12} className="flex-none text-blocked" /> : <ChevronDown size={12} className="flex-none" />}
+      {changing && slow ? <LoaderCircle size={12} className="flex-none animate-spin" /> : trouble ? <TriangleAlert size={12} className="flex-none text-blocked" /> : <ChevronDown size={12} className={SIGN} />}
       <span className="sr-only" role="status">{changing && says}</span>
     </button>
     {stands}

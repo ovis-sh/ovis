@@ -1,4 +1,4 @@
-const PICTURE = /\.(?:png|jpe?g|jfif|gif|webp|avif|bmp|tiff?|hei[cf]|ico|svg)$/i;
+import { PICTURE } from "./chat/attached.ts";
 
 /** By `names`, the number of each picture where there are several, else null: the box shows it and the agent is told it, so both know the second one. */
 export function numberedPictures(names: readonly string[]): (number | null)[] {
@@ -7,6 +7,8 @@ export function numberedPictures(names: readonly string[]): (number | null)[] {
   return names.map((name) => pictures > 1 && PICTURE.test(name) ? n += 1 : null);
 }
 
+/** What an iPhone takes. Safari alone can draw it. */
+export const isHeic = ({ type, name }: File): boolean => /^image\/hei[cf]$/.test(type) || /\.hei[cf]$/i.test(name);
 /** A photo is no longer than this: an agent sees no more, and a phone sends one in a moment. But a long one, as a page that was scrolled, stays wide enough to read. */
 const LONG = 2048, WIDE = 1024;
 const drawn = new WeakMap<File, Promise<File>>();
@@ -18,7 +20,7 @@ let last: Promise<File | void> = Promise.resolve();
  * would not all fit into a phone's memory.
  */
 export function photo(file: File): Promise<File> {
-  if (!/^image\/(?:jpeg|hei[cf])$/.test(file.type) && !/\.hei[cf]$/i.test(file.name)) return Promise.resolve(file);
+  if (file.type !== "image/jpeg" && !isHeic(file)) return Promise.resolve(file);
   const known = drawn.get(file);
   if (known) return known;
   const now = last.then(() => draw(file));

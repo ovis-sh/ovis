@@ -7,14 +7,18 @@ export type Row =
   | { kind: "entry"; id: string; entry: Exclude<Entry, { type: "tool" | "thinking" }>; /** A word from outside, by another session or a task, with which a turn begins. */ begins?: boolean; /** Said while the agent worked: its turn goes on. */ during?: boolean }
   | { kind: "work"; id: string; entries: Extract<Entry, { type: "tool" | "thinking" }>[]; /** How long the whole turn took, with its last stretch. */ took: number | null }
   | { kind: "foot"; id: string; text: string; at: number | null }
-  | { kind: "sent"; id: string; sent: Sent };
+  | SentRow;
+/** `waits`, at the last of the messages that are on their way, and of those that wait for the agent, which is at something else: how many they are, and since when. */
+type SentRow = { kind: "sent"; id: string; sent: Sent; waits?: { n: number; since: number } };
 
 /**
  * The rows of a conversation, with the answers given from this device at their time and its messages at the end until the
  * record has them. `resting`: the last turn is over too. `begun`: its beginning is here; without it nothing sums up what the
  * oldest turn said and how long it took. Without `thinking` nothing is told of what the model thought.
+ * `waits`: from which of the messages that went they wait for the agent, as it is at the one before or at something else; null
+ * where none does. A command is carried out at once, or nobody can tell.
  */
-export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resting, thinking, begun = true }: { resting: boolean; thinking: boolean; begun?: boolean }): Row[] {
+export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resting, thinking, begun = true, waits = null }: { resting: boolean; thinking: boolean; begun?: boolean; waits?: number | null }): Row[] {
   const answers = sent.filter(({ what }) => what.kind === "answer").sort((a, b) => askedAt(a) - askedAt(b));
   const rows: Row[] = [];
   // what came since somebody last said something, and whether that, and the beginning of the turn it belongs to, is here
@@ -44,7 +48,10 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   }
   rows.push(...answers.map(row));
   if (resting) over();
-  return [...rows, ...sent.filter(({ what }) => what.kind === "message").map(row)];
+  const own = sent.filter(({ what }) => what.kind === "message").map(row), count = (all: SentRow[], since: (sent: Sent) => number): void => { const last = all.at(-1); if (last) last.waits = { n: all.length, since: since(all[0]!.sent) }; };
+  count(own.filter(({ sent }) => sent.state === "sending"), ({ made }) => made);
+  if (waits !== null) count(own.filter(({ sent }) => sent.state === "delivered" && !sent.opened && !isUnwritten(sent)).slice(waits), ({ settled }) => settled!);
+  return [...rows, ...own];
 }
 
 /**
@@ -87,6 +94,18 @@ export const lastTold = (entries: readonly Entry[]): Entry | undefined => entrie
 /** Whether nothing is to be done after it: an answer, a stop, an error, or what a command of the person's own printed. */
 export const isEnd = (last: Entry | undefined): boolean => last !== undefined && (last.type === "note" && last.of === "output" || (isDone(last) && isOver(last)));
 
+/**
+ * Whether the record says that the turn is over: somebody stopped it, or its program wrote that it is. An answer alone does
+ * not, as an agent may go on by itself after it. Nor is it over where a message waits that it takes up at once.
+ */
+export function hasEnded(view: ChatView | null, sent: readonly Sent[]): boolean {
+  if (view?.from !== "record" || view.writing || view.waits) return false;
+  const last = lastTold(view.entries);
+  if (!view.runs?.over && !(last?.type === "note" && last.of === "stop")) return false;
+  const has = found(sent, view);
+  return !sent.some(({ request, what, state, entry, opened }) => what.kind === "message" && state === "delivered" && !opened && entry === undefined && !has.has(request));
+}
+
 /** What its program notes beside a turn, as what was done while nobody looked. */
 export const isAside = (entry: Entry): boolean => entry.type === "note" && !entry.failed && (entry.of === undefined || entry.of === "summary");
 /** Whether the agent did or said it, or was kept from it. */
@@ -106,7 +125,7 @@ export const isPersons = (entry: Entry): boolean => entry.type === "user" || (en
 const askedAt = ({ what, made }: Sent): number => what.kind === "answer" ? what.question.asked : made;
 
 type Message = Extract<Sent["what"], { kind: "message" }>;
-const row = (sent: Sent): Row => ({ kind: "sent", id: sent.request, sent });
+const row = (sent: Sent): SentRow => ({ kind: "sent", id: sent.request, sent });
 
 /** Claude's record has a blank after the `!` of a command for the shell. */
 const words = (text: string): string => text.replace(/\s+/g, " ").trim().replace(/^! ?/, "! ");
@@ -158,6 +177,7 @@ export function found(sent: readonly Sent[], view: Of): Map<string, string> {
 
 /** What agents take without a word of it in their record: a command, but not a path, code for Python, a block of context, and "." or "c", that let Oh My Pi go on. */
 const UNWRITTEN = /^\s*(?:\/[^\s/]*(?:\s|$)|[!<]|\$\$?\s|[.c]\s*$)/;
+const isUnwritten = ({ what }: Sent): boolean => what.kind === "message" && UNWRITTEN.test(what.text);
 
 /**
  * Whether the agent took a message and its record goes on without it: from where that was written, all that somebody said
@@ -183,7 +203,7 @@ export function isMissing({ request, what, state, entry }: Sent, view: ChatView,
 export function spent(sent: readonly Sent[], view: ChatView, resting: boolean, now = Date.now()): Set<string> {
   const has = found(sent, view), opened = openedIn(sent, now), last = sent.findLastIndex(({ request, entry }) => entry !== undefined || has.has(request));
   const isOver = (item: Sent, at: number): boolean => item.what.kind === "message" && item.state === "delivered" && item.entry === undefined && !has.has(item.request)
-    && (((resting || view.from !== "record") && now - item.settled! > GONE_MS && item !== opened && !isAbove(item, view) && !isMissing(item, view, sent, has)) || (at < last && UNWRITTEN.test(item.what.text)));
+    && (((resting || view.from !== "record") && now - item.settled! > GONE_MS && item !== opened && !isAbove(item, view) && !isMissing(item, view, sent, has)) || (at < last && isUnwritten(item)));
   return new Set(sent.filter(isOver).map(({ request }) => request));
 }
 
@@ -194,7 +214,7 @@ const CLOCKS_MS = 10 * 60_000;
 export const MANY = 400;
 /** Whether it was written further up in this conversation than what is here, so that only older entries tell what became of it. */
 export const isAbove = (item: Sent, view: ChatView): boolean => item.what.kind === "message" && item.entry === undefined && (item.state === "delivered" || item.state === "unclear" || item.state === "missing")
-  && !UNWRITTEN.test(item.what.text) && view.entries.length < MANY && view.from === "record" && view.before !== null && !isElsewhere(item.what, view) && placeOf(item.what, view) === null && sinceOf(view.entries) > item.made - CLOCKS_MS;
+  && !isUnwritten(item) && view.entries.length < MANY && view.from === "record" && view.before !== null && !isElsewhere(item.what, view) && placeOf(item.what, view) === null && sinceOf(view.entries) > item.made - CLOCKS_MS;
 
 /**
  * What of a pane's sent things the chat still shows: all that is open or went wrong, the answers since its oldest entry
