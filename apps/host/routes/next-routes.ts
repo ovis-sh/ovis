@@ -13,6 +13,7 @@ import { sameOrigin } from "../services/access/machine-security.ts";
 import { passOn, passOnSocket } from "../services/machines/next-pcs.ts";
 import { waitingJoins } from "./machine-pairing-events.ts";
 import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.ts";
+import { TUNNEL } from "./tunnel.ts";
 
 /** Who has no device of their own here: let in because nothing on this PC is locked. */
 const OPEN = "open";
@@ -74,10 +75,12 @@ function notices({ request, url, ctx, access, joinViewer, permissions }: RouteRe
 }
 
 /** The way to this PC from any network, told only to a paired device, which alone can go it. */
-async function way({ request, ctx: { services: { tunnel } }, access }: RouteRequest): Promise<Response> {
+async function way({ request, ctx: { services: { tunnel }, peer }, access }: RouteRequest): Promise<Response> {
   const device = access.level === "full" ? access.device : undefined;
   if (!tunnel || !device || (request.method !== "GET" && request.method !== "POST")) return failure(404, "not_found", "This PC has no such way");
   if (request.method === "POST") {
+    // whoever named a key while pairing has not shown yet that it is theirs, and a tunnel does not lead to the next one
+    if (peer.kind === "relay" && (peer.key === "" || peer.sessionId === TUNNEL)) return failure(403, "sign_in", "Come with this device's own key first");
     const given = WayKey.safeParse(await request.json().catch(() => null));
     if (!given.success) return failure(400, "bad_request", "This is no key");
     if (!tunnel.bind(given.data.key, device.id)) return failure(409, "taken", "Another device has this key");

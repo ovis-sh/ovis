@@ -3,11 +3,13 @@
  * The program that holds the lines (next/connection) is a stand-in here, which writes down what it is told; the test
  * then asks Ovis as that program would.
  */
-import { afterEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createListedPc } from "../account/listed-pc.test-helpers.ts";
 import { createServer } from "../index.ts";
+import { relayConnection, relayDevice, relayFixture } from "../relay/test-helpers.ts";
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
@@ -60,10 +62,15 @@ function start(stateDir: string, dir = folder()) {
   let stopped = false;
   const stop = async (): Promise<void> => { if (!stopped) { stopped = true; await app.stop(); } };
   cleanups.push(stop);
+  return { stop, end: () => { writeFileSync(join(dir, "end"), ""); }, ...asked(app, dir) };
+}
+
+/** Speaks with the Ovis `app`, and as the program in `dir` would. */
+function asked(app: ReturnType<typeof createServer>, dir: string) {
   const { devices } = app.context.services;
   const told = (): Told[] => existsSync(join(dir, "told")) ? readFileSync(join(dir, "told"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as Told) : [];
   return {
-    app, devices, told, stop, end: () => { writeFileSync(join(dir, "end"), ""); },
+    app, devices, told, tunnel: app.context.services.tunnel,
     /** Pairs a device, as a browser at this PC's address does, and gives how it asks there. */
     async pair(label: string, role: "drive" | "watch") {
       const { token, device } = devices.pair(devices.startPairing().code, label, role)!;
@@ -185,6 +192,72 @@ describe.skipIf(process.platform === "win32")("the way to this PC from any netwo
     const next = start(stateDir), third = await until(() => next.told()[0]);
     expect({ ...third, to: "", pass: "" }).toEqual({ ...second, to: "", pass: "" });
     expect(third.pass).not.toBe(second.pass);
+  });
+
+  it("goes on without its program, and starts it once it is there", async () => {
+    env("OVIS_TUNNEL", "1");
+    const dir = folder(), missing = join(dir, "later");
+    env("OVIS_TUNNEL_BIN", missing);
+    const app = createServer({ port: 0, hostname: "127.0.0.1", stateDir: folder(), token: "", machines: false, sidecar: false });
+    cleanups.push(() => app.stop());
+    expect((await fetch(`http://127.0.0.1:${app.port}/api/health`)).status).toBe(200);
+    renameSync(program(dir), missing);
+    await until(() => asked(app, dir).told()[0]);
+  });
+
+  it("is off where Tailscale is to be the only way in", async () => {
+    env("OVIS_TUNNEL", "1");
+    env("OVIS_TUNNEL_BIN", program(folder()));
+    const pc = relayFixture(true);
+    cleanups.push(() => pc.close());
+    expect(pc.app.context.services.tunnel).toBeNull();
+  });
+
+  it("takes a key from a phone that has shown its own, and shuts it once the phone is known by another", async () => {
+    env("OVIS_TUNNEL", "1");
+    const dir = folder();
+    env("OVIS_TUNNEL_BIN", program(dir));
+    const pc = relayFixture();
+    cleanups.push(() => pc.close());
+    const phone = await relayDevice(pc), ovis = asked(pc.app, dir), link = await relayConnection(pc);
+    await link.auth(phone);
+    const given = link.open("/v1/way", { method: "POST", body: "stream" });
+    void given.stream.sendBody(new Response(JSON.stringify({ key: key("a") })).body!);
+    expect((await given.response).status).toBe(200);
+    await until(() => ovis.told().at(-1)?.keys[0] === key("a"));
+    expect((await ovis.through(key("a"), "/v1/way")).status).toBe(200);
+    // over the tunnel itself no other key is taken, and nothing is done for the account
+    expect((await ovis.through(key("a"), "/v1/way", { method: "POST", body: JSON.stringify({ key: key("b") }) })).status).toBe(403);
+    ovis.devices.linkAccountKey(phone.id, phone.publicKey, (await relayDevice(pc)).publicKey, "acct_1");
+    await until(() => ovis.told().at(-1)?.keys.length === 0);
+    expect((await ovis.through(key("a"), "/v1/way")).status).toBe(403);
+  });
+
+  it("asks the account whether a device it knows from there alone still stands, when it comes and not while it stays", async () => {
+    env("OVIS_TUNNEL", "1");
+    const dir = folder();
+    env("OVIS_TUNNEL_BIN", program(dir));
+    const { fixture, device } = await createListedPc((close) => cleanups.push(close)), ovis = asked(fixture.app, dir);
+    expect(ovis.tunnel!.bind(key("a"), device.id)).toBe(true);
+    await until(() => ovis.told().at(-1)?.keys[0] === key("a"));
+    using asks = spyOn(fixture.app.context.services.accountMailbox, "confirmsListing").mockImplementation(async () => "unreachable");
+    expect((await ovis.through(key("a"), "/v1/way")).status).toBe(503);
+    asks.mockImplementation(async () => "confirmed");
+    expect((await ovis.through(key("a"), "/v1/way")).status).toBe(200);
+    asks.mockImplementation(async () => "unreachable");
+    expect((await ovis.through(key("a"), "/v1/way")).status).toBe(200);
+    using _ = spyOn(Date, "now").mockImplementation(() => performance.timeOrigin + performance.now() + 61_000);
+    expect((await ovis.through(key("a"), "/v1/way")).status).toBe(503);
+  });
+
+  it("says that a phone may come later while this PC cannot tell who its devices are", async () => {
+    env("OVIS_TUNNEL", "1");
+    const ovis = start(folder()), phone = await ovis.pair("phone", "drive");
+    await phone.ask("/v1/way", { key: key("a") });
+    await until(() => ovis.told()[0]);
+    using _ = spyOn(ovis.devices, "failsClosed", "get").mockImplementation(() => true);
+    using __ = spyOn(ovis.devices, "sessionRow").mockImplementation(() => null);
+    expect((await ovis.through(key("a"), "/v1/way")).status).toBe(503);
   });
 
   it("is off, and leaves the file alone, where what was kept cannot be read", async () => {

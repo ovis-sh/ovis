@@ -30,8 +30,10 @@ export class Tunnel {
   #waits: Timer | undefined;
   #ends = 0;
   #stopped = false;
+  /** Whom the program lets in, as it was told last. */
+  #told = "";
 
-  /** `named`: the relays somebody named, none for the nearest free one. `stands`: whether that device is still one, and known by the same. */
+  /** `named`: the relays somebody named, none for the nearest free one. `stands`: whether that device is still one, and known by the same; asking leaves no trace. */
   constructor(private readonly file: string, private readonly command: readonly string[], private readonly named: readonly string[], private readonly stands: (bound: Bound) => boolean) {
     this.#kept = read(file) ?? { secret: secret(), shared: secret(), relays: [], keys: {} };
   }
@@ -39,18 +41,22 @@ export class Tunnel {
   start(to: string): void {
     if (this.#stopped) return;
     const began = Date.now(), { OVIS_TOKEN: _, ...env } = process.env;
-    const program = Bun.spawn([...this.command], { env, stdin: "pipe", stdout: "pipe", stderr: "inherit", windowsHide: true });
-    this.#program = program;
-    this.#tell({ secret: this.#kept.secret, shared: this.#kept.shared, relays: this.named.length ? this.named : this.#kept.relays.length ? this.#kept.relays : ["free"], to, pass: this.pass });
-    void this.#hear(program.stdout).catch((error: unknown) => { console.warn(`tunnel: ${String(error)}`); program.kill(); });
-    void program.exited.then((code) => {
+    const ended = (why: unknown): void => {
       this.#lines = [];
       if (this.#stopped) return;
       this.#ends = Date.now() - began > WELL_MS ? 0 : this.#ends + 1;
       const wait = Math.min(MOST_WAIT_MS, 500 * 2 ** this.#ends);
-      console.warn(`tunnel: the program ended (${code}), started again in ${wait / 1000} s`);
+      console.warn(`tunnel: the program ended (${String(why)}), started again in ${wait / 1000} s`);
       this.#waits = setTimeout(() => { this.start(to); }, wait);
-    });
+    };
+    let program: Bun.Subprocess<"pipe", "pipe", "inherit">;
+    try { program = Bun.spawn([...this.command], { env, stdin: "pipe", stdout: "pipe", stderr: "inherit", windowsHide: true }); }
+    catch (error) { ended(error); return; }
+    this.#program = program;
+    this.#told = "";
+    this.#tell({ secret: this.#kept.secret, shared: this.#kept.shared, relays: this.named.length ? this.named : this.#kept.relays.length ? this.#kept.relays : ["free"], to, pass: this.pass });
+    void this.#hear(program.stdout).catch((error: unknown) => { console.warn(`tunnel: ${String(error)}`); program.kill(); });
+    void program.exited.then(ended);
   }
 
   /** Where this PC is to be found now, best first. */
@@ -86,10 +92,13 @@ export class Tunnel {
   }
 
   #tell(more: object): void {
-    const program = this.#program;
-    if (!program || program.exitCode !== null || this.#stopped) return;
-    void program.stdin.write(`${JSON.stringify({ ...more, keys: Object.keys(this.#kept.keys).filter((key) => this.whose(key)) })}\n`);
-    void program.stdin.flush();
+    const program = this.#program, keys = Object.keys(this.#kept.keys).filter((key) => this.whose(key)), told = String(keys);
+    if (!program || program.exitCode !== null || this.#stopped || (told === this.#told && !("secret" in more))) return;
+    try {
+      void program.stdin.write(`${JSON.stringify({ ...more, keys })}\n`);
+      void program.stdin.flush();
+      this.#told = told;
+    } catch { /* it has just ended, and hears all of it at its next start */ }
   }
 
   async #hear(said: ReadableStream<Uint8Array>): Promise<void> {
@@ -110,7 +119,7 @@ export class Tunnel {
 
   #keep(change: Partial<z.infer<typeof Kept>>): void {
     const next = { ...this.#kept, ...change };
-    writePrivate(this.file, JSON.stringify(next));
+    writePrivate(this.file, JSON.stringify(next), true);
     this.#kept = next;
   }
 }
