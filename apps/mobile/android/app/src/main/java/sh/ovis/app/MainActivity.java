@@ -386,6 +386,11 @@ public class MainActivity extends BridgeActivity implements PcPage {
         registerPlugin(SaveImagePlugin.class);
         registerPlugin(OvisDirectPlugin.class);
         registerPlugin(OvisSshPlugin.class);
+        try {
+            registerPlugin(Class.forName("sh.ovis.app.OvisWayPlugin").asSubclass(com.getcapacitor.Plugin.class));
+        } catch (ClassNotFoundException without) {
+            // this build has no way to a PC from any network (src/way)
+        }
         String link = takeAppLink(getIntent(), savedInstanceState == null);
         if (link != null) openAppLink(link);
         else if (!openAlert(getIntent(), savedInstanceState == null)) openRing(getIntent(), savedInstanceState == null);
