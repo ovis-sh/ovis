@@ -193,7 +193,7 @@ export class ChatReader {
   #anew({ from, conversation, entries, before, after, runs, program, waits, task }: Chat): ChatView {
     // a terminal does not always show what the program runs
     const same = program && this.#view?.program === program && this.#view.conversation === conversation ? this.#view.runs : undefined;
-    return { from, conversation, entries, before, after, runs: { ...same, ...runs }, program, waits, task };
+    return { from, conversation, entries, before, after, runs: { ...same, over: undefined, ...runs }, program, waits, task };
   }
 
   get #key(): string { return `chat:${this.address}|${this.pane}`; }

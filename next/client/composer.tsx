@@ -1,5 +1,5 @@
-import { ArrowUp, ChevronsRight, File as FileIcon, Plus, Square, X } from "lucide-react";
-import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { ArrowUp, ChevronsRight, File as FileIcon, LoaderCircle, Plus, Square, X } from "lucide-react";
+import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Commands, NamedFiles, type Pane, type Question, type Receipt } from "../protocol/v1.ts";
 import { nameOf } from "./box/files.ts";
 import { askedIn, useMeant } from "./card.tsx";
@@ -14,8 +14,8 @@ import { type ModelControl, ModelPill, type Part } from "./model.tsx";
 import { act, isTrouble, PASTED, type Sent, stops, uuid } from "./outbox.ts";
 import { shortOf, TOOL } from "./parts.tsx";
 import { isTaken, oldPane, recall, unsentIn } from "./remember.ts";
-import { numberedPictures } from "./photo.ts";
-import { chatSettings as settings } from "./chat/settings.ts";
+import { isHeic, numberedPictures } from "./photo.ts";
+import { chatSettings as settings, useOffers } from "./chat/settings.ts";
 import { fitting } from "./upload.ts";
 import { shows, use, used } from "./used.ts";
 import { fetch, isOwn, today } from "./way.ts";
@@ -84,7 +84,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
   /** Why what was typed to a question went nowhere. */
   const [refused, setRefused] = useState<string | null>(null);
   const empty = !draft.text.trim() && draft.files.length === 0;
-  const comments = useComments(draftKey), passage = usePassage(), shots = useShots(draft.files.some(isPicture)), going = useGoing(pane.agent !== null);
+  const comments = useComments(draftKey), passage = usePassage(), shots = useShots(draft.files.some((file) => isPicture(file) || isHeic(file))), going = useGoing(pane.agent !== null);
   // none goes before somebody could see that it waits
   const waiting = (text: string) => asked || !passage ? [] : goWith(draftKey, text), carried = waiting(draft.text), nothing = empty && carried.length === 0;
   const at = `${address}/v1/panes/${encodeURIComponent(pane.id)}`;
@@ -154,8 +154,6 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
   const hint = !asked ? t.messageTo(pane.agent ? shortOf(pane.agent) : t.terminal) : asked.question.options.length === 0 ? t.typeAnswer
     : !asked.question.prose ? asked.question.write ? t.typeAnswer : t.answerAbove : asked.question.many ? t.typeNumbers : asked.question.write ? t.typeNumberOrWords(range!) : t.typeNumber(range!);
 
-  /** When something was sent: a double tap does so once, also where another chip or the way to stop has come under the finger. */
-  const tapped = useRef(0);
   const reply = ({ question, answered, answer }: Asked): void => {
     const field = box.current!, picked = numbered(question, field.value);
     if ((answered && !isTrouble(answered)) || !field.value.trim()) return;
@@ -164,7 +162,6 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
     // a stray number lets an agent do nothing: only what somebody presses on the card does
     if (!question.prose && (picked || !question.write)) return setRefused(t.allowsNothing);
     if (!picked && !question.write) return setRefused(t.chooseFirst(range!));
-    tapped.current = Date.now();
     answer(picked ?? [], picked ? null : field.value.trim());
     field.value = "";
     write("");
@@ -196,8 +193,6 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
     if (!isMeant()) return anew();
     const field = box.current!;
     if (composing.current) return composed(submit);
-    // whatever it was: with an empty box the way to stop comes in place of this one
-    tapped.current = Date.now();
     if (asked) return reply(asked);
     const { files, to } = drafts.of(draftKey);
     if (!field.value.trim() && files.length === 0 && carried.length === 0) return;
@@ -239,21 +234,31 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
   };
 
   /** Ends what the agent does now. It is worth nothing later, so without a connection it only says so. */
-  const [stopped, setStopped] = useState<string | null>(null), turn = useRef(0);
+  const [stopped, setStopped] = useState<string | null>(null), stopping = stopped === t.stopping, turn = useRef(0);
   useEffect(() => { turn.current += 1; setStopped(null); }, [working]);
   const stop = async (): Promise<void> => {
-    if (stopped === t.stopping) return;
+    if (stopping) return;
     const of = turn.current;
+    setRefused(null);
     setStopped(t.stopping);
-    const request = uuid();
-    stops.set(draftKey, request);
-    const receipt = await act(`${at}/stop`, { request }).catch(() => navigator.onLine ? { result: "unclear" as const } : null);
-    const back = receipt?.result === "delivered" && receipt.back;
-    if (back) composed(() => returned(back)); else if (stops.get(draftKey) === request) stops.delete(draftKey);
+    const request = uuid(), before = stops.get(draftKey), answer = act(`${at}/stop`, { request }).catch(() => navigator.onLine ? { result: "unclear" as const } : null);
+    // one that gave nothing back leaves the words of the one before in the box
+    stops.set(draftKey, answer.then((receipt) => receipt?.result === "delivered" && receipt.back ? request : before));
+    const receipt = await answer, back = receipt?.result === "delivered" && receipt.back;
+    if (back) composed(() => returned(back));
     // it may come when what was to end is over, and another has begun
-    if (turn.current === of) setStopped(!receipt ? t.connection.lost : receipt.result === "delivered" ? null : t.stopUnclear);
+    if (turn.current === of) setStopped(!receipt ? t.notStopped : receipt.result === "delivered" ? null : t.stopUnclear);
   };
 
+  /** Where it goes away under somebody's keys, the box has them. Enter pressed once more was meant for it, and sends nothing. */
+  const stopButton = useCallback((stop: HTMLElement | null) => () => {
+    if (!stop?.matches(":focus-visible")) return;
+    anew();
+    box.current?.focus({ preventScroll: true });
+  }, []);
+
+  /** A double tap sends one of them once, also where another one has come under the finger. */
+  const tapped = useRef(0);
   const chip = (text: string): void => {
     if (Date.now() - tapped.current < 1_000) return;
     tapped.current = Date.now();
@@ -333,12 +338,12 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
     attach(event.dataTransfer.files);
   };
 
-  const numbers = numberedPictures(draft.files.map(({ name }) => name)), replies = unsaid ? [] : settings.quickReplies ?? t.quickReplies, left = MOST - withComments(carried, draft.text).length;
-  const offers = empty && !asked && (suggestion || replies.length > 0);
+  useOffers();
+  const numbers = numberedPictures(draft.files.map(({ name }) => name)), replies = unsaid || !settings.showsReplies ? [] : settings.quickReplies ?? t.quickReplies, left = MOST - withComments(carried, draft.text).length;
+  const suggested = settings.suggests && suggestion, offers = empty && !asked && (suggested || replies.length > 0), trouble = refused ?? (stopping ? null : stopped) ?? (model.open ? null : model.trouble);
   const chips = "flex h-8.5 max-w-[80vw] flex-none items-center gap-1.5 truncate rounded-full border border-line bg-raised px-3 text-sm text-text hover:bg-hover touch:h-9";
-  const round = "grid size-8 place-items-center rounded-full bg-primary text-on-primary";
   return (
-    <div className={`composer relative mx-auto w-full max-w-[calc(var(--chat-width)+1.5rem)] flex-none px-safe-3 pb-safe ${asked || offers || comments.length > 0 || refused || model.trouble ? "" : OVER}`} onDragOver={onDrag} onDragLeave={onDrag} onDrop={onDrop}
+    <div className={`composer relative mx-auto w-full max-w-[calc(var(--chat-width)+1.5rem)] flex-none px-safe-3 pb-safe ${asked || offers || comments.length > 0 || trouble || model.trouble ? "" : OVER}`} onDragOver={onDrag} onDragLeave={onDrag} onDrop={onDrop}
       // held on a button, Enter would press it again and again
       onKeyDown={(event) => { if (event.repeat && event.key === "Enter" && event.target instanceof HTMLButtonElement) event.preventDefault(); }}>
       {menu.length > 0 && <div className="absolute inset-x-3 bottom-full z-10 mb-1 overflow-hidden rounded-xl border border-hair-strong bg-pop shadow-menu"><ul className="max-h-[40vh] overflow-y-auto overscroll-contain p-1" role="listbox" id="commands">{menu.map((offer, i) => (
@@ -349,17 +354,18 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
       {/* it is there before its words are, or nobody hears them */}
       <p className={unknown ? "absolute inset-x-3 bottom-full z-10 mb-1 rounded-xl border border-hair-strong bg-pop px-3 py-2 text-xs text-dim shadow-menu" : "sr-only"} role="status">{unknown && t.noCommand}</p>
       {offers && <div className="flex gap-2 overflow-x-auto px-1 pb-2 [scrollbar-width:none]">
-        {suggestion && <button type="button" {...use("composer_suggestion")} className={chips} onClick={() => put(suggestion)}><ChevronsRight size={14} className="flex-none text-accent" /><span className="truncate">{suggestion}</span></button>}
+        {suggested && <button type="button" {...use("composer_suggestion")} className={chips} onClick={() => put(suggested)}><ChevronsRight size={14} className="flex-none text-accent" /><span className="truncate">{suggested}</span></button>}
         {replies.map((text, i) => <button key={i} type="button" {...use("composer_quick_reply")} className={chips} onClick={() => chip(text)}>{text}</button>)}
       </div>}
       {many > 0 && old && <old.Left many={many} href={today(address, pane.id, "chat")} />}
       {comments.length > 0 && passage && <div className="px-1 pb-2"><passage.Comments chat={draftKey} comments={comments} wait={carried.length === 0} /></div>}
-      {(refused ?? (model.open ? null : model.trouble)) && <p className="px-3 pb-2 text-xs text-notice" role="alert">{refused ?? model.trouble}</p>}
+      {trouble && <p className="px-3 pb-2 text-xs text-notice" role="alert">{trouble}</p>}
       {aside && <aside.Sides chat={draftKey} drafts={drafts} />}
       <form className={`mb-4 rounded-2xl border ${dragged ? "border-accent [box-shadow:0_0_0_1px_var(--accent)]" : "border-line-strong"} bg-box shadow-card focus-within:border-accent focus-within:[box-shadow:var(--shadow-card),0_0_0_3px_var(--accent-soft)] ${asked ? "" : GLASS}`} onSubmit={(event) => { event.preventDefault(); submit(); }} onClick={(event) => { if (event.target === event.currentTarget) box.current!.focus(); }}>
         {draft.files.length > 0 && <ul className="flex flex-wrap gap-1.5 px-3 pt-3">{draft.files.map((file, i) => <li key={i} className="flex max-w-full items-center gap-1.5 rounded-md bg-hover pl-2 text-xs">{shots && isPicture(file) ? <shots.Thumb file={file} /> : <FileIcon size={14} className="flex-none text-dim" />}{numbers[i] && <b className="flex-none font-medium text-strong">{t.image(numbers[i])}</b>}<span className="truncate">{file.name}</span>
           {PASTED.test(file.name) && <button type="button" className="min-h-8 flex-none rounded-sm px-1 text-accent touch:min-h-10" aria-label={`${t.asText}: ${file.name}`} onClick={() => void unfold(file)}>{t.asText}</button>}
           <button type="button" className="grid size-8 flex-none place-items-center text-dim touch:size-10" aria-label={t.removeFile(file.name)} onClick={() => write(box.current!.value, draft.files.filter((other) => other !== file))}><X size={14} /></button></li>)}</ul>}
+        {shots && <shots.Unchanged files={draft.files} />}
         <textarea ref={box} rows={1} maxLength={MOST} placeholder={suggestion && empty && !asked ? suggestion : hint} aria-label={hint} className="block max-h-[40vh] min-h-11 w-full resize-none overflow-x-hidden bg-transparent px-4 pt-4 pb-1 text-[length:max(11px,var(--chat-size))]/normal text-strong outline-none [field-sizing:content] touch:px-3 touch:pt-3 touch:pb-0 touch:text-[length:max(16px,var(--chat-size))]"
           enterKeyHint={settings.enterSends ? "send" : "enter"} autoCapitalize="sentences" role="combobox" aria-expanded={menu.length > 0} aria-controls="commands"
           onChange={(event) => { write(event.target.value); setCaret(event.target.selectionStart); }} onSelect={(event) => setCaret(event.currentTarget.selectionStart)} onKeyDown={onKeyDown} onPaste={onPaste}
@@ -368,12 +374,16 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
           <button type="button" {...use("composer_attach")} className="grid size-8.5 flex-none place-items-center rounded-full text-dim hover:bg-hover touch:size-11" aria-label={t.attach} disabled={asked !== undefined} onClick={() => picker.current!.click()}><Plus size={18} /></button>
           <input ref={picker} type="file" multiple hidden onChange={(event) => { attach(event.target.files ?? []); event.target.value = ""; }} />
           {/* in a narrow box what is said of the message comes before it */}
-          {going && pane.agent && <span className={stopped === null && left > FEW_LEFT ? "contents" : "hidden @min-[28rem]:contents"}><going.Going address={address} pane={pane} seen={seen} live={live} /></span>}
-          <span className="min-w-0 truncate text-xs text-dim empty:sr-only" role="status">{stopped ?? (left > FEW_LEFT ? null : left > 0 ? t.signsLeft(left) : t.noneLeft(MOST))}</span>
-          <span className="flex min-w-0 flex-1 justify-end"><ModelPill control={model} pane={pane} /></span>
-          {/* one of the two, as before: with something to send Escape still stops */}
-          {working && nothing ? <button type="button" {...shows("composer_stop")} className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.stop} aria-disabled={stopped === t.stopping} onMouseDown={(event) => event.preventDefault()} onClick={() => { if (Date.now() - tapped.current >= 1_000) void stop(); }}><i className={`${round} group-aria-disabled:opacity-70`}><Square size={16} /></i></button>
-            : <button type="submit" className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.send} disabled={nothing} onMouseDown={(event) => event.preventDefault()}><i className={`${round} group-disabled:opacity-70`}><ArrowUp size={16} /></i></button>}
+          {going && pane.agent && <span className={left > FEW_LEFT ? "contents" : "hidden @min-[28rem]:contents"}><going.Going address={address} pane={pane} seen={seen} live={live} /></span>}
+          <span className="min-w-0 truncate text-xs text-dim empty:sr-only" role="status">{left > FEW_LEFT ? null : left > 0 ? t.signsLeft(left) : t.noneLeft(MOST)}</span>
+          <span className="sr-only text-xs text-dim @min-[28rem]:not-empty:not-sr-only" role="status">{stopping && stopped}</span>
+          {/* the way to stop has its place also while there is nothing to stop, so that nothing moves. What somebody writes need not go before the agent can be stopped */}
+          <span className="flex min-w-0 flex-1 items-center justify-end gap-2">
+            {!working || !model.known ? <i className="size-8.5 flex-none touch:size-11" /> : <button ref={stopButton} type="button" {...shows("composer_stop")} className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.stop} aria-disabled={stopping} onMouseDown={(event) => event.preventDefault()} onClick={() => void stop()}><i className="grid size-8 place-items-center rounded-full bg-pill text-strong group-hover:bg-hover group-aria-disabled:opacity-70">{stopping ? <LoaderCircle size={16} className="animate-spin" /> : <Square size={14} fill="currentColor" />}</i></button>}
+            <ModelPill control={model} pane={pane} />
+          </span>
+          {/* it is there with nothing to send too: a finger's second tap would else go to what stands next to it */}
+          <button type="submit" className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.send} aria-disabled={nothing} onMouseDown={(event) => event.preventDefault()}><i className="grid size-8 place-items-center rounded-full bg-primary text-on-primary group-aria-disabled:opacity-70"><ArrowUp size={16} /></i></button>
         </div>
       </form>
     </div>

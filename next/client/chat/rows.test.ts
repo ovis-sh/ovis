@@ -2,7 +2,7 @@ import { expect, it } from "bun:test";
 import type { Entry } from "../../protocol/v1.ts";
 import type { Sent } from "../outbox.ts";
 import type { ChatView } from "./reader.ts";
-import { begunAt, found, isAbove, isMissing, MANY, rowsOf, shown, spent } from "./rows.ts";
+import { begunAt, found, hasEnded, isAbove, isMissing, MANY, rowsOf, shown, spent } from "./rows.ts";
 
 const entry = (id: string, at: number, more: object): Entry => ({ id, at, files: [], name: "Bash", summary: "", ok: true, detail: true, text: id, ...more }) as unknown as Entry;
 
@@ -184,4 +184,15 @@ it("calls a message missing only where the record goes on without it, and keeps 
   expect([above("Fix it"), above("/compact"), above("Fix it", Array.from({ length: MANY }, (_, i) => entry(`e${i}`, 90, { type: "text" })))]).toEqual([0, 1, 1]);
   expect(isAbove({ ...gone, state: "missing" }, viewOf([three], { before: "9" }))).toBe(true);
   expect(shown([gone, { ...gone, request: "3", state: "missing" }], viewOf([one]), true, later).map(({ request }) => request)).toEqual(["1", "3"]);
+});
+
+it("knows from the record that a turn is over which the PC still tells as going on", () => {
+  const go = entry("go", 1_000, { type: "user" }), end = entry("end", 5_000, { type: "text", ends: true }), stop = entry("stop", 5_000, { type: "note", of: "stop" }), more = entry("more", 5_100, { type: "user" });
+  const over = (entries: Entry[], view: Partial<ChatView> = {}, items: Sent[] = []): boolean => hasEnded(viewOf(entries, view), items), said = { runs: { over: true } };
+  expect([over([go, end], said), over([go, entry("t", 5_000, { type: "text" })], said), over([go, stop]), over([go, stop, entry("files", 5_000, { type: "files" })])]).toEqual([true, true, true, true]);
+  // after its answer alone it may go on by itself, as with what a helper reports
+  expect([hasEnded(null, []), over([go, end]), over([go, end], { runs: { over: false } }), over([go, stop, more])]).toEqual([false, false, false, false]);
+  // something waits that it goes on with, or is being written; what a terminal shows says nothing of it
+  expect([over([go, end], said, [sent("1", "And this", "go")]), over([go, end], { ...said, waits: true }), over([go, end], { ...said, writing: entry("new", Infinity, { type: "text" }) as never }), over([go, end], { ...said, from: "screen" })]).toEqual([false, false, false, false]);
+  expect(over([go, end], said, [sent("1", "And this", "go", { state: "refused" }), sent("2", "And that", "go", { entry: "a that" })])).toBe(true);
 });
