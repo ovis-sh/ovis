@@ -571,6 +571,27 @@ export const TERMINAL_WAYS: Ways = {
     await until(() => terminal.typed.endsWith("'/shop/.ovis/IMG_2035.HEIC' "));
   } },
 
+  "several lines from a finger are looked over first where herdr cannot tell whether each would run": { async walk({ page, pc, open }) {
+    await chosen(page, { settings: { keyBarItems: [{ type: "control", control: "paste" }] } });
+    const paste = page.getByRole("button", { name: "Paste" }), shell = pc.terminal("log"), agent = pc.terminal("pay");
+    const copy = (): Promise<void> => page.evaluate(() => { Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText: async () => "echo one\necho two\n" } }); });
+    // herdr 1 begins every terminal so, whatever its program has asked for
+    for (const terminal of [shell, agent]) terminal.print("\x1b[?2004h$ ");
+    await open("/next/pane/log/terminal");
+    await shows(page, "$");
+    await copy();
+    await tap(paste);
+    await see(page.getByText("Several lines: look them over, then send"));
+    equal(await page.getByRole("textbox", { name: "Input line" }).inputValue(), "echo one\necho two");
+    equal(shell.typed, "");
+    // an agent takes them as one paste
+    await open(TERMINAL);
+    await shows(page, "$");
+    await copy();
+    await tap(paste);
+    await until(() => agent.typed === "\x1b[200~echo one\recho two\r\x1b[201~");
+  } },
+
   "a picture that was copied is pasted as the file it is put into, and as text where there is some": { async walk({ page, pc, open }) {
     await chosen(page, { settings: { keyBarItems: [{ type: "control", control: "paste" }] } });
     const terminal = pc.terminal("pay"), paste = page.getByRole("button", { name: "Paste" });
