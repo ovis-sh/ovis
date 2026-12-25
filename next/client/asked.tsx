@@ -7,6 +7,8 @@ import { useNarrow } from "./parts.tsx";
 const RESTS_MS = 450, SLOP = 8;
 /** Two presses that are closer are one double press. */
 const DOUBLE_MS = 400;
+/** The WebView of the Android app has no menu of its own for a link that a finger rests on. */
+const NO_LINK_MENU = "Capacitor" in window && /Android/.test(navigator.userAgent);
 
 /** A menu somebody asked for: over what (its `data-menu`, and the very element), where, and by what. It is kept once it is closed, for what the menu began. */
 export interface Asked { key: string; on: Element; x: number; y: number; by: "mouse" | "finger" | "keys"; open: boolean }
@@ -19,7 +21,7 @@ function onMarked({ clientX: x, clientY: y }: MouseEvent): boolean {
 
 /**
  * The menu that is asked for over an element whose `data-menu` begins with one of `kinds`: by the right button, by the
- * menu key or Shift+F10, and on a row, but not in a pane, by a finger that rests. Where one types, and over marked text,
+ * menu key or Shift+F10, by a press on a button with `data-asks` in it, and on a row, but not in a pane, by a finger that rests. Where one types, and over marked text,
  * the browser's own comes. The program in a terminal hears nothing of that button.
  */
 export function useAsked(...kinds: readonly string[]): [asked: Asked | null, close: () => void] {
@@ -51,14 +53,24 @@ export function useAsked(...kinds: readonly string[]): [asked: Asked | null, clo
     document.addEventListener("mouseup", button, early);
     document.addEventListener("contextmenu", (event) => {
       const on = over(event.target);
-      // a finger marks text in a pane, and Android says that with this too
-      if (!on || isPane(on) && (by === "finger" || marked)) return;
+      // a finger marks text in a pane, and Android says that with this too: at the end of a stroke over words as of a mouse
+      const link = NO_LINK_MENU && by === "finger" && (event as PointerEvent).pointerType !== "mouse" && event.target instanceof Element && event.target.closest("a[href]") !== null;
+      if (!on || isPane(on) && (by === "finger" && !link || marked)) return;
       event.preventDefault();
       event.stopPropagation();
       if (held) return;
       // Android may say so before the finger has rested as long as it has to here
       if (down) { clearTimeout(rests); held = true; }
       open(on, event.target, event.clientX, event.clientY);
+    }, early);
+    document.addEventListener("click", (event) => {
+      const button = event.target instanceof Element ? event.target.closest("[data-asks]") : null, on = button && over(button);
+      if (!on) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.detail === 0) by = "keys";
+      const { left, bottom } = button.getBoundingClientRect();
+      open(on, button, left, bottom);
     }, early);
     document.addEventListener("keydown", (event) => {
       const on = event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey) ? over(event.target) : null;

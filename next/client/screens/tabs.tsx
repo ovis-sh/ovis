@@ -149,7 +149,7 @@ const PRESSING = ["blocked", "working", "done"] as const;
 const useOrder = later(() => import("./order.ts"));
 
 /** The tabs of a workspace, one tap apart. A tab shows the pane of it that was looked at last. */
-export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView; away: boolean; workspace: Workspace; pane: Pane; read: ScreenProps["read"]; layout: Layout }) {
+export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: PcView; away: boolean; workspace: Workspace; pane: Pane; read: ScreenProps["read"]; layout: Layout; /** The menu of a tab is here, with all that can be done with it. */ asks: boolean }) {
   const seen = useSyncExternalStore(read.subscribe, read.panes), narrow = useNarrow(), row = useRef<HTMLDivElement>(null), were = viewed(), part = useOrder(false);
   const tabs = tabsOf(pc, workspace).flatMap((tab, place) => {
     const ids = panesIn(tab.shape), on = ids.includes(pane.id), panes = ids.flatMap((id) => paneOf(pc, id) ?? []), front = on ? pane : paneOf(pc, lastOf(pc.address, ids, were)!);
@@ -225,7 +225,7 @@ export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView;
                   {panes.length > 1 && <small className="flex-none text-xs font-normal text-dim tabular-nums">{ids.indexOf(front.id) + 1}/{ids.length}</small>}
                   <span className="grid flex-none place-items-center empty:hidden wide:ml-auto">{sign}</span>
                 </a>
-                {choices.length > 0 && (!narrow || on) && <span className="flex-none wide:-mr-1 wide:w-0 wide:overflow-hidden wide:group-hover:w-auto wide:focus-within:w-auto wide:has-aria-expanded:w-auto"><More label={t.tabActions(label)} head={narrow ? label : undefined} choices={choices} trigger={<Ellipsis size={14} />} look={SMALL} /></span>}
+                {narrow && on && asks && layout.may ? <button type="button" data-asks className={SMALL} aria-label={t.tabActions(label)} aria-haspopup="menu"><Ellipsis size={14} /></button> : choices.length > 0 && (!narrow || on) && <span className="flex-none wide:-mr-1 wide:w-0 wide:overflow-hidden wide:group-hover:w-auto wide:focus-within:w-auto wide:has-aria-expanded:w-auto"><More label={t.tabActions(label)} head={narrow ? label : undefined} choices={choices} trigger={<Ellipsis size={14} />} look={SMALL} /></span>}
                 {layout.may && !narrow && on && <button type="button" className={SMALL} aria-label={t.closeTab} title={t.closeTab} onClick={() => layout.close(tab)}><X size={14} /></button>}
                 {!(on && layout.may) && <span className="w-2 flex-none" />}
               </>}

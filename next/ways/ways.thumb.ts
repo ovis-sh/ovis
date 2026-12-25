@@ -385,4 +385,54 @@ export const THUMB_WAYS: Ways = {
     }
   } },
 
+  "three dots at a tab and at a row of the list open all that can be done with it": { async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab");
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
+      { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null }, { kind: "tab", id: "retry-tab", name: "Again", shape: { pane: "retry" }, alone: null });
+    pc.onChange = () => null;
+    await open("/next/pane/pay/chat");
+    const ofTab = page.locator("[data-asks]").and(page.getByRole("button", { name: "Actions for Both" })), sheet = page.getByRole("dialog", { name: "Both" });
+    await tap(ofTab);
+    for (const name of ["Move tab right", "New tab with agent…", "Rename tab", "Rename pane", "Close pane", "Close tab", "Close other tabs"]) await see(sheet.getByText(name, { exact: true }));
+    // the other pane of it is there too
+    await see(sheet.getByText("내보내기 버튼"));
+    await tap(sheet.getByText("Rename pane", { exact: true }));
+    const name = page.getByRole("textbox", { name: "Pane name" });
+    await see(name);
+    await name.fill("Paying");
+    await name.press("Enter");
+    await until(() => pc.layouts.length === 1);
+    deepEqual(pc.layouts[0], { do: "name", pane: "pay", name: "Paying" });
+    await open("/next/");
+    await tap(list(page).getByRole("button", { name: "Actions for checkout-api" }).first());
+    await see(page.getByRole("dialog", { name: "checkout-api" }).getByText("Rename workspace", { exact: true }));
+    equal(path(page), "/next/");
+    await tap(page.getByRole("button", { name: "Cancel" }));
+    await gone(page.getByRole("dialog", { name: "checkout-api" }));
+    await tap(list(page).locator(".agents, section").getByRole("button", { name: "Actions for 결제 중복 막기" }).first());
+    await see(page.getByRole("dialog", { name: "결제 중복 막기" }).getByText("Mute alerts", { exact: true }));
+  } },
+
+  "a link that a finger rests on has its menu in the Android app, which has none of its own": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.another("pay", [{ id: "e1", at: Date.now(), type: "text", text: "See [the docs](https://docs.test/guide) for it." }]);
+    await page.addInitScript(() => {
+      Object.assign(globalThis, { Capacitor: {} });
+      Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (Linux; Android 16; wv)" });
+      Object.defineProperty(navigator, "share", { value: undefined, configurable: true });
+    });
+    await open("/next/pane/pay/chat");
+    const link = page.getByRole("log").getByRole("link", { name: "the docs" }), sheet = page.getByRole("dialog", { name: "the docs" });
+    await see(link);
+    const rests = (on: Locator, by: string): Promise<boolean> => on.evaluate((on, by) => { on.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true })); return on.dispatchEvent(new PointerEvent("contextmenu", { pointerType: by, bubbles: true, cancelable: true })); }, by);
+    await until(async () => { await rests(link, "touch"); return await sheet.isVisible(); });
+    await see(sheet.getByText("Copy link", { exact: true }));
+    await see(sheet.getByText("Open link", { exact: true }));
+    equal(await sheet.getByText("Share link").count(), 0);
+    await tap(sheet.getByRole("button", { name: "Cancel" }));
+    await gone(sheet);
+    // the words beside it are marked as ever, and so is what a finger drew over them
+    equal(await rests(page.getByRole("log").getByText("See the docs for it."), "touch"), true);
+    equal(await rests(link, "mouse"), true);
+  } },
 };
