@@ -208,7 +208,7 @@ export const TERMINAL_WAYS: Ways = {
     pc.change("pay", { status: "idle" });
     terminal.print("$ here it is");
     await open(TERMINAL);
-    for (const comes of [() => pc.change("pay", { status: "blocked" }), () => { pc.change("pay", { status: "idle" }); pc.put({ ...pc.entities.get("pc") as Pc, run: "second" }); }]) {
+    for (const comes of [() => pc.put({ ...pc.entities.get("pc") as Pc, run: "second" }), () => pc.change("pay", { status: "blocked" })]) {
       await shows(page, "$ here it is");
       await goes("Chat");
       await gone(face(page));
