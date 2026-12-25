@@ -20,11 +20,19 @@ function tellClosed(): void {
   endLast();
   const line = document.createElement("button");
   line.type = "button";
-  line.className = "note fixed inset-x-3 top-[calc(4rem+var(--top))] z-10 mx-auto w-fit max-w-85 rounded-2xl bg-bg px-4 py-2.5 text-left text-sm text-text";
+  line.className = "note fixed inset-x-3 top-[calc(4rem+var(--top))] z-1 mx-auto w-fit max-w-85 rounded-2xl bg-bg px-4 py-2.5 text-left text-sm text-text";
   line.textContent = CLOSED;
-  const at = screenAt(location.href), over = Date.now() + CLOSED_MS, end = endLast = (): void => { clearInterval(timer); line.remove(); }, timer = setInterval(() => { if (Date.now() > over || screenAt(location.href) !== at) end(); }, 250);
+  const at = screenAt(location.href), over = Date.now() + CLOSED_MS, root = document.getElementById("root") ?? document.body;
+  let gone = false, watch: MutationObserver | undefined;
+  const end = endLast = (): void => { gone = true; watch?.disconnect(); clearInterval(timer); line.remove(); };
+  const timer = setInterval(() => { if (Date.now() > over || screenAt(location.href) !== at) end(); }, 250);
   line.addEventListener("click", end);
-  document.body.append(line);
+  // inside #root before Note so a note lies over this passive hint (both on main and with #8196's z-order); wait for React's first commit so createRoot does not clear it
+  if (root === document.body || root.firstElementChild) root.prepend(line);
+  else {
+    watch = new MutationObserver(() => { if (!gone && root.firstElementChild) { watch?.disconnect(); root.prepend(line); } });
+    watch.observe(root, { childList: true });
+  }
   say(CLOSED);
 }
 
