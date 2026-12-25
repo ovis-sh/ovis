@@ -5607,6 +5607,22 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(box.getByText("There are more."));
   } },
 
+  "a folder that an agent named without the ones above it opens where it is, and of several somebody chooses": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    for (const path of ["src/orders/refund.ts", "web/shots/first.svg", "api/shots/second.svg"]) pc.files.set(`/home/me/shop/${path}`, "");
+    pc.writes("pay", "All of it lies in `orders/`, the pictures in `shots/`.");
+    const chat = page.getByRole("log"), box = page.locator(".box");
+    await open("/next/pane/pay/chat");
+    await tap(chat.getByRole("link", { name: "orders/" }));
+    await see(box.getByRole("link", { name: "refund.ts" }));
+    ok(decodeURIComponent(page.url()).includes("/file//home/me/shop/src/orders"));
+    await tap(page.getByRole("link", { name: "Back", exact: true }));
+    await tap(chat.getByRole("link", { name: "shots/" }));
+    await see(box.getByText("Several folders are named shots:"));
+    await tap(box.getByRole("button", { name: "web/shots" }));
+    await see(box.getByRole("link", { name: "first.svg" }));
+  } },
+
   "a file found by its short name is one box however often it is pressed, and no other takes its place while it is away": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const root = "/home/me/shop/notes.md", other = "/home/me/shop/docs/notes.md", deep = "/home/me/shop/src/orders/refund.ts";
