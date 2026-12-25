@@ -54,7 +54,7 @@ export function FolderBox({ pc, pane, ends, folder, takes, reads, again }: BoxPr
     { icon: Link, label: t.copyPath, act: () => void copyTold(folder.path, "path") },
   ]} />}>
     <div className="flex-none px-safe-2 pt-2"><label className="flex h-8 items-center gap-2 rounded-md border border-hair-strong bg-input px-2 text-dim focus-within:border-accent touch:h-11"><Search size={16} className="flex-none" />
-      <input ref={field} type="search" value={view.words} aria-label={t.findFile} placeholder={t.findFile} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} enterKeyHint="go" className="min-w-0 flex-1 bg-transparent text-sm text-text outline-none touch:text-lg"
+      <input ref={field} type="search" value={view.words} aria-label={t.findFile} placeholder={t.findFile} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} enterKeyHint="go" className="min-w-0 flex-1 bg-transparent text-sm text-text outline-none touch:text-field"
         onChange={({ target }) => { entered.current = ""; setNaming(null); change({ words: target.value }); }}
         onKeyDown={(event) => {
           if (composes(event.nativeEvent) || !words) return;
@@ -131,7 +131,7 @@ function NewOne({ pc, pane, ends: { editing }, folder, what, into, onEnd }: BoxP
   return <form className="flex-none px-safe-2 pt-2" onSubmit={(event) => { event.preventDefault(); void store(); }}>
     <div className="flex items-center gap-2 pl-2 text-dim">{what === "file" ? <FilePlus size={16} className="flex-none" /> : <FolderPlus size={16} className="flex-none" />}
       <input autoFocus value={name} readOnly={state === "making"} aria-label={label} placeholder={t.nameOfNew} maxLength={1000} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} enterKeyHint="done"
-        className="h-7 min-w-0 flex-1 rounded-sm border border-line-strong bg-input px-1.5 text-sm text-strong outline-none focus:border-accent touch:h-11 touch:text-lg"
+        className="h-7 min-w-0 flex-1 rounded-sm border border-line-strong bg-input px-1.5 text-sm text-strong outline-none focus:border-accent touch:h-11 touch:text-field"
         onChange={({ target }) => { setName(target.value); setState(null); }} onKeyDown={(event) => { if (event.key === "Escape" && !composes(event.nativeEvent)) { event.stopPropagation(); onEnd(); } }} />
       <button type="button" className={TOOL} aria-label={t.cancel} title={t.cancel} onClick={() => onEnd()}><X size={16} /></button>
     </div>
