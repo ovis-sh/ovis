@@ -7,7 +7,7 @@ import { cardOf } from "./chat/card.tsx";
 import { goWith, MOST, useComments, usePassage, went, withComments } from "./chat/comments.ts";
 import { isPicture } from "./chat/rows.ts";
 import { type Drafts, useLeft } from "./drafts.ts";
-import { cameAlone } from "./go.ts";
+import { cameAlone, go } from "./go.ts";
 import { Kind } from "./kind.tsx";
 import { later } from "./later.ts";
 import { type ModelControl, ModelPill, type Part } from "./model.tsx";
@@ -50,10 +50,17 @@ function fits(path: string, letters: string): boolean {
 }
 /** One row of the menu, and the words it puts into the box. */
 interface Offer { words: string; name: string; about: string; /** Its path, where it is a file. */ file?: string }
-/** The commands that begin with that word, and after them, where it begins the message, those that only contain it. */
+/** The commands that begin with that word, and after them, where it begins the message, those that contain it, whose description has a word that begins so, or that have its letters in this order. */
 function matching(commands: readonly Command[], { typed, from }: { typed: string; from: number }): Command[] {
-  const [sign, name] = [typed[0], typed.slice(1).toLowerCase()], at = (command: Command): number => (command.sign ?? "/") === sign ? command.name.toLowerCase().indexOf(name) : -1;
-  return [...commands.filter((command) => at(command) === 0 && (from === 0 || command.inside)), ...from === 0 ? commands.filter((command) => at(command) > 0) : []];
+  const sign = typed[0], name = typed.slice(1).toLowerCase(), few = name.length < 2;
+  const rank = (command: Command): number => {
+    const own = command.name.toLowerCase(), at = (command.sign ?? "/") === sign ? own.indexOf(name) : -2;
+    if (at === 0) return from === 0 || command.inside ? 0 : 4;
+    if (at === -2 || from !== 0) return 4;
+    return at > 0 ? 1 : few ? 4 : command.about.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((word) => word.startsWith(name)) ? 2 : fits(own, name) ? 3 : 4;
+  };
+  const ranks = commands.map((command) => [command, rank(command)] as const);
+  return [0, 1, 2, 3].flatMap((wanted) => ranks.flatMap(([command, rank]) => rank === wanted ? [command] : []));
 }
 
 /** What an agent that was stopped had not begun on. */
@@ -73,7 +80,7 @@ const OVER = "over max-wide:-mt-(--over,0px) max-wide:bg-[linear-gradient(transp
 const GLASS = "max-wide:bg-raised/80 max-wide:backdrop-blur-[20px] max-wide:backdrop-saturate-180 max-wide:contrast-more:bg-raised max-wide:contrast-more:backdrop-filter-none";
 
 /** Where a message is written. What stands in the box belongs to the browser: a script that sets it breaks Korean and Japanese input. */
-export function Composer({ address, pane, front, seen, live, unsaid, drafts, draftKey, model, asked, conversation, send, returned }: { address: string; pane: Pane; front: boolean; /** Its chat is on the screen. */ seen: boolean; /** Its PC is there. */ live: boolean; /** Nobody has said anything in this chat yet. */ unsaid: boolean; drafts: Drafts; draftKey: string; model: ModelControl; asked: Asked | undefined; conversation: () => string | null; send: (text: string, files: readonly File[]) => Promise<void>; /** Takes what a stop gave back. */ returned: (messages: Back) => void }) {
+export function Composer({ address, pane, front, seen, live, unsaid, earlier, drafts, draftKey, model, asked, conversation, send, returned }: { address: string; pane: Pane; front: boolean; /** Its chat is on the screen. */ seen: boolean; /** Its PC is there. */ live: boolean; /** Where the earlier conversations of its folder are listed. */ earlier: string | undefined; /** Nobody has said anything in this chat yet. */ unsaid: boolean; drafts: Drafts; draftKey: string; model: ModelControl; asked: Asked | undefined; conversation: () => string | null; send: (text: string, files: readonly File[]) => Promise<void>; /** Takes what a stop gave back. */ returned: (messages: Back) => void }) {
   const box = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null);
   const given = useSyncExternalStore(drafts.subscribe, drafts.given);
   const draft = useSyncExternalStore(drafts.subscribe, () => drafts.of(draftKey));
@@ -204,6 +211,12 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
       field.value = "";
       write("");
       return model.look(part as Part);
+    }
+    // that list is Ovis's own: the program's opens in the terminal, and no message goes in until it is closed there
+    if (earlier && files.length === 0 && /^\/resume$/i.test(field.value.trim())) {
+      field.value = "";
+      write("");
+      return go(earlier);
     }
     if (withComments(carried, field.value).length > MOST) return setRefused(t.tooMuch(MOST));
     if (beside(field.value, files.length)) return;
