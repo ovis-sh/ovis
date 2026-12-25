@@ -4766,6 +4766,7 @@ export const WAYS: Ways = {
       await field.fill(words);
       await see(page.getByRole("option").nth(seen.length - 1));
       await field.press("Enter");
+      await gone(field);
       for (const [i, said] of seen.entries()) {
         if (i > 0) await page.keyboard.press("ArrowUp");
         await see(bar.getByText(`${i + 1}/${seen.length}`, { exact: true }));
@@ -4841,7 +4842,7 @@ export const WAYS: Ways = {
     ok(await inView(page.getByRole("log").getByText("Line 190.")));
   } },
 
-  "words are found in the whole conversation, and the chat goes there": { async walk({ page, pc, open }) {
+  "words are found in the whole conversation, and the chat goes there, also with an Enter that comes before they are found": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.chats.set("pay", talk(...Array.from({ length: 200 }, (_, i) => ({ type: i === 180 ? "user" as const : "text" as const, text: `Line ${i}. ${i === 12 ? "A retry **was the cause** of it." : "More words of it."}` }))));
     await open();
@@ -4871,6 +4872,13 @@ export const WAYS: Ways = {
     await gone(field);
     await page.keyboard.type("on I go");
     equal(await page.getByRole("combobox").inputValue(), "on I go");
+    for (const line of ["Line 100.", "Line 20."]) {
+      await page.keyboard.press("ControlOrMeta+Shift+KeyF");
+      await field.fill(line);
+      await field.press("Enter");
+      await gone(field);
+      await until(() => inView(page.getByRole("log").getByText(line)));
+    }
   } },
 
   "what was found far up is there at once, and what is left out in between comes from both sides": { async walk({ page, pc, open }) {
