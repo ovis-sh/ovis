@@ -2482,6 +2482,20 @@ export const WAYS: Ways = {
     await stop.tap();
     await until(() => pc.typed.length > 1);
     deepEqual(pc.typed, ["pay gets continue", "pay stops"]);
+    // sending with Enter after an earlier tap on Send does not hold back the next Stop
+    pc.typed.length = 0;
+    pc.change("pay", { status: "idle" });
+    await box(page).fill("첫째");
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    await until(() => pc.typed.length === 1);
+    await box(page).fill("둘째");
+    await box(page).press("Control+Enter");
+    await until(() => pc.typed.length === 2);
+    pc.change("pay", { status: "working" });
+    await see(stop);
+    await stop.tap();
+    await until(() => pc.typed.length === 3);
+    deepEqual(pc.typed, ["pay gets 첫째", "pay gets 둘째", "pay stops"]);
   } },
 
   "a file is found behind @ by a few letters, anywhere in a message": { async walk({ page, pc, open }) {
