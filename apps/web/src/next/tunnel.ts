@@ -95,7 +95,9 @@ class Tunnel implements OtherPcTransport {
     const headers = new Headers(init?.headers);
     // what somebody asked for is not done much later
     if (init && !looks(init)) headers.set("x-ovis-way-asked", String(Date.now()));
-    const answer = await fetch(this.state.door + target, { ...init, headers }), down = answer.headers.get("x-ovis-way-down");
+    // the news waits at this door for the line, and no longer than this way is the one it comes by
+    const signal = isEventStream(init) ? AbortSignal.any([this.#gone.signal, ...init?.signal ? [init.signal] : []]) : init?.signal;
+    const answer = await fetch(this.state.door + target, { ...init, headers, ...signal && { signal } }), down = answer.headers.get("x-ovis-way-down");
     if (down === "unsent") throw new CarrierDownError();
     if (down !== null) throw new TypeError("The line broke before the PC had answered");
     return answer;

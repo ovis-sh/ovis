@@ -2,7 +2,6 @@ import Capacitor
 import Foundation
 import OvisHomeCore
 import OvisWay
-import WebKit
 
 /// The way to a PC from any network for the app's own page (apps/web/src/next/tunnel.ts), in a build that has it. What a
 /// PC has is asked through a door on 127.0.0.1 that `open` names, not through here. BridgeGate lets only the shell's
@@ -15,14 +14,13 @@ public class OvisWayPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise)
     }
 
-    private static let door = try? NSRegularExpression(pattern: #"http://127\.0\.0\.1:(\d+)/"#)
     private let tunnels = Tunnels.shared
     private var pageObserver: NSObjectProtocol?
     private var last: Task<Void, Never>?
 
     public override func load() {
-        tunnels?.hears { [weak self] pc, state in
-            self?.tell({ if let port = Self.port(state) { await OvisSsh.letIn(door: port, to: pc, for: "page", $0) } }) { self?.notifyListeners("changed", data: ["pc": pc, "state": state]) }
+        tunnels?.hears { [weak self] pc, state, doors in
+            self?.tell(doors) { self?.notifyListeners("changed", data: ["pc": pc, "state": state]) }
         }
         // whatever the page before it held open, in the web view before this one or in this
         tunnels?.left()
@@ -33,23 +31,17 @@ public class OvisWayPlugin: CAPPlugin, CAPBridgedPlugin {
         if let pageObserver { NotificationCenter.default.removeObserver(pageObserver) }
     }
 
-    /// Tells the page once `doors` has let it ask where it may from now on, one after the other. Not a page that came
-    /// instead: it may be a PC's own.
-    private func tell(_ doors: @escaping @MainActor (WKWebView?) async -> Void, _ how: @escaping () -> Void) {
+    /// Lets the page ask at the doors there are now, then tells it, one after the other. Not a page that came instead: it
+    /// may be a PC's own.
+    private func tell(_ doors: Set<Int>, _ how: @escaping () -> Void) {
         DispatchQueue.main.async {
             let before = self.last
             self.last = Task { @MainActor in
                 await before?.value
-                await doors(self.webView)
+                await OvisSsh.letIn(doors, self.webView)
                 if Home.sameOrigin(self.webView?.url, PCStore.shellOrigin) { how() }
             }
         }
-    }
-
-    /// Where the door is that `said` names: the state of a line, or the address of a file.
-    private static func port(_ said: String?) -> Int? {
-        guard let said, let found = door?.firstMatch(in: said, range: NSRange(said.startIndex..., in: said)), let port = Range(found.range(at: 1), in: said) else { return nil }
-        return Int(said[port])
     }
 
     private func ask(_ call: CAPPluginCall, more: String = "") {
@@ -57,16 +49,12 @@ public class OvisWayPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("This build has no page of its own")
             return
         }
-        let pc = call.getString("pc") ?? "", method: String = call.methodName
-        tunnels.ask(method, pc: pc, more: more, origin: "\(scheme)://\(host)") { [weak self] answer in
-            switch answer {
-            case let .success(said):
-                self?.tell({ webView in
-                    if let port = Self.port(said) { await OvisSsh.letIn(door: port, to: pc, for: method == "file" ? "files" : "page", webView) }
-                    if method == "drop" { await OvisSsh.shut({ $0 == pc }, webView) }
-                    if method == "only", let left = try? JSONDecoder().decode([String].self, from: Data(more.utf8)) { await OvisSsh.shut({ !left.contains($0) }, webView) }
-                }) { call.resolve(["is": said.map { $0 as Any } ?? NSNull()]) }
-            case let .failure(error): call.reject(error.localizedDescription)
+        tunnels.ask(call.methodName, pc: call.getString("pc") ?? "", more: more, origin: "\(scheme)://\(host)") { [weak self] said, doors in
+            self?.tell(doors) {
+                switch said {
+                case let .success(said): call.resolve(["is": said.map { $0 as Any } ?? NSNull()])
+                case let .failure(error): call.reject(error.localizedDescription)
+                }
             }
         }
     }

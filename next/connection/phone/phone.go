@@ -14,6 +14,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -130,6 +132,23 @@ func (p *Ways) Only(pcs string) error {
 		return nil
 	}
 	return p.saveLocked()
+}
+
+// Doors is where this app listens for its pages now: the ports, with commas between. An iPhone's pages may ask at no other.
+func (p *Ways) Doors() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var all []string
+	for _, one := range p.lines {
+		for _, d := range []*door{one.door, one.files} {
+			d.mu.Lock()
+			if d.in != nil && d.port != 0 {
+				all = append(all, strconv.Itoa(d.port))
+			}
+			d.mu.Unlock()
+		}
+	}
+	return strings.Join(all, ",")
 }
 
 // Awake says that the app came to the screen or left it.

@@ -1506,7 +1506,7 @@ class HerdrBridgeViewController: CAPBridgeViewController {
                 }
             }
             guard openingID == attempt else { return }
-            loopbackRules = rules
+            loopbackRules = OvisSsh.latest ?? rules
             window.rootViewController = HerdrBridgeViewController()
         }
     }

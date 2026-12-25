@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, jest, mock } from "bun:test";
 import type { OtherPcCandidate, OtherPcTransport } from "../lib/relay/otherPcs.ts";
+import { asEventStream } from "../lib/relay/relayStreams.ts";
 import { CarrierDownError } from "../lib/transport.ts";
 import { onlyTunnels, type Opens, withTunnel } from "./tunnel.ts";
 
@@ -8,7 +9,7 @@ const UP = { phase: "connected", path: "lan", ms: 4 };
 const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 /** The phone's own end, as the app has it: `state` is what it says of the line, or null where it does not know the PC. */
-let calls: string[], state: object | null, hears: (event: { pc: string; state: string }) => void, door: ReturnType<typeof Bun.serve>, answer: (request: Request) => Response;
+let calls: string[], state: object | null, hears: (event: { pc: string; state: string }) => void, door: ReturnType<typeof Bun.serve>, answer: (request: Request) => Response | Promise<Response>;
 const told = (next: object): void => { state = next; hears({ pc: ID, state: says() }); };
 const says = (): string => JSON.stringify({ door: `http://127.0.0.1:${door.port}/secret`, ...state });
 /** So many it has dropped. */
@@ -216,6 +217,18 @@ it("tells what never left from what may have arrived", async () => {
   // the PC's own word
   answer = () => new Response("no", { status: 502 });
   expect((await pc.fetch("/v1/panes/p1/answer", post)).status).toBe(502);
+});
+
+it("keeps the news waiting at its door no longer than the PC is reached by it", async () => {
+  state = UP;
+  const pc = await open(before().opens), asked = mock(), line = Promise.withResolvers<void>();
+  answer = async () => { asked(); await line.promise; return new Response("a"); };
+  const news = pc.fetch("/v1/events", asEventStream({})).catch((error: unknown) => error), photo = pc.fetch("/v1/files?path=a");
+  await until(() => asked.mock.calls.length === 2);
+  pc.close();
+  expect(await news).toBeInstanceOf(Error);
+  line.resolve();
+  expect(await (await photo).text()).toBe("a");
 });
 
 it("opens it as before where the tunnel has a problem, at once, and lets go of the tunnel with the PC", async () => {

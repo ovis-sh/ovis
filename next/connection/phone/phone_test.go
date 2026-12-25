@@ -301,6 +301,9 @@ func TestAnotherProgramAtTheDoorIsToldNothing(t *testing.T) {
 	if now == at || now[len(now)-26:] == at[len(at)-26:] {
 		t.Errorf("still %s", now)
 	}
+	if moved, _ := url.Parse(now); p.Doors() != moved.Port() {
+		t.Errorf("pages may ask at %s, and the door is at %s", p.Doors(), moved.Port())
+	}
 	gets(t, now+"/b", "/b")
 	for len(heard) > 0 {
 		if said := <-heard; said != "" {
@@ -655,7 +658,11 @@ func TestWhatIsKept(t *testing.T) {
 		t.Error("a PC that has no such way any more")
 	}
 	p.Keep("other", `["tcx"]`)
-	if p.Drop("other") != nil || p.Drop("nobody") != nil || knows("other") {
+	p.File("other", "/a")
+	if len(strings.Split(p.Doors(), ",")) != 1 || p.Doors() == "" {
+		t.Errorf("one door for the files, and pages may ask at %q", p.Doors())
+	}
+	if p.Drop("other") != nil || p.Doors() != "" || p.Drop("nobody") != nil || knows("other") {
 		t.Error("the key is there still")
 	}
 	fresh, _ := p.Key("other")

@@ -34,7 +34,7 @@ enum OvisSsh {
     /// through; a port another app took stays blocked, and its PC opens nothing.
     @MainActor
     static func loopbackRules() async -> WKContentRuleList? {
-        let ports = await tunnels.listenAll().union(doors.values.flatMap(\.values))
+        let ports = await tunnels.listenAll().union(doors)
         if let rules, rules.ports == ports { return rules.list }
         // WebKit's rule patterns have no alternation: each case is a rule of its own, and a URL always has "/" after its host
         // web schemes only: the app's own pages are capacitor://localhost, which must load
@@ -62,30 +62,22 @@ enum OvisSsh {
         return list
     }
 
-    /// Where the way to a PC from any network listens on this phone (OvisWayPlugin). It asks for a secret in the path and
-    /// passes no cookie on. By PC and by what is asked there, its page's requests or its files: each has a port of its
-    /// own, and may be at another one after the system shut it.
-    private static var doors: [String: [String: Int]] = [:]
+    /// Where the way to PCs from any network listens on this phone (OvisWayPlugin). It asks for a secret in the path and
+    /// passes no cookie on.
+    private static var doors: Set<Int> = []
 
-    /// Lets the pages of `webView` ask at this door too, where it has the rule.
-    @MainActor
-    static func letIn(door port: Int, to pc: String, for what: String, _ webView: WKWebView?) async {
-        guard doors[pc, default: [:]].updateValue(port, forKey: what) != port else { return }
-        await ruleAnew(webView)
-    }
+    /// The rule made last, for a web view that is built now.
+    static var latest: WKContentRuleList? { rules?.list }
 
-    /// The doors to the PCs that are `gone` are shut: whatever listens there from now on is none of this app.
+    /// Lets the pages of `webView` ask at these doors too, and at no others, where it has the rule.
     @MainActor
-    static func shut(_ gone: (String) -> Bool, _ webView: WKWebView?) async {
-        let left = doors.filter { !gone($0.key) }
-        guard left.count < doors.count else { return }
-        doors = left
-        await ruleAnew(webView)
-    }
-
-    @MainActor
-    private static func ruleAnew(_ webView: WKWebView?) async {
-        guard rules != nil, let list = await loopbackRules(), let controller = webView?.configuration.userContentController else { return }
+    static func letIn(_ now: Set<Int>, _ webView: WKWebView?) async {
+        guard now != doors else { return }
+        doors = now
+        guard rules != nil else { return }
+        // where it cannot be made, it is tried again with the next word of a door
+        guard let list = await loopbackRules() else { doors = []; return }
+        guard let controller = webView?.configuration.userContentController else { return }
         controller.removeAllContentRuleLists()
         controller.add(list)
     }

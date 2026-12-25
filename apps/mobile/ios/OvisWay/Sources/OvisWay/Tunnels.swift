@@ -11,7 +11,7 @@ public final class Tunnels: NSObject, PhoneListenerProtocol {
     /// Nil in a build without the core.
     public static let shared: Tunnels? = Tunnels()
 
-    private var hears: ((_ pc: String, _ state: String) -> Void)?
+    private var hears: ((_ pc: String, _ state: String, _ doors: Set<Int>) -> Void)?
     /// Everything that is asked of the core, in the order it was asked.
     private let queue = DispatchQueue(label: "sh.ovis.way")
     private var ways: PhoneWays?
@@ -27,13 +27,19 @@ public final class Tunnels: NSObject, PhoneListenerProtocol {
         network.pathUpdateHandler = { [weak self] in self?.moved($0) }
     }
 
-    /// `method` of the page's plugin for the PC `pc`. `origin`: of the only pages that may ask a PC through this.
-    public func ask(_ method: String, pc: String, more: String, origin: String, then: @escaping (Result<String?, Error>) -> Void) {
-        queue.async { then(Result { try self.answer(method, pc, more, self.core(origin)) }) }
+    /// `method` of the page's plugin for the PC `pc`. `origin`: of the only pages that may ask a PC through this. `doors`:
+    /// the ports of this phone at which the lines listen after that, and no others.
+    public func ask(_ method: String, pc: String, more: String, origin: String, then: @escaping (_ said: Result<String?, Error>, _ doors: Set<Int>) -> Void) {
+        queue.async {
+            let said = Result { try self.answer(method, pc, more, self.core(origin)) }
+            then(said, self.doors())
+        }
     }
 
+    private func doors() -> Set<Int> { Set((ways?.doors() ?? "").split(separator: ",").compactMap { Int($0) }) }
+
     /// `hears` is told of a PC whose line is another one, and how it is now, on a queue of its own: who said so last.
-    public func hears(_ hears: @escaping (_ pc: String, _ state: String) -> Void) {
+    public func hears(_ hears: @escaping (_ pc: String, _ state: String, _ doors: Set<Int>) -> Void) {
         queue.async { self.hears = hears }
     }
 
@@ -72,7 +78,7 @@ public final class Tunnels: NSObject, PhoneListenerProtocol {
     public func changed(_ pc: String?) {
         guard let pc else { return }
         // as it is by then, and one after the other: two changes may come at once
-        queue.async { if let state = self.ways?.state(pc) { self.hears?(pc, state) } }
+        queue.async { if let state = self.ways?.state(pc) { self.hears?(pc, state, self.doors()) } }
     }
 
     /// The phone is in another network. A VPN that comes up is none: what is below it stays the same.
@@ -117,8 +123,8 @@ public final class Tunnels: NSObject, PhoneListenerProtocol {
 /// A build without the core has no such way.
 public final class Tunnels {
     public static let shared: Tunnels? = nil
-    public func hears(_ hears: @escaping (_ pc: String, _ state: String) -> Void) {}
-    public func ask(_ method: String, pc: String, more: String, origin: String, then: @escaping (Result<String?, Error>) -> Void) {}
+    public func hears(_ hears: @escaping (_ pc: String, _ state: String, _ doors: Set<Int>) -> Void) {}
+    public func ask(_ method: String, pc: String, more: String, origin: String, then: @escaping (_ said: Result<String?, Error>, _ doors: Set<Int>) -> Void) {}
     public func left() {}
 }
 #endif
