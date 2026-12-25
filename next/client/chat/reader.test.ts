@@ -18,6 +18,29 @@ it("joins the part that stood apart to the rest only where nothing is left out i
   expect(of(said("a"), said("x"), { before: null as unknown as string, after: null })).toBe("a|x null");
 });
 
+it("keeps what stands before the newest page where the PC tells that anew, but for what was taken back, and says where nothing of it is known to be there", async () => {
+  const fetched = globalThis.fetch, said = (from: number, to: number, more = ""): object[] => Array.from({ length: to - from }, (_, n) => ({ type: "text", id: `${from + n}${more}`, at: 1, text: "Words" }));
+  const answers: object[] = [], tells = (entries: object[], fresh: boolean, before: string | null, program = "one"): void => { answers.push({ from: "record", conversation: "c", fresh, entries, before, after: "end", program, helper: "h" }); };
+  globalThis.fetch = (async () => Response.json(answers.shift())) as unknown as typeof fetch;
+  try {
+    const reader = new ChatReader("", "p", "h"), is = (): unknown => { const { entries, before, program, round } = reader.view()!; return [entries.length, entries.at(-1)!.id, before, program, round]; };
+    tells(said(10, 90), true, "ten");
+    await reader.read();
+    expect(is()).toEqual([80, "89", "ten", "one", 1]);
+    tells([...said(50, 70), ...said(70, 80, "b")], true, "fifty");
+    await reader.read();
+    expect(is()).toEqual([70, "79b", "ten", "one", 1]);
+    // the conversation goes on in another program
+    tells(said(80, 200), false, null, "two");
+    tells(said(160, 200), true, "hundred", "two");
+    await reader.read();
+    expect(is()).toEqual([190, "199", "ten", "two", 1]);
+    tells(said(300, 340), true, "three hundred", "two");
+    await reader.read();
+    expect(is()).toEqual([40, "339", "three hundred", "two", 2]);
+  } finally { globalThis.fetch = fetched; }
+});
+
 it("does not know what is new until it was read again, though what failed without its PC is no trouble any more", async () => {
   const fetched = globalThis.fetch;
   let isThere = false;

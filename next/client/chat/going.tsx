@@ -60,7 +60,7 @@ export function Going({ address, pane, seen, live }: { address: string; pane: Pa
   const listed = settings.artifacts && pages.length > 0;
   return <>
     {tasks.length + plan.length > 0 && <Beside tasks={tasks} plan={plan} pane={pane} seen={seen} tight={listed} talkOf={(task) => `${HOME}${address}/pane/${its}/helper/${encodeURIComponent(task)}`} onOpen={setOpen} />}
-    {listed && <Chip label={more.pages} says={more.pagesOf(pages.length)} look="text-dim hover:bg-hover" seen={seen} inside={(ref) => <Pages ref={ref} pages={pages} />}>
+    {listed && <Chip label={more.pages} says={more.pagesOf(pages.length)} look={`text-dim hover:bg-hover ${tasks.length + plan.length > 0 ? "@max-[17.5rem]:hidden" : ""}`} seen={seen} inside={(ref) => <Pages ref={ref} pages={pages} />}>
       <AppWindow size={14} className="flex-none" /><span><span className="@min-[28rem]:hidden">{pages.length}</span><span className="hidden @min-[28rem]:inline">{more.pagesOf(pages.length)}</span></span></Chip>}
   </>;
 }

@@ -102,7 +102,7 @@ export function Picker({ control, agent, part, button }: PickerProps) {
       if (reason === "escape-key") close(); else look(null);
     }}>
       <Popover.Portal>
-        <Popover.Positioner anchor={button} side="top" align="start" sideOffset={4} collisionPadding={8} className="z-10">
+        <Popover.Positioner anchor={button} side="top" align="end" sideOffset={4} collisionPadding={8} className="z-10">
           <Popover.Popup initialFocus={first} finalFocus={false} aria-label={t.modelAndEffort} className={`flex max-h-(--available-height) max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-lg border border-hair-strong bg-pop text-base text-text shadow-menu outline-none ${efforts.length > 0 ? "w-138" : "w-90"}`}>{inside}</Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>

@@ -63,6 +63,8 @@ export interface Opened {
   /** What its runtime runs as, where that is known: it gives the ids of its panes out again when it is started anew (run.ts). */
   run: string | undefined;
   agent: () => string | null;
+  /** What its agent waits for an answer to, by a name that no other question has; null: nothing, undefined: nobody can say, as the list of its PC is not here. */
+  question: () => string | null | undefined;
   /** Nothing is above what its agent shows (`Pane.whole`). */
   whole: () => boolean;
   link: (target: Link) => void;
@@ -128,7 +130,7 @@ const soon = (): Promise<unknown> => new Promise((done) => setTimeout(done, 1_50
 export const fontsReady = (): Promise<unknown> => Promise.all([Promise.race([fonts(), soon()]), settings.ownFont && Promise.race([chosenFont(), patience ??= soon()])]);
 
 /** What each terminal showed when somebody left it last, by its place: who comes back sees that until the PC has said what it shows now. */
-const left = new Map<string, { run: string | undefined; grid: Grid; whose: "yours" | "theirs" | null; bytes: Uint8Array }>();
+const left = new Map<string, { run: string | undefined; at: number; grid: Grid; whose: "yours" | "theirs" | null; bytes: Uint8Array }>();
 const LEFT_MOST = 20;
 /**
  * Never a question: it may be answered by now, and what is pressed on it would go to the next one. The page hears of one up to a
@@ -192,7 +194,7 @@ export class TerminalBox {
       held: () => this.#shown.latch.held,
       used: () => this.pressed(),
       noKey: () => this.note(t.noKey),
-      typed: (bytes, mouse) => this.#typed(bytes, mouse),
+      typed: (bytes, mouse, whole) => this.#typed(bytes, mouse, whole),
       link: opened.link,
       said: () => this.#said,
       longer: () => this.#long ? this.#long.text : "",
@@ -216,8 +218,8 @@ export class TerminalBox {
     if (settings.wide !== "fit") this.view.fold(this.#shown.wraps);
     this.#room = this.#fits() ?? { columns: 80, rows: 24 };
     // herdr-core has no window of its own
-    const shares = settings.shares && !touch && !opened.keeps;
-    this.line = new TerminalConnection(opened.url, { show: this.#screen, print: (bytes) => this.view.write(bytes), resized: () => this.view.resized() }, this.#room, opened.keeps ? HISTORY_LINES : 0, settings.wide === "fit" && !(shares && !isHere()) ? "always" : "alone");
+    const shares = settings.shares && !touch && !opened.keeps, before = left.get(opened.place);
+    this.line = new TerminalConnection(opened.url, { show: this.#screen, print: (bytes) => this.view.write(bytes), resized: () => this.view.resized() }, this.#room, opened.keeps ? HISTORY_LINES : 0, settings.wide === "fit" && !(shares && !isHere()) ? "always" : "alone", { hasAgent: () => opened.agent() !== null, hides: () => this.view.asks(), question: opened.question }, before?.at);
 
     const behind = (lines: number): void => {
       this.#up = Math.ceil(lines / HERDR_MOUSE_SCROLL_LINES);
@@ -276,7 +278,6 @@ export class TerminalBox {
       twice: settings.tapsPaste ? () => this.pastes() : null,
     });
     else if (shares) this.#shares();
-    const before = left.get(opened.place);
     if (before) void this.#put(before.grid, before.whose, before.bytes);
   }
 
@@ -315,7 +316,7 @@ export class TerminalBox {
     // what it shows while it is away may be over by now, as a question that was answered elsewhere
     const screen = state === "live" && caught ? this.view.screen() : null;
     left.delete(place);
-    if (screen) left.set(place, { run, grid: { columns: screen.columns, rows: screen.rows }, whose: this.#mine ? "yours" : theirs ? "theirs" : null, bytes: screen.bytes });
+    if (screen) left.set(place, { run, at: this.line.fresh, grid: { columns: screen.columns, rows: screen.rows }, whose: this.#mine ? "yours" : theirs ? "theirs" : null, bytes: screen.bytes });
     if (left.size > LEFT_MOST) left.delete(left.keys().next().value!);
   }
 
@@ -484,7 +485,7 @@ export class TerminalBox {
   }
 
   // ── What becomes of it ──
-  #typed(bytes: Uint8Array<ArrayBuffer>, mouse: boolean): void {
+  #typed(bytes: Uint8Array<ArrayBuffer>, mouse: boolean, whole: boolean): void {
     if (this.#closed) return void this.line.type(bytes, false);
     // who types looks at the newest line, and what still glides would leave it
     if (!mouse) { this.#touch?.stop(); this.#finder.drop(); }
@@ -493,7 +494,7 @@ export class TerminalBox {
     if (!mouse || WHEEL.test(said)) this.#forget();
     // where the program hears of each move of the mouse, as herdr 1 does, that takes the mark away: on the way to the button too
     else if (this.#shown.marked) this.#moved ??= setTimeout(() => this.#forget(), MOVED_MS);
-    if (!this.line.type(bytes, this.#shown.question !== null)) return;
+    if (!this.line.type(bytes, this.#shown.question !== null, whole)) return;
     const [, turned, page] = this.opened.keeps ? [] : WHEEL.exec(said) ?? [];
     if (turned || page) this.#up = Math.max(0, this.#up + (turned === "4" || page === "5" ? 1 : -1) * (page ? Math.ceil(this.view.rows / (this.view.oneRow ? 1 : HERDR_MOUSE_SCROLL_LINES)) : 1));
     // who types is taken to the newest line by the runtime too

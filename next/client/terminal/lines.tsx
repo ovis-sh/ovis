@@ -100,10 +100,9 @@ const Send = ({ off }: { off: boolean }) =>
 /**
  * The answer to `question`, which the terminal does not show. It goes to the terminal alone, and nothing here keeps it. It
  * lies over the last lines: a program that asks is not made to draw anew. `send`: null without a connection, as another
- * one may have answered until there is one. `cancel` answers with Ctrl+C, null while that
- * would wait.
+ * one may have answered until there is one. `cancel` answers with Ctrl+C.
  */
-export function HiddenLine({ field, question, send, cancel }: { field: RefObject<HTMLInputElement | null>; question: string; send: ((answer: string) => void) | null; cancel: (() => void) | null }) {
+export function HiddenLine({ field, question, send, cancel }: { field: RefObject<HTMLInputElement | null>; question: string; send: ((answer: string) => void) | null; cancel: () => void }) {
   useEffect(() => {
     const input = field.current!, clear = (): void => { if (document.hidden) input.value = ""; };
     document.addEventListener("visibilitychange", clear);
@@ -125,7 +124,7 @@ export function HiddenLine({ field, question, send, cancel }: { field: RefObject
       <p className="flex items-center gap-2 px-2 pb-1.5 text-sm"><LockKeyhole size={14} className="flex-none text-dim" /><span className="min-w-0 truncate">{question}</span><small className="ml-auto flex-none text-xs text-dim">{t.neverKept}</small></p>
       <div className="flex items-center gap-1">
         <input ref={field} type="password" className={FIELD} aria-label={t.password} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={4096} onKeyDown={(event) => { if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault(); }} />
-        <button type="button" className="min-h-11 flex-none rounded-md px-2.5 text-sm font-medium text-dim active:text-strong disabled:opacity-40" disabled={!send || !cancel || gone} onMouseDown={(event) => event.preventDefault()} onClick={() => { field.current!.value = ""; setGone(true); cancel!(); }}>{t.cancel}</button>
+        <button type="button" className="min-h-11 flex-none rounded-md px-2.5 text-sm font-medium text-dim active:text-strong disabled:opacity-40" disabled={!send || gone} onMouseDown={(event) => event.preventDefault()} onClick={() => { field.current!.value = ""; setGone(true); cancel(); }}>{t.cancel}</button>
         <Send off={!send} />
       </div>
     </form>

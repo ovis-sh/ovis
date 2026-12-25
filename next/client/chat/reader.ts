@@ -33,6 +33,8 @@ export interface ChatView {
   compacts?: boolean | undefined;
   /** What it works on, where it is that of a helper. */
   task?: Task | undefined;
+  /** Another one each time that the PC told a newest page which does not reach back to what stood here. */
+  round?: number | undefined;
 }
 
 /** A part further up, where somebody went to what they had found. What is between it and the rest is not here. */
@@ -46,8 +48,10 @@ export interface Apart {
 
 /** So many entries of so many chats are kept on the device. */
 const KEPT_ENTRIES = 50, KEPT_CHATS = 20;
-/** The chats as this page showed them last, by the key of each, so many entries in all: the device tells what it kept only after an empty frame. */
-const lately = new Map<string, ChatView>(), LATELY_ENTRIES = 5_000;
+/** The chats as this page showed them last, with the names of their entries, by the key of each, so many entries in all: the device tells what it kept only after an empty frame. */
+const lately = new Map<string, { view: ChatView; names: Map<string, string> }>(), LATELY_ENTRIES = 5_000;
+/** How many answers this page saw being written. */
+let parts = 0;
 /** What entries tell since: those kept before are read anew. */
 const FORM = 8;
 /** One question to the PC may hold up the next so long. */
@@ -77,18 +81,18 @@ export class ChatReader {
   #placed: Words | undefined;
   #unsure = false;
   #compacts: boolean | undefined;
-  #parts = 0;
   /** By its id, the name under which an entry was seen while it was written, or work that began with it when less of that was here: on the screen it stays the same one. */
-  readonly names = new Map<string, string>();
+  readonly names: Map<string, string>;
 
   /** `isLeft`: whether somebody left that conversation further up than at its end. */
   constructor(private readonly address: string, private readonly pane: string, private readonly helper?: string, isLeft?: (conversation: string | null) => boolean) {
     this.at = chatAt(address, pane);
     this.#whose = helper === undefined ? {} : { helper };
+    const here = helper === undefined ? lately.get(this.#key) : undefined;
+    this.names = here?.names ?? new Map();
     if (helper !== undefined) return;
-    const here = lately.get(this.#key);
     // all that they had read stands there then, and the PC is asked for what came since. At the end only the newest page counts
-    if (here) this.#show(isLeft?.(here.conversation) ? here : endOf(here));
+    if (here) this.#show(isLeft?.(here.view.conversation) ? here.view : endOf(here.view));
     const before = here ? undefined : kept<{ form?: number; view: ChatView }>(this.#key).then((before) => { if (before && !this.#view) this.#show({ ...before.view, ...before.form !== FORM && { after: null }, entries: entriesIn(before.view.entries) }); }).catch(() => {});
     const ahead = askedAhead(this.at);
     if (!ahead) return;
@@ -164,7 +168,7 @@ export class ChatReader {
     if (!now?.text || !has(view, now) || since(now).some(({ type }) => type === "text" || (this.#unsure && type === "user"))) return undefined;
     if (had && !landed) return had.text === now.text ? had : { ...had, text: now.text };
     // after every answer that was given here
-    return { type: "text", id: `writing ${++this.#parts}`, at: Infinity, text: now.text };
+    return { type: "text", id: `writing ${++parts}`, at: Infinity, text: now.text };
   }
 
   /** Reads what is new. */
@@ -172,14 +176,17 @@ export class ChatReader {
     const which = ++this.#asked;
     return this.#turn(async () => {
       const now = this.#view;
-      let chat = await this.#ask(now?.conversation && now.after !== null ? { conversation: now.conversation, after: now.after } : {});
+      let chat = await this.#ask(now?.conversation && now.after !== null ? { conversation: now.conversation, after: now.after } : {}), since: readonly Entry[] = [];
       // another program goes on with the same conversation: what the last one ran says nothing of it
-      if (!chat.fresh && chat.program !== now?.program) chat = { ...await this.#ask({}), fresh: true };
+      if (!chat.fresh && chat.program !== now?.program) {
+        since = chat.entries;
+        chat = { ...await this.#ask({}), fresh: true };
+      }
       this.#told = which;
       this.#isCut = false;
       // what stood apart may have been left meanwhile
       const here = this.#view;
-      this.#show(chat.fresh || !here ? this.#anew(chat)
+      this.#show(!here ? this.#anew(chat) : chat.fresh ? onto(here, since, this.#anew(chat))
         : { ...here, entries: joined(here.entries, chat.entries), after: chat.after, runs: { ...here.runs, ...chat.runs }, program: chat.program, waits: chat.waits, queue: chat.queue, now: chat.now, later: chat.later, task: chat.task });
       void this.#keep();
     });
@@ -239,7 +246,7 @@ export class ChatReader {
   #anew({ from, conversation, entries, before, after, runs, program, waits, queue, now, later, task }: Chat): ChatView {
     // a terminal does not always show what the program runs
     const same = program && this.#view?.program === program && this.#view.conversation === conversation ? this.#view.runs : undefined;
-    return { from, conversation, entries, before, after, runs: { ...same, over: undefined, ...runs }, program, waits, queue, now, later, task };
+    return { from, conversation, entries, before, after, runs: { ...same, over: undefined, ...runs }, program, waits, queue, now, later, task, round: (this.#view?.round ?? 0) + 1 };
   }
 
   get #key(): string { return `chat:${this.address}|${this.pane}`; }
@@ -261,10 +268,10 @@ export class ChatReader {
   #show(view: ChatView): void {
     const same = this.#view?.conversation === view.conversation;
     // the ids of another one may be the same
-    if (!same) this.names.clear();
+    if (this.#view && !same) this.names.clear();
     const writing = this.#writing(view, same ? this.#view?.writing : undefined), unsure = this.#unsure, compacts = this.#compacts;
     this.#view = writing === view.writing && unsure === view.unsure && compacts === view.compacts ? view : { ...view, writing, unsure, compacts };
-    if (this.helper === undefined) remember(this.#key, this.#view);
+    if (this.helper === undefined) remember(this.#key, { view: this.#view, names: this.names });
     this.#tell();
   }
 
@@ -288,14 +295,25 @@ export class ChatReader {
 
 /** The end of it, as the device keeps it. Cut short, it does not tell what came before: without `after` the next visit reads the newest page. */
 const endOf = (view: ChatView): ChatView =>
-  ({ ...view, entries: view.entries.slice(-KEPT_ENTRIES), ...view.entries.length > KEPT_ENTRIES && { before: null, after: null }, writing: undefined, unsure: undefined, apart: undefined, compacts: undefined });
+  ({ ...view, entries: view.entries.slice(-KEPT_ENTRIES), ...view.entries.length > KEPT_ENTRIES && { before: null, after: null }, writing: undefined, unsure: undefined, apart: undefined, compacts: undefined, round: undefined });
 
-/** Remembers it as the one that was seen last, and forgets those from longest ago. */
-function remember(key: string, view: ChatView): void {
+/** Remembers it as the one that was seen last, and forgets those that there is no room for, first those from longest ago. */
+function remember(key: string, one: { view: ChatView; names: Map<string, string> }): void {
   lately.delete(key);
-  lately.set(key, view);
+  lately.set(key, one);
   let room = LATELY_ENTRIES;
-  for (const [key, { entries, apart }] of [...lately].reverse()) if ((room -= entries.length + (apart?.entries.length ?? 0)) < 0) lately.delete(key);
+  for (const [key, { view: { entries, apart } }] of [...lately].reverse()) {
+    const many = entries.length + (apart?.entries.length ?? 0);
+    if (many > room) lately.delete(key); else room -= many;
+  }
+}
+
+/** The newest page, told anew, and what stood here from before it, for whoever reads that: only what was taken back is gone. `since`: what the PC told of what came meanwhile. */
+function onto(here: ChatView, since: readonly Entry[], page: ChatView): ChatView {
+  const first = page.entries.find(({ type }) => type !== "note")?.id, had = joined(here.entries, since);
+  // cut short on the device, it does not tell what came before
+  const at = page.conversation === here.conversation && here.after !== null ? had.findIndex(({ id }) => id === first) : -1;
+  return at < 0 ? page : { ...page, entries: without(had.slice(0, at), page.entries), before: here.before, apart: here.apart, round: here.round };
 }
 
 /** Whether these words have their place in it. */
