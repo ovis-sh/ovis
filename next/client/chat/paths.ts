@@ -1,6 +1,12 @@
 import { ENDS, NAMES } from "../kind-names.ts";
 
-const LETTER = "\\p{L}\\p{N}\\p{M}_", ROOT = "(?:~\\/|[A-Za-z]:\\/|\\.{1,2}\\/|\\/)", END = "\\.[A-Za-z\\d]{1,8}", LINE = "(?::\\d+(?:[:-]\\d+)?|#L\\d+(?:-L?\\d+)?)?";
+/**
+ * The letters, numbers and marks that ASCII does not have all stand as this one in what these patterns look at. Each of them
+ * would have all of Unicode in it many times over, and to make them ready took a phone with Chrome a quarter of a second,
+ * while a chat was opened or somebody scrolled.
+ */
+const OTHER = "ª", plain = (text: string): string => text.replace(/[\u0080-\uffff]+/g, (some) => some.replace(/[\p{L}\p{N}\p{M}]+/gu, ({ length }) => OTHER.repeat(length)));
+const LETTER = `A-Za-z\\d${OTHER}_`, ROOT = "(?:~\\/|[A-Za-z]:\\/|\\.{1,2}\\/|\\/)", END = "\\.[A-Za-z\\d]{1,8}", LINE = "(?::\\d+(?:[:-]\\d+)?|#L\\d+(?:-L?\\d+)?)?";
 const ROOTED = new RegExp(`^${ROOT}`);
 /** What the address of a page has in this place stands in a name between signs, `[locale]` or `$id`, and a folder that no address tells in `(auth)`. */
 const FILLED = `(?:\\[{1,2}[${LETTER}.=-]+\\]{1,2}|\\$(?=[${LETTER}]))`, UNTOLD = `\\([${LETTER}.-]+\\)`;
@@ -14,10 +20,10 @@ const COMMON = "index|main|mod|lib|page|layout|route|package(?:-lock)?|[jt]sconf
  * It begins where a run of its letters does: from each of them a line of `+` would be tried anew. And not behind what a
  * program or a pattern has filled in, `${DIR}/a.ts`: the rest alone is another file.
  */
-const BARE = new RegExp(`(?:^|[^${LETTER}/.@~+$)\\[\\]}*%\\\\?-]|\\[(?!\\[)|\\+(?=~))((?:(?:(?![$+-])${ROOT}?(?:${PART}\\/)+|~\\/|[A-Za-z]:\\/|@)${NAME}|(?:[${LETTER}][${LETTER}.+-]*(?:${PLAIN})|(?:${COMMON})${END})(?!\\.?\\w))${LINE})(?![\\w/])`, "gu");
+const BARE = new RegExp(`(?:^|[^${LETTER}/.@~+$)\\[\\]}*%\\\\?-]|\\[(?!\\[)|\\+(?=~))((?:(?:(?![$+-])${ROOT}?(?:${PART}\\/)+|~\\/|[A-Za-z]:\\/|@)${NAME}|(?:[${LETTER}][${LETTER}.+-]*(?:${PLAIN})|(?:${COMMON})${END})(?!\\.?\\w))${LINE})(?![\\w/])`, "g");
 // in code its end is known, so it may have blanks: behind its first folder, or `run a.ts` would be one
 const WORDS = `${PART}(?: ${PART})*`, LAST = `(?:${FIRST}${SIGNS}(?: ${SOME}${SIGNS})*${END}|${NAMES})`, ALONE = `(?:(?=[${LETTER}+-])|\\[{1,2}[${LETTER}.-]+\\]{1,2}(?=\\.))[${LETTER}@.+-]*${END}|${NAMES}`;
-const CODE = new RegExp(`^(?!\\$)(?:${ROOT}(?:${WORDS}\\/)*${LAST}|${PART}\\/(?:${WORDS}\\/)*${LAST}|${ALONE})${LINE}$`, "u"), WINDOWS = new RegExp(`^(?:[a-z]:|\\.{1,2}|${PART})\\\\(?:${PART}[\\\\/])*${NAME}${LINE}$`, "iu");
+const CODE = new RegExp(`^(?!\\$)(?:${ROOT}(?:${WORDS}\\/)*${LAST}|${PART}\\/(?:${WORDS}\\/)*${LAST}|${ALONE})${LINE}$`), WINDOWS = new RegExp(`^(?:[a-z]:|\\.{1,2}|${PART})\\\\(?:${PART}[\\\\/])*${NAME}${LINE}$`, "i");
 /** Longer than any path: it would only take time. */
 const LONG = 4_096;
 /** The line in a file, at the end of its path. */
@@ -76,8 +82,8 @@ export function pathsIn(text: string, goesOn = false): (string | { path: string 
   const parts: (string | { path: string })[] = [];
   let start = 0, from = 0;
   for (const run of runs(text)) {
-    for (const { index, 0: all, 1: path = "" } of run.matchAll(BARE)) {
-      const at = start + index + all.length - path.length;
+    if (/[./@]/.test(run)) for (const { index, 0: all, 1: found = "" } of plain(run).matchAll(BARE)) {
+      const at = start + index + all.length - found.length, path = text.slice(at, at + found.length);
       if ((goesOn && at === 0) || isRest(text, at) || (text[at - 1] === ":" && /^\d+\//.test(path))) continue;
       if (!hasWord(path) || isElse(path) || !(ROOTED.test(path) || isSure(path) || DEEP.test(path))) continue;
       if (at > from) parts.push(text.slice(from, at));
@@ -91,8 +97,8 @@ export function pathsIn(text: string, goesOn = false): (string | { path: string 
 }
 
 /** Whether a piece of code is a folder: `next/client/`, `~/shots/`. One that begins with a slash may as well be the address of a page, and `s/a/b/` puts one word in the place of another. */
-export const isFolder = (code: string): boolean => code.length < LONG && FOLDER.test(code) && hasWord(code) && !PAGE.test(code) && !/^(?:[smy]\/[^/]*\/|api\/v\d)/.test(code);
-const FOLDER = new RegExp(`^(?!\\$)(?:~\\/|(?:\\.{1,2}\\/)+)?(?:${PART}\\/)+$`, "u");
+export const isFolder = (code: string): boolean => code.length < LONG && FOLDER.test(plain(code)) && hasWord(code) && !PAGE.test(code) && !/^(?:[smy]\/[^/]*\/|api\/v\d)/.test(code);
+const FOLDER = new RegExp(`^(?!\\$)(?:~\\/|(?:\\.{1,2}\\/)+)?(?:${PART}\\/)+$`);
 
 /** The last parts of a path, the very last first and without the line in it: what so many do not tell apart, more would not either. */
 const partsOf = (path: string): string[] => path.replace(AT, "").replace(/^(?:\.[\\/])+/, "").split(/[\\/]+/).filter(Boolean).reverse();
@@ -135,4 +141,8 @@ export function nameFrom(path: string, shared: string): number {
 }
 
 /** Whether a piece of code is one file and nothing else: `README.md`, `src/a.ts:12`, `~/My Docs/a.md`. */
-export const isPath = (code: string): boolean => code.length < LONG && (WINDOWS.test(code) || CODE.test(code)) && hasWord(code) && !COMMAND.test(code) && !isElse(code) && (/[\\/]/.test(code) || isSure(code)) && code.split(" ").filter((word) => CODE.test(word)).length < 2;
+export function isPath(code: string): boolean {
+  if (code.length >= LONG) return false;
+  const signs = plain(code);
+  return (WINDOWS.test(signs) || CODE.test(signs)) && hasWord(code) && !COMMAND.test(code) && !isElse(code) && (/[\\/]/.test(code) || isSure(code)) && signs.split(" ").filter((word) => CODE.test(word)).length < 2;
+}

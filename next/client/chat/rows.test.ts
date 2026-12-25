@@ -2,7 +2,7 @@ import { expect, it } from "bun:test";
 import type { Entry } from "../../protocol/v1.ts";
 import type { Sent } from "../outbox.ts";
 import type { ChatView } from "./reader.ts";
-import { aboveOf, begunAt, found, hasEnded, isAbove, isMissing, MANY, rowsOf, shown, spent } from "./rows.ts";
+import { aboveOf, begunAt, found, hasEnded, isAbove, isMissing, kindOf, MANY, rowsOf, shown, spent } from "./rows.ts";
 
 const entry = (id: string, at: number, more: object): Entry => ({ id, at, files: [], name: "Bash", summary: "", ok: true, detail: true, text: id, ...more }) as unknown as Entry;
 
@@ -223,4 +223,8 @@ it("lets a message that went wrong stay at the end, where it is seen, until some
   const other = { ...no, request: "too" }, after = [...next, say("last", 50_000)];
   expect(ids(after, [no, other, yes("next", 19_000), yes("last", 49_000)])).toEqual(["go", "t1", "done", "no", "too", "next", "answer", "last"]);
   expect(ids(after.slice(5), [no, yes("next", 19_000), yes("last", 49_000)])).toEqual(["answer", "last", "no"]);
+});
+
+it("knows by its own name what sort of work a tool does", () => {
+  expect(["mcp__shell-tools__read_file", "mcp__files__run_command", "write_stdin", "wait", "write_file", "TodoWrite"].map(kindOf)).toEqual(["read", "command", "command", "command", "edit", "other"]);
 });
