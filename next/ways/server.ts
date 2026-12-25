@@ -99,6 +99,9 @@ export class ScriptedPc {
   off = false;
   /** The files of its page that it has no more, as after an update. */
   lacks: RegExp | null = null;
+  /** The fonts somebody put on it for its devices, each by its family, and what was asked of them. */
+  readonly fonts = new Map<string, Blob>();
+  readonly fontsAsked: string[] = [];
   /** Those that were asked for, and those that come late, as also what changes the layout and the changed files can: `hold` says until when. */
   readonly parts: string[] = [];
   readonly #late: [file: RegExp, until: Promise<void>][] = [];
@@ -153,6 +156,8 @@ export class ScriptedPc {
   refusedAlert: string | null = null;
   /** It cannot say whether that is so now. */
   alertsFail = false;
+  /** So many times more it does not hear that somebody is there. */
+  hereFails = 0;
 
   /** What the sign-in that somebody follows shows now, and all that was asked of it. */
   signIn = { url: null as string | null, user_code: null as string | null, wants_code: false, ended: false, succeeded: undefined as boolean | undefined, account: null as string | null };
@@ -272,6 +277,7 @@ export class ScriptedPc {
     }
     // as the host: such a device reads the chats, and says for itself that somebody is here and where its alerts go
     if (this.watch && !/^\/v1\/(?:panes\/[^/]+\/chat|here$|alerts$|notices$)/.test(path)) { this.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
+    if (path === "/v1/here" && request.method === "POST" && this.hereFails > 0) { this.hereFails -= 1; return new Response(null, { status: 503 }); }
     if (path === "/v1/notices") return Response.json(this.notices satisfies Notices);
     if (path === "/v1/alerts") return this.alertsFail ? new Response(null, { status: 503 }) : request.method === "GET" ? Response.json({ key: "", ...this.refusedAlert !== null && query.get("endpoint") === this.refusedAlert && { refused: true } } satisfies AlertKey) : new Response(null, { status: 204 });
     if (path === "/v1/pin") {
@@ -611,6 +617,13 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       if (updated) { pcs().get(updated)!.updates += asked ? 1 : 0; return new Response(null, { status: asked ? 202 : 403 }); }
       const [, kept] = /^\/api\/machines\/([^/]+)$/.exec(pathname) ?? [];
       if (kept && asked) { pcs().get("")!.keeps.push([kept, request.method, await request.json().catch(() => null)]); return Response.json({ ok: true }); }
+      if (pathname.startsWith("/api/fonts")) {
+        const { fonts, fontsAsked } = pcs().get("")!, family = decodeURIComponent(pathname.slice("/api/fonts/".length)).replace(/\.woff2$/, "");
+        fontsAsked.push(family);
+        await pcs().get("")!.part(pathname);
+        if (family === "") return Response.json({ fonts: [...fonts].map(([family, { size }]) => ({ file: `${family}.woff2`, family, weight: 400, style: "normal", bytes: size, version: String(size) })) });
+        return fonts.has(family) ? new Response(fonts.get(family)) : new Response(null, { status: 404 });
+      }
       if (pathname.startsWith("/api/usage/login")) return await pcs().get("")!.login(request, pathname.slice("/api/usage/login".length));
       const file = Bun.file(join(dist, normalize(pathname)));
       if (pathname.startsWith("/next/assets/")) {

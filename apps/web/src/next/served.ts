@@ -38,7 +38,8 @@ const bring = async (): Promise<NonNullable<typeof far>> => {
  * In a phone app, and on an iPhone as an app from the home screen, a link saves no file, or leads out of the page with no way back.
  * Asked for here as `inNativeApp` does: all else of ../lib/nativeApp.ts would come before the first picture with it.
  */
-const inApp = (globalThis as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.() === true, linksSave = !inApp && (navigator as { standalone?: boolean }).standalone !== true;
+const inApp = (globalThis as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.() === true, onHome = (navigator as { standalone?: boolean }).standalone === true, linksSave = !inApp && !onHome;
+if (onHome) import("./safari.ts").then(({ linksToSafari }) => { linksToSafari(); }).catch(failed);
 if (inApp) import("./app.ts").then(({ useAppsClipboard }) => { useAppsClipboard(); }).catch(failed);
 
 const isItself = (url: string): boolean => ITSELF.test(url);

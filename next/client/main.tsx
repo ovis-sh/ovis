@@ -307,6 +307,9 @@ const first = learned.then(() => {
 start().catch(async (error: unknown) => { console.error(error); await learned; root.render(<Broke as="page" error={error} />); });
 // they come beside a chat. Until they are here, or without a connection, the browser draws them with the device's own
 void (opened ? learned : first).then(letters).catch(() => {});
+// a font somebody chose may be on the PC alone; until it is here the words are drawn as on a device without it
+const { uiFont, chatFont } = settings;
+if (uiFont || chatFont) void first.then(() => import("./pc-fonts.ts")).then(({ fontsOfPc }) => fontsOfPc([uiFont, chatFont].filter(Boolean).join())).catch(() => {});
 // these come one after the other, for whoever opens something meanwhile needs the line too, and at the first visit once what is read has come
 void first.then(async () => {
   await withOld().catch(() => {});
