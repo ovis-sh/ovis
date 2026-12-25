@@ -3,9 +3,9 @@ import type { Changes, Pane } from "../../protocol/v1.ts";
 import type { PcView } from "../pc.ts";
 import { changesOf } from "./first.ts";
 
-/** What changed in the pane's repository, looked at anew when a turn ends and now and then during one. Null until it is known. */
+/** What changed in the pane's repository, looked at anew when a turn ends and now and then during one. Null until it is known. Panes in one folder have the same, so that what is known stays in sight on the way from one to the other. */
 export function useChanges(pc: PcView | undefined, pane: Pane | undefined, branch: boolean): Changes | { why: string } | null {
-  const of = `${pc?.address}|${pane?.id}|${pane?.folder}|${branch}`, [found, setFound] = useState<{ of: string; changes: Changes | { why: string } } | null>(null);
+  const of = `${pc?.address}|${pane?.folder}|${branch}`, [found, setFound] = useState<{ of: string; changes: Changes | { why: string } } | null>(null);
   useEffect(() => {
     if (!pc || !pane) return;
     let closed = false, asked: AbortController, timer: ReturnType<typeof setTimeout>;
@@ -21,6 +21,6 @@ export function useChanges(pc: PcView | undefined, pane: Pane | undefined, branc
     const later = (): void => { clearTimeout(timer); if (pane.status === "working") timer = setTimeout(() => { if (document.hidden) later(); else void look(); }, 15_000); };
     void look();
     return () => { closed = true; asked.abort(); clearTimeout(timer); };
-  }, [of, pane?.status, pc?.connection === "live"]);
+  }, [of, pane?.id, pane?.status, pc?.connection === "live"]);
   return found?.of === of ? found.changes : null;
 }
