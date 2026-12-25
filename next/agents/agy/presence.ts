@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Running } from "../agent.ts";
 
@@ -14,36 +14,17 @@ function presenceDir(home: string): string {
   try { return join(realpathSync(home), "presence"); } catch { return resolve(home, "presence"); }
 }
 
-const linuxCache = new Map<number, { fd: string; path: string; fds: number }>();
-
-function linuxLocks(pid: number, want: string, fresh = false): string[] | null {
-  const kept = linuxCache.get(pid);
-  if (!fresh && kept && dirname(kept.path) === want) {
-    try {
-      if (statSync(`/proc/${pid}/fd`).size === kept.fds && readlinkSync(`/proc/${pid}/fd/${kept.fd}`) === kept.path) return [kept.path];
-    } catch { /* moved or exited */ }
-    linuxCache.delete(pid);
-  }
-  let names: string[], fds: number;
-  try { fds = statSync(`/proc/${pid}/fd`).size; names = readdirSync(`/proc/${pid}/fd`); } catch { linuxCache.delete(pid); return null; }
-  const unique = new Map<string, string>();
+/** Asked anew each time, in about a third of a millisecond: a lock may be opened as another file is closed, which no count tells. */
+function linuxLocks(pid: number, want: string): string[] | null {
+  let names: string[];
+  try { names = readdirSync(`/proc/${pid}/fd`); } catch { return null; }
+  const locks = new Set<string>();
   for (const fd of names) {
     let path: string;
     try { path = readlinkSync(`/proc/${pid}/fd/${fd}`); } catch { continue; }
-    if (dirname(path) === want && LOCK.test(basename(path))) unique.set(path, fd);
+    if (dirname(path) === want && LOCK.test(basename(path))) locks.add(path);
   }
-  if (unique.size === 1) {
-    const [path, fd] = unique.entries().next().value!;
-    try {
-      if (statSync(`/proc/${pid}/fd`).size === fds) {
-        if (linuxCache.size > 256) linuxCache.clear();
-        linuxCache.set(pid, { fd, path, fds });
-      }
-    } catch { /* exited */ }
-  } else {
-    linuxCache.delete(pid);
-  }
-  return [...unique.keys()];
+  return [...locks];
 }
 
 async function lsofNames(pid: number): Promise<string[] | null> {
@@ -84,7 +65,7 @@ export async function ownedLock({ processes, past }: Pick<Running, "processes" |
   const want = presenceDir(home), locks = new Set<string>();
   for (const { pid, argv } of processes) {
     if (!Number.isSafeInteger(pid) || pid <= 1 || !isAgyProcess(pid, argv)) continue;
-    const found = process.platform === "linux" ? linuxLocks(pid, want, fresh) : await darwinLocks(pid, fresh);
+    const found = process.platform === "linux" ? linuxLocks(pid, want) : await darwinLocks(pid, fresh);
     if (!found) continue;
     for (const lock of found) if (dirname(lock) === want) locks.add(lock);
   }
@@ -93,4 +74,4 @@ export async function ownedLock({ processes, past }: Pick<Running, "processes" |
   return { session, root: home, path, exists: existsSync(path) };
 }
 
-export function forgetPresenceCache(): void { linuxCache.clear(); darwinCache.clear(); darwinPending.clear(); }
+export function forgetPresenceCache(): void { darwinCache.clear(); darwinPending.clear(); }

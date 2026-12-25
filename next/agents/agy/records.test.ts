@@ -1,6 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterAll, expect, it, spyOn } from "bun:test";
-import * as fs from "node:fs";
+import { afterAll, expect, it } from "bun:test";
 import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -165,7 +164,7 @@ function makeConversation(root: string, n: number, lines?: Json[]) {
   return { id, lock, path };
 }
 
-it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("names the pane's own record from its open lock, follows switches, caches the fd, and leaves out non-agy processes, foreign homes, two locks, helpers and side questions", async () => {
+it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("names the pane's own record from its open lock, follows switches, and leaves out non-agy processes, foreign homes, two locks, helpers and side questions", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "agy-own-")));
   const foreignRoot = realpathSync(mkdtempSync(join(tmpdir(), "agy-foreign-")));
   const before = process.env["ANTIGRAVITY_APP_DATA_DIR"];
@@ -186,53 +185,41 @@ it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("names 
   const holder = await spawnHolder();
   const other = await spawnHolder();
   const running = (processes = [{ pid: holder.pid, argv: ["agy"] }]) => ({ folder: "/shop", processes, session: null });
+  // asked anew, as before typing: on macOS an answer is kept for five seconds else
+  const own = (now: ReturnType<typeof running>) => records.own!(now, [], true);
   try {
     // before the first message: no open lock yet -> undefined (falls back to screen); unwritten lock -> ""
-    expect(await records.own!(running(), [])).toBeUndefined();
+    expect(await own(running())).toBeUndefined();
     await holder.switchTo(a.lock);
-    expect(await records.own!(running(), [])).toBe("");
+    expect(await own(running())).toBe("");
     // first message creates transcript -> immediately named
     mkdirSync(dirname(a.path), { recursive: true });
     writeFileSync(a.path, `${JSON.stringify(user("First message"))}\n`);
-    expect(await records.own!(running(), [])).toBe(a.path);
+    expect(await own(running())).toBe(a.path);
 
     // non-agy processes and locks outside homeDir() are ignored
-    expect(await records.own!(running([{ pid: holder.pid, argv: ["bash"] }]), [])).toBeUndefined();
+    expect(await own(running([{ pid: holder.pid, argv: ["bash"] }]))).toBeUndefined();
     await other.switchTo(b.lock);
-    expect(await records.own!(running([{ pid: holder.pid, argv: ["agy"] }, { pid: other.pid, argv: ["bash"] }]), [])).toBe(a.path);
+    expect(await own(running([{ pid: holder.pid, argv: ["agy"] }, { pid: other.pid, argv: ["bash"] }]))).toBe(a.path);
     await other.switchTo("");
     await holder.switchTo(foreign.lock);
-    expect(await records.own!(running(), [])).toBeUndefined();
+    expect(await own(running())).toBeUndefined();
     await holder.add(a.lock);
-    expect(await records.own!(running(), [])).toBe(a.path);
+    expect(await own(running())).toBe(a.path);
     await holder.release(foreign.lock);
-    expect(await records.own!(running(), [])).toBe(a.path);
-
-    // cached fd on Linux: repeated lookups do not re-scan /proc/<pid>/fd; a second lock invalidates immediately
-    if (process.platform === "linux") {
-      const scan = spyOn(fs, "readdirSync");
-      try {
-        for (let i = 0; i < 5; i++) expect(await records.own!(running(), [])).toBe(a.path);
-        expect(scan).toHaveBeenCalledTimes(0);
-        await holder.add(b.lock);
-        expect(await records.own!(running(), [])).toBeUndefined();
-        expect(scan).toHaveBeenCalledTimes(1);
-        await holder.release(b.lock);
-        expect(await records.own!(running(), [])).toBe(a.path);
-      } finally { scan.mockRestore(); }
-    }
+    expect(await own(running())).toBe(a.path);
 
     // switching conversation inside the same process (/resume, /clear)
     await holder.switchTo(b.lock);
-    expect(await records.own!(running(), [])).toBe(b.path);
+    expect(await own(running())).toBe(b.path);
     // two locks -> undefined (falls back to screen)
     await holder.add(a.lock);
-    expect(await records.own!(running(), [])).toBeUndefined();
+    expect(await own(running())).toBeUndefined();
 
     // side question (BESIDE) and helpers -> never taken by own() or of()
     for (const skip of [side, helperLine, helperDb]) {
       await holder.switchTo(skip.lock);
-      expect(await records.own!(running(), [])).toBeUndefined();
+      expect(await own(running())).toBeUndefined();
     }
     const listed = await records.of(running([]));
     for (const skip of [side, helperLine, helperDb]) expect(listed).not.toContain(skip.path);
@@ -241,10 +228,10 @@ it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("names 
 
     // process gone -> undefined
     await holder.switchTo(b.lock);
-    expect(await records.own!(running(), [])).toBe(b.path);
+    expect(await own(running())).toBe(b.path);
     await holder.stop();
-    expect(await records.own!(running(), [])).toBeUndefined();
-    expect(await records.own!(running([]), [])).toBeUndefined();
+    expect(await own(running())).toBeUndefined();
+    expect(await own(running([]))).toBeUndefined();
   } finally {
     await Promise.all([holder.stop().catch(() => {}), other.stop().catch(() => {})]);
     forgetPresenceCache();

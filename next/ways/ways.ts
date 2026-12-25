@@ -2355,7 +2355,7 @@ export const WAYS: Ways = {
     pc.change("pay", { chat: "unread" });
     const screen = page.locator("pre", { hasText: "Only the terminal" });
     await see(screen);
-    ok(await screen.evaluate((box) => box.scrollWidth <= box.clientWidth && box.getBoundingClientRect().height > 30));
+    ok(await screen.evaluate((box) => box.scrollWidth <= box.clientWidth && box.scrollHeight <= box.clientHeight && box.getBoundingClientRect().height > 30));
     await Bun.sleep(300);
     pc.unread.delete("pay");
     pc.change("pay", { chat: "read" });
