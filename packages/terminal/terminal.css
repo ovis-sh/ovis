@@ -178,11 +178,6 @@
   background: transparent;
 }
 
-.pane-terminal .xterm .composition-echo {
-  background: var(--term-bg);
-  color: var(--term-fg);
-}
-
 /* the last lines, for a screen reader alone */
 .pane-terminal .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
