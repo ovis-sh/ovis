@@ -1,5 +1,6 @@
 import { Failure, Receipt, type Question } from "../protocol/v1.ts";
 import { inTime, keep, keptUnder, onKept, STORE_MS, write } from "./kept.ts";
+import { recall, remember } from "./remember.ts";
 import { soon } from "./soon.ts";
 import { fetch } from "./way.ts";
 
@@ -62,6 +63,8 @@ export function openedIn(sent: readonly Sent[], now = Date.now()): Sent | undefi
   return last?.opened && now - last.settled! < 10 * 60_000 ? last : undefined;
 }
 
+/** Where the requests stand that somebody took back while the store said nothing. */
+const TAKEN = "ovis:next-taken";
 /** Everything that was sent from this device and not forgotten yet. It outlives the page, so a tap is never lost. */
 export class Outbox {
   #items: readonly Sent[] = [];
@@ -99,10 +102,10 @@ export class Outbox {
     const written = isKept(sent) ? write(`sent:${sent.request}`, sent) : Promise.resolve(true);
     return inTime(written).then((kept) => {
       this.#writing.delete(sent.request);
-      // once it is written down after all another tab may take it back
-      if (!kept) { this.#loose.add(sent.request); void written.then((kept) => { if (kept) this.#loose.delete(sent.request); }); }
+      if (!kept) this.#loose.add(sent.request);
       this.#work();
-      if (!kept) return this.#settled(sent.request);
+      // once it is written down after all another tab may take it back
+      if (!kept) return Promise.race([this.#settled(sent.request), written.then((kept) => kept ? void this.#loose.delete(sent.request) : this.#settled(sent.request))]);
     });
   }
 
@@ -120,13 +123,13 @@ export class Outbox {
     void keep(`sent:${request}`, undefined);
     this.#tell();
   }
-  /** Takes one back for good, and says whether it is this tab's to go on with: not where another was first, or where it stays kept and is handed over later all the same. */
-  async take(request: string): Promise<boolean> {
+  /** Takes one back for good, and says whether it is this tab's to go on with: not where another was first, or where it stays kept and is handed over later all the same. `leaves`: no tab hands anything over any more. */
+  async take(request: string, leaves = false): Promise<boolean> {
     let there = false;
     // no other tab has one that is not written down: it waits for no store that gives no answer
-    const asked = write(`sent:${request}`, undefined, (now) => there = now !== undefined && isOpen(now as Sent)), done = await (this.#loose.has(request) ? inTime(asked) : asked);
-    // without a look at what is there this lands also once the page is gone
-    if (done === undefined) void write(`sent:${request}`, undefined);
+    const asked = write(`sent:${request}`, undefined, (now) => there = now !== undefined && isOpen(now as Sent)), done = await (leaves || this.#loose.has(request) ? inTime(asked) : asked);
+    // where the store is silent until this page is gone the next one is told so, or it would hand it over
+    if (done === undefined) remember(TAKEN, `${recall(TAKEN) ?? ""} ${request}`);
     this.#items = this.#items.filter((sent) => sent.request !== request);
     this.#tell();
     // what another tab knows to have arrived is shown so
@@ -143,7 +146,9 @@ export class Outbox {
 
   async #read(): Promise<void> {
     const now = Date.now(), all = await keptUnder<Sent>("sent:");
-    for (const request of this.#forgotten) all.delete(request);
+    const taken = recall(TAKEN), over = taken?.trim().split(" ") ?? [];
+    for (const request of [...this.#forgotten, ...over]) all.delete(request);
+    if (taken !== null) void Promise.all(over.map((request) => keep(`sent:${request}`, undefined))).then((done) => { if (done.every(Boolean) && recall(TAKEN) === taken) remember(TAKEN, null); });
     for (const [request, { settled }] of all) if (settled && now - settled > REMEMBERED_MS) { all.delete(request); void keep(`sent:${request}`, undefined); }
     // what this tab knows to be settled stays so, whatever it read meanwhile
     const here = new Map(this.#items.map((sent) => [sent.request, sent]));

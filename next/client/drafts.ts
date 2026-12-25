@@ -85,6 +85,10 @@ export class Drafts {
         // what was put into the box meanwhile comes after it, and is no answer as that was. And what went from there took this off the disk
         if (drafts.#turn.has(id) || (writes && was.to !== undefined)) drafts.#keep(id, { ...was, ...own, to: writes ? own?.to : was.to, files: [...was.files, ...own?.files ?? NOTHING], text: [was.text, own?.text].filter(Boolean).join("\n\n") }); else drafts.#own.set(id, was);
       }
+      // of another run, or from before that was known: they come to their place as at a start
+      const others = new Set([...all.keys()].filter((id) => id !== drafts.#id(id.split(RAN)[0]!)).map(addressOf)), pcs = [...others].flatMap((address) => drafts.#runs.get(address)?.pc ?? []);
+      for (const address of others) drafts.#runs.delete(address);
+      drafts.follow(pcs);
       drafts.#again();
     });
     return drafts;
@@ -143,6 +147,18 @@ export class Drafts {
   /** Whether words left the panes at `address`, as its runtime was started anew, and nobody has read so. */
   left(address: string): boolean { return this.#left.has(address); }
   readLeft(address: string): void { this.#left.delete(address); this.#tell(); }
+
+  /** Whether a file is on its way into this box, which does not hold it yet, as coming.ts knows. */
+  comes = (_pane: string): boolean => false;
+
+  /** Whether something is written for `pane` that nobody has sent: a message with its files, an answer, a line for its terminal, or what is said on a passage, saved or half written. */
+  holds(pane: string): boolean {
+    if (this.comes(pane) || ["", LINE, "|card"].some((what) => { const { text, files } = this.of(pane + what); return text.trim() || files[0]; })) return true;
+    // as chat/comments.ts and chat/passage.tsx keep them. The old client may be sending them just now
+    const said = `ovis:reply-comments:${oldPane(pane)}`;
+    if ((recall(said) ?? "[]") !== "[]" && !isTaken(placeOf(pane))) return true;
+    try { return Object.keys(sessionStorage).some((key) => key.startsWith(`ovis:reply-comment-draft:${said}\n`)); } catch { return false; }
+  }
 
   of(pane: string): Draft {
     let shown = this.#shown.get(pane);
@@ -203,9 +219,9 @@ export class Drafts {
   }
   #keep(id: string, own: Own): void {
     const was = this.#own.get(id) ?? { files: NOTHING };
+    this.#next(id);
     // the words stand elsewhere: with each letter all files would be written once more
     if (isSame(was, own) && was.secret === own.secret) return;
-    this.#next(id);
     if (own.text || own.files.length > 0) this.#own.set(id, own); else this.#own.delete(id);
     this.#save(id);
   }

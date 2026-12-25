@@ -3,9 +3,10 @@ import { isOpen, isTrouble, openedIn, type Sent } from "../outbox.ts";
 import { kindOf } from "./did.ts";
 import type { ChatView } from "./reader.ts";
 
+export type Failed = Extract<Entry, { type: "note" }>;
 /** What stands in the chat, from top to bottom: an entry, a stretch of work folded to one line, what can be done with an answer, or something sent from here. `of`: the turn it belongs to, by the entry that one began with; "" where that is not here. */
 export type Row =
-  | { kind: "entry"; id: string; of: string; entry: Exclude<Entry, { type: "tool" | "thinking" }>; /** For how long the agent had been at it by then, since somebody last said something; null where nobody can tell. */ after: number | null; /** A word from outside, by another session or a task, with which a turn begins. */ begins?: boolean; /** Said while the agent worked: its turn goes on. */ during?: boolean }
+  | { kind: "entry"; id: string; of: string; entry: Exclude<Entry, { type: "tool" | "thinking" }>; /** For how long the agent had been at it by then, since somebody last said something; null where nobody can tell. */ after: number | null; /** A word from outside, by another session or a task, with which a turn begins. */ begins?: boolean; /** Said while the agent worked: its turn goes on. */ during?: boolean; /** Requests that failed and were tried again: this one, which is the first of them, and those right after it. */ tries?: readonly Failed[] }
   | WorkRow
   | { kind: "foot"; id: string; of: string; text: string; at: number | null }
   | SentRow
@@ -100,7 +101,7 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   const here = own.filter(({ sent }) => isOpen(sent)), first = here.find(({ sent }) => sent.turn) ?? here[0];
   for (const one of here) if (one !== first) one.behind = true;
   if (waits !== null && queue.length === 0) count(own.filter(({ sent }) => sent.state === "delivered" && !sent.opened && !isUnwritten(sent) && !back?.has(sent.request)).slice(waits), ({ settled }) => settled!);
-  return [...rows, ...news];
+  return [...retried(rows), ...news];
 }
 
 /** What was sent from here, those marked that wait in the agent's own queue, with what waits there from elsewhere in its place among them. */
@@ -124,6 +125,24 @@ function queued(own: SentRow[], queue: readonly string[], has: Places | null | u
   }
   if (now !== null) rows.splice(rows.findLastIndex((row) => row.kind === "queued" || (row.kind === "sent" && row.unread)) + 1, 0, { kind: "unread", id: "unread", n: queue.length, since: since!, now });
   return [...rows, ...own.slice(done)];
+}
+
+/** What may stand between a request that failed and what the agent did next, without being that. */
+const isBetween = (row: Row | undefined): boolean => row?.kind === "entry" && (row.entry.type === "files" || (row.entry.type === "note" && !row.entry.failed && !row.entry.limit && row.entry.of !== "stop"));
+/** The rows with one for all requests in a row that failed and were tried again. The last one says what went wrong as long as nothing came after it. */
+function retried(rows: readonly Row[]): Row[] {
+  const failedIn = (row: Row | undefined): Failed | null => row?.kind === "entry" && row.entry.type === "note" && row.entry.failed && !row.entry.limit ? row.entry : null;
+  const all: Row[] = [];
+  let run: { id: string; tries: Failed[] } | null = null;
+  rows.forEach((row, i) => {
+    const failed = failedIn(row);
+    if (!failed && run && isBetween(row)) { all.push(row); return; }
+    const next = failed && rows.slice(i + 1).find((next) => !isBetween(next));
+    if (!failed || !next || !(failedIn(next) || next?.kind === "work" || (next?.kind === "entry" && next.entry.type === "text"))) { run = null; all.push(row); return; }
+    if (run) { run.tries.push(failed); return; }
+    all.push({ ...row as Extract<Row, { kind: "entry" }>, ...run = { id: row.id, tries: [failed] } });
+  });
+  return all;
 }
 
 /**

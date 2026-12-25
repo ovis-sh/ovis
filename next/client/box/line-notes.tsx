@@ -3,7 +3,8 @@ import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 
 import { flushSync } from "react-dom";
 import type { Changes } from "../../protocol/v1.ts";
 import { addComment } from "../chat/comments.ts";
-import { keep, kept, onKept } from "../kept.ts";
+import { keep, kept, onKept, STORE_MS } from "../kept.ts";
+import { soon } from "../soon.ts";
 import { pcOf } from "../pcs.ts";
 import { t } from "./words.ts";
 import type { BoxProps } from "./frame.tsx";
@@ -52,7 +53,8 @@ export function LineNotes({ pc, pane, ends, changes, path, was, children }: BoxP
   const [draft, setDraft] = useState<Draft | null>();
   useEffect(() => {
     const look = (): void => { void kept<Draft>(key).catch(() => undefined).then((before) => { setDraft(before ?? null); if (before) setSaid(""); }); };
-    look();
+    // where the store is late a note can be begun all the same, and what it tells then stands before that
+    void soon(kept<Draft>(key).catch(() => undefined).then((before) => { setDraft((now) => now && before ? { ...now, text: [before.text, now.text].filter(Boolean).join("\n\n") } : now ?? before ?? null); }), STORE_MS, "store").then(() => { setDraft((now) => now ?? null); });
     // written, added or dropped in another tab, it is so in this one
     return onKept((changed) => { if (changed === key) look(); });
   }, [key]);

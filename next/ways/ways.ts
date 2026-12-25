@@ -1592,12 +1592,16 @@ export const WAYS: Ways = {
     const other = await page.context().newPage(), mine = (on: Page): Locator => on.locator(".mine", { hasText: "take me back" });
     await other.goto(page.url());
     await see(box(other));
+    await other.evaluate(`localStorage["ovis:reply-comments:pay"] = JSON.stringify([{ id: "one", quote: "a word", comment: "This one" }])`);
+    await see(page.getByRole("button", { name: /1 comment / }));
     pc.off = true;
     pc.cut();
     await blocks(other);
     await write(page, "take me back");
     await see(mine(page).getByText("No connection. Goes out as soon as there is one."));
     await letsGo(other);
+    // written down with its comment, which goes with no other one from then on
+    await until(() => page.evaluate<boolean>("localStorage.getItem('ovis:reply-comments:pay') === null"));
     await mine(other).getByRole("button", { name: "Cancel" }).tap();
     await gone(mine(page));
     pc.off = false;
@@ -1685,6 +1689,24 @@ export const WAYS: Ways = {
     await page.reload();
     await until(async () => (await chips.allTextContents()).join() === "first.pdf");
     deepEqual(pc.typed, ["pay gets Read it /shop/.ovis/second.pdf"]);
+  } },
+
+  "words from before a PC said what it runs come into their box also where the store tells of them late": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    await written(page);
+    await box(page).fill("this");
+    const other = await page.context().newPage();
+    await other.goto(new URL("/v1/load", page.url()).href);
+    // by its pane alone, and with words of its own, as where the old client could not take them
+    await other.evaluate(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => { const all = target.result.transaction("kept", "readwrite"); all.objectStore("kept").put({ files: [], text: "from long ago" }, "draft:|pay"); all.oncomplete = () => done(null); }; })`);
+    await blocks(other);
+    await page.reload();
+    await see(box(page));
+    await Bun.sleep(3_500);
+    equal(await box(page).inputValue(), "this");
+    await letsGo(other);
+    await until(async () => await box(page).inputValue() === "from long ago\n\nthis");
   } },
 
   "words that are typed before the store said so stand in the box with an answer that was begun before the start": { async walk({ page, pc, open }) {
@@ -1780,9 +1802,11 @@ export const WAYS: Ways = {
     await write(page, "Read these");
     await see(waits);
     equal(await without.count(), 0);
-    // whoever writes on has not finished
-    await box(page).fill("Read these two");
+    // whoever writes on has not finished, nor who adds a file
+    await picker.setInputFiles(file("c.txt"));
     await gone(waits);
+    await page.getByRole("button", { name: "Remove c.txt" }).tap();
+    await box(page).fill("Read these two");
     await page.getByRole("button", { name: "Send", exact: true }).tap();
     await see(waits);
     equal(pc.typed.length, 0);
@@ -3014,6 +3038,54 @@ export const WAYS: Ways = {
     deepEqual(asked, []);
   } },
 
+  "what a tool saw stands below its folded line, requests that were tried again are one line, and a chart of Codex is a card": { /* all of it is on the screen, so nobody leaves it in the middle of a turn, which then stays open */ size: { width: 390, height: 1600 }, async walk({ page, pc, open }) {
+    const dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    pc.files.set("/home/me/shop/chart.html", "<h1>Sales</h1>");
+    const failed = { type: "note" as const, text: "API Error: 529 Overloaded", failed: true };
+    const said = talk({ type: "user", text: "look at the shop" }, { type: "tool", name: "browser_take_screenshot", summary: "home", pictures: 1 }, { type: "tool", name: "Bash", summary: "ls" }, { type: "tool", name: "browser_take_screenshot", summary: "cart", pictures: 1 },
+      failed, failed, failed, { type: "text", text: 'Here it is.\n\uE200visualize\uE202{"path": "/home/me/shop/chart.html", "title": "Sales by month"}\uE201\nMore soon.' });
+    for (const n of [1, 3]) pc.pictures.set(`${said[n]!.id}/0`, dot);
+    await open("/next/pane/count");
+    pc.another("count", said);
+    const chat = page.getByRole("log"), pictures = chat.getByRole("button", { name: /^Picture \d of 2$/ });
+    await until(async () => await pictures.count() === 2);
+    await until(async () => await pictures.last().locator("img").evaluate((one) => (one as unknown as { naturalWidth: number }).naturalWidth) === 1);
+    // open they stand at their own steps, and nobody has to press again
+    const own = chat.getByRole("button", { name: /^Picture/ });
+    await chat.getByRole("button", { name: /command/ }).first().tap();
+    await until(async () => await pictures.count() === 0 && await own.count() === 2);
+    const tries = chat.getByText("3 requests failed, then it was tried again");
+    await see(tries);
+    equal(await chat.getByText("API Error: 529 Overloaded").first().isVisible(), false);
+    await tries.tap();
+    await until(async () => await chat.locator("li").getByText("API Error: 529 Overloaded").count() === 3);
+    const chart = chat.getByRole("link", { name: /Sales by month/ });
+    await see(chart);
+    await see(chat.getByText("More soon."));
+    equal(await chat.getByText("visualize").count(), 0);
+    // the same under the one line of a turn that was over before somebody came
+    await page.reload();
+    await until(async () => await pictures.count() === 2);
+    equal(await tries.count(), 0);
+    await chat.getByRole("button", { name: /3 failed/ }).tap();
+    await until(async () => await pictures.count() === 0 && await own.count() === 2);
+    await see(tries);
+    equal(await chart.evaluate((one) => getComputedStyle(one as unknown as Element).textDecorationLine), "none");
+    await chart.tap();
+    await until(() => decodeURIComponent(page.url()).includes("chart.html"));
+    await open("/next/pane/count");
+    // the last one says itself what went wrong
+    pc.another("count", talk({ type: "user", text: "again" }, failed, failed));
+    await see(chat.getByText("Request failed"));
+    await see(chat.getByText("A request failed, then it was tried again"));
+    // of many the last ones, and how many more there are
+    const many = talk({ type: "user", text: "all of them" }, { type: "tool", name: "browser_take_screenshot", summary: "all", pictures: 10 }, { type: "text", text: "Seen." });
+    for (let n = 0; n < 10; n++) pc.pictures.set(`${many[1]!.id}/${n}`, dot);
+    pc.another("count", many);
+    await see(chat.getByText("+4", { exact: true }));
+    equal(await own.count(), 6);
+  } },
+
   "a diagram, a formula and a drawing are drawn, and nothing in them reaches the page or another server": { async walk({ page, pc, open }) {
     const away: string[] = [], evil = "<img src='https://away.example/a.png' onerror='document.title=1'>";
     page.on("request", (request) => { if (request.url().includes("away.example")) away.push(request.url()); });
@@ -3105,6 +3177,33 @@ export const WAYS: Ways = {
     await see(whole);
     await page.touchscreen.tap(4, room.height / 2);
     await until(async () => await whole.count() === 0);
+  } },
+
+  "of pictures that stand together one leads to the next, and each can be copied": { async walk({ page, pc, open }) {
+    const paths = ["one", "two", "three"].map((name) => `/home/me/shop/.ovis/2a1b2c3d-${name}.svg`);
+    for (const [i, path] of paths.entries()) if (i !== 1) pc.files.set(path, `<svg xmlns="http://www.w3.org/2000/svg" width="${200 + i}" height="100"><rect width="300" height="100" fill="teal"/></svg>`);
+    pc.another("count", talk({ type: "user", text: `Which one?\n${paths.join("\n")}` }, { type: "text", text: "The first." }));
+    await open("/next/pane/count");
+    // the second one is not on the PC any more, and is passed over
+    await see(page.getByRole("log").getByText("two.svg"));
+    await page.getByRole("log").getByRole("button", { name: /one\.svg/ }).tap();
+    const large = page.getByRole("dialog"), wide = (): Promise<number> => large.getByRole("img").evaluate((image) => (image as unknown as { naturalWidth: number }).naturalWidth);
+    await see(large.getByText("1 / 2"));
+    await large.getByRole("button", { name: "Next image" }).tap();
+    await see(large.getByText("2 / 2"));
+    await until(async () => await wide() === 202);
+    await page.keyboard.press("ArrowRight");
+    await until(async () => await wide() === 200);
+    if (page.context().browser()!.browserType().name() === "chromium") {
+      await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+      await large.getByRole("button", { name: "Copy image" }).tap();
+      await see(large.getByText("Image copied."));
+      equal(await page.evaluate(`navigator.clipboard.read().then((all) => all[0].getType("image/png")).then(createImageBitmap).then(({ width }) => width)`), 200);
+    }
+    // back closes it once, however many were seen
+    await page.goBack();
+    await until(async () => await large.count() === 0);
+    ok(page.url().endsWith("/pane/count"));
   } },
 
   "on a phone the page an agent opened is in reach, and an address written as code is a link": { async walk({ page, pc, open }) {
@@ -3249,6 +3348,30 @@ export const WAYS: Ways = {
     ok(await answer.isVisible());
   } },
 
+  "no word of a table is dropped, an address in brackets ends with them, a task has a box, and three clicks take a last paragraph": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.another("count", talk({ type: "user", text: "How?" }, { type: "text", text: "| Step | Command |\n| --- | --- |\n| one | git log | head |\n| two | `cat a | wc -l` |\n| three | a \\| b | |\n| four | `grep -E \"foo|bar\" a` |\n| five | make || true |\n\nSee (https://ko.wikipedia.org/wiki/대한민국)에서.\n\n- [x] done\n\n- [ ] open\n\nThis is the end." }));
+    await open("/next/pane/count");
+    const says = page.locator(".says").last();
+    await see(says.getByRole("cell", { name: "git log | head", exact: true }));
+    deepEqual(await says.getByRole("cell").allInnerTexts(), ["one", "git log | head", "two", "cat a | wc -l", "three", "a | b", "four", 'grep -E "foo|bar" a', "five", "make || true"]);
+    equal(await says.locator("td code").first().innerText(), "cat a | wc -l");
+    equal(decodeURI((await says.getByRole("link").getAttribute("href"))!), "https://ko.wikipedia.org/wiki/대한민국");
+    ok((await says.locator("p", { hasText: "wikipedia" }).innerText()).endsWith(")에서."));
+    const boxes = await says.getByRole("checkbox").all();
+    deepEqual(await Promise.all(boxes.map((one) => one.isChecked())), [true, false]);
+    // each has a look of its own, and a gap to the words beside it
+    for (const [i, words] of ["done", "open"].entries()) {
+      const [square, text] = await Promise.all([boxes[i]!.boundingBox(), says.locator(".task").getByText(words).evaluate((one) => { const range = document.createRange(); range.selectNodeContents(one as unknown as Node); const { x, y, height } = range.getBoundingClientRect(); return { x, y, height }; })]);
+      ok(text.x - square!.x - square!.width >= 5 && square!.y > text.y - 4 && square!.y < text.y + text.height, JSON.stringify([square, text]));
+      equal(await boxes[i]!.evaluate((one) => getComputedStyle(one as unknown as Element).appearance), "none");
+      equal(await boxes[i]!.getAttribute("aria-label"), words);
+    }
+    await says.getByText("This is the end.").click({ clickCount: 3 });
+    await see(page.getByRole("button", { name: "Quote" }));
+    await page.getByRole("button", { name: "Quote" }).click();
+    ok((await box(page).inputValue()).startsWith("> This is the end.\n"), await box(page).inputValue());
+  } },
+
   "what led to the last words of a turn is one line once it is over, and a press brings all of it back in its order": { size: { width: 1100, height: 800 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
@@ -3269,7 +3392,7 @@ export const WAYS: Ways = {
     await copies("It is done.");
     await line.tap();
     await until(async () => (await ids()).join() === ["e0", "turn:e9", "e1", "e2", "e4", "e5", "e6", "e7", "e8", "e10", ...folded.slice(3)].join());
-    for (const words of ["I look first.", "Two remarks", "Overloaded", "Found it."]) await see(log.getByText(words));
+    for (const words of ["I look first.", "Two remarks", "A request failed, then it was tried again", "Found it."]) await see(log.getByText(words));
     deepEqual([await steps.count(), (await steps.last().textContent())!], [4, "Ran bun run fix"]);
     await copies("I look first.\n\nFound it.\n\nIt is done.");
     await line.tap();
@@ -5021,6 +5144,29 @@ export const WAYS: Ways = {
     equal(await page.evaluate("localStorage['ovis:composer-draft:export']"), "sent while it was away");
   } },
 
+  "a PC that went back to an Ovis from before these screens opens its own also where the store of the device goes silent after a message was written down": { async walk({ page, pc, open }) {
+    await page.context().route(/\/\?machine=/, (route) => route.fulfill({ contentType: "text/html", body: "The earlier screens" }));
+    await open("/next/pane/export");
+    await written(page);
+    const other = await page.context().newPage();
+    await other.goto(new URL("/v1/load", page.url()).href);
+    pc.off = true;
+    pc.cut();
+    await write(page, "sent while it was away");
+    await see(page.getByText("No connection. Goes out as soon as there is one."));
+    await blocks(other);
+    pc.old = true;
+    await see(page.getByText("The earlier screens"));
+    equal(await page.evaluate("localStorage['ovis:composer-draft:export']"), "sent while it was away");
+    // nor does it go by itself once these screens are back
+    await letsGo(other);
+    pc.off = pc.old = false;
+    await open("/next/pane/export");
+    await until(async () => await box(page).inputValue() === "sent while it was away");
+    await Bun.sleep(500);
+    deepEqual(pc.typed, []);
+  } },
+
   "a link of the old client to a PC with an Ovis from before these screens opens it there": { async walk({ page, pcs, open }) {
     pcs.get("hatch")!.old = true;
     await page.context().route(/\/\?machine=/, (route) => route.fulfill({ contentType: "text/html", body: "The earlier screens" }));
@@ -5107,6 +5253,26 @@ export const WAYS: Ways = {
     equal(await colour(), still);
     pc.change("count", { status: "blocked" });
     await see(row("checkout-api").getByRole("img", { name: "Question" }));
+  } },
+
+  "an agent that asks and goes on working says so in the list, at its tab and in the count, and its chat goes on": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    await open("/next/pane/pay");
+    const foot = page.locator("main > footer"), tab = page.locator(".pane").getByRole("img", { name: "Question" });
+    await see(page.locator(".list").getByRole("img", { name: "Working" }).first());
+    const before = await foot.getByText(/needs? you/).count();
+    equal(await tab.count(), 0);
+    pc.change("pay", { status: "working", asks: 1 });
+    await see(page.locator(".list").getByRole("img", { name: "Question" }).first());
+    await see(foot.getByText(/needs? you/));
+    await see(tab.first());
+    equal(before, 0);
+    // it still works, and takes a message, which is the answer
+    await see(page.getByRole("button", { name: "Stop" }).first());
+    await see(box(page));
+    pc.change("pay", { status: "working", asks: undefined });
+    await gone(foot.getByText(/needs? you/));
   } },
 
   "however many agents work, the browser has no more layers to put together for each frame": { on: "chromium", size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
@@ -6274,6 +6440,87 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await page.getByRole("link", { name: /checkout-api/ }).count(), 0);
   } },
 
+  "new work: a half typed path shows the folders it may become, and what was written waits for who looks something up": { async walk({ page, pc, open }) {
+    await open("/next/");
+    await page.getByRole("link", { name: "New work · 쓰래드리퍼" }).tap();
+    const folder = page.getByRole("textbox", { name: "Folder", exact: true }), name = page.getByRole("textbox", { name: /^Workspace name/ });
+    await page.getByRole("button", { name: "Browse" }).tap();
+    await see(page.getByRole("button", { name: "src", exact: true }));
+    await folder.fill("/home/me/SHO");
+    await see(page.getByRole("button", { name: "shop", exact: true }));
+    equal(await page.getByText("There is no such file.").count(), 0);
+    await folder.fill("/home/me/xyz");
+    await see(page.getByText("No folder here has “xyz” in its name."));
+    // the way back to all of them
+    await page.getByRole("button", { name: "Folder above" }).tap();
+    equal(await folder.inputValue(), "/home/me");
+    await page.getByRole("button", { name: "shop", exact: true }).tap();
+    equal(await folder.inputValue(), "/home/me/shop");
+    await folder.fill("/home/me/shop/src");
+    await name.fill("refunds");
+    await page.goBack();
+    await see(page.getByRole("link", { name: /checkout-api/ }));
+    await page.getByRole("link", { name: "New work · 쓰래드리퍼" }).tap();
+    await until(async () => await name.inputValue() === "refunds");
+    await page.reload();
+    await until(async () => await name.inputValue() === "refunds" && await folder.inputValue() === "/home/me/shop/src");
+    // what was begun does not wait any more
+    await page.getByRole("button", { name: "Start", exact: true }).tap();
+    await until(() => pc.typed.at(-1)?.includes('"refunds"') === true);
+    await open("/next/new");
+    await see(name);
+    equal(await name.inputValue(), "");
+    // what was refused is there to be mended, and what may have begun is not begun twice by who comes back
+    await name.fill("returns");
+    pc.refuses = "No";
+    await page.getByRole("button", { name: "Start", exact: true }).tap();
+    await see(page.getByText("No", { exact: true }));
+    await open("/next/new");
+    await until(async () => await name.inputValue() === "returns");
+    pc.refuses = null;
+    pc.loseNext = 1;
+    await page.getByRole("button", { name: "Start", exact: true }).tap();
+    await see(page.getByRole("button", { name: "Start all the same" }));
+    await open("/next/new");
+    await see(name);
+    equal(await name.inputValue(), "");
+  } },
+
+  "a link to a terminal that was closed says that it shows another one, and what a finger holds is paler": { async walk({ page, pc, open }) {
+    await open("/next/pane/w9:p9?ws=checkout-checkout-api");
+    const said = page.getByRole("button", { name: /^The terminal of this link is closed\./ });
+    await see(said);
+    ok(new URL(page.url()).pathname !== "/next/pane/w9:p9");
+    // it goes with the screen it is about
+    await page.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: '/next/pane/count' } }))");
+    await gone(said);
+    // an alert of one that has ended leads there too, in a window that is open
+    await page.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: '/next/pane/w9:p9?ws=checkout-checkout-api' } }))");
+    await see(said);
+    await said.tap();
+    await gone(said);
+    // one that went to another workspace is found by the id it had and by the one it has now
+    const count = pc.entities.get("pane:count") as Pane;
+    pc.put({ ...count, own: "w7:p2" });
+    for (const link of ["count", "w7:p2"]) {
+      await open(`/next/pane/${link}?ws=checkout-checkout-api`);
+      await until(() => page.url().endsWith("/next/pane/count"));
+      equal(await said.count(), 0);
+    }
+    // one that is there is just shown
+    await open("/next/pane/pay?ws=checkout-checkout-api");
+    await see(page.getByRole("button", { name: "More" }));
+    await until(() => new URL(page.url()).search === "");
+    equal(await said.count(), 0);
+    const more = page.getByRole("button", { name: "More" }), pale = (): Promise<string> => more.evaluate((one) => getComputedStyle(one).opacity);
+    // the button may be drawn anew while the rest of the page comes
+    await until(async () => await pale() === "1");
+    await more.hover();
+    await page.mouse.down();
+    await until(async () => await pale() === "0.55");
+    await page.mouse.up();
+  } },
+
   "an agent starts as the settings of today's client say, unless somebody chooses otherwise this once": { async walk({ page, pc, open }) {
     const folder = "/home/me/notes", begins = async (more: object) => { await until(() => pc.typed.at(-1) === JSON.stringify({ do: "new_workspace", folder, ...more })); };
     await page.addInitScript(`localStorage.setItem("ovis:settings", '{"claudeLaunchMode":"bypassPermissions","claudeLaunchModel":"opus[1m]","claudeLaunchEffort":"high","codexLaunchMode":"fullAccess"}'); localStorage.setItem("ovis:recent-directories:local", '["${folder}","${folder}/","/tmp/once"]')`);
@@ -6972,6 +7219,22 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(() => pc.typed.length === 1);
     ok(pc.typed[0]!.startsWith('pay gets > Diff note on "src/routes/payments.ts", additions side, line 13 (added)\n> PC "쓰래드리퍼", repository "/home/me/shop"\n'), pc.typed[0]);
     ok(pc.typed[0]!.endsWith("\n> ```\n>   const cached = await lookup(client.id, key, body);\n> ```\ndrop expired answers here\n\nand test it"), pc.typed[0]);
+  } },
+
+  "a note on a changed line is begun also while the store is late, and loses nothing of the one that was begun before": { async walk({ page, pc, open }) {
+    const note = page.getByRole("textbox", { name: "Note" }), begins = async (): Promise<void> => { await page.getByRole("button", { name: /payments\.ts/ }).tap(); await page.locator('[data-s="+"]').first().tap(); await page.getByRole("button", { name: "Add a note" }).tap(); };
+    pc.gone("question:q1");
+    await open("/next/pane/pay/changes");
+    await begins();
+    await note.fill("drop expired answers here");
+    await written(page);
+    const other = await page.context().newPage();
+    await blocks(other);
+    await page.reload();
+    await begins();
+    await note.fill("and test it");
+    await letsGo(other);
+    await until(async () => await note.inputValue() === "drop expired answers here\n\nand test it");
   } },
 
   "of what changed the words are marked and the branch is named it is compared with, and what was read is so until it changes": { async walk({ page, pc, open }) {
