@@ -142,6 +142,7 @@ it("knows a first answer whose links are drawn as nothing but their words, where
     expect([draws, at(-1, true), at(0, true), at(-1, true, own)]).toEqual([draws, 0, 0, 0]);
     // another may have been told the same but for where the link goes, and so has a fork
     expect([at(-1, false), at(1, true), at(-1, true, [...own, "Do the same for shipping"])]).toEqual([-1, -1, -1]);
+    if (says.includes("/home/me")) expect(at(-1, true, ["Fix it", says.replaceAll("/home/me", "/home/you")])).toBe(-1);
     const since = ["Do the same for shipping", "I changed [src/shipping.ts](/home/me/shop/src/shipping.ts:7) the same way."], on = shown("› Fix it", `• ${draws}`, "› Do the same for shipping");
     for (const known of [-1, 0]) for (const [screen, fork] of [[on, since.slice(0, 1)], [`${on}\n• I changed src/shipping.ts the same way.`, since]] as const)
       expect(belongs(screen, [own, [...own, ...fork]], known, false, "", true).at).not.toBe(0);
@@ -158,7 +159,7 @@ it("stays in the conversation that is named where a low terminal has room for no
   expect([at(low, 0, true), at(shown("› And the door", low), 0, true), at(low, 0, false), at(low, -1, true)]).toEqual([0, 0, -1, -1]);
   // but not once its last answer is another, stands within or below another's words, or is another's too, nor where there is room for more
   for (const other of [low.replace("is shut", "is open"), low.replace("The door", "I looked. The door"), shown("• The window is fixed.", low), shown(low, "a", "b", "c")]) expect(at(other, 0, true)).toBe(-1);
-  expect(at(low, 0, true, [...own, "And the window"])).toBe(-1);
+  for (const other of [[...own, "And the window"], [...login, "The door is shut."]]) expect(at(low, 0, true, other)).toBe(-1);
 });
 
 it("knows the call that a dialog shows a part of", () => {

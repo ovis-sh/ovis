@@ -22,13 +22,13 @@ interface Fits { at: number; ahead: boolean; thin: boolean }
 /**
  * Which of these records a terminal shows, as `fits` says it. Where none does, the one that herdr names is looked at again,
  * unless another is known: with its links as they are drawn, and by its last line alone. A fork is never named, so neither
- * counts for a line that a record has too which went on otherwise. What `fits` found is never put in doubt by either.
+ * counts for a line that another record has too, or has with a link that goes elsewhere. What `fits` found is never put in doubt by either.
  */
 export function belongs(...[terminal, records, known = -1, just = false, said = "", named = false]: Parameters<typeof fits>): Fits {
   const found = fits(terminal, records, known, just, said, named), [own, ...others] = records;
   if (found.at >= 0 || !named || known > 0 || !own) return found;
-  const last = bare(own.at(-1) ?? ""), went = new Set(others.map((lines) => lines.map(bare)).filter((lines) => lines.at(-1) !== last).flat());
-  const asDrawn = own.map((line) => went.has(bare(line)) ? line : drawn(line));
+  const last = bare(own.at(-1) ?? ""), went = new Set(others.filter((lines) => lines.join("\n") !== own.join("\n")).flat().flatMap((line) => [bare(line), bare(drawn(line))]));
+  const asDrawn = own.map((line) => went.has(bare(line)) || went.has(bare(drawn(line))) ? line : drawn(line));
   if (asDrawn.some((line, at) => line !== own[at]) && (known === 0 || asDrawn.length > 1)) {
     const again = fits(terminal, [asDrawn, ...others], known, just, said, named);
     if (again.at === 0) return again;
@@ -36,7 +36,7 @@ export function belongs(...[terminal, records, known = -1, just = false, said = 
   // a low terminal has room for nothing but a short last answer: in rows of its own, and below nothing that is not of this conversation
   const rows = terminal.split("\n").map(bare).filter(Boolean), end = bare(asDrawn.at(-1) ?? "");
   const from = rows.findIndex((_, at) => rows.slice(at).some((_, more) => rows.slice(at, at + more + 1).join("") === end)), all = own.map(bare);
-  const isLast = known === 0 && rows.length <= LOW && end.length >= LONG && !went.has(last) && bare(said) !== last && from >= 0 && rows.slice(0, from).every((row) => all.some((line) => line.includes(row)));
+  const isLast = known === 0 && rows.length <= LOW && end.length >= LONG && !went.has(last) && !went.has(end) && bare(said) !== last && from >= 0 && rows.slice(0, from).every((row) => all.some((line) => line.includes(row)));
   return isLast ? { at: 0, ahead: false, thin: true } : found;
 }
 
