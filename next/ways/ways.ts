@@ -7569,6 +7569,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // what was begun does not wait any more
     await page.getByRole("button", { name: "Start", exact: true }).tap();
     await until(() => pc.typed.at(-1)?.includes('"refunds"') === true);
+    // whoever goes before the page has heard of it finds the words again, as nobody could say what came of them
+    await until(() => new URL(page.url()).pathname !== "/next/new");
     await open("/next/new");
     await see(name);
     equal(await name.inputValue(), "");
