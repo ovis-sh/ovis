@@ -37,7 +37,7 @@ export function PaneMenu({ pc, workspace, shown, layout, offered }: { pc: PcView
         ...panes.length > 1 ? panes.map((one, at): Choice => ({ icon: SquareTerminal, label: one.title, hint: `${at + 1}/${panes.length}`, href: linkTo(pc, one.id), replace: true })) : [],
         ...place(ArrowLeft, words.moveLeft, from - 1), ...place(ArrowRight, words.moveRight, from + 1),
         ...toWorkspace(pc, layout, workspace, tab, nameOfTab(pc, tab, at)),
-        { icon: Bot, label: words.newAgentTab, href: linkToNew(pc, workspace.id) },
+        { icon: Bot, label: t.newAgentTab, href: linkToNew(pc, workspace.id) },
         { icon: Pencil, label: t.renameTab, act: () => rename(tab) },
         ...front ? [{ icon: Pencil, label: t.renamePane, act: () => rename(front) }] : [],
         ...front && panes.length > 1 ? [{ icon: X, label: t.closePane, ends: true as const, act: () => layout.close(tab, front.id) }] : [],

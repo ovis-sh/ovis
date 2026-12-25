@@ -36,7 +36,7 @@ export const words = {
   copyAll: "Copy all of it",
   changedFiles: (n: number) => `Changed files ${n}`,
   // new work
-  newWork: "New work", newHere: "New tab here", startedAndGone: "It started, but its terminal is not there. It may have ended at once.",
+  newWork: "New work", newAgentTab: "New tab with agent…", startedAndGone: "It started, but its terminal is not there. It may have ended at once.",
   closeWorkspace: "Close workspace", closeWhat: (name: string) => `Close ${name}?`,
   close: "Close",
   webPage: "Web page",
