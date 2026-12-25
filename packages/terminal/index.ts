@@ -11,7 +11,7 @@ import { GhosttyTerminal, TERMINAL_FAILED_EVENT, type TerminalFailure } from "./
 import { layoutScroll } from "./layoutScroll.ts";
 import { isMacPlatform } from "./platform.ts";
 import { createSecretScreen, throttledReads } from "./secretScreen.ts";
-import { createTerminalFold } from "./terminalFold.ts";
+import { createTerminalFold, endOf } from "./terminalFold.ts";
 import { copyMarked } from "./terminalInput/clipboard.ts";
 import { fitLineHeight } from "./terminalLineHeight.ts";
 import { terminalScreen, viewRows } from "./terminalScreen.ts";
@@ -20,6 +20,7 @@ import { webLinkProvider } from "./terminalSelection/webLinks.ts";
 import { attachTerminalWheel, canPanTerminalGrid, oneRowWheel } from "./terminalWheel.ts";
 import { computeHandleRects, extractNativeSelectText, touchSelectionLength, touchWord, type TouchCell, type TouchSelectionHandles, type TouchSelectionRange } from "./touchSelection.ts";
 import { trimCopiedText } from "./trimCopiedText.ts";
+import { type Edges, viewTop } from "./viewTop.ts";
 import { attachTyping, type TypingOptions } from "./viewTyping.ts";
 import { HERDR_MOUSE_SCROLL_LINES } from "./wheelSteps.ts";
 
@@ -140,9 +141,13 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
   let moved = false;
   /** Back to the cursor, as far to the left as it still shows, with room for what is typed next. */
   const back = (): void => {
+    if (moved) stood = null;
     moved = false;
     const width = grid.offsetWidth / term.cols, at = grid.offsetLeft + text.cursorX * width;
-    if (!fold.active && (at < host.scrollLeft || at + 2 * width > host.scrollLeft + host.clientWidth)) host.scrollLeft = at + 8 * width - host.clientWidth;
+    if (fold.active || (at >= host.scrollLeft && at + 2 * width <= host.scrollLeft + host.clientWidth)) return;
+    host.scrollLeft = at + 8 * width - host.clientWidth;
+    // a browser goes back to the field in which it composes, if that is left behind
+    boundInput();
   };
   // a prompt that was printed and not read yet counts for the key that is typed now
   const isSecret = (): boolean => { reads.now(); return secret !== null; };
@@ -166,23 +171,34 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     // the field the keyboard types in stays within what shows, or the browser scrolls the page to it
     term.setTextAreaViewportBounds({ left, top, right: Math.max(left, within(box.left + host.clientWidth - at.left, at.width)), bottom: Math.max(top, within(box.top + host.clientHeight - at.top, at.height)) });
   };
+  /** The last row of what the cursor is in. What stands far below, as the last line of tmux does, is no part of it. */
+  const lastRow = (): number => {
+    const rows = text.active(), cell = rows.getNullCell();
+    // also a program's own cursor, alone in a line
+    const written = (row: number): boolean => { const line = rows.getLine(rows.baseY + row); return line !== undefined && endOf(line, term.cols, cell, null) > 0; };
+    let last = rows.cursorY;
+    for (let row = last + 1; row < term.rows && row <= last + 3; row++) if (written(row)) last = row;
+    // a cursor that does not show may be left anywhere under what was written
+    if (!term.cursorShown) while (last > 0 && !written(last)) last--;
+    return last;
+  };
+  const wordsOf = (row: number): string => { const rows = text.active(); return rows.getLine(rows.baseY + row)?.translateToString() ?? ""; };
+  /** Where the view was last put and what for, and the row the cursor was in with its words. */
+  let stood: Edges & { top: number; at: number; words: string } | null = null;
   const follow = (): void => {
     const loose = !fold.active && larger();
     host.toggleAttribute("data-adopted-grid", loose);
     term.setNativeScroll(options.touch && !loose && !fold.active);
     if (moved || !settled.ready()) return;
     let top = 0;
-    if (fold.active) {
-      const bottom = fold.cursorBottom();
-      if (bottom === null) return;
-      top = bottom - host.clientHeight;
-    } else if (loose) {
-      const row = grid.offsetHeight / term.rows;
-      const line = grid.offsetTop + text.cursorY * row;
-      const shown = line >= host.scrollTop && line + row <= host.scrollTop + host.clientHeight;
-      top = shown ? host.scrollTop : line + row - host.clientHeight;
+    if (fold.active || loose) {
+      const last = lastRow(), line = grid.offsetHeight / term.rows, edge = (row: number): number => grid.offsetTop + (row + 1) * line;
+      const at = fold.active ? fold.edges(last) : { cursor: edge(text.cursorY), row: edge(last) };
+      if (!at) return;
+      top = viewTop(at, line, host.clientHeight, stood && { ...stood, stayed: stood.at === text.cursorY || wordsOf(stood.at) === stood.words });
+      stood = { ...at, top, at: text.cursorY, words: wordsOf(text.cursorY) };
     }
-    if (Math.abs(host.scrollTop - Math.max(0, top)) >= 1) layoutScroll(host, () => { host.scrollTop = Math.max(0, top); });
+    if (Math.abs(host.scrollTop - top) >= 1) layoutScroll(host, () => { host.scrollTop = top; });
     boundInput();
   };
   const settled = new SettledCursor(term, () => follow());
@@ -202,6 +218,7 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     onPan: () => { moved = true; },
   });
   const boxes = new ResizeObserver((changes) => {
+    stood = null;
     // lines that fitted are broken once the box is narrower than they are
     if (changes.some(({ target }) => target === host)) fold.sync();
     follow();
@@ -353,9 +370,9 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     settled.observe();
     if (asking.idle()) reads.read(readSecret);
     else { reads.cancel(); readSecret(); }
-    follow();
   });
-  term.onRender(() => { drawPlaces(); options.drawn(); });
+  // with the rows it goes by, and not a frame before them
+  term.onRender(() => { follow(); drawPlaces(); options.drawn(); });
   term.onResize(follow);
 
   const oneRow = (): boolean => {
