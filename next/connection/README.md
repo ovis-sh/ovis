@@ -14,7 +14,9 @@ takes from others the right to write to its folder, where the program lies too, 
   nothing on the disk and ends when Ovis does.
 - `phone/` is the other end, one for the Android and the iPhone app, which `gomobile` builds into them. It keeps the key
   and the PC's addresses, makes the line anew when it breaks and gives the app's page a door on `127.0.0.1`. The
-  program on a PC reaches other PCs with it too (`phone.Held`); there Ovis keeps the keys.
+  program on a PC reaches other PCs with it too (`phone.Held`); there Ovis keeps the keys. `./build-android.sh` and, on
+  a Mac with Xcode, `./build-ios.sh` put it into the next build of the app; one that is built without it, as every
+  release is, has no such way.
 
 A release carries the program in the server's own file (`scripts/server-artifact.ts`), which unpacks it where it is
 turned on. `./build.sh OUT` builds it, also for another system (`GOOS`, `GOARCH`). `go test -race ./...` tries it over a

@@ -40,8 +40,8 @@ export const Logo = ({ height }: { height: number }) => <>{[["for-dark", logoDar
 export const shortOf = ({ id, name }: { id: string; name: string }): string => id === "claude" ? "Claude" : name;
 
 /** The marks of the agents most people have. The others come with the first of them. */
-const MARKS = marksOf(import.meta.glob<string>("./marks/{claude,codex,agy,pi,opencode,omp,grok,copilot,cursor,amp}.svg", { query: "?raw", import: "default", eager: true }));
-const useMarks = later(() => import("./marks.ts"));
+const MARKS = marksOf(import.meta.glob<string>("./marks/{claude,codex,agy,pi}.svg", { query: "?raw", import: "default", eager: true }));
+export const useMarks = later(() => import("./marks.ts"));
 
 /** The agent's mark; an unknown one has its first letter in a circle, a plain terminal its icon. */
 export function Mark({ agent, size = 18, tint = "" }: { agent: { id: string; name: string } | null; size?: number; tint?: string }) {

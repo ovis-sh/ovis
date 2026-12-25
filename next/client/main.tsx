@@ -14,7 +14,7 @@ import { type Later, later } from "./later.ts";
 import { letters } from "./letters.ts";
 import type { News } from "./news.ts";
 import { Outbox } from "./outbox.ts";
-import { Logo, UNDER, useNarrow } from "./parts.tsx";
+import { Logo, UNDER, useMarks, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
 import { besideOf, canBegin, inNeed, isAway, isOn, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, seenWith, shownOf, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
@@ -348,7 +348,7 @@ void first.then(async () => {
   await withOld().catch(() => {});
   if (!navigator.serviceWorker?.controller) await wait(3_000);
   await import("./count.tsx").catch(() => {});
-  for (const part of [useNote, useListMenu, useUsage, usePaneMenu, useArrange, useBroken, useBoxes, useNotice]) await part.get().catch(part.want);
+  for (const part of [useNote, useListMenu, useUsage, usePaneMenu, useArrange, useBroken, useBoxes, useNotice, useMarks]) await part.get().catch(part.want);
 });
 // it keeps this page for a time without a connection, but none that broke; after the fonts, lest they share a slow line
 if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(async ({ active }) => {

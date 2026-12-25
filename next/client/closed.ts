@@ -1,4 +1,4 @@
-import { type Entity, keyOf, type Shape } from "../protocol/v1.ts";
+import { type Entity, keyOf, type Shape } from "../protocol/v1-first.ts";
 
 /**
  * What somebody closed here and its PC says is done. The PC tells it to everybody with its next look at all its

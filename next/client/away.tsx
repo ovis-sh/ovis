@@ -4,7 +4,7 @@ import type { Pane } from "../protocol/v1.ts";
 import type { PcView } from "./pc.ts";
 import { isOn, pcOf } from "./pcs.ts";
 import { BUTTON, SMALL } from "./screens/rows.tsx";
-import { lastOpen } from "./settings.ts";
+import { saved } from "./settings.ts";
 import { fetch, isReached, SERVED, today } from "./way.ts";
 import { clock, language, t } from "./words.ts";
 
@@ -104,6 +104,12 @@ export function Connection({ pc }: { pc: PcView }) {
 
 /** This device reaches it by itself, and what keeps it away is no matter of the others. */
 const isAlone = ({ address, connection, cause }: PcView): boolean => isReached(address) && (connection === "signed_out" || (connection === "lost" && cause !== undefined && cause !== "relay"));
+
+/** The pane of the PC `id` that somebody had open last in the old client, on this device. */
+function lastOpen(id: string): string | undefined {
+  const kept = saved("ovis:last-viewed-pane");
+  return Array.isArray(kept) ? kept.find((entry): entry is [string, string] => Array.isArray(entry) && entry[0] === `pc:${id}:${id}` && typeof entry[1] === "string")?.[1] : undefined;
+}
 
 /** Below the name of another PC: why its rows may not be what it shows now, and what can be done about it from here. */
 export function Whereabouts({ pc, away: isAway, watch }: { pc: PcView; away: boolean; /** This device may only look. */ watch: boolean }) {
