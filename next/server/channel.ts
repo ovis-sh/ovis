@@ -102,7 +102,7 @@ export class Channel {
       response = { behavior: "allow", updatedInput: request.input };
     }
     const result = await this.#tell({ type: "control_response", response: { subtype: "success", request_id, response } });
-    if (result.result === "delivered") {
+    if (result.result === "delivered" || this.#pending.length > 0) {
       const next = this.#pending.shift();
       this.#asked = next ?? {};
       this.#answers = {};

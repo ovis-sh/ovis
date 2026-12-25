@@ -3,6 +3,7 @@ import { core } from "../../../next/server/core.ts";
 import { herdr } from "../../../next/server/herdr.ts";
 import { createNext, type Host, type Next } from "../../../next/server/index.ts";
 import type { Runtime } from "../../../next/server/runtime.ts";
+import { collieFiles, readColliePane } from "../../../next/server/collie.ts";
 import { herdrSocketPath } from "../herdr/client.ts";
 import { dialAddress } from "../herdr/runtime-select.ts";
 import { stateDirNames } from "../platform/update-state.ts";
@@ -17,7 +18,8 @@ export function nextOvis(stateDir: string, { lost, ...given }: Omit<Host, "kept"
   const own = runtime() === "herdr-core" ? core(coreSocketPath(), openingEnv, null, lost) : herdr(dialAddress(herdrSocketPath()), undefined, undefined, join(stateDir, "next-moved.json"), join(stateDir, "next-ended.json"));
   // today's Ovis knows a pane that went to another workspace by the id herdr gave it there
   const now = (pane: string): string => own.own?.(pane) ?? pane, { counts, stopped } = host;
-  return createNext(own, stateDir, { ...host, muted: (pane, pc) => host.muted(pc === undefined ? now(pane) : pane, pc), finish: (pane) => host.finish(now(pane)), typed: (pane) => host.typed(now(pane)), seen: (pane) => host.seen(now(pane)), ...host.starter && { starter: (pane) => { const by = host.starter?.(now(pane)); return by === undefined || !own.told ? by : own.told(by); } }, ...host.page && { page: (pane) => host.page?.(now(pane)) }, ...counts && { counts: { ...counts, answering: (pane) => counts.answering(now(pane)) } }, ...stopped && { stopped: stoppedAs(stopped, own) } }, undefined, undefined, undefined, process.env["OVIS_COLLIE"] === "1" ? { folder: stateDir, pane: null } : undefined);
+  const collie = process.env["OVIS_COLLIE"] === "1" ? collieFiles(stateDir) : undefined;
+  return createNext(own, stateDir, { ...host, muted: (pane, pc) => host.muted(pc === undefined ? now(pane) : pane, pc), finish: (pane) => host.finish(now(pane)), typed: (pane) => host.typed(now(pane)), seen: (pane) => host.seen(now(pane)), ...host.starter && { starter: (pane) => { const by = host.starter?.(now(pane)); return by === undefined || !own.told ? by : own.told(by); } }, ...host.page && { page: (pane) => host.page?.(pane) }, ...counts && { counts: { ...counts, answering: (pane) => counts.answering(now(pane)) } }, ...stopped && { stopped: stoppedAs(stopped, own) } }, undefined, undefined, undefined, collie ? { folder: stateDir, pane: readColliePane(collie.pane) } : undefined);
 }
 
 /** What a restart stopped, where the panes are told by other ids than the runtime has: one that went to another workspace. */
