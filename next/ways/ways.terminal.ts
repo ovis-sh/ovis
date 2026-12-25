@@ -153,8 +153,10 @@ const quickSpaces = (touch: number, arrives: string): Ways[string] => ({ size: {
   };
   await open(TERMINAL);
   // what takes the keys comes behind the first picture
-  await until(() => page.evaluate<boolean>("performance.getEntriesByType('resource').some(({ name, responseEnd }) => name.includes('/typed-ahead-') && responseEnd > 0)"));
-  await Bun.sleep(200);
+  const part = "performance.getEntriesByType('resource').find(({ name }) => name.includes('/typed-ahead-'))?.name";
+  await until(() => page.evaluate<boolean>(`${part} !== undefined`));
+  // and what makes the tab has it a turn after it has begun
+  await page.evaluate(`import(${part}).then(() => new Promise((done) => setTimeout(done)))`);
   await page.getByRole("button", { name: "New tab" }).click();
   // no browser of a trial makes the full stop: Safari tells of it as the first, and Chrome as the second
   for (const [words, inputType] of [["ls ", "insertReplacementText"], ["-l ", "insertText"], ["x", undefined]] as const) {
