@@ -6349,6 +6349,33 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await gone(note(page));
   } },
 
+  "the list says of an agent that its alerts are muted, and of a checkout that it is on no branch": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const workspace = pc.entities.get("workspace:checkout") as Workspace, { branch: _, ...without } = workspace;
+    await open("/next/");
+    await see(page.locator(".list"));
+    equal(await page.locator(".list").getByRole("img", { name: "Alerts muted" }).count(), 0);
+    pc.change("refund", { quiet: true });
+    pc.put({ ...without, detached: true });
+    await see(page.locator(".list").getByRole("img", { name: "Alerts muted" }));
+    await see(page.locator(".list").getByText("Detached HEAD"));
+  } },
+
+  "the letters of a file have the size somebody chose for files, and its long lines go on below where they asked for that": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.files.set("/home/me/shop/long.ts", `const one = "${"word ".repeat(80)}";\n`);
+    const measure = async (settings: object): Promise<{ letters: number; wraps: boolean }> => {
+      await page.addInitScript(`localStorage.setItem("ovis:settings", ${JSON.stringify(JSON.stringify(settings))})`);
+      await open(`/next/pane/pay/file/${encodeURIComponent("/home/me/shop/long.ts")}`);
+      const lines = page.locator("pre.lines");
+      await see(lines);
+      return await lines.evaluate((box) => ({ letters: parseFloat(getComputedStyle(box).fontSize), wraps: box.classList.contains("wraps") }));
+    };
+    const usual = await measure({}), chosen = await measure({ fileFontSize: 21, wrapCode: true });
+    equal(usual.wraps, false);
+    deepEqual({ ...chosen, letters: Math.round(chosen.letters / usual.letters * 100) }, { letters: 150, wraps: true });
+  } },
+
   "an answer from a note that came too late says so": { async walk({ page, pc, open }) {
     await elsewhere(page, open);
     asks(pc, "refund");

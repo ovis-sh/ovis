@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Clock } from "lucide-react";
+import { BellOff, ChevronDown, ChevronRight, Clock } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Status } from "../../protocol/v1.ts";
 import { familiesOf, inOrder, keepOrder, type Order, orderNow } from "../agent-order.ts";
@@ -112,7 +112,7 @@ export function Agents({ places, pinned, statusOf, chosen, searching, sent, open
         <Mark agent={pane.agent} size={helps ? 14 : 16} tint="text-text" /><span className="title min-w-0 truncate leading-5">{pane.title}</span><Behind lit={current}>{!helps && behind}</Behind>
       </a>
       {helpers && helpers.length > 0 && <button type="button" className="relative -mx-1 grid size-6 flex-none place-items-center rounded-sm text-dim hover:bg-hover touch:size-11" aria-label={t.helpersOf(pane.title)} aria-expanded={open} onClick={() => fold(`helpers:${key}`, !open)}>{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</button>}
-      <span id={`${id}-now`} className="contents">{!helps && time && <small className={`flex-none tabular-nums ${SMALL} ${current ? "text-dim" : "text-faint"}`}>{time}</small>}<State place={place} status={status} sent={sent} /></span>
+      <span id={`${id}-now`} className="contents">{pane.quiet && <BellOff size={12} className="flex-none text-faint" role="img" aria-label={t.muted} />}{!helps && time && <small className={`flex-none tabular-nums ${SMALL} ${current ? "text-dim" : "text-faint"}`}>{time}</small>}<State place={place} status={status} sent={sent} /></span>
     </div>;
   };
   const family = ({ agent, helpers }: Family): ReactNode => {
