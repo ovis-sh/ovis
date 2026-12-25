@@ -3,6 +3,9 @@
 # built in on one alone.
 set -e
 cd "$(dirname "$0")"
+# the Go that go.mod names, in front of an older one that fetched it: govulncheck asks for the version where no go.mod and no
+# GOTOOLCHAIN counts, and with the answer of the older one takes this one's own packages for faulty
+root=$(go env GOROOT); PATH=$root/bin:$PATH
 go mod download github.com/tailscale/tailcat
 tags=$(cat "$(go list -m -f '{{.Dir}}' github.com/tailscale/tailcat)/build-tags.txt")
 tools=$(mktemp -d); trap 'rm -rf "$tools"' EXIT
