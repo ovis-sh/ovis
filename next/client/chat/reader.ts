@@ -356,9 +356,14 @@ function onto(here: ChatView, since: readonly Entry[], page: ChatView): ChatView
   const at = page.conversation === here.conversation && here.after !== null ? had.findIndex(({ id }) => id === first) : -1;
   const next = at < 0 ? page : { ...page, entries: without(had.slice(0, at), page.entries), before: here.before, apart: here.apart, round: here.round };
   if (page.conversation !== here.conversation) return next;
-  const kept = new Set(next.entries.map(({ id }) => id)), gone = new Map<string, string | null>();
-  let last: string | null = null;
-  for (const { id } of had) if (kept.has(id)) last = id; else if (at >= 0 || next.before === null) gone.set(id, last);
+  const kept = new Map(next.entries.map(({ id, type }) => [id, type])), gone = new Map<string, string | null>();
+  let last: string | null = null, seen = at >= 0 || next.before === null;
+  for (const { id, type } of had) {
+    if (kept.has(id)) {
+      last = id;
+      if (type !== "note" && kept.get(id) !== "note") seen = true;
+    } else if (seen) gone.set(id, last);
+  }
   for (const [id, before] of here.gone ?? []) if (!kept.has(id) && (before === null || kept.has(before) || gone.has(before))) gone.set(id, before === null || kept.has(before) ? before : gone.get(before)!);
   return gone.size > 0 ? { ...next, gone } : next;
 }

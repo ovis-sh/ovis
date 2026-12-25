@@ -147,3 +147,47 @@ it("drops names of entries cut away when returning to the end of a long chat", a
     expect(ids(returned)).toEqual(["go", "t10"]);
   } finally { globalThis.fetch = fetched; }
 });
+
+it("records taken-back entries when a fresh page starts before the current view or after is null", async () => {
+  const fetched = globalThis.fetch, said = (from: number, to: number, more = ""): object[] => Array.from({ length: to - from }, (_, n) => ({ type: "text", id: `${from + n}${more}`, at: from + n, text: "Words" }));
+  const answers: object[] = [
+    // initial view in the middle of a multi-MB chat
+    { from: "record", conversation: "c-mb", fresh: true, entries: said(50, 90), before: "50", after: "90", helper: "h" },
+    // rewind removes 70..89, so the fresh newest page now begins earlier (35) and still has a non-null before
+    { from: "record", conversation: "c-mb", fresh: true, entries: [...said(35, 70), ...said(70, 76, "b")], before: "35", after: "76", helper: "h" },
+    // completely disjoint page (even sharing a note id) shares no non-note entry: nothing recorded as gone
+    { from: "record", conversation: "c-mb", fresh: true, entries: [{ type: "note", id: "n1", at: 1, text: "Same note" }, ...said(300, 340)], before: "300", after: "340", helper: "h" },
+  ];
+  globalThis.fetch = (async () => Response.json(answers.shift())) as unknown as typeof fetch;
+  try {
+    const reader = new ChatReader("", "p-mb", "h");
+    await reader.read();
+    await reader.read();
+    expect(reader.view()!.before).toBe("35");
+    expect(reader.view()!.gone?.get("89")).toBe("69");
+    expect(reader.view()!.gone?.get("70")).toBe("69");
+    // share only a note id across an otherwise disjoint page
+    answers.unshift({ from: "record", conversation: "c-mb", fresh: true, entries: [{ type: "note", id: "n1", at: 1, text: "Same note" }, ...said(200, 210)], before: "200", after: "210", helper: "h" });
+    await reader.read();
+    expect(reader.view()!.gone).toBeUndefined();
+    await reader.read();
+    expect(reader.view()!.gone).toBeUndefined();
+  } finally { globalThis.fetch = fetched; }
+
+  // same when the current view was cut short (after === null) before the rewind page arrives
+  const cutAnswers: object[] = [
+    { from: "record", conversation: "c-cut-rewind", fresh: true, entries: said(20, 90), before: "20", after: "90" },
+    { from: "record", conversation: "c-cut-rewind", fresh: true, entries: [...said(50, 70), ...said(70, 76, "b")], before: "50", after: "76" },
+  ];
+  globalThis.fetch = (async () => Response.json(cutAnswers.shift())) as unknown as typeof fetch;
+  try {
+    await new ChatReader("", "p-cut-rewind").read();
+    // returning at the end cuts to 40..89 with after: null
+    const cutReader = new ChatReader("", "p-cut-rewind");
+    expect(cutReader.view()!.after).toBeNull();
+    await cutReader.read();
+    expect(cutReader.view()!.gone?.get("89")).toBe("69");
+    // 40..49 stand before the first shared entry (50), so they were not taken back
+    expect(cutReader.view()!.gone?.has("40")).toBe(false);
+  } finally { globalThis.fetch = fetched; }
+});
