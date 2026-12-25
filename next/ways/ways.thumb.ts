@@ -612,4 +612,38 @@ export const THUMB_WAYS: Ways = {
     await tap(page.locator(".back"));
     await until(() => path(page) === "/next/");
   } },
+
+  "nothing inside the list adds horizontal safe-area padding on a phone held sideways": { size: { width: 874, height: 402 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.notices = { open: "10.0.0.1:7421", devices: [], version: { id: "v9", name: "9.0.0" } };
+    const safeInsideList = (): Promise<string[]> => page.locator(".list").evaluate((list) => {
+      const rules: CSSStyleRule[] = [];
+      for (const sheet of document.styleSheets) {
+        let listRules: CSSRuleList;
+        try { listRules = sheet.cssRules; } catch { continue; }
+        for (const rule of listRules) if (rule instanceof CSSStyleRule) rules.push(rule);
+      }
+      const hits: string[] = [];
+      for (const el of list.querySelectorAll("*")) {
+        for (const rule of rules) {
+          if (!/safe-area-inset-(?:left|right)/.test(rule.style.cssText)) continue;
+          try { if (el.matches(rule.selectorText)) hits.push(`${el.tagName.toLowerCase()}:${rule.selectorText}`); } catch { /* ignore */ }
+        }
+      }
+      return hits;
+    });
+    await open("/next/pane/pay/chat");
+    const notice = page.locator(".list p[role=status]", { hasText: "Ovis v9.0.0 is available." });
+    await see(notice);
+    deepEqual(await safeInsideList(), []);
+    const box = (await notice.getByRole("button", { name: "Dismiss" }).boundingBox())!;
+    ok(box.y + box.height <= 402, `dismiss out of viewport: ${box.y + box.height}`);
+    // also check StoppedAll inside the narrow list
+    pc.change("pay", { agent: null, status: "unknown" });
+    pc.put({ ...pc.entities.get("pc") as Pc, stopped: { restart: "r1", panes: [{ pane: "pay", agent: { id: "claude", name: "Claude" }, at: Date.now() - 60_000 }] } });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open("/next/");
+    await see(page.locator(".list").getByText("1 agent session was stopped by the restart."));
+    deepEqual(await safeInsideList(), []);
+  } },
 };
