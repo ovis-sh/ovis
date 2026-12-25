@@ -20,7 +20,7 @@ export function Rename({ title, label, save, name, empty = false, most = 200, on
           }}>
             <Dialog.Title className="font-semibold text-strong">{title}</Dialog.Title>
             <label className="mt-3 block text-xs text-dim">{label}
-              <input autoFocus defaultValue={name} maxLength={most} onFocus={({ target }) => target.select()} className="mt-1 h-10 w-full rounded-md border border-line-strong bg-input px-3 text-base text-text outline-none focus:border-accent touch:h-11 touch:text-lg" />
+              <input autoFocus defaultValue={name} maxLength={most} onFocus={({ target }) => target.select()} className="mt-1 h-10 w-full rounded-md border border-line-strong bg-input px-3 text-base text-text outline-none focus:border-accent touch:h-11 touch:text-field" />
             </label>
             <div className="mt-5 flex justify-end gap-2">
               <Dialog.Close className={`${button} hover:bg-hover`}>{t.cancel}</Dialog.Close>

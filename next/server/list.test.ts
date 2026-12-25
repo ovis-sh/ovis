@@ -110,9 +110,9 @@ it("goes on telling it so where its screen cannot be read for once", async () =>
 it("tells an agent as working that the runtime calls blocked for a question it goes on without", async () => {
   const screen = await Bun.file(join(import.meta.dir, "../agents/codex/recordings/0.179.0-aside.ansi")).text();
   const panes = [{ ...reading.panes[0]!, agent: { id: "codex", name: "Codex" }, status: "blocked" as const }];
-  const list = new List({ ...fake({ reading: { ...reading, panes } }), state: async () => ({ agent: "codex", status: "blocked", mark: "1", since: null }), screen: async () => screen }, "desk");
+  const list = new List({ ...fake({ reading: { ...reading, panes } }), state: async () => ({ agent: "codex", status: "blocked", mark: "1", since: null }), running: async () => ({ folder: "/", session: null, processes: [] }), history: async () => "", screen: async () => screen }, "desk");
   await list.refresh();
-  expect(list.all()).toMatchObject({ entities: [{ kind: "pc" }, { kind: "workspace" }, { kind: "tab" }, { kind: "pane", status: "working" }] });
+  expect(list.all()).toMatchObject({ entities: [{ kind: "pc" }, { kind: "workspace" }, { kind: "tab" }, { kind: "pane", status: "working", asks: 1 }] });
 });
 
 it("asks nobody anything for an agent that the runtime calls blocked and whose line for messages is there, but not for long where nothing says why", async () => {

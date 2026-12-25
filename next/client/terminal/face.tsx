@@ -1,6 +1,6 @@
 import { ArrowDown, Maximize2, Minimize2, MoveHorizontal, Quote, Search, WrapText } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { addressIn } from "../address.ts";
 import { fetchEngine, looksLikeKey, NO_MODIFIER_LATCH, setSentHistoryRecording } from "../../../packages/terminal/index.ts";
 import { Chat, entriesIn } from "../../protocol/v1.ts";
@@ -8,7 +8,8 @@ import { Helps, troubleAt } from "../away.tsx";
 import { addressOf } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
 import { behind, isCommand, MOST } from "../chat/comments.ts";
-import { cameAlone } from "../go.ts";
+import { useShown } from "../chat/task.tsx";
+import { cameAlone, go, overlays } from "../go.ts";
 import { press, useKey, written } from "../keys.ts";
 import { type Attached, openedIn, uuid } from "../outbox.ts";
 import { isOn, linkTo, pcOf } from "../pcs.ts";
@@ -20,6 +21,7 @@ import type { FaceProps } from "../screens/pane.tsx";
 import { touch } from "../settings.ts";
 import { fitting, uploadTo } from "../upload.ts";
 import { type Use, used } from "../used.ts";
+import { brought, useViewEnds } from "../view.ts";
 import { fetch } from "../way.ts";
 import { t } from "./words.ts";
 import { KeyBar, NoKeys } from "./bar.tsx";
@@ -52,6 +54,12 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, offer }: Fa
   const { address } = pc, { id } = pane, keeps = pcOf(pc)?.runtime === "herdr-core", machine = oldName(address), draftKey = `${address}|${id}|line`;
   // a view that a command from here opened: whoever goes away again has seen it
   const opened = openedIn(useSyncExternalStore(outbox.subscribe, outbox.items).filter((item) => item.address === address && item.pane === id));
+  const isShown = useShown();
+  useViewEnds(`${address}/v1/panes/${encodeURIComponent(id)}`, opened?.request, front && pc.connection === "live" && isShown, (request, written) => {
+    // who was brought here for it goes back to what they were at; who came by themselves stays, and who has begun something here
+    const field = document.activeElement, writes = written || (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) && field.value.trim() !== "";
+    if (brought.by === request && !writes && overlays() === 0) go(linkTo(pc, id, ""), true); else outbox.forget(request);
+  });
   useEffect(() => front && opened ? () => outbox.forget(opened.request) : undefined, [front, opened?.request, outbox]);
   const agent = useRef(pane.agent?.id ?? null), whole = useRef(pane.whole ?? false), watch = useRef(pc.watch);
   agent.current = pane.agent?.id ?? null;
@@ -278,20 +286,22 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
   /** Where it goes. What was asked for in another place, or before there was a question for a password or after it, goes nowhere. */
   const place = `${where} ${shown.question}`, asked = useRef({ place, turn: 0 }), to = asked.current.place === place ? asked.current.turn : asked.current.turn + 1;
   asked.current = { place, turn: to };
-  const put = useRef<(text: string, there: number) => void>(() => {});
+  const put = useRef<(text: string, there: number, dropped?: boolean) => void>(() => {});
   /**
    * Each line of it would be a command at once, from a finger that saw none of it. An answer to a question is no such thing, and stands nowhere to be looked at.
    * herdr 1 says of every program that it takes several lines as one paste (`tellsPastes`): only of an agent is that known to be so.
    */
   const takesLines = (): boolean => tellsPastes && box?.view.brackets === true;
-  const runs = (text: string): boolean => touch && types && where === "screen" && shown.question === null && box !== null && !takesLines() && /[\r\n]/.test(text);
-  put.current = (text, there) => {
+  const runs = (text: string, loose = touch): boolean => loose && types && where === "screen" && shown.question === null && box !== null && !takesLines() && /[\r\n]/.test(text);
+  put.current = (text, there, dropped) => {
     if (!box || over) return;
     if (there !== to) box.note(shown.question === null ? t.notPut : t.asksSecret);
+    // no hand let go of it over a question knowing that it would be the answer
+    else if (dropped && hidden === null && (shown.question !== null || box.view.asks())) box.note(t.asksSecret);
     else if (hidden !== null) answer.current!.setRangeText(text, answer.current!.selectionStart!, answer.current!.selectionEnd!, "end");
     else if (open) typed.current!.put(text);
     // whoever sends it ends its last line
-    else if (runs(text)) { toWrite(text.replace(/\r?\n$|\r$/, "")); box.note(t.lookFirst); }
+    else if (runs(text, dropped)) { toWrite(text.replace(/\r?\n$|\r$/, "")); box.note(t.lookFirst); }
     else box.view.paste(text);
   };
   const upload = async (files: readonly File[], there = to): Promise<void> => {
@@ -352,8 +362,12 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
   };
 
   // files that are pasted or dropped on the screen, and what the browser's own menu pastes there
-  const files = useRef(upload), looked = useRef(runs);
+  const files = useRef(upload), looked = useRef(runs), ready = useRef(enter);
   files.current = upload;
+  // whoever dropped something goes on typing behind it
+  ready.current = enter;
+  const refuses = useRef(over);
+  refuses.current = over;
   looked.current = runs;
   useEffect(() => {
     const on = room.current!;
@@ -368,12 +382,32 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
       if (text) put.current(text, asked.current.turn);
       else void files.current(all);
     };
-    const over = (event: DragEvent): void => event.preventDefault();
-    const dropped = (event: DragEvent): void => { event.preventDefault(); if (!elsewhere(event)) void files.current([...event.dataTransfer?.files ?? []]); };
+    // a press that slips drags what the terminal shows, or a link of the app: neither is meant to be typed
+    let slips = false;
+    const drags = ({ target }: DragEvent): void => { const from = target instanceof Element ? target : (target as Node).parentElement; slips = on.contains(from) || from?.closest("a, button") != null; }, ends = (): void => { slips = false; };
+    // what is dropped stays where it came from
+    const over = (event: DragEvent): void => {
+      if (elsewhere(event)) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = slips || refuses.current ? "none" : "copy";
+    };
+    const dropped = (event: DragEvent): void => {
+      if (elsewhere(event)) return;
+      event.preventDefault();
+      const all = [...event.dataTransfer?.files ?? []], text = event.dataTransfer?.getData("text/plain");
+      if (slips) return ends();
+      if (all.length > 0) return void files.current(all);
+      if (!text) return;
+      // several lines that would run at once go to the line one types in, which is drawn first
+      flushSync(() => put.current(text, asked.current.turn, true));
+      ready.current();
+    };
     on.addEventListener("paste", pasted, true);
+    document.addEventListener("dragstart", drags, true);
+    document.addEventListener("dragend", ends, true);
     on.addEventListener("dragover", over);
     on.addEventListener("drop", dropped);
-    return () => { on.removeEventListener("paste", pasted, true); on.removeEventListener("dragover", over); on.removeEventListener("drop", dropped); };
+    return () => { document.removeEventListener("dragstart", drags, true); document.removeEventListener("dragend", ends, true); on.removeEventListener("paste", pasted, true); on.removeEventListener("dragover", over); on.removeEventListener("drop", dropped); };
   }, []);
 
   return <>

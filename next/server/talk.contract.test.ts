@@ -39,6 +39,7 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
         asked: () => until(async () => (await entities()).find((entity): entity is Question => entity.kind === "question" && entity.pane === pane && entity.options.length > 0)) as Promise<Question>,
         answer: (question: string, option: number, more: object = {}) => post("answer", { question, options: [String(option)], text: null, ...more }),
         message: (text: string, more: object = {}) => post("message", { text, files: [], ...more }),
+        view: () => ask(`panes/${encodeURIComponent(pane)}/view`),
         stop: (request: string = crypto.randomUUID()) => post("stop", { request }),
         screen: () => live.runtime.screen(pane),
         listed: async () => (await entities()).find((entity): entity is Pane => entity.kind === "pane" && entity.id === pane)!,
@@ -140,8 +141,10 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     await using ovis = await open();
     await ovis.agent({ views: "closes" });
     expect(await ovis.message("/clear")).toEqual({ request: expect.any(String), result: "delivered" });
+    expect(await ovis.view()).toEqual({ view: false });
     await ovis.agent({ views: "stays" });
     expect(await ovis.message("/config")).toMatchObject({ result: "delivered", opened: true });
+    expect(await ovis.view()).toEqual({ view: true });
     expect(await ovis.message("Fix it")).toMatchObject({ result: "refused", why: "no_input" });
   }, 60_000);
 

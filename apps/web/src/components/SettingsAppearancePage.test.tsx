@@ -133,6 +133,7 @@ describe("SettingsAppearancePage terminal line height", () => {
       page.one('[role="group"][aria-label="Agents order"]');
       return page.container.querySelector('[role="group"][aria-label="Sidebar rows"]') !== null;
     };
+    page.setGlobals({ localStorage: page.window.localStorage });
     page.window.localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", sidebarRows: "two" }));
     expect(await offers()).toBe(true);
     page.window.document.head.insertAdjacentHTML("beforeend", '<meta name="ovis-new-first" content="1">');

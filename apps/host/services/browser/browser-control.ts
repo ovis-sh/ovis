@@ -203,7 +203,7 @@ export class BrowserControls {
   drivenBy(paneId: string): { url: string; at: number } | undefined {
     if (this.controls.size === 0) return undefined;
     const pane = this.local()?.snapshot?.panes.find(({ pane_id }) => pane_id === paneId);
-    const control = pane && [...this.controls.values()].findLast(({ agent }) => sameAgent(agent, { tab_id: pane.tab_id, pane_id: pane.pane_id, ...(pane.terminal_id ? { terminal_id: pane.terminal_id } : {}) }));
+    const control = pane && [...this.controls.values()].filter(({ agent }) => sameAgent(agent, { tab_id: pane.tab_id, pane_id: pane.pane_id, ...(pane.terminal_id ? { terminal_id: pane.terminal_id } : {}) })).at(-1);
     return control && { url: this.options.panels.get(control.panelId).url, at: control.startedAt };
   }
 
