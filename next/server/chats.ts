@@ -5,6 +5,7 @@ import { typedByCore } from "../agents/jsonl.ts";
 import type { GoesOn } from "../agents/work.ts";
 import { type Chat, type Detail, type Entry, type Finds, isWord, limitIn, type Runs, type Task, type Work } from "../protocol/v1.ts";
 import { belongs, holds } from "./belongs.ts";
+import { besideFiles } from "./names.ts";
 import type { Running, Runtime } from "./runtime.ts";
 import { search } from "./search.ts";
 
@@ -127,6 +128,13 @@ export class Chats {
   async runs(pane: string): Promise<Runs> {
     const { terminal, agent, chat } = await this.find(pane);
     return ran(agent, terminal, chat ? (await chat.records.read(chat.record))!.runs : undefined).runs ?? {};
+  }
+
+  /** The record of the conversation there, and what it is called in that, or else what a person said first in it; `title` is null where nothing says so, and all of it where no record is found. */
+  async called(pane: string): Promise<{ record: string; title: string | null } | null> {
+    const { chat, folder } = await this.find(pane), title = chat && (await chat.records.about(chat.record))?.title;
+    const words = title ? besideFiles(title, folder) : "";
+    return chat && { record: chat.record, title: words && !/^[/!]/.test(words) ? words : null };
   }
 
   /** The end of its record, with `work` what goes on there too; no entries where no record agrees with its terminal, which leaves that open. */
