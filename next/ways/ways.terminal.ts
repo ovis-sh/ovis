@@ -1,7 +1,7 @@
 import { deepEqual, equal, notEqual, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
 import { panesIn } from "../protocol/shape.ts";
-import type { Pane, Shape, Tab, Workspace } from "../protocol/v1.ts";
+import type { Pane, Pc, Shape, Tab, Workspace } from "../protocol/v1.ts";
 import { talk } from "./shop.ts";
 import type { ScriptedPc } from "./server.ts";
 import type { ScriptedTerminal } from "./terminal.ts";
@@ -138,6 +138,27 @@ const lettersLate = (measured: (terminal: ScriptedTerminal) => string | undefine
   equal(measured(terminal), theirs);
 };
 
+/** Text with two quick spaces in two places, typed ahead of a new terminal: how it arrives. */
+const quickSpaces = (touch: number, arrives: string): Ways[string] => ({ size: { width: 1200, height: 800 }, device: { platform: "MacIntel", touch }, async walk({ page, pc, open }) {
+  pc.gone("question:q1");
+  pc.onChange = () => {
+    const home = pc.entities.get("workspace:checkout") as Workspace;
+    pc.terminal("new").print("$ ");
+    pc.put({ kind: "pane", id: "new", title: "sh", folder: "/work", agent: null, status: "idle", since: 1, failed: false }, { ...home, panes: [...home.panes, "new"], tabs: [...home.tabs, "new-tab"] }, { kind: "tab", id: "new-tab", name: null, shape: { pane: "new" }, alone: null });
+    return "new";
+  };
+  await open(TERMINAL);
+  pc.delayMs = 700;
+  await page.getByRole("button", { name: "New tab" }).click();
+  // no browser of a trial makes the full stop: Safari tells of it as the first, and Chrome as the second
+  for (const [words, inputType] of [["ls ", "insertReplacementText"], ["-l ", "insertText"], ["x", undefined]] as const) {
+    await page.keyboard.type(words);
+    if (inputType) await page.evaluate((inputType) => { const field = document.activeElement as HTMLTextAreaElement, end = field.value.length; field.setSelectionRange(end - 1, end); if (field.dispatchEvent(new InputEvent("beforeinput", { inputType, data: ". ", cancelable: true }))) field.setRangeText(". ", end - 1, end, "end"); }, inputType);
+  }
+  await until(() => pc.terminal("new").typed !== "");
+  equal(pc.terminal("new").typed, arrives);
+} });
+
 export const TERMINAL_WAYS: Ways = {
   "opened at a terminal, a page asks for what draws that beside its own start, and for the chat and the menus once it is here": { async walk({ page, pc, open }) {
     const asked = (file: RegExp) => new Set(pc.parts.filter((path) => file.test(path))), face = /\/face-.*\.js$/, rest = /\/(?:markdown|pane-menu|count)/;
@@ -177,6 +198,64 @@ export const TERMINAL_WAYS: Ways = {
     const now = Math.round((await line.boundingBox())!.y);
     ok(Math.abs(now - before) <= 2, `moved from ${before} to ${now}`);
     await gone(face(page));
+  } },
+
+  "a terminal one comes back to shows what it showed, until the PC says what it shows now": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), goes = (name: string): Promise<void> => page.getByRole("link", { name }).first().click();
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    terminal.print("\x1b[?2004h\x1b[?1h\x1b[>4;2m$ here it is");
+    await open(TERMINAL);
+    await shows(page, "$ here it is");
+    await goes("Chat");
+    await gone(face(page));
+    terminal.print("\r\n$ and more");
+    // the PC is there, and nothing of what it says comes
+    terminal.misses = true;
+    await goes("Terminal");
+    await shows(page, "$ here it is");
+    // what is pasted then is one piece for it, and a key what the program asked for, as they would be a moment later
+    await page.evaluate("{ const data = new DataTransfer(); data.setData('text/plain', 'one\\ntwo'); document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); }");
+    for (const key of ["ArrowUp", "Control+Enter"]) await page.keyboard.press(key);
+    await see(page.getByText("Opening the terminal…"));
+    terminal.misses = false;
+    terminal.cut();
+    await shows(page, "$ and more");
+    await until(() => terminal.typed === "\x1b[200~one\rtwo\x1b[201~\x1bOA\x1b[27;5;13~");
+  } },
+
+  "who comes back to a terminal is shown no question, which may be answered by now, and nothing of another run": { async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), goes = (name: string): Promise<void> => tap(page.getByRole("link", { name })), field = page.getByLabel("Password or PIN");
+    const works = (): void => pc.change("pay", { status: "working" });
+    const asks = async (): Promise<void> => { pc.change("pay", { status: "blocked" }); await until(async () => /^\(1\)/.test(await page.title())); };
+    pc.gone("question:q1");
+    works();
+    terminal.print("$ here it is");
+    await open(TERMINAL);
+    for (const [before, meanwhile] of [
+      [works, () => pc.put({ ...pc.entities.get("pc") as Pc, run: "second" })],
+      [asks, works],
+      // the list tells of a question a moment after it stands on the terminal
+      [works, async () => { await asks(); works(); }],
+      // its connection breaks, and the list is there again before it, by when the question is answered
+      [async () => { await asks(); terminal.misses = true; terminal.cut(); works(); await until(async () => !/^\(1\)/.test(await page.title())); }, () => {}],
+      [works, () => { pc.cut(); }],
+      [async () => { terminal.print("\r\nPassword: "); await field.fill("hidden"); await field.press("Enter"); await until(() => terminal.typed === "hidden\r"); terminal.print("\r\n"); await gone(field); }, works],
+    ] as const) {
+      await shows(page, "$ here it is");
+      await before();
+      await goes("Chat");
+      await gone(face(page));
+      await meanwhile();
+      const { opened } = terminal;
+      terminal.misses = true;
+      await goes("Terminal");
+      await until(() => terminal.opened > opened);
+      await Bun.sleep(300);
+      ok(!(await face(page).textContent())!.includes("here it is"));
+      terminal.misses = false;
+      terminal.cut();
+    }
   } },
 
   "who had the terminal open beside the chat has the chat and the other boxes": { size: { width: 1400, height: 800 }, async walk({ page, pc, open }) {
@@ -548,6 +627,71 @@ export const TERMINAL_WAYS: Ways = {
     await page.locator("section.terminal input[type=file]").setInputFiles({ name: "IMG_2035.HEIC", mimeType: "image/heic", buffer: Buffer.from("x") });
     await see(page.getByText("Goes unchanged, as this browser cannot turn HEIC into JPEG: IMG_2035.HEIC. The place a photo was taken at may still be in it."));
     await until(() => terminal.typed.endsWith("'/shop/.ovis/IMG_2035.HEIC' "));
+  } },
+
+  "several lines from a finger are looked over first where herdr cannot tell whether each would run": { async walk({ page, pc, open }) {
+    await chosen(page, { settings: { keyBarItems: [{ type: "control", control: "paste" }] } });
+    const paste = page.getByRole("button", { name: "Paste" }), shell = pc.terminal("log"), agent = pc.terminal("pay");
+    const copy = (): Promise<void> => page.evaluate(() => { Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText: async () => "echo one\necho two\n" } }); });
+    // herdr 1 begins every terminal so, whatever its program has asked for
+    for (const terminal of [shell, agent]) terminal.print("\x1b[?2004h$ ");
+    await open("/next/pane/log/terminal");
+    await shows(page, "$");
+    await copy();
+    await tap(paste);
+    await see(page.getByText("Several lines: look them over, then send"));
+    equal(await page.getByRole("textbox", { name: "Input line" }).inputValue(), "echo one\necho two");
+    equal(shell.typed, "");
+    // an agent takes them as one paste
+    await open(TERMINAL);
+    await shows(page, "$");
+    await copy();
+    await tap(paste);
+    await until(() => agent.typed === "\x1b[200~echo one\recho two\r\x1b[201~");
+  } },
+
+  "a line goes into the terminal without its Enter too, and a question for a password can be cancelled": { async walk({ page, pc, open }) {
+    await chosen(page, { settings: { terminalInputMode: "line" } });
+    const shell = pc.terminal("log"), agent = pc.terminal("pay"), line = page.getByRole("textbox", { name: "Input line" }), insert = page.getByRole("button", { name: "Put in without Enter" });
+    for (const terminal of [shell, agent]) terminal.print("\x1b[?2004h$ ");
+    await open("/next/pane/log/terminal");
+    await shows(page, "$");
+    // an empty line has nothing to put in
+    await gone(insert);
+    await line.fill("git log --on");
+    await tap(insert);
+    await until(() => shell.typed === "git log --on");
+    equal(await line.inputValue(), "");
+    // of several lines the shell of herdr 1 would run all but the last
+    await line.fill("one\ntwo");
+    await tap(insert);
+    await see(page.getByText("Not put in: of several lines each would run"));
+    equal(await line.inputValue(), "one\ntwo");
+    equal(shell.typed, "git log --on");
+    // Send goes on as it did, and Enter after what was put in is no second one of that
+    await line.fill("eline");
+    await tap(page.getByRole("button", { name: "Send" }));
+    await until(() => shell.typed === "git log --oneline\r");
+    shell.print("\r\n[sudo] password for one: ");
+    const field = page.getByLabel("Password or PIN"), cancel = page.getByRole("button", { name: "Cancel" });
+    await field.fill("half");
+    shell.typed = "";
+    await tap(cancel);
+    await until(() => shell.typed === "\x03");
+    equal(await field.inputValue(), "");
+    // nor does a second press, or one right after an answer, stop what runs since: the question goes once the terminal is drawn
+    await until(() => cancel.isDisabled());
+    await until(() => cancel.isEnabled());
+    await field.fill("whole");
+    await field.press("Enter");
+    await until(() => cancel.isDisabled());
+    await until(() => shell.typed === "\x03whole\r");
+    // an agent takes several lines as one paste
+    await open(TERMINAL);
+    await shows(page, "$");
+    await line.fill("one\ntwo");
+    await tap(insert);
+    await until(() => agent.typed === "\x1b[200~one\rtwo\x1b[201~");
   } },
 
   "a picture that was copied is pasted as the file it is put into, and as text where there is some": { async walk({ page, pc, open }) {
@@ -1010,11 +1154,12 @@ export const TERMINAL_WAYS: Ways = {
     await see(right);
   } },
 
-  "over several panes the switch in the bar changes the one somebody is in, and its words give way where the bar is tight": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+  "over several panes the switch in the bar changes the one somebody is in, and is one sign where the bar is tight": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1", "tab:export-tab");
     pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
       { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
     for (const pane of ["pay", "export"]) pc.terminal(pane).print(`$ ${pane}`);
+    const known = pc.hold(/^\/v1\/panes\/export\/changes$/);
     await open("/next/pane/export/terminal");
     const left = page.getByRole("region", { name: "결제 중복 막기", exact: true }), right = page.getByRole("region", { name: "내보내기 버튼", exact: true });
     const switches = page.getByRole("link", { name: "Terminal", exact: true });
@@ -1023,22 +1168,56 @@ export const TERMINAL_WAYS: Ways = {
     const bar = page.locator(".pane > header nav").filter({ has: switches }), faces = async (): Promise<(string | null)[]> => [await bar.locator("[aria-current]").getAttribute("aria-label"), ...await Promise.all([left, right].map((pane) => pane.getByRole("link", { name: /^Switch to/ }).getAttribute("aria-label")))];
     const [toChat, toTerminal] = ["Switch to the chat", "Switch to the terminal"];
     deepEqual(await faces(), ["Terminal", toChat, toChat]);
+    // how many files have changed comes a moment later, and moves nothing that somebody may be about to press
+    const counted = page.getByRole("link", { name: /^Changed files \d/ }), end = async (): Promise<number> => { const { x, width } = (await bar.boundingBox())!; return x + width; }, before = await end();
+    equal(await counted.count(), 0);
+    known();
+    await see(counted);
+    equal(await end(), before);
     await bar.getByRole("link", { name: "Chat", exact: true }).click();
     await see(right.getByRole("combobox"));
     deepEqual(await faces(), ["Chat", toChat, toTerminal]);
+    // on the way to another pane of the same folder it stays, and the switch with it, however late the PC says again what has changed there
+    const answers = pc.hold(/^\/v1\/panes\/pay\/changes$/);
     await left.locator("section.terminal").click();
     await until(async () => page.url().includes("/pane/pay") && (await faces())[0] === "Terminal");
+    equal(await counted.count(), 1);
+    answers();
     await bar.getByRole("link", { name: "Chat", exact: true }).click();
     await see(left.getByRole("combobox"));
     deepEqual(await faces(), ["Chat", toTerminal, toTerminal]);
-    // where the bar is tight its words give way, and nothing goes past the edge
-    const wide = (await bar.boundingBox())!.width;
+    // where the bar is tight one sign that leads to the other face stands for it, and nothing goes past the edge
     const edge = page.getByRole("separator", { name: /^Width of the list/ });
     await page.setViewportSize({ width: 770, height: 800 });
     for (let i = 0; i < 6; i++) await edge.press("ArrowRight");
-    await until(async () => (await bar.boundingBox())!.width < wide);
+    await gone(bar);
+    await see(page.locator(".pane > header").getByRole("link", { name: toTerminal, exact: true }));
     const last = (await page.locator(".pane > header").getByRole("button", { name: "More" }).last().boundingBox())!;
     ok(last.x + last.width <= 770, `${last.x} ${last.width}`);
+  } },
+
+  "the open tab and the next one stay in the bar of a small window and of a phone on its side, with a list and changed files beside them": { size: { width: 820, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab");
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
+      { kind: "tab", id: "pay-tab", name: "Payments", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null }, { kind: "tab", id: "retry-tab", name: "Again", shape: { pane: "retry" }, alone: null });
+    await open("/next/pane/pay");
+    const bar = page.locator(".pane > header"), strip = bar.getByRole("navigation", { name: "checkout-api" }), row = strip.locator("div").first();
+    // a phone's notch takes some of it, on either side
+    const own = page.context().browser()!.browserType().name() === "chromium" ? await page.context().newCDPSession(page) : null;
+    for (const [width, height, notch] of [[820, 800, 0], [844, 390, 0], [844, 390, 47], [852, 393, 59], [1024, 800, 0]] as const) {
+      if (notch && !own) continue;
+      await own?.send("Emulation.setSafeAreaInsetsOverride", { insets: { left: notch, leftMax: notch, right: notch, rightMax: notch } });
+      await page.setViewportSize({ width, height });
+      await see(bar.getByRole("link", { name: "Changed files 3" }));
+      const button = bar.getByRole("button", { name: "More", exact: true }).last();
+      await see(button);
+      const within = (await row.boundingBox())!;
+      const shown = await row.locator("[data-tab]").evaluateAll((tabs) => tabs.map((tab) => { const { left, right } = (tab as unknown as { getBoundingClientRect(): { left: number; right: number } }).getBoundingClientRect(); return [left, right] as const; }));
+      equal(shown.length, 2);
+      // the open one whole, and of the other enough to see that it is there
+      ok(shown[0]![0] >= within.x - 1 && shown[0]![1] <= within.x + within.width + 1 && within.x + within.width - shown[1]![0] >= 40, `${width} ${notch}: ${JSON.stringify([within, shown])}`);
+      await until(async () => { const more = await button.boundingBox(); return more !== null && more.x + more.width <= width - notch; });
+    }
   } },
 
   "each pane of a tab goes between chat and terminal in its own head, and one alone has the same head": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
@@ -1092,6 +1271,8 @@ export const TERMINAL_WAYS: Ways = {
     const before = await parts();
     for (const part of ["결제 중복 막기", "shop", "Switch to", "Split right", "Split down", "Zoom pane", "Close pane"]) ok(before.some((one) => one.startsWith(part)), `${part}: ${before.join(", ")}`);
     equal(await marked(), 1);
+    // the sign has a place of its own, and not one of the letters around it, which may come late and be higher
+    deepEqual(await left.getByRole("img", { name: "Question" }).evaluate((sign) => { const { width, height } = sign.getBoundingClientRect(); return [width, height]; }), [10, 13]);
     await right.getByRole("button", { name: "Close pane" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Close" }).click();
     await gone(right);
@@ -1138,7 +1319,7 @@ export const TERMINAL_WAYS: Ways = {
     await open(TERMINAL);
     const pane = page.getByRole("region", { name: "결제 중복 막기", exact: true });
     await see(pane.locator("section.terminal"));
-    await see(page.getByRole("link", { name: "Chat", exact: true }));
+    await see(page.getByRole("link", { name: "Switch to the chat", exact: true }));
     equal(await pane.locator("header").count(), 0);
   } },
 
@@ -1220,6 +1401,8 @@ export const TERMINAL_WAYS: Ways = {
     /** Where the PC was last told that the line is, of a hundred. */
     const told = (): number => { const last = pc.layouts.at(-1)!; return last.do === "share" ? Math.round(last.share * 100) : NaN; };
     ok(told() < 33, `${told()}`);
+    // the PC has answered with the tab as it was, without that pane
+    await until(async () => await handle.count() === 1);
     // who goes to another tab before the key has come to rest finds the line where the PC has it
     const strip = page.getByRole("navigation", { name: "checkout-api" }).getByRole("link");
     await handle.press("ArrowRight");
@@ -1308,6 +1491,9 @@ export const TERMINAL_WAYS: Ways = {
     equal(await search.inputValue(), "log");
     deepEqual([before, ...[1, 2, 3, 4, 5, 6].map((which) => pc.terminal(`new${which}`))].map(({ typed }) => typed), ["", "ls -la \r\x1b[Amore", "pwd\r", "who\r", "id\r", "a한", ""]);
   } },
+
+  "two quick spaces that are typed ahead stay two on a Mac, which makes a full stop of them": quickSpaces(0, "ls  -l  x"),
+  "on an iPad, which calls itself a Mac, two quick spaces that are typed ahead are the full stop one sees": quickSpaces(5, "ls. -l. x"),
 
   "what is typed ahead finds a pane that the PC told of before it answered, and the one of two that it was meant for": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");

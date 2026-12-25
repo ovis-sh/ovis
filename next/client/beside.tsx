@@ -37,7 +37,8 @@ export function Beside({ list, children, ...strip }: StripProps & { /** It has t
         <Edge way="across" label={t.listWidth} size={width} least={240} most={(room) => Math.min(520, room / 2)} resize={resize}
           className="relative z-10 w-0 flex-none cursor-col-resize outline-none before:absolute before:inset-y-0 before:-left-0.5 before:w-2 after:absolute after:inset-y-0 after:-left-px after:w-px hover:after:bg-line-strong focus-visible:after:bg-accent active:after:bg-accent" />
       </>)}
-      <div className="min-w-0 flex-1">{children}</div>
+      {/* what stands left of it keeps clear of the notch of a phone on its side */}
+      <div className={`min-w-0 flex-1 ${list ? "[--beside:0px]" : ""}`}>{children}</div>
     </div>
   );
 }
@@ -50,7 +51,7 @@ function Strip({ pcs, read, chosen, open, plus, unfold }: StripProps & { open: R
   useKey("search", find);
   const line = <hr className="my-1 h-px w-5 flex-none border-0 bg-hair" />;
   return (
-    <nav className="flex w-11 flex-none flex-col items-center gap-1 border-r border-hair bg-chrome pt-[calc(.5rem+var(--top))] pb-2 touch:w-13" aria-label={t.workspaces}>
+    <nav className="box-content flex w-11 flex-none flex-col items-center gap-1 border-r border-hair bg-chrome pt-[calc(.5rem+var(--top))] pb-2 pl-safe touch:w-13" aria-label={t.workspaces}>
       {open}
       {plus}
       {line}

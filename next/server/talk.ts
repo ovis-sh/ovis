@@ -34,6 +34,8 @@ const CHANGE_MS = 10_000, TOLD_MS = 150, TOLD_LINES = 200;
 const STAYS_EMPTY = 10;
 /** What works moves something on its screen within this time. */
 const STILL_MS = 500;
+/** So long it is tried to have an agent read what waits: of a command that has just begun Claude says only after a moment that it can go on without it, and that hint stands for the record that was read just before. */
+const NOW_MS = 3_000, HINT_MS = 2_000;
 
 /** What the line for messages holds, as `Agent.input` tells it; undefined for an agent that cannot tell. */
 const line = ({ agent, screen }: Look): "empty" | "draft" | null | undefined => agent?.input?.(screen);
@@ -108,6 +110,60 @@ export class Talk {
     return this.#once(pane, request, () => this.#stop(pane, request, access), begins);
   }
 
+  /** Lets the agent read what waits in its queue, as long as that cuts nothing off. Where it does, or nothing waits, nothing is pressed. */
+  now(pane: string, { request }: Stop, access?: AbortSignal): Promise<Receipt> {
+    return this.#once(pane, request, () => this.#now(pane, access));
+  }
+  async #now(pane: string, access?: AbortSignal): Promise<Result> {
+    let typed = false;
+    try {
+      for (const until = performance.now() + NOW_MS; ; await Bun.sleep(TOLD_MS)) {
+        // the screen last, as somebody may type meanwhile
+        const since = performance.now(), told = await this.chats.calls(pane), look = await this.#look(pane);
+        if (!look?.agent?.readsNow) return { result: "refused", why: "no_agent" };
+        if (look.question) return { result: "refused", why: "question" };
+        // it has read them, or writes an answer, which the keys would cut off. The chat shows whether they wait on after that
+        if (told && !(told.waits && told.calls.length)) return { result: "delivered" };
+        // later than that the hint may be of a command that an answer still being written has called
+        const names = told?.calls ?? [], keys = performance.now() - since < HINT_MS && look.agent.readsNow(look.screen, names);
+        if (keys) {
+          // these words would go with them
+          if (line(look) !== "empty") return { result: "refused", why: line(look) === "draft" ? "draft" : "no_input" };
+          access?.throwIfAborted();
+          typed = true;
+          this.writes(pane);
+          await this.#press(pane, keys, access);
+          return { result: (await this.#see(pane, (now) => !now?.agent?.readsNow?.(now.screen, names))).seen ? "delivered" : "unclear" };
+        }
+        if (performance.now() > until) return { result: "refused", why: "failed" };
+      }
+    } catch {
+      return typed ? { result: "unclear" } : { result: "refused", why: "failed" };
+    }
+  }
+
+  /** For ./later.ts, that has the pane's turn already: the same message, but to nobody who is at work by now. */
+  goOn(pane: string, given: Message): Promise<Result> { return this.#message(pane, given, undefined, true); }
+
+  /** For the same: keeps the program from going on by itself once its limit is over. `enough`: it need not be about to. */
+  async staysPut(pane: string, enough: boolean, access?: AbortSignal): Promise<Result> {
+    let typed = false;
+    try {
+      const look = await this.#look(pane);
+      // a dialog covers whether it is about to
+      if (!look || look.question) return enough ? { result: "delivered" } : { result: "refused", why: look ? "question" : "no_agent" };
+      const key = look.agent?.staysPut?.(look.screen);
+      // it has gone on, or somebody kept it from that
+      if (!key) return enough || rests(look.state) ? { result: "delivered" } : { result: "refused", why: "working" };
+      if (line(look) !== "empty") return { result: "refused", why: line(look) === "draft" ? "draft" : "no_input" };
+      typed = true;
+      await this.#press(pane, key, access);
+      return { result: (await this.#see(pane, (now) => !now?.agent?.staysPut?.(now.screen))).seen ? "delivered" : "unclear" };
+    } catch {
+      return typed ? { result: "unclear" } : enough ? { result: "delivered" } : { result: "refused", why: "failed" };
+    }
+  }
+
   #once(pane: string, request: string, act: () => Promise<Result>, begins?: Begins): Promise<Receipt> {
     return this.receipts.once(request, () => this.turns.take(pane, async () => {
       const ends = begins?.(), result = await act();
@@ -117,7 +173,7 @@ export class Talk {
   }
 
   async #answer(pane: string, { question: id, options, text, over }: Answer, access?: AbortSignal): Promise<Result> {
-    let last: { press: Press; at: number } | undefined;
+    let last: { press: Press; at: number; ends: boolean } | undefined;
     try {
       for (const end = Date.now() + ANSWER_MS; Date.now() < end; await Bun.sleep(LOOK_MS)) {
         let look = await this.questions.look(pane);
@@ -130,18 +186,20 @@ export class Talk {
         if (!press) break;
         // not drawn yet. A key that moves is pressed again when nothing came of it; words never are
         if (last && JSON.stringify(last.press) === JSON.stringify(press) && ("text" in press || Date.now() - last.at < DRAWN_MS)) continue;
-        if (this.questions.shownFor(id) < FRESH_MS) continue;
+        // the first key ends its countdown, and with that it is a new one for Claude
+        if (this.questions.shownFor(id) < FRESH_MS || (last?.ends && Date.now() - last.at < FRESH_MS)) continue;
         access?.throwIfAborted();
         const still = "last" in press ? this.questions.hand(id) : null;
-        last = { press, at: Date.now() };
+        last = { press, at: Date.now(), ends: question.ends !== undefined };
         // from here on its like is another question, asked anew
         if (still) this.questions.writing.delete(pane);
         else if (text || over?.text) this.questions.writing.add(pane);
         await this.runtime.type(pane, "text" in press ? { text: press.text } : { key: press.key });
+        last.at = Date.now();
         if (!still) continue;
-        // it is gone, or its like is asked anew: without our words. One that only is not drawn over yet stands there while the agent works
-        const written = (now: Look): boolean => Boolean(text) && "last" in (now.agent?.press?.(now.screen, { options, text }) ?? {});
-        const { seen } = await this.#see(pane, (now) => !now?.question || !alike(now.question, question) || (now.question.id !== still && now.state.status === "blocked" && !written(now)));
+        // it is gone, or its like is asked anew: without our words or ticks. One that only is not drawn over yet stands there while the agent works
+        const written = (now: Look): boolean => (Boolean(text) || question.many) && "last" in (now.agent?.press?.(now.screen, { options, text }) ?? {});
+        const { seen } = await this.#see(pane, (now) => !now?.question || (now.question.id !== still && (!alike(now.question, question) || (now.state.status === "blocked" && !written(now)))));
         return { result: seen ? "delivered" : "unclear" };
       }
     } catch {
@@ -172,7 +230,8 @@ export class Talk {
     } finally { if (typed && !another) this.questions.keyed(pane); }
   }
 
-  async #message(pane: string, given: Message, access?: AbortSignal): Promise<Result> {
+  /** `atRest`: only there. */
+  async #message(pane: string, given: Message, access?: AbortSignal, atRest = false): Promise<Result> {
     const { request, conversation, text, files } = given;
     // each file as its path on a line of its own: that every agent reads
     const said = [text.trimEnd(), ...files].filter(Boolean).join("\n");
@@ -190,6 +249,10 @@ export class Talk {
       }
       if (before && said) before = await this.#free(pane, before, given, access);
       if (!before) return { result: "refused", why: "no_agent" };
+      if (atRest && !before.question) {
+        before = await this.#still(pane, before);
+        if (!before || (before.state.status === "working" && !before.state.background)) return { result: "refused", why: "working" };
+      }
       if (before.question || before.early) return { result: "refused", why: "question" };
       const { state, agent } = before, held = line(before);
       if (held === "draft") return { result: "refused", why: "draft", draft: draftIn(before) };
@@ -269,6 +332,14 @@ export class Talk {
     return settled();
   }
 
+  /** That look, or for one that nobody knows to rest another a little later; null where something moved on its screen meanwhile. */
+  async #still(pane: string, look: Look | null): Promise<Look | null> {
+    if (look?.state.status !== "unknown") return look;
+    await Bun.sleep(STILL_MS);
+    const now = await this.#look(pane);
+    return now?.screen === look.screen && now.state.mark === look.state.mark ? now : null;
+  }
+
   /** Takes another model or effort, with the program's own words at its own line, and only while it rests. */
   model(pane: string, to: ModelChange, access?: AbortSignal, begins?: Begins): Promise<Receipt> {
     return this.#once(pane, to.request, () => this.#model(pane, to, access), begins);
@@ -277,13 +348,6 @@ export class Talk {
     let typed = false;
     try {
       const quiet = ({ state, agent }: Look): boolean => rests(state) || (state.status === "unknown" && agent?.models?.late === true);
-      /** Of one that nobody knows to rest, that nothing moves on its screen for a while. */
-      const stillAs = async (look: Look | null): Promise<Look | null> => {
-        if (look?.state.status !== "unknown") return look;
-        await Bun.sleep(STILL_MS);
-        const now = await this.#look(pane);
-        return now?.screen === look.screen && now.state.mark === look.state.mark ? now : null;
-      };
       const ready = (now: Look | null): boolean => !now || now.question !== null || (quiet(now) && line(now) !== null);
       const agent = (await this.#look(pane))?.agent, models = agent?.models, listed = await models?.list();
       if (!models) return { result: "refused", why: "no_agent" };
@@ -296,7 +360,7 @@ export class Talk {
       if (now) await this.#free(pane, now, to, access);
       const before = await told();
       // the last look before it types
-      const first = await this.#look(pane), look = await stillAs(first), held = look && line(look);
+      const first = await this.#look(pane), look = await this.#still(pane, first), held = look && line(look);
       // another program may have come in its place since somebody picked this
       if (await this.chats.program(pane) !== to.program) return { result: "refused", why: "conversation" };
       if (first && !look) return { result: "refused", why: "working" };
@@ -313,7 +377,7 @@ export class Talk {
       const still = async (): Promise<boolean> => await this.chats.program(pane) === to.program;
       const stands = (now: Look | null): boolean => now?.agent === agent && !now!.question && quiet(now!) && line(now!) === "draft" && squeeze(agent!.written!(now!.screen)) === squeeze(change.words);
       const { seen, look: pasted } = await this.#see(pane, stands, 1);
-      if (!seen || !pasted || !await still() || !stands(await stillAs(await this.#look(pane)))) return { result: "unclear" };
+      if (!seen || !pasted || !await still() || !stands(await this.#still(pane, await this.#look(pane)))) return { result: "unclear" };
       await this.#press(pane, "enter", access);
 
       let last: { press: Press; at: number } | undefined, lost = 0;
@@ -427,7 +491,7 @@ export class Talk {
       // two Esc that come together are one key to a program that waits for the rest of one, as OpenCode does for 20 ms
       if (at > 0) await Bun.sleep(KEY_MS);
       access?.throwIfAborted();
-      await this.runtime.type(pane, { key });
+      await this.runtime.type(pane, { key }, access);
     }
   }
 

@@ -246,6 +246,8 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
     },
     /** before a whole new screen, which says anew what the program asked for */
     reset: (): void => { otherKeys = 0; },
+    /** what it asked for that the engine does not know of, in its own words */
+    asked: (): string => otherKeys > 0 ? `\x1b[>4;${otherKeys}m` : "",
     detach: (): void => {
       over = true;
       for (const undo of off) undo();

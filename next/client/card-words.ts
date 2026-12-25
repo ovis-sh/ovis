@@ -3,7 +3,7 @@ import { language, t as all } from "./words.ts";
 /** The words of a question's card and of the note on top, fetched with them. */
 const en = {
   recommended: "Recommended", grants: { once: "This time only", always: "Keep allowing", deny: "Deny" }, orOwnWords: "Or type your own answer", inPlaceOf: (words: string) => `In place of “${words}”`,
-  wholeQuestion: "Whole question", answerInTerminal: "Ovis cannot read this dialog. Answer it in the terminal.", unreadable: "Ovis cannot read this dialog.", ownWords: "Say it in your own words", submit: "Send answer", notBack: "The question before did not come. Look at the terminal.",
+  wholeQuestion: "Whole question", answerInTerminal: "Ovis cannot read this dialog. Answer it in the terminal.", unreadable: "Ovis cannot read this dialog.", ownWords: "Say it in your own words", submit: "Send answer", sendsAll: "Send these answers?", endsAt: (time: string) => `Without an answer it is denied at ${time}.`, notBack: "The question before did not come. Look at the terminal.",
   waitsForConnection: "No connection. Goes out as soon as there is one, within 15 minutes.", answerUnclear: "Typed, but nothing shows that it was taken. Look at the terminal.",
   answerExpired: "No connection for 15 minutes, so this answer was dropped. If the question is still there, answer it again.", answerRefused: "Not answered. Nothing was typed.",
   messageWaits: "No connection. Goes out as soon as there is one.", messageUnsure: "No answer from the PC. It may have arrived already. Asking again.", messageUnclear: "Typed, but nothing shows that it was taken. Look at the terminal.", messageMissing: "Not in the conversation. If the agent showed an error, it is in the terminal.",
@@ -12,7 +12,7 @@ const en = {
 
 const ko: typeof en = {
   recommended: "추천", grants: { once: "이번만", always: "계속 허용", deny: "거부" }, orOwnWords: "또는 직접 답변 입력", inPlaceOf: (words) => `지금 답 “${words}” 대신`,
-  wholeQuestion: "질문 전체", answerInTerminal: "Ovis가 읽지 못하는 질문이에요. 터미널에서 답하세요.", unreadable: "Ovis가 읽지 못하는 질문이에요.", ownWords: "직접 써서 답하기", submit: "답 보내기", notBack: "앞 질문으로 돌아가지 못했어요. 터미널을 보세요.",
+  wholeQuestion: "질문 전체", answerInTerminal: "Ovis가 읽지 못하는 질문이에요. 터미널에서 답하세요.", unreadable: "Ovis가 읽지 못하는 질문이에요.", ownWords: "직접 써서 답하기", submit: "답 보내기", sendsAll: "이 답들을 보낼까요?", endsAt: (time) => `답하지 않으면 ${time}에 저절로 거절돼요.`, notBack: "앞 질문으로 돌아가지 못했어요. 터미널을 보세요.",
   waitsForConnection: "연결이 없어요. 15분 안에 연결되면 보내요.", answerUnclear: "입력했지만 받아들여졌는지 알 수 없어요. 터미널을 보세요.",
   answerExpired: "15분 동안 연결이 없어 이 답을 버렸어요. 질문이 아직 있으면 다시 답하세요.", answerRefused: "답하지 못했어요. 아무것도 입력하지 않았어요.",
   messageWaits: "연결이 없어요. 연결되면 바로 보내요.", messageUnsure: "PC의 답이 없어요. 이미 도착했을 수도 있어요. 다시 물어보는 중이에요.", messageUnclear: "입력했지만 받아들여졌는지 알 수 없어요. 터미널을 보세요.", messageMissing: "대화에 기록되지 않았어요. 에이전트가 오류를 보였다면 터미널에 있어요.",

@@ -1,7 +1,7 @@
 import { homedir, hostname, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
-import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, type Load, Look, Message, ModelChange, type Models, MOST_BYTES, Mute, type NamedFiles, type OtherPc, type Pane, type Pc, type Piece, type Pin, PinChange, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written } from "../protocol/v1.ts";
+import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, Later as Wish, type Load, Look, Message, ModelChange, type Models, MOST_BYTES, Mute, type NamedFiles, Now, type OtherPc, type Pane, type Pc, type Piece, type Pin, PinChange, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written } from "../protocol/v1.ts";
 import { carried } from "./carried.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
@@ -12,6 +12,7 @@ import { Chats } from "./chats.ts";
 import { type Begins, BY_CHANGE, type Counts, delivered, isPressed } from "./counts.ts";
 import { Far } from "./far.ts";
 import { Files, MOST_EDITED, Refused, revoked } from "./files.ts";
+import { Later } from "./later.ts";
 import { Limits } from "./limits.ts";
 import { List } from "./list.ts";
 import { Named } from "./named.ts";
@@ -119,7 +120,7 @@ const isForeign = (request: Request): boolean => !["same-origin", "none", null].
 const BY_GIT = [["no_commits", /invalid reference: HEAD$/m], ["bad_branch", /is not a valid branch name/], ["dirty", /contains modified or untracked files|^dirty_worktree/]] as const;
 /** What is read or written on this PC's own disk. */
 const DISK = /^\/v1\/(?:worktrees|files|load|limits|panes\/[^/]+\/(?:files|pieces|changes|commands|model))$/;
-const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|pieces|seen|terminal|find|lines|commands|changes|model|aside|writing|work)|chat(?:\/([^/]+)(?:\/(\d+))?)?)$/;
+const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|now|later|files|pieces|seen|terminal|find|lines|commands|changes|model|aside|writing|work)|chat(?:\/([^/]+)(?:\/(\d+))?)?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
@@ -131,14 +132,19 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   const pieces = new Pieces(join(folder ?? join(tmpdir(), "ovis"), "next-pieces"));
   const asides = new Asides(chats), named = new Named(files.closed);
   const turns = new Turns(), terminals = new Terminals(runtime, turns, (pane) => host?.typed(pane), folder && join(folder, "next-sizes.json"));
-  const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")), turns, (pane) => host?.typed(pane));
+  const receipts = new Receipts(folder && join(folder, "next-requests.jsonl")), talk = new Talk(runtime, questions, chats, receipts, turns, (pane) => host?.typed(pane));
+  const later = new Later(chats, talk, receipts, turns, folder && join(folder, "next-later.json"), (owner) => !host || host.access(owner) === "all");
   /** What types: each checks its body, and answers with a receipt. */
-  const acts: Record<string, (pane: string, body: unknown, access: AbortSignal, request: Request) => Promise<Receipt> | null> = {
+  const acts: Record<string, (pane: string, body: unknown, access: AbortSignal, request: Request, owner: string | null) => Promise<Receipt> | null> = {
     answer: (pane, body, access) => { const given = Answer.safeParse(body); return given.success ? talk.answer(pane, given.data, access, given.data.back ? undefined : answered(pane)) : null; },
-    message: (pane, body, access, request) => { const given = Message.safeParse(body); return given.success ? talk.message(pane, given.data, access, delivered(counts, request, ["chat_send"])) : null; },
+    message: (pane, body, access, request) => { const given = Message.safeParse(body); return given.success ? talk.message(pane, given.data, access, spoken(pane, delivered(counts, request, ["chat_send"]))) : null; },
     model: (pane, body, access, request) => { const given = ModelChange.safeParse(body); return given.success ? talk.model(pane, given.data, access, delivered(counts, request, ["model_change"])) : null; },
-    stop: (pane, body, access, request) => { const given = Stop.safeParse(body); return given.success ? talk.stop(pane, given.data, access, delivered(counts, request, ["composer_stop"])) : null; },
+    stop: (pane, body, access, request) => { const given = Stop.safeParse(body); return given.success ? talk.stop(pane, given.data, access, spoken(pane, delivered(counts, request, ["composer_stop"]))) : null; },
+    now: (pane, body, access) => { const given = Now.safeParse(body); return given.success ? talk.now(pane, given.data, access) : null; },
+    later: (pane, body, access, _request, owner) => { const given = Wish.safeParse(body); return given.success ? later.wish(pane, given.data, owner, access) : null; },
   };
+  /** Somebody says something there, or stops it: nothing is to be said there later. */
+  const spoken = (pane: string, counted: Begins): Begins => () => { const ends = counted(); return (result) => { ends(result); if (result.result !== "refused") later.drop(pane); }; };
   const answered = (pane: string): Begins => () => { const ends = counts?.answering(pane); return ({ result }) => ends?.(result === "delivered"); };
 
   /** A picture out of a record, which stays what it is: the browser asks for it once. */
@@ -400,7 +406,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
 
   return {
     alerts: { tells: (...asked) => alerts?.tells(...asked) ?? false, wish(endpoint, wishes) { push?.wish(endpoint, wishes); }, drop(endpoint) { push?.drop(endpoint); alerts?.follow(); } },
-    stop() { alerts?.end(); terminals.stop(); return asides.stop(); },
+    stop() { alerts?.end(); terminals.stop(); later.stop(); return asides.stop(); },
     giveWay: (own) => terminals.giveWay(own),
     socket({ pathname, searchParams }, types, until, owner = null) {
       if (pathname === "/v1/events") return carried(() => news(searchParams, until, owner, types));
@@ -493,7 +499,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       // it may answer before the receipt is there
       writing.expect(pane);
       try {
-        const receipt = await acts[what]!(pane, await request.json().catch(() => null), access.signal, request);
+        const receipt = await acts[what]!(pane, await request.json().catch(() => null), access.signal, request, owner);
         if (!receipt) return failure(400, "invalid", `This is no ${what}`);
         if (what === "message" && receipt.result !== "refused") list.expect(pane);
         writing.expect(pane);

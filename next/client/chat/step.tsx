@@ -12,9 +12,10 @@ import { more as words } from "./more-words.ts";
 import { upTo } from "./scroll.ts";
 
 type Given = Detail["given"];
-/** Of an answer with more lines than this so many are shown. */
-const LONG = 30, HEAD = 20;
-const TEXT = "break-words whitespace-pre-wrap px-3 py-2";
+/** Of an answer with more lines than this so many are shown: the first ones, or a few of them and the last where the end tells what came of it. */
+const LONG = 30, HEAD = 20, FIRST = 6, LAST = 14, SIGNS = 1_700;
+/** The lines of what is drawn stay whole. */
+const look = (text: string): string => `px-3 py-2 ${isDrawing(text) ? "overflow-x-auto overscroll-x-contain" : "break-words whitespace-pre-wrap"}`;
 /** A command and its answer, or two changes, lie on one ground: the page is seen between them. */
 const APART = "border-t-2 border-panel";
 
@@ -24,20 +25,24 @@ function File({ path, more = "" }: { path: string; more?: string }) {
   return <p className="px-3 py-2 break-all">{address === null ? <span className="file">{said}</span> : <a className="file hover:underline" href={address}>{said}</a>}<span className="text-dim">{more}</span></p>;
 }
 
-/** What a step shows by its beginning: a press shows all of it, and one more the beginning again. */
-function Folded({ many, size, children }: { many: number; /** All of it in letters. */ size: number; children: (open: boolean) => ReactNode }) {
+/** What a step shows by its beginning, and by its `end` where it has one: a press shows all of it, and one more only that again. */
+function Folded({ many, size, end, children }: { many: number; /** All of it in letters. */ size: number; end?: ReactNode; children: (open: boolean) => ReactNode }) {
   const [open, setOpen] = useState(false), long = many > LONG || size > 6_000, box = useRef<HTMLDivElement>(null);
   const fold = (): void => { setOpen(!open); if (open) upTo(box.current!); };
   return <div ref={box} className="flow-root">{children(open || !long)}
     {long && <button type="button" className="block min-h-8.5 w-full px-3 text-left font-sans text-dim select-none hover:bg-hover hover:text-text touch:min-h-11" aria-expanded={open} onClick={fold}>{open ? t.showLess : many > LONG ? t.allLines(many) : words.allSigns(size)}</button>}
+    {long && !open && end}
   </div>;
 }
-/** A text by its lines, the first of them where it is long. */
-function Long({ text, children }: { text: string; children?: ReactNode }) {
-  const lines = text.replace(/\n+$/, "").split("\n");
-  return <Folded many={lines.length} size={text.length}>{(open) => {
-    const shown = open ? text : lines.slice(0, HEAD).join("\n").slice(0, 4_000);
-    return <><CopyButton text={text} look="float-right mt-1 mr-1 ml-1" /><pre className={isDrawing(shown) ? "overflow-x-auto overscroll-x-contain px-3 py-2" : TEXT}>{children}<Linked text={shown} cut={shown.length < text.length && !/\s/.test(text[shown.length]!)} /></pre></>;
+/** A text by its lines. Of a long one the first are shown, and with `ends` a few of them and the last. */
+function Long({ text, ends = false, children }: { text: string; ends?: boolean; children?: ReactNode }) {
+  const all = text.trimEnd(), lines = all.split("\n"), [head, signs] = ends ? [FIRST, 700] : [HEAD, 4_000], first = lines.slice(0, head).join("\n").slice(0, signs);
+  // where its lines are long it begins with the next whole one, or word: a part of a number would be another number
+  const end = ends ? lines.slice(-LAST).join("\n") : "", last = end.length > SIGNS ? end.slice(-SIGNS).replace(/^.*\n|^\S*\s/, "") : end;
+  // whoever copies over both is told that something stands between them
+  return <Folded many={lines.length} size={all.length} end={last && <pre className={look(last)}><span className="sr-only whitespace-pre">{"…\n"}</span><Linked text={last} /></pre>}>{(open) => {
+    const shown = open ? text : first;
+    return <><CopyButton text={text} look="float-right mt-1 mr-1 ml-1" /><pre className={look(shown)}>{children}<Linked text={shown} cut={shown.length < text.length && !/\s/.test(text[shown.length]!)} /></pre></>;
   }}</Folded>;
 }
 
@@ -124,8 +129,8 @@ function given(input: Given, summary: string, answer: string, ok: boolean | null
 }
 
 /** All of one step: what the tool was given, and what it answered. A change that went well says all there is. */
-export function Step({ detail: { given: input, answer }, ok, summary }: { detail: Detail; ok: boolean | null; summary: string }) {
+export function Step({ detail: { given: input, answer }, ok, summary, command }: { detail: Detail; ok: boolean | null; summary: string; command: boolean }) {
   const { shown, whole } = given(input, summary, answer ?? "", ok), said = answer?.trim() && !whole ? answer : null;
   if (!shown && said === null) return <p className="px-3 pb-2 text-xs text-dim">{t.nothingMore}</p>;
-  return <div className="mb-2 overflow-hidden rounded-lg bg-code font-mono text-xs/normal forced-colors:border">{shown}{said !== null && <div className={shown ? APART : ""}><Long text={said} /></div>}</div>;
+  return <div className="mb-2 overflow-hidden rounded-lg bg-code font-mono text-xs/normal forced-colors:border">{shown}{said !== null && <div className={shown ? APART : ""}><Long text={said} ends={command || ok === false} /></div>}</div>;
 }

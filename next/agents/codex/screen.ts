@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { asProse, cells, joined, linesOf, numbered, paragraphs, parted, type Row, showsText, unsaidUnder } from "../screen.ts";
+import { asProse, cells, joined, linesOf, numbered, paragraphs, parted, placed, type Row, showsText, unsaidUnder } from "../screen.ts";
 
 /**
  * Codex puts a dialog in the place of its input line: a title out of a few, what it is about, numbered answers with `›`
@@ -56,11 +56,11 @@ function dialogOn(screen: Screen): Dialog | null {
     const words = [title.slice(1), ...about].filter((part) => part.length > 0), options = columns(rows, pane);
     const open = /^tab or esc/i.test(keys);
     if (!options || words.length === 0 || options.at(-1)!.label !== "None of the above" || (typed.length > 0) !== open || (open && !/^ {2}› /.test(typed[0]!))) return null;
-    const count = /^ {2}(Question \d+\/(?!1\b)\d+)/.exec(title[0]!)?.[1], beside = !open || keys.includes("←"), back = keys.includes("←") && count !== undefined && !count.startsWith("Question 1/");
+    const [, at, all] = /^ {2}Question (\d+)\/(\d+)/.exec(title[0]!)!.map(Number), beside = !open || keys.includes("←"), back = keys.includes("←") && at! > 1;
     const note = open ? [typed[0]!.slice(4), ...typed.slice(1)] : null, own = joined(note ?? []).replace(/^Add notes$/, "");
     return {
       ...on, write: rows.length - 1, note, beside,
-      asked: { text: asProse(words, pane - 2), about: count ?? null, many: false, write: true, prose: true, ...back ? { back: "left" } : {}, ...own && beside ? { given: { options: cursor < rows.length - 1 ? [String(cursor + 1)] : [], text: own } } : {}, options: options.slice(0, -1) },
+      asked: { text: asProse(words, pane - 2), about: null, ...placed(at!, all!), many: false, write: true, prose: true, ...back ? { back: "left" } : {}, ...own && beside ? { given: { options: cursor < rows.length - 1 ? [String(cursor + 1)] : [], text: own } } : {}, options: options.slice(0, -1) },
     };
   }
   if (typed.length > 0) return null;
@@ -76,7 +76,9 @@ function dialogOn(screen: Screen): Dialog | null {
   // whether a tool of an MCP server may be used
   const text = field ? joined(title.slice(1), pane - 4) : joined(title);
   const options = /^ {2}(?:Would|Do) you/.test(title[0]!) ? plain(rows, pane) : columns(rows, pane);
-  return options && text ? { ...on, asked: { text, about: told, ...cut ? { cut } : {}, many: false, write: false, options } } : null;
+  // the agent writes its reason and the command, whose first line may be empty: from the first of such signs on, all may be the command
+  const command = !cut && /^ {2}Would you like to run\b/.test(title[0]!) ? /^\$\s[^]*/m.exec(told ?? "")?.[0] : undefined;
+  return options && text ? { ...on, asked: { text, about: told, ...command ? { command } : {}, ...cut ? { cut } : {}, many: false, write: false, options } } : null;
 }
 
 /** The number of the answer that `›` stands at. */
@@ -157,3 +159,13 @@ function composer(lines: readonly string[]): [from: number, to: number] | null {
 
 /** What went wrong at its start is to be read, but not how much of the allowance is left, nor that there is something to look at. */
 export const unsaid = (terminal: string): string | null => written(terminal) === null ? null : unsaidUnder(terminal, /^ *>_ OpenAI Codex \(v\d[^)]*\)$/, /^ *(?:[›»!](?! *\/)(?: |$)|■|⚠(?! \d|.*\b(?:limit|left)\b))/);
+
+/** The sign stands right over the line for messages. */
+export const isUp = (terminal: string): boolean => /^ +↓ Back to bottom · esc *\n(?:[ ─]*\n)*[›»!] (?![\s\S]*\n[›»!] )/m.test(terminal);
+
+/**
+ * A side chat has a row of tabs over it, or other words in its empty line for messages, or says so in the last row. Where
+ * there is room it stands beside the conversation, behind a line.
+ */
+const SIDE = /^ \S[^│\n]* × +\+(?: +›)? *$|^› Ask a follow-up question *$(?![\s\S]*\n[›»!] )|^ {2}(?:[^│\n]* · )?Side (?:from main thread|\d+\/\d+ from main)(?: · [^│\n]*)?\s*$(?![\s\S])/m;
+export const isBeside = (terminal: string): boolean => SIDE.test(terminal);

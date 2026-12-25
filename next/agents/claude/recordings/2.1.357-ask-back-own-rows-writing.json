@@ -16,7 +16,8 @@
     "label": "SQLite",
     "detail": "One file, nothing to run."
    }
-  ]
+  ],
+  "place": "1/3"
  },
  "input": null,
  "suggestion": null

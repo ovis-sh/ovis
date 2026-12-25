@@ -1,7 +1,9 @@
 /* What the terminal's own elements need, in the old client and the new one (next/). The names in var() are the old client's:
    the new one gives them its values where it has a terminal. */
 /* The eight Powerline separators (U+E0A0-E0A3, U+E0B0-E0B3) cut from Symbols Nerd Font Mono
-   into a ~904 B subset, so prompts with Powerline separators never fetch the 1.23 MB icon font. */
+   into a ~860 B subset, so prompts with Powerline separators never fetch the 1.23 MB icon font.
+   A line of it is as high as one of JetBrains Mono (1.02 and 0.3 of the size): it stands first in
+   the terminal's list, and Safari 26 takes the height of a row from there, whatever the range says. */
 @font-face {
   font-family: "Ovis Powerline";
   src: url("./fonts/powerline-symbols.woff2") format("woff2");

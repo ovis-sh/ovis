@@ -5,6 +5,7 @@ import type { Records, Running } from "../agent.ts";
 import { type Home, homesFor } from "../homes.ts";
 import { modelOf } from "./models.ts";
 import { type Json, jsonlRecords, newestOf, patched, pictureOf, picturesOf, planOf, titled, type Told, unescaped } from "../jsonl.ts";
+import { patchedIn } from "../summary.ts";
 
 /** Codex's own list of its conversations in this home; null where there is none yet. */
 function threads(home: string): Database | null {
@@ -12,11 +13,18 @@ function threads(home: string): Database | null {
   return list ? new Database(join(home, list), { readonly: true }) : null;
 }
 
+/** The conversation its screen is in, by its id: today's Ovis starts Codex through a socket of its own, and notes beside that which one it shows. */
+async function shownBy(processes: Running["processes"]): Promise<string | undefined> {
+  const words = processes.flatMap(({ argv }) => argv), [, folder] = /^unix:\/\/(\/.*\/ovis-codex-\w+)\/view\.sock$/.exec(words[words.indexOf("--remote") + 1] ?? "") ?? [];
+  const { threadId }: Json = folder && await Bun.file(join(folder, "selection.json")).json().catch(() => null) || {};
+  return typeof threadId === "string" ? threadId : undefined;
+}
+
 interface Row { path: string; named: number; here: number; at: number }
-/** The conversation herdr names, then this folder's, the one its command names among them as `/new` leaves that, and all others by Codex's own list: one goes on in any folder. An old one is compressed. */
+/** The conversation that is noted or that herdr names, then this folder's, the one its command names among them as `/new` leaves that, and all others by Codex's own list: one goes on in any folder. An old one is compressed. */
 async function newest({ folder, processes, session, past }: Running): Promise<string[]> {
   const words = processes.flatMap(({ argv }) => argv);
-  const named = [session ?? "", words[words.indexOf("resume") + 1] ?? ""].map((name) => /[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}/.exec(name)?.[0] ?? "");
+  const named = [await shownBy(processes) ?? session ?? "", words[words.indexOf("resume") + 1] ?? ""].map((name) => /[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}/.exec(name)?.[0] ?? "");
   const found = (await homesFor({ processes, past }, ".codex", "CODEX_HOME")).flatMap(({ at }) => {
     try {
       using list = threads(at);
@@ -111,6 +119,14 @@ const turnIs = (over: boolean): Told => ({ type: "runs", runs: { over } });
 const MEMORIES = /(`+)[^]*?\1(?!`)|<oai-mem-citation>[^]*?(?:<\/oai-mem-citation>|$)/g;
 const withoutMemories = (text: string): string => text.includes("<oai-mem-citation>") ? text.replace(MEMORIES, (part) => part.startsWith("`") ? part : "") : text;
 
+/** "try again at 10:58 PM.", or "at Dec 29th, 2026 1:54 PM." where that is on another day, as the clock of this PC has it. */
+function opensAt(words: string, at: number | null): number | null {
+  const [, day, year, clock] = /\btry again at (?:(\w+ \d+)(?:st|nd|rd|th), (\d{4}) )?(\d+:\d\d [AP]M)\b/i.exec(words) ?? [];
+  const opens = clock && at !== null ? Date.parse(`${day ? `${day}, ${year}` : new Date(at).toDateString()} ${clock}`) : NaN;
+  // it is given to the minute; one from before is of the hour that comes twice as summer time ends
+  return opens > at! - 60_000 ? opens : null;
+}
+
 function tell(line: Json): Told[] {
   const at = Date.parse(line["timestamp"]) || null, payload: Json = line["payload"] ?? {};
   const note = (text: unknown): Told[] => typeof text === "string" && text ? [{ type: "note", at, text }] : [];
@@ -132,7 +148,7 @@ function tell(line: Json): Told[] {
     case "task_started": return [...planning(payload["collaboration_mode_kind"]), turnIs(false)];
     case "thread_settings_applied": return planning(payload["thread_settings"]?.collaboration_mode?.mode);
     case "turn_aborted": return [...note(payload["reason"] === "interrupted" ? "Conversation interrupted" : null).map((told) => ({ ...told, of: "stop" as const })), { type: "over" }, turnIs(true)];
-    case "task_complete": return [...note(payload["error"]?.message).map((told) => ({ ...told, failed: true as const })), { type: "over" }, turnIs(true)];
+    case "task_complete": return [...note(payload["error"]?.message).map((told) => ({ ...told, failed: true as const, ...payload["error"].codex_error_info === "usage_limit_exceeded" && { limit: { opens: opensAt(payload["error"].message, at) } } })), { type: "over" }, turnIs(true)];
     case "reasoning": return text("thinking", textOf(payload["summary"]));
     case "message": return payload["role"] === "user" ? said(payload["content"], at, payload["internal_chat_message_metadata_passthrough"]?.content_item_kinds)
       : payload["role"] === "assistant" ? text(payload["channel"] === "analysis" ? "thinking" : "text", withoutMemories(textOf(payload["content"])), payload["phase"] === "commentary").map((told) => payload["phase"] === "final_answer" ? { ...told, ends: true as const } : told) : [];
@@ -142,6 +158,8 @@ function tell(line: Json): Told[] {
       if (item["type"] === "SubAgentActivity") return helping(at, item);
       if (item["type"] === "CollabAgentToolCall") return helpingBy(at, item);
       if (item["type"] === "FileChange" && item["status"] === "completed") return editedBy(item["changes"]);
+      // it runs its commands in a script, and that one is over says nothing of how they went
+      if ((item["type"] === "CommandExecution" || item["type"] === "McpToolCall") && item["status"] === "failed") return foundNothing(item) ? [] : [{ type: "failed", what: item["id"] }];
       // what it says while its turn goes on. What it asks then is told with the call
       return item["delivery"] === "async" && !item["questions"] ? text("text", textOf(item["content"]), true) : [];
     }
@@ -154,11 +172,15 @@ function tell(line: Json): Told[] {
       const input = inputOf(payload["arguments"] ?? payload["input"]);
       // a question it goes on without: a message answers it
       if (payload["name"] === ASIDE) return text("text", ((input["questions"] ?? []) as Json[]).map(({ title, options }) => [title, ...(options ?? []).map((option: string) => `- ${option}`)].join("\n")).join("\n\n")).map((told) => ({ ...told, call: payload["call_id"] }));
-      return [{ type: "call", at, call: payload["call_id"], name: payload["name"], input }, ...payload["name"] === "update_plan" ? planOf(at, input["plan"], "step") : []];
+      // a patch is one, also where the shell or a script is given it. What else such a script does is a call of its own
+      const { path, patch, ...rest }: Json = input, call = { type: "call" as const, at, call: payload["call_id"], name: payload["name"], input }, isPatch = patch && /^(?:exec|shell)/.test(call.name);
+      if (isPatch && input["script"]) return [{ ...call, call: `${call.call}${IN_SCRIPT}`, name: "apply_patch", input: { path, patch } }, { ...call, input: rest }];
+      return [isPatch ? { ...call, name: "apply_patch" } : call, ...call.name === "update_plan" ? planOf(at, input["plan"], "step") : []];
     }
     case "function_call_output": case "custom_tool_call_output": {
-      const answer = textOf(payload["output"]);
-      return [{ type: "answer", call: payload["call_id"], ok: !failed(answer), text: answer, ...picturesOf(payload["output"]) }];
+      const answer = textOf(payload["output"]), call = payload["call_id"];
+      // where the patch did not go in, what stands behind it never ran
+      return [{ type: "answer", call: `${call}${IN_SCRIPT}`, ok: !UNPATCHED.test(answer), text: "" }, { type: "answer", call, ok: !failed(answer), text: printed(answer), ...picturesOf(payload["output"]) }];
     }
     default: return [];
   }
@@ -201,26 +223,51 @@ function patchesIn(script: string): { patches: string[]; around: string } {
 }
 const unquoted = (text: string): string => text.replace(/\\(u[\da-f]{4}|[^])/gi, (_, sign: string) => sign.length > 1 ? String.fromCharCode(parseInt(sign.slice(1), 16)) : ({ n: "\n", t: "\t", r: "\r" })[sign] ?? sign);
 
+/** A command that is nothing but a patch: `apply_patch <<'PATCH'`. Codex puts it in itself. */
+const SHELL_PATCH = /^\s*(?:cd\s+([^\s'"$&;]+)\s*&&\s*)?apply_?patch\s*<<\s*(["']?)(\w+)\2\n([^]*?)\n\3\s*$/;
+/** By this name goes the patch of a script that does something else too. */
+const IN_SCRIPT = "+patch";
+
 /** What a tool was given: JSON, or a script or a patch as it is. */
 function inputOf(given: unknown): Json {
   if (typeof given !== "string") return {};
   try {
-    const { cmd, ...rest } = JSON.parse(given);
-    return cmd === undefined ? rest : { command: cmd, ...rest };
+    const { cmd, command: said = cmd, ...rest } = JSON.parse(given);
+    if (said === undefined) return rest;
+    // one of its shells is given a program with all that it is to do: `bash -lc "…"`, or the patch itself
+    const isPatch = Array.isArray(said) && /^apply_?patch$/.test(said[0]), command = Array.isArray(said) ? /^-\w*c$/.test(said[1]) || isPatch ? said.at(-1) : said.join(" ") : said;
+    const [, folder, , , plain = isPatch ? command : ""] = SHELL_PATCH.exec(command) ?? [], patch = folder ? plain.replace(/^(\*\*\* (?:Add|Update|Delete) File: )(?!\/)/gm, `$1${folder}/`) : plain, files = patchedIn(patch);
+    return files.length > 0 ? { path: files.join(", "), patch, ...rest } : { command, ...rest };
   } catch {
-    const { patches, around } = patchesIn(given), patch = patches.length > 0 ? patches.join("\n") : given, files = [...patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map(([, file]) => file);
+    const { patches, around } = patchesIn(given), patch = patches.length > 0 ? patches.join("\n") : given, files = patchedIn(patch);
     // a script is known by the first command it runs
-    const [, , cmd] = /\bcmd["']?\s*:\s*(["'`])((?:\\[^]|(?!\1)[^\\])*)\1/.exec(given) ?? [];
+    const [, , cmd] = /\bcmd["']?\s*:\s*(["'`])((?:\\[^]|(?!\1)[^\\])*)\1/.exec(around) ?? [];
     const command = cmd?.replace(/\\([^])/g, (_, char: string) => ({ n: "\n", t: "\t" })[char] ?? char);
-    return files.length > 0 ? { path: files.join(", "), patch, ...patches.length > 0 && /\btools(?:\.|\[["'`])(?!apply_patch\b)/.test(around) && { script: around } } : { ...command ? { command } : {}, script: given };
+    const script = { ...command ? { command } : {}, script: around };
+    return files.length > 0 ? { path: files.join(", "), patch, ...patches.length > 0 && /\btools(?:\.|\[["'`])(?!apply_patch\b)/.test(around) && script } : { ...script, script: given };
   }
 }
 
 const textOf = (content: unknown): string => typeof content === "string" ? content
   : Array.isArray(content) ? content.map((part) => part.text ?? `[${part.type}]`).join("\n") : "";
 
-/** Codex keeps no sign of a failure but the words its runner puts first. */
-const failed = (answer: string): boolean => /^(?:Script failed\b|(?:Process exited with code|Exit code:) [1-9]|apply_patch verification failed)/m.test(answer.slice(0, 2000)) && !/^Script completed\b/m.test(answer.slice(0, 2000));
+/** Its last command looked for something that is not there, or for a difference and found one: Claude Code calls neither a failure. */
+function foundNothing({ exit_code: code, command }: Json): boolean {
+  const all = String(command?.at?.(-1) ?? "").replace(/"(?:\\[^]|[^"\\])*"|'[^']*'/g, "…").replace(/\d?>&?\s*[\w/.]+/g, "").trimEnd();
+  // behind `&&` it may never have run, for what stands before it failed. Of a folder that is not there it would be said seldom
+  const last = all.split(/;|\n|\|\|/).at(-1)!.replace(/^\s*cd\s+\S+\s*&&/, "");
+  return code === 1 && !last.includes("&&") && /(?:^|[|&({]|\b(?:then|do)\b)\s*(?:(?:git\s+)?[efuz]?grep|rg|diff|git\s+diff(?=.*\s--(?:exit-code|quiet|check|no-index)\b))\b[^|&]*$/.test(last);
+}
+/** By the words its runner puts first: an older Codex keeps no other sign, and of a script that broke off no newer one does. */
+const failed = (answer: string): boolean => /^(?:Script failed\b|(?:Process exited with code|Exit code:) [1-9]|apply_patch verification failed|(?:patch|exec command) rejected\b|(?:command )?aborted by user\b)/m.test(answer.slice(0, 2000)) && !/^Script completed\b/m.test(answer.slice(0, 2000));
+/** The patch itself did not go in, or a person did not let it. */
+const UNPATCHED = /\b(?:apply_patch verification failed|patch rejected)\b/;
+
+/** What a command printed. Of what Codex's runner says before that a person needs only that it goes on, or how it ended where that was not well. */
+function printed(answer: string): string {
+  const [head = ""] = /^(?:.+\n){0,4}?Wall time:? [\d.]+ seconds\n(?:.+\n){0,4}?Output:\n?/.exec(answer) ?? [];
+  return head.replace(/^(?:Chunk ID:|Wall time|Original token count:|Total output lines:|Script completed|Output:|(?:Process exited with code|Exit code:) 0$).*\n?/gm, "") + answer.slice(head.length);
+}
 
 const kept = jsonlRecords({
   of: newest, tell,
@@ -282,6 +329,11 @@ async function standsOf(helper: string): Promise<Stands | undefined> {
 
 export const records: Records = {
   ...kept, about, anywhere: true, helper: helperOf,
+  async own({ processes }, records) {
+    const id = await shownBy(processes);
+    // after somebody went back in it, the name goes on behind that
+    return id && records.find((path) => path.includes(`-${id}`));
+  },
   /**
    * The conversation names its helpers, and the own record of each says how it stands: of one that fails, or that somebody
    * stops or writes to in its own terminal, nothing is told here. And all terminals share one program, which goes on after theirs.

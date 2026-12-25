@@ -115,11 +115,16 @@ textarea::placeholder { transform: translateZ(0); }
 .row:not(tspan) { content-visibility: auto; contain-intrinsic-size: auto 7rem; }
 /* with a finger this one has no height at all, and coming near it would take all above it along */
 .row.ends { content-visibility: visible; }
+/* what has just come. All else about it is as if the browser looked after it, where one does */
+@supports (content-visibility: auto) { .row.drawn { content-visibility: visible; contain: layout style paint; } }
 /* with a mouse the time and the copies of what it is on, with a finger those of what was tapped */
 .foot { opacity: 0; pointer-events: none; }
 .row[data-over] .foot, .foot:focus-within { opacity: 1; pointer-events: auto; }
 /* a finger beside a mouse has no other way to see them */
 @media (pointer: fine) and (any-pointer: coarse) { .foot { opacity: 1; pointer-events: auto; } }
+/* what goes on below its edge fades away there, where the browser can tell; `--fades` is higher than the room between two paragraphs */
+@supports (animation-timeline: scroll()) { .goes-on { animation: goes-on linear; animation-timeline: scroll(self); animation-range: 0% calc(100% - 1px); } }
+@keyframes goes-on { from, to { mask-image: linear-gradient(#000 calc(100% - var(--fades, 1.5rem)), transparent); } }
 /* what somebody looked for is seen at once */
 .row[data-found] { border-radius: .5rem; animation: found 3s; }
 @keyframes found { 0%, 60% { background: var(--accent-soft); box-shadow: 0 0 0 .5rem var(--accent-soft); } }
@@ -151,7 +156,15 @@ textarea::placeholder { transform: translateZ(0); }
 .chip > [data-name]::before { content: attr(data-name); }
 /* What is copied, found and heard is the whole address, or the whole path. A copy takes the look along, and would paste nothing one can see. Safari gives a ligature its room at any size */
 .whole { font-size: 0; line-height: 0; white-space: nowrap; font-variant-ligatures: none; }
-.copying .whole { font-size: inherit; line-height: inherit; }
+.copying .whole, .plan .whole { font-size: inherit; line-height: inherit; }
+.copying pre > .sr-only { position: static; width: auto; height: auto; margin: 0; overflow: visible; clip-path: none; }
+/* who says yes to a plan has read whole paths, where its links lead, and its code to the end of each line */
+.plan .whole { white-space: normal; overflow-wrap: anywhere; }
+.plan .whole + .name { padding-left: 0; }
+.plan .whole + .name > .kind { display: none; }
+.plan .chip > [data-name]::before { content: none; }
+.plan [data-to]::after { content: " (" attr(data-to) ")"; overflow-wrap: anywhere; }
+.plan pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .chip:hover { background: var(--hover); }
 .says .chip > svg { top: .3em; left: .35em; }
 .web > svg { position: absolute; top: .16em; left: 0; width: .9em; height: .9em; }
@@ -172,6 +185,7 @@ textarea::placeholder { transform: translateZ(0); }
 .me :not(pre) > code { background: var(--hover); }
 .says table { width: 100%; border-collapse: collapse; font-size: calc(.8125rem * var(--chat)); }
 .says :is(th, td) { min-width: 5rem; padding: .5rem; border-bottom: 1px solid var(--line); overflow-wrap: normal; text-align: left; vertical-align: top; }
+.says.plan :is(th, td) { min-width: 0; overflow-wrap: anywhere; }
 .says tbody tr:last-child td { border-bottom: 0; }
 .says th { background: var(--well); color: var(--strong); font-weight: 600; }
 .says img { max-width: 100%; max-height: 60vh; }

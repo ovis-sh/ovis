@@ -2,6 +2,7 @@ import { expect, it, setSystemTime } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Question } from "../protocol/v1.ts";
 import { Chats } from "./chats.ts";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
@@ -50,6 +51,45 @@ it("shows the whole command of a dialog higher than its pane from the record, of
 
     meanwhile = () => { screen = recorded("fetch"); };
     expect((await question()).text).toBe("Do you want to allow Claude to fetch this content?");
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+it("tells a plan as it was written, and as the terminal draws it until its record has it, also where no key names its file", async () => {
+  const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "questions-"));
+  try {
+    const screen = readFileSync(join(import.meta.dir, "../agents/claude/recordings/2.1.357-plan-table.ansi"), "utf8").replace(/ctrl\+g to edit in .*?\.md · /, ""), none = (): never => { throw new Error("Only looks"); };
+    let typed = (): void => {};
+    const runtime: Runtime = {
+      kind: "herdr", read: none, type: async () => typed(), open: none, change: none, watched: none, seen: none,
+      state: async () => ({ agent: "claude", status: "blocked", mark: "1", since: 1 }), screen: async () => screen, history: async () => `❯ make a plan\n\n${Bun.stripANSI(screen)}`,
+      running: async () => ({ folder: "/shop", processes: [], session: null }),
+    };
+    const chats = new Chats(runtime), questions = new Questions(runtime, chats), drawn = (await questions.look("a"))!.question!;
+    expect(Bun.stripANSI(screen)).not.toContain(".md");
+    expect(drawn.about).toContain("│ 설치 │ 12 s │ the lock file is read once │");
+    expect(drawn).toMatchObject({ options: [{ label: "Yes, and use auto mode" }, { label: "Yes, manually approve edits" }], write: true });
+    expect(drawn.plan).toBeUndefined();
+
+    const plan = "# Faster builds\n\nThe build is **slow** as `cache.ts` is never filled.\n\n1. Read `src/app.ts`\n2. Change **add**\n   - keep the old name\n3. Run the tests\n\n| 단계 | 시간 | 비고 |\n| --- | ---: | --- |\n| 설치 | 12 s | the lock file is read once |\n| 묶기 | 33 s | split by route |\n\n```ts\nexport const add = (a: number, b: number) => a + b;\n```\n";
+    const line = (type: string, content: object[]): string => `${JSON.stringify({ type, uuid: crypto.randomUUID(), message: { content } })}\n`;
+    mkdirSync(join(home, "projects/-shop"), { recursive: true });
+    typed = () => writeFileSync(join(home, "projects/-shop/a.jsonl"), line("user", [{ type: "text", text: "make a plan" }])
+      + line("assistant", [{ type: "text", text: "Here is the plan." }, { type: "tool_use", id: "1", name: "ExitPlanMode", input: { plan, planFilePath: join(home, "a.md") } }]));
+    // the record comes as an answer goes in that the agent does not take: the question reads otherwise then, and still stands there
+    expect(await new Talk(runtime, questions, chats, new Receipts(null), new Turns()).answer("a", { request: "1", question: drawn.id, options: ["1"], text: null })).toEqual({ request: "1", result: "unclear" });
+    // the same one, for whoever has seen it as the terminal drew it
+    const read = (await new Questions(runtime, chats).look("a"))!.question!;
+    expect(read).toEqual({ ...drawn, about: plan, plan: true });
+    // who changes it at the PC changes its file, and not the record
+    const changed = plan.replace("- keep the old name", "- drop the old name");
+    writeFileSync(join(home, "a.md"), changed);
+    const now = (await new Questions(runtime, chats).look("a"))!.question!;
+    expect(now).toEqual({ ...read, id: now.id, about: changed });
+    // a yes to the one before is none to this one
+    expect(now.id).not.toBe(read.id);
+    // the terminal goes on drawing the one before where nobody tells the agent, though a yes goes to what is there now
+    writeFileSync(join(home, "a.md"), "# Another way\n\nDrop the cache for good.\n");
+    expect((await new Questions(runtime, chats).look("a"))!.question!.about).toBe("# Another way\n\nDrop the cache for good.\n");
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
@@ -125,6 +165,31 @@ it("knows a question again once the runtime says that its agent waits, and takes
   expect(await id("blocked", 8, dialog)).toBe(fourth);
 });
 
+it("keeps a question in the agent's own words the same one whatever a runtime calls that agent, until it works", async () => {
+  const boxes = readFileSync(join(import.meta.dir, "../agents/claude/recordings/2.1.357-ask-back-many.ansi"), "utf8"), none = (): never => { throw new Error("Only looks"); };
+  let [status, mark] = ["blocked" as State["status"], "a.482"];
+  const runtime: Runtime = {
+    kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, history: none, running: none,
+    state: async () => ({ agent: "claude", status, mark, since: null }), screen: async () => boxes,
+  };
+  const questions = new Questions(runtime, new Chats(runtime));
+  const id = async (...now: [State["status"], string]): Promise<string> => { [status, mark] = now; return (await questions.look("a"))!.question!.id; };
+  const first = await id("blocked", "a.482");
+  // as herdr called the second question of two, while nobody did anything, and once a box was ticked
+  for (const [now, mark] of [["done", "a.483"], ["blocked", "a.484"], ["idle", "a.485"]] as const) expect(await id(now, mark), now).toBe(first);
+  const next = await id("working", "a.487");
+  expect(next).not.toBe(first);
+  expect(await id("blocked", "a.488")).toBe(next);
+  // in another terminal, and the like of one that has its answer
+  const other = await id("blocked", "b.488");
+  expect([other, await id("done", "b.489")]).toEqual([expect.not.stringMatching(next), other]);
+  const still = questions.hand(other), anew = await id("blocked", "b.490");
+  expect([other, still]).not.toContain(anew);
+  // the same one again, as after somebody went back to it: that has no answer yet
+  const again = questions.hand(anew);
+  expect([await id("blocked", "b.490"), await id("done", "b.491")]).toEqual([again, again]);
+});
+
 it("shows the screen of a dialog that it cannot read, and types only the key or the words that somebody chose, while that very screen stands there", async () => {
   const none = (): never => { throw new Error("Only looks and types"); };
   const dialog = (at: number, seconds: number, own = ""): string => ["╭──────────────╮", "│ Which database?   │", ...["Postgres", "SQLite"].map((name, i) => `│ ${i === at ? "❯" : " "} ${i + 1}. ${name} │`), `│ > ${own} │`, "│ │", "│ │", "╰──────────────╯", ` ⠏ Waiting for you... (${seconds}s)`].join("\n");
@@ -153,6 +218,73 @@ it("shows the screen of a dialog that it cannot read, and types only the key or 
   expect(await answer([], "a big one", second.screen!.id)).toBe("delivered");
   expect(await answer(["enter"], null, (await look()).screen!.id)).toBe("delivered");
   expect(typed).toEqual([{ key: "down" }, { text: "a big one" }, { key: "enter" }]);
+});
+
+it("keeps a question the same one while a clock in it runs on, and no longer", async () => {
+  const drawn = readFileSync(join(import.meta.dir, "../agents/claude/recordings/2.1.357-approve-ends.ansi"), "utf8"), none = (): never => { throw new Error("Only looks"); };
+  const at = (left: string, words = drawn): string => words.replace("1:56", left), other = drawn.replace("automatically block", "soon block");
+  let screen = drawn, now = 1_000_000;
+  const runtime: Runtime = {
+    kind: "herdr", read: none, open: none, change: none, watched: none, seen: none, history: none, running: none, type: none,
+    state: async () => ({ agent: "claude", status: "blocked", mark: "a.1", since: 1 }), screen: async () => screen,
+  };
+  const questions = new Questions(runtime, new Chats(runtime)), look = async (shows: string, seconds = 1) => { screen = shows; setSystemTime(now += seconds * 1_000); return (await questions.look("a"))!.question!; };
+  try {
+    const first = await look(drawn);
+    expect(first).toMatchObject({ ends: now + 116_000, about: expect.not.stringContaining("automatically") });
+    expect([await look(at("1:55")), await look(at("1:54")), await look(at("0:00"), 114)]).toEqual([first, first, first]);
+    // Claude waits as long as it takes once somebody pressed a key there
+    expect(await look(drawn.replace(/^.*⚠.*\n/m, ""))).toEqual({ ...first, ends: undefined });
+    // in words that nobody knows
+    const unknown = await look(other);
+    expect([unknown.id === first.id, unknown.about!.includes("1:56")]).toEqual([false, true]);
+    expect([await look(at("1:55", other)), await look(at("1:50", other), 5)]).toEqual([unknown, unknown]);
+    const second = await look(at("0:20", other));
+    expect(second.id).not.toBe(unknown.id);
+    expect((await look(at("0:19", other).replace("Delete the two", "Delete the three"))).id).not.toBe(second.id);
+  } finally { setSystemTime(); }
+});
+
+it("takes two requests in a row for two where they differ in a time alone, and nobody tells their command apart", async () => {
+  const drawn = readFileSync(join(import.meta.dir, "../agents/opencode/recordings/2.2.2-permission.ansi"), "utf8"), none = (): never => { throw new Error("Only looks"); };
+  let screen = "";
+  const runtime: Runtime = {
+    kind: "herdr", read: none, open: none, change: none, watched: none, seen: none, history: none, running: none, type: none,
+    state: async () => ({ agent: "opencode", status: "blocked", mark: "a.1", since: 1 }), screen: async () => screen,
+  };
+  const questions = new Questions(runtime, new Chats(runtime)), look = async (command: string) => { screen = drawn.replaceAll("echo one && ls", command); return (await questions.look("a"))!.question!; };
+  const first = await look("rm -10:30:01");
+  expect(first.about).toContain("rm -10:30:01");
+  expect((await look("rm -10:30:02")).id).not.toBe(first.id);
+});
+
+it("tells of a dialog that is there for certain though nobody can read it and herdr calls its agent at rest", async () => {
+  const recorded = (name: string): string => readFileSync(join(import.meta.dir, `../agents/claude/recordings/2.1.357-${name}.ansi`), "utf8"), none = (): never => { throw new Error("Only looks"); };
+  let screen = recorded("ask-folded-24-rows");
+  const typed: Input[] = [];
+  let status: State["status"] = "working", changes = 1;
+  const runtime: Runtime = {
+    kind: "herdr", read: none, open: none, change: none, watched: none, seen: none, history: none, running: none,
+    state: async () => ({ agent: "claude", status, mark: `a.${changes}`, since: null }), screen: async () => screen, type: async (_, input) => { typed.push(input); screen = recorded("ask-folded-moved"); },
+  };
+  const chats = new Chats(runtime), questions = new Questions(runtime, chats), first = (await questions.look("a"))!.question!;
+  expect(first).toMatchObject({ text: "", options: [], write: false, screen: { text: expect.stringMatching(/Which of these should[^]*1\. \[ \] Guest checkout[^]*↓ 3 more[^]*Submit/) } });
+  // it stays the same one, whatever herdr calls that agent
+  for (const next of ["idle", "done", "blocked", "done"] as const) {
+    status = next; changes++;
+    expect((await questions.look("a"))!.question, next).toEqual(first);
+  }
+  const talk = new Talk(runtime, questions, chats, new Receipts(null), new Turns());
+  const key = async (request: string, key: string, { id, screen }: Question): Promise<string> => (await talk.answer("a", { request, question: id, options: [key], text: null, screen: screen!.id })).result;
+  expect(await key("1", "down", first)).toBe("delivered");
+  expect(typed).toEqual([{ key: "down" }]);
+  // of two approvals with only their last lines in the pane, the second may look the same: no key for the first goes to that one
+  screen = recorded("approve-few-rows");
+  status = "blocked"; changes++;
+  const one = (await questions.look("a"))!.question!;
+  changes += 2;
+  expect(await key("2", "enter", one)).toBe("gone");
+  expect(typed).toHaveLength(1);
 });
 
 it("takes a screen for another one whenever something changed in it, though that is a number or only a colour, and once a key went in", async () => {

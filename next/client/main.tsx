@@ -1,15 +1,17 @@
 import "./old.ts";
 import { type ComponentType, type ReactNode, StrictMode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
-import { alertsNow, alertTrouble, stayOn, tellHere, TURNED } from "./alerts.ts";
+import { alertsNow, alertTrouble, stayOn, TURNED } from "./alerts.ts";
 import { Beside } from "./beside.tsx";
 import { askAhead } from "./chat/ahead.ts";
 import { Drafts } from "./drafts.ts";
 import { cameAlone, go, isLeaving, led, onNavigate, removed } from "./go.ts";
 import { Broke, Held, useBroken } from "./held.tsx";
+import { arrive, tellHere } from "./here.ts";
 import { keptUnder } from "./kept.ts";
 import { useKey } from "./keys.ts";
 import { later } from "./later.ts";
+import { letters } from "./letters.ts";
 import { News } from "./news.ts";
 import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useNarrow } from "./parts.tsx";
@@ -149,11 +151,20 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   const top = useNote(useSyncExternalStore(news.subscribe, () => news.items().length > 0)), note = top && (here || !narrow) && <top.Note pcs={pcs} news={news} outbox={outbox} />;
   const spoken = useSpoken();
   // the screen stands at the same place in both, so that a phone that is turned loses nothing that was begun on it
-  return <>{spoken && <spoken.Spoken />}<Beside {...{ pcs, read, chosen, list: narrow ? null : list }}><div className="relative flex h-full min-w-0 flex-col">
+  return <>{spoken && <spoken.Spoken />}<Left all={all} pcs={views} /><Beside {...{ pcs, read, chosen, list: narrow ? null : list }}><div className="relative flex h-full min-w-0 flex-col">
     {/* the uppermost of both leaves the room for what lies over the top of the page */ !narrow && shown?.Screen !== PaneScreen && <div className="peer bg-chrome pt-safe empty:hidden"><Restarted pcs={pcs} /></div>}
     {shown || !narrow ? <div className="min-h-0 flex-1 peer-[:not(:empty)]:[--top:0px]">{screen}</div> : <header className="flex h-[calc(3.25rem+var(--top))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
     {narrow && (ready || !here) && <Over open={!here} alone={!shown} onClose={() => { if (shown) go(`${HOME}${shown.path}`); }}>{list()}</Over>}{note}
   </div></Beside></>;
+}
+
+/** What a terminal showed last is kept by what the list says. A part of its own, as the page is not to be drawn anew when the first terminal comes. */
+function Left({ all, pcs }: { all: Pcs; pcs: readonly PcView[] }) {
+  const terminals = useTerminal(false);
+  useEffect(() => terminals?.forget(pcs));
+  // and at once: a question may come and go before the page is drawn again
+  useEffect(() => terminals ? all.subscribe(() => terminals.forget(all.views())) : undefined, [all, terminals]);
+  return null;
 }
 
 /** What a wide window says beside its list while there is nothing to show there. */
@@ -207,11 +218,12 @@ async function start(): Promise<void> {
   // an iPad, which may have an app in a window
   if ("ongesturestart" in window && navigator.maxTouchPoints > 1) import("./window-buttons.ts").catch(() => {});
   // somebody tapped an alert, which may be while this still starts
-  navigator.serviceWorker?.addEventListener("message", ({ data }: MessageEvent<{ open?: string }>) => { if (data.open?.startsWith(`${HOME}/`)) go(data.open); });
+  navigator.serviceWorker?.addEventListener("message", ({ data }: MessageEvent<{ open?: string }>) => { if (data.open?.startsWith(`${HOME}/`)) { arrive(); go(data.open); } });
   // and a phone app that shows this page says it so, as it does to today's. Whoever hands in the way hears it themselves
   if (SERVED) window.addEventListener("ovis-select-pane", (event) => {
     const { pane_id: pane, machine_id: pc } = (event as MessageEvent<{ pane_id: string; machine_id?: string }>).data;
     event.preventDefault();
+    arrive();
     go(`${HOME}${pc && pc !== "local" ? `/pc/${encodeURIComponent(pc)}` : ""}/pane/${encodeURIComponent(pane)}`);
   });
   const [before, outbox, drafts, read] = await Promise.all([keptUnder<PcKept>("pc:"), Outbox.open(), Drafts.open(), ReadMarks.open(), learned, Promise.race([themed, new Promise((resolve) => { setTimeout(resolve, 500); })])]);
@@ -274,8 +286,8 @@ if (opened) { fetchChat(); askAhead(opened["pc"]!, opened["pane"]!); }
 const first = learned.then(() => match("/pane/:pane/terminal", screenAt(location.href).slice(HOME.length))
   ? Promise.race([useTerminal.get().then(({ engine }) => engine).catch(() => {}), new Promise((done) => setTimeout(done, 10_000))]) : undefined);
 start().catch(async (error: unknown) => { console.error(error); await learned; root.render(<Broke as="page" error={error} />); });
-// it only says which letters are in which file: the browser asks for those it draws, and until they are here, or without a connection, draws them with the device's own
-void first.then(() => import("./fonts/sans/font.css")).catch(() => {});
+// until they are here, or without a connection, the browser draws them with the device's own
+void first.then(letters).catch(() => {});
 // at the first visit these are many files on their way, and wait until what is read has come
 void first.then(() => setTimeout(() => {
   import("./count.tsx").catch(() => {});

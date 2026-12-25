@@ -1,6 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { Pane, Question } from "../../protocol/v1.ts";
 import { isOpen, type Sent } from "../outbox.ts";
+import { wordsOf } from "../card.tsx";
 import { say } from "../spoken.tsx";
 import { t as card } from "../card-words.ts";
 import { plainly } from "./foot.tsx";
@@ -26,7 +27,7 @@ export function Aloud({ reader, address, pane, question, sent, here, live }: { r
   useEffect(() => {
     if (!hears || !question || asked.has(key!)) return;
     asked.add(key!);
-    say(`${card.question}: ${[question.text || card.unreadable, question.about].filter(Boolean).join(" ")}`);
+    say(`${[card.question, question.place].filter(Boolean).join(" ")}: ${[wordsOf(question) || card.unreadable, question.plan ? plainly(question.about!) : question.about].filter(Boolean).join(" ")}`);
   }, [hears, key]);
 
   // who sees the page sees no word of it
@@ -43,7 +44,7 @@ export function Aloud({ reader, address, pane, question, sent, here, live }: { r
   const resting = pane.status === "done" || pane.status === "idle" || (pane.status === "working" && pane.background === true);
   const turn = view?.from === "record" && !view.writing ? view.entries.slice(view.entries.findLastIndex(isPersons) + 1) : [];
   const last = turn.findLast((entry) => entry.type !== "files" && (entry.type !== "note" || entry.failed || entry.of === "stop"));
-  const answer = last?.type === "text" ? !last.update : last?.type === "note" && last.failed, id = answer ? last!.id : null, words = answer && "text" in last! ? plainly(last.text).trim() : "";
+  const answer = last?.type === "text" ? !last.update : last?.type === "note" && last.failed, id = answer ? last!.id : null, words = !answer || !("text" in last!) ? "" : last.type === "note" && last.limit ? t.limit : plainly(last.text).trim();
   /** The last answer that needs no word any more, and its conversation: null while there is no record. */
   const told = useRef<{ of: string | null; id: string | null }>(undefined);
   useEffect(() => {

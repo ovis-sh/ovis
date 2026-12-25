@@ -2,15 +2,27 @@ import { ArrowLeft, Check, ChevronDown, ChevronUp, LoaderCircle } from "lucide-r
 import { type ReactNode, useState } from "react";
 import { grants } from "../../protocol/plain.ts";
 import type { Question } from "../../protocol/v1.ts";
-import { askedIn, saidOf, useRead } from "../card.tsx";
+import { askedIn, saidOf, useRead, wordsOf } from "../card.tsx";
 import { t } from "../card-words.ts";
 import type { Drafts } from "../drafts.ts";
 import { later } from "../later.ts";
 import { act, isOpen, isTrouble, type Sent, uuid } from "../outbox.ts";
 import { TOOL } from "../parts.tsx";
+import { clock } from "../words.ts";
+import { Unfolded } from "./code.tsx";
 import { Drawing } from "./drawing.tsx";
 import { Markdown, Words } from "./markdown.tsx";
 import { chatSettings as settings } from "./settings.ts";
+
+/** What stands with a command: the agent's words, which may have the command in them too, and apart from them what the program itself says, as a warning. */
+const besides = (about: string, command: string): string[] => {
+  const all = `\n${about}\n`, at = all.lastIndexOf(`\n${command}\n`);
+  return [all.slice(0, at), all.slice(at + command.length + 1)].map((part) => part.trim());
+};
+
+/** What finds no room scrolls inside of these, down to a few lines of it: first what is asked about, then what the program warns of, and the answers last. An older browser scrolls the card. */
+const GIVES = "flex basis-[content] flex-col", ASKED = `${GIVES} shrink-[99999] supports-[flex-basis:content]:h-24`, ABOUT = `${GIVES} shrink-[99999] supports-[flex-basis:content]:h-13`,
+  WARNED = `${GIVES} shrink-[999] supports-[flex-basis:content]:h-13`, ANSWERS = `${GIVES} supports-[flex-basis:content]:h-20`, SCROLLS = "goes-on overflow-y-auto";
 
 const useKeyed = later(() => import("../keyed.tsx"));
 
@@ -19,7 +31,7 @@ const nameOf = (label: string): { name: string; pick: boolean } => { const name 
 
 /** The label of what was answered, or the key that was pressed in a dialog that nobody can read. */
 export const answerOf = ({ question, options, text }: Extract<Sent["what"], { kind: "answer" }>): string =>
-  [...options.flatMap((id) => question.screen ? id : question.options.filter((option) => option.id === id).slice(0, 1).map(({ label }) => nameOf(label).name)), ...text ? [text] : []].join(", ");
+  question.sends ? t.submit : [...options.flatMap((id) => question.screen ? id : question.options.filter((option) => option.id === id).slice(0, 1).map(({ label }) => nameOf(label).name)), ...text ? [text] : []].join(", ");
 
 /** What was begun on a card and is on no disk, by its question: it is there again for who has looked at another pane. */
 const begun = new Map<string, unknown>();
@@ -37,7 +49,7 @@ export const cardOf = (chat: string): string => `${chat}|card`;
 export function Card({ address, question, behind, sent, drafts, answer, watch, terminal }: {
   address: string; question: Question; /** Something covers it: nobody has read it before that is gone. */ behind: boolean; sent: Sent | undefined; drafts: Drafts; answer: (options: string[], text: string | null) => void; /** Nobody can answer from here. */ watch: boolean; terminal: ReactNode;
 }) {
-  const { text, about, options, many, write, prose, screen, given: before } = question, keyed = useKeyed(screen !== undefined), place = cardOf(`${address}|${question.pane}`);
+  const { text, about, command, plan, place: nth, sends, options, many, write, prose, screen, ends, given: before } = question, keyed = useKeyed(screen !== undefined), place = cardOf(`${address}|${question.pane}`);
   const given = sent?.what.kind === "answer" ? sent.what : undefined;
   /** What is on its way, also from the message box or another tab: it shows instead of what was picked here. A key is that until the screen has changed. */
   const out = sent && !isTrouble(sent) && given?.question.screen?.id === screen?.id ? given : undefined;
@@ -74,33 +86,42 @@ export function Card({ address, question, behind, sent, drafts, answer, watch, t
   };
   const said = sent && saidOf(sent) || turned && { sending: t.sending, lost: t.connection.lost, unclear: t.notBack }[turned];
 
-  const kinds = grants(options.map(({ label }) => label));
-  const panel = "flex-none rounded-xl border border-hair bg-frame shadow-edge", /** A file's name such as __init__.py stays as it is. */ inWords = (text: string): ReactNode => prose && /[*`]/.test(text) ? <Words text={text} /> : text;
+  const ticked = out?.options ?? (many ? chosen : before?.options ?? []), kinds = grants(options.map(({ label }) => label));
+  const [told, warned] = about && command ? besides(about, command) : [];
+  const panel = "rounded-xl border border-hair bg-frame shadow-edge", aside = "px-2 text-xs break-words whitespace-pre-line text-dim", /** A file's name such as __init__.py stays as it is. */ inWords = (text: string): ReactNode => prose && /[*`]/.test(text) ? <Words text={text} /> : text;
   return (
-    <section className="card mx-auto mb-2 flex max-h-[60%] w-[calc(100%-1.5rem)] max-w-(--chat-width) flex-col gap-2 overflow-y-auto overscroll-contain rounded-2xl border border-hair-strong bg-well p-2 shadow-card" aria-label={t.question} {...begins}>
-      <header className="flex flex-none items-center gap-2 pl-2">
-        {question.back && !watch && <button type="button" className="-ml-1 flex min-h-8.5 flex-none items-center gap-1 self-start rounded-sm px-2 text-xs text-dim hover:bg-hover aria-disabled:opacity-50 touch:min-h-11 touch:text-sm" aria-disabled={still} onClick={() => void turn()}><ArrowLeft size={14} />{t.back}</button>}
-        <div className="flex min-w-0 flex-1 items-baseline gap-2">
+    <section className="card mx-auto mb-2 flex max-h-[max(60%,min(85%,32rem))] w-[calc(100%-1.5rem)] max-w-(--chat-width) flex-col gap-2 overflow-y-auto overscroll-contain rounded-2xl border border-hair-strong bg-well p-2 shadow-card" aria-label={t.question} {...begins}>
+      <div className={folded ? "flex-none" : ASKED}><header className={`flex items-start gap-2 pl-2 [--fades:3rem] ${folded ? "" : SCROLLS}`}>
+        {question.back && !watch && <button type="button" className="sticky top-0 -ml-1 flex min-h-8.5 flex-none items-center gap-1 self-start rounded-sm bg-well px-2 text-xs text-dim -outline-offset-2 hover:bg-hover aria-disabled:opacity-50 touch:min-h-11 touch:text-sm" aria-disabled={still} onClick={() => void turn()}><ArrowLeft size={14} />{t.back}</button>}
+        <div className="my-auto flex min-w-0 flex-1 items-baseline gap-2">
           <i className="size-1.75 flex-none rounded-full bg-accent" />
           {prose ? <div {...!text.includes("\n") && { role: "heading", "aria-level": 2 }} className={`says min-w-0 flex-1 break-words text-strong ${folded ? "max-h-[1lh] overflow-hidden" : ""}`}><Markdown text={text} /></div>
-            : <h2 className={`min-w-0 flex-1 text-sm font-semibold whitespace-pre-wrap text-strong ${folded ? "truncate" : ""}`}>{screen ? t.unreadable : text}</h2>}
+            : <h2 className={`min-w-0 flex-1 text-sm font-semibold whitespace-pre-wrap text-strong ${folded ? "truncate" : ""}`}>{screen ? t.unreadable : wordsOf(question)}</h2>}
+          {nth && <small className="flex-none text-xs text-dim tabular-nums">{nth}</small>}
         </div>
         {/* unfolded, the answers come to stand under the finger: they are new again */}
-        <button type="button" className={`${TOOL} mr-1 self-start text-dim`} aria-label={t.wholeQuestion} aria-expanded={!folded} onClick={() => { setFolded(!folded); anew(); }}>{folded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}</button>
-      </header>
+        <button type="button" className={`${TOOL} sticky top-0 mr-1 self-start text-dim -outline-offset-2`} aria-label={t.wholeQuestion} aria-expanded={!folded} onClick={() => { setFolded(!folded); anew(); }}>{folded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}</button>
+      </header></div>
       {!folded && <>
-        {about && prose && <p className="px-2 text-xs whitespace-pre-line text-dim">{about}</p>}
-        {about && !prose && <pre className={`${panel} px-3 py-2 text-xs/normal break-words whitespace-pre-wrap`} tabIndex={0}><Drawing text={about} /></pre>}
+        {about && <div className={plan ? ASKED : ABOUT}><div className={`${SCROLLS} space-y-2`}>
+          {prose ? <p className={aside}>{about}</p>
+            : plan ? <div className={`says plan ${panel} px-3 py-2 -outline-offset-2`} tabIndex={0}><Unfolded.Provider value><Markdown text={about} /></Unfolded.Provider></div>
+            : <pre className={`${panel} px-3 py-2 text-xs/normal break-words whitespace-pre-wrap -outline-offset-2`} tabIndex={0}><Drawing text={command ?? about} /></pre>}
+          {told && <p className={aside}>{told}</p>}
+        </div></div>}
+        {warned && <div className={WARNED}><p className={`${aside} ${SCROLLS}`}>{warned}</p></div>}
+        {ends !== undefined && <p className={`${aside} flex-none`}>{t.endsAt(clock(ends))}</p>}
         {options.length === 0 && !write && (screen && keyed
           ? <keyed.Keyed {...{ screen, sent, still, terminal }} question={question.id} busy={out !== undefined} press={watch ? null : (key, words, free) => { const goes = isMeant() ? !still : free && !out; if (goes) answer(key ? [key] : [], words); return goes; }} />
           : <p className="px-2 pb-1 text-sm text-dim">{watch ? t.unreadable : t.answerInTerminal} {terminal}</p>)}
-        {options.length > 0 && <div className={`${panel} divide-y divide-hair overflow-hidden`} role={many ? "group" : undefined}>
+        {options.length > 0 && !sends && <div className={ANSWERS}><div className={`${panel} ${SCROLLS} divide-y divide-hair`} role={many ? "group" : undefined}>
           {options.map(({ id, label, detail }, i) => {
-            const on = (out?.options ?? (many ? chosen : before?.options ?? [])).includes(id), kind = kinds[i], { name, pick } = nameOf(label);
+            const on = ticked.includes(id), kind = kinds[i], { name, pick } = nameOf(label);
             return (
               <button key={id} type="button" aria-pressed={on} aria-disabled={still} disabled={watch} onClick={() => press(id)}
-                className="option flex min-h-8.5 w-full items-baseline gap-2 px-3 py-2 text-left text-sm text-strong hover:bg-hover aria-disabled:text-dim aria-pressed:bg-accent-soft aria-pressed:text-strong aria-pressed:shadow-[inset_0_0_0_1px_var(--accent)] touch:min-h-11 touch:text-lg">
-                <i className="grid h-4.5 min-w-5 flex-none place-items-center rounded-xs bg-key px-1 font-mono text-2xs font-medium text-dim not-italic">{many && on ? <Check size={12} /> : i + 1}</i>
+                className={`option flex min-h-8.5 w-full items-baseline gap-2 px-3 py-2 text-left text-sm text-strong hover:bg-hover aria-disabled:text-dim aria-pressed:bg-accent-soft aria-pressed:text-strong aria-pressed:shadow-[inset_0_0_0_1px_var(--accent)] touch:min-h-11 ${label.length > 40 ? "touch:text-base" : "touch:text-lg"}`}>
+                <i className="grid h-4.5 min-w-5 flex-none place-items-center rounded-xs bg-key px-1 font-mono text-2xs font-medium text-dim not-italic">{i + 1}</i>
+                {many && <i className={`grid size-4.5 flex-none place-items-center self-start rounded-xs border touch:mt-0.75 ${on ? "border-accent text-accent" : "border-line-strong bg-input"}`}>{on && <Check size={12} strokeWidth={3} />}</i>}
                 <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-1 font-medium">
                   <span className="min-w-0">{inWords(name)}</span>
                   {pick && <small className="rounded-full bg-accent-soft px-1.75 text-xs/5 font-normal text-accent">{t.recommended}</small>}
@@ -111,14 +132,14 @@ export function Card({ address, question, behind, sent, drafts, answer, watch, t
               </button>
             );
           })}
-        </div>}
-        {write && !watch && <label className="flex flex-none flex-col gap-1 px-2 text-xs text-dim">{options.length > 0 && t.orOwnWords}
+        </div></div>}
+        {write && !watch && !sends && <label className="flex flex-none flex-col gap-1 px-2 text-xs text-dim">{options.length > 0 && t.orOwnWords}
           {/* what an answer takes away is on the card: an empty box is no word of it, nor is one with other words */}
           {before?.text && !out && own !== before.text && <span className="break-words whitespace-pre-wrap">{t.inPlaceOf(before.text)}</span>}
           <textarea className="max-h-36 min-h-8.5 w-full resize-none rounded-md border border-line-strong bg-input px-3 py-1.5 text-text [field-sizing:content] touch:min-h-11 touch:py-2.5 text-chat/normal touch:text-[length:max(16px,var(--chat-size))]" rows={1} value={out ? out.text ?? "" : own} placeholder={t.ownWords} aria-label={t.ownWords} readOnly={out !== undefined} onChange={({ target: { value } }) => { setOwn(value); if (value) begun.delete(emptied); else begun.set(emptied, true); drafts.write(place, { text: value, files: [], to: question.id }); }}
             onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing && event.keyCode !== 229 && (settings.enterSends || event.metaKey || event.ctrlKey)) { event.preventDefault(); if (words) hand(); } }} />
         </label>}
-        {!watch && (many || words) && <button type="button" className="mx-2 mb-1 min-h-8.5 flex-none self-start rounded-md bg-primary px-4 font-medium text-on-primary aria-disabled:opacity-50 touch:min-h-11" aria-disabled={still || (!words && chosen.length === 0)} onClick={hand}>{t.submit}</button>}
+        {!watch && (many || words || sends) && <button type="button" className="mx-2 mb-1 min-h-8.5 flex-none self-start rounded-md bg-primary px-4 font-medium text-on-primary aria-disabled:opacity-50 touch:min-h-11" aria-disabled={still || (!sends && !words && chosen.length === 0)} onClick={sends ? () => press(options[0]!.id) : hand}>{t.submit}{many && ticked.length > 0 && ` (${ticked.length})`}</button>}
       </>}
       <p className={`px-2 text-xs/normal empty:hidden ${sent && isTrouble(sent) ? "text-blocked" : "text-dim"}`} role="status">{said}</p>
     </section>

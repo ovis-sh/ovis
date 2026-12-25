@@ -1,4 +1,4 @@
-import type { AlertDevice, Notices } from "../../../next/protocol/v1.ts";
+import { type AlertDevice, type Notices, type Way, WayKey } from "../../../next/protocol/v1.ts";
 import { isDone, type Wired } from "../../../next/server/terminals.ts";
 import { type AlertPrefs, isAlertLanguage } from "../../../packages/protocol/notify-policy.ts";
 import { jsonResponse, setRequestRoute } from "../platform/http.ts";
@@ -13,6 +13,7 @@ import { sameOrigin } from "../services/access/machine-security.ts";
 import { passOn, passOnSocket } from "../services/machines/next-pcs.ts";
 import { waitingJoins } from "./machine-pairing-events.ts";
 import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.ts";
+import { TUNNEL } from "./tunnel.ts";
 
 /** Who has no device of their own here: let in because nothing on this PC is locked. */
 const OPEN = "open";
@@ -48,10 +49,11 @@ export function nextRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnsw
   ctx.timeout(request, 60);
   if (pc !== null) {
     // a device of this PC is called by this PC, about every PC of the list: another one does not know whom to stop calling, who is here, nor what it counts
-    if (path === "/v1/alerts" || path === "/v1/here" || path === "/v1/look" || path === "/v1/mute" || path === "/v1/pin" || path === "/v1/counts" || path === "/v1/alerts/opened" || path === "/v1/notices" || !machines) return failure(404, "not_found", "Only this PC itself has that");
+    if (path === "/v1/alerts" || path === "/v1/here" || path === "/v1/look" || path === "/v1/mute" || path === "/v1/pin" || path === "/v1/counts" || path === "/v1/alerts/opened" || path === "/v1/notices" || path === "/v1/way" || !machines) return failure(404, "not_found", "Only this PC itself has that");
     return passOn(machines, pc, path + url.search, request, permissions.readOnly, until);
   }
   if (path === "/v1/notices" && request.method === "GET") return jsonResponse(notices(route), 200, { "cache-control": "no-store" });
+  if (path === "/v1/way") return way(route);
   if (path === "/v1/counts") {
     const way = requestIngress();
     cameBy(request, way === "direct" ? loopback ? "local" : "lan" : way);
@@ -70,6 +72,20 @@ function notices({ request, url, ctx, access, joinViewer, permissions }: RouteRe
     // one that is being put on is none to offer. While it looks for another, the one it knows stands
     ...offer?.available && offer.latest_revision && (offer.phase === "idle" || offer.phase === "checking" || offer.phase === "error") ? { version: { id: offer.latest_revision, name: offer.latest_version } } : {},
   };
+}
+
+/** The way to this PC from any network, told only to a paired device, which alone can go it. */
+async function way({ request, ctx: { services: { tunnel }, peer }, access }: RouteRequest): Promise<Response> {
+  const device = access.level === "full" ? access.device : undefined;
+  if (!tunnel || !device || (request.method !== "GET" && request.method !== "POST")) return failure(404, "not_found", "This PC has no such way");
+  if (request.method === "POST") {
+    // whoever named a key while pairing has not shown yet that it is theirs, and a tunnel does not lead to the next one
+    if (peer.kind === "relay" && (peer.key === "" || peer.sessionId === TUNNEL)) return failure(403, "sign_in", "Come with this device's own key first");
+    const given = WayKey.safeParse(await request.json().catch(() => null));
+    if (!given.success) return failure(400, "bad_request", "This is no key");
+    if (!tunnel.bind(given.data.key, device.id)) return failure(409, "taken", "Another device has this key");
+  }
+  return jsonResponse({ addresses: tunnel.addresses() } satisfies Way, 200, { "cache-control": "no-store" });
 }
 
 const failure = (status: number, code: string, message: string): Response => jsonResponse({ error: { code, message } }, status);

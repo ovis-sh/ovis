@@ -1,7 +1,9 @@
+import { readFile, stat } from "node:fs/promises";
 import type { Agent, Picture, Records } from "../agents/agent.ts";
 import { agentOf } from "../agents/index.ts";
+import { typedByCore } from "../agents/jsonl.ts";
 import type { GoesOn } from "../agents/work.ts";
-import type { Chat, Detail, Entry, Finds, Runs, Task, Work } from "../protocol/v1.ts";
+import { type Chat, type Detail, type Entry, type Finds, isWord, limitIn, type Runs, type Task, type Work } from "../protocol/v1.ts";
 import { belongs, holds } from "./belongs.ts";
 import type { Running, Runtime } from "./runtime.ts";
 import { search } from "./search.ts";
@@ -32,7 +34,7 @@ const CLOSE_MS = 3_000;
  */
 export class Chats {
   /** What agreed with a pane's terminal last and the runtime's mark at that time, and how the pane was at the last look. `wants`: the one it was not believed to be in. */
-  #known = new Map<string, { record: string | undefined; wants: string | undefined; pid: number | undefined; mark: string; busy: boolean; at: number }>();
+  #known = new Map<string, { record: string | undefined; sure: boolean; wants: string | undefined; pid: number | undefined; mark: string; busy: boolean; at: number }>();
   /** The lines a record is known by, as long as it has not changed. */
   #lines = new Map<string, { mark: string; lines: string[] }>();
   /** By pane, the end of its record as it was read last. */
@@ -43,6 +45,8 @@ export class Chats {
   #watched: string[] = [];
   /** By its record, the text that an agent is writing and that is not there yet, where the agent tells it. */
   readonly writes = new Map<string, string>();
+  /** By pane, when its agent is told to go on, and after which entry. */
+  later: ReadonlyMap<string, { conversation: string; entry: string; at: number }> = new Map();
 
   constructor(private readonly runtime: Runtime) {}
 
@@ -55,11 +59,19 @@ export class Chats {
     // the records of another machine are not on this PC, nor is what its program can be asked
     if (this.runtime.elsewhere) return { terminal, folder: running.folder, processes: running.processes, agent: agent ?? undefined, program: undefined, chat: null };
     if (!state || !records) return { terminal, folder: running.folder, processes: running.processes, agent: agent ?? undefined, program, chat: null };
-    const last = this.#known.get(pane), known = last?.pid === pid ? last?.record : undefined;
+    // what is known of the pane, and what its program tells, is of the conversation that is not on the screen then
+    const beside = agent.isBeside?.(terminal) === true, last = beside ? undefined : this.#known.get(pane), told = async () => beside ? undefined : await records.own?.(running, paths);
+    const known = last?.pid === pid ? last?.record : undefined;
     // herdr says for seconds of an agent at work that it does not know what that does, and so it does of one at rest
     const { mark, status, background } = state, busy = (status === "working" && !background) || status === "blocked" || (status === "unknown" && last?.pid === pid && last?.busy === true);
     const paths = [...new Set([...await records.of(running), ...known ? [known] : []])];
     const just = last !== undefined && at - last.at < CLOSE_MS;
+    // what came last is not on the screen while somebody looks further up, and what came before a fork stands in two: it stays the one it was just now
+    if (agent.isUp?.(terminal)) {
+      const own = await told(), record = own ?? (just ? known : undefined), sure = own !== undefined || last?.sure === true;
+      if (record && (this.#known.get(pane)?.at ?? 0) <= at) this.#known.set(pane, { record, sure, wants: undefined, pid, mark, busy, at });
+      return { terminal, folder: running.folder, processes: running.processes, agent, program, chat: record ? { conversation: nameOf(record), records, record, agrees: sure, sure } : null };
+    }
     const lines = await Promise.all(paths.map(async (path) => [...await this.#linesOf(records, path), ...this.writes.get(path)?.split("\n") ?? []]));
     // where nobody has said anything since it started, what stands further up is of another conversation
     const since = agent.unsaid?.(terminal) ?? null;
@@ -71,17 +83,23 @@ export class Chats {
     const agrees = isTaken ? undefined : paths[shown], held = agrees ?? (sameStatus || isTaken ? known : undefined);
     // such an answer can take minutes, and after a start of ours no look came before it, or the terminal shows next to nothing:
     // then the program itself may tell, and what it says stands first
-    const own = since === null && (held === undefined || isTaken || (moves && sameStatus) || (agrees && thin && shown > 0)) ? await records.own?.(running, paths) : undefined, shows = agrees !== undefined && !ahead && (own ?? agrees) === agrees;
-    const record = own ?? held ?? (stays && last?.busy && just ? known : undefined);
+    const own = since === null && (held === undefined || isTaken || (moves && sameStatus) || (agrees && thin && shown > 0)) ? await told() : undefined, agreed = agrees !== undefined && !ahead && (own ?? agrees) === agrees;
+    const record = own ?? held ?? (stays && last?.busy && just ? known : undefined), sure = agreed || sameStatus || own !== undefined;
     // one that looked later may be done before this one: what it saw stays, as does what was known at rest before one that is not believed yet
-    if ((own || !isTaken || sameStatus) && (this.#known.get(pane)?.at ?? 0) <= at) this.#known.set(pane, { record, wants: isTaken ? paths[shown] : undefined, pid, mark: agrees || own || !last ? mark : last.mark, busy, at });
-    return { terminal, folder: running.folder, processes: running.processes, agent, program, ...!record && since !== null && { unsaid: true as const }, chat: record ? { conversation: nameOf(record), records, record, agrees: shows, sure: shows || sameStatus || own !== undefined } : null };
+    if (!beside && (own || !isTaken || sameStatus) && (this.#known.get(pane)?.at ?? 0) <= at) this.#known.set(pane, { record, sure, wants: isTaken ? paths[shown] : undefined, pid, mark: agrees || own || !last ? mark : last.mark, busy, at });
+    else if (isTaken && last) last.sure = false;
+    return { terminal, folder: running.folder, processes: running.processes, agent, program, ...!record && since !== null && { unsaid: true as const }, chat: record ? { conversation: nameOf(record), records, record, agrees: agreed, sure } : null };
   }
 
   async read(pane: string, { conversation, before, after, once }: From = {}): Promise<Chat> {
     if (!once) this.#watch(pane);
-    const { terminal, agent, unsaid, chat, ...found } = await this.find(pane);
-    const beside = { ...agent?.models && found.program && { program: found.program }, ...agent?.queued?.(terminal.trimEnd().split("\n").slice(-END).join("\n")) && { waits: true as const } };
+    const { terminal, agent, unsaid, chat, ...found } = await this.find(pane), end = endOf(terminal), later = this.later.get(pane);
+    // nothing is said where a limit that it met since then lasts longer
+    const waits = later && chat?.conversation === later.conversation && ((await limitOf(chat, later.entry))?.opens ?? Infinity) < later.at;
+    const beside = {
+      ...agent?.models && found.program && { program: found.program }, ...agent?.queued?.(end) && { waits: true as const }, ...chat && await this.#queueOf(pane, end, agent, found.processes, chat),
+      ...agent?.staysPut?.(end) ? { later: null } : waits && { later: later.at },
+    };
     if (unsaid) return { from: "record", conversation: null, fresh: true, entries: [], before: null, after: null, ...ran(agent, terminal), ...beside };
     if (!chat) return { from: "screen", conversation: null, fresh: true, entries: [{ type: "text", id: "terminal", at: null, text: words(terminal) }], before: null, after: null, ...ran(agent, terminal), ...beside };
     const { runs, ...told } = await page(chat.records, chat.record, { conversation, before, after });
@@ -120,6 +138,27 @@ export class Chats {
     this.#ends.set(pane, { mark, entries });
     const told = work ? await records.work?.(record) : undefined;
     return { entries, ...told?.goesOn(told.goesOn().background === true ? await this.#startOf(pane, processes) : 0) };
+  }
+
+  /**
+   * The limit that its record ends with, and `itself`: whether its program goes on by itself once that is over. null where
+   * something came after it, or somebody has said something since the entry `since`.
+   */
+  async limit(pane: string, since?: string): Promise<{ conversation: string; entry: string; opens: number | null; itself: boolean } | null> {
+    const { terminal, agent, chat } = await this.find(pane), limit = chat && await limitOf(chat, since);
+    return limit && { conversation: chat.conversation, ...limit, itself: Boolean(agent?.staysPut?.(endOf(terminal))) };
+  }
+
+  /** The tools its agent has called that have not answered yet, and whether anything waits for it; null where it is not certain which record is its own. */
+  async calls(pane: string): Promise<{ calls: string[]; waits: boolean } | null> {
+    const { chat } = await this.find(pane), work = chat?.sure && await chat.records.work?.(chat.record);
+    return work ? { calls: [...work.calls.values()], waits: work.queue().length > 0 } : null;
+  }
+
+  /** What waits for the agent, and whether it can read that at once. */
+  async #queueOf(pane: string, end: string, agent: Agent | undefined, processes: Running["processes"], { records, record, sure }: NonNullable<Found["chat"]>): Promise<Pick<Chat, "queue" | "now">> {
+    const told = agent?.readsNow && await records.work?.(record), queue = told?.queue().length ? told.queue(await this.#startOf(pane, processes)).filter((text) => !typedByCore(text)) : [];
+    return queue.length === 0 ? {} : { queue, ...sure && agent!.readsNow!(end, [...told!.calls.values()]) && { now: true as const } };
   }
 
   /** What its agent has beside its answer, by its record; with `pages` also those it put on the web, and with `steps` what its helpers do now. What ended a day ago nobody asks for. */
@@ -187,23 +226,26 @@ export class Chats {
     for (const known of [this.#known, this.#ends, this.#starts]) for (const pane of known.keys()) if (!panes.includes(pane)) known.delete(pane);
     const marks = await Promise.all(this.#watched.filter((pane) => panes.includes(pane)).map(async (pane) => {
       // a pane that ends just now has none
-      const mark = await this.find(pane).then(async ({ terminal, agent, program, chat }) => chat ? [chat.conversation, await chat.records.mark(chat.record), ...agent?.models ? [program, JSON.stringify(ran(agent, terminal))] : []].join(".") : [Bun.hash(terminal).toString(36), ...agent?.models ? [program] : []].join(".")).catch(() => null);
+      const mark = await this.find(pane).then(async ({ terminal, agent, program, chat }) => chat ? [chat.conversation, await chat.records.mark(chat.record), this.later.get(pane)?.at, agent?.staysPut?.(endOf(terminal)), agent?.readsNow?.(endOf(terminal), ["Bash"]), ...agent?.models ? [program, JSON.stringify(ran(agent, terminal))] : []].join(".") : [Bun.hash(terminal).toString(36), ...agent?.models ? [program] : []].join(".")).catch(() => null);
       return mark === null ? [] : [[pane, mark] as const];
     }));
     return new Map(marks.flat());
   }
 
-  /** The whole of what a dialog shows only a part of: the record's call that has no answer yet and holds that part. null where two do. */
-  async whole(pane: string, part: string): Promise<string | null> {
+  /** The whole of what a dialog shows only a part of, or a `plan` as it stands now: from the record's call that has no answer yet and holds that part. null where two do. `changed`: since that call. */
+  async whole(pane: string, part: string, plan = false): Promise<{ text: string; changed: boolean } | null> {
     const { chat } = await this.find(pane);
     if (!chat) return null;
-    const found = new Set<string>();
+    const found = new Map<string, boolean>();
     for (const entry of (await chat.records.read(chat.record))!.entries) {
       if (entry.type !== "tool" || entry.ok !== null) continue;
-      const all = givenOf((await chat.records.detail(chat.record, entry.id))?.given ?? {});
-      if (all && holds(all, part)) found.add(all);
+      const given = (await chat.records.detail(chat.record, entry.id))?.given ?? {}, said = plan ? given["plan"] : givenOf(given);
+      if (typeof said !== "string") continue;
+      const text = plan ? await planIn(given["planFilePath"]) ?? said : said;
+      if (text && (holds(said, part) || holds(text, part))) found.set(text, text.trim() !== said.trim());
     }
-    return found.size === 1 ? [...found][0]! : null;
+    const [one] = found;
+    return found.size === 1 ? { text: one![0], changed: one![1] } : null;
   }
 
   async #linesOf(records: Records, path: string): Promise<string[]> {
@@ -217,6 +259,15 @@ export class Chats {
     } catch { return []; /* one that cannot be read is nobody's */ }
   }
 }
+
+/** The limit that a record ends with; null where it does not, or somebody has said something since the entry `since`. */
+async function limitOf({ records, record }: Shown, since?: string): Promise<{ entry: string; opens: number | null } | null> {
+  const entries = (await records.read(record))?.entries ?? [], last = limitIn(entries), from = entries.findIndex(({ id }) => id === since);
+  return !last || (since !== undefined && (from < 0 || entries.slice(from).some(isWord))) ? null : { entry: last.id, opens: last.limit.opens };
+}
+
+/** Where a terminal has its line for messages, and what stands around that. In one that is higher than its chat is long, rows without anything part the two. */
+const endOf = (terminal: string): string => terminal.trimEnd().replace(/\n\s*\n/g, "\n\n").split("\n").slice(-END).join("\n");
 
 const nameOf = (record: string): string => Bun.hash(record).toString(36);
 
@@ -236,6 +287,12 @@ async function startOf(pids: string): Promise<number> {
     return seconds === undefined ? [] : [((Number(days) * 24 + Number(hours)) * 60 + Number(minutes)) * 60 + Number(seconds) + 1];
   });
   return ages.length > 0 ? Date.now() - Math.max(...ages) * 1_000 : 0;
+}
+
+/** A plan's file, which somebody may have changed since: what stands there a yes goes to, also where the dialog still draws the plan of before. */
+async function planIn(path: unknown): Promise<string | null> {
+  const file = typeof path === "string" && path.endsWith(".md") ? await stat(path).catch(() => null) : null;
+  return file?.isFile() && file.size < 1_000_000 ? readFile(path as string, "utf8") : null;
 }
 
 /** Everything a tool was given, its texts as they are and not as JSON has them. */

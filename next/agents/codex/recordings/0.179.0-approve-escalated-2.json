@@ -2,6 +2,7 @@
  "question": {
   "text": "Would you like to run the following command?",
   "about": "Environment: local\n\nReason: May I make a probe file outside the sandbox?\n\n$ touch probe-1 && echo done",
+  "command": "$ touch probe-1 && echo done",
   "many": false,
   "write": false,
   "options": [

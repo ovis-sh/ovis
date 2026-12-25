@@ -156,22 +156,32 @@ function tell(line: Json): Told[] {
       if (type === "session_cron_carry") return [{ type: "wakes", at: typeof wakeup?.scheduledFor === "number" ? wakeup.scheduledFor : 0 }];
       return type === "queued_command" ? said(textOf(Array.isArray(prompt) ? prompt.filter(isText) : prompt), origin, picturesOf(prompt)) : [];
     }
-    // a notice that waits: it comes once more where Claude reads it, if it does
-    case "queue-operation": return typeof line["content"] === "string" && line["content"].startsWith("<task-notification>") ? said(line["content"], undefined) : [];
+    case "queue-operation": {
+      // what it takes at the end of a turn is called by no words here, but says them as it is read
+      const waits = typeof line["content"] === "string" ? line["content"] : "", told = NOTICE.test(waits) ? [] : said(waits, undefined);
+      // a notice comes once more where Claude reads it, if it does
+      return [{ type: "queued", at, text: told.find((one) => one.type === "user")?.text ?? null, ...line["operation"] !== "enqueue" && { out: true } }, ...waits.startsWith("<task-notification>") ? told : []];
+    }
     case "assistant": return [...blocks.flatMap((block): Told[] => {
       if (block["type"] === "tool_use") return [{ type: "call", at, call: block["id"], name: block["name"], input: block["input"] ?? {}, hands: block["name"] === "SendUserFile" ? handedOver(block["input"] ?? {}, String(line["cwd"] ?? "")) : undefined }];
       const text: string = block["type"] === "text" ? block["text"] : block["type"] === "thinking" ? block["thinking"] : "";
       if (!text.trim()) return [];
       // what the API refused, and what Claude Code says in the model's place
-      if (line["isApiErrorMessage"]) return note(text).map((told) => ({ ...told, failed: true }));
+      if (line["isApiErrorMessage"]) return note(text, { failed: true, ...line["apiError"] === "usage_limit_reached" && { limit: { opens: opensAt(line["apiErrorParams"]?.rate_limit_info?.resetsAt) } } });
       const isLast = block["type"] === "text" && /^(?:end_turn|stop_sequence)$/.test(line["message"].stop_reason);
       return [{ type: block["type"] === "text" || line["thinkingDisplay"] === "updates" ? "text" : "thinking", at, text }, ...isLast ? [{ type: "over" as const }] : []];
     }), ...ranOn(line)];
     // where a conversation is shortened its summary follows
-    case "system": return line["subtype"] === "local_command" ? answered(line["content"]) : line["subtype"] === "compact_boundary" ? [{ type: "runs", runs: { context: null } }] : note(line["content"]);
+    // whether it goes on by itself then its screen tells, as long as that is so
+    case "system": return /^(?:Usage limit reached(?: again)? · set to continue automatically|Automatic continue cancelled)\b/.test(line["content"]) ? [] : line["subtype"] === "local_command" ? answered(line["content"]) : line["subtype"] === "compact_boundary" ? [{ type: "runs", runs: { context: null } }] : note(line["content"]);
     default: return [];
   }
 }
+
+/** What waits in its queue beside a person's words: other agents' and sessions', and its own. */
+const NOTICE = /^<(?:[a-z]+-)+message[ >]|^\[Cross-session delivery notice\]|^(?:\d+ background agents were|Background agent "[^\n]*" was) stopped by the user\b/;
+
+const opensAt = (seconds: unknown): number | null => typeof seconds === "number" ? seconds * 1_000 : null;
 
 /** Files that Claude hands to the person, as its words with a link to each, or with the picture itself. */
 function handedOver({ files, caption }: Json, folder: string): string {

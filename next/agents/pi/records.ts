@@ -91,7 +91,7 @@ export function tell(line: Json): Told[] {
         const text = block["type"] === "text" ? block["text"] : block["type"] === "thinking" ? block["thinking"] : "";
         return text?.trim() ? [{ type: block["type"], at, text }] : [];
       }),
-      ...note(line, message["errorMessage"]).map((told) => ({ ...told, failed: true as const })),
+      ...note(line, message["errorMessage"], { failed: true, ...limitOf(message["errorMessage"], at) }),
       ...ran(modelOf(message["provider"], message["model"])),
       ...message["stopReason"] === "toolUse" ? [] : [{ type: "over" as const }],
     ];
@@ -104,6 +104,12 @@ export function tell(line: Json): Told[] {
     default: return [];
   }
 }
+
+/** An account of ChatGPT's tells in how many minutes: "You have hit your ChatGPT usage limit (plus plan). Try again in ~90 min." */
+const limitOf = (words: unknown, at: number | null): NoteKind => {
+  const [found, minutes] = /\busage limit\b[^]*?(?:Try again in ~(\d+) min|$)/i.exec(String(words)) ?? [];
+  return found === undefined ? {} : { limit: { opens: minutes && at !== null ? at + Number(minutes) * 60_000 : null } };
+};
 
 const ran = (model: Runs["model"]): Told[] => model ? [{ type: "runs", runs: { model } }] : [];
 

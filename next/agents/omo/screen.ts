@@ -1,6 +1,6 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
 import * as pi from "../pi/screen.ts";
-import { asProse, joined, linesOf, paragraphs } from "../screen.ts";
+import { asProse, joined, linesOf, paragraphs, placed, SENDS } from "../screen.ts";
 
 /** OmO is pi with a form of its own for what it asks: a page for each question, and one to hand all answers in. */
 interface Form { asked: Asked; ticks: boolean[]; cursor: number; own: string | null; page: string; columns: number }
@@ -21,13 +21,13 @@ function formOn(screen: Screen): Form | null {
   const title = inner.findIndex(Boolean), bar = inner.findIndex((line, at) => at > title && / Submit$/.test(line));
   const hint = inner.findLastIndex((line) => /^ (?:↑↓ move|enter (?:save and next|submit)) /.test(line)), submit = inner.findLastIndex((line, at) => at < hint && /^ Submit \(\d+\/\d+ answered\)/.test(line));
   if (!/^ Ask user(?: ·|$)/.test(inner[title] ?? "") || bar < 0 || submit < bar) return null;
-  const page = inner.slice(title + 1, bar + 1).join("").replace(/ ✓/g, "").trim(), keys = joined(inner.slice(hint));
+  const page = inner.slice(title + 1, bar + 1).join(" ").replace(/ ✓/g, "").trim(), keys = joined(inner.slice(hint));
   const drawn = inner.slice(bar + 1, submit), body = drawn.filter(Boolean), isFirst = (line: string): boolean => /^ [→ ] 1\. /.test(line);
   if (REVIEW.test(keys)) {
     const comment = body.findIndex((line) => line.startsWith(" Comment ("));
     // words somebody left there would go along
     if (body[0] !== " Review your answers" || body.slice(comment).find((line) => line.startsWith(">")) !== ">" || body.at(-1) !== ">") return null;
-    return { asked: { text: "Submit these answers?", about: body.slice(1, comment).map((line) => line.trim()).join("\n"), many: false, write: false, options: [{ id: "1", label: "Submit", detail: null }] }, ticks: [], cursor: 0, own: null, page, columns };
+    return { asked: { ...SENDS, about: body.slice(1, comment).map((line) => line.trim()).join("\n"), options: [{ id: "1", label: "Submit", detail: null }] }, ticks: [], cursor: 0, own: null, page, columns };
   }
   const writing = WRITE.test(keys), many = PICK.exec(keys)?.[1] === "toggle";
   if (!writing && !PICK.test(keys)) return null;
@@ -41,12 +41,13 @@ function formOn(screen: Screen): Form | null {
     if (label && Number(number) === rows.length + 1) rows.push({ pointer: pointer === "→", label: [label], detail: [] });
     else (line.startsWith("      ") || rows.at(-1)!.detail.length > 0 ? rows.at(-1)!.detail : rows.at(-1)!.label).push(line);
   }
+  const tabs = page.split(/ {2,}/);
   const labels = rows.map(({ label }) => joined(label, columns)), left = body[last]!.slice(3 + OWN.length);
   // own words among the ticks, left there in the terminal
   if (many && left) return null;
   return {
     asked: {
-      text: asProse(paragraphs(drawn.slice(0, drawn.findIndex(isFirst))), columns), about: null, many, write: !many, prose: true,
+      text: asProse(paragraphs(drawn.slice(0, drawn.findIndex(isFirst))), columns), about: null, ...placed(tabs.findIndex((tab) => tab.startsWith("→")) + 1, tabs.length - 1), many, write: !many, prose: true,
       options: rows.map(({ detail }, at) => ({ id: String(at + 1), label: labels[at]!.replace(/ ✓$/, ""), detail: joined(detail, columns) || null })),
     },
     ticks: labels.map((label) => label.endsWith(" ✓")), cursor: body[last]!.startsWith(" →") ? rows.length : rows.findIndex(({ pointer }) => pointer),

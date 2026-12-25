@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Answer } from "../protocol/v1.ts";
@@ -12,11 +12,13 @@ import { madeOf, Talk } from "./talk.ts";
 import { Turns } from "./turns.ts";
 
 /** A pane whose agent shows and is, after so many keys and pastes, what these say; `typed` keeps them. */
+/** No process has it: what one was given would tell where its records are. */
+const NOBODY = 2 ** 30;
 function pane(agent: string, screen: (typed: number) => string, state: (typed: number) => Partial<State> = () => ({}), history?: (typed: number) => string, takes = { key: 0, look: 0 }) {
   const typed: Input[] = [], written: string[] = [];
   const none = (): never => { throw new Error("Nobody asks for this"); };
   const runtime: Runtime = {
-    kind: "herdr", read: none, history: history ? async () => history(typed.length) : none, running: history ? async () => ({ folder: "/none", processes: [{ pid: 1, argv: [agent] }], session: null }) : none, open: none, change: none, watched: none, seen: none, screen: async () => { const shown = screen(typed.length); await Bun.sleep(takes.look); return shown; },
+    kind: "herdr", read: none, history: history ? async () => history(typed.length) : none, running: history ? async () => ({ folder: "/none", processes: [{ pid: NOBODY, argv: [agent] }], session: null }) : none, open: none, change: none, watched: none, seen: none, screen: async () => { const shown = screen(typed.length); await Bun.sleep(takes.look); return shown; },
     state: async () => ({ agent, status: "idle", mark: "1", since: null, ...state(typed.length) }), type: async (_, input) => { await Bun.sleep(takes.key); typed.push(input); },
   };
   const chats = new Chats(runtime), questions = new Questions(runtime, chats), talk = new Talk(runtime, questions, chats, new Receipts(null), new Turns(), (pane) => { written.push(pane); });
@@ -24,7 +26,7 @@ function pane(agent: string, screen: (typed: number) => string, state: (typed: n
   return {
     typed, written, talk, look: async () => { program = (await chats.program("p"))!; }, change: async (to: { model: string } | { effort: string }) => await talk.model("p", { request: crypto.randomUUID(), program, ...to }), stop: async () => (await talk.stop("p", { request: crypto.randomUUID() })).result,
     message: async (text: string, over?: string) => (await talk.message("p", { request: crypto.randomUUID(), text, files: [], conversation: null, over })).result,
-    answer: async (text: string | null, more: Pick<Answer, "back" | "over"> = {}) => (await talk.answer("p", { request: crypto.randomUUID(), question: (await questions.look("p"))!.question!.id, options: [], text, ...more })).result,
+    answer: async (text: string | null, more: Partial<Pick<Answer, "back" | "options" | "over">> = {}) => (await talk.answer("p", { request: crypto.randomUUID(), question: (await questions.look("p"))!.question!.id, options: [], text, ...more })).result,
   };
 }
 const recorded = (name: string): Promise<string> => Bun.file(join(import.meta.dir, "../agents", name)).text();
@@ -104,6 +106,17 @@ it("lets 2 s pass before it presses again what stops an agent, as twice quits He
   expect(Date.now() - start).toBeGreaterThanOrEqual(2_000);
 }, 10_000);
 
+it("says of boxes too only then that they went, where the runtime calls the agent something else the moment they are handed in", async () => {
+  const first = await recorded("claude/recordings/2.1.357-ask-back-many.ansi"), row = (line: string): boolean => /^ +(?:❯ 1\.|Next)/.test(Bun.stripANSI(line));
+  // the pointer on the last row, and the like of it asked anew
+  const last = first.split("\n").map((line) => !row(line) ? line : line.includes("Next") ? "     ❯ Next" : line.replace("❯", " ")).join("\n"), anew = first.replace("[✔]", "[ ]");
+  for (const [after, status, result] of [["", "working", "delivered"], [anew, "blocked", "delivered"], [last, "blocked", "unclear"]] as const) {
+    const { answer, typed } = pane("claude", (keys) => keys ? after : last, (keys) => ({ status: keys ? status : "done", mark: `p.${keys}` }));
+    expect(await answer(null, { options: ["1"] }), result).toBe(result);
+    expect(typed).toEqual([{ key: "enter" }]);
+  }
+}, 15_000);
+
 it("gives an agent at work the keys that queue a message, and those that stop it, one after the other", async () => {
   const [start, draft] = await Promise.all(["start", "draft"].map((name) => recorded(`opencode/recordings/2.2.2-${name}.ansi`)));
   const words = "and the tests", line = draft!.replace("a draft", words);
@@ -148,6 +161,16 @@ it("answers a question also where the runtime calls the agent done once the poin
   expect(await answered(written, "blocked")).toBe("unclear");
 }, 15_000);
 
+it("answers a request while its countdown runs on, and waits with Enter where the first key ended that, as Claude takes none right after it", async () => {
+  const counts = await recorded("claude/recordings/2.1.357-approve-ends.ansi"), moved = counts.replace(/^.*⚠.*\n/m, "").replace(/❯(?=\S* \S*1\. )/, " ").replace(/^ {3}(?=\S*2\. )/m, " ❯ ");
+  const seen: number[] = [];
+  let left = 56;
+  const { answer, typed } = pane("claude", (keys) => { seen[keys] ??= Date.now(); return [counts.replace("1:56", `1:${left--}`), moved][keys] ?? ""; }, (keys) => keys < 2 ? { status: "blocked" } : { status: "working", mark: "2" });
+  expect(await answer(null, { options: ["2"] })).toBe("delivered");
+  expect(typed).toEqual([{ key: "down" }, { key: "enter" }]);
+  expect(seen[2]! - seen[1]!).toBeGreaterThan(300);
+}, 10_000);
+
 it("goes back to the question before where there is one, and puts other words in the place of those it was answered with", async () => {
   const [second, first, own] = await Promise.all(["many", "option", "own"].map((name) => recorded(`claude/recordings/2.1.357-ask-back-${name}.ansi`))) as [string, string, string];
   const asks = (...screens: string[]) => pane("claude", (after) => screens[after] ?? "", (after) => ({ status: after < screens.length ? "blocked" : "working", mark: `p.${after < screens.length ? 0 : 1}` }));
@@ -188,6 +211,75 @@ it("presses no Enter where somebody typed into the line just before the words we
     expect(typed).toEqual([{ text: words }, ...result === "delivered" ? [{ key: "enter" }] : []]);
   }
 }, 20_000);
+
+it("keeps Claude from going on by itself after a limit with one key, and only from an empty line", async () => {
+  const [waits, draft] = await Promise.all(["waits", "waits-draft"].map((name) => recorded(`claude/recordings/2.1.357-limit-${name}.ansi`))), over = waits!.replace(/.*Continuing automatically.*\n/, "");
+  for (const [screens, status, enough, result, keys] of [[[waits, over], "idle", false, "delivered", 1], [[waits, over], "idle", true, "delivered", 1], [[draft], "idle", true, "refused", 0], [[waits], "idle", false, "unclear", 1], [[over], "idle", false, "delivered", 0], [[over], "working", false, "refused", 0], [[over], "working", true, "delivered", 0]] as const) {
+    const { talk, typed } = pane("claude", (after) => screens[after] ?? screens.at(-1)!, () => ({ status }));
+    expect([(await talk.staysPut("p", enough)).result, typed]).toEqual([result, Array(keys).fill({ key: "esc" })]);
+  }
+  // a dialog covers whether it will
+  const asks = await recorded("claude/recordings/2.1.356-trust.txt");
+  for (const [enough, result] of [[false, { result: "refused", why: "question" }], [true, { result: "delivered" }]] as const) expect(await pane("claude", () => asks).talk.staysPut("p", enough)).toEqual(result);
+}, 10_000);
+
+it("lets Claude read what waits while a command runs, and presses nothing where an answer is being written or somebody types", async () => {
+  const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "now-")), recorded = (name: string): string => readFileSync(join(import.meta.dir, `../agents/claude/recordings/2.1.357-queued-${name}.ansi`), "utf8").replace(/busy sleepy \d+/, "busy sleepy 20");
+  try {
+    mkdirSync(join(home, "projects/-none"), { recursive: true });
+    const file = join(home, "projects/-none/a.jsonl"), put = (...lines: object[]): void => writeFileSync(file, lines.map((line, at) => `${JSON.stringify({ uuid: `${at}`, ...line })}\n`).join(""));
+    const said = { type: "user", message: { content: "busy sleepy 20" } }, waits = { type: "queue-operation", operation: "enqueue", content: "and the tests too" }, runs = (id: string): object => ({ type: "assistant", message: { content: [{ type: "text", text: "I run it." }, { type: "tool_use", id, name: "Bash", input: { command: "make" } }] } });
+    const over = recorded("runs").replace("Queued · ctrl+enter to send now", ""), KEYS = [{ key: "ctrl+x" }, { key: "ctrl+s" }];
+    for (const [what, record, screens, result, pressed] of [
+      ["a command", [said, runs("1"), waits], [recorded("runs"), recorded("runs"), over], "delivered", KEYS],
+      ["nothing comes of it", [said, runs("1"), waits], [recorded("runs")], "unclear", KEYS],
+      ["its answer is still written", [said, waits], [recorded("runs")], "delivered", []],
+      ["it has read them", [said, runs("1"), waits, { ...waits, operation: "remove" }], [recorded("runs")], "delivered", []],
+      ["it says nothing of it", [said, runs("1"), waits], [recorded("soon")], "failed", []],
+      ["not only commands", [said, waits, runs("1"), { type: "assistant", message: { content: [{ type: "tool_use", id: "2", name: "Agent", input: {} }] } }], [recorded("runs")], "failed", []],
+      ["a question", [said, runs("1"), waits], [readFileSync(join(import.meta.dir, "../agents/claude/recordings/2.1.357-ask-back-many.ansi"), "utf8")], "question", []],
+      ["words in the line", [said, runs("1"), waits], [recorded("runs-draft")], "draft", []],
+    ] as const) {
+      put(...record);
+      const { talk, typed } = pane("claude", (after) => screens[after] ?? screens.at(-1)!, () => ({ status: "working" }), () => Bun.stripANSI(screens[0]));
+      const receipt = await talk.now("p", { request: crypto.randomUUID() });
+      expect([what, "why" in receipt ? receipt.why : receipt.result, typed]).toEqual([what, result, [...pressed]]);
+    }
+    // on a slow PC the command ends while its screen is looked at, and an answer begins
+    put(said, waits, runs("1"));
+    let looks = 0;
+    const slow = pane("claude", () => { if (looks++ === 0) put(said, waits, runs("1"), { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "1", content: "ok" }] } }); return recorded("runs"); }, () => ({ status: "working" }), () => Bun.stripANSI(recorded("runs")), { key: 0, look: 2_100 });
+    expect([(await slow.talk.now("p", { request: crypto.randomUUID() })).result, slow.typed]).toEqual(["delivered", []]);
+    // somebody begins to write in the terminal once its record was read
+    put(said, runs("1"), waits);
+    let read = false;
+    const writes = pane("claude", () => recorded(read ? "runs-draft" : "runs"), () => ({ status: "working" }), () => { read = true; return Bun.stripANSI(recorded("runs")); });
+    expect([await writes.talk.now("p", { request: crypto.randomUUID() }), writes.typed]).toEqual([expect.objectContaining({ why: "draft" }), []]);
+    // who asked may not any more
+    const { talk, typed } = pane("claude", () => recorded("runs"), () => ({ status: "working" }), () => Bun.stripANSI(recorded("runs")));
+    expect([await talk.now("p", { request: crypto.randomUUID() }, AbortSignal.abort()), typed]).toEqual([expect.objectContaining({ why: "failed" }), []]);
+    // a command that has just begun
+    put(said, waits, runs("1"));
+    looks = 0;
+    const begun = pane("claude", (after) => after > 1 ? over : recorded(looks++ < 3 ? "soon" : "runs"), () => ({ status: "working" }), () => Bun.stripANSI(recorded("runs")));
+    expect([(await begun.talk.now("p", { request: crypto.randomUUID() })).result, begun.typed]).toEqual(["delivered", KEYS]);
+  } finally { rmSync(home, { recursive: true, force: true }); delete process.env["CLAUDE_CONFIG_DIR"]; }
+}, 20_000);
+
+it("tells an agent to go on only where it is not at work, whatever goes on in the background, and says what stands there meanwhile", async () => {
+  const draft = await recorded("claude/recordings/2.1.354-input-draft.ansi"), line = (words: string): string => draft.replace("leftover 글", words);
+  // its first line counts no seconds yet
+  let turns = 0;
+  const works = (words: string): string => line(words).replace("\n\x1b", `\n${"✢✳✶✻"[turns++ % 4]} Baking…\n\x1b`);
+  for (const [status, background, draw, result, keys] of [["working", false, line, "refused", 0], ["working", true, line, "delivered", 2], ["unknown", false, line, "delivered", 2], ["unknown", false, works, "refused", 0]] as const) {
+    const { talk, typed } = pane("claude", (after) => draw(after === 1 ? "Go on" : ""), (after) => ({ status: after > 1 ? "working" : status, background, mark: after > 1 ? "3" : "1" }));
+    expect([status, (await talk.goOn("p", { request: crypto.randomUUID(), text: "Go on", files: [] })).result, typed.length]).toEqual([status, result, keys]);
+  }
+  // it set to work while its line was drawn, after the first look
+  let looks = 0, drawn = 0;
+  const { talk, typed } = pane("claude", () => drawn++ ? line("") : "", () => ({ status: looks++ ? "working" : "idle" }));
+  expect([await talk.goOn("p", { request: crypto.randomUUID(), text: "Go on", files: [] }), typed]).toEqual([{ result: "refused", why: "working" }, []]);
+}, 10_000);
 
 it("sends what ends in the name of a skill or a file with the agent's list of those closed, and words that its screen showed before", async () => {
   const [idle, draft] = await Promise.all(["idle", "draft"].map((name) => recorded(`codex/recordings/0.179.0-input-${name}.ansi`)));

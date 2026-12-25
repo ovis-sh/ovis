@@ -15,6 +15,40 @@ it("leaves out which memories an answer used, and not what is said of that", asy
   expect((await records.read(file))!.entries.map((entry) => "text" in entry && entry.text)).toEqual(["It is done.", said[1]!, "First `<oai-mem-citation>` is written, then the rest."]);
 });
 
+it("tells of a command what it printed, and of what Codex's runner says before that only what a person needs", async () => {
+  const file = join(folder, "commands.jsonl"), runner = (how: string, more = ""): string => `Chunk ID: 993784\nWall time: 0.0512 seconds\n${how}\nOriginal token count: 12\nOutput:\n${more}`;
+  const said = [
+    [runner("Process exited with code 0", "Wall time: a day\nOutput:\nboth of its own\n"), "Wall time: a day\nOutput:\nboth of its own\n"],
+    [runner("Process exited with code 101", "test failed"), "Process exited with code 101\ntest failed"], [runner("Process running with session ID 7"), "Process running with session ID 7\n"],
+    ["Exit code: 0\nWall time: 1.2 seconds\nTotal output lines: 900\nOutput:\nok", "ok"], ["Exit code: 10\nWall time: 1 seconds\nOutput:\nno", "Exit code: 10\nno"],
+    ["Script completed\nWall time 0.3 seconds\nOutput:\n\nok", "\nok"], ["Script failed\nWall time 0.3 seconds\nOutput:\nno", "Script failed\nno"], ["Success. Updated the following files:\nM a.ts\n", "Success. Updated the following files:\nM a.ts\n"],
+  ] as const;
+  writeFileSync(file, said.map(([output], i) => [{ type: "function_call", call_id: `c${i}`, name: "exec_command", arguments: '{"cmd":"ls"}' }, { type: "function_call_output", call_id: `c${i}`, output }].map((payload) => `${JSON.stringify({ type: "response_item", payload })}\n`).join("")).join(""));
+  const { entries } = (await records.read(file))!, answers = await Promise.all(entries.map(async ({ id }) => (await records.detail(file, id))!.answer));
+  expect(answers).toEqual(said.map(([, answer]) => answer));
+  expect(entries.map((entry) => entry.type === "tool" && entry.ok)).toEqual([true, false, true, true, false, true, false, true]);
+});
+
+it("says of a step that a command failed in it, though its script is over and says nothing of that", async () => {
+  const file = join(folder, "scripts.jsonl"), line = (type: string, payload: object): string => `${JSON.stringify({ type, payload })}\n`;
+  const ran = (id: string, ...codes: number[]): string[] => [
+    line("response_item", { type: "custom_tool_call", call_id: id, name: "exec", input: "await tools.exec_command({ cmd: 'bun test' })" }),
+    ...codes.map((code) => line("event_msg", { type: "item_completed", item: { type: "CommandExecution", id: `exec-${id}`, status: code ? "failed" : "completed", exit_code: code } })),
+    line("response_item", { type: "custom_tool_call_output", call_id: id, output: "Script completed\nWall time 0.3 seconds\nOutput:\n\n1 fail" }),
+  ];
+  const lines = [...ran("c1", 0), ...ran("c2", 1), ...ran("c3", 0, 101, 0)], oks = ({ entries }: { entries: unknown[] }) => entries.map((entry) => (entry as { ok: boolean }).ok);
+  writeFileSync(file, lines.join(""));
+  expect(oks((await records.read(file))!)).toEqual([true, false, false]);
+  // that nothing was found, or that two files differ, is no failure, but that the place to look in is not there is one
+  const searched = (command: string, code: number): boolean | undefined => { writeFileSync(file, ran("s", code).join("").replace('"exit_code"', `"command":${JSON.stringify(["/bin/bash", "-lc", command])},"exit_code"`)); return undefined; };
+  for (const [command, code, ok] of [["cat a | grep -E 'x|y' ", 1, true], ["ls; rg -n \"a|b\" src 2>/dev/null", 1, true], ["diff a b", 1, true], ["cd shop && rg x src", 1, true], ["git diff --exit-code a", 1, true], ["bun test && git diff --stat", 1, false], ["git diff a", 1, false], ["bun run types && rg x src", 1, false], ["rg x nowhere", 2, false], ["grep x a && bun test", 1, false]] as const) { searched(command, code); expect(oks((await records.read(file))!)).toEqual([ok]); }
+  // whoever reads on between the command and the end of its script is told the same
+  writeFileSync(file, lines.slice(0, 5).join(""));
+  const { after } = (await records.read(file))!;
+  appendFileSync(file, lines.slice(5).join(""));
+  expect(oks((await records.read(file, { after: after! }))!)).toEqual([false, false]);
+});
+
 it("says of its last answer that the turn ends with it, and of no word on the way", async () => {
   const file = join(folder, "phases.jsonl");
   writeFileSync(file, ["commentary", "final_answer"].map((phase) => `${JSON.stringify({ type: "response_item", payload: { type: "message", role: "assistant", phase, content: [{ type: "output_text", text: phase }] } })}\n`).join(""));
@@ -65,6 +99,14 @@ it("reads a heartbeat that never ends at once", async () => {
   writeFileSync(file, `${JSON.stringify({ type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: `<heartbeat><instructions>${"\n".repeat(20_000)}</heartbeat>` }] } })}\n`);
   expect((await records.read(file))!.entries).toHaveLength(1);
   expect(performance.now() - from).toBeLessThan(2_000);
+});
+
+it("knows from a limit's words when it is over, by the clock of this PC", async () => {
+  // one that is past already is that of an hour that comes twice, as summer time ends
+  const at = new Date(2026, 11, 24, 22, 48, 18), ends = (error: object | null): string => `${JSON.stringify({ timestamp: at.toISOString(), type: "event_msg", payload: { type: "task_complete", error } })}\n`, file = join(folder, "limits.jsonl");
+  const limit = (when: string): string => ends({ message: `You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again ${when}.`, codex_error_info: "usage_limit_exceeded" });
+  writeFileSync(file, [limit("at 10:58 PM"), ends({ message: "You've hit your usage limit. Try again at 10:58 PM.", codex_error_info: "usage_limit_exceeded" }), limit("at Dec 29th, 2026 1:54 PM"), limit("later"), limit("at 9:58 PM"), ends({ message: "stream disconnected", codex_error_info: "other" }), ends(null)].join(""));
+  expect((await records.read(file))!.entries.map((entry) => entry.type === "note" && entry.failed && entry.limit)).toEqual([...Array(2).fill({ opens: +new Date(2026, 11, 24, 22, 58) }), { opens: +new Date(2026, 11, 29, 13, 54) }, ...Array(2).fill({ opens: null }), undefined]);
 });
 
 const lined = (type: string, payload: object, { at = 0, ...more }: { at?: number; ordinal?: number } = {}): string => `${JSON.stringify({ timestamp: new Date(START + at * 1000).toISOString(), type, payload, ...more })}\n`;

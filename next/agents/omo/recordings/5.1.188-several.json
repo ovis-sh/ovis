@@ -2,6 +2,7 @@
  "question": {
   "text": "Which checks should run?",
   "about": null,
+  "place": "1/2",
   "many": true,
   "write": false,
   "prose": true,

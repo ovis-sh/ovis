@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Entry } from "../protocol/v1.ts";
 import { agentOf } from "./index.ts";
+import { summaryOf } from "./summary.ts";
 import type { Json } from "./jsonl.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "edits-"));
@@ -74,15 +75,53 @@ it("reads a patch of Codex out of the script it stands in", async () => {
   writeFileSync(file, scripts.map((input, i) => `${JSON.stringify({ type: "response_item", timestamp: "2026-12-24T03:00:00.000Z", payload: { type: "custom_tool_call", call_id: `${i}`, name: "exec", input } })}\n`).join(""));
   const { records } = agentOf("codex")!, { entries } = (await records!.read(file))!;
   expect(await Promise.all(entries.map(async ({ id }) => (await records!.detail(file, id))?.given))).toEqual(scripts.map(() => ({ path: "a.ts", patch })));
+  // it is no command, whatever it was given to
+  expect(entries).toMatchObject(scripts.map(() => ({ name: "apply_patch", summary: "a.ts" })));
+});
+
+it("tells a patch that the shell of Codex was given as one, and a command that does more as a command", async () => {
+  const file = join(folder, "shell.jsonl"), patch = "*** Begin Patch\n*** Update File: a.ts\n@@\n-one\n+PATCH\n*** Add File: b.ts\n+two\n*** End Patch", put = `apply_patch <<'PATCH'\n${patch}\nPATCH`;
+  const commands = [put, `${put}\n`, `cd web && ${put.replaceAll("'", '"')}`, `${put} && bun test`, `cat <<'PATCH'\n${patch}\nPATCH`];
+  writeFileSync(file, commands.map((cmd, i) => `${JSON.stringify({ type: "response_item", timestamp: "2026-12-24T03:00:00.000Z", payload: { type: "function_call", call_id: `${i}`, name: "exec_command", arguments: JSON.stringify({ cmd, workdir: "/shop" }) } })}\n`).join(""));
+  const { records } = agentOf("codex")!, { entries } = (await records!.read(file))!;
+  expect(await Promise.all(entries.map(async (entry) => [entry.type === "tool" && entry.name, entry.type === "tool" && entry.summary, (await records!.detail(file, entry.id))?.given]))).toEqual([
+    ...["a.ts, b.ts", "a.ts, b.ts", "web/a.ts, web/b.ts"].map((path) => ["apply_patch", path, { path, patch: path.startsWith("web/") ? patch.replaceAll(" File: ", " File: web/") : patch, workdir: "/shop" }]),
+    ...commands.slice(3).map((command) => ["exec_command", command.split("\n")[0], { command, workdir: "/shop" }]),
+  ]);
 });
 
 it("leaves the signs of a raw patch as they are, and tells a script that does more than its patch", async () => {
   const file = join(folder, "raw.jsonl"), patch = "*** Begin Patch\n*** Update File: a.ts\n@@\n-/\\d/\n+/\\w/\n*** End Patch";
   const scripts = [`await tools.apply_patch(String.raw\`${patch}\`);`, `await tools["apply_patch"](${JSON.stringify(patch)});\nawait tools["exec_command"]({ cmd: "npm test" });`];
   writeFileSync(file, scripts.map((input, i) => `${JSON.stringify({ type: "response_item", timestamp: "2026-12-24T03:00:00.000Z", payload: { type: "custom_tool_call", call_id: `${i}`, name: "exec", input } })}\n`).join(""));
-  const { records } = agentOf("codex")!, { entries } = (await records!.read(file))!, [raw, more] = await Promise.all(entries.map(async ({ id }) => (await records!.detail(file, id))?.given));
-  expect(raw).toEqual({ path: "a.ts", patch });
-  expect(more).toEqual({ path: "a.ts", patch, script: expect.stringContaining("npm test") });
+  const { records } = agentOf("codex")!, { entries } = (await records!.read(file))!, given = await Promise.all(entries.map(async ({ id }) => (await records!.detail(file, id))?.given));
+  expect(given).toEqual([{ path: "a.ts", patch }, { path: "a.ts", patch }, { command: "npm test", script: expect.stringContaining("npm test") }]);
+  expect(entries).toMatchObject([{ name: "apply_patch" }, { name: "apply_patch", summary: "a.ts" }, { name: "exec", summary: "npm test" }]);
+});
+
+it("tells by the words of Codex whether the patch in a script went in, and whether a person let one", async () => {
+  const file = join(folder, "answers.jsonl"), patch = "*** Begin Patch\n*** Update File: a.ts\n@@\n-one\n+two\n*** End Patch", script = `await tools.apply_patch(${JSON.stringify(patch)});\nawait tools.exec_command({ cmd: "npm test" });`;
+  const calls = [[script, "Script completed\nWall time 0.4 seconds\nOutput:\nok"], [script, "Script failed\nWall time 0.1 seconds\nOutput:\napply_patch verification failed: no such line"], [script, "Script failed\nWall time 0.1 seconds\nOutput:\nno npm"], [patch, "patch rejected by user"], [patch, "aborted by user after 3.2s"]] as const;
+  writeFileSync(file, calls.flatMap(([input, output], i) => [{ type: "custom_tool_call", call_id: `${i}`, name: input === patch ? "apply_patch" : "exec", input }, { type: "custom_tool_call_output", call_id: `${i}`, output }]).map((payload) => `${JSON.stringify({ type: "response_item", timestamp: "2026-12-24T03:00:00.000Z", payload })}\n`).join(""));
+  const { records } = agentOf("codex")!, { entries } = (await records!.read(file))!;
+  expect(entries.map((entry) => entry.type === "tool" && [entry.name, entry.ok])).toEqual([["apply_patch", true], ["exec", true], ["apply_patch", false], ["exec", false], ["apply_patch", true], ["exec", false], ["apply_patch", false], ["apply_patch", false]]);
+  // what the script printed belongs to what it ran
+  expect(await Promise.all(entries.slice(0, 2).map(async ({ id }) => (await records!.detail(file, id))?.answer))).toEqual(["", "ok"]);
+});
+
+it("knows the shells of Codex by the program they are given, or by the patch", async () => {
+  const file = join(folder, "shells.jsonl"), patch = "*** Begin Patch\n*** Delete File: a.ts\n*** End Patch";
+  const calls = [["shell_command", { command: "bun test" }], ["shell_command", { command: `apply_patch <<'EOF'\n${patch}\nEOF` }], ["shell", { command: ["bash", "-lc", "bun test | tail"] }], ["shell", { command: ["git", "status"] }], ["shell", { command: ["apply_patch", patch] }]] as const;
+  writeFileSync(file, calls.map(([name, given], i) => `${JSON.stringify({ type: "response_item", timestamp: "2026-12-24T03:00:00.000Z", payload: { type: "function_call", call_id: `${i}`, name, arguments: JSON.stringify(given) } })}\n`).join(""));
+  expect((await agentOf("codex")!.records!.read(file))!.entries.map((entry) => entry.type === "tool" && [entry.name, entry.summary])).toEqual([["shell_command", "bun test"], ["apply_patch", "a.ts"], ["shell", "bun test | tail"], ["shell", "git status"], ["apply_patch", "a.ts"]]);
+});
+
+it("sums a patch of other agents up by its files", () => {
+  const patch = "*** Begin Patch\n*** Update File: src/a.ts\n@@\n-one\n+two\n*** Add File: src/b.ts\n+two\n*** End Patch", sum = (name: string, input: Json): string => summaryOf({ name, input });
+  expect([sum("patch", { patchText: patch }), sum("apply_patch", { input: patch }), sum("patch", { mode: "patch", patch })]).toEqual(["src/a.ts, src/b.ts", "src/a.ts, src/b.ts", "src/a.ts, src/b.ts"]);
+  // Oh My Pi says before it what it is for, and the same file may come twice
+  expect(sum("edit", { description: "Fixing the total in cart.ts", input: "[src/cart.ts#ab12]\nreplace 3..4:\n+x\n[src/cart.ts#ab12]\nreplace 9..9:\n+y\n[my files/b.ts#0f]\nreplace 1..1:\n+z" })).toBe("src/cart.ts, my files/b.ts");
+  expect(sum("edit", { description: "Fixing the total", input: "nothing that names a file" })).toBe("Fixing the total");
 });
 
 it("gives no numbers where a turn is too long to be read from its beginning", async () => {

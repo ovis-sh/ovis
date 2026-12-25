@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { asProse, beginsText, type Cell, cells, colorsUnder, dedented, joined, linesOf, numbered, paragraphs, type Row as Numbered, showsText, tabsBefore, unsaidUnder, upTo } from "../screen.ts";
+import { asProse, beginsText, type Cell, cells, colorsUnder, dedented, joined, linesOf, numbered, paragraphs, placed, type Row as Numbered, SENDS, showsText, tabsIn, UNREADABLE, unsaidUnder, upTo } from "../screen.ts";
 
 /**
  * Claude Code draws all its dialogs alike since 2.1.340, and this reads that one form: a rule across the pane, what it is
@@ -16,6 +16,8 @@ interface Dialog {
   submit: number | null;
   /** The key that takes the row at `❯`. */
   take: string;
+  /** Without rows, the key of each answer. */
+  each?: string[];
 }
 interface Row extends Omit<Numbered, "indent"> { ticked: boolean | null }
 
@@ -34,8 +36,8 @@ function openingRule(line: string): number | null {
 
 /** What may stand under an open dialog: a named session's rule, and the list of tasks. */
 const UNDER = /^(?:─{2,} .*─|\s*(?:\d+ tasks? \(.*|[◻◼✔] .*|… \+.*|.*…))?$/;
-/** `tab to amend`, `s to use this session only`; or a plan's file, which its keys stand around. */
-const KEY_HINT = /^\S+(?: \S+)? (?:to|for) \S|\.md$/;
+/** `tab to amend`, `s to use this session only`; or a plan's file, which its keys stand around, and for a moment that it is saved. */
+const KEY_HINT = /^\S+(?: \S+)? (?:to|for) \S|\.md$|^✔ plan saved$/;
 /** Dashes stand over and under a command, a change or a plan. */
 const DASHES = /^\s*╌{8,}$/;
 /** An answer; `❯` is a space by then. */
@@ -43,14 +45,19 @@ const NUMBERED = /^( +(\d+)\. +)(\S.*)$/;
 const PLACEHOLDERS = ["Type something else", "Tell Claude what to change"];
 const PLAN_HINT = "shift+tab to approve with this feedback";
 
-function dialogOn(screen: Screen): Dialog | null {
+const ASKS = /^\s*Ask(?: · |\s{2}|$)/;
+
+/** The last thing on the screen, where that ends in the keys of a dialog. */
+function bottomOf(screen: Screen) {
   const all = linesOf(screen);
-  // of a dialog higher than the pane Claude draws the lower part, and says so
-  const drawn = all.map((line) => /^ *↑ \d+ more lines?$/.test(line) ? "" : line);
-  const low = drawn.join() !== all.join();
-  const top = low ? -1 : drawn.findLastIndex((line) => openingRule(line) !== null);
-  if (top < 0 && !low) return null;
-  const width = top < 0 ? Math.max(...drawn.map((line) => Bun.stringWidth(line))) : openingRule(drawn[top]!)!;
+  // of a dialog higher than the pane Claude draws the lower part, or leaves out some of the answers, and says so
+  const left = all.map((line) => /^ *(↑ \d+ more lines?)?(?: · )?(\+\d+ (?:more options?|.*…))?$/.exec(line)), drawn = all.map((line, at) => left[at] ? "" : line);
+  const low = left.some((one) => one?.[1]);
+  const rule = low ? -1 : drawn.findLastIndex((line) => openingRule(line) !== null);
+  if (rule < 0 && !low) return null;
+  const width = rule < 0 ? Math.max(...drawn.map((line) => Bun.stringWidth(line))) : openingRule(drawn[rule]!)!;
+  // over what it asks in plan mode stands the file of the plan, on the next line where that has more room for it
+  const top = /^\s*Planning:(?: \/| [A-Z]:\\|$)/.test(drawn[rule + 1] ?? "") ? drawn.indexOf("", rule + 1) : rule;
   const lines = drawn.slice(top + 1).map((line) => upTo(line, width));
 
   const end = lines.findLastIndex((line) => !UNDER.test(line));
@@ -58,8 +65,22 @@ function dialogOn(screen: Screen): Dialog | null {
   const hints = lines.slice(keysAt, end + 1), keys = joined(hints).split(" · ");
   // what Claude says next may follow without an empty line, but not in their column
   if (new Set(hints.map((line) => line.search(/\S/))).size > 1 || !keys.every((key) => KEY_HINT.test(key)) || !keys.some((key) => /^esc to (?!interrupt)/i.test(key))) return null;
+  return { low, folded: left.slice(top + 1).some((one) => one?.[2]), top, width, keys, body: lines.slice(0, keysAt) };
+}
 
-  const body = lines.slice(0, keysAt);
+/** In auto mode Claude denies some requests by itself after a while, as nobody may be there, and counts down under them. */
+const COUNTS = /^⚠ Claude Code will automatically block this request in (\d+):(\d\d), to avoid holding up an unattended session$/;
+/** Without that, and for how many seconds it still waits. */
+function counted(body: string[]): { body: string[]; left?: number } {
+  const from = body.findLastIndex((line) => /^\s*⚠ /.test(line)), to = body.indexOf("", from), [, minutes, seconds] = from >= 0 && COUNTS.exec(joined(body.slice(from, to))) || [];
+  return seconds ? { body: [...body.slice(0, from), ...body.slice(to)], left: Number(minutes) * 60 + Number(seconds) } : { body };
+}
+
+function dialogOn(screen: Screen): Dialog | null {
+  const found = bottomOf(screen);
+  if (!found || found.folded) return null;
+  const { low, top, width, keys } = found, { body, left } = counted(found.body), modes = low ? null : byKeys(body, keys, width);
+  if (modes) return modes;
   const plain = body.map((line) => line.replace("❯", " "));
   const marked = body.flatMap((line, at) => /^\s*❯ /.test(line) ? [at] : []);
   const one = plain.findLastIndex((line) => NUMBERED.exec(line)?.[2] === "1");
@@ -67,15 +88,16 @@ function dialogOn(screen: Screen): Dialog | null {
   // rows without numbers begin in one column, and what they answer may stand right over them in another
   const start = one >= 0 ? one : plain.findLastIndex((line, at) => at < marked[0]! && column(line) !== column(plain[marked[0]!]!)) + 1;
   // own words may have an empty line, as the last of several is while they are taken out: under a question of its own there is nothing but the list
-  const asks = /^\s*Ask(?: · |\s{2}|$)/.test(body.find(Boolean) ?? "");
+  // of a dialog higher than the pane the first line may be the agent's
+  const asks = !low && ASKS.test(body.find(Boolean) ?? "");
   const stop = asks ? body.findLastIndex(Boolean) + 1 : body.findIndex((line, at) => at > start && !line);
   const block = plain.slice(start, stop < 0 ? undefined : stop);
   const list = one >= 0 ? numbered(block) : null, indent = list?.[0]?.indent ?? 0;
   const rows = one >= 0 ? list?.map(ticked) ?? null : bare(block, width, keys);
   const under = body.slice(start + block.length).some(Boolean);
-  // a bar stands before what it quotes, but in a plan, which its keys name the file of, before a row of a table
-  const isPlan = keys.some((key) => key.endsWith(".md")), above = plain.slice(0, start).map((line) => isPlan ? line : line.replace(/^\s*│ ?/, ""));
-  const head = paragraphs(above.map((line) => /^\s*[╌─]{8,}$/.test(line) ? "" : line.replace(/ {2,}[↑↓]$/, "")));
+  // its keys name the file of a plan only where there is an editor. A bar stands before what it quotes, of which nothing is its own sign, but in a plan before a row of a table
+  const plan = !low && /^\s*Ready to code\?/.test(body.find(Boolean) ?? "") || keys.some((key) => key.endsWith(".md")), above = plain.slice(0, start);
+  const said = above.map((line) => !plan && /^\s*│/.test(line) ? line.replace(/│ ?/, "") : /^\s*[╌─]{8,}$/.test(line) ? "" : line.replace(/ {2,}[↑↓]$/, "")), head = paragraphs(said);
   if (!rows || marked.length !== 1 || marked[0]! < start || head.length === 0) return null;
 
   const row = (at: number) => body.slice(start, at + 1).filter((line) => NUMBERED.test(line.replace("❯", " ")) || one < 0).length - 1;
@@ -84,28 +106,43 @@ function dialogOn(screen: Screen): Dialog | null {
   const title = joined(head[0]!);
 
   if (asks) {
-    // one tab for each question; on the row for own words the key moves in those
-    const tabs = tabsBefore(cells(screen.split(/\r?\n/)[top + 1 + body.findIndex(Boolean)]!));
-    const dialog = asked(on, head.slice(1), width - 6, /^\s*❯ +(?:Submit|Next)$/.test(body[cursorAt]!), Boolean(tabs));
-    return dialog && tabs && tabs !== "Ask" && dialog.cursor !== dialog.write ? { ...dialog, asked: { ...dialog.asked, back: "left" } } : dialog;
+    // behind "Ask", one tab for each question and one to hand them in, in as many rows as they need
+    const from = top + 1 + body.findIndex(Boolean), tabs = /\bSubmit$/.test(title) ? tabsIn(screen.split(/\r?\n/).slice(from, from + head[0]!.length).flatMap((line) => within(line, width))) : null;
+    const dialog = asked(on, head.slice(1), width - 6, /^\s*❯ +(?:Submit|Next)$/.test(body[cursorAt]!), tabs !== null);
+    // on the row for own words the key moves in those
+    return dialog && tabs ? { ...dialog, asked: { ...dialog.asked, ...placed(tabs.before, tabs.all - 2), ...tabs.before > 1 && dialog.cursor !== dialog.write ? { back: "left" } : {} } } : dialog;
   }
   if (keys.some((key) => /^s (?:to use|for) this session/.test(key))) return columns(on, title);
   if (under || rows.some(({ ticked }) => ticked !== null)) return null;
 
   // of a long plan a part is shown, and no dashes under that
-  const cut = low || above.filter((line) => DASHES.test(line)).length % 2 === 1;
+  const dashes = above.flatMap((line, at) => DASHES.test(line) ? [at] : []), cut = low || dashes.length % 2 === 1;
   const about = [...head];
   const question = joined(about.at(-1)!).endsWith("?") ? about.pop()! : about.shift()!;
-  const plan = /^Ready to code\?/.test(title);
-  if (plan && !rows.at(-1)!.more.length) return null;
+  const command = !cut && dashes.length === 2 && about[0]?.[0]?.trim() === "Bash command" ? inWhole(paragraphs(said.slice(dashes[0]! + 1, dashes[1]))) : null;
+  // that is no word of the plan
+  if (plan && /^Ready to code\?/.test(title)) about.shift();
+  // where a dialog is higher than the pane, "↑ 4 more lines" may stand in the place of the last answer
+  // and without its head one of other answers may be a question of which a part is out of sight: no record has that as this would read it
+  if (plan ? !joined(rows.at(-1)!.more).endsWith(PLAN_HINT) : /^Yes\b/.test(rows[0]!.label) ? !/^No\b/.test(rows.at(-1)!.label) : low) return null;
   const options = plan ? rows.slice(0, -1) : rows;
   return {
     ...on, write: plan ? rows.length - 1 : null,
     asked: {
-      text: joined(question), about: about.map(dedented).join("\n\n") || null, ...cut ? { cut } : {}, many: false, write: plan,
+      text: joined(question), about: inWhole(about) || null, ...command ? { command } : {}, ...plan ? { plan } : {}, ...cut ? { cut } : {}, ...left === undefined ? {} : { left }, many: false, write: plan,
       options: options.map(({ label, more }, at) => ({ id: String(at + 1), label: joined([label, ...more], width - 1 - indent), detail: null })),
     },
   };
+}
+
+const inWhole = (parts: readonly string[][]): string => parts.map(dedented).join("\n\n");
+
+/** What it asks where the safety check of auto mode does not get through: without rows, only the keys say what there is to choose. What Escape would cancel nobody says, so that is no answer. */
+function byKeys(body: readonly string[], keys: readonly string[], width: number): Dialog | null {
+  const [title, ...about] = paragraphs(body), does = keys.flatMap((key) => { const [, name, what] = /^(enter|shift\+tab) to (.+)$/.exec(key) ?? []; return name ? [{ name, what: what! }] : []; });
+  if (!/^ {2}Auto mode\b/.test(title?.[0] ?? "") || does.length !== 2 || body.some((line) => /^\s*❯ /.test(line))) return null;
+  const options = does.map(({ what }, at) => ({ id: String(at + 1), label: what[0]!.toUpperCase() + what.slice(1), detail: null }));
+  return { rows: [], cursor: 0, write: null, submit: null, take: "enter", each: does.map(({ name }) => name), asked: { text: joined(title!, width - 4), about: about.map((part) => joined(part, width - 4)).join("\n\n") || null, many: false, write: false, options } };
 }
 
 /** Rows without numbers, a line each. Where one may be the rest of the line above it, nothing tells which: no rows. */
@@ -121,7 +158,7 @@ function bare(block: readonly string[], width: number, keys: readonly string[]):
 function asked(on: Omit<Dialog, "asked">, head: readonly string[][], columns: number, onSubmit: boolean, several: boolean): Dialog | null {
   const { rows } = on;
   if (rows.map(({ label }) => label).join() === "Submit answers,Cancel") {
-    return { ...on, asked: { text: "Submit these answers?", about: head.map(dedented).join("\n\n"), many: false, write: false, options: rows.map(({ label }, at) => ({ id: String(at + 1), label, detail: null })) } };
+    return { ...on, asked: { ...SENDS, about: head.map(dedented).join("\n\n"), options: [{ id: "1", label: "Submit answers", detail: null }] } };
   }
   const many = rows.every(({ ticked }) => ticked !== null);
   const last = rows.at(-1)!;
@@ -156,18 +193,24 @@ function columns(on: Omit<Dialog, "asked">, title: string): Dialog | null {
   return { ...on, take: "s", asked: { text: `${name} for this session`, about: null, many: false, write: false, options: options.flatMap((option) => option ?? []) } };
 }
 
-export const question = (screen: Screen): Asked | null => dialogOn(screen)?.asked ?? null;
+/** Claude asks something, or waits in a dialog that has no room for all of it. herdr sees neither for certain. */
+function waits(screen: Screen): boolean {
+  const found = bottomOf(screen);
+  return found !== null && found.keys.some((key) => /^esc to cancel$/i.test(key)) && (found.low || found.folded || ASKS.test(found.body.find(Boolean) ?? ""));
+}
+export const question = (screen: Screen): Asked | null => dialogOn(screen)?.asked ?? (waits(screen) ? UNREADABLE : null);
 
 export function press(screen: Screen, { options, text, over: was }: Choice): Press | null {
   const dialog = dialogOn(screen);
   if (!dialog) return null;
-  const { asked: { many, options: offered }, rows, cursor, write, submit, take } = dialog;
+  const { asked: { many, options: offered }, rows, cursor, write, submit, take, each } = dialog;
   const at = JSON.stringify([cursor, rows.map(({ label, more, ticked }) => [ticked, label, ...more])]);
   const on = (row: number, then: { key: string; last?: true } | { text: string }): Press => ({ at, ...row === cursor ? then : { key: row > cursor ? "down" : "up" } });
   const chosen = options.map((id) => offered.findIndex((option) => option.id === id));
   if (chosen.includes(-1) || (many ? chosen.length === 0 && !text : chosen.length !== (text ? 0 : 1))) return null;
 
   if (text && (write === null || PLACEHOLDERS.includes(text.trim()))) return null;
+  if (each) return { at, key: each[chosen[0]!]!, last: true };
   // the row for own words comes first: what somebody typed there in the terminal stays, and so does all else then
   const row = write === null ? null : rows[write]!, words = row ? ownIn(row) : [], drawn = row ? [row.label, ...row.more] : [];
   const shows = (own: string): boolean => showsText(words, own) || showsText(drawn, own) || showsText(drawn, `${own} ${PLAN_HINT}`);
@@ -189,10 +232,13 @@ function box(screen: Screen): Cell[][] | null {
   const top = plain.findLastIndex((line, at) => at < end && isRule(line));
   if (top < 0 || !/^[❯!]/.test(plain[top + 1]!)) return null;
   const width = openingRule(plain[end]!) ?? Infinity;
-  return raw.slice(top + 1, end).map((line) => {
-    let column = 0;
-    return cells(line).filter(({ char }) => (column += Bun.stringWidth(char)) <= width);
-  });
+  return raw.slice(top + 1, end).map((line) => within(line, width));
+}
+
+/** Beside it may stand a panel. */
+function within(line: string, width: number): Cell[] {
+  let column = 0;
+  return cells(line).filter(({ char }) => (column += Bun.stringWidth(char)) <= width);
 }
 
 /** What an editor beside Claude has selected is told in the box, and is nothing typed. */
@@ -244,6 +290,18 @@ export const background = {
     return told || (input(screen) === "empty" ? false : null);
   },
 };
+
+/** "Continuing automatically at 12am · esc to cancel" or "Continuing shortly" under its box: Esc takes that back, but only while nothing is typed there. */
+export const staysPut = (screen: Screen): string | null => box(screen) && underBox(screen).some((line) => /^\s*Continuing (?:automatically|shortly)\b/.test(line)) ? "esc" : null;
+
+/** "(ctrl+b to run in background)" it says of a command after two seconds, and "Queued · ctrl+enter to send now" under what waits. Those keys no terminal had before kitty's; the older ones for the same are these. */
+const NOW = [/^\s*\(ctrl\+b to run in background\)$/, /^\s*⎿\s+Queued · .+ to send now$/];
+/**
+ * A command may run while the answer that called it is still being written, and nothing on the screen tells: its record has
+ * the calls of an answer only once that is whole. Only commands: what else it does then nobody has tried.
+ */
+export const readsNow = (screen: Screen, calls: readonly string[]): string | null =>
+  calls.length > 0 && calls.every((name) => name === "Bash") && NOW.every((hint) => linesOf(screen).some((line) => hint.test(line))) ? "ctrl+x ctrl+s" : null;
 
 export function suggestion(screen: Screen): string | null {
   const grey = greyIn(screen);
