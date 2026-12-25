@@ -181,7 +181,7 @@ export function PaneScreen(props: ScreenProps) {
       ...workspace && !workspace.loose && !pc.watch ? [{ icon: X, label: t.closeWorkspace, ends: true as const, act: () => setClosing(home) }] : [],
     ]} />;
   return (
-    <main data-away={isOwn(address) ? undefined : ""} className="pane flex h-full min-w-0 flex-col bg-panel max-wide:has-[.composer.over]:[--over:2rem]" onClick={openBeside}>
+    <main data-away={isOwn(address) ? undefined : ""} className="pane flex h-full min-w-0 flex-col bg-panel max-wide:has-[.composer.over]:not-has-[.opened]:[--over:2rem]" onClick={openBeside}>
       <header ref={stands} className="relative flex-none border-hair bg-chrome pt-safe max-wide:border-b">
         <p role="status" className="pointer-events-none absolute top-full right-2 z-20 mt-1.5 max-w-85 rounded-md border border-hair-strong bg-pop px-3 py-2 text-xs text-text shadow-menu empty:hidden">{alerts.said}</p>
         <div className="@container flex h-12.75 items-center gap-2 pr-[calc(.75rem+env(safe-area-inset-right,0px))] pl-[calc(.75rem+var(--beside,env(safe-area-inset-left,0px)))] wide:h-10.25">
