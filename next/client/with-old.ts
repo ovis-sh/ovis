@@ -63,6 +63,7 @@ function toEarlier(): void {
 const MOST = 20_000;
 /** Somebody went back to an Ovis of before. It does not know what still waits here: that stands in the message box of its pane there, and is never sent by itself. */
 export async function leave(outbox: Outbox, drafts: Drafts): Promise<void> {
+  drafts.leaves = true;
   // what the screens have still to write down as they go
   await new Promise((resolve) => { setTimeout(resolve, 100); });
   const hand = async (): Promise<void> => {
