@@ -19,7 +19,7 @@ export async function resultOf({ file, agent }: Recording): Promise<unknown> {
   if (file.endsWith(".jsonl")) return { ...await agent.records?.read(file, { files: true }), ...(await agent.records?.work?.(file))?.goesOn() };
   const screen = readFileSync(file, "utf8");
   if (file.endsWith(".screens")) return screen.split("\n\f\n").map(agent.writes!());
-  return { question: agent.question?.(screen) ?? null, input: agent.input?.(screen) ?? null, suggestion: agent.suggestion?.(screen) ?? null, ...agent.background?.shown?.(screen) ? { background: true } : {}, ...agent.staysPut?.(screen) ? { staysPut: agent.staysPut(screen) } : {}, ...(agent.unsaid?.(Bun.stripANSI(screen)) ?? null) !== null ? { unsaid: true } : {} };
+  return { question: agent.question?.(screen) ?? null, input: agent.input?.(screen) ?? null, suggestion: agent.suggestion?.(screen) ?? null, ...agent.background?.shown?.(screen) ? { background: true } : {}, ...agent.staysPut?.(screen) ? { staysPut: agent.staysPut(screen) } : {}, ...agent.readsNow?.(screen, ["Bash"]) ? { readsNow: agent.readsNow(screen, ["Bash"]) } : {}, ...(agent.unsaid?.(Bun.stripANSI(screen)) ?? null) !== null ? { unsaid: true } : {} };
 }
 
 if (import.meta.main) for (const recording of recordings()) writeFileSync(recording.result, `${JSON.stringify(await resultOf(recording), null, 1)}\n`);

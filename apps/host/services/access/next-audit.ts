@@ -17,7 +17,7 @@ const ASKED = /^(?:\/pc\/([^/]+))?\/v1\/(?:panes\/([^/]+)\/)?(.+)$/;
 const QUIET = new Set(["look", "here", "counts", "alerts/opened", "seen", "find", "lines"]);
 /** Read as the route reads them: what else somebody puts there means nothing, and is not to stand in the log as if it did. */
 const SAYS = new Map<string, typeof Change | typeof Again | typeof Answer | typeof Mute | typeof PinChange | typeof Later>([["layout", Change], ["stopped", Again], ["answer", Answer], ["later", Later], ["mute", Mute], ["pin", PinChange]]);
-const HANDLED = new Set(["answer", "message", "stop", "later", "model", "stopped", "aside"]);
+const HANDLED = new Set(["answer", "message", "stop", "now", "later", "model", "stopped", "aside"]);
 
 /** null for one that leaves no line, and undefined for one that is none of the new Ovis. */
 export function nextAction(method: string, { pathname, searchParams }: URL): NextAction | null | undefined {

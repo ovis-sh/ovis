@@ -8,6 +8,7 @@ import type { Drafts } from "../drafts.ts";
 import { later } from "../later.ts";
 import { act, isOpen, isTrouble, type Sent, uuid } from "../outbox.ts";
 import { TOOL } from "../parts.tsx";
+import { Unfolded } from "./code.tsx";
 import { Drawing } from "./drawing.tsx";
 import { Markdown, Words } from "./markdown.tsx";
 import { chatSettings as settings } from "./settings.ts";
@@ -43,7 +44,7 @@ export const cardOf = (chat: string): string => `${chat}|card`;
 export function Card({ address, question, behind, sent, drafts, answer, watch, terminal }: {
   address: string; question: Question; /** Something covers it: nobody has read it before that is gone. */ behind: boolean; sent: Sent | undefined; drafts: Drafts; answer: (options: string[], text: string | null) => void; /** Nobody can answer from here. */ watch: boolean; terminal: ReactNode;
 }) {
-  const { text, about, command, options, many, write, prose, screen, given: before } = question, keyed = useKeyed(screen !== undefined), place = cardOf(`${address}|${question.pane}`);
+  const { text, about, command, plan, options, many, write, prose, screen, given: before } = question, keyed = useKeyed(screen !== undefined), place = cardOf(`${address}|${question.pane}`);
   const given = sent?.what.kind === "answer" ? sent.what : undefined;
   /** What is on its way, also from the message box or another tab: it shows instead of what was picked here. A key is that until the screen has changed. */
   const out = sent && !isTrouble(sent) && given?.question.screen?.id === screen?.id ? given : undefined;
@@ -96,7 +97,8 @@ export function Card({ address, question, behind, sent, drafts, answer, watch, t
       </header>
       {!folded && <>
         {about && prose && <p className="px-2 text-xs whitespace-pre-line text-dim">{about}</p>}
-        {about && !prose && <pre className={`${panel} px-3 py-2 text-xs/normal break-words whitespace-pre-wrap`} tabIndex={0}><Drawing text={command ?? about} /></pre>}
+        {about && plan && <div className={`says plan ${panel} px-3 py-2`} tabIndex={0}><Unfolded.Provider value><Markdown text={about} /></Unfolded.Provider></div>}
+        {about && !prose && !plan && <pre className={`${panel} px-3 py-2 text-xs/normal break-words whitespace-pre-wrap`} tabIndex={0}><Drawing text={command ?? about} /></pre>}
         {about && command && besides(about, command).map((part, at) => <p key={at} className="px-2 text-xs break-words whitespace-pre-line text-dim">{part}</p>)}
         {options.length === 0 && !write && (screen && keyed
           ? <keyed.Keyed {...{ screen, sent, still, terminal }} question={question.id} busy={out !== undefined} press={watch ? null : (key, words, free) => { const goes = isMeant() ? !still : free && !out; if (goes) answer(key ? [key] : [], words); return goes; }} />

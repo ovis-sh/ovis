@@ -177,6 +177,23 @@ export const WAYS: Ways = {
     await see(page.locator(".answered", { hasText: "Yes · cat > notes.txt" }));
   } },
 
+  "a plan is read on its card as it was written, and named in the row of the answer": { async walk({ page, pc, open }) {
+    pc.put({ ...push(), text: "Would you like to proceed?", about: `# Faster **builds**\n\n1. Read \`src/shop/app.ts\`\n2. Take [the usual one](https://example.com/other) and https://example.com/told\n3. Delete [the old rows](~/shop/orders.csv)\n\n| Step | Time | Where | Needs | Then | Undone by |\n| --- | ---: | --- | --- | --- | --- |\n| Install | 12 s | packages/storefront | a-lock-file-that-is-there | drop_the_old_orders_table | restore_the_backup |\n\n\`\`\`sh\n${"echo one\n".repeat(40)}rm -rf ${"a-long-folder/".repeat(12)}\n\`\`\`\n`, plan: true });
+    pc.onAnswer = () => {};
+    await open();
+    const card = page.locator(".card");
+    await Promise.all([card.getByRole("heading", { name: "Faster builds" }), card.getByRole("cell", { name: "12 s" })].map(see));
+    // the whole of what somebody says yes to can be read: folders, where a link leads, each line of code to its end and each table to its right side
+    equal(await card.locator(".file .whole").first().evaluate((part) => part.getBoundingClientRect().width > 40), true);
+    deepEqual(await card.locator("[data-to]").evaluateAll((links) => links.map((link) => getComputedStyle(link, "::after").content.replaceAll('" "', ""))), ['" (https://example.com/other)"', '" (~/shop/orders.csv)"']);
+    equal(await card.locator("table").evaluate((table) => table.parentElement!.scrollWidth <= table.parentElement!.clientWidth), true);
+    deepEqual(await card.locator("pre").evaluate((code) => [code.scrollWidth > code.clientWidth, code.textContent!.split("\n").length > 40]), [false, true]);
+    await tap(option(page, 1));
+    await until(() => pc.typed.length === 1);
+    pc.gone("question:q1");
+    await see(page.locator(".answered", { hasText: /Yes · Faster builds$/ }));
+  } },
+
   "a late answer says that it was too late": { async walk({ page, pc, open }) {
     pc.next = (request) => { pc.gone("question:q1"); return { request, result: "gone", now: null }; };
     await open();
@@ -2689,15 +2706,25 @@ export const WAYS: Ways = {
       { type: "note", id: "n1", at, of: "session", title: "ovis-refactor 10-boxes", text: "#7803 is in main.\nPlease merge it before you go on.\nNothing else changed." },
       { type: "note", id: "n2", at, of: "task", title: "Check the prices", text: report },
       { type: "note", id: "n3", at, of: "task", title: "Read the old code", text: "It hit its limit.", ended: "failed" },
-      { type: "note", id: "n4", at, of: "stop", text: "Conversation interrupted" });
+      { type: "note", id: "n4", at, of: "stop", text: "Conversation interrupted" },
+      { type: "note", id: "n5", at, of: "summary", text: "## The work so far\n\nAll of it." });
     await open();
     const peer = page.locator(".told", { hasText: "Message from another session: ovis-refactor 10-boxes" }), last = peer.getByText("Nothing else changed.");
     await see(peer.getByText("#7803 is in main.").first());
     equal(await last.isVisible(), false);
     await peer.locator("summary").tap();
     await see(last);
-    await page.getByText("Check the prices").tap();
+    // a chat has many of these, and some are longer than all else in it: what nobody opened is not drawn, but its words are there for the browser's own search
+    equal(await page.locator(".row :is(h3, h4)").count(), 0);
+    ok((await page.locator("details", { hasText: "Show summary" }).textContent())!.includes("All of it."));
+    // that search opens one without a press, and so do tools
+    await page.locator("details", { hasText: "Check the prices" }).evaluate((one) => { (one as HTMLDetailsElement).open = true; });
     await see(page.getByRole("heading", { name: "Prices" }));
+    const summary = page.getByRole("heading", { name: "The work so far" });
+    await page.getByText("Show summary").tap();
+    await see(summary);
+    await page.getByText("Hide summary").tap();
+    await gone(summary);
     await see(page.locator(".told", { hasText: "Read the old code" }).getByText("failed"));
     await see(page.getByText(/^Stopped/));
   } },
@@ -2969,10 +2996,9 @@ export const WAYS: Ways = {
   "what was found far up is one with the rest once all in between was read, and is left behind by who goes to the newest": { async walk({ page, pc, open }) {
     const { line, all, holes, find, held, read } = await farUp(page, pc, open);
     await find();
-    // left while the page before that part is on its way
+    // left while a page before that part is on its way: one that was asked for by then may come first
     const release = held(), { pages } = read;
-    await page.evaluate("document.querySelector('.row').scrollIntoView()");
-    await until(() => read.pages > pages);
+    await until(async () => { await page.evaluate("document.querySelector('.row').scrollIntoView()"); return read.pages > pages; });
     await page.getByRole("button", { name: "To the newest" }).tap();
     await until(() => inView(line(799)));
     release();
@@ -3125,11 +3151,10 @@ export const WAYS: Ways = {
   "what is read at the beginning is back in its place with the older ones, when there was no room for it meanwhile": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => ({ type: "text" as const, text: `Line ${i}.` }))));
-    await open();
-    await see(page.getByText("Line 119."));
-    // all that comes at once
-    await page.getByText("Line 70.").waitFor({ state: "attached" });
+    // the older ones are asked for as soon as the first are here, which begin with line 70
     pc.delayMs = 2_500;
+    await open();
+    await page.getByText("Line 70.").waitFor({ state: "attached" });
     await page.locator(".scroller").evaluate((box) => { box.scrollTop = -box.scrollHeight; });
     const line = page.getByText("Line 72."), before = await rest(line);
     ok(before > 0, `went to the beginning, and was thrown off it: ${before}`);

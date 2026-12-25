@@ -18,7 +18,7 @@ import { didOf, kindOf, LISTS, ownName, pathsOf, serverOf } from "./did.ts";
 import { FileName } from "./file-name.tsx";
 import { BoxAddress } from "./linked.tsx";
 import { Markdown, Own, PictureAddress, Words } from "./markdown.tsx";
-import { NoteRow } from "./notes.tsx";
+import { Folded, NoteRow } from "./notes.tsx";
 import { sharedEnds } from "./paths.ts";
 import type { ChatReader } from "./reader.ts";
 import type { Row } from "./rows.ts";
@@ -214,10 +214,9 @@ function WorkRow({ work, live, reader }: { work: Work; live: Live; reader: Reade
   );
 }
 
-const Thought = ({ text }: { text: string }) => <details className="group" open={settings.thoughtsOpen}>
-  <summary className={`${LINE} cursor-pointer list-none hover:bg-row-hover`}><Brain size={13} className="flex-none" /><span className="flex-1">{t.thinking}</span><ChevronRight size={13} className="flex-none opacity-50 group-open:rotate-90" /></summary>
+const Thought = ({ text }: { text: string }) => <Folded look="" words={text} open={settings.thoughtsOpen} line={<summary className={`${LINE} cursor-pointer list-none hover:bg-row-hover`}><Brain size={13} className="flex-none" /><span className="flex-1">{t.thinking}</span><ChevronRight size={13} className="flex-none opacity-50 group-open:rotate-90" /></summary>}>
   <div className="says py-1 text-dim [--chat-size:calc(.8125rem*var(--chat))]"><Markdown text={text} /></div>
-</details>;
+</Folded>;
 
 /** What a step was given and what it answered, once it is `open`. */
 function useOpened(tool: Tool | undefined, open: boolean, reader: Reader): ReactNode {
@@ -248,12 +247,12 @@ export interface Acts { forget(sent: Sent): void; /** The record has it as this 
 /** Where it was only asked whether it may, or whether to go on, the last that was said about it tells more. */
 function AnswerRow({ sent, act }: { sent: Sent; act: Acts }) {
   if (sent.what.kind !== "answer") return null;
-  const { about, command, text, prose, screen } = sent.what.question;
+  const { about, command, plan, text, prose, screen } = sent.what.question;
   // a yes to something that is over allows nothing any more, and must not be taken for one to something else
-  const bad = isTrouble(sent), Sign = bad ? X : Check, answer = answerOf(sent.what), late = bad && !screen && (prose || sent.what.text), asks = prose ? text.split("\n")[0]! : command ?? ((text.includes("?") || asksToAllow(sent.what.question)) && about?.trim().split("\n").at(-1) || text);
+  const bad = isTrouble(sent), Sign = bad ? X : Check, answer = answerOf(sent.what), late = bad && !screen && (prose || sent.what.text), asks = prose ? text.split("\n")[0]! : plan ? about!.trim().split("\n")[0]!.replace(/^#+ /, "") : command ?? ((text.includes("?") || asksToAllow(sent.what.question)) && about?.trim().split("\n").at(-1) || text);
   return (
     <div className="answered px-1 text-sm text-dim">
-      <p className="flex min-h-8.5 items-center gap-2"><Sign size={13} className={`flex-none ${bad ? "text-blocked" : "text-done"}`} /><span className="line-clamp-2">{answer}{answer && asks && " · "}{prose ? <Words text={asks} /> : asks}</span></p>
+      <p className="flex min-h-8.5 items-center gap-2"><Sign size={13} className={`flex-none ${bad ? "text-blocked" : "text-done"}`} /><span className="line-clamp-2">{answer}{answer && asks && " · "}{prose || plan ? <Words text={asks} /> : asks}</span></p>
       {sent.state !== "delivered" && <p className={bad ? "text-blocked" : ""} role="status">{saidOf(sent)}{late && act.again && sent.state !== "unclear" && !(sent.state === "expired" && sent.unsure) && <button type="button" className={DO} onClick={() => act.again!(sent)}>{t.asMessage}</button>}{late && <button type="button" className={DO} onClick={() => void copyTold(answer, "text")}>{t.copy}</button>}{bad && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}</p>}
     </div>
   );

@@ -190,3 +190,35 @@ it("tells a limit from any other error, and when it is over", async () => {
   expect(notes).toMatchObject([{ failed: true, limit: { opens: 1798152900000 } }, { failed: true, limit: { opens: null } }, { text: "Usage limit reset · Continuing automatically" }, { failed: true }]);
   expect(notes[3]).not.toHaveProperty("limit");
 });
+
+it("knows which of a person's words Claude has not read yet, and which tools have not answered", async () => {
+  const file = join(folder, `${crypto.randomUUID()}.jsonl`), typed = (words: string): Json => user(words, { promptSource: "typed", permissionMode: "default" }), out = (content: string, operation = "remove"): Json => ({ ...queued(content), operation, reason: "absorbed_mid_turn" });
+  const calls = (id: string): Json => line({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Bash", input: { command: "make" } }] } }), answers = (id: string): Json => user([{ type: "tool_result", tool_use_id: id, content: "ok" }]);
+  // what it takes at the end of a turn it calls by no words
+  const taken = { ...queued(""), operation: "dequeue", content: undefined }, peers = ['<agent-message from="a1">\nDone\n</agent-message>', '<cross-session-message from="uds:/run/1.sock">\nDone\n</cross-session-message>', "[Cross-session delivery notice] Your message was not read.", "2 background agents were stopped by the user: a, b.", 'Background agent "Look (twice)" was stopped by the user.'];
+  const steps: [Json[], string[], string[]][] = [
+    [[typed("go"), calls("b1"), queued("and the tests"), queued(notice('Agent "x" finished', "ok")), ...peers.map((words) => queued(words)), queued("push it"), queued("<b>bold</b>")], ["and the tests", "push it", "<b>bold</b>"], ["Bash"]],
+    [[answers("b1"), out("and the tests")], ["push it", "<b>bold</b>"], []],
+    [[taken, typed("push it")], ["<b>bold</b>"], []],
+    [[out("<b>bold</b>", "popAll")], [], []],
+    // its program ended before it read them
+    [[queued("lost"), queued("lost too"), typed("hello again")], [], []],
+    [[queued("one more")], ["one more"], []],
+    // a command begins no turn
+    [[queued("/compact"), queued("ls"), queued("last"), taken, user("<command-name>/compact</command-name>\n<command-args></command-args>")], ["one more", "ls", "last"], []],
+    [[taken, user("<bash-input>ls</bash-input>")], ["one more", "last"], []],
+  ];
+  for (const [lines, waits, open] of steps) {
+    appendFileSync(file, lines.map((value) => `${JSON.stringify(value)}\n`).join(""));
+    const work = (await records.work!(file)), started = Date.parse("2026-12-24T04:00:00.000Z");
+    expect([work.queue(), [...work.calls.values()], work.queue(started)]).toEqual([waits, open, []]);
+  }
+  // whatever it was, and whatever became of it: once all that waited is out nothing waits
+  const other = join(folder, `${crypto.randomUUID()}.jsonl`), left = async (...lines: Json[]): Promise<string[]> => { appendFileSync(other, lines.map((value) => `${JSON.stringify(value)}\n`).join("")); return (await records.work!(other)).queue(); };
+  expect(await left(typed("go"), queued("/unknown words"), ...peers.map((words) => queued(words)), queued("wait"))).toEqual(["/unknown words", "wait"]);
+  expect(await left(...peers.map(() => taken), out("wait"))).toEqual(["/unknown words"]);
+  expect(await left(taken)).toEqual([]);
+  // what waited in a program that has ended counts no more; and what is nobody's words counts too
+  expect(await left(queued("lost"), typed("hello"), queued("<local-command-stdout>ok</local-command-stdout>"), queued("/unknown"), queued("two"), taken)).toEqual(["/unknown", "two"]);
+  expect(await left(out("two"), taken)).toEqual([]);
+});

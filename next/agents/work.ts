@@ -22,6 +22,10 @@ export class Work {
   readonly #tasks = new Map<string, Task & Kind & { turn: number; lives?: number }>();
   /** By a call that has no answer yet, what it is about, and what it says of what it starts. */
   readonly #calls = new Map<string, { title: string } & Pick<Call, "at" | "name"> & Kind>();
+  /** What a person said that it has not read yet. */
+  #queue: { text: string; began: number | null }[] = [];
+  /** How many wait there in all. */
+  #waiting = 0;
   /** The helpers it made, also those that ended long ago. */
   readonly made = new Set<string>();
   #plan = new Map<string, Step>();
@@ -45,6 +49,11 @@ export class Work {
     else if (item.type === "began") { if (!item.by || this.#calls.get(item.by.call)?.name === item.by.name) for (const { id, title } of item.tasks) this.#began(id, title, item.at); }
     else if (item.type === "ended") for (const id of item.background === null ? [...this.#tasks.keys()] : [item.background]) this.#ended(id, item);
     else if (item.type === "wakes") this.#wakes = item.at;
+    else if (item.type === "queued") {
+      this.#waiting = Math.max(0, this.#waiting + (item.out ? -1 : 1));
+      if (item.text !== null) if (item.out) this.#read(item.text); else this.#queue.push({ text: item.text, began: item.at });
+      if (this.#waiting === 0) this.#queue = [];
+    }
     else if (item.type === "plan") {
       const before = [...this.#plan.values()];
       this.#plan = new Map(item.steps.slice(0, STEPS).map((step, at) => [`${at}`, stepped(before.find(({ title }) => title === step.title) ?? NEW, step, item.at)]));
@@ -56,7 +65,17 @@ export class Work {
       this.begins = true;
       // a call that a message follows was given up
       this.#calls.clear();
-    }
+      // what waited in a program that has ended is lost, or it would have come first
+      if (item.type === "user" && !this.#read(item.text)) { this.#queue = []; this.#waiting = 0; }
+    // a command that waited for the end of a turn begins none
+    } else if (item.type === "user" && /^(?:\/|! )/.test(item.text)) this.#read(item.text);
+  }
+
+  /** Whether that was in its queue, where one for the shell stands without its `!`. */
+  #read(text: string): boolean {
+    const at = this.#queue.findIndex((one) => one.text === text || `! ${one.text}` === text);
+    if (at >= 0) this.#queue.splice(at, 1);
+    return at >= 0;
   }
 
   #answered({ call, background, makes, waits }: Extract<Told, { type: "answer" }>): void {
@@ -113,6 +132,10 @@ export class Work {
     return [...all.filter((task) => runs(task) && !isLost(task, since)), ...ended.sort((a, b) => (b.ended ?? 0) - (a.ended ?? 0)).slice(0, ENDED)]
       .map(({ turn: _turn, lives: _lives, apart: _apart, until: _until, ...task }) => task);
   }
+  /** By its name in the record, each tool that was called and has not answered. */
+  get calls(): ReadonlyMap<string, string> { return new Map([...this.#calls].map(([call, { name }]) => [call, name])); }
+  /** What a person said that waits for it, the oldest first. `since`: what waited in the program before this one is gone. */
+  queue(since = 0): string[] { return this.#queue.filter((one) => !isLost(one, since)).map(({ text }) => text); }
   get plan(): Step[] { return [...this.#plan.values()]; }
 }
 
