@@ -3449,6 +3449,73 @@ export const WAYS: Ways = {
     ok(all <= turned + 100 && Math.min(...went) >= -2, `turned by ${turned} px, and it went ${all}: ${went.filter((one) => one).join()}`);
   } },
 
+  "whoever is at the end of a chat stays there whatever becomes of its box and of what stands in it, and leaves it as slowly as they like": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(i % 9)}` }))));
+    pc.onMessage = (pane, { text }) => { pc.change(pane, { status: "working", since: Date.now() }); pc.say(pane, { type: "user", id: "asked", at: Date.now(), text, files: [] }); };
+    const fetch = pc.fetch.bind(pc);
+    let isLost = false;
+    pc.fetch = async (request, path, query, behind) => isLost && path.endsWith("/chat") ? new Response(null, { status: 502 }) : fetch(request, path, query, behind);
+    await open();
+    await see(page.getByText("Line 59."));
+    const log = page.getByRole("log"), field = page.getByPlaceholder("Ask a follow-up…");
+    /** What it led to is drawn, and whatever comes of that. */
+    const isAtEnd = async (why: string): Promise<void> => { await Bun.sleep(300); equal(await leftBelow(log), 0, why); };
+    // the box for a message is lower again as it is sent, and the chat higher
+    await field.fill(Array.from({ length: 8 }, (_, i) => `Wish ${i}`).join("\n"));
+    await isAtEnd("a message of several lines is written");
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    await see(log.getByText("Wish 7"));
+    await isAtEnd("it is sent");
+    pc.writes("pay", Array.from({ length: 30 }, (_, i) => `Answer ${i}.`).join("\n\n"));
+    await until(async () => await log.getByText("Answer 29.").count() === 1);
+    await isAtEnd("it is answered");
+    const { width, height } = page.viewportSize()!;
+    for (const size of [{ width: height, height: width }, { width, height }]) {
+      await page.setViewportSize(size);
+      await isAtEnd(`the phone is turned to ${size.width}x${size.height}`);
+    }
+    // what is told above all rows
+    const failed = page.getByText("The conversation could not be read.");
+    isLost = true;
+    pc.say("pay", { type: "note", id: "note", at: Date.now(), text: "Something else" });
+    await failed.waitFor({ state: "attached" });
+    await isAtEnd("it could not be read");
+    isLost = false;
+    pc.say("pay", { type: "note", id: "another", at: Date.now(), text: "Something more" });
+    await until(async () => await failed.count() === 0 && await log.getByText("Something more").count() === 1);
+    await isAtEnd("it is read again");
+    // by a pixel for each frame or two
+    for (let i = 0; i < 40; i++) { await log.evaluate((box) => { box.scrollTop -= 1; }); await Bun.sleep(20); }
+    const left = await leftBelow(log);
+    ok(left >= 30, `${left} px left below`);
+    const line = log.getByText("Answer 25."), at = await rest(line);
+    pc.writes("pay", Array.from({ length: 60 }, (_, i) => `Answer ${i}.`).join("\n\n"));
+    await until(async () => await log.getByText("Answer 59.").count() === 1);
+    ok(Math.abs(await rest(line) - at) <= 2, "whoever went up that slowly is not taken along");
+    isLost = true;
+    pc.say("pay", { type: "note", id: "last", at: Date.now(), text: "The last" });
+    await failed.waitFor({ state: "attached" });
+    ok(Math.abs(await rest(line) - at) <= 2, "nor by what is told above all rows");
+  } },
+
+  "what is read stays where it is as the work before it goes on further up than the page that was here": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.page = 60;
+    pc.chats.set("pay", talk(...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Before ${i}.` })), ...Array.from({ length: 40 }, (_, i) => ({ type: "tool" as const, name: "Bash", summary: `Step ${i}` })), ...Array.from({ length: 40 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(i % 9)}` }))));
+    const { promise: comes, resolve: come } = Promise.withResolvers<void>(), fetch = pc.fetch.bind(pc);
+    pc.fetch = async (request, path, query, behind) => { if (query.has("before")) await comes; return fetch(request, path, query, behind); };
+    await open();
+    await see(page.getByText("Line 39."));
+    const work = page.getByRole("log").getByRole("button", { name: /20 commands/ }), line = page.getByText("Line 2.");
+    // the work is the first row on the screen
+    await work.evaluate((element) => { element.scrollIntoView({ block: "start" }); });
+    const at = await rest(line);
+    come();
+    await page.getByText("Before 59.").waitFor({ state: "attached" });
+    ok(Math.abs(await rest(line) - at) <= 2, `from ${at} to ${await rest(line)}`);
+  } },
+
   "nobody's words move when a turn ends, and who goes up a little is not taken along": { walk: still },
   "nobody's words move when a turn ends, and who goes up a little is not taken along, on a PC": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, walk: still },
 

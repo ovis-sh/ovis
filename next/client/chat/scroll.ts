@@ -49,8 +49,8 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
    * as `last`. `nameless`: it was still written, and the place could not be noted by it.
    */
   const held = useRef<{ row: Element; top: number; foot: number; at: number; last: number; nameless: boolean } | null>(null);
-  /** Where the box stood when it was at its end last. */
-  const ended = useRef(0);
+  /** Where the box stood when it was at its end last, where it stands. */
+  const ended = useRef<End>({ at: 0, last: 0, rest: 0, width: 0, height: 0 });
 
   /** The line that somebody pressed to open something, until that is there: `within` what it opens in, and so far below its beginning. */
   const pressed = useRef<{ line: Element; within: Element; below: number } | null>(null);
@@ -65,11 +65,12 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   /** Words are being marked: also at the end they stay under the finger. `follows`: how much was left below then, until somebody scrolls away from the end. `passed`: whoever has gone on to the end is done with those words. */
   const marking = useRef(false), follows = useRef<number | null>(null), passed = useRef(false);
 
-  const toFoot = useCallback((): void => {
+  /** `rest`: whoever has begun to go up slowly is left so far from it. */
+  const toFoot = useCallback((rest = 0): void => {
     const box = scroller.current;
     if (!box) return;
-    box.scrollTop = HANGS ? 0 : lastOf(box);
-    ended.current = box.scrollTop;
+    box.scrollTop = HANGS ? -rest : lastOf(box) - rest;
+    ended.current = endOf(box, rest);
   }, [scroller]);
 
   /** `scrolled`: by somebody, who left it here. Where only the window or a line in it became another size they did not. */
@@ -80,7 +81,9 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     if (at && at.top <= edge) under.current = true; else if (at && at.top >= edge + box.clientHeight) under.current = false;
     const near = restIn(box) < NEAR, end = restIn(box) < AT_END && !marking.current && !pressed.current;
     left.current = null;
-    if (end) { fromEnd.current = null; ended.current = box.scrollTop; }
+    if (end) fromEnd.current = null;
+    // where nobody scrolled, what was wanted holds, and not what the browser made of it
+    if (end && box.scrollTop !== ended.current.at) ended.current = endOf(box);
     setAtEnd(near);
     // more comes in between it and the rows after it, where those are read
     const row = end ? undefined : at && at.bottom > edge && under.current ? gap!.nextElementSibling ?? undefined : drawnFrom(firstBelow(rows.children, edge), box), top = row ? topOf(row) : 0;
@@ -105,7 +108,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     box.scrollTop += topOf(row) - top;
     // at the beginning of the chat it does not get so far down
     held.current = restIn(box) < AT_END ? null : { row, top: topOf(row), foot: footOf(box), at: box.scrollTop, last: lastOf(box), nameless: false };
-    ended.current = box.scrollTop;
+    ended.current = endOf(box);
     setAtEnd(restIn(box) < NEAR);
     return true;
   }, [scroller, content, setAtEnd]);
@@ -141,16 +144,17 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     const box = scroller.current, now = held.current;
     if (!box) return true;
     if (!now) {
-      // whoever has gone up in this very moment reads there
-      if (!isBack() && !HANGS) if (box.scrollTop < Math.min(ended.current, lastOf(box)) - 1) hold(); else toFoot();
+      if (isBack() || HANGS) return true;
+      const { at, last, rest, width, height } = ended.current, end = lastOf(box), to = box.scrollTop, isSame = width === box.clientWidth && height === box.clientHeight;
+      // whoever has gone up in this very moment reads there. From the end of a box that became higher the browser goes back by itself
+      if (isSame && to < Math.min(at, end) - 2) hold(); else if (!isSame || end !== last) toFoot(rest);
       return true;
     }
-    const { row, top, foot, at, last, nameless } = now;
-    // it became another one, as a stretch of work that goes on further up
-    if (!row.isConnected) { hold(); return false; }
+    const { row, top, foot, at, last, nameless } = now, end = lastOf(box), to = box.scrollTop, side = HANGS ? 1 : -1, off = (from: number): number => side * (to - from);
+    // it became another one, as a stretch of work that goes on further up. That is above what is read, which stays as far from the end as it was
+    if (!row.isConnected) { if (!HANGS) box.scrollTop = end - restAt(off(end) <= 1 ? at : to, last); hold(); return false; }
     // rows are taken for higher than they are until they come near. Where they turn out lower there can be less to scroll
     // than up to here, and the browser goes back to where that ends: nobody scrolled so far, but for a bounce past the end
-    const end = lastOf(box), to = box.scrollTop, side = HANGS ? 1 : -1, off = (from: number): number => side * (to - from);
     const taken = off(end) <= 1 ? side * Math.max(0, Math.min(off(at), off(last))) : 0;
     // and all of it goes with the lower end of the box, as where a keyboard comes, or what is pressed to answer
     const scrolled = to - at - taken, wanted = top - scrolled + footOf(box) - foot, moved = topOf(row) - wanted, grew = HANGS ? -moved : end - last - moved;
@@ -183,7 +187,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   useLayoutEffect(() => {
     const box = scroller.current, rows = content.current;
     if (!box || !rows) return;
-    // also for what grows by itself, as a picture that has loaded or a line that was opened
+    // also for what grows by itself, as a picture that has loaded or a line that was opened, and for what stands above the rows
     let told = false;
     const sizes = new ResizeObserver((changed) => {
       // the box itself: a keyboard came or went, and what is on the screen then is the new place. At first it tells of both, and nothing came
@@ -192,7 +196,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
       if (isNew && !left.current) hold(false);
       told = true;
     });
-    sizes.observe(rows);
+    sizes.observe(rows.parentElement!, { box: "border-box" });
     sizes.observe(box);
     return () => sizes.disconnect();
   }, [scroller, content, hold, settle]);
@@ -297,6 +301,11 @@ const lastOf = (box: HTMLElement): number => HANGS ? box.clientHeight - box.scro
 /** How much is left below what is seen of a box that is scrolled to `at`, and could be as far as `last`. */
 const restAt = (at: number, last: number): number => HANGS ? -at : last - at;
 const restIn = (box: HTMLElement): number => restAt(box.scrollTop, lastOf(box));
+
+/** A box of this size at its end: scrolled to `at`, where it could be as far as `last`, and `rest` is to be left below. */
+interface End { at: number; last: number; rest: number; width: number; height: number }
+/** The browser rounds: less than a pixel is none. */
+const endOf = (box: HTMLElement, rest = restIn(box)): End => ({ at: box.scrollTop, last: lastOf(box), rest: rest < 1 ? 0 : rest, width: box.clientWidth, height: box.clientHeight });
 
 /** Where something is left out. Each scroll asks for it, and a selector goes through all that stands in the rows. */
 const gapIn = (rows: Element): Element | undefined => Array.from(rows.children).find((row) => row.hasAttribute("data-gap"));
