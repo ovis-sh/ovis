@@ -195,6 +195,7 @@ export class Talk {
         if (still) this.questions.writing.delete(pane);
         else if (text || over?.text) this.questions.writing.add(pane);
         await this.runtime.type(pane, "text" in press ? { text: press.text } : { key: press.key });
+        last.at = Date.now();
         if (!still) continue;
         // it is gone, or its like is asked anew: without our words or ticks. One that only is not drawn over yet stands there while the agent works
         const written = (now: Look): boolean => (Boolean(text) || question.many) && "last" in (now.agent?.press?.(now.screen, { options, text }) ?? {});

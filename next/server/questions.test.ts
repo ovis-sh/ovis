@@ -245,6 +245,19 @@ it("keeps a question the same one while a clock in it runs on, and no longer", a
   } finally { setSystemTime(); }
 });
 
+it("takes two requests in a row for two where they differ in a time alone, and nobody tells their command apart", async () => {
+  const drawn = readFileSync(join(import.meta.dir, "../agents/opencode/recordings/2.2.2-permission.ansi"), "utf8"), none = (): never => { throw new Error("Only looks"); };
+  let screen = "";
+  const runtime: Runtime = {
+    kind: "herdr", read: none, open: none, change: none, watched: none, seen: none, history: none, running: none, type: none,
+    state: async () => ({ agent: "opencode", status: "blocked", mark: "a.1", since: 1 }), screen: async () => screen,
+  };
+  const questions = new Questions(runtime, new Chats(runtime)), look = async (command: string) => { screen = drawn.replaceAll("echo one && ls", command); return (await questions.look("a"))!.question!; };
+  const first = await look("rm -10:30:01");
+  expect(first.about).toContain("rm -10:30:01");
+  expect((await look("rm -10:30:02")).id).not.toBe(first.id);
+});
+
 it("tells of a dialog that is there for certain though nobody can read it and herdr calls its agent at rest", async () => {
   const recorded = (name: string): string => readFileSync(join(import.meta.dir, `../agents/claude/recordings/2.1.357-${name}.ansi`), "utf8"), none = (): never => { throw new Error("Only looks"); };
   let screen = recorded("ask-folded-24-rows");

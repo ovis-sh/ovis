@@ -70,7 +70,7 @@ function bottomOf(screen: Screen) {
 const COUNTS = /^⚠ Claude Code will automatically block this request in (\d+):(\d\d), to avoid holding up an unattended session$/;
 /** Without that, and for how many seconds it still waits. */
 function counted(body: string[]): { body: string[]; left?: number } {
-  const from = body.findLastIndex((line) => /^\s*⚠ /.test(line)), to = body.indexOf("", from), [, minutes, seconds] = COUNTS.exec(joined(body.slice(from, to))) ?? [];
+  const from = body.findLastIndex((line) => /^\s*⚠ /.test(line)), to = body.indexOf("", from), [, minutes, seconds] = from >= 0 && COUNTS.exec(joined(body.slice(from, to))) || [];
   return seconds ? { body: [...body.slice(0, from), ...body.slice(to)], left: Number(minutes) * 60 + Number(seconds) } : { body };
 }
 
