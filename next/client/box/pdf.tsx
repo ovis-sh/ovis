@@ -3,7 +3,8 @@ import { getDocument, GlobalWorkerOptions, type PDFDocumentLoadingTask, type PDF
 import type { TextContent } from "pdfjs-dist/types/src/display/api";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { NotLoaded } from "../awaited.tsx";
-import { fetch, pageIsThere } from "../way.ts";
+import { pageIsThere } from "../page.ts";
+import { fetch } from "../way.ts";
 import { Note } from "./frame.tsx";
 import type { Opened } from "./read.ts";
 import { t } from "./words.ts";

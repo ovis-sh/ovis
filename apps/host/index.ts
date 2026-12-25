@@ -720,6 +720,7 @@ export function createServer(
         const { showUsage } = preferences.get().settings;
         return typeof showUsage === "boolean" ? showUsage : null;
       },
+      pulls: () => preferences.get().settings.showPullRequests !== false,
       settings: () => nextSettings(preferences.get().settings),
       hidden() {
         const skipped = skippedAccounts();
@@ -745,7 +746,7 @@ export function createServer(
       ...options.telemetry ? { counts: nextCounts(options.telemetry, (visit) => core.countVisit(undefined, visit)) } : {},
       finish: (pane) => core.workers.alertOf(pane),
       starter: (pane) => core.started.starterOf(pane),
-      page: (pane) => browserPanels?.openedByAgent(pane),
+      page: (pane) => browserControls?.drivenBy(pane) ?? browserPanels?.openedByAgent(pane),
       typed: core.personTyped,
       seen: (pane) => { core.workers.seen(pane); },
       asks,

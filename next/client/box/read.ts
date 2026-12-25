@@ -25,20 +25,23 @@ function endOf(text: string, whole: boolean): number {
   return end;
 }
 
-/** `named`: the path as a text of the pane has it, by which the PC looks for it where nothing is. `before`: what was read of it last, which is the answer while it is still that, or the PC has none, as in the moment in which a file is replaced. `anew`: it is sent all the same. */
+/** `named`: the path as a text of the pane has it, by which the PC looks for it where nothing is. `before`: what was read of it last, which is the answer while it is still that, or the PC has none, as in the moment in which a file is replaced. `anew`: it is sent all the same. It throws where the PC gave no answer. */
 export async function read(pc: string, pane: string | null, path: string, { signal, named, before, anew = false }: { signal?: AbortSignal; named?: string | undefined; before?: Opened | null; anew?: boolean } = {}): Promise<Opened> {
   const ask = (headers: Record<string, string>): Promise<Response> => fetch(urlOf(pc, pane, path, { letters: "any", ...named !== undefined && { named } }), { headers, ...signal && { signal } });
   const known = !anew && before && "tag" in before && before.tag ? { "if-none-match": before.tag } : {};
   let answer = await ask(known);
   // a longer one than the PC gives at once
   if (answer.status === 413) answer = await ask({ ...known, range: `bytes=0-${MOST_SHOWN - 1}` });
+  // it is what stands between here and the PC that says so
+  if ([502, 503, 504].includes(answer.status)) throw new Error("connection");
   // one that the browser fetches by itself, and could not, is fetched again with each answer: that is why it is another object
   if (answer.status === 304 || ((answer.status >= 500 || answer.status === 409) && before && before.kind !== "none")) return before!.kind === "folder" || before!.kind === "text" ? before! : { ...before! };
   if (!answer.ok) { const { code = "failed", files = [], more = false } = await refusalOf(answer); return { kind: "none", why: code, files, more }; }
   const [type = "", letters = "utf-8"] = (answer.headers.get("content-type") ?? "").split(/; *(?:charset=)?/), tag = answer.headers.get("etag") ?? "", puts = (answer.headers.get("allow") ?? "").includes("PUT");
   if (type === "application/json") return { kind: "folder", folder: await answer.json() as Folder, tag, takes: puts };
   if (type !== "text/plain") {
-    void answer.body?.cancel();
+    // to WebKit it is an error that nobody waits for it any more
+    answer.body?.cancel().catch(() => {});
     const [kind] = type.split("/");
     return { kind: type === "application/pdf" ? "pdf" : kind === "image" || kind === "video" || kind === "audio" ? kind : "other", tag };
   }
