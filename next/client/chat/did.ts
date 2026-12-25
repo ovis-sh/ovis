@@ -11,19 +11,19 @@ export const serverOf = (name: string): string | null => /^mcp__(.+?)__/.exec(na
 /** It lists a folder. */
 export const LISTS = /^(?:ls|list(?:_dir|_directory|_files)?)$/i;
 /** With these an agent goes on with a command that runs: it types into it, or waits for what it prints. */
-const GOES_ON = /stdin|^wait$|^process_|^(?:bash|task)_?output$/i;
+const GOES_ON = /stdin|^wait$|^process_|^(?:bash|task)_?output$|^command_status$|^send_command_input$/i;
 
 /** What sort of work a tool does, by the names the agents give theirs. */
 export function kindOf(name: string): Kind {
   const word = ownName(name).toLowerCase();
-  if (/todo|^update_(?:plan|steps)$|^task(?:create|update|list|get)$/.test(word)) return "plan";
+  if (/todo(?!_?read)|^update_(?:plan|steps)$|^task(?:create|update)$/.test(word)) return "plan";
   // whoever brought a tool along that asks, asks somebody else
-  if (/^(?:ask_?(?:user_?)?question|question|request_user_input)/i.test(name)) return "ask";
+  if (/^(?:ask(?:_?user)?(?:_?question)?|question|clarify|request_(?:user_input|permissions)|exit_?plan_?mode)$/i.test(name)) return "ask";
   if (GOES_ON.test(word)) return "command";
-  if (/edit|write|patch|replace|create_file/.test(word)) return "edit";
+  if (/edit|write|(?<!dis)patch|replace|create_file/.test(word)) return "edit";
   if (/^kill|^tool_?search$/.test(word)) return "other";
   if (/bash|shell|exec|command|terminal|^run/.test(word)) return "command";
-  if (/web|url|fetch|browser/.test(word)) return "web";
+  if (/web|url|fetch/.test(word)) return "web";
   if (LISTS.test(word) || /grep|glob|search|find/.test(word)) return "search";
   return /read|view/.test(word) ? "read" : "other";
 }
@@ -32,28 +32,33 @@ export function kindOf(name: string): Kind {
 export function pathsOf({ name, summary }: Tool): string[] {
   const kind = kindOf(name);
   if (summary === name || (kind !== "edit" && kind !== "read" && !LISTS.test(ownName(name)))) return [];
-  // an agent's own tools are given a path, whatever its letters; what a tool that somebody brought along is given has to look like one
-  const isOne = (path: string): boolean => isPath(path) || (serverOf(name) === null && /[\\/.]/.test(path) && !path.includes("://"));
+  // an agent's own tools are given a path, whatever its letters, if they do not say what for; what a tool that somebody brought along is given has to look like one
+  const isOne = (path: string): boolean => isPath(path) || (serverOf(name) === null && /^(?:~?[\\/]|[A-Za-z]:|\S*[\\/.]\S*$)/.test(path) && !path.includes("://"));
   // a patch names all of its files at once
-  const all = /patch/i.test(name) ? summary.split(", ") : [summary];
+  const all = /patch|^edit$/.test(name) ? summary.split(", ") : [summary];
   return all.every(isOne) ? all : [];
 }
+/** What somebody is told that it did. Of a tool that was brought along its name tells that, where it is no file. */
+export const workOf = (tool: Tool): Kind => serverOf(tool.name) !== null && pathsOf(tool).length === 0 ? "other" : kindOf(tool.name);
 
-/** What some steps did, as a person counts it. */
-export interface Did { edited: number; read: number; searched: number; looked: number; ran: number; asked: number; planned: boolean; /** The rest: how many, and the one name that all of them have, if there is one. */ others: number; called: string | null }
+/** What some steps did, as a person counts it. `others`: how many of the rest there are by each name, for those of a server by that. */
+export interface Did { edited: number; read: number; searched: number; looked: number; ran: number; asked: boolean; planned: boolean; others: [string, number][] }
 
-/** So many files are among these paths. One that is the end of another is the same file, written short. */
+/** So many files are among these paths. An agent names one from its folder here, and by its whole path there. */
 function filesIn(paths: readonly string[]): number {
-  const all = [...new Set(paths)];
-  return all.filter((path) => !all.some((other) => other.length > path.length && other.endsWith(`/${path}`))).length;
+  const all = [...new Set(paths.map((path) => path.replace(/^\.\//, "")))], isWhole = (path: string): boolean => /^(?:~?[\\/]|[A-Za-z]:)/.test(path);
+  return all.filter((path) => isWhole(path) || !all.some((other) => isWhole(other) && other.endsWith(`/${path}`))).length;
 }
-/** Files by how many they are, however often one was read or changed, and none that could not be. What is none, or nobody knows as one, is told by its name. */
+/** Files by how many they are, however often one was read or changed, and none that is not yet, or could not be. */
 export function didOf(tools: readonly Tool[]): Did {
-  const of = (kind: Kind): Tool[] => tools.filter(({ name }) => kindOf(name) === kind), isNoFile = (tool: Tool): boolean => pathsOf(tool).length === 0;
-  const [edits, reads] = [of("edit"), of("read")].map((all) => all.filter(({ ok }) => ok !== false)) as [Tool[], Tool[]], commands = of("command"), begun = commands.filter(({ name }) => !GOES_ON.test(ownName(name))).length;
-  const rest = [...of("other"), ...edits.filter(isNoFile), ...reads.filter(isNoFile)].map(({ name }) => serverOf(name) ?? name);
-  return {
-    edited: filesIn(edits.flatMap(pathsOf)), read: filesIn(reads.flatMap(pathsOf)), searched: of("search").length, looked: of("web").length, ran: begun || Math.min(1, commands.length),
-    asked: of("ask").length, planned: of("plan").length > 0, others: rest.length, called: new Set(rest).size === 1 ? rest[0]! : null,
-  };
+  const files = { edit: [] as string[], read: [] as string[] }, many = { search: 0, web: 0, command: 0, plan: 0, ask: 0 }, others = new Map<string, number>();
+  let waited = false;
+  for (const tool of tools) {
+    const kind = workOf(tool), paths = pathsOf(tool), own = ownName(tool.name);
+    if (kind === "command" && GOES_ON.test(own)) waited = true;
+    else if ((kind === "edit" || kind === "read") && paths.length > 0) { if (tool.ok) files[kind].push(...paths); }
+    else if (kind === "edit" || kind === "read" || kind === "other") { const name = serverOf(tool.name) ?? /^browser(?=_)/.exec(own)?.[0] ?? own; others.set(name, (others.get(name) ?? 0) + 1); }
+    else many[kind] += 1;
+  }
+  return { edited: filesIn(files.edit), read: filesIn(files.read), searched: many.search, looked: many.web, ran: many.command || Number(waited), asked: many.ask > 0, planned: many.plan > 0, others: [...others] };
 }

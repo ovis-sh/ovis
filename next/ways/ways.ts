@@ -2426,7 +2426,7 @@ export const WAYS: Ways = {
     await open();
     const lines = page.locator(".work > button");
     await until(async () => await lines.count() === 3);
-    deepEqual(await lines.allTextContents(), ["1 file edited, 2 read · 1 search · 1 command · 8m", "2 files edited · Updated the plan · 3 other tools · 6m", "Ran bun run build· failed · 2m (16m in all)"]);
+    deepEqual(await lines.allTextContents(), ["1 file edited, 2 read · 1 search · 1 command · 8m", "2 files edited · Updated the plan · brave ×2 · Skill · 6m", "Ran bun run build· failed · 2m (16m in all)"]);
     await lines.nth(1).tap();
     deepEqual(await page.locator(".work li").allTextContents(), ["brave: navigate_page http://localhost:3000", "brave: click", "Edited src/b.ts, src/c.ts", "Skill review", "Updated the plan"]);
     // what it was given and answered, by one press, and nothing says its name twice
@@ -2435,6 +2435,34 @@ export const WAYS: Ways = {
     equal(await page.getByRole("button", { name: /bun run build/ }).count(), 1);
     await lines.nth(2).tap();
     await gone(page.getByText("no such module"));
+    // on the narrowest phone too all of it is there, with what failed and how long it took
+    await page.setViewportSize({ width: 320, height: 700 });
+    await show(lines.nth(0));
+    deepEqual(await lines.evaluateAll((all) => all.slice(0, 2).map((line) => { const text = line.querySelector("span")!; return text.scrollHeight <= text.clientHeight + 1 && line.scrollHeight <= line.clientHeight + 1; })), [true, true]);
+  } },
+
+  "a step that somebody opened stays open when a question or another step follows, and a file that waits for a yes is not changed yet": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", since: Date.now() - 600_000 });
+    const [go, look, test] = talk({ type: "user", text: "Fix it" }, { type: "text", text: "I look.", update: true }, { type: "tool", name: "Bash", summary: "bun test", ok: null });
+    pc.another("pay", [go!, look!, test!]);
+    pc.details.set("e2", { given: { command: "bun test" }, answer: "all 12 pass" });
+    await open();
+    const work = page.locator(".work"), line = work.locator("> button"), answer = work.getByText("all 12 pass");
+    // what it is at stands in the line, and one press opens that
+    await line.tap();
+    await see(answer);
+    equal(await work.locator("li button[aria-expanded]").count(), 0);
+    asks(pc, "pay");
+    await until(async () => await line.textContent() === "Needs you ·Bash bun test");
+    ok(await answer.isVisible());
+    // it runs, ends, and the next one waits for a yes: now each has a line of its own
+    pc.say("pay", { ...test!, ok: true } as Entry, { type: "tool", id: "next", at: Date.now(), name: "Edit", summary: "/home/me/shop/src/a.ts", ok: null, detail: true });
+    await until(async () => await line.textContent() === "Needs you · 1 command");
+    deepEqual([await answer.isVisible(), await work.locator("li button[aria-expanded]").allTextContents()], [true, ["Ran bun test", "Edit /home/me/shop/src/a.ts"]]);
+    pc.say("pay", { type: "tool", id: "next", at: Date.now(), name: "Edit", summary: "/home/me/shop/src/a.ts", ok: true, detail: true });
+    await until(async () => await line.textContent() === "Needs you · 1 file edited · 1 command");
+    ok(await answer.isVisible());
   } },
 
   "how a command ended and why a tool failed is seen at once, however long the rest is, and a file from its beginning": { async walk({ page, pc, open }) {

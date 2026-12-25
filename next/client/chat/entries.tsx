@@ -14,7 +14,7 @@ import { chatSettings as settings } from "./settings.ts";
 import { spent, t } from "./words.ts";
 import { attachedIn, PICTURE, sentAs } from "./attached.ts";
 import { answerOf } from "./card.tsx";
-import { didOf, kindOf, LISTS, ownName, pathsOf, serverOf } from "./did.ts";
+import { didOf, kindOf, LISTS, ownName, pathsOf, serverOf, workOf } from "./did.ts";
 import { FileName } from "./file-name.tsx";
 import { BoxAddress } from "./linked.tsx";
 import { Markdown, Own, PictureAddress, Words } from "./markdown.tsx";
@@ -143,9 +143,10 @@ function Files({ names, of = {}, open = false, called }: { names: readonly strin
 
 const SIGN = { edit: FilePenLine, read: FileText, search: Search, web: Globe, command: SquareTerminal, plan: ListChecks, ask: MessageCircleQuestion, other: Wrench };
 /** A tool in the words of a person: what it did or, while the agent is at it, does, where that is plain from its name. One that waits for a yes did nothing yet: it has only its name. */
-function told({ name, ok }: Tool, working: boolean): { icon: LucideIcon; tint: string; words: string } {
-  const kind = kindOf(name), own = ownName(name), server = serverOf(name), called = server ? `${server}: ${own}` : name, said = ok !== null ? t.did : working ? t.does : null;
-  const what = kind === "other" || LISTS.test(own) ? null : kind === "edit" && /write|create/i.test(own) ? "write" : kind === "web" ? /search/i.test(own) ? "search" : "read" : kind;
+function told(tool: Tool, working: boolean): { icon: LucideIcon; tint: string; words: string } {
+  const { name, summary, ok } = tool, kind = workOf(tool), own = ownName(name), server = serverOf(name), called = server ? `${server}: ${own}` : name, said = ok !== null ? t.did : working ? t.does : null;
+  // of what nobody says what it was given, a word alone would tell nothing
+  const what = kind === "other" || LISTS.test(own) || (summary === name && kind !== "plan" && kind !== "ask") ? null : kind === "edit" && /write|create/i.test(own) ? "write" : kind === "web" ? /search/i.test(own) ? "search" : "read" : kind;
   return { icon: SIGN[kind], tint: kind === "edit" || kind === "command" ? "text-accent" : "", words: (what && said?.[what]) ?? called };
 }
 
@@ -189,11 +190,10 @@ export function Working({ since, tool, counts }: { since: number | undefined; to
 
 /** What some steps did, each part in words. */
 function counted(tools: readonly Tool[]): string[] {
-  const { edited, read, searched, looked, ran, asked, planned, others, called } = didOf(tools);
-  return [
-    (edited > 0 || read > 0) && t.files(edited, read), searched > 0 && t.searches(searched), looked > 0 && t.lookups(looked), ran > 0 && t.commands(ran), asked > 0 && t.questions(asked),
-    planned && t.did.plan, others > 0 && (called === null ? t.tools(others) : others === 1 ? called : t.times(called, others)),
+  const { edited, read, searched, looked, ran, asked, planned, others } = didOf(tools), known = [
+    (edited > 0 || read > 0) && t.files(edited, read), searched > 0 && t.searches(searched), looked > 0 && t.lookups(looked), ran > 0 && t.commands(ran), asked && t.did.ask, planned && t.did.plan,
   ].filter((part) => part !== false);
+  return [...known, ...others.length > 2 ? [t.tools(others.reduce((all, [, n]) => all + n, 0), known.length > 0)] : others.map(([name, n]) => n > 1 ? t.times(name, n) : name)];
 }
 
 /** Where the browser's own search opens what it finds, words that are folded away can stand in the page for it. */
@@ -207,7 +207,7 @@ function TurnLine({ turn: { id, way, took, open }, turn, onFold }: { turn: TurnR
     <div className="work" data-turn={id}>
       <button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => onFold(turn)}>
         <ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} />
-        <span className="line-clamp-2">{[took !== null && took >= 500 ? t.workedFor(spent(took)) : t.worked, ...counted(tools), ...failed > 0 ? [t.failedOnes(failed)] : []].join(" · ")}</span>
+        <span className="min-w-0">{[took !== null && took >= 500 ? t.workedFor(spent(took)) : t.worked, ...counted(tools), ...failed > 0 ? [t.failedOnes(failed)] : []].join(" · ")}</span>
       </button>
       {!open && FINDS && way.map((row) => row.kind === "entry" && "text" in row.entry && <p key={row.id} ref={shut} data-said={row.id}>{row.entry.text}</p>)}
     </div>
@@ -215,24 +215,23 @@ function TurnLine({ turn: { id, way, took, open }, turn, onFold }: { turn: TurnR
 }
 
 function WorkRow({ work, live, reader, within }: { work: Work; live: Live; reader: Reader; within: boolean }) {
-  // of a single step one sees at once what it was given and answered
-  const [open, setOpen] = useState<"steps" | "step" | null>(null);
-  const tools = work.entries.filter((entry): entry is Tool => entry.type === "tool"), lone = tools.length === 1 && !live ? tools[0] : undefined, step = lone && told(lone, false);
-  const shared = useMemo(() => open || within ? sharedEnds(tools.flatMap(pathsOf), true) : "", [open, within, work.entries]), opened = useOpened(lone, open === "step", reader);
-  const failed = tools.filter(({ ok }) => ok === false).length, took = [work.took !== null && work.took >= 500 && spent(work.took), work.turn !== undefined && t.inAll(spent(work.turn), work.took === null)].filter(Boolean).join(" ");
-  const ends = [failed > 0 && (lone ? t.failedTool : t.failedOnes(failed)), took].filter((part) => part !== false && part !== ""), what = tools.length > 0 ? counted(tools) : [t.thought];
-  const steps = (look: string): ReactNode => <ul className={look}>{work.entries.map((entry) => <li key={entry.id}>{entry.type === "tool" ? <ToolRow tool={entry} shared={shared} working={live?.status === "working"} reader={reader} /> : <Thought text={entry.text} />}</li>)}</ul>;
-  return within ? <div className="work">{steps("")}</div> : (
+  const [open, setOpen] = useState(false);
+  const tools = work.entries.filter((entry): entry is Tool => entry.type === "tool"), failed = tools.filter(({ ok }) => ok === false).length;
+  // of a single step one sees at once what it is, and by one press what it was given and answered
+  const lone = tools.length === 1 ? tools[0] : undefined, step = lone && told(lone, false), isBare = lone !== undefined && work.entries.length === 1;
+  const shared = useMemo(() => open || within ? sharedEnds(tools.flatMap(pathsOf), true) : "", [open, within, work.entries]), what = tools.length > 0 ? counted(tools) : [t.thought];
+  const took = live ? "" : [work.took !== null && work.took >= 500 && spent(work.took), work.turn !== undefined && t.inAll(spent(work.turn), work.took === null)].filter(Boolean).join(" ");
+  const state = live && (live.says ?? t.needsYou), ends = [failed > 0 && (lone ? t.failedTool : t.failedOnes(failed)), took].filter(Boolean), apart = (live?.status === "working" || step) && ends.length > 0 && <span className="flex-none">{ends.map((end) => `· ${end}`).join(" ")}</span>;
+  const line = live?.status === "working" ? <Working since={live.since} tool={tools.findLast(({ ok }) => ok === null) ?? tools.at(-1)} counts={tools.length > 1 ? what.join(" · ") : ""} />
+    : <>{live && !live.says && <i className="size-1.75 flex-none rounded-full bg-blocked" />}
+      {step ? <span className="flex min-w-0 items-center gap-1.5">{state && <span className="flex-none">{state} ·</span>}<step.icon size={13} className="flex-none" /><Given words={step.words} tool={lone!} /></span>
+        : <span className="min-w-0">{[state, ...what, ...ends].filter(Boolean).join(" · ")}</span>}</>;
+  const steps = (look: string, isNamed: boolean): ReactNode => <ul className={look}>{work.entries.map((entry) => <li key={entry.id}>{entry.type === "tool" ? <ToolRow tool={entry} isNamed={isNamed} shared={shared} working={live?.status === "working"} reader={reader} /> : <Thought text={entry.text} />}</li>)}</ul>;
+  return within ? <div className="work">{steps("", false)}</div> : (
     <div className="work">
-      <button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open !== null} onClick={() => setOpen(open ? null : lone?.detail && work.entries.length === 1 ? "step" : "steps")}>
-        <ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} />
-        {live?.status === "working" ? <Working since={live.since} tool={tools.findLast(({ ok }) => ok === null) ?? tools.at(-1)} counts={what.join(" · ")} />
-          : step ? <span className="flex min-w-0 items-center gap-1.5"><step.icon size={13} className="flex-none" /><Given words={step.words} tool={lone!} /></span>
-          : <>{live && !live.says && <i className="size-1.75 flex-none rounded-full bg-blocked" />}<span className="line-clamp-2">{[...live ? [live.says ?? t.needsYou] : [], ...what, ...live ? [] : ends].join(" · ")}</span></>}
-        {/* never cut, as what stands before it may be */}
-        {(live || step) && ends.length > 0 && <span className="flex-none">{ends.map((end) => `· ${end}`).join(" ")}</span>}
-      </button>
-      {open === "step" && lone ? opened : open && steps("mt-1 ml-2.5 border-l border-line pl-3")}
+      {isBare && !lone.detail ? <div className={LINE}>{line}{apart}</div>
+        : <button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => setOpen(!open)}><ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} />{line}{apart}</button>}
+      {open && steps(isBare ? "" : "mt-1 ml-2.5 border-l border-line pl-3", lone !== undefined)}
     </div>
   );
 }
@@ -241,31 +240,28 @@ const Thought = ({ text }: { text: string }) => <Folded look="" words={text} ope
   <div className="says py-1 text-dim [--chat-size:calc(.8125rem*var(--chat))]"><Markdown text={text} /></div>
 </Folded>;
 
-/** What a step was given and what it answered, once it is `open`. */
-function useOpened(tool: Tool | undefined, open: boolean, reader: Reader): ReactNode {
-  const [more, setMore] = useState<Detail | string | null>(null), part = useStep(more !== null && typeof more !== "string"), late = useStep.useFailed(), id = tool?.id;
-  /** Since it was opened its answer has not come. What it had before is shown until then. */
-  const [asked, setAsked] = useState(true);
+/** A step, and what it was given and answered where that is open. `isNamed`: the line above says what it is, and what somebody opened there stays open when it gets one of its own. */
+function ToolRow({ tool, isNamed, shared, working, reader }: { tool: Tool; isNamed: boolean; shared: string; working: boolean; reader: Reader }) {
+  const [more, setMore] = useState<Detail | string | null>(null), part = useStep(more !== null && typeof more !== "string"), late = useStep.useFailed();
+  /** `asked`: since it was opened its answer has not come. What it had before is shown until then. */
+  const [open, setOpen] = useState(isNamed && tool.detail), [asked, setAsked] = useState(open);
   // a call that goes on has more to tell once it has ended
   useEffect(() => {
-    if (!open || id === undefined) return;
+    if (!open) return;
     let over = false;
     const show = (more: Detail | string): void => { if (!over) { setMore(more); setAsked(false); } };
-    reader.detail(id).then((all) => show(all.answer?.trim() || Object.keys(all.given).length > 0 ? all : t.nothingMore), () => show(t.chatFailed));
-    return () => { over = true; setAsked(true); };
-  }, [open, reader, id, tool?.summary, tool?.ok]);
-  return open && tool && <div aria-busy={asked || (typeof more !== "string" && !part && !late)}>
-    {part && more !== null && typeof more !== "string" ? <part.Step detail={more} ok={tool.ok} summary={tool.summary} command={kindOf(tool.name) === "command"} /> : <p className="px-3 pb-2 text-xs text-dim">{typeof more === "string" ? more : "…"}</p>}
-    <Pictures of={tool} reader={reader} />
-  </div>;
-}
-
-function ToolRow({ tool, shared, working, reader }: { tool: Tool; shared: string; working: boolean; reader: Reader }) {
-  const [open, setOpen] = useState(false), opened = useOpened(tool, open, reader), { icon: Icon, tint, words } = told(tool, working);
+    reader.detail(tool.id).then((all) => show(all.answer?.trim() || Object.keys(all.given).length > 0 ? all : t.nothingMore), () => show(t.chatFailed));
+    return () => { over = true; };
+  }, [open, reader, tool.id, tool.summary, tool.ok]);
+  const { icon: Icon, tint, words } = told(tool, working);
   const line = <>{working && tool.ok === null ? <Turning /> : <Icon size={13} className={`flex-none ${tint}`} />}<Given words={words} tool={tool} shared={shared} />{tool.ok === false && <b className="flex-none text-xs font-medium text-blocked">{t.failedTool}</b>}{tool.pictures && <Images size={13} className="flex-none" />}</>;
-  return tool.detail
-    ? <><button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => setOpen(!open)}>{line}<ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} /></button>{opened}</>
-    : <div className={LINE}>{line}</div>;
+  return <>
+    {!isNamed && (tool.detail ? <button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => { setOpen(!open); setAsked(!open); }}>{line}<ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} /></button> : <div className={LINE}>{line}</div>)}
+    {open && <div aria-busy={asked || (typeof more !== "string" && !part && !late)}>
+      {part && more !== null && typeof more !== "string" ? <part.Step detail={more} ok={tool.ok} summary={tool.summary} command={kindOf(tool.name) === "command"} /> : <p className="px-3 pb-2 text-xs text-dim">{typeof more === "string" ? more : "…"}</p>}
+      <Pictures of={tool} reader={reader} />
+    </div>}
+  </>;
 }
 
 /** What can be done with something sent from here. */
