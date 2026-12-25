@@ -1,4 +1,3 @@
-import { watch, type FSWatcher } from "node:fs";
 import { panesIn } from "../protocol/shape.ts";
 import { type Collie, type Entity, type Event, keyOf, type Pane, type Pc, type Question, type Status, type Tab } from "../protocol/v1.ts";
 import { Refusal } from "./ask.ts";
@@ -28,9 +27,6 @@ export class List {
   #pc: Pc;
   #reading: Promise<void> | undefined;
   #watching = false;
-  /** Record files that are open in the current list, watched for a change between runtime polls. */
-  #files = new Map<string, FSWatcher>();
-  #again = false;
   #collie: Collie | undefined;
   /** Partial channel answers, replayed to a newly connected event stream. */
   #said = new Map<string, Extract<Event, { type: "live" }>>();
@@ -115,7 +111,6 @@ export class List {
   refresh(): Promise<void> {
     return this.#reading ??= this.#read().finally(() => {
       this.#reading = undefined;
-      if (this.#again) { this.#again = false; void this.refresh(); }
     });
   }
 
@@ -133,18 +128,6 @@ export class List {
     this.#take([...this.#entities.values()].map(({ entity }) => entity.kind === "collie" ? this.#collie! : entity));
   }
 
-  /** A record can be written between two runtime reads. Ask again once that happens. */
-  grown(): void {
-    if (this.#reading) this.#again = true;
-    else void this.refresh();
-  }
-
-  #follow(records: readonly string[]): void {
-    for (const [path, watcher] of this.#files) if (!records.includes(path)) { watcher.close(); this.#files.delete(path); }
-    for (const path of records) if (!this.#files.has(path)) {
-      try { this.#files.set(path, watch(path, () => this.grown())); } catch { /* a record may disappear between the list read and watch */ }
-    }
-  }
 
   /** The same for who knows of something new: what is being read since before may not have it. */
   async news(): Promise<void> {
@@ -174,7 +157,6 @@ export class List {
     try {
       const { version, workspaces, tabs, panes: found, marks, logout, lost } = await this.runtime.read();
       const [placed, rested, chats] = await Promise.all([this.runtime.elsewhere ? workspaces.map((workspace) => ({ ...workspace, worktrees: undefined })) : this.#repos.place(workspaces), this.#ask(this.#called.of(this.#names.of(found, tabs), this.runtime.elsewhere ? new Map() : this.#names.bare, marks), marks).then((panes) => this.rests.of(panes, marks)), this.chats.marks(found.map(({ id }) => id))]), first = this.#pc.version === null;
-      this.#follow(this.chats.open());
       this.#pc = { ...this.#pc, version, problem: null, off: undefined, workspaces: workspaces.map(({ id }) => id), logout, lost, ...this.told() };
       const here = new Set(found.map(({ id }) => id));
       // herdr tells of a closed tab, not of its panes: the host may still name one that ended with it
@@ -182,7 +164,8 @@ export class List {
         const { parent: opened, ...all } = this.known(id);
         return { ...all, ...!parent && opened && here.has(opened) ? { parent: opened } : {} };
       };
-      this.#take([this.#pc, ...(this.#collie ? [this.#collie] : []), ...this.runtime.elsewhere || !this.asksPulls() ? placed : this.#pulls.place(placed, new Map(found.flatMap(({ id, agent, terminal }) => agent ? [[id, `${marks.get(id)} ${terminal}`]] : []))), ...tabs, ...rested.map((pane) => ({ ...pane, ...chats.has(pane.id) ? { chat: chats.get(pane.id)! } : {}, ...known(pane) })), ...this.#asking.values(), ...this.limits?.now() ?? []], first);
+      const colliePane = this.#collie?.pane ?? "", hidden = new Set(workspaces.filter(({ panes }) => panes.includes(colliePane)).map(({ id }) => id)), shown = rested.filter(({ id }) => id !== colliePane), visible = placed.filter(({ id }) => !hidden.has(id));
+      this.#take([this.#pc, ...(this.#collie ? [this.#collie] : []), ...this.runtime.elsewhere || !this.asksPulls() ? visible : this.#pulls.place(visible, new Map(found.flatMap(({ id, agent, terminal }) => agent && id !== colliePane ? [[id, `${marks.get(id)} ${terminal}`]] : []))), ...tabs.filter(({ shape }) => !panesIn(shape).includes(colliePane)), ...shown.map((pane) => ({ ...pane, ...chats.has(pane.id) ? { chat: chats.get(pane.id)! } : {}, ...known(pane) })), ...this.#asking.values(), ...this.limits?.now() ?? []], first);
     } catch (error) {
       // what was known stays: a runtime that restarts must not empty anybody's list
       this.#pc = { ...this.#pc, problem: error instanceof Error ? error.message : String(error), off: this.#isOff(error) || undefined, ...this.told() };

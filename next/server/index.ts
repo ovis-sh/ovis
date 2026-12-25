@@ -5,7 +5,7 @@ import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
 import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, Late, Later as Wish, type Load, Look, Message, ModelChange, type Models, MOST_BYTES, Mute, type NamedFiles, Now, type OtherPc, type Pane, type Pc, type Piece, type Pin, PinChange, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written, type Viewing, type Collie, CollieCall } from "../protocol/v1.ts";
 import { carried } from "./carried.ts";
 import { Channel, type ChannelBinding } from "./channel.ts";
-import { collieFiles } from "./collie.ts";
+import { collieFiles, readColliePane, writeColliePane } from "./collie.ts";
 import { changes, patch } from "./changes.ts";
 import { cutsOf, mayClose } from "./closing.ts";
 import { agentOf } from "../agents/index.ts";
@@ -140,13 +140,16 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|now|later|files|pie
 export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane), parent: host.starter?.(pane), page: host.page?.(pane) }) : undefined, host ? () => ({ run: host.run(), server: host.server(), others: host.others(), usage: host.usage(), stopped: host.stopped?.offers(), settings: host.settings?.(), pins: host.pins?.all() }) : undefined, () => host?.pulls?.() ?? true), collie?: ChannelBinding): Next {
   let channel: Channel | undefined;
   if (collie) {
-    const binding = { ...collie, folder: basename(collie.folder) === ".collie" ? collie.folder : collieFiles(collie.folder).dot };
+    const files = collieFiles(collie.folder), binding = { ...collie, folder: basename(collie.folder) === ".collie" ? collie.folder : files.dot }, savedPane = readColliePane(files.pane);
     const base = runtime;
-    let pane = binding.pane;
-    channel = new Channel(pane, binding.folder, (live) => live === undefined || pane === null ? list.grown() : list.live(pane, live), async () => {
+    let pane = binding.pane ?? savedPane;
+    channel = new Channel(pane, binding.folder, (live) => live === undefined || pane === null ? void list.refresh() : list.live(pane, live), async () => {
       try {
-        pane ??= await base.change({ do: "new_workspace", folder: collieFiles(collie!.folder).root, name: "콜리" });
+        const reading = await base.read(), exists = pane && reading.panes.some(({ id }) => id === pane);
+        if (!exists) pane = null;
+        pane ??= await base.change({ do: "new_workspace", folder: files.dot, name: "콜리" });
         if (!pane) return false;
+        writeColliePane(files.pane, pane);
         list.colliePane(pane);
         await base.type(pane, { command: Channel.start(binding.folder, channel?.session ?? undefined) });
         return pane;
@@ -164,7 +167,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   const turns = new Turns(), terminals = new Terminals(runtime, turns, (pane) => host?.typed(pane), folder && join(folder, "next-sizes.json"));
   const firstsIn = folder && join(folder, "next-first");
   if (firstsIn) sweepFirsts(firstsIn);
-  const receipts = new Receipts(folder && join(folder, "next-requests.jsonl")), talk = new Talk(runtime, questions, chats, receipts, turns, (pane) => host?.typed(pane), channel);
+  const receipts = new Receipts(folder && join(folder, "next-requests.jsonl")), collieReceipts = new Receipts(folder && join(folder, "collie-requests.jsonl")), talk = new Talk(runtime, questions, chats, receipts, turns, (pane) => host?.typed(pane), channel);
   const later = new Later(chats, talk, receipts, turns, folder && join(folder, "next-later.json"), (owner) => !host || host.access(owner) === "all");
   /** What types: each checks its body, and answers with a receipt. */
   const acts: Record<string, (pane: string, body: unknown, access: AbortSignal, request: Request, owner: string | null) => Promise<Receipt> | null> = {
@@ -488,9 +491,9 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         if (request.method !== "POST") return use("POST")!;
         const given = CollieCall.safeParse(await request.json().catch(() => null));
         if (!given.success || !channel) return failure(400, "invalid", "Collie is not available on this PC");
-        if (given.data.act === "away") { channel.close(); return Response.json({ request: given.data.request, result: "delivered" }); }
-        const result = await channel.message({ request: given.data.request, conversation: null, text: given.data.text ?? "", files: [] });
-        return Response.json({ request: given.data.request, ...result } satisfies Receipt);
+        if (given.data.act !== "wake") return failure(400, "invalid", "This Collie action is not available");
+        const receipt = await collieReceipts.once(given.data.request, () => channel.message({ request: given.data.request, conversation: null, text: given.data.text ?? "", files: [] }));
+        return Response.json(receipt satisfies Receipt);
       }
       const program = /^\/v1\/agents\/([^/]+)\/models$/.exec(pathname)?.[1];
       if (program) return use("GET") ?? modelsOf(decodeURIComponent(program));

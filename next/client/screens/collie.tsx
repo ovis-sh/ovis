@@ -1,6 +1,6 @@
 import { Send, Square } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Chat, entriesIn, type Entry, type Pane, type Question } from "../../protocol/v1.ts";
+import { Chat, entriesIn, Receipt, type Entry, type Pane, type Question } from "../../protocol/v1.ts";
 import type { ScreenProps } from "../main.tsx";
 import { PaneScreen } from "./pane.tsx";
 import { collieOf, isOn } from "../pcs.ts";
@@ -42,7 +42,9 @@ export function CollieScreen({ pcs, at, outbox, drafts, read }: ScreenProps) {
       const request = crypto.randomUUID();
       const response = await fetch(endpoint ? `${endpoint}/message` : `${address}/v1/collie`, { method: "POST", body: JSON.stringify(endpoint ? { request, conversation: chat?.conversation ?? null, text, files: [] } : { request, act: "wake", text }) });
       if (!response.ok) throw new Error("message");
-      setDraft("");
+      const receipt = Receipt.parse(await response.json());
+      if (receipt.result === "delivered") setDraft("");
+      else setError(receipt.result === "refused" && receipt.why === "no_agent" ? t.collieSignIn : receipt.result === "refused" && receipt.why === "question" ? t.collieQuestion : receipt.result === "unclear" ? t.collieUnclear : t.collieSendFailed);
     } catch { setError(t.collieSendFailed); }
     finally { setBusy(false); }
   };

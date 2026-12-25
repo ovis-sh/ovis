@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** Files belonging to one Collie. Ovis owns only `.collie`; the work and memory files remain visible to the person. */
@@ -10,6 +10,7 @@ export interface CollieFiles {
   memory: string;
   input: string;
   output: string;
+  pane: string;
 }
 
 /**
@@ -24,5 +25,11 @@ export function collieFiles(parent: string, id = "collie"): CollieFiles {
   if (!existsSync(agents)) writeFileSync(agents, "# Collie instructions\n\nThis folder belongs to one Ovis Collie.\n", { mode: 0o600 });
   if (!existsSync(claude)) writeFileSync(claude, "@AGENTS.md\n@../MEMORY.md\n", { mode: 0o600 });
   if (!existsSync(memory)) writeFileSync(memory, "# Memory\n\n", { mode: 0o600 });
-  return { root, dot, agents, claude, memory, input: join(dot, "in"), output: join(dot, "out") };
+  return { root, dot, agents, claude, memory, input: join(dot, "in"), output: join(dot, "out"), pane: join(dot, "pane") };
 }
+
+export function readColliePane(path: string): string | null {
+  try { const pane = readFileSync(path, "utf8").trim(); return pane || null; } catch { return null; }
+}
+
+export function writeColliePane(path: string, pane: string): void { writeFileSync(path, `${pane}\n`, { mode: 0o600 }); }

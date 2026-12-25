@@ -4,7 +4,6 @@ import type { Answer, Message, Question, Status } from "../protocol/v1.ts";
 import type { Json } from "../agents/jsonl.ts";
 import type { Result } from "./receipts.ts";
 import type { Runtime } from "./runtime.ts";
-import { panesIn } from "../protocol/shape.ts";
 
 /** The files and pane used by a Collie channel. The caller creates the folder before binding it. */
 export interface ChannelBinding {
@@ -47,7 +46,7 @@ export class Channel {
 
   /** The shell command. `<>` keeps the FIFO open while no request is being written. */
   static start = (folder: string, resume?: string, at = (file: string): string => `'${join(folder, file).replaceAll("'", "'\\''")}'`): string =>
-    `if [ -p ${at("in")} ]; then :; else mkfifo ${at("in")}; fi; claude -p --input-format stream-json --output-format stream-json --include-partial-messages --verbose --permission-prompt-tool stdio --permission-mode auto ${resume ? `--resume ${resume} ` : ""}<> ${at("in")} >> ${at("out")}`;
+    `mkfifo ${at("in")} 2>/dev/null || :; claude -p --input-format stream-json --output-format stream-json --include-partial-messages --verbose --permission-prompt-tool stdio --permission-mode default ${resume ? `--resume ${resume} ` : ""}<> ${at("in")} >> ${at("out")}`;
 
   /** Close the file watcher and output descriptor when the Ovis instance ends. */
   close(): void {
@@ -64,8 +63,7 @@ export class Channel {
       read: async () => {
         this.#hear();
         const all = await runtime.read();
-        const hidden = new Set(all.panes.filter((pane) => pane.id === this.pane).map((pane) => pane.id));
-        return { ...all, workspaces: all.workspaces.filter((workspace) => !workspace.panes.some((id: string) => hidden.has(id))), tabs: all.tabs.filter(({ shape }) => !panesIn(shape).some((id: string) => hidden.has(id))), panes: all.panes.filter((pane) => !hidden.has(pane.id)) };
+        return { ...all, panes: all.panes.map((pane) => pane.id === this.pane ? { ...pane, status: this.status } : pane) };
       },
       state: async (pane) => {
         const state = await runtime.state(pane);
@@ -195,6 +193,7 @@ export class Channel {
       this.news(this.#said += delta["text"]);
       this.status = "working";
     } else if (line["type"] === "control_request") {
+      if (this.question) return;
       this.#asked = line;
       this.#answers = {};
       this.#ask();

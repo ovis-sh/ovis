@@ -42,6 +42,8 @@ describe("Collie Claude channel", () => {
     try {
       const command = Channel.start(root, "session-1");
       expect(command).toContain("claude -p --input-format stream-json --output-format stream-json");
+      expect(command).toContain("--permission-mode default");
+      expect(command).not.toContain("--permission-mode auto");
       expect(command).toContain("--resume session-1");
       expect(command).toContain(`${root}/in`);
       expect(command).toContain(`${root}/out`);

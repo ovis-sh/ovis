@@ -130,13 +130,6 @@ export class Chats {
 
   #watch(pane: string): void { this.#watched = [pane, ...this.#watched.filter((other) => other !== pane)].slice(0, WATCHED); }
 
-  /** Records of conversations whose panes are currently watched by the list. */
-  open(): string[] {
-    return this.#watched.flatMap((pane) => {
-      const record = this.#known.get(pane)?.record;
-      return record ? [record] : [];
-    });
-  }
 
   /** What a helper of the pane's agent says, that it started as this task; null where the agent has none of it. */
   async helper(pane: string, id: string, from: From): Promise<Chat | null> {

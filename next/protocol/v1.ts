@@ -47,7 +47,7 @@ export const Message = z.object({ request, conversation: z.optional(z.nullable(i
 export type Message = z.infer<typeof Message>;
 
 /** POST /v1/collie. Wakes the persisted Collie with a first message, or puts it away. */
-export const CollieCall = z.object({ request, act: z.enum(["wake", "away"]), text: z.optional(z.string()) });
+export const CollieCall = z.object({ request, act: z.literal("wake"), text: z.optional(z.string()) });
 export type CollieCall = z.infer<typeof CollieCall>;
 
 /** So large a file may be that somebody sends along. */
