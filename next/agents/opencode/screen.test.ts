@@ -90,9 +90,7 @@ it("tells own words of several lines from an answer also where the first one has
   const label = rows[at]!.replace(/Postgres \(Recommended\)(\S+?)( +)/, (_, codes, blanks) => { const long = "Postgres, " + "as it is ".repeat(10).trim(); return long + codes + blanks.slice(long.length - 22); });
   const more = rows[at + 1]!.replace("128;128;128", "238;238;238").replace(/The one the .* runs\./, (words) => "everywhere on the machine that has it".padEnd(words.length));
   expect(question(rows.toSpliced(at, 1, label, more).join("\n"))).toMatchObject({ options: [{ label: expect.stringMatching(/machine that has it$/) }, { label: "SQLite" }], given: { options: [], text: "the bills and the letters" } });
-  // its number would open the line only
-  const bare = rows.toSpliced(at + 1, 1).join("\n");
-  expect([press(bare, option("2")), press(bare, option("3"))]).toMatchObject([{ key: "2" }, null]);
+  expect(question(rows.toSpliced(at + 1, 1).join("\n"))).toBeNull();
 });
 
 it("hands in no reason that somebody has only begun in the terminal", () => {

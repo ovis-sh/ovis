@@ -84,7 +84,9 @@ function form(box: readonly Cell[][], parts: string[][]): Dialog | null {
   const starts = box.flatMap((row, at) => /^ {0,2}\d+\. /.test(words(row)) ? [at] : []).slice(-rows.length), last = starts.at(-1)!, ink = (row: readonly Cell[]): string | undefined => row.find(({ char }) => char !== " ")?.color;
   if (starts.length < rows.length) return null;
   const others = details.slice(0, -1), told = others.length > 0 && !others.includes(null) && ink(box[starts[1]! - 1]!), plain = box.slice(last + 1, last + rows.at(-1)!.length).every((row) => ink(row) !== told);
-  const empty = rows.at(-1)!.join() === OWN, kept = several && !empty && !writing, before = kept && Boolean(told) && plain;
+  const empty = rows.at(-1)!.join() === OWN, kept = several && !empty && !writing, before = kept && plain;
+  // without that they may be one more answer, and a number one more letter of them
+  if (kept && !told) return null;
   const write = empty || writing || before, line = box[last]!.filter(({ char }) => char !== " ");
   const typed = write ? rows.pop()! : [], had = before ? { words: bare(joined(typed), rows.length), taken: taken.pop()! } : null;
   // the pointer colours the whole of its line
@@ -93,7 +95,7 @@ function form(box: readonly Cell[][], parts: string[][]): Dialog | null {
   return {
     asked: { text, about: null, many, write, prose: true, ...back, ...several && (given.options.length > 0 || given.text !== null) ? { given } : {}, options: options(labels.slice(0, rows.length), details) },
     ticks: taken.slice(0, rows.length), own: !writing ? null : empty ? [] : typed, had, lines: write && !empty && details.at(-1) !== null,
-    page: [...pages, text].join("\n"), keys: rows.map((_, at) => under ? "up" : at < 9 && !(kept && !told && at === rows.length - 1) ? String(at + 1) : null),
+    page: [...pages, text].join("\n"), keys: rows.map((_, at) => under ? "up" : at < 9 ? String(at + 1) : null),
   };
 }
 
