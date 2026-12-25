@@ -134,15 +134,19 @@ export class Talk {
         access?.throwIfAborted();
         const still = "last" in press ? this.questions.hand(id) : null;
         last = { press, at: Date.now() };
+        if ("text" in press) this.questions.written.add(pane);
+        // from here on its like is another question, asked anew
+        else if (still) this.questions.written.delete(pane);
         await this.runtime.type(pane, "text" in press ? { text: press.text } : { key: press.key });
         if (!still) continue;
-        // it is gone, or its like is asked anew. One that only is not drawn over yet stands there while the agent works
-        const { seen } = await this.#see(pane, (now) => !now?.question || !alike(now.question, question) || (now.question.id !== still && now.state.status === "blocked"));
+        // it is gone, or its like is asked anew: without our words. One that only is not drawn over yet stands there while the agent works
+        const written = (now: Look): boolean => Boolean(text) && "last" in (now.agent?.press?.(now.screen, { options, text }) ?? {});
+        const { seen } = await this.#see(pane, (now) => !now?.question || !alike(now.question, question) || (now.question.id !== still && now.state.status === "blocked" && !written(now)));
         return { result: seen ? "delivered" : "unclear" };
       }
     } catch {
       return last ? { result: "unclear" } : { result: "refused", why: "failed" };
-    }
+    } finally { this.questions.written.delete(pane); }
     return last ? { result: "unclear" } : { result: "refused", why: "failed" };
   }
 
