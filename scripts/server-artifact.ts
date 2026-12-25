@@ -25,6 +25,9 @@ export async function buildTunnel(platform: ServerPlatform, dir: string): Promis
   return [`${program}.gz`];
 }
 
+/** Whether a built server has that program in it: where Bun keeps a file that a server carries. */
+export const carriesTunnel = (binary: string): boolean => readFileSync(binary).includes("/$bunfs/root/ovis-tunnel-");
+
 /**
  * `bun build --compile` of apps/cli/main.ts for `platform` into `outfile`: minified JavaScript and Bun bytecode, no
  * source maps. The source is not published with it, but anyone who unpacks the file can read that code.
