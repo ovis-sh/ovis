@@ -2424,13 +2424,13 @@ export const WAYS: Ways = {
   "what a tool saw stands below its folded line, requests that were tried again are one line, and a chart of Codex is a card": { async walk({ page, pc, open }) {
     const dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
     pc.files.set("/home/me/shop/chart.html", "<h1>Sales</h1>");
-    const failed = { type: "note", text: "API Error: 529 Overloaded", failed: true };
+    const failed = { type: "note" as const, text: "API Error: 529 Overloaded", failed: true };
     const said = talk({ type: "user", text: "look at the shop" }, { type: "tool", name: "browser_take_screenshot", summary: "home", pictures: 1 }, { type: "tool", name: "Bash", summary: "ls" }, { type: "tool", name: "browser_take_screenshot", summary: "cart", pictures: 1 },
       failed, failed, failed, { type: "text", text: 'Here it is.\n\uE200visualize\uE202{"path": "/home/me/shop/chart.html", "title": "Sales by month"}\uE201\nMore soon.' });
     for (const n of [1, 3]) pc.pictures.set(`${said[n]!.id}/0`, dot);
     await open("/next/pane/count");
     pc.another("count", said);
-    const chat = page.getByRole("log"), pictures = chat.getByRole("button", { name: "Picture", exact: true });
+    const chat = page.getByRole("log"), pictures = chat.getByRole("button", { name: /^Picture \d of 2$/ });
     await until(async () => await pictures.count() === 2);
     await until(async () => await pictures.last().locator("img").evaluate((one) => (one as unknown as { naturalWidth: number }).naturalWidth) === 1);
     // open they stand at their own steps
@@ -2545,6 +2545,33 @@ export const WAYS: Ways = {
     await see(whole);
     await page.touchscreen.tap(4, room.height / 2);
     await until(async () => await whole.count() === 0);
+  } },
+
+  "of pictures that stand together one leads to the next, and each can be copied": { async walk({ page, pc, open }) {
+    const paths = ["one", "two", "three"].map((name) => `/home/me/shop/.ovis/2a1b2c3d-${name}.svg`);
+    for (const [i, path] of paths.entries()) if (i !== 1) pc.files.set(path, `<svg xmlns="http://www.w3.org/2000/svg" width="${200 + i}" height="100"><rect width="300" height="100" fill="teal"/></svg>`);
+    pc.another("count", talk({ type: "user", text: `Which one?\n${paths.join("\n")}` }, { type: "text", text: "The first." }));
+    await open("/next/pane/count");
+    // the second one is not on the PC any more, and is passed over
+    await see(page.getByRole("log").getByText("two.svg"));
+    await page.getByRole("log").getByRole("button", { name: /one\.svg/ }).tap();
+    const large = page.getByRole("dialog"), wide = (): Promise<number> => large.getByRole("img").evaluate((image) => (image as unknown as { naturalWidth: number }).naturalWidth);
+    await see(large.getByText("1 / 2"));
+    await large.getByRole("button", { name: "Next image" }).tap();
+    await see(large.getByText("2 / 2"));
+    await until(async () => await wide() === 202);
+    await page.keyboard.press("ArrowRight");
+    await until(async () => await wide() === 200);
+    if (page.context().browser()!.browserType().name() === "chromium") {
+      await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+      await large.getByRole("button", { name: "Copy image" }).tap();
+      await see(large.getByText("Image copied."));
+      equal(await page.evaluate(`navigator.clipboard.read().then((all) => all[0].getType("image/png")).then(createImageBitmap).then(({ width }) => width)`), 200);
+    }
+    // back closes it once, however many were seen
+    await page.goBack();
+    await until(async () => await large.count() === 0);
+    ok(page.url().endsWith("/pane/count"));
   } },
 
   "on a phone the page an agent opened is in reach, and an address written as code is a link": { async walk({ page, pc, open }) {

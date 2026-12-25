@@ -77,11 +77,10 @@ function Mine({ entry, reader }: { entry: Extract<Entry, { type: "user" }>; read
 const useFoot = later(() => import("./foot.tsx")), useShots = later(() => import("./shots.tsx")), useStep = later(() => import("./step.tsx"));
 const SHOTS = "mb-2 flex min-h-36 flex-wrap gap-2", NO_FILES: readonly Attached[] = [];
 /** The pictures in what somebody said or a tool answered, and those that the agent drew. Their room is there before them. */
-function Pictures({ of: { id, pictures = 0 }, reader, look = "", bare = false }: { of: Tool | Extract<Entry, { type: "user" | "text" }>; reader: Reader; look?: string; /** Their room is there already. */ bare?: boolean }) {
-  const part = useShots(pictures > 0), late = useShots.useFailed();
-  if (pictures === 0) return null;
-  const shots = part && <part.Shots urls={Array.from({ length: pictures }, (_, n) => reader.picture(id, n))} />;
-  return bare ? shots : <div className={`${SHOTS} ${look}`} aria-busy={!part && !late}>{shots}</div>;
+function Pictures({ of, reader, look = "" }: { of: Tool | Extract<Entry, { type: "user" | "text" }> | readonly Tool[]; reader: Reader; look?: string }) {
+  const urls = [of].flat().flatMap(({ id, pictures = 0 }) => Array.from({ length: pictures }, (_, n) => reader.picture(id, n)));
+  const part = useShots(urls.length > 0), late = useShots.useFailed();
+  return urls.length > 0 && <div className={`${SHOTS} ${look}`} aria-busy={!part && !late}>{part && <part.Shots urls={urls} />}</div>;
 }
 /** When it was said, and copies of it. With a mouse its room is there before it. */
 function Foot(what: { text: string; at: number | null; own?: boolean }) {
@@ -213,7 +212,7 @@ function WorkRow({ work, live, reader }: { work: Work; live: Live; reader: Reade
       {isBare && !lone.detail ? <div className={LINE}>{line}{apart}</div>
         : <button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => setOpen(!open)}><ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} />{line}{apart}</button>}
       {open && <ul className={isBare ? "" : "mt-1 ml-2.5 border-l border-line pl-3"}>{work.entries.map((entry) => <li key={entry.id}>{entry.type === "tool" ? <ToolRow tool={entry} isNamed={lone !== undefined} shared={shared} working={live?.status === "working"} reader={reader} /> : <Thought text={entry.text} />}</li>)}</ul>}
-      {seen.length > 0 && <div className={`${SHOTS} mt-1`}>{seen.map((tool) => <Pictures key={tool.id} of={tool} reader={reader} bare />)}</div>}
+      <Pictures of={seen} reader={reader} look="mt-1" />
     </div>
   );
 }

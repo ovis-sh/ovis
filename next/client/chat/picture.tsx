@@ -1,5 +1,5 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { Download, Maximize2, Minus, Plus, Scan, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Copy, Download, Maximize2, Minus, Plus, Scan, X } from "lucide-react";
 import { type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useBack } from "../back.ts";
 import { TOOL } from "../parts.tsx";
@@ -62,16 +62,28 @@ export function Picture({ src, label, children }: { src: string; label: string |
   );
 }
 
+/** The clipboard takes a picture only as PNG, and only on a page that came by a safe way. */
+const COPIES = typeof ClipboardItem !== "undefined" && typeof navigator.clipboard?.write === "function";
+async function png(image: HTMLImageElement): Promise<Blob> {
+  const canvas = document.createElement("canvas");
+  [canvas.width, canvas.height] = [image.naturalWidth, image.naturalHeight];
+  canvas.getContext("2d")!.drawImage(image, 0, 0);
+  return await new Promise((made, failed) => { canvas.toBlob((blob) => { if (blob) made(blob); else failed(new Error("No picture came of it")); }, "image/png"); });
+}
+
 const STEP = 1.5, EDGE = 16, PAN = 80, TWICE_MS = 400;
 
 /**
  * Moved and made larger with two fingers or one, the mouse and its wheel, or the keys. It opens as a whole; with `at`, the
  * part of a drawing that was pressed, its words can be read there. `file`: where the PC has it, for whoever wants to keep it.
  */
-export function Viewer({ src, name, at, file, close }: { src: string; name: string; at?: Point; file?: string; close: (at: null) => void }) {
+export function Viewer({ src, name, at, file, nearby, close }: { src: string; name: string; at?: Point; file?: string; /** Those that stand beside it, of which this is the `n`th. */ nearby?: { n: number; all: number; go: (by: number) => void }; close: (at: null) => void }) {
   const stage = useRef<HTMLDivElement>(null), image = useRef<HTMLImageElement>(null), fingers = useRef(new Map<number, Point>());
   const [view, setView] = useState<View | null>(null), [told, setTold] = useState<string | null>(null), moved = useRef(false), [opened] = useState(Date.now);
   const keep = (): void => { setTold(files.downloading); void download!(file!).then((end) => setTold(end && files.downloaded[end])); };
+  // Safari takes it only if it is asked for in the press itself, and the picture may come after that
+  const copy = (): void => { void navigator.clipboard.write([new ClipboardItem({ "image/png": png(image.current!) })]).then(() => setTold(more.pictureCopied), () => setTold(more.pictureNotCopied)); };
+  const go = (by: number): void => { setTold(null); nearby!.go(by); };
   const fitted = useCallback((): View => {
     const { clientWidth: width, clientHeight: height } = stage.current!, { naturalWidth: w, naturalHeight: h } = image.current!, scale = Math.min((width - 2 * EDGE) / w, (height - 2 * EDGE) / h, 2);
     return { scale, x: (width - w * scale) / 2, y: (height - h * scale) / 2 };
@@ -104,12 +116,14 @@ export function Viewer({ src, name, at, file, close }: { src: string; name: stri
   const up = ({ pointerId }: PointerEvent): void => { fingers.current.delete(pointerId); };
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
+    // where all of it is seen there is nowhere to move it
+    const turns = nearby && view && view.scale <= fitted().scale * 1.01;
     switch (event.key) {
       case "+": case "=": zoom(STEP, middle()); break;
       case "-": zoom(1 / STEP, middle()); break;
       case "0": setView(fitted()); break;
-      case "ArrowLeft": move(PAN, 0); break;
-      case "ArrowRight": move(-PAN, 0); break;
+      case "ArrowLeft": if (turns) go(-1); else move(PAN, 0); break;
+      case "ArrowRight": if (turns) go(1); else move(-PAN, 0); break;
       case "ArrowUp": move(0, PAN); break;
       case "ArrowDown": move(0, -PAN); break;
       default: return;
@@ -134,10 +148,18 @@ export function Viewer({ src, name, at, file, close }: { src: string; name: stri
             <span className="min-w-12 text-center font-mono text-xs text-dim">{Math.round((view?.scale ?? 1) * 100)}%</span>
             <button type="button" className={TOOL} aria-label={more.larger} onClick={() => zoom(STEP, middle())}><Plus size={16} /></button>
             <button type="button" className={TOOL} aria-label={more.fit} title={more.fit} onClick={() => setView(fitted())}><Scan size={16} /></button>
+            {COPIES && <button type="button" className={TOOL} aria-label={more.copyPicture} title={more.copyPicture} onClick={copy}><Copy size={16} /></button>}
             {file && (download ? <button type="button" className={TOOL} aria-label={files.download} title={files.download} onClick={keep}><Download size={16} /></button> : <a className={TOOL} aria-label={files.download} title={files.download} href={file} download={/\.\w+$/.test(name) ? name.replace(/^.*?: /, "") : ""}><Download size={16} /></a>)}
             <Dialog.Close className={TOOL} aria-label={t.close}><X size={16} /></Dialog.Close>
           </div>
-          <p role="status" className="absolute inset-x-0 bottom-[calc(.75rem+env(safe-area-inset-bottom,0px))] mx-auto w-max max-w-[90%] rounded-lg border border-hair-strong bg-pop px-3 py-1.5 text-center text-sm shadow-menu empty:hidden">{told}</p>
+          <div className="pointer-events-none absolute inset-x-0 bottom-[calc(.75rem+env(safe-area-inset-bottom,0px))] flex flex-col items-center gap-2">
+            <p role="status" className="max-w-[90%] rounded-lg border border-hair-strong bg-pop px-3 py-1.5 text-center text-sm shadow-menu empty:hidden">{told}</p>
+            {nearby && <div className="pointer-events-auto flex items-center rounded-lg border border-hair-strong bg-pop p-1 shadow-menu">
+              <button type="button" className={TOOL} aria-label={more.previousPicture} title={more.previousPicture} onClick={() => go(-1)}><ChevronLeft size={16} /></button>
+              <span className="min-w-12 text-center font-mono text-xs text-dim">{nearby.n} / {nearby.all}</span>
+              <button type="button" className={TOOL} aria-label={more.nextPicture} title={more.nextPicture} onClick={() => go(1)}><ChevronRight size={16} /></button>
+            </div>}
+          </div>
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
