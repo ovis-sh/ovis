@@ -12,6 +12,7 @@ import { copyTold } from "../copy.ts";
 import { useLeft } from "../drafts.ts";
 import { go } from "../go.ts";
 import { Held } from "../held.tsx";
+import { inFront, isHere, onUse } from "../here.ts";
 import { press, useKey, written } from "../keys.ts";
 import { type Later, later } from "../later.ts";
 import type { ScreenProps } from "../main.tsx";
@@ -74,12 +75,26 @@ export function PaneScreen(props: ScreenProps) {
   const gone = useSyncExternalStore(drafts.subscribe, () => drafts.left(address)), left = useLeft(gone);
   const [offered, offer] = useState<readonly Choice[]>([]);
 
-  const done = pane?.status === "done";
+  // read is what somebody comes to, or touches the page at: one that merely stands open says nothing of a person, and the alert is still to come
+  const came = useRef<string>(undefined), done = pane?.status === "done", live = pc?.connection === "live";
   useEffect(() => {
-    const look = (): void => { if (done && !covered && !document.hidden) read.add(`${address}|${pane.id}`, pane); };
+    const place = pane && `${address}|${pane.id}`;
+    const add = (): void => { if (place && done && !covered) read.add(place, pane); };
+    const look = (): void => {
+      const front = !covered && inFront() ? place : undefined;
+      if (front && front !== came.current && isHere()) add();
+      // what its PC says first is what somebody came to
+      if (!front || live) came.current = front;
+    };
     look();
+    const leave = onUse(add);
     document.addEventListener("visibilitychange", look);
-    return () => document.removeEventListener("visibilitychange", look);
+    for (const kind of ["focus", "blur"]) window.addEventListener(kind, look);
+    return () => {
+      leave();
+      document.removeEventListener("visibilitychange", look);
+      for (const kind of ["focus", "blur"]) window.removeEventListener(kind, look);
+    };
   });
 
   const last = !pane && isOn(pc ?? ownOf(pcs)) ? lastLooked(pcs) : undefined;

@@ -3659,20 +3659,51 @@ export const WAYS: Ways = {
     pc.cut();
     await open("/next/pane/export");
     await see(page.getByText("내보내기 버튼"));
+    await page.keyboard.press("Shift");
     await Bun.sleep(500);
     pc.off = false;
     await until(() => status() === "idle");
     // a word that was lost is said again, though nothing else happens there
     pc.loseNext = 1;
     pc.change("export", { status: "done", since: Date.now() });
-    await until(() => status() === "idle");
+    await until(async () => { await page.keyboard.press("Shift"); return status() === "idle"; });
     equal(pc.loseNext, 0);
     // one that never arrives is not said with every word of the PC
     pc.loseNext = Infinity;
     pc.looked = 0;
     pc.change("export", { status: "done", since: Date.now() });
+    await until(async () => { await page.keyboard.press("Shift"); return pc.looked === 1; });
     for (let i = 0; i < 20; i++) { await Bun.sleep(100); pc.change("retry", { said: `Step ${i}` }); }
     equal(pc.looked, 1);
+  } },
+
+  "what finishes in a pane that merely stands open is read only once somebody is there": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    const status = (): string => (pc.entities.get("pane:export") as { status: string }).status, row = rowOf(page.locator(".agents"), "내보내기 버튼");
+    // a page that loads by itself, as after an update, is nobody
+    await open("/next/pane/export");
+    await see(row.getByRole("img", { name: "Done" }));
+    await Bun.sleep(1_000);
+    equal(pc.looked, 0);
+    await page.mouse.move(600, 300);
+    await page.mouse.move(610, 310);
+    await until(() => status() === "idle");
+    // who was there a moment ago may have gone: only what they do after it finished says that they saw it
+    pc.change("export", { status: "working", since: Date.now() });
+    await gone(row.getByRole("img", { name: "Done" }));
+    pc.change("export", { status: "done", since: Date.now() });
+    await see(row.getByRole("img", { name: "Done" }));
+    await Bun.sleep(1_000);
+    equal(status(), "done");
+    await page.keyboard.press("Shift");
+    await until(() => status() === "idle");
+    await gone(row.getByRole("img", { name: "Done" }));
+    // and who comes to one that has finished sees it at once
+    await rowOf(page.locator(".agents"), "결제 중복 막기").click();
+    pc.change("export", { status: "done", since: Date.now() });
+    await see(row.getByRole("img", { name: "Done" }));
+    equal(status(), "done");
+    await row.click();
+    await until(() => status() === "idle");
   } },
 
   "a light page is light from its first picture on": { async walk({ page, open }) {
