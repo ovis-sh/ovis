@@ -22,6 +22,8 @@ interface Kept { conversation: string; entry: string; text: string; at: number; 
  */
 export class Later {
   #kept = new Map<string, Kept>();
+  /** Those that are being said. Until that is done the chats go on telling of them: else somebody might say the same meanwhile. */
+  #saying = new Map<string, Kept>();
   /** How many looks it was due at. */
   #looks = new WeakMap<Kept, number>();
   #timer: Timer | undefined;
@@ -73,7 +75,7 @@ export class Later {
 
   /** The chats say of which it is so, and the clock is looked at while there is one. */
   #tell(): void {
-    this.chats.later = this.#kept;
+    this.chats.later = new Map([...this.#saying, ...this.#kept]);
     clearInterval(this.#timer);
     if (this.#kept.size > 0 && !this.#stopped) this.#timer = setInterval(() => void this.look(), LOOK_MS);
   }
@@ -90,12 +92,15 @@ export class Later {
     this.#looks.set(kept, looks);
     // the next Ovis says it
     if (this.#stopped || (limit === undefined && looks <= LOOKS)) return;
-    this.#put(pane, null);
-    // one that it met since then may last longer. A question, or words in its line, keep this from being typed as they do with every message
-    if (limit?.conversation !== conversation || limit.itself || (limit.opens ?? Infinity) >= at || !this.may(owner)) return;
-    const done = await this.talk.goOn(pane, { request: crypto.randomUUID(), conversation, text, files: [] });
-    // nothing was typed, as the runtime gave no answer
-    if (done.result === "refused" && done.why === "failed" && looks <= LOOKS) this.#put(pane, kept);
+    this.#saying.set(pane, kept);
+    try {
+      this.#put(pane, null);
+      // one that it met since then may last longer. A question, or words in its line, keep this from being typed as they do with every message
+      if (limit?.conversation !== conversation || limit.itself || (limit.opens ?? Infinity) >= at || !this.may(owner)) return;
+      const done = await this.talk.goOn(pane, { request: crypto.randomUUID(), conversation, text, files: [] });
+      // nothing was typed, as the runtime gave no answer
+      if (done.result === "refused" && done.why === "failed" && looks <= LOOKS) this.#put(pane, kept);
+    } finally { this.#saying.delete(pane); this.#tell(); }
   }
 
   stop(): void { this.#stopped = true; clearInterval(this.#timer); }

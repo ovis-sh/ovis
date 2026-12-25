@@ -858,6 +858,154 @@ export const WAYS: Ways = {
     equal(await news.count(), 0);
   } },
 
+  "a usage limit is told in plain words with the time it opens, and an agent goes on after it once, where somebody asked for that": { async walk({ page, pc, open }) {
+    const { card, button, says, reached } = limitOf(page, pc);
+    reached(Date.now() + 170_000);
+    await open();
+    // a question that waits comes first
+    await says(/^Resets at .+ · in 3m$/, "Go on when it resets", "Another model");
+    equal(await button("Go on when it resets").getAttribute("aria-disabled"), "true");
+    equal(await page.getByText("Request failed").count(), 0);
+    pc.gone("question:q1");
+    // the only thing that the other button does is to open the choice there is
+    await until(async () => await button("Another model").getAttribute("aria-disabled") === "false");
+    await Bun.sleep(700);
+    await button("Another model").tap();
+    await see(page.getByRole("radio", { name: /Sonnet 5.6/ }));
+    await page.keyboard.press("Escape");
+    await gone(page.getByRole("radio", { name: /Sonnet 5.6/ }));
+    deepEqual(pc.typed, []);
+    await button("Go on when it resets").tap();
+    await says(/^Goes on at .+, once it has reset$/, "Cancel");
+    // the PC keeps it, and one press takes it back
+    await page.reload();
+    await says(/^Goes on at .+, once it has reset$/, "Cancel");
+    await Bun.sleep(700);
+    await button("Cancel").tap();
+    await says(/^Resets at .+ · in 3m$/, "Go on when it resets", "Another model");
+    // its program says that it goes on by itself, and can be kept from it
+    pc.later.set("pay", null);
+    pc.change("pay", { chat: "itself" });
+    await says(/^Goes on by itself once it resets at /, "Don't go on by itself", "Another model");
+    await Bun.sleep(700);
+    await button("Don't go on by itself").tap();
+    await says(/^Resets at .+ · in 3m$/, "Go on when it resets", "Another model");
+    deepEqual(pc.typed, ["pay is told later: continue", "pay is not told", "pay is not told"]);
+    // a week's limit has its day too; where nothing tells the time there is only what the program says
+    reached(Date.now() + 100 * 3_600_000);
+    await says(/^Resets \w{3}, \w{3} \d+, .+ · in 4d 4h$/, "Go on when it resets", "Another model");
+    reached(null);
+    await says(/^You've hit your 5-hour limit$/);
+    // it is over, and nobody asked for anything
+    reached(Date.now() - 60_000);
+    await says(/^Reset at /, "Go on");
+    pc.onMessage = (pane, { text }) => pc.say(pane, { type: "user", id: "on", at: Date.now(), text, files: [] }, { type: "text", id: "more", at: Date.now(), text: "I go on with the login.", ends: true });
+    await Bun.sleep(700);
+    await button("Go on").tap();
+    await see(page.getByText("I go on with the login."));
+    // what is past is a line
+    await gone(card);
+    await see(page.getByText(/^Usage limit reached/));
+    deepEqual(pc.typed.slice(3), ["pay gets continue"]);
+  } },
+
+  "of the card of a usage limit no press is taken for another one, and what did not come of one is told until it is known": { async walk({ page, pc, open }) {
+    const { card, button, says, reached } = limitOf(page, pc), alert = card.getByRole("alert"), click = (name: string): Promise<void> => button(name).evaluate((element) => { (element as unknown as { click(): void }).click(); });
+    pc.gone("question:q1");
+    reached(Date.now() + 170_000);
+    await open();
+    await says(/^Resets at /, "Go on when it resets", "Another model");
+    // while the agent works, whatever its chat says
+    pc.change("pay", { status: "working", since: Date.now() });
+    await until(async () => await button("Another model").getAttribute("aria-disabled") === "true");
+    await Bun.sleep(700);
+    for (const name of ["Go on when it resets", "Another model"]) await click(name);
+    equal(await page.getByRole("radio").count(), 0);
+    // nor does a command wait for anything
+    pc.change("pay", { status: "idle" });
+    await write(page, "/status");
+    await until(async () => pc.typed.length === 1 && await button("Another model").getAttribute("aria-disabled") === "false");
+    // a finger that taps again as the other button comes
+    await page.evaluate(`{ const all = document.querySelector("[role=log]"), look = new MutationObserver(() => { const it = [...all.querySelectorAll("button")].find((one) => one.textContent === "Cancel"); if (it) { look.disconnect(); it.click(); } }); look.observe(all, { subtree: true, childList: true, characterData: true }); }`);
+    await button("Go on when it resets").tap();
+    await until(async () => await button("Cancel").getAttribute("aria-disabled").catch(() => null) === "false");
+    // a held key presses it once
+    await button("Cancel").focus();
+    for (let i = 0; i < 12; i++) { await page.keyboard.down("Enter"); await Bun.sleep(150); }
+    await page.keyboard.up("Enter");
+    await says(/^Resets at /, "Go on when it resets", "Another model");
+    deepEqual(pc.typed.slice(1), ["pay is told later: continue", "pay is not told"]);
+    // what did not come of it is told, until it is so; and while the PC takes long, a second tap is none
+    await Bun.sleep(700);
+    pc.next = (request) => ({ request, result: "refused", why: "failed" });
+    pc.delayMs = 500;
+    await button("Go on when it resets").tap();
+    await click("Go on when it resets");
+    await see(alert.getByText("Not done. Try again."));
+    pc.delayMs = 0;
+    // so it is with one that never came there, once that is known
+    await until(async () => await button("Go on when it resets").getAttribute("aria-disabled") === "false");
+    pc.off = true;
+    await button("Go on when it resets").tap();
+    await see(alert.getByText("No connection"));
+    pc.off = false;
+    pc.change("pay", { chat: "read" });
+    await see(alert.getByText("Not done. Try again."));
+    pc.later.set("pay", Date.now() + 290_000);
+    pc.change("pay", { chat: "kept" });
+    await says(/^Goes on at /, "Cancel");
+    equal(await alert.count(), 0);
+    // of a chat that nobody can read now nothing is said that may be past, and nothing can be pressed
+    reached(Date.now() - 20_000);
+    await says(/^Goes on at /, "Cancel");
+    pc.off = true;
+    pc.cut();
+    await until(async () => await button("Cancel").getAttribute("aria-disabled") === "true");
+    await says(/^Goes on at /, "Cancel");
+    pc.off = false;
+    await until(async () => await button("Cancel").getAttribute("aria-disabled") === "false");
+    pc.later.set("pay", Date.now() - 20_000);
+    pc.change("pay", { chat: "due" });
+    await Bun.sleep(300);
+    await says(/^Goes on at /, "Cancel");
+    pc.off = true;
+    pc.cut();
+    await says(/^Reset at /, "Go on");
+    await Bun.sleep(700);
+    await click("Go on");
+    pc.off = false;
+    await says(/^Goes on at /, "Cancel");
+    // it went on somewhere else, and this page has not read that yet
+    reached(Date.now() - 20_000);
+    pc.later.delete("pay");
+    pc.change("pay", { chat: "reset" });
+    await says(/^Reset at /, "Go on");
+    await until(async () => await button("Go on").getAttribute("aria-disabled") === "false");
+    pc.chats.get("pay")!.push({ type: "user", id: "there", at: Date.now(), text: "Go on with the logout", files: [] });
+    await button("Go on").tap();
+    await see(page.getByText("Go on with the logout"));
+    await gone(card);
+    await Bun.sleep(300);
+    equal(pc.typed.length, 3);
+  } },
+
+  "a device that may only watch sees how a usage limit stands, and no button": { async walk({ page, pc, open }) {
+    pc.watch = true;
+    pc.gone("question:q1");
+    const { card, reached } = limitOf(page, pc);
+    reached(Date.now() + 170_000);
+    pc.later.set("pay", Date.now() + 290_000);
+    // where this part of the page does not come, there is what was there before it
+    pc.lacks = /\/limit-/;
+    await open();
+    await see(page.getByText("Request failed"));
+    await see(page.getByText("You've hit your 5-hour limit"));
+    pc.lacks = null;
+    await page.reload();
+    await see(card.getByText(/^Goes on at .+, once it has reset$/));
+    equal(await card.getByRole("button").count(), 0);
+  } },
+
   "a draft stays with its pane": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();
@@ -2636,8 +2784,68 @@ export const WAYS: Ways = {
     pc.say("pay", { type: "tool", id: "step", at: Date.now(), name: "Bash", summary: "cat log", ok: null, detail: true });
     const frames = (): Promise<string[]> => page.evaluate("frames");
     await until(async () => (await frames()).at(-1)!.endsWith("cat log"));
-    // WebKit draws a row that has just come only in the frame after
-    deepEqual([...new Set(await frames())].filter(Boolean), ["Working…", "Working… Running cat log"]);
+    // from its first word on never nothing, not for one frame
+    const all = await frames();
+    deepEqual([...new Set(all.slice(all.indexOf("Working…")))], ["Working…", "Working… Running cat log"]);
+  } },
+
+  "what comes into a chat is drawn at once, and the line that says that the agent works stays in its place": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", since: Date.now() });
+    pc.chats.set("pay", talk({ type: "user", text: "Go on" }));
+    await open();
+    const works = page.getByRole("log").getByText("Working…");
+    await see(works);
+    // after each frame: how many rows on the screen are left out, and where it says that the agent works
+    await page.evaluate(`{ const log = document.querySelector("[role=log]"), drawn = new MessageChannel(), look = () => requestAnimationFrame(() => drawn.port2.postMessage(0)); window.frames = [];
+      drawn.port1.onmessage = () => { const edge = log.getBoundingClientRect(), line = [...log.querySelectorAll("b")].find((b) => b.textContent === "Working…");
+        frames.push({ out: [...log.querySelectorAll(".row")].filter((row) => { const { top, bottom } = row.getBoundingClientRect(); return bottom > edge.top && top < edge.bottom && row.firstElementChild?.checkVisibility({ contentVisibilityAuto: true }) === false; }).length, at: line && Math.round(line.getBoundingClientRect().left) });
+        look(); };
+      look(); }`);
+    const down = (): Promise<number> => works.evaluate((line) => Math.round(line.getBoundingClientRect().top)), first = await down();
+    for (let i = 0; i < 12; i++) {
+      pc.say("pay", i % 2 ? { type: "text", id: `said${i}`, at: Date.now(), text: `Step ${i} is done.` } : { type: "tool", id: `step${i}`, name: "Bash", summary: `make step${i}`, ok: null, detail: true, at: Date.now() });
+      await page.getByText(i % 2 ? `Step ${i} is done.` : `make step${i}`).waitFor({ state: "attached" });
+      await Bun.sleep(80);
+      // the first step takes the line over where it stands, under the name of the agent
+      if (i === 0) equal(await down(), first);
+    }
+    const frames = await page.evaluate<{ out: number; at?: number }[]>("frames");
+    deepEqual({ out: frames.filter(({ out }) => out > 0).length, gone: frames.filter(({ at }) => at === undefined).length, places: new Set(frames.map(({ at }) => at)).size }, { out: 0, gone: 0, places: 1 });
+  } },
+
+  "what is marked stays so while much comes in, and what comes far below somebody who reads further up is not drawn for them": { size: { width: 1100, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", since: Date.now() });
+    pc.chats.set("pay", talk({ type: "user", text: "Go on" }));
+    await open();
+    await see(page.getByRole("log").getByText("Working…"));
+    let come = 0;
+    const row = (n: number): Locator => page.locator(`[data-id="n${n}"]`), say = async (many: number): Promise<void> => {
+      for (let i = 0; i < many; i++) { come++; pc.say("pay", { type: "text", id: `n${come}`, at: Date.now(), text: `Row ${come}. ${"More of its words. ".repeat(1 + come % 9)}` }); await row(come).waitFor({ state: "attached" }); await Bun.sleep(20); }
+    };
+    // of the rows that came so far those the browser looks after again are the older ones, and none is lost to whoever goes up
+    await say(45);
+    const isDrawn = (n: number): Promise<boolean> => row(n).evaluate((one) => one.firstElementChild!.checkVisibility({ contentVisibilityAuto: true }));
+    deepEqual([await isDrawn(1), await isDrawn(45)], [false, true]);
+    const scroll = async (by: number, until: () => Promise<boolean>): Promise<void> => { for (let i = 0; i < 100 && !await until(); i++) { await page.getByRole("log").evaluate((log, by) => log.scrollBy(0, by), by); await Bun.sleep(30); } };
+    const isAbove = async (n: number, y: number): Promise<boolean> => (await row(n).boundingBox())!.y > y;
+    await scroll(-200, () => isAbove(10, 80));
+    const top = (await row(12).boundingBox())!.y;
+    await say(4);
+    deepEqual([await isDrawn(46), await isDrawn(49), Math.abs((await row(12).boundingBox())!.y - top) < 0.05], [false, false, true]);
+    // marked with the mouse, off the screen again, and then more than a few screens of it come in
+    const at = async (n: number): Promise<{ x: number; y: number }> => { const { x, y } = (await row(n).locator(".says p").boundingBox())!; return { x: x + 3, y: y + 10 }; }, from = await at(11), to = await at(15);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x + 90, to.y, { steps: 10 });
+    await page.mouse.up();
+    const rows = (): Promise<string> => page.evaluate("(getSelection().toString().match(/Row \\d+/g) ?? []).join()"), marked = "Row 11,Row 12,Row 13,Row 14,Row 15";
+    equal(await rows(), marked);
+    // whoever goes on to the end by the button follows it, with the words still marked
+    await page.getByRole("button", { name: "New below" }).click();
+    await say(50);
+    deepEqual([await rows(), await page.getByRole("log").evaluate((log) => log.scrollTop) > -1], [marked, true]);
   } },
 
   "an address in code can be pressed, also across its colours, and the code is copied as it is": { async walk({ page, pc, open }) {
@@ -6371,6 +6579,13 @@ function asks(pc: ScriptedPc, pane: string, more: Partial<Question> = {}): void 
 /** What an agent asks in words of its own; `push` is what it wants to be allowed. */
 const inWords = (more: Partial<Question> = {}): Question => ({ ...push(), text: "Which parts?", about: null, prose: true, options: ["Cart", "Search", "Checkout"].map((label, at) => ({ id: String(at + 1), label, detail: null })), ...more });
 const card = (page: Page): Locator => page.getByRole("region", { name: "Question" });
+/** The card of a limit, with which the chat of "pay" ends once it is `reached`: its last turn had changed a file. */
+function limitOf(page: Page, pc: ScriptedPc) {
+  const card = page.getByRole("region", { name: "Usage limit reached" }), button = (name: string): Locator => card.getByRole("button", { name, exact: true });
+  const says = async (words: RegExp, ...buttons: string[]): Promise<void> => { await see(card.getByText(words)); await until(async () => JSON.stringify(await card.getByRole("button").allTextContents()) === JSON.stringify(buttons)); };
+  const reached = (opens: number | null): void => { pc.another("pay", talk({ type: "user", text: "Mend the login" }, { type: "note", id: "limit", text: "You've hit your 5-hour limit", failed: true, limit: { opens } }, { type: "files", changed: ["src/login.ts"] })); };
+  return { card, button, says, reached };
+}
 const option = (page: Page, nth: number): Locator => card(page).locator(".option").nth(nth - 1);
 export const box = (page: Page): Locator => page.locator(".composer textarea");
 /** As if somebody had turned on in today's settings what stands over the message box. */
