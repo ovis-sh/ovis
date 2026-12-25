@@ -794,6 +794,10 @@ export const TERMINAL_WAYS: Ways = {
     await drop("make clean\nmake");
     await until(async () => /make clean\s+make/.test(await page.getByRole("textbox", { name: "Input line" }).inputValue()));
     equal(terminal.typed, `${typed}\x1b[200~ls\x1b[201~`);
+    // over a question for a password nobody sees what it would answer
+    terminal.print("\r\n[sudo] password for one: ");
+    await until(async () => { await drop("hunter2\nmake"); return await page.getByText("Not typed: the terminal asks for a password").count() > 0; });
+    equal(terminal.typed, `${typed}\x1b[200~ls\x1b[201~`);
   } },
 
   "the line of a terminal is left as it was typed: a phone's keyboard mends no flag and no path in it": { async walk({ page, pc, open }) {

@@ -288,6 +288,8 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
   put.current = (text, there, dropped) => {
     if (!box || over) return;
     if (there !== to) box.note(shown.question === null ? t.notPut : t.asksSecret);
+    // no hand let go of it over a question knowing that it would be the answer
+    else if (dropped && hidden === null && (shown.question !== null || box.view.asks())) box.note(t.asksSecret);
     else if (hidden !== null) answer.current!.setRangeText(text, answer.current!.selectionStart!, answer.current!.selectionEnd!, "end");
     else if (open) typed.current!.put(text);
     // whoever sends it ends its last line
