@@ -2,16 +2,19 @@ import { expect, it } from "bun:test";
 import type { Entry } from "../../protocol/v1.ts";
 import type { Sent } from "../outbox.ts";
 import type { ChatView } from "./reader.ts";
-import { aboveOf, begunAt, found, hasEnded, isAbove, isMissing, kindOf, MANY, rowsOf, shown, spent } from "./rows.ts";
+import { aboveOf, begunAt, found, hasEnded, isAbove, isMissing, MANY, type Row, rowsOf, shown, spent } from "./rows.ts";
 
 const entry = (id: string, at: number, more: object): Entry => ({ id, at, files: [], name: "Bash", summary: "", ok: true, detail: true, text: id, ...more }) as unknown as Entry;
+type Time = number | null | [number | null, number];
+/** How long each stretch of work took, and with the last one the whole turn where that took much longer. */
+const times = (rows: readonly Row[]): Time[] => rows.flatMap((row): Time[] => row.kind !== "work" ? [] : row.turn === undefined ? [row.took] : [[row.took, row.turn]]);
 
 it("counts a turn that another session began from there, and not one that a task spoke into", () => {
   const all = [
-    entry("go", 1, { type: "user" }), entry("t1", 1_000, { type: "tool" }), entry("handed over", 4_000, { type: "text", update: true }), entry("task", 5_000, { type: "note", of: "task" }), entry("t2", 9_000, { type: "tool" }), entry("done", 11_000, { type: "text" }), entry("changed", 11_000, { type: "files" }),
+    entry("go", 1, { type: "user" }), entry("t1", 1_000, { type: "tool" }), entry("handed over", 14_000, { type: "text", update: true }), entry("task", 15_000, { type: "note", of: "task" }), entry("t2", 19_000, { type: "tool" }), entry("done", 21_000, { type: "text" }), entry("changed", 21_000, { type: "files" }),
     entry("session", 3_600_000, { type: "note", of: "session" }), entry("t3", 3_601_000, { type: "tool" }), entry("read", 3_605_000, { type: "text" }),
   ], rows = rowsOf(all, [], { resting: true, thinking: false });
-  expect(rows.flatMap((row) => row.kind === "work" ? [row.took] : [])).toEqual([null, 10_999, 5_000]);
+  expect(times(rows)).toEqual([13_999, [6_000, 20_999], 5_000]);
   expect(rows.flatMap((row) => row.kind === "entry" && row.begins ? [row.id] : [])).toEqual(["session"]);
   expect([begunAt(all, true), begunAt(all.slice(0, 5), true), begunAt(all.slice(1, 5), false), begunAt(all.slice(3), false)]).toEqual([{ at: 3_600_000 }, { at: 1 }, null, { at: 3_600_000 }]);
 });
@@ -22,7 +25,7 @@ it("begins a turn where an agent goes on after its answer, whatever woke it", ()
     entry("t2", 3_600_000, { type: "tool" }), entry("half", 3_610_000, { type: "text" }), entry("t3", 3_620_000, { type: "tool" }), entry("It passed.", 3_660_000, { type: "text", ends: true }),
     entry("One more.", 7_200_000, { type: "text", ends: true }),
   ], rows = rowsOf(all, [], { resting: true, thinking: false });
-  expect(rows.flatMap((row): unknown[] => row.kind === "work" ? [row.took] : row.kind === "foot" ? [row.text] : [])).toEqual([3_999, "I wait for it.", null, 60_000, "half\n\nIt passed.", "One more."]);
+  expect(rows.flatMap((row): unknown[] => row.kind === "work" ? times([row]) : row.kind === "foot" ? [row.text] : [])).toEqual([3_999, "I wait for it.", 10_000, [50_000, 60_000], "half\n\nIt passed.", "One more."]);
   expect([begunAt(all.slice(0, 8), true), begunAt(all.slice(3, 8), false), begunAt(all, true)]).toEqual([{ at: 3_600_000 }, null, { at: 7_200_000 }]);
   // by its status it set to work a little before the first that is seen of it. One that is older tells nothing
   expect([begunAt(all.slice(0, 8), true, 3_590_000), begunAt(all.slice(0, 8), true, 2_000)]).toEqual([{ at: 3_590_000 }, { at: 3_600_000 }]);
@@ -39,20 +42,20 @@ it("counts a turn from its beginning, also over what somebody said while the age
     entry("go", 1, { type: "user" }), entry("t1", 1_000, { type: "tool" }), entry("also", 60_000, { type: "user" }), entry("t2", 61_000, { type: "tool" }), entry("half", 70_000, { type: "text", update: true }), entry("and", 71_000, { type: "user" }), entry("t3", 90_000, { type: "tool" }), entry("done", 100_000, { type: "text" }),
     entry("next", 200_000, { type: "user" }), entry("t4", 201_000, { type: "tool" }), entry("first", 202_000, { type: "text" }), entry("last", 210_000, { type: "text" }), entry("changed", 211_000, { type: "files" }),
   ], [], { resting: true, thinking: false });
-  expect(rows.flatMap((row) => row.kind === "work" ? [row.took] : [])).toEqual([null, null, 99_999, 10_000]);
+  expect(times(rows)).toEqual([59_999, 10_000, [29_000, 99_999], [2_000, 10_000]]);
   expect(rows.flatMap((row) => row.kind === "foot" ? [[row.text, row.at]] : [])).toEqual([["done", 100_000], ["first\n\nlast", 210_000]]);
   // closed in the middle of its work, and taken up on the next day
-  const cut = (more: object, at: number): unknown[] => rowsOf([entry("go", 1, { type: "user" }), entry("t1", 1_000, { type: "tool", ...more }), entry("on", at, { type: "user" }), entry("t2", at + 1_000, { type: "tool" }), entry("done", at + 9_000, { type: "text" })], [], { resting: true, thinking: false }).flatMap((row) => row.kind === "work" ? [row.took] : []);
-  expect([cut({}, 86_400_000), cut({ ok: null }, 60_000), cut({}, 60_000)]).toEqual([[999, 9_000], [999, 9_000], [null, 68_999]]);
+  const cut = (more: object, at: number): unknown[] => times(rowsOf([entry("go", 1, { type: "user" }), entry("t1", 1_000, { type: "tool", ...more }), entry("on", at, { type: "user" }), entry("t2", at + 1_000, { type: "tool" }), entry("done", at + 9_000, { type: "text" })], [], { resting: true, thinking: false }));
+  expect([cut({}, 86_400_000), cut({ ok: null }, 60_000), cut({}, 60_000)]).toEqual([[null, 9_000], [null, 9_000], [59_999, [9_000, 68_999]]]);
   // with its beginning further up nobody says how long it took
   const later = rowsOf([entry("t1", 1_000, { type: "tool" }), entry("also", 60_000, { type: "user" }), entry("t2", 61_000, { type: "tool" }), entry("done", 100_000, { type: "text" })], [], { resting: true, thinking: false, begun: false });
-  expect(later.flatMap((row): unknown[] => row.kind === "work" ? [row.took] : row.kind === "foot" ? [row.text] : [])).toEqual([null, null, "done"]);
+  expect(later.flatMap((row): unknown[] => row.kind === "work" ? times([row]) : row.kind === "foot" ? [row.text] : [])).toEqual([null, 40_000, "done"]);
 });
 
 it("ends a turn with the last thing the agent did, and takes what was said to it before it did anything for one turn", () => {
   const turns = (...entries: Entry[]) => {
     const rows = rowsOf(entries, [], { resting: true, thinking: false });
-    return { took: rows.flatMap((row) => row.kind === "work" ? [row.took] : []), during: rows.flatMap((row) => row.kind === "entry" && row.during ? [row.id] : []), ids: rows.map(({ id }) => id) };
+    return { took: times(rows), during: rows.flatMap((row) => row.kind === "entry" && row.during ? [row.id] : []), ids: rows.map(({ id }) => id) };
   };
   const go = entry("go", 1, { type: "user" }), work = (id: string, at: number, more: object = {}): Entry => entry(id, at, { type: "tool", ...more }), done = (id: string, at: number): Entry => entry(id, at, { type: "text" });
   // Claude Code sums up what was done while nobody looked, minutes after the answer. Others shorten a conversation at rest
@@ -60,9 +63,42 @@ it("ends a turn with the last thing the agent did, and takes what was said to it
     .toEqual({ took: [300_000, 180_000], during: [], ids: ["go", "t1", "read", "foot:t1", "recap", "next", "t2", "mended", "foot:t2"] });
   // two that waited came to it together, and with a command of the person's own what that printed
   expect(turns(go, work("t1", 1_000), entry("also", 240_000, { type: "user" }), entry("and", 240_001, { type: "user" }), entry("! ls", 240_002, { type: "user" }), entry("a b", 240_003, { type: "note", of: "output" }), entry("report", 240_004, { type: "note", of: "task" }), work("t2", 250_000), done("done", 600_001)))
-    .toMatchObject({ took: [null, 600_000], during: ["also", "and", "! ls", "a b"] });
+    .toMatchObject({ took: [239_999, [359_997, 600_000]], during: ["also", "and", "! ls", "a b"] });
   // its program was closed in the middle of a step, after it had changed a file
-  expect(turns(go, work("t1", 1_000), entry("changed", 1_000, { type: "files" }), work("t2", 20_001, { ok: null }), entry("on", 320_000, { type: "user" }), work("t3", 321_000), done("done", 380_000))).toMatchObject({ took: [null, 20_000, 60_000], during: [] });
+  expect(turns(go, work("t1", 1_000), entry("changed", 1_000, { type: "files" }), work("t2", 20_001, { ok: null }), entry("on", 320_000, { type: "user" }), work("t3", 321_000), done("done", 380_000))).toMatchObject({ took: [null, null, 60_000], during: [] });
+  // of a call nobody knows when it was over, but where something came after it
+  expect(turns(go, work("t1", 1_000), work("t2", 20_001))).toMatchObject({ took: [null] });
+});
+
+it("does not count what a person was asked for as time that the agent worked", () => {
+  const go = entry("go", 1_000, { type: "user" }), asks = entry("ask", 5_000, { type: "tool", name: "AskUserQuestion" }), on = [entry("t2", 605_000, { type: "tool" }), entry("done", 611_000, { type: "text" })];
+  const all = [go, entry("t1", 2_000, { type: "tool" }), asks, ...on], turn = { resting: true, thinking: false };
+  expect(times(rowsOf(all, [], turn))).toEqual([10_000]);
+  expect([begunAt(all, true), begunAt(all.slice(0, 3), true)]).toEqual([{ at: 601_000 }, { at: 1_000 }]);
+  // its clock goes on from the answer, and not from the first that it does then
+  expect([begunAt(all.slice(0, 3), true, 600_000), begunAt(all, true, 600_000)]).toEqual([{ at: 596_000 }, { at: 596_000 }]);
+  // so does what waits for a yes to a plan, whatever the agent, and also where it called something else in the same moment
+  for (const name of ["ask", "clarify", "ExitPlanMode"]) expect(times(rowsOf([...all.slice(0, 2), { ...asks, name } as Entry, entry("beside", 5_000, { type: "tool" }), ...on], [], turn))).toEqual([10_000]);
+  // answered from here, where that stands between the two
+  const answer = { request: "a", made: 604_000, settled: 604_500, state: "delivered", what: { kind: "answer", question: { id: "q", asked: 5_100, prose: true } } } as unknown as Sent;
+  expect(rowsOf(all, [answer], turn).map(({ id }) => id)).toEqual(["go", "t1", "a", "t2", "done", "foot:t1"]);
+  expect(times(rowsOf(all, [answer], turn))).toEqual([4_100, 6_000]);
+  // somebody said something else instead, and with that another turn began
+  expect(times(rowsOf([go, { ...asks, ok: null } as Entry, entry("no", 605_000, { type: "user" }), ...on.map((one) => ({ ...one, at: one.at! + 5_000 }))], [], turn))).toEqual([4_000, 11_000]);
+});
+
+it("does not take the time until a call was allowed for the time that it ran", () => {
+  const yes = { request: "yes", made: 9_000, settled: 9_200, state: "delivered", what: { kind: "answer", question: { id: "q", asked: 4_000 } } } as unknown as Sent, turn = { resting: true, thinking: false };
+  const all = (...more: Entry[]): Entry[] => [entry("go", 1_000, { type: "user" }), entry("t1", 3_000, { type: "tool" }), ...more, entry("done", 620_000, { type: "text" })];
+  expect(times(rowsOf(all(), [yes], turn))).toEqual([[null, 619_000]]);
+  expect(times(rowsOf(all(entry("t2", 610_000, { type: "tool" })), [yes], turn))).toEqual([null, [10_000, 619_000]]);
+});
+
+it("says of a stretch how long it took once what follows it is there, and not from what is still being written", () => {
+  const all = [entry("go", 1_000, { type: "user" }), entry("t1", 2_000, { type: "tool" })], turn = { resting: false, thinking: false };
+  expect([all, [...all, entry("writing", Infinity, { type: "text" })], [...all, entry("half", 9_000, { type: "text" })]].map((entries) => times(rowsOf(entries, [], turn)))).toEqual([[null], [null], [8_000]]);
+  // thoughts that nobody wants to see take their time as well
+  expect(times(rowsOf([all[0]!, entry("thought", 7_000, { type: "thinking" }), entry("t1", 8_000, { type: "tool" }), entry("half", 9_000, { type: "text" })], [], turn))).toEqual([8_000]);
 });
 
 it("does not sum up a turn whose beginning is not here", () => {
@@ -223,8 +259,4 @@ it("lets a message that went wrong stay at the end, where it is seen, until some
   const other = { ...no, request: "too" }, after = [...next, say("last", 50_000)];
   expect(ids(after, [no, other, yes("next", 19_000), yes("last", 49_000)])).toEqual(["go", "t1", "done", "no", "too", "next", "answer", "last"]);
   expect(ids(after.slice(5), [no, yes("next", 19_000), yes("last", 49_000)])).toEqual(["answer", "last", "no"]);
-});
-
-it("knows by its own name what sort of work a tool does", () => {
-  expect(["mcp__shell-tools__read_file", "mcp__files__run_command", "write_stdin", "wait", "write_file", "TodoWrite"].map(kindOf)).toEqual(["read", "command", "command", "command", "edit", "other"]);
 });
