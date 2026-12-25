@@ -124,4 +124,25 @@ describe("SettingsAppearancePage terminal line height", () => {
     await page.render(createElement("div"));
     expect(loadSettings().terminalFontSize).toBe(14);
   });
+
+  it("offers the rows of the list only where these screens open, and leaves the choice as it is", async () => {
+    const offers = async (): Promise<boolean> => {
+      await page.render(createElement("div"));
+      await page.render(createElement(SettingsProvider, null, createElement(AppearancePage)));
+      // the rest of the group stays
+      page.one('[role="group"][aria-label="Agents order"]');
+      return page.container.querySelector('[role="group"][aria-label="Sidebar rows"]') !== null;
+    };
+    page.window.localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", sidebarRows: "two" }));
+    expect(await offers()).toBe(true);
+    page.window.document.head.insertAdjacentHTML("beforeend", '<meta name="ovis-new-first" content="1">');
+    expect(await offers()).toBe(false);
+    expect(loadSettings().sidebarRows).toBe("two");
+    // somebody went back to today's on this device, or reads a language that the new ones do not have yet
+    page.window.localStorage.setItem("ovis:screens", "today");
+    expect(await offers()).toBe(true);
+    page.window.localStorage.removeItem("ovis:screens");
+    page.window.localStorage.setItem("ovis:settings", JSON.stringify({ language: "ja", sidebarRows: "two" }));
+    expect(await offers()).toBe(true);
+  });
 });
