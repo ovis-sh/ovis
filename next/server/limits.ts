@@ -391,8 +391,11 @@ export class Limits {
       const resting = sources.find((source) => source.resting)?.resting;
       if (before && before.next > Date.now()) {
         const { last, limit } = before;
-        // it can be signed in to again only where it still is
-        if (last?.renew && !sources.some(({ account }) => account.renew === last.renew)) Object.assign(before, { last: { ...last, renew: undefined }, limit: limit && { ...limit, renew: undefined } });
+        // restore or clear the local sign-in target against current sources
+        const renew = before.problem === "signed_out"
+          ? (last?.renew && sources.some(({ account }) => account.renew === last.renew) ? last.renew : sources.find(({ account }) => account.renew)?.account.renew)
+          : undefined;
+        if (last && last.renew !== renew) Object.assign(before, { last: { ...last, renew }, limit: limit && { ...limit, renew } });
         if (resting && (!before.problem || before.problem === "resting")) Object.assign(before, { problem: "resting", until: resting.until });
         else if (!resting && before.problem === "resting") {
           const base = keptOf(before);

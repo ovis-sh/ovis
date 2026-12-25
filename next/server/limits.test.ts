@@ -825,3 +825,23 @@ there("preserves a later 429 cooldown across concurrent instances sharing a fold
   expect(restarted.now()[0]).toMatchObject({ problem: "slow_down" });
   expect(restarted.now()[0]!.windows.length).toBeGreaterThan(0);
 });
+
+there("restores the local sign-in target on the cached signed-out path after a restart", async () => {
+  for (const name of [".claude", ".claude.json", ".codex", ".codex-b", ".herdr", "ovis/cliproxy.json", "ovis/cliproxy-hidden.json"]) rmSync(join(home, name), { recursive: true, force: true });
+  await claude(".claude", "one", "one@example.com", "key-one", Date.now() + 48 * HOUR);
+  maker.mockImplementation((async (url: string) => { asked.push(url); return answers(url); }) as typeof fetch);
+  answers = () => Response.json(USAGE);
+  const first = new Limits(state, () => new Set());
+  await read(first);
+  later = 6 * 60_000;
+  answers = () => new Response("", { status: 401 });
+  expect(await read(first)).toEqual(["claude|one@example.com|, session 0.25, week 0.6, week Fable 0.05, signed_out"]);
+  expect(first.now()[0]!.renew).toBe("claude:one");
+  // restart while before.next > Date.now(): cached signed_out must still carry renew so the Sign in again button shows
+  asked = [];
+  later = 8 * 60_000;
+  const restarted = new Limits(state, () => new Set());
+  expect(await read(restarted)).toEqual(["claude|one@example.com|, session 0.25, week 0.6, week Fable 0.05, signed_out"]);
+  expect(asked).toEqual([]);
+  expect(restarted.now()[0]!.renew).toBe("claude:one");
+});
