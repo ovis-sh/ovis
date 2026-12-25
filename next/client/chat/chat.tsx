@@ -251,7 +251,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   const { connection } = pc, cut = known || (connection === "connecting" && status !== "working") ? null
     : pc.update === "runs" ? t.updatesOvis : connection === "lost" || connection === "off" ? t.noPc : connection === "update" || connection === "refused" ? `${pc.name} · ${t.connection[connection]}` : t.connection[connection];
   // where the row of its work stands last, that says it, and nothing moves
-  const live: Live = !status ? null : known ? { status, since: over ? pane.since : isWoken ? undefined : turn?.at ?? pane.since } : cut && stand.at(-1)?.kind === "work" ? { status: "cut", since: undefined, says: cut } : null;
+  const live: Live = !status ? null : known ? { status, since: over ? pane.since : isWoken ? undefined : turn?.at ?? pane.since, says: status === "working" && view?.compacts ? t.compactsNow : undefined } : cut && stand.at(-1)?.kind === "work" ? { status: "cut", since: undefined, says: cut } : null;
   // where the line below the rows said last that it works, its room stays when it goes: nobody's words drop while they read them
   const newestRow = stand.at(-1), isTold = live?.status === "working" && newestRow !== undefined && newestRow.kind !== "work", line = isTold ? `${key}|${newestRow.kind}` : null, [told, setTold] = useState<string | null>(null);
   if (live && told !== line) setTold(line);
@@ -288,7 +288,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
               </Box>;
             })}
             {/* where a row of work has it, which may stand here next. An agent can be done a moment before its answer is there: that finds its name and its room, until nobody waits for one any more */}
-            {isTold ? <div className="mt-3">{(isMine(newestRow) || isOutside(newestRow)) && who}<p className={`${SAYS} pr-1 pl-[calc(13px+.75rem)]`}><Working since={live.since} /></p></div>
+            {isTold ? <div className="mt-3">{(isMine(newestRow) || isOutside(newestRow)) && who}<p className={`${SAYS} pr-1 pl-[calc(13px+.75rem)]`}><Working since={live.since} says={live.says} /></p></div>
               : ((isKept && !inFoot) || (cut && view && !live)) && <div className="mt-3">{isKept && isAsked(newestRow) && <div className={rested ? "invisible" : ""}>{who}</div>}<p className={`${SAYS} px-1`} role="status">{cut}</p></div>}
           </div>
         </div>

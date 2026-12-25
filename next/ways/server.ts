@@ -169,7 +169,7 @@ export class ScriptedPc {
   #readers = new Set<{ tell(event: Event): void; end(): void }>();
   #conversation = new Map<string, number>();
   /** By pane, what its agent writes, and who hears that; by the name of its stream, what each page looks at. */
-  readonly #words = new Map<string, Pick<Writing, "conversation" | "after" | "text">>();
+  readonly #words = new Map<string, Pick<Writing, "conversation" | "after" | "text" | "compacts">>();
   readonly #hearers = new Map<string, Set<() => void>>();
   readonly #pages = new Map<string, (panes: Look["panes"]) => void>();
   /** The chats that the last page to say so had on its screen. */
@@ -213,6 +213,11 @@ export class ScriptedPc {
   /** Its agent writes this now, and the record does not have it yet; nothing where that has it. */
   writes(pane: string, text: string): void {
     this.#words.set(pane, { conversation: this.#conversationOf(pane), after: this.chats.get(pane)?.at(-1)?.id ?? null, text });
+    for (const changed of this.#hearers.get(pane) ?? []) changed();
+  }
+  /** Its agent makes the conversation shorter now, or has done so. */
+  compacts(pane: string, compacts: boolean): void {
+    this.#words.set(pane, { conversation: null, after: null, text: "", compacts });
     for (const changed of this.#hearers.get(pane) ?? []) changed();
   }
   /** It does not know any more what its agent writes, as after a while in which nobody looked. */

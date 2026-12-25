@@ -309,6 +309,8 @@ export const Writing = z.object({
   /** The chat's `conversation` it belongs to, and the newest entry there when this was told: once there is a text after that, these words are in it. No conversation: it is not known yet, or not any more, what it writes. */
   conversation: z.nullable(id), after: z.nullable(id),
   keep: z.number(), text: z.string(),
+  /** It makes its conversation shorter now, and does nothing else meanwhile. */
+  compacts: z.optional(z.boolean()),
 });
 export type Writing = z.infer<typeof Writing>;
 

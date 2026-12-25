@@ -1,6 +1,7 @@
 import { expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { Choice } from "../agent.ts";
+import { codex } from "./agent.ts";
 import { input, isBeside, isUp, leaves, press, question } from "./screen.ts";
 
 const recorded = (name: string): string => readFileSync(new URL(`recordings/0.179.0-${name}.ansi`, import.meta.url), "utf8");
@@ -8,6 +9,12 @@ const option = (id: string): Choice => ({ options: [id], text: null });
 const own = (text: string): Choice => ({ options: [], text });
 /** What the question was answered with before. */
 const was = (text: string, ...options: string[]): Choice["over"] => ({ options, text });
+
+it("knows that Codex makes its conversation shorter by its own line, and not by what an answer says of that", () => {
+  // Codex 0.179.0 at `/compact`
+  const at = (line: string): string => `• Two of four are done.\n\n${line}\n  └ Making room to continue.\n\n› Ask Codex to do anything\n\n  gpt-5.6 high · ~/shop\n`;
+  expect(["• Compacting context (4s • esc to interrupt)", "◦ Compacting context (1m 4s • esc to interrupt)", "• Working (4s • esc to interrupt)", "• Context compacted", "• Compacting context is what it does then"].map((line) => codex.compacts!(at(line)))).toEqual([true, true, false, false, false]);
+});
 
 it("knows by its own count that commands run on", () => {
   const rests = (count: string): string => `• started.\n\n${count}\n\n› Ask Codex to do anything\n\n  gpt-5.6 high · ~/shop\n  ? for shortcuts\n`;

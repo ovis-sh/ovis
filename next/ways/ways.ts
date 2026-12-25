@@ -3860,6 +3860,29 @@ export const WAYS: Ways = {
     deepEqual([holes(lines), lines.at(-1)], [0, 799]);
   } },
 
+  "while an agent makes its conversation shorter the chat says that and names no step, and says after it that it works": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk({ type: "user", text: "Fix it" }, { type: "tool", name: "Bash", summary: "bun test", ok: true }));
+    pc.change("pay", { status: "working", since: Date.now() });
+    await open();
+    const log = page.getByRole("log"), works = log.getByText("Working…"), step = log.locator(".work").getByText("bun test").filter({ visible: true }), shorter = log.getByText("Compacting the conversation…");
+    await see(works);
+    await see(step);
+    pc.compacts("pay", true);
+    await see(shorter);
+    deepEqual([await works.count(), await step.count()], [0, 0]);
+    pc.compacts("pay", false);
+    await see(works);
+    await see(step);
+    // and under a message, where no step stands yet
+    pc.say("pay", { type: "text", id: "e2", at: Date.now(), text: "Done.", ends: true }, { type: "user", id: "e3", at: Date.now(), text: "/compact", files: [] });
+    pc.compacts("pay", true);
+    await see(shorter);
+    equal(await works.count(), 0);
+    pc.change("pay", { status: "idle" });
+    await gone(shorter);
+  } },
+
   "an answer is seen while it is written, and the record's takes its place without a jump or a line twice": { async walk({ page, pc, pcs, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "working" });
