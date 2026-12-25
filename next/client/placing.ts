@@ -47,7 +47,7 @@ export function arrange(where: string, order: readonly string[], ask: () => Prom
     if (!all().includes(order)) return null;
     // whatever goes wrong here must not hold up all that comes after it
     const outcome = await ask().catch((): Outcome => ({ unsure: true }));
-    if ("pane" in outcome) { done.add(order); setTimeout(() => put(where, all().filter((one) => one !== order)), TOLD_MS); }
+    if ("pane" in outcome) { done.add(order); put(where, [...all()]); setTimeout(() => put(where, all().filter((one) => one !== order)), TOLD_MS); }
     else put(where, all().slice(0, Math.max(0, all().indexOf(order))));
     return outcome;
   });

@@ -36,8 +36,8 @@ export function usePcChoices(pcs: readonly PcView[], layout: Layout): [choices: 
     return false;
   };
 
-  /** What went wrong with it the layout says. */
-  const sort = (pc: PcView, workspaces: string[]): void => void orderAll(pc, workspaces, async () => { const done = await layout.change({ do: "order_workspaces", workspaces }); return done ? { pane: null } : done === null ? { unsure: true } : { failed: "" }; });
+  /** What went wrong with it the layout says. A move before it that is not done takes along what went on from there, but this is an order of its own. */
+  const sort = (pc: PcView, workspaces: string[], again = true): void => void orderAll(pc, workspaces, async () => { const done = await layout.change({ do: "order_workspaces", workspaces }); return done ? { pane: null } : done === null ? { unsure: true } : { failed: "" }; }).then((outcome) => { if (outcome === null && again) sort(pc, workspaces, false); });
   const pathOf = ({ id }: PcView): string => `/api/machines/${encodeURIComponent(id!)}`;
   const choices = (pc: PcView): Choice[] => {
     const own = workspacesOf(pc), byName = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }), shown = shownOf(pcs), begins = isOn(pc) && canBegin(pcs, pc), kept = !isReached(pc.address) && pc.way !== "hc" && !ownOf(pcs).watch;

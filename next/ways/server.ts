@@ -273,7 +273,8 @@ export class ScriptedPc {
     if (path === "/v1/notices") return Response.json(this.notices satisfies Notices);
     if (path === "/v1/alerts") return this.alertsFail ? new Response(null, { status: 503 }) : request.method === "GET" ? Response.json({ key: "", ...this.refusedAlert !== null && query.get("endpoint") === this.refusedAlert && { refused: true } } satisfies AlertKey) : new Response(null, { status: 204 });
     if (path === "/v1/pin") {
-      const { pin, on, before } = PinChange.parse(await request.json()), now = this.entities.get("pc") as Pc, others = now.pins!.filter((one) => !Bun.deepEquals(one, pin)), at = before ? others.findIndex((one) => Bun.deepEquals(one, before)) : others.length;
+      const { pin, on, before } = PinChange.parse(await request.json()), now = this.entities.get("pc") as Pc, are = (a: Pin, b: Pin): boolean => a.pc === b.pc && a.kind === b.kind && a.id === b.id, others = now.pins!.filter((one) => !are(one, pin)), at = before ? others.findIndex((one) => are(one, before)) : others.length;
+      if (on && before !== undefined && (at < 0 || others.length === now.pins!.length)) return Response.json({ error: { code: "failed", message: "This is not pinned any more" } }, { status: 500 });
       this.put({ ...now, pins: on ? others.toSpliced(at, 0, pin) : others });
       return before === undefined ? new Response(null, { status: 204 }) : Response.json({ placed: true });
     }
