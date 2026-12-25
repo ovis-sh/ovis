@@ -4,6 +4,13 @@
   "about": null,
   "many": false,
   "write": true,
+  "prose": true,
+  "given": {
+   "options": [
+    "1"
+   ],
+   "text": null
+  },
   "options": [
    {
     "id": "1",
@@ -15,7 +22,8 @@
     "label": "next",
     "detail": "The release branch"
    }
-  ]
+  ],
+  "back": "left"
  },
  "input": null,
  "suggestion": null

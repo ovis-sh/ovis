@@ -44,7 +44,7 @@ export class Chats {
   /** By its record, the text that an agent is writing and that is not there yet, where the agent tells it. */
   readonly writes = new Map<string, string>();
   /** By pane, when its agent is told to go on, and after which entry. */
-  later: ReadonlyMap<string, { entry: string; at: number }> = new Map();
+  later: ReadonlyMap<string, { conversation: string; entry: string; at: number }> = new Map();
 
   constructor(private readonly runtime: Runtime) {}
 
@@ -84,7 +84,7 @@ export class Chats {
     if (!once) this.#watch(pane);
     const { terminal, agent, unsaid, chat, ...found } = await this.find(pane), end = endOf(terminal), later = this.later.get(pane);
     // nothing is said where a limit that it met since then lasts longer
-    const waits = later && chat && ((await limitOf(chat, later.entry))?.opens ?? Infinity) < later.at;
+    const waits = later && chat?.conversation === later.conversation && ((await limitOf(chat, later.entry))?.opens ?? Infinity) < later.at;
     const beside = {
       ...agent?.models && found.program && { program: found.program }, ...agent?.queued?.(end) && { waits: true as const },
       ...agent?.staysPut?.(end) ? { later: null } : waits && { later: later.at },

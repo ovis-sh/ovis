@@ -176,6 +176,12 @@ export const Question = z.object({
   many: z.boolean(),
   /** An answer in one's own words is possible. */
   write: z.boolean(),
+  /** The agent asks it in words of its own, its `text` is Markdown, and no answer allows it anything. `about` is then a word on it, as which of how many it is. */
+  prose: z.optional(z.literal(true)),
+  /** The key that leads back to the question before this one, where there is one now. */
+  back: z.optional(z.string()),
+  /** What it is answered with already, as its program shows that: somebody has come back to it. `text` is only there while nobody can be writing it in the terminal. */
+  given: z.optional(z.object({ options: z.array(id), text: z.nullable(z.string()) })),
   /** What the terminal shows of a dialog that cannot be read. `id` is another one whenever that is, but for a time that runs on: the question stays the same one while somebody moves in it. */
   screen: z.optional(z.object({ id, text: z.string() })),
 });
@@ -274,9 +280,10 @@ const request = z.uuid();
 /**
  * POST /v1/panes/:pane/answer. `options` in the order they were chosen, `text` where the question takes one. With `screen`,
  * for a dialog that cannot be read: one of the `KEYS`, or else `text`, which goes in without Enter; and only while the
- * terminal shows the screen of this `id` still.
+ * terminal shows the screen of this `id` still. With `back` it is no answer: the question before this one is to come again.
+ * `over`: what the question was `given` where this was chosen. Its text may go; any other stays, and with it the question.
  */
-export const Answer = z.object({ request, question: id, options: z.array(id), text: z.nullable(z.string()), screen: z.optional(id) });
+export const Answer = z.object({ request, question: id, options: z.array(id), text: z.nullable(z.string()), screen: z.optional(id), back: z.optional(z.literal(true)), over: Question.shape.given });
 export const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "up", "down", "left", "right", "space", "tab", "esc", "enter"] as const;
 export type Answer = z.infer<typeof Answer>;
 
@@ -364,8 +371,8 @@ export const Entry = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text"), id, at: z.nullable(time), text: z.string(), update: z.optional(z.literal(true)), ends: z.optional(z.literal(true)), pictures: z.optional(z.number()) }),
   z.object({ type: z.literal("thinking"), id, at: z.nullable(time), text: z.string() }),
   z.object({ type: z.literal("tool"), id, at: z.nullable(time), name: z.string(), summary: z.string(), ok: z.nullable(z.boolean()), detail: z.boolean(), pictures: z.optional(z.number()) }),
-  // at the end of a turn, the files its tools changed, each by its whole path, and which of them are new or gone now, as far as the record tells. What a command changed no record tells
-  z.object({ type: z.literal("files"), id, at: z.nullable(time), changed: z.array(z.string()), added: z.optional(z.array(z.string())), deleted: z.optional(z.array(z.string())) }),
+  // at the end of a turn, the files its tools changed, each by its whole path, and which of them are new or gone now, as far as the record tells. What a command changed no record tells. `lines`: of each of `changed`, in its order, how many lines are new since the turn began and how many gone, null where the record does not tell
+  z.object({ type: z.literal("files"), id, at: z.nullable(time), changed: z.array(z.string()), added: z.optional(z.array(z.string())), deleted: z.optional(z.array(z.string())), lines: z.optional(z.array(z.nullable(z.object({ added: z.number(), removed: z.number() })))) }),
   /**
    * What no person and no model said. `failed`: an error, which ends the turn where nothing comes after it. `of` tells what else it is:
    *   session  another session's message; `title` is the name of that one

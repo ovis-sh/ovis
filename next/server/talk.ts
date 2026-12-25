@@ -96,7 +96,7 @@ export class Talk {
 
   /** `access` ends when the one who asks may type no more: from then on no key goes in for them. */
   answer(pane: string, given: Answer, access?: AbortSignal, begins?: Begins): Promise<Receipt> {
-    return this.#once(pane, given.request, () => given.screen === undefined ? this.#answer(pane, given, access) : this.#key(pane, given, access), begins);
+    return this.#once(pane, given.request, () => given.screen === undefined && !given.back ? this.#answer(pane, given, access) : this.#key(pane, given, access), begins);
   }
 
   /** Into the terminal at once: what works on something else puts it into its own queue. */
@@ -138,7 +138,7 @@ export class Talk {
     }));
   }
 
-  async #answer(pane: string, { question: id, options, text }: Answer, access?: AbortSignal): Promise<Result> {
+  async #answer(pane: string, { question: id, options, text, over }: Answer, access?: AbortSignal): Promise<Result> {
     let last: { press: Press; at: number } | undefined;
     try {
       for (const end = Date.now() + ANSWER_MS; Date.now() < end; await Bun.sleep(LOOK_MS)) {
@@ -148,7 +148,7 @@ export class Talk {
         // a key of ours may have gone to what stands there now
         if (!look || question?.id !== id) return last ? { result: "unclear" } : { result: "gone", now: question };
         // what stands there may offer choices that the card does not, as nobody could read the whole of it
-        const press = question.options.length > 0 || question.write ? look.agent?.press?.(look.screen, { options, text }) : null;
+        const press = question.options.length > 0 || question.write ? look.agent?.press?.(look.screen, { options, text, over }) : null;
         if (!press) break;
         // not drawn yet. A key that moves is pressed again when nothing came of it; words never are
         if (last && JSON.stringify(last.press) === JSON.stringify(press) && ("text" in press || Date.now() - last.at < DRAWN_MS)) continue;
@@ -156,9 +156,9 @@ export class Talk {
         access?.throwIfAborted();
         const still = "last" in press ? this.questions.hand(id) : null;
         last = { press, at: Date.now() };
-        if ("text" in press) this.questions.written.add(pane);
         // from here on its like is another question, asked anew
-        else if (still) this.questions.written.delete(pane);
+        if (still) this.questions.writing.delete(pane);
+        else if (text || over?.text) this.questions.writing.add(pane);
         await this.runtime.type(pane, "text" in press ? { text: press.text } : { key: press.key });
         if (!still) continue;
         // it is gone, or its like is asked anew: without our words. One that only is not drawn over yet stands there while the agent works
@@ -168,19 +168,20 @@ export class Talk {
       }
     } catch {
       return last ? { result: "unclear" } : { result: "refused", why: "failed" };
-    } finally { this.questions.written.delete(pane); }
+    } finally { this.questions.writing.delete(pane); }
     return last ? { result: "unclear" } : { result: "refused", why: "failed" };
   }
 
-  /** Into a dialog that nobody can read: the one key, or the words, that somebody chose, while the terminal shows what they saw. */
-  async #key(pane: string, { question: id, options: [key], text, screen }: Answer, access?: AbortSignal): Promise<Result> {
+  /** Into a dialog that nobody can read: the one key, or the words, that somebody chose, while the terminal shows what they saw. Or, in one that can be read, the key that leads back. */
+  async #key(pane: string, { question: id, options: [key], text, screen, back }: Answer, access?: AbortSignal): Promise<Result> {
     // one letter is a key too: a program that waits for a `y` takes no paste for it
-    const input: Input | null = key !== undefined ? KEYS.some((known) => known === key) ? { key } : null : text ? /^[!-~]$/.test(text) ? { key: text } : { text } : null;
+    const chosen: Input | null = key !== undefined ? KEYS.some((known) => known === key) ? { key } : null : text ? /^[!-~]$/.test(text) ? { key: text } : { text } : null;
     const stands = (now: Look | null): boolean => now?.question?.id === id && now.question.screen?.id === screen;
     let typed = false, another = false;
     try {
       const look = await this.questions.look(pane);
       if (!stands(look)) return { result: "gone", now: look?.question ?? null };
+      const input = !back ? chosen : look!.question!.back ? { key: look!.question!.back } : null;
       if (!input) return { result: "refused", why: "failed" };
       access?.throwIfAborted();
       typed = true;

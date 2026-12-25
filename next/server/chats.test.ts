@@ -377,6 +377,11 @@ it("tells until when it waits to go on after a limit, as long as nobody has said
     expect((await ask("chat")).later).toBe(opens + 120_000);
     expect(await marked()).not.toBe(before);
     expect(JSON.parse(readFileSync(join(kept, "next-later.json"), "utf8"))).toEqual({ p: { conversation, entry, text: "Go on", at: opens + 120_000, owner: "phone" } });
+    // in another conversation the entry may have the same name
+    const wish = chats.later;
+    chats.later = new Map([["p", { ...wish.get("p")!, conversation: "other" }]]);
+    expect((await ask("chat")).later).toBeUndefined();
+    chats.later = wish;
     // what its program notes by itself is nobody's word
     put("n", "system", "", { subtype: "away_summary", content: "While you were away" });
     expect((await ask("chat")).later).toBe(opens + 120_000);

@@ -4,6 +4,13 @@
   "about": null,
   "many": true,
   "write": true,
+  "prose": true,
+  "given": {
+   "options": [
+    "1"
+   ],
+   "text": null
+  },
   "options": [
    {
     "id": "1",

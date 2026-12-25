@@ -4,6 +4,8 @@
   "about": "Question 2/2",
   "many": false,
   "write": true,
+  "prose": true,
+  "back": "left",
   "options": [
    {
     "id": "1",

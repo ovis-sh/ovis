@@ -3,6 +3,7 @@ import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useCallback, u
 import { Commands, NamedFiles, type Pane, type Question, type Receipt } from "../protocol/v1.ts";
 import { nameOf } from "./box/files.ts";
 import { askedIn, useMeant } from "./card.tsx";
+import { cardOf } from "./chat/card.tsx";
 import { goWith, MOST, useComments, usePassage, went, withComments } from "./chat/comments.ts";
 import { isPicture } from "./chat/rows.ts";
 import { type Drafts, useLeft } from "./drafts.ts";
@@ -69,8 +70,7 @@ function numbered({ options, many }: Question, text: string): string[] | null {
 
 /** On a phone the end of the chat runs on under the box, `--over` deep, which lets it through like frosted glass; not with anything between them. */
 const OVER = "over max-wide:-mt-(--over,0px) max-wide:bg-[linear-gradient(transparent,var(--panel)_2rem)]";
-/** The hint gets a layer of its own: over such glass Safari draws it anew only where the words stood that were sent. */
-const GLASS = "max-wide:[&_textarea::placeholder]:transform-[translateZ(0)] max-wide:bg-raised/80 max-wide:backdrop-blur-[20px] max-wide:backdrop-saturate-180 max-wide:contrast-more:bg-raised max-wide:contrast-more:backdrop-filter-none";
+const GLASS = "max-wide:bg-raised/80 max-wide:backdrop-blur-[20px] max-wide:backdrop-saturate-180 max-wide:contrast-more:bg-raised max-wide:contrast-more:backdrop-filter-none";
 
 /** Where a message is written. What stands in the box belongs to the browser: a script that sets it breaks Korean and Japanese input. */
 export function Composer({ address, pane, front, seen, live, unsaid, drafts, draftKey, model, asked, conversation, send, returned }: { address: string; pane: Pane; front: boolean; /** Its chat is on the screen. */ seen: boolean; /** Its PC is there. */ live: boolean; /** Nobody has said anything in this chat yet. */ unsaid: boolean; drafts: Drafts; draftKey: string; model: ModelControl; asked: Asked | undefined; conversation: () => string | null; send: (text: string, files: readonly File[]) => Promise<void>; /** Takes what a stop gave back. */ returned: (messages: Back) => void }) {
@@ -151,13 +151,15 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
   useLayoutEffect(() => setRefused(null), [content]);
   const range = asked && (asked.question.options.length > 1 ? `1–${asked.question.options.length}` : "1");
   const hint = !asked ? t.messageTo(pane.agent ? shortOf(pane.agent) : t.terminal) : asked.question.options.length === 0 ? t.typeAnswer
-    : asked.question.many ? t.typeNumbers : asked.question.write ? t.typeNumberOrWords(range!) : t.typeNumber(range!);
+    : !asked.question.prose ? asked.question.write ? t.typeAnswer : t.answerAbove : asked.question.many ? t.typeNumbers : asked.question.write ? t.typeNumberOrWords(range!) : t.typeNumber(range!);
 
   const reply = ({ question, answered, answer }: Asked): void => {
     const field = box.current!, picked = numbered(question, field.value);
     if ((answered && !isTrouble(answered)) || !field.value.trim()) return;
     // begun before the question came, or put here to be mended: it is a message, and no answer to it
     if (drafts.of(draftKey).to !== question.id) return setRefused(t.why.question);
+    // a stray number lets an agent do nothing: only what somebody presses on the card does
+    if (!question.prose && (picked || !question.write)) return setRefused(t.allowsNothing);
     if (!picked && !question.write) return setRefused(t.chooseFirst(range!));
     answer(picked ?? [], picked ? null : field.value.trim());
     field.value = "";
@@ -173,6 +175,19 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
     field.focus();
     setTimeout(() => composed(then));
   };
+  // words on the card of a question that is gone go into the box, as in today's Ovis
+  const card = cardOf(draftKey), begunFor = useSyncExternalStore(drafts.subscribe, () => drafts.of(card).to);
+  useEffect(() => {
+    if (!live || begunFor === undefined || begunFor === asked?.question.id) return;
+    // one that is not drawn for a moment comes back, but the next one has words of its own
+    const wait = setTimeout(() => composed(() => {
+      const left = drafts.of(card);
+      drafts.write(card, { text: "", files: [] });
+      // another window may have put them there already
+      if (!`\n${drafts.of(draftKey).text}`.endsWith(`\n${left.text}`)) drafts.add(draftKey, left);
+    }), asked ? 0 : 1_000);
+    return () => clearTimeout(wait);
+  }, [live, begunFor, asked?.question.id, card, draftKey]);
   const submit = (): void => {
     if (!isMeant()) return anew();
     const field = box.current!;

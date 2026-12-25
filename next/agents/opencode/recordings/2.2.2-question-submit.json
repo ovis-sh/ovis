@@ -10,7 +10,8 @@
     "label": "Submit",
     "detail": null
    }
-  ]
+  ],
+  "back": "left"
  },
  "input": null,
  "suggestion": null
