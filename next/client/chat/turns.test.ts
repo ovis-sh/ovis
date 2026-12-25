@@ -132,6 +132,12 @@ it("folds nothing that somebody saw at work, until they say the next thing", () 
   expect(seen([at, work], [done, away], [next, { ...work, ...away }], [more, away], [more], [last])).toEqual(["go", "go", "go", "go", "go", "Thanks."]);
 });
 
+it("takes what waits in the agent's own queue for no part of what it is at", () => {
+  const all = [user("first", 1), tool("t8", 2), tool("t9", 3), text("Fine.", 4), user("go", 5), tool("t1", 6)], own = rowsOf(all, [], { resting: false, thinking: false, queue: ["And this"], now: true });
+  expect(told(fold(own, NONE, NONE))).toEqual(["first", "(t8 t9)", "Fine.", "= Fine.", "go", "t1", "queued:And this:0", "unread"]);
+  expect(watched(own, null, { isAtWork: true, rests: false, follows: true, looks: true }, (id) => own.findIndex((row) => isIn(row, id)))).toMatchObject({ from: "go", begin: "go", last: "t1" });
+});
+
 it("knows a turn at work by what comes in, and not only by what the PC says of it", () => {
   const work = { isAtWork: true }, one = [user("go", 1), text("I look.", 2, { update: true }), tool("t1", 3), text("Done.", 4)], next = [...one, user("And?", 5)], on = [...next, text("I look again.", 6, { update: true }), tool("t2", 7), text("Half.", 8, { update: true })];
   // its steps are there before the PC says that it works, or the other way round

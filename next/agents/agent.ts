@@ -25,6 +25,8 @@ export interface Agent {
 
   /** The command that starts it, or goes on with the conversation `resume` names. */
   start?(how: { model?: string; resume?: string }): string[];
+  /** What stands on its command line right before the first message of a new conversation, which goes in once it has asked what it asks first. Without this it takes none there. */
+  first?: readonly string[];
   /**
    * What it may do without asking, and how hard it thinks, each by the name its own command has for it (or today's
    * Settings, which keep the choice), with the words that say so on its command. Read from its `--help`.
@@ -95,6 +97,8 @@ export interface Agent {
    * title only tells what it does now. Without this function all of the title is the name.
    */
   topic?(title: string): string | null | undefined;
+  /** Whether it says that it makes its conversation shorter now: that may take a minute, and is nothing of what it was asked to do. */
+  compacts?(screen: Screen): boolean;
   /**
    * Reads the answer it is writing from its screen, handed one look after the other: an answer longer than the screen is
    * put together. null where the screen shows none, or it is not certain that these are the agent's words.

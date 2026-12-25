@@ -1,5 +1,5 @@
 import { settings } from "./settings.ts";
-import { pageIsThere } from "./way.ts";
+import { pageIsThere } from "./page.ts";
 import type { words } from "./words/en.ts";
 
 /** Each language is a file of its own: a page fetches the one it shows, and beside the entry (vite.config.ts). */

@@ -11,6 +11,7 @@ import { joins } from "../moves.ts";
 import { SettingsLink, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { canBegin, isAway, isOn, linkTo, needs, ownOf, panesOf as panesNow, pcAt, pcOf, pinsIn, shownOf, tabOf, todays, workspacesOf } from "../pcs.ts";
+import { placings } from "../placing.ts";
 import { PullMark } from "../pull.tsx";
 import { standOf } from "../read.ts";
 import { oldName, recall, remember } from "../remember.ts";
@@ -25,15 +26,14 @@ import { type Branch, branchNote, nameOf, pinnedFirst, treeOf, viewed } from "..
 import { Agents } from "./agents.tsx";
 import { Asks, Behind, BUTTON, keyOf, openIn, type Place, ROW, SIGN, SMALL, State, TREE, troubleIn } from "./rows.tsx";
 
-const useNotice = later(() => import("../notice.tsx"));
 /** Whoever knows the earlier screens is told once that these are new. */
 // who has seen no pane in the earlier screens does not know them; a browser that keeps nothing cannot say, and would be told at every load
 const KNOWS_EARLIER = recall("ovis:last-viewed-pane") !== null;
 if (FIRST_HERE && !KNOWS_EARLIER) remember("ovis:next-told", "1");
 const NEW_HERE = FIRST_HERE && KNOWS_EARLIER && recall("ovis:next-told") === null;
 
-/** What a right click and a resting finger have for a row, and what is left of the accounts; main.tsx fetches both after the list, also while that is folded. */
-export const useListMenu = later(() => import("./list-menu.tsx")), useUsage = later(() => import("../usage.tsx"));
+/** What a right click and a resting finger have for a row, what is left of the accounts, and the line at the foot; main.tsx fetches them after the list, also while that is folded: after an update they are gone, and that line says so. */
+export const useListMenu = later(() => import("./list-menu.tsx")), useUsage = later(() => import("../usage.tsx")), useNotice = later(() => import("../notice.tsx"));
 
 /** A row that opens something, and is lit while that is open. */
 const OPENS = "hover:bg-row-hover aria-[current]:bg-row aria-[current]:font-semibold aria-[current]:text-strong";
@@ -45,6 +45,7 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: 
   const panesOf = (pc: PcView, workspace: Workspace): Pane[] => panesNow(pc, workspace).map((pane) => isAway(all, pc) ? { ...pane, status: "idle", failed: false, background: false, since: undefined } : pane);
   const sent = useSyncExternalStore(outbox.subscribe, outbox.items);
   const seen = useSyncExternalStore(read.subscribe, read.panes);
+  useSyncExternalStore(placings.subscribe, placings.now);
   /** What is looked for; null while nobody looks for anything. */
   const [wanted, setWanted] = useState<string | null>(null);
   const [isOpen, fold] = useFolds(), menu = useListMenu(false), usage = useUsage(), why = useAway();
@@ -123,7 +124,7 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: 
   return (
     <section ref={list} tabIndex={-1} className="list flex h-full min-h-0 flex-col border-hair bg-chrome pl-safe text-sm outline-none max-wide:border-r touch:text-base" aria-label={t.workspaces}>
       {narrow && <Restarted pcs={all} />}
-      {menu && <menu.ListMenu {...{ pcs: all, drafts, fold }} chosen={covered ? undefined : chosen} isOpen={word ? undefined : isUnfolded} />}
+      {menu && <menu.ListMenu {...{ pcs: all, list, drafts, fold }} chosen={covered ? undefined : chosen} isOpen={word ? undefined : isUnfolded} />}
       <div className="flex flex-none items-center gap-1 px-2 py-2 touch:pt-2.5">
         <label className="flex h-7.5 min-w-0 flex-1 cursor-text items-center gap-2 rounded-md bg-row-hover px-2 text-faint outline-accent has-[input:focus]:outline-1 touch:h-11">
           <img src={sheep} alt="" width={16} height={16} className="flex-none" />

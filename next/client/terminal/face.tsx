@@ -8,10 +8,13 @@ import { Helps, troubleAt } from "../away.tsx";
 import { addressOf } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
 import { behind, isCommand, MOST } from "../chat/comments.ts";
+import { GONE_MS } from "../chat/rows.ts";
 import { useShown } from "../chat/task.tsx";
+import { copyTold } from "../copy.ts";
 import { cameAlone, go, overlays } from "../go.ts";
 import { press, useKey, written } from "../keys.ts";
 import { type Attached, openedIn, uuid } from "../outbox.ts";
+import { useNow } from "../parts.tsx";
 import { isOn, linkTo, pcOf } from "../pcs.ts";
 import { isHeic } from "../photo.ts";
 import { handOver, leave, typesAhead } from "../typed-ahead.ts";
@@ -20,6 +23,7 @@ import { runOf } from "../run.ts";
 import type { FaceProps } from "../screens/pane.tsx";
 import { touch } from "../settings.ts";
 import { fitting, uploadTo } from "../upload.ts";
+import { afresh, whole } from "../whole.ts";
 import { type Use, used } from "../used.ts";
 import { brought, useViewEnds } from "../view.ts";
 import { fetch } from "../way.ts";
@@ -53,7 +57,9 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, offer }: Fa
   // the old client keeps what was sent by the PC's id
   const { address } = pc, { id } = pane, keeps = pcOf(pc)?.runtime === "herdr-core", machine = oldName(address), draftKey = `${address}|${id}|line`;
   // a view that a command from here opened: whoever goes away again has seen it
-  const opened = openedIn(useSyncExternalStore(outbox.subscribe, outbox.items).filter((item) => item.address === address && item.pane === id));
+  const sent = useSyncExternalStore(outbox.subscribe, outbox.items).filter((item) => item.address === address && item.pane === id), opened = openedIn(sent);
+  // what a new agent was started with and nobody has seen it take: it may have ended before. Not every PC tells at once that an agent runs there
+  const now = useNow(), unheard = pane.agent === null ? sent.find(({ what, state, entry, settled }) => what.kind === "message" && what.begun && state === "delivered" && entry === undefined && now - settled! > GONE_MS) : undefined;
   const isShown = useShown();
   useViewEnds(`${address}/v1/panes/${encodeURIComponent(id)}`, opened?.request, front && pc.connection === "live" && isShown, (request, written) => {
     // who was brought here for it goes back to what they were at; who came by themselves stays, and who has begun something here
@@ -123,7 +129,10 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, offer }: Fa
       <div ref={room} data-finding={(finding > 0 && !keys) || undefined} className="pane-canvas group/canvas relative min-h-0 flex-1 overflow-hidden"><div className="pane-frame h-full"><div ref={host} className="pane-terminal h-full" /></div>
         {box && <Over box={box} quote={quote} again={() => anew(round + 1)} trouble={troubleAt(pcs, pc)}>{opened?.what.kind === "message" && <Said><span className="min-w-0 flex-1 truncate">{t.viewOf(opened.what.text.trim().split(/\s/)[0]!)}</span>
           <a className={`${SMALL} grid place-items-center bg-hover text-strong`} href={linkTo(pc, id, "")} data-replace>{t.backToChat}</a>
-          <button type="button" className={`${SMALL} text-dim`} onMouseDown={(event) => event.preventDefault()} onClick={() => outbox.forget(opened.request)}>{t.dismiss}</button></Said>}</Over>}{!keys && bar}{box && offer && <Offers box={box} offer={offer} finds={finds} />}</div>
+          <button type="button" className={`${SMALL} text-dim`} onMouseDown={(event) => event.preventDefault()} onClick={() => outbox.forget(opened.request)}>{t.dismiss}</button></Said>}
+          {unheard?.what.kind === "message" && <Said><span className="min-w-0 flex-1 truncate">{t.startedWith(unheard.what.text)}</span>
+            <button type="button" className={`${SMALL} bg-hover text-strong`} onMouseDown={(event) => event.preventDefault()} onClick={() => void copyTold((unheard.what as { text: string }).text, "text")}>{t.copyWords}</button>
+            <button type="button" className={`${SMALL} text-dim`} onMouseDown={(event) => event.preventDefault()} onClick={() => outbox.forget(unheard.request)}>{t.dismiss}</button></Said>}</Over>}{!keys && bar}{box && offer && <Offers box={box} offer={offer} finds={finds} />}</div>
       <div className={`relative flex-none ${keys && bar ? "min-h-13" : ""}`}><Under box={box} at={`${address}/v1/panes/${encodeURIComponent(id)}`} pc={machine} drafts={drafts} draftKey={draftKey} room={room} keys={keys} front={front} finding={finding > 0} quote={quote} tellsPastes={keeps || pane.agent !== null} />{keys && bar}</div>
     </section>
   );
@@ -313,7 +322,11 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
     const { fit, large } = fitting(files), tell = (trouble = "", same = ""): void => box.note([trouble, large && t.tooLarge(large), same && t.unchanged(same)].filter(Boolean).join(" · ") || null);
     if (fit.length === 0) return tell();
     box.note(t.uploading, true);
-    const all = fit.map((file): Attached => ({ name: file.name, file })), id = uuid();
+    const all: Attached[] = [], unread: string[] = [], id = uuid();
+    afresh();
+    for (const file of fit) await whole(file).then((file) => { all.push({ name: file.name, file }); }, () => { unread.push(file.name); });
+    const left = unread.length > 0 ? t.unread(unread.join(", ")) : "";
+    if (all.length === 0) return tell(left);
     let done: boolean | null = null, most = 0;
     // a cut costs only what was on its way then
     for (let last = Date.now(); done === null && Date.now() - last < UPLOADS_MS;) {
@@ -327,7 +340,7 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
     }
     // a line break in it would be an Enter
     if (!done || all.some(({ path }) => CONTROL.test(path!))) return tell(t.notUploaded);
-    tell("", all.filter(({ file, path }) => isHeic(file) && !path!.endsWith(".jpg")).map(({ name }) => name).join(", "));
+    tell(left, all.filter(({ file, path }) => isHeic(file) && !path!.endsWith(".jpg")).map(({ name }) => name).join(", "));
     put.current(`${all.map(({ path }) => `'${path!.replaceAll("'", "'\\''")}'`).join(" ")} `, there);
   };
   const paste = async (): Promise<void> => {

@@ -8,7 +8,7 @@ import { Drafts } from "./drafts.ts";
 import { cameAlone, go, isLeaving, led, onNavigate, removed } from "./go.ts";
 import { Broke, Held, useBroken } from "./held.tsx";
 import { arrive, tellHere } from "./here.ts";
-import { keptUnder } from "./kept.ts";
+import { keptUnder, STORE_MS } from "./kept.ts";
 import { onKey, useKey } from "./keys.ts";
 import { type Later, later } from "./later.ts";
 import { letters } from "./letters.ts";
@@ -20,12 +20,13 @@ import { besideOf, canBegin, inNeed, isAway, isOn, lastLooked, linkTo, ownOf, pa
 import { ReadMarks } from "./read.ts";
 import { useArrange } from "./screens/agents.tsx";
 import { BoxScreen } from "./screens/box.tsx";
-import { List, useListMenu, useUsage } from "./screens/list.tsx";
+import { List, useListMenu, useNotice, useUsage } from "./screens/list.tsx";
 import { NewScreen } from "./screens/new.tsx";
 import { PaneScreen, useBoxes, useChat, usePaneMenu, useTerminal } from "./screens/pane.tsx";
 import { LAST, recall, remember } from "./remember.ts";
 import { Restarted } from "./restarted.tsx";
 import { followTheme, settings } from "./settings.ts";
+import { soon } from "./soon.ts";
 import { FIRST_HERE, HOME, isOwn, pcIn, screenAt, SERVED, shows, unlock } from "./way.ts";
 import { language, learn, t } from "./words.ts";
 import { worker } from "./worker.ts";
@@ -249,7 +250,7 @@ async function start(): Promise<void> {
     arrive();
     go(`${HOME}${pc && pc !== "local" ? `/pc/${encodeURIComponent(pc)}` : ""}/pane/${encodeURIComponent(pane)}`);
   });
-  const [before, outbox, drafts, read] = await Promise.all([keptUnder<PcKept>("pc:"), Outbox.open(), Drafts.open(), ReadMarks.open(), learned, Promise.race([themed, new Promise((resolve) => { setTimeout(resolve, 500); })])]);
+  const [before, outbox, drafts, read] = await Promise.all([soon(keptUnder<PcKept>("pc:"), STORE_MS, "store").then((all) => all ?? new Map<string, PcKept>()), Outbox.open(), Drafts.open(), ReadMarks.open(), learned, Promise.race([themed, new Promise((resolve) => { setTimeout(resolve, 500); })])]);
   const all = new Pcs(before, settings.usage), begun = screenAt(location.href);
   drafts.follow(all.views());
 
@@ -333,7 +334,7 @@ void first.then(async () => {
   await withOld().catch(() => {});
   if (!navigator.serviceWorker?.controller) await new Promise((done) => setTimeout(done, 3_000));
   await import("./count.tsx").catch(() => {});
-  for (const part of [useNote, useListMenu, useUsage, usePaneMenu, useArrange, useBroken, useBoxes]) await part.get().catch(part.want);
+  for (const part of [useNote, useListMenu, useUsage, usePaneMenu, useArrange, useBroken, useBoxes, useNotice]) await part.get().catch(part.want);
 });
 // it keeps this page for a time without a connection, but none that broke
 if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(async ({ active }) => { await standing; await first; active?.postMessage({ keep: `${HOME}/` }); }).catch((error: unknown) => { console.warn(error); });

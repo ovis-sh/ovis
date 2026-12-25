@@ -7,8 +7,8 @@ import type { Chats } from "./chats.ts";
 import type { List } from "./list.ts";
 import type { Runtime } from "./runtime.ts";
 
-/** What is told of a pane: the words, their conversation, and its newest entry. */
-export type Told = Pick<Event, "conversation" | "after" | "text">;
+/** What is told of a pane: the words, their conversation, and its newest entry; and whether that is made shorter now. */
+export type Told = Pick<Event, "conversation" | "after" | "text" | "compacts">;
 const NOTHING: Told = { conversation: null, after: null, text: "" };
 
 /** Where it is told, on this PC or on another one. */
@@ -42,6 +42,8 @@ interface Turn {
   /** What it asks, as text. */
   asks: string;
   words: Words | null;
+  /** It makes its conversation shorter. */
+  compacts: boolean;
   /** Its record, when it is looked for again, and for which part it was. */
   chat: Pick<Telling, "conversation" | "records" | "record"> | null;
   next: number;
@@ -106,12 +108,13 @@ export class Writing implements Source {
       // one that tells its words itself is listened to all the while, so that the first of them is not missed
       const works = Date.now() <= watched.until, wanted = works || agent?.tells !== undefined;
       if (turn && (turn.agent !== agent || !wanted)) { turn.stop?.(); turn = undefined; }
-      if (agent && wanted) turn ??= { agent, read: agent.tells ? undefined : agent.writes?.(), stop: agent.tells?.(null, () => {}), screen: "", asks: "null", words: null, chat: null, next: 0, sought: undefined, mark: "", news: 0, telling: null };
+      if (agent && wanted) turn ??= { agent, read: agent.tells ? undefined : agent.writes?.(), stop: agent.tells?.(null, () => {}), screen: "", asks: "null", words: null, compacts: false, chat: null, next: 0, sought: undefined, mark: "", news: 0, telling: null };
       // a pane that ends just now, or a record that is written anew: the next look tells. After a while nobody knows what it writes
       const told = turn && (works || !turn.next) ? await this.#look(pane, turn, watched).catch(() => Date.now() - seen > HOLD_MS ? { ...watched.told, text: "" } : null) : { ...watched.told, text: "" };
       if (told) seen = Date.now();
-      if (!told || (told.text === watched.told.text && (!told.text || told.conversation === watched.told.conversation))) continue;
-      watched.told = told;
+      const compacts = works && turn?.compacts ? true : undefined;
+      if (!told || (told.text === watched.told.text && (!told.text || told.conversation === watched.told.conversation) && compacts === watched.told.compacts)) continue;
+      watched.told = { ...told, compacts };
       for (const changed of watched.changed) changed();
     }
     this.#watched.delete(pane);
@@ -129,7 +132,7 @@ export class Writing implements Source {
         this.list.expect(pane);
         void this.list.news();
       }
-      Object.assign(turn, { screen, asks, ...turn.read && { words: turn.read(screen) } });
+      Object.assign(turn, { screen, asks, compacts: agent.compacts?.(screen) === true, ...turn.read && { words: turn.read(screen) } });
     }
     if (now >= turn.next) await this.#hear(pane, turn, watched);
     const { words } = turn;
@@ -262,7 +265,7 @@ export class FarWriting implements Source {
   now(pane: string): Told { return this.#followed.get(pane)?.told ?? NOTHING; }
 }
 
-const heard = (before: Told, { conversation, after, keep, text }: Event): Told => ({ conversation, after, text: before.text.slice(0, keep) + text });
+const heard = (before: Told, { conversation, after, compacts, keep, text }: Event): Told => ({ conversation, after, compacts, text: before.text.slice(0, keep) + text });
 
 /** Tells one reader what it does not have yet, whenever that is asked for. */
 export function telling(source: Source, pane: string, pc?: string): () => Event {

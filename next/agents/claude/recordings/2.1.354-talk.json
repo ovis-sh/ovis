@@ -127,7 +127,8 @@
    "id": "16522.0",
    "type": "note",
    "at": 1798042770693,
-   "text": "Unknown command: /compact-not-there"
+   "text": "Unknown command: /compact-not-there",
+   "of": "output"
   },
   {
    "id": "16980.0",

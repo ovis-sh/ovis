@@ -157,6 +157,22 @@ it("looks at a screen only while somebody looks at its chat and its agent works"
   expect((await next.fetch(new Request("http://pc/v1/look", { method: "POST", body: JSON.stringify({ reader: "three", panes: [] }) })))!.status).toBe(404);
 });
 
+/** Claude Code while it makes its conversation shorter. */
+const SHORTER = `✻ Compacting conversation… (4s · ↓ 3 tokens)\n${LOOKS[0]}`;
+const isShorter = ({ events }: { events: readonly Told[] }): boolean => events.at(-1)?.compacts === true;
+it("tells that an agent makes its conversation shorter, until it does so no more or is at rest", async () => {
+  const { now, next } = pc();
+  await using one = await page(next, "one");
+  await one.look({ pane: "p" });
+  await until(async () => now.looks > 1);
+  for (const [screen, status] of [[LOOKS[0]!, "working"], [SHORTER, "idle"]] as const) {
+    Object.assign(now, { screen: SHORTER, status: "working" });
+    await until(() => isShorter(one));
+    Object.assign(now, { screen, status });
+    await until(() => !isShorter(one));
+  }
+}, 20_000);
+
 it("tells it of another PC too, which is asked once for all pages", async () => {
   const there = pc(), asked: string[] = [], off = new AbortController();
   const host = { others: () => [{ id: "far", name: "far", way: "http" }], server: () => undefined, usage: () => false, hidden: () => null, order: () => [], kept: [], run: () => undefined, access: () => "all", mute: () => {}, muted: () => false,
@@ -174,6 +190,9 @@ it("tells it of another PC too, which is asked once for all pages", async () => 
   there.now.screen = LOOKS[1]!;
   await until(async () => one.words.get("far p") === FIRST && two.words.get("far p") === FIRST);
   expect(asked.filter((path) => path.endsWith("/writing"))).toEqual(["/v1/panes/p/writing"]);
+  there.now.screen = SHORTER;
+  await until(() => isShorter(one) && isShorter(two));
+  there.now.screen = LOOKS[1]!;
   // it is switched off in the middle of its answer
   off.abort();
   await until(async () => one.words.get("far p") === "");

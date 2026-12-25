@@ -50,6 +50,8 @@ export interface BrowserControlsOptions {
 interface Control {
   readonly panelId: string;
   readonly agent: ControlAgent;
+  /** the kind of agent that was in the pane then: another one that comes into it drives nothing */
+  readonly kind: string | undefined;
   /** an empty profile of its own instead of the agent profile */
   readonly fresh: boolean;
   readonly keyHash: Buffer;
@@ -124,11 +126,11 @@ export class BrowserControls {
   }
 
   /** The pane as this PC's roster shows it, from a read taken now when the kept roster does not show it yet. */
-  private async pane(paneId: string): Promise<ControlAgent> {
+  private async pane(paneId: string): Promise<Pick<Control, "agent" | "kind">> {
     let pane = this.local()?.snapshot?.panes.find((candidate) => candidate.pane_id === paneId);
     if (pane === undefined && this.options.localSnapshot) pane = (await this.options.localSnapshot()).panes.find((candidate) => candidate.pane_id === paneId);
     if (pane === undefined) throw new BrowserPanelRefused("pane_not_found");
-    return { tab_id: pane.tab_id, pane_id: pane.pane_id, ...(pane.terminal_id ? { terminal_id: pane.terminal_id } : {}) };
+    return { agent: { tab_id: pane.tab_id, pane_id: pane.pane_id, ...(pane.terminal_id ? { terminal_id: pane.terminal_id } : {}) }, kind: pane.agent ?? undefined };
   }
 
   /** Whether the panel or the agent's pane is gone from this PC's roster. A roster not read counts as still there. */
@@ -147,7 +149,7 @@ export class BrowserControls {
    */
   async start(panelId: string, paneId: string, fresh = false): Promise<ControlStarted> {
     if (this.options.panels.get(panelId).machine_id !== LOCAL_MACHINE) throw new BrowserPanelRefused("browser_control_unavailable");
-    const agent = await this.pane(paneId);
+    const { agent, kind } = await this.pane(paneId);
     if (this.stopped) throw new BrowserPanelRefused("browser_control_unavailable");
     // read again after the wait for the roster: the panel may be gone by now
     const panel = this.options.panels.get(panelId);
@@ -158,7 +160,7 @@ export class BrowserControls {
     }
     const key = this.newKey();
     const control: Control = {
-      panelId, agent, fresh, keyHash: hash(key), startedAt: this.now(), page: null, holder: "agent", personUntil: 0, lastAction: null,
+      panelId, agent, kind, fresh, keyHash: hash(key), startedAt: this.now(), page: null, holder: "agent", personUntil: 0, lastAction: null,
       lane: Promise.resolve(), turn: 0, inflight: null, ended: false, release: undefined, cdp: new Set(),
     };
     // kept before the first await: a second agent asking meanwhile finds it held
@@ -197,6 +199,17 @@ export class BrowserControls {
     this.changed(panelId);
     const cdp = this.cdp?.url(panelId) ?? null;
     return { control: this.shown(control), key, ...(cdp === null ? {} : { cdp: { url: cdp, header: KEY_HEADER } }) };
+  }
+
+  /** The page that the pane's agent drives now, by the address of its panel, since when, and the pane beside which it is shown; of several the newest. */
+  drivenBy(paneId: string): { url: string; at: number; driven: string } | undefined {
+    if (this.controls.size === 0) return undefined;
+    const pane = this.local()?.snapshot?.panes.find(({ pane_id }) => pane_id === paneId);
+    const control = pane && [...this.controls.values()].filter(({ agent, kind }) => kind === (pane.agent ?? undefined) && sameAgent(agent, { tab_id: pane.tab_id, pane_id: pane.pane_id, ...(pane.terminal_id ? { terminal_id: pane.terminal_id } : {}) })).at(-1);
+    if (!control) return undefined;
+    // it may have been put into a tab of its own, or beside another pane
+    const { url, owners } = this.options.panels.get(control.panelId);
+    return { url, at: control.startedAt, driven: (owners.find((owner) => owner.pane_id === paneId) ?? owners.find((owner) => owner.tab_id === pane.tab_id) ?? owners.at(-1))?.pane_id ?? paneId };
   }
 
   private shown(control: Control): BrowserControl {

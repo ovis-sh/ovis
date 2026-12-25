@@ -67,6 +67,8 @@ html { height: 100%; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body {
   height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--bg); color: var(--text); font: calc(.875rem * var(--ui))/1.5 --theme(--font-sans);
   word-break: keep-all; overflow-wrap: anywhere; -webkit-tap-highlight-color: transparent;
+  /* a Mac draws letters bolder without it, and a terminal's on a canvas are made to match these (packages/terminal/ghostty/webgl/atlas.ts) */
+  -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
 }
 /* what opens over the page, a menu or a sheet, stands after it and lies over all that is in it */
 #root { height: 100%; height: var(--height, 100dvh); isolation: isolate; }
@@ -79,6 +81,11 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 [data-menu]:not([data-menu^="pane:"]) { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-user-drag: none; }
 /* weighs nothing, so that a class can take it away */
 :where(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* a workspace that is drawn to another place in the list, and beside which it would come */
+li[data-drawn] { opacity: .55; }
+li[data-line] { position: relative; z-index: 1; }
+li[data-line="before"] > a, li[data-line="before"] > div > a { box-shadow: inset 0 2px 0 var(--accent); }
+li[data-line="after"] { box-shadow: 0 2px 0 var(--accent); }
 ::placeholder { color: var(--dim); opacity: 1; }
 /* with no layer of its own Safari draws a hint anew only where the words stood that were sent */
 textarea::placeholder { transform: translateZ(0); }

@@ -4,11 +4,13 @@
  * then asks Ovis as that program would.
  */
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ACCOUNT, createListedPc } from "../account/listed-pc.test-helpers.ts";
 import { createServer } from "../index.ts";
+import { openTunnel } from "./tunnel.ts";
 import { relayConnection, relayDevice, relayFixture } from "../relay/test-helpers.ts";
 
 const cleanups: (() => void | Promise<void>)[] = [];
@@ -161,8 +163,38 @@ describe.skipIf(process.platform === "win32")("the way to this PC from any netwo
     ovis.devices.revoke(phone.id);
     expect((await ovis.through(key("b"), "/v1/way")).status).toBe(403);
     await until(() => String(ovis.told().at(-1)?.keys) === key("o"));
-    // the key of a device that is gone is free again
-    expect((await other.ask("/v1/way", { key: key("b") })).status).toBe(200);
+  });
+
+  it("gives a key that was somebody's to nobody else, also after a start, and a phone that comes back has a new one", async () => {
+    env("OVIS_TUNNEL", "1");
+    const stateDir = folder(), ovis = start(stateDir), phone = await ovis.pair("phone", "drive");
+    await phone.ask("/v1/way", { key: key("a") });
+    await phone.ask("/v1/way", { key: key("b") });
+    ovis.devices.revoke(phone.id);
+    await ovis.stop();
+    const next = start(stateDir), again = await next.pair("phone", "drive");
+    await until(() => next.told()[0]);
+    // whoever has the phone's old storage would come in as the one that named its key
+    for (const old of ["a", "b"]) expect((await again.ask("/v1/way", { key: key(old) })).status).toBe(410);
+    for (const old of ["a", "b"]) expect((await next.through(key(old), "/v1/way")).status).toBe(403);
+    expect((await again.ask("/v1/way", { key: key("c") })).status).toBe(200);
+    expect((await next.through(key("c"), "/v1/way")).status).toBe(200);
+    // one device does not fill the file, and keeps what it has
+    for (let more = 1; more < 200; more++) expect(next.tunnel!.bind(randomBytes(32).toString("base64url"), again.id)).toBe("bound");
+    expect((await again.ask("/v1/way", { key: key("c") })).status).toBe(200);
+    expect((await again.ask("/v1/way", { key: key("d") })).status).toBe(429);
+    await until(() => String(next.told().at(-1)?.keys) === key("c"));
+  });
+
+  it("stays off on Windows", () => {
+    const { platform } = process;
+    cleanups.push(() => { Object.defineProperty(process, "platform", { value: platform }); });
+    env("OVIS_TUNNEL", "1");
+    env("OVIS_TUNNEL_BIN", program(folder()));
+    using warns = spyOn(console, "warn").mockImplementation(() => {});
+    Object.defineProperty(process, "platform", { value: "win32" });
+    expect(openTunnel(folder(), {} as never, { services: {} } as never, () => undefined, async () => undefined, {} as never)).toBeNull();
+    expect(warns.mock.calls.flat()).toEqual(["tunnel: it is off, as on Windows other people of this PC could read its secrets"]);
   });
 
   it("goes on with less when a device may only watch from now on", async () => {
@@ -238,7 +270,7 @@ describe.skipIf(process.platform === "win32")("the way to this PC from any netwo
     const dir = folder();
     env("OVIS_TUNNEL_BIN", program(dir));
     const { fixture, device, service } = await createListedPc((close) => cleanups.push(close)), ovis = asked(fixture.app, dir);
-    expect(ovis.tunnel!.bind(key("a"), device.id)).toBe(true);
+    expect(ovis.tunnel!.bind(key("a"), device.id)).toBe("bound");
     await until(() => ovis.told().at(-1)?.keys[0] === key("a"));
     const { accountMailbox } = fixture.app.context.services;
     // once the account names it no more it is out, and in again with the same key once it does

@@ -170,8 +170,8 @@ export const Pane = z.object({
   finish: z.optional(word(["held", "told", "long"], undefined)),
   /** The pane that started this one, or whose agent had it opened for a task, where that is known and still there. */
   parent: z.optional(id),
-  /** The page that its agent opened last and that is still open, and when it did that. */
-  page: z.optional(z.object({ url: z.string(), at: time })),
+  /** The page that its agent opened last and that is still open, and when it did that. `driven`: one that it presses and types in now, since then, in a browser of its own, which only today's Ovis shows, beside the pane with this id there. */
+  page: z.optional(z.object({ url: z.string(), at: time, driven: z.optional(id) })),
   /** herdr 1: nothing is above what its agent shows. The wheel goes to the agent then, and does not move old lines of herdr's. */
   whole: z.optional(z.boolean()),
   /** herdr 1 could not bring it back when it was started anew, and says so why: there is no terminal in it, and nobody can type there. */
@@ -313,6 +313,8 @@ export const Writing = z.object({
   /** The chat's `conversation` it belongs to, and the newest entry there when this was told: once there is a text after that, these words are in it. No conversation: it is not known yet, or not any more, what it writes. */
   conversation: z.nullable(id), after: z.nullable(id),
   keep: z.number(), text: z.string(),
+  /** It makes its conversation shorter now, and does nothing else meanwhile. */
+  compacts: z.optional(z.boolean()),
 });
 export type Writing = z.infer<typeof Writing>;
 
@@ -390,8 +392,8 @@ export type Seen = z.infer<typeof Seen>;
 /** POST /v1/mute, of a PC this device reaches by itself, which calls for its own panes and for those of the PCs behind it: whether nobody wants to hear of `pane`, by the id today's Ovis has for it, of the PC `pc` where it is not its own. The pane is `quiet` then. */
 export const Mute = z.object({ pane: id, pc: z.optional(id), on: z.boolean() });
 export type Mute = z.infer<typeof Mute>;
-/** POST /v1/pin, of the PC whose `Pc.pins` that is: pins it behind the others, or no more. */
-export const PinChange = z.object({ pin: Pin, on: z.boolean() });
+/** POST /v1/pin, of the PC whose `Pc.pins` that is: pins it behind the others, or no more. With `before`, one that is pinned goes before that other one, or behind them all (null): 200, and 204 of an Ovis that does not know this yet. */
+export const PinChange = z.object({ pin: Pin, on: z.boolean(), before: z.optional(z.nullable(Pin)) });
 export type PinChange = z.infer<typeof PinChange>;
 
 /**
@@ -615,8 +617,11 @@ export type Detail = z.infer<typeof Detail>;
 const Resume = z.string().check(z.regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/));
 /** One word that is no option; of what a shell reads only `[…]`, which is typed so that it does not. */
 export const LaunchModel = z.string().check(z.regex(/^[A-Za-z0-9][\w.:/-]{0,199}(?:\[[A-Za-z0-9]+\])?$/));
-/** An agent to start in the new terminal, with a `permission` and an `effort` that `Agents` has for it, or to go on with an earlier conversation: `resume` of one of `Conversations`. */
-export const Start = z.object({ agent: id, resume: z.optional(Resume), permission: z.optional(id), model: z.optional(LaunchModel), effort: z.optional(id) });
+/**
+ * An agent to start in the new terminal, with a `permission` and an `effort` that `Agents` has for it, or to go on with an earlier conversation: `resume` of one of `Conversations`.
+ * `first`: what it is told as it starts, only to an agent that `Agents` says takes it, and to no earlier conversation. What became of it answers a `Message` with the same `request`.
+ */
+export const Start = z.object({ agent: id, resume: z.optional(Resume), permission: z.optional(id), model: z.optional(LaunchModel), effort: z.optional(id), first: z.optional(z.object({ request, text: z.string().check(z.regex(/\S/), z.maxLength(20_000), /* no command line has room for one */ z.refine((text) => !text.includes("\0"))) })) });
 export type Start = z.infer<typeof Start>;
 /** Of the new workspace or tab, where somebody gave it one. */
 const GivenName = z.optional(z.string().check(z.trim(), z.minLength(1), z.maxLength(80)));
@@ -659,8 +664,8 @@ export type Worktrees = z.infer<typeof Worktrees>;
 export const Changed = z.object({ pane: z.nullable(id) });
 export type Changed = z.infer<typeof Changed>;
 
-/** `GET /v1/agents`: the agents a shell on this PC finds, and what each can be started with. `takes`: also a `name` and a `model`, which an older PC leaves out without a word. */
-export const Agents = z.object({ takes: z.optional(z.literal(true)), agents: z.array(z.object({ id, name: z.string(), permissions: z.optional(z.array(id)), efforts: z.optional(z.array(id)) })) });
+/** `GET /v1/agents`: the agents a shell on this PC finds, and what each can be started with. `takes`: also a `name` and a `model`, which an older PC leaves out without a word, and so `first`, which it takes as it starts. `models`: `GET /v1/agents/:id/models` answers its `Models`. */
+export const Agents = z.object({ takes: z.optional(z.literal(true)), agents: z.array(z.object({ id, name: z.string(), permissions: z.optional(z.array(id)), efforts: z.optional(z.array(id)), models: z.optional(z.literal(true)), first: z.optional(z.literal(true)) })) });
 export type Agents = z.infer<typeof Agents>;
 
 /** `GET /v1/conversations?folder=`: the earlier conversations of a folder, the newest first. `pane`: where it is open now. */
@@ -848,8 +853,9 @@ export type Notices = z.infer<typeof Notices>;
  * next answer, so the app asks again at every greeting. POST a WayKey, base64url of 32 bytes: from now on this device
  * comes in with that key too, with the rights it has, and the one it had before is out. That goes over any other way than
  * this one, and the app does it whenever it comes by another: a device that was linked to an account since is let in
- * only after that. A key belongs to one pairing. An app that is paired anew makes a new one and drops the old: it would
- * come in as the device it was. 409: another device has this key.
+ * only after that. A key belongs to one pairing and never to another one. An app that is paired anew makes a new one and
+ * drops the old. 409: another device has this key, which the app keeps, as it may come in as that one again. 410: it was
+ * that of a device that is gone, so the app drops it and brings a new one, once. 429: this device has brought too many.
  */
 export const Way = z.object({ addresses: z.array(z.string()) });
 export type Way = z.infer<typeof Way>;
@@ -910,6 +916,14 @@ export type Told = z.infer<typeof Told>;
 export const Tapped = z.object({ since: z.number() });
 export const Counting = z.object({ untold: z.boolean(), since: z.nullable(z.number()) });
 export type Counting = z.infer<typeof Counting>;
+
+/**
+ * POST /v1/late: a page got no answer from its own browser for `ms` milliseconds, and goes on without it, as with a
+ * message that it cannot write down. The PC writes it into its log, since nobody sees the one of a phone. What it waited
+ * for: the `store` of the device, to `read` a file, to `draw` a photo smaller, or the `parts` of these screens that send files.
+ */
+export const Late = z.object({ what: z.enum(["store", "read", "draw", "parts"]), ms: z.int() });
+export type Late = z.infer<typeof Late>;
 
 /** Every refusal of a request, with an HTTP status that fits. `message` is for a person, in English. */
 export const Failure = z.object({ error: z.object({ code: z.string(), message: z.string(), files: z.optional(z.array(z.string())), more: z.optional(z.boolean()) }) });
