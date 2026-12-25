@@ -44,7 +44,8 @@ export function holdingSessionStore(store: AccountStore): AccountStore {
     set: (name, value) => name === "session" ? Promise.resolve() : store.set(name, value),
     updateMany: (names, change) => store.updateMany(names, (current) => {
       const next = change(current);
-      return { ...next, session: "session" in current ? current.session : undefined };
+      // nor is what the page says of the one that ended here put away for a sign-in that may still be called off
+      return { ...next, session: "session" in current ? current.session : undefined, ...current.ended_signin && { ended_signin: current.ended_signin } };
     }),
   };
 }

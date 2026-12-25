@@ -130,11 +130,11 @@ export class Chats {
     return ran(agent, terminal, chat ? (await chat.records.read(chat.record))!.runs : undefined).runs ?? {};
   }
 
-  /** What the conversation there is called in its record, or else what a person said first in it; null where nobody can tell. */
-  async called(pane: string): Promise<string | null> {
+  /** The record of the conversation there, and what it is called in that, or else what a person said first in it; `title` is null where nothing says so, and all of it where no record is found. */
+  async called(pane: string): Promise<{ record: string; title: string | null } | null> {
     const { chat, folder } = await this.find(pane), title = chat && (await chat.records.about(chat.record))?.title;
     const words = title ? besideFiles(title, folder) : "";
-    return words && !/^[/!]/.test(words) ? words : null;
+    return chat && { record: chat.record, title: words && !/^[/!]/.test(words) ? words : null };
   }
 
   /** The end of its record, with `work` what goes on there too; no entries where no record agrees with its terminal, which leaves that open. */

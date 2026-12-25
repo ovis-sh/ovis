@@ -6,7 +6,7 @@ const pane = (id: string): Pane => ({ kind: "pane", id, agent: { id: "claude", n
 
 it("calls agents of one folder that have no name by what their conversations are called, and asks once for each turn", async () => {
   const titles: Record<string, string | null> = { a: "Fix the login", b: null, c: `Look at ${"every file ".repeat(20)}` }, asked: string[] = [];
-  const called = new Called({ called: async (id) => { asked.push(id); return titles[id]!; } });
+  const called = new Called({ called: async (id) => { asked.push(id); return { record: `${id} ${titles[id]}`, title: titles[id]! }; } });
   const now = async (mark = "1", bare = ["a", "b", "c"], terminal = "t"): Promise<string[]> => {
     const given = called.of(["a", "b", "c", "d"].map(pane), new Map(bare.map((id) => [id, terminal])), new Map(bare.map((id) => [id, mark])));
     await Bun.sleep(0);
@@ -32,7 +32,7 @@ it("calls agents of one folder that have no name by what their conversations are
 it("asks again for a while after a turn began, for the next conversation is not in its record at once, and never for an agent without one", async () => {
   const start = Date.now();
   let title: string | null = "Fix the login", asked = 0;
-  const called = new Called({ called: async () => { asked += 1; return title; } });
+  const called = new Called({ called: async () => { asked += 1; return title === null ? null : { record: title, title }; } });
   const at = async (seconds: number, mark: string, agent = "claude"): Promise<string> => {
     setSystemTime(start + seconds * 1_000);
     const [given] = called.of([{ ...pane("a"), agent: { id: agent, name: agent } }], new Map([["a", "t"]]), new Map([["a", mark]]));
@@ -53,5 +53,31 @@ it("asks again for a while after a turn began, for the next conversation is not 
     expect(asked).toBe(8);
     await at(200, "4", "nobody knows it");
     expect(asked).toBe(8);
+  } finally { setSystemTime(); }
+});
+
+it("does not keep what the conversation before was called, whichever was seen first and whichever answer comes late", async () => {
+  const start = Date.now(), answers: ((now: { record: string; title: string | null }) => void)[] = [], called = new Called({ called: () => new Promise((resolve) => { answers.push(resolve); }) });
+  const at = async (seconds: number, mark = "1"): Promise<string> => {
+    setSystemTime(start + seconds * 1_000);
+    const [given] = called.of([pane("a")], new Map([["a", "t"]]), new Map([["a", mark]]));
+    await Bun.sleep(0);
+    return given!.title;
+  };
+  try {
+    await at(0);
+    // one question at a time: a late answer never comes after a newer one
+    await at(60);
+    expect(answers.length).toBe(1);
+    answers.shift()!({ record: "one", title: "Fix the login" });
+    // the list was opened just after a /clear: what was seen first is looked at again
+    expect([await at(61), await at(120), answers.length]).toEqual(["shop", "Fix the login", 1]);
+    answers.shift()!({ record: "two", title: null });
+    await Bun.sleep(0);
+    expect(await at(121)).toBe("shop");
+    await at(180);
+    answers.shift()!({ record: "two", title: "Fix the cart" });
+    await Bun.sleep(0);
+    expect(await at(181)).toBe("Fix the cart");
   } finally { setSystemTime(); }
 });

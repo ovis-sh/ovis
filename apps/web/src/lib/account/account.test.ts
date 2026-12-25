@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEVICE_CODE_TTL_S, FakeAccountService, WEB_REDIRECT } from "../../../../../packages/mux/account-service-fake.ts";
 import { startDeviceSignIn, startLinkPageSignIn } from "../../../../../packages/account/deviceSignIn.ts";
+import { holdingSessionStore } from "./deleteAccount.ts";
 import type { RelayDevice } from "../relay/device.ts";
 import { myPcs, OFFLINE_AFTER_MS } from "./myPcs.ts";
 import { accountNow, AccountService, indexedAccountService } from "../../../../../packages/account/service.ts";
@@ -124,6 +125,16 @@ describe("signing in", () => {
     expect(await ended(store, () => false)).toBeNull();
     await new AccountService({ store, fetch: service.fetch, now: () => now }).signOut();
     expect([await store.get("session"), await store.get("ended_signin")]).toEqual([undefined, undefined]);
+    // also where the service ended it a moment before, but not of another one
+    for (const [marked, left] of [[over, undefined], [{ ...over, sign_in_id: "another" }, { ...over, sign_in_id: "another" }]] as const) {
+      await store.set("ended_signin", marked);
+      await new AccountService({ store, signIn: session, fetch: service.fetch, now: () => now }).signOut();
+      expect(await store.get("ended_signin")).toEqual(left);
+    }
+    // a sign-in that is called off leaves the word there
+    await store.set("ended_signin", over);
+    await signIn(service, holdingSessionStore(store), () => now);
+    expect([await store.get("session"), await store.get("ended_signin")]).toEqual([undefined, over]);
   });
 });
 

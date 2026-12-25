@@ -51,6 +51,10 @@ export function accountNow(): number {
  */
 let doorbellPut: Promise<void> = Promise.resolve();
 
+/** Whoever ends a sign-in themselves need not be told that it is over, also where the service had said so a moment before. */
+const withoutEnded = <T extends { ended_signin?: LinkSignIn | undefined }>(current: T, { account, sign_in_id: id }: AccountSession): T =>
+  current.ended_signin?.account === account && current.ended_signin.sign_in_id === id ? { ...current, ended_signin: undefined } : current;
+
 /**
  * Calls on the signed-in account. An access token about to run out is refreshed first; a refused
  * refresh, or a 401 after one, signs this client out (the stored session goes) and throws
@@ -644,7 +648,7 @@ export class AccountService {
     let cleared = false;
     await this.options.store.updateMany(["session", "generation", "doorbell", "ended_signin"], (current) => {
       cleared = current.generation === started.generation && current.session !== undefined && sameSignIn(current.session, started.session);
-      return cleared ? { generation: crypto.randomUUID(), doorbell: undefined, ended_signin: undefined } : current;
+      return cleared ? { generation: crypto.randomUUID(), doorbell: undefined, ended_signin: undefined } : withoutEnded(current, started.session);
     });
     if (cleared && this.options.store === indexedAccountStore) globalThis.window?.dispatchEvent(new Event(ACCOUNT_SIGN_OUT_EVENT));
     return cleared;
@@ -690,7 +694,7 @@ export class AccountService {
       if (ended === undefined) return current;
       doorbell = holdsDoorbell(current.doorbell, ended);
       const rest = doorbell ? { ...current, doorbell: undefined } : current;
-      return cleared ? { generation: crypto.randomUUID(), doorbell: undefined, ended_signin: undefined } : rest;
+      return cleared ? { generation: crypto.randomUUID(), doorbell: undefined, ended_signin: undefined } : withoutEnded(rest, ended);
     });
     if (cleared && this.options.store === indexedAccountStore) globalThis.window?.dispatchEvent(new Event(ACCOUNT_SIGN_OUT_EVENT));
     locallyEnded?.();
