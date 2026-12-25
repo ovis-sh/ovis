@@ -707,6 +707,13 @@ export const TERMINAL_WAYS: Ways = {
     await until(() => terminal.typed.endsWith("\x1b[201~!"));
     await drop("one\ntwo");
     await until(() => terminal.typed.endsWith("!\x1b[200~one\rtwo\x1b[201~"));
+    // a press that slipped on what the terminal shows is not meant to be typed
+    await page.evaluate(`document.querySelector(".terminal .pane-canvas").dispatchEvent(new DragEvent("dragstart", { bubbles: true }))`);
+    const { typed } = terminal;
+    await drop("rm -rf build");
+    await drop("ls");
+    await until(() => terminal.typed !== typed);
+    equal(terminal.typed, `${typed}\x1b[200~ls\x1b[201~`);
   } },
 
   "the line of a terminal is left as it was typed: a phone's keyboard mends no flag and no path in it": { async walk({ page, pc, open }) {

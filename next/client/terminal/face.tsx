@@ -1,6 +1,6 @@
 import { ArrowDown, Maximize2, Minimize2, MoveHorizontal, Quote, Search, WrapText } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { addressIn } from "../address.ts";
 import { fetchEngine, looksLikeKey, NO_MODIFIER_LATCH, setSentHistoryRecording } from "../../../packages/terminal/index.ts";
 import { Chat, Entry, known } from "../../protocol/v1.ts";
@@ -344,6 +344,8 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
   files.current = upload;
   // whoever dropped something goes on typing behind it
   ready.current = enter;
+  const refuses = useRef(over);
+  refuses.current = over;
   looked.current = runs;
   useEffect(() => {
     const on = room.current!;
@@ -358,21 +360,32 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
       if (text) put.current(text, asked.current.turn);
       else void files.current(all);
     };
+    // a press that slips drags what the terminal shows, or a link of the app: neither is meant to be typed
+    let slips = false;
+    const drags = ({ target }: DragEvent): void => { const from = target instanceof Element ? target : (target as Node).parentElement; slips = on.contains(from) || from?.closest("a, button") != null; }, ends = (): void => { slips = false; };
     // what is dropped stays where it came from
-    const over = (event: DragEvent): void => { event.preventDefault(); if (event.dataTransfer) event.dataTransfer.dropEffect = "copy"; };
+    const over = (event: DragEvent): void => {
+      if (elsewhere(event)) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = slips || refuses.current ? "none" : "copy";
+    };
     const dropped = (event: DragEvent): void => {
+      if (elsewhere(event)) return;
       event.preventDefault();
       const all = [...event.dataTransfer?.files ?? []], text = event.dataTransfer?.getData("text/plain");
-      if (elsewhere(event)) return;
+      if (slips) return ends();
       if (all.length > 0) return void files.current(all);
       if (!text) return;
-      put.current(text, asked.current.turn);
+      // several lines may go to the line one types in, which is drawn first
+      flushSync(() => put.current(text, asked.current.turn));
       ready.current();
     };
     on.addEventListener("paste", pasted, true);
+    document.addEventListener("dragstart", drags, true);
+    document.addEventListener("dragend", ends, true);
     on.addEventListener("dragover", over);
     on.addEventListener("drop", dropped);
-    return () => { on.removeEventListener("paste", pasted, true); on.removeEventListener("dragover", over); on.removeEventListener("drop", dropped); };
+    return () => { document.removeEventListener("dragstart", drags, true); document.removeEventListener("dragend", ends, true); on.removeEventListener("paste", pasted, true); on.removeEventListener("dragover", over); on.removeEventListener("drop", dropped); };
   }, []);
 
   return <>
