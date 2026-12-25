@@ -57,7 +57,7 @@ function leave(key: string, place?: Place): void {
  * a reader has to be made up for. `settle` does so at once, for whoever is about to change the rows. `round`: another one where
  * all rows may be others.
  */
-export function useReading(scroller: RefObject<HTMLElement | null>, content: RefObject<HTMLElement | null>, key: string | null, round?: number): { atEnd: boolean; /** Says whether somebody scrolled, and not only this. */ onScroll: () => boolean; toEnd: () => void; settle: () => boolean; /** The same before older rows come in. */ halt: () => void; /** What was pressed may open: its line stays where it is, and what it opens comes into sight. */ onPress: (target: Element) => void; /** Brings a row to the reader; false where it is not here. `below`: how far under the upper edge it is to stand, where that is not where a found one does. */ toRow: (id: string, below?: (row: HTMLElement) => number | undefined) => boolean; /** Whether it begins above what was brought to the reader last. */ isAbove: (row: Element) => boolean; /** Asked once the PC has told what is new: whether older rows are to be read, where there are `more`, for the place that was left. */ seeks: (more: boolean) => boolean; /** Somebody is on the way back to where they left it: all that is here is drawn at once, or their row is not there. */ returns: boolean; under: RefObject<boolean>; /** What is held: with something, what comes now is not read yet, also near the end. */ held: RefObject<object | null> } {
+export function useReading(scroller: RefObject<HTMLElement | null>, content: RefObject<HTMLElement | null>, key: string | null, round?: number): { atEnd: boolean; /** Says whether somebody scrolled, and not only this. */ onScroll: () => boolean; toEnd: () => void; settle: () => boolean; /** The same before older rows come in. */ halt: () => void; /** What was pressed may open: its line stays where it is, and what it opens comes into sight. */ onPress: (target: Element) => void; /** Brings a row to the reader; false where it is not here. `below`: how far under the upper edge it is to stand, where that is not where a found one does. */ toRow: (id: string, below?: (row: HTMLElement) => number | undefined) => boolean; /** Whether it begins above what was brought to the reader last. */ isAbove: (row: Element) => boolean; /** Asked once the PC has told what is new: whether older rows are to be read, where there are `more`, for the place that was left. */ seeks: (more: boolean) => boolean; /** Somebody is on the way back to where they left it: all that is here is drawn at once, or their row is not there. */ returns: () => boolean; under: RefObject<boolean>; /** What is held: with something, what comes now is not read yet, also near the end. */ held: RefObject<object | null> } {
   const [now, setNow] = useState<{ key: string | null; end: boolean }>({ key: null, end: true });
   /** Where it was left holds from the first moment on. */
   const atEnd = now.key === key ? now.end : key === null || !places.has(key);
@@ -126,9 +126,10 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   }, [scroller, content, key, setAtEnd]);
 
   const rowOf = useCallback((id: string) => Array.from(content.current?.children ?? []).find((one) => idOf(one) === id) as HTMLElement | undefined, [content]);
-  const stand = useCallback(({ row: id, below }: Place): boolean => {
+  /** Brings a row to its place. "short": what is read so far begins before it gets so far down; null: it is not here. */
+  const stand = useCallback(({ row: id, below }: Place): "there" | "short" | null => {
     const box = scroller.current, row = rowOf(id);
-    if (!box || !row) return false;
+    if (!box || !row) return null;
     const gap = gapIn(content.current!);
     under.current = !gap || (gap.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
     // before it is drawn: a row that was as high as the browser guessed may have been left where all of it is out of sight by now
@@ -136,22 +137,23 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     // of what was not on the screen yet the browser only guesses how high it is, and where the row stands by that
     drawFrom(row, box.clientHeight - below);
     // what was open in it when it was left may not be any more
-    box.scrollTop += topOf(row) - topOf(box) - (isLower ? Math.max(below, NEAR - height()) : below);
-    // at the beginning of the chat it does not get so far down
+    const to = isLower && below < -height() ? NEAR - height() : below;
+    box.scrollTop += topOf(row) - topOf(box) - to;
     held.current = restIn(box) < AT_END ? null : heldIn(box, row);
     ended.current = endOf(box);
     setAtEnd(restIn(box) < NEAR);
-    return true;
+    return topOf(row) - topOf(box) < to - 1 ? "short" : "there";
   }, [scroller, content, rowOf, setAtEnd]);
   /** Goes to the place that was left once its row is here. `over`: it is waited for no longer. */
   const isBack = useCallback((over = false): boolean => {
     const { current } = left;
     if (!current) return false;
-    const late = current.since !== null && Date.now() - current.since > LEFT_MS, back = !late && stand(current);
-    if (back || late || over) left.current = null;
+    const late = current.since !== null && Date.now() - current.since > LEFT_MS, stands = late ? null : stand(current);
+    // older ones are read also for the room above it
+    if (stands === "there" || late || over) { left.current = null; setNow((now) => ({ ...now })); }
     // whoever has come so far without it is at the end now
-    if (!back && !left.current && key !== null) leave(key);
-    return back;
+    if (!stands && !left.current && !held.current && key !== null) leave(key);
+    return stands !== null;
   }, [key, stand]);
 
   /** What a press opened further down than the chat is seen comes up, as far as its line has room. */
@@ -220,7 +222,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     const scrolled = settle(), rest = scroller.current ? restIn(scroller.current) : 0;
     if (scrolled && marking.current) follows.current = rest < AT_END ? rest : null;
     // the end is only where the place that was left is waited for
-    if (left.current ? rest >= AT_END : scrolled || rest < AT_END) hold();
+    if (left.current && !held.current ? rest >= AT_END : scrolled || rest < AT_END) hold();
     return !isOurs;
   }, [scroller, settle, hold]);
 
@@ -282,11 +284,13 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     return () => { heard.abort(); marking.current = false; };
   }, [scroller, content, hold, settle, toEnd]);
   const begin = useCallback((): void => {
-    const place = key === null ? undefined : places.get(key);
-    pressed.current = fromEnd.current = null;
-    if (place && stand(place)) return;
-    drawFrom(content.current?.lastElementChild, scroller.current?.clientHeight ?? 0, true);
-    toEnd();
+    const place = key === null ? undefined : places.get(key), stands = place ? stand(place) : null;
+    left.current = pressed.current = fromEnd.current = null;
+    if (stands === "there") return;
+    if (stands === null) {
+      drawFrom(content.current?.lastElementChild, scroller.current?.clientHeight ?? 0, true);
+      toEnd();
+    }
     // it holds until it is known that it is gone, or somebody goes on: the page may be loaded anew before
     if (key !== null && place) { left.current = { ...place, since: null }; leave(key, place); }
   }, [scroller, content, key, stand, toEnd]);
@@ -296,7 +300,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   useLayoutEffect(() => { if (held.current && !held.current.row.isConnected) begin(); }, [begin, round]);
   const toRow = useCallback((id: string, below?: (row: HTMLElement) => number | undefined): boolean => {
     const row = rowOf(id);
-    if (!row || !stand({ row: id, below: below?.(row) ?? UPPER })) return false;
+    if (!row || stand({ row: id, below: below?.(row) ?? UPPER }) === null) return false;
     left.current = pressed.current = fromEnd.current = follows.current = null;
     if (key !== null && held.current) leave(key, placeOf(held.current.row, id, held.current.top - topOf(scroller.current!)));
     return true;
@@ -333,9 +337,10 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   }, [scroller, hold, settle, toEnd]);
   const seeks = useCallback((more: boolean): boolean => {
     if (left.current) left.current.since ??= Date.now();
-    return !isBack(!more) && left.current !== null;
+    isBack(!more);
+    return left.current !== null;
   }, [isBack]);
-  const returns = key !== null && (left.current !== null || (now.key !== key && places.has(key)));
+  const returns = (): boolean => key !== null && (left.current !== null || (now.key !== key && places.has(key)));
   return { atEnd, onScroll, toEnd, settle, halt, onPress, toRow, isAbove, seeks, returns, under, held };
 }
 
