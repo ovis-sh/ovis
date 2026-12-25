@@ -15,6 +15,7 @@ const of = (pane: string): Box => all.get(pane) ?? NONE;
 const change = (pane: string, how: Partial<Box>): void => { all.set(pane, { ...of(pane), ...how }); for (const changed of readers) changed(); };
 const subscribe = (changed: () => void): (() => void) => { readers.add(changed); return () => { readers.delete(changed); }; };
 export const useComing = (pane: string): { readonly files: readonly Coming[]; readonly waits: boolean } => useSyncExternalStore(subscribe, () => of(pane));
+const isComing = (pane: string): boolean => of(pane).files.some(({ failed }) => failed === undefined);
 export const isReading = ({ read, failed }: Coming): boolean => !read && failed === undefined;
 
 /**
@@ -24,6 +25,7 @@ export const isReading = ({ read, failed }: Coming): boolean => !read && failed 
 export function attach(drafts: Drafts, pane: string, files: readonly File[]): void {
   const put = drafts.late(pane);
   afresh();
+  drafts.comes = isComing;
   change(pane, { files: [...of(pane).files, ...files.map((file): One => { let leave = (): void => {}; const left = new Promise<void>((resolve) => { leave = resolve; }); return { file, put, left, leave }; })] });
   if (!busy.has(pane)) void readAll(pane);
 }

@@ -2,7 +2,7 @@ import type { Pane } from "../protocol/v1.ts";
 import { keep, keptUnder, onKept, STORE_MS } from "./kept.ts";
 import { within } from "./outbox.ts";
 import type { PcView } from "./pc.ts";
-import { ownOf, paneOf } from "./pcs.ts";
+import { needs, ownOf, paneOf } from "./pcs.ts";
 import { soon } from "./soon.ts";
 import { fetch, isElsewhere } from "./way.ts";
 
@@ -83,3 +83,5 @@ export class ReadMarks {
 const marks = (): Promise<Map<string, number | null>> => keptUnder("read:");
 /** Whether `pane` is finished, and was looked at since. */
 export const isRead = (marks: ReadonlyMap<string, number | null>, key: string, pane: Pane | undefined): boolean => pane?.status === "done" && marks.get(key) === (pane.since ?? null);
+/** How it stands for whoever looks here: finished and looked at is as good as at rest, and one that asks needs somebody though it goes on. */
+export const standOf = (marks: ReadonlyMap<string, number | null>, key: string, pane: Pane): Pane["status"] => needs(pane) ? "blocked" : isRead(marks, key, pane) ? "idle" : pane.status;
