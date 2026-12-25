@@ -18,8 +18,9 @@ import { Drawing } from "./drawing.tsx";
 import { type Acts, type Live, RowView, Working } from "./entries.tsx";
 import type { ChatReader } from "./reader.ts";
 import type { Place, Revealed } from "./search.tsx";
-import { aboveOf, begunAt, found, GONE_MS, isAbove, isAside, isEnd, isMissing, isPersons, isUnwritten, lastTold, MANY, type Row, rowsOf, shown, spent } from "./rows.ts";
+import { aboveOf, begunAt, found, GONE_MS, isAbove, isAside, isEnd, isMissing, isPersons, isUnwritten, lastTold, MANY, printedBy, type Row, rowsOf, shown, spent } from "./rows.ts";
 import { usePassage } from "./comments.ts";
+import { putsKeyboardAway } from "./reads.ts";
 import { useFolds } from "./folds.ts";
 import { useReading } from "./scroll.ts";
 import { useSteps } from "./steps.ts";
@@ -124,7 +125,9 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
     const isDone = over && !writing, last = lastTold(record), begins = over || !last || (last.type === "text" && last.ends);
     // the first message of a conversation, and the first after a turn that ended, is what it is at; none waits once it rests for good, but where it keeps them itself
     const waits = !known || view?.from !== "record" || (rested && !view.waits) ? null : begins && !(resting && view.waits) ? 1 : 0;
-    return rowsOf(entries, shown(sent, view, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: isDone && view?.from === "record", thinking, begun, waits, above: view ? aboveOf(sent, view, has!) : undefined });
+    const printed = view ? [...printedBy(sent, view, has!)] : [], above = view && new Map([...aboveOf(sent, view, has!), ...printed.flatMap(([request, entry]) => entry === null ? [] : [[request, entry] as const])]);
+    const silent = new Set(resting ? printed.flatMap(([request, entry]) => entry === null ? [request] : []) : []);
+    return rowsOf(entries, shown(sent, view, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: isDone && view?.from === "record", thinking, begun, waits, above: above ?? undefined }).map((row) => row.kind === "sent" && silent.has(row.id) ? { ...row, silent: true } : row);
   }, [entries, record, sent, view, has, resting, rested, over, writing, begun, carded, thinking, known]);
   const turn = useMemo(() => begunAt(entries, begun, pane.since), [entries, begun, pane.since]);
   // where somebody went to what they had found: its last turn goes on in what is left out
@@ -180,6 +183,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   }, [before, view?.before, apart?.end, connected, failed, heard, reading, lacks, isShort, isWhole, atEnd, seeks, reader, read, readOlder, readBetween]);
   /** What somebody found in it: only the part around it is read. */
   const [searching, setSearching] = useState(false), [marked, setMarked] = useState<string | null>(null), search = useSearch(searching), left = useRef<Element | null>(null);
+  useEffect(() => putsKeyboardAway(scroller.current!), []);
   const find = useCallback((): void => { left.current = document.activeElement; setSearching(true); }, []);
   useKey("find", offer && front ? find : undefined);
   // a page less two lines, to read on from

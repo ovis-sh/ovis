@@ -207,6 +207,7 @@ export function terminalMountHarness() {
       HTMLDivElement: page.window.HTMLDivElement,
       HTMLInputElement: page.window.HTMLInputElement,
       HTMLTextAreaElement: page.window.HTMLTextAreaElement,
+      NodeFilter: page.window.NodeFilter,
       Event: page.window.Event,
       CustomEvent: page.window.CustomEvent,
       KeyboardEvent: page.window.KeyboardEvent,

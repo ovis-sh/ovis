@@ -1,5 +1,5 @@
 import { CircleDot, GitBranch, GitCommitHorizontal, GitPullRequest, Globe, Info, Lightbulb, type LucideIcon, MessageSquareWarning, OctagonAlert, TriangleAlert } from "lucide-react";
-import { Marked, type Token, type Tokens } from "marked";
+import { Marked, type Token, Tokenizer, type Tokens } from "marked";
 import cjkFriendly from "marked-cjk-friendly";
 import { createContext, Fragment, memo, type ReactNode, useContext } from "react";
 import { addressIn } from "../address.ts";
@@ -10,7 +10,7 @@ import { Code } from "./code.tsx";
 import { isDrawing } from "./drawing.tsx";
 import { fence } from "./fence.ts";
 import { FileName } from "./file-name.tsx";
-import { BoxAddress, Linked } from "./linked.tsx";
+import { addressesIn, BoxAddress, Linked } from "./linked.tsx";
 import { t } from "./words.ts";
 import { formulas } from "./formula.ts";
 import { isFolder, isPath, pathsIn, sharedEnds } from "./paths.ts";
@@ -19,7 +19,42 @@ import { isFolder, isPath, pathsIn, sharedEnds } from "./paths.ts";
 const reader = new Marked(cjkFriendly(), { breaks: true, extensions: formulas, tokenizer: {
   // only two strike out: with one, Korean and Japanese write from where to where ("3~6개를 300~800줄")
   del: (from) => from.startsWith("~~") ? false : undefined,
+  table(src) {
+    const table = Tokenizer.prototype.table.call(this as Tokenizer, src);
+    return table && whole(table, (text) => this.lexer.inline(text));
+  },
 } });
+/** What a row has beyond its head, as `git log | head` that nobody escaped, stands in its last cell: the reader drops it, and half a command looks like a whole one. */
+function whole(table: Tokens.Table, tokensOf: (text: string) => Token[]): Tokens.Table {
+  const count = table.header.length;
+  table.raw.split("\n").slice(2, 2 + table.rows.length).forEach((line, at) => {
+    // where the reader takes a line apart: at each `|` but one with an odd number of `\` before it
+    const signs: number[] = [];
+    for (let i = 0, slashes = 0; i < line.length; i += 1) {
+      if (line[i] === "|" && slashes % 2 === 0) signs.push(i);
+      slashes = line[i] === "\\" ? slashes + 1 : 0;
+    }
+    const isBlank = (from: number, to?: number): boolean => line.slice(from, to).trim() === "", first = signs.length > 0 && isBlank(0, signs[0]) ? 1 : 0;
+    let last = signs.length;
+    while (last > first && isBlank(signs[last - 1]! + 1, signs[last])) last -= 1;
+    if (last - first + 1 <= count) return;
+    // as it was written, with its blanks and also where nothing stands between two of them
+    const from = first + count - 2, text = line.slice(from < 0 ? 0 : signs[from]! + 1, signs[last]).trim().replaceAll("\\|", "|");
+    Object.assign(table.rows[at]![count - 1]!, { text, tokens: text.length > MOST_CELL ? [{ type: "text", raw: text, text }] : tokensOf(text) });
+  });
+  return table;
+}
+/** Nobody reads a longer one, and to look for signs in it takes long. */
+const MOST_CELL = 10_000;
+/** So far an address in a reply goes. A bracket that closes what stands around it ends it where no more of an address follows, as in `(…/대한민국)에서`; and so does another address that is not in its path, its query or behind its `#`. */
+function endIn(raw: string): number {
+  const next = /[^/=?#&](?=https?:\/\/)/i.exec(raw.slice(1)), end = next ? next.index + 2 : raw.length, open: string[] = [];
+  for (let i = 0; i < end; i += 1) {
+    const sign = raw[i]!;
+    if (sign === "(" || sign === "[") open.push(sign === "(" ? ")" : "]"); else if ((sign === ")" || sign === "]") && open.pop() !== sign) { if (!/^[\w/?#&=%~+@-]/.test(raw.slice(i + 1, i + 2))) return i; }
+  }
+  return end;
+}
 const read = (text: string): ReactNode => inline(reader.Lexer.lexInline(text, reader.defaults));
 /** A few words on something that is pressed itself: no link is in them. */
 export const Words = ({ text }: { text: string }) => <Within.Provider value>{read(text)}</Within.Provider>;
@@ -104,7 +139,7 @@ function list({ ordered, start, items }: Tokens.List): ReactNode {
   // a person who answers `1.` and `3.` means these; `1. 1. 1.` leaves the counting to who shows it
   const numbers = items.map(({ raw }) => parseInt(raw.trimStart(), 10)), counts = numbers[1] !== numbers[0];
   const rows = items.map((item, i) => <li key={i} value={ordered && counts ? numbers[i] || undefined : undefined} className={item.task ? "task" : undefined}>
-    {item.task && <input type="checkbox" checked={item.checked ?? false} readOnly disabled />}
+    {item.task && <input type="checkbox" aria-label={plain(item.text).trim().slice(0, 200)} checked={item.checked ?? false} readOnly disabled />}
     {blocks(item.tokens)}
   </li>);
   // room for its widest number
@@ -131,6 +166,8 @@ function table(all: Tokens.Table): ReactNode {
   );
 }
 
+/** Whether it is nothing but the address of a page: not one that is an example, with `:id`, `[slug]` or `*` in its path. */
+const isAddress = (text: string): boolean => /^https?:/i.test(text) && !/\s|^[^?#]*(?:\/:[a-z]|[[*])/i.test(text) && addressesIn(text)[0]?.address === text;
 function words(token: Token, before?: Token): ReactNode {
   switch (token.type) {
     case "text": return inline(token.tokens, token["text"], before);
@@ -139,14 +176,14 @@ function words(token: Token, before?: Token): ReactNode {
     case "strong": return <strong>{inline(token.tokens)}</strong>;
     case "em": return <em>{inline(token.tokens)}</em>;
     case "del": return <del>{inline(token.tokens)}</del>;
-    case "codespan": { const code = <code>{token["text"]}</code>; return isLocalPage(token["text"]) ? <Link href={token["text"]}>{code}</Link> : isNamed(token["text"]) ? <OfThePc path={token["text"]} within={code} /> : code; }
+    case "codespan": { const code = <code>{token["text"]}</code>; return isLocalPage(token["text"]) || isAddress(token["text"]) ? <Link href={token["text"]} written={token["text"]} code>{code}</Link> : isNamed(token["text"]) ? <OfThePc path={token["text"]} within={code} /> : code; }
     case "br": return <br />;
     // the list draws its own
     case "checkbox": return null;
     case "image": return pictured(token["href"], token["text"]);
     case "link": {
       // an address that stands there as it is takes along what a sentence goes on with right behind it
-      const own = token.raw === token["text"] ? addressIn(token.raw) : token.raw;
+      const own = token.raw === token["text"] ? addressIn(token.raw.slice(0, endIn(token.raw))) : token.raw;
       if (own !== token.raw) return <>{read(own)}{read(token.raw.slice(own.length))}</>;
       return linked(token["href"], inline(token.tokens), token["text"]);
     }
@@ -165,13 +202,13 @@ function Image({ href, label, children }: { href: string; label: string; childre
 
 /** A page of the PC as an agent names it in the target of a link, where a file would stand by itself. */
 const PAGE = /^(?:localhost|127(?:\.\d+){3}|0\.0\.0\.0):\d+(?:[/?#]|$)/i;
-/** `written`: its words, where they are nothing but words. Where they do not tell where it leads, `data-to` does. */
-function Link({ href: named, written, children }: { href: string; written?: string | undefined; children: ReactNode }) {
+/** `code`: it stands there in code marks, and is no chip. `written`: its words, where they are nothing but words. Where they do not tell where it leads, `data-to` does. */
+function Link({ href: named, written, code = false, children }: { href: string; written?: string | undefined; code?: boolean; children: ReactNode }) {
   const address = useContext(BoxAddress), href = PAGE.test(named) ? `http://${named}` : named;
   if (useContext(Within)) return children;
   if (!isFar(href)) { const path = pathIn(href), name = nameIn(written, path); return path === null ? <span title={href} data-to={href}>{children}</span> : <OfThePc path={name ?? path}>{name === null && children}</OfThePc>; }
   const box = isLocalPage(href) ? address(href) : null;
-  const [Sign, tint, name] = placeOf(href), bare = name && href === written;
+  const [Sign, tint, name] = placeOf(href), bare = !code && name && href === written;
   return <a className={`web ${bare ? "chip" : ""}`} title={bare ? href : undefined} data-to={href === written ? undefined : href} aria-label={bare ? name : undefined} href={box ?? href} {...box ? {} : { target: "_blank", rel: "noreferrer" }}><Sign aria-hidden className={tint} />{bare ? <><span data-name={name} /><span className="whole">{href}</span></> : children}</a>;
 }
 

@@ -5,6 +5,9 @@
 }
 @font-face { font-family: "Ovis Mono"; src: url("../fonts/JetBrainsMono-Bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
 
+/* Room under folded rows: the line one types in stays where it is when a row under it needs a line less (packages/terminal/index.ts follow). */
+.terminal-fold::after { content: ""; display: block; height: calc(2 * var(--fold-line)); }
+
 /* the end of a mark a finger moves: a drop with its point at the letter */
 .mark-end { position: absolute; z-index: 5; display: flex; width: 44px; height: 44px; justify-content: center; transform: translate(-50%, -4px); touch-action: none; }
 .mark-end::before { content: ""; width: 14px; height: 14px; border: 2px solid var(--raised); border-radius: 50% 50% 50% 0; background: var(--accent); box-shadow: var(--shadow-card); transform: rotate(135deg); }
