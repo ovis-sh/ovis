@@ -24,7 +24,8 @@ it("saves a file, and pastes and copies, through the app, on a page that a PC se
   expect(await way.download!("/v1/panes/p/files?path=%2Fshop%2Fa.txt&download=")).toBe("saved");
   expect(asked.pop()).toEqual(["OvisSave.saveFile", expect.objectContaining({ name: "a.txt", data: btoa("one\n") })]);
   expect(await way.download!("/v1/panes/p/files?path=gone")).toBe("failed");
-  while (!("clipboard" in navigator)) await Bun.sleep(1);
+  const deadline = Date.now() + 10_000;
+  while (!("clipboard" in navigator)) { if (Date.now() > deadline) throw new Error("It has no clipboard"); await Bun.sleep(25); }
   await navigator.clipboard.writeText("mine");
   expect(asked.pop()).toEqual(["OvisClipboard.writeText", { text: "mine" }]);
   expect(await navigator.clipboard.readText()).toBe("ls -la");
