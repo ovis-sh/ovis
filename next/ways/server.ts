@@ -133,6 +133,8 @@ export class ScriptedPc {
   updates = 0;
   /** Newer agent CLI versions offered by GET /v1/updates, and requests received. */
   agentUpdates: AgentUpdate[] = [];
+  agentUpdatesStale = false;
+  agentUpdatesFail = false;
   readonly agentUpdatesAsked: boolean[] = [];
   readonly agentUpdatesRun: string[] = [];
   onAgentUpdate: ((agent: string) => void | Promise<void>) | null = null;
@@ -307,7 +309,11 @@ export class ScriptedPc {
     // as the host: such a device reads the chats, and says for itself that somebody is here and where its alerts go
     if (this.watch && !/^\/v1\/(?:panes\/[^/]+\/chat|here$|alerts$|notices$)/.test(path)) { this.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
     if (path === "/v1/updates") {
-      if (request.method === "GET") { this.agentUpdatesAsked.push(query.get("fresh") === "1"); return Response.json({ updates: this.agentUpdates } satisfies AgentUpdates); }
+      if (request.method === "GET") {
+        this.agentUpdatesAsked.push(query.get("fresh") === "1");
+        if (this.agentUpdatesFail) return new Response(null, { status: 503 });
+        return Response.json({ updates: this.agentUpdates, ...this.agentUpdatesStale ? { stale: true as const } : {} } satisfies AgentUpdates);
+      }
       const { agent } = RunAgentUpdate.parse(await request.json());
       this.agentUpdatesRun.push(agent);
       await this.onAgentUpdate?.(agent);

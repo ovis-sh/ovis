@@ -10796,23 +10796,131 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await gone(pill);
   } },
 
-  "agent updates: no rights shows a copyable command instead of an update button, and several PCs group by name": { size: { width: 1200, height: 800 }, async walk({ page, pc, pcs, open }) {
-    pc.agentUpdates = [{ id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357", command: "claude update", why: "no_rights" }];
+  "agent updates: unwritable or unknown installs say so without a command, known managers offer a copyable command, and PCs group by name": { size: { width: 1200, height: 800 }, async walk({ page, pc, pcs, open }) {
+    pc.agentUpdates = [
+      { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357", why: "no_rights" },
+      { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0", command: "brew upgrade --cask codex", why: "managed" },
+    ];
     pcs.get("mini")!.agentUpdates = [{ id: "agy", name: "Antigravity", installed: "1.6.3", latest: "1.6.4" }];
     await open("/next/pane/pay");
-    const pill = page.locator("main footer").getByRole("button", { name: "2 updates" });
+    const pill = page.locator("main footer").getByRole("button", { name: "3 updates" });
     await see(pill);
     await pill.click();
     await see(page.getByRole("heading", { name: "쓰래드리퍼" }));
     await see(page.getByRole("heading", { name: "맥미니" }));
     equal(await page.getByRole("button", { name: "Update all" }).count(), 0);
     const claudeRow = page.locator("li", { hasText: "Claude Code" });
-    await see(claudeRow.getByText("No write permission to the install folder."));
-    await see(claudeRow.getByText("claude update"));
+    await see(claudeRow.getByText("Update with what installed it."));
     equal(await claudeRow.getByRole("button", { name: "Update" }).count(), 0);
-    await claudeRow.getByRole("button", { name: "Copy" }).click();
-    await see(claudeRow.getByRole("button", { name: "Copied" }));
+    equal(await claudeRow.getByRole("button", { name: "Copy" }).count(), 0);
+    const codexRow = page.locator("li", { hasText: "Codex" });
+    await see(codexRow.getByText("brew upgrade --cask codex"));
+    equal(await codexRow.getByRole("button", { name: "Update" }).count(), 0);
+    await codexRow.getByRole("button", { name: "Copy" }).click();
+    await see(codexRow.getByRole("button", { name: "Copied" }));
     deepEqual(pc.agentUpdatesRun, []);
+  } },
+
+  "agent updates: hidden PCs stay out of the list and Update all, unless looked at directly": { size: { width: 1200, height: 800 }, async walk({ page, pc, pcs, open }) {
+    pc.agentUpdates = [
+      { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },
+      { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0" },
+    ];
+    const mini = pcs.get("mini")!;
+    mini.agentUpdates = [{ id: "agy", name: "Antigravity", installed: "1.6.3", latest: "1.6.4" }];
+    await page.addInitScript(() => { localStorage.setItem("ovis:hidden-pcs", '["mini"]'); });
+    await open("/next/pane/pay");
+    const pill = page.locator("main footer").getByRole("button", { name: "2 updates" });
+    await see(pill);
+    await pill.click();
+    equal(await page.getByRole("heading", { name: "맥미니" }).count(), 0);
+    equal(mini.agentUpdatesAsked.length, 0);
+    await page.getByRole("button", { name: "Update all" }).click();
+    await until(() => pc.agentUpdatesRun.includes("claude"));
+    deepEqual(mini.agentUpdatesRun, []);
+    // navigating directly to a pane on the hidden PC still shows its updates
+    await open("/next/pc/mini/pane/flag");
+    await see(page.locator("main footer").getByRole("button", { name: "3 updates" }));
+    ok(mini.agentUpdatesAsked.length >= 1);
+  } },
+
+  "agent updates: Update all runs one after another on one PC and PCs side by side": { size: { width: 1200, height: 800 }, async walk({ page, pc, pcs, open }) {
+    pc.agentUpdates = [
+      { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },
+      { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0" },
+    ];
+    const mini = pcs.get("mini")!;
+    mini.agentUpdates = [{ id: "agy", name: "Antigravity", installed: "1.6.3", latest: "1.6.4" }];
+    pc.onAgentUpdate = (agent) => {
+      pc.agentUpdates = pc.agentUpdates.map((row) => row.id === agent ? { ...row, state: "running" } : row);
+    };
+    mini.onAgentUpdate = (agent) => {
+      mini.agentUpdates = mini.agentUpdates.map((row) => row.id === agent ? { ...row, state: "running" } : row);
+    };
+    await open("/next/pane/pay");
+    const pill = page.locator("main footer").getByRole("button", { name: "3 updates" });
+    await see(pill);
+    await pill.click();
+    await page.getByRole("button", { name: "Update all" }).click();
+    await until(() => pc.agentUpdatesRun.includes("claude") && mini.agentUpdatesRun.includes("agy"));
+    await Bun.sleep(250);
+    // on the same PC, codex waits for claude to finish; mini runs side by side
+    deepEqual(pc.agentUpdatesRun, ["claude"]);
+    deepEqual(mini.agentUpdatesRun, ["agy"]);
+    // once claude finishes, codex starts automatically on the same PC
+    pc.agentUpdates = pc.agentUpdates.map((row) => row.id === "claude" ? { ...row, state: "done", installed: "2.1.357" } : row);
+    await until(() => pc.agentUpdatesRun.includes("codex"));
+    deepEqual(pc.agentUpdatesRun, ["claude", "codex"]);
+  } },
+
+  "agent updates: failed and stale answers retry, and a visible window checks again while resting when hidden": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    pc.agentUpdatesFail = true;
+    pc.agentUpdates = [{ id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" }];
+    await page.addInitScript(() => {
+      const w = window as unknown as { __clockOffset?: number; __hidden?: boolean };
+      w.__clockOffset = 0;
+      w.__hidden = false;
+      const realNow = Date.now.bind(Date), realSetInterval = window.setInterval.bind(window);
+      Date.now = () => realNow() + (w.__clockOffset ?? 0);
+      window.setInterval = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => realSetInterval(handler, typeof timeout === "number" && timeout >= 60_000 ? 150 : timeout, ...args)) as typeof window.setInterval;
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => Boolean(w.__hidden) });
+    });
+    await open("/next/pane/pay");
+    await see(page.locator("main footer").getByText("Connected"));
+    await until(() => pc.agentUpdatesAsked.length >= 1);
+    equal(await page.locator("main footer").getByRole("button", { name: /update/i }).count(), 0);
+    // once the PC answers with a stale snapshot, becoming visible retries immediately and then re-asks shortly after for the fresh result
+    pc.agentUpdatesFail = false;
+    pc.agentUpdatesStale = true;
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    const pill = page.locator("main footer").getByRole("button", { name: "1 update" });
+    await see(pill);
+    pc.agentUpdatesStale = false;
+    pc.agentUpdates = [
+      { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },
+      { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0" },
+    ];
+    await see(page.locator("main footer").getByRole("button", { name: "2 updates" }));
+    // while hidden, the slow timer rests even past six hours
+    await page.evaluate(() => {
+      const w = window as unknown as { __clockOffset: number; __hidden: boolean };
+      w.__hidden = true;
+      document.dispatchEvent(new Event("visibilitychange"));
+      w.__clockOffset = 7 * 3_600_000;
+    });
+    const whileHidden = pc.agentUpdatesAsked.length;
+    await Bun.sleep(400);
+    equal(pc.agentUpdatesAsked.length, whileHidden);
+    // once visible again, it asks and then checks again on the slow timer without leaving the window
+    await page.evaluate(() => {
+      const w = window as unknown as { __hidden: boolean };
+      w.__hidden = false;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await until(() => pc.agentUpdatesAsked.length > whileHidden);
+    const afterWake = pc.agentUpdatesAsked.length;
+    await page.evaluate(() => { (window as unknown as { __clockOffset: number }).__clockOffset = 14 * 3_600_000; });
+    await until(() => pc.agentUpdatesAsked.length > afterWake);
   } },
 
   "agent updates: on a 390 px phone, one row in the PCs window opens a sheet": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
