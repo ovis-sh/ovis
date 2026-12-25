@@ -593,15 +593,15 @@ func TestAnAnswerGoesOverThePairingThatMayGiveIt(t *testing.T) {
 	o.looks = o.keys[0]
 	o.starts()
 	// the one that may only watch is asked first: its line stands before there is another
-	p.keep("pc.1", *o.at.Load())
+	p.keep(p.lines["pc.1"], *o.at.Load())
 	if got := p.Send("pc", "/v1/answer", "{}", 10); got != http.StatusForbidden {
 		t.Errorf("one that may only watch: %d", got)
 	}
-	p.keep("pc.gone", *o.at.Load())
+	p.keep(p.lines["pc.gone"], *o.at.Load())
 	if got := p.Send("pc", "/v1/answer", "{}", 3); got != http.StatusForbidden {
 		t.Errorf("and no other gets through: %d", got)
 	}
-	p.keep("pc.2", *o.at.Load())
+	p.keep(p.lines["pc.2"], *o.at.Load())
 	for range 3 {
 		if got := p.Send("pc", "/v1/answer", "{}", 10); got != http.StatusOK {
 			t.Error(got)

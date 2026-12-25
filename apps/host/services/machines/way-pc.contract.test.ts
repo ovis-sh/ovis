@@ -3,7 +3,7 @@
  * the way stays. The program that holds the lines (next/connection) is a stand-in here: a folder is the network, in which
  * each writes where it is and whom it lets in, and its door leads straight to the Ovis of the other one.
  */
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -54,7 +54,7 @@ for await (const line of console) if (line) {
   const address = "tc-" + createHash("sha256").update(me.secret).digest("hex").slice(0, 12);
   writeFileSync(file(address) + ".new", JSON.stringify(me)); renameSync(file(address) + ".new", file(address));
   if (told.secret) console.log(JSON.stringify({ lines: [{ relay: "free:1", address, up: true }] }));
-  if (named) { for (const pc in doors) if (!named[pc]) { doors[pc].stop(true); delete doors[pc]; delete stands[pc]; } pcs = named; for (const pc in pcs) if (!doors[pc]) { doors[pc] = open(pc); say(pc); } }
+  if (named) { for (const pc in doors) if (named[pc]?.secret !== pcs[pc].secret) { doors[pc].stop(true); delete doors[pc]; delete stands[pc]; } pcs = named; for (const pc in pcs) if (!doors[pc]) { doors[pc] = open(pc); say(pc); } }
 }
 writeFileSync(file("tc-" + createHash("sha256").update(me.secret).digest("hex").slice(0, 12)), '{"keys":[]}');
 process.exit(0);
@@ -127,6 +127,7 @@ describe.skipIf(process.platform === "win32")("another PC, with the code that it
     // it is let in there anew, and stays the PC that it was here
     expect(await here.add((await there.code()).for_pc)).toEqual([201, id]);
     await here.reaches(id);
+    expect((await fetch(`${here.base}/pc/${id}/v1/load`)).status).toBe(200);
     expect(there.devices.list(null)).toHaveLength(1);
     expect(here.machines().filter(({ kind }) => kind === "address")).toHaveLength(1);
   }, 60_000);
@@ -151,6 +152,7 @@ describe.skipIf(process.platform === "win32")("another PC, with the code that it
     const named = (shown: string | undefined): string => writePcCode({ ...readPcCode(shown!)!, server: "desk" });
     const [, id] = await here.add(named((await there.code()).for_pc)), kept = (): string => readFileSync(join(here.dir, "next-tunnel.json"), "utf8"), had = kept();
     const row = (): Machine => here.machines().find((one) => one.id === id)!;
+    const theirs = there.app.context.services.tunnel!.addresses();
     await here.reaches(id);
     // while it is away, another one says that it is this PC
     await there.stop();
@@ -158,6 +160,16 @@ describe.skipIf(process.platform === "win32")("another PC, with the code that it
     expect(await here.add(named((await third.code()).for_pc))).toEqual([409, "address_pc_added"]);
     expect(kept()).toBe(had);
     expect(third.devices.list(null)).toEqual([]);
+    await until(() => !here.app.context.services.tunnel!.stands(id));
+    // or names an address of it beside its own: only there is this PC asked for
+    using joins = spyOn(here.app.context.services.tunnel!, "join").mockResolvedValue("no_answer");
+    const both = async (): Promise<string> => { const code = readPcCode((await third.code()).for_pc!)!; return writePcCode({ ...code, addresses: [...code.addresses, ...theirs] }); };
+    expect(await here.add(await both())).toEqual([502, "address_pc_no_answer"]);
+    expect(joins.mock.calls.map(([to, { addresses }]) => [to, addresses])).toEqual([[id, theirs]]);
+    // and one that is taken off the list while it is asked stays off
+    joins.mockImplementation(async () => { await fetch(`${here.base}/api/machines/${id}`, { method: "DELETE", headers: here.own }); return null; });
+    expect((await here.add(await both()))[0]).not.toBe(201);
+    expect(here.machines().some((one) => one.id === id)).toBe(false);
   }, 60_000);
 
   it("lets nobody in with a code that is used, ended, broken or this PC's own", async () => {

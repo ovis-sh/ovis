@@ -348,7 +348,7 @@ func (c *line) greet(ctx context.Context, w *way) error {
 	}
 	w.ahead.Store(there.UnixMilli() - began.Add(time.Since(began)/2).UnixMilli())
 	if len(hello.Addresses) > 0 { // none for a moment, while its relays do not answer it
-		c.phone.keep(c.id, hello.Addresses)
+		c.phone.keep(c, hello.Addresses)
 	}
 	return nil
 }

@@ -149,20 +149,23 @@ func (p *Ways) Keep(pc, addresses string) error {
 	if err := json.Unmarshal([]byte(addresses), &all); err != nil {
 		return err
 	}
-	return p.keep(pc, all)
+	p.mu.Lock()
+	one := p.lines[pc]
+	p.mu.Unlock()
+	return p.keep(one, all)
 }
 
-func (p *Ways) keep(pc string, addresses []string) error {
+// keep is of no use any more once another line stands for that PC.
+func (p *Ways) keep(one *line, addresses []string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	one := p.lines[pc]
-	if one == nil || slices.Equal(one.kept.Addresses, addresses) {
+	if one == nil || p.lines[one.id] != one || slices.Equal(one.kept.Addresses, addresses) {
 		return nil
 	}
 	one.kept.Addresses = addresses
 	one.touchLocked()
 	if p.file == "" {
-		go p.hears.Changed(pc)
+		go p.hears.Changed(one.id)
 	}
 	return p.saveLocked()
 }

@@ -845,9 +845,15 @@ export class MachineManager {
     // by its other ways in, or through this PC's herdr-core. What a code says of itself changes no PC that is here
     const added = at !== undefined || [...this.machines.values()].some(({ machine }) => code.server !== "" && machine.server_id === code.server);
     if (added && !before) throw new AddressPcError("added");
-    const id = before?.machine.id ?? randomUUID(), failure = await ways.join(id, code, pcLabel());
+    // an address says whose it is: that PC is asked at its own alone, whichever others the code names beside them
+    const id = before?.machine.id ?? randomUUID(), failure = await ways.join(id, before ? { ...code, addresses: code.addresses.filter((one) => ways.at([one]) === id) } : code, pcLabel());
     if (failure !== null) throw new AddressPcError(failure);
-    if (before && this.machines.get(id) === before) { this.again(before); return before.machine; }
+    if (before) {
+      // taken off the list meanwhile, it stays off
+      if (this.machines.get(id) !== before) { ways.leave(id); throw new Error("PC not found"); }
+      this.again(before);
+      return before.machine;
+    }
     const runtime = this.runtime({
       id, name: (typeof name === "string" ? name.trim() : code.name.trim().slice(0, 100)) || "PC", kind: "address", address: wayAddress(id), ...code.server === "" ? {} : { server_id: code.server },
       enabled: true, state: "connecting", error: null, snapshot: null,
@@ -860,8 +866,6 @@ export class MachineManager {
     // the PC is added only once its registration is on disk: a save that fails leaves no PC, connection or token behind
     try {
       save();
-      runtime.forward = this.forwardTo(runtime, generation);
-      runtime.endpoint = runtime.forward.endpoint;
       this.machines.set(id, runtime);
       this.persist();
     } catch (error) {
@@ -871,7 +875,12 @@ export class MachineManager {
       throw new Error(`This PC could not be saved (${error instanceof Error ? error.message : String(error)}). That PC already lists it under Phone & devices as ${pcLabel()}: revoke it there.`, { cause: error });
     }
     this.emit();
-    try { await this.observe(runtime); this.emit(); } catch (e) { this.lost(runtime, generation, e); }
+    // it has let this one in: whatever is in the way now is tried again
+    try {
+      runtime.forward = this.forwardTo(runtime, generation);
+      runtime.endpoint = runtime.forward.endpoint;
+      await this.observe(runtime); this.emit();
+    } catch (e) { this.lost(runtime, generation, e); }
     return runtime.machine;
   }
 
