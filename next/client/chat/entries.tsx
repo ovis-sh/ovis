@@ -284,7 +284,7 @@ function newsOf({ sent, slow, behind, n }: News): string | null {
 function Went({ act, ...news }: News & { act: Acts }) {
   const { sent, slow } = news, missing = sent.state === "missing", sending = slow && sent.state === "sending", far = sending ? sent.far : undefined, said = newsOf(news);
   // once it is their turn words alone may be with the PC, and those with files are not before all of these are
-  const stays = sending && (!sent.turn || (sent.what.kind === "message" && sent.what.files.length > 0 && !sent.went));
+  const stays = sending && !sent.went && (!sent.turn || (sent.what.kind === "message" && sent.what.files.length > 0));
   return <p className={`text-right text-xs not-empty:mt-1 ${isTrouble(sent) ? "text-blocked" : "text-dim"}`} role="status">{said}{far !== undefined && <span aria-hidden="true"> {far} %</span>}{sent.draft?.trim() && <q className="block max-h-24 overflow-y-auto break-words text-text">{sent.draft}</q>}
     {sent.state === "refused" && act.again && <><button type="button" className={DO} onClick={() => act.again!(sent)}>{sent.draft === undefined ? t.tryAgain : t.clearAndSend}</button><button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button></>}
     {missing && act.again && <button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button>}

@@ -1523,6 +1523,61 @@ export const WAYS: Ways = {
     await written(page);
     await page.reload();
     await until(async () => (await chips.allTextContents()).join() === "first.pdf,second.pdf");
+    // nor does one that goes before the store said so take them along
+    await blocks(other);
+    await page.reload();
+    await picks("third.pdf");
+    await write(page, "Read it");
+    await until(() => pc.typed.length === 1);
+    await letsGo(other);
+    await until(async () => (await chips.allTextContents()).join() === "first.pdf,second.pdf");
+    await written(page);
+    await page.reload();
+    await until(async () => (await chips.allTextContents()).join() === "first.pdf,second.pdf");
+    deepEqual(pc.typed, ["pay gets Read it /shop/.ovis/third.pdf"]);
+  } },
+
+  "words that are typed before the store said so stand in the box with an answer that was begun before the start": { async walk({ page, pc, open }) {
+    await open();
+    const other = await page.context().newPage();
+    await box(page).fill("an old answer");
+    await written(page);
+    pc.gone("question:q1");
+    await blocks(other);
+    await page.reload();
+    await box(page).fill("new words");
+    await letsGo(other);
+    await until(async () => await box(page).inputValue() === "an old answer\n\nnew words");
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    await until(() => pc.typed.length === 1);
+    deepEqual(pc.typed, ["pay gets an old answer\n\nnew words"]);
+  } },
+
+  // a private window of WebKit, as in these ways, writes no file down
+  "a message whose words went after its files is not taken back, though the store tells of it as it was before": { on: "chromium", async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    const { promise, resolve } = Promise.withResolvers<boolean>(), other = await page.context().newPage(), mine = page.locator(".mine", { hasText: "read this" }), cancel = mine.getByRole("button", { name: "Cancel" });
+    pc.takes = () => promise;
+    await page.locator("input[type=file]").setInputFiles({ name: "report.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(16) });
+    await write(page, "read this");
+    await see(cancel);
+    await blocks(other);
+    // another window keeps something: this one reads all of it once more, when the store lets it
+    await other.evaluate(`new BroadcastChannel("ovis-next").postMessage("sent:other")`);
+    const went = page.waitForRequest(/\/message$/);
+    pc.delayMs = 2_500;
+    resolve(true);
+    await went;
+    await gone(cancel);
+    await letsGo(other);
+    await Bun.sleep(1_000);
+    equal(pc.typed.length, 0);
+    equal(await cancel.count(), 0);
+    await see(mine.getByText("Sending…"));
+    await until(() => pc.typed.length === 1);
+    await gone(mine.getByText("Sending…"));
+    deepEqual(pc.typed, ["pay gets read this /shop/.ovis/report.pdf"]);
   } },
 
   "a message that waited since the last visit goes also where the store of the device opens late": { async walk({ page, pc, open }) {
@@ -1727,6 +1782,8 @@ export const WAYS: Ways = {
     await picker.setInputFiles(many(18, 2));
     await until(async () => await rows.count() === 20);
     deepEqual(await send.boundingBox(), before);
+    // read, they are drawn anew
+    await gone(page.locator(".composer li .animate-spin"));
     ok(await seen(send));
     equal(new Set(await rows.evaluateAll((all) => all.map((one) => (one as unknown as { offsetTop: number }).offsetTop))).size, 1);
     await until(() => seen(rows.last()));
@@ -4262,6 +4319,20 @@ export const WAYS: Ways = {
     if (page.context().browser()!.browserType().name() === "chromium") await see(page.getByRole("button", { name: /shot\.png/ }));
     await Bun.sleep(500);
     deepEqual(pc.typed, []);
+  } },
+
+  "a PC that went back to an Ovis from before these screens opens its own also where the store of the device never answers": { async walk({ page, pc, open }) {
+    await page.context().route(/\/\?machine=/, (route) => route.fulfill({ contentType: "text/html", body: "The earlier screens" }));
+    await page.context().addInitScript("IDBFactory.prototype.open = () => ({});");
+    await open("/next/pane/export");
+    await see(box(page));
+    pc.off = true;
+    pc.cut();
+    await write(page, "sent while it was away");
+    await see(page.getByText("No connection. Goes out as soon as there is one."));
+    pc.old = true;
+    await see(page.getByText("The earlier screens"));
+    equal(await page.evaluate("localStorage['ovis:composer-draft:export']"), "sent while it was away");
   } },
 
   "a link of the old client to a PC with an Ovis from before these screens opens it there": { async walk({ page, pcs, open }) {

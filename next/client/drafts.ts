@@ -79,9 +79,9 @@ export class Drafts {
     const all = keptUnder<Own>("draft:"), here = await soon(all, STORE_MS, "store"), drafts = new Drafts(here ?? new Map());
     if (!here) void all.then((all) => {
       for (const [id, was] of all) {
-        const own = drafts.#own.get(id);
-        // what was put into the box meanwhile comes after it
-        if (own) drafts.#keep(id, { ...was, ...own, files: [...was.files, ...own.files], text: [was.text, own.text].filter(Boolean).join("\n\n") }); else drafts.#own.set(id, was);
+        const own = drafts.#own.get(id), writes = own !== undefined || !!drafts.#shown.get(id.split(RAN)[0]!)?.text;
+        // what was put into the box meanwhile comes after it, and is no answer as that was. And what went from there took this off the disk
+        if (drafts.#turn.has(id) || (writes && was.to !== undefined)) drafts.#keep(id, { ...was, ...own, to: writes ? own?.to : was.to, files: [...was.files, ...own?.files ?? NOTHING], text: [was.text, own?.text].filter(Boolean).join("\n\n") }); else drafts.#own.set(id, was);
       }
       drafts.#again();
     });
