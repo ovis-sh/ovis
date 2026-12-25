@@ -26,3 +26,7 @@ The production host does not yet create a Collie binding. Until the host wake-up
 `OVIS_COLLIE=1` now enables a persisted binding in the herdr host. No Collie pane or Claude process is created at Ovis startup. The first `POST /v1/collie` creates a hidden shell workspace under `Collie/collie`, starts the Claude FIFO command in that shell, and delivers the same first message. The channel then exposes its pane in the Collie entity while filtering the pane and workspace out of Work. A normal host with no switch remains unchanged.
 
 The lazy lifecycle integration passed 2/2 tests. The focused channel, list and Collie suite passed 33/33. The first load after the lifecycle change was 162,491 / 164,000 gzip. The Collie way still has no browser way and was not walked.
+
+## Verification note
+
+The remote `UNIT_SHARD=next` run completed 5,537 pass, 9 fail and 3 skip across 282 files. The runner reported 9.23% CPU throttling. Eight failures were `next/server/writing.test.ts` 15-second timeouts. The remaining protocol inventory failure was caused by adding the Collie literal and Claude/Codex enum, and is fixed in `ba5d5de69e`. Its targeted test is 5/5. The writing failures are infra-suspect and need a clean, unthrottled rerun.
