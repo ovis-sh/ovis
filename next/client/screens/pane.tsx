@@ -140,6 +140,9 @@ export function PaneScreen(props: ScreenProps) {
   };
   // a device that may only watch is given no files
   const boxes = pc && pane && !pc.watch ? [{ icon: GitCompare, label: t.changes, href: linkTo(pc, pane.id, "changes") }, { icon: FolderOpen, label: t.files, href: linkToFile(pc, pane.id, pane.folder || "."), uses: isOwn(address) && use(narrow ? "files_by_menu" : "files_by_button") }] : [];
+  const beside = boxes.map(({ icon: Icon, label, href, uses }, i) => i === 0 && changed > 0
+    ? <a key={label} data-toggle className="flex h-7 flex-none items-center gap-1.5 rounded-md border border-hair-strong px-2.5 text-xs font-semibold tracking-tight text-strong hover:bg-hover" href={href}><Icon size={14} />{t.changedFiles(changed)}</a>
+    : <a key={label} data-toggle={i === 0 || undefined} {...uses} className={TOOL} href={href} aria-label={label} title={label}><Icon size={16} /></a>);
   const more = pc && pane && <More label={t.more} head={pane.folder} trigger={<><Ellipsis size={18} />{count > 0 && <b className="absolute top-0.5 right-0.5 min-w-4 rounded-full bg-blocked px-1 text-center text-xs/4 font-semibold text-bg">{count}</b>}</>}
     choices={[
       ...elsewhere[0] ? [{ icon: CircleHelp, label: t.nextWaiting, hint: String(elsewhere.length), keys: written("waiting"), href: elsewhere[0] }] : [],
@@ -174,10 +177,8 @@ export function PaneScreen(props: ScreenProps) {
           {!narrow && <div className="min-w-0 flex-1">{strip}</div>}
           {pc && pane && (narrow
             ? FACES.map(({ face, icon: Icon, label }) => face !== shown && <a key={face} className={TOOL} href={linkTo(pc, pane.id, face)} data-replace {...shows("view_switch_header")} {...views(face)} aria-label={label} title={label}><Icon size={18} /></a>)
-            : switchOf(pane))}
-          {!narrow && boxes.map(({ icon: Icon, label, href, uses }, i) => i === 0 && changed > 0
-            ? <a key={label} data-toggle className="flex h-7 flex-none items-center gap-1.5 rounded-md border border-hair-strong px-2.5 text-xs font-semibold tracking-tight text-strong hover:bg-hover" href={href}><Icon size={14} />{t.changedFiles(changed)}</a>
-            : <a key={label} data-toggle={i === 0 || undefined} {...uses} className={TOOL} href={href} aria-label={label} title={label}><Icon size={16} /></a>)}
+            // the first one grows when the number of files is known: away from the others, which somebody may be about to press
+            : <>{beside[0]}{switchOf(pane)}{beside[1]}</>)}
           {roomy && <AlertButton {...alerts} />}
           {more}
         </div>
