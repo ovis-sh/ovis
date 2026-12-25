@@ -7563,6 +7563,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // what was begun does not wait any more
     await page.getByRole("button", { name: "Start", exact: true }).tap();
     await until(() => pc.typed.at(-1)?.includes('"refunds"') === true);
+    await until(() => new URL(page.url()).pathname.startsWith("/next/pane/"));
     await open("/next/new");
     await see(name);
     equal(await name.inputValue(), "");
@@ -7680,35 +7681,48 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.refuses = null;
     await open("/next/new");
     deepEqual([await name.inputValue(), await first.inputValue()], ["footer", "And the footer"]);
-    // a phone throws the page away while the PC starts it: nobody knows what came of it, and only the words of the message stay
+    // a phone throws the page away while the PC starts it: nobody knows what came of it, and the folder and words stay without the name
+    const folder = page.getByRole("textbox", { name: "Folder", exact: true });
+    await folder.fill("/home/me/notes");
     await first.fill("And the logout");
     pc.delayMs = 3_000;
     await start.tap();
     await see(page.getByText("Starting…"));
     const withFirst = await page.evaluate<string>("sessionStorage.getItem('ovis:next-new-work') ?? ''");
-    ok(withFirst.includes("going:") && withFirst.includes("And the logout") && !withFirst.includes("footer"), withFirst);
+    ok(withFirst.includes("going:") && withFirst.includes("/home/me/notes") && withFirst.includes("And the logout") && !withFirst.includes("footer"), withFirst);
     pc.delayMs = 0;
     await open("/next/new");
     await see(page.getByText(/It may have started all the same/));
-    deepEqual([await name.inputValue(), await first.inputValue()], ["", "And the logout"]);
+    deepEqual([await folder.inputValue(), await name.inputValue(), await first.inputValue()], ["/home/me/notes", "", "And the logout"]);
     // also where the page died before the request could reject, leaving the going entry in storage
     await page.evaluate((kept) => { sessionStorage.setItem("ovis:next-new-work", kept); }, withFirst);
     await open("/next/new");
     await see(page.getByText(/It may have started all the same/));
-    deepEqual([await name.inputValue(), await first.inputValue()], ["", "And the logout"]);
+    deepEqual([await folder.inputValue(), await name.inputValue(), await first.inputValue()], ["/home/me/notes", "", "And the logout"]);
     equal((await page.evaluate<string>("sessionStorage.getItem('ovis:next-new-work') ?? ''")).includes("going:"), false);
-    // without a first message, a name that was begun is not held in going storage and cannot leak into the next form
+    // without a first message, a changed folder still stays with the warning while the name does not leak
     await first.fill("");
     await name.fill("Diary");
     pc.delayMs = 3_000;
     await start.tap();
     await see(page.getByText("Starting…"));
-    const onlyName = await page.evaluate<string>("sessionStorage.getItem('ovis:next-new-work') ?? ''");
-    equal(onlyName.includes("going:") || onlyName.includes("Diary"), false);
+    const onlyFolder = await page.evaluate<string>("sessionStorage.getItem('ovis:next-new-work') ?? ''");
+    ok(onlyFolder.includes("going:") && onlyFolder.includes("/home/me/notes") && !onlyFolder.includes("Diary"), onlyFolder);
     pc.delayMs = 0;
     await open("/next/new");
-    equal(await name.inputValue(), "");
-    equal(await page.getByText(/It may have started all the same/).count(), 0);
+    await see(page.getByText(/It may have started all the same/));
+    deepEqual([await folder.inputValue(), await name.inputValue()], ["/home/me/notes", ""]);
+    await page.evaluate((kept) => { sessionStorage.setItem("ovis:next-new-work", kept); }, onlyFolder);
+    await open("/next/new");
+    await see(page.getByText(/It may have started all the same/));
+    deepEqual([await folder.inputValue(), await name.inputValue()], ["/home/me/notes", ""]);
+    equal((await page.evaluate<string>("sessionStorage.getItem('ovis:next-new-work') ?? ''")).includes("going:"), false);
+    // and starting then runs in the restored folder without the old name
+    await start.tap();
+    await until(() => (pc.layouts.at(-1) as { folder?: string; name?: string } | undefined)?.folder === "/home/me/notes");
+    equal((pc.layouts.at(-1) as { name?: string }).name, undefined);
+    await see(page.getByRole("heading", { name: "Claude Code" }));
+    await open("/next/new");
     // a plain terminal hears nothing
     await page.getByRole("button", { name: "Terminal only" }).tap();
     equal(await first.count() + await model.count(), 0);
@@ -7736,7 +7750,10 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   } },
 
   "an agent starts as the settings of today's client say, unless somebody chooses otherwise this once": { async walk({ page, pc, open }) {
-    const folder = "/home/me/notes", begins = async (more: object) => { await until(() => pc.typed.at(-1) === JSON.stringify({ do: "new_workspace", folder, ...more })); };
+    const folder = "/home/me/notes", begins = async (more: object) => {
+      await until(() => pc.typed.at(-1) === JSON.stringify({ do: "new_workspace", folder, ...more }));
+      await until(() => new URL(page.url()).pathname.startsWith("/next/pane/"));
+    };
     await page.addInitScript(`localStorage.setItem("ovis:settings", '{"claudeLaunchMode":"bypassPermissions","claudeLaunchModel":"opus[1m]","claudeLaunchEffort":"high","codexLaunchMode":"fullAccess"}'); localStorage.setItem("ovis:recent-directories:local", '["${folder}","${folder}/","/tmp/once"]')`);
     await open("/next/new");
     await page.getByRole("button", { name: "notes", exact: true }).tap();
@@ -7756,6 +7773,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
     // nothing goes along that this PC does not know of it
     await open("/next/new");
+    equal(await page.getByText(/It may have started all the same/).count(), 0);
     await page.getByRole("button", { name: "notes", exact: true }).tap();
     await page.getByRole("button", { name: "Codex" }).tap();
     equal(await may.count(), 0);

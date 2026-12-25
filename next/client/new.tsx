@@ -47,12 +47,18 @@ function write(form: string, now: Written | null): void {
   if (Object.values(all).some(Boolean)) written.set(form, all); else written.delete(form);
   try { sessionStorage.setItem(WRITTEN, JSON.stringify([...written])); } catch { /* until the page is closed */ }
 }
-/** What is being begun waits under a name of its own, `going:<id> <form>`, for the PC's answer: a phone may throw the page away before it comes. Then its message stands before what was written there since. */
+/** Only the folder and a first message stay where nobody knows whether the start came through: a name would leak into the next work. */
+const keptOf = (was: Written | undefined): Written | null => {
+  const kept: Written = { ...was?.folder && { folder: was.folder }, ...was?.first?.trim() && { first: was.first! } };
+  return Object.keys(kept).length > 0 ? kept : null;
+};
+/** What is being begun waits under a name of its own, `going:<id> <form>`, for the PC's answer: a phone may throw the page away before it comes. Then its folder and message stand before what was written there since. */
 for (const [name, was] of [...written]) {
   const form = /^going:\S+ ([^]*)$/.exec(name)?.[1], since = form === undefined ? undefined : written.get(form);
   if (form === undefined) continue;
   written.delete(name);
-  write(form, was.first?.trim() ? { ...joined({ first: was.first }, since), began: true } : since ?? null);
+  const kept = keptOf(was);
+  write(form, kept ? { ...joined(kept, since), began: true } : since ?? null);
 }
 /** How long something is waited for that a PC knows. */
 const PATIENCE_MS = 20_000;
@@ -162,18 +168,18 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, outb
     const wrote = written.get(begun);
     write(begun, open && wrote?.first?.trim() ? { first: wrote.first } : null);
     if (open) return setState({ pane: open.pane! });
-    const going = wrote?.first?.trim() ? `going:${uuid()} ${begun}` : null;
-    if (going) write(going, { first: wrote!.first! });
+    const saved = keptOf(wrote), going = saved ? `going:${uuid()} ${begun}` : null;
+    if (going) write(going, saved);
     const outcome = await ask(pc.address, change);
-    // the words of a message are not lost where nobody can say what became of it
-    if (!("pane" in outcome) && wrote) write(begun, { ...joined("failed" in outcome ? wrote : { first: wrote.first ?? "" }, written.get(begun)), began: !("failed" in outcome) && Boolean(wrote.first?.trim()) });
+    // the folder and the words of a message are not lost where nobody can say what became of it
+    if (!("pane" in outcome) && wrote) write(begun, { ...joined("failed" in outcome ? wrote : saved ?? {}, written.get(begun)), began: !("failed" in outcome) && saved !== null });
     if ("pane" in outcome && asks && "folder" in change && change.folder) rememberFolder(pc, change.folder);
     // it was started with that: this is where one sees it, until it is in the record, and gets it back where that could not be
     const told = "start" in change ? change.start?.first : undefined;
     // words that nobody was told wait here, where another beginning took the place of theirs
     if ("pane" in outcome && !told && wrote?.first?.trim()) write(begun, joined({ first: wrote.first }, written.get(begun)));
-    const sent = "pane" in outcome && outcome.pane && told ? outbox.send(pc.address, outcome.pane, { kind: "message", text: told.text, files: [], conversation: null, after: null, begun: true }, told.request) : Promise.resolve();
-    if (going) void sent.finally(() => write(going, null));
+    const sent = "pane" in outcome && outcome.pane && told ? outbox.send(pc.address, outcome.pane, { kind: "message", text: told.text, files: [], conversation: null, after: null, begun: true }, told.request) : null;
+    if (going) { if (sent) void sent.finally(() => write(going, null)); else write(going, null); }
     // but for what was written since, by somebody who came back meanwhile
     const kept = "pane" in outcome && drafts.get(draft);
     if (kept) { if (change.do !== "new_worktree") drafts.set(draft, { ...kept, agent: undefined }); else if (kept.branch.trim() === change.branch) drafts.delete(draft); }
