@@ -1,4 +1,5 @@
-import { type ComponentType, type PointerEvent, type ReactNode, useRef, useState } from "react";
+import { type ComponentType, type PointerEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { onNavigate } from "./go.ts";
 import { later } from "./later.ts";
 import { TOOL, useNarrow } from "./parts.tsx";
 
@@ -31,6 +32,8 @@ export function usePressed(): [pressed: boolean, press: (event: PointerEvent) =>
 /** The button until its menu is here and there is something in it, which then opens for a tap that came before. */
 export function useEarly({ label, trigger, look = TOOL }: MoreProps) {
   const [tapped, setTapped] = useState(false), [pressed, press] = usePressed();
+  // leaving the screen before a late menu arrives drops that press so nothing pops open on the next one
+  useEffect(() => tapped ? onNavigate(() => setTapped(false)) : undefined, [tapped]);
   return { tapped, held: pressed && !tapped, button: <button type="button" className={look} aria-label={label} title={label}>{trigger}</button>, early: <button type="button" className={look} aria-label={label} title={label} aria-busy={tapped} onPointerDown={press} onClick={() => setTapped(true)}>{trigger}</button> };
 }
 
