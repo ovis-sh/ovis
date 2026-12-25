@@ -1652,6 +1652,29 @@ export const WAYS: Ways = {
     await gone(without);
   } },
 
+  "a message goes on waiting for its file whatever comes up elsewhere, and takes along no comment that was written since": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(sleepy);
+    await open();
+    const other = await page.context().newPage(), waits = page.getByText("Goes once its files are read"), comment = page.getByRole("button", { name: /1 comment / });
+    await other.goto(new URL("/next/pane/export", page.url()).href);
+    await see(box(other));
+    // the words first, so that the file is chosen for a box that has some
+    await box(page).fill("Look at this");
+    await page.locator("input[type=file]").setInputFiles({ name: "slow.txt", mimeType: "text/plain", buffer: Buffer.from("slow") });
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    await see(waits);
+    await box(other).fill("words for another pane");
+    await other.evaluate(`localStorage["ovis:reply-comments:pay"] = JSON.stringify([{ id: "late", quote: "a word", comment: "Not yet" }])`);
+    await see(comment);
+    equal(await waits.count(), 1);
+    await page.evaluate("wake()");
+    await until(() => pc.typed.length === 1);
+    deepEqual(pc.typed, ["pay gets Look at this /shop/.ovis/slow.txt"]);
+    equal(await box(page).inputValue(), "");
+    await see(comment);
+  } },
+
   "a message that waits for its file goes also while somebody looks elsewhere, but with nothing that came into the box from there": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     await page.addInitScript(sleepy);
     await elsewhere(page, open);

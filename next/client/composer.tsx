@@ -216,13 +216,15 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
     if (beside(field.value, many)) return;
     pass(draftKey);
     setRefused(null);
+    const first = waiting(field.value);
     if (reads) return sendOnceRead(drafts, draftKey, () => composed(() => {
-      const { text, files } = drafts.of(draftKey);
-      if (!text.trim() && files.length === 0) return;
-      say(text, files);
+      // a comment that was written since stays for the next message
+      const { text, files } = drafts.of(draftKey), along = waiting(text).filter(({ id }) => first.some((one) => one.id === id));
+      if (!text.trim() && files.length === 0 && along.length === 0) return;
+      say(text, files, along);
       drafts.put(draftKey, { text: "", files: [] });
     }));
-    say(field.value, files);
+    say(field.value, files, first);
     field.value = "";
     write("", []);
   };
@@ -242,8 +244,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
     }, () => setRefused(t.connection.lost)).finally(() => { asking.current = false; });
     return true;
   };
-  const say = (text: string, files: readonly File[]): void => {
-    const first = waiting(text);
+  const say = (text: string, files: readonly File[], first = waiting(text)): void => {
     went(draftKey, first, send(withComments(first, text), files));
   };
 

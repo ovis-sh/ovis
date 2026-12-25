@@ -19,7 +19,7 @@ import { runOf } from "../run.ts";
 import type { FaceProps } from "../screens/pane.tsx";
 import { touch } from "../settings.ts";
 import { fitting, uploadTo } from "../upload.ts";
-import { whole } from "../whole.ts";
+import { afresh, whole } from "../whole.ts";
 import { type Use, used } from "../used.ts";
 import { fetch } from "../way.ts";
 import { t } from "./words.ts";
@@ -302,6 +302,7 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
     if (fit.length === 0) return tell();
     box.note(t.uploading, true);
     const all: Attached[] = [], unread: string[] = [], id = uuid();
+    afresh();
     for (const file of fit) await whole(file).then((file) => { all.push({ name: file.name, file }); }, () => { unread.push(file.name); });
     const left = unread.length > 0 ? t.unread(unread.join(", ")) : "";
     if (all.length === 0) return tell(left);

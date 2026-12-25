@@ -9,6 +9,8 @@ import { soon } from "./soon.ts";
 /** What somebody has written and not sent, for one pane; `to` is the question it was begun as an answer to. */
 export interface Draft { text: string; files: readonly File[]; to?: string | undefined }
 const NOTHING: readonly File[] = [], NONE: Draft = { text: "", files: NOTHING };
+/** Whether nothing was written, chosen or taken out between the two. */
+export const isSame = (one: Partial<Draft>, other: Partial<Draft>): boolean => one.text === other.text && one.to === other.to && one.files!.length === other.files!.length && one.files!.every((file, i) => file === other.files![i]);
 
 const MESSAGE = "ovis:composer-draft:", LINE = "|line";
 /** Where the old client has the words of a pane: what is begun in one of the two goes on in the other. `|line` behind a pane is what waits for its terminal. */
@@ -192,7 +194,7 @@ export class Drafts {
     let fresh = false;
     for (const [pane, was] of this.#shown) {
       const now = this.#read(pane);
-      if (now.text === was.text && now.files === was.files && now.to === was.to) continue;
+      if (isSame(now, was)) continue;
       this.#shown.set(pane, now);
       fresh = true;
     }
@@ -202,7 +204,7 @@ export class Drafts {
   #keep(id: string, own: Own): void {
     const was = this.#own.get(id) ?? { files: NOTHING };
     // the words stand elsewhere: with each letter all files would be written once more
-    if (was.files.length === own.files.length && was.files.every((file, i) => file === own.files[i]) && was.to === own.to && was.text === own.text && was.secret === own.secret) return;
+    if (isSame(was, own) && was.secret === own.secret) return;
     this.#next(id);
     if (own.text || own.files.length > 0) this.#own.set(id, own); else this.#own.delete(id);
     this.#save(id);
