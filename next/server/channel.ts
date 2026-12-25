@@ -106,7 +106,7 @@ export class Channel {
       const next = this.#pending.shift();
       this.#asked = next ?? {};
       this.#answers = {};
-      if (next) this.#ask(); else this.#now("working", null);
+      if (next) { this.#ask(); this.news(); } else this.#now("working", null);
     }
     return result;
   }
@@ -244,7 +244,7 @@ export class Channel {
       const next = this.#pending.shift();
       this.#asked = next ?? {};
       this.#answers = {};
-      if (next) this.#ask(); else this.#now("working", null);
+      if (next) { this.#ask(); this.news(); } else this.#now("working", null);
     }
   }
 }
