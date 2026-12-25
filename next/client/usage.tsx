@@ -5,7 +5,7 @@ import { Limits } from "./limits.tsx";
 import { Mark, useNow } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { ownOf, pcOf } from "./pcs.ts";
-import { settings, settingsVersion, subscribeSettings } from "./settings.ts";
+import { pending, settings, settingsVersion, subscribeSettings } from "./settings.ts";
 import { use } from "./used.ts";
 import { percent } from "./words.ts";
 
@@ -36,7 +36,7 @@ export function Usage({ pcs }: { pcs: readonly PcView[] }) {
   }, [count]);
 
   // a PC that is off cannot take back what it told before they were turned off. One that was chosen has its choice, though it tells of no account
-  if (!(pcOf(ownOf(pcs))?.usage ?? settings.usage) || (services.length === 0 && !pcs.some(({ entities }) => [...entities.values()].some(({ kind }) => kind === "limit")))) return null;
+  if (!(pending.has("showUsage") ? settings.usage : (pcOf(ownOf(pcs))?.usage ?? settings.usage)) || (services.length === 0 && !pcs.some(({ entities }) => [...entities.values()].some(({ kind }) => kind === "limit")))) return null;
   const said = services.flatMap(([agent, accounts]) => accounts.map((account) => {
     const window = glanceOf(account, glance), short = account.windows.find((other) => other !== window && !isOver(other, now) && toneOf(other.used) === "high");
     const say = ({ used }: Window): string => t.counted(percent(percentOf(used, chosen.count)), chosen.count);

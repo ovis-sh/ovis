@@ -1,4 +1,4 @@
-import { type Colors, type KeyBarItem, keyBarFloats, recordedKeyBar, storedKeyBar } from "../../../packages/terminal/index.ts";
+import { type Colors, type KeyBarItem, keyBarFloats, keyBarLayoutOf, recordedKeyBar, storedKeyBar } from "../../../packages/terminal/index.ts";
 import { remember } from "../remember.ts";
 import { all, brought, font, saved, touch } from "../settings.ts";
 
@@ -76,6 +76,7 @@ export const terminalSettings = {
   /** The key bar's button for files, which it has only where somebody turned it on. */
   get attaches(): boolean { return chosen("ovis:terminal-attach-button", false); },
   bar: items,
+  customBar: keyBarLayoutOf(items) === "custom",
   get floats(): boolean { return keyBarFloats(items, saved("ovis:key-bar-custom-style") === "lean" ? "lean" : "full"); },
 };
 

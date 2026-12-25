@@ -1,22 +1,21 @@
 import { useSyncExternalStore } from "react";
+import { NEXT_SHARED_KEYS, type PreferencesConflictBody, type SharedPreferencesDoc } from "../protocol/preferences.ts";
 import { stayOn } from "./alerts.ts";
-import { chatSettings, DEFAULT_REPLIES } from "./chat/settings.ts";
+import { DEFAULT_REPLIES } from "./chat/settings.ts";
 import { recall, remember } from "./remember.ts";
-import { alertsOff, all, apply, change, chatSize, chosen, fields, fileSize, heard, notifySettings, onSet, paint, said, saved, settings, TOOK, touch, uiSize } from "./settings.ts";
-import { smallScreen, terminalSettings } from "./terminal/settings.ts";
+import { all, apply, change, fields, heard, notifySettings, onSet, paint, pending, refresh, said, saved, TOOK } from "./settings.ts";
+import { previewSound } from "./sound.ts";
+import { smallScreen } from "./terminal/settings.ts";
 import { fetch } from "./way.ts";
 
-export const RENDERER_CHOICES = ["auto", "webgl2", "dom"] as const;
-export const RENDERER_KEY = "ovis:renderer";
+export const RENDERER_CHOICES = ["auto", "webgl2", "dom"] as const, RENDERER_KEY = "ovis:renderer";
 export const storedRenderer = (raw: string | null): (typeof RENDERER_CHOICES)[number] => {
   let value: unknown = raw;
   try { value = JSON.parse(raw ?? "null"); } catch { /* bare word */ }
   return RENDERER_CHOICES.find((c) => c === value) ?? "auto";
 };
 
-/** Settings shared across every browser via /api/preferences (same names as today's Ovis). */
-const SHARED = new Set(["theme", "darkTheme", "lightTheme", "language", "showUsage", "showThinking", "showQuickReplies", "quickReplies", "alertInput", "alertDone"]);
-const ALERT_KEYS = new Set(["alertInput", "alertDone", "alertFilters"]), FONT_KEYS = new Set(["uiFontFamily", "chatFontFamily", "terminalFontFamily"]);
+const SHARED = new Set<string>(NEXT_SHARED_KEYS), ALERT_KEYS = new Set(["alertInput", "alertDone", "alertFilters"]), FONT_KEYS = new Set(["uiFontFamily", "chatFontFamily", "terminalFontFamily"]);
 const SEPARATE: Readonly<Record<string, string>> = {
   uiFontFamily: "ovis:ui-font", fileFontSize: "ovis:file-font-size", pcLoad: "ovis:pc-load", enterSends: "ovis:enter-sends", expandThinking: "ovis:expand-thinking",
   composerArtifacts: "ovis:composer-artifacts", composerAttachLongPaste: "ovis:composer-attach-long-paste", terminalDisplayMode: "ovis:terminal-display-mode",
@@ -24,141 +23,160 @@ const SEPARATE: Readonly<Record<string, string>> = {
   terminalKeyboardOnRequest: "ovis:terminal-keyboard-on-request", terminalFoldKeyBar: "ovis:terminal-fold-key-bar", terminalDoubleTapPaste: "ovis:terminal-double-tap-paste",
   keyBarHaptics: "ovis:key-bar-haptics", terminalAttachButton: "ovis:terminal-attach-button", keyBarCustomStyle: "ovis:key-bar-custom-style",
 };
-const SETTINGS_LIST = 2;
+const SEND_AFTER_MS = 600, MAX_CONFLICTS = 3;
 
-interface SharedDoc { revision: number; settings: Record<string, unknown> }
 interface SaveState { failed: string | null; retrying: boolean; blocked: boolean }
-let state: SaveState = { failed: null, retrying: false, blocked: false }, revision: number | undefined, unsent: Record<string, unknown> = {}, lastPc: { address: string; watch: boolean } | undefined;
+interface Undo { had: boolean; value: unknown; themes?: string | null; custom?: string | null }
+let state: SaveState = { failed: null, retrying: false, blocked: false }, revision: number | undefined, serverCustom: Record<string, unknown> | null | undefined;
+let listBase: readonly string[] | undefined, unsent: Record<string, unknown> = {}, clearedCustom = new Set<"dark" | "light">();
+let rollback = new Map<string, Undo>(), timer: ReturnType<typeof setTimeout> | undefined, flushing = false, alertsDirty = false, lastPc: { address: string; watch: boolean } | undefined;
 const watchers = new Set<() => void>(), update = (patch: Partial<SaveState>): void => { state = { ...state, ...patch }; for (const fn of watchers) fn(); };
 export const useSaveState = (): SaveState => useSyncExternalStore((fn) => { watchers.add(fn); return () => { watchers.delete(fn); }; }, () => state);
+export const saveStateNow = (): SaveState => state;
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v), stringList = (v: unknown): string[] | null => Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : null;
 
-/** Keeps one setting where both clients read it, applies it at once, and tells the PC where it is shared. */
+/** 3-way list merge matching today's preferencesList.ts so a 409 retry keeps both devices' quick-reply edits. */
+function rebaseList(base: readonly string[], local: readonly string[], remote: readonly string[]): string[] {
+  const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
+  if (same(base, remote)) return [...local];
+  const tag = (list: readonly string[]) => { const c = new Map<string, number>(); return new Map(list.map((v) => { const n = c.get(v) ?? 0; c.set(v, n + 1); return [JSON.stringify([v, n]), v] as const; })); };
+  const before = tag(base), mine = tag(local), theirs = tag(remote);
+  const kept = [...theirs].filter(([k]) => mine.has(k) || !before.has(k)), added = [...mine].filter(([k]) => !before.has(k) && !theirs.has(k));
+  const orig = [...before.keys()].filter((k) => mine.has(k) && theirs.has(k)), loc = [...mine.keys()].filter((k) => before.has(k) && theirs.has(k));
+  return (same(orig, loc) ? [...kept, ...added] : [...mine].filter(([k]) => theirs.has(k) || !before.has(k)).concat(kept.filter(([k]) => !mine.has(k)))).map(([, v]) => v);
+}
+
+function undoShared(keys: Iterable<string>): void {
+  const kept = fields(saved("ovis:settings"));
+  let themes: string | null | undefined, custom: string | null | undefined;
+  for (const key of keys) {
+    const prev = rollback.get(key);
+    if (!prev) continue;
+    if (prev.had) kept[key] = prev.value; else delete kept[key];
+    if ("themes" in prev) themes = prev.themes; if ("custom" in prev) custom = prev.custom;
+  }
+  remember("ovis:settings", JSON.stringify(kept)); if (themes !== undefined) remember("ovis:themes", themes); if (custom !== undefined) remember("ovis:custom-themes", custom);
+  refresh(); apply(); void paint(); notifySettings(); dispatchEvent(new Event(TOOK));
+}
+
+export function loadPreferences(pc: { address: string; watch: boolean }): void {
+  lastPc = pc;
+  if (revision === undefined) void fetch(`${pc.address}/api/preferences`).then(async (res) => {
+    if (!res.ok) return;
+    const doc = await res.json() as SharedPreferencesDoc;
+    revision ??= doc.revision; if (serverCustom === undefined) serverCustom = isRecord(doc.settings.customThemes) ? doc.settings.customThemes : null;
+    if (listBase === undefined && !pending.has("quickReplies")) listBase = stringList(doc.settings.quickReplies) ?? undefined;
+  }, () => {});
+}
+
+/** Keeps one setting where both clients read it, applies it at once, and schedules a debounced PC save where shared. */
 export function write(name: string, value: unknown, pc?: { address: string; watch: boolean }): void {
-  if (SHARED.has(name) && (pc ?? lastPc)?.watch) return update({ blocked: true });
+  if (pc) lastPc = pc;
+  const target = pc ?? lastPc;
+  if (SHARED.has(name) && (target?.watch || state.blocked)) return update({ blocked: true });
+  if (SHARED.has(name)) {
+    if (!rollback.has(name)) rollback.set(name, { had: name in all, value: all[name], ...(name === "darkTheme" || name === "lightTheme" ? { themes: recall("ovis:themes"), custom: recall("ovis:custom-themes") } : {}) });
+    if (name === "quickReplies" && listBase === undefined) listBase = stringList(said.byPc["quickReplies"]) ?? stringList(all["quickReplies"]) ?? [...DEFAULT_REPLIES];
+  }
   if (name === "alertFilters") {
+    refresh();
     for (const [k, v] of Object.entries(fields(value))) if (v === undefined) delete heard[k]; else heard[k] = v;
     remember("ovis:alert-filters", JSON.stringify(heard));
   } else if (name === "terminalFontSize") {
     const num = typeof value === "number" ? value : null;
-    remember("ovis:terminal-font-size", JSON.stringify({ value: num, mirrored: num ?? (smallScreen.matches ? 13 : 14) }));
-    if (num !== null) change({ terminalFontSize: num });
+    remember("ovis:terminal-font-size", JSON.stringify({ value: num, mirrored: num ?? (smallScreen.matches ? 13 : 14) })); if (num !== null) change({ terminalFontSize: num });
   } else if (name === "terminalLineHeight") remember("ovis:terminal-line-height", JSON.stringify(value === 1.1 ? { value } : value));
   else if (name in SEPARATE) {
     remember(SEPARATE[name]!, value === null ? null : JSON.stringify(value));
-    if (name === "enterSends") change({ enterSends: value ?? true });
-    if (name === "terminalImages") remember("ovis:terminal-images", null);
+    if (name === "enterSends") change({ enterSends: value ?? true }); if (name === "terminalImages") remember("ovis:terminal-images", null);
   } else {
-    change({ [name]: value });
+    change(name === "releasePaneAway" && value === false ? { releasePaneAway: false, followHerdrFocus: false } : { [name]: value });
     if (name === "darkTheme" || name === "lightTheme") {
       const side = name === "darkTheme" ? "dark" : "light", custom = fields(saved("ovis:custom-themes"));
       remember("ovis:themes", JSON.stringify({ ...fields(saved("ovis:themes")), [name]: value }));
-      if (side in custom) remember("ovis:custom-themes", JSON.stringify({ ...custom, [side]: null }));
+      if (custom[side] || fields(said.byPc["customThemes"])[side] || serverCustom?.[side]) {
+        if (side in custom) remember("ovis:custom-themes", JSON.stringify({ ...custom, [side]: null }));
+        clearedCustom.add(side); pending.add("customThemes");
+      }
     }
     if (name === "defaultView") try { for (const key of Object.keys(localStorage)) if (key.startsWith("ovis:view:")) localStorage.removeItem(key); } catch { /* denied */ }
   }
-  apply();
-  if (name === "theme" || name === "darkTheme" || name === "lightTheme") void paint();
+  apply(); if (name === "theme" || name === "darkTheme" || name === "lightTheme") void paint();
   if (FONT_KEYS.has(name) && typeof value === "string" && value.trim()) void import("./pc-fonts.ts").then(({ fontsOfPc }) => fontsOfPc(value)).catch(() => {});
-  if (name === "alertSound" && value === true) void import("./sound.ts").then(({ previewSound }) => previewSound()).catch(() => {});
-  notifySettings();
-  dispatchEvent(new Event(TOOK));
-  void sync(name, value, pc);
+  if (name === "alertSound" && value === true) previewSound();
+  if (SHARED.has(name)) { unsent = { ...unsent, [name]: value }; pending.add(name); clearTimeout(timer); timer = setTimeout(() => void drain(target?.address ?? ""), SEND_AFTER_MS); }
+  notifySettings(); dispatchEvent(new Event(TOOK)); if (ALERT_KEYS.has(name)) { alertsDirty = true; void syncAlerts(); }
 }
 onSet(write);
+addEventListener("pagehide", () => { if (Object.keys(unsent).length > 0 || clearedCustom.size > 0) { clearTimeout(timer); void drain(lastPc?.address ?? "", true); } });
 
-/** Tells the PC of this page about shared settings, push wishes, and anonymous settings counts. */
-export async function sync(name: string, value: unknown, pc?: { address: string; watch: boolean }): Promise<void> {
-  if (ALERT_KEYS.has(name)) void stayOn().catch(() => {});
-  if (pc) lastPc = pc;
-  const target = pc ?? lastPc;
-  if (SHARED.has(name)) {
-    if (target?.watch) return update({ blocked: true });
-    update({ blocked: false });
-    unsent = { ...unsent, [name]: value };
-    await flush(target?.address ?? "");
-  }
-  if (!target?.watch) void countAll(target?.address ?? "");
+async function syncAlerts(): Promise<void> {
+  try { await stayOn(); alertsDirty = false; if (Object.keys(unsent).length === 0 && clearedCustom.size === 0) update({ failed: null, retrying: false }); }
+  catch (error) { update({ failed: error instanceof Error ? error.message : "alerts", retrying: false }); }
 }
 
 export async function retrySave(pc?: { address: string; watch: boolean }): Promise<void> {
-  const target = pc ?? lastPc;
-  if (target?.watch || Object.keys(unsent).length === 0) return;
-  update({ retrying: true });
-  await flush(target?.address ?? "");
+  if (pc) lastPc = pc;
+  const target = pc ?? lastPc; clearTimeout(timer);
+  if (!alertsDirty && (target?.watch || state.blocked || (Object.keys(unsent).length === 0 && clearedCustom.size === 0))) return;
+  update({ retrying: true }); if (alertsDirty) await syncAlerts();
+  if (!target?.watch && !state.blocked && (Object.keys(unsent).length > 0 || clearedCustom.size > 0)) await drain(target?.address ?? "");
 }
 
-async function flush(base: string): Promise<void> {
-  const batch = { ...unsent }, url = `${base}/api/preferences`;
-  if (Object.keys(batch).length === 0) return update({ failed: null, retrying: false });
+async function drain(base: string, keepalive = false): Promise<void> {
+  if (flushing) return;
+  flushing = true;
   try {
-    if (revision === undefined) { const got = await fetch(url); if (got.ok) revision = (await got.json() as SharedDoc).revision; }
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const res = await fetch(url, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ settings: batch, ...(revision === undefined ? {} : { expected_revision: revision }) }) });
-      if (res.ok) {
-        const doc = await res.json() as SharedDoc;
-        revision = doc.revision; said.byPc = doc.settings;
-        for (const key of Object.keys(batch)) if (JSON.stringify(unsent[key]) === JSON.stringify(batch[key])) delete unsent[key];
-        return update({ failed: null, retrying: false });
+    const url = `${base}/api/preferences`;
+    while (Object.keys(unsent).length > 0 || clearedCustom.size > 0) {
+      if (revision === undefined || (clearedCustom.size > 0 && serverCustom === undefined)) {
+        const got = await fetch(url);
+        if (got.ok) { const doc = await got.json() as SharedPreferencesDoc; revision = doc.revision; serverCustom = isRecord(doc.settings.customThemes) ? doc.settings.customThemes : null; if (listBase === undefined) listBase = stringList(doc.settings.quickReplies) ?? undefined; }
       }
-      if (res.status === 409 && attempt === 0) {
-        const body = await res.json().catch(() => null) as { error?: { code?: string; current?: SharedDoc } } | null;
-        if (body?.error?.code === "conflict" && typeof body.error.current?.revision === "number") { revision = body.error.current.revision; continue; }
+      const batch: Record<string, unknown> = { ...unsent }, sides = [...clearedCustom];
+      if (sides.length > 0 && serverCustom) batch["customThemes"] = { ...serverCustom, ...Object.fromEntries(sides.map((s) => [s, null])) };
+      if (Object.keys(batch).length === 0) { clearedCustom.clear(); pending.delete("customThemes"); break; }
+      let savedDoc = false;
+      for (let attempt = 0; attempt < MAX_CONFLICTS; attempt++) {
+        const hasList = Object.values(batch).some(Array.isArray);
+        const res = await fetch(url, { method: "PUT", headers: { "content-type": "application/json" }, ...(keepalive ? { keepalive: true } : {}), body: JSON.stringify({ settings: batch, ...(hasList && revision !== undefined ? { expected_revision: revision } : {}) }) });
+        if (res.ok) {
+          const doc = await res.json() as SharedPreferencesDoc;
+          revision = doc.revision; if (isRecord(doc.settings.customThemes)) serverCustom = doc.settings.customThemes;
+          said.byPc = { ...said.byPc, ...doc.settings };
+          for (const key of Object.keys(batch)) {
+            if (key === "customThemes") { for (const s of sides) clearedCustom.delete(s); if (clearedCustom.size === 0) pending.delete("customThemes"); }
+            else if (JSON.stringify(unsent[key]) === JSON.stringify(batch[key])) { delete unsent[key]; pending.delete(key); rollback.delete(key); }
+          }
+          if (!("quickReplies" in unsent)) listBase = stringList(doc.settings.quickReplies) ?? listBase;
+          if (Object.keys(unsent).length === 0 && clearedCustom.size === 0 && !alertsDirty) update({ failed: null, retrying: false, blocked: false });
+          savedDoc = true; break;
+        }
+        if (res.status === 409 && attempt + 1 < MAX_CONFLICTS) {
+          const body = await res.json().catch(() => null) as Partial<PreferencesConflictBody> | null;
+          if (body?.error?.code === "revision_conflict" && typeof body.current?.revision === "number") {
+            revision = body.current.revision; if (isRecord(body.current.settings?.customThemes)) serverCustom = body.current.settings.customThemes;
+            const remote = stringList(body.current.settings?.quickReplies);
+            if (Array.isArray(batch["quickReplies"]) && remote) {
+              const merged = rebaseList(listBase ?? remote, stringList(unsent["quickReplies"]) ?? (batch["quickReplies"] as string[]), remote);
+              listBase = remote; unsent["quickReplies"] = batch["quickReplies"] = merged; change({ quickReplies: merged }); notifySettings(); dispatchEvent(new Event(TOOK));
+            }
+            if (sides.length > 0 && serverCustom) batch["customThemes"] = { ...serverCustom, ...Object.fromEntries(sides.map((s) => [s, null])) };
+            continue;
+          }
+        }
+        if (res.status === 403) { undoShared(new Set([...Object.keys(batch), ...Object.keys(unsent)])); unsent = {}; clearedCustom.clear(); pending.clear(); rollback.clear(); listBase = undefined; update({ blocked: true, failed: null, retrying: false }); return; }
+        const err = await res.json().catch(() => null) as { error?: { message?: string } } | null;
+        update({ failed: err?.error?.message ?? `HTTP ${res.status}`, retrying: false }); return;
       }
-      if (res.status === 403) return update({ blocked: true, failed: null, retrying: false });
-      const err = await res.json().catch(() => null) as { error?: { message?: string } } | null;
-      return update({ failed: err?.error?.message ?? `HTTP ${res.status}`, retrying: false });
+      if (!savedDoc) { update({ failed: "revision_conflict", retrying: false }); return; }
     }
   } catch (error) { update({ failed: error instanceof Error ? error.message : "network", retrying: false }); }
+  finally { flushing = false; }
 }
 
-function deviceId(): string | null {
-  try {
-    const kept = localStorage.getItem("ovis:count-device");
-    if (kept && /^[0-9a-f]{32}$/.test(kept)) return kept;
-    const made = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
-    localStorage.setItem("ovis:count-device", made);
-    return made;
-  } catch { return null; }
-}
-
-/** Snapshot of every counted setting managed here that differs from its default, with fixed words only (no personal text). */
-export function changedReading(core = false): Record<string, string | null> {
-  const out: Record<string, string | null> = {};
-  const size = (v: number | null, base: number) => v === null || v === base ? undefined : v < base ? "smaller" : "larger";
-  const choice = (on: boolean, base: boolean) => on === base ? undefined : on ? "on" : "off", flag = (on: boolean) => on ? null : undefined;
-  const body = all["density"] === "compact" ? 13 : 14, ws = terminalSettings.wheelSpeed, mb = terminalSettings.history / 1_000_000, r = storedRenderer(recall(RENDERER_KEY));
-  const entries: readonly (readonly [string, string | null | undefined])[] = [
-    ["theme", settings.theme ?? undefined], ["darkTheme", chosen("dark") !== "codex" ? chosen("dark") : undefined], ["lightTheme", chosen("light") !== "codex" ? chosen("light") : undefined],
-    ["density", flag(all["density"] === "compact")], ["language", settings.language ?? undefined], ["uiFontSize", size(typeof all["uiFontSize"] === "number" ? uiSize() : null, body)],
-    ["uiFontFamily", flag(!!settings.uiFont)], ["chatFontSize", size(chatSize(), uiSize())], ["chatFontFamily", flag(!!settings.chatFont)], ["chatWidth", settings.chatWidth ?? undefined],
-    ["fileFontSize", size(fileSize(), chatSize() ?? uiSize())], ["pcLoad", flag(!settings.pcLoad)], ["showUsage", flag(settings.usage)], ["defaultView", settings.opensWith ?? undefined],
-    ["showThinking", flag(chatSettings.thinking)], ["expandThinking", flag(chatSettings.thoughtsOpen)], ["keepScreenOn", flag(settings.staysLit)], ["enterSends", choice(chatSettings.enterSends, !touch)],
-    ["composerArtifacts", flag(chatSettings.artifacts)], ["suggestionChip", flag(chatSettings.suggests)], ["composerAttachLongPaste", flag(!chatSettings.longPaste)],
-    ["showQuickReplies", flag(chatSettings.showsReplies)], ["quickReplies", flag(Array.isArray(all["quickReplies"]) && JSON.stringify(all["quickReplies"]) !== JSON.stringify(DEFAULT_REPLIES))],
-    ["wrapCode", flag(settings.wraps)], ["terminalInputMode", flag(terminalSettings.line)], ["terminalDisplayMode", terminalSettings.wide !== (touch ? "wrap" : "fit") ? terminalSettings.wide : undefined],
-    ["terminalSecretField", choice(terminalSettings.hiddenField, touch)], ["terminalFontSize", size(terminalSettings.size, smallScreen.matches ? 13 : 14)],
-    ["terminalLineHeight", size(terminalSettings.lineHeight, smallScreen.matches ? 1 : 1.1)], ["terminalFontFamily", flag(!!terminalSettings.ownFont)],
-    ["terminalWheelSpeed", ws > 1 ? ws <= 3 ? "2_to_3" : ws <= 6 ? "4_to_6" : "7_to_10" : undefined], ["terminalScrollbackMb", mb !== 10 ? `${mb}_mb` : undefined],
-    ["terminalRenderer", r !== "auto" ? r : undefined], ["keyBarCustomStyle", flag(saved("ovis:key-bar-custom-style") === "lean")], ["terminalKeyboardOnRequest", flag(terminalSettings.keyboardOnRequest)],
-    ["terminalFoldKeyBar", flag(terminalSettings.foldBar)], ["terminalDoubleTapPaste", flag(terminalSettings.tapsPaste)], ["keyBarHaptics", flag(terminalSettings.haptics)],
-    ["terminalAttachButton", flag(terminalSettings.attaches)], ["releasePaneAway", flag(terminalSettings.shares)], ["paneClipboard", flag(!terminalSettings.copies)],
-    ["terminalImages", choice(terminalSettings.pictures ?? core, core)], ["codexDrag", flag(terminalSettings.codexDrag)], ["alertsOn", flag(alertsOff())], ["alertInput", flag(all["alertInput"] === false)],
-    ["alertDone", all["alertDone"] === "off" || all["alertDone"] === "always" ? all["alertDone"] : undefined], ["alertSound", flag(settings.sound)],
-  ];
-  for (const [name, word] of entries) if (word !== undefined) out[name] = word;
-  return out;
-}
-
-async function countAll(base: string): Promise<void> {
-  try {
-    const res = await fetch(`${base}/api/telemetry`);
-    if (!res.ok) return;
-    const s = await res.json() as { enabled?: boolean; notice_seen?: boolean; settings_list?: number; counts_generation?: number; active?: { runtime?: string } };
-    const device = s.enabled && s.notice_seen && s.settings_list === SETTINGS_LIST ? deviceId() : null;
-    if (!device) return;
-    await fetch(`${base}/api/telemetry`, {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ settings_reading: { list: SETTINGS_LIST, device, kind: touch ? "phone" : "computer", opened: false, changed: changedReading(s.active?.runtime === "herdr-core"), generation: s.counts_generation ?? 0 } }),
-    });
-  } catch { /* telemetry is best-effort */ }
+/** Resets module sync state between isolated unit tests. */
+export function resetSyncForTest(): void {
+  clearTimeout(timer); timer = undefined; flushing = false; alertsDirty = false; revision = undefined; serverCustom = undefined; listBase = undefined; lastPc = undefined;
+  unsent = {}; clearedCustom.clear(); pending.clear(); rollback.clear(); state = { failed: null, retrying: false, blocked: false };
 }
