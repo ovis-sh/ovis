@@ -1,4 +1,4 @@
-import { Failure, Receipt, type Question } from "../protocol/v1.ts";
+import { Failure, Receipt, type Question } from "../protocol/v1-first.ts";
 import { inTime, keep, keptUnder, onKept, STORE_MS, write } from "./kept.ts";
 import { soon } from "./soon.ts";
 import { fetch } from "./way.ts";

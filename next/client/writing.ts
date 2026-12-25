@@ -1,4 +1,4 @@
-import { MOST_LOOKS, Writing } from "../protocol/v1.ts";
+import { MOST_LOOKS, Writing } from "../protocol/v1-first.ts";
 import { within } from "./outbox.ts";
 import { fetch, isReached } from "./way.ts";
 

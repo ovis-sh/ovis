@@ -5838,6 +5838,71 @@ export const WAYS: Ways = {
     await back(() => {}, "Later 49.");
     ok(Math.abs(await rest(next) - stood) <= 2);
   } },
+
+  "a chat read deep in a long answer beside a box keeps its place and width over a reload while the box comes late": { size: { width: 1000, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const longAnswer = Array.from({ length: 90 }, (_, i) => `Line ${i + 1}: ${"long wrapped words in a narrow chat beside a box ".repeat(2)}`).join("\n\n");
+    pc.chats.set("pay", talk({ type: "user", text: "Explain everything." }, { type: "text", text: longAnswer }, { type: "user", text: "Thanks." }, { type: "text", text: "Done." }));
+    await page.addInitScript(() => {
+      const frames: { top: number; width: number }[] = [];
+      Object.assign(globalThis, { frames });
+      const look = (): void => {
+        const box = document.querySelector(".chat .scroller");
+        const p = box && [...box.querySelectorAll("p")].find((el) => el.textContent?.startsWith("Line 49:"));
+        if (box && p) frames.push({ top: p.getBoundingClientRect().top, width: Math.round(box.clientWidth) });
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    await open("/next/pane/pay/file/README.md");
+    await see(page.locator("[data-box]").getByText("checkout-api"));
+    const line = page.locator(".chat").getByText(/^Line 49:/), scroller = page.locator(".chat .scroller");
+    const widthOf = (): Promise<number> => scroller.evaluate((el) => Math.round(el.clientWidth));
+    const checkReload = async (): Promise<number> => {
+      await line.evaluate((el) => el.scrollIntoView({ block: "start" }));
+      const at = await rest(line), wide = await widthOf();
+      await until(async () => (await page.evaluate<string>("sessionStorage.getItem('ovis:next-places') ?? ''")).includes("below"));
+      // clear SW cache so boxes-*.js is fetched from pc and held 200 ms after the chat rows arrive
+      await page.evaluate(async () => {
+        for (const one of await navigator.serviceWorker.getRegistrations()) await one.unregister();
+        for (const name of await caches.keys()) await caches.delete(name);
+      });
+      const before = pc.parts.filter((p) => /\/boxes-/.test(p)).length;
+      const release = pc.hold(/\/boxes-/), reloaded = page.reload();
+      await until(() => pc.parts.filter((p) => /\/boxes-/.test(p)).length > before);
+      await see(line);
+      await Bun.sleep(200);
+      release();
+      await reloaded;
+      await see(page.locator("[data-box]").getByText("checkout-api"));
+      await Bun.sleep(300);
+      const frames = await page.evaluate<{ top: number; width: number }[]>("frames");
+      const now = await rest(line);
+      ok(frames.length > 0, "no frames recorded");
+      ok(Math.abs(now - at) <= 2, `ended at ${Math.round(now)}, expected ${Math.round(at)}; widths=${[...new Set(frames.map((f) => f.width))].join(", ")}; tops=${[...new Set(frames.map((f) => Math.round(f.top)))].join(", ")}`);
+      ok(frames.every((f) => Math.abs(f.top - at) <= 2), `top jumped from ${Math.round(at)}: ${[...new Set(frames.map((f) => Math.round(f.top)))].join(", ")}`);
+      ok(frames.every((f) => Math.abs(f.width - wide) <= 1), `width jumped from ${wide}: ${[...new Set(frames.map((f) => f.width))].join(", ")}`);
+      return wide;
+    };
+    const initialWidth = await checkReload();
+    // also after dragging the box edge to another saved width
+    const edge = (await page.getByRole("separator", { name: /^Width of the boxes/ }).boundingBox())!;
+    await page.mouse.move(edge.x, 400);
+    await page.mouse.down();
+    await page.mouse.move(edge.x + 80, 400);
+    await page.mouse.up();
+    await until(async () => await widthOf() >= initialWidth + 70);
+    const draggedWidth = await checkReload();
+    // if the boxes chunk fails to load, the chat takes all the width
+    await page.evaluate(async () => {
+      for (const one of await navigator.serviceWorker.getRegistrations()) await one.unregister();
+      for (const name of await caches.keys()) await caches.delete(name);
+    });
+    pc.lacks = /\/boxes-/;
+    await page.reload();
+    await see(line);
+    await until(async () => await widthOf() > draggedWidth + 150);
+  } },
   "a place further up is found also where the PC is slow, and the window becomes another one meanwhile": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => i === 110 ? { type: "user" as const, text: "Go on." } : { type: "text" as const, text: `Line ${i}.` })));
@@ -10576,6 +10641,25 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByText("landing"));
     pcs.get("")!.hung = true;
     await page.locator(".connection").getByText(/No answer/).waitFor({ timeout: 15_000 });
+  } },
+
+  "the mark of a rarer agent has its room before it comes": { async walk({ page, pc, open }) {
+    pc.change("export", { agent: { id: "grok", name: "Grok" } });
+    const bring = pc.hold(/\/marks-.*\.js$/), opened = open("/next/");
+    const row = page.locator(".agents li > div", { hasText: "내보내기 버튼" });
+    const mark = row.locator(".mark"), title = row.locator(".title");
+    await see(row);
+    await until(() => pc.parts.some((path) => /\/marks-/.test(path)));
+    equal(await mark.locator("svg").count(), 0);
+    const beforeMark = (await mark.boundingBox())!, beforeTitle = (await title.boundingBox())!;
+    deepEqual([Math.round(beforeMark.width), Math.round(beforeMark.height)], [16, 16]);
+    bring();
+    await opened;
+    await see(mark.locator("svg"));
+    const afterTitle = (await title.boundingBox())!;
+    deepEqual([Math.round(afterTitle.x), Math.round(afterTitle.y), Math.round(afterTitle.width)], [Math.round(beforeTitle.x), Math.round(beforeTitle.y), Math.round(beforeTitle.width)]);
+    await row.locator("a").tap();
+    await page.waitForURL("**/next/pane/export");
   } },
 };
 
