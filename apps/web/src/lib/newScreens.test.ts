@@ -1,11 +1,11 @@
-import { expect, it } from "bun:test";
+import { afterEach, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as first from "../../../../next/protocol/first.ts";
 import { meant } from "../../../../next/protocol/old-link.ts";
 import type { Workspace } from "../../../../next/protocol/v1.ts";
 import { linkSearch, readLink, resolveLink } from "./deepLink.ts";
-import { NAMES, newAddress, spoken } from "./newScreens.ts";
+import { endVisit, leadTo, NAMES, newAddress, spoken } from "./newScreens.ts";
 
 const shows = (address: string): string | null => newAddress(new URL(address, "https://pc.example"));
 
@@ -57,4 +57,25 @@ it("is one app on a home screen with them: either page names the same manifest, 
   const app = (page: string): string[] => (readFileSync(join(import.meta.dir, "../../../..", page), "utf8").match(/<(?:link|meta)\b[^>]*(?:rel="(?:manifest|icon|apple-touch-icon)"|name="(?:apple-|mobile-web-app)[^"]*")[^>]*>/g) ?? []).sort();
   expect(app("next/client/index.html")).toEqual(app("apps/web/index.html"));
   expect(app("next/client/index.html")).toHaveLength(7);
+});
+
+const were = new Map<string, PropertyDescriptor | undefined>();
+const stand = (name: string, value: unknown): void => { if (!were.has(name)) were.set(name, Object.getOwnPropertyDescriptor(globalThis, name)); Object.defineProperty(globalThis, name, { value, configurable: true, writable: true }); };
+afterEach(() => { for (const [name, was] of were) if (was) Object.defineProperty(globalThis, name, was); else Reflect.deleteProperty(globalThis, name); were.clear(); });
+
+it("leads whoever came from the new screens for the settings back to them, and to the terminal of a sign-in that was begun there", () => {
+  const kept = new Map<string, string>(), store = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); }, removeItem: (key: string) => { kept.delete(key); } };
+  stand("sessionStorage", store);
+  stand("localStorage", { ...store, getItem: () => null });
+  stand("location", new URL("https://pc.example/?settings=github"));
+  stand("document", { querySelector: (what: string) => what.includes(NAMES.FIRST) ? {} : null, documentElement: { dataset: {} } });
+  const ends = (): string | undefined => { let to: string | undefined; endVisit((address) => { to = address; }); return to; };
+  // nobody came from there: today's screens show it themselves
+  expect(leadTo("local", "w1:p4")).toBe(false);
+  kept.set(NAMES.VISIT, "/pane/w1%3Ap2");
+  expect(leadTo("local", "w1:p4")).toBe(true);
+  expect(ends()).toBe("/next/pane/w1%3Ap4/terminal");
+  kept.set(NAMES.VISIT, "/pane/w1%3Ap2");
+  expect(leadTo("build box", "w1:p4")).toBe(true);
+  expect(ends()).toBe("/next/pc/build%20box/pane/w1%3Ap4/terminal");
 });

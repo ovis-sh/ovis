@@ -80,13 +80,15 @@ describe("a long text", () => {
     expect(one.kind === "text" && [one.text.length, one.of]).toEqual([2 + 2 ** 21, [2 + 2 ** 21, 5_000_002]]);
   });
 
-  it("stays while the PC has no answer, and goes when it has", async () => {
+  it("stays while the PC cannot read it, and goes when it says why; no answer of the PC is none here either", async () => {
     answers("one", {});
     const before = await read("", "p", "a.log");
-    asked.mockResolvedValueOnce(Response.json({ error: { code: "machine_timeout", message: "" } }, { status: 504 }));
+    asked.mockResolvedValueOnce(Response.json({ error: { code: "failed", message: "" } }, { status: 500 }));
     expect(await read("", "p", "a.log", { before })).toBe(before);
-    asked.mockResolvedValueOnce(Response.json({ error: { code: "machine_timeout", message: "" } }, { status: 504 }));
-    expect(await read("", "p", "a.log")).toMatchObject({ kind: "none", why: "machine_timeout" });
+    for (const status of [502, 503, 504]) {
+      asked.mockResolvedValueOnce(Response.json({ error: { code: "machine_timeout", message: "" } }, { status }));
+      expect(await read("", "p", "a.log").catch(() => "none")).toBe("none");
+    }
     asked.mockResolvedValueOnce(Response.json({ error: { code: "secret", message: "" } }, { status: 403 }));
     expect(await read("", "p", "a.log", { before })).toMatchObject({ kind: "none", why: "secret" });
   });
