@@ -132,9 +132,16 @@ export function onlyTunnels(pcs: readonly OtherPcCandidate[]): void {
 async function introduce(pc: OtherPcTransport, id: string): Promise<Tunnel | null> {
   const nowhere = async (): Promise<null> => { await native("keep", { pc: id, addresses: "[]" }); tunnels.get(id)?.close(); return null; };
   if (isBefore(pc)) return nowhere();
-  const key = await native<string>("key", { pc: id });
+  let key = await native<string>("key", { pc: id }), anew = false;
   for (let left = ASKS; left > 0; left--) {
     const answer = await pc.fetch("/v1/way", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key }) });
+    // what was a device's that is gone is nobody's any more: this phone's own, before it was removed there
+    if (answer.status === 410 && !anew) {
+      anew = true;
+      await native("drop", { pc: id });
+      key = await native<string>("key", { pc: id });
+      continue;
+    }
     if (answer.status === 404 || (answer.ok && !answer.headers.get("content-type")?.startsWith("application/json"))) return nowhere();
     if (!answer.ok) return null;
     // the app takes nothing but a list of words for it

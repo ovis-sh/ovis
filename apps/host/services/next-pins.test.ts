@@ -22,6 +22,23 @@ test("a pin keeps its place until it is taken away, and what is gone or locked i
   expect([pins.all(), kept.settings.lockedAgents]).toEqual([[{ kind: "workspace", id: "w2" }, { kind: "pane", id: "w1:p1" }], []]);
 });
 
+test("one that is pinned goes before another or behind all, and only while both are", () => {
+  const kept: SharedPreferences = { revision: 1, settings: { lockedAgents: ["local:w1:p1"] }, pins: ["local:workspace:w1", "no pin", "local:w1:p1", "far:workspace:w1", "local:workspace:w2"] };
+  const pins = nextPins({ get: () => kept, set: ({ settings, pins }) => { kept.pins = pins!; Object.assign(kept.settings, settings); } }), here = () => false, w1 = { kind: "workspace", id: "w1" } as const, w2 = { kind: "workspace", id: "w2" } as const, far = { ...w1, pc: "far" };
+  pins.pin(w2, true, here, w1);
+  expect(kept.pins).toEqual(["local:workspace:w2", "local:workspace:w1", "no pin", "local:w1:p1", "far:workspace:w1"]);
+  pins.pin(w1, true, here, null);
+  pins.pin(w2, true, here, far);
+  expect(kept.pins).toEqual(["no pin", "local:w1:p1", "local:workspace:w2", "far:workspace:w1", "local:workspace:w1"]);
+  // somebody else took the one or the other away meanwhile
+  expect(() => { pins.pin({ kind: "workspace", id: "w3" }, true, here, w1); }).toThrow("not pinned any more");
+  expect(() => { pins.pin(w1, true, here, { kind: "workspace", id: "w3" }); }).toThrow("not pinned any more");
+  expect([kept.pins, kept.settings.lockedAgents]).toEqual([["no pin", "local:w1:p1", "local:workspace:w2", "far:workspace:w1", "local:workspace:w1"], ["local:w1:p1"]]);
+  // one that is closed is still on the page that names it, and goes with this
+  pins.pin(w1, true, ({ id }) => id === "w2", w2);
+  expect(kept.pins).toEqual(["no pin", "local:w1:p1", "local:workspace:w1", "far:workspace:w1"]);
+});
+
 test("an agent stays pinned and locked under the id it gets, and no other is by that", () => {
   const kept: SharedPreferences = { revision: 1, settings: { lockedAgents: ["local:w1:p1"] }, pins: ["local:workspace:w1", "local:w1:p1", "far:w1:p1"] };
   const carry = (pc: string, from: string, to: string) => { carryPin({ get: () => kept, set: ({ settings, pins }) => { if (pins) kept.pins = pins; Object.assign(kept.settings, settings); } }, pc, from, to); return [kept.pins, kept.settings.lockedAgents]; };

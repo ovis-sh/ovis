@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { agentOf } from "../agents/index.ts";
@@ -233,12 +233,21 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens a wor
     // the file that makes one ask may lie in a folder with a space
     const asks = (await begin(runtime, { do: "new_tab", workspace: made.id, start: { agent: "claude" } }, new Turns(), stays, () => ["length", "it's here", "+"]))!;
     await until(() => runtime.history(asks, 50), (text) => /^49$/m.test(text));
+    // the first message comes as it was written, whatever a shell would read in it, and only to a new conversation
+    const place = join(root, "it's first"), went: boolean[] = [], tells = { place, went: (_: string, told: boolean) => { went.push(told); } }, text = `-it's "here" $HOME \`ls\` !! 한글\n  second; line \\ *`;
+    Object.assign(claude, { start: () => ["expr"], first: [] });
+    const first = { request: crypto.randomUUID(), text }, fresh = (await begin(runtime, { do: "new_tab", workspace: made.id, start: { agent: "claude", first } }, new Turns(), stays, undefined, tells))!;
+    await until(() => runtime.history(fresh, 50), (shown) => shown.includes(` ${text}`));
+    expect([went, statSync(join(place, first.request)).mode & 0o777]).toEqual([[true], 0o600]);
+    const again = await begin(runtime, { do: "new_tab", workspace: made.id, start: { agent: "claude", resume: "2", first: { ...first, request: crypto.randomUUID() } } }, new Turns(), stays, undefined, tells);
+    expect(went).toEqual([true, false]);
+    Object.assign(claude, { start: ({ resume }: { resume?: string }) => ["expr", "40", "+", resume ?? "0"] });
 
     const said = (wanted: Parameters<typeof begin>[1]) => begin(runtime, wanted, new Turns(), stays).then(() => null, (error: Error) => error.message);
     expect(await said({ do: "new_workspace", folder: join(root, "nowhere") })).toContain("There is no folder");
     expect(await said({ do: "new_tab", workspace: made.id, start: { agent: "nobody" } })).toBe("Nobody knows how to start nobody");
     expect(await said({ do: "new_tab", workspace: made.id, start: { agent: "claude", permission: "toString" } })).toContain("cannot be started with toString");
-    expect((await runtime.read()).workspaces.find(({ id }) => id === made.id)!.panes).toEqual([pane, beside, asks]);
+    expect((await runtime.read()).workspaces.find(({ id }) => id === made.id)!.panes).toEqual([pane, beside, asks, fresh, again!]);
     // one that lost its access meanwhile starts nothing any more
     const over = new AbortController(), losing: Runtime = { ...runtime, type: (...typed) => { over.abort(new Error("no access")); return runtime.type(...typed); } };
     expect(await begin(losing, { do: "new_tab", workspace: made.id, start: { agent: "claude" } }, new Turns(), over.signal).catch((error: Error) => error.message)).toMatch(/nothing was started.*no access/);

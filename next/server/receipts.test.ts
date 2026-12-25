@@ -32,3 +32,17 @@ it("types nothing while it cannot read what was kept, or write it down", async (
   }
   expect(acts).toBe(0);
 });
+
+it("keeps what became of a request that went another way, also where it cannot write that down", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "receipts-")), act = (): never => { throw new Error("It is not done again"); }, went = { request: "a", result: "delivered" } as const;
+  try {
+    const file = join(folder, "requests.jsonl");
+    // no file can be read there, and in the other none can be written
+    for (const place of ["/nowhere/requests.jsonl", "/dev/null/requests.jsonl", file]) {
+      const receipts = new Receipts(place);
+      receipts.tell("a", { result: "delivered" });
+      expect(await receipts.once("a", act)).toEqual(went);
+    }
+    expect(await new Receipts(file).once("a", act)).toEqual(went);
+  } finally { rmSync(folder, { recursive: true, force: true }); }
+});

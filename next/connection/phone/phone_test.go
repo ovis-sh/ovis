@@ -431,6 +431,18 @@ func TestTheLineComesBack(t *testing.T) {
 	t.Logf("the PC took %s to be up", time.Since(began))
 	t.Logf("there again %s later", eventually(t, 10*time.Second, p, `"connected"`))
 	gets(t, at+"/b", "/b")
+
+	one := p.lines["pc"]
+	if err := p.Drop("pc"); err != nil {
+		t.Fatal(err)
+	}
+	if err := one.until(t.Context(), func() bool { return one.way == nil }); err != nil {
+		t.Error("the line with the key that was dropped stands")
+	}
+	if c, err := net.Dial("tcp", strings.Split(at, "/")[2]); err == nil {
+		c.Close()
+		t.Error("its door is open")
+	}
 }
 
 // The way to the PC goes on being there and brings nothing any more, as in a lift. The phone finds out by itself.
@@ -591,6 +603,15 @@ func TestWhatIsKept(t *testing.T) {
 	p.Keep("other", `[]`)
 	if again, _ := p.Key("other"); again != other || knows("other") {
 		t.Error("a PC that has no such way any more")
+	}
+	p.Keep("other", `["tcx"]`)
+	if p.Drop("other") != nil || p.Drop("nobody") != nil || knows("other") {
+		t.Error("the key is there still")
+	}
+	fresh, _ := p.Key("other")
+	p = start()
+	if again, _ := p.Key("other"); fresh == other || again != fresh {
+		t.Error("no new key for a PC that has the old one from another device")
 	}
 	if info, err := os.Stat(dir + "/ways.json"); err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("%v %v", info, err)
