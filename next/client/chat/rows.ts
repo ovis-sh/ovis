@@ -243,11 +243,11 @@ export function found(sent: readonly Sent[], view: Of): Map<string, string> {
 const UNWRITTEN = /^\s*(?:\/[^\s/]*(?:\s|$)|[!<]|\$\$?\s|[.c]\s*$)/;
 export const isUnwritten = ({ what }: Sent): boolean => what.kind === "message" && UNWRITTEN.test(what.text);
 
-/** Whether somebody has said something in the conversation of an agent that was started at that time. One that began much later is another one. */
-const isBegun = (entries: readonly Entry[], started: number): boolean => { const first = entries.find(({ type }) => type === "user"); return first !== undefined && (first.at === null || first.at - started < CLOCKS_MS); };
+/** Whether somebody has said something in the conversation of an agent that was started at that time. One that began long before or after is another one. */
+const isBegun = (entries: readonly Entry[], started: number): boolean => { const first = entries.find(({ type }) => type === "user"); return first !== undefined && (first.at === null || Math.abs(first.at - started) < CLOCKS_MS); };
 /** Whether nobody has seen yet that a new agent heard what it was started with: it may ask something first, or have ended. */
 function isUnheard(item: Sent, view: ChatView): boolean {
-  if (item.what.kind !== "message" || !item.what.begun || isUnwritten(item)) return false;
+  if (item.what.kind !== "message" || !item.what.begun || (view.from === "record" && isUnwritten(item))) return false;
   const bare = (text: string): string => text.replace(/\s+/g, ""), begins = bare(item.what.text).slice(0, 40);
   return !view.entries.some((entry) => view.from === "record" ? entry.type === "user" : "text" in entry && bare(entry.text).includes(begins));
 }

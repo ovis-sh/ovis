@@ -58,15 +58,17 @@ const READ_MS = 60_000;
 /** So much one word of a command line has room for on every system. */
 const MOST_BYTES = 100_000;
 
-/** Takes away what waits there no more. */
+/** Takes away what waits there no more. Nothing else fails where that cannot be done. */
 function sweep(place: string): void {
-  for (const name of readdirSync(place)) if (Date.now() - statSync(join(place, name)).mtimeMs > READ_MS) rmSync(join(place, name), { force: true });
+  try {
+    for (const name of readdirSync(place)) if (Date.now() - statSync(join(place, name)).mtimeMs > READ_MS) rmSync(join(place, name), { force: true });
+  } catch (error) { console.warn(`What new agents were told is still in ${place}:`, error); }
 }
 /** What an Ovis left there that ended within that moment is taken away by the next one. */
 export function sweepFirsts(place: string): void {
-  if (!existsSync(place)) return;
-  sweep(place);
-  setTimeout(() => sweep(place), READ_MS + 1_000).unref();
+  const look = (): void => { if (existsSync(place)) sweep(place); };
+  look();
+  setTimeout(look, READ_MS + 1_000).unref();
 }
 
 /**
