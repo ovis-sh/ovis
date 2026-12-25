@@ -204,7 +204,7 @@ describe("regular expressions", () => {
   // Safari before 16.4 cannot parse a lookbehind, and one in any module stops the whole app from
   // loading there (#2534); the build does not rewrite regular expressions.
   it("use no lookbehind in the client's code", () => {
-    const offenders = [...under([web], "**/*.{ts,tsx}"), ...under([shared], "**/*.ts")].filter((name) => !/\.test\./.test(name)).flatMap((file) => {
+    const offenders = [...under([web], "**/*.{ts,tsx}"), ...under([shared], "**/*.ts"), ...new Bun.Glob("next/{client,protocol}/**/*.{ts,tsx}").scanSync(repo)].filter((name) => !/\.test\./.test(name)).flatMap((file) => {
       // read as written: comment stripping takes a `/*` in a regex class for a comment and hides what follows
       const source = read(file);
       return [...source.matchAll(/\(\?<[=!]/g)].map((match) => `${file}:${lineOf(source, match.index)}`);

@@ -1,5 +1,5 @@
 /** What the agents' folders share for reading a screen. */
-import type { Agent, Screen } from "./agent.ts";
+import type { Agent, Asked, Screen } from "./agent.ts";
 
 /** The screen's lines without colours and without the spaces at their ends. */
 export const linesOf = (screen: Screen): string[] => Bun.stripANSI(screen).split(/\r?\n/).map((line) => line.trimEnd());
@@ -145,11 +145,21 @@ export function dedented(lines: readonly string[]): string {
 /** `color`, and `back` behind it, as the terminal was told them; empty for its own. */
 export interface Cell { char: string; bold: boolean; dim: boolean; italic: boolean; inverse: boolean; color: string; back: string }
 
-/** What stands in a row of tabs before the one that is shown, which only its colours tell, or else that it is bold; null where none is. */
-export function tabsBefore(row: readonly Cell[]): string | null {
+/** How many tabs stand in a row, and how many before the one that is shown, which only its colours tell, or else that it is bold; null where none is. */
+export function tabsIn(row: readonly Cell[]): { before: number; all: number } | null {
   const own = row.findIndex(({ inverse, back }) => inverse || back !== row[0]!.back), shown = own < 0 ? row.findIndex(({ bold }) => bold) : own;
-  return shown < 0 ? null : row.slice(0, shown).map(({ char }) => char).join("").trim();
+  const count = (cells: readonly Cell[]): number => cells.map(({ char }) => char).join("").split(/ {2,}/).filter((name) => name.trim()).length;
+  return shown < 0 ? null : { before: count(row.slice(0, shown)), all: count(row) };
 }
+
+/** Which of `all` questions the one at `at` is, from 1 on. One alone has no place, nor has what stands behind the last. */
+export const placed = (at: number, all: number): { place?: string } => all > 1 && at > 0 && at <= all ? { place: `${at}/${all}` } : {};
+
+/** A dialog that nobody can read: the person is told that there is one, and answers it key by key. */
+export const UNREADABLE: Asked = { text: "", about: null, options: [], many: false, write: false };
+
+/** The look at all answers before several of them go. */
+export const SENDS = { text: "Submit these answers?", sends: true, many: false, write: false } as const;
 
 /** A line's characters with the styles that tell a program's own words from typed ones. */
 export function cells(line: string): Cell[] {

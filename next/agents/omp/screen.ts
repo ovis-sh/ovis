@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { asProse, type Cell, cells, joined, linesOf, paragraphs, showsText, unwrapped } from "../screen.ts";
+import { asProse, type Cell, cells, joined, linesOf, paragraphs, SENDS, showsText, unwrapped } from "../screen.ts";
 import { answersIn, type Box, boxOn, POINTER, type Row } from "./box.ts";
 
 /** A question, and how it stands. */
@@ -89,7 +89,7 @@ function form({ parts: [rows = []], scrolls, columns }: Box): Dialog | null {
   };
   const line = POINTED.exec(rows[at] ?? "")?.[1] ?? "";
   if (/^Submit\b/.test(line) && end - start === 1 && pointers.length === 1) {
-    return { ...one, cursor: 0, asked: { text: "Submit these answers?", about: [...before.map((part) => part.join("\n")), line.slice(6).trim()].filter(Boolean).join("\n\n") || null, many: false, write: false, options: options(["Submit"]) } };
+    return { ...one, cursor: 0, asked: { ...SENDS, about: [...before.map((part) => part.join("\n")), line.slice(6).trim()].filter(Boolean).join("\n\n") || null, options: options(["Submit"]) } };
   }
   const { head, rows: answers, tail } = answersIn(block);
   if (answers.length > 0 && pointers.length === 1) {

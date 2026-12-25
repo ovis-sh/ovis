@@ -174,6 +174,10 @@ export const Question = z.object({
   command: z.optional(z.string()),
   /** It asks whether to go on with the plan that `about` is, in Markdown. */
   plan: z.optional(z.literal(true)),
+  /** Which one it is of several that are asked together, such as `1/2`. */
+  place: z.optional(z.string()),
+  /** It comes behind the last of those: its one option sends the answers, which `about` tells, also where some have none. */
+  sends: z.optional(z.literal(true)),
   /** Empty together with `write: false`: this dialog cannot be read, and is answered key by key where `screen` is told, else in the terminal. */
   options: z.array(z.object({ id, label: z.string(), detail: z.nullable(z.string()) })),
   /** More than one option may be chosen. */
@@ -182,6 +186,8 @@ export const Question = z.object({
   write: z.boolean(),
   /** The agent asks it in words of its own, its `text` is Markdown, and no answer allows it anything. `about` is then a word on it, as which of how many it is. */
   prose: z.optional(z.literal(true)),
+  /** Its program waits no longer than this, and then denies it by itself. */
+  ends: z.optional(time),
   /** The key that leads back to the question before this one, where there is one now. */
   back: z.optional(z.string()),
   /** What it is answered with already, as its program shows that: somebody has come back to it. `text` is only there while nobody can be writing it in the terminal. */
@@ -775,6 +781,19 @@ export const Notices = z.object({
 });
 export type Notices = z.infer<typeof Notices>;
 
+/**
+ * /v1/way: the way to this PC from any network, which only the app can go (next/connection). A PC that has none does not
+ * have this path. GET: where it is now, one address for each relay it stands on; each is a secret and good until the
+ * next answer, so the app asks again at every greeting. POST a WayKey, base64url of 32 bytes: from now on this device
+ * comes in with that key too, with the rights it has, and the one it had before is out. That goes over any other way than
+ * this one, and the app does it whenever it comes by another: a device that was linked to an account since is let in
+ * only after that. A key belongs to one pairing. An app that is paired anew makes a new one and drops the old: it would
+ * come in as the device it was. 409: another device has this key.
+ */
+export const Way = z.object({ addresses: z.array(z.string()) });
+export type Way = z.infer<typeof Way>;
+export const WayKey = z.object({ key: z.string().check(z.regex(/^[\w-]{42}[AEIMQUYcgkosw048]$/)) });
+
 // ── Alerts, of a device that does not show Ovis now ──────────────────────────────────────────────────────────────────
 
 /** What a device speaks, as `en`. One that is newer than its PC may speak what that has no words for: it hears English then. */
@@ -829,6 +848,14 @@ export type Told = z.infer<typeof Told>;
 export const Tapped = z.object({ since: z.number() });
 export const Counting = z.object({ untold: z.boolean(), since: z.nullable(z.number()) });
 export type Counting = z.infer<typeof Counting>;
+
+/**
+ * POST /v1/late: a page got no answer from its own browser for `ms` milliseconds, and goes on without it, as with a
+ * message that it cannot write down. The PC writes it into its log, since nobody sees the one of a phone. What it waited
+ * for: the `store` of the device, to `read` a file, to `draw` a photo smaller, or the `parts` of these screens that send files.
+ */
+export const Late = z.object({ what: z.enum(["store", "read", "draw", "parts"]), ms: z.int() });
+export type Late = z.infer<typeof Late>;
 
 /** Every refusal of a request, with an HTTP status that fits. `message` is for a person, in English. */
 export const Failure = z.object({ error: z.object({ code: z.string(), message: z.string(), files: z.optional(z.array(z.string())), more: z.optional(z.boolean()) }) });

@@ -1,9 +1,12 @@
 import { type Handles, HERDR_MOUSE_SCROLL_LINES, type Link, type ModifierLatch, NO_MODIFIER_LATCH, openTerminal, releaseLatched, type StickyModifiers, stepModifier, type Taken, type TerminalView } from "../../../packages/terminal/index.ts";
 import { copy } from "../copy.ts";
 import { within } from "../outbox.ts";
+import type { PcView } from "../pc.ts";
+import { paneOf, pcAt } from "../pcs.ts";
+import { runOf } from "../run.ts";
 import { touch } from "../settings.ts";
 import { t } from "./words.ts";
-import { type Grid, isHere, TerminalConnection } from "./connection.ts";
+import { type Grid, isHere, type Screen, TerminalConnection } from "./connection.ts";
 import { type Count, Finder } from "./finder.ts";
 import { keyboardIsUp, keyboardTakes } from "./keyboard.ts";
 import { addKorean } from "./korean.ts";
@@ -55,6 +58,10 @@ export interface Opened {
   keeps: boolean;
   pc: string;
   pane: string;
+  /** `address|pane`, by which what it showed is found again. */
+  place: string;
+  /** What its runtime runs as, where that is known: it gives the ids of its panes out again when it is started anew (run.ts). */
+  run: string | undefined;
   agent: () => string | null;
   /** Nothing is above what its agent shows (`Pane.whole`). */
   whole: () => boolean;
@@ -107,11 +114,29 @@ async function copyLate(text: string, late: Promise<string>, isLast: () => boole
 /** What was copied last out of any terminal of this page. */
 let newest: { readonly all: string | Promise<string> } = { all: "" };
 
-/** The fonts it is measured with are here. `document.fonts.check` says so in Safari while they are still on their way. */
+/**
+ * The fonts it is measured with are here; `document.fonts.check` says so in Safari while the letters are still on their way. The
+ * one with the signs of a prompt is among them, as it stands first in the list: Safari 26 takes the height of a row from it.
+ */
 let here = false;
-const fonts = (): Promise<void> => Promise.all([addKorean(), ...["400", "700"].map((weight) => document.fonts.load(`${weight} 16px "Ovis Mono"`))]).then(() => { here = true; }, () => {});
+const fonts = (): Promise<void> => Promise.all([addKorean(), document.fonts.load('16px "Ovis Powerline"', "\ue0b0").catch(() => {}), ...["400", "700"].map((weight) => document.fonts.load(`${weight} 16px "Ovis Mono"`))]).then(() => { here = true; }, () => {});
 /** A slow line must not hold the terminal back for long: one that is there before them is measured again. */
 export const fontsReady = (): Promise<unknown> => Promise.race([fonts(), new Promise((done) => setTimeout(done, 1_500))]);
+
+/** What each terminal showed when somebody left it last, by its place: who comes back sees that until the PC has said what it shows now. */
+const left = new Map<string, { run: string | undefined; grid: Grid; whose: "yours" | "theirs" | null; bytes: Uint8Array }>();
+const LEFT_MOST = 20;
+/**
+ * Never a question: it may be answered by now, and what is pressed on it would go to the next one. The page hears of one up to a
+ * second after it stands there, so this is called at each change of the list and each time somebody has left. Where nobody can say
+ * whether one was asked meanwhile, or the PC runs anew, nothing is kept either.
+ */
+export function forget(pcs: readonly PcView[]): void {
+  for (const [place, { run }] of left) {
+    const pc = pcAt(pcs, place), pane = pc && paneOf(pc, place.slice(pc.address.length + 1));
+    if (pc?.connection !== "live" || !run || run !== runOf(pc) || !pane || pane.status === "blocked") left.delete(place);
+  }
+}
 
 /** One terminal on the page: the engine that draws it, its connection, the fingers on it, and how it fits the room there is. */
 export class TerminalBox {
@@ -245,6 +270,8 @@ export class TerminalBox {
       twice: settings.tapsPaste ? () => this.pastes() : null,
     });
     else if (shares) this.#shares();
+    const before = left.get(opened.place);
+    if (before) void this.#put(before.grid, before.whose, before.bytes);
   }
 
   #marksItself = (): boolean => MARK_THEMSELVES.has(this.opened.agent() ?? "");
@@ -266,12 +293,24 @@ export class TerminalBox {
     clearTimeout(this.#moved);
     cancelAnimationFrame(this.#frame);
     this.#finder.close();
+    this.#leave();
     this.#long?.close();
     this.#place?.close();
     const { sent } = this.view;
     this.view.dispose();
     await sent();
     return this.line.close();
+  }
+
+  #leave(): void {
+    const { place, run } = this.opened, { ready, theirs } = this.#shown, { state, caught } = this.line.line();
+    // nothing newer than what was left before
+    if (!ready) return;
+    // what it shows while it is away may be over by now, as a question that was answered elsewhere
+    const screen = state === "live" && caught ? this.view.screen() : null;
+    left.delete(place);
+    if (screen) left.set(place, { run, grid: { columns: screen.columns, rows: screen.rows }, whose: this.#mine ? "yours" : theirs ? "theirs" : null, bytes: screen.bytes });
+    if (left.size > LEFT_MOST) left.delete(left.keys().next().value!);
   }
 
   // ── What the person does ──
@@ -446,7 +485,12 @@ export class TerminalBox {
     this.#look();
   }
 
-  #screen = async (grid: Grid, whose: "yours" | "theirs" | null, bytes: Uint8Array): Promise<void> => {
+  #screen = async (...screen: Parameters<Screen["show"]>): Promise<void> => {
+    await this.#put(...screen);
+    if (!this.#shown.ready) this.#show({ ready: true });
+  };
+  /** Puts one up: what the PC shows, or what was left here before it says so. */
+  async #put(grid: Grid, whose: "yours" | "theirs" | null, bytes: Uint8Array): Promise<void> {
     this.#show({ grid, theirs: whose === "theirs" });
     this.#mine = whose === "yours";
     this.#taken = -Infinity;
@@ -454,8 +498,7 @@ export class TerminalBox {
     this.#fit();
     this.#touch?.replaced();
     await this.view.show({ ...grid, bytes, history: this.opened.keeps ? settings.history : 0 });
-    if (!this.#shown.ready) this.#show({ ready: true });
-  };
+  }
 
   #draw(size: number): void { if (size !== this.#size) this.view.look({ size: this.#size = size }); }
 

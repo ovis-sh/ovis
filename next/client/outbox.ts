@@ -1,5 +1,6 @@
 import { Failure, Receipt, type Question } from "../protocol/v1.ts";
-import { keep, keptUnder, onKept } from "./kept.ts";
+import { inTime, keep, keptUnder, onKept, STORE_MS, write } from "./kept.ts";
+import { soon } from "./soon.ts";
 import { fetch } from "./way.ts";
 
 /** A file of a message: the bytes until the PC has it, then where the PC keeps it. */
@@ -23,6 +24,8 @@ export interface Sent {
   unsure?: boolean;
   /** How many percent of its files the PC has, while they are on their way. */
   far?: number | undefined;
+  /** This page hands it over now: its words may be with the PC. Without it, it waits for one before it. */
+  turn?: true | undefined;
   /** Its files are there and its words went after them, maybe from another tab: from then on nobody can take it back. */
   went?: true;
   why?: Extract<Receipt, { result: "refused" }>["why"];
@@ -68,13 +71,15 @@ export class Outbox {
   #wake = new Set<() => void>();
   /** Those not written down yet, which reading what is written would lose. */
   #writing = new Set<string>();
-  /** Those that could not be written down: only this page has them. */
+  /** Those that could not be written down, or not yet: only this page has them. */
   #loose = new Set<string>();
+  /** What was read before that was forgotten may still have it. */
+  #forgotten = new Set<string>();
 
   static async open(): Promise<Outbox> {
     const outbox = new Outbox();
     onKept((key) => { if (key.startsWith("sent:")) void outbox.#read(); });
-    await outbox.#read();
+    await soon(outbox.#read(), STORE_MS, "store");
     return outbox;
   }
 
@@ -91,7 +96,14 @@ export class Outbox {
     this.#tell();
     // on its way only once it is written down, or a page that dies now would forget it
     this.#writing.add(sent.request);
-    return (isKept(sent) ? keep(`sent:${sent.request}`, sent) : Promise.resolve(true)).then((kept) => { this.#writing.delete(sent.request); if (!kept) this.#loose.add(sent.request); this.#work(); if (!kept) return this.#settled(sent.request); });
+    const written = isKept(sent) ? write(`sent:${sent.request}`, sent) : Promise.resolve(true);
+    return inTime(written).then((kept) => {
+      this.#writing.delete(sent.request);
+      // once it is written down after all another tab may take it back
+      if (!kept) { this.#loose.add(sent.request); void written.then((kept) => { if (kept) this.#loose.delete(sent.request); }); }
+      this.#work();
+      if (!kept) return this.#settled(sent.request);
+    });
   }
 
   #settled(request: string): Promise<void> {
@@ -103,6 +115,7 @@ export class Outbox {
   }
 
   forget(request: string): void {
+    this.#forgotten.add(request);
     this.#items = this.#items.filter((sent) => sent.request !== request);
     void keep(`sent:${request}`, undefined);
     this.#tell();
@@ -110,7 +123,7 @@ export class Outbox {
   /** Takes one back for good, and says whether it is this tab's to go on with: not where another was first, or where it stays kept and is handed over later all the same. */
   async take(request: string): Promise<boolean> {
     let there = false;
-    const done = await keep(`sent:${request}`, undefined, (now) => there = now !== undefined && isOpen(now as Sent));
+    const done = await write(`sent:${request}`, undefined, (now) => there = now !== undefined && isOpen(now as Sent));
     this.#items = this.#items.filter((sent) => sent.request !== request);
     this.#tell();
     // what another tab knows to have arrived is shown so
@@ -127,12 +140,13 @@ export class Outbox {
 
   async #read(): Promise<void> {
     const now = Date.now(), all = await keptUnder<Sent>("sent:");
+    for (const request of this.#forgotten) all.delete(request);
     for (const [request, { settled }] of all) if (settled && now - settled > REMEMBERED_MS) { all.delete(request); void keep(`sent:${request}`, undefined); }
     // what this tab knows to be settled stays so, whatever it read meanwhile
-    const settled = new Map(this.#items.filter((sent) => !isOpen(sent)).map((sent) => [sent.request, sent]));
+    const here = new Map(this.#items.map((sent) => [sent.request, sent]));
     const unwritten = this.#items.filter((sent) => (this.#writing.has(sent.request) || this.#loose.has(sent.request) || !isKept(sent)) && !all.has(sent.request));
     // unless another has seen it in the record since, or that it is not there
-    const known = (sent: Sent, own = settled.get(sent.request)): Sent => own && (own.entry !== undefined || (sent.entry === undefined && !(sent.settled! > own.settled!))) ? own : sent;
+    const known = (sent: Sent, own = here.get(sent.request)): Sent => own && isOpen(own) ? { ...sent, turn: own.turn } : own && (own.entry !== undefined || (sent.entry === undefined && !(sent.settled! > own.settled!))) ? own : sent;
     this.#items = [...[...all.values()].map((sent) => known(sent)), ...unwritten].sort((a, b) => a.made - b.made);
     this.#tell();
     this.#work();
@@ -146,9 +160,12 @@ export class Outbox {
   }
 
   #work(): void {
+    const held = new Set<string>();
     for (const sent of this.#items) {
       const lane = JSON.stringify([sent.address, sent.pane, sent.what.kind]);
-      if (!isOpen(sent) || this.#busy.has(lane) || this.#writing.has(sent.request)) continue;
+      if (!isOpen(sent) || this.#busy.has(lane) || held.has(lane)) continue;
+      // what comes after it may be through sooner, where the store is late by then
+      if (this.#writing.has(sent.request)) { held.add(lane); continue; }
       this.#busy.add(lane);
       void this.#handOver(sent).finally(() => { this.#busy.delete(lane); this.#work(); });
     }
@@ -156,6 +173,8 @@ export class Outbox {
 
   async #handOver(sent: Sent): Promise<void> {
     const { request, what } = sent;
+    const gone = this.#settled(request).then(() => null);
+    this.#change(request, { turn: true });
     // another tab may settle or forget it meanwhile
     const now = (): Sent | undefined => this.#items.find((item) => item.request === request && isOpen(item)), open = (): boolean => now() !== undefined;
     const far = (part: number): void => { if (now()?.went === undefined && open()) this.#change(request, { state: "sending", far: Math.floor(part * 100) }); };
@@ -173,7 +192,7 @@ export class Outbox {
     while (open()) {
       if (what.kind === "answer" && Date.now() - sent.made > ANSWER_LIVES_MS) return this.#settle(request, { state: "expired" });
       let unsure = navigator.onLine;
-      const receipt = await ask(sent, open, () => { unsure = false; }, far, goes).catch(() => null);
+      const receipt = await ask(sent, open, gone, () => { unsure = false; }, far, goes).catch(() => null);
       // it was not done now, but an earlier try may have been
       if (receipt?.result === "refused" && receipt.why === "failed" && this.#items.find((item) => item.request === request)?.unsure) return this.#settle(request, { state: "unclear" });
       if (receipt) return this.#settle(request, { state: receipt.result, ...receipt.result === "refused" ? { why: receipt.why, draft: receipt.draft } : receipt.result === "delivered" ? { opened: receipt.opened } : {} });
@@ -202,16 +221,17 @@ export const stops = new Map<string, Promise<string | undefined>>();
 
 /**
  * Hands `sent` over and says what became of it; null where nothing answered, which is worth another try. `never` is called
- * when it surely did not arrive, `far` as its files do, and `goes` before the words follow them.
+ * when it surely did not arrive, `far` as its files do, and `goes` before the words follow them. `gone` ends once it is no longer `open`.
  */
-async function ask({ request, address, pane, what }: Sent, open: () => boolean, never: () => void, far: (part: number) => void, goes: () => Promise<void>): Promise<Receipt | null> {
+async function ask({ request, address, pane, what }: Sent, open: () => boolean, gone: Promise<null>, never: () => void, far: (part: number) => void, goes: () => Promise<void>): Promise<Receipt | null> {
   const at = `${address}/v1/panes/${encodeURIComponent(pane)}`;
   // both are here already where files were chosen; a page that was loaded again waits for them as for the PC
-  const later = what.kind === "message" && what.files.length > 0 ? await Promise.all([import("./upload.ts"), import("./photo.ts")]).catch(() => null) : undefined;
-  if (later === null) { never(); return null; }
+  const later = what.kind === "message" && what.files.length > 0 ? await soon(Promise.all([import("./upload.ts"), import("./photo.ts")]), PATIENCE_MS, "parts").catch(() => undefined) : null;
+  if (later === undefined) { never(); return null; }
   const [sends, pictures] = later ?? [];
   if (what.kind === "message" && what.files.some(({ path }) => path === undefined)) {
-    const done = await sends!.uploadTo(at, what.files, request, open, far).catch(() => null);
+    // what comes after one that was taken back does not wait for what a browser still does with its files
+    const done = await Promise.race([sends!.uploadTo(at, what.files, request, open, far).catch(() => null), gone]);
     if (done === null) { never(); return null; }
     if (!done) return { request, result: "refused", why: "failed" };
     await goes();

@@ -1,0 +1,19 @@
+# The way to a PC from any network
+
+A phone that is paired with a PC reaches it from any network, with nothing to sign up for and nothing else to install.
+It is off unless `OVIS_TUNNEL=1` is set for a PC.
+
+- `tunnel/` is the line itself: listen, dial, who is it. [Tailcat](https://github.com/tailscale/tailcat) makes it, and no
+  other folder knows that. What goes through is encrypted from end to end. A relay brings both ends together and carries
+  the traffic until they have found a direct way.
+- `pc/` and `cmd/ovis-tunnel` are the program that Ovis runs on the PC (`next/server/tunnel.ts`). It holds the line to
+  each relay, lets in the keys that Ovis names and passes their requests on to Ovis with the key of who asks. It keeps
+  nothing on the disk and ends when Ovis does.
+
+`./build.sh OUT` builds the program, also for another system (`GOOS`, `GOARCH`). `go test -race ./...` tries it over a
+relay that it starts by itself. Both need the Go version in `go.mod`. `OVIS_TUNNEL_BIN` names a program that you built;
+`OVIS_TUNNEL_RELAYS` names the relays (`https://relay.example.com`, several with commas), where the nearest free one of
+Tailcat is not wanted.
+
+Tailcat is pinned to a commit. Before moving it, run the tests: `tunnel.go` reaches into what Tailcat keeps to itself in
+one place, `inside`.

@@ -1,9 +1,10 @@
-import { keep, kept, keptUnder, onKept } from "./kept.ts";
+import { keep, kept, keptUnder, onKept, STORE_MS } from "./kept.ts";
 import { later } from "./later.ts";
 import type { PcView } from "./pc.ts";
 import { paneOf } from "./pcs.ts";
 import { isTaken, leased, LEASE_MS, oldName, oldPane, recall, remember } from "./remember.ts";
 import { fits, keptRun, runOf } from "./run.ts";
+import { soon } from "./soon.ts";
 
 /** What somebody has written and not sent, for one pane; `to` is the question it was begun as an answer to. */
 export interface Draft { text: string; files: readonly File[]; to?: string | undefined }
@@ -74,7 +75,18 @@ export class Drafts {
     window.addEventListener("pageshow", ({ persisted }) => { if (persisted) this.#again(); });
   }
 
-  static async open(): Promise<Drafts> { return new Drafts(await keptUnder<Own>("draft:")); }
+  static async open(): Promise<Drafts> {
+    const all = keptUnder<Own>("draft:"), here = await soon(all, STORE_MS, "store"), drafts = new Drafts(here ?? new Map());
+    if (!here) void all.then((all) => {
+      for (const [id, was] of all) {
+        const own = drafts.#own.get(id);
+        // what was put into the box meanwhile comes after it
+        if (own) drafts.#keep(id, { ...was, ...own, files: [...was.files, ...own.files], text: [was.text, own.text].filter(Boolean).join("\n\n") }); else drafts.#own.set(id, was);
+      }
+      drafts.#again();
+    });
+    return drafts;
+  }
 
   readonly given = (): number => this.#given;
   /** Over once this device's disk has all that was written so far, in whose order it is written. */
@@ -141,7 +153,6 @@ export class Drafts {
     // an answer is no message, and the old client has a place of its own for one: what stands in this one waits until that is over
     const { text, files } = draft, to = text || files.length > 0 ? draft.to : undefined, over = this.of(pane).to !== undefined, place = over || to !== undefined ? null : this.#place(pane);
     const shared = keeps && text !== "", stands = place !== null && put(place, shared ? text : null) && shared, id = this.#id(pane);
-    this.#next(id);
     this.#keep(id, { files, to, ...text && !stands && { text }, ...!keeps && { secret: true } });
     const now = over && to === undefined ? this.#read(pane) : text || files.length > 0 ? draft : NONE;
     if (now.text !== text) this.#given += 1;
@@ -152,7 +163,8 @@ export class Drafts {
   /** Puts words into the box from elsewhere, after what stands there. `keeps` is asked about all of them. */
   add(pane: string, { text, files }: Draft, keeps: (all: string) => boolean = () => true): void {
     const now = this.of(pane), all = [now.text, text].filter(Boolean).join("\n");
-    this.put(pane, { text: all, files: [...now.files, ...files] }, keeps(all));
+    // with files alone the words stay what they were begun as
+    this.put(pane, { text: all, files: [...now.files, ...files], ...!text && { to: now.to } }, keeps(all));
   }
   /** The same for words that come later, as from a terminal that closes: where another run has the pane by then, they go where all of the earlier one went. */
   late(pane: string): (draft: Draft, keeps?: (all: string) => boolean) => void {
@@ -188,6 +200,10 @@ export class Drafts {
     this.#tell();
   }
   #keep(id: string, own: Own): void {
+    const was = this.#own.get(id) ?? { files: NOTHING };
+    // the words stand elsewhere: with each letter all files would be written once more
+    if (was.files.length === own.files.length && was.files.every((file, i) => file === own.files[i]) && was.to === own.to && was.text === own.text && was.secret === own.secret) return;
+    this.#next(id);
     if (own.text || own.files.length > 0) this.#own.set(id, own); else this.#own.delete(id);
     this.#save(id);
   }
