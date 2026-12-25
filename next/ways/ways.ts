@@ -7760,6 +7760,17 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByRole("heading", { name: "checkout-api" }));
   } },
 
+  "a file for which its PC gave no answer once is there a moment later": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.unanswered = () => true;
+    await open("/next/pane/pay/file/README.md");
+    // the PC is there all along
+    await see(page.getByText("원인은 재시도였습니다."));
+    await see(page.getByText("No connection."));
+    await Bun.sleep(500);
+    pc.unanswered = null;
+    await see(page.getByRole("heading", { name: "checkout-api" }));
+  } },
+
   "where no alert can come the bell says why, and what helps": { size: { width: 1280, height: 800 }, device: { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15", platform: "iPhone", touch: 5 }, async walk({ page, open }) {
     await page.addInitScript(() => {
       delete (globalThis as { PushManager?: unknown }).PushManager;
