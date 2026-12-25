@@ -4,6 +4,8 @@ import { APP } from "./way.ts";
 const EDGE = 30;
 /** So far a finger goes before it is a stroke, and one from the middle of the screen before it brings the list out for good. */
 const SLOP = 10, BRINGS = 56;
+/** Chrome on a phone tells of a finger only once it went about 8 pixels, fewer on a page made larger, and takes one that is not stopped there for its own. So the first move counts from here on. */
+const FIRST = 4;
 /** A finger that rested so long before it went marks something, or has a menu. */
 const RESTS_MS = 400;
 /** So fast it throws the list, in pixels for each ms, by what it did in the last of these ms. One that stood still so long throws nothing. */
@@ -69,7 +71,7 @@ export function underFinger(drawn: () => Drawn, isOpen: () => boolean, holds: ()
     if (down.touches.length > 1 || isTaken(target, finger.clientX, parts)) return;
     const { clientX: from, clientY, identifier } = finger, stroke = new AbortController(), steps = [{ x: from, at: down.timeStamp }], side = from < EDGE;
     /** From there on the list goes with the finger. */
-    let begins = 0, taken = false, told: Event | undefined;
+    let begins = 0, moves = 0, taken = false, told: Event | undefined;
     const caught = shown > 0 && parts.list!.getAnimations().length > 0;
     const lift = (out: boolean, speed = 0): void => {
       stroke.abort();
@@ -89,7 +91,7 @@ export function underFinger(drawn: () => Drawn, isOpen: () => boolean, holds: ()
       if (!now || move.touches.length > 1) return lift(open);
       const across = now.clientX - from, along = Math.abs(now.clientY - clientY);
       if (!taken) {
-        if (Math.hypot(across, along) < SLOP) return;
+        if (Math.hypot(across, along) < (moves++ ? SLOP : FIRST)) return;
         // flat from its beginning, and more so in the middle of a screen, where much else is meant with it. What the browser scrolls already is its own
         const flat = shown > 0 ? Math.abs(across) > along && (caught || across < 0) : across >= along * (side ? 1 : 2);
         if (!flat || !move.cancelable || move.timeStamp - down.timeStamp > RESTS_MS || document.getSelection()?.isCollapsed === false) return lift(open);

@@ -17,13 +17,14 @@ const ready = (page: Page): Promise<void> => page.locator("[role=dialog]:has(.li
 /** A finger goes from one place to another in so many steps, and stays there for some of them before it is lifted. */
 const stroke = (page: Page, [x, y]: At, across: number, down = 0, stays = 0): Promise<void> =>
   fingers(page, [...Array.from({ length: 11 }, (_, step) => ({ 1: [x + across * step / 10, y + down * step / 10] as At })), ...Array.from({ length: stays }, () => ({ 1: [x + across, y + down] as At }))]);
-/** One finger comes down, goes to these places, and is lifted or taken away, or stays for the next words of it. What it came down on hears of it to the end. */
+/** One finger comes down, goes to these places, and is lifted or taken away, or stays for the next words of it. What it came down on hears of it to the end, and as in Chrome on a phone nobody can stop a move after one of 8 pixels or more that was not stopped. */
 const finger = (page: Page, ...words: readonly ["down" | "to" | "up" | "taken", x?: number][]): Promise<void> => page.locator("body").evaluate((body, words) => {
-  const kept = body as typeof body & { finger?: { target: Element; x: number } }, types = { down: "touchstart", to: "touchmove", up: "touchend", taken: "touchcancel" };
+  const kept = body as typeof body & { finger?: { target: Element; from: number; x: number; scrolls: boolean } }, types = { down: "touchstart", to: "touchmove", up: "touchend", taken: "touchcancel" };
   for (const [word, to] of words) {
-    if (word === "down") kept.finger = { target: body.ownerDocument.elementFromPoint(to!, 300)!, x: to! };
-    const { target } = kept.finger!, x = kept.finger!.x = to ?? kept.finger!.x, touch = { identifier: 1, target, clientX: x, clientY: 300, pageX: x, pageY: 300 }, touches = word === "up" || word === "taken" ? [] : [touch];
-    target.dispatchEvent(Object.assign(new Event(types[word], { bubbles: true, cancelable: true }), { touches, targetTouches: touches, changedTouches: [touch] }));
+    if (word === "down") kept.finger = { target: body.ownerDocument.elementFromPoint(to!, 300)!, from: to!, x: to!, scrolls: false };
+    const { target, from, scrolls } = kept.finger!, x = kept.finger!.x = to ?? kept.finger!.x, touch = { identifier: 1, target, clientX: x, clientY: 300, pageX: x, pageY: 300 }, touches = word === "up" || word === "taken" ? [] : [touch];
+    const goesOn = target.dispatchEvent(Object.assign(new Event(types[word], { bubbles: true, cancelable: !scrolls }), { touches, targetTouches: touches, changedTouches: [touch] }));
+    if (word === "to" && goesOn && Math.abs(x - from) >= 8) kept.finger!.scrolls = true;
   }
 }, words);
 /** A page that was busy hears of where the finger went, and that it is lifted, in one go: so long after it came down. */
@@ -98,7 +99,8 @@ export const THUMB_WAYS: Ways = {
     await until(async () => path(page).startsWith("/next/pane/pay") && await away(page));
     await ready(page);
     const here = path(page);
-    await finger(page, ["down", 12], ["to", 30], ["to", 132]);
+    // a slow one, of which Chrome on a phone tells first after 8 pixels
+    await finger(page, ["down", 12], ["to", 20.5], ["to", 30], ["to", 132]);
     await until(async () => await shown(page) === 120);
     equal(await page.locator("[role=dialog]:has(.list)").evaluate((list) => list.getBoundingClientRect().width), wide);
     await finger(page, ["to", 12 + wide], ["up"]);
