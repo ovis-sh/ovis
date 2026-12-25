@@ -132,7 +132,7 @@ export class Drafts {
 
   /** Whether something is written for `pane` that nobody has sent: a message with its files, an answer, a line for its terminal, or what is said on a passage, saved or half written. */
   holds(pane: string): boolean {
-    if (["", LINE, "|card"].some((what) => { const { text, files } = this.of(pane + what); return text.trim() !== "" || files.length > 0; })) return true;
+    if (["", LINE, "|card"].some((what) => { const { text, files } = this.of(pane + what); return text.trim() || files[0]; })) return true;
     // as chat/comments.ts and chat/passage.tsx keep them. The old client may be sending them just now
     const said = `ovis:reply-comments:${oldPane(pane)}`;
     if ((recall(said) ?? "[]") !== "[]" && !isTaken(placeOf(pane))) return true;
