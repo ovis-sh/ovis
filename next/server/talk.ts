@@ -108,6 +108,28 @@ export class Talk {
     return this.#once(pane, request, () => this.#stop(pane, request, access), begins);
   }
 
+  /** For ./later.ts, that has the pane's turn already: the same message, but to nobody who is at work by now. */
+  goOn(pane: string, given: Message): Promise<Result> { return this.#message(pane, given, undefined, true); }
+
+  /** For the same: keeps the program from going on by itself once its limit is over. `enough`: it need not be about to. */
+  async staysPut(pane: string, enough: boolean, access?: AbortSignal): Promise<Result> {
+    let typed = false;
+    try {
+      const look = await this.#look(pane);
+      // a dialog covers whether it is about to
+      if (!look || look.question) return enough ? { result: "delivered" } : { result: "refused", why: look ? "question" : "no_agent" };
+      const key = look.agent?.staysPut?.(look.screen);
+      // it has gone on, or somebody kept it from that
+      if (!key) return enough || rests(look.state) ? { result: "delivered" } : { result: "refused", why: "working" };
+      if (line(look) !== "empty") return { result: "refused", why: line(look) === "draft" ? "draft" : "no_input" };
+      typed = true;
+      await this.#press(pane, key, access);
+      return { result: (await this.#see(pane, (now) => !now?.agent?.staysPut?.(now.screen))).seen ? "delivered" : "unclear" };
+    } catch {
+      return typed ? { result: "unclear" } : enough ? { result: "delivered" } : { result: "refused", why: "failed" };
+    }
+  }
+
   #once(pane: string, request: string, act: () => Promise<Result>, begins?: Begins): Promise<Receipt> {
     return this.receipts.once(request, () => this.turns.take(pane, async () => {
       const ends = begins?.(), result = await act();
@@ -172,7 +194,8 @@ export class Talk {
     } finally { if (typed && !another) this.questions.keyed(pane); }
   }
 
-  async #message(pane: string, given: Message, access?: AbortSignal): Promise<Result> {
+  /** `atRest`: only there. */
+  async #message(pane: string, given: Message, access?: AbortSignal, atRest = false): Promise<Result> {
     const { request, conversation, text, files } = given;
     // each file as its path on a line of its own: that every agent reads
     const said = [text.trimEnd(), ...files].filter(Boolean).join("\n");
@@ -190,6 +213,10 @@ export class Talk {
       }
       if (before && said) before = await this.#free(pane, before, given, access);
       if (!before) return { result: "refused", why: "no_agent" };
+      if (atRest && !before.question) {
+        before = await this.#still(pane, before);
+        if (!before || (before.state.status === "working" && !before.state.background)) return { result: "refused", why: "working" };
+      }
       if (before.question || before.early) return { result: "refused", why: "question" };
       const { state, agent } = before, held = line(before);
       if (held === "draft") return { result: "refused", why: "draft", draft: draftIn(before) };
@@ -269,6 +296,14 @@ export class Talk {
     return settled();
   }
 
+  /** That look, or for one that nobody knows to rest another a little later; null where something moved on its screen meanwhile. */
+  async #still(pane: string, look: Look | null): Promise<Look | null> {
+    if (look?.state.status !== "unknown") return look;
+    await Bun.sleep(STILL_MS);
+    const now = await this.#look(pane);
+    return now?.screen === look.screen && now.state.mark === look.state.mark ? now : null;
+  }
+
   /** Takes another model or effort, with the program's own words at its own line, and only while it rests. */
   model(pane: string, to: ModelChange, access?: AbortSignal, begins?: Begins): Promise<Receipt> {
     return this.#once(pane, to.request, () => this.#model(pane, to, access), begins);
@@ -277,13 +312,6 @@ export class Talk {
     let typed = false;
     try {
       const quiet = ({ state, agent }: Look): boolean => rests(state) || (state.status === "unknown" && agent?.models?.late === true);
-      /** Of one that nobody knows to rest, that nothing moves on its screen for a while. */
-      const stillAs = async (look: Look | null): Promise<Look | null> => {
-        if (look?.state.status !== "unknown") return look;
-        await Bun.sleep(STILL_MS);
-        const now = await this.#look(pane);
-        return now?.screen === look.screen && now.state.mark === look.state.mark ? now : null;
-      };
       const ready = (now: Look | null): boolean => !now || now.question !== null || (quiet(now) && line(now) !== null);
       const agent = (await this.#look(pane))?.agent, models = agent?.models, listed = await models?.list();
       if (!models) return { result: "refused", why: "no_agent" };
@@ -296,7 +324,7 @@ export class Talk {
       if (now) await this.#free(pane, now, to, access);
       const before = await told();
       // the last look before it types
-      const first = await this.#look(pane), look = await stillAs(first), held = look && line(look);
+      const first = await this.#look(pane), look = await this.#still(pane, first), held = look && line(look);
       // another program may have come in its place since somebody picked this
       if (await this.chats.program(pane) !== to.program) return { result: "refused", why: "conversation" };
       if (first && !look) return { result: "refused", why: "working" };
@@ -313,7 +341,7 @@ export class Talk {
       const still = async (): Promise<boolean> => await this.chats.program(pane) === to.program;
       const stands = (now: Look | null): boolean => now?.agent === agent && !now!.question && quiet(now!) && line(now!) === "draft" && squeeze(agent!.written!(now!.screen)) === squeeze(change.words);
       const { seen, look: pasted } = await this.#see(pane, stands, 1);
-      if (!seen || !pasted || !await still() || !stands(await stillAs(await this.#look(pane)))) return { result: "unclear" };
+      if (!seen || !pasted || !await still() || !stands(await this.#still(pane, await this.#look(pane)))) return { result: "unclear" };
       await this.#press(pane, "enter", access);
 
       let last: { press: Press; at: number } | undefined, lost = 0;

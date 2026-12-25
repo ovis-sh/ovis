@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import type { Choice } from "../agent.ts";
-import { input, press, question, suggestion } from "./screen.ts";
+import { input, press, question, staysPut, suggestion } from "./screen.ts";
 
 const FOLDER = new URL("recordings/", import.meta.url);
 const recorded = (name: string): string => Bun.stripANSI(readFileSync(new URL(name, FOLDER), "utf8")).replaceAll("\r", "");
@@ -47,7 +47,7 @@ function handedIn(screen: string, choice: Choice): string | null {
   throw new Error("It never handed the answer in");
 }
 
-it.each(dialogs.filter((name) => !name.includes("tabs-typed")))("hands in the option that was chosen: %s", (name) => {
+it.each(dialogs.filter((name) => !/tabs-typed|auto-check/.test(name)))("hands in the option that was chosen: %s", (name) => {
   const screen = recorded(name);
   for (const { id, label } of question(screen)!.options) {
     const given = handedIn(screen, { options: [id], text: null })!;
@@ -73,6 +73,16 @@ it("hands in one's own words, alone and beside ticks", () => {
   }
   expect(handedIn(recorded("2.1.340-ask-multi-120.ansi"), { options: ["1", "3"], text: "docs" })).toBe("Lint, Unit, docs");
   expect(handedIn(recorded("2.1.356-approve-bash.txt"), { options: [], text: "only on Friday" })).toBeNull();
+});
+
+it("offers what its keys do where the safety check of auto mode does not get through", () => {
+  const screen = recorded("2.1.356-auto-check.txt"), asked = question(screen)!;
+  expect(asked).toMatchObject({ text: "Auto mode can't check actions in this session", many: false, write: false, options: [{ label: "Stay in auto mode" }, { label: "Leave for accept edits mode and stop" }] });
+  expect(asked.about).toContain("These then run without asking: file edits and commands such as rm and cp in your working folders");
+  expect(["1", "2"].map((id) => press(screen, { options: [id], text: null }))).toMatchObject([{ key: "enter", last: true }, { key: "shift+tab", last: true }]);
+  expect(press(screen, { options: [], text: "stay" })).toBeNull();
+  // the same one in a narrow pane, where the address in it has two rows
+  expect(question(recorded("2.1.357-auto-check-47.txt"))).toEqual({ ...asked, about: asked.about!.replace("18461", "42815") });
 });
 
 /** Which tab is the open one, only its colour tells. */
@@ -142,4 +152,9 @@ it("tells Claude's own words from typed ones by their colour and by the cursor",
   for (const line of [`${on("r")}un the tests`, `${on("T")}ry "bun test"`, 'Try "bun test"', on("/") + grey("clear"), grey("/clear"), grey("run the tests") + on(" ")]) expect([line, input(light(line))]).toEqual([line, "draft"]);
   for (const line of [`${on("T")}ry "bun test"`, 'Try "bun test"']) expect([line, input(plain(line))]).toEqual([line, "empty"]);
   for (const line of [`${on("T")}ry "bun test" first`, `Try "bun test"${on(" ")}`]) expect([line, input(plain(line))]).toEqual([line, "draft"]);
+});
+
+it("knows from under its box alone that Claude goes on by itself once a limit is over", () => {
+  const plain = (name: string): string => recorded(`2.1.357-limit-${name}.ansi`), waits = plain("waits"), own = "Continuing automatically at 12am · esc to cancel";
+  expect([waits, plain("waits-draft"), waits.replace(own, "Continuing shortly"), waits.replace(own, ""), waits.replace(own, "").replace("\n\n", `\n${own}\n`), own].map(staysPut)).toEqual(["esc", "esc", "esc", null, null, null]);
 });
