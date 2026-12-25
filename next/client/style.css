@@ -157,8 +157,10 @@ textarea::placeholder { transform: translateZ(0); }
 .copying pre > .sr-only { position: static; width: auto; height: auto; margin: 0; overflow: visible; clip-path: none; }
 /* who says yes to a plan has read whole paths, where its links lead, and its code to the end of each line */
 .plan .whole { white-space: normal; overflow-wrap: anywhere; }
-.plan .web[target]:not(.chip)::after { content: " (" attr(href) ")"; overflow-wrap: anywhere; }
+.plan .chip > [data-name]::before { content: none; }
+.plan [data-to]::after { content: " (" attr(data-to) ")"; overflow-wrap: anywhere; }
 .plan pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.plan :is(th, td) { min-width: 0; }
 .chip:hover { background: var(--hover); }
 .says .chip > svg { top: .3em; left: .35em; }
 .web > svg { position: absolute; top: .16em; left: 0; width: .9em; height: .9em; }

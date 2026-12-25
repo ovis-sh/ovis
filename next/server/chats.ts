@@ -273,7 +273,7 @@ async function startOf(pids: string): Promise<number> {
   return ages.length > 0 ? Date.now() - Math.max(...ages) * 1_000 : 0;
 }
 
-/** A plan as it stands in its file, which somebody may have changed since the agent asked. */
+/** A plan as it stands in its file, which somebody may have changed since: that is what a yes goes to, also where the dialog still draws the one before. */
 async function planIn({ plan, planFilePath: path }: Detail["given"]): Promise<string | null> {
   if (typeof plan !== "string") return null;
   const file = typeof path === "string" && path.endsWith(".md") ? await stat(path).catch(() => null) : null;
