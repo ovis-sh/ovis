@@ -8679,10 +8679,10 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.getByRole("searchbox").fill("#482");
     await see(page.locator(".workspace a").filter({ hasText: "환불 화면" }));
     equal(await page.locator(".pc").count(), 1);
-    // several are one mark, which tells how many there are and lists them
+    // several are one mark, which tells how many there are, and a press on it lists them
     await open("/next/pane/pay");
     await line.getByRole("button", { name: "2 pull requests, first: Checks are running" }).click();
-    await see(page.getByRole("menuitem", { name: /#479 A retry waits longer each time.*Merged/ }));
+    equal(await page.getByRole("dialog", { name: "2 pull requests, first: Checks are running" }).getByRole("link", { name: "#479 A retry waits longer each time Merged" }).getAttribute("href"), "https://github.com/me/shop/pull/479");
   } },
 
   "back closes the numbers of a PC on a tablet, and they stay closed when it was away": { size: { width: 1024, height: 768 }, async walk({ page, pc, open }) {
