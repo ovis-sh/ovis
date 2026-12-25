@@ -77,9 +77,10 @@ export class List {
     return { type: "all", entities: [...this.#entities.values()].map(({ entity }) => entity.kind === "pc" ? { ...entity, ...this.told() } : entity) };
   }
 
-  /** The same while the runtime lets somebody wait for the first reading: what was known, and at least the other PCs. */
+  /** The same while somebody waits for the first reading, which may only take its time: what was known, and at least the other PCs. */
   late(): Event {
-    return { type: "all", entities: [{ ...this.#pc, problem: "no answer yet", ...this.told() }, ...[...this.#entities.values()].map(({ entity }) => entity).filter(({ kind }) => kind !== "pc")] };
+    const { problem } = this.#pc;
+    return { type: "all", entities: [{ ...this.#pc, ...problem === null ? { problem: "no answer yet", reads: true } : {}, ...this.told() }, ...[...this.#entities.values()].map(({ entity }) => entity).filter(({ kind }) => kind !== "pc")] };
   }
 
   /**

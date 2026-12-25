@@ -6776,6 +6776,11 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next/pane/pay");
     await see(page.getByRole("log", { name: "Chat" }));
     equal(await says.filter({ hasText: /\S/ }).count(), 0);
+    // an Ovis that was started anew asks for all that is open, which takes a while where that is much
+    pc.put({ ...desk, version: null, problem: "no answer yet", reads: true });
+    await page.waitForTimeout(300);
+    equal(await says.filter({ hasText: /\S/ }).count(), 0);
+    await see(page.getByRole("log", { name: "Chat" }));
     pc.put({ ...desk, problem: "session.snapshot: Failed to connect", off: true });
     await see(says.filter({ hasText: "herdr is not running. Start it on the PC." }));
     pc.put({ ...desk, runtime: "herdr-core", problem: "server.status: no answer in 10000 ms" });
