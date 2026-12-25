@@ -3,7 +3,7 @@ import { type MouseEvent, type PointerEvent, type Ref, useCallback, useEffect, u
 import type { Entry, Pane } from "../../protocol/v1.ts";
 import { nameOf as lastOf } from "../box/files.ts";
 import type { Drafts } from "../drafts.ts";
-import { isOpen, type Sent } from "../outbox.ts";
+import { isOpen, isTrouble, type Sent } from "../outbox.ts";
 import { Mark, shortOf } from "../parts.tsx";
 import { useKey, written } from "../keys.ts";
 import { later } from "../later.ts";
@@ -17,7 +17,7 @@ import { Drawing } from "./drawing.tsx";
 import { type Acts, type Live, RowView, Working } from "./entries.tsx";
 import type { ChatReader } from "./reader.ts";
 import type { Place, Revealed } from "./search.tsx";
-import { begunAt, found, GONE_MS, isAbove, isAside, isEnd, isMissing, isPersons, lastTold, MANY, type Row, rowsOf, shown, spent } from "./rows.ts";
+import { aboveOf, begunAt, found, GONE_MS, isAbove, isAside, isEnd, isMissing, isPersons, lastTold, MANY, type Row, rowsOf, shown, spent } from "./rows.ts";
 import { usePassage } from "./comments.ts";
 import { useReading } from "./scroll.ts";
 import { useSteps } from "./steps.ts";
@@ -37,8 +37,9 @@ const GAP = { kind: "gap", id: "gap" } as const;
 const isMine = (row: Row | typeof GAP | undefined): boolean => row?.kind === "sent" ? row.sent.what.kind === "message" : row?.kind === "entry" && isPersons(row.entry);
 /** What nobody of this chat said: after it the agent's name stands anew. */
 const isOutside = (row: Row | typeof GAP | undefined): boolean => row?.kind === "entry" && row.begins === true;
-/** By chat, the newest that was seen of it: what came while somebody was elsewhere is new too. */
-const seen = new Map<string, string>();
+/** By chat, the newest that was seen of it, and what went wrong there, which may go further up: what came while somebody was elsewhere is new too. */
+const seen = new Map<string, { newest: string | undefined; wrong: readonly string[] }>();
+const isWrong = (row: Row | typeof GAP): boolean => row.kind === "sent" && isTrouble(row.sent);
 const touch = matchMedia("(pointer: coarse)");
 /** What has a press of its own. */
 const PRESSED = "a, button, summary, input, textarea, [tabindex], [role=button]";
@@ -105,16 +106,16 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
     const isDone = over && !writing, last = lastTold(record), begins = over || !last || (last.type === "text" && last.ends);
     // the first message of a conversation, and the first after a turn that ended, is what it is at; none waits once it rests for good, but where it keeps them itself
     const waits = !known || view?.from !== "record" || (rested && !view.waits) ? null : begins && !(resting && view.waits) ? 1 : 0;
-    return rowsOf(entries, shown(sent, view, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: isDone && view?.from === "record", thinking, begun, waits });
-  }, [entries, record, sent, view, resting, rested, over, writing, begun, carded, thinking, known]);
+    return rowsOf(entries, shown(sent, view, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: isDone && view?.from === "record", thinking, begun, waits, above: view ? aboveOf(sent, view, has!) : undefined });
+  }, [entries, record, sent, view, has, resting, rested, over, writing, begun, carded, thinking, known]);
   const turn = useMemo(() => begunAt(entries, begun, pane.since), [entries, begun, pane.since]);
   // where somebody went to what they had found: its last turn goes on in what is left out
   const apart = view?.apart, rows = useMemo(() => apart ? [...rowsOf(apart.entries, [], { resting: false, thinking, begun: apart.before === null }), GAP, ...own] : own, [apart, own, thinking]);
   const { first: from, drawTo } = useSteps(rows, returns, scroller, settle), isWhole = from === 0;
   // in the same frame: the browser may tell of the new sizes only after it has drawn them
   useLayoutEffect(() => { settle(); }, [view, from, settle]);
-  const nameOf = ({ id }: Pick<Row, "id">): string => reader.names.get(id) ?? id, newest = rows.findLast(({ kind }) => kind !== "foot");
-  if (key !== null && newest && ((atEnd && !held.current) || !seen.has(key))) seen.set(key, newest.id);
+  const nameOf = ({ id }: Pick<Row, "id">): string => reader.names.get(id) ?? id, newest = rows.findLast((row) => row.kind !== "foot" && !isWrong(row)), wrong = rows.filter(isWrong).map(({ id }) => id);
+  if (key !== null && rows.length > 0 && ((atEnd && !held.current) || !seen.has(key))) seen.set(key, { newest: newest?.id, wrong });
 
   const read = useCallback((what: "older" | "between", how: Promise<void>): void => { setReading(what); void how.finally(() => setReading(null)); }, []);
   const readOlder = useCallback((): void => read("older", reader.older()), [reader, read]);
@@ -193,7 +194,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   const liveAt = live?.status === "blocked" ? rows.findLastIndex((row) => row.kind === "work" || isMine(row)) : rows.length - 1;
   // it waits for the first word of who may say it. A question of its own comes first
   const empty = view && rows.length === 0, begins = empty && status !== "blocked" && drafts ? pane.agent : null;
-  const note = "py-2 text-center text-sm text-dim", last = key === null ? undefined : seen.get(key), news = newest !== undefined && newest.id !== last && nameOf(newest) !== last;
+  const note = "py-2 text-center text-sm text-dim", last = key === null ? undefined : seen.get(key), news = (newest !== undefined && newest.id !== last?.newest && nameOf(newest) !== last?.newest) || wrong.some((id) => !last?.wrong.includes(id));
   return (
     <div className="chat relative min-h-0 flex-1">
       <div className="scroller flex h-full flex-col-reverse overflow-y-auto overscroll-contain scroll-pb-8 -outline-offset-2" ref={scroller} onScroll={onScroll} tabIndex={0} role="log" aria-live="off" aria-label={t.chat}>

@@ -95,16 +95,21 @@ export function unwrapped(lines: readonly string[], columns: number): string[] {
   return whole;
 }
 
-/** Whether these lines are `text`, wrapped anywhere: within a line every space counts. */
-export function showsText(lines: readonly string[], text: string): boolean {
+/** What of `text` follows these lines of it, wrapped anywhere: within a line every space counts. null where they are not its beginning. */
+function restOf(lines: readonly string[], text: string): string | null {
   let rest = text.replace(/\s+/g, " ").trim();
   for (const line of lines) {
     const words = line.replace(/\s+/g, " ").trim();
-    if (!rest.startsWith(words)) return false;
+    if (!rest.startsWith(words)) return null;
     rest = rest.slice(words.length).trimStart();
   }
-  return rest === "";
+  return rest;
 }
+
+/** Whether these lines are `text`. */
+export const showsText = (lines: readonly string[], text: string): boolean => restOf(lines, text) === "";
+/** Whether they are what is left of `text` while it is taken out from its end. */
+export const beginsText = (lines: readonly string[], text: string): boolean => lines.some((line) => line.trim()) && restOf(lines, text) !== null;
 
 /** Lines parted where one is empty. */
 export function paragraphs(lines: readonly string[]): string[][] {
@@ -139,6 +144,12 @@ export function dedented(lines: readonly string[]): string {
 
 /** `color`, and `back` behind it, as the terminal was told them; empty for its own. */
 export interface Cell { char: string; bold: boolean; dim: boolean; italic: boolean; inverse: boolean; color: string; back: string }
+
+/** What stands in a row of tabs before the one that is shown, which only its colours tell, or else that it is bold; null where none is. */
+export function tabsBefore(row: readonly Cell[]): string | null {
+  const own = row.findIndex(({ inverse, back }) => inverse || back !== row[0]!.back), shown = own < 0 ? row.findIndex(({ bold }) => bold) : own;
+  return shown < 0 ? null : row.slice(0, shown).map(({ char }) => char).join("").trim();
+}
 
 /** A line's characters with the styles that tell a program's own words from typed ones. */
 export function cells(line: string): Cell[] {

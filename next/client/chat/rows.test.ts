@@ -2,7 +2,7 @@ import { expect, it } from "bun:test";
 import type { Entry } from "../../protocol/v1.ts";
 import type { Sent } from "../outbox.ts";
 import type { ChatView } from "./reader.ts";
-import { begunAt, found, hasEnded, isAbove, isMissing, MANY, rowsOf, shown, spent } from "./rows.ts";
+import { aboveOf, begunAt, found, hasEnded, isAbove, isMissing, MANY, rowsOf, shown, spent } from "./rows.ts";
 
 const entry = (id: string, at: number, more: object): Entry => ({ id, at, files: [], name: "Bash", summary: "", ok: true, detail: true, text: id, ...more }) as unknown as Entry;
 
@@ -195,4 +195,32 @@ it("knows from the record that a turn is over which the PC still tells as going 
   // something waits that it goes on with, or is being written; what a terminal shows says nothing of it
   expect([over([go, end], said, [sent("1", "And this", "go")]), over([go, end], { ...said, waits: true }), over([go, end], { ...said, writing: entry("new", Infinity, { type: "text" }) as never }), over([go, end], { ...said, from: "screen" })]).toEqual([false, false, false, false]);
   expect(over([go, end], said, [sent("1", "And this", "go", { state: "refused" }), sent("2", "And that", "go", { entry: "a that" })])).toBe(true);
+});
+
+it("lets a message that went wrong stay at the end, where it is seen, until somebody says something more from here", () => {
+  const say = (id: string, at: number): Entry => entry(id, at, { type: "user" }), work = (id: string, at: number): Entry => entry(id, at, { type: "tool" }), text = (id: string, at: number): Entry => entry(id, at, { type: "text", ends: true });
+  const all = [say("go", 1), work("t1", 1_000)], on = [...all, work("t2", 9_000), text("done", 10_000)], next = [...on, say("next", 20_000), text("answer", 30_000)];
+  const no = sent("no", "Do this", "t1", { state: "refused", made: 2_000, settled: 3_000 }), yes = (id: string, made: number, of = "a"): Sent => sent(`sent ${id}`, id, null, { made, entry: `${of} ${id}` });
+  const ids = (entries: Entry[], items: Sent[]): string[] => {
+    const view = viewOf(entries);
+    return rowsOf(entries, shown(items, view, false), { resting: true, thinking: false, above: aboveOf(items, view, found(items, view)) }).filter(({ kind }) => kind !== "foot").map(({ id }) => id);
+  };
+  expect([ids(all, [no]), ids(on, [no]), ids(next, [no, yes("next", 19_000)])]).toEqual([["go", "t1", "no"], ["go", "t1", "done", "no"], ["go", "t1", "done", "no", "next", "answer"]]);
+  // the line with the copies stays with the answer, and nothing that went wrong is counted among those that wait
+  const waits = sent("w", "And that", "answer", { made: 40_000 }), rows = rowsOf(next, [no, waits], { resting: true, thinking: false, waits: 0, above: new Map([["no", "next"]]) });
+  expect(rows.map(({ kind }) => kind)).toEqual(["entry", "work", "entry", "foot", "sent", "entry", "entry", "foot", "sent"]);
+  expect(rows.flatMap((row) => row.kind === "sent" ? [row.waits?.n] : [])).toEqual([undefined, 1]);
+  // said to an agent at work: the next word stands below it too
+  expect(ids([...all, work("t2", 9_000), say("next", 20_000), work("t3", 21_000)], [no, yes("next", 19_000)])).toEqual(["go", "t1", "no", "next", "t3"]);
+  // what was sent before that went wrong, and is read only now, takes it nowhere: neither one that waited its turn, nor one that nobody saw to be missing until then
+  expect(ids(next, [yes("next", 1_500), no]).at(-1)).toBe("no");
+  for (const state of ["unclear", "missing", "gone"] as const) expect([ids(next, [{ ...no, state, settled: 60_000 }, yes("next", 19_000)]).at(-1), ids(next, [{ ...no, state }, yes("next", 19_000)]).indexOf("no")]).toEqual(["no", 3]);
+  // still on its way
+  for (const state of ["waiting", "sending"] as const) expect(ids(next, [{ ...no, state }, yes("next", 19_000)]).at(-1)).toBe("no");
+  // said elsewhere, or in another conversation whose entries have the same ids
+  expect([ids(next, [no]).at(-1), ids(next, [no, yes("next", 19_000, "b")]).at(-1)]).toEqual(["no", "no"]);
+  // several, and of what was said since only the first. Where that is not here nothing after it stands for it
+  const other = { ...no, request: "too" }, after = [...next, say("last", 50_000)];
+  expect(ids(after, [no, other, yes("next", 19_000), yes("last", 49_000)])).toEqual(["go", "t1", "done", "no", "too", "next", "answer", "last"]);
+  expect(ids(after.slice(5), [no, yes("next", 19_000), yes("last", 49_000)])).toEqual(["answer", "last", "no"]);
 });
