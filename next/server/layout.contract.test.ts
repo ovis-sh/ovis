@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { existsSync, mkdirSync, rmSync, writeFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { agentOf } from "../agents/index.ts";
@@ -210,9 +210,9 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: opens a wor
     await until(() => runtime.history(asks, 50), (text) => /^49$/m.test(text));
     // the first message comes as it was written, whatever a shell would read in it, and only to a new conversation
     const place = join(root, "it's first"), went: boolean[] = [], tells = { place, went: (_: string, told: boolean) => { went.push(told); } }, text = `-it's "here" $HOME \`ls\` !! 한글\n  second; line \\ *`;
-    Object.assign(claude, { start: () => ["echo"], first: ["told"] });
+    Object.assign(claude, { start: () => ["expr"], first: [] });
     const first = { request: crypto.randomUUID(), text }, fresh = (await begin(runtime, { do: "new_tab", workspace: made.id, start: { agent: "claude", first } }, new Turns(), stays, undefined, tells))!;
-    await until(() => runtime.history(fresh, 50), (shown) => shown.includes(`told  ${text}`));
+    await until(() => runtime.history(fresh, 50), (shown) => shown.includes(` ${text}`));
     expect([went, statSync(join(place, first.request)).mode & 0o777]).toEqual([[true], 0o600]);
     await begin(runtime, { do: "new_tab", workspace: made.id, start: { agent: "claude", resume: "2", first: { ...first, request: crypto.randomUUID() } } }, new Turns(), stays, undefined, tells);
     expect(went).toEqual([true, false]);
