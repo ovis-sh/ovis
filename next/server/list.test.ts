@@ -54,6 +54,23 @@ it("tells all that is there once a runtime answers that did not when Ovis was st
   end();
 });
 
+it("says of a first reading that takes its time that it is read, and that there is no answer only once one failed", async () => {
+  let answer = Promise.withResolvers<Reading>();
+  const list = new List({ ...fake({ reading }), read: () => answer.promise }, "desk"), pc = () => list.late().type === "all" && (list.late() as Event & { type: "all" }).entities[0];
+  const first = list.refresh();
+  expect(Event.parse(list.late())).toMatchObject({ entities: [{ kind: "pc", version: null, problem: "no answer yet", reads: true }] });
+  answer.reject(new Error("no answer in 10000 ms"));
+  await first;
+  expect(pc()).toMatchObject({ problem: "no answer in 10000 ms" });
+  expect(pc()).not.toHaveProperty("reads");
+  // it is there again, and what was known stays while somebody new waits
+  answer = Promise.withResolvers();
+  answer.resolve(reading);
+  await list.refresh();
+  expect(list.late()).toMatchObject({ entities: [{ problem: "no answer yet", reads: true, workspaces: ["w"] }, { kind: "workspace" }, { kind: "tab" }, { kind: "pane" }] });
+  expect(list.all().entities[0]).not.toHaveProperty("reads");
+});
+
 it("tells who started a pane, by the runtime's word before the host's", async () => {
   const pane = reading.panes[0]!, panes = [pane, { ...pane, id: "opened" }, { ...pane, id: "both", parent: "opened" }];
   const list = new List(fake({ reading: { ...reading, panes } }), "desk", 1_000, undefined, undefined, undefined, null, (id) => ({ parent: id === "p" ? undefined : "p" }));
