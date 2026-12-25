@@ -131,8 +131,11 @@ it("answers no question with a key that was pressed before it was seen, and the 
 });
 
 it("leaves to the person what is long ago, and an answer that no screen shows", async () => {
+  // whatever the list of the PC has to say of it, which may come later
+  question = undefined;
   await gap(12_000, "ls");
   await is("", "ls");
+  question = null;
   line.settle(false);
   up = false;
   sockets.at(-1)!.cut();

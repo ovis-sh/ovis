@@ -574,6 +574,7 @@ export const TERMINAL_WAYS: Ways = {
       await until(async () => { await page.clock.fastForward(1_000); return terminal.opened > opened; });
     };
     pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
     terminal.print("$ ");
     await open(TERMINAL);
     await page.clock.runFor(1_000);

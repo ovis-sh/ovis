@@ -221,7 +221,7 @@ export class TerminalConnection {
     const waits = this.#typing.filter(({ bytes, went }, n, all) => !went && !(this.#stops(bytes) && String(all[n - 1]?.bytes) === String(bytes)));
     if (!waits.length || this.#line.state !== "live") return;
     const { caught } = this.#line, same = caught && this.#stood === this.#came, question = same ? null : caught ? this.pane.question() : undefined;
-    if (question === undefined && Date.now() < this.#by) { this.#deciding = setTimeout(this.#decide, 100); return; }
+    if (question === undefined && !this.#late && Date.now() < this.#by) { this.#deciding = setTimeout(this.#decide, 100); return; }
     const isNew = question !== null && (question === undefined || question !== this.#question), hides = !same && (this.pane.hides() || waits.some(({ secret }) => secret));
     const [goes, stays] = isNew || hides || this.#late ? [[], waits] : same || this.#meant ? [waits, []] : atEnter(waits);
     this.#typing = [...this.#typing.filter(({ went }) => went), ...goes];
