@@ -71,6 +71,8 @@ body {
 /* what opens over the page, a menu or a sheet, stands after it and lies over all that is in it */
 #root { height: 100%; height: var(--height, 100dvh); isolation: isolate; }
 button { touch-action: manipulation; cursor: pointer; }
+/* a finger sees at once that it pressed something: what comes of it may take a second. The keys of a terminal say so themselves */
+@media (pointer: coarse) { :where(a[href], button, summary, label):active:where(:not(:disabled, [aria-disabled="true"], [data-key])) { opacity: .55; } }
 [aria-disabled="true"], :disabled { cursor: default; }
 code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 /* a finger that rests on a row asks for its menu, and marks or drags nothing */
