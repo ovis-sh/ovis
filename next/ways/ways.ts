@@ -5344,10 +5344,11 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(() => new URL(page.url()).search === "");
     equal(await said.count(), 0);
     const more = page.getByRole("button", { name: "More" }), pale = (): Promise<string> => more.evaluate((one) => getComputedStyle(one).opacity);
-    equal(await pale(), "1");
+    // the button may be drawn anew while the rest of the page comes
+    await until(async () => await pale() === "1");
     await more.hover();
     await page.mouse.down();
-    equal(await pale(), "0.55");
+    await until(async () => await pale() === "0.55");
     await page.mouse.up();
   } },
 
