@@ -136,7 +136,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     // of what was not on the screen yet the browser only guesses how high it is, and where the row stands by that
     drawFrom(row, box.clientHeight - below);
     // what was open in it when it was left may not be any more
-    box.scrollTop += topOf(row) - topOf(box) - (isLower ? Math.max(below, NEAR - height()) : below);
+    box.scrollTop += topOf(row) - topOf(box) - (isLower && below < -height() ? NEAR - height() : below);
     // at the beginning of the chat it does not get so far down
     held.current = restIn(box) < AT_END ? null : heldIn(box, row);
     ended.current = endOf(box);

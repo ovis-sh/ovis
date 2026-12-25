@@ -5646,6 +5646,13 @@ export const WAYS: Ways = {
     // also where so much was said after that, that nothing in it was here before
     await back(() => { pc.chats.get("pay")!.splice(100); pc.say("pay", ...since("Later", 50)); }, "Later 49.");
     await until(async () => await line.count() === 1 && Math.abs(await rest(line) - at) <= 2);
+    await see(news);
+    // of a long answer no more is in sight than was
+    const next = page.getByText("Ask 14.");
+    await page.getByText("Answer 13.").evaluate((line) => { const box = line.closest(".scroller")!; box.scrollBy(0, line.closest(".row")!.getBoundingClientRect().bottom - box.getBoundingClientRect().top - 18); });
+    const stood = await rest(next);
+    await back(() => {}, "Later 49.");
+    ok(Math.abs(await rest(next) - stood) <= 2);
   } },
 
   "a place further up is found also where the PC is slow, and the window becomes another one meanwhile": { async walk({ page, pc, open }) {
