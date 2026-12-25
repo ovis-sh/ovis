@@ -512,7 +512,7 @@ export const AgentUpdate = z.object({
   /** Why Ovis cannot run it itself: `no_rights` for an unwritable install folder, `managed` for a package manager or app. */
   why: z.optional(z.enum(["no_rights", "managed"])),
   /** State of an update that somebody started here. */
-  state: z.optional(z.enum(["running", "done", "failed"])),
+  state: z.optional(z.enum(["waiting", "running", "done", "failed"])),
   /** Short plain sentence when `state === "failed"`. */
   error: z.optional(z.string()),
   /** Last lines of the updater's output when `state === "failed"`. */

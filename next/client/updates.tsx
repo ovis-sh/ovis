@@ -12,8 +12,8 @@ import { fetch } from "./way.ts";
 import { language } from "./words.ts";
 
 const WORDS = {
-  en: { pill: (n: number) => n === 1 ? "1 update" : `${n} updates`, title: "Agent updates", update: "Update", updateAll: "Update all", updating: "Updating…", again: "Again", showLog: "Output", hideLog: "Hide output", managed: "Update with what installed it.", foot: "Open agents keep using the old version until you restart them.", copy: "Copy", copied: "Copied", failed: "The update failed." },
-  ko: { pill: (n: number) => `업데이트 ${n}`, title: "에이전트 업데이트", update: "업데이트", updateAll: "모두 업데이트", updating: "업데이트 중…", again: "다시", showLog: "마지막 출력", hideLog: "출력 숨기기", managed: "설치한 도구로 직접 업데이트하세요.", foot: "열려 있는 에이전트는 다시 시작할 때까지 이전 버전으로 계속 돌아가요.", copy: "복사", copied: "복사함", failed: "업데이트하지 못했어요." },
+  en: { pill: (n: number) => n === 1 ? "1 update" : `${n} updates`, title: "Agent updates", update: "Update", updateAll: "Update all", waiting: "Waiting…", updating: "Updating…", again: "Again", showLog: "Output", hideLog: "Hide output", managed: "Update with what installed it.", foot: "Open agents keep using the old version until you restart them.", copy: "Copy", copied: "Copied", failed: "The update failed." },
+  ko: { pill: (n: number) => `업데이트 ${n}`, title: "에이전트 업데이트", update: "업데이트", updateAll: "모두 업데이트", waiting: "대기 중…", updating: "업데이트 중…", again: "다시", showLog: "마지막 출력", hideLog: "출력 숨기기", managed: "설치한 도구로 직접 업데이트하세요.", foot: "열려 있는 에이전트는 다시 시작할 때까지 이전 버전으로 계속 돌아가요.", copy: "복사", copied: "복사함", failed: "업데이트하지 못했어요." },
 }[language];
 const KO_ERRORS: Readonly<Record<string, string>> = { "The update timed out.": "업데이트 시간이 초과됐어요.", "Stopped because the updater asked a question.": "업데이터가 입력을 기다려 멈췄어요.", "Finished, but the installed version did not change.": "끝났지만 설치된 버전이 바뀌지 않았어요.", "Could not start the update command.": "업데이트 명령을 실행하지 못했어요." };
 function localizeError(message: string | undefined): string {
@@ -24,7 +24,8 @@ function localizeError(message: string | undefined): string {
 }
 
 const POLL_MS = 1_000, STALE_MS = 3_000, RECHECK_MS = 30 * 60_000, CHECK_MS = 6 * 3_600_000;
-const byPc = new Map<string, readonly AgentUpdate[]>(), askedAt = new Map<string, number>(), inFlight = new Set<string>(), staleTimers = new Map<string, ReturnType<typeof setTimeout>>(), staleTries = new Map<string, number>(), queues = new Map<string, string[]>(), draining = new Set<string>(), listeners = new Set<() => void>();
+const byPc = new Map<string, readonly AgentUpdate[]>(), askedAt = new Map<string, number>(), inFlight = new Set<string>(), staleTimers = new Map<string, ReturnType<typeof setTimeout>>(), staleTries = new Map<string, number>(), listeners = new Set<() => void>();
+const isBusy = (state: AgentUpdate["state"]): boolean => state === "running" || state === "waiting";
 let version = 0;
 const tell = (): void => { version += 1; for (const listener of listeners) listener(); };
 const subscribe = (listener: () => void): (() => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
@@ -68,46 +69,23 @@ async function loadPc(address: string, fresh: boolean, force = false): Promise<v
 
 async function runUpdate(address: string, agent: string): Promise<void> {
   const set = (patch: Partial<AgentUpdate>): void => { byPc.set(address, (byPc.get(address) ?? []).map((row) => row.id === agent ? { ...row, ...patch } : row)); tell(); };
-  set({ state: "running", error: undefined, tail: undefined });
+  const queued = (byPc.get(address) ?? []).some((row) => row.id !== agent && isBusy(row.state));
+  set({ state: queued ? "waiting" : "running", error: undefined, tail: undefined });
   try {
     const res = await fetch(`${address}/v1/updates`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ agent }) });
     if (!res.ok) return set({ state: "failed", error: WORDS.failed });
     const data = await res.json() as AgentUpdates;
-    if (Array.isArray(data?.updates)) { byPc.set(address, data.updates); tell(); }
+    if (Array.isArray(data?.updates)) {
+      const prev = new Map((byPc.get(address) ?? []).map((row) => [row.id, row]));
+      byPc.set(address, data.updates.map((row) => row.id !== agent && row.state === undefined && isBusy(prev.get(row.id)?.state) ? { ...row, state: prev.get(row.id)!.state } : row));
+      tell();
+    }
   } catch { set({ state: "failed", error: WORDS.failed }); }
 }
 
-const settled = (address: string, id: string): Promise<void> => new Promise((resolve) => {
-  const done = (): boolean => byPc.get(address)?.find((row) => row.id === id)?.state !== "running";
-  if (done()) return resolve();
-  const off = subscribe(() => { if (done()) { off(); resolve(); } });
-});
-
-async function drain(address: string): Promise<void> {
-  if (draining.has(address)) return;
-  draining.add(address);
-  try {
-    for (let next = queues.get(address)?.shift(); next; next = queues.get(address)?.shift()) {
-      tell();
-      const row = byPc.get(address)?.find((one) => one.id === next);
-      if (!row || row.command || row.why || row.state === "running" || row.state === "done") continue;
-      await runUpdate(address, next);
-      await settled(address, next);
-    }
-  } finally { queues.delete(address); draining.delete(address); tell(); }
-}
-
-/** Runs updates one after another on each PC, with different PCs running side by side. */
+/** Posts all runnable updates at once; each PC chains its own queue on the server. */
 function runAll(items: readonly { address: string; id: string }[]): void {
-  const touched = new Set<string>();
-  for (const { address, id } of items) {
-    const list = queues.get(address) ?? [];
-    if (!list.includes(id)) list.push(id);
-    queues.set(address, list);
-    touched.add(address);
-  }
-  tell();
-  for (const address of touched) void drain(address);
+  for (const { address, id } of items) void runUpdate(address, id);
 }
 
 interface Group { pc: PcView; rows: readonly AgentUpdate[] }
@@ -138,7 +116,7 @@ function useAgentUpdates(pcs: readonly PcView[], current: PcView | undefined, op
   const ordered = current ? [current, ...scope.filter((pc) => pc.address !== current.address)] : scope;
   const groups: Group[] = ordered.flatMap((pc) => { const rows = isOn(pc) && !pc.watch && !pc.twin ? byPc.get(pc.address) : undefined; return rows?.length ? [{ pc, rows }] : []; });
   const all = groups.flatMap(({ rows }) => rows);
-  const runningPcs = groups.filter(({ pc, rows }) => pc.connection === "live" && !pc.watch && !pc.twin && rows.some((row) => row.state === "running")).map(({ pc }) => pc.address), runningKey = JSON.stringify(runningPcs);
+  const runningPcs = groups.filter(({ pc, rows }) => pc.connection === "live" && !pc.watch && !pc.twin && rows.some((row) => isBusy(row.state))).map(({ pc }) => pc.address), runningKey = JSON.stringify(runningPcs);
 
   useEffect(() => {
     if (runningPcs.length === 0) return;
@@ -148,8 +126,8 @@ function useAgentUpdates(pcs: readonly PcView[], current: PcView | undefined, op
   }, [runningKey]);
 
   return {
-    groups, pending: all.filter((row) => row.state !== "done").length, total: all.length, running: all.some((row) => row.state === "running"),
-    runnable: groups.flatMap(({ pc, rows }) => rows.filter((row) => !row.command && !row.why && row.state !== "running" && row.state !== "done" && !queues.get(pc.address)?.includes(row.id)).map((row) => ({ address: pc.address, id: row.id }))),
+    groups, pending: all.filter((row) => row.state !== "done").length, total: all.length, running: all.some((row) => isBusy(row.state)),
+    runnable: groups.flatMap(({ pc, rows }) => rows.filter((row) => !row.command && !row.why && !isBusy(row.state) && row.state !== "done").map((row) => ({ address: pc.address, id: row.id }))),
     showHost: groups.length > 1 || (groups.length === 1 && current !== undefined && groups[0]!.pc.address !== current.address),
   };
 }
@@ -171,11 +149,12 @@ function UpdateRow({ address, row }: { address: string; row: AgentUpdate }) {
           <p className="font-mono text-2xs leading-tight tabular-nums text-dim" dir="ltr">{row.state === "done" ? <span className="text-done">{row.installed}</span> : `${row.installed} → ${row.latest}`}</p>
         </div>
         {row.state === "running" ? <span className="flex flex-none items-center gap-1.5 text-2xs text-dim"><Loader2 size={13} className="animate-spin" />{WORDS.updating}</span>
+          : row.state === "waiting" ? <span className="flex flex-none items-center text-2xs text-dim">{WORDS.waiting}</span>
           : row.state === "done" ? <span className="flex flex-none items-center text-done" aria-label={row.installed}><Check size={15} strokeWidth={2.5} /></span>
           : row.state === "failed" ? <button type="button" className={BTN} onClick={() => void runUpdate(address, row.id)}>{WORDS.again}</button>
           : row.command || row.why ? null : <button type="button" className={BTN} onClick={() => void runUpdate(address, row.id)}>{WORDS.update}</button>}
       </div>
-      {(row.command || row.why) && row.state !== "running" && row.state !== "done" && (
+      {(row.command || row.why) && !isBusy(row.state) && row.state !== "done" && (
         <div className="mt-1.5 pl-7">
           {row.command ? (
             <div className="flex items-center gap-1.5 rounded-sm bg-key px-2 py-1">

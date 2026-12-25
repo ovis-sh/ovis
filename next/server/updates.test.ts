@@ -316,6 +316,68 @@ describe("AgentUpdatesService with stand-in executables", () => {
     }
   });
 
+  it("queues updates on the same PC as waiting and chains them on the server without client polling", async () => {
+    const dir = makeTemp();
+    const claude = standIn(dir, "claude", "2.1.350", "ok");
+    const codex = standIn(dir, "codex", "0.178.0", "ok");
+    const agy = standIn(dir, "agy", "1.6.3", "ok");
+    let releaseClaude!: () => void, releaseCodex!: () => void;
+    const claudeGate = new Promise<void>((r) => { releaseClaude = r; });
+    const codexGate = new Promise<void>((r) => { releaseCodex = r; });
+    const started: string[] = [];
+    let active = 0, peak = 0;
+    const service = new AgentUpdatesService({
+      writable: async () => true,
+      detect: async () => [
+        { id: "claude", executable: claude.bin, version: "2.1.350" },
+        { id: "codex", executable: codex.bin, version: "0.178.0" },
+        { id: "agy", executable: agy.bin, version: "1.6.3" },
+      ],
+      fetch: async (url) => {
+        if (url.includes("claude-code-releases")) return new Response("2.1.357\n");
+        if (url.includes("openai/codex")) return Response.json({ tag_name: "rust-v0.179.0" });
+        return Response.json({ version: "1.6.4" });
+      },
+      run: async (exe, args) => {
+        const who = exe.endsWith("/claude") ? "claude" : exe.endsWith("/codex") ? "codex" : "agy";
+        if (args[0] === "--version") return { exitCode: 0, stdout: who === "claude" ? "2.1.357" : who === "codex" ? "0.179.0" : "1.6.4", stderr: "" };
+        started.push(who);
+        active += 1;
+        peak = Math.max(peak, active);
+        try {
+          if (who === "claude") { await claudeGate; return { exitCode: 0, stdout: "", stderr: "" }; }
+          if (who === "codex") { await codexGate; return { exitCode: 1, stdout: "", stderr: "boom" }; }
+          return { exitCode: 0, stdout: "", stderr: "" };
+        } finally {
+          active -= 1;
+        }
+      },
+    });
+    try {
+      await service.list(false);
+      // post all three ids at once: first runs, the others wait behind it
+      const [r1, r2, r3] = await Promise.all([service.start("claude"), service.start("codex"), service.start("agy")]);
+      expect([r1.status, r2.status, r3.status]).toEqual([202, 202, 202]);
+      await Bun.sleep(40);
+      expect(started).toEqual(["claude"]);
+      const states = async () => Object.fromEntries((await service.list(false)).updates.map((u) => [u.id, u.state]));
+      expect(await states()).toEqual({ claude: "running", codex: "waiting", agy: "waiting" });
+      // posting a waiting id again does not enqueue it twice
+      expect((await service.start("codex")).status).toBe(202);
+      // release claude (succeeds) and codex (fails) without any extra start() calls: agy still runs afterwards
+      releaseClaude();
+      await waitUntil(async () => started.includes("codex"));
+      expect(await states()).toEqual({ claude: "done", codex: "running", agy: "waiting" });
+      releaseCodex();
+      await waitUntil(async () => (await states())["agy"] === "done");
+      expect(started).toEqual(["claude", "codex", "agy"]);
+      expect(peak).toBe(1);
+      expect(await states()).toEqual({ claude: "done", codex: "failed", agy: "done" });
+    } finally {
+      service.stop();
+    }
+  });
+
   it("refuses /v1/updates for watching devices in createNext", async () => {
     const runtime = {
       read: async () => ({ workspaces: [], tabs: [], panes: [] }),

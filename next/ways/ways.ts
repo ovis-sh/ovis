@@ -10844,7 +10844,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     ok(mini.agentUpdatesAsked.length >= 1);
   } },
 
-  "agent updates: Update all runs one after another on one PC and PCs side by side": { size: { width: 1200, height: 800 }, async walk({ page, pc, pcs, open }) {
+  "agent updates: Update all posts every runnable agent at once and shows waiting rows without a button": { size: { width: 1200, height: 800 }, async walk({ page, pc, pcs, open }) {
     pc.agentUpdates = [
       { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },
       { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0" },
@@ -10852,7 +10852,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const mini = pcs.get("mini")!;
     mini.agentUpdates = [{ id: "agy", name: "Antigravity", installed: "1.6.3", latest: "1.6.4" }];
     pc.onAgentUpdate = (agent) => {
-      pc.agentUpdates = pc.agentUpdates.map((row) => row.id === agent ? { ...row, state: "running" } : row);
+      const busy = pc.agentUpdates.some((row) => row.state === "running" || row.state === "waiting");
+      pc.agentUpdates = pc.agentUpdates.map((row) => row.id === agent ? { ...row, state: busy ? "waiting" : "running" } : row);
     };
     mini.onAgentUpdate = (agent) => {
       mini.agentUpdates = mini.agentUpdates.map((row) => row.id === agent ? { ...row, state: "running" } : row);
@@ -10862,15 +10863,19 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(pill);
     await pill.click();
     await page.getByRole("button", { name: "Update all" }).click();
-    await until(() => pc.agentUpdatesRun.includes("claude") && mini.agentUpdatesRun.includes("agy"));
-    await Bun.sleep(250);
-    // on the same PC, codex waits for claude to finish; mini runs side by side
-    deepEqual(pc.agentUpdatesRun, ["claude"]);
-    deepEqual(mini.agentUpdatesRun, ["agy"]);
-    // once claude finishes, codex starts automatically on the same PC
-    pc.agentUpdates = pc.agentUpdates.map((row) => row.id === "claude" ? { ...row, state: "done", installed: "2.1.357" } : row);
-    await until(() => pc.agentUpdatesRun.includes("codex"));
-    deepEqual(pc.agentUpdatesRun, ["claude", "codex"]);
+    // all runnable ids are posted at once so the PC's server-side queue runs even when the page is locked
+    await until(() => pc.agentUpdatesRun.includes("claude") && pc.agentUpdatesRun.includes("codex") && mini.agentUpdatesRun.includes("agy"));
+    const claudeRow = page.locator("li", { hasText: "Claude Code" }), codexRow = page.locator("li", { hasText: "Codex" });
+    await see(claudeRow.getByText("Updating…"));
+    await see(codexRow.getByText("Waiting…"));
+    equal(await codexRow.getByRole("button").count(), 0);
+    equal(await page.getByRole("button", { name: "Update all" }).count(), 0);
+    // once the server finishes claude and starts codex, polling picks up the transition
+    pc.agentUpdates = pc.agentUpdates.map((row) => row.id === "claude" ? { ...row, state: "done", installed: "2.1.357" } : row.id === "codex" ? { ...row, state: "running" } : row);
+    await see(claudeRow.getByText("2.1.357", { exact: true }));
+    await see(codexRow.getByText("Updating…"));
+    pc.agentUpdates = pc.agentUpdates.map((row) => row.id === "codex" ? { ...row, state: "done", installed: "0.179.0" } : row);
+    await see(codexRow.getByText("0.179.0", { exact: true }));
   } },
 
   "agent updates: failed and stale answers retry, and a visible window checks again while resting when hidden": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {

@@ -151,6 +151,9 @@ export class AgentUpdatesService {
   #entries = new Map<string, Entry>();
   #runs = new Map<string, Pick<AgentUpdate, "state" | "installed" | "error" | "tail">>();
   #verified = new Map<string, string>();
+  /** Serialises updates on this PC so "Update all" finishes even after the client disconnects or locks. */
+  #chain: Promise<void> = Promise.resolve();
+  #busy = false;
   constructor(deps: UpdatesDeps = {}) {
     this.#deps = { detect: deps.detect ?? (() => this.#detectOwn()), fetch: deps.fetch ?? ((u, i) => globalThis.fetch(u, i)), run: deps.run ?? runProcess, real: deps.real ?? ((p) => realpath(p).catch(() => p)), writable: deps.writable ?? ((d) => access(d, constants.W_OK).then(() => true, () => false)), channel: deps.channel ?? claudeChannel, now: deps.now ?? Date.now, platform: deps.platform ?? process.platform, arch: deps.arch ?? process.arch };
   }
@@ -165,18 +168,27 @@ export class AgentUpdatesService {
     return this.#snapshot(this.#checking !== null);
   }
 
-  /** Starts the server's fixed update command for `id`; rejects unknown or non-runnable agents. */
+  /** Starts or queues the server's fixed update command for `id`; rejects unknown or non-runnable agents. */
   async start(id: string): Promise<{ status: number; body: AgentUpdates | { error: { code: string; message: string } } }> {
     const spec = SPEC_BY_ID.get(id);
     if (!spec) return { status: 404, body: { error: { code: "unknown_agent", message: `Unknown agent: ${id}` } } };
-    if (this.#runs.get(id)?.state === "running") return { status: 202, body: this.#snapshot() };
+    const isActive = (): boolean => { const s = this.#runs.get(id)?.state; return s === "running" || s === "waiting"; };
+    if (isActive()) return { status: 202, body: this.#snapshot() };
     if (this.#checkedAt === 0 || !this.#entries.has(id)) await this.#refresh(false);
-    if (this.#runs.get(id)?.state === "running") return { status: 202, body: this.#snapshot() };
+    if (isActive()) return { status: 202, body: this.#snapshot() };
     const entry = this.#entries.get(id);
     if (!entry) return { status: 404, body: { error: { code: "not_found", message: `${spec.name} has no available update` } } };
     if (!entry.plan.runnable) return { status: 409, body: { error: { code: "not_runnable", message: entry.plan.command ? `Run in terminal: ${entry.plan.command}` : "Update with what installed it." } } };
-    this.#runs.set(id, { state: "running", installed: entry.update.installed });
-    void this.#execute(spec, entry.agent, entry.plan.args, entry.update.installed, entry.update.latest);
+    const queued = this.#busy;
+    this.#busy = true;
+    this.#runs.set(id, { state: queued ? "waiting" : "running", installed: entry.update.installed });
+    const job = this.#chain.then(() => {
+      if (this.#stop.signal.aborted) return;
+      this.#runs.set(id, { state: "running", installed: entry.update.installed });
+      return this.#execute(spec, entry.agent, entry.plan.args, entry.update.installed, entry.update.latest);
+    });
+    const next = job.finally(() => { if (this.#chain === next) this.#busy = false; });
+    this.#chain = next;
     return { status: 202, body: this.#snapshot() };
   }
 
@@ -250,7 +262,7 @@ export class AgentUpdatesService {
     for (const spec of SPECS) {
       const entry = foundEntries.get(spec.id), run = this.#runs.get(spec.id), had = this.#entries.get(spec.id);
       if (entry) next.set(spec.id, entry);
-      else if (had && run && (run.state === "running" || (run.state === "done" && !clearDone))) next.set(spec.id, had);
+      else if (had && run && (run.state === "running" || run.state === "waiting" || (run.state === "done" && !clearDone))) next.set(spec.id, had);
     }
     const now = this.#deps.now();
     this.#entries = next;
