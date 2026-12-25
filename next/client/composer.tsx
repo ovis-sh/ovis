@@ -200,8 +200,9 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     if (!composing.current || !field) return then();
     composing.current = false;
     field.blur();
+    // in one go: emptied after the focus, Gboard takes the next word's first letters apart
+    then();
     field.focus();
-    setTimeout(() => composed(then));
   };
   // words on the card of a question that is gone go into the box, as in today's Ovis
   const card = cardOf(draftKey), begunFor = useSyncExternalStore(drafts.subscribe, () => drafts.of(card).to);
