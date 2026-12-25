@@ -189,8 +189,8 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     const { row, top, foot, at, last, nameless, width, block } = now, end = lastOf(box), to = box.scrollTop, side = HANGS ? 1 : -1, off = (from: number): number => side * (to - from);
     // width changed (turned phone, narrower window, box opened beside): hold the block at the upper edge instead of shifting with the foot
     if (width > 0 && box.clientWidth > 0 && box.clientWidth !== width && row.isConnected) {
-      const target = block?.element.isConnected ? block.element : row, rect = target.getBoundingClientRect(), edge = box.getBoundingClientRect().top;
-      const wanted = block?.element === target ? (block.offset < 0 ? -block.part * rect.height : block.offset) : top - topOf(box);
+      const target = block.element.isConnected ? block.element : row, rect = target.getBoundingClientRect(), edge = box.getBoundingClientRect().top;
+      const wanted = block.element === target ? (block.offset < 0 ? -block.part * rect.height : block.offset) : top - topOf(box);
       const moved = rect.top - edge - wanted;
       if (Math.abs(moved) >= 1) put(box, to + moved);
       const nextTop = topOf(row);
@@ -386,7 +386,7 @@ function placeOf(row: Element, below: number): Place | undefined {
 /** A block inside a held row standing at the upper edge of the box: `offset` below that edge, or `part` of its own height where it begins above it. */
 interface Block { element: Element; offset: number; part: number }
 /** `went`: somebody has scrolled since, and it is not noted yet where to. */
-interface Holding { row: Element; top: number; foot: number; at: number; last: number; nameless: boolean; went: boolean; width: number; block?: Block }
+interface Holding { row: Element; top: number; foot: number; at: number; last: number; nameless: boolean; went: boolean; width: number; block: Block }
 /** The block inside `root` that stands at `edge`: descends into containers and stops at leaf blocks (paragraphs, headings, list items, table rows, code figures). */
 function blockAt(root: Element, edge: number): Element {
   const who = root.firstElementChild;

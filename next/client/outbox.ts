@@ -92,7 +92,7 @@ export class Outbox {
 
   static async open(onGone?: (sent: Sent) => Promise<boolean>): Promise<Outbox> {
     const outbox = new Outbox();
-    outbox.onGone = onGone;
+    if (onGone) outbox.onGone = onGone;
     onKept((key) => { if (key.startsWith("sent:")) void outbox.#read(); });
     await soon(outbox.#read(), STORE_MS, "store");
     return outbox;
@@ -237,6 +237,14 @@ export class Outbox {
       const timer = setTimeout(go, AGAIN_MS);
       this.#wake.add(go);
     });
+    const saveOpen = (next: Sent): Promise<boolean | undefined> => keep(`sent:${request}`, next, (kept) => {
+      if (!kept || !isOpen(kept as Sent)) return false;
+      const prior = kept as Sent;
+      if (prior.went) { next.went = true; next.what = prior.what; }
+      if (prior.unsure) next.unsure = true;
+      if (prior.state === "waiting") next.state = "waiting";
+      return true;
+    });
     while (open()) {
       const current = now() ?? sent, age = Date.now() - sent.made, gonePc = what.kind === "message" && this.#isGone(sent.address);
       if (what.kind === "answer" ? age > ANSWER_LIVES_MS : (what.conversation === null || gonePc) && age > MESSAGE_LIVES_MS) {
@@ -258,7 +266,7 @@ export class Outbox {
       }
       if (current.queued) {
         this.#change(request, { queued: undefined });
-        if (isKept(sent) && !this.isLoose(request)) { const next = now(); if (next) await keep(`sent:${request}`, { ...next, turn: undefined }, (kept) => kept !== undefined && isOpen(kept as Sent)); }
+        if (isKept(sent) && !this.isLoose(request)) { const next = now(); if (next) await saveOpen({ ...next, turn: undefined }); }
       }
       let unsure = navigator.onLine !== false;
       const receipt = await ask(sent, open, gone, () => { unsure = false; }, far, goes).catch(() => null);
@@ -268,7 +276,7 @@ export class Outbox {
       if (!open()) return;
       const was = now(), isUnsure = Boolean(was?.unsure || unsure || (was?.went && !here)), save = was?.state === "sending" || (isUnsure && !was?.unsure);
       this.#change(request, { state: "waiting", far: undefined, ...isUnsure && { unsure: true } });
-      if (save && isKept(sent) && !this.isLoose(request)) { const next = now(); if (next) void keep(`sent:${request}`, { ...next, turn: undefined }, (kept) => kept !== undefined && isOpen(kept as Sent)); }
+      if (save && isKept(sent) && !this.isLoose(request)) { const next = now(); if (next) void saveOpen({ ...next, turn: undefined }); }
       await pause();
     }
   }

@@ -150,7 +150,7 @@ export class Drafts {
   /** Whether words left the panes at `address` as its runtime restarted, or a message for a gone PC was kept for recovery. */
   left(address: string): string | false { return this.#left.has(address) ? "restarted" : this.#gone || false; }
   addGone(flags: string): void {
-    const next = [..."suf"].filter((flag) => this.#gone.includes(flag) || flags.includes(flag)).join("");
+    const next = ["s", "u", "f"].filter((flag) => this.#gone.includes(flag) || flags.includes(flag)).join("");
     if (next === this.#gone) return;
     this.#gone = next;
     remember(GONE, next);
