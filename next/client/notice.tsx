@@ -5,12 +5,13 @@ import { alertTrouble, turnOn, turnOnAnew } from "./alerts.ts";
 import { useMeant } from "./card.tsx";
 import { settingsLink, TOOL } from "./parts.tsx";
 import { whyNone } from "./no-alerts.ts";
+import { newerPage, pageIsThere } from "./page.ts";
 import type { PcView } from "./pc.ts";
 import { pcOf, shownOf } from "./pcs.ts";
 import { recall, remember } from "./remember.ts";
 import { saved } from "./settings.ts";
-import { APP, ended, fetch, joins, leaveFor, PAGE, SERVED, today, troubled, visitAt } from "./way.ts";
-import { clock, language } from "./words.ts";
+import { APP, ended, fetch, HOME, joins, leaveFor, PAGE, SERVED, today, troubled, visitAt } from "./way.ts";
+import { clock, language, t } from "./words.ts";
 
 const WORDS = {
   en: {
@@ -29,6 +30,7 @@ const WORDS = {
     refused: "The push service refused the last alert to this device. Turn alerts on again to get another address there.",
     version: (name: string | null) => name === null ? "An Ovis update is available." : `Ovis v${name} is available.`,
     install: { ios: "To get alerts on this device, add Ovis to its Home Screen: Share > Add to Home Screen.", android: "Install Ovis as an app, with alerts and a window of its own: browser menu > Install app." },
+    older: "Ovis was updated. This page is still the old version.", reload: "Load again",
     devices: "Connect devices", again: "Turn alerts on again", turning: "Turning alerts on…", alerts: "Alerts", news: "What's new",
     before: "New screens. ", back: "The earlier ones", after: " are in the ⋯ menu of a pane, too.", dismiss: "Dismiss",
   },
@@ -48,6 +50,7 @@ const WORDS = {
     refused: "푸시 서비스가 이 기기로 보낸 마지막 알림을 거부했어요. 알림을 다시 켜면 새 주소를 받아요.",
     version: (name: string | null) => name === null ? "Ovis 업데이트가 있어요." : `Ovis v${name}이 나왔어요.`,
     install: { ios: "이 기기에서 알림을 받으려면 Ovis를 홈 화면에 추가하세요: 공유 > 홈 화면에 추가.", android: "Ovis를 앱으로 설치하면 알림을 받고 따로 열어 쓸 수 있어요: 브라우저 메뉴 > 앱 설치." },
+    older: "Ovis가 업데이트됐는데 이 화면은 아직 그 전 버전이에요.", reload: "다시 불러오기",
     devices: "기기 연결", again: "알림 다시 켜기", turning: "알림을 켜는 중…", alerts: "알림", news: "업데이트 내용",
     before: "새 화면이에요. ", back: "이전 화면", after: "은 패널 위 ⋯ 메뉴에도 있어요.", dismiss: "닫기",
   },
@@ -95,6 +98,14 @@ function phone(): "ios" | "android" | null {
   return /iPhone|iPad|iPod/.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1) ? "ios" : /Android/.test(userAgent) ? "android" : null;
 }
 
+/** Whether the new page is on its way. The worker (sw.js) shows the page it keeps where the PC takes long, and that is this one still. */
+async function loadAnew(): Promise<boolean> {
+  if (!await pageIsThere()) return false;
+  await globalThis.caches?.open("ovis-next").then((all) => all.delete(`${HOME}/`)).catch(() => {});
+  location.reload();
+  return true;
+}
+
 const inShell = (word: string): string => /^[\w.-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
 const LINK = "relative font-medium text-accent touch:before:absolute touch:before:-inset-x-1 touch:before:-inset-y-3.5";
 
@@ -105,12 +116,14 @@ const LINK = "relative font-medium text-accent touch:before:absolute touch:befor
 export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[]; newHere: boolean }) {
   const { address } = pc, live = pc.connection === "live", account = useAccount();
   const [found, setFound] = useState<Found | null>(null), [away, setAway] = useState(() => newHere && recall(TOLD) === null ? putAway() : [...putAway(), NEW]);
-  const [turning, setTurning] = useState(false), [asked, ask] = useState(0);
+  const [turning, setTurning] = useState(false), [newer, setNewer] = useState<string>(), [loading, setLoading] = useState(false), [asked, ask] = useState(0);
   useEffect(() => {
     if (!live) return;
     let over = false;
     const look = async (): Promise<void> => {
       if (document.hidden) return;
+      // that page may be long on its way, and nothing waits for it
+      void newerPage().then((now) => { if (!over) setNewer(now); });
       const [answer, alerts] = await Promise.all([fetch(`${address}/v1/notices?age=${Math.round(performance.now())}`), alertTrouble()]);
       // an Ovis from before these has none to tell, or none to who may only watch
       if (!answer.ok && answer.status !== 404 && answer.status !== 403) return;
@@ -120,8 +133,8 @@ export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[
       // what is so no longer is told again if it comes back
       const told = new Set(linesOf(now).map(({ name }) => name)), kept = putAway();
       // nobody can tell just now why the relay keeps out, or whether it does.
-      // A device and a version come once. Another window may not be told of that device, and while a newer one is looked for there is none; and a PC may be away
-      const holds = (name: string): boolean => told.has(name) || /^(?:device|version|lost|logout|join|ended):/.test(name) || (alerts === undefined && name.startsWith("alerts:")) || (now.relay?.why === "other" && name.startsWith("relay:")), still = kept.filter(holds);
+      // A device and a version come once. Another window may not be told of that device, and while a newer one is looked for there is none; a PC may be away, and does not always say which page it has
+      const holds = (name: string): boolean => told.has(name) || /^(?:device|version|lost|logout|join|ended|older):/.test(name) || (alerts === undefined && name.startsWith("alerts:")) || (now.relay?.why === "other" && name.startsWith("relay:")), still = kept.filter(holds);
       if (still.length < kept.length) remember(AWAY, JSON.stringify(still));
       setAway((put) => [...new Set([...still, ...put.filter((name) => name === NEW || name === INSTALL || holds(name))])]);
     };
@@ -175,6 +188,7 @@ export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[
       ...relay && relay.why !== "other" ? [{ name: `relay:${relay.why}${relay.from === undefined ? "" : ":soon"}`, text: relay.from !== undefined ? relay.from < Date.now() ? WORDS.relay.due : WORDS.relay.soon(new Date(relay.from).toLocaleDateString(language, { month: "long", day: "numeric" })) : WORDS.relay[relay.why], does: settings(relay.why === "sign_in" ? WORDS.signIn : WORDS.account, "environments", undefined, "account") }] : [],
       ...alerts === "unmade" ? [{ name: "alerts:unmade", text: whyNone(), does: again(turnOn) }] : [],
       ...alerts === "refused" ? [{ name: "alerts:refused", text: WORDS.refused, does: again(turnOnAnew) }] : [],
+      ...newer && live ? [{ name: `older:${newer}`, text: WORDS.older, does: <button type="button" className={LINK} disabled={loading} onClick={() => { setLoading(true); void loadAnew().then(setLoading); }}>{loading ? t.opening : WORDS.reload}</button> }] : [],
       // nothing here puts it on: that is asked for where one reads what it brings
       ...version ? [{ name: `version:${version.id}`, text: WORDS.version(version.name), does: settings(WORDS.news, "about") }] : [],
     ];
