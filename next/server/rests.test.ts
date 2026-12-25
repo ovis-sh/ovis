@@ -207,8 +207,10 @@ it("tells how many questions an agent asks and goes on without, for as long as i
     setSystemTime(start + seconds * 1_000);
     const now = async (): Promise<Pane[]> => await rests.of([{ ...codex, status }], new Map([["p", mark]]));
     await now();
-    await Bun.sleep(0);
-    return (await now())[0]!.asks;
+    await Bun.sleep(1);
+    const [given] = await now();
+    await Bun.sleep(1);
+    return given!.asks;
   };
   expect(await at(0)).toBeUndefined();
   screen = asking!;
