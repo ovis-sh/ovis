@@ -7675,7 +7675,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   } },
 
   "resting, hub sign-in, hub down, and slow-down limits say the same in the strip and on the card": { size: { width: 1280, height: 800 }, async walk({ page, pc, pcs, open }) {
-    const now = Math.floor(Date.now() / 60_000) * 60_000, min = 60_000, hour = 60 * min;
+    const now = Math.floor(Date.now() / 60_000) * 60_000, min = 60_000, hour = 60 * min, mini = pcs.get("mini")!;
     await page.addInitScript((fixed) => { Date.now = () => fixed; }, now);
     // replace default limits across all PCs with one of each state: resting (>10m old), fresh slow_down (<1h), old slow_down (>=1h), hub_signed_out + expired
     for (const one of pcs.values()) for (const [key] of [...one.entities]) if (key.startsWith("limit:")) one.gone(key);
@@ -7686,13 +7686,27 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       { kind: "limit", id: "copilot|auth@example.com|", agent: "copilot", account: "auth@example.com", plan: null, place: 3, read: now - 40 * min - 35_000, windows: [{ span: "session", of: null, used: .45, resets: now - 5 * min }], extra: null, problem: "hub_signed_out" },
     );
     putStates();
+    const putMini = (cut: boolean): void => {
+      mini.off = cut;
+      const own = pc.entities.get("pc") as Pc;
+      pc.put({ ...own, others: own.others?.map((other) => { const next = { ...other }; delete next.cut; return other.id === "mini" && cut ? { ...next, cut: true } : next; }) });
+    };
+    mini.put(
+      { kind: "limit", id: "agy|off-ok@example.com|", agent: "agy", account: "off-ok@example.com", plan: null, place: 0, read: now - 25 * min - 35_000, windows: [{ span: "session", of: null, used: .2, resets: now + 3 * hour }], extra: null, problem: null },
+      { kind: "limit", id: "grok|off-slow@example.com|", agent: "grok", account: "off-slow@example.com", plan: null, place: 1, read: now - 12 * min - 35_000, windows: [{ span: "session", of: null, used: .3, resets: now + 3 * hour }], extra: null, problem: "slow_down", until: now + 10 * min },
+    );
 
     const check = async (ko: boolean): Promise<void> => {
+      putMini(false);
       if (ko) await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ language: "ko" }))`);
       await open("/next/");
       const strip = page.getByRole("button", { name: ko ? /^구독 사용량/ : /^Subscription usage/ });
       const usage = page.getByRole("dialog", { name: ko ? "구독 사용량" : "Subscription usage" });
       await see(strip.getByText("0%"));
+      await until(async () => ((await strip.getAttribute("aria-label")) ?? "").includes("off-ok@example.com"));
+      putMini(true);
+      const offReadText = ko ? "맥미니에서 읽음, 25분 전" : "Read on 맥미니, 25m ago";
+      await until(async () => ((await strip.getAttribute("aria-label")) ?? "").includes(offReadText));
       const label = (await strip.getAttribute("aria-label")) ?? "";
       const restText = ko ? /한도를 다 써서 쉬는 중 · 2시간 (?:9|10|11)분 후 다시 · 25분 전/ : /Resting: its limit is used up · Again in 2h (?:9|10|11)m · 25m ago/;
       const freshAge = ko ? "12분 전" : "12m ago";
@@ -7701,16 +7715,19 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       const authAge = ko ? "40분 전" : "40m ago";
       const resetText = ko ? "마지막 확인 뒤 초기화됨" : "Reset since last read";
 
-      // strip aria-label carries the same words and ages as the cards
+      // strip aria-label carries the same words and ages as the cards (including disconnected PCs without duplicating slow_down age)
       ok(restText.test(label), label);
       ok(label.includes(freshAge), label);
       ok(oldSlowText.test(label), label);
       ok(label.includes(hubAuthText), label);
       ok(label.includes(authAge), label);
       ok(label.includes(resetText), label);
-      // resting and fresh slow_down (<1h) are NOT dimmed on the strip; old slow_down and hub_signed_out ARE dimmed
+      ok(!label.includes(ko ? "맥미니에서 읽음, 12분 전" : "Read on 맥미니, 12m ago"), label);
+      const offSlowPart = label.slice(label.indexOf("off-slow@example.com"));
+      equal(offSlowPart.split(freshAge).length - 1, 1, offSlowPart);
+      // resting and fresh slow_down (<1h) are NOT dimmed on the strip; old slow_down, hub_signed_out, and off PCs ARE dimmed
       const dimmed = await strip.locator("> span > span").evaluateAll((els) => els.map((el) => el.className.includes("opacity-55")));
-      deepEqual(dimmed, [false, false, true, true]);
+      deepEqual(dimmed, [false, false, true, true, true, true]);
 
       await strip.click();
       await see(usage);

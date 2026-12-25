@@ -7,7 +7,7 @@ import type { PcView } from "./pc.ts";
 import { ownOf, pcOf } from "./pcs.ts";
 import { settings } from "./settings.ts";
 import { use } from "./used.ts";
-import { percent } from "./words.ts";
+import { percent, since } from "./words.ts";
 
 const TEXT = { high: "text-blocked", warn: "text-notice", ok: "text-text" }, BAR = { high: "bg-blocked", warn: "bg-notice", ok: "bg-dim" };
 
@@ -39,7 +39,8 @@ export function Usage({ pcs }: { pcs: readonly PcView[] }) {
   const said = [...hubProblemsOf(services).map((kind) => t.usageProblem[kind]()), ...services.flatMap(([agent, accounts]) => accounts.map((account) => {
     const window = glanceOf(account, glance), short = account.windows.find((other) => other !== window && !isOver(other, now) && toneOf(other.used) === "high");
     const say = ({ used }: Window): string => t.counted(percent(percentOf(used, chosen.count)), chosen.count), note = noteOf(account, now), age = ageOf(account, now);
-    const value = !window ? "—" : isOver(window, now) ? `— (${t.resetSince})` : say(window), tail = [note?.text, age].filter(Boolean).join(" · ");
+    const offAge = account.off && account.pc !== null && account.read !== null && account.problem !== "slow_down" ? t.readOn(account.pc, since(account.read, now)) : null;
+    const value = !window ? "—" : isOver(window, now) ? `— (${t.resetSince})` : say(window), tail = [note?.text, age ?? offAge].filter(Boolean).join(" · ");
     return `${serviceOf(agent)} · ${account.account || t.hubAccount} ${value}${short ? ` (${[t.spans[short.span], short.of].filter(Boolean).join(" · ")} ${say(short)})` : ""}${tail ? ` — ${tail}` : ""}`;
   }))].join(", ");
   return <Limits {...{ pcs, services, chosen, change, now }}><button type="button" {...use("usage_open")} aria-label={said ? `${t.usage}: ${said}` : t.usage} title={said || t.usage}
