@@ -248,9 +248,9 @@ export interface Acts { forget(sent: Sent): void; /** The record has it as this 
 /** Where it was only asked whether it may, or whether to go on, the last that was said about it tells more. */
 function AnswerRow({ sent, act }: { sent: Sent; act: Acts }) {
   if (sent.what.kind !== "answer") return null;
-  const { about, text, prose, screen } = sent.what.question;
+  const { about, command, text, prose, screen } = sent.what.question;
   // a yes to something that is over allows nothing any more, and must not be taken for one to something else
-  const bad = isTrouble(sent), Sign = bad ? X : Check, answer = answerOf(sent.what), late = bad && !screen && (prose || sent.what.text), asks = prose ? text.split("\n")[0]! : (text.includes("?") || asksToAllow(sent.what.question)) && about?.trim().split("\n").at(-1) || text;
+  const bad = isTrouble(sent), Sign = bad ? X : Check, answer = answerOf(sent.what), late = bad && !screen && (prose || sent.what.text), asks = prose ? text.split("\n")[0]! : command ?? ((text.includes("?") || asksToAllow(sent.what.question)) && about?.trim().split("\n").at(-1) || text);
   return (
     <div className="answered px-1 text-sm text-dim">
       <p className="flex min-h-8.5 items-center gap-2"><Sign size={13} className={`flex-none ${bad ? "text-blocked" : "text-done"}`} /><span className="line-clamp-2">{answer}{answer && asks && " · "}{prose ? <Words text={asks} /> : asks}</span></p>

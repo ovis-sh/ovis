@@ -76,7 +76,9 @@ function dialogOn(screen: Screen): Dialog | null {
   // whether a tool of an MCP server may be used
   const text = field ? joined(title.slice(1), pane - 4) : joined(title);
   const options = /^ {2}(?:Would|Do) you/.test(title[0]!) ? plain(rows, pane) : columns(rows, pane);
-  return options && text ? { ...on, asked: { text, about: told, ...cut ? { cut } : {}, many: false, write: false, options } } : null;
+  // the agent writes its reason and the command, whose first line may be empty: from the first of such signs on, all may be the command
+  const command = !cut && /^ {2}Would you like to run\b/.test(title[0]!) ? /^\$\s[^]*/m.exec(told ?? "")?.[0] : undefined;
+  return options && text ? { ...on, asked: { text, about: told, ...command ? { command } : {}, ...cut ? { cut } : {}, many: false, write: false, options } } : null;
 }
 
 /** The number of the answer that `›` stands at. */
@@ -157,3 +159,13 @@ function composer(lines: readonly string[]): [from: number, to: number] | null {
 
 /** What went wrong at its start is to be read, but not how much of the allowance is left, nor that there is something to look at. */
 export const unsaid = (terminal: string): string | null => written(terminal) === null ? null : unsaidUnder(terminal, /^ *>_ OpenAI Codex \(v\d[^)]*\)$/, /^ *(?:[›»!](?! *\/)(?: |$)|■|⚠(?! \d|.*\b(?:limit|left)\b))/);
+
+/** The sign stands right over the line for messages. */
+export const isUp = (terminal: string): boolean => /^ +↓ Back to bottom · esc *\n(?:[ ─]*\n)*[›»!] (?![\s\S]*\n[›»!] )/m.test(terminal);
+
+/**
+ * A side chat has a row of tabs over it, or other words in its empty line for messages, or says so in the last row. Where
+ * there is room it stands beside the conversation, behind a line.
+ */
+const SIDE = /^ \S[^│\n]* × +\+(?: +›)? *$|^› Ask a follow-up question *$(?![\s\S]*\n[›»!] )|^ {2}(?:[^│\n]* · )?Side (?:from main thread|\d+\/\d+ from main)(?: · [^│\n]*)?\s*$(?![\s\S])/m;
+export const isBeside = (terminal: string): boolean => SIDE.test(terminal);

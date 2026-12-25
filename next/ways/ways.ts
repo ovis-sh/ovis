@@ -163,6 +163,20 @@ export const WAYS: Ways = {
     await see(page.locator(".answered", { hasText: "Leave it and stop · Auto mode can't check actions" }));
   } },
 
+  "a command that waits for a yes stands first on its card and alone in the row of the answer, with all else that was said under it": { async walk({ page, pc, open }) {
+    // what for is the agent's word, and may have the command in it, as the program's rule may
+    const command = "cat > notes.txt <<EOF\nFirst part\n\nSecond part\nEOF", what = `Write notes\n\n${command}\n\nIt was checked`, why = `Rule Bash(${command}:*) says to ask.`;
+    pc.put({ ...push(), text: "Do you want to proceed?", about: `${what}\n\n${command}\n\n${why}`, command });
+    pc.onAnswer = () => {};
+    await open();
+    await see(page.locator(".card pre"));
+    deepEqual([await page.locator(".card pre").innerText(), await page.locator(".card pre ~ p:not([role])").allInnerTexts()], [command, [why, what]]);
+    await tap(option(page, 1));
+    await until(() => pc.typed.length === 1);
+    pc.gone("question:q1");
+    await see(page.locator(".answered", { hasText: "Yes · cat > notes.txt" }));
+  } },
+
   "a late answer says that it was too late": { async walk({ page, pc, open }) {
     pc.next = (request) => { pc.gone("question:q1"); return { request, result: "gone", now: null }; };
     await open();
