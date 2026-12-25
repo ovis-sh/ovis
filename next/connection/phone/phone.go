@@ -33,6 +33,18 @@ type kept struct {
 	Addresses []string `json:"addresses"`
 }
 
+// few leaves of what a PC says of itself, which may be anything, the first addresses that can be some. Each is dialled at
+// every attempt; one for each relay is all that a PC has, of about 250 letters.
+func few(addresses []string) []string {
+	some := []string{}
+	for _, one := range addresses {
+		if len(some) < 8 && len(one) <= 1024 && !slices.Contains(some, one) {
+			some = append(some, one)
+		}
+	}
+	return some
+}
+
 // Ways holds the lines to the PCs of this phone.
 type Ways struct {
 	file, origin string
@@ -159,6 +171,7 @@ func (p *Ways) Keep(pc, addresses string) error {
 func (p *Ways) keep(one *line, addresses []string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	addresses = few(addresses)
 	if one == nil || p.lines[one.id] != one || slices.Equal(one.kept.Addresses, addresses) {
 		return nil
 	}

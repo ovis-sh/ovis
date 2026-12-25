@@ -115,6 +115,7 @@ func (w *way) ends(told bool) {
 }
 
 func newLine(p *Ways, id string, k kept) *line {
+	k.Addresses = few(k.Addresses)
 	one := &line{phone: p, id: id, kept: k, state: state{Phase: "off"}, changed: make(chan struct{})}
 	one.door, one.files = newDoor(p.origin, page{one}), newDoor(p.origin, page{one})
 	go one.run()
@@ -347,7 +348,7 @@ func (c *line) greet(ctx context.Context, w *way) error {
 		return err
 	}
 	w.ahead.Store(there.UnixMilli() - began.Add(time.Since(began)/2).UnixMilli())
-	if len(hello.Addresses) > 0 { // none for a moment, while its relays do not answer it
+	if len(few(hello.Addresses)) > 0 { // none for a moment, while its relays do not answer it
 		c.phone.keep(c, hello.Addresses)
 	}
 	return nil

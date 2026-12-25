@@ -636,6 +636,11 @@ func TestWhatIsKept(t *testing.T) {
 	if _, err := p.Open("one"); err == nil {
 		t.Error("opened without an address")
 	}
+	// what a PC says of itself may be anything
+	p.Keep("one", `["tcx","tcx","tc`+strings.Repeat("a", 2000)+`","tcy","tc1","tc2","tc3","tc4","tc5","tc6","tc7"]`)
+	if got := p.Addresses("one"); got != `["tcx","tcy","tc1","tc2","tc3","tc4","tc5","tc6"]` {
+		t.Errorf("kept %s", got)
+	}
 	p.Keep("one", `["tcx"]`)
 	// a greeting that comes over a line which is another one by now
 	p.keep(p.lines["other"], []string{"tcy"})

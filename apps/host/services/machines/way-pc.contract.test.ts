@@ -169,7 +169,7 @@ describe.skipIf(process.platform === "win32")("another PC, with the code that it
     network();
     const there = pc(), here = pc(), third = pc();
     await until(() => there.app.context.services.tunnel!.addresses()[0] && third.app.context.services.tunnel!.addresses()[0]);
-    const named = (shown: string | undefined): string => writePcCode({ ...readPcCode(shown!)!, server: "desk" });
+    const named = (shown: string | undefined): string => writePcCode({ ...readPcCode(shown!)!, server: "5e".repeat(16) });
     const [, id] = await here.add(named((await there.code()).for_pc)), kept = (): string => readFileSync(join(here.dir, "next-tunnel.json"), "utf8"), had = kept();
     const row = (): Machine => here.machines().find((one) => one.id === id)!;
     const theirs = there.app.context.services.tunnel!.addresses();
@@ -186,6 +186,22 @@ describe.skipIf(process.platform === "win32")("another PC, with the code that it
     const both = async (): Promise<string> => { const code = readPcCode((await third.code()).for_pc!)!; return writePcCode({ ...code, addresses: [...code.addresses, ...theirs] }); };
     expect(await here.add(await both())).toEqual([502, "address_pc_no_answer"]);
     expect(joins.mock.calls.map(([to, { addresses }]) => [to, addresses])).toEqual([[id, theirs]]);
+  }, 60_000);
+
+  it("does nothing with a code that no PC writes", async () => {
+    network();
+    const there = pc(), here = pc();
+    await until(() => there.app.context.services.tunnel!.addresses()[0] && here.app.context.services.tunnel!.addresses()[0]);
+    const code = readPcCode((await there.code()).for_pc!)!, kept = readFileSync(join(here.dir, "next-tunnel.json"), "utf8"), { tunnel } = here.app.context.services;
+    using joins = spyOn(tunnel!, "join");
+    using asks = spyOn(tunnel!, "at");
+    for (const part of [{ addresses: Array.from({ length: 200_000 }, (_, i) => `tc${i}`) }, { addresses: [...code.addresses, ...code.addresses] }, { name: "a".repeat(5_000_000) }, { secret: "A" }, { server: "desk" }]) {
+      expect(await here.add(writePcCode({ ...code, ...part }))).toEqual([400, "address_pc_wrong_code"]);
+    }
+    expect([joins.mock.calls, asks.mock.calls, here.machines().filter(({ kind }) => kind === "address")]).toEqual([[], [], []]);
+    expect(readFileSync(join(here.dir, "next-tunnel.json"), "utf8")).toBe(kept);
+    // and the code itself is good still
+    expect((await here.add(writePcCode(code)))[0]).toBe(201);
   }, 60_000);
 
   it("lets nobody in with a code that is used, ended, broken or this PC's own", async () => {

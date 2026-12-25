@@ -5,7 +5,6 @@
 package pc
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -32,7 +31,6 @@ var (
 )
 
 const (
-	maxLine    = 4 << 20  // of what Ovis says; a key takes 46 bytes
 	maxFromOne = 200      // connections that one phone may hold
 	mostAsked  = 64 << 10 // of what somebody asked for; what is longer is a file
 	passHeader = "X-Ovis-Tunnel"
@@ -88,13 +86,10 @@ type program struct {
 
 // Run listens to Ovis on in and answers on out until in ends.
 func Run(in io.Reader, out io.Writer, reaches func(changed func(pc string)) Reaches) error {
-	hears := bufio.NewScanner(in)
-	hears.Buffer(nil, maxLine)
+	// However long a line is, it is heard: without it somebody who is out would still come in, and without the program nobody.
+	hears := json.NewDecoder(in)
 	var first told
-	if !hears.Scan() {
-		return errors.New("nothing said")
-	}
-	if err := json.Unmarshal(hears.Bytes(), &first); err != nil {
+	if err := hears.Decode(&first); err != nil {
 		return err
 	}
 	p := &program{open: map[tunnel.Key][]*conn{}, heard: map[tunnel.Key]time.Time{}}
@@ -137,16 +132,17 @@ func Run(in io.Reader, out io.Writer, reaches func(changed func(pc string)) Reac
 	for i := range p.lines {
 		go p.hold(ctx, i, web)
 	}
-	for hears.Scan() {
+	for {
 		var next told
-		if err := json.Unmarshal(hears.Bytes(), &next); err != nil {
+		if err := hears.Decode(&next); err == io.EOF {
+			return nil
+		} else if err != nil {
 			return err
 		}
 		if err := p.let(next); err != nil {
 			return err
 		}
 	}
-	return hears.Err()
 }
 
 // let takes the list of who may come in, and throws out who no longer stands on it; and which PCs are to be reached.

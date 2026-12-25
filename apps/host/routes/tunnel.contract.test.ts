@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { ACCOUNT, createListedPc } from "../account/listed-pc.test-helpers.ts";
 import { createServer } from "../index.ts";
 import { openTunnel } from "./tunnel.ts";
+import { readPcCode } from "../../../next/server/pc-code.ts";
 import { Tunnel } from "../../../next/server/tunnel.ts";
 import { relayConnection, relayDevice, relayFixture } from "../relay/test-helpers.ts";
 
@@ -114,6 +115,14 @@ describe.skipIf(process.platform === "win32")("the way to this PC from any netwo
     expect((await ovis.through(key("a"), "/v1/pin", { method: "POST", body: "{}" })).status).toBe(400);
     const refused = await ovis.through(key("b"), "/v1/pin", { method: "POST", body: "{}" });
     expect([refused.status, await code(refused)]).toEqual([403, "read_only"]);
+  });
+
+  it("shows a code that another PC takes, however many relays it stands on, one of them named twice", async () => {
+    env("OVIS_TUNNEL", "1");
+    env("OVIS_TUNNEL_RELAYS", "r0 r0 r1 r2 r3 r4 r5 r6 r7 r8");
+    const ovis = start(folder());
+    await until(() => ovis.tunnel!.addresses()[0]);
+    expect(readPcCode(ovis.tunnel!.invite(ovis.devices.startPairing().code)!)!.addresses).toEqual([0, 1, 2, 3, 4, 5, 6, 7].map((n) => `tc-r${n}`));
   });
 
   it("lets nobody in who is not the program, nor whom the program does not know", async () => {

@@ -103,6 +103,21 @@ func TestAPCReachesAnotherOne(t *testing.T) {
 		t.Fatal("somebody else at its door:", a, b)
 	}
 
+	// however long a line is, the program hears it, goes on, and has no more to dial than a PC can have
+	flood := make([]string, 400_000)
+	for i := range flood {
+		flood[i] = fmt.Sprint("tcflood", i)
+	}
+	tells(map[string]any{"pcs": map[string]any{"attic": map[string]any{"secret": mine.String(), "addresses": []string{at}}, "flood": map[string]any{"secret": secret().String(), "addresses": flood}}})
+	until(t, says, "it knows a few of them", func(s said) bool {
+		var few []string
+		json.Unmarshal(s.Addresses, &few)
+		return s.Pc.Pc == "flood" && len(few) == 8
+	})
+	if got := status(state.Door+"/v1/list", nil); got != http.StatusOK {
+		t.Fatal("through its door, after a long line:", got)
+	}
+
 	tells(map[string]any{"pcs": map[string]any{}})
 	until(t, says, "it is gone", func(s said) bool { return s.Pc.Pc == "attic" && strings.Contains(string(s.State), "off") })
 	if got := status(state.Door+"/v1/list", nil); got != 0 {

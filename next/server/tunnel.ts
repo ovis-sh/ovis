@@ -1,6 +1,7 @@
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import * as z from "zod/mini";
+import { MOST_ADDRESSES } from "./pc-code.ts";
 import { writePrivate } from "./private.ts";
 
 /** Who comes with a key: the device that brought it, and what that device was known by then. A key stays its device's also once that is gone or has another key: whoever held it then may hold it still. */
@@ -89,7 +90,8 @@ export class Tunnel {
 
   /** Where this PC is to be found now, best first. */
   get addresses(): string[] {
-    return this.#lines.filter(({ address }) => address).sort((a, b) => Number(b.up) - Number(a.up)).map(({ address }) => address);
+    // two names may be of one relay
+    return [...new Set(this.#lines.filter(({ address }) => address).sort((a, b) => Number(b.up) - Number(a.up)).map(({ address }) => address))].slice(0, MOST_ADDRESSES);
   }
 
   get devices(): string[] { return Object.values(this.#kept.keys).map(({ device }) => device); }
