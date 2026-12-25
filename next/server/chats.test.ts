@@ -153,7 +153,7 @@ it("follows an agent at work into the conversation it began, and into none that 
     mkdirSync(join(home, "projects/-shop"), { recursive: true });
     const write = (name: string, at: number, ...words: string[]): void => {
       const path = join(home, `projects/-shop/${name}.jsonl`);
-      writeFileSync(path, words.map((text, n) => `${JSON.stringify({ type: n % 2 ? "assistant" : "user", uuid: `${n}`, message: { content: [{ type: "text", text }] } })}\n`).join(""));
+      writeFileSync(path, words.map((text, n) => `${JSON.stringify({ type: n % 2 ? "assistant" : "user", uuid: `${n}`, cwd: "/shop", message: { content: [{ type: "text", text }] } })}\n`).join(""));
       utimesSync(path, at, at);
     };
     const none = (): never => { throw new Error("Only looks"); }, terminals: Record<string, string> = {};
