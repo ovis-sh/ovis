@@ -30,9 +30,12 @@ function Entries({ pulls }: { pulls: Pulls }) {
  */
 export function PullCard({ pulls, side, mark, listed }: { pulls: Pulls; side: "right" | "top"; mark: ReactElement; listed?: boolean }) {
   const [open, setOpen] = useState(false), card = useRef<PreviewCard.Root.Actions>(null), close = (): void => card.current?.close();
+  const shown = open && !listed;
+  // the preview leaves in the same render the list opens, so both are never in the page at once
+  useEffect(() => { if (listed) { setOpen(false); card.current?.unmount(); } }, [listed]);
   // Escape closes this and stops no agent, and in a terminal it is the program's
   useEffect(() => {
-    if (!open) return;
+    if (!shown) return;
     const heard = new AbortController();
     document.addEventListener("keydown", (event) => {
       if (event.key !== "Escape" || (event.target as Element).closest(".terminal")) return;
@@ -41,13 +44,13 @@ export function PullCard({ pulls, side, mark, listed }: { pulls: Pulls; side: "r
       close();
     }, { signal: heard.signal, capture: true });
     return () => heard.abort();
-  }, [open]);
+  }, [shown]);
   // a button has a key of its own that lists them, and its list stands where the card does
-  return <PreviewCard.Root actionsRef={card} open={open} onOpenChange={(opens, { reason }) => setOpen(opens && (listed === undefined || !listed && reason === "trigger-hover"))}>
+  return <PreviewCard.Root actionsRef={card} open={shown} onOpenChange={(opens, { reason }) => setOpen(opens && (listed === undefined || !listed && reason === "trigger-hover"))}>
     <PreviewCard.Trigger {...RESTS} render={mark} {...listed === undefined ? { onPointerDown: close } : { onClick: close }} />
-    <PreviewCard.Portal><PreviewCard.Positioner side={side} align="start" sideOffset={8}>
+    {!listed && <PreviewCard.Portal><PreviewCard.Positioner side={side} align="start" sideOffset={8}>
       <PreviewCard.Popup className={LOOK}><Entries pulls={pulls} /></PreviewCard.Popup>
-    </PreviewCard.Positioner></PreviewCard.Portal>
+    </PreviewCard.Positioner></PreviewCard.Portal>}
   </PreviewCard.Root>;
 }
 

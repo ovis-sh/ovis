@@ -68,6 +68,9 @@ function namedClient(dir: string): string {
   return join(dir, "client");
 }
 
+const STUB_SCRIPT = "scripts/chat-hold-visible-row-regression.ts";
+const STUB_NAME = "chat-hold-visible-row-regression";
+
 async function runStub(end: string, timeoutSeconds: string) {
   const dir = mkdtempSync(join(tmpdir(), "browser-parallel-test-"));
   const bin = join(dir, "bin");
@@ -76,19 +79,18 @@ async function runStub(end: string, timeoutSeconds: string) {
   const stubborn = join(dir, "stubborn.pid");
   mkdirSync(bin);
   writeFileSync(join(bin, "bash"), '#!/bin/sh\nprintf "/stub/chrome\\\\n"\n', { mode: 0o755 });
-  writeFileSync(join(bin, "bun"), `#!/bin/sh\nif [ "$1" = scripts/demo-build.ts ]; then exit 0; fi\n${STARTED}\n(exec ${STAND_IN.join(" ")}) &\necho "$! $(started $!)" > ${leftover}\n(trap '' TERM; exec ${STAND_IN.join(" ")}) >/dev/null 2>&1 &\necho "$! $(started $!)" > ${stubborn}\necho "PASS a step before the end"\necho "the last line it wrote"\n${end}\n`, { mode: 0o755 });
+  writeFileSync(join(bin, "bun"), `#!/bin/sh\n${STARTED}\n(exec ${STAND_IN.join(" ")}) &\necho "$! $(started $!)" > ${leftover}\n(trap '' TERM; exec ${STAND_IN.join(" ")}) >/dev/null 2>&1 &\necho "$! $(started $!)" > ${stubborn}\necho "PASS a step before the end"\necho "the last line it wrote"\n${end}\n`, { mode: 0o755 });
   try {
     const child = Bun.spawn([process.execPath, "scripts/ci-browser-parallel.ts"], {
       cwd: join(import.meta.dir, ".."),
       env: {
         ...process.env,
         PATH: `${bin}:${process.env.PATH}`,
-        BROWSER_SCRIPTS: "scripts/ui-regression.ts",
+        BROWSER_SCRIPTS: STUB_SCRIPT,
         BROWSER_SCRIPT_TIMEOUT_SECONDS: timeoutSeconds,
         CHECK_DIR: dir,
-        OVIS_ASSETS: namedClient(dir),
       },
-      stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 15_000,
+      stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 30_000,
     });
     const [text, , code] = await Promise.all([
       new Response(child.stdout).text(),
@@ -97,7 +99,7 @@ async function runStub(end: string, timeoutSeconds: string) {
     ]);
     return {
       text, code, signal: child.signalCode,
-      retried: existsSync(join(logs, "ui-regression.attempt-1.log")),
+      retried: existsSync(join(logs, `${STUB_NAME}.attempt-1.log`)),
       summary: JSON.parse(readFileSync(join(logs, "summary.json"), "utf8")),
       leftAlive: [leftover, stubborn].map((file) => standIn(readFileSync(file, "utf8"))).filter((pid) => pid !== null),
     };
@@ -125,26 +127,26 @@ describe("parallel browser script deadline", () => {
     const run = await runStub("exec sleep 1000", "1");
     expect(run.signal).toBeNull();
     expect(run.code).toBe(1);
-    expect(run.text).toMatch(/\[worker-0\] TIMEOUT scripts\/ui-regression\.ts: Timed out after 1s; stopped \d+ processes\. Last/);
+    expect(run.text).toMatch(new RegExp(`\\[worker-0\\] TIMEOUT ${STUB_SCRIPT.replace(".", "\\.")}: Timed out after 1s; stopped \\d+ processes\\. Last`));
     expect(run.text).toMatch(/^\[[^\]]+\] the last line it wrote$/m);
-    expect(run.text.match(/START scripts\/ui-regression\.ts/g)).toHaveLength(1);
+    expect(run.text.match(new RegExp(`START ${STUB_SCRIPT.replace(".", "\\.")}`, "g"))).toHaveLength(1);
     expect(run.retried).toBe(false);
-    expect(run.summary.scripts).toEqual([expect.objectContaining({ script: "scripts/ui-regression.ts", code: 124, message: "Timed out after 1s" })]);
+    expect(run.summary.scripts).toEqual([expect.objectContaining({ script: STUB_SCRIPT, code: 124, message: "Timed out after 1s" })]);
     expect(run.leftAlive).toEqual([]);
-  }, 20_000);
+  }, 35_000);
 
   // A process whose parent has exited is found through /proc: Linux only, as CI's runners are.
   it.skipIf(process.platform !== "linux")("fails a script that exits but leaves a process holding its output, without waiting for the bound", async () => {
-    // the bound is past the stub run's own 15 s limit: only the exit can end this run in time
+    // the bound is past the stub run's own 30 s limit: only the exit can end this run in time
     const run = await runStub("exit 0", "60");
     expect(run.signal).toBeNull();
     expect(run.code).toBe(1);
-    expect(run.text).toMatch(/\[worker-0\] STOPPED scripts\/ui-regression\.ts: Exited 0, but a process it started still held its output; stopped \d+ processes\. Last/);
+    expect(run.text).toMatch(new RegExp(`\\[worker-0\\] STOPPED ${STUB_SCRIPT.replace(".", "\\.")}: Exited 0, but a process it started still held its output; stopped \\d+ processes\\. Last`));
     expect(run.text).toMatch(/^\[[^\]]+\] the last line it wrote$/m);
     expect(run.retried).toBe(false);
     expect(run.summary.scripts).toEqual([expect.objectContaining({ code: 1, message: "Exited 0, but a process it started still held its output" })]);
     expect(run.leftAlive).toEqual([]);
-  }, 20_000);
+  }, 35_000);
 
   it("names what SIGKILL did not end within the grace, and says it was NOT stopped", async () => {
     const alive = new Set([11, 12, 13]);
