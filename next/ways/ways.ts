@@ -10865,17 +10865,20 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.getByRole("button", { name: "Update all" }).click();
     // all runnable ids are posted at once so the PC's server-side queue runs even when the page is locked
     await until(() => pc.agentUpdatesRun.includes("claude") && pc.agentUpdatesRun.includes("codex") && mini.agentUpdatesRun.includes("agy"));
-    const claudeRow = page.locator("li", { hasText: "Claude Code" }), codexRow = page.locator("li", { hasText: "Codex" });
-    await see(claudeRow.getByText("Updating…"));
-    await see(codexRow.getByText("Waiting…"));
-    equal(await codexRow.getByRole("button").count(), 0);
+    const [first, second] = pc.agentUpdatesRun as [string, string];
+    const labelOf = (id: string) => id === "claude" ? "Claude Code" : "Codex";
+    const doneVer = (id: string) => id === "claude" ? "2.1.357" : "0.179.0";
+    const firstRow = page.locator("li", { hasText: labelOf(first) }), secondRow = page.locator("li", { hasText: labelOf(second) });
+    await see(firstRow.getByText("Updating…"));
+    await see(secondRow.getByText("Waiting…"));
+    equal(await secondRow.getByRole("button").count(), 0);
     equal(await page.getByRole("button", { name: "Update all" }).count(), 0);
-    // once the server finishes claude and starts codex, polling picks up the transition
-    pc.agentUpdates = pc.agentUpdates.map((row) => row.id === "claude" ? { ...row, state: "done", installed: "2.1.357" } : row.id === "codex" ? { ...row, state: "running" } : row);
-    await see(claudeRow.getByText("2.1.357", { exact: true }));
-    await see(codexRow.getByText("Updating…"));
-    pc.agentUpdates = pc.agentUpdates.map((row) => row.id === "codex" ? { ...row, state: "done", installed: "0.179.0" } : row);
-    await see(codexRow.getByText("0.179.0", { exact: true }));
+    // once the server finishes the first and starts the waiting one, polling picks up the transition
+    pc.agentUpdates = pc.agentUpdates.map((row) => row.id === first ? { ...row, state: "done", installed: doneVer(first) } : row.id === second ? { ...row, state: "running" } : row);
+    await see(firstRow.getByText(doneVer(first), { exact: true }));
+    await see(secondRow.getByText("Updating…"));
+    pc.agentUpdates = pc.agentUpdates.map((row) => row.id === second ? { ...row, state: "done", installed: doneVer(second) } : row);
+    await see(secondRow.getByText(doneVer(second), { exact: true }));
   } },
 
   "agent updates: failed and stale answers retry, and a visible window checks again while resting when hidden": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
