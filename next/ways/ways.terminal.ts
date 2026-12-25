@@ -514,7 +514,7 @@ export const TERMINAL_WAYS: Ways = {
     await gone(page.getByText("This terminal could not be drawn."));
   } },
 
-  "who types goes on where the line is opened and closed, and a file and a line sent before go into it": { async walk({ page, pc, open }) {
+  "who types goes on where the line is opened and closed, a file and a line sent before go into it, and a photo that goes as it is says so": { async walk({ page, pc, open }) {
     await chosen(page, { "sent-history": [{ machine: "local", lines: ["cd shop\nbun test"] }], "terminal-attach-button": true });
     const terminal = pc.terminal("pay"), line = page.getByRole("textbox", { name: "Input line" }), turn = page.getByRole("button", { name: "Input line" });
     terminal.print("$ ");
@@ -545,6 +545,9 @@ export const TERMINAL_WAYS: Ways = {
     await tap(page.getByRole("button", { name: "Send" }));
     await until(() => terminal.typed.endsWith("bun test\r"));
     await gone(line);
+    await page.locator("section.terminal input[type=file]").setInputFiles({ name: "IMG_2035.HEIC", mimeType: "image/heic", buffer: Buffer.from("x") });
+    await see(page.getByText("Goes unchanged, as this browser cannot turn HEIC into JPEG: IMG_2035.HEIC. The place a photo was taken at may still be in it."));
+    await until(() => terminal.typed.endsWith("'/shop/.ovis/IMG_2035.HEIC' "));
   } },
 
   "a picture that was copied is pasted as the file it is put into, and as text where there is some": { async walk({ page, pc, open }) {
