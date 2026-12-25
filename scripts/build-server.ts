@@ -44,12 +44,12 @@ async function main(args: string[]): Promise<void> {
     mkdirSync(out, { recursive: true });
     await buildBinary(verb, join(out, binaryName(verb)));
   } else if (verb === "release" && rest.length === 0) {
-    const { binaryName, buildBinary } = await artifact();
+    const { binaryName, buildBinary, buildTunnel } = await artifact();
     mkdirSync(out, { recursive: true });
     for (const platform of SERVER_PLATFORMS) {
       const staging = mkdtempSync(join(out, `.${platform}-`));
       try {
-        await buildBinary(platform, join(staging, binaryName(platform)));
+        await buildBinary(platform, join(staging, binaryName(platform)), undefined, await buildTunnel(platform, staging));
         renameSync(join(staging, binaryName(platform)), join(out, releaseFile(platform)));
       } finally {
         rmSync(staging, { recursive: true, force: true });

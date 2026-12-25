@@ -13,7 +13,8 @@ It is off unless `OVIS_TUNNEL=1` is set for a PC, and always on Windows: the fil
 - `phone/` is the other end, one for the Android and the iPhone app, which `gomobile` builds into them. It keeps the key
   and the PC's addresses, makes the line anew when it breaks and gives the app's page a door on `127.0.0.1`.
 
-`./build.sh OUT` builds the program, also for another system (`GOOS`, `GOARCH`). `go test -race ./...` tries it over a
+A release carries the program in the server's own file (`scripts/server-artifact.ts`), which unpacks it where it is
+turned on. `./build.sh OUT` builds it, also for another system (`GOOS`, `GOARCH`). `go test -race ./...` tries it over a
 relay that it starts by itself. Both need the Go version in `go.mod`. `OVIS_TUNNEL_BIN` names a program that you built;
 `OVIS_TUNNEL_RELAYS` names the relays (`https://relay.example.com`, several with commas), where the nearest free one of
 Tailcat is not wanted.

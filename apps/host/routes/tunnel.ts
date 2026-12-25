@@ -1,10 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Brought, Tunnel } from "../../../next/server/tunnel.ts";
 import type { SocketData } from "../core/index.ts";
-import { ROOT } from "../platform/entries.ts";
-import { installedBinaryVouched } from "../platform/native-binary.ts";
 import { RELAY_ORIGIN } from "../relay/clock.ts";
 import { LISTING_WAIT_MS, relayHeaders } from "../relay/session-policy.ts";
 import type { DeviceStore } from "../services/access/devices.ts";
@@ -24,10 +22,16 @@ export interface OpenTunnel {
   stop(): Promise<unknown>;
 }
 
-/** The program of next/connection: the one named, else this release's own where its record vouches for it. */
-function program(env: NodeJS.ProcessEnv): string | null {
-  const installed = join(ROOT, "bin", process.platform === "win32" ? "ovis-tunnel.exe" : "ovis-tunnel");
-  return env["OVIS_TUNNEL_BIN"] || (existsSync(installed) && installedBinaryVouched(installed) ? installed : null);
+/** The program of next/connection that a release carries in itself (scripts/server-artifact.ts), unpacked into the folder of its state. */
+function carried(stateDir: string): string | null {
+  const packed = (Bun.embeddedFiles as readonly (Blob & { name: string })[]).find(({ name }) => name.startsWith("ovis-tunnel-"));
+  if (!packed) return null;
+  const program = Bun.gunzipSync(readFileSync(new URL(packed.name, import.meta.url))), file = join(stateDir, "ovis-tunnel");
+  if (!existsSync(file) || !readFileSync(file).equals(program)) {
+    writeFileSync(`${file}.tmp`, program, { mode: 0o700 });
+    renameSync(`${file}.tmp`, file);
+  }
+  return file;
 }
 
 /**
@@ -43,7 +47,9 @@ export function openTunnel(stateDir: string, devices: DeviceStore, context: Omit
   if (serveOnly) return off("OVIS_TAILSCALE_SERVE_ONLY=1 leaves no other way in");
   // whoever reads next-tunnel.json there can stand in for this PC, and Windows does not go by the mode of a file
   if (process.platform === "win32") return off("on Windows other people of this PC could read its secrets");
-  const command = program(env);
+  let command: string | null;
+  try { command = env["OVIS_TUNNEL_BIN"] || carried(stateDir); }
+  catch (error) { return off(`its program could not be unpacked: ${error instanceof Error ? error.message : String(error)}`); }
   if (command === null) return off("this Ovis came without the program ovis-tunnel; OVIS_TUNNEL_BIN names one");
   const relays = (env["OVIS_TUNNEL_RELAYS"] ?? "").split(/[\s,]+/).filter(Boolean), proofOf = (id: string): string => devices.keyOf(id) ?? "";
   let tunnel: Tunnel;
