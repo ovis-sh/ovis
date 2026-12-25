@@ -3458,11 +3458,11 @@ export const WAYS: Ways = {
     pc.fetch = async (request, path, query, behind) => isLost && path.endsWith("/chat") ? new Response(null, { status: 502 }) : fetch(request, path, query, behind);
     await open();
     await see(page.getByText("Line 59."));
-    const log = page.getByRole("log"), field = page.getByRole("textbox", { name: "Ask a follow-up…" });
+    const log = page.getByRole("log");
     /** What it led to is drawn, and whatever comes of that. */
     const isAtEnd = async (why: string): Promise<void> => { await Bun.sleep(300); equal(await leftBelow(log), 0, why); };
     // the box for a message is lower again as it is sent, and the chat higher
-    await field.fill(Array.from({ length: 8 }, (_, i) => `Wish ${i}`).join("\n"));
+    await box(page).fill(Array.from({ length: 8 }, (_, i) => `Wish ${i}`).join("\n"));
     await isAtEnd("a message of several lines is written");
     await page.getByRole("button", { name: "Send", exact: true }).tap();
     await see(log.getByText("Wish 7"));
