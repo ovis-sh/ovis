@@ -1,5 +1,7 @@
 import { deepEqual, doesNotMatch, equal, match, ok } from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import type { Locator, Page } from "playwright-core";
+import { claude } from "../agents/claude/agent.ts";
 import type { Entry, Limit, Pane, Pc, Question, Shape, Start, Step, Tab, Task, Workspace } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
 import type { ScriptedPc } from "./server.ts";
@@ -1961,6 +1963,28 @@ export const WAYS: Ways = {
     pc.say("pay", { type: "text", id: "said", at: ago(1), text: "It passed." });
     pc.change("pay", { status: "working", since: ago(0) });
     await until(async () => /^· \d+s$/.test(await page.getByText(/^· \d+s$/).innerText().catch(() => "")));
+  } },
+
+  "from when a watch wakes the agent until its first step nothing but that it works is seen": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.chats.set("pay", talk({ type: "user", text: "Watch the build" }, { type: "text", text: "I wait for it.", ends: true }));
+    await open();
+    await see(page.getByText("I wait for it."));
+    // all that stands under what was said, after each frame is drawn
+    await page.evaluate(`{ window.frames = []; const drawn = new MessageChannel(), look = () => requestAnimationFrame(() => drawn.port2.postMessage(0));
+      drawn.port1.onmessage = () => { const now = document.querySelector("[role=log]").innerText.split("I wait for it.").at(-1).replace(/^\\s*MD\\s+TXT\\s+\\d+:\\d+ [AP]M|\\d+s/g, "").replace(/[\\s·]+/g, " ").trim(); if (now !== frames.at(-1)) frames.push(now); look(); };
+      look(); }`);
+    pc.change("pay", { status: "working" });
+    const read = claude.writes!(), looks = readFileSync(new URL("../agents/claude/recordings/2.1.357-writes-woken.screens", import.meta.url), "utf8").split("\n\f\n").slice(0, 3);
+    for (const look of looks) { pc.writes("pay", read(look)?.text ?? ""); await Bun.sleep(300); }
+    await see(page.getByText("Working…"));
+    pc.writes("pay", "");
+    pc.say("pay", { type: "tool", id: "step", at: Date.now(), name: "Bash", summary: "cat log", ok: null, detail: true });
+    const frames = (): Promise<string[]> => page.evaluate("frames");
+    await until(async () => (await frames()).at(-1)!.endsWith("cat log"));
+    // WebKit draws a row that has just come only in the frame after
+    deepEqual([...new Set(await frames())].filter(Boolean), ["Working…", "Working… Running cat log"]);
   } },
 
   "an address in code can be pressed, also across its colours, and the code is copied as it is": { async walk({ page, pc, open }) {
