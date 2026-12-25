@@ -89,6 +89,31 @@ function places(pc: ScriptedPc): void {
   };
 }
 
+/** The list of a PC with two workspaces more, and what moves a row of it. */
+async function toOrder({ page, pc, open }: Parameters<Ways[string]["walk"]>[0]) {
+  for (const id of ["blog", "tools"]) pc.put({ kind: "workspace", id, name: id, panes: [`${id}-p`], tabs: [`${id}-tab`], folder: `/home/me/${id}` }, { ...pc.entities.get("pane:log") as Pane, id: `${id}-p`, title: id }, { kind: "tab", id: `${id}-tab`, name: null, shape: { pane: `${id}-p` }, alone: null });
+  const now = (): Pc => pc.entities.get("pc") as Pc;
+  pc.put({ ...now(), workspaces: [...now().workspaces, "blog", "tools"], pins: [] });
+  const told = { answers: true };
+  pc.onChange = (change) => { if (change.do === "order_workspaces" && told.answers) pc.put({ ...now(), workspaces: change.workspaces }); return null; };
+  await open("/next/pane/pay");
+  const line = (id: string): Locator => row(page, "workspace", `|${id}`), shows = async (wanted: string): Promise<void> => {
+    await until(async () => (await page.locator(".pc").first().locator("a[data-menu^='workspace:']").evaluateAll((rows) => rows.map((row) => (row as HTMLElement).dataset["menu"]!.split("|")[1]))).join(" ") === wanted);
+  };
+  const orders = (): string[] => (pc.layouts as Extract<Change, { do: "order_workspaces" }>[]).map(({ workspaces }) => workspaces.join(" "));
+  await shows("checkout stock refund blog tools");
+  await come(page);
+  await until(() => listens(line("tools")));
+  /** The mouse goes with it to `part` of the height of another row, and holds it there. */
+  const draw = async (from: string, onto: string, part: number): Promise<void> => {
+    const box = (await line(onto).boundingBox())!;
+    await page.mouse.move(...await middle(line(from)));
+    await page.mouse.down();
+    await page.mouse.move(box.x + 60, box.y + box.height * part, { steps: 5 });
+  };
+  return { now, line, shows, orders, draw, told };
+}
+
 export const MENU_WAYS: Ways = {
   "a right click on a workspace has what can be done with it, and a group closes with its worktrees first": { ...PC, async walk({ page, pc, open }) {
     await open("/next/pane/pay");
@@ -744,27 +769,8 @@ export const MENU_WAYS: Ways = {
     }
   } },
 
-  "a workspace is drawn to another place in the list, with its worktrees, or goes there by the keys and by its menu, and so do the pinned ones": { ...PC, async walk({ page, pc, open }) {
-    for (const id of ["blog", "tools"]) pc.put({ kind: "workspace", id, name: id, panes: [`${id}-p`], tabs: [`${id}-tab`], folder: `/home/me/${id}` }, { ...pc.entities.get("pane:log") as Pane, id: `${id}-p`, title: id }, { kind: "tab", id: `${id}-tab`, name: null, shape: { pane: `${id}-p` }, alone: null });
-    const now = (): Pc => pc.entities.get("pc") as Pc;
-    pc.put({ ...now(), workspaces: [...now().workspaces, "blog", "tools"], pins: [] });
-    let answers = true;
-    pc.onChange = (change) => { if (change.do === "order_workspaces" && answers) pc.put({ ...now(), workspaces: change.workspaces }); return null; };
-    await open("/next/pane/pay");
-    const line = (id: string): Locator => row(page, "workspace", `|${id}`), shows = async (wanted: string): Promise<void> => {
-      await until(async () => (await page.locator(".pc").first().locator("a[data-menu^='workspace:']").evaluateAll((rows) => rows.map((row) => (row as HTMLElement).dataset["menu"]!.split("|")[1]))).join(" ") === wanted);
-    };
-    const orders = (): string[] => (pc.layouts as Extract<Change, { do: "order_workspaces" }>[]).map(({ workspaces }) => workspaces.join(" "));
-    await shows("checkout stock refund blog tools");
-    await come(page);
-    await until(() => listens(line("tools")));
-    /** The mouse goes with it to `part` of the height of another row, and holds it there. */
-    const draw = async (from: string, onto: string, part: number): Promise<void> => {
-      const box = (await line(onto).boundingBox())!;
-      await page.mouse.move(...await middle(line(from)));
-      await page.mouse.down();
-      await page.mouse.move(box.x + 60, box.y + box.height * part, { steps: 5 });
-    };
+  "a workspace is drawn to another place in the list, with its worktrees": { ...PC, async walk(walk) {
+    const { page, pc } = walk, { line, shows, orders, draw } = await toOrder(walk);
     await draw("tools", "checkout", .1);
     await see(page.locator("li[data-line=before]").filter({ has: line("checkout") }));
     // Escape leaves it where it was, and so does letting go of it over the chat
@@ -791,8 +797,15 @@ export const MENU_WAYS: Ways = {
     await shows("tools blog checkout refund stock");
     // it was not opened with that
     ok(page.url().endsWith("/next/pane/pay"));
+    deepEqual(orders(), ["tools checkout stock refund blog", "tools blog checkout stock refund", "tools blog checkout refund stock"]);
+  } },
+
+  "a workspace goes to another place by the keys and by its menu, and says why where it was not done": { ...PC, async walk(walk) {
+    const { page, pc } = walk, { now, line, shows, orders, told } = await toOrder(walk);
+    pc.put({ ...now(), workspaces: ["tools", "blog", "checkout", "refund", "stock"] });
+    await shows("tools blog checkout refund stock");
     // by the keys it stands there at once, also where the PC takes its time to tell it, and has the keys still
-    answers = false;
+    told.answers = false;
     await line("blog").focus();
     await page.keyboard.press("Alt+ArrowUp");
     await shows("blog tools checkout refund stock");
@@ -800,10 +813,10 @@ export const MENU_WAYS: Ways = {
     await page.keyboard.press("Alt+ArrowDown");
     await shows("tools checkout refund stock blog");
     ok(await line("blog").evaluate((row) => row === document.activeElement));
-    await until(() => pc.layouts.length === 6);
-    deepEqual(orders(), ["tools checkout stock refund blog", "tools blog checkout stock refund", "tools blog checkout refund stock", "blog tools checkout refund stock", "tools blog checkout refund stock", "tools checkout refund stock blog"]);
+    await until(() => pc.layouts.length === 3);
+    deepEqual(orders(), ["blog tools checkout refund stock", "tools blog checkout refund stock", "tools checkout refund stock blog"]);
     // the menu has it for a finger, and says why where it was not done
-    answers = true;
+    told.answers = true;
     pc.put({ ...now(), workspaces: ["tools", "checkout", "refund", "stock", "blog"] });
     deepEqual((await menuOf(page, line("tools"))).slice(0, 2), ["Pin workspace", "Move down"]);
     await page.keyboard.press("Escape");
@@ -813,7 +826,12 @@ export const MENU_WAYS: Ways = {
     await see(page.getByRole("alert").getByText(/herdr is gone/));
     await shows("tools checkout refund stock blog");
     pc.refuses = null;
-    // those that are pinned go among each other, and the PC that has their pins is told
+  } },
+
+  "the pinned workspaces go among each other, and the PC that has their pins is told": { ...PC, async walk(walk) {
+    const { page, pc } = walk, { now, line, shows, draw } = await toOrder(walk);
+    pc.put({ ...now(), workspaces: ["tools", "blog", "checkout", "refund", "stock"] });
+    await shows("tools blog checkout refund stock");
     const pin = (id: string) => ({ kind: "workspace" as const, id }), keeps = pc.layouts.length;
     pc.put({ ...now(), pins: [pin("blog"), { kind: "pane", id: "flag", pc: "mini" }, pin("stock"), pin("tools")] });
     await shows("blog stock tools checkout refund");
