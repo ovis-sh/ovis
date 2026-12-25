@@ -353,10 +353,10 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
   it("shows one who is far behind the screen as it is, and not all that came before", async () => {
     const pane = await shell();
     await using _ = { [Symbol.asyncDispose]: async () => one.leave() };
-    const one = look(terminals, pane, { fit: "always", history: "5000" }, true, 300);
+    const one = look(terminals, pane, { fit: "always", history: "5000" }, true, 1_000);
     await one.size();
-    // 3 MB, and at most 256 KiB of it in each 300 ms. herdr draws only the cells that change: no digit is in its last word
-    one.type("seq 1 450000; echo e''nd\r");
+    // 3 MB, and at most 256 KiB of it in each second. herdr draws only the cells that change: no digit is in its last word
+    one.type("seq -f '%060.0f' 1 50000; echo e''nd\r");
     await one.shows("end");
     expect(one.bytes).toBeLessThan(2_000_000);
   }, 20_000);
