@@ -917,7 +917,7 @@ export const TERMINAL_WAYS: Ways = {
     await open("/next/pane/pay");
     // its letters are all of one width, which no other font of a chat has
     await until(() => page.locator(".says").first().evaluate((says) => { const [i, m] = ["iiiiii", "mmmmmm"].map((word) => { const line = document.createElement("span"); line.textContent = word; says.append(line); const { width } = line.getBoundingClientRect(); line.remove(); return width; }); return i === m; }));
-    deepEqual(pc.fontsAsked.filter(Boolean).sort(), ["Lab Chat", "Lab Mono"]);
+    deepEqual(pc.fontsAsked.filter(Boolean).sort((a, b) => a! < b! ? -1 : 1), ["Lab Chat", "Lab Mono"]);
   } },
 
   "two fingers change the letters, which stay so once they are lifted, and one on the keys ends what another does": { async walk({ page, pc, open }) {
