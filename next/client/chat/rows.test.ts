@@ -2,7 +2,7 @@ import { expect, it } from "bun:test";
 import type { Entry } from "../../protocol/v1.ts";
 import type { Sent } from "../outbox.ts";
 import type { ChatView } from "./reader.ts";
-import { begunAt, found, hasEnded, isAbove, isMissing, MANY, rowsOf, shown, spent } from "./rows.ts";
+import { begunAt, found, freshAfter, hasEnded, isAbove, isMissing, MANY, rowsOf, shown, spent } from "./rows.ts";
 
 const entry = (id: string, at: number, more: object): Entry => ({ id, at, files: [], name: "Bash", summary: "", ok: true, detail: true, text: id, ...more }) as unknown as Entry;
 
@@ -195,4 +195,15 @@ it("knows from the record that a turn is over which the PC still tells as going 
   // something waits that it goes on with, or is being written; what a terminal shows says nothing of it
   expect([over([go, end], said, [sent("1", "And this", "go")]), over([go, end], { ...said, waits: true }), over([go, end], { ...said, writing: entry("new", Infinity, { type: "text" }) as never }), over([go, end], { ...said, from: "screen" })]).toEqual([false, false, false, false]);
   expect(over([go, end], said, [sent("1", "And this", "go", { state: "refused" }), sent("2", "And that", "go", { entry: "a that" })])).toBe(true);
+});
+
+it("draws at once what comes while somebody looks on, and looks after the older of it again once there is much", () => {
+  const names = (from: number, to: number): string[] => Array.from({ length: to - from }, (_, i) => `row ${from + i}`);
+  // the first rows are drawn as they come near; an empty chat has none of them
+  expect([freshAfter(names(0, 40), undefined), freshAfter([], undefined)]).toEqual(["row 39", null]);
+  // it stays the same row while more come, also above, until sixty have come after it
+  expect([freshAfter(names(0, 50), "row 39"), freshAfter(names(-40, 100), "row 39"), freshAfter(names(0, 101), "row 39")]).toEqual(["row 39", "row 39", "row 70"]);
+  expect([freshAfter(names(0, 60), null), freshAfter(names(0, 61), null)]).toEqual([null, "row 30"]);
+  // it is not here any more, as in another conversation
+  expect([freshAfter(names(0, 100), "gone"), freshAfter(names(0, 3), "gone")]).toEqual(["row 69", null]);
 });

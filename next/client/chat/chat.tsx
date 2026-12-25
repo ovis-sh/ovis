@@ -17,7 +17,7 @@ import { Drawing } from "./drawing.tsx";
 import { type Acts, type Live, RowView, Working } from "./entries.tsx";
 import type { ChatReader } from "./reader.ts";
 import type { Place, Revealed } from "./search.tsx";
-import { begunAt, found, GONE_MS, isAbove, isAside, isEnd, isMissing, isPersons, lastTold, MANY, type Row, rowsOf, shown, spent } from "./rows.ts";
+import { begunAt, found, freshAfter, GONE_MS, isAbove, isAside, isEnd, isMissing, isPersons, lastTold, MANY, type Row, rowsOf, shown, spent } from "./rows.ts";
 import { usePassage } from "./comments.ts";
 import { useReading } from "./scroll.ts";
 
@@ -111,7 +111,9 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   const turn = useMemo(() => begunAt(entries, begun, pane.since), [entries, begun, pane.since]);
   // where somebody went to what they had found: its last turn goes on in what is left out
   const apart = view?.apart, rows = useMemo(() => apart ? [...rowsOf(apart.entries, [], { resting: false, thinking, begun: apart.before === null }), GAP, ...own] : own, [apart, own, thinking]);
-  const nameOf = ({ id }: Pick<Row, "id">): string => reader.names.get(id) ?? id, newest = rows.findLast(({ kind }) => kind !== "foot");
+  const nameOf = ({ id }: Pick<Row, "id">): string => reader.names.get(id) ?? id, names = rows.map(nameOf), after = useRef<string | null>(undefined);
+  if (view) after.current = freshAfter(names, after.current);
+  const fresh = after.current == null ? 0 : names.lastIndexOf(after.current) + 1, newest = rows.findLast(({ kind }) => kind !== "foot");
   if (key !== null && newest && ((atEnd && !held.current) || !seen.has(key))) seen.set(key, newest.id);
 
   const read = useCallback((what: "older" | "between", how: Promise<void>): void => { setReading(what); void how.finally(() => setReading(null)); }, []);
@@ -205,13 +207,14 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
               if (row.kind === "gap") return <div key="gap" data-gap className="my-4 flex items-center gap-3 before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line"><button ref={gap} type="button" className="min-h-11 text-sm text-accent" disabled={reading === "between"} onClick={readBetween}>{reading === "between" ? t.loading : t.between}</button></div>;
               const mine = isMine(row), first = i === 0 ? view?.before == null : isMine(rows[i - 1]) !== mine;
               if (mine || first || i === 0 || rows[i - 1]!.kind === "gap" || rows[i - 1]!.kind === "foot" || (isOutside(rows[i - 1]) && !isOutside(row))) part = nameOf(row);
-              return <div key={`${conversation}|${nameOf(row)}`} data-id={row.id} data-part={part} data-over={near === part || undefined} aria-busy={row.id === writing?.id || undefined} data-found={`${conversation}|${row.id}` === marked || undefined} className={`row ${row.kind === "foot" ? `ends ${inFoot && row === newestRow ? `flow-root ${ROOM}` : ""}` : i === 0 ? "" : mine && first ? "mt-8" : "mt-3"}`}>
+              return <div key={`${conversation}|${nameOf(row)}`} data-id={row.id} data-part={part} data-over={near === part || undefined} aria-busy={row.id === writing?.id || undefined} data-found={`${conversation}|${row.id}` === marked || undefined} className={`row ${view && i >= fresh ? "fresh" : ""} ${row.kind === "foot" ? `ends ${inFoot && row === newestRow ? `flow-root ${ROOM}` : ""}` : i === 0 ? "" : mine && first ? "mt-8" : "mt-3"}`}>
                 {!mine && (first || isOutside(rows[i - 1])) && !isOutside(row) && pane.agent && <p className="mb-2 flex h-4.5 items-center gap-2 pl-1 text-xs font-medium tracking-tight text-dim"><Mark agent={pane.agent} size={13} tint="text-text" />{shortOf(pane.agent)}</p>}
                 {view?.from === "screen" && row.kind === "entry" && row.entry.type === "text" ? <pre className="overflow-x-auto overscroll-x-contain text-xs/normal"><Drawing text={row.entry.text} /></pre>
                   : <Unfinished.Provider value={row.id === writing?.id}><RowView row={row} live={i === liveAt ? live : null} reader={reader} act={act} /></Unfinished.Provider>}
               </div>;
             })}
-            {isTold && <p className="mt-3 flex min-h-8.5 items-center gap-2 px-1 text-sm text-dim touch:min-h-11"><Working since={live.since} /></p>}
+            {/* as far in as in a row of work, which may stand here next */}
+            {isTold && <p className="mt-3 flex min-h-8.5 items-center gap-2 pr-1 pl-6.25 text-sm text-dim touch:min-h-11"><Working since={live.since} /></p>}
             {isKept && !inFoot && <div className={ROOM} />}
             {cut && view && !live && <p className="mt-3 flex min-h-8.5 items-center px-1 text-sm text-dim touch:min-h-11" role="status">{cut}</p>}
           </div>

@@ -2304,8 +2304,31 @@ export const WAYS: Ways = {
     pc.say("pay", { type: "tool", id: "step", at: Date.now(), name: "Bash", summary: "cat log", ok: null, detail: true });
     const frames = (): Promise<string[]> => page.evaluate("frames");
     await until(async () => (await frames()).at(-1)!.endsWith("cat log"));
-    // WebKit draws a row that has just come only in the frame after
-    deepEqual([...new Set(await frames())].filter(Boolean), ["Working…", "Working… Running cat log"]);
+    // from its first word on never nothing, not for one frame
+    const all = await frames();
+    deepEqual([...new Set(all.slice(all.indexOf("Working…")))], ["Working…", "Working… Running cat log"]);
+  } },
+
+  "what comes into a chat is drawn at once, and the line that says that the agent works stays in its place": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", since: Date.now() });
+    pc.chats.set("pay", talk({ type: "user", text: "Go on" }));
+    await open();
+    const works = page.getByRole("log").getByText("Working…");
+    await see(works);
+    // after each frame: how many rows on the screen are left out, and where it says that the agent works
+    await page.evaluate(`{ const log = document.querySelector("[role=log]"), drawn = new MessageChannel(), look = () => requestAnimationFrame(() => drawn.port2.postMessage(0)); window.frames = [];
+      drawn.port1.onmessage = () => { const edge = log.getBoundingClientRect(), line = [...log.querySelectorAll("b")].find((b) => b.textContent === "Working…");
+        frames.push({ out: [...log.querySelectorAll(".row")].filter((row) => { const { top, bottom } = row.getBoundingClientRect(); return bottom > edge.top && top < edge.bottom && row.firstElementChild?.checkVisibility({ contentVisibilityAuto: true }) === false; }).length, at: line && Math.round(line.getBoundingClientRect().left) });
+        look(); };
+      look(); }`);
+    for (let i = 0; i < 12; i++) {
+      pc.say("pay", i % 2 ? { type: "text", id: `said${i}`, at: Date.now(), text: `Step ${i} is done.` } : { type: "tool", id: `step${i}`, name: "Bash", summary: `make step${i}`, ok: null, detail: true, at: Date.now() });
+      await page.getByText(i % 2 ? `Step ${i} is done.` : `make step${i}`).waitFor({ state: "attached" });
+      await Bun.sleep(80);
+    }
+    const frames = await page.evaluate<{ out: number; at?: number }[]>("frames");
+    deepEqual({ out: frames.filter(({ out }) => out > 0).length, at: [...new Set(frames.map(({ at }) => at))].length }, { out: 0, at: 1 });
   } },
 
   "an address in code can be pressed, also across its colours, and the code is copied as it is": { async walk({ page, pc, open }) {

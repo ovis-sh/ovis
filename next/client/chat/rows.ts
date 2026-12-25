@@ -54,6 +54,15 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   return [...rows, ...own];
 }
 
+/** So many rows that came while somebody looked on are drawn wherever they stand; the older ones are looked after again once there are twice as many. */
+const FRESH = 30;
+/** After which row, by its name, all are drawn at once. `last`: what this said before; undefined before the first rows, which are drawn as they come near. null for all of them. */
+export function freshAfter(names: readonly string[], last: string | null | undefined): string | null {
+  if (last === undefined) return names.at(-1) ?? null;
+  const isHere = last === null || names.includes(last), fresh = names.length - 1 - (last === null ? -1 : names.lastIndexOf(last));
+  return isHere && fresh <= 2 * FRESH ? last : names.at(-1 - FRESH) ?? null;
+}
+
 /**
  * What an entry is to the turns: a word of a person, or of a session or a task that woke the agent, with which one `begins`; a
  * person's `during` one, which goes on; or the first that an agent did or said that was `woken` by something of which its record
