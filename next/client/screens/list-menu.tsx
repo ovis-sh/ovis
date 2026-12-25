@@ -1,7 +1,8 @@
-import { Bell, BellOff, Bot, ChevronDown, ChevronRight, FolderOpen, GitBranch, History, Pencil, Pin, PinOff, Trash2, X } from "lucide-react";
-import { useState } from "react";
+import { ArrowDown, ArrowUp, Bell, BellOff, Bot, ChevronDown, ChevronRight, FolderOpen, GitBranch, History, Pencil, Pin, PinOff, Trash2, X } from "lucide-react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { panesIn } from "../../protocol/shape.ts";
 import type { Mute, PinChange, Tab, Workspace } from "../../protocol/v1.ts";
+import { peersOf, putRow } from "../arranged.ts";
 import { AskedMenu, type Subject, useAsked } from "../asked.tsx";
 import type { Drafts } from "../drafts.ts";
 import type { Choice } from "../more.tsx";
@@ -16,11 +17,12 @@ import { CloseWorkspace } from "./close.tsx";
 import { DeleteWorktree } from "./delete-worktree.tsx";
 import { words } from "./menu-words.ts";
 import { toWorkspace } from "./moves.tsx";
+import { ordersRows } from "./order-rows.ts";
 import { usePcChoices } from "./pc-choices.tsx";
-import { useLayout } from "./tabs.tsx";
+import { Failed, useLayout } from "./tabs.tsx";
 
-/** The menu of a row of the list: a workspace, an agent or a PC. `isOpen` says whether the worktrees under a row show, and nothing while somebody looks for something. */
-export function ListMenu({ pcs, drafts, chosen, isOpen, fold }: { pcs: readonly PcView[]; drafts: Drafts; chosen: string | undefined; isOpen: ((pc: PcView, workspace: Workspace) => boolean) | undefined; fold: (key: string, open: boolean) => void }) {
+/** The menu of a row of the list: a workspace, an agent or a PC; and what puts the workspaces of the `list` in another order. `isOpen` says whether the worktrees under a row show, and nothing while somebody looks for something. */
+export function ListMenu({ pcs, list, drafts, chosen, isOpen, fold }: { pcs: readonly PcView[]; list: RefObject<HTMLElement | null>; drafts: Drafts; chosen: string | undefined; isOpen: ((pc: PcView, workspace: Workspace) => boolean) | undefined; fold: (key: string, open: boolean) => void }) {
   const [asked, close] = useAsked("pc", "workspace", "agent"), [renamed, rename] = useState<Tab | Workspace | null>(null), [closes, setCloses] = useState<string | null>(null), [deletes, setDeletes] = useState<string | null>(null);
   const [, kind, address, id = ""] = /^([a-z]+):([^|]*)\|(.*)$/s.exec(asked?.key ?? "") ?? [], key = `${address}|${id}`;
   const pc = pcs.find((one) => one.address === address), pane = pc && kind === "agent" ? paneOf(pc, id) : undefined;
@@ -28,6 +30,19 @@ export function ListMenu({ pcs, drafts, chosen, isOpen, fold }: { pcs: readonly 
   const shown = chosen?.startsWith(`${address}|`) ? chosen.slice(address!.length + 1) : undefined, layout = useLayout(pc, workspace, pc && shown !== undefined ? paneOf(pc, shown) : undefined, drafts);
   const [ofPc, tell, asksOfPc] = usePcChoices(pcs, layout);
   const pins = pinsIn(pcs).filter(({ on }) => on === pc), under = pc && workspace ? treeOf(workspacesOf(pc)).find((branch) => branch.workspace === workspace)?.under ?? [] : [], open = pc && workspace && isOpen?.(pc, workspace);
+
+  const [failed, setFailed] = useState<string | null>(null), given = useRef<{ peers: Parameters<typeof ordersRows>[1]; put: Parameters<typeof ordersRows>[2] }>(undefined), searching = isOpen === undefined;
+  const placeOf = (menu: string): [pc: PcView, id: string] | null => { const [, address, id] = /^workspace:([^|]*)\|(.*)$/s.exec(menu) ?? [], on = pcs.find((one) => one.address === address); return on ? [on, id!] : null; };
+  const place = (on: PcView, id: string, before: string | null): void => {
+    setFailed(null);
+    void putRow(pcs, on, id, before).then((outcome) => { if (outcome && !("pane" in outcome)) setFailed("unsure" in outcome ? t.maybeDone : `${t.notDone} ${outcome.failed}`); });
+  };
+  given.current = {
+    peers: (menu) => { const at = placeOf(menu); return at ? peersOf(pcs, ...at).map((id) => `workspace:${at[0].address}|${id}`) : []; },
+    put: (menu, before) => { const at = placeOf(menu); if (at) place(...at, before === null ? null : placeOf(before)![1]); },
+  };
+  // what is found stands as it was found
+  useEffect(() => searching ? undefined : ordersRows(list.current!, (menu) => given.current!.peers(menu), (menu, before) => given.current!.put(menu, before)), [searching, list]);
 
   const subject = (): Subject | null => {
     if (!pc) return null;
@@ -41,8 +56,11 @@ export function ListMenu({ pcs, drafts, chosen, isOpen, fold }: { pcs: readonly 
       return [{ icon: is ? PinOff : Pin, label: is ? unpin : pin, act: () => void tell("/v1/pin", "POST", { pin: { kind, id, pc: is ? is.pc : pc.id ?? undefined }, on: !is } satisfies PinChange).then((done) => { if (done && isOwn(pc.address)) used(kind === "pane" ? "agent_pin" : "workspace_pin"); }) }];
     };
     const begin = { icon: Bot, label: words.newAgentTab, href: linkToNew(pc, workspace.id) };
+    const peers = kind === "workspace" && !searching ? peersOf(pcs, pc, workspace.id) : [], at = peers.indexOf(workspace.id);
+    const goes = (icon: Choice["icon"], label: string, to: number): Choice[] => at < 0 || !peers[to] ? [] : [{ icon, label, act: () => place(pc, workspace.id, peers[to > at ? to + 1 : to] ?? null) }];
     if (kind === "workspace") return { title: nameOf(workspace), place: <span className="font-mono">{[workspace.branch, workspace.folder].filter(Boolean).join(" · ")}</span>, choices: [
       ...pinned("workspace", workspace.id, words.pinWorkspace, words.unpinWorkspace),
+      ...goes(ArrowUp, words.moveUp, at - 1), ...goes(ArrowDown, words.moveDown, at + 1),
       begin,
       // nor is it named here where somebody else says which tab a terminal is in
       ...workspace.loose || tabsOf(pc, workspace).every(({ fixed }) => fixed) ? [] : [{ icon: Pencil, label: words.renameWorkspace, act: () => rename(workspace) }],
@@ -66,6 +84,7 @@ export function ListMenu({ pcs, drafts, chosen, isOpen, fold }: { pcs: readonly 
   return <>
     {asked?.open && <AskedMenu asked={asked} subject={subject()} onClose={close} />}
     {layout.said}
+    {failed !== null && <Failed why={failed} onClose={() => setFailed(null)} />}
     {asksOfPc}
     {renamed && <Rename {...renamed.kind === "tab" ? { title: t.renameTab, label: words.tabName } : { title: words.renameWorkspace, label: words.workspaceName }} save={words.save} name={renamed.name ?? pane?.title ?? ""}
       onName={(name) => void layout.change(renamed.kind === "tab" ? { do: "name_tab", tab: renamed.id, name } : { do: "name_workspace", workspace: renamed.id, name })} onClose={() => rename(null)} />}

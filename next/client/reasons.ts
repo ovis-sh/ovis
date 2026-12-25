@@ -46,6 +46,7 @@ const SENTENCES: readonly (readonly [RegExp, string])[] = [
   [/^There is no such split in this tab$/, "그사이 탭의 배치가 바뀌었어요."],
   [/^(\S+) has no place$/, "패널의 자리를 알 수 없어요."],
   [/^herdr left it where it was: (.+)$/s, "herdr가 옮기지 않았어요: $1"],
+  [/^This is not pinned any more$/, "이제 고정되어 있지 않아요."],
   // herdr and herdr-core
   [/^(?:[\w.]+: )?Failed to connect$/, "herdr에 연결하지 못했어요."],
   [/^[\w.]+: (?:no answer in \d+ ms|closed without an answer|the answer is no JSON)$/, "herdr가 대답하지 않았어요."],
