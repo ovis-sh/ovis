@@ -151,10 +151,10 @@ const quickSpaces = (touch: number, arrives: string): Ways[string] => ({ size: {
     pc.put({ kind: "pane", id: "new", title: "sh", folder: "/work", agent: null, status: "idle", since: 1, failed: false }, { ...home, panes: [...home.panes, "new"], tabs: [...home.tabs, "new-tab"] }, { kind: "tab", id: "new-tab", name: null, shape: { pane: "new" }, alone: null });
     return "new";
   };
+  pc.terminal("pay").print("$ here it is");
   await open(TERMINAL);
-  // what takes the keys comes behind the first picture
-  await until(() => page.evaluate<boolean>("performance.getEntriesByType('resource').some(({ name, responseEnd }) => name.includes('/typed-ahead-') && responseEnd > 0)"));
-  await Bun.sleep(200);
+  // what takes the keys comes behind the first picture, and with the terminal at the latest
+  await shows(page, "$ here it is");
   await page.getByRole("button", { name: "New tab" }).click();
   // no browser of a trial makes the full stop: Safari tells of it as the first, and Chrome as the second
   for (const [words, inputType] of [["ls ", "insertReplacementText"], ["-l ", "insertText"], ["x", undefined]] as const) {
