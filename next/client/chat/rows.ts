@@ -402,13 +402,13 @@ const SHORTENS = /^\s*\/(?:compact|compress)(?!\S)/i;
 /**
  * By its request, above which entry a message stands. One that went wrong: above the first that was sent from here after that. Who
  * sent it had seen what went wrong, at the end; what was said elsewhere moves it nowhere, as nobody may have seen it here. And a
- * command that made the conversation shorter, of which many a record has no word: above the line that says so.
+ * command that made the conversation shorter, of which many a record has no word: above the line that says so, unless that is of before.
  */
 export function aboveOf(sent: readonly Sent[], view: Of, has: Places): Map<string, string> {
   const of = `${view.conversation} `, said = sent.flatMap(({ request, made, entry = has.get(request) }) => typeof entry === "string" && entry.startsWith(of) ? [{ made, id: entry.slice(of.length) }] : []);
   const nextOf = (one: Sent): { id: string } | undefined => {
     const { what, state } = one, place = what.kind === "message" && state === "delivered" && SHORTENS.test(what.text) && !isElsewhere(what, view) && placeOf(what, view);
-    return isTrouble(one) ? said.find(({ made }) => made > one.settled!) : typeof place === "number" ? view.entries.slice(place).find((entry) => entry.type === "note" && entry.of === "summary") : undefined;
+    return isTrouble(one) ? said.find(({ made }) => made > one.settled!) : typeof place === "number" ? view.entries.slice(place).find((entry) => entry.type === "note" && entry.of === "summary" && (entry.at ?? Infinity) > one.made) : undefined;
   };
   return new Map(sent.flatMap((one) => { const next = has.has(one.request) ? undefined : nextOf(one); return next ? [[one.request, next.id]] : []; }));
 }

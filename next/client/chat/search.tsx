@@ -55,8 +55,8 @@ export function Search({ asked, at, conversation, agent, reveal, onClose }: { /*
     return () => { clearTimeout(timer); over.abort(); };
   }, [at, conversation, wanted, again]);
 
-  // with other words, or without this window, nobody waits for the chat to go there any more
-  useEffect(() => () => goes.current?.abort(), [wanted]);
+  // with other words, in another conversation, or without this window, nobody waits for the chat to go there any more
+  useEffect(() => () => goes.current?.abort(), [at, conversation, wanted, again]);
 
   useEffect(() => showAll(), [asked]);
   // Enter goes on from the one that was chosen. With a finger no button is to look as if it were pressed

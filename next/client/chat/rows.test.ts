@@ -334,7 +334,7 @@ it("puts a command above what it printed, says where its answer is while the rec
 });
 
 it("puts what somebody said to make the conversation shorter above the line that says that it is, also where the record has no word of it", () => {
-  const all = [entry("gist", 500, { type: "note", of: "summary" }), entry("go", 1_000, { type: "user" }), entry("done", 2_000, { type: "text", ends: true })], shorter = entry("shorter", 60_000, { type: "note", of: "summary" });
+  const all = [entry("gist", 500, { type: "note", of: "summary" }), entry("go", 1_000, { type: "user" }), entry("done", 2_000, { type: "text", ends: true })], shorter = entry("shorter", 60_000, { type: "note", of: "summary" }), itself = entry("itself", 2_500, { type: "note", of: "summary" });
   const ids = (entries: Entry[], text = "/compact"): string[] => {
     const items = [sent("said", text, "done", { made: 3_000, settled: 4_000 })], view = viewOf(entries);
     return rowsOf(entries, shown(items, view, false, 5_000), { resting: true, thinking: false, above: aboveOf(items, view, found(items, view)) }).map(({ id }) => id);
@@ -342,6 +342,8 @@ it("puts what somebody said to make the conversation shorter above the line that
   // the line with the copies stays with the answer
   expect([ids(all), ids([...all, shorter]), ids([...all, shorter], "/compress it"), ids([...all, shorter], "/compactor")])
     .toEqual([["gist", "go", "done", "foot:done", "said"], ...Array(2).fill(["gist", "go", "done", "foot:done", "said", "shorter"]), ["gist", "go", "done", "foot:done", "shorter", "said"]]);
+  // one that the program made by itself just before that, and that nobody had seen here yet
+  expect([ids([...all, itself]), ids([...all, itself, shorter])]).toEqual([["gist", "go", "done", "foot:done", "itself", "said"], ["gist", "go", "done", "foot:done", "itself", "said", "shorter"]]);
 });
 
 it("lets a message that went wrong stay at the end, where it is seen, until somebody says something more from here", () => {

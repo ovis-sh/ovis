@@ -6,7 +6,7 @@ import { nameOf as lastOf } from "../box/files.ts";
 import type { Drafts } from "../drafts.ts";
 import { isOpen, isTrouble, type Sent } from "../outbox.ts";
 import { Mark, shortOf } from "../parts.tsx";
-import { useKey, written } from "../keys.ts";
+import { keyIn, useKey, written } from "../keys.ts";
 import { later } from "../later.ts";
 import type { PcView } from "../pc.ts";
 import { isOn } from "../pcs.ts";
@@ -243,7 +243,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
     seeksMine.current?.abort();
     const over = seeksMine.current = new AbortController(), { signal } = over;
     // the key itself, held down, is nothing else
-    for (const what of ["wheel", "pointerdown", "keydown"]) addEventListener(what, (event) => { if (!(event instanceof KeyboardEvent && event.repeat)) over.abort(); }, { signal, capture: true, passive: true });
+    for (const what of ["wheel", "pointerdown", "keydown"]) addEventListener(what, (event) => { if (!(event instanceof KeyboardEvent && event.repeat && keyIn(event) === "mine")) over.abort(); }, { signal, capture: true, passive: true });
     for (let step = nearest.current(); step && !signal.aborted; step = signal.aborted ? null : nearest.current(step.above)) {
       await step.more;
       await new Promise(requestAnimationFrame);

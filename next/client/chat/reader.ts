@@ -135,7 +135,10 @@ export class ChatReader {
     if (this.#unsure) return this.#show(view);
     // the record has come further than this view: what was written may be in it, and gives its place to that and not to nothing
     const behind = words.text ? words.conversation === view.conversation && !has(view, words) : view.writing !== undefined;
-    if (!behind) this.#show(view); else if (!words.text || words.after !== asked) void this.read();
+    if (!behind) return this.#show(view);
+    // that it makes the conversation shorter waits for no record
+    if (words.compacts !== view.compacts) { this.#view = { ...view, compacts: words.compacts }; this.#tell(); }
+    if (!words.text || words.after !== asked) void this.read();
   };
 
   /** The agent rests: words of which nothing is known any more are none that it goes on with. */
