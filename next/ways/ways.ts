@@ -5945,6 +5945,18 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(said);
     await said.tap();
     await gone(said);
+    // also to whoever looks at that other one already, and with something open over it
+    for (const over of [false, true]) {
+      if (over) await page.getByRole("button", { name: "More", exact: true }).tap();
+      if (over) await see(page.getByRole("dialog"));
+      await page.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: '/next/pane/w9:p9?ws=checkout-checkout-api' } }))");
+      await see(said);
+      // longer than it takes to see that the screen is another one
+      await page.waitForTimeout(700);
+      equal(await said.count(), 1);
+      await said.tap();
+      await gone(said);
+    }
     // one that went to another workspace is found by the id it had and by the one it has now
     const count = pc.entities.get("pane:count") as Pane;
     pc.put({ ...count, own: "w7:p2" });
@@ -6001,6 +6013,24 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await first.fill("x".repeat(20_001));
     await see(page.getByText(/a message has 20,000 characters at most/));
     equal(await start.isDisabled(), true);
+    // whoever comes back while it starts, and writes only a name, finds the message again where it was refused
+    await first.fill("And the footer");
+    pc.delayMs = 3_000;
+    pc.refuses = "No";
+    await start.tap();
+    await see(page.getByText("Starting…"));
+    pc.delayMs = 0;
+    await page.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: '/next/pane/count' } }))");
+    await until(() => page.url().endsWith("/next/pane/count"));
+    await page.goBack();
+    const name = page.getByRole("textbox", { name: "Workspace name (optional)" });
+    await name.fill("footer");
+    equal(await first.inputValue(), "");
+    await until(async () => (await page.evaluate<string>("sessionStorage.getItem('ovis:next-new-work') ?? ''")).includes("And the footer") && !(await page.evaluate<string>("sessionStorage.getItem('ovis:next-new-work') ?? ''")).includes("going:"));
+    pc.refuses = null;
+    await open("/next/new");
+    deepEqual([await name.inputValue(), await first.inputValue()], ["footer", "And the footer"]);
+    await name.fill("");
     // a phone throws the page away while the PC starts it: nobody knows what came of it, and the words are there
     await first.fill("And the logout");
     pc.delayMs = 3_000;

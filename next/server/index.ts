@@ -251,7 +251,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       const tells = { place: firstsIn, went: (request: string, went: boolean) => { firsts.push({ request, went }); } }, firsts: { request: string; went: boolean }[] = [];
       const pane = await begin(counted, wanted.data, turns, access.signal, asking(folder, (agent) => host?.asks?.(agent) ?? true), tells);
       for (const { request: id, went } of pane ? firsts : []) {
-        await talk.begun(id, went);
+        talk.begun(id, went);
         if (went) { counts?.used(request, ["chat_send"]); list.expect(pane!); writing.expect(pane!); void list.refresh(); }
       }
       if ("start" in wanted.data && wanted.data.start?.resume) counts?.used(request, ["session_resume"]);
