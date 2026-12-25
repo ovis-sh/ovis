@@ -10421,22 +10421,92 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   } },
 
   "the Changes button opens the diff while its file count part is still on its way": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.context().addInitScript("delete Navigator.prototype.serviceWorker");
+    // 1. same DOM node + keyboard focus kept while use-changes arrives (and Chat renders without waiting for it)
     const bring = pc.hold(/\/use-changes-.*\.js$/), opened = open("/next/pane/pay");
     const changes = page.locator(".pane header").getByRole("link", { name: "Changed files", exact: true });
     const files = page.locator(".pane header").getByRole("link", { name: "Files", exact: true });
+    await see(box(page));
     await see(changes);
     await see(files);
     await until(() => pc.parts.some((path) => /\/use-changes-/.test(path)));
     const beforeFiles = (await files.boundingBox())!;
-    // pressing Changes before use-changes arrives still keeps the press and opens the diff box beside the pane
-    await changes.click();
+    await changes.evaluate((el: HTMLElement) => { (window as unknown as { __btn: HTMLElement }).__btn = el; el.focus(); });
+    equal(await page.evaluate(() => document.activeElement === (window as unknown as { __btn: HTMLElement }).__btn), true);
     bring();
     await opened;
-    await see(page.locator("[data-box]"));
-    await see(page.locator(".pane header").getByRole("link", { name: "Changed files 3", exact: true }));
-    await see(page.getByRole("heading", { name: /Changed files 3/ }));
+    const grown = page.locator(".pane header").getByRole("link", { name: "Changed files 3", exact: true });
+    await see(grown);
+    deepEqual(await grown.evaluate((el: HTMLElement) => [el === (window as unknown as { __btn: HTMLElement }).__btn, document.activeElement === (window as unknown as { __btn: HTMLElement }).__btn]), [true, true]);
     const afterFiles = (await files.boundingBox())!;
     deepEqual([afterFiles.x, afterFiles.y], [beforeFiles.x, beforeFiles.y]);
+    // 2. a press already in flight when the count arrives still opens the diff box beside the pane
+    const origin = new URL(page.url()).origin, fresh = await page.context().newPage();
+    let release!: () => void;
+    const held = new Promise<void>((done) => { release = done; });
+    await fresh.route(/\/assets\/use-changes-.*\.js$/, async (route) => { await held; await route.continue(); });
+    await fresh.goto(`${origin}/next/pane/pay`);
+    const freshChanges = fresh.locator(".pane header").getByRole("link", { name: "Changed files", exact: true });
+    await see(box(fresh));
+    await see(freshChanges);
+    await freshChanges.evaluate((el: HTMLElement) => { (window as unknown as { __btn: HTMLElement }).__btn = el; });
+    const at = (await freshChanges.boundingBox())!;
+    await fresh.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+    await fresh.mouse.down();
+    release();
+    const freshGrown = fresh.locator(".pane header").getByRole("link", { name: "Changed files 3", exact: true });
+    await see(freshGrown);
+    equal(await freshGrown.evaluate((el: HTMLElement) => el === (window as unknown as { __btn: HTMLElement }).__btn), true);
+    await fresh.mouse.up();
+    await see(fresh.locator("[data-box]").getByRole("heading", { name: /Changed files 3/ }));
+    await fresh.close();
+  } },
+
+  "leaving a screen while its late menu or box chunk is on its way opens nothing late": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.context().addInitScript("delete Navigator.prototype.serviceWorker");
+    // 1. More pressed on pay, then leaving to count before menu-rows arrives opens no menu on count
+    let releaseMenu!: () => void;
+    const heldMenu = new Promise<void>((done) => { releaseMenu = done; });
+    await page.route(/\/assets\/menu-rows-.*\.js$/, async (route) => { await heldMenu; await route.continue(); });
+    await open("/next/pane/pay");
+    const more = page.locator(".pane header").getByRole("button", { name: "More", exact: true });
+    await see(more);
+    await more.click();
+    await page.locator(".list a[href*='/pane/count']").first().click();
+    await page.waitForURL("**/next/pane/count**");
+    releaseMenu();
+    await Bun.sleep(400);
+    equal(await page.getByRole("menu").count(), 0);
+    // 2. /file/README.md left before box chunk arrives opens no side box on count
+    const origin = new URL(page.url()).origin, page2 = await page.context().newPage();
+    let releaseBox!: () => void;
+    const heldBox = new Promise<void>((done) => { releaseBox = done; });
+    await page2.route(/\/assets\/box-.*\.js$/, async (route) => { await heldBox; await route.continue(); });
+    await page2.goto(`${origin}/next/pane/pay/file/README.md`);
+    await see(page2.getByText("Opening…"));
+    await page2.locator(".list a[href*='/pane/count']").first().click();
+    await page2.waitForURL("**/next/pane/count**");
+    releaseBox();
+    await Bun.sleep(400);
+    equal(await page2.locator("[data-box]").count(), 0);
+    ok(page2.url().includes("/next/pane/count"));
+    await page2.close();
+    // 3. /new left before new chunk arrives stays on count
+    const page3 = await page.context().newPage();
+    let releaseNew!: () => void;
+    const heldNew = new Promise<void>((done) => { releaseNew = done; });
+    await page3.route(/\/assets\/new-.*\.js$/, async (route) => { await heldNew; await route.continue(); });
+    await page3.goto(`${origin}/next/new`);
+    await see(page3.getByText("Opening…"));
+    await page3.locator(".list a[href*='/pane/count']").first().click();
+    await page3.waitForURL("**/next/pane/count**");
+    releaseNew();
+    await Bun.sleep(400);
+    equal(await page3.getByRole("button", { name: "Start", exact: true }).count(), 0);
+    ok(page3.url().includes("/next/pane/count"));
+    await page3.close();
   } },
 
   "a secondary agent mark keeps its room while marks are on their way": { async walk({ page, pc, open }) {
