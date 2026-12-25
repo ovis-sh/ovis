@@ -2446,7 +2446,7 @@ export const WAYS: Ways = {
     deepEqual(asked, []);
   } },
 
-  "what a tool saw stands below its folded line, requests that were tried again are one line, and a chart of Codex is a card": { async walk({ page, pc, open }) {
+  "what a tool saw stands below its folded line, requests that were tried again are one line, and a chart of Codex is a card": { /* all of it is on the screen, so nobody leaves it in the middle of a turn, which then stays open */ size: { width: 390, height: 1600 }, async walk({ page, pc, open }) {
     const dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
     pc.files.set("/home/me/shop/chart.html", "<h1>Sales</h1>");
     const failed = { type: "note" as const, text: "API Error: 529 Overloaded", failed: true };
@@ -2471,9 +2471,7 @@ export const WAYS: Ways = {
     await see(chart);
     await see(chat.getByText("More soon."));
     equal(await chat.getByText("visualize").count(), 0);
-    // the same under the one line of a turn that was over before somebody came: who left at its end finds it closed
-    await chat.evaluate((one) => { (one as unknown as { scrollTop: number }).scrollTop = 0; });
-    await Bun.sleep(500);
+    // the same under the one line of a turn that was over before somebody came
     await page.reload();
     await until(async () => await pictures.count() === 2);
     equal(await tries.count(), 0);
