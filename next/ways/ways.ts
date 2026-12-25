@@ -2657,7 +2657,7 @@ export const WAYS: Ways = {
     const rows = (): Promise<string> => page.evaluate("(getSelection().toString().match(/Row \\d+/g) ?? []).join()"), marked = "Row 11,Row 12,Row 13,Row 14,Row 15";
     equal(await rows(), marked);
     // whoever goes on to the end by the button follows it, with the words still marked
-    await page.getByRole("button", { name: /To the end|New below/ }).click();
+    await page.getByRole("button", { name: "New below" }).click();
     await say(50);
     deepEqual([await rows(), await page.getByRole("log").evaluate((log) => log.scrollTop) > -1], [marked, true]);
   } },
