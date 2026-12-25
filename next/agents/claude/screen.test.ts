@@ -86,6 +86,18 @@ it("offers no yes without the no, or the row for own words, that a pane of few r
   for (const title of ["  Ask\n  Shall I list the files?", "   Ready to code?"]) expect(question(`${title}\n${gaps}`)).toMatchObject({ cut: true, write: false, options: [{ label: "Yes" }, { label: "No" }] });
 });
 
+it("tells how long it still waits before it denies a request by itself, and no word of that in what it asks", () => {
+  const [wide, later, narrow] = ["", "-later", "-30"].map((name) => question(recorded(`2.1.357-approve-ends${name}.ansi`)));
+  expect(wide).toEqual({
+    text: "Do you want to proceed?", command: 'D=/home/x\nfor f in a b; do\n  rm "$D/$f.jsonl"\ndone', about: expect.stringMatching(/^Bash command\nDelete [^⚠]*use a literal path\)$/),
+    left: 116, many: false, write: false, options: [{ id: "1", label: "Yes", detail: null }, { id: "2", label: "No", detail: null }],
+  });
+  expect(later).toEqual({ ...wide!, left: 112 });
+  expect(narrow).toMatchObject({ command: wide!.command, about: expect.not.stringContaining("⚠"), left: 110 });
+  // where somebody writes something else on that line, nothing of it is hidden
+  expect(question(recorded("2.1.357-approve-ends.ansi").replace(", to avoid", "; and more, to avoid"))!.about).toContain("⚠ Claude Code");
+});
+
 it("tells that it asks where its pane has no room for all of the answers, and reads none of them", () => {
   for (const name of ["24-rows", "14-rows", "wide-14-rows", "moved", "narrow", "one", "headless", "headless-narrow"]) {
     const screen = recorded(`2.1.357-ask-folded-${name}.ansi`);
