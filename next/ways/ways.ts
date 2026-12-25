@@ -1171,6 +1171,27 @@ export const WAYS: Ways = {
     equal(await box(page).inputValue(), "half a thought");
   } },
 
+  // Safari 26 on a Mac tells the page of nothing else of that press; it was seen there, and no browser of a test does so
+  "a press that ends a Korean syllable sends, where the page hears only of its end, and any other press is one and not two": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    await box(page).fill("한글");
+    const send = page.getByRole("button", { name: "Send", exact: true });
+    // what makes a press of it comes a while after the first picture
+    await until(async () => { await box(page).dispatchEvent("compositionend"); await send.dispatchEvent("mouseup"); return pc.typed.length > 0; });
+    deepEqual(pc.typed, ["pay gets 한글"]);
+    await page.evaluate("{ pressed = 0; addEventListener('click', () => { pressed++; }, true); }");
+    // everywhere else the press is heard of before the syllable ends, or that is long over
+    await send.hover();
+    await page.mouse.down();
+    await box(page).dispatchEvent("compositionend");
+    await page.mouse.up();
+    await send.dispatchEvent("mouseup", { button: 2 });
+    await Bun.sleep(600);
+    await send.dispatchEvent("mouseup");
+    equal(await page.evaluate("pressed"), 1);
+  } },
+
   "Enter that ends a Korean syllable sends nothing": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await page.addInitScript(() => { localStorage.setItem("ovis:enter-sends", "true"); });

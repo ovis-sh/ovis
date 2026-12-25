@@ -334,7 +334,7 @@ if (uiFont || chatFont) void first.then(() => import("./pc-fonts.ts")).then(({ f
 void first.then(async () => {
   await withOld().catch(() => {});
   if (!navigator.serviceWorker?.controller) await new Promise((done) => setTimeout(done, 3_000));
-  await import("./count.tsx").catch(() => {});
+  await Promise.all([import("./count.tsx"), import("./lost-press.ts")]).catch(() => {});
   for (const part of [useNote, useListMenu, useUsage, usePaneMenu, useArrange, useBroken, useBoxes, useNotice]) await part.get().catch(part.want);
 });
 // it keeps this page for a time without a connection, but none that broke
