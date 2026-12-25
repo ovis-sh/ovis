@@ -1353,6 +1353,51 @@ export const TERMINAL_WAYS: Ways = {
     ok(/\/pane\/(pay|export)/.test(page.url()), page.url());
   } },
 
+  "an agent that rests is closed at once, and is gone as soon as the PC has done it; one at work is asked about, and so is one whose PC says that something would be lost": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab");
+    const rests = (id: string, more: Partial<Pane>): void => { const { said: _, since: __, failed: ___, background: ____, ...pane } = pc.entities.get(`pane:${id}`) as Pane; pc.put({ ...pane, agent: { id: "claude", name: "Claude Code" }, ...more } as Pane); };
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
+      { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null }, { kind: "tab", id: "retry-tab", name: "Again", shape: { pane: "retry" }, alone: null });
+    rests("export", { status: "idle" });
+    pc.put({ ...pc.entities.get("pc") as Pc, looks: true });
+    rests("pay", { status: "working" });
+    // the PC does it, and tells of it only much later
+    pc.onChange = () => null;
+    await open("/next/pane/pay");
+    const part = (name: string) => page.getByRole("region", { name, exact: true }), right = part("내보내기 버튼"), asked = page.getByRole("alertdialog");
+    await see(right);
+    await right.getByRole("button", { name: "Close pane" }).click();
+    await gone(right);
+    equal(await asked.count(), 0);
+    deepEqual(pc.layouts, [{ do: "close", pane: "export", resting: true }]);
+    await gone(page.locator("[data-tab='pay-tab']").getByText("1/2"));
+    equal(await page.locator(".list a[href*='/pane/export']").count(), 0);
+    await part("결제 중복 막기").getByRole("button", { name: "Close pane" }).click();
+    await see(asked.getByText("Its agent is working."));
+    // it comes to rest while somebody reads: the question stays
+    rests("pay", { status: "idle" });
+    await Bun.sleep(300);
+    await see(asked);
+    await asked.getByRole("button", { name: "Cancel" }).click();
+    await gone(asked);
+    // the PC knows better: something it started goes on. Whoever sees that says it
+    pc.cuts = "goes_on";
+    await part("결제 중복 막기").getByRole("button", { name: "Close pane" }).click();
+    await see(asked.getByText("Something its agent started still runs"));
+    await page.waitForURL("**/next/pane/pay");
+    pc.cuts = null;
+    await asked.getByRole("button", { name: "Close", exact: true }).click();
+    await until(() => pc.layouts.length === 3);
+    deepEqual(pc.layouts.slice(1), [{ do: "close_tab", tab: "pay-tab", resting: true }, { do: "close_tab", tab: "pay-tab" }]);
+    // a PC that does not look itself is not relied on
+    rests("retry", { status: "idle" });
+    pc.put({ ...pc.entities.get("pc") as Pc, looks: undefined }, { kind: "workspace", id: "checkout", name: "checkout-api", panes: ["retry", "export"], tabs: ["retry-tab", "more-tab"] }, { kind: "tab", id: "more-tab", name: "More", shape: { pane: "export" }, alone: null });
+    await open("/next/pane/retry");
+    await page.locator("[data-tab='retry-tab']").getByRole("button", { name: /^Close/ }).click();
+    await see(asked.getByText("Nobody can say what its agent is doing now"));
+    equal(pc.layouts.length, 3);
+  } },
+
   "what is typed while a new tab or a split is made goes into that, and nowhere else": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     let made = 0;

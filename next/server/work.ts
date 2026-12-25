@@ -182,6 +182,14 @@ const MOST = 50;
 /** One spelling for one folder. Windows signs in to whatever PC a path leads to, and what a record says is not to be trusted with that: there no link is followed. */
 const real = async (path: string): Promise<string> => process.platform === "win32" ? resolve(path).toLowerCase() : await realpath(path).catch(() => path);
 
+/** Whether `conversations` finds this one among the earlier ones of its folder, which none that has a pane is told by. */
+export async function isFoundAgain(agent: Agent | undefined, record: string): Promise<boolean> {
+  const records = agent?.start && agent.records, about = records && await records.about(record);
+  if (!about) return false;
+  const folder = process.platform === "win32" ? about.folder : await real(about.folder), all = await records.of({ folder, processes: [], session: null, past: true }), own = await real(record);
+  return (await Promise.all(all.map(real))).includes(own);
+}
+
 /** What was talked about in a folder before, with every agent that can go on with it. */
 export async function conversations(runtime: Runtime, chats: Chats, folder: string): Promise<Conversations> {
   if (runtime.elsewhere) return { conversations: [] };

@@ -1,0 +1,56 @@
+import { expect, it } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Pane } from "../protocol/v1.ts";
+import { Chats } from "./chats.ts";
+import { cutsOf, mayClose } from "./closing.ts";
+import type { Runtime } from "./runtime.ts";
+
+const pane = (id: string, status: Pane["status"], more: Partial<Pane> = {}): Pane => ({ kind: "pane", id, title: "", topic: "", agent: { id: "claude", name: "Claude Code" }, status, ...more } as Pane);
+const listOf = (panes: readonly Pane[], isStale = false) => ({ news: async () => {}, pane: (id: string) => panes.find((one) => one.id === id), panesOf: () => [...panes], isStale });
+const quiet = { closes: async () => ({ goesOn: false, record: undefined, unsaid: true }) };
+/** Why it is not closed without a question; undefined where it is. */
+const why = async (asked: Promise<void>): Promise<string | undefined> => asked.then(() => undefined, (error: Error & { kind?: string }) => cutsOf(error.kind) ?? error.message);
+
+it("looks at every agent in a tab as it is now, and names what weighs most", async () => {
+  const close = (panes: readonly Pane[], stale = false) => why(mayClose({ do: "close_tab", tab: "t", resting: true }, {} as Runtime, listOf(panes, stale), quiet));
+  expect(await close([pane("a", "idle"), pane("b", "done"), pane("c", "working", { agent: null } as Partial<Pane>)])).toBeUndefined();
+  expect(await close([pane("a", "idle"), pane("b", "blocked"), pane("c", "working")])).toBe("works");
+  expect(await close([pane("a", "unknown"), pane("b", "blocked")])).toBe("asks");
+  expect(await close([pane("a", "working", { background: true })])).toBe("goes_on");
+  expect(await close([pane("a", "idle")], true)).toBe("unknown");
+  // somebody was asked
+  expect(await why(mayClose({ do: "close_tab", tab: "t" }, {} as Runtime, listOf([pane("c", "working")]), quiet))).toBeUndefined();
+});
+
+it("does not end what an agent at rest has started, however long ago, nor a conversation that is not found again", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "closing-"))), before = process.env["CLAUDE_CONFIG_DIR"];
+  process.env["CLAUDE_CONFIG_DIR"] = root;
+  try {
+    const shop = join(root, "shop"), place = join(root, "projects", shop.replace(/[^A-Za-z0-9]/g, "-"));
+    for (const folder of [shop, place]) mkdirSync(folder, { recursive: true });
+    const at = (minutes: number): string => new Date(Date.now() - minutes * 60_000).toISOString();
+    const user = (uuid: string, text: string, minutes: number) => ({ type: "user", uuid, cwd: shop, timestamp: at(minutes), message: { content: text } }), says = (uuid: string, text: string, minutes: number) => ({ type: "assistant", uuid, timestamp: at(minutes), message: { content: [{ type: "text", text }] } });
+    const write = (...lines: object[]): void => writeFileSync(join(place, "a.jsonl"), lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
+    const started = [user("1", "Build it", 60), { type: "assistant", uuid: "2", timestamp: at(60), message: { content: [{ type: "tool_use", id: "c1", name: "Bash", input: { command: "make all", run_in_background: true } }] } },
+      { type: "user", uuid: "3", timestamp: at(60), message: { content: [{ type: "tool_result", tool_use_id: "c1", content: "Command running in background with ID: b1." }] }, toolUseResult: { backgroundTaskId: "b1" } }, says("4", "It builds now.", 59)];
+    let terminal = "";
+    const none = (): never => { throw new Error("Only looks"); };
+    const runtime: Runtime = {
+      kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, screen: none,
+      state: async () => ({ agent: "claude", status: "idle", background: false, mark: "1", since: 1 }), history: async () => terminal, running: async () => ({ folder: shop, processes: [], session: null }),
+    };
+    const close = () => why(mayClose({ do: "close", pane: "p", resting: true }, runtime, listOf([pane("p", "idle")]), new Chats(runtime)));
+    write(user("1", "Fix the login", 60), says("2", "The login works again.", 59));
+    terminal = "❯ Fix the login\n\n● The login works again.\n";
+    expect(await close()).toBeUndefined();
+    // it has been building for an hour, and another turn has gone by since
+    write(...started, user("5", "What is a login?", 2), says("6", "A name and a password.", 1));
+    terminal = "❯ Build it\n\n● It builds now.\n\n❯ What is a login?\n\n● A name and a password.\n";
+    expect(await close()).toBe("goes_on");
+    // its record cannot be told
+    terminal = "● Something else entirely, which no record has.\n";
+    expect(await close()).toBe("not_found_again");
+  } finally { rmSync(root, { recursive: true, force: true }); if (before === undefined) delete process.env["CLAUDE_CONFIG_DIR"]; else process.env["CLAUDE_CONFIG_DIR"] = before; }
+});
