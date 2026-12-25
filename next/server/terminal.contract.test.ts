@@ -104,8 +104,10 @@ it.skipIf(!core.here || process.platform !== "linux" || process.getuid?.() === 0
   copyFileSync(Bun.which("sh")!, join(shop, "hides"));
   chmodSync(join(shop, "hides"), 0o111);
   await until(() => runtime.screen(pane), (screen) => screen.trim() !== "");
-  await runtime.type(pane, { command: "cd shop && ./hides -c 'sleep 30; true'" });
-  expect(await until(() => runtime.running(pane), ({ processes }) => processes[0]?.argv[0] === "./hides")).toEqual({ folder: shop, session: null, processes: [{ pid: expect.any(Number), argv: ["./hides", "-c", "sleep 30; true"] }] });
+  const works = "printf '\\033]7501;state=working:app=codex\\007'; sleep 30; true";
+  await runtime.type(pane, { command: `cd shop && ./hides -c "${works}"` });
+  expect(await until(() => runtime.running(pane), ({ processes }) => processes[0]?.argv[0] === "./hides")).toEqual({ folder: shop, session: null, processes: [{ pid: expect.any(Number), argv: ["./hides", "-c", works] }] });
+  expect((await until(() => runtime.read(), ({ panes }) => panes[0]?.status === "working")).panes[0]).toMatchObject({ agent: { id: "codex" }, folder: shop });
 }, 30_000);
 
 it.skipIf(!herdr.here)("herdr 1 has a pane's own size back, however soon who wanted another one leaves", async () => {

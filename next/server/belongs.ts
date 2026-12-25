@@ -19,9 +19,8 @@ const LONG = 12, HEAD = 40;
  * there. `thin`: so little speaks for it that the program itself knows better, where it tells. `said` stands in the line for
  * messages and is no evidence: any conversation may have had the same words. `named`: herdr names the first of
  * them. That is no word against the known one, as Codex names another only once something is said in it, and a fork never.
- * `up`: somebody looks further up in it, where what came later is not to be seen.
  */
-export function belongs(terminal: string, records: readonly (readonly string[])[], known = -1, just = false, said = "", named = false, up = false): { at: number; ahead: boolean; thin: boolean } {
+export function belongs(terminal: string, records: readonly (readonly string[])[], known = -1, just = false, said = "", named = false): { at: number; ahead: boolean; thin: boolean } {
   const rows = terminal.split("\n").map(bare).filter(Boolean), text = rows.join("");
   let length = 0;
   const starts = rows.map((row) => (length += row.length) - row.length);
@@ -46,19 +45,10 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
     const end = line.length > HEAD ? text.lastIndexOf(line.slice(-HEAD)) : -1, at = starts.slice(0, 2).find((row) => row <= end && line.includes(text.slice(row, row + HEAD)));
     return at === undefined ? [-1, 0] : [at, end + HEAD - at];
   };
-  /** Where the stretch of a record begins that has the most of its lines on the screen. */
-  const fullest = (there: readonly boolean[]): number => {
-    let best = 0, most = 0, many = 0;
-    for (const [at, is] of there.entries()) {
-      many += Number(is) - Number(there[at - NEWEST] ?? false);
-      if (many > most) { best = Math.max(0, at - NEWEST + 1); most = many; }
-    }
-    return best;
-  };
   const likely = known < 0 && named ? 0 : known;
   const top = new Map<number, number>(), unsent = said.split("\n").map(bare);
   const found = records.map((lines, index) => {
-    const every = lines.map(bare).filter(Boolean).reverse(), all = up ? every.slice(fullest(every.map((line) => line.length < LONG ? rows.includes(line) : text.includes(line.slice(0, HEAD))))) : every, newest = [...new Set(all)].slice(0, NEWEST).filter((line) => !unsent.includes(line)), stand = newest.map(place), places = new Map<number, number>();
+    const all = lines.map(bare).filter(Boolean).reverse(), newest = [...new Set(all)].slice(0, NEWEST).filter((line) => !unsent.includes(line)), stand = newest.map(place), places = new Map<number, number>();
     // other lines may end like it, so that counts only for the likely one, and only where all that came later is there
     const above = index === likely ? stand.findIndex(([at]) => at < 0) : -1;
     if (above >= 0) stand[above] = rest(newest[above]!);
@@ -74,7 +64,7 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
     // they stand there counts: they leave no room for the others
     const there = new Set([...unsent, ...newest.filter((_, at) => stand[at]![0] >= 0)]), end = index === likely ? all.slice(0, [...all, ""].findIndex((line) => !line || !there.has(line))) : [];
     const more = end.length === 0 ? 0 : newest.reduce((sum, line) => sum + Math.max(1, Math.min(times(end, line), line.length < LONG ? times(rows, line) : text.split(line).length - 1)) - 1, 0);
-    return { all: newest.length, fit, more, places, ends: !up && stand[0] !== undefined && stand[0][0] >= 0, last: newest[0]?.length ?? 0 };
+    return { all: newest.length, fit, more, places, ends: stand[0] !== undefined && stand[0][0] >= 0, last: newest[0]?.length ?? 0 };
   });
   const lowest = [...top.keys()].sort((a, b) => b - a).slice(0, LOWEST), alone = found.filter(({ places }) => places.has(lowest[0]!)).length === 1;
   /** Where the newest lines are the same, as of two agents that gave the same long answer: in how many places they stand with those before them. */
@@ -102,6 +92,22 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
   if (best === known || !just || !agrees || found[best]!.ends) return told(best);
   const shown = [...found[best]!.places.keys()], shared = shown.filter((at) => found[known]!.places.has(at)).length;
   return shared * 2 >= shown.length ? { at: known, ahead: shared < shown.length, thin: true } : told(best);
+}
+
+/**
+ * Whether a terminal shows a part of this record, wherever in it, as while somebody looks further up: a third of the letters
+ * there are its lines. A command alone, or a short word, stands in many records.
+ */
+export function shows(terminal: string, record: readonly string[]): boolean {
+  const text = terminal.split("\n").map(bare).join("");
+  let much = 0;
+  for (const line of new Set(record.map(bare))) {
+    const at = line.length < LONG ? -1 : text.indexOf(line.slice(0, HEAD));
+    let has = at < 0 ? 0 : Math.min(HEAD, line.length);
+    while (at >= 0 && has < line.length && text[at + has] === line[has]) has++;
+    much += has;
+  }
+  return much * 3 >= text.length;
 }
 
 /** Whether `part`, a dialog's own shortened view with its headings and line numbers, is one of `whole`. */

@@ -217,10 +217,9 @@ it("shows each of two agents its own conversation where the last message is long
       list.run("INSERT INTO threads VALUES (?, ?, ?, 'cli', 0, ?)", [idOf(name), path, folder, at]);
     };
     const none = (): never => { throw new Error("Only looks"); }, panes: Record<string, { folder: string; named: string | null; said: string[]; /** So many rows are below the screen. */ up?: number }> = {};
-    let mark = "1";
     const runtime: Runtime = {
       kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, screen: none,
-      state: async () => ({ agent: "codex", status: "idle", background: false, mark, since: 1 }),
+      state: async () => ({ agent: "codex", status: "idle", background: false, mark: "1", since: 1 }),
       // a screen, and nothing of what stood above it
       history: async (pane) => [...panes[pane]!.said.map(rows).join("\n\n").split("\n").slice(-30 - (panes[pane]!.up ?? 0), -panes[pane]!.up! || undefined), panes[pane]!.up ? "        ↓ Back to bottom · esc " : "", "› Ask Codex to do anything", "  gpt-6 · /shop"].join("\n"),
       running: async (pane) => ({ folder: panes[pane]!.folder, processes: [], session: panes[pane]!.named && idOf(panes[pane]!.named!) }),
@@ -258,18 +257,17 @@ it("shows each of two agents its own conversation where the last message is long
     // where the screen shows nothing of any, the terminal, and not the one that is named
     panes["b"]!.said = [long("Nobody wrote this down")];
     expect([await of(chats, "b"), await of(new Chats(runtime), "b")]).toEqual(["none", "none"]);
-    // somebody looks further up in one of them, also where nobody has looked at it before. Beyond what is read of its
-    // record it is the one it was, as long as nothing happened there
-    const steps = (of: string): string[] => Array.from({ length: 3_000 }, (_, at) => `Step ${at} of ${of}: look at it, and then go on`), at = async (up: number, chats = new Chats(runtime)): Promise<string> => { panes["b"]!.up = up; return await of(chats, "b"); };
-    panes["b"] = { folder: "/shop", named: null, said: ["Go through the shop", ...steps("the shop"), "That was all of it."] };
-    write("b", 5, "/shop", ...panes["b"].said);
-    write("e", 6, "/shop", "Go through the blog", ...steps("the blog"), "That was all of it.");
-    for (const up of [0, 10, 40]) expect([up, await at(up)]).toEqual([up, "b"]);
-    const known = new Chats(runtime);
-    expect([await at(0, known), await at(5_000, known), await at(5_000)]).toEqual(["b", "b", "none"]);
-    mark = "2";
-    expect(await at(5_000, known)).toBe("none");
+    // Somebody looks further up in it. It stays the one it was: at once, and later where it shows what its record has.
+    // One that goes on from another has nothing of what came before, and is not taken for that one
+    const steps = Array.from({ length: 3_000 }, (_, at) => `Step ${at} of the shop: look at it, and then go on`), known = new Chats(runtime);
+    const at = async (up: number, seconds = 0): Promise<string> => { panes["b"]!.up = up; setSystemTime(Date.now() + seconds * 1000); return await of(known, "b"); };
+    panes["b"] = { folder: "/shop", named: null, said: [...steps, "Now the other way", ...steps.slice(0, 40).map((step) => `Again: ${step}`)] };
+    write("b", 5, "/shop", ...panes["b"].said.slice(steps.length));
+    write("e", 6, "/shop", ...steps);
+    expect([await at(0), await at(10), await at(10, 60), await at(200), await at(200, 60)]).toEqual(["b", "b", "b", "b", "none"]);
+    expect([await at(10), (await known.find("b")).chat?.sure, await at(200, 60), await at(0)]).toEqual(["b", true, "none", "b"]);
   } finally {
+    setSystemTime();
     list.close();
     if (before === undefined) delete process.env["CODEX_HOME"]; else process.env["CODEX_HOME"] = before;
     rmSync(home, { recursive: true, force: true });

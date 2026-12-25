@@ -141,9 +141,14 @@ posix("finds the conversations of a second Codex, also in a full folder and in o
   expect([all.length, all[0], all.at(-1)]).toEqual([40, newer.at(-1), rollout]);
   // and first the one that today's Ovis notes beside the socket through which it started it. That is the word of the program
   put(join(root, "ovis-codex-ig2h9A/selection.json"), JSON.stringify({ threadId: id, selection: "1", fresh: true }));
-  const started = ["codex", "--remote", `unix://${join(root, "ovis-codex-ig2h9A/view.sock")}`], own = (argv: string[]) => codex.own!({ folder: "/", session: null, processes: [{ ...second, argv }] }, all);
+  const started = ["codex", "--remote", `unix://${join(root, "ovis-codex-ig2h9A/view.sock")}`], own = (argv: string[], terminal = "", paths = all) => codex.own!({ folder: "/", session: null, processes: [{ ...second, argv }] }, paths, terminal);
   expect([(await of(["codex"])).includes(rollout), (await of(started))[0]]).toEqual([false, rollout]);
   expect([await own(started), await own(["codex", "--remote", "unix:///run/other.sock"]), await own(["codex"])]).toEqual([rollout, undefined, undefined]);
+  // the row over a side chat, which is noted nowhere: one that fills the terminal, and one beside the conversation
+  expect([await own(started, "\n what is t… ×                            +  ›\n"), await own(started, "› Go on      │ Side chat  ×                     +  ›\n")]).toEqual([undefined, rollout]);
+  // what goes on after somebody went back in it has a file of its own
+  const back = rollout.replace(".jsonl", `_${crypto.randomUUID()}.jsonl`);
+  expect(await own(started, "", [back])).toBe(back);
   // both list it: it went on where it was said last
   const old = put(join(root, ".codex/sessions/2026/12/25/old.jsonl"));
   list(join(root, ".codex"), ["old", old, 1]);

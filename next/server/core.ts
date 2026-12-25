@@ -20,7 +20,7 @@ const Terminal = z.object({
   address: z.string(), state: z.string(), cwd: z.string(), name: text, title: text, parent: text, die_with_parent: z.optional(z.boolean()),
   turn: z.nullish(z.number()), labels: z._default(z.record(z.string(), z.string()), {}),
   status: z.nullish(Report), records: z._default(z.record(z.string(), Report), {}), status_ms: z.nullish(z.number()),
-  foreground: z.nullish(z.object({ name: text, cwd: text, pid: z.nullish(z.number()) })),
+  pid: z.nullish(z.number()), foreground: z.nullish(z.object({ name: text, cwd: text, pid: z.nullish(z.number()) })),
 });
 type Terminal = z.infer<typeof Terminal>;
 const Terminals = z.object({ terminals: z.array(Terminal) });
@@ -171,7 +171,8 @@ const Single = z.extend(Terminal, {
 async function hiddenIn(shell: number | null | undefined): Promise<{ folder?: string; front?: Running["processes"][number] }> {
   if (!shell || process.platform !== "linux") return {};
   const pid = await readFile(`/proc/${shell}/stat`, "utf8").then((line) => Number(line.slice(line.lastIndexOf(")")).split(" ")[6]), () => 0);
-  if (!await readlink(`/proc/${pid}/exe`).then(() => false, ({ code }) => code === "EACCES")) return {};
+  // so does the program of another user, whose terminal it then is
+  if (!await readlink(`/proc/${pid}/exe`).then(() => false, ({ code }) => code === "EACCES") || !(await readFile(`/proc/${pid}/status`, "utf8").catch(() => "")).includes(`\nUid:\t${process.getuid?.()}\t`)) return {};
   const [argv, folder] = await Promise.all([readFile(`/proc/${pid}/cmdline`, "utf8").catch(() => ""), readlink(`/proc/${shell}/cwd`).catch(() => "")]);
   return { folder, front: { pid, argv: argv.split("\0").slice(0, -1) } };
 }
@@ -199,7 +200,8 @@ export function core(socket: string, env: () => Promise<Record<string, string>> 
   const look = async (): Promise<Seen> => {
     // the documents before the terminals: so none is missing that whoever wrote them had
     const [app, own] = await Promise.all(["herdr-app", "ovis-layout"].map(async (name) => Document.parse(await ask("doc.get", { name }))));
-    const { terminals } = Terminals.parse(await ask("terminal.list"));
+    const terminals = await Promise.all(Terminals.parse(await ask("terminal.list")).terminals.map(async (one) =>
+      one.status && !one.foreground && !machine ? { ...one, foreground: { cwd: (await hiddenIn(one.pid)).folder } } : one));
     first = new Map(terminals.map(({ address, turn }) => [address, first.get(address) ?? turn ?? 0]));
     const shown = new Set(terminals.filter(isShown).map(({ address }) => address)), layout = appLayout(app!.value, (terminal) => shown.has(terminal));
     return { ...arrange(terminals, layout, ownLayout(own!.value), first, places), terminals, byApp: layout !== null, document: own! };
