@@ -29,7 +29,7 @@ type Work = Extract<Row, { kind: "work" }>;
 type Tool = Extract<Entry, { type: "tool" }>;
 
 /** What the agent does now, for the row that says so: since when it works, or that it waits for an answer. */
-export type Live = { status: "working" | "blocked" | "cut"; since: number | undefined; /** Why nobody can say how it goes on. */ says?: string } | null;
+export type Live = { status: "working" | "blocked" | "cut"; since: number | undefined; /** Why nobody can say how it goes on; or while it works, what it does that is no step of its own. */ says?: string | undefined } | null;
 
 const LINE = "flex min-h-8.5 w-full items-center gap-2 rounded-md px-1 text-left text-sm text-dim touch:min-h-11";
 
@@ -182,11 +182,11 @@ const Billowing = () => (
 /** In the place of its sign while a tool runs, which may be for minutes: a turn in eight steps. */
 const Turning = () => <i className="flex-none animate-[spin_1.6s_steps(8)_infinite] text-working" aria-hidden><LoaderCircle size={13} /></i>;
 
-/** The one line that says that the agent works, and at what. */
-export function Working({ since, tool, counts }: { since: number | undefined; tool?: Tool | undefined; counts?: string }) {
-  const step = tool && told(tool, true);
+/** The one line that says that the agent works, and at what: at its `tool`, or at what it `says`. */
+export function Working({ since, says, tool, counts }: { since: number | undefined; says: string | undefined; tool?: Tool | undefined; counts?: string }) {
+  const step = tool && !says && told(tool, true);
   return <>
-    <Billowing /><b className="shines flex-none font-medium text-text">{t.workingNow}</b>
+    <Billowing /><b className="shines flex-none font-medium text-text">{says ?? t.workingNow}</b>
     {step && <span className="flex min-w-0 items-center gap-1.5 text-xs text-text">· {tool.ok === null ? <Turning /> : <step.icon size={13} className={`flex-none ${step.tint}`} />}<Given words={step.words} tool={tool} /></span>}
     {since !== undefined && <Elapsed since={since} />}
     {counts && <span className="truncate max-wide:hidden">· {counts}</span>}
@@ -234,7 +234,7 @@ function WorkRow({ work, live, reader, within }: { work: Work; live: Live; reade
   const shared = useMemo(() => open || within ? sharedEnds(tools.flatMap(pathsOf), true) : "", [open, within, work.entries]), what = tools.length > 0 ? counted(tools) : [t.thought];
   const took = live ? "" : [work.took !== null && work.took >= 500 && spent(work.took), work.turn !== undefined && t.inAll(spent(work.turn), work.took === null)].filter(Boolean).join(" ");
   const state = live && (live.says ?? t.needsYou), ends = [failed > 0 && (lone ? t.failedTool : t.failedOnes(failed)), took].filter(Boolean), apart = (live?.status === "working" || step) && ends.length > 0 && <span className="flex-none">{ends.map((end) => `· ${end}`).join(" ")}</span>;
-  const line = live?.status === "working" ? <Working since={live.since} tool={tools.findLast(({ ok }) => ok === null) ?? tools.at(-1)} counts={tools.length > 1 ? what.join(" · ") : ""} />
+  const line = live?.status === "working" ? <Working since={live.since} says={live.says} tool={tools.findLast(({ ok }) => ok === null) ?? tools.at(-1)} counts={tools.length > 1 ? what.join(" · ") : ""} />
     : <>{live && !live.says && <i className="size-1.75 flex-none rounded-full bg-blocked" />}
       {step ? <span className="flex min-w-0 items-center gap-1.5">{state && <span className="flex-none">{state} ·</span>}<step.icon size={13} className="flex-none" /><Given words={step.words} tool={lone!} /></span>
         : <span className="min-w-0">{[state, ...what, ...ends].filter(Boolean).join(" · ")}</span>}</>;

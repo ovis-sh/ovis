@@ -2,6 +2,7 @@ import { expect, it } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import type { Choice } from "../agent.ts";
 import { UNREADABLE } from "../screen.ts";
+import { claude } from "./agent.ts";
 import { input, press, question, readsNow, staysPut, suggestion } from "./screen.ts";
 
 const FOLDER = new URL("recordings/", import.meta.url);
@@ -200,6 +201,12 @@ it("takes an answered dialog, or one that is only quoted, for none", () => {
   for (const gap of ["\n", "\n\n"]) expect(question(`${screen}${gap}● Done. The tests pass.\n`)).toBeNull();
   const box = `${"─".repeat(119)}\n❯ \n${"─".repeat(119)}\n  ? for shortcuts\n`;
   expect(question(`${screen}\n\n${box}`)).toBeNull();
+});
+
+it("knows that Claude makes its conversation shorter by its own line, and not by what an answer says of that", () => {
+  // Claude Code 2.1.357 at `/compact`
+  const at = (line: string): string => `❯ /compact\n\n${line}\n  ⎿  Tip: ← to see all your sessions, on an empty prompt\n\n${"─".repeat(119)}\n❯ \n${"─".repeat(119)}\n  ⏵⏵ bypass permissions on · 1 shell · esc to interrupt · ↓ to manage\n`;
+  expect(["\x1b[38;2;215;119;87m✶ Compacting conversation…\x1b[39m (4s · ↓ 3 tokens)", "· Compacting conversation… (6s · ↓ 3 tokens)", "✻ Working… (4s · ↓ 3 tokens)", "✻ Worked for 0s · done 4:00 PM", "● ✻ Compacting conversation… stands there", "  ✻ Compacting conversation… (4s)"].map((line) => claude.compacts!(at(line)))).toEqual([true, true, false, false, false, false]);
 });
 
 it("tells Claude's own words from typed ones by their colour and by the cursor", () => {

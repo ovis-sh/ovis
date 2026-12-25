@@ -21,6 +21,8 @@ export interface OpenTunnel {
   addresses(): string[];
   /** Lets the device `id` in with `key` too. Null where it is none. */
   bind(key: string, id: string): Brought | null;
+  /** Whether the device `id` has a key that opens this PC now. */
+  knows(id: string): boolean;
   stop(): Promise<unknown>;
 }
 
@@ -112,6 +114,7 @@ export function openTunnel(stateDir: string, devices: DeviceStore, context: Omit
       if (became === "bound") look();
       return became;
     },
+    knows: (id) => tunnel.knows(id),
     stop() {
       unheard();
       for (const end of [...watched.values()]) end();

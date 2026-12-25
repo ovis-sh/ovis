@@ -29,6 +29,8 @@ export interface ChatView {
   /** What the agent writes now, as the entry it will be; `unsure`: its PC does not know it any more, and this is the last it told. */
   writing?: Extract<Entry, { type: "text" }> | undefined;
   unsure?: boolean | undefined;
+  /** It makes its conversation shorter now. */
+  compacts?: boolean | undefined;
   /** What it works on, where it is that of a helper. */
   task?: Task | undefined;
 }
@@ -72,6 +74,7 @@ export class ChatReader {
   #said: Words | undefined;
   #placed: Words | undefined;
   #unsure = false;
+  #compacts: boolean | undefined;
   #parts = 0;
   /** By its id, the name under which an entry was seen while it was written: on the screen it stays the same one. */
   readonly names = new Map<string, string>();
@@ -127,11 +130,15 @@ export class ChatReader {
     // it has only begun to look, as after a while in which nobody saw this page: what stands here may still be written
     this.#unsure = words.conversation === null;
     if (!this.#unsure) this.#said = words;
+    this.#compacts = words.compacts;
     if (!view) return;
     if (this.#unsure) return this.#show(view);
     // the record has come further than this view: what was written may be in it, and gives its place to that and not to nothing
     const behind = words.text ? words.conversation === view.conversation && !has(view, words) : view.writing !== undefined;
-    if (!behind) this.#show(view); else if (!words.text || words.after !== asked) void this.read();
+    if (!behind) return this.#show(view);
+    // that it makes the conversation shorter waits for no record
+    if (words.compacts !== view.compacts) { this.#view = { ...view, compacts: words.compacts }; this.#tell(); }
+    if (!words.text || words.after !== asked) void this.read();
   };
 
   /** The agent rests: words of which nothing is known any more are none that it goes on with. */
@@ -249,8 +256,8 @@ export class ChatReader {
     const same = this.#view?.conversation === view.conversation;
     // the ids of another one may be the same
     if (!same) this.names.clear();
-    const writing = this.#writing(view, same ? this.#view?.writing : undefined), unsure = this.#unsure;
-    this.#view = writing === view.writing && unsure === view.unsure ? view : { ...view, writing, unsure };
+    const writing = this.#writing(view, same ? this.#view?.writing : undefined), unsure = this.#unsure, compacts = this.#compacts;
+    this.#view = writing === view.writing && unsure === view.unsure && compacts === view.compacts ? view : { ...view, writing, unsure, compacts };
     this.#tell();
   }
 
@@ -266,7 +273,7 @@ export class ChatReader {
   /** Nothing waits for it. While the store is late the next reading is early enough. */
   async #keep(): Promise<void> {
     if (this.helper !== undefined || isLate()) return;
-    const { entries, writing: _, unsure: __, apart: ___, ...rest } = this.#view!;
+    const { entries, writing: _, unsure: __, apart: ___, compacts: ____, ...rest } = this.#view!;
     // cut short, what stands before the kept ones is not known: without `after` the next visit reads the newest page
     const whole = entries.length <= KEPT_ENTRIES;
     await keep(this.#key, { at: Date.now(), form: FORM, view: { ...rest, entries: entries.slice(-KEPT_ENTRIES), ...whole ? {} : { before: null, after: null } } });

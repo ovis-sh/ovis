@@ -1869,12 +1869,14 @@ describe("answer buttons on a question's alert (#2916)", () => {
     "─".repeat(40), ...(shown.title === shown.question ? [] : [` ${shown.title}`]), ...(shown.body ?? "").split("\n").filter(Boolean).map((line) => `   ${line}`),
     ...between, ` ${shown.question}`, ...shown.options.map((option, index) => ` ${index === 0 ? "❯" : " "} ${index + 1}. ${option.label}`), "", " Esc to cancel",
   ].join("\n");
-  const alertFor = async (shown: InteractivePrompt | null, options: Partial<Parameters<typeof createPushService>[0]> = {}) => {
+  const alertFor = async (shown: InteractivePrompt | null, options: Partial<Parameters<typeof createPushService>[0]> = {}, device?: string, address = fake.subscription) => {
     fake.received.length = 0;
-    const push = subscribed({ lookupPrompt: async () => shown && onScreen(shown), ...options });
+    const push = subscribed({ lookupPrompt: async () => shown && onScreen(shown), ...options }, address);
+    if (device !== undefined) push.subscribe(address, undefined, device);
     push.seed([pane("w1:p1", "working", "omp")]);
     await push.onStatus("w1:p1", "blocked");
     expect(fake.received).toHaveLength(1);
+    push.unsubscribe(address.endpoint);
     const { prompt_id, actions } = fake.received[0]!.payload;
     return { prompt_id, actions };
   };
@@ -1885,12 +1887,27 @@ describe("answer buttons on a question's alert (#2916)", () => {
       .toEqual({ prompt_id: "prompt-1", actions: [{ option_index: 0, label: "Yes" }, { option_index: 1, label: "No" }] });
   });
 
-  it("says what the buttons answer: the prompt's title, question and the first lines it shows", async () => {
+  it("offers of three options the plain yes and no, only to a phone that answers by itself, and no button where one of them is not plain", async () => {
+    const three = (yes: string, no: string) => prompt({ title: "Bash command", question: "Do you want to proceed?", body: "echo one", options: [yes, "Yes, and don't ask again for this command", no].map((label) => ({ label, description: null })) });
+    const none = { prompt_id: undefined, actions: undefined }, plain = three("Yes", "No, and tell Claude what to do differently (esc)");
+    const phone = { answersAlone: (id: string) => id === "phone" }, app = relaySubscription();
+    expect(await alertFor(plain, phone, "phone", app)).toEqual({ prompt_id: "prompt-1", actions: [{ option_index: 0, label: "Yes" }, { option_index: 2, label: "No" }] });
+    expect(await alertFor(three("Yes, and allow all edits", "No"), phone, "phone", app)).toEqual(none);
+    expect(await alertFor(plain, phone, "another", app)).toEqual(none);
+    // and a browser that is signed in as that phone has not what answers
+    expect(await alertFor(plain, phone, "phone")).toEqual(none);
+    // what is allowed comes first, as some alerts have but one line
+    await alertFor(plain, phone, "phone", app);
+    expect(fake.received[0]!.payload.body).toBe("echo one\nBash command\nDo you want to proceed?");
+    expect(await alertFor(plain, { ...phone, canAnswer: () => false }, "phone", app)).toEqual(none);
+  });
+
+  it("says what the buttons answer: all that the prompt shows, then its title and question", async () => {
     fake.received.length = 0;
     const push = subscribed({ lookupPrompt: async () => onScreen(prompt({ title: "Bash command", question: "Do you want to proceed?", body: "rm -rf build\nDelete the build directory" })) });
     push.seed([pane("w1:p1", "working", "claude")]);
     await push.onStatus("w1:p1", "blocked");
-    expect(fake.received[0]!.payload.body).toBe("Bash command\nDo you want to proceed?\nrm -rf build\nDelete the build directory");
+    expect(fake.received[0]!.payload.body).toBe("rm -rf build\nDelete the build directory\nBash command\nDo you want to proceed?");
   });
 
   it("keeps every line of what is approved, a repeated one too", async () => {
@@ -1898,7 +1915,7 @@ describe("answer buttons on a question's alert (#2916)", () => {
     const push = subscribed({ lookupPrompt: async () => onScreen(prompt({ title: "Bash command", question: "Do you want to proceed?", body: "cd ..\ncd ..\nrm -rf project" })) });
     push.seed([pane("w1:p1", "working", "claude")]);
     await push.onStatus("w1:p1", "blocked");
-    expect(fake.received[0]!.payload.body).toBe("Bash command\nDo you want to proceed?\ncd ..\ncd ..\nrm -rf project");
+    expect(fake.received[0]!.payload.body).toBe("cd ..\ncd ..\nrm -rf project\nBash command\nDo you want to proceed?");
   });
 
   it("drops an alert whose pane moved on while its prompt was read, so it never replaces the newer one", async () => {
@@ -2040,6 +2057,7 @@ describe("answer buttons on a question's alert (#2916)", () => {
       prompt({ multi_select: true }),
       prompt({ custom_option_index: 1 }),
       prompt({ kind: "plan" }),
+      prompt({ body: "echo one \u202e eno" }),
       // what it allows does not fit the alert whole: the part cut off could be the one that matters
       prompt({ body: `npm run build && ${"x".repeat(300)}; rm -rf production` }),
       prompt({ body: "one\ntwo\nthree\nfour\nrm -rf production" }),
