@@ -1728,6 +1728,14 @@ export const WAYS: Ways = {
       await box(page).fill(typed);
       await until(async () => JSON.stringify(await names()) === JSON.stringify(found));
     }
+    // none of mere guesses looks chosen, for Enter sends what was typed; the first arrow leads to the first
+    await box(page).fill("/cpt");
+    await until(async () => await rows.count() === 1);
+    equal(await page.getByRole("option", { selected: true }).count(), 0);
+    await page.keyboard.press("ArrowDown");
+    await see(page.getByRole("option", { selected: true, name: "/compact" }));
+    await page.keyboard.press("Enter");
+    match(await box(page).inputValue(), /^\/compact/);
     // in the middle of a sentence nothing is guessed
     await box(page).fill("see /cmpt");
     await Bun.sleep(200);
@@ -7604,9 +7612,10 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await Bun.sleep(600);
     await away.tap();
     await gone(line.getByText("Ovis relay"));
-    pc.notices = { devices: [], relay: { why: "sign_in", from: Date.parse("2027-01-05T12:00:00Z") } };
+    const soon = new Date(Date.now() + 12 * 86_400_000);
+    pc.notices = { devices: [], relay: { why: "sign_in", from: soon.getTime() } };
     await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); });
-    await see(line.getByText("From January 5 on the Ovis relay needs an Ovis account."));
+    await see(line.getByText(`From ${await page.evaluate((at) => new Date(at).toLocaleDateString("en", { month: "long", day: "numeric" }), soon.getTime())} on the Ovis relay needs an Ovis account.`));
     // a day that went by is told as such
     pc.notices = { devices: [], relay: { why: "sign_in", from: Date.parse("2026-01-05T12:00:00Z") } };
     await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); });
