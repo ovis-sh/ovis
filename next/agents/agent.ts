@@ -181,7 +181,7 @@ export type Screen = string;
  * answer yet, and holds that part; where none does, the question is for the terminal.
  */
 export type Asked = Omit<Question, "kind" | "id" | "pane" | "asked" | "screen"> & { cut?: true };
-export type Choice = Pick<Answer, "options" | "text">;
+export type Choice = Pick<Answer, "options" | "text" | "over">;
 
 /**
  * One key by its name (`enter`, `down`, `space`, `s`), or text to paste. `at` is how the dialog stands before it, so that

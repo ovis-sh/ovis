@@ -34,7 +34,7 @@ function leave(key: string, place: Place): void { places.delete(key); places.set
  * to be made up for: the first row on the screen is remembered, and put back where it was. `settle` does so at once, for
  * whoever is about to change the rows.
  */
-export function useReading(scroller: RefObject<HTMLElement | null>, content: RefObject<HTMLElement | null>, key: string | null): { atEnd: boolean; onScroll: () => void; toEnd: () => void; settle: () => boolean; /** What was pressed may open, and stays in sight then. */ onPress: (target: Element) => void; /** Brings a row to the reader; false where it is not here. */ toRow: (id: string) => boolean; /** Asked once the PC has told what is new: whether older rows are to be read, where there are `more`, for the place that was left. */ seeks: (more: boolean) => boolean; under: RefObject<boolean>; /** What is held: with something, what comes now is not read yet, also near the end. */ held: RefObject<object | null> } {
+export function useReading(scroller: RefObject<HTMLElement | null>, content: RefObject<HTMLElement | null>, key: string | null): { atEnd: boolean; onScroll: () => void; toEnd: () => void; settle: () => boolean; /** What was pressed may open, and stays in sight then. */ onPress: (target: Element) => void; /** Brings a row to the reader; false where it is not here. */ toRow: (id: string) => boolean; /** Asked once the PC has told what is new: whether older rows are to be read, where there are `more`, for the place that was left. */ seeks: (more: boolean) => boolean; /** Somebody is on the way back to where they left it: all that is here is drawn at once, or their row is not there. */ returns: boolean; under: RefObject<boolean>; /** What is held: with something, what comes now is not read yet, also near the end. */ held: RefObject<object | null> } {
   const [now, setNow] = useState({ key, end: true });
   /** Where it was left holds from the first moment on. */
   const atEnd = now.key === key ? now.end : key === null || !places.has(key);
@@ -224,7 +224,8 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     if (left.current) left.current.since ??= Date.now();
     return !isBack(!more) && left.current !== null;
   }, [isBack]);
-  return { atEnd, onScroll, toEnd, settle, onPress, toRow, seeks, under, held };
+  const returns = key !== null && (left.current !== null || (now.key !== key && places.has(key)));
+  return { atEnd, onScroll, toEnd, settle, onPress, toRow, seeks, returns, under, held };
 }
 
 const isWritten = (row: Element): boolean => row.getAttribute("aria-busy") === "true";
@@ -238,8 +239,8 @@ const footOf = (box: Element): number => box.getBoundingClientRect().bottom - of
 /** How far back the box can be scrolled now. */
 const lastOf = (box: HTMLElement): number => box.clientHeight - box.scrollHeight;
 
-/** Where something is left out. */
-const gapIn = (rows: Element): Element | null => rows.querySelector(":scope > [data-gap]");
+/** Where something is left out. Each scroll asks for it, and a selector goes through all that stands in the rows. */
+const gapIn = (rows: Element): Element | undefined => Array.from(rows.children).find((row) => row.hasAttribute("data-gap"));
 
 /** The first of `rows` that reaches below `top`: they stand in order, so half of them is ruled out at each look. */
 function firstBelow(rows: HTMLCollection, top: number): Element | undefined {

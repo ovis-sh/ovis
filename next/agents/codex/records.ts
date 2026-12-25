@@ -4,7 +4,7 @@ import { basename, join } from "node:path";
 import type { Records, Running } from "../agent.ts";
 import { type Home, homesFor } from "../homes.ts";
 import { modelOf } from "./models.ts";
-import { type Json, jsonlRecords, patched, pictureOf, picturesOf, planOf, titled, type Told, unescaped } from "../jsonl.ts";
+import { type Json, jsonlRecords, newestOf, patched, pictureOf, picturesOf, planOf, titled, type Told, unescaped } from "../jsonl.ts";
 
 /** Codex's own list of its conversations in this home; null where there is none yet. */
 function threads(home: string): Database | null {
@@ -44,9 +44,10 @@ export async function homeOf(processes: Running["processes"], record?: string): 
   return homes[last.indexOf(Math.max(...last))]!;
 }
 
+const homeAt = (record: string): string => /^(.*)[\\/](?:archived_)?sessions[\\/]/s.exec(record)?.[1] ?? "";
 const about: Records["about"] = (record) => {
   // an older Codex has no names
-  const row = listed(/^(.*)[\\/](?:archived_)?sessions[\\/]/s.exec(record)?.[1] ?? "", record), title: string | undefined = row?.["name"] || row?.["title"] || row?.["first_user_message"];
+  const row = listed(homeAt(record), record), title: string | undefined = row?.["name"] || row?.["title"] || row?.["first_user_message"];
   return Promise.resolve(row && title ? { resume: row["id"], folder: row["cwd"].replace(/^\\\\\?\\(?=[a-z]:\\)/i, ""), title: titled(title), at: row["updated_at"] * 1000 } : null);
 };
 
@@ -92,6 +93,17 @@ const review = (at: number | null, { type, instructions }: Json, about: unknown)
 const ASIDE = "request_user_input_async";
 const editedBy = (changes: Record<string, Json>): Told[] => [{ type: "edited", edits: Object.entries(changes).flatMap(([path, { type, move_path, unified_diff: patch, content: all }]) => patched(type, path, move_path, { patch, all })) }];
 
+/** What it says of a helper, that goes by its path among them. A mere word to it is told like more work for it. */
+const helping = (at: number | null, { kind, agent_path: path, id: call }: Json): Told[] =>
+  kind === "started" || kind === "interacted" ? [{ type: "began", at, tasks: [{ id: path, title: basename(path) }], ...kind === "interacted" && { by: { call, name: "followup_task" } } }]
+    : kind === "completed" || kind === "interrupted" ? [{ type: "ended", background: path, at, how: kind === "completed" ? "done" : "cancelled" }] : [];
+/** With some models a helper has no path, and goes by the id of its conversation. How it ends its own record says. */
+function helpingBy(at: number | null, { tool, prompt, receiver_agents: agents, agents_states: states }: Json): Told[] {
+  if (tool !== "spawn_agent" && tool !== "send_input") return [];
+  const title = String(prompt ?? "").trim().split("\n")[0], those = (agents as Json[]).filter(({ thread_id: id }) => states[id] !== "not_found");
+  return [{ type: "began", at, tasks: those.map(({ thread_id: id, agent_nickname: name }) => ({ id, title: title || name || id })) }];
+}
+
 const planning = (mode: unknown): Told[] => typeof mode === "string" ? [{ type: "runs", runs: { plans: mode === "plan" } }] : [];
 const turnIs = (over: boolean): Told => ({ type: "runs", runs: { over } });
 
@@ -127,11 +139,14 @@ function tell(line: Json): Told[] {
     case "item_completed": {
       const item: Json = payload["item"] ?? {};
       if (item["type"] === "EnteredReviewMode") return review(at, item["target"] ?? {}, item["user_facing_hint"]);
+      if (item["type"] === "SubAgentActivity") return helping(at, item);
+      if (item["type"] === "CollabAgentToolCall") return helpingBy(at, item);
       if (item["type"] === "FileChange" && item["status"] === "completed") return editedBy(item["changes"]);
       // what it says while its turn goes on. What it asks then is told with the call
       return item["delivery"] === "async" && !item["questions"] ? text("text", textOf(item["content"]), true) : [];
     }
     // the same in a conversation that an older Codex began
+    case "sub_agent_activity": return helping(at, { ...payload, id: payload["event_id"] });
     case "entered_review_mode": return review(at, payload["target"] ?? {}, payload["user_facing_hint"]);
     case "patch_apply_end": return payload["success"] ? editedBy(payload["changes"]) : [];
     case "image_generation_call": { const drawn = pictureOf(payload["result"]); return drawn.pictures ? [{ type: "text", at, text: "", update: true, ...drawn }] : []; }
@@ -207,4 +222,79 @@ const textOf = (content: unknown): string => typeof content === "string" ? conte
 /** Codex keeps no sign of a failure but the words its runner puts first. */
 const failed = (answer: string): boolean => /^(?:Script failed\b|(?:Process exited with code|Exit code:) [1-9]|apply_patch verification failed)/m.test(answer.slice(0, 2000)) && !/^Script completed\b/m.test(answer.slice(0, 2000));
 
-export const records: Records = { ...jsonlRecords({ of: newest, tell }), about, anywhere: true };
+const kept = jsonlRecords({
+  of: newest, tell,
+  // a helper may be given what was said before it
+  copied: (first, line) => line["ordinal"] < first["payload"]?.subagent_history_start_ordinal,
+});
+
+/** So many conversations are kept in mind at most, each to be asked for anew. */
+const KEPT = 200;
+/** By a conversation, as long as it was then, where the records of its helpers lie: by the path and by the id of each. */
+const helpers = new Map<string, { mark: string; at: Map<string, string> }>();
+/** By Codex's own list, whom this conversation has started: the last one of a name has it. */
+function startedBy(record: string): Map<string, string> {
+  const at = new Map<string, string>();
+  try {
+    const home = homeAt(record), own = listed(home, record)?.["id"] ?? "";
+    using list = threads(home);
+    const all = list?.query<{ id: string; name: string | null; path: string }, [string]>(`SELECT id, agent_path AS name, rollout_path AS path FROM thread_spawn_edges JOIN threads ON id = child_thread_id
+      WHERE parent_thread_id = ? ORDER BY created_at`).all(own) ?? [];
+    for (const { id, name, path } of all) for (const key of [id, name]) if (key) at.set(key, path);
+  } catch { /* an older Codex's */ }
+  return at;
+}
+async function helperOf(record: string, task: string): Promise<string | null> {
+  const mark = await kept.mark(record).catch(() => ""), known = helpers.get(record);
+  let path = known?.mark === mark ? known.at.get(task) : undefined;
+  if (!path) {
+    if (helpers.size > KEPT) helpers.clear();
+    const at = startedBy(record);
+    helpers.set(record, { mark, at });
+    path = at.get(task);
+  }
+  // an old one is compressed
+  return path?.endsWith(".jsonl") && existsSync(path) ? path : null;
+}
+
+/** How a helper stands by its own record, as far as that was read: when its last turn began, where that was seen, and ended, and when it wrote last. */
+interface Stands { mark: string; end: number; at: number; began?: number | undefined; ended?: "done" | "failed" | "cancelled" | undefined }
+const stood = new Map<string, Stands>();
+const TURN = /^(?:task_started|task_complete|turn_aborted)$/, isTurn = ({ type, payload }: Json): boolean => type === "event_msg" && TURN.test(payload?.type);
+async function standsOf(helper: string): Promise<Stands | undefined> {
+  const mark = await kept.mark(helper), known = stood.get(helper);
+  if (known?.mark === mark) return known;
+  const lines = await newestOf(helper, known?.end, isTurn), stands: Stands = { at: 0, end: 0, ...known, mark };
+  for (const { end, value } of lines) {
+    stands.end = end;
+    const at = Date.parse(value["timestamp"]);
+    // what it writes after the end of its turn is no more work
+    if (at && (!stands.ended || isTurn(value))) stands.at = at;
+    if (!isTurn(value)) continue;
+    const { type, error }: Json = value["payload"];
+    if (type === "task_started") [stands.began, stands.ended] = [at, undefined]; else stands.ended = type === "turn_aborted" ? "cancelled" : error ? "failed" : "done";
+  }
+  if (!stands.at) return undefined;
+  if (stood.size > KEPT) stood.clear();
+  stood.set(helper, stands);
+  return stands;
+}
+
+export const records: Records = {
+  ...kept, about, anywhere: true, helper: helperOf,
+  /**
+   * The conversation names its helpers, and the own record of each says how it stands: of one that fails, or that somebody
+   * stops or writes to in its own terminal, nothing is told here. And all terminals share one program, which goes on after theirs.
+   */
+  async work(record, far = false) {
+    const work = await kept.work(record, far);
+    if (far) await Promise.all(work.tasks().map(async ({ id, title }) => {
+      const helper = await helperOf(record, id), own = helper ? await standsOf(helper).catch(() => undefined) : undefined, task = work.tasks().find((task) => task.id === id);
+      // what it did before is none of what is told of it here
+      if (!own || !task || (task.ended === null ? own.at < (task.began ?? 0) : own.at <= task.ended)) return;
+      if (task.state !== "runs") work.take({ type: "began", at: own.began ?? task.began, tasks: [{ id, title }] });
+      if (own.ended) work.take({ type: "ended", background: id, at: own.at, how: own.ended }); else work.lives(id, own.at);
+    }));
+    return work;
+  },
+};
