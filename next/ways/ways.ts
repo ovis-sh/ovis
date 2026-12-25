@@ -7944,6 +7944,35 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await fold.getAttribute("aria-expanded"), "true");
     await see(page.getByText("src/f50.ts"));
   } },
+  "a chat somebody went up in and back to the end of is kept with its newest words again": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => ({ type: "text" as const, text: `Turn ${i}. ${"Details for reading. ".repeat(5)}` }))));
+    const log = page.getByRole("log"), mark = log.getByText(/^Turn 20\./);
+    const kept = async (is: (entries: { id: string }[]) => boolean): Promise<void> => {
+      await page.evaluate(() => { window.dispatchEvent(new Event("pagehide")); });
+      await until(async () => is(await page.evaluate(() => new Promise<{ id: string }[]>((done) => {
+        indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+          const db = (target as IDBOpenDBRequest).result, got = db.transaction("kept").objectStore("kept").get("chat:|pay");
+          got.onsuccess = () => { db.close(); done(got.result?.view?.entries ?? []); };
+        };
+      }))));
+    };
+    await open();
+    await see(log.getByText(/^Turn 119\./));
+    await until(async () => {
+      await log.evaluate((el) => { el.scrollBy(0, -el.scrollHeight); });
+      return await mark.count() > 0;
+    });
+    await mark.evaluate((el) => el.scrollIntoView());
+    await kept((entries) => entries.length >= 100);
+    await page.getByRole("button", { name: "To the newest" }).click();
+    await until(() => inView(log.getByText(/^Turn 119\./)));
+    for (let i = 0; i < 60; i += 1) pc.say("pay", { type: "text", id: `later-${i}`, at: Date.now() + i, text: `Later ${i}.` });
+    await see(log.getByText("Later 59."));
+    await kept((entries) => entries.at(-1)?.id === "later-59" && entries.length === 50);
+  } },
+
   "a chat left further up keeps its place over a reload even when more than 50 entries came since": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
@@ -8124,54 +8153,6 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       };
     })));
     equal(await page.evaluate(() => (window as unknown as { __chatScans: number }).__chatScans), 2);
-  } },
-  "another tab at the end of a chat does not shorten a longer kept copy": { async walk({ page, pc, open }) {
-    pc.gone("question:q1");
-    pc.change("pay", { status: "idle" });
-    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => ({ type: "text" as const, text: `Turn ${i}. ${"Details for reading. ".repeat(5)}` }))));
-    await open();
-    const log = page.getByRole("log"), mark = log.getByText(/^Turn 20\./);
-    await see(log.getByText(/^Turn 119\./));
-    await until(async () => {
-      await log.evaluate((el) => { el.scrollBy(0, -el.scrollHeight); });
-      return await mark.count() > 0;
-    });
-    await mark.evaluate((el) => el.scrollIntoView());
-    await until(() => inView(mark));
-    await until(() => page.evaluate(() => (sessionStorage.getItem("ovis:next-places") ?? "").includes("pay|")));
-    const kept = (): Promise<{ length: number; after: string | null } | null> => page.evaluate(() => new Promise((done) => {
-      indexedDB.open("ovis-next").onsuccess = ({ target }) => {
-        const db = (target as IDBOpenDBRequest).result, got = db.transaction("kept").objectStore("kept").get("chat:|pay");
-        got.onsuccess = () => { db.close(); done(got.result?.view ? { length: got.result.view.entries?.length ?? 0, after: got.result.view.after ?? null } : null); };
-      };
-    }));
-    await until(async () => (await kept())?.length === 120);
-    // a second tab opens the same chat at its end and reads new entries (first overlapping, then more than 50 entries ahead)
-    const other = await page.context().newPage();
-    await other.goto(page.url());
-    await see(other.getByRole("log").getByText(/^Turn 119\./));
-    await Bun.sleep(50);
-    for (let i = 0; i < 5; i += 1) {
-      pc.say("pay", { type: "text", id: `tab-b-${i}`, at: Date.now() + i, text: `Turn ${120 + i}. ${"Details for reading. ".repeat(5)}` });
-    }
-    await see(other.getByRole("log").getByText(/^Turn 124\./));
-    await Bun.sleep(150);
-    const afterOverlap = await kept();
-    ok(afterOverlap !== null && afterOverlap.length >= 120 && afterOverlap.after !== null, JSON.stringify(afterOverlap));
-    // push 60 more entries so the other tab's 50-entry tail no longer overlaps 0..119
-    const ahead = talk(...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Turn ${125 + i}. ${"Details for reading. ".repeat(5)}` }))).map((entry, i) => ({ ...entry, id: `ahead-${i}` }));
-    pc.say("pay", ...ahead);
-    await see(other.getByRole("log").getByText(/^Turn 184\./));
-    await Bun.sleep(150);
-    const afterAhead = await kept();
-    ok(afterAhead !== null && afterAhead.length >= 120 && afterAhead.after !== null, JSON.stringify(afterAhead));
-    await other.close();
-    // reloading the scrolled-up tab still keeps Turn 20 in view and catches up to Turn 184
-    await page.reload();
-    await see(mark);
-    await until(async () => await log.getByText(/^Turn 184\./).count() > 0);
-    await until(() => inView(mark));
-    equal(await inView(mark), true);
   } },
   "an agent starts with its first message, the model and the effort that somebody chose, and an old PC is not asked for them": { async walk({ page, pc, open }) {
     const [claude, ...others] = pc.agents, start = page.getByRole("button", { name: "Start", exact: true }), startOf = () => (pc.layouts.at(-1) as { start?: Start } | undefined)?.start;
