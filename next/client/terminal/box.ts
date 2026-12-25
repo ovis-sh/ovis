@@ -119,9 +119,14 @@ let newest: { readonly all: string | Promise<string> } = { all: "" };
  * one with the signs of a prompt is among them, as it stands first in the list: Safari 26 takes the height of a row from it.
  */
 let here = false;
-const fonts = (): Promise<void> => Promise.all([addKorean(), ...settings.ownFont ? [import("../pc-fonts.ts").then(({ fontsOfPc }) => fontsOfPc(settings.font)).catch(() => {})] : [], document.fonts.load('16px "Ovis Powerline"', "\ue0b0").catch(() => {}), ...["400", "700"].map((weight) => document.fonts.load(`${weight} 16px "Ovis Mono"`))]).then(() => { here = true; }, () => {});
-/** A slow line must not hold the terminal back for long: one that is there before them is measured again. */
-export const fontsReady = (): Promise<unknown> => Promise.race([fonts(), new Promise((done) => setTimeout(done, 1_500))]);
+const fonts = (): Promise<void> => Promise.all([addKorean(), document.fonts.load('16px "Ovis Powerline"', "\ue0b0").catch(() => {}), ...["400", "700"].map((weight) => document.fonts.load(`${weight} 16px "Ovis Mono"`))]).then(() => { here = true; }, () => {});
+/** The font somebody chose, where the PC has it for this device. It may come long after ours, and every terminal that is there is measured again. */
+const measured = new Set<() => void>();
+let chosen: Promise<void> | undefined, patience: Promise<unknown> | undefined;
+const chosenFont = (): Promise<void> => chosen ??= import("../pc-fonts.ts").then(({ fontsOfPc }) => fontsOfPc(settings.ownFont!)).then((came) => { if (came) for (const again of measured) again(); }, () => { chosen = undefined; });
+const soon = (): Promise<unknown> => new Promise((done) => setTimeout(done, 1_500));
+/** A slow line must not hold the terminal back for long: one that is there before them is measured again. The PC's own is waited for once. */
+export const fontsReady = (): Promise<unknown> => Promise.all([Promise.race([fonts(), soon()]), settings.ownFont && Promise.race([chosenFont(), patience ??= soon()])]);
 
 /** What each terminal showed when somebody left it last, by its place: who comes back sees that until the PC has said what it shows now. */
 const left = new Map<string, { run: string | undefined; grid: Grid; whose: "yours" | "theirs" | null; bytes: Uint8Array }>();
@@ -238,12 +243,13 @@ export class TerminalBox {
     // turned, or in a window made narrow, it has other letters where nobody chose them
     const turned = (): void => { this.#wanted = settings.size; this.view.look({ lineHeight: settings.lineHeight }); this.#fit(); };
     smallScreen.addEventListener("change", turned);
-    if (!here) void fonts().then(() => {
-      if (!here || this.#closed) return;
+    const again = (): void => {
       // the same font once more changes nothing
       for (const font of ["monospace", settings.font]) this.view.look({ font });
       this.#fit();
-    });
+    };
+    measured.add(again);
+    if (!here) void fonts().then(() => { if (here && !this.#closed) again(); });
     // another mark may stand in the place of this one before anything is drawn
     const pressed = ({ target }: MouseEvent): void => {
       if (!host.contains(target as Node)) return;
@@ -251,7 +257,7 @@ export class TerminalBox {
       this.#forget();
     };
     box.addEventListener("mousedown", pressed, true);
-    this.#off.push(() => boxes.disconnect(), () => themes.disconnect(), () => document.removeEventListener("visibilitychange", away), () => smallScreen.removeEventListener("change", turned), () => box.removeEventListener("mousedown", pressed, true));
+    this.#off.push(() => measured.delete(again), () => boxes.disconnect(), () => themes.disconnect(), () => document.removeEventListener("visibilitychange", away), () => smallScreen.removeEventListener("change", turned), () => box.removeEventListener("mousedown", pressed, true));
     if (touch) this.#touch = attachTouch(box, this.view, {
       size: () => this.#wanted,
       resize: (size, done) => { this.#wanted = size; this.#fit(); if (done) keepSize(size); },

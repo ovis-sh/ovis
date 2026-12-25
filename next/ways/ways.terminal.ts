@@ -888,26 +888,36 @@ export const TERMINAL_WAYS: Ways = {
     ok(old > 0 && own > 2 * old, `${old} and then ${own} turns`);
   } },
 
-  "a font that somebody chose and only the PC has draws the chat and the terminal of this device, and is fetched once": { async walk({ page, pc, open }) {
-    const letters = Bun.file(join(import.meta.dir, "../client/fonts/JetBrainsMono-Regular.woff2"));
-    for (const family of ["Lab Mono", "Lab Chat", "Nobody's"]) pc.fonts.set(family, letters);
+  "a font that somebody chose and only the PC has draws the chat and the terminal of this device, also where it comes late, and is fetched once": { async walk({ page, pc, open }) {
+    const at = join(import.meta.dir, "../client/fonts"), mono = Bun.file(join(at, "JetBrainsMono-Regular.woff2")), terminal = pc.terminal("pay");
+    await open(TERMINAL);
+    await until(() => terminal.cell !== "");
+    const ours = terminal.cell;
+    deepEqual(pc.fontsAsked, []);
+    // its letters are not as wide as ours. D2Coding stands behind the chosen one for whoever has it, and nobody chose it
+    pc.fonts.set("Lab Mono", Bun.file(join(at, "sans/latin.woff2"))).set("Lab Chat", mono).set("D2Coding", mono);
     await chosen(page, { settings: { terminalFontFamily: "'lab mono', monospace", chatFontFamily: "Lab Chat" } });
+    const comes = pc.hold(/\/Lab%20Mono/);
+    [terminal.cell, terminal.sizes.length] = ["", 0];
+    await page.reload();
+    await until(() => pc.fontsAsked.includes("Lab Mono"));
+    // the terminal is there without it
+    await until(() => terminal.cell !== "");
+    const without = terminal.cell;
+    comes();
+    await until(() => terminal.cell !== without);
+    const theirs = terminal.cell;
+    const keeps = (): Promise<string[]> => page.evaluate(async () => { const all = await caches.open("ovis-files-v1"); return (await all.keys()).map(({ url }) => decodeURIComponent(new URL(url).pathname.split("/").at(-1)!)).sort(); });
+    await until(async () => (await keeps()).join() === "Lab Chat.woff2,Lab Mono.woff2");
+    await until(async () => await page.evaluate<number>("[...document.fonts].filter(({ family, status }) => family.includes('Lab') && status === 'loaded').length") === 2);
+    [terminal.cell, terminal.sizes.length] = ["", 0];
+    await page.reload();
+    await until(() => terminal.cell === theirs);
+    ok(theirs !== ours);
     await open("/next/pane/pay");
-    const loaded = (): Promise<string> => page.evaluate<string>("[...document.fonts].filter(({ family, status }) => family.includes('Lab') && status === 'loaded').map(({ family }) => family.replaceAll('\"', '')).sort().join()");
-    await until(async () => await loaded() === "Lab Chat");
     // its letters are all of one width, which no other font of a chat has
-    const [i, m] = await page.locator(".says").first().evaluate((says) => ["iiiiii", "mmmmmm"].map((word) => { const line = document.createElement("span"); line.textContent = word; says.append(line); const { width } = line.getBoundingClientRect(); line.remove(); return width; }));
-    equal(i, m);
-    await open(TERMINAL);
-    await until(async () => await loaded() === "Lab Chat,Lab Mono");
-    await until(() => pc.terminal("pay").cell !== "");
-    // of each start the list alone is asked for, once
-    deepEqual(pc.fontsAsked, ["", "Lab Chat", "", "Lab Mono"]);
-    // without one that it names, nothing is asked for
-    await page.addInitScript(() => localStorage.setItem("ovis:settings", "{}"));
-    await open(TERMINAL);
-    await until(() => pc.terminal("pay").sizes.length > 1);
-    equal(pc.fontsAsked.length, 4);
+    await until(() => page.locator(".says").first().evaluate((says) => { const [i, m] = ["iiiiii", "mmmmmm"].map((word) => { const line = document.createElement("span"); line.textContent = word; says.append(line); const { width } = line.getBoundingClientRect(); line.remove(); return width; }); return i === m; }));
+    deepEqual(pc.fontsAsked.filter(Boolean).sort(), ["Lab Chat", "Lab Mono"]);
   } },
 
   "two fingers change the letters, which stay so once they are lifted, and one on the keys ends what another does": { async walk({ page, pc, open }) {

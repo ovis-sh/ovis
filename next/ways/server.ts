@@ -613,6 +613,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       if (pathname.startsWith("/api/fonts")) {
         const { fonts, fontsAsked } = pcs().get("")!, family = decodeURIComponent(pathname.slice("/api/fonts/".length)).replace(/\.woff2$/, "");
         fontsAsked.push(family);
+        await pcs().get("")!.part(pathname);
         if (family === "") return Response.json({ fonts: [...fonts].map(([family, { size }]) => ({ file: `${family}.woff2`, family, weight: 400, style: "normal", bytes: size, version: String(size) })) });
         return fonts.has(family) ? new Response(fonts.get(family)) : new Response(null, { status: 404 });
       }
