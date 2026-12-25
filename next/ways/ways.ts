@@ -1397,6 +1397,7 @@ export const WAYS: Ways = {
     pc.gone("question:q1");
     pc.change("pay", { status: "working", since: Date.now() });
     await open();
+    await see(box(page));
     const row = page.locator(".mine"), tells = (...all: string[]): Promise<void> => until(async () => JSON.stringify(await row.getByRole("status").allTextContents()) === JSON.stringify(all));
     pc.delayMs = 5_000;
     await write(page, "Fix it");
@@ -1640,6 +1641,7 @@ export const WAYS: Ways = {
   "a message that the store tells of only after the start stands before one that went meanwhile, which nobody takes back": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();
+    await see(box(page));
     const at = page.url(), other = await page.context().newPage(), mine = (words: string): Locator => page.locator(".mine", { hasText: words }), cancel = (words: string): Locator => mine(words).getByRole("button", { name: "Cancel" });
     await other.goto(new URL("/v1/load", at).href);
     pc.off = true;
@@ -3222,9 +3224,11 @@ export const WAYS: Ways = {
     await until(async () => await wide() === 200);
     if (page.context().browser()!.browserType().name() === "chromium") {
       await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+      // all pages share the clipboard, and another one may copy at any time: what the browser took from this one is looked at
+      await page.evaluate("{ const { clipboard } = navigator, { write } = clipboard; clipboard.write = async (all) => { await write.call(clipboard, all); globalThis.took = all; }; }");
       await large.getByRole("button", { name: "Copy image" }).tap();
       await see(large.getByText("Image copied."));
-      equal(await page.evaluate(`navigator.clipboard.read().then((all) => all[0].getType("image/png")).then(createImageBitmap).then(({ width }) => width)`), 200);
+      equal(await page.evaluate(`took[0].getType("image/png").then(createImageBitmap).then(({ width }) => width)`), 200);
     }
     // back closes it once, however many were seen
     await page.goBack();

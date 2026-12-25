@@ -152,6 +152,9 @@ const quickSpaces = (touch: number, arrives: string): Ways[string] => ({ size: {
     return "new";
   };
   await open(TERMINAL);
+  // what takes the keys comes behind the first picture
+  await until(() => page.evaluate<boolean>("performance.getEntriesByType('resource').some(({ name, responseEnd }) => name.includes('/typed-ahead-') && responseEnd > 0)"));
+  await Bun.sleep(200);
   await page.getByRole("button", { name: "New tab" }).click();
   // no browser of a trial makes the full stop: Safari tells of it as the first, and Chrome as the second
   for (const [words, inputType] of [["ls ", "insertReplacementText"], ["-l ", "insertText"], ["x", undefined]] as const) {
