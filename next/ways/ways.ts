@@ -7182,6 +7182,26 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByRole("menuitem", { name: /#479 A retry waits longer each time.*Merged/ }));
   } },
 
+  "back closes the numbers of a PC on a tablet, and they stay closed when it was away": { size: { width: 1024, height: 768 }, async walk({ page, pc, open }) {
+    await open("/next/pane/refund");
+    const button = page.locator("main footer").getByRole("button", { name: /CPU 12%/ }), numbers = page.getByText("71 GB / 184 GB");
+    await button.tap();
+    await see(numbers);
+    await page.goBack();
+    await gone(numbers);
+    equal(new URL(page.url()).pathname, "/next/pane/refund");
+    await button.tap();
+    await see(numbers);
+    pc.off = true;
+    pc.cut();
+    await gone(button);
+    pc.off = false;
+    await page.evaluate(() => { dispatchEvent(new Event("online")); });
+    await see(button);
+    await Bun.sleep(300);
+    equal(await numbers.count(), 0);
+  } },
+
   "a list that was folded while Ovis was updated has what is left of the accounts": { size: { width: 1280, height: 700 }, async walk({ page, pc, open }) {
     await page.addInitScript(() => { localStorage.setItem("ovis:next-list-folded", "1"); });
     // no worker keeps the files, as at an address without https, and what nobody waits for comes without the wait of a first visit
