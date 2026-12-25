@@ -254,7 +254,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   const liveAt = live?.status === "blocked" ? stand.findLastIndex((row) => row.kind === "work" || isMine(row)) : stand.length - 1;
   // it waits for the first word of who may say it. A question of its own comes first
   const empty = view && rows.length === 0, begins = empty && status !== "blocked" && drafts ? pane.agent : null;
-  const who = pane.agent && <p className="mb-2 flex h-4.5 items-center gap-2 pl-1 text-xs font-medium tracking-tight text-dim"><Mark agent={pane.agent} size={13} tint="text-text" />{shortOf(pane.agent)}</p>;
+  const who = pane.agent && <p data-who className="mb-2 flex h-4.5 items-center gap-2 pl-1 text-xs font-medium tracking-tight text-dim"><Mark agent={pane.agent} size={13} tint="text-text" />{shortOf(pane.agent)}</p>;
   const note = "py-2 text-center text-sm text-dim", last = key === null ? undefined : seen.get(key), news = (newest !== undefined && newest.id !== last?.newest && nameOf(newest) !== last?.newest) || wrong.some((id) => !last?.wrong.includes(id));
   return (
     <div className="chat relative min-h-0 flex-1">

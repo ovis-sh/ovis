@@ -4060,17 +4060,21 @@ export const WAYS: Ways = {
     pc.gone("question:q1");
     pc.page = 60;
     pc.chats.set("pay", talk(...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Before ${i}.` })), ...Array.from({ length: 40 }, (_, i) => ({ type: "tool" as const, name: "Bash", summary: `Step ${i}` })), ...Array.from({ length: 40 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(i % 9)}` }))));
-    const { promise: comes, resolve: come } = Promise.withResolvers<void>(), fetch = pc.fetch.bind(pc);
-    pc.fetch = async (request, path, query, behind) => { if (query.has("before")) await comes; return fetch(request, path, query, behind); };
-    await open();
-    await see(page.getByText("Line 39."));
-    const work = page.getByRole("log").getByRole("button", { name: /20 commands/ }), line = page.getByText("Line 2.");
-    // the work is the first row on the screen
-    await work.evaluate((element) => { element.scrollIntoView({ block: "start" }); });
-    const at = await rest(line);
-    come();
-    await page.getByText("Before 59.").waitFor({ state: "attached" });
-    ok(Math.abs(await rest(line) - at) <= 2, `from ${at} to ${await rest(line)}`);
+    const fetch = pc.fetch.bind(pc), work = page.getByRole("log").getByRole("button", { name: /20 commands/ }), line = page.getByText("Line 2.");
+    // one line of a turn that is over, and a row of its own while the agent is at it
+    for (const status of ["idle", "working"] as const) {
+      const { promise: comes, resolve: come } = Promise.withResolvers<void>();
+      pc.fetch = async (request, path, query, behind) => { if (query.has("before")) await comes; return fetch(request, path, query, behind); };
+      pc.change("pay", { status });
+      await open();
+      await see(page.getByText("Line 39."));
+      // the work is the first row on the screen
+      await work.evaluate((element) => { element.scrollIntoView({ block: "start" }); });
+      const at = await rest(line);
+      come();
+      await page.getByText("Before 59.").waitFor({ state: "attached" });
+      ok(Math.abs(await rest(line) - at) <= 2, `${status}: from ${at} to ${await rest(line)}`);
+    }
   } },
 
   "nobody's words move when a turn ends, and who goes up a little is not taken along": { walk: still },

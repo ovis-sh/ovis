@@ -324,8 +324,8 @@ interface Holding { row: Element; top: number; foot: number; at: number; last: n
 /** A row as it stands there now. */
 const heldIn = (box: HTMLElement, row: Element): Holding => ({ row, top: topOf(row), foot: footOf(box), at: box.scrollTop, last: lastOf(box), nameless: false });
 
-/** Where a row stands in the window, also while its pane is on its way there. */
-const topOf = (row: Element): number => row.getBoundingClientRect().top - offBy(row);
+/** Where a row stands in the window, also while its pane is on its way there. Below the name of who speaks, which comes over it once what was before it is here. */
+const topOf = (row: Element): number => { const who = row.firstElementChild; return (who?.hasAttribute("data-who") ? who.nextElementSibling ?? row : row).getBoundingClientRect().top - offBy(row); };
 
 const footOf = (box: Element): number => box.getBoundingClientRect().bottom - offBy(box);
 
