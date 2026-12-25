@@ -86,6 +86,18 @@ it("offers no yes without the no, or the row for own words, that a pane of few r
   for (const title of ["  Ask\n  Shall I list the files?", "   Ready to code?"]) expect(question(`${title}\n${gaps}`)).toMatchObject({ cut: true, write: false, options: [{ label: "Yes" }, { label: "No" }] });
 });
 
+it("tells how long it still waits before it denies a request by itself, and no word of that in what it asks", () => {
+  const [wide, later, narrow] = ["", "-later", "-30"].map((name) => question(recorded(`2.1.357-approve-ends${name}.ansi`)));
+  expect(wide).toEqual({
+    text: "Do you want to proceed?", command: 'D=/home/x\nfor f in a b; do\n  rm "$D/$f.jsonl"\ndone', about: expect.stringMatching(/^Bash command\nDelete [^⚠]*use a literal path\)$/),
+    left: 116, many: false, write: false, options: [{ id: "1", label: "Yes", detail: null }, { id: "2", label: "No", detail: null }],
+  });
+  expect(later).toEqual({ ...wide!, left: 112 });
+  expect(narrow).toMatchObject({ command: wide!.command, about: expect.not.stringContaining("⚠"), left: 110 });
+  // where somebody writes something else on that line, nothing of it is hidden
+  expect(question(recorded("2.1.357-approve-ends.ansi").replace(", to avoid", "; and more, to avoid"))!.about).toContain("⚠ Claude Code");
+});
+
 it("tells that it asks where its pane has no room for all of the answers, and reads none of them", () => {
   for (const name of ["24-rows", "14-rows", "wide-14-rows", "moved", "narrow", "one", "headless", "headless-narrow"]) {
     const screen = recorded(`2.1.357-ask-folded-${name}.ansi`);
@@ -96,6 +108,15 @@ it("tells that it asks where its pane has no room for all of the answers, and re
   // what an answer above it says of more is none of its own
   const whole = recorded("2.1.356-approve-bash.txt");
   expect(question(`● Two of them:\n  +2 more options\n\n${whole}`)).toEqual(question(whole));
+});
+
+it("reads what is asked in plan mode as it is asked in any other", () => {
+  const [wide, ...others] = [110, 88, 45].map((columns) => question(recorded(`2.1.357-ask-in-plan-${columns}.ansi`)));
+  expect(wide).toEqual({
+    text: "The shop opens on Monday, and two ways to pay for a basket are ready.\n\nWhich of them should the new storefront have?", about: null, many: false, write: true, prose: true,
+    options: [{ id: "1", label: "Guest checkout", detail: "People buy without an account." }, { id: "2", label: "Accounts only", detail: "People sign up first." }],
+  });
+  for (const other of others) expect(other).toEqual(wide!);
 });
 
 it("hands in one's own words, alone and beside ticks", () => {
