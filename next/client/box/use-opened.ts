@@ -13,7 +13,7 @@ const isPart = (opened: Opened): boolean => opened.kind === "text" && opened.of 
  * so it is read when somebody comes back to the window too, and a folder every few seconds while they see it. The PC
  * answers those with a word where nothing is new, and what it has no answer to leaves what is shown.
  */
-export function useOpened(pc: PcView, pane: Pane, path: string | null, reads: number, named?: string): [Opened | null, (opened: Opened) => void] {
+export function useOpened(pc: PcView, pane: Pane, path: string | null, reads: number, named?: string): [Opened | null, (opened: Opened | null) => void] {
   const [opened, setOpened] = useState<Opened | null>(null), now = useRef({ opened, named }), last = useRef({ reads, folder: pane.folder, /** A folder stood here that has a tag: an older PC would send all of one each time. */ asks: false });
   now.current = { opened, named };
   useEffect(() => {

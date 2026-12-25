@@ -4292,6 +4292,9 @@ export const WAYS: Ways = {
     equal(pc.sent.get(log), times);
     await page.getByText("Load again", { exact: true }).tap();
     await until(() => pc.sent.get(log) === times + 1);
+    // nobody knows how many lines it has
+    await open(`/next/pane/pay/file/${encodeURIComponent(`${log}#L199999`)}`);
+    await see(page.getByText("Line 199999 is not in the part shown here."));
   } },
 
   "files: found by a part of the name in all folders, and a new file or folder where one was opened": { async walk({ page, pc, open }) {
@@ -4502,6 +4505,44 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(pc.files.get(path), "first");
     await page.reload();
     await until(async () => await field.last().inputValue() === "second");
+  } },
+
+  "a file that is not there is named, and looked for again": { size: { width: 360, height: 780 }, async walk({ page, pc, open }) {
+    const gone = `/home/me/shop/${"a/long/way/".repeat(6)}gone.ts`;
+    const none = page.getByRole("alert").filter({ hasText: "There is no such file." }), again = page.getByRole("button", { name: "Try again" });
+    for (const width of [360, 1280]) {
+      await page.setViewportSize({ width, height: 780 });
+      pc.files.delete(gone);
+      await open(`/next/pane/pay/file/${encodeURIComponent(gone)}`);
+      await see(none.getByText(gone));
+      ok(await none.evaluate((words) => { const { left, right } = words.getBoundingClientRect(); return left >= 0 && right <= innerWidth && words.scrollWidth <= words.clientWidth; }));
+      ok(await inView(again));
+      // still nothing there: it is looked for, and says so once more
+      await Promise.all([page.waitForRequest((request) => request.url().includes("/v1/files?")), tap(again)]);
+      await see(none.getByText(gone));
+      // in a low window, as in a box of three, one can still get to it
+      await page.setViewportSize({ width, height: 200 });
+      await again.scrollIntoViewIfNeeded();
+      ok(await inView(again));
+      await page.setViewportSize({ width, height: 780 });
+      pc.files.set(gone, "it is back");
+      await tap(again);
+      await see(page.getByText("it is back"));
+    }
+  } },
+
+  "a line past the end of a file is told": { size: { width: 360, height: 780 }, async walk({ page, pc, open }) {
+    const short = "/home/me/shop/src/short.ts", at = (line: number): string => `/next/pane/pay/file/${encodeURIComponent(`${short}#L${line}`)}`;
+    pc.files.set(short, "const a = 1;\n".repeat(24));
+    for (const width of [360, 1280]) {
+      await page.setViewportSize({ width, height: 780 });
+      await open(at(999));
+      await see(page.getByText("This file has 24 lines; there is no line 999."));
+      await see(page.locator('[data-n="24"]'));
+      await open(at(24));
+      await see(page.locator('[data-n="24"]'));
+      equal(await page.getByText("there is no line").count(), 0);
+    }
   } },
 
   "what changed: each file with what Git says of it, and a link in a text on the PC opens its file": { async walk({ page, open }) {

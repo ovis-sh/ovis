@@ -97,7 +97,9 @@ export function FileBox({ pc, pane, at, named, ends }: BoxProps & { at: string; 
         <p className="px-2 pb-2 text-sm text-dim wrap-anywhere">{t.severalNamed(name)}</p>
         <ul>{among.map((one) => <li key={one}><button type="button" className={`${ROW} pl-2`} onClick={() => goOn(one)}><FileText size={16} className="flex-none text-dim" /><span className="min-w-0 wrap-anywhere">{shortOf(pane, one)}</span></button></li>)}</ul>
         {none?.more && <p className="px-2 pt-2 text-sm text-dim">{t.moreNamed}</p>}</div>
-      : opened.kind === "none" ? <Note>{t.noFile[opened.why as keyof typeof t.noFile] ?? t.noFile.failed}</Note>
+      : opened.kind === "none" ? <Note>
+        <span role="alert">{t.noFile[opened.why as keyof typeof t.noFile] ?? t.noFile.failed}<span className="block pt-2 font-mono text-xs wrap-anywhere">{pane.folder ? wholePath(pane, path) : path}</span></span>
+        <button type="button" className="mt-2 min-h-11 px-3 font-medium text-accent" onClick={() => { setOpened(null); again(); }}>{t.tryAgain}</button></Note>
       : opened.kind === "other" ? <Note>{t.notShown}<br />{fetched}</Note>
       : <Media opened={opened} kind={opened.kind} url={shown!} name={name} />}
   </Frame>;
@@ -129,7 +131,7 @@ function TextFile({ opened, line, onEdit, ...given }: Given & { opened: Text; li
   </>}>
     {opened.of && <p className="flex-none border-b border-hair px-4 py-2 text-sm text-dim">{t.onlyBeginning(...opened.of)}</p>}
     {read ? <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain"><article className="says mx-auto max-w-184 px-safe-4 py-4"><BoxAddress.Provider value={from}><PictureAddress.Provider value={picture}><Html.Provider value={html?.withHtml ?? asWritten}>{!tagged || html || failed ? <Markdown text={opened.text} /> : <Awaited part={useHtml} />}</Html.Provider></PictureAddress.Provider></BoxAddress.Provider></article></div>
-      : <Source path={path} text={opened.text} wrap={wrap} line={line} />}
+      : <Source path={path} text={opened.text} wrap={wrap} line={line} part={!!opened.of} />}
   </Frame>;
 }
 
