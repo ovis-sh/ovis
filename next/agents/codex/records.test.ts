@@ -120,6 +120,23 @@ it("asks the own record of one that seems to run how it stands", async () => {
   expect(await of()).toEqual(["tax: runs", "cart: runs", "till: cancelled"]);
   appendFileSync(at("b"), [event("task_started", 101), event("task_complete", 102)].join(""));
   expect(await of()).toEqual(["cart: runs", "tax: done", "till: cancelled"]);
+  // somebody writes to the one they had stopped
+  appendFileSync(at("c"), event("task_started", 110));
+  expect((await records.work!(at("a"), true)).tasks()[0]).toMatchObject({ id: "/root/till", title: "till", state: "runs", began: START + 110_000 });
+  appendFileSync(at("c"), event("task_complete", 120));
+  expect(await of()).toEqual(["cart: runs", "till: done", "tax: done"]);
+  // what it writes after its end is no work, also where that is long
+  appendFileSync(at("d"), [event("turn_aborted", 130), lined("response_item", { type: "function_call_output", call_id: "c9", output: "x".repeat(300_000) }, { at: 131 })].join(""));
+  expect(await of()).toEqual(["cart: cancelled", "till: done", "tax: done"]);
+});
+
+it("keeps the helpers that ended last, whoever tells of it", async () => {
+  const names = Array.from({ length: 15 }, (_, i) => String.fromCharCode(98 + i)), { list, at } = homeWith("many", Object.fromEntries([["a", null], ...names.map((sign) => [sign, `/root/${sign}`])]));
+  using _ = list;
+  // every third says so itself only, and what follows the end of one is longer than what is read at first
+  for (const [i, sign] of names.entries()) writeFileSync(at(sign), [event("task_started", 1), event(i % 3 ? "task_complete" : "turn_aborted", 100 + i), ...i === 3 ? [lined("response_item", { type: "reasoning", summary: "x".repeat(300_000) }, { at: 200 })] : []].join(""));
+  appendFileSync(at("a"), [...names.map((sign) => does("started", sign, 1)), ...names.flatMap((sign, i) => i % 3 ? [does("completed", sign, 100 + i)] : [])].join(""));
+  expect(await standing(at("a"))).toEqual(names.slice(-10).reverse().map((sign) => `${sign}: ${names.indexOf(sign) % 3 ? "done" : "cancelled"}`));
 });
 
 it("tells it of helpers that have no path too", async () => {

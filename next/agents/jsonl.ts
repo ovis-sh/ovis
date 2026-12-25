@@ -304,8 +304,14 @@ export async function reading<Result>(record: string, read: (file: FileHandle, s
   if (!own.isFile()) throw new Error("This is no ordinary file");
   return await read(file, own.size);
 }
-/** The last lines of a record. */
-export const tailOf = (record: string): Promise<Json[]> => reading(record, async (file, size) => (await linesIn(file, Math.max(0, size - WINDOW / 4), size)).map(({ value }) => value));
+/** What a record has got since this `end`; without that its last lines, as far back as one is `wanted`. */
+export const newestOf = (record: string, end: number | undefined, wanted: (line: Json) => boolean): Promise<Line[]> => reading(record, async (file, size) => {
+  if (end !== undefined && end <= size) return await linesIn(file, end, size);
+  for (let window = WINDOW / 4; ; window *= 4) {
+    const start = Math.max(0, size - window), lines = await linesIn(file, start, size);
+    if (start === 0 || window >= LONG || lines.some(({ value }) => wanted(value))) return lines;
+  }
+});
 /** All of a small file beside a record. */
 export const beside = (path: string): Promise<string> => reading(path, async (file, size) => { if (size > 1_000_000) throw new Error("This is too large"); return await file.readFile("utf8"); });
 

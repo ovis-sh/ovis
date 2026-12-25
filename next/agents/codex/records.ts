@@ -4,7 +4,7 @@ import { basename, join } from "node:path";
 import type { Records, Running } from "../agent.ts";
 import { type Home, homesFor } from "../homes.ts";
 import { modelOf } from "./models.ts";
-import { type Json, jsonlRecords, patched, pictureOf, picturesOf, planOf, tailOf, titled, type Told, unescaped } from "../jsonl.ts";
+import { type Json, jsonlRecords, newestOf, patched, pictureOf, picturesOf, planOf, titled, type Told, unescaped } from "../jsonl.ts";
 
 /** Codex's own list of its conversations in this home; null where there is none yet. */
 function threads(home: string): Database | null {
@@ -257,16 +257,24 @@ async function helperOf(record: string, task: string): Promise<string | null> {
   return path?.endsWith(".jsonl") && existsSync(path) ? path : null;
 }
 
-/** When a helper wrote last, and whether that was the end of its turn. */
-interface Stands { mark: string; at: number; ended?: "done" | "failed" | "cancelled" }
+/** How a helper stands by its own record, as far as that was read: when its last turn began, where that was seen, and ended, and when it wrote last. */
+interface Stands { mark: string; end: number; at: number; began?: number | undefined; ended?: "done" | "failed" | "cancelled" | undefined }
 const stood = new Map<string, Stands>();
+const TURN = /^(?:task_started|task_complete|turn_aborted)$/, isTurn = ({ type, payload }: Json): boolean => type === "event_msg" && TURN.test(payload?.type);
 async function standsOf(helper: string): Promise<Stands | undefined> {
   const mark = await kept.mark(helper), known = stood.get(helper);
   if (known?.mark === mark) return known;
-  const lines = await tailOf(helper), turn = lines.findLast(({ type, payload }) => type === "event_msg" && /^(?:task_started|task_complete|turn_aborted)$/.test(payload?.type)), over = turn && turn["payload"].type !== "task_started";
-  const at = Date.parse((over ? turn : lines.at(-1))?.["timestamp"]);
-  if (!at) return undefined;
-  const stands: Stands = { mark, at, ...over && { ended: turn["payload"].type === "turn_aborted" ? "cancelled" : turn["payload"].error ? "failed" : "done" } };
+  const lines = await newestOf(helper, known?.end, isTurn), stands: Stands = { at: 0, end: 0, ...known, mark };
+  for (const { end, value } of lines) {
+    stands.end = end;
+    const at = Date.parse(value["timestamp"]);
+    // what it writes after the end of its turn is no more work
+    if (at && (!stands.ended || isTurn(value))) stands.at = at;
+    if (!isTurn(value)) continue;
+    const { type, error }: Json = value["payload"];
+    if (type === "task_started") [stands.began, stands.ended] = [at, undefined]; else stands.ended = type === "turn_aborted" ? "cancelled" : error ? "failed" : "done";
+  }
+  if (!stands.at) return undefined;
   if (stood.size > KEPT) stood.clear();
   stood.set(helper, stands);
   return stands;
@@ -274,15 +282,18 @@ async function standsOf(helper: string): Promise<Stands | undefined> {
 
 export const records: Records = {
   ...kept, about, anywhere: true, helper: helperOf,
-  /** Of one that fails, or that somebody stops in its own terminal, nothing is told here; and all terminals share one program, which goes on after theirs. So who seems to run is asked in their own record. */
+  /**
+   * The conversation names its helpers, and the own record of each says how it stands: of one that fails, or that somebody
+   * stops or writes to in its own terminal, nothing is told here. And all terminals share one program, which goes on after theirs.
+   */
   async work(record, far = false) {
     const work = await kept.work(record, far);
-    if (far) await Promise.all(work.tasks().filter(({ state }) => state === "runs").map(async ({ id }) => {
+    if (far) await Promise.all(work.tasks().map(async ({ id, title }) => {
       const helper = await helperOf(record, id), own = helper ? await standsOf(helper).catch(() => undefined) : undefined, task = work.tasks().find((task) => task.id === id);
-      if (!own || task?.state !== "runs") return;
-      if (!own.ended) work.lives(id, own.at);
-      // the end of what it did before is none of this
-      else if (own.at >= (task.began ?? 0)) work.take({ type: "ended", background: id, at: own.at, how: own.ended });
+      // what it did before is none of what is told of it here
+      if (!own || !task || (task.ended === null ? own.at < (task.began ?? 0) : own.at <= task.ended)) return;
+      if (task.state !== "runs") work.take({ type: "began", at: own.began ?? task.began, tasks: [{ id, title }] });
+      if (own.ended) work.take({ type: "ended", background: id, at: own.at, how: own.ended }); else work.lives(id, own.at);
     }));
     return work;
   },

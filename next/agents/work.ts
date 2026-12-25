@@ -80,8 +80,9 @@ export class Work {
     if (task?.state !== "runs" || (rang && task.apart)) return;
     this.#tasks.delete(id);
     this.#tasks.set(id, { ...task, state: how, ended: at });
-    const [oldest, ...others] = [...this.#tasks.values()].filter(({ state }) => state !== "runs");
-    if (oldest && others.length >= ENDED) this.#tasks.delete(oldest.id);
+    const over = [...this.#tasks.values()].filter(({ state }) => state !== "runs");
+    // as `tasks` shows them, for an end may be told long after another one
+    if (over.length > ENDED) this.#tasks.delete(over.reduce((first, other) => (other.ended ?? 0) < (first.ended ?? 0) ? other : first).id);
   }
 
   /** It was at work then, as somebody else tells: also where the program it began in is another one by now. */
