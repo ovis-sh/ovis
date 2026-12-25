@@ -1,11 +1,13 @@
 import { Select } from "@base-ui/react/select";
 import { Switch } from "@base-ui/react/switch";
-import { ALargeSmall, AppWindow, ArrowLeft, Bell, BellRing, Brain, Check, CheckCheck, ChevronDown, ChevronRight, ClipboardCopy, ClipboardPaste, Code, CornerDownLeft, Cpu, ExternalLink, FileText, FoldVertical, Gauge, Globe, History, Image as ImageIcon, Info, Keyboard, Languages, Layers, ListChecks, LockKeyhole, MessageCircleQuestionMark, MessageSquare, MessageSquareReply, MessagesSquare, Minus, Monitor, Mouse, MoveHorizontal, MoveVertical, OctagonX, Palette, PanelBottom, Paperclip, Plus, Rows3, ShieldAlert, Smartphone, Sparkles, SquareTerminal, SunMoon, TextCursorInput, Timer, Type, Vibrate, Volume2, WrapText, X, type LucideIcon } from "lucide-react";
+import { ALargeSmall, AppWindow, ArrowLeft, Bell, BellRing, Brain, Check, CheckCheck, ChevronDown, ChevronRight, ClipboardCopy, ClipboardPaste, Code, CornerDownLeft, Cpu, ExternalLink, FileText, FoldVertical, Gauge, GitPullRequest, Globe, History, Image as ImageIcon, Info, Keyboard, Languages, Layers, ListChecks, LockKeyhole, MessageCircleQuestionMark, MessageSquare, MessageSquareReply, MessagesSquare, Minus, Monitor, Mouse, MoveHorizontal, MoveVertical, OctagonX, Palette, PanelBottom, Paperclip, Plus, Rows3, Server, ShieldAlert, Smartphone, Sparkles, SquareTerminal, SunMoon, TextCursorInput, Timer, Type, Vibrate, Volume2, WrapText, X, type LucideIcon } from "lucide-react";
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 import { alertsNow, canAlert, TURNED, turnOff, turnOn } from "./alerts.ts";
+import { Awaited } from "./awaited.tsx";
 import { chatSettings, DEFAULT_REPLIES } from "./chat/settings.ts";
 import { cameFrom, go } from "./go.ts";
 import { KEYS, type Key, written } from "./keys.ts";
+import { later } from "./later.ts";
 import type { ScreenProps } from "./main.tsx";
 import { ONE_SIDED } from "./one-sided.ts";
 import { matching, settingsLink, TOOL, useNarrow } from "./parts.tsx";
@@ -21,7 +23,10 @@ import type { SettingsWords } from "./words/settings/en.ts";
 
 type Group = keyof SettingsWords["groups"];
 type ThemeKey = keyof SettingsWords["themes"];
-const GROUPS: readonly [Group, LucideIcon][] = [["appearance", Palette], ["chat", MessageSquare], ["terminal", SquareTerminal], ["alerts", Bell], ["shortcuts", Keyboard], ["about", Info]];
+const GROUPS: readonly [Group, LucideIcon][] = [["appearance", Palette], ["chat", MessageSquare], ["terminal", SquareTerminal], ["alerts", Bell], ["shortcuts", Keyboard], ["devices", Server], ["github", GitPullRequest], ["about", Info]];
+const useDevices = later(() => import("./settings-devices.tsx")), useGitHub = later(() => import("./settings-github.tsx"));
+const LazyDevices = (props: { pcs: readonly PcView[]; on: boolean }) => { const mod = useDevices(); return mod ? <mod.DevicesSettings {...props} /> : <Awaited part={useDevices} />; };
+const LazyGitHub = (props: { pcs: readonly PcView[] }) => { const mod = useGitHub(); return mod ? <mod.GitHubSettings {...props} /> : <Awaited part={useGitHub} />; };
 const THEMES: readonly ThemeKey[] = ["amber", "charcoal", "codex", "catppuccin", "catppuccin-latte", "tokyo-night", "tokyo-night-day"];
 const PALETTES: Record<string, string> = {
   "amber dark": "#12100e #181613 #211e1a #2d2924 #f0a830 #d8d0c3 #9b9183 #e8e0d3", "amber light": "#eeeae2 #faf8f3 #f2eee6 #dcd4c6 #8c5000 #2a251f #685e52 #2a251f",
@@ -256,7 +261,7 @@ export function SettingsView({ pcs, at, w }: ScreenProps & { w: SettingsWords })
   const narrow = useNarrow(), phone = usePhone(), own = ownOf(pcs), save = useSaveState(), watchOnly = own.watch || save.blocked;
   useEffect(() => { loadPreferences(own); }, [own.address, own.watch]);
   const on = pcs.some(({ connection }) => connection === "live"), groups = GROUPS.filter(([id]) => id !== "shortcuts" || !phone);
-  const raw = at["page"] as Group | undefined, page = groups.some(([id]) => id === raw) ? raw! : narrow ? null : "appearance";
+  const raw = at["page"] === "environments" || at["page"] === "account" ? "devices" : at["page"] as Group | undefined, page = groups.some(([id]) => id === raw) ? raw! : narrow ? null : "appearance";
   const from = cameFrom();
   if (from && !from.startsWith(`${HOME}/settings`)) returnTo = from;
   const close = (): void => go(returnTo && !returnTo.startsWith(`${HOME}/settings`) ? returnTo : lastLooked(pcs) ?? `${HOME}/`);
@@ -276,11 +281,14 @@ export function SettingsView({ pcs, at, w }: ScreenProps & { w: SettingsWords })
     : page === "terminal" ? <TerminalPage w={w} own={own} pcs={pcs} phone={phone} on={on} />
     : page === "alerts" ? <AlertsPage w={w} own={own} pcs={pcs} narrow={narrow} />
     : page === "shortcuts" ? <Card>{(Object.keys(KEYS) as Key[]).map((key) => { const shown = written(key); return <Row key={key} label={w.shortcuts.names[key]}>{shown ? <span className="inline-flex items-center gap-1">{shown.split("+").map((p, i) => <kbd key={i} className="rounded-xs border border-hair-strong bg-key px-1.5 py-0.5 font-mono text-xs text-strong">{ARROWS[p] ?? p}</kbd>)}</span> : <span className="text-xs text-dim">{w.off}</span>}</Row>; })}<Row icon={Keyboard} label={w.shortcuts.editInOther}><a className={BTN} {...settingsLink(on, "shortcuts")}>{w.otherSettings}<ExternalLink size={13} aria-hidden="true" /></a></Row></Card>
+    : page === "devices" ? <LazyDevices pcs={pcs} on={on} />
+    : page === "github" ? <LazyGitHub pcs={pcs} />
     : page === "about" ? <AboutPage w={w} own={own} /> : null;
-  const content = <div className="mx-auto flex w-full max-w-176 flex-col gap-4">{banners}{page ? body : <><div className={CARD}>{groups.map(([id, icon]) => <div key={id} className="px-1 py-0.5">{navLink(id, icon, false)}</div>)}</div><div className={CARD}><div className="px-1 py-0.5">{otherLink}</div></div></>}</div>;
+  const general = groups.filter(([id]) => id !== "devices" && id !== "github" && id !== "about"), conn = groups.filter(([id]) => id === "devices" || id === "github"), tail = groups.filter(([id]) => id === "about");
+  const content = <div className="mx-auto flex w-full max-w-176 flex-col gap-4">{banners}{page ? body : <><div className={CARD}>{general.map(([id, icon]) => <div key={id} className="px-1 py-0.5">{navLink(id, icon, false)}</div>)}</div><Card title={w.sections.connections}>{conn.map(([id, icon]) => <div key={id} className="px-1 py-0.5">{navLink(id, icon, false)}</div>)}</Card><div className={CARD}>{tail.map(([id, icon]) => <div key={id} className="px-1 py-0.5">{navLink(id, icon, false)}</div>)}</div><div className={CARD}><div className="px-1 py-0.5">{otherLink}</div></div></>}</div>;
   return (
     <main className={`flex h-full min-w-0 bg-panel ${narrow ? "flex-col" : ""}`}>
-      {!narrow && <nav aria-label={t.settings} style={{ width: "13rem" }} className="flex flex-none flex-col border-r border-hair bg-bg pt-safe"><div className="flex h-12.75 flex-none items-center px-4"><span className="text-base font-semibold text-strong">{t.settings}</span></div><div className="scrolls flex flex-1 flex-col gap-0.5 px-2 pb-3">{groups.map(([id, icon]) => navLink(id, icon, true))}<hr className="my-2 h-px border-0 bg-hair" />{otherLink}</div></nav>}
+      {!narrow && <nav aria-label={t.settings} style={{ width: "13rem" }} className="flex flex-none flex-col border-r border-hair bg-bg pt-safe"><div className="flex h-12.75 flex-none items-center px-4"><span className="text-base font-semibold text-strong">{t.settings}</span></div><div className="scrolls flex flex-1 flex-col gap-0.5 px-2 pb-3">{general.map(([id, icon]) => navLink(id, icon, true))}<p className="mt-3 mb-1 px-3 text-xs font-semibold text-dim">{w.sections.connections}</p>{conn.map(([id, icon]) => navLink(id, icon, true))}<div className="mt-3 flex flex-col gap-0.5">{tail.map(([id, icon]) => navLink(id, icon, true))}</div><hr className="my-2 h-px border-0 bg-hair" />{otherLink}</div></nav>}
       <div className={`flex min-w-0 flex-1 flex-col bg-panel ${narrow ? "" : "pt-safe"}`}>
         <header className={`flex flex-none items-center gap-2 border-b border-hair ${narrow ? "h-[calc(3.25rem+var(--top))] bg-chrome px-safe-3 pt-safe" : "h-12.75 px-5"}`}>
           {narrow && page && <a href={`${HOME}/settings`} aria-label={w.back} className={`${TOOL} text-dim`}><ArrowLeft size={18} aria-hidden="true" /></a>}

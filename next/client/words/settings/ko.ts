@@ -7,8 +7,8 @@ export const words: SettingsWords = {
   saving: "변경을 서버로 보내는 중…", retry: "다시 시도", reload: "앱 새로 고침",
   reloadLanguage: "언어 변경을 적용하려면 새로 고치세요.", reloadUsage: "사용량이 아직 보이지 않으면 새로 고쳐 불러오세요.",
   nextTerminal: "바꾼 뒤에 연 터미널부터 적용됩니다.", default: "기본값", reset: "재설정", off: "끄기",
-  groups: { appearance: "모양", chat: "채팅", terminal: "터미널", alerts: "알림", shortcuts: "단축키", about: "정보" },
-  sections: { typography: "타이포그래피", conversation: "대화", composer: "입력창", quickReplies: "빠른 답장", files: "파일", keyBar: "키 바", alertsFrom: "알림을 보낼 PC" },
+  groups: { appearance: "모양", chat: "채팅", terminal: "터미널", alerts: "알림", shortcuts: "단축키", devices: "PC와 기기", github: "GitHub", about: "정보" },
+  sections: { typography: "타이포그래피", conversation: "대화", composer: "입력창", quickReplies: "빠른 답장", files: "파일", keyBar: "키 바", alertsFrom: "알림을 보낼 PC", connections: "연결" },
   themes: { amber: "앰버", charcoal: "차콜", codex: "Codex", catppuccin: "Catppuccin", "catppuccin-latte": "Catppuccin Latte", "tokyo-night": "Tokyo Night", "tokyo-night-day": "Tokyo Night Day" },
   appearance: {
     theme: "테마", dark: "어둡게", light: "밝게", system: "시스템", darkTheme: "어두운 화면 색상", lightTheme: "밝은 화면 색상", showDark: "다크 테마 보기", showLight: "라이트 테마 보기",
