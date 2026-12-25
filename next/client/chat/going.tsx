@@ -1,6 +1,6 @@
 /** What an agent works through beside its answer, at the message box: the plan it keeps, what it started in the background, and the pages it put on the web. The looks are the old client's. */
 import { Popover } from "@base-ui/react/popover";
-import { AppWindow, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleSlash, CircleX, ExternalLink, Layers, ListChecks, type LucideIcon } from "lucide-react";
+import { AppWindow, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleSlash, CircleX, ExternalLink, Layers, ListChecks, type LucideIcon } from "lucide-react";
 import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 import { type Page, type Pane, type Step, type Task, Work } from "../../protocol/v1.ts";
 import { handy, useBack } from "../back.ts";
@@ -48,6 +48,7 @@ type State = Task["state"] | Step["state"];
 /** Where the conversation of a helper is shown. */
 type TalkOf = (task: string) => string;
 const SIGNS: Readonly<Record<State, [LucideIcon, string]>> = {
+  unknown: [CircleDashed, "text-dim"],
   runs: [CircleDot, "text-working"], now: [CircleDot, "text-working"], open: [Circle, "text-dim"], done: [CircleCheck, "text-done"],
   failed: [CircleX, "text-blocked"], lost: [CircleAlert, "text-blocked"], cancelled: [CircleSlash, "text-dim"],
 };

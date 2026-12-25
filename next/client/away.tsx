@@ -30,7 +30,7 @@ export const words = { en, ko }[language];
 /** Why what is shown of `pc` may be old, or nothing of it is, and what to do; empty while it tells all. */
 export function troubleOf(pc: PcView): string {
   const { id, connection, cause, update, cut } = pc, now = pcOf(pc);
-  if (isOn(pc)) return !now?.problem ? "" : now.off ? words.runtime[now.runtime] : words.silent(now.runtime);
+  if (isOn(pc)) return !now?.problem ? "" : /* one this version does not know only does not answer */ now.off && (words.runtime as Readonly<Record<string, string>>)[now.runtime] || words.silent(now.runtime);
   if (cut) return words.cut;
   if (update === "runs") return t.updatesOvis;
   if (connection === "signed_out") return id === null ? t.signIn : words.shut;
