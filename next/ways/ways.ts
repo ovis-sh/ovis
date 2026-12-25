@@ -2208,31 +2208,38 @@ export const WAYS: Ways = {
   "how a command ended and why a tool failed is seen at once, however long the rest is, and a file from its beginning": { async walk({ page, pc, open }) {
     const said = (what: string, n = 130): string => Array.from({ length: n }, (_, i) => `${what} ${i + 1};`).join("\n");
     pc.another("pay", talk({ type: "tool", name: "Bash", summary: "Run the tests", ok: false }, { type: "tool", name: "mcp__shop__orders", summary: "orders", ok: false }, { type: "tool", name: "Read", summary: "src/a.ts" }, { type: "tool", name: "Bash", summary: "Build it" }));
-    pc.details.set("e0", { given: { command: "bun test" }, answer: `${said("test")}\nwrong at src/cart.ts\n\n` });
-    pc.details.set("e1", { given: { store: "a" }, answer: said("order") });
+    pc.details.set("e0", { given: { command: "bun test" }, answer: `${said("test")}\nwrong at src/cart.ts\r\n  \r\n\r\n` });
+    // of so long lines only a few have room
+    pc.details.set("e1", { given: { store: "a" }, answer: Array.from({ length: 40 }, (_, i) => `order ${i + 1} ${"took 30ms ".repeat(28)}${i === 39 ? "└ the last" : ""}`).join("\n") });
     pc.details.set("e2", { given: { file_path: "src/a.ts" }, answer: said("line") });
     // one line, and in it an address that begins in what is left out
-    pc.details.set("e3", { given: { command: "bun run build" }, answer: `begins ${"b".repeat(4_000)} https://example.com/${"c".repeat(2_700)}/last see https://example.com/log` });
+    pc.details.set("e3", { given: { command: "bun run build" }, answer: `begins ${"b".repeat(5_000)} https://example.com/${"c".repeat(1_700)}/www.example.com see https://example.com/log` });
     await open();
     await page.getByRole("button", { name: /1 read · 2 commands/ }).tap();
     const step = (name: string): Locator => page.getByRole("listitem").filter({ has: page.getByRole("button", { name }) });
     const shown = async (name: string, ...which: string[]): Promise<boolean[]> => { const text = (await step(name).locator("pre").allTextContents()).join("\n"); return which.map((part) => text.includes(part)); };
     const press = async (name: string): Promise<void> => { await step(name).getByRole("button", { name }).tap(); await step(name).locator("pre").last().waitFor(); };
+    /** What the last part of it begins with, after the sign that it is one. */
+    const ends = async (name: string): Promise<string> => (await step(name).locator("pre").last().textContent())!.slice(2, 12);
     await press("Run the tests");
     deepEqual(await shown("Run the tests", "test 1;", "test 6;", "test 7;", "test 117;", "test 118;", "wrong at src/cart.ts"), [true, true, false, false, true, true]);
-    // the part between them stands where one asks for it, and whoever copies over it is told
+    // the part between them stands where one asks for it, and whoever copies over it is told, also with the look of it
     const copied = await step("Run the tests").evaluate((row) => { const all = [...row.querySelectorAll("pre")].slice(-2), chosen = getSelection()!; chosen.setBaseAndExtent(all[0]!, 0, all[1]!, all[1]!.childNodes.length); const text = chosen.toString(); chosen.removeAllRanges(); return text; });
     deepEqual(copied.split("\n").map((line) => line.trim()).filter(Boolean).slice(5, 8), ["test 6;", "…", "test 118;"]);
+    const heights = await step("Run the tests").locator("pre > span").filter({ hasText: "…" }).evaluate((sign) => { const { classList } = document.documentElement, height = (): number => sign.getBoundingClientRect().height, before = height(); classList.add("copying"); const copying = height(); classList.remove("copying"); return [before, copying]; });
+    ok(heights[0]! <= 1 && heights[1]! > 10, `${heights}`);
     await step("Run the tests").getByRole("button", { name: "Show all 131 lines" }).tap();
     deepEqual(await shown("Run the tests", "test 6;\ntest 7;", "test 117;\ntest 118;", "…"), [true, true, false]);
     await step("Run the tests").getByRole("button", { name: "Show less" }).tap();
     deepEqual(await shown("Run the tests", "test 6;", "test 7;", "test 130;"), [true, false, true]);
+    // from a whole line on, and what is drawn in the one part leaves the lines of the other as they are
     await press("orders");
-    deepEqual(await shown("orders", "order 6;", "order 7;", "order 130;"), [true, false, true]);
+    deepEqual([await shown("orders", "order 2 ", "order 30 ", "order 40 "), (await ends("orders")).slice(0, 7)], [[true, false, true], "order 3"]);
+    deepEqual(await step("orders").locator("pre").evaluateAll((all) => all.slice(-2).map((pre) => pre.scrollWidth > pre.clientWidth)), [false, true]);
     await press("src/a.ts");
     deepEqual(await shown("src/a.ts", "line 20;", "line 21;", "line 130;"), [true, false, false]);
     await press("Build it");
-    deepEqual(await shown("Build it", "begins", "see https://example.com/log"), [true, true]);
+    deepEqual([await shown("Build it", "begins"), await ends("Build it")], [[true], "see https:"]);
     deepEqual(await step("Build it").getByRole("link").evaluateAll((all) => all.map((one) => one.getAttribute("href"))), ["https://example.com/log"]);
   } },
 

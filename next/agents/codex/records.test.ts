@@ -15,6 +15,20 @@ it("leaves out which memories an answer used, and not what is said of that", asy
   expect((await records.read(file))!.entries.map((entry) => "text" in entry && entry.text)).toEqual(["It is done.", said[1]!, "First `<oai-mem-citation>` is written, then the rest."]);
 });
 
+it("tells of a command what it printed, and of what Codex's runner says before that only what a person needs", async () => {
+  const file = join(folder, "commands.jsonl"), runner = (how: string, more = ""): string => `Chunk ID: 993784\nWall time: 0.0512 seconds\n${how}\nOriginal token count: 12\nOutput:\n${more}`;
+  const said = [
+    [runner("Process exited with code 0", "Wall time: a day\nOutput:\nboth of its own\n"), "Wall time: a day\nOutput:\nboth of its own\n"],
+    [runner("Process exited with code 101", "test failed"), "Process exited with code 101\ntest failed"], [runner("Process running with session ID 7"), "Process running with session ID 7\n"],
+    ["Exit code: 0\nWall time: 1.2 seconds\nTotal output lines: 900\nOutput:\nok", "ok"], ["Exit code: 10\nWall time: 1 seconds\nOutput:\nno", "Exit code: 10\nno"],
+    ["Script completed\nWall time 0.3 seconds\nOutput:\n\nok", "\nok"], ["Script failed\nWall time 0.3 seconds\nOutput:\nno", "Script failed\nno"], ["Success. Updated the following files:\nM a.ts\n", "Success. Updated the following files:\nM a.ts\n"],
+  ] as const;
+  writeFileSync(file, said.map(([output], i) => [{ type: "function_call", call_id: `c${i}`, name: "exec_command", arguments: '{"cmd":"ls"}' }, { type: "function_call_output", call_id: `c${i}`, output }].map((payload) => `${JSON.stringify({ type: "response_item", payload })}\n`).join("")).join(""));
+  const { entries } = (await records.read(file))!, answers = await Promise.all(entries.map(async ({ id }) => (await records.detail(file, id))!.answer));
+  expect(answers).toEqual(said.map(([, answer]) => answer));
+  expect(entries.map((entry) => entry.type === "tool" && entry.ok)).toEqual([true, false, true, true, false, true, false, true]);
+});
+
 it("says of its last answer that the turn ends with it, and of no word on the way", async () => {
   const file = join(folder, "phases.jsonl");
   writeFileSync(file, ["commentary", "final_answer"].map((phase) => `${JSON.stringify({ type: "response_item", payload: { type: "message", role: "assistant", phase, content: [{ type: "output_text", text: phase }] } })}\n`).join(""));
