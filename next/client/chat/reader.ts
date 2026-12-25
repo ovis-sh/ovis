@@ -55,6 +55,8 @@ const AHEAD_MS = 2_000;
 export class ChatReader {
   #view: ChatView | null = null;
   #failed = false;
+  /** The PC was gone when that failed, and is there again. */
+  #isBack = false;
   /** How many times it was asked what is new, and which of these the PC answered last. */
   #asked = 0;
   #told = 0;
@@ -90,7 +92,16 @@ export class ChatReader {
 
   /** The conversation; null until something of it is known. */
   readonly view = (): ChatView | null => this.#view;
+  /** Whether the last reading came to nothing: what is here may be past. */
   readonly failed = (): boolean => this.#failed;
+  /** Whether that is a trouble of the chat: what failed without its PC is none once that is there again, which is asked anew. */
+  readonly troubled = (): boolean => this.#failed && !this.#isBack;
+  /** The PC is there again. */
+  readonly back = (): void => {
+    if (!this.troubled()) return;
+    this.#isBack = true;
+    this.#tell();
+  };
   /** Whether the PC has told what is new: until then this is what the device kept, or what it told once. */
   readonly heard = (): boolean => this.#told > 0 && !this.#isCut;
   /** Which reading of what is new was asked for last, and which one was answered last; 0 for none. */
@@ -230,7 +241,6 @@ export class ChatReader {
     const answer = await fetch(`${this.at}?${new URLSearchParams({ ...this.#whose, ...from })}`, { signal: within(PATIENCE_MS) });
     if (!answer.ok) throw new Error(`The chat answered ${answer.status}`);
     const chat = Chat.parse(await answer.json());
-    if (chat.helper !== this.helper) throw new Error("This PC knows no helpers yet");
     this.#fail(false);
     return { ...chat, entries: entriesIn(chat.entries) };
   }
@@ -245,8 +255,9 @@ export class ChatReader {
   }
 
   #fail(failed: boolean): void {
-    if (failed === this.#failed) return;
+    if (failed === this.#failed && !this.#isBack) return;
     this.#failed = failed;
+    this.#isBack = false;
     this.#tell();
   }
 

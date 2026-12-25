@@ -84,15 +84,15 @@ export function go(href: string, replace = false, byItself = false): void {
 /** The addresses of the PCs that somebody removes here, until the list is told that they are gone: whoever looks at one leaves it then. */
 export const removed = new Set<string>();
 
-/** A link to a screen is a plain `<a href={`${HOME}/…`}>`: it changes the address and not the page. `data-replace` replaces it. */
+/** A link to a screen is a plain `<a href={`${HOME}/…`}>`: it changes the address and not the page. `data-replace` replaces it. Whoever is quick presses one before the screens listen (`onNavigate`). */
+addEventListener("click", (event: MouseEvent) => {
+  const link = (event.target as Element).closest?.<HTMLAnchorElement>("a[href]"), leadsOut = !link?.getAttribute("href")!.startsWith(`${HOME}/`);
+  if (!link || (leadsOut && (!overlays() || !link.matches("[href^='/']:not([target], [download])"))) || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  if (leadsOut) exit(link.href); else go(link.href, link.dataset["replace"] !== undefined);
+});
+/** Tells of each new address, for whoever draws the screens. */
 export function onNavigate(tell: () => void): () => void {
   changed = tell;
-  const follow = (event: MouseEvent): void => {
-    const link = (event.target as Element).closest?.<HTMLAnchorElement>("a[href]"), leadsOut = !link?.getAttribute("href")!.startsWith(`${HOME}/`);
-    if (!link || (leadsOut && (!overlays() || !link.matches("[href^='/']:not([target], [download])"))) || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    if (leadsOut) exit(link.href); else go(link.href, link.dataset["replace"] !== undefined);
-  };
-  document.addEventListener("click", follow);
-  return () => { document.removeEventListener("click", follow); changed = () => {}; };
+  return () => { changed = () => {}; };
 }

@@ -60,9 +60,16 @@ async function walk(browser: Browser, way: Ways[string], first: boolean): Promis
   }, device);
   const faults: string[] = [];
   try {
-    const page = await context.newPage();
+    const page = await context.newPage(), goto = page.goto.bind(page), reload = page.reload.bind(page);
+    /**
+     * What lay over a screen gives its place in the history back a moment after it has gone (next/client/back.ts). Chromium calls
+     * a page off that begins to load before that is done, or leaves it again; no person is so quick. What still lies there has its place.
+     */
+    const given = (): Promise<unknown> => page.evaluate("(async () => { for (let i = 0; i < 30 && history.state?.over; i++) await new Promise((done) => setTimeout(done, 10)); })()").catch(() => {});
+    page.goto = async (...to) => { await given(); return goto(...to); };
+    page.reload = async (...how) => { await given(); return reload(...how); };
     // a CI runner opens a dozen pages at once, and then a tap alone can take five seconds
-    page.setDefaultTimeout(10_000);
+    context.setDefaultTimeout(10_000);
     page.on("pageerror", (error) => { if (!NOISE.test(error.message) && !way.noise?.test(error.message)) faults.push(String(error)); });
     const walked = way.walk({ page, first, pc: pcs.get("")!, pcs, open: async (path = "/next/pane/pay") => { await page.goto(server.url.origin + path); } });
     await Promise.race([walked, Bun.sleep(LIMIT_MS).then(() => { throw new Error(`Took more than ${LIMIT_MS / 1000} s`); })]);

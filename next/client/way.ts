@@ -84,7 +84,8 @@ const browsers: Way = {
 };
 
 const way = typeof handed === "function" ? handed(browsers) : app ?? browsers;
-export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, drawsIn, download, shows, openAlone, today, troubled, joins, ended } = way;
+export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, download, shows, openAlone, today, troubled, joins, ended } = way;
+export const { drawsIn } = way;
 /** The settings, which only today's Ovis has, at one of their pages. Where these screens come first, closing them leads back to the one that is open now. */
 export const settingsAt = (page = "menu", section?: string): string => {
   const at = { settings: page, ...section && { section } };
@@ -108,8 +109,8 @@ export function unlock(): void {
 export const leaveFor = (href: string): void => { remember(SCREENS, "today"); location.assign(href); };
 /** Every request of the client, whichever way it goes: what all of them say belongs here. */
 export const fetch: Way["fetch"] = (url, init) => way.fetch(url, init?.method ? { ...init, headers: { "x-ovis-screen": width(), ...init.headers as Record<string, string> } } : init);
-/** Whether whoever handed out this page, a PC or app.ovis.sh, still does. */
-export const pageIsThere = (): Promise<boolean> => globalThis.fetch(location.pathname).then(({ ok }) => ok, () => false);
+/** A page as whoever handed out this one, a PC or app.ovis.sh, has it now (page.ts). */
+export const askPage = (path: string, signal: AbortSignal): Promise<Response> => globalThis.fetch(path, { signal });
 /**
  * What stands in a style file of this client. Where an `import` failed once, Chrome before 156 never asks again; and while a style sheet is on its way Safari draws nothing of the page.
  * It is asked for as the page's own link for it does (vite.config.ts), or Safari fetches it twice.

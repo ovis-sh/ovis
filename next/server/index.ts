@@ -1,7 +1,7 @@
 import { homedir, hostname, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
 import { NO_CONNECTION, PAGE_HOST, PAGE_POLICY } from "../protocol/page.ts";
+import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
 import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, Late, Later as Wish, type Load, Look, Message, ModelChange, type Models, MOST_BYTES, Mute, type NamedFiles, Now, type OtherPc, type Pane, type Pc, type Piece, type Pin, PinChange, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written, type Viewing } from "../protocol/v1.ts";
 import { carried } from "./carried.ts";
 import { changes, patch } from "./changes.ts";
@@ -74,7 +74,7 @@ export interface Host {
   finish(pane: string): Pane["finish"];
   /** The pane whose agent had this one opened for a task, which the runtime does not know. */
   starter?(pane: string): string | undefined;
-  /** The page that the pane's agent opened last, while it is open. */
+  /** The page that the pane's agent drives, or else the one it opened last, while it is open. */
   page?(pane: string): Pane["page"];
   typed(pane: string): void;
   seen(pane: string): void;

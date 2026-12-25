@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
 import type { Entry } from "../../protocol/v1.ts";
-import { type ChatView, met } from "./reader.ts";
+import { ChatReader, type ChatView, met } from "./reader.ts";
 
 it("joins the part that stood apart to the rest only where nothing is left out in between", () => {
   const said = (...ids: string[]): Entry[] => ids.map((id) => ({ type: id.startsWith("n") ? "note" : "text", id, at: 1, text: id }) as Entry);
@@ -16,4 +16,23 @@ it("joins the part that stood apart to the rest only where nothing is left out i
   expect(of(said("a", "n1", "b"), said("n1", "x"))).toBe("an1b|n1x 50");
   // the device kept only the end of it
   expect(of(said("a"), said("x"), { before: null as unknown as string, after: null })).toBe("a|x null");
+});
+
+it("does not know what is new until it was read again, though what failed without its PC is no trouble any more", async () => {
+  const fetched = globalThis.fetch;
+  let isThere = false;
+  globalThis.fetch = (async () => isThere ? Response.json({ from: "record", conversation: "c", fresh: true, entries: [], before: null, after: "1", helper: "h" }) : Promise.reject(new Error("The PC is gone"))) as unknown as typeof fetch;
+  try {
+    const reader = new ChatReader("", "p", "h"), is = (): unknown => ({ failed: reader.failed(), troubled: reader.troubled() });
+    await reader.read();
+    expect(is()).toEqual({ failed: true, troubled: true });
+    reader.back();
+    expect(is()).toEqual({ failed: true, troubled: false });
+    await reader.read();
+    expect(is()).toEqual({ failed: true, troubled: true });
+    reader.back();
+    isThere = true;
+    await reader.read();
+    expect(is()).toEqual({ failed: false, troubled: false });
+  } finally { globalThis.fetch = fetched; }
 });

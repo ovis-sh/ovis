@@ -465,8 +465,9 @@ export async function loadedRollouts(home: string, mode?: "display"): Promise<Ma
     db = opened.db;
     const list = [...ids.keys()];
     const hasSource = db.query("SELECT 1 FROM pragma_table_info('threads') WHERE name = 'source'").get() !== null;
+    // the ids alone are gone through in an index: the rows of a long list are hundreds of megabytes
     const rows = db.query<{ id: string; rollout_path: string; offered: number; subagent: number }, string[]>(
-      `SELECT id, rollout_path, (archived = 0 AND agent_role IS NULL${interactive(db)}) AS offered, (agent_role IS NOT NULL${hasSource ? " OR source LIKE '{\"subagent\":%'" : ""}) AS subagent FROM threads WHERE lower(id) IN (${list.map(() => "?").join(", ")})`,
+      `SELECT id, rollout_path, (archived = 0 AND agent_role IS NULL${interactive(db)}) AS offered, (agent_role IS NOT NULL${hasSource ? " OR source LIKE '{\"subagent\":%'" : ""}) AS subagent FROM threads WHERE id IN (SELECT id FROM threads WHERE lower(id) IN (${list.map(() => "?").join(", ")}))`,
     ).all(...list);
     opened.settled();
     if (mode === "display" && rows.length !== ids.size) return null;

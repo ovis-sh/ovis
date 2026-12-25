@@ -39,6 +39,8 @@ export function spoken(settings: string | null, languages?: readonly string[]): 
   return ["en", "ko"].includes(resolveLanguage(LANGUAGE_SETTINGS.find((one) => one === set) ?? "system", languages));
 }
 const chosen = (): boolean => kept(device, SCREENS) === "today" || !spoken(kept(device, SETTINGS_STORAGE_KEY));
+/** The new screens are the ones that open on this device, and today's are there for what only they have. */
+export const opensNew = (): boolean => newFirst() && !chosen();
 /** What this page was opened for from the new screens: the one of them to go back to, or that it is to stay here. A browser that keeps nothing has it on the page, which each load is told anew. */
 const visit = (): string | null => kept(tab, VISIT) ?? document.documentElement.dataset["visit"] ?? null;
 function setVisit(to: string | null): void {
@@ -102,7 +104,7 @@ export function stayHere(): void { if (visiting()) setVisit("1"); }
 /** What this page was opened for is done: back to the new screens, to the one it was opened from. Where somebody chose today's, only whoever came from a new one. */
 export function endVisit(leave = (to: string): void => { goTo(to, true); }): void {
   const from = cameFrom();
-  if (from === null && (!newFirst() || chosen())) return;
+  if (from === null && !opensNew()) return;
   const to = from ?? there();
   setVisit(null);
   // as in `goOn`
