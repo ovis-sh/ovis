@@ -18,8 +18,8 @@ public class OvisWayPlugin: CAPPlugin, CAPBridgedPlugin {
     private let tunnels = Tunnels.shared
     private var pageObserver: NSObjectProtocol?
     private var last: Task<Void, Never>?
-    /// What this web view was given last, beside what it was built with.
-    private var rule: WKContentRuleList?
+    /// The rule that this web view has.
+    var rule: WKContentRuleList?
 
     public override func load() {
         tunnels?.hears { [weak self] pc, state, doors in
@@ -44,9 +44,11 @@ public class OvisWayPlugin: CAPPlugin, CAPBridgedPlugin {
                 var may = true
                 do {
                     let now = try await OvisSsh.rule(doors, self.rule)
-                    // one with the same name takes the place of the one before
-                    if let now, now !== self.rule { self.webView?.configuration.userContentController.add(now) }
-                    self.rule = now
+                    if let now, now !== self.rule, let controller = self.webView?.configuration.userContentController {
+                        controller.removeAllContentRuleLists()
+                        controller.add(now)
+                        self.rule = now
+                    }
                 } catch { may = false }
                 if Home.sameOrigin(self.webView?.url, PCStore.shellOrigin) { how(may) }
             }
