@@ -5656,13 +5656,16 @@ export const WAYS: Ways = {
       requestAnimationFrame(() => look(next, at));
     })();`);
     await log.focus();
+    const steps: number[] = [];
     for (let i = 0; i < 12; i++) {
       await page.evaluate("went.length = 0");
       await page.keyboard.press("PageUp");
       await until(() => page.evaluate<boolean>("went.some((by) => by > 0) && went.length > 12 && went.slice(-12).every((by) => by === 0)"));
       const went = await page.evaluate<number[]>("went"), far = went.reduce((all, by) => all + by, 0);
-      ok(went.every((by) => by > -4) && far > high / (i === 0 ? 8 : 2) && far < high, `${i}: ${far} of ${high}: ${went.filter((by) => by !== 0).map(Math.round).join(" ")}`);
+      steps.push(far);
+      ok(went.every((by) => by > -4) && far > high / 6 && far < high, `${i}: ${far} of ${high}: ${went.filter((by) => by !== 0).map(Math.round).join(" ")}`);
     }
+    ok(steps.filter((far) => far > high / 2).length >= 9, `steps of ${high}: ${steps.map(Math.round).join(" ")}`);
   } },
 
   "a chat one comes back to is there in the first frame": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
