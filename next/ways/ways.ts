@@ -3182,6 +3182,16 @@ export const WAYS: Ways = {
     await areDrawn();
     await Bun.sleep(300);
     deepEqual(await rooms(), [room]);
+    // the file is another one by now, and shown again: the one that stands there keeps its shape, also where it is drawn anew
+    pc.files.set("/home/me/shop/tall.svg", `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300"/>`);
+    pc.say("count", { type: "text", id: "later", at: Date.now(), text: "Fifth\n\n![later](tall.svg)" });
+    await until(async () => await picture("later").locator("img").evaluate((one) => (one as unknown as { naturalWidth: number }).naturalWidth) === 1200);
+    await picture("tall").click();
+    await see(page.getByRole("dialog"));
+    await page.keyboard.press("Escape");
+    await gone(page.getByRole("dialog"));
+    await Bun.sleep(300);
+    deepEqual(await rooms(), [room]);
   } },
 
   "a diagram, a formula and a drawing are drawn, and nothing in them reaches the page or another server": { async walk({ page, pc, open }) {
