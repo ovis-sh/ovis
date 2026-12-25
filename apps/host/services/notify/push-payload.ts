@@ -504,9 +504,9 @@ export function promptActions(prompt: InteractivePrompt | null, screen?: string)
   if (screen === undefined || !shownWhole(prompt, screen) || parsedByPublicPrompt.get(prompt)?.ompQuestionCut) return null;
   if (prompt.multi_select || prompt.custom_option_index !== null || prompt.queued !== undefined || prompt.checks_with_text) return null;
   if (prompt.steps !== undefined || prompt.answers !== undefined || prompt.can_step_back || prompt.can_step_next) return null;
+  // a sign that nobody sees may make it read as something else
+  if (/[\p{Cc}\p{Cf}]/u.test([prompt.title, prompt.question, prompt.body ?? ""].join("").replaceAll("\n", ""))) return null;
   if (prompt.options.length > 2) {
-    // a sign that nobody sees may make it read as something else
-    if (/[\p{Cc}\p{Cf}]/u.test([prompt.title, prompt.question, prompt.body ?? ""].join("").replaceAll("\n", ""))) return null;
     const answer = plain({ about: prompt.body || null, many: false, write: false, options: prompt.options.map(({ label, description }, index) => ({ id: String(index), label, detail: description })) });
     return answer && [{ option_index: Number(answer.yes), label: "Yes" }, { option_index: Number(answer.no), label: "No" }];
   }
@@ -516,40 +516,73 @@ export function promptActions(prompt: InteractivePrompt | null, screen?: string)
   return prompt.options.map((option, index) => ({ option_index: index, label: option.label.trim() }));
 }
 
+/** A row of the screen without its frame. `barred`: it began with a bar, which Claude Code also puts before each row of a command that takes more than one. */
+interface ScreenRow { text: string; barred: boolean }
+const isDashed = ({ text }: ScreenRow): boolean => /^╌{3,}$/.test(text);
+const linesOf = (text: string | null): string[] => (text ?? "").split("\n").map((line) => line.trim()).filter((line) => line !== "");
+const closed = (text: string): string => text.replace(/\s+/g, "");
+
 /**
  * Whether the alert's text is the prompt as the screen shows it, verbatim: the body's lines are the
  * screen's lines right over the question, in order, with nothing between (a line a reader left out,
  * a key hint, a marker); over them is the prompt's title or a divider, so nothing of it is above the
- * screen or above a window the reader cut; under the question come the options, one line each. Any
+ * screen or above a window the reader cut; under the question come the options and nothing between. Any
  * line a reader dropped, filtered, joined or cut fails this, whichever agent's reader it is: a button
- * must approve only what the alert shows.
+ * must approve only what the alert shows. Null where it fails, else the lines in the order an alert says
+ * them: some show only the first, so for something to allow that is never the question, nor the words with
+ * which the agent describes its own command.
  */
-export function shownWhole(prompt: InteractivePrompt, screen: string): boolean {
-  const lines = screen.split("\n").map(cleanLine).filter((line) => line !== "");
-  const body = (prompt.body ?? "").split("\n").map((line) => line.trim()).filter((line) => line !== "");
-  const question = prompt.question.trim();
-  const at = lines.lastIndexOf(question);
-  if (at < 0) return false;
-  if (!prompt.options.every((option, index) => lines[at + 1 + index]?.includes(option.label.trim()))) return false;
+export function shownWhole(prompt: InteractivePrompt, screen: string): string[] | null {
+  const rows = screen.split("\n").map((line): ScreenRow => ({ text: cleanLine(line), barred: Bun.stripANSI(line).trimStart().startsWith("│") })).filter(({ text }) => text !== "");
+  const body = linesOf(prompt.body), title = prompt.title.trim(), question = prompt.question.trim();
+  const at = rows.map(({ text }) => text).lastIndexOf(question);
+  if (at < 0 || !optionsUnder(prompt, rows.slice(at + 1))) return null;
+  const head = title === question ? [question] : [title, question];
   const start = at - body.length;
   // the screen's first line has nothing over it to say it is where the prompt begins
-  if (start < 1 || !body.every((line, index) => lines[start + index] === line)) return false;
-  const over = lines[start - 1]!;
-  return over === prompt.title.trim() || isDivider(over);
+  if (!rows.slice(0, at).some(isDashed)) {
+    if (start < 1 || !body.every((line, index) => rows[start + index]!.text === line)) return null;
+    const over = rows[start - 1]!.text;
+    if (over !== title && !isDivider(over)) return null;
+    return prompt.kind === "approval" ? [...body, ...head] : [...head, ...body];
+  }
+  // Claude Code: a rule, the title, what it or the agent says of it, then between two dashed rules what is to be allowed. A bar says that a
+  // row is of the command, whatever it looks like; dashes over the title, that the title is itself a part of what another dialog shows
+  const top = rows.slice(0, at).map(({ text, barred }) => barred ? "" : text).lastIndexOf(title);
+  if (top < 1 || rows[top - 1]!.barred || !isDivider(rows[top - 1]!.text) || rows.slice(0, top).some(isDashed)) return null;
+  const within = rows.slice(top + 1, at), rules = within.flatMap((row, index) => isDashed(row) && !row.barred ? [index] : []), [first, last] = rules;
+  if (rules.length !== 2 || rows.slice(at).some(({ text }) => /^↑ \d+ more lines?$/.test(text))) return null;
+  const [about, asked, notes] = ([[0, first], [first! + 1, last], [last! + 1]] as const).map(([from, to]) => within.slice(from, to).map(({ text }) => text)) as [string[], string[], string[]];
+  if (asked.length === 0 || [...about, ...asked, ...notes].join("\n") !== body.join("\n")) return null;
+  // over a change is the file it goes to, and nothing the agent words
+  return / file$/i.test(title) ? [...about, ...asked, ...notes, ...head] : [...asked, ...about, ...notes, ...head];
+}
+
+/** Whether the options are the rows right under the question, each whole. A narrow screen breaks one over several. */
+function optionsUnder({ options }: InteractivePrompt, rows: ScreenRow[]): boolean {
+  let next = 0;
+  return options.every((option) => {
+    const row = rows[next++]?.text ?? "";
+    if (row.includes(option.label.trim())) return true;
+    // after its number and mark the row begins it, and those that follow are the rest of it to the letter
+    let rest = closed(option.label), part = closed(row.replace(/^[^\p{L}\p{N}]*(?:\d+[.)])?/u, ""));
+    while (part && rest.startsWith(part)) {
+      rest = rest.slice(part.length);
+      if (!rest) return true;
+      part = closed(rows[next++]?.text ?? "");
+    }
+    return false;
+  });
 }
 
 /**
- * What an alert with buttons says: the prompt's title, its question and what it shows (the command, the file).
+ * What an alert with buttons says: what the prompt shows (the command, the file), its title and its question.
  * Null when that does not fit an alert whole: a button must not approve what the alert cut off.
  */
-export function promptSummary(prompt: InteractivePrompt): string | null {
-  const body = (prompt.body ?? "").split("\n");
-  if (body.length > PROMPT_SUMMARY_LINES) return null;
-  // every line of what is approved stays, a repeated one too: only a title that repeats the question goes
-  const head = prompt.title.trim() === prompt.question.trim() ? [prompt.question] : [prompt.title, prompt.question];
-  // where an alert has one line, the question over it has nothing of what a yes allows
-  const text = (prompt.options.length > 2 ? [...body, ...head] : [...head, ...body]).map((line) => line.trim()).filter((line) => line !== "").join("\n");
-  return text.length > PROMPT_SUMMARY_MAX ? null : text;
+export function promptSummary(prompt: InteractivePrompt, screen: string): string | null {
+  const lines = shownWhole(prompt, screen), text = lines?.join("\n") ?? "";
+  // every line of what is approved stays, a repeated one too
+  return !lines || linesOf(prompt.body).length > PROMPT_SUMMARY_LINES || text.length > PROMPT_SUMMARY_MAX ? null : text;
 }
 
 export function endedMessage(paneId: string, title: string): PushPayload {
@@ -571,7 +604,7 @@ export async function readActions(lookupPrompt: PushServiceOptions["lookupPrompt
     ]);
     const prompt = read?.prompt ?? null;
     const actions = promptActions(prompt, read?.screen);
-    const body = prompt && actions ? promptSummary(prompt) : null;
+    const body = prompt && actions ? promptSummary(prompt, read!.screen!) : null;
     return prompt && actions && body !== null ? { promptId: prompt.id, body, actions, ofMore: prompt.options.length > actions.length } : null;
   } catch {
     return null;

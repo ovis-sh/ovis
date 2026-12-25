@@ -1896,16 +1896,15 @@ describe("answer buttons on a question's alert (#2916)", () => {
     // what is allowed comes first, as some alerts have but one line
     await alertFor(plain, phone, "phone");
     expect(fake.received[0]!.payload.body).toBe("echo one\nBash command\nDo you want to proceed?");
-    expect(await alertFor({ ...plain, body: "echo one \u202e eno" }, phone, "phone")).toEqual(none);
     expect(await alertFor(plain, { ...phone, canAnswer: () => false }, "phone")).toEqual(none);
   });
 
-  it("says what the buttons answer: the prompt's title, question and the first lines it shows", async () => {
+  it("says what the buttons answer: all that the prompt shows, then its title and question", async () => {
     fake.received.length = 0;
     const push = subscribed({ lookupPrompt: async () => onScreen(prompt({ title: "Bash command", question: "Do you want to proceed?", body: "rm -rf build\nDelete the build directory" })) });
     push.seed([pane("w1:p1", "working", "claude")]);
     await push.onStatus("w1:p1", "blocked");
-    expect(fake.received[0]!.payload.body).toBe("Bash command\nDo you want to proceed?\nrm -rf build\nDelete the build directory");
+    expect(fake.received[0]!.payload.body).toBe("rm -rf build\nDelete the build directory\nBash command\nDo you want to proceed?");
   });
 
   it("keeps every line of what is approved, a repeated one too", async () => {
@@ -1913,7 +1912,7 @@ describe("answer buttons on a question's alert (#2916)", () => {
     const push = subscribed({ lookupPrompt: async () => onScreen(prompt({ title: "Bash command", question: "Do you want to proceed?", body: "cd ..\ncd ..\nrm -rf project" })) });
     push.seed([pane("w1:p1", "working", "claude")]);
     await push.onStatus("w1:p1", "blocked");
-    expect(fake.received[0]!.payload.body).toBe("Bash command\nDo you want to proceed?\ncd ..\ncd ..\nrm -rf project");
+    expect(fake.received[0]!.payload.body).toBe("cd ..\ncd ..\nrm -rf project\nBash command\nDo you want to proceed?");
   });
 
   it("drops an alert whose pane moved on while its prompt was read, so it never replaces the newer one", async () => {
@@ -2055,6 +2054,7 @@ describe("answer buttons on a question's alert (#2916)", () => {
       prompt({ multi_select: true }),
       prompt({ custom_option_index: 1 }),
       prompt({ kind: "plan" }),
+      prompt({ body: "echo one \u202e eno" }),
       // what it allows does not fit the alert whole: the part cut off could be the one that matters
       prompt({ body: `npm run build && ${"x".repeat(300)}; rm -rf production` }),
       prompt({ body: "one\ntwo\nthree\nfour\nrm -rf production" }),
