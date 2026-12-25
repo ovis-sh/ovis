@@ -36,7 +36,7 @@ export function ChangesBox({ pc, pane, ends }: BoxProps) {
   useEffect(() => { list.current?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" }); }, [file?.path]);
   const count = (which: "added" | "removed"): number => files?.reduce((sum, file) => sum + (file[which] ?? 0), 0) ?? 0;
   const all = !changes ? <Note>{t.opening}</Note> : !files || "why" in changes ? <Note>{why("why" in changes ? changes.why : "failed")}</Note> : !file ? <Note>{t.nothingChanged}</Note> : <>
-      <ul ref={list} className="max-h-[38%] min-h-0 flex-initial scrolls border-b border-hair px-safe-1.5 pb-1.5" aria-label={t.changes}>{files.map((one) => {
+      <ul ref={list} className="max-h-[38%] min-h-0 flex-initial scrolls border-b border-hair px-safe-2 pb-1.5" aria-label={t.changes}>{files.map((one) => {
         const [letter, tint] = SIGNS[one.what] ?? [], on = one === file, href = linkToFile(pc, pane.id, `${changes.root}/${one.path}`);
         return <li key={one.path} className={`flex items-center rounded-md ${on ? "bg-row" : "hover:bg-row-hover"}`}>
           <button type="button" className="flex min-h-8 min-w-0 flex-1 items-center gap-2 px-2 text-left text-sm touch:min-h-11" aria-current={on || undefined} onClick={() => choose(one.path)}>
