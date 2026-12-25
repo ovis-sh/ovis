@@ -151,6 +151,9 @@ export class Drafts {
   /** Whether a file is on its way into this box, which does not hold it yet, as coming.ts knows. */
   comes = (_pane: string): boolean => false;
 
+  /** This page goes away: what waits for its files to be read is not sent any more, and stays in its box. */
+  leaves = false;
+
   /** Whether something is written for `pane` that nobody has sent: a message with its files, an answer, a line for its terminal, or what is said on a passage, saved or half written. */
   holds(pane: string): boolean {
     if (this.comes(pane) || ["", LINE, "|card"].some((what) => { const { text, files } = this.of(pane + what); return text.trim() || files[0]; })) return true;

@@ -5192,6 +5192,31 @@ export const WAYS: Ways = {
     deepEqual([pc.typed, await box(page).inputValue()], [["export gets sent while it was away"], "sent once it was silent"]);
   } },
 
+  "a PC that went back to an Ovis from before these screens leaves in its box what waits there for a file that is read just then": { async walk({ page, pc, open }) {
+    await page.context().route(/\/\?machine=/, (route) => route.fulfill({ contentType: "text/html", body: "The earlier screens" }));
+    await page.addInitScript(sleepy);
+    await open("/next/pane/export");
+    await written(page);
+    const other = await page.context().newPage();
+    await other.goto(new URL("/v1/load", page.url()).href);
+    pc.off = true;
+    pc.cut();
+    await write(page, "sent while it was away");
+    await see(page.getByText("No connection. Goes out as soon as there is one."));
+    await page.locator("input[type=file]").setInputFiles({ name: "slow.txt", mimeType: "text/plain", buffer: Buffer.from("12345") });
+    await write(page, "look at this");
+    await see(page.getByText("Goes once its files are read"));
+    // for what the store has the page waits before it goes
+    await blocks(other);
+    pc.old = true;
+    await see(page.getByText("Connecting…", { exact: true }));
+    await Bun.sleep(500);
+    await page.evaluate("wake()");
+    await Bun.sleep(1_000);
+    equal(await other.evaluate("localStorage['ovis:composer-draft:export'] ?? null"), "look at this");
+    await letsGo(other);
+  } },
+
   "a PC that went back to an Ovis from before these screens loses and doubles nothing where the store of the device is slow": { async walk({ page, pc, open }) {
     await page.context().route(/\/\?machine=/, (route) => route.fulfill({ contentType: "text/html", body: "The earlier screens" }));
     // each write is over at once, and the page hears of it later

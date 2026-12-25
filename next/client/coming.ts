@@ -70,6 +70,6 @@ export function sendOnceRead(drafts: Drafts, pane: string, go: () => void): void
   end(pane);
   // they came into the box between the press and this
   if (!busy.has(pane)) return go();
-  wishes.set(pane, { stop: drafts.subscribe(() => { if (!isSame(drafts.of(pane), before)) end(pane); }), go });
+  wishes.set(pane, { stop: drafts.subscribe(() => { if (!isSame(drafts.of(pane), before)) end(pane); }), go: () => { if (!drafts.leaves) go(); } });
   change(pane, { waits: true });
 }
