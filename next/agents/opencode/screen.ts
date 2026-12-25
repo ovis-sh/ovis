@@ -108,7 +108,7 @@ export function press(screen: Screen, { options: ids, text, over }: Choice): Pre
   const line = keys[0] === "up" ? "up" : asked.options.length < 9 ? String(asked.options.length + 1) : null, last = asked.many ? "tab" : "enter";
   if (own) {
     if (own.length === 0 && text) return { at, text };
-    if (text ? showsText(own, text) : page === "why") return to(last, true);
+    if (text ? showsText(own, text) : page === "why" && own.length === 0) return to(last, true);
     // emptied, their line is closed again
     return over && own.length === 0 ? to("enter", false) : over && beginsText(own, over) ? to("ctrl+u", false) : null;
   }

@@ -112,6 +112,8 @@ export function press(screen: Screen, { options, text, over }: Choice): Press | 
   const at = JSON.stringify([cursor, note, beside]), same = note !== null && text !== null && showsText(note, text);
   // the first one goes to the note, the next one takes it away
   if (note !== null && !same && over !== undefined && showsText(note, over)) return { at, key: "tab" };
+  // the words that stand beside an answer go with it
+  if (same && beside && cursor !== write) return { at, key: take, last: true };
   // a note somebody began in the terminal stays theirs
   if (note !== null && (beside ? !same : row !== cursor || !text)) return null;
   if (row !== cursor) return { at, key: row > cursor ? "down" : "up" };

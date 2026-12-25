@@ -128,7 +128,7 @@ function asked(on: Omit<Dialog, "asked">, head: readonly string[][], columns: nu
   if (rows.length < 2 || head.length === 0 || many !== submits || (!many && rows.some(({ ticked }) => ticked !== null))) return null;
   // who comes back to a question finds a ✔ behind the answer, and own words where they were, also beside another answer. While the pointer is in those somebody may be writing them
   const taken = rows.map(({ label, ticked }) => ticked ?? / ✔$/.test(label)), counts = taken.pop() || (!many && taken.includes(true) && !PLACEHOLDERS.includes(joined(ownIn(last))));
-  const own = counts && on.cursor !== rows.length - 1 ? joined(ownIn(last)) : null, given = { options: taken.flatMap((is, at) => is ? [String(at + 1)] : []), text: own };
+  const own = counts && (onSubmit || on.cursor !== rows.length - 1) ? joined(ownIn(last)) : null, given = { options: taken.flatMap((is, at) => is ? [String(at + 1)] : []), text: own };
   return {
     ...on, cursor: onSubmit ? rows.length : on.cursor, write: rows.length - 1, submit: many ? rows.length : null,
     asked: {

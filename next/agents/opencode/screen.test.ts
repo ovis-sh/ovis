@@ -68,6 +68,15 @@ it("takes own words that are let go out of their line, or the next ones would st
   expect(press(without, option("2", "3"))).toMatchObject({ key: "tab", last: true });
 });
 
+it("hands in no reason that somebody has only begun in the terminal", () => {
+  expect(press(recorded("2.2.2-reject.ansi"), option("1"))).toMatchObject({ key: "enter", last: true });
+  // in a narrow terminal, where the words and the keys have rows of their own
+  const why = (words: string): string => "\n" + ["", "△ Reject permission", "", "Tell OpenCode what to do differently", "", words, "", "enter confirm  esc cancel", ""].map((line) => `  ┃  ${line}`).join("\n");
+  expect(question(why("use the staging key ins"))).toMatchObject({ options: [{ label: "Reject" }] });
+  expect(press(why("use the staging key ins"), option("1"))).toBeNull();
+  expect(press(why("use another key"), own("use another key"))).toMatchObject({ key: "enter", last: true });
+});
+
 it("takes no message where the shell would get it, or a list lies over the line", () => {
   expect(input(recorded("2.2.2-draft.ansi"))).toBe("draft");
   for (const name of ["2.2.2-shell.ansi", "2.2.2-sessions.ansi"]) expect(input(recorded(name))).toBeNull();
