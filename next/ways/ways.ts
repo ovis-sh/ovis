@@ -1172,34 +1172,56 @@ export const WAYS: Ways = {
   } },
 
   // Safari 26 on a Mac tells the page of nothing else of that press; it was seen there, and no browser of a test does so
-  "a press that ends a Korean syllable sends, where the page hears only of its end, and any other press is one and not two": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+  "a press that ends a Korean syllable sends in desktop Safari, holds count, and a fresh card or held press is not clicked twice": { on: "webkit", size: { width: 1280, height: 800 }, device: { platform: "MacIntel", touch: 0, userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.6.2 Safari/605.1.15" }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
+    const loaded = page.waitForResponse((response) => /\/lost-press-[^/]+\.js$/.test(response.url()) && response.ok());
     await open();
-    await box(page).fill("한글");
+    await (await loaded).finished();
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     const send = page.getByRole("button", { name: "Send", exact: true }), attach = page.getByRole("button", { name: "Attach files" });
-    // what makes a press of it comes right after the first picture
-    await until(async () => { await box(page).dispatchEvent("compositionend"); await send.dispatchEvent("mouseup"); return pc.typed.length > 0; });
-    deepEqual(pc.typed, ["pay gets 한글"]);
-    // a press held past half a second still counts (as a mouse click, detail 1), and one after an unclosed drag does too
+    // one press after the file is here, with mouse click detail 1
     await page.evaluate("{ details = []; addEventListener('click', (e) => { details.push(e.detail); }, true); }");
+    await box(page).fill("한글");
+    await send.hover();
+    await box(page).dispatchEvent("compositionend");
+    await send.dispatchEvent("mouseup");
+    await until(() => pc.typed.length === 1);
+    deepEqual(pc.typed, ["pay gets 한글"]);
+    deepEqual(await page.evaluate("details"), [1]);
+    // a press held past half a second still counts, and mousemove with buttons 0 or a stopped context-menu mouseup clears held state
     await box(page).fill("길게");
     await send.hover();
     await box(page).dispatchEvent("compositionend");
     await Bun.sleep(600);
     await send.dispatchEvent("mouseup");
     await until(() => pc.typed.length === 2);
-    deepEqual(pc.typed, ["pay gets 한글", "pay gets 길게"]);
-    deepEqual(await page.evaluate("details"), [1]);
     await send.dispatchEvent("mousedown");
-    await send.dispatchEvent("dragstart");
-    await box(page).fill("다시");
     await send.hover();
+    await box(page).fill("다시");
     await box(page).dispatchEvent("compositionend");
     await send.dispatchEvent("mouseup");
     await until(() => pc.typed.length === 3);
-    deepEqual(pc.typed, ["pay gets 한글", "pay gets 길게", "pay gets 다시"]);
-    await page.evaluate("{ pressed = 0; addEventListener('click', () => { pressed++; }, true); }");
-    // dragging off Send onto another control, or onto empty space, clicks nothing
+    const workspace = page.locator('[data-menu^="workspace:"]').first();
+    await box(page).fill("문맥");
+    await send.hover();
+    await workspace.dispatchEvent("mousedown", { button: 2 });
+    await workspace.dispatchEvent("mouseup", { button: 2 });
+    await box(page).dispatchEvent("compositionend");
+    await send.dispatchEvent("mouseup");
+    await until(() => pc.typed.length === 4);
+    deepEqual(pc.typed, ["pay gets 한글", "pay gets 길게", "pay gets 다시", "pay gets 문맥"]);
+    // holding the mouse while a syllable begins and ends must click once, not twice
+    await page.evaluate("{ clicks = []; addEventListener('click', (e) => { clicks.push(e.isTrusted); }, true); }");
+    await box(page).fill("하나");
+    await send.hover();
+    await page.mouse.down();
+    await box(page).dispatchEvent("compositionstart");
+    await box(page).dispatchEvent("compositionend");
+    await page.mouse.up();
+    await until(() => pc.typed.length === 5);
+    deepEqual(await page.evaluate("clicks"), [true]);
+    // dragging off Send onto another control or empty space, right-click, or a key after compositionend clicks nothing
+    await page.evaluate("clicks.length = 0");
     await box(page).fill("안 보냄");
     await send.hover();
     await box(page).dispatchEvent("compositionend");
@@ -1207,17 +1229,63 @@ export const WAYS: Ways = {
     await send.hover();
     await box(page).dispatchEvent("compositionend");
     await box(page).dispatchEvent("mouseup");
-    // everywhere else the press is heard of before the syllable ends, or another key came after it
-    await send.hover();
-    await page.mouse.down();
-    await box(page).dispatchEvent("compositionend");
-    await page.mouse.up();
     await send.dispatchEvent("mouseup", { button: 2 });
     await send.hover();
     await box(page).dispatchEvent("compositionend");
     await box(page).dispatchEvent("keydown", { key: " " });
     await send.dispatchEvent("mouseup");
-    equal(await page.evaluate("pressed"), 1);
+    deepEqual(await page.evaluate("clicks"), []);
+    // a hold that began while a new question card was still fresh is refused, as a normal press is
+    pc.put({ kind: "question", id: "q2", pane: "pay", asked: Date.now(), text: "Run rm -rf?", about: null, options: [{ id: "1", label: "Yes", detail: null }, { id: "2", label: "No", detail: null }], many: false, write: false });
+    const yes = card(page).getByRole("button", { name: /Yes/ });
+    await see(yes);
+    await yes.hover();
+    await Bun.sleep(150);
+    await box(page).dispatchEvent("compositionend");
+    await Bun.sleep(700);
+    await yes.dispatchEvent("mouseup");
+    await Bun.sleep(150);
+    equal(pc.typed.length, 5);
+    // once the card has stood past its fresh window after the refusal, a lost press answers it
+    await Bun.sleep(650);
+    await yes.hover();
+    await box(page).dispatchEvent("compositionend");
+    await yes.dispatchEvent("mouseup");
+    await until(() => pc.typed.length === 6);
+    equal(pc.typed.at(-1), "pay answers q2: 1");
+  } },
+
+  "a press that ends a Korean syllable does nothing in Chromium": { on: "chromium", size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    let loaded = false;
+    page.on("request", (request) => { if (/\/lost-press-/.test(request.url())) loaded = true; });
+    await open();
+    await see(box(page));
+    await Bun.sleep(300);
+    equal(loaded, false);
+    const send = page.getByRole("button", { name: "Send", exact: true });
+    await box(page).fill("한글");
+    await send.hover();
+    await box(page).dispatchEvent("compositionend");
+    await send.dispatchEvent("mouseup");
+    await Bun.sleep(200);
+    deepEqual(pc.typed, []);
+  } },
+
+  "a press that ends a Korean syllable does nothing on iPad Safari": { on: "webkit", size: { width: 1000, height: 700 }, device: { platform: "MacIntel", touch: 5, userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15" }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    let loaded = false;
+    page.on("request", (request) => { if (/\/lost-press-/.test(request.url())) loaded = true; });
+    await open();
+    await see(box(page));
+    await Bun.sleep(300);
+    equal(loaded, false);
+    const send = page.getByRole("button", { name: "Send", exact: true });
+    await box(page).fill("한글");
+    await box(page).dispatchEvent("compositionend");
+    await send.dispatchEvent("mouseup");
+    await Bun.sleep(200);
+    deepEqual(pc.typed, []);
   } },
 
   "Enter that ends a Korean syllable sends nothing": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
