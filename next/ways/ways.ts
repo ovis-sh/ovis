@@ -4386,6 +4386,13 @@ export const WAYS: Ways = {
     pc.change("pay", { status: "working" });
     await see(page.getByText("Ovis stopped on a mistake of its own."));
     await see(page.getByRole("link", { name: "Open in the old Ovis" }));
+    // whoever reports it has something to send along, and nobody fears for the agents
+    await see(page.getByText("Your agents and terminals keep running."));
+    await page.evaluate("Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text) => { globalThis.taken = text; } } })");
+    await page.getByRole("button", { name: "Copy details" }).tap();
+    await see(page.getByRole("button", { name: "Copied" }));
+    match(await page.evaluate<string>("taken"), /^Error: no address\n[\s\S]+\nPath: \/next\/[^\n]*\nBrowser: Mozilla/);
+    equal(await page.evaluate("taken.includes(location.host)"), false);
     await page.getByRole("button", { name: "Load again" }).tap();
     await see(page.getByRole("log", { name: "Chat" }));
     // or before anything of it is drawn. The small script before it, which is a `currentScript`, may ask
@@ -7621,6 +7628,20 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await page.locator(".list").getByRole("button", { name: "Alerts" }).count(), 0);
   } },
 
+  "a phone's browser is told once how alerts come to it": { device: { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 Version/26.1 Safari/604.1", platform: "iPhone", touch: 5 }, async walk({ page, pc, open }) {
+    pc.notices = { devices: [] };
+    await open("/next/");
+    const line = page.getByRole("status").filter({ has: page.getByRole("button", { name: "Dismiss" }) }), hint = line.getByText("add Ovis to its Home Screen: Share > Add to Home Screen");
+    await see(hint);
+    while (await hint.count() > 0) { await line.getByRole("button", { name: "Dismiss" }).tap(); await Bun.sleep(100); }
+    equal(await page.evaluate("localStorage.getItem('ovis:install-hint-dismissed')"), "1");
+    const asked = page.waitForResponse(/\/v1\/notices/);
+    await page.reload();
+    await asked;
+    await Bun.sleep(300);
+    equal(await line.count(), 0);
+  } },
+
   "a PC that waits to be added, a device that asks to be let in and a relay that stopped are told, and lead to where one answers": { async walk({ page, pc, first, open }) {
     await page.addInitScript(`globalThis.ovisWay = (near) => ({ ...near, joins: async () => localStorage.getItem("ovis:unconfirmed-pc:a") ? [] : [{ id: "ovis:unconfirmed-pc:a", name: "attic" }] })`);
     pc.notices = { devices: [], waits: { id: "n1", name: "old-pixel" }, relay: { why: "sign_in" } };
@@ -7661,8 +7682,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.addInitScript(() => { localStorage.setItem("ovis:last-viewed-pane", "[]"); });
     await open("/next/");
     const line = page.getByRole("status").filter({ has: page.getByRole("button", { name: "Dismiss" }) });
-    await see(line.getByText("Anyone who can reach 192.168.0.7 on your network"));
-    while (await line.getByText("Anyone who can reach").count() > 0) { await line.getByRole("button", { name: "Dismiss" }).tap(); await Bun.sleep(100); }
+    const stays = page.getByRole("status").getByText("Anyone who can reach 192.168.0.7 on your network");
+    await see(stays);
     if (first) while (await line.count() > 0) { await line.getByRole("button", { name: "Dismiss" }).tap(); await Bun.sleep(100); }
     await page.getByRole("link", { name: /brave-valley/ }).first().tap();
     await gone(page.locator(".agents"));
@@ -7672,6 +7693,32 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await asked;
     await Bun.sleep(300);
     equal(await line.count(), 0);
+    await see(stays);
+  } },
+
+  "a page that goes out of sight tells the PC that nobody uses it any more, and that somebody does once it is back": { async walk({ page, pc, open }) {
+    const told: string[] = [];
+    page.on("request", (request) => { const { pathname, search } = new URL(request.url()); if (pathname === "/v1/here") told.push(`${request.method()} ${search}`); });
+    await open("/next/");
+    await page.locator(".list").tap({ position: { x: 5, y: 5 } });
+    await until(async () => told.length === 1);
+    const hide = async (hidden: boolean): Promise<void> => { await page.evaluate((is) => { Object.defineProperty(document, "hidden", { value: is, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); }, hidden); };
+    await hide(true);
+    await until(async () => told.length === 2);
+    await hide(false);
+    await until(async () => told.length === 3);
+    const name = told[0]!.slice("POST ".length);
+    equal(/^\?page=\w+$/.test(name), true);
+    deepEqual(told, [`POST ${name}`, `DELETE ${name}`, `POST ${name}`]);
+    // where that word does not reach the PC it is told soon again, and not only after half a minute
+    pc.hereFails = 1;
+    let posts = 0;
+    const again = page.waitForRequest((request) => request.method() === "POST" && new URL(request.url()).pathname === "/v1/here" && ++posts === 2);
+    await hide(true);
+    await hide(false);
+    await again;
+    await until(async () => told.length === 6);
+    deepEqual(told.slice(3), [`DELETE ${name}`, `POST ${name}`, `POST ${name}`]);
   } },
 
   "one line at the foot of the list tells what somebody ought to know, the weightiest first, until it is put away": { async walk({ page, pc, first, open }) {
@@ -7695,7 +7742,10 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       const last = first ? text === "New screens." : href?.includes("about"), dismiss = line.getByRole("button", { name: "Dismiss" });
       while (await line.getByText(text).count() > 0) { await (last ? dismiss.tap() : dismiss.dblclick()); await Bun.sleep(100); }
     };
-    await putAway("Anyone who can reach 192.168.0.7 on your network", "Connect devices", `/?settings=environments${back}`);
+    // that everybody in the network may type is told above it for as long as it is so, and nobody can put that away
+    const stays = page.getByRole("status").filter({ hasText: "Anyone who can reach 192.168.0.7 on your network" });
+    await see(stays);
+    equal([await stays.getByRole("link", { name: "Connect devices" }).getAttribute("href"), await stays.getByRole("button").count()].join(), `/?settings=environments${back},0`);
     await putAway(/A new device joined at .+: Pixel, approved on iPhone\./, "Connect devices", `/?settings=environments${back}`);
     await putAway(/Alerts come only while this page is open|The alerts could not be turned on/, "Turn alerts on again");
     // who was looked at here is looked at on every device
@@ -7708,19 +7758,21 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await told;
     await see(page.getByText("landing"));
     equal(await line.count(), 0);
-    // it is told again when it was over and has come back
+    await see(stays);
+    // it goes once that is over
     const ask = async (): Promise<void> => { const answer = page.waitForResponse(/\/v1\/notices/); await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); }); await answer; };
     const { open: address, ...others } = pc.notices;
     pc.notices = others;
     await ask();
+    await gone(stays);
     // a look for a newer version may fail, and what was put away of it stays so
     pc.notices = { devices: [], open: address! };
     await Bun.sleep(300);
     await ask();
-    await see(line.getByText("Anyone who can reach 192.168.0.7 on your network"));
+    await see(stays);
     pc.notices = others;
     await ask();
-    await gone(line);
+    await gone(stays);
     await Bun.sleep(300);
     equal(await line.count(), 0);
   } },
