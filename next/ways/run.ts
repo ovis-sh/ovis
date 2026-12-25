@@ -27,7 +27,8 @@ export interface Way {
 }
 
 const DIST = join(import.meta.dirname, "../../dist");
-const LIMIT_MS = 20_000;
+/** For one that hangs: each step has its own end (below), and on a busy machine the longest way takes half of this. */
+const LIMIT_MS = 45_000;
 /** What WebKit reports though the page did nothing wrong: a request that a reload ended, and heights that settle a frame later. */
 const NOISE = /access control checks|ResizeObserver loop/;
 /**
