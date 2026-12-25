@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import type { Choice } from "../agent.ts";
-import { input, press, question, staysPut, suggestion } from "./screen.ts";
+import { input, press, question, readsNow, staysPut, suggestion } from "./screen.ts";
 
 const FOLDER = new URL("recordings/", import.meta.url);
 const recorded = (name: string): string => Bun.stripANSI(readFileSync(new URL(name, FOLDER), "utf8")).replaceAll("\r", "");
@@ -157,4 +157,9 @@ it("tells Claude's own words from typed ones by their colour and by the cursor",
 it("knows from under its box alone that Claude goes on by itself once a limit is over", () => {
   const plain = (name: string): string => recorded(`2.1.357-limit-${name}.ansi`), waits = plain("waits"), own = "Continuing automatically at 12am · esc to cancel";
   expect([waits, plain("waits-draft"), waits.replace(own, "Continuing shortly"), waits.replace(own, ""), waits.replace(own, "").replace("\n\n", `\n${own}\n`), own].map(staysPut)).toEqual(["esc", "esc", "esc", null, null, null]);
+});
+
+it("offers to read what waits only while nothing but commands runs, for as long as its record has them", () => {
+  const [runs, soon] = ["runs", "soon"].map((name) => recorded(`2.1.357-queued-${name}.ansi`)), keys = "ctrl+x ctrl+s";
+  for (const [screen, calls, reads] of [[runs, ["Bash"], keys], [runs, ["Bash", "Bash"], keys], [runs, [], null], [runs, ["Bash", "Agent"], null], [soon, ["Bash"], null], [runs!.replace("Queued · ", ""), ["Bash"], null]] as const) expect([calls, readsNow(screen!, calls)]).toEqual([calls, reads]);
 });

@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Answer } from "../protocol/v1.ts";
@@ -199,6 +199,33 @@ it("keeps Claude from going on by itself after a limit with one key, and only fr
   const asks = await recorded("claude/recordings/2.1.356-trust.txt");
   for (const [enough, result] of [[false, { result: "refused", why: "question" }], [true, { result: "delivered" }]] as const) expect(await pane("claude", () => asks).talk.staysPut("p", enough)).toEqual(result);
 }, 10_000);
+
+it("lets Claude read what waits while a command runs, and presses nothing where an answer is being written or somebody types", async () => {
+  const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "now-")), recorded = (name: string): string => readFileSync(join(import.meta.dir, `../agents/claude/recordings/2.1.357-queued-${name}.ansi`), "utf8").replace(/busy sleepy \d+/, "busy sleepy 20");
+  try {
+    mkdirSync(join(home, "projects/-none"), { recursive: true });
+    const file = join(home, "projects/-none/a.jsonl"), put = (...lines: object[]): void => writeFileSync(file, lines.map((line, at) => `${JSON.stringify({ uuid: `${at}`, ...line })}\n`).join(""));
+    const said = { type: "user", message: { content: "busy sleepy 20" } }, runs = (id: string): object => ({ type: "assistant", message: { content: [{ type: "text", text: "I run it." }, { type: "tool_use", id, name: "Bash", input: { command: "make" } }] } });
+    const over = recorded("runs").replace("Queued · ctrl+enter to send now", ""), KEYS = [{ key: "ctrl+x" }, { key: "ctrl+s" }];
+    for (const [what, record, screens, result, pressed] of [
+      ["a command", [said, runs("1")], [recorded("runs"), recorded("runs"), over], "delivered", KEYS],
+      ["nothing comes of it", [said, runs("1")], [recorded("runs")], "unclear", KEYS],
+      ["its answer is still written", [said], [recorded("runs")], "delivered", []],
+      ["it has just begun", [said, runs("1")], [recorded("soon")], "delivered", []],
+      ["words in the line", [said, runs("1")], [recorded("runs-draft")], "draft", []],
+    ] as const) {
+      put(...record);
+      const { talk, typed } = pane("claude", (after) => screens[after] ?? screens.at(-1)!, () => ({ status: "working" }), () => Bun.stripANSI(screens[0]));
+      const receipt = await talk.now("p", { request: crypto.randomUUID() });
+      expect([what, "why" in receipt ? receipt.why : receipt.result, typed]).toEqual([what, result, [...pressed]]);
+    }
+    // the command ends while its screen is looked at, and what comes after it begins
+    put(said, runs("1"));
+    let looks = 0;
+    const { talk, typed } = pane("claude", () => { if (looks++ === 0) put(said, runs("1"), { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "1", content: "ok" }] } }, runs("2")); return recorded("runs"); }, () => ({ status: "working" }), () => Bun.stripANSI(recorded("runs")));
+    expect([(await talk.now("p", { request: crypto.randomUUID() })).result, typed]).toEqual(["delivered", []]);
+  } finally { rmSync(home, { recursive: true, force: true }); delete process.env["CLAUDE_CONFIG_DIR"]; }
+}, 20_000);
 
 it("tells an agent to go on only where it is not at work, whatever goes on in the background, and says what stands there meanwhile", async () => {
   const draft = await recorded("claude/recordings/2.1.354-input-draft.ansi"), line = (words: string): string => draft.replace("leftover 글", words);

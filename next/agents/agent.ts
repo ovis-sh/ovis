@@ -53,6 +53,11 @@ export interface Agent {
   /** The key that keeps it from going on by itself once a limit is over; null where its screen does not say that it will. */
   staysPut?(screen: Screen): string | null;
   /**
+   * The keys that let it read at once what waits in its own queue, while what it runs goes on in the background; null where
+   * nothing waits, or that would cut off what it writes. `calls`: the tools that have not answered yet, by its record.
+   */
+  readsNow?(screen: Screen, calls: readonly string[]): string | null;
+  /**
    * All that stands in that line, without the sign before it; null where it is not on the screen, or takes an answer.
    * Ctrl+U takes out what stands before its cursor and Ctrl+K what stands behind it, a row for one or two of either.
    */
@@ -206,7 +211,7 @@ export interface Records {
    */
   read(record: string, from?: ({ before?: string } | { after: string }) & { files?: boolean }): Promise<Stretch | null>;
   /** What goes on beside its answers, since its last turn began, or with `far` as far back as somebody looks. It may be asked every few seconds: who is asked again reads only what is new. */
-  work?(record: string, far?: boolean): Promise<Pick<Work, "goesOn" | "tasks" | "plan" | "made">>;
+  work?(record: string, far?: boolean): Promise<Pick<Work, "goesOn" | "tasks" | "plan" | "made" | "calls" | "queue">>;
   /** The pages it has put on the web, the last one first. All of a record is read for them, once. */
   pages?(record: string): Promise<Page[]>;
   /** The record of the helper that one of these tasks is: `read`, and all that reads a record, takes it too. null for a task that is none, or has none yet. */

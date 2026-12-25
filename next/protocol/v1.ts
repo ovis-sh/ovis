@@ -320,6 +320,11 @@ export type Piece = z.infer<typeof Piece>;
 /** POST /v1/panes/:pane/stop ends what the agent does now. `delivered`: its turn is over; what it started in the background goes on. */
 export const Stop = z.object({ request });
 export type Stop = z.infer<typeof Stop>;
+/**
+ * POST /v1/panes/:pane/now lets the agent read at once the messages that wait for it. `delivered` also where that is not
+ * to be had any more, and it reads them by itself soon: then nothing was typed.
+ */
+export const Now = Stop;
 
 /**
  * POST /v1/panes/:pane/later, of a chat that ends with a `limit` (`limitIn`): says `text` to the agent once that is over, though nobody
@@ -442,6 +447,10 @@ export const Chat = z.object({
   program: z.optional(z.string()),
   /** Its screen shows messages that wait in the agent's own queue. */
   waits: z.optional(z.literal(true)),
+  /** The messages that wait for the agent, whoever sent them, where its record tells: the oldest first. */
+  queue: z.optional(z.array(z.string())),
+  /** They can be read at once, with /v1/panes/:pane/now. */
+  now: z.optional(z.literal(true)),
   /** When its agent is told to go on, as somebody asked for at /v1/panes/:pane/later; null where its program says that it goes on by itself once the limit is over. */
   later: z.optional(z.nullable(time)),
   /** Whose it is: with `?helper=` the id of a task that `talks`, all that is at /v1/panes/:pane/chat but the search is of its conversation. A PC that knows no helpers tells that of the pane. */

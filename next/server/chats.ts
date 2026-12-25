@@ -86,7 +86,7 @@ export class Chats {
     // nothing is said where a limit that it met since then lasts longer
     const waits = later && chat?.conversation === later.conversation && ((await limitOf(chat, later.entry))?.opens ?? Infinity) < later.at;
     const beside = {
-      ...agent?.models && found.program && { program: found.program }, ...agent?.queued?.(end) && { waits: true as const },
+      ...agent?.models && found.program && { program: found.program }, ...agent?.queued?.(end) && { waits: true as const }, ...chat && await this.#queueOf(pane, end, agent, found.processes, chat),
       ...agent?.staysPut?.(end) ? { later: null } : waits && { later: later.at },
     };
     if (unsaid) return { from: "record", conversation: null, fresh: true, entries: [], before: null, after: null, ...ran(agent, terminal), ...beside };
@@ -136,6 +136,18 @@ export class Chats {
   async limit(pane: string, since?: string): Promise<{ conversation: string; entry: string; opens: number | null; itself: boolean } | null> {
     const { terminal, agent, chat } = await this.find(pane), limit = chat && await limitOf(chat, since);
     return limit && { conversation: chat.conversation, ...limit, itself: Boolean(agent?.staysPut?.(endOf(terminal))) };
+  }
+
+  /** The tools its agent has called that have not answered yet, by the name of each call; none where it is not certain which record is its own. */
+  async calls(pane: string): Promise<ReadonlyMap<string, string>> {
+    const { chat } = await this.find(pane);
+    return (chat?.sure && (await chat.records.work?.(chat.record))?.calls) || new Map();
+  }
+
+  /** What waits for the agent, and whether it can read that at once. */
+  async #queueOf(pane: string, end: string, agent: Agent | undefined, processes: Running["processes"], { records, record }: Shown): Promise<Pick<Chat, "queue" | "now">> {
+    const told = agent?.readsNow && await records.work?.(record), queue = told?.queue().length ? told.queue(await this.#startOf(pane, processes)) : [];
+    return queue.length === 0 ? {} : { queue, ...agent!.readsNow!(end, [...told!.calls.values()]) && { now: true as const } };
   }
 
   /** What its agent has beside its answer, by its record; with `pages` also those it put on the web, and with `steps` what its helpers do now. What ended a day ago nobody asks for. */
@@ -203,7 +215,7 @@ export class Chats {
     for (const known of [this.#known, this.#ends, this.#starts]) for (const pane of known.keys()) if (!panes.includes(pane)) known.delete(pane);
     const marks = await Promise.all(this.#watched.filter((pane) => panes.includes(pane)).map(async (pane) => {
       // a pane that ends just now has none
-      const mark = await this.find(pane).then(async ({ terminal, agent, program, chat }) => chat ? [chat.conversation, await chat.records.mark(chat.record), this.later.get(pane)?.at, agent?.staysPut?.(endOf(terminal)), ...agent?.models ? [program, JSON.stringify(ran(agent, terminal))] : []].join(".") : [Bun.hash(terminal).toString(36), ...agent?.models ? [program] : []].join(".")).catch(() => null);
+      const mark = await this.find(pane).then(async ({ terminal, agent, program, chat }) => chat ? [chat.conversation, await chat.records.mark(chat.record), this.later.get(pane)?.at, agent?.staysPut?.(endOf(terminal)), agent?.readsNow?.(endOf(terminal), ["Bash"]), ...agent?.models ? [program, JSON.stringify(ran(agent, terminal))] : []].join(".") : [Bun.hash(terminal).toString(36), ...agent?.models ? [program] : []].join(".")).catch(() => null);
       return mark === null ? [] : [[pane, mark] as const];
     }));
     return new Map(marks.flat());
@@ -240,8 +252,8 @@ async function limitOf({ records, record }: Shown, since?: string): Promise<{ en
   return !last || (since !== undefined && (from < 0 || entries.slice(from).some(isWord))) ? null : { entry: last.id, opens: last.limit.opens };
 }
 
-/** Where a terminal has its line for messages, and what stands around that. */
-const endOf = (terminal: string): string => terminal.trimEnd().split("\n").slice(-END).join("\n");
+/** Where a terminal has its line for messages, and what stands around that. In one that is higher than its chat is long, rows without anything part the two. */
+const endOf = (terminal: string): string => terminal.trimEnd().replace(/\n\s*\n/g, "\n\n").split("\n").slice(-END).join("\n");
 
 const nameOf = (record: string): string => Bun.hash(record).toString(36);
 

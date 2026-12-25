@@ -156,8 +156,12 @@ function tell(line: Json): Told[] {
       if (type === "session_cron_carry") return [{ type: "wakes", at: typeof wakeup?.scheduledFor === "number" ? wakeup.scheduledFor : 0 }];
       return type === "queued_command" ? said(textOf(Array.isArray(prompt) ? prompt.filter(isText) : prompt), origin, picturesOf(prompt)) : [];
     }
-    // a notice that waits: it comes once more where Claude reads it, if it does
-    case "queue-operation": return typeof line["content"] === "string" && line["content"].startsWith("<task-notification>") ? said(line["content"], undefined) : [];
+    case "queue-operation": {
+      const waits: unknown = line["content"];
+      // a notice comes once more where Claude reads it, if it does. What it takes at the end of a turn it calls by no words here, but says them as it reads them
+      if (typeof waits !== "string" || /^<[a-z]+-message[ >]/.test(waits)) return [];
+      return waits.startsWith("<task-notification>") ? said(waits, undefined) : said(waits, undefined).flatMap((told) => told.type === "user" ? [{ type: "queued", at, text: told.text, ...line["operation"] !== "enqueue" && { out: true } }] : []);
+    }
     case "assistant": return [...blocks.flatMap((block): Told[] => {
       if (block["type"] === "tool_use") return [{ type: "call", at, call: block["id"], name: block["name"], input: block["input"] ?? {}, hands: block["name"] === "SendUserFile" ? handedOver(block["input"] ?? {}, String(line["cwd"] ?? "")) : undefined }];
       const text: string = block["type"] === "text" ? block["text"] : block["type"] === "thinking" ? block["thinking"] : "";

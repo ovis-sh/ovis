@@ -320,6 +320,29 @@ it("tells the end of a pane's record and what goes on after it, both anew once i
   } finally { rmSync(home, { recursive: true }); }
 });
 
+it("tells what waits for Claude, and whether it can read that now", async () => {
+  const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-")), none = (): never => { throw new Error("Only looks"); };
+  try {
+    mkdirSync(join(home, "projects/-shop"), { recursive: true });
+    const file = join(home, "projects/-shop/a.jsonl"), put = (line: object): void => appendFileSync(file, `${JSON.stringify({ uuid: crypto.randomUUID(), timestamp: new Date().toISOString(), ...line })}\n`);
+    put({ type: "user", message: { content: "busy sleepy 20" } });
+    // as in a terminal that is higher than its chat is long
+    let screen = Bun.stripANSI(readFileSync(new URL("../agents/claude/recordings/2.1.357-queued-runs.ansi", import.meta.url), "utf8")).replace("* Clauding", `${"\n".repeat(60)}* Clauding`);
+    const runtime: Runtime = {
+      kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, screen: none, state: async () => ({ agent: "claude", status: "working", background: false, mark: "1", since: 1 }),
+      history: async () => screen, running: async () => ({ folder: "/shop", processes: [], session: null }),
+    }, chats = new Chats(runtime), marked = async (): Promise<string | undefined> => (await chats.marks(["p"])).get("p"), told = async (): Promise<unknown[]> => { const { queue, now } = await chats.read("p"); return [queue, now]; };
+    expect(await told()).toEqual([undefined, undefined]);
+    put({ type: "queue-operation", operation: "enqueue", content: "and the tests too" });
+    expect(await told()).toEqual([["and the tests too"], undefined]);
+    put({ type: "assistant", message: { content: [{ type: "tool_use", id: "1", name: "Bash", input: { command: "make" } }] } });
+    expect(await told()).toEqual([["and the tests too"], true]);
+    const before = await marked();
+    screen = screen.replace("(ctrl+b to run in background)", "");
+    expect([await told(), await marked() === before]).toEqual([[["and the tests too"], undefined], false]);
+  } finally { rmSync(home, { recursive: true }); delete process.env["CLAUDE_CONFIG_DIR"]; }
+});
+
 it("says by the clock what was asked for, for a device that may type by then, and nothing for others", async () => {
   const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-")), kept = mkdtempSync(join(tmpdir(), "later-")), file = join(kept, "next-later.json"), none = (): never => { throw new Error("Only looks"); };
   const clocks = new Map<unknown, () => void>(), set = spyOn(globalThis, "setInterval").mockImplementation(((act: () => void, ms: number) => { const one = {}; if (ms === 15_000) clocks.set(one, act); return one; }) as never), clear = spyOn(globalThis, "clearInterval").mockImplementation((one) => { clocks.delete(one); });
@@ -371,6 +394,7 @@ it("tells until when it waits to go on after a limit, as long as nobody has said
     const { conversation, entries, ...first } = await ask("chat"), last = entries.at(-1)!, entry = last.id;
     expect([first.later, last.limit]).toEqual([undefined, { opens }]);
     expect((await ask("later", { conversation, entry, text: " " })).error.code).toBe("invalid");
+    expect([(await ask("now", { request: 1 })).error.code, (await ask("now", {})).result]).toEqual(["invalid", "refused"]);
     expect((await ask("later", { conversation, entry: entries[0]!.id, text: "Go on" })).result).toBe("refused");
     const before = await marked();
     expect((await ask("later", { conversation, entry, text: "Go on" })).result).toBe("delivered");

@@ -108,6 +108,30 @@ export class Talk {
     return this.#once(pane, request, () => this.#stop(pane, request, access), begins);
   }
 
+  /** Lets the agent read what waits in its queue, as long as that cuts nothing off. Where it does, or nothing waits, nothing is pressed. */
+  now(pane: string, { request }: Stop, access?: AbortSignal): Promise<Receipt> {
+    return this.#once(pane, request, () => this.#now(pane, access));
+  }
+  async #now(pane: string, access?: AbortSignal): Promise<Result> {
+    let typed = false;
+    try {
+      // the same calls before and after that look: then none of them ended meanwhile, and no answer was being written
+      const before = await this.chats.calls(pane), look = await this.#look(pane), calls = await this.chats.calls(pane), names = [...calls.values()];
+      const keys = [...before.keys()].join() === [...calls.keys()].join() && look?.agent?.readsNow?.(look.screen, names);
+      if (!look || !keys) return { result: "delivered" };
+      if (look.question) return { result: "refused", why: "question" };
+      // these words would go with them
+      if (line(look) !== "empty") return { result: "refused", why: line(look) === "draft" ? "draft" : "no_input" };
+      access?.throwIfAborted();
+      typed = true;
+      this.writes(pane);
+      await this.#press(pane, keys, access);
+      return { result: (await this.#see(pane, (now) => !now?.agent?.readsNow?.(now.screen, names))).seen ? "delivered" : "unclear" };
+    } catch {
+      return typed ? { result: "unclear" } : { result: "refused", why: "failed" };
+    }
+  }
+
   /** For ./later.ts, that has the pane's turn already: the same message, but to nobody who is at work by now. */
   goOn(pane: string, given: Message): Promise<Result> { return this.#message(pane, given, undefined, true); }
 

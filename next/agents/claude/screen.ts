@@ -260,6 +260,15 @@ export const background = {
 /** "Continuing automatically at 12am · esc to cancel" or "Continuing shortly" under its box: Esc takes that back, but only while nothing is typed there. */
 export const staysPut = (screen: Screen): string | null => box(screen) && underBox(screen).some((line) => /^\s*Continuing (?:automatically|shortly)\b/.test(line)) ? "esc" : null;
 
+/** "(ctrl+b to run in background)" it says of a command after two seconds, and "Queued · ctrl+enter to send now" under what waits. Those keys no terminal had before kitty's; the older ones for the same are these. */
+const NOW = [/^\s*\(ctrl\+b to run in background\)$/, /^\s*⎿\s+Queued · .+ to send now$/];
+/**
+ * A command may run while the answer that called it is still being written, and nothing on the screen tells: its record has
+ * the calls of an answer only once that is whole. Only commands: what else it does then nobody has tried.
+ */
+export const readsNow = (screen: Screen, calls: readonly string[]): string | null =>
+  calls.length > 0 && calls.every((name) => name === "Bash") && NOW.every((hint) => linesOf(screen).some((line) => hint.test(line))) ? "ctrl+x ctrl+s" : null;
+
 export function suggestion(screen: Screen): string | null {
   const grey = greyIn(screen);
   return grey && !HINT.test(grey) ? grey : null;

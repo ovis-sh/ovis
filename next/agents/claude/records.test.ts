@@ -190,3 +190,23 @@ it("tells a limit from any other error, and when it is over", async () => {
   expect(notes).toMatchObject([{ failed: true, limit: { opens: 1798152900000 } }, { failed: true, limit: { opens: null } }, { text: "Usage limit reset · Continuing automatically" }, { failed: true }]);
   expect(notes[3]).not.toHaveProperty("limit");
 });
+
+it("knows which of a person's words Claude has not read yet, and which tools have not answered", async () => {
+  const file = join(folder, `${crypto.randomUUID()}.jsonl`), typed = (words: string): Json => user(words, { promptSource: "typed", permissionMode: "default" }), out = (content: string, operation = "remove"): Json => ({ ...queued(content), operation, reason: "absorbed_mid_turn" });
+  const calls = (id: string): Json => line({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Bash", input: { command: "make" } }] } }), answers = (id: string): Json => user([{ type: "tool_result", tool_use_id: id, content: "ok" }]);
+  const steps: [Json[], string[], string[]][] = [
+    [[typed("go"), calls("b1"), queued("and the tests"), queued(notice('Agent "x" finished', "ok")), queued('<agent-message from="a1">\nDone\n</agent-message>'), queued("push it"), queued("<b>bold</b>")], ["and the tests", "push it", "<b>bold</b>"], ["Bash"]],
+    [[answers("b1"), out("and the tests")], ["push it", "<b>bold</b>"], []],
+    // at the end of a turn it takes them all
+    [[{ ...queued(""), operation: "dequeue", content: undefined }, typed("push it")], ["<b>bold</b>"], []],
+    [[out("<b>bold</b>", "popAll")], [], []],
+    // its program ended before it read them
+    [[queued("lost"), queued("lost too"), typed("hello again")], [], []],
+    [[queued("one more")], ["one more"], []],
+  ];
+  for (const [lines, waits, open] of steps) {
+    appendFileSync(file, lines.map((value) => `${JSON.stringify(value)}\n`).join(""));
+    const work = (await records.work!(file)), started = Date.parse("2026-12-24T04:00:00.000Z");
+    expect([work.queue(), [...work.calls.values()], work.queue(started)]).toEqual([waits, open, []]);
+  }
+});
