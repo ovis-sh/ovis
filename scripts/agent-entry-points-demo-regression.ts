@@ -7,6 +7,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "playwright-core";
 import panes from "../apps/web/site/demo/fixtures/panes.json";
+import { waitForFirstLoad } from "./browser-page.ts";
 import { withDemoBrowser } from "./demo-browser.ts";
 import { partUnits } from "./script-parts.ts";
 
@@ -41,7 +42,7 @@ await withDemoBrowser({ tempPrefix: "ovis-agent-entry-" }, async ({ openPage, ba
         };
         const press = (locator: ReturnType<Page["locator"]>) => phone ? locator.tap() : locator.click();
         const dialog = page.getByRole("dialog", { name: /^New workspace · / });
-        await dialog.waitFor();
+        await waitForFirstLoad(dialog);
         await press(dialog.locator(".agent-picker-trigger"));
         const options = page.getByRole("option");
         await options.last().waitFor();
