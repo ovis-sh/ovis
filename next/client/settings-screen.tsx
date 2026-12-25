@@ -1,11 +1,12 @@
 import { Select } from "@base-ui/react/select";
 import { Switch } from "@base-ui/react/switch";
-import { ALargeSmall, AppWindow, ArrowLeft, Bell, BellRing, Brain, Check, CheckCheck, ChevronDown, ChevronRight, ClipboardCopy, ClipboardPaste, Code, CornerDownLeft, Cpu, ExternalLink, FileText, FoldVertical, Gauge, Globe, History, Image as ImageIcon, Info, Keyboard, Languages, Layers, ListChecks, LockKeyhole, MessageCircleQuestionMark, MessageSquare, MessageSquareReply, MessagesSquare, Minus, Monitor, Mouse, MoveHorizontal, MoveVertical, OctagonX, Palette, PanelBottom, Paperclip, Plus, Rows3, ShieldAlert, Smartphone, Sparkles, SquareTerminal, SunMoon, TextCursorInput, Timer, Type, Vibrate, Volume2, WrapText, X, type LucideIcon } from "lucide-react";
+import { ALargeSmall, AppWindow, ArrowLeft, Bell, BellRing, Bot, Brain, Check, CheckCheck, ChevronDown, ChevronRight, ClipboardCopy, ClipboardPaste, Code, CornerDownLeft, Cpu, ExternalLink, FileText, FlaskConical, FoldVertical, Gauge, Globe, History, Image as ImageIcon, Info, Keyboard, Languages, Layers, ListChecks, LockKeyhole, MessageCircleQuestionMark, MessageSquare, MessageSquareReply, MessagesSquare, Minus, Monitor, Mouse, MoveHorizontal, MoveVertical, OctagonX, Palette, PanelBottom, Paperclip, Plus, Rows3, ShieldAlert, ShieldCheck, Smartphone, Sparkles, SquareTerminal, SunMoon, TextCursorInput, Timer, Type, Vibrate, Volume2, WrapText, X, type LucideIcon } from "lucide-react";
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 import { alertsNow, canAlert, TURNED, turnOff, turnOn } from "./alerts.ts";
 import { chatSettings, DEFAULT_REPLIES } from "./chat/settings.ts";
 import { cameFrom, go } from "./go.ts";
 import { KEYS, type Key, written } from "./keys.ts";
+import { later } from "./later.ts";
 import type { ScreenProps } from "./main.tsx";
 import { ONE_SIDED } from "./one-sided.ts";
 import { matching, settingsLink, TOOL, useNarrow } from "./parts.tsx";
@@ -13,7 +14,7 @@ import type { PcView } from "./pc.ts";
 import { lastLooked, ownOf, pcOf } from "./pcs.ts";
 import { recall } from "./remember.ts";
 import { alertsOf, all, chatSize, chosen, fields, fileSize, heard, pending, saved, set, settings, settingsVersion, subscribeSettings, touch, uiSize } from "./settings.ts";
-import { RENDERER_CHOICES, RENDERER_KEY, retrySave, storedRenderer, syncPc, useSaveState } from "./settings-sync.ts";
+import { discardFailed, RENDERER_CHOICES, RENDERER_KEY, retrySave, storedRenderer, syncPc, useSaveState } from "./settings-sync.ts";
 import { HISTORY_MB, SIZES, terminalSettings } from "./terminal/settings.ts";
 import { fetch, HOME } from "./way.ts";
 import { isOutdated, t } from "./words.ts";
@@ -21,7 +22,9 @@ import type { SettingsWords } from "./words/settings/en.ts";
 
 type Group = keyof SettingsWords["groups"];
 type ThemeKey = keyof SettingsWords["themes"];
-const GROUPS: readonly [Group, LucideIcon][] = [["appearance", Palette], ["chat", MessageSquare], ["terminal", SquareTerminal], ["alerts", Bell], ["shortcuts", Keyboard], ["about", Info]];
+const GROUPS: readonly [Group, LucideIcon][] = [["appearance", Palette], ["chat", MessageSquare], ["terminal", SquareTerminal], ["alerts", Bell], ["shortcuts", Keyboard], ["agents", Bot], ["permissions", ShieldCheck], ["models", Cpu], ["usage", Gauge], ["runtime", Layers], ["experimental", FlaskConical], ["about", Info]];
+const useAgentsPages = later(() => import("./settings-agents.tsx"));
+const AGENT_PAGES = new Set<Group>(["agents", "permissions", "models", "usage", "runtime", "experimental"]);
 const THEMES: readonly ThemeKey[] = ["amber", "charcoal", "codex", "catppuccin", "catppuccin-latte", "tokyo-night", "tokyo-night-day"];
 const PALETTES: Record<string, string> = {
   "amber dark": "#12100e #181613 #211e1a #2d2924 #f0a830 #d8d0c3 #9b9183 #e8e0d3", "amber light": "#eeeae2 #faf8f3 #f2eee6 #dcd4c6 #8c5000 #2a251f #685e52 #2a251f",
@@ -31,30 +34,30 @@ const PALETTES: Record<string, string> = {
   "tokyo-night dark": "#1a1b26 #1a1b26 #24283b #414868 #7aa2f7 #c0caf5 #a9b1d6 #c7cbdd", "tokyo-night light": "#e1e2e7 #e1e2e7 #c4c8da #a8aecb #2e7de9 #274dab #41508a #4f5664",
 };
 const usePhone = matching("(pointer: coarse) and (max-width: 500px), (pointer: coarse) and (max-height: 500px)"), useDarkSystem = matching("(prefers-color-scheme: dark)");
-const CARD = "overflow-hidden rounded-lg border border-hair bg-frame divide-y divide-hair", BTN = "inline-flex min-h-8.5 items-center justify-center gap-1.5 rounded-md border border-line-strong bg-raised px-3 text-sm text-strong hover:bg-hover disabled:opacity-50 touch:min-h-11";
-const INPUT = "h-8.5 min-w-0 rounded-md border border-line-strong bg-input px-2.5 text-sm text-strong outline-none focus:border-accent disabled:opacity-50 touch:h-11", ARROWS: Record<string, string> = { ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→" };
+export const CARD = "overflow-hidden rounded-lg border border-hair bg-frame divide-y divide-hair", BTN = "inline-flex min-h-8.5 items-center justify-center gap-1.5 rounded-md border border-line-strong bg-raised px-3 text-sm text-strong hover:bg-hover disabled:opacity-50 touch:min-h-11";
+export const INPUT = "h-8.5 min-w-0 rounded-md border border-line-strong bg-input px-2.5 text-sm text-strong outline-none focus:border-accent disabled:opacity-50 touch:h-11", ARROWS: Record<string, string> = { ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→" };
 let returnTo: string | undefined;
 
-const Card = ({ title, children }: { title?: string; children: ReactNode }) => <section className="flex min-w-0 flex-col gap-2">{title && <h2 className="px-4 text-xs font-semibold text-dim">{title}</h2>}<div className={CARD}>{children}</div></section>;
-const Row = ({ icon: Icon, label, note, wide, children }: { icon?: LucideIcon; label: string; note?: ReactNode; wide?: boolean; children: ReactNode }) => (
+export const Card = ({ title, children }: { title?: string; children: ReactNode }) => <section className="flex min-w-0 flex-col gap-2">{title && <h2 className="px-4 text-xs font-semibold text-dim">{title}</h2>}<div className={CARD}>{children}</div></section>;
+export const Row = ({ icon: Icon, label, note, wide, children }: { icon?: LucideIcon; label: string; note?: ReactNode; wide?: boolean; children: ReactNode }) => (
   <div className="flex min-w-0 flex-wrap items-center justify-between px-4 py-2.5 touch:py-3" style={{ columnGap: "1rem", rowGap: "0.5rem" }}>
-    <div className={`flex min-w-0 flex-col gap-0.5 ${wide ? "flex-none" : "flex-1"}`}><span className="flex items-center gap-2 text-sm font-medium text-strong">{Icon && <Icon size={16} className="flex-none text-dim" aria-hidden="true" />}<span className="min-w-0">{label}</span></span>{note && <span className={`text-xs text-dim ${Icon ? "pl-6" : ""}`}>{note}</span>}</div>
-    <div className={`flex items-center gap-2 ${wide ? "min-w-0 flex-1 justify-end max-wide:basis-full" : "flex-none"}`}>{children}</div>
+    <div className={`flex min-w-0 flex-1 flex-col gap-0.5 ${wide ? "max-wide:basis-full" : ""}`}><span className="flex items-center gap-2 text-sm font-medium text-strong">{Icon && <Icon size={16} className="flex-none text-dim" aria-hidden="true" />}<span className="min-w-0">{label}</span></span>{note && <span className={`text-xs text-dim ${Icon ? "pl-6" : ""}`}>{note}</span>}</div>
+    <div className={`flex items-center gap-2 ${wide ? "max-w-full flex-none justify-end max-wide:basis-full max-wide:flex-1" : "flex-none"}`}>{children}</div>
   </div>
 );
-const Toggle = ({ label, checked, disabled = false, onChange }: { label: string; checked: boolean; disabled?: boolean | undefined; onChange: (on: boolean) => void }) => (
+export const Toggle = ({ label, checked, disabled = false, onChange }: { label: string; checked: boolean; disabled?: boolean | undefined; onChange: (on: boolean) => void }) => (
   <Switch.Root nativeButton render={<button type="button" />} aria-label={label} checked={checked} disabled={disabled} onCheckedChange={onChange}
     className={`relative inline-flex h-5 w-9 flex-none items-center rounded-full border p-0.5 disabled:opacity-50 ${checked ? "border-accent bg-accent" : "border-line-strong bg-input"}`}>
     <Switch.Thumb className={`block size-3.5 rounded-full transition-transform ${checked ? "bg-on-primary" : "bg-dim"}`} style={{ transform: checked ? "translateX(1rem)" : undefined }} />
   </Switch.Root>
 );
-const SwitchRow = ({ icon, label, note, checked, disabled, onChange }: { icon: LucideIcon; label: string; note?: ReactNode; checked: boolean; disabled?: boolean | undefined; onChange: (v: boolean) => void }) => <Row icon={icon} label={label} note={note}><Toggle label={label} checked={checked} disabled={disabled} onChange={onChange} /></Row>;
-function Choice({ label, value, disabled = false, options, onChange }: { label: string; value: string; disabled?: boolean | undefined; options: readonly { value: string; label: string }[]; onChange: (value: string) => void }) {
+export const SwitchRow = ({ icon, label, note, checked, disabled, onChange }: { icon: LucideIcon; label: string; note?: ReactNode; checked: boolean; disabled?: boolean | undefined; onChange: (v: boolean) => void }) => <Row icon={icon} label={label} note={note}><Toggle label={label} checked={checked} disabled={disabled} onChange={onChange} /></Row>;
+export function Choice({ label, value, disabled = false, stretch = false, options, onChange }: { label: string; value: string; disabled?: boolean | undefined; stretch?: boolean; options: readonly { value: string; label: string }[]; onChange: (value: string) => void }) {
   const current = options.find((o) => o.value === value)?.label ?? value;
   return (
     <Select.Root value={value} items={options} disabled={disabled} onValueChange={(next) => { if (typeof next === "string") onChange(next); }}>
-      <Select.Trigger aria-label={label} className="inline-flex h-8.5 min-w-40 items-center justify-between gap-2 rounded-md border border-line-strong bg-input px-3 text-sm text-strong hover:bg-hover disabled:opacity-50 touch:h-11">
-        <Select.Value>{() => current}</Select.Value><Select.Icon className="text-dim"><ChevronDown size={14} aria-hidden="true" /></Select.Icon>
+      <Select.Trigger aria-label={label} className={`inline-flex h-8.5 items-center justify-between gap-2 rounded-md border border-line-strong bg-input px-3 text-sm text-strong hover:bg-hover disabled:opacity-50 touch:h-11 ${stretch ? "w-40 max-wide:min-w-0 max-wide:flex-1" : "min-w-40 max-w-full"}`}>
+        <span className="min-w-0 truncate"><Select.Value>{() => current}</Select.Value></span><Select.Icon className="flex-none text-dim"><ChevronDown size={14} aria-hidden="true" /></Select.Icon>
       </Select.Trigger>
       <Select.Portal><Select.Positioner sideOffset={4} alignItemWithTrigger={false} className="z-50"><Select.Popup className="min-w-40 overflow-y-auto rounded-lg border border-hair-strong bg-pop p-1 shadow-menu outline-none"><Select.List>
         {options.map((opt) => <Select.Item key={opt.value} value={opt.value} className={`flex min-h-8.5 cursor-pointer items-center justify-between gap-2 rounded-sm px-2.5 text-sm outline-none data-highlighted:bg-hover touch:min-h-11 ${opt.value === value ? "font-semibold text-strong" : "text-text"}`}><Select.ItemText>{opt.label}</Select.ItemText><Select.ItemIndicator><Check size={14} className="text-accent" aria-hidden="true" /></Select.ItemIndicator></Select.Item>)}
@@ -69,7 +72,7 @@ function stepRadio(e: ReactKeyboardEvent<HTMLDivElement>): void {
   if (!next) return;
   e.preventDefault(); next.focus(); next.scrollIntoView?.({ block: "nearest", inline: "nearest" }); next.click();
 }
-const Segmented = <T extends string>({ label, value, disabled = false, options, onChange }: { label: string; value: T; disabled?: boolean | undefined; options: readonly { value: T; label: string; disabled?: boolean }[]; onChange: (value: T) => void }) => {
+export const Segmented = <T extends string>({ label, value, disabled = false, options, onChange }: { label: string; value: T; disabled?: boolean | undefined; options: readonly { value: T; label: string; disabled?: boolean }[]; onChange: (value: T) => void }) => {
   const activeTab = options.some((o) => o.value === value && !disabled && !o.disabled) ? value : options.find((o) => !disabled && !o.disabled)?.value;
   return <div role="radiogroup" aria-label={label} onKeyDown={stepRadio} className="inline-flex flex-wrap gap-0.5 rounded-md border border-hair bg-input p-0.5 max-wide:flex-1">
     {options.map((opt) => <button key={opt.value} type="button" role="radio" aria-checked={opt.value === value} tabIndex={opt.value === activeTab ? 0 : -1} disabled={disabled || opt.disabled === true} onClick={() => { if (opt.value !== value) onChange(opt.value); }} className={`min-h-7 flex-1 rounded-sm px-2.5 text-xs whitespace-nowrap touch:min-h-10 ${opt.value === value ? "bg-tab font-medium text-strong shadow-card" : "text-dim hover:text-text"} disabled:opacity-50`}>{opt.label}</button>)}
@@ -256,16 +259,18 @@ export function SettingsView({ pcs, at, w }: ScreenProps & { w: SettingsWords })
   const raw = at["page"] as Group | undefined, page = groups.some(([id]) => id === raw) ? raw! : narrow ? null : "appearance", from = cameFrom();
   if (from && !from.startsWith(`${HOME}/settings`)) returnTo = from;
   const close = (): void => go(returnTo && !returnTo.startsWith(`${HOME}/settings`) ? returnTo : lastLooked(pcs) ?? `${HOME}/`);
-  useEffect(() => { const onKey = (e: KeyboardEvent): void => { if (e.key === "Escape" && !e.defaultPrevented && !(e.target instanceof Element && e.target.closest("[role=listbox], input"))) close(); }; window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey); });
+  const agentsMod = useAgentsPages(page !== null && AGENT_PAGES.has(page));
+  useEffect(() => { const onKey = (e: KeyboardEvent): void => { if (e.key === "Escape" && !e.defaultPrevented && !(e.target instanceof Element && e.target.closest("[role=dialog], [role=listbox], input"))) close(); }; window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey); });
   const navLink = (id: Group, Icon: LucideIcon, replace: boolean) => <a key={id} href={`${HOME}/settings/${id}`} data-replace={replace ? "" : undefined} aria-current={page === id ? "page" : undefined} className={`flex min-h-9 items-center gap-2.5 rounded-md px-3 text-sm touch:min-h-11 ${page === id ? "bg-row font-medium text-strong" : "text-dim hover:bg-hover hover:text-text"}`}><Icon size={16} className="flex-none" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">{w.groups[id]}</span>{narrow && <ChevronRight size={16} className="flex-none text-dim" aria-hidden="true" />}</a>;
   const otherLink = <a {...settingsLink(on)} className="flex min-h-9 items-center gap-2.5 rounded-md px-3 text-sm text-dim hover:bg-hover hover:text-text touch:min-h-11"><ExternalLink size={16} className="flex-none" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">{w.otherSettings}</span>{narrow && <ChevronRight size={16} className="flex-none text-dim" aria-hidden="true" />}</a>;
-  const banners = <>{watchOnly && <p role="status" className="rounded-lg border border-hair bg-frame px-4 py-2.5 text-xs text-dim">{w.watchOnly}</p>}{save.failed && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blocked bg-blocked-soft px-4 py-2.5 text-xs"><p className="min-w-0 flex-1 text-strong">{save.retrying ? w.saving : w.saveFailed}</p><button type="button" className={BTN} disabled={save.retrying} onClick={() => void retrySave(own)}>{w.retry}</button></div>}</>;
+  const banners = <>{watchOnly && <p role="status" className="rounded-lg border border-hair bg-frame px-4 py-2.5 text-xs text-dim">{w.watchOnly}</p>}{save.failed && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blocked bg-blocked-soft px-4 py-2.5 text-xs"><p className="min-w-0 flex-1 text-strong">{save.retrying ? w.saving : w.saveFailed}</p><div className="flex items-center gap-2"><button type="button" className={BTN} disabled={save.retrying} onClick={discardFailed}>{w.discard}</button><button type="button" className={BTN} disabled={save.retrying} onClick={() => void retrySave(own)}>{w.retry}</button></div></div>}</>;
   const body = page === "appearance" ? <AppearancePage w={w} own={own} watchOnly={watchOnly} narrow={narrow} />
     : page === "chat" ? <ChatPage w={w} own={own} watchOnly={watchOnly} phone={phone} />
     : page === "terminal" ? <TerminalPage w={w} own={own} pcs={pcs} phone={phone} on={on} />
     : page === "alerts" ? <AlertsPage w={w} own={own} pcs={pcs} narrow={narrow} />
     : page === "shortcuts" ? <Card>{(Object.keys(KEYS) as Key[]).map((key) => { const shown = written(key); return <Row key={key} label={w.shortcuts.names[key]}>{shown ? <span className="inline-flex items-center gap-1">{shown.split("+").map((p, i) => <kbd key={i} className="rounded-xs border border-hair-strong bg-key px-1.5 py-0.5 font-mono text-xs text-strong">{ARROWS[p] ?? p}</kbd>)}</span> : <span className="text-xs text-dim">{w.off}</span>}</Row>; })}<Row icon={Keyboard} label={w.shortcuts.editInOther}><a className={BTN} {...settingsLink(on, "shortcuts")}>{w.otherSettings}<ExternalLink size={13} aria-hidden="true" /></a></Row></Card>
-    : page === "about" ? <AboutPage w={w} own={own} /> : null;
+    : page === "about" ? <AboutPage w={w} own={own} />
+    : page && AGENT_PAGES.has(page) ? (agentsMod ? <agentsMod.AgentSettingsPages page={page as Parameters<typeof agentsMod.AgentSettingsPages>[0]["page"]} pcs={pcs} own={own} watchOnly={watchOnly} on={on} otherSettings={w.otherSettings} /> : <p className="px-4 py-3 text-xs text-dim" role="status">…</p>) : null;
   const content = <div className="mx-auto flex w-full max-w-176 flex-col gap-4">{banners}{page ? body : <><div className={CARD}>{groups.map(([id, icon]) => <div key={id} className="px-1 py-0.5">{navLink(id, icon, false)}</div>)}</div><div className={CARD}><div className="px-1 py-0.5">{otherLink}</div></div></>}</div>;
   return (
     <main className={`flex h-full min-w-0 bg-panel ${narrow ? "flex-col" : ""}`}>
