@@ -57,7 +57,7 @@ public class OvisWayPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("This build has no page of its own")
             return
         }
-        let pc = call.getString("pc") ?? "", method = call.methodName
+        let pc = call.getString("pc") ?? "", method: String = call.methodName
         tunnels.ask(method, pc: pc, more: more, origin: "\(scheme)://\(host)") { [weak self] answer in
             switch answer {
             case let .success(said):
