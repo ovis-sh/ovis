@@ -68,7 +68,8 @@ function bottomOf(screen: Screen) {
 
 function dialogOn(screen: Screen): Dialog | null {
   const found = bottomOf(screen);
-  if (!found || found.folded) return null;
+  // without its head what it asks may be cut, and no record has it as this would read it
+  if (!found || found.folded || (found.low && found.keys.some((key) => /^(?:enter to select|space to toggle)$/i.test(key)))) return null;
   const { low, top, width, keys, body } = found, modes = low ? null : byKeys(body, keys, width);
   if (modes) return modes;
   const plain = body.map((line) => line.replace("❯", " "));

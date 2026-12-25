@@ -87,7 +87,7 @@ it("offers no yes without the no, or the row for own words, that a pane of few r
 });
 
 it("tells that it asks where its pane has no room for all of the answers, and reads none of them", () => {
-  for (const name of ["24-rows", "14-rows", "wide-14-rows", "moved", "narrow", "one"]) {
+  for (const name of ["24-rows", "14-rows", "wide-14-rows", "moved", "narrow", "one", "headless"]) {
     const screen = recorded(`2.1.357-ask-folded-${name}.ansi`);
     expect([question(screen), press(screen, { options: ["1"], text: null })], name).toEqual([UNREADABLE, null]);
     // the same in an answer, over the line for messages
