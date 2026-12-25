@@ -196,7 +196,7 @@ export class Channel {
       asked: Date.now(),
       text: next?.question ?? description ?? tool_name ?? "Claude asks for permission",
       about: next ? null : input?.command ?? JSON.stringify(input ?? {}, null, 2),
-      options: next ? next.options.map(({ label, description: detail }: Json, at: number) => ({ id: String(at + 1), label, detail: detail ?? null })) : [{ id: "yes", label: "Yes", detail: null }, { id: "no", label: "No", detail: null }],
+      options: next ? next.options.map(({ label, description: detail }: Json, at: number) => ({ id: String(at + 1), label, detail: detail ?? null })) : [{ id: "yes", label: "네", detail: "허용" }, { id: "no", label: "아니요", detail: "거부" }],
       many: next?.multiSelect ?? false,
       write: true,
     });
