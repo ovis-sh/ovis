@@ -1185,28 +1185,16 @@ export const WAYS: Ways = {
     pc.queue("pay", ["From the PC", "Run the tests too", "Look at the log", "And the linter"], true);
     await says("Claude has not read 4 messages yet");
     equal(await alert.count(), 1);
-    pc.next = (request) => ({ request, result: "unclear" });
+    // the command ends: nothing is there to press, and nothing is said of a press
+    pc.queue("pay", ["From the PC", "Run the tests too", "Look at the log", "And the linter"]);
+    await gone(alert);
+    pc.queue("pay", ["From the PC", "Run the tests too", "Look at the log", "And the linter"], true);
+    await see(press);
+    equal(await alert.count(), 0);
+    // its answer is lost on the way: nobody knows whether it was done
+    pc.next = (request) => { pc.loseNext = 1; return { request, result: "delivered" }; };
     await press.tap();
     await see(alert.getByText("Not sure that was done."));
-    // where nobody knows what became of it nothing is said of it, and what was said stays
-    pc.off = true;
-    pc.cut();
-    await gone(line);
-    await see(bubble("From the PC"));
-    await page.reload();
-    await see(bubble("From the PC"));
-    await Bun.sleep(500);
-    equal(await line.count() + await press.count(), 0);
-    pc.off = false;
-    await says("Claude has not read 4 messages yet");
-    // nor of what the device kept, until the PC has told
-    pc.delayMs = 1_500;
-    await page.reload();
-    await see(bubble("From the PC"));
-    await Bun.sleep(300);
-    equal(await line.count() + await press.count(), 0);
-    pc.delayMs = 0;
-    await says("Claude has not read 4 messages yet");
     deepEqual(pc.typed, ["pay gets Run the tests too", "pay gets And the linter"]);
     // one press is one, however long it takes and whatever comes meanwhile
     pc.delayMs = 2_000;
@@ -1228,15 +1216,79 @@ export const WAYS: Ways = {
     await see(line);
     equal(await press.count(), 0);
     equal(pc.typed.length, 3);
-    // taken back at the terminal it waits no more. Who sent it is told soon, while the agent works on, and until it is said with something else
+  } },
+
+  "nothing is said of what waits for an agent while nobody knows what became of it": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", since: Date.now() });
+    const all = ["From the PC", "Run the tests too"], press = page.getByRole("button", { name: "Read now", exact: true }), line = page.getByRole("status").filter({ hasText: "has not read" }), bubble = page.getByRole("log").getByText("From the PC", { exact: true });
+    const says = (words: string): Promise<void> => until(async () => (await line.allTextContents()).join() === words);
+    pc.queue("pay", all, true);
+    await open();
+    await says("Claude has not read 2 messages yet");
+    pc.off = true;
+    pc.cut();
+    await gone(line);
+    await see(bubble);
+    // one was read meanwhile: what stood there before is not said again
+    pc.queue("pay", ["From the PC"]);
+    pc.delayMs = 1_500;
+    pc.off = false;
+    await see(line);
+    equal((await line.allTextContents()).join(), "Claude has not read this yet");
+    pc.delayMs = 0;
+    pc.queue("pay", all, true);
+    await says("Claude has not read 2 messages yet");
+    // nor is it said of what the device kept, before the PC has told
+    pc.off = true;
+    pc.cut();
+    await page.reload();
+    await see(bubble);
+    await Bun.sleep(500);
+    equal(await line.count() + await press.count(), 0);
+    pc.off = false;
+    await says("Claude has not read 2 messages yet");
+    pc.delayMs = 1_500;
+    await page.reload();
+    await see(bubble);
+    await Bun.sleep(300);
+    equal(await line.count() + await press.count(), 0);
+    pc.delayMs = 0;
+    await says("Claude has not read 2 messages yet");
+    await see(press);
+  } },
+
+  "a message that somebody took back at the terminal is told to who sent it, unless it was said with something else": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", since: Date.now() });
+    await open();
+    const line = page.getByRole("status").filter({ hasText: "has not read" }), missing = page.getByText("Not in the conversation."), turn = page.getByText(/its turn/), bubble = (words: string) => page.getByRole("log").getByText(words, { exact: true });
+    const says = (words: string): Promise<void> => until(async () => (await line.allTextContents()).join() === words);
+    // one is said with something more at once: there is nothing to tell
     await write(page, "And tag it");
     pc.queue("pay", ["Then push it", "And tag it"]);
     await says("Claude has not read 2 messages yet");
+    pc.queue("pay", ["Then push it\nAnd tag it now"]);
+    await says("Claude has not read this yet");
+    await see(bubble("And tag it"));
+    pc.queue("pay", ["Then push it\nAnd tag it"]);
+    await gone(bubble("And tag it"));
+    equal(await missing.count(), 0);
+    // several are taken back and not said: who sent them is told of all at once, while the agent works on. Till then nothing is said of them
+    await write(page, "Call it 2.1");
+    await write(page, "And tell the others");
+    pc.queue("pay", ["Call it 2.1", "And tell the others"]);
+    await says("Claude has not read 2 messages yet");
     pc.queue("pay", []);
-    const missing = page.getByText("Not in the conversation.");
-    await see(missing);
-    equal(await bubble("Then push it").count(), 0);
-    pc.say("pay", { type: "user", id: "both", at: Date.now(), text: "Then push it\nAnd tag it", files: [] });
+    await gone(line);
+    await until(async () => { equal(await turn.count(), 0); return await missing.count() > 0; });
+    equal(await missing.count(), 2);
+    // they stay until all their lines are said with something else
+    pc.say("pay", { type: "user", id: "like", at: Date.now(), text: "Call it 2.1 or 3", files: [] });
+    await see(bubble("Call it 2.1 or 3"));
+    await Bun.sleep(300);
+    equal(await missing.count(), 2);
+    pc.say("pay", { type: "user", id: "both", at: Date.now(), text: "Call it 2.1\nAnd tell the others", files: [] });
     await gone(missing);
   } },
 

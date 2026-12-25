@@ -9,7 +9,7 @@ import { useModel } from "../model.tsx";
 import { answerTo } from "../news.ts";
 import { act as ask, isOpen, isTrouble, openedIn, type Sent, uuid } from "../outbox.ts";
 import { later } from "../later.ts";
-import { linkTo, questionIn } from "../pcs.ts";
+import { isOn, linkTo, questionIn } from "../pcs.ts";
 import type { FaceProps } from "../screens/pane.tsx";
 import { use, viewed } from "../used.ts";
 import { t } from "./words.ts";
@@ -47,6 +47,8 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
   const seen = !behind && !covered;
   useEffect(() => seen ? look(address, pane.id, reader.hear) : undefined, [address, pane.id, reader, seen]);
   const conversation = useSyncExternalStore(reader.subscribe, () => reader.view()?.conversation);
+  const known = isOn(pc);
+  useEffect(() => { if (!known) reader.cut(); }, [reader, known]);
   // at first, with each connection, and whenever the PC says that there is more
   useEffect(() => { if (connected) void reader.read(); }, [reader, connected, pane.chat, pane.status]);
   const all = useSyncExternalStore(outbox.subscribe, outbox.items);

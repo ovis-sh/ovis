@@ -17,7 +17,7 @@ import { Drawing } from "./drawing.tsx";
 import { type Acts, type Live, RowView, Working } from "./entries.tsx";
 import type { ChatReader } from "./reader.ts";
 import type { Place, Revealed } from "./search.tsx";
-import { aboveOf, begunAt, found, GONE_MS, isAbove, isAside, isEnd, isMissing, isPersons, lastTold, MANY, type Row, rowsOf, shown, spent } from "./rows.ts";
+import { aboveOf, begunAt, found, GONE_MS, isAbove, isAside, isBack, isEnd, isJoined, isMissing, isPersons, lastTold, MANY, type Row, rowsOf, shown, spent } from "./rows.ts";
 import { usePassage } from "./comments.ts";
 import { useReading } from "./scroll.ts";
 import { useSteps } from "./steps.ts";
@@ -89,9 +89,14 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
     const isKnown = ({ what }: Sent): boolean => (view.from === "record" && !failed) || what.kind !== "message" || what.conversation === null;
     for (const item of sent) {
       const entry = has!.get(item.request);
-      if (entry !== undefined && !isOpen(item)) act.recorded(item, entry); else if (done.has(item.request) && isKnown(item)) act.forget(item);
+      if (typeof entry === "string" && !isOpen(item)) act.recorded(item, entry); else if (done.has(item.request) && isKnown(item)) act.forget(item);
     }
   }, [sent, view, has, act, rested, failed]);
+  // by its record they waited: which of them do so no more, and were not read
+  const waited = useRef(new Set<string>()), back = useMemo(() => {
+    for (const [request, place] of has ?? []) if (typeof place === "number") waited.current.add(request);
+    return new Set(view && sent.filter((item) => waited.current.has(item.request) && isBack(item, view, has!)).map(({ request }) => request));
+  }, [sent, view, has]);
   // cut short on the device, it does not tell what came before
   const begun = view?.before === null && view.after !== null, end = entries.findLast((entry) => !isAside(entry));
   // its last answer stands, and what it works on now began after it
@@ -101,13 +106,10 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
     const isDone = over && !writing, last = lastTold(record), begins = over || !last || (last.type === "text" && last.ends);
     // the first message of a conversation, and the first after a turn that ended, is what it is at; none waits once it rests for good, but where it keeps them itself
     const waits = !known || view?.from !== "record" || (rested && !view.waits) ? null : begins && !(resting && view.waits) ? 1 : 0;
-    return rowsOf(entries, shown(sent, view, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: isDone && view?.from === "record", thinking, begun, waits, above: view ? aboveOf(sent, view, has!) : undefined, conversation, queue: view?.queue, now: known && heard && !failed ? view?.now === true : null });
-  }, [entries, record, conversation, sent, view, has, resting, rested, over, writing, begun, carded, thinking, known, heard, failed]);
-  // by the record it waited once: where it does not any more, and was not read, somebody took it back at the terminal
-  const waited = useRef(new Set<string>());
-  useEffect(() => { for (const row of own) if (row.kind === "sent" && row.unread) waited.current.add(row.id); }, [own]);
+    return rowsOf(entries, shown(sent, view, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: isDone && view?.from === "record", thinking, begun, waits, above: view ? aboveOf(sent, view, has!) : undefined, queue: view?.queue, has, back, now: known && heard && !failed ? view?.now === true : null });
+  }, [entries, record, sent, view, has, back, resting, rested, over, writing, begun, carded, thinking, known, heard, failed]);
   // one that the record goes on without is told, once that was read again. One at a time. Where nobody knows whether the agent rests, only if it came to a later one
-  const lost = view && known ? sent.find((item, at) => isMissing(item, view, sent, has!) && (waited.current.has(item.request) || (rested && (pane.status !== "unknown" || sent.some(({ entry }, i) => i > at && entry !== undefined))))) : undefined, all = useRef(sent);
+  const lost = view && rested && known ? sent.find((item, at) => isMissing(item, view, sent, has!) && (pane.status !== "unknown" || sent.some(({ entry }, i) => i > at && entry !== undefined))) : undefined, all = useRef(sent);
   all.current = sent;
   useEffect(() => {
     if (!lost) return;
@@ -118,9 +120,23 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
       // while the agent does something else at rest, as Pi when it makes its conversation shorter, a message waits
       if (reader.failed() || now?.waits) look(GONE_MS); else if (now && isMissing(lost, now, all.current, found(all.current, now))) act.recorded(lost);
     }), ms); };
-    look(waited.current.has(lost.request) ? OUT_MS : lost.settled! + GONE_MS - Date.now());
+    look(lost.settled! + GONE_MS - Date.now());
     return () => { over = true; clearTimeout(timer); };
   }, [reader, lost, act]);
+  // so is what somebody took back at the terminal, sooner and all at once, unless it was said with something else. Of an agent that its PC does not know for a moment nothing is told
+  const taken = known && heard && !failed && pane.agent && pane.status !== "unknown" ? [...back].join() : "";
+  useEffect(() => {
+    if (!taken) return;
+    let over = false, timer: ReturnType<typeof setTimeout>;
+    const look = (): void => { timer = setTimeout(() => void reader.read().then(() => {
+      const now = reader.view(), has = now && found(all.current, now);
+      if (over) return;
+      if (reader.failed() || !now) return look();
+      for (const item of all.current) if (taken.includes(item.request) && isBack(item, now, has!)) if (isJoined(item, now, all.current, has!)) act.forget(item); else act.recorded(item);
+    }), OUT_MS); };
+    look();
+    return () => { over = true; clearTimeout(timer); };
+  }, [reader, taken, act]);
   const turn = useMemo(() => begunAt(entries, begun, pane.since), [entries, begun, pane.since]);
   // where somebody went to what they had found: its last turn goes on in what is left out
   const apart = view?.apart, rows = useMemo(() => apart ? [...rowsOf(apart.entries, [], { resting: false, thinking, begun: apart.before === null }), GAP, ...own] : own, [apart, own, thinking]);
@@ -143,7 +159,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   }, [reader, read, under]);
   // told by the browser: to measure it at each scroll moves what is read in WebKit
   const before = apart ? apart.before : view?.before, gap = useRef<HTMLButtonElement>(null), unbegun = entries.length > 0 && entries.length < MANY && !turn, more = useRef<HTMLButtonElement>(null);
-  const isShort = entries.length < MANY, isLost = view !== null && sent.some((item) => isAbove(item, view));
+  const isShort = entries.length < MANY, isLost = view !== null && sent.some((item) => !has!.has(item.request) && isAbove(item, view));
   const lacks = view?.before != null && (unbegun || isLost);
   useEffect(() => {
     if (!connected || failed || reading) return;

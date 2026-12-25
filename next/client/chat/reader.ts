@@ -97,6 +97,13 @@ export class ChatReader {
   /** Where a message written now belongs: in this conversation, after its newest entry. */
   end(): { conversation: string | null; after: string | null } { return { conversation: this.#view?.conversation ?? null, after: this.#view?.entries.at(-1)?.id ?? null }; }
 
+  /** The PC tells nothing for longer than a moment: what stands here is what it told once. */
+  cut(): void {
+    if (!this.#heard) return;
+    this.#heard = false;
+    this.#tell();
+  }
+
   /** The agent writes something else now, or nothing any more. */
   readonly hear = (words: Words): void => {
     const view = this.#view, asked = this.#said?.after;
