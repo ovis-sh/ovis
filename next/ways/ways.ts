@@ -5752,14 +5752,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next/pane/pay");
     const usual = await measure();
     equal(usual.app, 14);
-    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ uiFontSize: 21, chatFontSize: 28, chatWidth: "wide", chatFontFamily: "Georgia, Pretendard Variable" }))`);
+    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ uiFontSize: 21, chatFontSize: 28, chatWidth: "wide", chatFontFamily: "Georgia, Pretendard Variable, 'Pretendard Variable Own'" }))`);
     await page.reload();
     const chosen = await measure();
     // larger than the largest there is
     equal(chosen.app, 20);
     equal(Math.round(chosen.said * 10), Math.round(usual.said * 240 / 14));
     // the old client knows our font by the name it came with
-    ok(chosen.font.replaceAll('"', "").startsWith("Georgia, Ovis Sans, "), chosen.font);
+    ok(chosen.font.replaceAll('"', "").startsWith("Georgia, Ovis Sans, Pretendard Variable Own, "), chosen.font);
     ok(chosen.wide !== usual.wide, chosen.wide);
   } },
 
