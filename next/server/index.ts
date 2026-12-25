@@ -98,6 +98,8 @@ const failure = (status: number, code: string, message: string): Response =>
 
 /** So long after a device said that somebody uses Ovis there, nothing calls. It says so again every 30 seconds. */
 const HERE_MS = 45_000;
+/** And so long after it said that they left: who only looks at something else for a moment is still there. */
+const LEFT_MS = 10_000;
 
 const MISSING = "There is no such file", isMissing = (error: unknown): boolean => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
 /** Why a file was not given, not written or not compared. */
@@ -351,11 +353,12 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     return new Response(null, { status: 204 });
   }
 
-  let here = -Infinity;
+  /** By the page that says so, until when somebody uses Ovis on it. */
+  const using = new Map<string, number>(), here = (): number => Math.max(-Infinity, ...using.values());
   const push = folder !== null && host ? new Push(folder, (owner) => host.access(owner)) : null;
   const calling = (): Source[] => [{ id: null, name: hostname(), server: host!.server(), listen: (listener) => list.listen(listener) },
     ...host!.others().map((pc): Source => ({ ...pc, listen: (listener) => far(pc.id, "").listen(listener) }))];
-  const alerts = push && new Alerts(push, join(folder!, "next-called.json"), calling, () => Date.now() - here < HERE_MS || host!.alerts?.busy() === true, counts, host!.alerts);
+  const alerts = push && new Alerts(push, join(folder!, "next-called.json"), calling, () => Date.now() < here() || host!.alerts?.busy() === true, counts, host!.alerts);
   alerts?.follow();
 
   async function alert(request: Request, endpoint: string | null, owner: string | null): Promise<Response> {
@@ -441,9 +444,13 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       }
       if (pathname === "/v1/alerts") return alert(request, searchParams.get("endpoint"), owner);
       if (pathname === "/v1/here") {
-        const refused = use("POST");
-        if (!refused) { here = Date.now(); host?.here?.(here + HERE_MS); }
-        return refused ?? new Response(null, { status: 204 });
+        const left = request.method === "DELETE", refused = left ? null : use("POST"), page = `${owner} ${searchParams.get("page")?.slice(0, 64)}`, now = Date.now();
+        if (refused) return refused;
+        for (const [one, until] of using) if (until <= now) using.delete(one);
+        if (!left) using.set(page, now + HERE_MS);
+        else if (using.has(page)) using.set(page, Math.min(using.get(page)!, now + LEFT_MS));
+        host?.here?.(here());
+        return new Response(null, { status: 204 });
       }
       const [found, id, what, entry, n] = PANE.exec(pathname) ?? [];
       if (!found) return failure(404, "not_found", `There is no ${pathname}`);
