@@ -2,6 +2,7 @@ import { Send, Square } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Chat, entriesIn, type Entry, type Pane, type Question } from "../../protocol/v1.ts";
 import type { ScreenProps } from "../main.tsx";
+import { PaneScreen } from "./pane.tsx";
 import { collieOf, isOn } from "../pcs.ts";
 import { fetch } from "../way.ts";
 import { t } from "../words.ts";
@@ -9,7 +10,7 @@ import { t } from "../words.ts";
 const wordsOf = (entry: Entry): string | null => entry.type === "user" || entry.type === "text" || entry.type === "thinking" ? entry.text : entry.type === "note" ? entry.text : null;
 
 /** The first Collie chat. It deliberately uses a small client surface while the normal chat remains lazy. */
-export function CollieScreen({ pcs, at }: ScreenProps) {
+export function CollieScreen({ pcs, at, outbox, drafts, read }: ScreenProps) {
   const pc = pcs.find((one) => one.address === at["pc"]), collie = pc && collieOf(pc), pane = collie?.pane;
   const state = pane === null || pane === undefined ? undefined : pc?.entities.get(`pane:${pane}`) as Pane | undefined;
   const [chat, setChat] = useState<Chat | null>(null), [draft, setDraft] = useState(""), [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false);
@@ -53,12 +54,13 @@ export function CollieScreen({ pcs, at }: ScreenProps) {
     if (!endpoint) return;
     await fetch(`${endpoint}/stop`, { method: "POST", body: JSON.stringify({ request: crypto.randomUUID() }) });
   };
+  if (pane !== null && pane !== undefined) return <PaneScreen {...({ pcs, at: { ...at, pane }, path: "/collie", outbox, drafts, read, covered: false } as ScreenProps)} />;
   if (!pc || !collie) return <main className="flex h-full items-center justify-center p-8 text-dim">{t.collieUnavailable}</main>;
   return <main className="flex h-full min-h-0 flex-col bg-panel" aria-label={t.collieName}>
     <header className="flex flex-none items-center border-b border-hair px-safe-4 py-3"><div><h1 className="font-semibold text-strong">{t.collieName}</h1><p className="text-xs text-dim">{collie.away ? t.collieAway : t.collieGreeting}</p></div></header>
     <div className="min-h-0 flex-1 overflow-auto px-safe-4 py-4">
       {!chat?.entries.length && <p className="mx-auto max-w-prose py-12 text-center text-dim">{isOn(pc) ? t.collieWelcome : t.connection[pc.connection]}</p>}
-      <div className="mx-auto flex max-w-prose flex-col gap-3">{chat?.entries.map((entry) => { const text = wordsOf(entry); return text ? <article key={entry.id} className={`rounded-lg px-3 py-2 ${entry.type === "user" ? "ml-8 bg-row" : "mr-8 bg-chrome"}`}><p className="whitespace-pre-wrap">{text}</p></article> : null; })}{pc.live && pc.live.pane === pane && pc.live.text && <article className="mr-8 rounded-lg bg-chrome px-3 py-2"><p className="whitespace-pre-wrap">{pc.live.text}</p></article>}</div>
+      <div className="mx-auto flex max-w-prose flex-col gap-3">{chat?.entries.map((entry) => { const text = wordsOf(entry); return text ? <article key={entry.id} className={`rounded-lg px-3 py-2 ${entry.type === "user" ? "ml-8 bg-row" : "mr-8 bg-chrome"}`}><p className="whitespace-pre-wrap">{text}</p></article> : null; })}{pc.live && pc.live.pane === String(pane) && pc.live.text && <article className="mr-8 rounded-lg bg-chrome px-3 py-2"><p className="whitespace-pre-wrap">{pc.live.text}</p></article>}</div>
       {question && <div className="mx-auto mt-4 max-w-prose rounded-lg border border-accent p-3"><p className="mb-2 font-medium">{question.text}</p><div className="flex flex-wrap gap-2">{question.options.map((option) => <button key={option.id} type="button" className="rounded-md bg-row px-3 py-2 hover:bg-row-hover" onClick={() => void answer(option.id)}>{option.label}</button>)}</div></div>}
       {error && <p className="mx-auto max-w-prose py-2 text-sm text-bad">{error}</p>}
     </div>

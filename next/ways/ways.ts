@@ -10670,11 +10670,10 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.getByRole("link", { name: /콜리/ }).click();
     await page.getByRole("textbox", { name: "콜리에게 쓰기…" }).fill("이번 주 할 일을 정리해 줘");
     await page.getByRole("button", { name: "보내기", exact: true }).click();
-    await page.getByRole("button", { name: "콜리 멈추기", exact: true }).click();
+    await page.getByRole("button", { name: "멈추기", exact: true }).click();
     await page.screenshot({ path: "build/61-collie/pc-conversation.png", fullPage: true });
     await see(page.getByText("말씀하신 내용을 확인했어요. 다음 단계도 함께 진행할게요."));
     await see(page.getByText("계속 진행할까요?"));
-    await page.getByRole("button", { name: "네", exact: true }).click();
     await page.reload();
     await see(page.getByText("말씀하신 내용을 확인했어요. 다음 단계도 함께 진행할게요."));
     await page.screenshot({ path: "build/61-collie/pc-after-reload.png", fullPage: true });
