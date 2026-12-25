@@ -42,17 +42,17 @@ const WRITTEN = "ovis:next-new-work";
 const written = new Map<string, Written>((() => { try { return JSON.parse(sessionStorage.getItem(WRITTEN) ?? "[]"); } catch { return []; } })());
 /** What was begun and may not have been, with what somebody wrote there since: none of the words is lost, and else the newer goes. */
 const joined = (was: Written, since: Written | undefined): Written => ({ ...was, ...since, first: [...new Set([was.first, since?.first])].filter(Boolean).join("\n\n") });
-/** What is being begun waits under a name of its own, `going:<id> <form>`, for the PC's answer: a phone may throw the page away before it comes. Then it stands before what was written there since. */
-for (const [name, was] of [...written]) {
-  const form = /^going:\S+ ([^]*)$/.exec(name)?.[1], since = form === undefined ? undefined : written.get(form);
-  if (form === undefined) continue;
-  written.delete(name);
-  written.set(form, { ...joined(was, since), began: true });
-}
 function write(form: string, now: Written | null): void {
   const all = { ...now && written.get(form), began: false, ...now };
   if (Object.values(all).some(Boolean)) written.set(form, all); else written.delete(form);
   try { sessionStorage.setItem(WRITTEN, JSON.stringify([...written])); } catch { /* until the page is closed */ }
+}
+/** What is being begun waits under a name of its own, `going:<id> <form>`, for the PC's answer: a phone may throw the page away before it comes. Then its message stands before what was written there since. */
+for (const [name, was] of [...written]) {
+  const form = /^going:\S+ ([^]*)$/.exec(name)?.[1], since = form === undefined ? undefined : written.get(form);
+  if (form === undefined) continue;
+  written.delete(name);
+  write(form, was.first?.trim() ? { ...joined({ first: was.first }, since), began: true } : since ?? null);
 }
 /** How long something is waited for that a PC knows. */
 const PATIENCE_MS = 20_000;
@@ -162,8 +162,8 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, outb
     const wrote = written.get(begun);
     write(begun, open && wrote?.first?.trim() ? { first: wrote.first } : null);
     if (open) return setState({ pane: open.pane! });
-    const going = `going:${uuid()} ${begun}`;
-    if (wrote) write(going, wrote);
+    const going = wrote?.first?.trim() ? `going:${uuid()} ${begun}` : null;
+    if (going) write(going, { first: wrote!.first });
     const outcome = await ask(pc.address, change);
     // the words of a message are not lost where nobody can say what became of it
     if (!("pane" in outcome) && wrote) write(begun, { ...joined("failed" in outcome ? wrote : { first: wrote.first ?? "" }, written.get(begun)), began: !("failed" in outcome) && Boolean(wrote.first?.trim()) });
@@ -173,7 +173,7 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, outb
     // words that nobody was told wait here, where another beginning took the place of theirs
     if ("pane" in outcome && !told && wrote?.first?.trim()) write(begun, joined({ first: wrote.first }, written.get(begun)));
     const sent = "pane" in outcome && outcome.pane && told ? outbox.send(pc.address, outcome.pane, { kind: "message", text: told.text, files: [], conversation: null, after: null, begun: true }, told.request) : Promise.resolve();
-    void sent.finally(() => write(going, null));
+    if (going) void sent.finally(() => write(going, null));
     // but for what was written since, by somebody who came back meanwhile
     const kept = "pane" in outcome && drafts.get(draft);
     if (kept) { if (change.do !== "new_worktree") drafts.set(draft, { ...kept, agent: undefined }); else if (kept.branch.trim() === change.branch) drafts.delete(draft); }

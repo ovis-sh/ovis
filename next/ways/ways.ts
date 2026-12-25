@@ -7482,16 +7482,35 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.refuses = null;
     await open("/next/new");
     deepEqual([await name.inputValue(), await first.inputValue()], ["footer", "And the footer"]);
-    await name.fill("");
-    // a phone throws the page away while the PC starts it: nobody knows what came of it, and the words are there
+    // a phone throws the page away while the PC starts it: nobody knows what came of it, and only the words of the message stay
     await first.fill("And the logout");
     pc.delayMs = 3_000;
     await start.tap();
     await see(page.getByText("Starting…"));
+    const withFirst = await page.evaluate<string>("sessionStorage.getItem('ovis:next-new-work') ?? ''");
+    ok(withFirst.includes("going:") && withFirst.includes("And the logout") && !withFirst.includes("footer"), withFirst);
     pc.delayMs = 0;
     await open("/next/new");
     await see(page.getByText(/It may have started all the same/));
-    equal(await first.inputValue(), "And the logout");
+    deepEqual([await name.inputValue(), await first.inputValue()], ["", "And the logout"]);
+    // also where the page died before the request could reject, leaving the going entry in storage
+    await page.evaluate((kept) => { sessionStorage.setItem("ovis:next-new-work", kept); }, withFirst);
+    await open("/next/new");
+    await see(page.getByText(/It may have started all the same/));
+    deepEqual([await name.inputValue(), await first.inputValue()], ["", "And the logout"]);
+    equal((await page.evaluate<string>("sessionStorage.getItem('ovis:next-new-work') ?? ''")).includes("going:"), false);
+    // without a first message, a name that was begun is not held in going storage and cannot leak into the next form
+    await first.fill("");
+    await name.fill("Diary");
+    pc.delayMs = 3_000;
+    await start.tap();
+    await see(page.getByText("Starting…"));
+    const onlyName = await page.evaluate<string>("sessionStorage.getItem('ovis:next-new-work') ?? ''");
+    equal(onlyName.includes("going:") || onlyName.includes("Diary"), false);
+    pc.delayMs = 0;
+    await open("/next/new");
+    equal(await name.inputValue(), "");
+    equal(await page.getByText(/It may have started all the same/).count(), 0);
     // a plain terminal hears nothing
     await page.getByRole("button", { name: "Terminal only" }).tap();
     equal(await first.count() + await model.count(), 0);
