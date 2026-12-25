@@ -4879,6 +4879,14 @@ export const WAYS: Ways = {
       await gone(field);
       await until(() => inView(page.getByRole("log").getByText(line)));
     }
+    // not for whoever types on
+    await page.keyboard.press("ControlOrMeta+Shift+KeyF");
+    await field.fill("Line 5");
+    await field.press("Enter");
+    await field.fill("Line 50.");
+    await see(page.getByRole("option"));
+    await Bun.sleep(300);
+    ok(await field.isVisible() && await inView(page.getByRole("log").getByText("Line 20.")));
   } },
 
   "what was found far up is there at once, and what is left out in between comes from both sides": { async walk({ page, pc, open }) {

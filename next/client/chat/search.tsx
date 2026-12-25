@@ -61,8 +61,12 @@ export function Search({ asked, at, conversation, agent, reveal, onClose }: { /*
   useEffect(() => () => goes.current?.abort(), [at, conversation, wanted, again]);
 
   useEffect(() => showAll(), [asked]);
-  // Enter goes on from the one that was chosen. With a finger no button is to look as if it were pressed
-  useEffect(() => { if (open) chosen.current = false; else if (chosen.current) (touch ? bar : up).current?.focus({ preventScroll: true }); }, [open]);
+  // Enter goes on from the one that was chosen. With a finger no button is to look as if it were pressed. Whoever writes elsewhere by then goes on there
+  useEffect(() => {
+    const { activeElement: at, body } = document;
+    if (open) chosen.current = false;
+    else if (chosen.current && (at === body || field.current?.closest("[role=dialog]")?.contains(at))) (touch ? bar : up).current?.focus({ preventScroll: true });
+  }, [open]);
   useEffect(() => there ? mark(there.row, wanted) : undefined, [there, wanted]);
 
   const finds = found?.finds ?? [], state = found?.state;
@@ -84,7 +88,7 @@ export function Search({ asked, at, conversation, agent, reveal, onClose }: { /*
     setThere({ index, row: row! });
   };
   useEffect(() => {
-    if (finds.length === 0 || !entered.current) return;
+    if (!entered.current || (finds.length === 0 && state !== "all")) return;
     entered.current = false;
     void pick(0);
   });
@@ -148,7 +152,7 @@ export function Search({ asked, at, conversation, agent, reveal, onClose }: { /*
             <Dialog.Close className={`${TOOL} text-dim`} aria-label={more.close}><X size={18} /></Dialog.Close>
           </div>
           <ul id="finds" role="listbox" aria-label={more.findInChat} className={`min-h-0 overflow-y-auto overscroll-contain p-1 empty:hidden max-wide:flex-1`}>
-            {finds.map((find, i) => <li key={find.entry} ref={i === active ? comesUp : undefined} id={`find-${i}`} role="option" aria-selected={i === active} onPointerMove={() => setActive(i)} onClick={() => void pick(i)}
+            {finds.map((find, i) => <li key={find.entry} ref={i === active ? comesUp : undefined} id={`find-${i}`} role="option" aria-selected={i === active} onPointerMove={() => { if (open && going !== "goes") setActive(i); }} onClick={() => void pick(i)}
               className="grid min-h-11 cursor-default grid-cols-[auto_1fr] items-start gap-x-2.5 rounded-md px-3 py-2 aria-selected:bg-hover">
               <span className="grid h-5 place-items-center text-dim">{find.mine ? <User size={14} aria-label={more.you} /> : <Mark agent={agent} size={14} />}</span>
               <span className="line-clamp-2 leading-5 [overflow-wrap:anywhere]">{find.lead}<b className="font-semibold text-strong underline decoration-accent decoration-2 underline-offset-2">{find.words}</b>{find.rest}</span>
