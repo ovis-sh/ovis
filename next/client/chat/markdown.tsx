@@ -128,6 +128,8 @@ function table(all: Tokens.Table): ReactNode {
   );
 }
 
+/** Nothing but the address of a page, with a name one can have. */
+const WHOLE = /^https?:\/\/[\p{L}\d][\p{L}\d.-]*\.\p{L}{2,}(?::\d+)?(?:[/?#][^\s<>"{}|\\^`…*]*)?$/iu;
 function words(token: Token, before?: Token): ReactNode {
   switch (token.type) {
     case "text": return inline(token.tokens, token["text"], before);
@@ -136,7 +138,7 @@ function words(token: Token, before?: Token): ReactNode {
     case "strong": return <strong>{inline(token.tokens)}</strong>;
     case "em": return <em>{inline(token.tokens)}</em>;
     case "del": return <del>{inline(token.tokens)}</del>;
-    case "codespan": { const code = <code>{token["text"]}</code>; return isLocalPage(token["text"]) ? <Link href={token["text"]}>{code}</Link> : isNamed(token["text"]) ? <OfThePc path={token["text"]} within={code} /> : code; }
+    case "codespan": { const code = <code>{token["text"]}</code>; return isLocalPage(token["text"]) || WHOLE.test(token["text"]) ? <Link href={token["text"]}>{code}</Link> : isNamed(token["text"]) ? <OfThePc path={token["text"]} within={code} /> : code; }
     case "br": return <br />;
     // the list draws its own
     case "checkbox": return null;
