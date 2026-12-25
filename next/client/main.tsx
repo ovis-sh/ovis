@@ -58,6 +58,8 @@ const useSpoken = later(() => import("./spoken.tsx"));
 const sounds = settings.sound ? import("./sound.ts").catch(() => null) : null;
 /** Until what finds out the news is here there is none. */
 const never = () => () => {};
+/** The pane somebody looks at, also before that is here. */
+let looks: string | undefined;
 
 /**
  * The Enter or Ctrl+D somebody pressed last in a terminal or the line for messages: whoever ends a pane by their own hand
@@ -145,7 +147,7 @@ function App({ all, useNews, outbox, drafts, read }: { all: Pcs; useNews: Later<
   });
   const looked = here && chosen, waiting = waitingAfter(pcs, looked)[0];
   const news = useNews();
-  useEffect(() => { news?.look(looked); });
+  useEffect(() => { looks = looked; news?.look(looked); });
   const needs = inNeed(views), title = here && of && at["pane"] !== undefined && paneOf(of, at["pane"])?.title;
   useEffect(() => { document.title = `${needs > 0 ? `(${needs}) ` : ""}${title ? `${title} · ` : ""}Ovis`; }, [needs, title]);
   useKey("waiting", waiting === undefined ? undefined : () => go(waiting));
@@ -275,8 +277,9 @@ async function start(): Promise<void> {
 
   const named = new URLSearchParams(location.search).get("ws");
   if (named !== null) void withOld().then(({ follow }) => { follow(all, begun, named); }).catch(warn);
-  // the first picture does not wait for what finds out the news, which hears then what each PC told first since somebody looks
-  const known = new Map<string, PcView>(), hear = (): void => { for (const view of all.views()) if (!document.hidden && view.connection === "live" && !known.has(view.address)) known.set(view.address, view); }, forget = (): void => known.clear();
+  // the first picture does not wait for what finds out the news, which hears then all that the PCs told since somebody looks
+  let told: PcView[] = [];
+  const hear = (): void => { if (!document.hidden) told.push(...all.views().filter((view) => view.connection === "live" && !told.includes(view))); }, forget = (): void => { told = []; };
   const heard = all.subscribe(hear);
   document.addEventListener("visibilitychange", forget);
   hear();
@@ -284,7 +287,7 @@ async function start(): Promise<void> {
     const { News } = await import("./news.ts");
     heard();
     document.removeEventListener("visibilitychange", forget);
-    return new News(all, outbox, (item, where) => { useSpoken.get().then(({ tell }) => tell(item, where), () => {}); }, sounds, known.values());
+    return new News(all, outbox, (item, where) => { useSpoken.get().then(({ tell }) => tell(item, where), () => {}); }, sounds, told, looks);
   });
   const look = (): void => { if (alertsNow() === "page") Promise.all([import("./alone.ts"), useNews.get()]).then(([{ begin }, news]) => { begin(news, all); }).catch(warn); };
   for (const type of ["storage", TURNED]) window.addEventListener(type, look);

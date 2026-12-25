@@ -44,10 +44,11 @@ export class News {
 
   /**
    * `say` has a screen reader tell of each once, with where that is: also of short work, and while the alerts are off.
-   * `before` is what each PC told first while this was on its way: whatever came since is news. `sounds` is there where somebody wants them.
+   * `before` is what the PCs told while this was on its way, one after the other: whatever came after the first is news, but for the pane that somebody `looks` at. `sounds` is there where somebody wants them.
    */
-  constructor(private readonly pcs: Pcs, private readonly outbox: Outbox, private readonly say: (item: Item, where: string) => void, private readonly sounds: Promise<typeof import("./sound.ts") | null> | null, before: Iterable<PcView>) {
-    for (const view of before) if (!view.twin) this.#hear(view);
+  constructor(private readonly pcs: Pcs, private readonly outbox: Outbox, private readonly say: (item: Item, where: string) => void, private readonly sounds: Promise<typeof import("./sound.ts") | null> | null, before: readonly PcView[], looks: string | undefined) {
+    this.#looked = looks;
+    const came = before.flatMap((view) => view.twin ? [] : this.#hear(view));
     pcs.subscribe(this.#follow);
     outbox.subscribe(this.#follow);
     document.addEventListener("visibilitychange", () => {
@@ -55,7 +56,7 @@ export class News {
       this.#back = Date.now();
       for (const view of pcs.views()) if (view.connection !== "live" || pcOf(view)?.problem || this.#back - (view.seen ?? 0) > SILENT_MS) this.#missed.add(view.address);
     });
-    this.#follow();
+    this.#add(came);
   }
 
   /** The first of them is the one to show. It stays the first until it goes. */
@@ -80,18 +81,19 @@ export class News {
   }
   drop(key: string): void { this.#set(this.#items.filter((item) => item.key !== key)); }
 
-  #follow = (): void => {
+  #follow = (): void => this.#add([]);
+  #add(came: readonly Item[]): void {
     const views = this.pcs.views();
     const now = (item: Item): Item | null => { const view = views.find(({ address }) => address === item.address); return this.#now(item, view, view !== undefined && isAway(views, view)); };
     const items = this.#items.flatMap((item) => now(item) ?? []);
-    for (const item of views.flatMap((view) => view.twin ? [] : this.#hear(view))) {
+    for (const item of [...came, ...views.flatMap((view) => view.twin ? [] : this.#hear(view))]) {
       if (this.#sees(item) || !now(item)) continue;
       // who waits for an answer comes before what is done, but never in the place of what somebody reads
       const done = item.question ? items.findIndex(({ question }, i) => i > 0 && !question) : -1;
       items.splice(done < 0 ? items.length : done, 0, item);
     }
     this.#set(items);
-  };
+  }
 
   /** What `view` tells that was not known. */
   #hear(view: PcView): Item[] {
