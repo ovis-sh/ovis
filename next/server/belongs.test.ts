@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { belongs, holds, unheard, without } from "./belongs.ts";
+import { belongs, holds, without } from "./belongs.ts";
 
 const login = ["Fix the login", "npm test -- login", "**The login** works again, see [the test](login.test.ts)."];
 const invoice = ["Write the invoice", "npm test -- login", "The invoice is in out/invoice.pdf."];
@@ -57,10 +57,6 @@ it("takes what stands in the line for messages for no evidence, however much of 
   // the same twice is cut out once
   expect(rows(without(shown("● Shall I put it live now, yes or", "  no?", "❯ no"), "no", "No"))).toEqual(["● Shall I put it live now, yes or", "  no?"]);
   for (const [line, words] of [["❯ [Pasted text #1 +30 lines]", typed], ["❯", ""], ["❯ on", "Go on and on"]] as const) expect(without(screen(line), words)).toBe(screen(line));
-});
-
-it("takes what was said for unheard until the record has all of it", () => {
-  expect([unheard("Fix  it\n\nand that", ["Fix it."]), unheard("Fix  it\n\nand that", ["And so on", "Fix it", "and that"]), unheard("Fix it"), unheard("")]).toEqual(["Fix  it\n\nand that", "", "Fix it", ""]);
 });
 
 it("tells two agents that gave the same long answer apart by what was said before it, and by what is known, or likelier, where nothing else is there", () => {

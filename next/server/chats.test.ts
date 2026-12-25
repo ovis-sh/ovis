@@ -62,17 +62,23 @@ it("stays with a pane's own conversation while words that begin like what was sa
     line = path;
     expect(await look()).toEqual(["own", true]);
     line = sent;
-    chats.typed.set("p", sent);
+    chats.sent.set("p", { text: sent, at: Date.now() });
     expect(await look()).toEqual(["own", true]);
-    // sent: it is on the screen, and then in the record
+    // sent: it is on the screen, and then in the record. Until then nobody knows for sure, and not for long
     [line, shows] = ["", [...own, sent]];
-    expect([await look(), chats.typed.size]).toEqual([["own", true], 1]);
-    write("own", ...own, sent);
-    expect([await look(), chats.typed.size]).toEqual([["own", true], 0]);
-    // and who goes to the other one is there
-    shows = other;
+    expect(await look()).toEqual(["own", false]);
+    setSystemTime(Date.now() + 5_000);
     expect(await look()).toEqual(["other", true]);
-  } finally { rmSync(home, { recursive: true, force: true }); delete process.env["CLAUDE_CONFIG_DIR"]; }
+    write("own", ...own, sent);
+    expect(await look()).toEqual(["own", true]);
+    // it went into another one that somebody had begun there: nothing is typed for the one before, and soon that is known
+    chats.sent.set("p", { text: "Go on", at: Date.now() });
+    write("begun", "Go on", "It is open.");
+    shows = [...own, sent, "Fine.", "Go on", "It is open."];
+    expect(await look()).toEqual(["own", false]);
+    setSystemTime(Date.now() + 5_000);
+    expect(await look()).toEqual(["begun", true]);
+  } finally { setSystemTime(); rmSync(home, { recursive: true, force: true }); delete process.env["CLAUDE_CONFIG_DIR"]; }
 });
 
 it("says that messages wait in the agent's queue, and not that some did further up", async () => {

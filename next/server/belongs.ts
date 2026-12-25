@@ -19,9 +19,9 @@ const LONG = 12, HEAD = 40;
 const LOW = 8;
 
 /**
- * The terminal without the rows that show what was `typed`: what stands in the line for messages, or was sent just now. That is no
- * evidence, whoever typed it: it is the lowest there is, and any conversation may have words that begin like it. Of a long one only
- * the end may be in sight, and before it may stand what an editor has selected.
+ * The terminal without the rows that show what was `typed`, as into the line for messages. That is no evidence, whoever typed it:
+ * it is the lowest there is, and any conversation may have words that begin like it. Of a long one only the end may be in sight,
+ * and before it may stand what an editor has selected.
  */
 export function without(terminal: string, ...typed: readonly string[]): string {
   let rows = terminal.split("\n");
@@ -37,11 +37,6 @@ export function without(terminal: string, ...typed: readonly string[]): string {
     if (most >= Math.min(own.length, LONG)) rows = rows.toSpliced(begin, end - begin);
   }
   return rows.join("\n");
-}
-/** What was `said`, until all its lines are in the record; then nothing. */
-export function unheard(said: string, record: readonly string[] = []): string {
-  const has = new Set(["", ...record.map(bare)]);
-  return said.split("\n").every((line) => has.has(bare(line))) ? "" : said;
 }
 
 interface Fits { at: number; ahead: boolean; thin: boolean }
@@ -72,8 +67,8 @@ export function belongs(...[terminal, records, known = -1, just = false, said = 
  * lines decide: those of a conversation that was left stand further up, and one line alone may be anybody's. Where lines
  * of two records begin alike, a place is only that one's which goes on there as the terminal does. `known` is the one
  * that agreed last, `just` when that was only a moment ago. `ahead`: it is `known`, though a fork of it has more of what is
- * there. `thin`: so little speaks for it that the program itself knows better, where it tells. `said` was typed
- * just now and is no evidence: any conversation may have had the same words. `named`: herdr names the first of
+ * there. `thin`: so little speaks for it that the program itself knows better, where it tells. `said` stands in the line for
+ * messages and is no evidence: any conversation may have had the same words. `named`: herdr names the first of
  * them. That is no word against the known one, as Codex names another only once something is said in it, and a fork never.
  */
 function fits(terminal: string, records: readonly (readonly string[])[], known = -1, just = false, said = "", named = false): Fits {

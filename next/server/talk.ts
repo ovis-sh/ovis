@@ -279,7 +279,7 @@ export class Talk {
       this.writes(pane);
       this.#said.set(pane, [...rests(state) ? [] : this.#said.get(pane) ?? [], { request, text: words }]);
       this.#put.delete(pane);
-      this.chats.typed.set(pane, words);
+      this.chats.sent.set(pane, { text: words, at: Date.now() });
       await this.runtime.type(pane, { text: words });
       // Enter only where these words stand in the line: in a dialog that came up meanwhile it would be an answer
       const old = shown(before.screen, words, true), [held0, began0] = rows(before.screen, words);
@@ -299,7 +299,7 @@ export class Talk {
       const ready = (now: Look | null): boolean => now !== null && !now.question && !now.early && stands(now);
       if (!(await this.#see(pane, ready, 1)).seen) return { result: "unclear" };
       // with words in the line nobody goes to another conversation, so one that came up while they went in shows by now. A dialog may too
-      if (conversation && !(await this.#isIn(pane, conversation) && ready(await this.questions.look(pane)))) return { result: "unclear" };
+      if (conversation && !(await this.#isIn(pane, conversation, words) && ready(await this.questions.look(pane)))) return { result: "unclear" };
       await this.#press(pane, state.status === "working" && agent?.queueKey || "enter", access);
 
       const command = words.startsWith("/");
@@ -464,9 +464,9 @@ export class Talk {
     }
   }
 
-  /** Whether the terminal shows for certain that the pane is in this conversation. */
-  async #isIn(pane: string, conversation: string): Promise<boolean> {
-    const { chat } = await this.chats.find(pane);
+  /** Whether the terminal shows for certain that the pane is in this conversation, whatever `words` stand in its line. */
+  async #isIn(pane: string, conversation: string, words?: string): Promise<boolean> {
+    const { chat } = await this.chats.find(pane, words);
     return chat !== null && chat.sure && chat.conversation === conversation;
   }
 
