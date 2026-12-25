@@ -202,7 +202,7 @@ describe.skipIf(process.platform === "win32")("the way to this PC from any netwo
     for (const path of ["/api/session", "/v1/events", "/v1/load", "/api/health", "/api/devices"]) expect([path, (await ovis.through(guest, path)).status]).toEqual([path, 403]);
     // a word that is none, and a key that is or was somebody's: no device is made of it
     await phone.ask("/v1/way", { key: key("a") });
-    expect((await names(guest, { label: "x" })).status).toBe(403);
+    for (const none of [{ label: "x" }, { key: "x", label: "x" }, { key: "x".repeat(100_000), label: "x" }]) expect((await names(guest, none)).status).toBe(403);
     expect(ovis.devices.list(null)).toHaveLength(1);
     expect((await names(guest, { key: key("p"), label: "Ovis on attic" })).status).toBe(200);
     expect(ovis.devices.list(null).map(({ label, role, kind }) => [label, role, kind])).toContainEqual(["Ovis on attic", "drive", "computer"]);

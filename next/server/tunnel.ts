@@ -112,10 +112,11 @@ export class Tunnel {
   /** Lets in who comes with this key, and is still nobody (`whose`); without one the last such key is out again. */
   letIn(key?: string): void { this.#guest = key; this.recheck(); }
 
-  /** From now on there is a way to that PC, kept unless it is a `passing` one. */
+  /** From now on there is this way to that PC, kept unless it is a `passing` one. */
   reach(pc: string, reached: Reached, passing = false): void {
     if (passing) this.#passing.set(pc, reached);
     else this.#keep({ pcs: { ...this.#kept.pcs, [pc]: reached } });
+    this.#ways.delete(pc);
     this.recheck();
   }
 

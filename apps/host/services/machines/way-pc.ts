@@ -9,11 +9,15 @@ import type { AddressPcFailure } from "../../../../packages/protocol/machines.ts
 export interface PcWays {
   /** Where the PC `id` is asked, whether the way to it stands or not. Undefined where there is none, or not yet. */
   door(id: string): string | undefined;
-  /** Gets in at the PC of this code under `label`, which is reached as `id` then; or why not. */
+  /** Which PC is to be found at one of these addresses: this one itself (null), or one that is reached. Undefined for a new one. */
+  at(addresses: readonly string[]): string | null | undefined;
+  /** Whether what this PC gets in with at the PC `id` is still kept. */
+  has(id: string): boolean;
+  /** Gets in at the PC of this code under `label`, which is reached as `id` from then on, whatever that was before; or why not. */
   join(id: string, code: PcCode, label: string): Promise<AddressPcFailure | null>;
   leave(id: string): void;
 }
 
 const NOWHERE = ".tunnel.invalid";
 export const wayAddress = (id: string): string => `https://${id}${NOWHERE}`;
-export const isWay = (address: string): boolean => new URL(address).hostname.endsWith(NOWHERE);
+export const isWay = (address: string | undefined): boolean => address?.endsWith(NOWHERE) === true;

@@ -173,6 +173,7 @@ export const DEVICES_JA: Record<string, string> = {
   "Copy it for another PC": "別の PC 用にコピー",
   "Copied. On the other PC, paste it under Add a connection → Address.": "コピーしました。別の PC の「接続を追加」→「アドレス」に貼り付けてください。",
   "That PC did not answer. A code works once, for ten minutes: make a new one there, and see that both PCs are online.": "その PC から応答がありません。コードは 10 分間、一度だけ使えます。その PC で新しいコードを作り、両方の PC がオンラインか確認してください。",
+  "This PC cannot use such a code. Add the other one by its https address.": "この PC ではこのようなコードを使えません。もう一方の PC を https アドレスで追加してください。",
   "That PC is already added.": "その PC はすでに追加されています。",
   "Sign in to Ovis": "Ovis にサインイン",
   "Waiting for {pc}…": "{pc} の応答を待っています…",

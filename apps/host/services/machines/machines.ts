@@ -26,7 +26,7 @@ import { sshCandidates, type SshCandidatesOptions } from "./ssh-candidates.ts";
 import { readMoveOffer } from "./remote-move.ts";
 import { MachineUpdates } from "./machines-updates.ts";
 import type { HcMachine, MachineBridge } from "../../herdr-core/machine-bridge.ts";
-import { addressBootId, addressOrigin, AddressPcError, type AddressPcForward, AddressPcRefused, checkAddressTarget, loadAddressPcToken, openAddressPcForward, pairAddressPc, removeAddressPcToken, saveAddressPcToken } from "./address-pc.ts";
+import { addressBootId, addressOrigin, AddressPcError, type AddressPcForward, AddressPcRefused, checkAddressTarget, loadAddressPcToken, openAddressPcForward, pairAddressPc, removeAddressPcToken, saveAddressPcToken, SILENT_PC } from "./address-pc.ts";
 import { isWay, type PcWays, wayAddress } from "./way-pc.ts";
 import { readPcCode } from "../../../../next/server/pc-code.ts";
 import { predatesFinish, snapshotAfterStatus } from "../../../../packages/protocol/pane-status.ts";
@@ -565,7 +565,8 @@ export class MachineManager {
   private lost(runtime: Runtime, generation: number, error: unknown): void {
     if (generation !== runtime.generation || !runtime.machine.enabled || this.stopped) return;
     this.remoteDiagnostics.failed(runtime.machine.id, "connection_lost", { operation: "bridge", machine_id: runtime.machine.id });
-    const message = error instanceof Error ? error.message : String(error);
+    const silent = isWay(runtime.machine.address) && runtime.machine.state !== "connected" && !(error instanceof AddressPcRefused);
+    const message = silent ? SILENT_PC : error instanceof Error ? error.message : String(error);
     // a session that was up and is lost may come back on the first try again; a try that failed has said something
     if (runtime.machine.state === "connected") runtime.failingSince = undefined;
     else runtime.failingSince ??= this.now();
@@ -596,13 +597,17 @@ export class MachineManager {
   /** The way to that PC stands again. */
   wayBack(id: string): void {
     const runtime = this.machines.get(id);
-    if (runtime?.retry === undefined || this.stopped || !runtime.machine.enabled) return;
+    if (runtime?.retry !== undefined) this.again(runtime);
+  }
+  private again(runtime: Runtime): void {
     clearTimeout(runtime.retry); runtime.retry = undefined;
     void this.reconnect(runtime);
   }
   private forwardTo(runtime: Runtime, generation: number): AddressPcForward {
     const { id, address } = runtime.machine, lost = (error: Error): void => { this.lost(runtime, generation, error); };
-    if (!isWay(address!)) return openAddressPcForward(address!, loadAddressPcToken(this.addressTokenPath(id)), lost);
+    if (!isWay(address)) return openAddressPcForward(address!, loadAddressPcToken(this.addressTokenPath(id)), lost);
+    // an older Ovis does not know of what it gets in with, and leaves it out of the file
+    if (this.ways?.has(id) === false) throw new AddressPcRefused();
     const door = this.ways?.door(id);
     if (door === undefined) throw new Error("There is no way to that PC now");
     return openAddressPcForward(door, "", lost);
@@ -633,7 +638,7 @@ export class MachineManager {
     }
     try {
       delete runtime.machine.herdr;
-      if (!isWay(runtime.machine.address!)) await checkAddressTarget(runtime.machine.address!);
+      if (!isWay(runtime.machine.address)) await checkAddressTarget(runtime.machine.address!);
       if (generation !== runtime.generation || this.stopped) return;
       runtime.forward = this.forwardTo(runtime, generation);
       runtime.endpoint = runtime.forward.endpoint;
@@ -831,11 +836,16 @@ export class MachineManager {
   private async addByCode(text: string, name: unknown): Promise<Machine> {
     assertName(name);
     const { ways } = this, code = readPcCode(text);
-    if (!ways || !code) throw new AddressPcError(ways ? "wrong_code" : "address");
+    if (!ways || !code) throw new AddressPcError(ways ? "wrong_code" : "no_way");
+    const at = ways.at(code.addresses);
+    if (at === null) throw new AddressPcError("self");
     // it may be known by its address, or through this PC's herdr-core
-    if (code.server !== "" && [...this.machines.values()].some(({ machine }) => machine.server_id === code.server)) throw new AddressPcError("added");
-    const id = randomUUID(), failure = await ways.join(id, code, pcLabel());
+    const before = (at && this.machines.get(at)) || [...this.machines.values()].find(({ machine }) => code.server !== "" && machine.server_id === code.server);
+    // one that is reached this way and is silent may have taken this PC off its list: it is let in there anew
+    if (before && (!isWay(before.machine.address) || before.machine.state === "connected")) throw new AddressPcError("added");
+    const id = before?.machine.id ?? randomUUID(), failure = await ways.join(id, code, pcLabel());
     if (failure !== null) throw new AddressPcError(failure);
+    if (before && this.machines.get(id) === before) { this.again(before); return before.machine; }
     const runtime = this.runtime({
       id, name: (typeof name === "string" ? name.trim() : code.name.trim().slice(0, 100)) || "PC", kind: "address", address: wayAddress(id), ...code.server === "" ? {} : { server_id: code.server },
       enabled: true, state: "connecting", error: null, snapshot: null,

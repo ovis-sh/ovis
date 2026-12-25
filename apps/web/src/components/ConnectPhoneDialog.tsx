@@ -224,6 +224,7 @@ function addressFailureText(t: ReturnType<typeof useT>, error: unknown): string 
     case "added": return t("That PC is already added.");
     case "self": return t("That address is this PC's own Ovis.");
     case "no_answer": return t("That PC did not answer. A code works once, for ten minutes: make a new one there, and see that both PCs are online.");
+    case "no_way": return t("This PC cannot use such a code. Add the other one by its https address.");
     case undefined:
     default: return t("That PC could not be added. Try again.");
   }

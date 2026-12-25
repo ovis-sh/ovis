@@ -8,6 +8,7 @@ import { type Brought, newKey, Tunnel } from "../../../next/server/tunnel.ts";
 import type { SocketData } from "../core/index.ts";
 import { RELAY_ORIGIN } from "../relay/clock.ts";
 import { LISTING_WAIT_MS, relayHeaders } from "../relay/session-policy.ts";
+import { WayKey } from "../../../next/protocol/v1.ts";
 import { CODE_TTL_MS } from "../services/access/device-pairing.ts";
 import { type DeviceStore, normalizeLabel } from "../services/access/devices.ts";
 import type { PcWays } from "../services/machines/way-pc.ts";
@@ -23,7 +24,7 @@ const PARTS_MS = 3_000;
 /** So long another PC is waited for, through a relay and with two tries; and its answer. The page that added it hears within a minute. */
 const ARRIVES_MS = 20_000, ANSWERS_MS = 10_000;
 
-const Guest = z.object({ key: z.string(), label: z.string() });
+const Guest = z.extend(WayKey, { label: z.string() });
 
 export interface OpenTunnel extends PcWays {
   /** What another PC gets in with, once, as long as this code of six digits stands. Undefined while this PC is not to be found. */
@@ -99,15 +100,16 @@ export function openTunnel(stateDir: string, devices: DeviceStore, context: Omit
     if (request.method === "GET") return Response.json({ addresses: [] });
     const said = Guest.safeParse(await request.json().catch(() => null));
     if (request.method !== "POST" || !said.success || guest?.code !== code) return no;
+    let id: string | undefined;
     try {
       const paired = devices.pair(code, normalizeLabel(said.data.label, "PC"), "drive", Date.now(), [], false, "computer");
       if (!paired) return no;
       // the first device of a PC is one only once it has come back
       devices.match(paired.token);
-      const { id } = paired.device;
+      ({ id } = paired.device);
       if (open.bind(said.data.key, id) === "bound") return Response.json({ addresses: tunnel.addresses });
-      devices.revoke(id, "pc");
     } catch (error) { console.warn(`tunnel: a PC with a code was not let in: ${error instanceof Error ? error.message : String(error)}`); }
+    if (id !== undefined) devices.revoke(id, "pc");
     return no;
   };
 
@@ -174,21 +176,21 @@ export function openTunnel(stateDir: string, devices: DeviceStore, context: Omit
       return writePcCode({ secret, addresses, name: hostname(), server: serverId() ?? "" });
     },
     door: (id) => tunnel.door(id),
+    at: (addresses) => tunnel.at(addresses),
+    has: (id) => tunnel.pcs.includes(id),
     async join(id, { secret, addresses }, label) {
-      const known = tunnel.at(addresses);
-      if (known !== undefined) return known === null ? "self" : "added";
       const mine = newKey(), stranger = `${id} with a code`;
       tunnel.reach(stranger, { secret, addresses }, true);
       try {
         if (!await tunnel.arrives(stranger, ARRIVES_MS)) return "no_answer";
         const { status } = await fetch(`${tunnel.door(stranger)}/v1/way`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: mine.key, label } satisfies z.infer<typeof Guest>), signal: AbortSignal.timeout(ANSWERS_MS) });
-        if (status === 403) return "wrong_code";
-      } catch { /* whether it is in all the same, its own key will say */ }
+        if (status !== 200) return status === 403 ? "wrong_code" : "no_answer";
+      } catch { return "no_answer"; }
       finally { tunnel.leave(stranger); }
+      // it is in there now, and stays so also where the way with its own key takes longer
       tunnel.reach(id, { secret: mine.secret, addresses });
-      if (await tunnel.arrives(id, ARRIVES_MS)) return null;
-      tunnel.leave(id);
-      return "no_answer";
+      await tunnel.arrives(id, ARRIVES_MS);
+      return null;
     },
     leave: (id) => { tunnel.leave(id); },
     stop() {

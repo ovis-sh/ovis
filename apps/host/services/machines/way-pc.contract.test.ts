@@ -123,6 +123,25 @@ describe.skipIf(process.platform === "win32")("another PC, with the code that it
     there.devices.revoke(there.devices.list(null)[0]!.id);
     await until(() => here.machines().some((one) => one.id === id && one.state !== "connected"));
     expect((await fetch(`${here.base}/pc/${id}/v1/load`)).status).toBe(503);
+    await until(() => here.machines().some(({ error }) => error?.startsWith("That PC does not answer.")));
+    // it is let in there anew, and stays the PC that it was here
+    expect(await here.add((await there.code()).for_pc)).toEqual([201, id]);
+    await here.reaches(id);
+    expect(there.devices.list(null)).toHaveLength(1);
+    expect(here.machines().filter(({ kind }) => kind === "address")).toHaveLength(1);
+  }, 60_000);
+
+  it("is said to be out where what this PC gets in with is gone, and is let in again with a code", async () => {
+    network();
+    const there = pc(), here = pc();
+    await until(() => there.app.context.services.tunnel!.addresses()[0]);
+    const [, id] = await here.add((await there.code()).for_pc);
+    await here.stop();
+    // as an older Ovis leaves it
+    const file = join(here.dir, "next-tunnel.json"), { pcs: _, ...kept } = JSON.parse(readFileSync(file, "utf8")) as { pcs: unknown };
+    writeFileSync(file, JSON.stringify(kept));
+    const again = pc(here.dir);
+    await until(() => again.machines().some((one) => one.id === id && one.state === "error"));
   }, 60_000);
 
   it("lets nobody in with a code that is used, ended, broken or this PC's own", async () => {

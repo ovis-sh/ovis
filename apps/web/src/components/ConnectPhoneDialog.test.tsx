@@ -794,6 +794,7 @@ describe("Connect a phone on a phone", () => {
       address_pc_added: "That PC is already added.",
       address_pc_self: "That address is this PC's own Ovis.",
       address_pc_no_answer: "That PC did not answer. A code works once, for ten minutes: make a new one there, and see that both PCs are online.",
+      address_pc_no_way: "This PC cannot use such a code. Add the other one by its https address.",
       invalid_body: "That PC could not be added. Try again.",
     };
     for (const [refusal, said] of Object.entries(words)) {

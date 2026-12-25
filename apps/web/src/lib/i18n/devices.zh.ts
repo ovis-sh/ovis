@@ -173,6 +173,7 @@ export const DEVICES_ZH: Record<string, string> = {
   "Copy it for another PC": "复制给另一台电脑",
   "Copied. On the other PC, paste it under Add a connection → Address.": "已复制。请在另一台电脑的“添加连接 → 地址”中粘贴。",
   "That PC did not answer. A code works once, for ten minutes: make a new one there, and see that both PCs are online.": "那台电脑没有应答。代码只能在十分钟内使用一次：请在那台电脑上生成新代码，并确认两台电脑都已联网。",
+  "This PC cannot use such a code. Add the other one by its https address.": "这台电脑不能使用这种代码。请用 https 地址添加另一台电脑。",
   "That PC is already added.": "那台电脑已添加。",
   "Sign in to Ovis": "登录 Ovis",
   "Waiting for {pc}…": "正在等待 {pc} 响应…",
