@@ -101,6 +101,9 @@ export function appLinkFiles(): Record<string, string> {
  */
 export const RENDER_DOCUMENT = "/render";
 
+/** The page of the new screens, in a build that has them. */
+export const NEXT_PAGE = "next.html";
+
 /**
  * Pages `_redirects`: a PC's scope is the shell, its manifest and its worker under its own path.
  * The first matching rule wins, so the files come before the scope's catch-all; a scope named
@@ -108,13 +111,15 @@ export const RENDER_DOCUMENT = "/render";
  * Pages ignores the catch-all itself (a rewrite of a splat to /index.html would loop through its
  * html handling) and answers those paths with index.html as a single-page app.
  */
-export function shellRedirects(): string {
+export function shellRedirects(next = false): string {
   return [
     "# Each PC's app lives under its own scope, /s/<server_id>/ (scripts/shell-build.ts)",
     "/s/:id /s/:id/ 301",
     "/s/:id/manifest.webmanifest /manifest.webmanifest 200",
     "/s/:id/sw.js /sw.js 200",
     `${RENDER_PATH} ${RENDER_DOCUMENT} 200`,
+    // the new screens, whose own addresses stand behind a # (scripts/next-shell-build.ts)
+    ...next ? ["/s/:id/next /s/:id/next/ 301", `/s/:id/next/ /${NEXT_PAGE.replace(".html", "")} 200`] : [],
     "/s/* /index.html 200",
     "",
   ].join("\n");
@@ -136,7 +141,7 @@ export function shellPolicies(): { page: string; render: string } {
  * and the manifest revalidated on every load, under a PC's scope too. A hashed asset the deployment
  * lacks is a 404 (MISSING_ASSET_PAGE), never the page under the assets' year-long caching.
  */
-export function shellHeaders(): string {
+export function shellHeaders(next = false): string {
   const policies = shellPolicies();
   return [
     "# Derived from the PC server's policy: apps/host/routes/static.ts shellContentSecurityPolicy() (scripts/shell-build.ts)",
@@ -152,7 +157,7 @@ export function shellHeaders(): string {
     "/.well-known/*",
     "  Content-Type: application/json",
     "",
-    ...["/", "/index.html", "/sw.js", "/manifest.webmanifest", "/s/*"].flatMap((path) => [path, `  Cache-Control: ${REVALIDATE}`, ""]),
+    ...["/", "/index.html", "/sw.js", "/manifest.webmanifest", "/s/*", ...next ? [`/${NEXT_PAGE.replace(".html", "")}`, `/${NEXT_PAGE}`] : []].flatMap((path) => [path, `  Cache-Control: ${REVALIDATE}`, ""]),
     // the mark that this browser held Ovis, from the host: a browser clearing the page's storage keeps it (apps/web/src/lib/relay/keptStorage.ts)
     KEPT_PATH,
     `  Set-Cookie: ${KEPT_SET_COOKIE}`,
@@ -182,19 +187,19 @@ export const SHELL_FILE_NAMES = {
   assetFileNames: "assets/[name]-[hash:10][extname]",
 } as const;
 
-export function shellFiles(manifest: string): Record<string, string> {
+export function shellFiles(manifest: string, next = false): Record<string, string> {
   return {
     "render.html": RENDER_HOST_HTML,
     "manifest.webmanifest": shellManifest(manifest),
     [MISSING_ASSET_PAGE]: "<!doctype html><title>Not found</title><p>Not found</p>\n",
     [KEPT_PATH.slice(1)]: "1\n",
-    _redirects: shellRedirects(),
-    _headers: shellHeaders(),
+    _redirects: shellRedirects(next),
+    _headers: shellHeaders(next),
     ...appLinkFiles(),
   };
 }
 
-export function shellBuild(): Plugin {
+export function shellBuild(next = false): Plugin {
   let manifest = "";
   return {
     name: "shell-build",
@@ -213,7 +218,7 @@ export function shellBuild(): Plugin {
     writeBundle(options) {
       if (!options.dir) throw new Error("the shell build has no output directory");
       mkdirSync(options.dir, { recursive: true });
-      for (const [name, content] of Object.entries(shellFiles(manifest))) {
+      for (const [name, content] of Object.entries(shellFiles(manifest, next))) {
         mkdirSync(dirname(join(options.dir, name)), { recursive: true });
         writeFileSync(join(options.dir, name), content);
       }

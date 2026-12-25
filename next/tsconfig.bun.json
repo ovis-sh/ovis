@@ -13,5 +13,5 @@
     "tsBuildInfoFile": "../.tsbuild/next-bun.tsbuildinfo"
   },
   "references": [],
-  "include": ["protocol", "agents", "server", "ways"]
+  "include": ["protocol", "agents", "server"]
 }

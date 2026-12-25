@@ -40,6 +40,7 @@ import { AskBook } from "./asks.ts";
 import { DelegationBook, type DelegationPorts } from "./delegations.ts";
 import { successorOf, workerRuns } from "./delegation-target.ts";
 import { NativeTasks } from "./native-tasks.ts";
+import { StartedPanes } from "./started-panes.ts";
 import { WorkerFinishes } from "./worker-finish.ts";
 import { MachineJobs } from "./machine-jobs.ts";
 import { CollieBook, namingCollies, type Runtime as CollieRuntime } from "./collies.ts";
@@ -56,6 +57,8 @@ type CoreOptions = Parameters<typeof createTerminalRegistry>[0]["options"] & Con
     sidecar?: boolean | (() => boolean);
     attachRetryForMs?: number;
     attachHeldRetryMs?: number;
+    /** has the new screens of this Ovis let go of a pane they hold: whether they did (next/server/terminals.ts) */
+    giveWay?: (paneId: string) => Promise<boolean>;
     attachRelookupForMs?: number;
     attachHoldMs?: number | undefined;
     accountOpensAll?: boolean;
@@ -131,6 +134,9 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
     },
   });
   nativeTasks.onReport = ({ id }) => workers.reported(id);
+  // which agent each pane was opened for: the new client shows a helper under it
+  const started = new StartedPanes();
+  nativeTasks.onOpened = (paneId, from) => started.opened(paneId, from);
   onTyped((paneId) => workers.typed(paneId));
   pendingFrames.tasks.onPersonSent = (paneId) => workers.typed(paneId);
   const jobs = new MachineJobs(options.stateDir);
@@ -180,11 +186,11 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
     asking: (terminal) => { try { return asks.waitsIn(terminal); } catch { return false; } },
     // the messages first: the old ID's terminal closing holds what it still leases
     paneMoved: (from, to) => { movePendingPane(from, to); paneMoved(from, to); },
-    observed: (message) => { delegations.observe(message); asks.observe(message); workers.observe(message); },
-    paneGone: (paneId) => { delegations.paneGone(paneId); void asks.settle(); workers.left(paneId); }, workers });
+    observed: (message) => { delegations.observe(message); asks.observe(message); workers.observe(message); started.observe(message); },
+    paneGone: (paneId) => { delegations.paneGone(paneId); void asks.settle(); workers.left(paneId); started.gone(paneId); }, workers });
   // the hub's one herdr lifetime: a pane ID the herdr before used names no pane of the next one
-  sessions.lifetime.onReplace(() => { watchedOpenCode = new OpenCodePromptState(); watchedOmp = new Map(); promptWatch.replaced(); delegations.runtimeReplaced(); asks.runtimeReplaced(); workers.clear(); });
-  const { push, finishRead, currentHerdrLifetime, countVisit, machines, broadcastAll, logPushError, collector, hookTurn, contextChanged } = status;
+  sessions.lifetime.onReplace(() => { watchedOpenCode = new OpenCodePromptState(); watchedOmp = new Map(); promptWatch.replaced(); delegations.runtimeReplaced(); asks.runtimeReplaced(); workers.clear(); started.clear(); });
+  const { push, finishRead, inUse, usedTill, lostAt, currentHerdrLifetime, countVisit, machines, broadcastAll, logPushError, collector, hookTurn, contextChanged } = status;
   function batchUntilReadStarts(read: () => Promise<SessionSnapshot>) {
     let queued: Promise<SessionSnapshot> | undefined;
     return () => queued ??= setImmediate().then(() => {
@@ -243,7 +249,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
 
   return {
     readPaneServices: () => { sessions.lifetime.observe(); return status; },
-    sessions, agents, delegations, asks, nativeTasks, jobs, collies, sidecar, serialize, settleAfterTyping, personTyped, push, finishRead, logPushError, clientSnapshot, passiveSnapshot, machines, broadcastAll, collector, websocket, queueFirstMessage, askFirstMessage, hookTurn,
+    sessions, agents, delegations, workers, started, asks, nativeTasks, jobs, collies, sidecar, serialize, settleAfterTyping, personTyped, push, finishRead, inUse, usedTill, lostAt, logPushError, clientSnapshot, passiveSnapshot, machines, broadcastAll, collector, websocket, countVisit, queueFirstMessage, askFirstMessage, hookTurn,
     /**
      * Readies an agent's input box before typing a command (such as Claude Code's `/model` switch).
      */

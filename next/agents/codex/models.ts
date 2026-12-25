@@ -3,7 +3,7 @@ import type { Runs } from "../../protocol/v1.ts";
 import type { Press, Screen } from "../agent.ts";
 import { askProgram, jsonOf, keptList, literal, type ModelChoice } from "../models.ts";
 import { joined, linesOf } from "../screen.ts";
-import { chosen, press, question, written } from "./screen.ts";
+import { chosen, press, question } from "./screen.ts";
 
 /** An effort as the menu calls it. The last two stand in a menu of their own. */
 const LEVELS: Readonly<Record<string, string>> = { minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", persistent: "Persistent", max: "Max", ultra: "Ultra" };
@@ -17,7 +17,7 @@ export function runs(screen: Screen, recorded: Runs | null): Runs {
   const [, name, effort] = [...Bun.stripANSI(screen).matchAll(/^ {2}(\S[^·\n]*?) (default|none|minimal|low|medium|high|xhigh|max|ultra|persistent)(?: Fast)? · /gm)].at(-1) ?? [];
   if (!name) return recorded ?? {};
   const id = name.toLowerCase().replaceAll(" ", "-");
-  return { model: { id, name: modelOf(id).name === id ? name : name.replace(/^gpt/, "GPT") }, effort: effort === "default" ? null : effort! };
+  return { ...recorded, model: { id, name: modelOf(id).name === id ? name : name.replace(/^gpt/, "GPT") }, effort: effort === "default" ? null : effort! };
 }
 
 /** A row's name, without what stands behind it. */
@@ -71,7 +71,6 @@ export const models: ModelChoice = {
     // a part of the list is none
     : line.result.nextCursor ? null : (line.result.data as any[]).filter(({ hidden }) => !hidden).map(({ id: entry, model: id = entry, displayName, supportedReasoningEfforts, defaultReasoningEffort }) =>
       ({ id: id as string, name: (displayName || modelOf(id).name) as string, efforts: supportedReasoningEfforts.map(({ reasoningEffort }: any) => reasoningEffort) as string[], usual: (defaultReasoningEffort ?? null) as string | null }))))),
-  written,
   change(to, runs, listed) {
     const { effort } = runs, model = "model" in to ? listed.find(({ id }) => id === to.model) : undefined;
     const now = listedAs(listed, runs);

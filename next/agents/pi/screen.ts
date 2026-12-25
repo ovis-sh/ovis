@@ -8,10 +8,13 @@ const PICK = /^↑↓ navigate enter (?:select|save) esc(?:ape)?\/ctrl\+c cancel
 const WRITE = /^enter submit esc(?:ape)?\/ctrl\+c cancel$/;
 const LIST = /^Enter to select · \S+ to set as default · \S+ to cancel$/i;
 
-/** What stands between the two last rules, where pi has its input line or, instead of it, a dialog. */
-function slot(lines: readonly string[]): { inner: string[]; end: number; columns: number } | null {
+/**
+ * What stands between the two last rules, where pi has its input line or, instead of it, a dialog. A dialog has the same
+ * rule over and under it, all the way across: a shorter one stands in the command it asks about, which must be told whole.
+ */
+function slot(lines: readonly string[], dialog = false): { inner: string[]; end: number; columns: number } | null {
   const end = lines.findLastIndex((line) => RULE.test(line));
-  const start = lines.findLastIndex((line, at) => at < end && RULE.test(line));
+  const start = lines.findLastIndex((line, at) => at < end && (dialog ? line === lines[end] : RULE.test(line)));
   // under it are the folder, the counts and what extensions say
   return start < 0 ? null : { inner: lines.slice(start + 1, end), end, columns: Bun.stringWidth(lines[end]!) };
 }
@@ -21,7 +24,7 @@ function slot(lines: readonly string[]): { inner: string[]; end: number; columns
  * `→` at one of them or a line to write on, and the keys. `/model` and `/thinking` add a line to search by.
  */
 function dialogOn(screen: Screen): Dialog | null {
-  const found = slot(linesOf(screen));
+  const found = slot(linesOf(screen), true);
   if (!found) return null;
   const { inner, columns } = found, parts = paragraphs(inner);
   const keys = joined(parts.pop() ?? []).replace(/ +/g, " ");
@@ -35,8 +38,8 @@ function dialogOn(screen: Screen): Dialog | null {
   }
   if (!PICK.test(keys) && !WRITE.test(keys)) return null;
   const answers = parts.pop() ?? [];
-  // the seconds that are left count down at the end of the words
-  const words = parts.map((part) => unwrapped(part, columns - 2).join("\n")).join("\n\n").replace(/\s*\(\d+s\)$/, "");
+  // the seconds that are left count down at the end of the words, but not of a command that is asked about
+  const words = parts.map((part) => unwrapped(part, columns - 2).join("\n")).join("\n\n").replace(/^(?!Permission required: )([^]*?)\s*\(\d+s\)$/, "$1");
   const [text, ...more] = words.split("\n");
   if (!text) return null;
   const about = more.join("\n").trim() || null;
@@ -102,4 +105,15 @@ export function input(screen: Screen): "empty" | "draft" | null {
   // a dialog begins with an empty line, and has its keys at its end or under it
   if (!found || on(screen) || lines.some((line, at) => at > found.end && /^ ?Enter to |\besc to /i.test(line)) || (!found.inner[0] && found.inner.some(Boolean)) || /\bcancel\b|^\s*\(\d+\/\d+\)/i.test(found.inner.findLast(Boolean) ?? "")) return null;
   return typedIn(lines) === "" ? "empty" : "draft";
+}
+
+/** The line at its foot counts what it has read and written, and how much of the model's memory is full: nothing yet. What went wrong all the same is to be read, and what a command of the shell answered, of which it keeps no record before the first word. */
+export const unsaid = (terminal: string): string | null => written(terminal) !== null && !/^ *(?:Error|Warning): /m.test(terminal) && !linesOf(terminal).some((line, at, all) => /^ \$ \S/.test(line) && /^─{8,}/.test(all[at - 1] ?? ""))
+  && /^ *(?:\$0\.000 \(sub\) )?0\.0%\//.test(linesOf(terminal).findLast((line) => /\d%\/\d/.test(line)) ?? "") ? terminal : null;
+
+/** How many messages wait. They stand together over the line that says how to edit them, each with its first line only. */
+export function queued(screen: Screen): number {
+  const lines = linesOf(screen), end = lines.findLastIndex((line) => /^ ↳ .*to edit all /.test(line));
+  const over = lines.slice(0, Math.max(end, 0));
+  return over.slice(over.findLastIndex((line) => !line.trim()) + 1).filter((line) => /^ (?:Steering|Follow-up): /.test(line)).length;
 }

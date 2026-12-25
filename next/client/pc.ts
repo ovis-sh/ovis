@@ -1,11 +1,24 @@
-import { Entity, Event, keyOf, known } from "../protocol/v1.ts";
-import { fetch } from "./way.ts";
+import { Entity, Event, keyOf, known, type OtherPc, type Pc } from "../protocol/v1.ts";
+import { Stream } from "../protocol/stream.ts";
+import { overSocket } from "./over-socket.ts";
+import { fetch, openSocket, type Reached } from "./way.ts";
+import { Writings } from "./writing.ts";
 
-/** What the client knows of a PC. A lost connection leaves `entities` as they were, and `seen` says of when they are. */
-export interface PcView {
+/** What the client knows of a PC, and what the list of the PC the page came from says of it. A lost connection leaves `entities` as they were, and `seen` says of when they are. */
+export interface PcView extends Pick<OtherPc, "server" | "way" | "update" | "cut"> {
+  /** null for the PC the page belongs to. */
+  id: string | null;
   /** Where the PC answers; the empty one is where the page came from. */
   address: string;
-  connection: "connecting" | "live" | "lost" | "signed_out";
+  /** This device reaches it by itself as well, and the list shows it so. */
+  twin?: true;
+  /** Before it is known, nothing. */
+  name: string;
+  /** `lost`: this device does not reach it. The last three are mostly of another PC: the one the page came from does not reach it, cannot show it as its Ovis is too old, or is not let in there any more. One this device reaches by itself can be too old as well. */
+  connection: "connecting" | "live" | "lost" | "signed_out" | "off" | "update" | "refused";
+  /** Of one that this device reaches by itself, as `Reached` has it. */
+  cause?: Reached["cause"];
+  again?: Reached["again"];
   /** Lost only just now, which mostly is over before anybody could read of it: nothing is said yet. */
   brief: boolean;
   entities: ReadonlyMap<string, Entity>;
@@ -18,109 +31,124 @@ export interface PcView {
 /** What is kept of a PC between two visits. */
 export interface PcKept { entities: readonly unknown[]; seen: number; watch?: boolean }
 
-/** The PC says something every 3 seconds; one this quiet is gone, though the browser may not have noticed. */
-const SILENT_MS = 8_000;
-/** How much longer a bad network may take until the first word. */
-const REACH_MS = 12_000;
+/** Said by the PC the page came from, and so until it says something else, also while it is not reached itself. */
+export const isSaid = ({ connection, brief }: Pick<PcView, "connection" | "brief">): boolean => !brief && (connection === "off" || connection === "update" || connection === "refused");
+
+/** The PC the page came from, whose address is none. */
+const HERE: Reached = { address: "", id: null, name: "" };
 
 /** So long a connection may be gone before a person is told. */
 const BRIEF_MS = 4_000;
 
-/** One PC, kept current over its event stream until it is closed. */
+/**
+ * The PC the page came from and the others behind it, kept current over one event stream until it is closed: a browser
+ * opens only six connections to one address, and a PC that is off takes nothing from the others.
+ */
 export class PcConnection {
-  #view: PcView;
+  /** By address, also one that is not named yet. */
+  #known = new Map<string, PcView>();
+  #views: readonly PcView[] = [];
+  #brief = new Map<string, ReturnType<typeof setTimeout>>();
   #changed = new Set<() => void>();
-  #stream: AbortController | undefined;
-  /** when the open stream last said something; 0 between two streams */
-  #heard = 0;
-  /** when it was connected last */
-  #live = 0;
-  #closed = false;
-  #tell: ReturnType<typeof setTimeout> | undefined;
-  #goOn = (): void => {};
+  readonly #stream: Stream;
+  readonly #writings: Writings;
 
-  constructor(private readonly address = "", private readonly retryMs = 2_000, before?: PcKept, /** The accounts are shown on this device. */ private readonly usage = false) {
-    this.#view = { address, connection: "connecting", brief: false, entities: byKey(before?.entities ?? []), seen: before?.seen ?? null, watch: before?.watch ?? false };
-    void this.#run();
+  /** `before` is what was kept of each PC, by its address. */
+  constructor(private of: Reached = HERE, retryMs?: number, private readonly before = new Map<string, PcKept>(), /** The accounts are shown on this device. */ usage = false) {
+    this.#place();
+    this.#writings = new Writings(of.address);
+    // of the PCs this device reaches by itself only the first is asked for others: the same ones may stand behind each
+    const asked = `${of.id === null ? "others&" : ""}${usage ? "usage&" : ""}`;
+    this.#stream = new Stream(async (signal, beside) => {
+      const url = `${of.address}/v1/events?${asked}${this.#writings.begins(beside)}`;
+      // a WebSocket has a connection of its own, where nothing else is in the way
+      return beside && await overSocket(() => openSocket(url), async () => {}, signal)
+        // without `no-store` Firefox lets one that asks for the same wait until the first has ended, which this never does
+        || fetch(url, { signal, cache: "no-store" });
+    }, {
+      turned: () => this.#writings.turned(),
+      word: () => { for (const view of this.#known.values()) if (view.connection === "live") view.seen = Date.now(); },
+      event: (said) => { this.#writings.opened(); this.#hear(said); },
+      end: (answer) => {
+        this.#writings.ended();
+        // an Ovis from before this client answers with its page: somebody went back to one
+        if (answer?.ok) return this.#lose(of.address, "update");
+        const out = answer?.status === 401 || answer?.status === 403;
+        for (const view of [...this.#known.values()]) {
+          if (view.address === of.address && answer?.status === 409) this.#lose(view.address, "update");
+          else if (view.address === of.address || !isSaid(view)) this.#lose(view.address, out ? "signed_out" : "lost");
+        }
+      },
+    }, retryMs);
   }
 
-  readonly view = (): PcView => this.#view;
+  /** The PC the page came from leads, and names the others. */
+  readonly views = (): readonly PcView[] => this.#views;
   readonly subscribe = (changed: () => void): (() => void) => {
     this.#changed.add(changed);
     return () => { this.#changed.delete(changed); };
   };
 
-  /** For a page that is looked at again: connects at once unless the stream spoke just now. */
-  wake(): void {
-    if (Date.now() - this.#heard < SILENT_MS / 2) return;
-    this.#goOn();
-    this.#stream?.abort();
-  }
+  /** This device knows it by another name now. */
+  name(of: Reached): void { this.of = of; this.#place(); }
+
+  /** For a page that is looked at again. */
+  wake(): void { this.#stream.wake(); }
 
   close(): void {
-    this.#closed = true;
-    clearTimeout(this.#tell);
-    this.#goOn();
-    this.#stream?.abort();
+    this.#stream.close();
+    this.#writings.ended();
+    for (const timer of this.#brief.values()) clearTimeout(timer);
   }
 
-  #show(view: Partial<PcView>): void {
-    this.#view = { ...this.#view, ...view };
+  #at(address: string): PcView {
+    const known = this.#known.get(address);
+    if (known) return known;
+    const { entities = [], seen = null, watch = false } = this.before.get(address) ?? {}, view: PcView = { address, id: null, name: "", connection: "connecting", brief: false, entities: byKey(entities), seen, watch };
+    this.#known.set(address, view);
+    return view;
+  }
+
+  #place(): void {
+    const { id, name, server, cause, again } = this.of, pc = this.#at(this.of.address).entities.get("pc") as Pc | undefined;
+    this.#views = [{ id, name: name || pc?.name || "", server: server ?? pc?.server, cause, again }, ...id === null && pc?.others || []].map(({ id, name, server, way, update, cut, cause, again }: Omit<OtherPc, "id"> & Pick<PcView, "id" | "cause" | "again">) => {
+      const address = id === this.of.id ? this.of.address : this.#behind(id!), known = this.#at(address);
+      if (known.id === id && known.name === name && known.server === server && known.way === way && known.update === update && known.cut === cut && known.cause === cause && known.again === again) return known;
+      const now = { ...known, id, name, server, way, update, cut, cause, again };
+      this.#known.set(address, now);
+      return now;
+    });
+  }
+  #behind = (id: string): string => `${this.of.address}/pc/${encodeURIComponent(id)}`;
+
+  #show(address: string, view: Partial<PcView>): void {
+    this.#known.set(address, { ...this.#at(address), ...view });
+    this.#place();
     for (const changed of this.#changed) changed();
   }
 
-  async #run(): Promise<void> {
-    while (!this.#closed) {
-      // also a wake that ends the stream spares the wait after it
-      const woken = new Promise<void>((resolve) => { this.#goOn = resolve; });
-      const connection = await this.#listen().catch((error: unknown) => { console.warn(error); return "lost" as const; });
-      if (this.#closed) return;
-      const cut = this.#view.connection === "live";
-      if (connection !== this.#view.connection) this.#show({ connection, brief: cut && connection === "lost" });
-      if (this.#view.brief) this.#tell ??= setTimeout(() => this.#show({ brief: false }), BRIEF_MS);
-      const retry = setTimeout(this.#goOn, cut && Date.now() - this.#live > this.retryMs ? 0 : this.retryMs);
-      await woken;
-      clearTimeout(retry);
-    }
+  #lose(address: string, connection: PcView["connection"]): void {
+    const before = this.#at(address);
+    if (before.connection === connection) return;
+    const brief = (connection === "lost" || connection === "off") && (before.connection === "live" || before.brief);
+    this.#show(address, { connection, brief });
+    if (brief && !this.#brief.has(address)) this.#brief.set(address, setTimeout(() => this.#show(address, { brief: false }), BRIEF_MS));
   }
 
-  /** Reads the stream to its end, and says what that end means. */
-  async #listen(): Promise<"lost" | "signed_out"> {
-    const stream = this.#stream = new AbortController();
-    const silence = setInterval(() => { if (Date.now() - this.#heard > SILENT_MS) stream.abort(); }, 1_000);
-    this.#heard = Date.now() + REACH_MS;
-    try {
-      const answer = await fetch(`${this.address}/v1/events${this.usage ? "?usage" : ""}`, { signal: stream.signal });
-      if (answer.status === 401 || answer.status === 403) return "signed_out";
-      if (!answer.ok || !answer.body) return "lost";
-      const reader = answer.body.getReader();
-      const decoder = new TextDecoder();
-      for (let text = ""; ;) {
-        const { done, value } = await reader.read();
-        if (done) return "lost";
-        this.#heard = this.#view.seen = Date.now();
-        const parts = (text + decoder.decode(value, { stream: true })).split("\n\n");
-        text = parts.pop()!;
-        for (const part of parts) if (part.startsWith("data: ")) this.#take(JSON.parse(part.slice("data: ".length)));
-      }
-    } finally {
-      clearInterval(silence);
-      stream.abort();
-      this.#heard = 0;
-    }
-  }
-
-  #take(said: unknown): void {
+  #hear(said: unknown): void {
     const event = Event.safeParse(said);
-    // a newer PC's event of a kind this client does not know
-    if (!event.success) return;
-    const { data } = event;
-    const entities = data.type === "all" ? byKey(data.entities) : new Map([...this.#view.entities, ...byKey(data.put)]);
+    if (!event.success) return this.#writings.hear(said);
+    const { data } = event, address = data.pc === undefined ? this.of.address : this.#behind(data.pc);
+    if (data.type === "away") return this.#lose(address, data.why);
+    const before = this.#at(address).entities, told = byKey(data.type === "all" ? data.entities : data.put), pc = told.get("pc") as Pc | undefined;
+    // a runtime that has not answered since its Ovis was started does not say that nothing is open: once it has, all that is there is told
+    const unread = pc?.version === null, was = before.get("pc") as Pc | undefined;
+    if (unread && was) told.set("pc", { ...pc, workspaces: was.workspaces });
+    const entities = data.type === "all" && !unread ? told : new Map([...before, ...told]);
     if (data.type === "change") for (const key of data.gone) entities.delete(key);
-    if (this.#view.connection !== "live") this.#live = Date.now();
-    clearTimeout(this.#tell);
-    this.#tell = undefined;
-    this.#show({ connection: "live", brief: false, entities, ...data.type === "all" && { watch: data.watch ?? false } });
+    clearTimeout(this.#brief.get(address));
+    this.#brief.delete(address);
+    this.#show(address, { connection: "live", brief: false, entities, seen: Date.now(), ...data.type === "all" && { watch: data.watch ?? false } });
   }
 }
 

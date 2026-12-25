@@ -20,7 +20,8 @@
    "id": "3423.0",
    "type": "text",
    "at": 1798074354664,
-   "text": "ok"
+   "text": "ok",
+   "ends": true
   }
  ],
  "shown": [
@@ -30,11 +31,13 @@
  ],
  "before": null,
  "after": "4615",
- "background": true,
  "runs": {
+  "plans": false,
   "model": {
    "id": "claude-haiku-4-5",
    "name": "Haiku 4.5"
-  }
- }
+  },
+  "context": null
+ },
+ "background": true
 }

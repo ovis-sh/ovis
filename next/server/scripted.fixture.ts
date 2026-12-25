@@ -20,6 +20,12 @@ export interface Orders {
   after?: number;
   /** Words somebody typed in the terminal and did not send. */
   draft?: string;
+  /** Shows a view of its own for the next `/` command, and with `closes` for no more than a moment. */
+  views?: "stays" | "closes";
+  /** And those of them behind its cursor, on the same row. */
+  behind?: string;
+  /** Holds what it is sent, and gives all of it back into its line when it is stopped. */
+  holds?: boolean;
   /** What it does with the next Enter or paste: nothing at all. */
   deaf?: "enter" | "paste";
   /** Asks about these commands the moment words are pasted, or with `deaf: "enter"` in place of taking them. */
@@ -38,7 +44,7 @@ export const scripted = (socket: string) => async (orders: Orders = {}): Promise
 if (import.meta.main) {
   const told: Told = { typed: "", messages: [], answers: [] };
   let said: string[] = [], moves: string[] | undefined;
-  let asks: string[] = [], interrupt: string[] = [], after = 0, draft = "", deaf: Orders["deaf"], working = false, open = false, openedAt = 0, cursor = 0;
+  let asks: string[] = [], interrupt: string[] = [], held: string[] | null = null, views: Orders["views"], viewing = false, after = 0, draft = "", behind = "", deaf: Orders["deaf"], working = false, open = false, openedAt = 0, cursor = 0;
 
   const { HERDR_SOCKET_PATH: herdr, HERDR_PANE_ID: pane_id } = process.env;
   let reported: Promise<unknown> = Promise.resolve();
@@ -51,8 +57,8 @@ if (import.meta.main) {
   const draw = (): void => {
     const rule = "─".repeat(process.stdout.columns || 80);
     const dialog = [rule, " Bash command", "", ` ${asks[0]}`, "", " Do you want to proceed?", ...OPTIONS.map((option, at) => ` ${at === cursor ? "❯" : " "} ${at + 1}. ${option}`), "", " esc to cancel · tab to amend"];
-    const box = [rule, `❯ ${draft || "\x1b[7mT\x1b[0m\x1b[2mry \"fix the login\"\x1b[0m"}`.replaceAll("\n", "\r\n  "), rule, "\x1b[2m  ? for shortcuts\x1b[0m"];
-    process.stdout.write(`\x1b[2J\x1b[H${[...said.slice(-12), "", ...(open ? dialog : box)].join("\r\n")}`);
+    const box = [rule, `❯ ${draft + behind || "\x1b[7mT\x1b[0m\x1b[2mry \"fix the login\"\x1b[0m"}`.replaceAll("\n", "\r\n  "), rule, "\x1b[2m  ? for shortcuts\x1b[0m"];
+    process.stdout.write(`\x1b[2J\x1b[H${[...said.slice(-12), "", ...(viewing ? [rule, "  Settings", "", "  Esc to close"] : open ? dialog : box)].join("\r\n")}`);
   };
   const show = async (): Promise<void> => {
     if (after) { draw(); await Bun.sleep(after); }
@@ -68,8 +74,14 @@ if (import.meta.main) {
     if (open && Date.now() - openedAt < 150) return;
     if (key === "\r" && deaf === "enter") { deaf = undefined; surprise(); return; }
     if (!open) {
-      if (key === "\r" && draft) { told.messages.push(draft); said.push(`❯ ${draft.replaceAll("\n", "\r\n  ")}`); draft = ""; working = true; report(); }
-      else if (key === "\x1b" && working) { working = false; report(); }
+      if (viewing) { if (key === "\x1b") viewing = false; }
+      else if (key === "\r" && views && draft.startsWith("/")) { viewing = true; draft = ""; if (views === "closes") setTimeout(() => { viewing = false; draw(); }, 200); views = undefined; }
+      else if (key === "\r" && draft.endsWith("\\")) draft = `${draft.slice(0, -1)}\n`;
+      else if (key === "\r" && draft) { held?.push(draft.trimEnd()); told.messages.push(draft); said.push(`❯ ${draft.replaceAll("\n", "\r\n  ")}`); draft = ""; working = true; report(); }
+      else if (key === "\x1b" && working) { working = false; draft = held?.splice(0).join("\n") ?? draft; report(); }
+      // the cursor stands at the end: a row, or where that is empty the break before it
+      else if (key === "\x15") draft = draft.endsWith("\n") ? draft.slice(0, -1) : draft.slice(0, draft.lastIndexOf("\n") + 1);
+      else if (key === "\x0b") behind = "";
       else if (key >= " " && !key.startsWith("\x1b")) draft += key;
     } else if (key === "\x1b[A") cursor = Math.max(0, cursor - 1);
     else if (key === "\x1b[B") cursor = Math.min(OPTIONS.length - 1, cursor + 1);
@@ -107,6 +119,9 @@ if (import.meta.main) {
       if (orders.moves) moves = orders.moves;
       if (orders.said) { said = orders.said; process.stdout.write("\x1b[3J"); }
       if (orders.draft !== undefined) draft = orders.draft;
+      if (orders.views) views = orders.views;
+      if (orders.behind) behind = orders.behind;
+      if (orders.holds) held = [];
       if (orders.deaf) deaf = orders.deaf;
       if (orders.interrupt) interrupt = orders.interrupt;
       if (orders.working !== undefined) { working = orders.working; report(); }

@@ -11,7 +11,7 @@ import { IDLE_RELEASE_MS } from "./paneTerminalShared.ts";
 import { RESUME_HOLD_HINT_MS } from "./paneWaitList.ts";
 import { readFileSync } from "node:fs";
 import { TOUCH_STROKE_CLAIMED } from "./touchClaim.ts";
-import { codexTranscriptRow } from "./terminalTouchSelection.ts";
+import { codexTranscriptRow } from "../../../../packages/terminal/codexTranscript.ts";
 import { terminalScreen } from "../../../../packages/terminal/terminalScreen.ts";
 import { dispatchTouch, FakeSocket, PANE, terminalMountHarness } from "./useTerminalMount.fixture.ts";
 import type { TerminalPasteReview, TerminalSelectionOffer } from "./useTerminalMount.ts";

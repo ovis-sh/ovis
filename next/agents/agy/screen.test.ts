@@ -53,3 +53,17 @@ it("tells an empty line from a draft", () => {
   expect(input(screen)).toBe("empty");
   expect(input(screen.replace(/^>$/m, "> 한글"))).toBe("draft");
 });
+
+it("takes what the empty line says of the mode for nothing typed, and the same words from somebody for a draft", () => {
+  const says = "Auto mode: edits & safe commands auto-approved (shift+tab to cycle)", grey = "\x1b[38;2;95;99;104m", off = "\x1b[0m";
+  const [before, after] = readFileSync(new URL("recordings/1.6.3-input-idle-46.ansi", import.meta.url), "utf8").split(`>${off}`) as [string, string];
+  const line = (words: string): string => `${before}>${off} ${words}${after}`;
+  expect(input(line(`${grey}${says}${off}`))).toBe("empty");
+  for (const typed of [says, `${grey}Auto mode: edits${off} and mine`, `${grey}[Pasted text #1]${off}`]) expect([typed, input(line(typed))]).toEqual([typed, "draft"]);
+});
+
+it("finds its line over the commands that go on in the background", () => {
+  // as 1.5.31 draws it
+  const rule = "─".repeat(60), screen = (words: string): string => ["● Started the evaluation in the background.", rule, `>${words}`, rule, "  ● [15:32:48] python3 -u evaluate.py running", rule, "? for shortcuts            auto · Gemini 4 Neon · high · 1 task(s) · /tasks", ""].join("\n");
+  expect(["", " half a thou"].map((words) => input(screen(words)))).toEqual(["empty", "draft"]);
+});

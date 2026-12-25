@@ -1,8 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Entity, Event, Pane } from "../protocol/v1.ts";
-import { ask } from "./ask.ts";
+import { ask, type Refusal } from "./ask.ts";
+import { core } from "./core.ts";
+import { herdr as connect } from "./herdr.ts";
 import { List } from "./list.ts";
 import { LIVE, type Live, until } from "./live.fixture.ts";
 
@@ -20,7 +22,7 @@ const expected = (root: string, status: string) => [
 ];
 
 /** Shows two made-up workspaces, `Shop` with an agent that waits, and answers what makes it go on working, and then end. */
-async function furnish(live: Live): Promise<(state: "working" | "idle") => Promise<unknown>> {
+async function furnish(live: Live): Promise<(state: "working" | "idle" | "unknown") => Promise<unknown>> {
   const { root, socket, runtime } = live;
   for (const folder of ["shop", "api"]) mkdirSync(join(root, folder));
   if (runtime.kind === "herdr") {
@@ -62,9 +64,37 @@ describe("the list of a real runtime", () => {
     await until(() => changes().flatMap(({ put }) => put).at(-1), (last) => last?.kind === "pane" && last.status === "working" && last.title === "Stop double payments");
 
     await live.kill();
-    const lost = await until(() => events.at(-1), (event) => event?.type === "change" && event.put[0]?.kind === "pc");
-    expect(lost).toMatchObject({ put: [{ kind: "pc", problem: expect.any(String), workspaces: [expect.any(String), expect.any(String)] }], gone: [] });
+    // what was asked just then may end without an answer; from then on there is nobody to ask
+    const lost = await until(() => events.at(-1), (event) => event?.type === "change" && event.put[0]?.kind === "pc" && event.put[0].off === true);
+    expect(lost).toMatchObject({ put: [{ kind: "pc", problem: expect.any(String), off: true, workspaces: [expect.any(String), expect.any(String)] }], gone: [] });
     end();
+  }, 60_000);
+
+  const [, own] = LIVE;
+  it.skipIf(!own.here)("herdr-core: tells when all its programs ended at once, also to an Ovis that comes later, and nothing of one that ends by itself", async () => {
+    await using live = await own.start();
+    const lost = async (of = live.runtime) => (await of.read()).lost;
+    await live.open(live.root, ["sleep", "60"]);
+    await live.open(live.root, ["true"]);
+    expect(await lost()).toBeUndefined();
+    const begun = Date.now(), { holder } = await ask(live.socket, "server.status") as { holder: { pid: number } };
+    process.kill(holder.pid, "SIGKILL");
+    const at = await until(lost, (at) => at !== undefined);
+    expect(at).toBeWithin(begun, Date.now() + 1);
+    await live.open(live.root, ["sleep", "60"]);
+    expect([await lost(), await lost(core(live.socket))]).toEqual([at, at]);
+  });
+
+  it.skipIf(!LIVE[0].here)("herdr: says which terminal it could not bring back, and why", async () => {
+    await using live = await LIVE[0].start();
+    for (const folder of ["shop", "worktree"]) {
+      mkdirSync(join(live.root, folder));
+      await ask(live.socket, "workspace.create", { cwd: join(live.root, folder) });
+    }
+    rmSync(join(live.root, "worktree"), { recursive: true });
+    await live.startAnew!();
+    const { panes } = await live.runtime.read();
+    expect(panes.map(({ folder, unrestored }) => [folder.slice(live.root.length + 1).replace(" (deleted)", ""), unrestored])).toEqual([["shop", undefined], ["worktree", expect.stringMatching(/^Saved directory/)]]);
   }, 60_000);
 
   for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: says which workspaces are of one repository, on which branch, and what stands in front`, async () => {
@@ -93,8 +123,44 @@ describe("the list of a real runtime", () => {
     const omo = await live.open(root, ["bash", "-c", "exec -a omo sleep 60"]), pi = await live.open(root, ["bash", "-c", "(exec -a omo sleep 60); true"]);
     for (const pane_id of [omo, pi]) await ask(socket, "pane.report_agent", { pane_id, source: "test", agent: "pi", state: "idle" });
     const agents = async (): Promise<unknown> => Object.fromEntries((await runtime.read()).panes.map(({ id, agent }) => [id, agent?.name]));
-    expect(await until(agents, (found) => JSON.stringify(found).includes("OmO"))).toMatchObject({ [omo]: "OmO", [pi]: "pi" });
+    expect(await until(agents, (found) => JSON.stringify(found).includes("OmO"))).toMatchObject({ [omo]: "OmO", [pi]: "Pi" });
     expect([(await runtime.state(omo))?.agent, (await runtime.state(pi))?.agent]).toEqual(["omo", "pi"]);
+  }, 60_000);
+
+  it.skipIf(!herdr!.here)("herdr: tells how one agent is without a word of all others, also of one that has just gone to another workspace", async () => {
+    await using live = await herdr!.start();
+    await furnish(live);
+    const { panes } = await live.runtime.read(), of = (there: boolean): string => panes.find(({ agent }) => Boolean(agent) === there)!.id;
+    const asked: string[] = [], path = join(live.root, "between");
+    let heard = (said: string): string => said;
+    using _between = Bun.listen({ unix: path, socket: { data(socket, line) {
+      const { method, params } = JSON.parse(line.toString()) as { method: string; params: object };
+      asked.push(method);
+      void ask(live.socket, method, params).then((result) => ({ result }), ({ message, kind }: Refusal) => ({ error: { message, code: kind } })).then((said) => socket.end(`${heard(JSON.stringify(said))}\n`));
+    } } });
+    const runtime = connect(path);
+    await runtime.read();
+    asked.length = 0;
+    expect((await runtime.state(of(true)))?.status).toBe("blocked");
+    expect(asked).toEqual(["agent.get"]);
+    expect(await runtime.state(of(false))).toBeNull();
+    await ask(live.socket, "pane.move", { pane_id: of(true), destination: { type: "new_workspace" } });
+    expect((await runtime.state(of(true)))?.status).toBe("blocked");
+    // herdr gives ids again: another pane has the first one by now, and its agent is not the one that was asked for
+    await runtime.read();
+    const { agents: [moved] } = await ask(live.socket, "agent.list") as { agents: { pane_id: string; terminal_id: string }[] };
+    heard = (said) => said.replaceAll(`"${moved!.pane_id}"`, JSON.stringify(of(true))).replaceAll(moved!.terminal_id, "another");
+    expect(await runtime.state(of(true))).toBeNull();
+  }, 60_000);
+
+  it.skipIf(!herdr!.here)("herdr: says of which agent nothing is above what shows, as of one that takes the whole screen", async () => {
+    await using live = await herdr!.start();
+    const { root, runtime, socket } = live, pane_id = await live.open(root, ["sh", "-c", "seq 500; read line; printf '\\033[?1049h'; sleep 60"]);
+    await ask(socket, "pane.report_agent", { pane_id, source: "test", agent: "codex", state: "idle" });
+    const whole = async (): Promise<unknown> => (await runtime.read()).panes.find(({ id, agent }) => id === pane_id && agent)?.whole ?? false;
+    expect(await until(whole, (whole) => !whole)).toBe(false);
+    await runtime.type(pane_id, { key: "enter" });
+    expect(await until(whole, Boolean)).toBe(true);
   }, 60_000);
 
   for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: work that somebody looked at is finished no more, for every reader`, async () => {
@@ -112,6 +178,28 @@ describe("the list of a real runtime", () => {
     expect((await shop(list)).status).toBe("idle");
     // hc tells its other programs, herdr has no word for it
     expect((await shop(other)).status).toBe(name === "herdr" ? "done" : "idle");
+  }, 60_000);
+
+  it.skipIf(!herdr!.here)("herdr: the agent that its own window left in front finishes like any other", async () => {
+    await using live = await herdr!.start();
+    const goOn = await furnish(live), list = new List(live.runtime, "test");
+    const shop = async (): Promise<Pane> => { await list.refresh(); return (list.all() as { entities: Entity[] }).entities.find((entity) => entity.kind === "pane" && entity.agent !== null) as Pane; };
+    const { id } = await shop();
+    await ask(live.socket, "pane.focus", { pane_id: id });
+    await goOn("working");
+    await until(shop, ({ status }) => status === "working");
+    await goOn("idle");
+    expect((await live.runtime.state(id))?.status).toBe("idle");
+    const { since = null } = await until(shop, ({ status }) => status === "done");
+    await list.seen(id, since);
+    expect((await shop()).status).toBe("idle");
+    // it does not finish once more by what herdr says of it at rest
+    await goOn("unknown");
+    await until(async () => (await live.runtime.state(id))?.status, (status) => status === "unknown");
+    expect((await shop()).status).toBe("idle");
+    await goOn("idle");
+    await until(async () => (await live.runtime.state(id))?.status, (status) => status === "idle");
+    expect((await shop()).status).toBe("idle");
   }, 60_000);
 
   for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: leaves nothing of a trial behind, not even a program that goes on without its terminal`, async () => {

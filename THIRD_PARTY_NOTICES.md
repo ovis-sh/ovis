@@ -77,7 +77,7 @@ bounded private storage and absent-only response defaults.
 ## Agent of Empires IME rewrite sequences
 
 The dictation hypotheses and SwiftKey word-commit sequences in
-`scripts/terminal-safari-ime-regression.ts` and `scripts/terminal-ipad-ime-regression.ts` adapt
+`scripts/terminal-safari-ime-regression.ts`, `scripts/terminal-ipad-ime-regression.ts` and `next/ways/ways.typing.ts` adapt
 the test sequences of
 [`agent-of-empires/agent-of-empires`](https://github.com/agent-of-empires/agent-of-empires),
 `web/tests/live-terminal-ime-rewrite.spec.ts` and
@@ -2887,6 +2887,13 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Pierre's file icons
+
+The new client's signs for kinds of files (`next/client/kinds/`) are the VS Code Icons that
+[`@pierre/trees`](https://github.com/pierrecomputer/pierre) 1.5.0 carries, under the MIT license printed above, with this
+copyright notice: `Copyright (c) 2026 The Pierre Computer Company`. `diff.svg`, `pdf.svg` and `video.svg` are
+[Lucide](#lucide)'s.
 
 ## web-push
 

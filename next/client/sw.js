@@ -1,20 +1,29 @@
-/** Opens the new Ovis while its PC is off or far: keeps the newest page and the page's own files, and nothing of /v1. */
-const PAGE = "/next/";
+/**
+ * What these screens have in the one service worker of this Ovis: `/sw.js` is that of the earlier screens with this behind
+ * it (scripts/service-worker-build.ts), so names of the two never meet. It leaves their pages and their alerts alone.
+ *
+ * It opens the page while its PC is off or far: keeps the newest one and its own files, and nothing of /v1.
+ */
+const PAGE = "/next/", OURS = /^\/next(?:\/|$)/;
 /** So long the PC may take before the kept page is shown instead. */
 const PATIENCE_MS = 1_500;
 const cache = caches.open("ovis-next");
 /** Under this name it has what the PC was told of this device for its alerts (next/client/alerts.ts). */
 const DEVICE = "/v1/alerts";
 
-// the page that installs this one came past it, so it is read once more: here, for while it activates every page waits
-self.addEventListener("install", (event) => { event.waitUntil(fetch(PAGE).then(keep).catch(() => {}).then(() => self.skipWaiting())); });
+self.addEventListener("install", () => { self.skipWaiting(); });
 self.addEventListener("activate", (event) => { event.waitUntil(self.clients.claim()); });
+// the first page came past this one and says so: it is read once more. Whoever never opens it is spared that
+self.addEventListener("message", (event) => {
+  if (event.data?.keep === PAGE) event.waitUntil(cache.then((all) => all.match(PAGE)).then((kept) => kept ? undefined : fetch(PAGE).then(keep)).catch(() => {}));
+});
 
 self.addEventListener("fetch", (event) => {
   const { request } = event, { origin, pathname } = new URL(request.url);
   if (request.method !== "GET" || origin !== location.origin) return;
-  if (request.mode === "navigate") event.respondWith(page(event));
-  else if (pathname.startsWith("/next/assets/")) event.respondWith(file(request));
+  // a file that is opened alone or drawn in a frame is a page of its own, and so is the way back from a sign-in
+  if (request.mode === "navigate") { if (OURS.test(pathname)) event.respondWith(page(event)); }
+  else if (pathname.startsWith("/next/assets/")) event.respondWith(file(event));
 });
 
 async function page(event) {
@@ -29,15 +38,21 @@ async function page(event) {
   ]);
 }
 
-/** A file's name changes with what is in it, so a kept one is always right. */
-async function file(request) {
-  const all = await cache, kept = await all.match(request);
+/** A file's name changes with what is in it, so a kept one is always right. A new one goes to the page as it comes, and is kept beside that. */
+async function file(event) {
+  const { request } = event, all = await cache, kept = await all.match(request);
   if (kept) return kept;
   const answer = await fetch(request);
-  // a full disk takes nothing, and the page needs its file all the same
-  if (answer.ok) await all.put(request, answer.clone()).catch(() => {});
+  // a full disk takes nothing, and the page needs its file all the same. An Ovis from before has a page for whatever it does not know
+  if (answer.ok && !answer.headers.get("content-type")?.includes("text/html")) event.waitUntil(all.put(request, answer.clone()).catch(() => {}));
   return answer;
 }
+
+/**
+ * What draws diagrams, formulas and pictures is larger than all else together: it is kept once there was one to draw. And
+ * what reaches a PC that is not this page's (apps/web/src/next/far.ts) once there was such a PC.
+ */
+const LARGE = /\/(?:diagram|maths|katex|picture|far|transport)-/;
 
 /** One page after the other: each lets go of the files that are not its own. */
 let keeping = Promise.resolve();
@@ -53,9 +68,9 @@ async function keepPage(answer) {
   await all.addAll(files);
   // its pictures and the parts it fetches later came before this was there to keep them; only its code names them
   const code = await Promise.all(files.map(async (path) => (await all.match(path)).text()));
-  const named = new Set([...code.join().matchAll(/(?:assets|[`"']\.)\/([\w.-]+\.(?:png|js|css))/g)].map(([, name]) => `/next/assets/${name}`));
+  const named = new Set([...code.join().matchAll(/(?:assets|[`"']\.)\/([\w.-]+\.(?:png|svg|js|css))/g)].map(([, name]) => `/next/assets/${name}`));
   // one that is not to be had takes no other with it: it is asked for again when it is needed
-  await Promise.all([...named].map((path) => all.add(path).catch(() => {})));
+  await Promise.all([...named].filter((path) => !files.includes(path) && !LARGE.test(path)).map((path) => all.add(path).catch(() => {})));
   await all.put(PAGE, answer);
   // letters stay: they are many files, and the same in the next page
   for (const { url } of await all.keys()) if (!url.endsWith(".woff2") && ![PAGE, DEVICE, ...files, ...named].includes(new URL(url).pathname)) await all.delete(url);
@@ -67,16 +82,25 @@ const ALERT_WORDS = {
   en: { elsewhere: "Answered elsewhere.", gone: "The question changed or was answered already. Tap to see it.", unsure: "The answer may not have arrived. Tap to see the question." },
   ko: { elsewhere: "다른 곳에서 답했어요.", gone: "질문이 바뀌었거나 이미 답했어요. 눌러서 확인하세요.", unsure: "답이 전달되지 않았을 수 있어요. 눌러서 질문을 확인하세요." },
 };
+/** In the words of the page, which may be newer than this worker and speak more. */
+const wordsOf = ({ language }) => ALERT_WORDS[language] ?? ALERT_WORDS.en;
 /** So long the words that stand in for a call that is over stay. */
 const OVER_MS = 8_000;
 const LOOKS = { icon: "/icons/icon-192.png?v=sheep2", badge: "/icons/badge-96.png?v=sheep2" };
 const quiet = (alert, body) => self.registration.showNotification(alert.title ?? "Ovis", { ...LOOKS, body, tag: alert.tag, silent: true, renotify: false, data: { ...alert, buttons: [] } });
 
-self.addEventListener("push", (event) => { event.waitUntil(event.data.json().kind === "over" ? takeBack(event.data.json()) : call(event.data.json())); });
+/** Those of the earlier screens have no mark. */
+const ours = (alert) => typeof alert?.mark === "string";
+
+self.addEventListener("push", (event) => {
+  const alert = event.data?.json();
+  if (ours(alert)) event.waitUntil(alert.kind === "over" ? takeBack(alert) : call(alert));
+});
 self.addEventListener("notificationclick", (event) => {
   const { data } = event.notification, option = event.action;
+  if (!ours(data)) return;
   event.notification.close();
-  event.waitUntil(option ? answer(data, option) : open(data));
+  event.waitUntil(option ? answer(data, option) : Promise.all([open(data), tapped(data)]));
 });
 
 /** The browser gave this device a new address, perhaps while no page is open: the PC is told as the page told it (next/client/alerts.ts). */
@@ -132,16 +156,19 @@ async function takeBack(alert) {
   const shown = await self.registration.getNotifications(), mine = shown.filter(({ data }) => data?.tag === alert.tag && data.mark === alert.mark);
   // a browser shows words of its own when a push leaves nothing to see
   if (await watched() || shown.length > mine.length) return mine.forEach((old) => old.close());
-  await quiet({ ...alert, ...mine[0]?.data }, ALERT_WORDS[alert.language].elsewhere);
+  await quiet({ ...alert, ...mine[0]?.data }, wordsOf(alert).elsewhere);
   // the push is over before: the browser looks then whether something is there, and holds the next push until then
   setTimeout(() => { void self.registration.getNotifications({ tag: alert.tag }).then((all) => { for (const old of all) if (old.data?.mark === alert.mark) old.close(); }); }, OVER_MS);
 }
 
+/** Where the PC with the alert's pane is: another one answers and is shown behind the one that sent the alert. */
+const behind = ({ pc }) => pc === undefined ? "" : `/pc/${encodeURIComponent(pc)}`;
+
 /** Answers from the alert. Whoever does not hear that it arrived is told so. */
 async function answer(alert, option) {
   // the PC knows a request that it had before
-  const answered = await reach(`/v1/panes/${encodeURIComponent(alert.pane)}/answer`, "POST", { request: newId(), question: alert.question, options: [option], text: null });
-  const result = answered?.said?.result, words = ALERT_WORDS[alert.language];
+  const answered = await reach(`${behind(alert)}/v1/panes/${encodeURIComponent(alert.pane)}/answer`, "POST", { request: newId(), question: alert.question, options: [option], text: null });
+  const result = answered?.said?.result, words = wordsOf(alert);
   if (result !== "delivered") await unanswered(alert, result === "gone" ? words.gone : words.unsure);
 }
 async function unanswered(alert, body) {
@@ -149,11 +176,14 @@ async function unanswered(alert, body) {
   if ((await self.registration.getNotifications({ tag: alert.tag })).length === 0) await quiet(alert, body);
 }
 
+/** That it was tapped is for the anonymous counts, and told only where the PC counted as it sent this. */
+const tapped = async ({ since }) => since !== undefined && fetch("/v1/alerts/opened", { method: "POST", body: JSON.stringify({ since }) }).catch(() => {});
+
 /** Of two taps the last one counts, whichever window comes to the front first. */
 let taps = 0;
-async function open({ pane }) {
+async function open(alert) {
   const tap = ++taps;
-  const there = pane ? `/next/pane/${encodeURIComponent(pane)}` : PAGE, all = await windows();
+  const there = alert.pane ? `/next${behind(alert)}/pane/${encodeURIComponent(alert.pane)}` : PAGE, all = await windows();
   const window = all.find(({ focused }) => focused) ?? all[0];
   if (!window) return self.clients.openWindow(there);
   // before it is in front, for a phone may refuse that; and after, for a page that slept did not hear it

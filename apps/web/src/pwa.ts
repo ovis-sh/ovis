@@ -20,6 +20,8 @@ window.addEventListener("load", () => {
   if (bundled || !("serviceWorker" in navigator)) return;
   const worker = shellMode() === "relay" ? shellServiceWorker(window.location.pathname) : { script: "/sw.js", scope: "/" };
   if (worker === null) return;
+  // builds before 0.6 had one for the new screens alone, which would tell a device everything twice
+  if (worker.scope === "/") navigator.serviceWorker.getRegistration("/next/").then((own) => own?.scope.endsWith("/next/") && own.unregister()).catch(() => {});
   navigator.serviceWorker.register(worker.script, { scope: worker.scope }).catch((err) => {
     console.warn("service worker registration failed", err);
   });

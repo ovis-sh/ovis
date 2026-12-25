@@ -1,0 +1,135 @@
+import { X } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
+import type { Notices } from "../protocol/v1.ts";
+import { alertTrouble, turnOn, turnOnAnew } from "./alerts.ts";
+import { useMeant } from "./card.tsx";
+import { settingsLink, TOOL } from "./parts.tsx";
+import { whyNone } from "./no-alerts.ts";
+import type { PcView } from "./pc.ts";
+import { pcOf, shownOf } from "./pcs.ts";
+import { recall, remember } from "./remember.ts";
+import { saved } from "./settings.ts";
+import { fetch, leaveFor, PAGE, SERVED, today } from "./way.ts";
+import { clock, language } from "./words.ts";
+
+const WORDS = {
+  en: {
+    open: (address: string) => `Anyone who can reach ${address} on your network can type into every pane: no access token is set and no device is paired yet.`,
+    joined: (name: string, time: string, by?: string) => by === undefined ? `A new device was paired at ${time}: ${name}. If that was not you, revoke it.` : `A new device joined at ${time}: ${name}, approved on ${by}. If that was not you, revoke it.`,
+    lost: (time: string) => `Terminals stopped all at once at ${time}, likely out of memory.`,
+    logout: "Agents and terminals stop when the last login to this account ends. To keep them, run on the PC: ",
+    refused: "The push service refused the last alert to this device. Turn alerts on again to get another address there.",
+    version: (name: string | null) => name === null ? "An Ovis update is available." : `Ovis v${name} is available.`,
+    devices: "Connect devices", again: "Turn alerts on again", turning: "Turning alerts on…", alerts: "Alerts", news: "What's new",
+    before: "New screens. ", back: "The earlier ones", after: " are in the ⋯ menu of a pane, too.", dismiss: "Dismiss",
+  },
+  ko: {
+    open: (address: string) => `같은 네트워크에서 ${address}에 닿는 사람은 누구나 모든 패널에 입력할 수 있어요. 접속 토큰도, 페어링된 기기도 아직 없어요.`,
+    joined: (name: string, time: string, by?: string) => by === undefined ? `${time}에 새 기기가 페어링됐어요: ${name}. 본인이 아니라면 폐기하세요.` : `${time}에 새 기기가 ${by}의 승인으로 들어왔어요: ${name}. 본인이 아니라면 폐기하세요.`,
+    lost: (time: string) => `${time}에 터미널이 한꺼번에 멈췄어요. 메모리가 부족했던 것 같아요.`,
+    logout: "이 계정의 마지막 로그인이 끝나면 에이전트와 터미널이 모두 멈춰요. 멈추지 않게 하려면 PC에서 실행하세요: ",
+    refused: "푸시 서비스가 이 기기로 보낸 마지막 알림을 거부했어요. 알림을 다시 켜면 새 주소를 받아요.",
+    version: (name: string | null) => name === null ? "Ovis 업데이트가 있어요." : `Ovis v${name}이 나왔어요.`,
+    devices: "기기 연결", again: "알림 다시 켜기", turning: "알림을 켜는 중…", alerts: "알림", news: "업데이트 내용",
+    before: "새 화면이에요. ", back: "이전 화면", after: "은 패널 위 ⋯ 메뉴에도 있어요.", dismiss: "닫기",
+  },
+}[language];
+
+const ASK_MS = 60_000, SEEN_MS = 2_000, LOST_MS = 24 * 3_600_000;
+/** What was put away on this device, by the names of its lines: each for as long as it is so, and told again when it comes back. */
+const AWAY = `ovis:next-put-away${PAGE === null ? "" : `:${PAGE}`}`, NEW = "new", TOLD = "ovis:next-told";
+const putAway = (): string[] => { const kept = saved(AWAY); return Array.isArray(kept) ? kept : []; };
+
+type Found = Notices & { alerts: Awaited<ReturnType<typeof alertTrouble>> };
+interface Line { name: string; text: ReactNode; does?: ReactNode; /** The device it is about. */ device?: string }
+
+const inShell = (word: string): string => /^[\w.-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
+const LINK = "relative font-medium text-accent touch:before:absolute touch:before:-inset-x-1 touch:before:-inset-y-3.5";
+
+/**
+ * What whoever uses this PC or this device ought to know and no row of the list tells: one line at its foot, the
+ * weightiest first, and the next one once that is put away. `newHere`: they know the earlier screens, and not yet that these are new.
+ */
+export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[]; newHere: boolean }) {
+  const { address } = pc, live = pc.connection === "live";
+  const [found, setFound] = useState<Found | null>(null), [away, setAway] = useState(() => newHere && recall(TOLD) === null ? putAway() : [...putAway(), NEW]);
+  const [turning, setTurning] = useState(false), [asked, ask] = useState(0);
+  useEffect(() => {
+    if (!live) return;
+    let over = false;
+    const look = async (): Promise<void> => {
+      if (document.hidden) return;
+      const [answer, alerts] = await Promise.all([fetch(`${address}/v1/notices?age=${Math.round(performance.now())}`), alertTrouble()]);
+      // an Ovis from before these has none to tell, or none to who may only watch
+      if (!answer.ok && answer.status !== 404 && answer.status !== 403) return;
+      const now: Found = { ...answer.ok ? await answer.json() as Notices : { devices: [] }, alerts };
+      if (over) return;
+      setFound(now);
+      // what is so no longer is told again if it comes back
+      const told = new Set(linesOf(now).map(({ name }) => name)), kept = putAway();
+      // a device and a version come once. Another window may not be told of that device, and while a newer one is looked for there is none; and a PC may be away
+      const holds = (name: string): boolean => told.has(name) || /^(?:device|version|lost|logout):/.test(name) || (alerts === undefined && name.startsWith("alerts:")), still = kept.filter(holds);
+      if (still.length < kept.length) remember(AWAY, JSON.stringify(still));
+      setAway((put) => [...new Set([...still, ...put.filter((name) => name === NEW || holds(name))])]);
+    };
+    const looks = (): void => { look().catch((error: unknown) => { console.warn(error); }); }, timer = setInterval(looks, ASK_MS);
+    looks();
+    document.addEventListener("visibilitychange", looks);
+    return () => { over = true; clearInterval(timer); document.removeEventListener("visibilitychange", looks); };
+  }, [live, address, asked]);
+
+  const putDown = ({ name, device }: Pick<Line, "name" | "device">): void => {
+    if (name === NEW) return remember(TOLD, "1");
+    remember(AWAY, JSON.stringify([...putAway(), name]));
+    // looked at here is looked at everywhere; a device that may only watch puts it away for itself
+    if (device !== undefined) void fetch(`${address}/api/devices/joins/seen`, { method: "POST", keepalive: true, headers: { "content-type": "application/json", "x-herdr-machine": "1" }, body: JSON.stringify({ event_id: device }) }).catch(() => {});
+  };
+  // a PC whose programs would stay now is told of again should that change
+  const stay = pcs.map((one) => one.connection === "live" && pcOf(one)?.problem === null && !pcOf(one)?.logout ? `logout:${one.address}` : "").filter((name) => away.includes(name)).join(" ");
+  useEffect(() => {
+    if (!stay) return;
+    const others = (names: readonly string[]): string[] => names.filter((name) => !stay.split(" ").includes(name));
+    remember(AWAY, JSON.stringify(others(putAway())));
+    setAway(others);
+  }, [stay]);
+  const close = (line: Line): void => { setAway((put) => [...put, line.name]); putDown(line); };
+  // the line stays until one is back: another one in its place would take the link along before the browser follows it
+  const settings = (words: string, page: string, line?: Omit<Line, "text">): ReactNode => {
+    const { href, onClick } = settingsLink(live, page);
+    return <a className={LINK} href={href} onClick={(event) => { if (line) putDown(line); onClick(event); }}>{words}</a>;
+  };
+  // where another page looks after the alerts, that is where they are turned on
+  const again = (turn: () => Promise<boolean>): ReactNode => SERVED ? <button type="button" className={LINK} disabled={turning} onClick={() => {
+    setTurning(true);
+    turn().catch((error: unknown) => { console.warn(error); }).finally(() => { setTurning(false); ask((n) => n + 1); });
+  }}>{turning ? WORDS.turning : WORDS.again}</button> : settings(WORDS.alerts, "alerts");
+  const shown = shownOf(pcs), whose = ({ name }: PcView): string => shown.length > 1 ? `${name}: ` : "";
+  function linesOf({ open, devices, version, alerts }: Found): Line[] {
+    return [
+      ...open !== undefined ? [{ name: `open:${open}`, text: WORDS.open(open), does: settings(WORDS.devices, "environments") }] : [],
+      ...devices.map(({ id, name, at, by }) => { const line = { name: `device:${id}`, device: id }; return { ...line, text: WORDS.joined(name, clock(at), by), does: settings(WORDS.devices, "environments", line) }; }),
+      ...shown.flatMap((one) => { const lost = pcOf(one)?.lost; return lost === undefined || Date.now() - lost > LOST_MS ? [] : [{ name: `lost:${one.address}:${lost}`, text: whose(one) + WORDS.lost(clock(lost)) }]; }),
+      ...shown.flatMap((one) => { const ends = pcOf(one)?.logout; return ends ? [{ name: `logout:${one.address}`, text: <>{whose(one)}{WORDS.logout}<code className="font-mono select-all">sudo loginctl enable-linger -- {ends.user === null ? "<user>" : inShell(ends.user)}</code></> }] : []; }),
+      ...alerts === "unmade" ? [{ name: "alerts:unmade", text: whyNone(), does: again(turnOn) }] : [],
+      ...alerts === "refused" ? [{ name: "alerts:refused", text: WORDS.refused, does: again(turnOnAnew) }] : [],
+      // nothing here puts it on: that is asked for where one reads what it brings
+      ...version ? [{ name: `version:${version.id}`, text: WORDS.version(version.name), does: settings(WORDS.news, "about") }] : [],
+    ];
+  }
+
+  // that these screens are new waits until it is known that nothing weightier is there. This PC says nothing while it is away, and others may
+  const all: Line[] = found ? [...linesOf(found), { name: NEW, text: <>{WORDS.before}<a className={LINK} href={today()} onClick={(event) => { event.preventDefault(); leaveFor(event.currentTarget.href); }}>{WORDS.back}</a>{WORDS.after}</> }] : live ? [] : linesOf({ devices: [], alerts: null });
+  const line = all.find(({ name }) => !away.includes(name)), { isMeant } = useMeant(line?.name);
+  // once it has stood there for a moment it does not come again
+  const isNew = line?.name === NEW;
+  useEffect(() => {
+    if (!isNew) return;
+    const timer = setInterval(() => { if (!document.hidden) { remember(TOLD, "1"); clearInterval(timer); } }, SEEN_MS);
+    return () => clearInterval(timer);
+  }, [isNew]);
+  // a press meant for the line before it does not put this one away unread; the button is at the foot, where it stays though the next line is shorter
+  return line && <p role="status" className="flex flex-none items-end gap-2 border-t border-hair px-safe-3 py-1 text-xs/normal text-dim" onClickCapture={(event) => { if (!isMeant()) { event.preventDefault(); event.stopPropagation(); } }}>
+    <span className="min-w-0 flex-1 self-center py-1 wrap-anywhere">{line.text}{line.does && <> {line.does}</>}</span>
+    <button type="button" className={`${TOOL} text-dim`} aria-label={WORDS.dismiss} title={WORDS.dismiss} onClick={() => close(line)}><X size={14} /></button>
+  </p>;
+}

@@ -545,7 +545,8 @@ async function runScript(script: string, env: Record<string, string>, log: strin
   // the preload has every page of a script that hangs say what it does (scripts/still-page.ts)
   const child = Bun.spawn(["bun", "--preload", "./scripts/still-page-preload.ts", script], {
     cwd: repo,
-    env: { ...process.env, ...env, [RUN_MARK]: mark },
+    // the scripts are about today's screens, whatever a PC opens first (next/protocol/first.ts); one that is about both says so itself
+    env: { ...process.env, OVIS_NEW_FIRST: "0", ...env, [RUN_MARK]: mark },
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",

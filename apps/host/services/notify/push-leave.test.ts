@@ -74,6 +74,16 @@ describe("an alert while somebody is at a window", () => {
     expect(fake.tries).toBe(times);
   });
 
+  it.each(["ended", "terminals lost"] as const)("%s goes out after those five minutes where the window does not tell of it", async (kind) => {
+    const { push, clock, received } = desk({ endsShown: () => false });
+    await KINDS[kind][1](push);
+    await clock.to(5 * MINUTE - 1);
+    expect(fake.tries).toBe(0);
+    await clock.to(60 * MINUTE);
+    expect(await received(1)).toEqual([KINDS[kind][0]]);
+    expect(fake.tries).toBe(1);
+  });
+
   it("an error is not told once the agent works again", async () => {
     const { push, clock, at } = desk();
     await KINDS.error[1](push);

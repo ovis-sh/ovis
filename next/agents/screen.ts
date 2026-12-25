@@ -1,8 +1,23 @@
 /** What the agents' folders share for reading a screen. */
-import type { Screen } from "./agent.ts";
+import type { Agent, Screen } from "./agent.ts";
 
 /** The screen's lines without colours and without the spaces at their ends. */
 export const linesOf = (screen: Screen): string[] => Bun.stripANSI(screen).split(/\r?\n/).map((line) => line.trimEnd());
+
+/** `Agent.turn` of one that says in a line like `works` that it works, with `(1m 5s · …)` at its end, and in one like `stopped` that it was stopped. */
+export const turnOn = (works: RegExp, stopped: RegExp): NonNullable<Agent["turn"]> => (screen) => {
+  const lines = linesOf(screen), [, hours = 0, minutes = 0, seconds] = /.*\([^()]*?(?:(\d+)h )?(?:(\d+)m )?(\d+)s\b[^()]*\)(?!…)/.exec(lines.findLast((line) => works.test(line)) ?? "") ?? [];
+  return { seconds: seconds === undefined ? null : (Number(hours) * 60 + Number(minutes)) * 60 + Number(seconds), stops: lines.filter((line) => stopped.test(line)).length };
+};
+
+/**
+ * What stands under the last `head` a program has put up, where nobody has said anything there; null where somebody has.
+ * `prompt` is how a line begins on which somebody did, or that came of it. The program's own line begins so too.
+ */
+export function unsaidUnder(terminal: string, head: RegExp, prompt: RegExp): string | null {
+  const lines = linesOf(terminal), at = lines.findLastIndex((line) => head.test(line)), since = lines.slice(at);
+  return at >= 0 && since.filter((line) => prompt.test(line)).length <= 1 ? since.join("\n") : null;
+}
 
 const characters = (text: string): string[] => Array.from(new Intl.Segmenter().segment(text), ({ segment }) => segment);
 
@@ -99,22 +114,23 @@ export function dedented(lines: readonly string[]): string {
 }
 
 /** `color`, and `back` behind it, as the terminal was told them; empty for its own. */
-export interface Cell { char: string; dim: boolean; italic: boolean; inverse: boolean; color: string; back: string }
+export interface Cell { char: string; bold: boolean; dim: boolean; italic: boolean; inverse: boolean; color: string; back: string }
 
 /** A line's characters with the styles that tell a program's own words from typed ones. */
 export function cells(line: string): Cell[] {
-  let dim = false, italic = false, inverse = false, color = "", back = "";
+  let bold = false, dim = false, italic = false, inverse = false, color = "", back = "";
   return line.split("\x1b[").flatMap((part, index) => {
     const end = index === 0 ? 0 : part.indexOf("m") + 1;
     const codes = end === 0 ? [] : part.slice(0, end - 1).split(/[;:]/).map(Number);
     for (let at = 0; at < codes.length; at++) {
       const code = codes[at]!;
       if (code === 0) {
-        dim = italic = inverse = false;
+        bold = dim = italic = inverse = false;
         color = back = "";
       }
+      else if (code === 1) bold = true;
       else if (code === 2) dim = true;
-      else if (code === 22) dim = false;
+      else if (code === 22) bold = dim = false;
       else if (code === 3 || code === 23) italic = code === 3;
       else if (code === 7 || code === 27) inverse = code === 7;
       else if (code === 38 || code === 48 || code === 58) {
@@ -126,6 +142,12 @@ export function cells(line: string): Cell[] {
       else if ((code >= 30 && code <= 39) || (code >= 90 && code <= 97)) color = code === 39 ? "" : String(code);
       else if ((code >= 40 && code <= 49) || (code >= 100 && code <= 107)) back = code === 49 ? "" : String(code);
     }
-    return characters(part.slice(end)).map((char) => ({ char, dim, italic, inverse, color, back }));
+    return characters(part.slice(end)).map((char) => ({ char, bold, dim, italic, inverse, color, back }));
   });
+}
+
+/** The colours under the last rule across the screen, where a program that takes messages between two of them says what its keys do. */
+export function colorsUnder(screen: Screen): ReadonlySet<string> {
+  const lines = screen.split(/\r?\n/), end = lines.findLastIndex((line) => /^─{8,}/.test(Bun.stripANSI(line)));
+  return new Set(lines.slice(end + 1).flatMap(cells).flatMap(({ char, color }) => char.trim() && color ? [color] : []));
 }

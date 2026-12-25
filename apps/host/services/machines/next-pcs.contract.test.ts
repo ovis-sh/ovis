@@ -1,10 +1,13 @@
 import { afterEach, expect, it } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Pc } from "../../../../next/protocol/v1.ts";
+import type { Entity, Pc, Pin } from "../../../../next/protocol/v1.ts";
 import { until } from "../../../../next/server/live.fixture.ts";
-import type { Machine } from "../../../../packages/protocol/machines.ts";
+import { type Machine, paneStorageId } from "../../../../packages/protocol/machines.ts";
+import { closeTestWorkspaces } from "../../../../scripts/test-herdr.ts";
+import { herdrRpc, workspaceCreate } from "../../herdr/client.ts";
+import { AUDIT_FILE } from "../access/audit-log.ts";
 import { createServer } from "../../index.ts";
 import { bounded, deferred } from "../../relay/test-helpers.ts";
 import { openAddressPcForward } from "./address-pc.ts";
@@ -18,17 +21,18 @@ function server(token: string) {
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   const app = createServer({ port: 0, hostname: "127.0.0.1", stateDir: dir, token, tailscaleOwner: null, sidecar: false, registerBridge: false });
   cleanup.push(() => app.stop());
-  return { app, base: `http://127.0.0.1:${app.port}`, devices: app.context.services.devices };
+  return { app, dir, base: `http://127.0.0.1:${app.port}`, devices: app.context.services.devices };
 }
 
-/** What an event stream says first of its PC. */
-async function pcOf(answer: Response): Promise<Pc> {
+/** What an event stream says first. */
+async function firstOf(answer: Response): Promise<Entity[]> {
   const reader = answer.body!.getReader();
   let text = "";
   while (!text.includes("\n\n")) text += new TextDecoder().decode((await bounded(reader.read())).value);
   await reader.cancel();
-  return (JSON.parse(text.slice("data: ".length)) as { entities: Pc[] }).entities.find(({ kind }) => kind === "pc")!;
+  return (JSON.parse(text.slice("data: ".length)) as { entities: Entity[] }).entities;
 }
+const pcOf = async (answer: Response): Promise<Pc> => (await firstOf(answer)).find((entity): entity is Pc => entity.kind === "pc")!;
 
 it("lists another PC and answers its /v1, to who may ask, until it is off", async () => {
   const a = server("fictional-a-token"), b = server("fictional-b-token"), signedIn = { authorization: "Bearer fictional-a-token" };
@@ -41,22 +45,61 @@ it("lists another PC and answers its /v1, to who may ask, until it is off", asyn
   const status = async (path: string, init: RequestInit = {}) => (await ask(path, init)).status;
   await until(async () => await status("/v1/load") === 200);
 
-  expect((await pcOf(await fetch(`${a.base}/v1/events`, { headers: signedIn }))).others).toEqual([{ id, name: "Desk" }]);
-  // it passes on what is its own only: there the list goes no further
-  expect(await pcOf(await ask("/v1/events"))).toMatchObject({ kind: "pc", others: [] });
+  expect((await pcOf(await fetch(`${a.base}/v1/events`, { headers: signedIn }))).others).toMatchObject([{ id, name: "Desk", way: "address" }]);
+  // it passes on what is its own only: there the list goes no further. What was chosen there for all devices is told, as far as the new screens know it
+  b.app.context.services.preferences.set({ settings: { codexLaunchMode: "readOnly", usageSort: "name" } });
+  const told = await pcOf(await ask("/v1/events"));
+  expect(told).toMatchObject({ kind: "pc", others: [] });
+  expect(told.settings).toEqual({ codexLaunchMode: "readOnly" });
   expect((await fetch(`${a.base}/pc/nobody/v1/load`, { headers: signedIn })).status).toBe(404);
-  expect([await status("/v1/alerts"), await status("/v1/here", { method: "POST" })]).toEqual([404, 404]);
+  expect([await status("/v1/alerts"), await status("/v1/here", { method: "POST" }), await status("/v1/counts", { method: "POST" }), await status("/v1/alerts/opened", { method: "POST" })]).toEqual([404, 404, 404, 404]);
 
   const watcher = { authorization: `Device ${a.devices.pair(a.devices.startPairing().code, "Viewer", "watch")!.token}` };
   expect([
     await status("/v1/load", { headers: {} }), await status("/v1/load", { headers: { ...signedIn, "sec-fetch-site": "same-site" } }),
     await status("/v1/load", { headers: watcher }), await status("/v1/files?path=/", { headers: watcher }), await status("/v1/panes/p/message", { method: "POST", headers: watcher }),
   ]).toEqual([401, 403, 200, 403, 403]);
+  // a pane there is muted here, where today's Ovis keeps that too, and by nobody who may only watch
+  const mute = async (headers: Record<string, string>, path = "/v1/mute") => (await fetch(a.base + path, { method: "POST", headers, body: JSON.stringify({ pane: "p", pc: id, on: true }) })).status;
+  expect([await mute(watcher), await mute(signedIn, `/pc/${id}/v1/mute`), await mute(signedIn)]).toEqual([403, 404, 204]);
+  const kept = async () => await (await fetch(`${a.base}/api/preferences`, { headers: signedIn })).json() as { muted_panes: string[]; pins: string[] };
+  expect((await kept()).muted_panes).toEqual([paneStorageId(id, "p")]);
+  // so is what is pinned, and everybody is told of it
+  const pin = async (headers: Record<string, string>, pin: Pin, path = "/v1/pin") => (await fetch(a.base + path, { method: "POST", headers, body: JSON.stringify({ pin, on: true }) })).status, there = { pc: id, kind: "workspace", id: "w1" } as const, here = { kind: "pane", id: "w999:p1" } as const;
+  expect([await pin(watcher, here), await pin(signedIn, here, `/pc/${id}/v1/pin`), await pin(signedIn, there), await pin(signedIn, here)]).toEqual([403, 404, 204, 204]);
+  expect((await kept()).pins).toEqual([`${id}:workspace:w1`, "local:w999:p1"]);
+  expect((await pcOf(await fetch(`${a.base}/v1/events`, { headers: signedIn }))).pins).toEqual([there, here]);
+  // one of a pane that is not there goes with the next change, but none of another PC
+  expect([await pin(signedIn, there), (await kept()).pins]).toEqual([204, [`${id}:workspace:w1`]]);
+
+  // both servers have the same herdr here, so a pane that goes to another workspace does so on this PC and on the other one
+  const [from, to] = [await workspaceCreate({ label: "ovis-test-pins-from" }), await workspaceCreate({ label: "ovis-test-pins-to" })], pane = from.root_pane.pane_id;
+  cleanup.push(() => closeTestWorkspaces([from.workspace.workspace_id, to.workspace.workspace_id]));
+  await until(async () => (await firstOf(await ask("/v1/events"))).some((entity) => entity.kind === "pane" && entity.id === pane));
+  a.app.context.services.preferences.set({ settings: {}, pins: [`${id}:${pane}`, `local:${pane}`] });
+  const { move_result } = await herdrRpc<{ move_result: { pane: { pane_id: string } } }>("pane.move", { pane_id: pane, destination: { type: "new_tab", workspace_id: to.workspace.workspace_id }, focus: false });
+  // each of the two hears of it by itself
+  await until(kept, ({ pins }) => !pins.some((key) => key.endsWith(`:${pane}`)));
+  expect((await kept()).pins).toEqual([`${id}:${move_result.pane.pane_id}`, `local:${move_result.pane.pane_id}`]);
+
+  // what a phone does there stands in the log here, which knows the phone, and in the one there, which knows this PC
+  const phone = { authorization: `Device ${a.devices.pair(a.devices.startPairing().code, "Phone", "drive")!.token}` };
+  await ask("/v1/layout", { method: "POST", headers: phone, body: JSON.stringify({ do: "close", pane: "w9:p9" }) });
+  const terminal = new WebSocket(`${a.base.replace("http", "ws")}/pc/${id}/v1/panes/w9%3Ap9/terminal?viewer=v&columns=80&rows=24`, { headers: phone } as never);
+  terminal.onopen = () => terminal.send(new TextEncoder().encode("hunter2"));
+  const written = (dir: string) => readFileSync(join(dir, AUDIT_FILE), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { who: { label?: string }; what: string; target?: object })
+    .filter(({ what, target }) => what.startsWith("ws ") || JSON.stringify(target ?? {}).includes("w9:p9")).map(({ who, what, target }) => [who.label, what, target]);
+  await until(() => written(a.dir).length === 2 && written(b.dir).length === 2);
+  terminal.close();
+  expect(written(a.dir)).toEqual([["Phone", "POST /pc/:id/v1/layout close", { pane: "w9:p9", pc: id }], ["Phone", "ws input", { pane: "w9:p9", pc: id }]]);
+  expect(written(b.dir).map(([, ...line]) => line)).toEqual([["POST /v1/layout close", { pane: "w9:p9" }], ["ws input", { pane: "w9:p9" }]]);
 
   await b.app.stop();
   await until(async () => await status("/v1/load") === 503);
   expect(await (await ask("/v1/events")).json()).toEqual({ error: { code: "machine_offline", message: "This PC is disconnected" } });
-});
+  await fetch(`${a.base}/api/machines/${id}`, { method: "PATCH", headers: { ...signedIn, origin: a.base, "x-herdr-machine": "1", "x-herdr-update": "1", "content-type": "application/json" }, body: JSON.stringify({ enabled: false }) });
+  expect((await pcOf(await fetch(`${a.base}/v1/events`, { headers: signedIn }))).others).toMatchObject([{ id, cut: true }]);
+}, 20_000);
 
 /** Another PC that only tells what it is asked, reached as one added by its address. */
 function there(answer: (request: Request) => Response) {
@@ -71,7 +114,7 @@ function there(answer: (request: Request) => Response) {
   });
   const forward = openAddressPcForward(`http://127.0.0.1:${pc.port}`, "fictional-device-token", () => {});
   cleanup.push(() => { forward.close(); return pc.stop(true); });
-  return { asked, heard, socket: sockets.promise, closed: closed.promise, machines: { endpoint: () => forward.endpoint, kindOf: () => "address" as const, retryNow: () => {} } };
+  return { asked, heard, socket: sockets.promise, closed: closed.promise, machines: { endpoint: () => forward.endpoint, kindOf: () => "address" as const, stateOf: () => "connected" as const, retryNow: () => {} } };
 }
 
 it("edits a file there with the tag it was read with, and says no word of who asks", async () => {
@@ -81,6 +124,8 @@ it("edits a file there with the tag it was read with, and says no word of who as
   }), false);
   expect([answer.status, answer.headers.get("etag"), answer.headers.get("allow"), answer.headers.get("set-cookie"), answer.headers.get("x-more")]).toEqual([204, '"2"', "GET, PUT", null, null]);
   expect(asked).toMatchObject([{ url: "/v1/files?path=a.txt", body: "new", headers: { "if-match": '"1"', "content-type": "text/plain", authorization: "Device fictional-device-token" } }]);
+  await passOn(machines, "b", "/v1/files?path=b.txt", new Request("http://a/pc/b/v1/files?path=b.txt", { method: "PUT", headers: { "if-none-match": "*" } }), false);
+  expect(asked[1]).toMatchObject({ url: "/v1/files?path=b.txt", headers: { "if-none-match": "*" } });
   for (const name of ["cookie", "tailscale-user-login", "x-forwarded-for"]) expect(asked[0]!.headers[name]).toBeUndefined();
 });
 
@@ -111,18 +156,18 @@ it("lets who may only watch look at a terminal there, and neither type, size nor
     passed.bind({ send: (message) => told.push(typeof message === "string" ? message : [...message]), close: () => {} });
     // sent before the other end is there, and still told in their order
     const typed = Buffer.from("ls");
-    for (const message of [typed, '{"type":"seen","frames":1}', '{"type":"size","columns":10,"rows":10}']) passed.message(message);
+    for (const message of [typed, '{"type":"seen","frames":1}', '{"type":"there"}', '{"type":"size","columns":10,"rows":10}']) passed.message(message);
     typed.fill("x");
     const far = await bounded(socket);
     far.send("word");
     far.send(new Uint8Array([1, 2]));
-    await until(() => told.length === 2 && heard.length === (watches ? 1 : 3));
+    await until(() => told.length === 2 && heard.length === (watches ? 2 : 4));
     // it was lost, so its place there is kept for a while
     passed.close();
     expect(await bounded(closed)).not.toBe(1000);
     expect(told).toEqual(["word", [1, 2]]);
     return [asked[0]!.url, heard];
   };
-  expect(await look(true)).toEqual(["/v1/panes/p/terminal?viewer=watches+v&columns=80&rows=24", ['{"type":"seen","frames":1}']]);
-  expect(await look(false)).toEqual(["/v1/panes/p/terminal?viewer=v&columns=80&rows=24&fit=always&take=1", ["ls", '{"type":"seen","frames":1}', '{"type":"size","columns":10,"rows":10}']]);
+  expect(await look(true)).toEqual(["/v1/panes/p/terminal?viewer=watches+v&columns=80&rows=24&watches=1", ['{"type":"seen","frames":1}', '{"type":"there"}']]);
+  expect(await look(false)).toEqual(["/v1/panes/p/terminal?viewer=v&columns=80&rows=24&fit=always&take=1", ["ls", '{"type":"seen","frames":1}', '{"type":"there"}', '{"type":"size","columns":10,"rows":10}']]);
 });

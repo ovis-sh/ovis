@@ -1,6 +1,68 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig, minifySync, type Plugin } from "vite";
+import { ONE_SIDED } from "./one-sided.ts";
+
+/**
+ * Asks for a file of a link ahead. Safari before 17 knows no modulepreload and takes a preload for it, as Vite does for its own; so nothing in the entry stands in for it.
+ * There it turns the page's own modulepreloads too, once all of the page is read: the hosted shell names what reaches a PC with them (scripts/next-shell-build.ts).
+ */
+const AHEAD = `const knows = document.createElement("link").relList.supports("modulepreload"), ahead = (link) => { link.as = "script"; link.crossOrigin = ""; link.rel = knows ? "modulepreload" : "preload"; };
+if (!knows) document.onreadystatechange = () => { for (const link of document.querySelectorAll("link[rel=modulepreload]")) ahead(link); };\n`;
+/**
+ * Light from the first picture on, where followTheme in settings.ts and own-theme.ts will say so: the page is dark until the entry is here. The browser waits for this as it does for the style.
+ * The colours of another theme than Codex and the words of the page's language (words.ts) come beside the entry: the page names all of them.
+ */
+const KEPT = `{
+  const kept = (name) => { try { return JSON.parse(localStorage["ovis:" + name]) || {}; } catch { return {}; } };
+  const all = kept("settings"), old = all.palette && !all.theme && !all.darkTheme && !all.lightTheme;
+  const side = old || all.theme === "dark" || (all.theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
+  const own = kept("custom-themes")[side], row = kept("custom-theme-rows")[side], name = kept("themes")[side + "Theme"] || all[side + "Theme"] || all.palette;
+  if ((own && row && row.id === "custom:" + own ? row.mode : ${JSON.stringify(ONE_SIDED)}[name] || side) === "light") document.documentElement.dataset.theme = "light";
+  if (name ? name !== "codex" : Object.keys(all).length) document.querySelector("link[rel=palettes]").rel = "preload";
+  const words = [...document.querySelectorAll("link[rel=words]")], language = (/^(?:en|ko|ja|zh)$/.test(all.language) ? all.language : navigator.language).slice(0, 2);
+  ahead(words.find((link) => link.hreflang === language) || words.find((link) => link.hreflang === "en"));
+}\n`;
+/**
+ * What draws a chat or a terminal is no part of the entry. A page that opens at one asks for it by itself, beside the
+ * entry: a question is not to wait for one after the other. The page names those files, so public/sw.js keeps them with
+ * it, and a script asks for them, a file of its own because a PC lets no other run (`script-src` in
+ * apps/host/routes/static.ts). It is not `async`: Safari runs such a one only after the entry. It takes the others out:
+ * Vite asks for no part ahead that a link names already, and the first tap on a terminal would wait for one of them
+ * after the other.
+ */
+const EARLY = `const at = /\\/pane\\/[^/]+(\\/terminal)?$/.exec(location.pathname + location.hash), face = at && (at[1] ? "terminal" : "chat");
+for (const link of document.querySelectorAll("link[rel~=chat], link[rel~=terminal]")) if (link.relList.contains(face)) ahead(link); else link.remove();
+`;
+let base = "";
+const facesEarly: Plugin = {
+  name: "next-faces-early", apply: "build",
+  // the hosted shell and the phone apps have it elsewhere (scripts/next-shell-build.ts)
+  configResolved(config) { base = config.base; },
+  buildStart() {
+    const { code, errors } = minifySync("early.js", AHEAD + KEPT + EARLY, { compress: { target: "safari14" } });
+    if (errors.length) throw new Error(`the early script: ${errors.map(({ message }) => message).join()}`);
+    this.emitFile({ type: "asset", name: "early.js", source: code });
+  },
+  transformIndexHtml: { order: "post", handler(html, { bundle }) {
+    const files = Object.values(bundle!), parts = files.filter((file) => file.type === "chunk");
+    const partOf = (path: string) => parts.find(({ facadeModuleId }) => facadeModuleId?.endsWith(`/next/client/${path}`)), assetOf = (name: string) => files.find((file) => file.type === "asset" && file.names.includes(name))?.fileName;
+    const faces = ["chat", "terminal"].map((name) => ({ name, part: partOf(`${name}/face.tsx`) })), early = assetOf("early.js"), palettes = assetOf("palettes.css");
+    if (!faces.every(({ part }) => part) || !early || !palettes) throw new Error("next/client/chat/face.tsx, next/client/terminal/face.tsx or next/client/palettes.css is no part of its own any more");
+    const languages = parts.flatMap(({ fileName, facadeModuleId }) => { const language = /\/next\/client\/words\/(\w+)\.ts$/.exec(facadeModuleId ?? "")?.[1]; return language ? [[fileName, { rel: "words", hreflang: language }] as const] : []; });
+    // a file that both faces need stands there once: public/sw.js keeps none of a page that names one twice
+    const rels = new Map<string, string>();
+    for (const { name, part } of faces) for (const file of [part!.fileName, ...part!.imports]) if (!html.includes(file)) rels.set(file, rels.has(file) ? `${rels.get(file)} ${name}` : name);
+    const links = [[palettes, { rel: "palettes", as: "style", crossorigin: true }] as const, ...languages, ...[...rels].map(([file, rel]) => [file, { rel }] as const)];
+    return [...links.map(([file, attrs]) => ({ tag: "link", attrs: { ...attrs, href: `${base}${file}` } })), { tag: "script", attrs: { src: `${base}${early}` } }].map((tag) => ({ ...tag, injectTo: "head-prepend" as const }));
+  } },
+};
+
+/** A sign of lucide's gives each of its lines a `key`, which React asks for only while one develops: half a kilobyte before the first picture. */
+const keylessSigns: Plugin = {
+  name: "next-keyless-signs", apply: "build",
+  transform: { filter: { id: /lucide-react\/dist\/esm\/icons\// }, handler: (code) => ({ code: code.replace(/,\s*key: "[^"]*"/g, ""), map: null }) },
+};
 
 /**
  * The new client, built into the old one's folder and served by the same host at /next. `bun --bun vite next/client`
@@ -9,9 +71,9 @@ import { defineConfig } from "vite";
 export default defineConfig({
   root: import.meta.dirname,
   base: "/next/",
-  plugins: [tailwindcss(), react()],
+  plugins: [tailwindcss(), react(), facesEarly, keylessSigns],
   // the sign-in to an account again is the old host's
   server: { proxy: Object.fromEntries(["/v1", "/api/usage/login"].map((path) => [path, { target: process.env["OVIS_URL"] ?? "http://localhost:7317", changeOrigin: false, ws: true }])) },
   // the phones the apps run on today
-  build: { outDir: "../../dist/next", emptyOutDir: true, target: ["es2020", "edge88", "firefox78", "chrome87", "safari14"] },
+  build: { outDir: "../../dist/next", emptyOutDir: true, modulePreload: { polyfill: false }, target: ["es2020", "edge88", "firefox78", "chrome87", "safari14"] },
 });

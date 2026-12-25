@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { cells, joined, linesOf, numbered, paragraphs, parted, type Row, showsText } from "../screen.ts";
+import { cells, joined, linesOf, numbered, paragraphs, parted, type Row, showsText, unsaidUnder } from "../screen.ts";
 
 /**
  * Codex puts a dialog in the place of its input line: a title out of a few, what it is about, numbered answers with `›`
@@ -132,7 +132,7 @@ export function input(screen: Screen): "empty" | "draft" | null {
 
 export function written(screen: Screen): string | null {
   const lines = linesOf(screen), at = composer(lines);
-  return at && lines.slice(...at).join("\n").slice(1).trim();
+  return at && lines.slice(...at).join("\n").replace(/^[^!]/, "").trim();
 }
 
 /** Where the composer begins and ends. */
@@ -146,3 +146,6 @@ function composer(lines: readonly string[]): [from: number, to: number] | null {
   if (under.length === 0 || under.length > 5 || under.some((line) => /\b(?:esc|q) (?:to )?(?:back|cancel|close|exit|dismiss|skip)\b|│/.test(line))) return null;
   return [at, end];
 }
+
+/** What went wrong at its start is to be read, but not how much of the allowance is left, nor that there is something to look at. */
+export const unsaid = (terminal: string): string | null => written(terminal) === null ? null : unsaidUnder(terminal, /^ *>_ OpenAI Codex \(v\d[^)]*\)$/, /^ *(?:[›»!](?! *\/)(?: |$)|■|⚠(?! \d|.*\b(?:limit|left)\b))/);

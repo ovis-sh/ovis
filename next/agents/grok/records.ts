@@ -1,22 +1,26 @@
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { Records } from "../agent.ts";
-import { type Json, jsonlRecords, patched, type Told } from "../jsonl.ts";
+import { beside, type Json, jsonlRecords, patched, type Told } from "../jsonl.ts";
 
 const HOME = process.env["GROK_HOME"] || join(homedir(), ".grok");
 
+/** Windows takes the same letter in either case for one. */
+const same = (a: string, b: string): boolean => process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+
 /** The conversation Grok says this process is in, then the one herdr or its command names, then the newest of its folder. */
-const of: Records["of"] = async ({ folder, processes, session }) => {
-  const open: Json[] = await readFile(join(HOME, "active_sessions.json"), "utf8").then(JSON.parse).catch(() => []);
+const of: Records["of"] = async ({ folder, processes, session, past }) => {
+  const open: Json[] = await beside(join(HOME, "active_sessions.json")).then(JSON.parse).catch(() => []);
   const names = [
     ...processes.flatMap(({ pid }) => open.filter((own) => own["pid"] === pid).sort((a, b) => Date.parse(b["opened_at"]) - Date.parse(a["opened_at"])).map((own) => String(own["session_id"]))), session,
     ...processes.flatMap(({ argv }) => argv.filter((_, at) => /^(?:-r|--resume|-s|--session-id)$/.test(argv[at - 1] ?? ""))),
   ];
   const sessions = join(HOME, "sessions");
   const found = await Promise.all((await readdir(sessions).catch(() => [])).map(async (group) => {
-    // a long folder's group has a short name, and the folder in a file
-    const here = group === encodeURIComponent(folder) || (await readFile(join(sessions, group, ".cwd"), "utf8").catch(() => "")).trim() === folder;
+    // a long folder's group has a short name, and the folder in a file; where that is missing only the conversations tell it
+    const whole = /^(?:%2F|[a-z]%3A)/i.test(group);
+    const here = whole ? same(group, encodeURIComponent(folder)) : await beside(join(sessions, group, ".cwd")).then((cwd) => cwd.trim() === folder, () => past === true);
     const ids = await readdir(join(sessions, group)).catch(() => []);
     return await Promise.all(ids.filter((id) => here || names.includes(id)).map(async (id) => {
       const path = join(sessions, group, id, "updates.jsonl");
@@ -24,7 +28,7 @@ const of: Records["of"] = async ({ folder, processes, session }) => {
     }));
   }));
   const rank = (path: string): number => { const at = names.indexOf(basename(dirname(path))); return at < 0 ? names.length : at; };
-  return found.flat(2).sort((a, b) => rank(a.path) - rank(b.path) || b.mtimeMs - a.mtimeMs).slice(0, 20).map(({ path }) => path);
+  return found.flat(2).sort((a, b) => rank(a.path) - rank(b.path) || b.mtimeMs - a.mtimeMs).slice(0, past ? 100 : 20).map(({ path }) => path);
 };
 
 /** What an update says to a person. */
@@ -68,6 +72,10 @@ const textOf = (blocks: readonly Json[]): string => blocks.map((block) => block[
 
 export const records = jsonlRecords({
   of, tell,
+  async about(record) {
+    const { info, generated_title: title } = JSON.parse(await beside(join(dirname(record), "summary.json"))) as Json;
+    return { resume: info.id, folder: info.cwd, title };
+  },
   place: ({ params }) => {
     const { update } = params;
     if (update.sessionUpdate === "rewind_marker") return { without: String(update.target_prompt_index) };

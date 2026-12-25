@@ -16,7 +16,7 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
   /** Ovis with an agent in a pane: `restart` ends Ovis and starts it again, `another` opens a second agent. */
   async function open() {
     const live = await start();
-    process.env["CLAUDE_CONFIG_DIR"] = join(live.root, "claude");
+    process.env["CLAUDE_CONFIG_DIR"] = live.env["CLAUDE_CONFIG_DIR"];
     let next = createNext(live.runtime, live.root);
     const ask = async (path: string, init?: RequestInit, access?: Until): Promise<unknown> => await (await next.fetch(new Request(`http://pc/v1/${path}`, init), access))!.json();
     /** What a client is told first. */
@@ -39,7 +39,7 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
         asked: () => until(async () => (await entities()).find((entity): entity is Question => entity.kind === "question" && entity.pane === pane && entity.options.length > 0)) as Promise<Question>,
         answer: (question: string, option: number, more: object = {}) => post("answer", { question, options: [String(option)], text: null, ...more }),
         message: (text: string, more: object = {}) => post("message", { text, files: [], ...more }),
-        stop: () => post("stop", {}),
+        stop: (request: string = crypto.randomUUID()) => post("stop", { request }),
         screen: () => live.runtime.screen(pane),
         listed: async () => (await entities()).find((entity): entity is Pane => entity.kind === "pane" && entity.id === pane)!,
         chat: (from: Record<string, string> = {}) => ask(`panes/${encodeURIComponent(pane)}/chat?${new URLSearchParams(from)}`) as Promise<Chat>,
@@ -95,11 +95,60 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     await using ovis = await open();
     await ovis.agent({ draft: "half a thou" });
     await until(() => ovis.screen(), (screen) => screen.includes("half a thou"));
-    expect(await ovis.message("Fix it")).toMatchObject({ result: "refused", why: "draft" });
+    expect(await ovis.message("Fix it")).toMatchObject({ result: "refused", why: "draft", draft: "half a thou" });
+    // they are cleared only for somebody who has seen all of them
+    expect(await ovis.message("Fix it", { over: "half a" })).toMatchObject({ result: "refused", why: "draft", draft: "half a thou" });
     await ovis.agent({ draft: "", ask: ["npm test"] });
     await ovis.asked();
     expect(await ovis.message("Fix it")).toMatchObject({ result: "refused", why: "question" });
     expect(await ovis.agent()).toMatchObject({ typed: "", messages: [], answers: [] });
+  }, 60_000);
+
+  it("puts a message in the place of the words that stand in the line, once somebody has seen them", async () => {
+    await using ovis = await open();
+    await ovis.agent({ draft: "half a thou\n\nand ", behind: "more" });
+    await until(() => ovis.screen(), (screen) => screen.includes("and more"));
+    const refused = await ovis.message("Fix it");
+    expect(refused).toMatchObject({ result: "refused", why: "draft", draft: "half a thou and more" });
+    expect(await ovis.message("Fix it", { over: "half a thou and more" })).toMatchObject({ result: "delivered" });
+    // what is not there any more is no reason to refuse
+    expect(await ovis.message("And this", { over: "half a thou and more" })).toMatchObject({ result: "delivered" });
+    expect(await ovis.agent()).toMatchObject({ messages: ["Fix it", "And this"] });
+  }, 60_000);
+
+  it("tells what an agent put back into its line as it was stopped, and takes it out for the next message", async () => {
+    await using ovis = await open();
+    await ovis.agent({ holds: true });
+    const words = ["The first one", "The second\none (it's longer)"];
+    const back: { request: string; text: string }[] = [];
+    for (const text of words) back.push({ request: (await ovis.message(text)).request, text });
+    // somebody who writes on before the stop is over is not asked either
+    const stop = crypto.randomUUID(), [stopped, next] = await Promise.all([ovis.stop(stop), ovis.message("Another one", { stop })]);
+    expect([stopped, next]).toMatchObject([{ result: "delivered", back }, { result: "delivered" }]);
+    expect((await ovis.agent()).messages).toEqual([...words, "Another one"]);
+    // of this turn it gives back what was said in it
+    expect(await ovis.stop()).toMatchObject({ back: [{ request: next.request, text: "Another one" }] });
+    // whoever does not have it is asked
+    for (const more of [{}, { stop }]) expect(await ovis.message("Fix it", more)).toMatchObject({ result: "refused", why: "draft", draft: "Another one" });
+    // what somebody made of it in the terminal is theirs
+    await ovis.agent({ draft: "Another one, and more" });
+    await until(() => ovis.screen(), (screen) => screen.includes("and more"));
+    expect(await ovis.message("Fix it")).toMatchObject({ result: "refused", why: "draft", draft: "Another one, and more" });
+  }, 60_000);
+
+  it("says that a command opened a view of its own, and not of one that only drew its screen anew", async () => {
+    await using ovis = await open();
+    await ovis.agent({ views: "closes" });
+    expect(await ovis.message("/clear")).toEqual({ request: expect.any(String), result: "delivered" });
+    await ovis.agent({ views: "stays" });
+    expect(await ovis.message("/config")).toMatchObject({ result: "delivered", opened: true });
+    expect(await ovis.message("Fix it")).toMatchObject({ result: "refused", why: "no_input" });
+  }, 60_000);
+
+  it("sends a message that ends in the sign for a new line", async () => {
+    await using ovis = await open();
+    expect(await ovis.message("Look into C:\\shop\\")).toMatchObject({ result: "delivered" });
+    expect((await ovis.agent()).messages).toEqual(["Look into C:\\shop\\ "]);
   }, 60_000);
 
   it("never says delivered for a message that was not taken", async () => {

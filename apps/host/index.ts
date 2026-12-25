@@ -11,7 +11,7 @@ import { ClientConnectionLog } from "./routes/client-connection-log.ts";
 import { RequestLog } from "./routes/request-log.ts";
 import { AuditLog } from "./services/access/audit-log.ts";
 import { RelayReceiptIds } from "./services/machines/machine-relay.ts";
-import { nextPcs } from "./services/machines/next-pcs.ts";
+import { nextHost } from "./services/machines/next-pcs.ts";
 import { randomUUID } from "node:crypto";
 import { OrderSequence } from "./platform/order-sequence.ts";
 import { accessSync, chmodSync, constants, lstatSync, rmSync, statSync } from "node:fs";
@@ -60,7 +60,8 @@ import { bridgePins } from "./herdr-core/pin-label.ts";
 import { herdrCoreFacts, rediscoverHc } from "./herdr-core/discovery.ts";
 import { HC_RELEASE, hcInstallTarget, installHc } from "./herdr-core/install.ts";
 import { userHome } from "../../packages/protocol/user-home.ts";
-import { LOCAL_MACHINE, type RuntimeFallback } from "../../packages/protocol/machines.ts";
+import { LOCAL_MACHINE, paneStorageId, type RuntimeFallback } from "../../packages/protocol/machines.ts";
+import { sharedPreferencesBody } from "../../packages/protocol/preferences.ts";
 import { paneAlertsMuted } from "../../packages/protocol/notify-policy.ts";
 import { defaultStateDir } from "./services/notify/push.ts";
 import { mergeSiblingState, recordedLegacyCredential, siblingStateDir } from "./services/state-merge.ts";
@@ -68,6 +69,7 @@ import { mergeTailnetNodes, TailnetNodes } from "./services/access/tailnet-nodes
 import { OpenCodePromptState } from "./agents/opencode/opencode-prompt.ts";
 import { noteHookCommand, readHeldApprovals } from "./panes/command-sends.ts";
 import { readToldModes } from "./panes/conversation.ts";
+import { herdrLifetime } from "./panes/finishes.ts";
 import { publishConversationDelta } from "./agents/common/conversation-delta.ts";
 import { connectUpdater } from "./services/updates/update-api.ts";
 import { HerdrUpdater } from "./services/updates/herdr-update.ts";
@@ -83,6 +85,10 @@ import { mergeAccountState } from "./account/account-merge.ts";
 import { openAccountMove } from "./account/account-move-open.ts";
 import { openPcAccountSocket } from "./account/recovery-server.ts";
 import { JoinNotices } from "./services/access/join-notices.ts";
+import { nextCounts } from "./services/next-counts.ts";
+import { nextSettings } from "./services/next-settings.ts";
+import { carryPin, nextPins } from "./services/next-pins.ts";
+import { nextStopped } from "./services/next-stopped.ts";
 import { Telemetry } from "./services/telemetry.ts";
 import { UsageService } from "./services/usage/usage.ts";
 import { createSystemSampler } from "./services/system-stats.ts";
@@ -101,7 +107,7 @@ import { defaultCodexHome } from "./agents/codex/codex-home.ts";
 import { holdOpenCodeNative } from "./panes/opencode-native.ts";
 import { holdCommandHistory } from "./agents/claude/claude-command-history.ts";
 import { holdFilePool } from "./platform/file-pool.ts";
-import { alertAccess } from "./routes/next-routes.ts";
+import { alertAccess, choicesOf, deviceOf, wishesOf } from "./routes/next-routes.ts";
 import { handleRequest, type RequestServices, type ServerContext } from "./routes/dispatch.ts";
 import type { ServerOptions } from "./routes/server-options.ts";
 import { catalogLocate, startSideQuestions } from "./panes/side-question.ts";
@@ -387,6 +393,8 @@ export function createServer(
     restoreLostScreen = on;
     if (typeof on === "boolean") coreRestoreScreen(on).catch((error: unknown) => console.warn(`herdr-core: restore_screen could not be written: ${error instanceof Error ? error.message : String(error)}`));
   });
+  // pi asks before its shell commands until a browser turns the shared setting off
+  const asks = (kind: string): boolean => kind !== "pi" || preferences.get().settings.piApprovals !== false;
   // a turn a hook tells of goes to the status of its pane, and a command it ran to the chat's send of it: no hook runs
   // before the core below starts an agent
   const approvals = new ApprovalHub(join(stateDir, "approval hooks"), driverApprovals, {
@@ -394,8 +402,7 @@ export function createServer(
     onCommand: (paneId, kind, command) => noteHookCommand(paneId, kind, command),
     onContext: (paneId, context) => core.hookContextChanged(paneId, context),
     onDelta: (paneId, _kind, delta) => publishConversationDelta(paneId, delta),
-    // pi's approvals stay on until a browser turns the shared setting off
-    wanted: (kind) => kind !== "pi" || preferences.get().settings.piApprovals !== false,
+    wanted: asks,
   });
   const codexServers = new CodexServers(approvals);
   // on herdr-core an agent pinned here is pinned in the Herdr app and its other clients too
@@ -551,16 +558,19 @@ export function createServer(
   // started it, with the token it gave that server: that one applies its own rows, so it gets every snapshot whole.
   const shownSnapshot = <S extends SessionSnapshot>(snapshot: S): S => options.bridgeOnly ? snapshot : snapshotWithoutHiddenTokens(herdrSidebar.get(), snapshot);
   const browserSnapshot = options.profile === "machine" ? <S extends SessionSnapshot>(snapshot: S): S => machineSnapshot(shownSnapshot(snapshot)) : shownSnapshot;
-  const core = createCore({ shellAgents, options: { ...options, codexServers, stateDir, openCodeState, orderSequence, ...(options.profile === "machine" ? { herdrFailure: machineFailure } : {}), serverId: () => ovisRelay.serverId(), seenMoved: (from, to, renumber) => { void seen.moved(LOCAL_MACHINE, from, to, renumber).catch((error) => console.warn("seen: could not carry local reads:", error)); },
+  const carry = (pc: string, from: string, to: string): void => { try { carryPin(preferences, pc, from, to); } catch (error) { console.warn(`preferences: could not carry the pin of ${from} to ${to}:`, error); } };
+  const core = createCore({ shellAgents, options: { ...options, codexServers, stateDir, openCodeState, orderSequence, ...(options.profile === "machine" ? { herdrFailure: machineFailure } : {}), serverId: () => ovisRelay.serverId(), seenMoved: (from, to, renumber) => { carry(LOCAL_MACHINE, from, to); void seen.moved(LOCAL_MACHINE, from, to, renumber).catch((error) => console.warn("seen: could not carry local reads:", error)); },
     hookContextOf: (paneId, kind) => approvals.contextOf(paneId, kind),
     observeHookAgent: (paneId, kind) => approvals.observeContextAgent(paneId, kind),
     resetLocalPaneBindings: () => { approvals.forgetPanes(); codexServers.forgetPanes(); },
     paneVacated: (paneId) => { approvals.forget(paneId); codexServers.forget(paneId); },
+    giveWay: (paneId) => next?.giveWay(paneId) ?? Promise.resolve(false),
   }, devices, preferences, usage, usageLogin, browserSnapshot, TYPED_SETTLE_MS, KEY_SETTLE_MS, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, DRAFT_CLEAR_WAIT_MS, DRAFT_CLEAR_POLL_MS });
   const { machines, collector, queueFirstMessage, push } = core;
   const seen = new SeenStore(stateDir, (pc, epoch) => machines?.finishEnded(pc, epoch) ?? false);
   machines?.subscribe((event) => {
     if (event.type !== "machine-message" || event.machine_id === LOCAL_MACHINE || event.message.type !== "pane-moved") return;
+    carry(event.machine_id, event.message.from, event.message.to);
     void seen.moved(event.machine_id, event.message.from, event.message.to).catch((error) => console.warn("seen: could not carry remote reads:", error));
   }, { internal: true });
   // before the core is told below, whose word that the finish is seen comes back as a status
@@ -596,6 +606,8 @@ export function createServer(
     services,
   });
   const listeners: Bun.Server<SocketData>[] = [];
+  // a listen that fails stops the host before there is one
+  let next: ReturnType<typeof nextOvis> | undefined;
   async function stopHost(stopBridges?: () => void): Promise<void> {
     accountMove?.stop();
     accountMailbox.stop();
@@ -616,7 +628,7 @@ export function createServer(
     approvals.stop();
     agentDetector.close();
     for (const listener of listeners) void listener.stop(true);
-    await Promise.all([seen.close(), stoppingMachines]);
+    await Promise.all([seen.close(), stoppingMachines, next?.stop()]);
   }
 
   let server: Bun.Server<SocketData>;
@@ -699,11 +711,12 @@ export function createServer(
   const stoppedSessions = new StoppedSessions(serverPorts(stateDir, core));
   stoppedSessions.start();
   const services: RequestServices = {
-    next: nextOvis(stateDir, {
+    next: next = nextOvis(stateDir, {
       usage() {
         const { showUsage } = preferences.get().settings;
         return typeof showUsage === "boolean" ? showUsage : null;
       },
+      settings: () => nextSettings(preferences.get().settings),
       hidden() {
         const skipped = skippedAccounts();
         return removedReadable ? skipped : null;
@@ -713,8 +726,35 @@ export function createServer(
         return Array.isArray(saved) ? saved.filter((key): key is string => typeof key === "string") : [];
       },
       access: alertAccess(devices),
-      muted: (pane) => paneAlertsMuted(preferences.get().muted_panes, LOCAL_MACHINE, pane),
-      others: () => machines ? nextPcs(machines) : [],
+      // asked for once the runtime has answered, so the socket that is there now is that of the one which did
+      run() { const identity = core.sessions.lifetime.observe(); return identity === null ? undefined : herdrLifetime(identity); },
+      muted: (pane, pc = LOCAL_MACHINE) => paneAlertsMuted(preferences.get().muted_panes, pc, pane),
+      mute(pane, on, pc = LOCAL_MACHINE) {
+        const key = paneStorageId(pc, pane), others = (preferences.get().muted_panes ?? []).filter((one) => one !== key);
+        const wanted = sharedPreferencesBody({ settings: {}, muted_panes: on ? [...others, key] : others });
+        // what is not read back would leave no pane muted
+        if (!wanted) throw new Error("No more panes can be muted");
+        preferences.set(wanted);
+      },
+      here: core.usedTill,
+      lost: core.lostAt,
+      ...options.telemetry ? { counts: nextCounts(options.telemetry, (visit) => core.countVisit(undefined, visit)) } : {},
+      finish: (pane) => core.workers.alertOf(pane),
+      starter: (pane) => core.started.starterOf(pane),
+      page: (pane) => browserPanels?.openedByAgent(pane),
+      typed: core.personTyped,
+      seen: (pane) => { core.workers.seen(pane); },
+      asks,
+      stopped: nextStopped(stoppedSessions),
+      pins: nextPins(preferences),
+      ...nextHost(machines),
+      alerts: {
+        subscribed(device, owner) { const known = push.parse({ endpoint: device.endpoint, keys: device.keys }); if (known) push.subscribe(known, choicesOf(device), deviceOf(owner)); },
+        unsubscribed: (endpoint) => { push.unsubscribe(endpoint); },
+        told: (endpoint, pane, pc) => push.told(endpoint, pc ?? LOCAL_MACHINE, pane),
+        tell: (endpoint, pane, pc) => { push.tell(endpoint, pc ?? LOCAL_MACHINE, pane); },
+        busy: core.inUse,
+      },
     }),
     stoppedSessions,
     runtimeMove: options.runtimeService ? moveService({
@@ -738,6 +778,12 @@ export function createServer(
     browserControls,
     tailscaleBinary: options.tailscaleBinary,
   };
+  const { alerts: newAlerts } = services.next;
+  push.besideNew({
+    tells: (endpoint, machine, pane, asks) => newAlerts.tells(endpoint, machine === LOCAL_MACHINE ? null : machine, pane, asks),
+    wish: (endpoint, alerts) => { newAlerts.wish(endpoint, wishesOf(alerts)); },
+    drop: (endpoint) => { newAlerts.drop(endpoint); },
+  });
   ovisRelay.resume(services, server.port ?? DEFAULT_PORT);
   accountMove?.resume();
   accountMailbox.start();

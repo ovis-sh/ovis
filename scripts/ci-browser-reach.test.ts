@@ -97,7 +97,9 @@ describe("a pull request's reach into the browser jobs", () => {
   const NAMED_NOT_READ: Record<string, string[]> = {
     "scripts/conventions.test.ts": ["scripts/demo-server.ts"],
     // the word, not the folder; the last copies the folder with the host, whose own tests load it
-    "next/x": ["scripts/check.ts", "scripts/composer-draft-demo-regression.ts", "scripts/terminal-sync-output-regression.ts", "scripts/pwa-update-browser-qa.ts"],
+    "next/x": ["scripts/check.ts", "scripts/composer-draft-demo-regression.ts", "scripts/terminal-sync-output-regression.ts", "scripts/pwa-update-browser-qa.ts", "scripts/new-screens-regression.ts"],
+    // opens the new client from today's: a change to next/ alone is walked by next/ways, and by this once a day (full-ci.yml)
+    "next/client/x": ["scripts/new-screens-regression.ts"],
   };
 
   it("reads a path a script names relative to its own folder, `../` included", () => {

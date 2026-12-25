@@ -211,8 +211,8 @@ it("keeps the text typed before a Firefox preedit from scrolling the helper text
   expect(textarea.style.top).toBe(3 * 17 + "px");
 });
 
-function appleEditor(platform: string, userAgent: string) {
-  const e = fixture({ platform: { platform, userAgent } });
+function appleEditor(platform: string, userAgent: string, maxTouchPoints = 0) {
+  const e = fixture({ platform: { platform, userAgent, maxTouchPoints } });
   editors.push(e);
   const { textarea } = e.term;
   const edit = (inputType: string, data: string | null, value: string) => {
@@ -275,6 +275,57 @@ it("Safari consumes the late Backspace for an already applied deletion from a Ha
   dispatch(textarea, "keydown", { key: "Enter", keyCode: 13 });
   expect(sent).toEqual(["하", "\r"]);
 });
+
+const SAFARI = "AppleWebKit/605.1.15 Version/26.0 Safari/605.1.15";
+/** Of a second space soon after the first macOS makes a full stop: Safari tells of it as a change of the last character. */
+function madeOf(textarea: HTMLTextAreaElement, value: string, data = ". ", inputType = "insertReplacementText") {
+  textarea.value = value;
+  [textarea.selectionStart, textarea.selectionEnd] = [value.length - 1, value.length];
+  return dispatch(textarea, "beforeinput", { inputType, data, isComposing: false });
+}
+
+for (const before of ["", "한"]) {
+  it(`Safari on a Mac types the second of two quick spaces, and the syllable after it (behind "${before}")`, () => {
+    const { textarea, sent, host, modes } = appleEditor("MacIntel", SAFARI);
+    const put = (inputType: string, data: string) => {
+      dispatch(textarea, "beforeinput", { inputType, data, isComposing: false });
+      const { value, selectionStart: from, selectionEnd: to } = textarea;
+      textarea.value = value.slice(0, from) + data + value.slice(to);
+      textarea.selectionStart = textarea.selectionEnd = from + data.length;
+      dispatch(textarea, "input", { inputType, data, isComposing: false });
+    };
+    dispatch(textarea, "keydown", { key: " ", keyCode: 32 });
+    dispatch(textarea, "keypress", { key: " ", charCode: 32 });
+    dispatch(textarea, "keyup", { key: " ", keyCode: 32 });
+    // a program that hears of the mouse is told of it in between
+    Object.assign(modes, { mouseProtocol: "any", mouseEncoding: "sgr" });
+    dispatch(host.element, "mousemove", { clientX: 25, clientY: 30 });
+    // a typed space stands in the field as one that does not break
+    expect(madeOf(textarea, `${before}\u00a0`).defaultPrevented).toBe(true);
+    // the key comes after what was made of it
+    dispatch(textarea, "keydown", { key: " ", keyCode: 229 });
+    dispatch(textarea, "keyup", { key: " ", keyCode: 32 });
+    jest.runAllTimers();
+    put("insertText", "ㅎ");
+    textarea.selectionStart -= 1;
+    put("insertReplacementText", "하");
+    dispatch(textarea, "keydown", { key: "Enter", keyCode: 13 });
+    expect(sent).toEqual([" ", "\x1b[<35;3;3M", " ", "하", "\r"]);
+  });
+}
+
+for (const [what, platform, touchPoints, value, data, inputType] of [
+  ["a word dictated in the place of a space", "MacIntel", 0, "a ", "the"],
+  ["a full stop in the place of a letter", "MacIntel", 0, "ab", ". "],
+  ["a full stop and a space that somebody put there", "MacIntel", 0, "a ", ". ", "insertText"],
+  ["the full stop an iPad makes, which calls itself a Mac", "MacIntel", 5, "a ", ". "],
+  ["the full stop an iPhone makes", "iPhone", 0, "a ", ". "],
+] as const) {
+  it(`Safari puts in ${what}`, () => {
+    const { textarea } = appleEditor(platform, SAFARI, touchPoints);
+    expect(madeOf(textarea, value, data, inputType).defaultPrevented).toBe(false);
+  });
+}
 
 it("Safari sends only the corrected dictation hypothesis before pasting", () => {
   const { term, sent, edit } = appleEditor("iPhone", "AppleWebKit/605.1.15 Safari/605.1.15");
@@ -512,6 +563,30 @@ it("Safari measures a key's still open 229 edit from the caret the input method 
   dispatch(textarea, "keyup", { keyCode: 229 });
   jest.runAllTimers();
   expect(e.sent).toEqual(["（）", "\x1b[D", "x"]);
+});
+
+it("Safari's syllables after Cmd+A are sent from the first one, also when one was composed before it", () => {
+  const e = fixture({ platform: { platform: "MacIntel", userAgent: "AppleWebKit/605.1.15 Version/26.0 Safari/605.1.15" } });
+  editors.push(e);
+  const { textarea } = e.term;
+  // it puts a syllable in, then each change over the one before, and tells of the key after that
+  const syllable = (...parts: string[]) => parts.forEach((data, at) => {
+    const inputType = at === 0 ? "insertText" : "insertReplacementText", from = at === 0 ? textarea.selectionStart : textarea.selectionStart - 1;
+    dispatch(textarea, "beforeinput", { inputType, data });
+    textarea.value = textarea.value.substring(0, from) + data + textarea.value.substring(textarea.selectionEnd);
+    textarea.selectionStart = textarea.selectionEnd = from + 1;
+    dispatch(textarea, "input", { inputType, data });
+    dispatch(textarea, "keydown", { keyCode: 229 });
+    dispatch(textarea, "keyup", { keyCode: 229 });
+  });
+  syllable("ㅈ", "주", "줄");
+  // what the browser does with a Cmd+A nobody took
+  if (!dispatch(textarea, "keydown", { key: "a", keyCode: 65, metaKey: true }).defaultPrevented) textarea.selectionStart = 0;
+  syllable("ㄱ", "가");
+  syllable("ㄴ", "나");
+  dispatch(textarea, "keydown", { key: "Enter", keyCode: 13 });
+  jest.runAllTimers();
+  expect(e.sent.join("")).toBe("줄가나\r");
 });
 
 it("sends no move for a caret over text no edit put in the textarea", () => {
@@ -892,6 +967,75 @@ describe("Samsung Keyboard on Android", () => {
     expect(e.sent.join("")).toBe("1q2w33ee");
   });
 
+  // WebView 133 on Android 16, Gboard: of 200 letters tapped 150 ms apart, two or three came after the timer
+  it("sends each letter once, and a Backspace, also when its edit comes after the timer that its keydown set", () => {
+    const { e, textarea, insert } = samsung();
+    const key = { key: "Unidentified", keyCode: 229 };
+    const late = (edit: () => void) => {
+      dispatch(textarea, "keydown", key);
+      jest.runAllTimers();
+      edit();
+      jest.runAllTimers();
+      dispatch(textarea, "keyup", key);
+      jest.runAllTimers();
+    };
+    for (const data of "aab") late(() => insert(data));
+    late(() => {
+      dispatch(textarea, "beforeinput", { inputType: "deleteContentBackward", data: null });
+      textarea.value = "aa";
+      textarea.selectionStart = textarea.selectionEnd = 2;
+      dispatch(textarea, "input", { inputType: "deleteContentBackward", data: null });
+    });
+    expect(e.sent).toEqual(["a", "a", "b", "\x7f"]);
+  });
+
+  it("sends a word once that the keyboard begins to compose after the timer that its keydown set", () => {
+    const { e, textarea, recompose } = samsung();
+    dispatch(textarea, "keydown", { key: "Unidentified", keyCode: 229 });
+    jest.runAllTimers();
+    recompose("", ["\u314e", "\ud558", "\ud55c"], "region");
+    dispatch(textarea, "keyup", { key: "Unidentified", keyCode: 229 });
+    jest.runAllTimers();
+    expect(e.sent).toEqual(["\ud55c"]);
+  });
+
+  for (const late of [true, false]) {
+    it(`sends the space typed right after a syllable once (${late ? "after" : "before"} the syllable's deferred send)`, () => {
+      const { e, textarea, insert, recompose } = samsung();
+      const key = { key: "Unidentified", keyCode: 229 };
+      for (let i = 0; i < 2; i++) {
+        recompose("", ["\u314e", "\ud558", "\ud55c"], "region");
+        dispatch(textarea, "keydown", key);
+        if (late) jest.runAllTimers();
+        insert(" ");
+        dispatch(textarea, "keyup", key);
+        jest.runAllTimers();
+      }
+      expect(e.sent.join("")).toBe("\ud55c \ud55c ");
+    });
+  }
+
+  it("sends two syllables and a space once each, where the space comes between the syllables' deferred sends", () => {
+    const { e, textarea, insert, preedit } = samsung();
+    const key = { key: "Unidentified", keyCode: 229 };
+    const syllable = (data: string, head: string) => {
+      dispatch(textarea, "compositionstart", { data: "" });
+      preedit(data, head);
+      dispatch(textarea, "compositionend", { data });
+    };
+    syllable("\uac00", "");
+    setTimeout(() => {
+      expect(e.sent).toEqual(["\uac00"]);
+      insert(" ");
+    }, 0);
+    syllable("\ub098", "\uac00");
+    dispatch(textarea, "keydown", key);
+    jest.runAllTimers();
+    dispatch(textarea, "keyup", key);
+    jest.runAllTimers();
+    expect(e.sent.join("")).toBe("\uac00\ub098 ");
+  });
+
   for (const first of [{ key: "1", keyCode: 49 }, { key: "a", keyCode: 65 }]) {
     for (const joint of [true, false]) {
       const text = first.key + "q";
@@ -980,6 +1124,18 @@ describe("Samsung Keyboard on Android", () => {
     expect(e.view.textContent).toBe("status!");
   });
 
+  it("sends nothing of a right-click's selection while a letter's keyup is still to come", () => {
+    const { e, textarea, insert } = samsung();
+    dispatch(textarea, "keydown", { key: "Unidentified", keyCode: 229 });
+    insert("a");
+    jest.runAllTimers();
+    Object.assign(e.host, { selectionText: () => "status" });
+    dispatch(e.host.element, "contextmenu", { button: 2 });
+    e.term.paste("!");
+    jest.runAllTimers();
+    expect(e.sent).toEqual(["a", "!"]);
+  });
+
   it("sends a word whose commit is still deferred before a composition takes it over", () => {
     const { e, recompose } = samsung();
     recompose("", ["\ud55c", "\ud55c\uae00"], "region");
@@ -994,6 +1150,73 @@ describe("Samsung Keyboard on Android", () => {
     recompose("", ["x", "y"], "region");
     jest.runAllTimers();
     expect(e.sent).toEqual(["y"]);
+  });
+});
+
+// On Linux what the mouse marked stands selected in the field, for the middle button to paste. What is typed next takes its
+// place there: "한글" came as "글", and a period of an input method sent a DEL for each letter that had been marked.
+describe("typed after a mark on Linux", () => {
+  function linux() {
+    const e = fixture({ platform: { platform: "Linux x86_64", userAgent: "Chrome/159.0" } }), { textarea } = e.term;
+    editors.push(e);
+    const mark = () => {
+      e.term.stage("status");
+      // what textarea.select() does in a browser
+      textarea.selectionStart = 0;
+      textarea.selectionEnd = textarea.value.length;
+    };
+    const key = (data: string, isComposing: boolean) => {
+      const inputType = isComposing ? "insertCompositionText" : "insertText";
+      dispatch(textarea, "keydown", { key: "Process", keyCode: 229 });
+      if (isComposing) {
+        dispatch(textarea, "compositionstart");
+        dispatch(textarea, "compositionupdate", { data });
+      }
+      dispatch(textarea, "beforeinput", { inputType, data, isComposing });
+      textarea.value = data;
+      textarea.selectionStart = textarea.selectionEnd = data.length;
+      dispatch(textarea, "input", { inputType, data, isComposing });
+    };
+    return { e, textarea, mark, key };
+  }
+
+  it("a syllable arrives whole", () => {
+    const { e, textarea, mark, key } = linux();
+    mark();
+    key("한", true);
+    dispatch(textarea, "compositionend", { data: "한" });
+    jest.runAllTimers();
+    expect(e.sent).toEqual(["한"]);
+  });
+
+  it("an open syllable arrives, and nothing of what is marked over it", () => {
+    const { e, textarea, mark, key } = linux();
+    key("한", true);
+    mark();
+    dispatch(textarea, "compositionend", { data: "한" });
+    dispatch(textarea, "keydown", { key: "Enter", keyCode: 13 });
+    jest.runAllTimers();
+    expect(e.sent).toEqual(["한", "\r"]);
+  });
+
+  it("an open syllable arrives, and nothing of what the right button puts there for the browser's menu", () => {
+    const { e, textarea, key } = linux();
+    // what is typed takes the mark away
+    Object.assign(e.host, { selectionText: () => e.sent.length ? "" : "status" });
+    key("한", true);
+    dispatch(e.host.element, "contextmenu", { button: 2 });
+    dispatch(textarea, "compositionend", { data: "한" });
+    jest.runAllTimers();
+    expect(e.sent).toEqual(["한"]);
+    expect(textarea.value).toBe("status");
+  });
+
+  it("a period of the input method deletes nothing", () => {
+    const { e, mark, key } = linux();
+    mark();
+    key(".", false);
+    jest.runAllTimers();
+    expect(e.sent).toEqual(["."]);
   });
 });
 

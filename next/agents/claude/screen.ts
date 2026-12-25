@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { type Cell, cells, dedented, joined, linesOf, numbered, paragraphs, type Row as Numbered, showsText, upTo } from "../screen.ts";
+import { type Cell, cells, colorsUnder, dedented, joined, linesOf, numbered, paragraphs, type Row as Numbered, showsText, unsaidUnder, upTo } from "../screen.ts";
 
 /**
  * Claude Code draws all its dialogs alike since 2.1.340, and this reads that one form: a rule across the pane, what it is
@@ -71,7 +71,8 @@ function dialogOn(screen: Screen): Dialog | null {
   const list = one >= 0 ? numbered(block) : null, indent = list?.[0]?.indent ?? 0;
   const rows = one >= 0 ? list?.map(ticked) ?? null : bare(block, width, keys);
   const under = body.slice(start + block.length).some(Boolean);
-  const above = plain.slice(0, start).map((line) => line.replace(/^\s*│ ?/, ""));
+  // a bar stands before what it quotes, but in a plan, which its keys name the file of, before a row of a table
+  const isPlan = keys.some((key) => key.endsWith(".md")), above = plain.slice(0, start).map((line) => isPlan ? line : line.replace(/^\s*│ ?/, ""));
   const head = paragraphs(above.map((line) => /^\s*[╌─]{8,}$/.test(line) ? "" : line.replace(/ {2,}[↑↓]$/, "")));
   if (!rows || marked.length !== 1 || marked[0]! < start || head.length === 0) return null;
 
@@ -171,35 +172,44 @@ export function press(screen: Screen, { options, text }: Choice): Press | null {
 }
 
 /** The box a message is typed into: the rows between the screen's last two rules, and none where a dialog has its place. */
-function box(screen: Screen): Cell[] | null {
+function box(screen: Screen): Cell[][] | null {
   const raw = screen.split(/\r?\n/), plain = linesOf(screen);
   const isRule = (line: string): boolean => openingRule(line) !== null || /^─{2,} .*─$/.test(line);
   const end = plain.findLastIndex(isRule);
   const top = plain.findLastIndex((line, at) => at < end && isRule(line));
   if (top < 0 || !/^[❯!]/.test(plain[top + 1]!)) return null;
   const width = openingRule(plain[end]!) ?? Infinity;
-  return raw.slice(top + 1, end).flatMap((line) => {
+  return raw.slice(top + 1, end).map((line) => {
     let column = 0;
     return cells(line).filter(({ char }) => (column += Bun.stringWidth(char)) <= width);
   });
 }
 
-export const written = (screen: Screen): string | null => box(screen)?.map(({ char }) => char).join("").replace(/^❯\s?/, "").trim() ?? null;
+/** What an editor beside Claude has selected is told in the box, and is nothing typed. */
+const SIGN = /^❯\s?(?:\[⧉ [^\]]+\])?/;
+export const written = (screen: Screen): string | null => box(screen)?.map((row) => row.map(({ char }) => char).join("")).join("\n").replace(SIGN, "").trim() ?? null;
 
+/** Its tip for a new conversation, and how to get at the messages that wait. */
+const HINT = /^(?:Try "[^"]*"$|Press\s+up\s+to\s+edit\b)/;
 /** Claude's own words in the empty box, null when somebody typed there; undefined where that cannot be told. */
 function greyIn(screen: Screen): string | null | undefined {
-  const found = box(screen);
+  const found = box(screen)?.flat();
   if (!found) return undefined;
   const text = found.map(({ char }) => char).join("");
   if (text.startsWith("!")) return null;
-  // what an editor beside Claude has selected is told in the box, and is nothing typed
-  const from = /^❯\s?(?:\[⧉ [^\]]+\])?/.exec(text)![0].length;
+  const from = SIGN.exec(text)![0].length;
   const words = text.slice(from).trim();
   if (!words) return "";
   let length = 0;
-  const typed = found.filter(({ char }) => (length += char.length) > from && char.trim());
-  // the cursor is drawn over the first grey letter
-  if (typed.slice(1).every(({ dim }) => dim) && typed.length > 1 && (typed[0]!.dim || typed[0]!.inverse)) return words;
+  const all = found.filter(({ char }) => (length += char.length) > from), typed = all.filter(({ char }) => char.trim());
+  const [first, ...rest] = typed, cursor = all.find(({ inverse }) => inverse), under = colorsUnder(screen);
+  // The cursor is drawn over the first letter of its own words, or nowhere, and somebody may have moved theirs there. In a
+  // dark theme they are dim. In a light one, or somebody's own, they have the colour of what stands under the box, and a
+  // command that was typed may have the same. Without colours only its hints are known
+  const isOwn = rest.length === 0 ? false : rest.every(({ dim }) => dim) ? first!.dim || cursor === first
+    : rest.every(({ dim, color }) => dim || under.has(color)) ? first!.char !== "/" && (cursor ? cursor === first : under.has(first!.color))
+    : under.size === 0 && (!cursor || cursor === first) && HINT.test(words);
+  if (isOwn) return words;
   return screen.includes("\x1b[") ? null : undefined;
 }
 
@@ -208,21 +218,27 @@ export function input(screen: Screen): "empty" | "draft" | null {
   return grey === undefined ? null : grey === null ? "draft" : "empty";
 }
 
+/** Without the mode of its editor, for who types as in vim. */
+const underBox = (screen: Screen): string[] => { const lines = linesOf(screen); return lines.slice(lines.findLastIndex((line) => openingRule(line) !== null) + 1).map((line) => line.replace(/^( *)-- [A-Z ]+ -- /, "$1")); };
+/** The mode it is in, which stands under its box whatever it is: "manual", "plan" or "auto mode", "accept edits". A dialog covers it. */
+export const modeOf = (screen: Screen): string | undefined => box(screen) ? underBox(screen).flatMap((line) => /^ *(?:⏸|⏵⏵) (\S.*?) on\b/.exec(line)?.[1] ?? []).at(-1) : undefined;
+
 /** "2 shells still running" it says of what its last turn started; in the line under its box it counts all that runs. */
 export const background = {
   told: (words: string): boolean => /\bstill running$/.test(words),
   shown(screen: Screen): boolean | null {
     if (!box(screen)) return null;
-    const lines = linesOf(screen);
-    const told = lines.slice(lines.findLastIndex((line) => openingRule(line) !== null) + 1)
+    const told = underBox(screen)
       .some((line) => /^ *(?:(?:⏵⏵|⏸|\?) .*?· )?[1-9]\d* (?:shell|monitor|(?:[a-z]+ )*(?:agent|task|workflow))s?(?: ·|,|…|$)/.test(line) && !line.includes("esc to interrupt"));
     // while something is typed another hint may stand there
     return told || (input(screen) === "empty" ? false : null);
   },
 };
 
-/** Not its tip for a new conversation, nor how to get at the messages that wait. */
 export function suggestion(screen: Screen): string | null {
   const grey = greyIn(screen);
-  return grey && !/^(?:Try "|Press up to )/.test(grey) ? grey : null;
+  return grey && !HINT.test(grey) ? grey : null;
 }
+
+/** Its name stands beside its picture, or in the frame around both. It puts that up anew for `/clear`. What it does by a name nobody has said to it, but where it was told to make a conversation shorter there is one. */
+export const unsaid = (terminal: string): string | null => written(terminal) === null ? null : unsaidUnder(terminal, /^(?: *[▐▛█▜▌▝▘]+ +|╭─+ )Claude Code v\d[\d.]*(?: ─*╮)?$/, /^ ?(?:❯(?! *\/(?!compact\b))|[●⏺])/);

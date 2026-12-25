@@ -87,6 +87,7 @@ export function createPushService(options: PushServiceOptions): PushService {
   const deviceName = (held: PushSubscriptionRecord): string => samePhoneApp(held, held) ? `phone:${keyFingerprint(held.keys)}` : endpointHash(held.endpoint);
   const deliveryPath = join(options.stateDir, "push-delivery.json");
   let deliveries: Map<string, DeliveryRecord> | null = null;
+  let newScreens: Parameters<PushService["besideNew"]>[0] | undefined;
 
   /** Created on first need: a server nobody subscribes to never writes a key. */
   function keys(): { publicKey: string; privateKey: string } {
@@ -533,6 +534,9 @@ export function createPushService(options: PushServiceOptions): PushService {
     const prefs = subscription.alerts ?? DEFAULT_ALERTS;
     return alertKindAllowed(prefs, kind) && alertPcAllowed(prefs, ...pcKeys(machineId));
   };
+  /** Of these, whom the new screens do not tell. Asked as it is sent: a device may change over while an alert waits. */
+  const oursToTell = (to: readonly PushSubscriptionRecord[], machineId: string, paneId: string, asks: boolean): PushSubscriptionRecord[] =>
+    to.filter(({ endpoint }) => newScreens?.tells(endpoint, machineId, paneId, asks) !== true);
 
   const delayFor = alertDelays(timing);
 
@@ -583,7 +587,7 @@ export function createPushService(options: PushServiceOptions): PushService {
   /**
    * Tells what stays so whatever comes next (a terminal's end, a paired device): at once or when the last window is left, and
    * again to a device whose push service did not take it. Whoever used a window for as long as an alert is held has seen it
-   * there. Resolves once each push was tried, or is held.
+   * there, where that window tells of it (`endsShown`). Resolves once each push was tried, or is held.
    */
   async function announce({ message, urgency, to, wanted, inUse, key }: {
     message: PushPayload;
@@ -606,7 +610,7 @@ export function createPushService(options: PushServiceOptions): PushService {
       send: async (group, { overtime }) => {
         // not within the timer's own call, as for a pane's alert: a test clock that jumps would end the request with it
         await Promise.resolve();
-        if (overtime && inUse()) return [];
+        if (overtime && inUse() && options.endsShown?.() !== false) return [];
         return broadcast(message, urgency, oncePerPhone(stillRegistered(group).filter(wanted)));
       },
       over: () => { if (key !== undefined && ends.get(key) === end) ends.delete(key); },
@@ -699,7 +703,7 @@ export function createPushService(options: PushServiceOptions): PushService {
       const kind: AlertKind = status === "blocked" ? blockedAlertKind(agentKind) : "done";
       // a device that dropped out meanwhile is not written to, nor one that does not want this kind, or such a finish, any more
       const still = (prefs: AlertPrefs): boolean => delayFor(prefs, status, turn) !== null && finishDue(prefs, word) !== "never";
-      const live = oncePerPhone(stillRegistered(to).filter((subscription) => wants(subscription, kind, machineId) && still(subscription.alerts ?? DEFAULT_ALERTS)));
+      const live = oncePerPhone(oursToTell(stillRegistered(to), machineId, pane.paneId, status === "blocked").filter((subscription) => wants(subscription, kind, machineId) && still(subscription.alerts ?? DEFAULT_ALERTS)));
       if (live.length === 0) return [];
       const sent = pane.sent === true;
       pane.sent = true;
@@ -749,6 +753,7 @@ export function createPushService(options: PushServiceOptions): PushService {
         ...(browser === undefined ? {} : { browser_keys: browser }) });
       if (retiredUnwritten) persistRetired();
       persist(next);
+      if (kept) newScreens?.wish(subscription.endpoint, kept);
       // the record of the subscription this replaces (another owner, other keys) is not the new one's
       const identity = identityOf({ ...subscription, device_id: deviceId });
       const replacedHashes = new Set(over.map((held) => endpointHash(held.endpoint)));
@@ -778,6 +783,7 @@ export function createPushService(options: PushServiceOptions): PushService {
       const next = without((_, held) => ends(held));
       if (next) persist(next);
       else if (stale) persist(new Map(store()));
+      newScreens?.drop(endpoint);
       // an explicit goodbye takes the endpoint's history with it, but never its retired mark: this route proves
       // neither owner nor keys, and a mark it cleared would let anyone register a retired endpoint again with
       // keys of their own (#1038). The mark goes only with its owner's revocation
@@ -1023,7 +1029,7 @@ export function createPushService(options: PushServiceOptions): PushService {
         const { title } = await lookUp(pane, machineId);
         if (stopped() || muted(machineId, pane.paneId) || ((overtime || !first) && changes.get(pane.key) !== at)) return [];
         if (!overtime && options.inUse?.()) return "held";
-        const live = oncePerPhone(stillRegistered(group).filter((subscription) => wants(subscription, "error", machineId)));
+        const live = oncePerPhone(oursToTell(stillRegistered(group), machineId, pane.paneId, false).filter((subscription) => wants(subscription, "error", machineId)));
         if (live.length === 0) return [];
         const message = failedMessage(pane.paneId, title);
         return broadcast({ ...message, ...where(pane.key, machineId), tag: paneNotificationTag(pane.paneId, machineId) }, pushUrgency("error"), live, options.onAlertDelivered);
@@ -1066,6 +1072,17 @@ export function createPushService(options: PushServiceOptions): PushService {
         // every agent of the PC stopped: not for a sleeping phone to get when it next wakes
         urgency: "high", to, wanted: (subscription) => wants(subscription, "ended", machineId), inUse: windowInUse,
       });
+    },
+
+    besideNew(alerts) { newScreens = alerts; },
+    takeOver(endpoint) { newScreens?.drop(endpoint); },
+    told(endpoint, machineId, paneId) {
+      const held = store().get(endpoint), owed = questions.owed(paneStorageId(machineId, paneId));
+      return held !== undefined && owed !== undefined && !owed.includes(deviceName(held));
+    },
+    tell(endpoint, machineId, paneId) {
+      const held = store().get(endpoint);
+      if (held) questions.told(paneStorageId(machineId, paneId), deviceName(held));
     },
 
     mutesChanged() {

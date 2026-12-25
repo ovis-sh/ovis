@@ -21,7 +21,7 @@ export function dispatch(target: EventTarget, type: string, fields?: EventFields
 }
 
 export function fixture(options: {
-  platform?: { platform: string; userAgent: string };
+  platform?: { platform: string; userAgent: string; maxTouchPoints?: number };
   cursor?: { x: number; y: number };
   cell?: { width: number; height: number };
   pixelCell?: { width: number; height: number };

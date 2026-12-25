@@ -190,6 +190,19 @@ describe("native task lifecycle", () => {
       expect(restored.orders).toHaveLength(0);
     }));
 
+  it("names the agent a tab was opened for, and none for a worker that was there", async () => {
+    const starts = host(), assigns = host(undefined, "codex", "agy"), opened: string[][] = [];
+    for (const { nativeTasks } of [starts, assigns]) nativeTasks.onOpened = (...panes) => { opened.push(panes); };
+    starts.created.resolve();
+    await starts.client.tasks.start(input);
+    await starts.accepted;
+    expect(opened).toEqual([["B", "A"]]);
+    assigns.state.status = "done";
+    await assigns.client.tasks.assign(assignment);
+    await assigns.accepted;
+    expect(opened).toHaveLength(1);
+  });
+
   it("never sends to a busy, blocked, unverified, moved or replaced worker and never starts a replacement", async () => {
     for (const change of [{ status: "working" }, { status: "blocked" }, { status: "unknown" }, { status: "paused" },
       { status: "done", background: true }, { status: "idle", failed: true }, { waiting: true }, { session: "" },

@@ -1,10 +1,17 @@
-import { type Channel, CLOSE, DATA, FOCUS, Frames, RESIZE, type Took } from "./core-frames.ts";
-import type { Grid, Look, Reader, Terminal } from "./terminal.ts";
+import { type Channel, CLOSE, DATA, FACTS, FOCUS, Frames, RESIZE, type Took } from "./core-frames.ts";
+import { AHEAD, focusOf, type Grid, type Look, type Reader, same, type Terminal } from "./terminal.ts";
 
 /** Where a paint of the whole screen ends. */
-const PAINTED = /\[\?9001[hl]/;
+const PAINTED = new RegExp(`${"\x1b"}\\[\\?9001[hl]`);
 /** The other reasons for an end are herdr-core's own (`holder_lost`, `server_stop`): the terminal may be back. */
 const EXITED = /"reason":"(?:exited|killed)"/;
+/**
+ * herdr-core keeps megabytes for a reader that is behind, which take a phone on a poor line a minute. One that has so much
+ * left to read for so long gets the screen as it is then in their place, with fewer of the lines above it.
+ */
+const BEHIND = AHEAD / 2, BEHIND_MS = 1_000, FEWER_LINES = 1_000;
+/** What waited in herdr-core comes so soon after there is room for it again. */
+const AT_ONCE_MS = 500;
 
 function sizeOf({ columns, rows }: Grid): Buffer {
   const size = Buffer.alloc(4);
@@ -17,87 +24,170 @@ function sizeOf({ columns, rows }: Grid): Buffer {
  * A terminal of herdr-core. Whoever typed last there sets its size, with all that types through an attachment of its own.
  * So those who look are observers, which herdr-core tells the size but never asks for one, and one more attachment types
  * for them all: in the size somebody here wants, else in the one the terminal has, which then stays as it is.
+ * `program`: the process it runs. Where that was lost herdr-core may start a shell in its place.
  */
-export function coreTerminal(socket: string, terminal: string, now: Grid, wanted: Grid | null): Terminal {
+export function coreTerminal(socket: string, terminal: string, now: Grid, wanted: Grid | null, program: number | null | undefined): Terminal {
   const frames = new Frames(socket);
-  let hand: Promise<Channel> | undefined;
-  const typing = (): Promise<Channel> => {
-    const { columns: cols, rows } = wanted ?? now;
-    if (hand) return hand;
-    // what is printed goes to the observers; here it is only let go by
-    const mine = hand = frames.attach({ terminal, cols, rows }, (kind, payload, channel) => {
+  let hand: Promise<Channel> | undefined, display: object | undefined;
+  /** What was asked for here last, and who is to know when somebody at the PC has given it another size since: then that stays. */
+  let given: Grid | null = null, taken: (() => void) | undefined;
+  /** Typing and sizes go one after another: each goes by what herdr-core made of the one before. */
+  let last: Promise<unknown> = Promise.resolve();
+  const inTurn = (act: () => Promise<unknown>): Promise<void> => {
+    const done = last.then(act).then(() => {});
+    last = done.catch(() => {});
+    return done;
+  };
+  /** The size it has: on one connection herdr-core has done all that was said before it answers. false: its program is over, which those who look are told after its last words. */
+  const see = async (): Promise<boolean> => {
+    const { cols, rows, state, pid } = await frames.call("terminal.get", { terminal }) as { cols: number; rows: number; state: string; pid?: number | null };
+    if (state !== "live") return false;
+    // who is still behind in reading has not seen that: nothing meant for the one before goes to it, and all open it anew
+    if (pid && (program ??= pid) !== pid) {
+      frames.end();
+      throw new Error(`${terminal} has another program`);
+    }
+    now = { columns: cols, rows };
+    if (taken && given && !same(now, given)) {
+      const tell = taken;
+      [wanted, taken] = [null, undefined];
+      tell();
+    }
+    return true;
+  };
+
+  /** What is printed goes to the observers; here it is only let go by. `resumed`: it takes the size from nobody. */
+  const attachment = ({ columns: cols, rows }: Grid, resumed: boolean, lost = (): void => {}): Promise<Channel> =>
+    frames.attach({ terminal, cols, rows, resumed, ...display && { display } }, (kind, payload, channel) => {
       if (kind === DATA) channel.credit(payload.length);
       if (kind === CLOSE) lost();
     });
-    const lost = (): void => { if (hand === mine) hand = undefined; };
-    mine.catch(lost);
-    return mine;
+  /** The one that types and has the size that is wanted. */
+  const sized = async (size: Grid): Promise<Channel> => {
+    given = size;
+    if (!hand) {
+      const lost = (): void => { if (hand === mine) hand = undefined; };
+      const mine = hand = attachment(size, false, lost);
+      mine.catch(lost);
+    }
+    const channel = await hand;
+    channel.send(RESIZE, sizeOf(size));
+    return channel;
   };
-  /** Only where it is there: a size nobody could set is no reason to fail, the terminal is over or herdr-core is gone. */
-  const handDoes = (act: (channel: Channel) => void): void => void hand?.then(act, () => {});
-
-  /** Settles once herdr-core has all that was typed. */
-  let typed: Promise<unknown> = Promise.resolve();
   const type = async (bytes: Uint8Array): Promise<void> => {
-    const channel = await typing();
-    channel.send(RESIZE, sizeOf(wanted ?? now));
-    const word = bytes.length === 3 ? Buffer.from(bytes).toString("latin1") : "";
-    if (word === "\x1b[I" || word === "\x1b[O") channel.send(FOCUS, new Uint8Array([Number(word === "\x1b[I")]));
-    else channel.send(DATA, bytes);
-    // it takes what was typed before it answers this
-    const { state } = await frames.call("terminal.get", { terminal }) as { state: string };
-    if (state !== "live") throw new Error(`${terminal} is over`);
+    const focus = focusOf(bytes);
+    if (!await see()) return;
+    // where nobody here wants a size no attachment stays, which herdr-core would take the size of. Whose screen loses the focus types nothing
+    const passing = !wanted, channel = await (!wanted ? attachment(now, focus === false) : focus === false && hand ? hand : sized(wanted));
+    try {
+      if (focus === null) channel.send(DATA, bytes);
+      else channel.send(FOCUS, new Uint8Array([Number(focus)]));
+      // it takes what was typed before it answers this
+      await see();
+    } finally {
+      if (passing) channel.send(CLOSE);
+    }
   };
+  const size = async (grid: Grid | null, whenTaken?: () => void): Promise<void> => {
+    taken = whenTaken;
+    if (taken && given) {
+      if (!await see() || !taken) return;
+    }
+    wanted = grid;
+    if (wanted) return void await sized(wanted);
+    // the size goes back to whoever else types there
+    given = null;
+    const mine = hand;
+    hand = undefined;
+    (await mine)?.send(CLOSE);
+  };
+
+  /** For each who reads: what tells it that the connection is gone. */
+  const readers = new Set<() => void>();
+  /** Settles once herdr-core has answered all who began to read: one it answers after the connection has ended would stay there. */
+  let answered: Promise<unknown> = Promise.resolve();
+  void frames.ended.then(() => { for (const end of readers) end(); });
 
   const terminalOf: Terminal = {
     look(reader: Reader, history): Look {
       let left = false, painting = false, tail = "";
+      /** Since when it has so much left to read, and when it last had less. */
+      let behind = 0, caught = 0;
+      /** What it has not read, and how much of that came over an attachment that is no more. */
+      let unread = 0, old = 0;
+      /** What it reads, until `next` begins to show the screen: that is refused where the program is over, and then the rest is still read here. */
+      let attached: Promise<Channel>, next: Promise<Channel> | undefined;
       const end = (why?: "exited"): void => { if (!left) { left = true; reader.end(why); } };
       const took: Took = (kind, payload) => {
-        if (left) return;
         if (kind === CLOSE) return end(EXITED.test(payload.toString()) ? "exited" : undefined);
         if (kind === RESIZE) {
-          now = { columns: payload.readUInt16LE(0), rows: payload.readUInt16LE(2) };
+          // it may be told late what was so long ago
+          const grid = { columns: payload.readUInt16LE(0), rows: payload.readUInt16LE(2) };
           painting = true;
           tail = "";
-          return reader.screen(now);
+          if (taken && given && !same(grid, given)) void inTurn(see).catch(() => {});
+          return reader.screen(grid);
         }
         if (kind !== DATA) return;
+        unread += payload.length;
         reader.print(payload);
-        if (!painting) return;
-        const seen = tail + payload.toString("latin1");
-        painting = !PAINTED.test(seen);
-        tail = seen.slice(-8);
-        if (!painting) reader.shown();
+        if (painting) {
+          const seen = tail + payload.toString("latin1");
+          painting = !PAINTED.test(seen);
+          tail = seen.slice(-8);
+          if (!painting) reader.shown();
+        } else if (!next && !old && unread >= BEHIND) {
+          // one that says only now and then what it has read is still behind when as much more waited for that
+          if (caught && Date.now() - caught > AT_ONCE_MS) behind = 0;
+          caught = 0;
+          if (Date.now() - (behind ||= Date.now()) < BEHIND_MS) return;
+          behind = 0;
+          next = attach(Math.min(history, FEWER_LINES));
+        }
       };
-      const attached = frames.attach({ terminal, cols: now.columns, rows: now.rows, observe: true, resize_notifications: true, history }, took);
-      attached.catch(() => end());
-      void frames.ended.then(() => end());
+      const attach = (lines: number): Promise<Channel> => {
+        const mine: Promise<Channel> = frames.attach({ terminal, cols: now.columns, rows: now.rows, observe: true, resize_notifications: true, history: lines }, (...frame) => {
+          if (mine === next && frame[0] === RESIZE) {
+            leave(attached);
+            [attached, next, old] = [mine, undefined, unread];
+          }
+          if (!left && mine === attached) took(...frame);
+        });
+        mine.catch(() => { if (mine === attached) end(); else if (mine === next) next = undefined; });
+        answered = Promise.allSettled([answered, mine]).then(() => {});
+        return mine;
+      };
+      const leave = (one: Promise<Channel> | undefined): void => void one?.then((channel) => channel.send(CLOSE), () => {});
+      attached = attach(history);
+      const lost = (): void => end();
+      readers.add(lost);
       return {
-        read: (bytes) => { if (bytes) void attached.then((channel) => channel.credit(bytes), () => {}); },
+        read(bytes) {
+          const before = Math.min(old, bytes);
+          const far = unread >= BEHIND;
+          unread -= bytes;
+          if (far && unread < BEHIND) caught = Date.now();
+          old -= before;
+          if (bytes > before) void attached.then((channel) => channel.credit(bytes - before), () => {});
+        },
         leave() {
           left = true;
-          void attached.then((channel) => channel.send(CLOSE), () => {});
+          readers.delete(lost);
+          for (const one of [attached, next]) leave(one);
         },
       };
     },
-    type(bytes) {
-      const done = type(bytes);
-      typed = Promise.allSettled([typed, done]);
-      return done;
-    },
-    size(grid) {
-      wanted = grid;
-      if (grid && !hand) void typing().catch(() => {});
-      else if (grid) handDoes((channel) => channel.send(RESIZE, sizeOf(grid)));
-      else {
-        // the size goes back to whoever else types there
-        handDoes((channel) => channel.send(CLOSE));
-        hand = undefined;
-      }
+    type: (bytes) => inTurn(() => type(bytes)),
+    size: (grid, whenTaken) => void inTurn(() => size(grid, whenTaken)).catch(() => {}),
+    looks({ text, back, cursor, cell }) {
+      const next = { fg: text, bg: back, cursor, cell };
+      if (JSON.stringify(next) === JSON.stringify(display)) return;
+      display = next;
+      void hand?.then((channel) => channel.send(FACTS, JSON.stringify(next)), () => {});
     },
     async leave() {
-      await typed;
+      await last;
+      await answered;
       frames.end();
       await frames.ended;
     },

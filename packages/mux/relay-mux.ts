@@ -133,11 +133,11 @@ export const RESPONSE_HEADERS = [
   "content-security-policy", "x-content-type-options", "cross-origin-resource-policy", "referrer-policy",
   "x-server-time", "allow",
 ] as const;
-/** The only read-only routes a browser resource may load through a shell worker, beside the new client's one for files. */
+/** The only read-only routes a browser resource may load through a shell worker, beside the new client's two: a file, and a picture out of a conversation. */
 export const RELAY_RESOURCE_ROUTES = ["fs/file", "fs/favicon", "pane/conversation/image"] as const;
 /** Also stamped into the classic service worker, from this one allowlist. Never decode the query. */
-const MACHINE = "(?!(?:\\.|%2[eE]){1,2}/)(?:[A-Za-z0-9_!~*'().-]|%[0-9A-Fa-f]{2})+/";
-export const RELAY_RESOURCE_TARGET = `^/(?:api/(?:machines/${MACHINE})?(?:${RELAY_RESOURCE_ROUTES.join("|")})|(?:pc/${MACHINE})?v1/files)(?:\\?[^#\\r\\n]*)?$(?![\\s\\S])`;
+const PART = "(?!(?:\\.|%2[eE]){1,2}/)(?:[A-Za-z0-9_!~*'().-]|%[0-9A-Fa-f]{2})+/";
+export const RELAY_RESOURCE_TARGET = `^/(?:api/(?:machines/${PART})?(?:${RELAY_RESOURCE_ROUTES.join("|")})|(?:pc/${PART})?v1/(?:files|panes/${PART}chat/${PART}[0-9]+))(?:\\?[^#\\r\\n]*)?$(?![\\s\\S])`;
 
 export function isRelayResourceTarget(target: string): boolean {
   return new RegExp(RELAY_RESOURCE_TARGET).test(target);

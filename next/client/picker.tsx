@@ -4,13 +4,14 @@ import { Check, ChevronDown, Layers, RotateCw, Search, Star, TriangleAlert, X } 
 import { type KeyboardEvent, type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { effortsNow, listedAs } from "../protocol/models.ts";
 import { Models, type Pane } from "../protocol/v1.ts";
-import { Bars, makerOf, type ModelControl, type Part, type Pick } from "./model.tsx";
+import { handy, useBack } from "./back.ts";
+import { makerOf, type ModelControl, type Part, type Pick } from "./model.tsx";
 import { within } from "./outbox.ts";
 import { Mark, useNarrow } from "./parts.tsx";
 import { oldName, recall, remember } from "./remember.ts";
 import { Sheet } from "./sheet.tsx";
-import { fetch } from "./way.ts";
-import { t } from "./words.ts";
+import { fetch, ownAddress, PAGE, pcIn } from "./way.ts";
+import { t } from "./chat/words.ts";
 
 /** So many models are shown at first. */
 const SHOWN = 6;
@@ -77,6 +78,7 @@ export function Picker({ control, agent, part, button }: PickerProps) {
     if ("model" in to ? to.model !== runsNow?.id : to.effort !== runs.effort) void change(to);
   };
 
+  useBack(close, !narrow && handy());
   const inside = (
     <div ref={body} data-panel tabIndex={-1} className="flex min-h-0 flex-col outline-none" onFocus={settle} onKeyDown={(event) => step(event, body.current!, narrow)}>
       {trouble && <p className="flex gap-2 px-3 py-2.5 text-blocked" role="alert"><TriangleAlert size={16} className="mt-0.5 flex-none" />{trouble}</p>}
@@ -84,7 +86,7 @@ export function Picker({ control, agent, part, button }: PickerProps) {
       {read === "failed" && <><p className="flex gap-2 px-3 py-2.5 text-blocked" role="alert"><TriangleAlert size={16} className="mt-0.5 flex-none" />{t.modelsUnread}</p>
         <button type="button" className={`${ROW} mx-2 mb-2 w-auto`} onClick={() => setRead(null)}><RotateCw size={16} className="text-dim" />{t.tryAgain}</button></>}
       {models.length > 0 && <div className={`flex min-h-0 ${narrow ? `flex-col overflow-y-auto overscroll-contain ${models.length > 7 ? "h-[min(80dvh,30rem)]" : ""}` : models.length > 7 ? "h-86.5" : "max-h-86.5"}`}>
-        <Choices models={models} current={runsNow?.id} agent={agent} machine={oldName(at)} pick={(model) => pick({ model })} />
+        <Choices models={models} current={runsNow?.id} agent={agent} machine={pcIn(at) === ownAddress() ? "local" : oldName(at)} pick={(model) => pick({ model })} />
         {efforts.length > 0 && <Levels efforts={efforts} usual={runsNow?.usual ?? null} current={runs.effort} name={runs.model?.name ?? agent?.name} pick={(effort) => pick({ effort })} />}
       </div>}
       {read && read !== "failed" && read.keeps && <p className="border-t border-hair px-3 py-2.5 text-xs/normal text-dim">{t.keepsModel(agent?.name ?? "")}</p>}
@@ -134,7 +136,7 @@ function step(event: KeyboardEvent, panel: HTMLElement, narrow: boolean): void {
 
 function Choices({ models, current, agent, machine, pick }: { models: readonly Listed[]; current: string | undefined; agent: Agent | null; machine: string; pick: (model: string) => void }) {
   // the old client's name for them, so that both have the same
-  const key = `ovis:model-favorites:v1:${JSON.stringify([null, machine, agent?.id ?? null])}`;
+  const key = `ovis:model-favorites:v1:${JSON.stringify([PAGE, machine, agent?.id ?? null])}`;
   const [stars, setStars] = useState(() => starred(key)), rows = useMemo(() => rowsOf(models), [models]), id = useId();
   const [from, setFrom] = useState(() => current !== undefined && stars.includes(current) ? "stars" : "all"), [text, setText] = useState(""), [all, setAll] = useState(false);
   const list = useRef<HTMLDivElement>(null), field = useRef<HTMLInputElement>(null), searches = text.trim() !== "";
@@ -208,7 +210,7 @@ function Levels({ efforts, usual, current, name, pick }: { efforts: readonly str
         const on = effort === current;
         return <button key={effort} type="button" role="radio" data-stop aria-checked={on} tabIndex={i === home ? 0 : -1} title={effort === usual ? `${effort} · ${t.usual}` : effort} onClick={() => pick(effort)}
           className={`${ROW} wide:flex-none max-wide:min-w-11 max-wide:flex-[1_0_22%] max-wide:justify-center max-wide:border max-wide:border-hair max-wide:bg-input max-wide:text-sm max-wide:aria-checked:border-hair-strong max-wide:aria-checked:font-semibold ${efforts.length === 5 || efforts.length === 6 ? "max-wide:basis-[30%]" : ""}`}>
-          <span className="contents max-wide:hidden"><Bars level={effort} /></span><span className="wide:flex-1">{effort}</span>
+          <span className="wide:flex-1">{effort}</span>
           {effort === usual && !on && <span className="text-xs text-dim max-wide:hidden">{t.usual}</span>}{on && <Check size={14} className="flex-none max-wide:hidden" />}
         </button>;
       })}</div>

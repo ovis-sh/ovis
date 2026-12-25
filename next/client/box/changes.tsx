@@ -3,11 +3,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Changes } from "../../protocol/v1.ts";
 import type { Token } from "../chat/code.tsx";
 import { TOOL } from "../parts.tsx";
-import { t } from "../words.ts";
-import { folderOf, linkToFile, nameOf, patchOf, read, SIGNS } from "./files.ts";
+import { t } from "./words.ts";
+import { folderOf, linkToFile, nameOf, patchOf, SIGNS } from "./files.ts";
 import { type BoxProps, Frame, Note, PART_OF_SWITCH, Switch } from "./frame.tsx";
+import { LineNotes } from "./line-notes.tsx";
 import { type Line, Lines, Parts } from "./lines.tsx";
 import { type Hunk, hunksOf } from "./patch.ts";
+import { read } from "./read.ts";
 import { Source, useColours } from "./source.tsx";
 import { useChanges } from "./use-changes.ts";
 
@@ -21,10 +23,8 @@ export function ChangesBox({ pc, pane, ends }: BoxProps) {
   // the first one is open at once
   const file = files?.find(({ path }) => path === chosen) ?? files?.[0];
   const count = (which: "added" | "removed"): number => files?.reduce((sum, file) => sum + (file[which] ?? 0), 0) ?? 0;
-  return <Frame icon={GitCompare} name={files?.length ? t.changedFiles(files.length) : t.changes} place={files?.length ? <Counts added={count("added")} removed={count("removed")} /> : undefined} {...ends}
-    tools={<Switch label={t.changes}>{[false, true].map((of) => <button key={String(of)} type="button" className={PART_OF_SWITCH} aria-pressed={branch === of} onClick={() => setBranch(of)}>{of ? t.wholeBranch : t.notCommitted}</button>)}</Switch>}>
-    {!changes ? <Note>{t.opening}</Note> : !files || "why" in changes ? <Note>{why("why" in changes ? changes.why : "failed")}</Note> : !file ? <Note>{t.nothingChanged}</Note> : <>
-      <ul className="max-h-[38%] flex-none overflow-y-auto overscroll-contain border-b border-hair px-safe-1.5 pb-1.5" aria-label={t.changes}>{files.map((one) => {
+  const all = !changes ? <Note>{t.opening}</Note> : !files || "why" in changes ? <Note>{why("why" in changes ? changes.why : "failed")}</Note> : !file ? <Note>{t.nothingChanged}</Note> : <>
+      <ul className="max-h-[38%] min-h-0 flex-initial overflow-y-auto overscroll-contain border-b border-hair px-safe-1.5 pb-1.5" aria-label={t.changes}>{files.map((one) => {
         const [letter, tint] = SIGNS[one.what] ?? [], on = one === file, href = linkToFile(pc, pane.id, `${changes.root}/${one.path}`);
         return <li key={one.path} className={`flex items-center rounded-md ${on ? "bg-row" : "hover:bg-row-hover"}`}>
           <button type="button" className="flex min-h-8 min-w-0 flex-1 items-center gap-2 px-2 text-left text-sm touch:min-h-11" aria-current={on || undefined} onClick={() => choose(one.path)}>
@@ -37,7 +37,11 @@ export function ChangesBox({ pc, pane, ends }: BoxProps) {
         </li>;
       })}{changes.cut && <li className="p-2 text-sm text-dim">{t.andMore}</li>}</ul>
       <Patch key={JSON.stringify([changes.from, file.was, file.path])} pc={pc} pane={pane} changes={changes} file={file} />
-    </>}
+  </>;
+  return <Frame icon={GitCompare} name={files?.length ? t.changedFiles(files.length) : t.changes} place={files?.length ? <Counts added={count("added")} removed={count("removed")} /> : undefined} {...ends}
+    tools={<Switch label={t.changes}>{[false, true].map((of) => <button key={String(of)} type="button" className={PART_OF_SWITCH} aria-pressed={branch === of} onClick={() => setBranch(of)}>{of ? t.wholeBranch : t.notCommitted}</button>)}</Switch>}>
+    {/* without an agent nobody would read a note */}
+    {pane.agent && !pc.watch ? <LineNotes key={pane.id} pc={pc} pane={pane} ends={ends} changes={changes && "files" in changes ? changes : null} path={file?.path} was={file?.was}>{all}</LineNotes> : all}
   </Frame>;
 }
 
@@ -47,7 +51,7 @@ const Counts = ({ added, removed }: { added: number; removed: number }) => <span
 function Patch({ pc, pane, changes, file }: Pick<BoxProps, "pc" | "pane"> & { changes: Changes; file: Changed }) {
   const [found, setFound] = useState<{ patch: string } | { whole: string } | { why: string } | null>(null), path = `${changes.root}/${file.path}`;
   /** Git knows no lines of a file it was never told of: all of them are new. */
-  const whole = useCallback(async (signal?: AbortSignal): Promise<string | null> => { const now = await read(pc.address, pane.id, path, signal); return now.kind === "text" ? now.text : null; }, [pc.address, pane.id, path]);
+  const whole = useCallback(async (signal?: AbortSignal): Promise<string | null> => { const now = await read(pc.address, pane.id, path, signal && { signal }); return now.kind === "text" && !now.of ? now.text : null; }, [pc.address, pane.id, path]);
   useEffect(() => {
     const stop = new AbortController();
     const asked = file.what === "new" ? whole(stop.signal).then((text) => text === null ? { why: "" } : { whole: text }) : patchOf(pc.address, pane.id, changes.from, file, stop.signal).then((patch) => ({ patch }));

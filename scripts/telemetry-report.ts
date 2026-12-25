@@ -3,8 +3,9 @@
  * daily active installs per country and per terminal runtime (herdr, herdr-core) for the last 28 days, and the last 7 finished days' button counts
  * (the counts table): for each counter and width, the share of installs that used it and the median
  * range of the middle install among those that did, never a mean, beside the share that were shown the control at all.
- * What became of every setting is in scripts/telemetry-settings-report.ts, and how each feature is used in
- * scripts/telemetry-features-report.ts.
+ * What became of every setting is in scripts/telemetry-settings-report.ts, how each feature is used in
+ * scripts/telemetry-features-report.ts, and the new screens beside today's in scripts/telemetry-screens-report.ts; every
+ * other table of button counts is of today's screens.
  *
  *   bun scripts/telemetry-report.ts --out <file.md> [--html <file.html>]
  *
@@ -15,6 +16,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TELEMETRY_HARNESSES } from "../packages/protocol/telemetry.ts";
 import { FEATURE_ROWS, FEATURE_USE, FEATURES_COLUMN_QUERY, FEATURES_QUERY, featureUse } from "./telemetry-features-report.ts";
+import { screens, SCREENS_COLUMN_QUERY, SCREENS_QUERY } from "./telemetry-screens-report.ts";
 import {
   SETTING_CHOICES, SETTING_OUTCOMES, SETTING_SIDES, SETTING_STATES, SETTING_USE, SETTING_USES, settingChoices, settingOutcomes, settingSides, SETTINGS_QUERIES, SETTINGS_TABLE_QUERY, settingUses,
 } from "./telemetry-settings-report.ts";
@@ -39,7 +41,9 @@ export const QUERIES: ReadonlyArray<{ title: string; sql: string; hidden?: boole
   { title: "Weekly active installs (WAU), the last 7 days", sql: "SELECT COUNT(DISTINCT install_id) FROM active WHERE day >= date('now', '-6 days');" },
   { title: "Monthly active installs (MAU), the last 30 days", sql: "SELECT COUNT(DISTINCT install_id) FROM active WHERE day >= date('now', '-29 days');" },
   { title: "Installs running each kind of agent, the last 30 days", sql: "SELECT harness.value AS harness, COUNT(DISTINCT active.install_id) AS installs FROM active CROSS JOIN json_each(active.harnesses) AS harness WHERE active.day >= date('now', '-29 days') GROUP BY harness.value ORDER BY installs DESC, harness;" },
-  { title: "Installs per kind of screen, the last 30 days", sql: "SELECT surface.value AS surface, COUNT(DISTINCT active.install_id) AS installs FROM active CROSS JOIN json_each(active.usage, '$.surfaces') AS surface WHERE active.day >= date('now', '-29 days') AND active.usage IS NOT NULL GROUP BY surface.value ORDER BY installs DESC, surface;" },
+  { title: "Installs per kind of screen, the last 30 days", sql: `SELECT surface, COUNT(DISTINCT install_id) AS installs, COUNT(DISTINCT CASE WHEN client = 'new' THEN install_id END) AS new_screens, COUNT(DISTINCT CASE WHEN client = 'today' THEN install_id END) AS todays_screens
+    FROM (${[["today", "surfaces"], ["new", "next_surfaces"]].map(([client, key]) => `SELECT '${client}' AS client, surface.value AS surface, active.install_id FROM active CROSS JOIN json_each(active.usage, '$.${key}') AS surface WHERE active.day >= date('now', '-29 days') AND active.usage IS NOT NULL`).join(" UNION ALL ")})
+    GROUP BY surface ORDER BY installs DESC, surface;`.replace(/\s+/g, " ") },
   { title: "Installs per way in, the last 30 days", sql: "SELECT way.value AS ingress, COUNT(DISTINCT active.install_id) AS installs FROM active CROSS JOIN json_each(active.usage, '$.ingress') AS way WHERE active.day >= date('now', '-29 days') AND active.usage IS NOT NULL GROUP BY way.value ORDER BY installs DESC, ingress;" },
   { title: "Prompt answers and pane alerts per day", sql: "SELECT day, COUNT(*) AS installs, SUM(json_extract(usage, '$.prompt_answers')) AS prompt_answers, SUM(json_extract(usage, '$.alerts_delivered')) AS alerts_delivered, SUM(json_extract(usage, '$.alerts_opened')) AS alerts_opened FROM active WHERE usage IS NOT NULL GROUP BY day ORDER BY day;" },
   { title: "Installs per country (last country seen)", sql: "SELECT country, COUNT(*) FROM (SELECT (SELECT country FROM events WHERE install_id = e.install_id AND country IS NOT NULL ORDER BY rowid DESC LIMIT 1) AS country FROM events e GROUP BY install_id) GROUP BY country ORDER BY 2 DESC;" },
@@ -154,16 +158,19 @@ if (import.meta.main) {
   if (keepsSettings) for (const query of SETTINGS_QUERIES) await ask(query);
   const keepsFeatures = Number((await ask(FEATURES_COLUMN_QUERY))[0]?.["tables"]) > 0;
   if (keepsFeatures) await ask(FEATURES_QUERY);
+  const keepsScreens = Number((await ask(SCREENS_COLUMN_QUERY))[0]?.["tables"]) > 0;
+  const asked = keepsScreens ? await ask(SCREENS_QUERY) : null;
   const rowsOf = (title: string) => results.find((result) => result.title === title)?.rows ?? [];
+  if (asked) results.push(...screens(asked));
   results.push({ title: COUNTER_SHARES, rows: counterShares(rowsOf(COUNTS_INSTALLS), rowsOf(COUNTS_BUCKETS), rowsOf(COUNTS_PER_INSTALL)) });
   results.push({ title: FEATURE_USE, rows: featureUse(rowsOf(FEATURE_ROWS)) });
   results.push({ title: SETTING_SIDES, rows: settingSides(rowsOf(SETTING_STATES)) });
   results.push({ title: SETTING_OUTCOMES, rows: settingOutcomes(rowsOf(SETTING_STATES)) });
   results.push({ title: SETTING_CHOICES, rows: settingChoices(rowsOf(SETTING_STATES)) });
   results.push({ title: SETTING_USES, rows: settingUses(rowsOf(SETTING_USE)) });
-  const shown = results.filter(({ title }) => ![...QUERIES, SETTINGS_TABLE_QUERY, ...SETTINGS_QUERIES, FEATURES_COLUMN_QUERY, FEATURES_QUERY].find((query) => query.title === title)?.hidden);
+  const shown = results.filter(({ title }) => ![...QUERIES, SETTINGS_TABLE_QUERY, ...SETTINGS_QUERIES, FEATURES_COLUMN_QUERY, FEATURES_QUERY, SCREENS_COLUMN_QUERY, SCREENS_QUERY].find((query) => query.title === title)?.hidden);
   const heading = "Telemetry report";
-  const note = `Run at ${new Date().toISOString()}. Counts are a trend, not an audit (apps/telemetry/README.md).${keepsSettings ? "" : " This database has no setting_states table yet: nothing is known of any setting."}${keepsFeatures ? "" : " Its counts have no host column yet: nothing is known of any feature."}`;
+  const note = `Run at ${new Date().toISOString()}. Counts are a trend, not an audit (apps/telemetry/README.md).${keepsSettings ? "" : " This database has no setting_states table yet: nothing is known of any setting."}${keepsFeatures ? "" : " Its counts have no host column yet: nothing is known of any feature."}${keepsScreens ? " Every table of buttons and features that does not name the new screens is of today's alone, except for host, which is the PC's own whatever was open." : " Nor a column for the new screens."}`;
   writeFileSync(out, [`# ${heading}\n\n${note}`, ...shown.map(({ title, rows }) => `## ${title}\n\n${table(rows)}`)].join("\n\n") + "\n");
   if (page) writeFileSync(page, html(`${heading} · ${note}`, shown));
   console.log(`telemetry report: ${shown.length} tables written to ${out}${page ? ` and ${page}` : ""}`);

@@ -4,13 +4,14 @@ import type { PcView } from "./pc.ts";
 
 // it belongs to a browser: what it reads of one while it loads
 Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })) });
+Object.defineProperty(navigator, "language", { value: "en", configurable: true });
 const { accountsOf, foldable, sourcesOf } = await import("./allowance.ts");
 
 const NOW = 1_800_000_000_000;
 const limit = (account: string, used: number, more: Partial<Limit> = {}): Limit =>
   ({ kind: "limit", id: `codex|${account}|`, agent: "codex", account, plan: null, read: NOW, windows: [{ span: "session", of: null, used, resets: NOW + 1 }], extra: null, problem: null, ...more });
 const pc = (address: string, ...limits: Limit[]): PcView =>
-  ({ address, connection: "live", brief: false, seen: NOW, watch: false, entities: new Map([{ kind: "pc" as const, name: address || "here", runtime: "herdr" as const, version: null, problem: null, workspaces: [] }, ...limits].map((entity) => [entity.kind === "limit" ? `limit:${entity.id}` : "pc", entity])) });
+  ({ address, id: address === "" ? null : decodeURIComponent(address.slice("/pc/".length)), name: address || "here", connection: "live", brief: false, seen: NOW, watch: false, entities: new Map([{ kind: "pc" as const, name: address || "here", runtime: "herdr" as const, version: null, problem: null, workspaces: [] }, ...limits].map((entity) => [entity.kind === "limit" ? `limit:${entity.id}` : "pc", entity])) });
 const shown = (pcs: PcView[], sort: "manual" | "remaining" | "used" = "manual"): unknown[] => accountsOf(pcs, sort, "session", NOW).flatMap(([, accounts]) => accounts.map(({ account, windows, pc }) => [account, windows[0]?.used, pc]));
 
 it("shows the PC that was chosen, also this one, which it is too where that one is gone", () => {

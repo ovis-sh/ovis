@@ -1,20 +1,23 @@
 import { constants } from "node:fs";
-import { type FileHandle, lstat, open, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { type FileHandle, lstat, mkdir, open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, parse, relative, resolve, sep } from "node:path";
 import type { Folder } from "../protocol/v1.ts";
 import type { Until } from "./index.ts";
+import type { Named } from "./named.ts";
 
 /** Why a file is not given or not written; `message` names no path. */
 export class Refused extends Error {
   constructor(readonly status: number, readonly code: string, message: string, readonly tag?: string) { super(message); }
 }
 
-/** As much text as can be edited, and as is shown at once. */
+/** As much text as can be edited, and as is given at once: of a longer one whoever asks may have a part. */
 export const MOST_EDITED = 1024 * 1024;
-const MOST_TEXT = 2 * 1024 * 1024;
+const MOST_TEXT = 8 * 1024 * 1024;
 const MOST_ENTRIES = 2_000;
 const PART = 256 * 1024;
+/** So many ways one path may be written, and so many files are told that a name may mean. */
+const MOST_WAYS = 10, MOST_MEANT = 10;
 
 /** Where programs keep their keys and records, in the person's own folder. */
 const KEYS = [".ssh", ".aws", ".gnupg", ".claude", ".codex"];
@@ -42,31 +45,41 @@ const isSecret = (path: string): boolean => parts(path).some((name) => SECRET.te
 export class Files {
   #saving: Promise<unknown> = Promise.resolve();
 
+  /** The folders nobody reaches into, as they are written. */
+  get closed(): string[] { return this.#closed(homes()); }
+
   /** `kept`: folders nobody reaches into, beside the ones in KEYS: where Ovis has its own records. */
   constructor(private readonly kept: readonly string[] = []) {}
 
-  /** The folder's entries, or the file, whole or the part that `range` wants, `until` the right to it ends. `folder` is the pane's, for a path that begins nowhere. */
-  async read(path: string, folder: string, { range = null, download = false, until }: { range?: string | null; download?: boolean; until?: Until | undefined } = {}): Promise<Response> {
-    const real = await this.reach(path, folder);
-    if ((await lstat(real)).isDirectory()) return Response.json(await list(real), { headers: { "cache-control": "no-store" } });
+  /** The folder's entries, or the file, whole or the part that `range` wants, `until` the right to it ends, and nothing while it is still what `known` names. `anyLetters`: who asks reads a text that is not UTF-8 too. `folder` is the pane's, for a path that begins nowhere; null without a pane. */
+  async read(path: string, folder: string | null, { range = null, known = null, download = false, anyLetters = false, until }: { range?: string | null; known?: string | null; download?: boolean; anyLetters?: boolean; until?: Until | undefined } = {}): Promise<Response> {
+    const real = await this.reach(path, folder ?? ""), isKnown = (tag: string): boolean => known !== null && strong(known) === strong(tag);
+    if ((await lstat(real)).isDirectory()) {
+      const found = await list(real), allow = await this.#takes(join(real, "new"), folder) ? "GET, PUT" : "GET";
+      // by what somebody sees of it: the size of a file that is written all the time makes no other list
+      const etag = `W/${tagOf(Buffer.from(JSON.stringify([found.path, found.cut, allow, found.entries.map(({ name, folder }) => [name, folder])])))}`;
+      const headers = { "cache-control": "no-store", allow, etag };
+      return isKnown(etag) ? new Response(null, { status: 304, headers }) : Response.json(found, { headers });
+    }
     const file = await this.#open(real, constants.O_RDONLY);
     let streams = false;
     try {
       const info = await file.stat({ bigint: true }), size = Number(info.size);
-      const start = await part(file, 0, Math.min(size, MOST_EDITED)), text = isText(start, start.length < size);
+      const start = await part(file, 0, Math.min(size, MOST_EDITED)), letters = lettersOf(start, start.length < size), text = letters !== null && (anyLetters || isText(start, start.length < size));
       const type = typeOf(real, text), whole = start.length === size;
       const wanted = range === null ? null : rangeOf(range, size);
       if (type === "text/plain" && size > MOST_TEXT && !wanted && !download) throw new Refused(413, "too_large", "This text is too long to show at once");
       const headers = new Headers({
-        "content-type": type === "text/plain" ? "text/plain; charset=utf-8" : type,
+        "content-type": type === "text/plain" ? `text/plain; charset=${letters}` : type,
         "content-disposition": `${download || type === "application/octet-stream" ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(basename(real)).replace(/['()*]/g, (sign) => `%${sign.charCodeAt(0).toString(16)}`)}`,
         etag: text && whole ? tagOf(start) : `"${info.mtimeNs}-${size}"`,
-        allow: text && whole && await this.#editable(real, folder) ? "GET, PUT" : "GET",
+        allow: whole && isText(start) && await this.#editable(real, folder ?? "") ? "GET, PUT" : "GET",
         "accept-ranges": "bytes", "cache-control": "no-store", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin",
       });
       // opened by its own address it is a page of this origin, which could do all that the person can: it gets none, and no
       // script. A browser's own PDF viewer does not start under this, and runs no script of the PDF on this origin
       if (type !== "application/pdf") headers.set("content-security-policy", "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'");
+      if (isKnown(headers.get("etag")!)) return new Response(null, { status: 304, headers });
       if (wanted === "none") return new Response(null, { status: 416, headers: { "content-range": `bytes */${size}` } });
       const [from, to] = wanted ?? [0, size];
       if (wanted) headers.set("content-range", `bytes ${from}-${to - 1}/${size}`);
@@ -95,7 +108,7 @@ export class Files {
         const { size } = await file.stat();
         const before = await part(file, 0, Math.min(size, MOST_EDITED + 1));
         if (before.length > MOST_EDITED || !isText(before)) throw new Refused(415, "no_text", "Only a short text can be edited here");
-        if (tagOf(before) !== tag.replace(/^W\//, "")) throw new Refused(412, "changed", "The file has changed since it was opened", tagOf(before));
+        if (tagOf(before) !== strong(tag)) throw new Refused(412, "changed", "The file has changed since it was opened", tagOf(before));
         if (access?.aborted) throw revoked();
         try { await put(file, text); } catch (error) {
           await put(file, before).catch(() => { /* the first fault is the one to tell */ });
@@ -111,11 +124,58 @@ export class Files {
     return await saved;
   }
 
+  /** Makes an empty file, or a folder, where nothing stands yet, with the folders on the way to it, and answers the tag of a file. Only below the pane's folder, as for an edit. Without a pane, `folder` null, a folder for new work may be made anywhere but in Git's own. */
+  async make(path: string, folder: string | null, what: "file" | "folder", access?: AbortSignal): Promise<string | null> {
+    const named = placeOf(path, folder ?? ""), missing = [basename(named)];
+    if (WINDOWS) await onThisPc(named, folder ?? "");
+    let above = dirname(named);
+    for (; dirname(above) !== above && !await lstat(above).catch(() => null); above = dirname(above)) missing.unshift(basename(above));
+    const real = join(await this.reach(above, folder ?? ""), ...missing), parent = dirname(real);
+    const names = [named, ...await namesOf(real)];
+    if (names.some(isSecret) || await this.#isKept(names)) throw secret();
+    // Windows writes some names as others, and some of them are devices
+    if (WINDOWS && missing.some((name) => /[<>:"|?*]|[. ]$|^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(name))) throw new Refused(400, "invalid", "Windows has no such name");
+    // Git's own folder may lie elsewhere, and only its link have that name
+    if ((folder === null && what === "file") || parts(named).includes(".git") || !await this.#takes(real, folder)) throw new Refused(403, "outside", "Only below the pane's folder something can be made");
+    if (access?.aborted) throw revoked();
+    try {
+      if (missing.length > 1) await mkdir(parent, { recursive: true });
+      if (await realpath(parent) !== parent) throw new Refused(409, "moved", "The folder was replaced just now");
+      if (access?.aborted) throw revoked();
+      if (what === "folder") await mkdir(real); else await (await open(real, "wx")).close();
+      return what === "folder" ? null : tagOf(new Uint8Array());
+    } catch (error) {
+      // a file on the way to it, or one of its own name
+      if (["EEXIST", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw new Refused(409, "exists", "Something of this name is there already");
+      throw error;
+    }
+  }
+
+  /**
+   * What may be meant by a `path` where nothing is: the same letters as the disk writes them, or else the files further
+   * below the pane's folder that end in `named` (`ending`), the path as an agent wrote it, who leaves out folders. That
+   * is a file of this folder: a pane that has gone elsewhere since has none for it. None that a person may not open.
+   * `more`: there are more.
+   */
+  async meant(path: string, folder: string, named: string | null, ending: Named["ending"]): Promise<{ files: string[]; more: boolean }> {
+    const place = placeOf(path, folder), end = named === null || isAbsolute(named) || named.startsWith("~") ? "." : normalize(named);
+    let files = await inOtherLetters(place, folder);
+    if (files.length === 0 && isAbsolute(folder) && inside(folder, place) && end !== "." && !end.startsWith("..")) files = (await ending(await this.reach(folder, folder), end.split(sep).join("/"))).map((one) => join(folder, one));
+    const opens = await Promise.all(files.map((one) => this.#opens(one, folder)));
+    files = files.filter((_, at) => opens[at]);
+    return { files: files.slice(0, MOST_MEANT), more: files.length > MOST_MEANT };
+  }
+  async #opens(path: string, folder: string): Promise<boolean> {
+    try {
+      const real = await this.reach(path, folder);
+      if (!(await lstat(real)).isDirectory()) await (await this.#open(real, constants.O_RDONLY)).close();
+      return true;
+    } catch { return false; }
+  }
+
   /** Where `path` really leads, if a person may go there. */
   async reach(path: string, folder: string): Promise<string> {
-    const written = path === "~" ? homedir() : /^~[\\/]/.test(path) ? join(homedir(), path.slice(2)) : path;
-    if (!written || /\p{Cc}/u.test(written) || (!isAbsolute(written) && !isAbsolute(folder))) throw new Refused(400, "invalid", "This is no path");
-    const named = resolve(folder, written);
+    const named = placeOf(path, folder);
     if (isSecret(named)) throw secret();
     if (WINDOWS) await onThisPc(named, folder);
     const real = await realpath(named), names = await namesOf(real);
@@ -131,17 +191,32 @@ export class Files {
     return real;
   }
 
-  /** What the folders are that nobody reaches into, by the disk's own numbers: a link or another spelling leads to the same. */
+  /** The folders nobody reaches into, also those that are not there yet. */
+  #closed(own: readonly string[]): string[] { return [...this.kept, ...own.flatMap((home) => KEYS.map((name) => join(home, name)))]; }
+
+  /** What they are by the disk's own numbers: a link or another spelling leads to the same. */
   async #kept(): Promise<Set<string>> {
-    const ids = await Promise.all([...this.kept, ...homes().flatMap((home) => KEYS.map((name) => join(home, name)))].map(identity));
+    const ids = await Promise.all(this.closed.map(identity));
     return new Set(ids.filter((id) => id !== null));
   }
+
+  /** Whether one of `names` is in such a folder by its name: one that is not there has no number, and would be made with rights for everybody. */
+  async #isKept(names: readonly string[]): Promise<boolean> {
+    const closed = this.#closed([...homes(), ...await Promise.all(homes().map((home) => realpath(home).catch(() => home)))]);
+    return closed.some((folder) => names.some((name) => inside(folder.toLowerCase(), name.toLowerCase())));
+  }
+
+  /** Whether something new may stand at `real`: below the pane's folder, or without a pane, as for new work, anywhere but in Git's. */
+  async #takes(real: string, folder: string | null): Promise<boolean> { return folder === null ? !await isGits(real) : await this.#editable(real, folder); }
 
   /** Not in Git's own folder, whose hooks are programs, and nowhere while the pane stands above the folders with keys. */
   async #editable(real: string, folder: string): Promise<boolean> {
     if (!isAbsolute(folder)) return false;
-    const own = await realpath(folder), above = await Promise.all(homes().map(async (home) => inside(own, await realpath(home).catch(() => home))));
-    return own !== real && inside(own, real) && !above.includes(true) && !(await namesOf(real)).some((name) => parts(name).includes(".git"));
+    const own = await realpath(folder).catch(() => null);
+    // an agent's folder may be gone while its terminal is still there
+    if (own === null) return false;
+    const above = await Promise.all(homes().map(async (home) => inside(own, await realpath(home).catch(() => home))));
+    return own !== real && inside(own, real) && !above.includes(true) && !await isGits(real);
   }
 
   /** Opens the file that stands at `real`: one with a second name may be a secret by that, and a pipe or a device is none. */
@@ -158,6 +233,33 @@ export class Files {
       throw error;
     }
   }
+}
+
+/** In Git's own folder. */
+const isGits = async (path: string): Promise<boolean> => (await namesOf(path)).some((name) => parts(name).includes(".git"));
+
+/** What a person wrote as a path, from its root. */
+function placeOf(path: string, folder: string): string {
+  const written = path === "~" ? homedir() : /^~[\\/]/.test(path) ? join(homedir(), path.slice(2)) : path;
+  if (!written || /\p{Cc}/u.test(written) || (!isAbsolute(written) && !isAbsolute(folder))) throw new Refused(400, "invalid", "This is no path");
+  return resolve(folder, written);
+}
+
+/** The ways this disk has `path` written, whose letters may each be one or taken apart, as a Mac writes them: none where they are the same in both, or where nothing is. */
+async function inOtherLetters(path: string, folder: string): Promise<string[]> {
+  const { root } = parse(path), other = (name: string): boolean => name.normalize("NFC") !== name.normalize("NFD");
+  if (!other(path)) return [];
+  let found = [root];
+  for (const name of path.slice(root.length).split(sep).filter(Boolean)) {
+    const next = await Promise.all(found.map(async (at) => {
+      const same = join(at, name);
+      if (WINDOWS) await onThisPc(same, folder);
+      if (await lstat(same).catch(() => null)) return [same];
+      return other(name) ? (await readdir(at).catch(() => [])).filter((one) => one.normalize("NFC") === name.normalize("NFC")).map((one) => join(at, one)) : [];
+    }));
+    found = next.flat().slice(0, MOST_WAYS);
+  }
+  return found;
 }
 
 /** What stands at `path`, by the disk's own numbers; null for nothing. */
@@ -193,12 +295,16 @@ async function onThisPc(path: string, folder: string): Promise<void> {
   let at = root;
   for (const name of path.slice(root.length).split("\\")) {
     at = join(at, name);
-    if ((await lstat(at)).isSymbolicLink()) throw new Refused(403, "link", "Ovis follows no links on Windows");
+    const there = await lstat(at).catch(() => null);
+    if (!there) return;
+    if (there.isSymbolicLink()) throw new Refused(403, "link", "Ovis follows no links on Windows");
   }
 }
 
+/** Names as people count: 2 comes before 10. One that is made for each two of them would hold up all terminals while a large folder stands open. */
+const { compare } = new Intl.Collator(undefined, { numeric: true });
 async function list(path: string): Promise<Folder> {
-  const names = (await readdir(path)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const names = (await readdir(path)).sort(compare);
   const entries = await Promise.all(names.slice(0, MOST_ENTRIES).map(async (name) => {
     const at = join(path, name);
     // a link says what it leads to; one that leads nowhere is left out
@@ -214,12 +320,36 @@ function isText(bytes: Uint8Array, start = false): boolean {
   try { new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: start }); return true; } catch { return false; }
 }
 
+/** Those that a text may have: tabs, the ends of lines and pages, the end of a file of DOS, and what a terminal is told. */
+const CONTROLS = [0x07, 0x08, 0x09, 0x0a, 0x0c, 0x0d, 0x1a, 0x1b];
+/**
+ * How the letters of a text are written, null for what is no text. In a Korean one from before UTF-8 most signs are of
+ * the 2,350 syllables it had then, which other letters are only by chance; its lines and marks do not count, nor do
+ * Chinese signs, unless there are many more of them. Where nobody can tell, it is read as UTF-8, with a sign for each
+ * letter that is none, unless those are a third of it: that is no text. Only UTF-8 can be edited.
+ */
+function lettersOf(bytes: Buffer, start: boolean): "utf-8" | "utf-16le" | "utf-16be" | "euc-kr" | null {
+  const mark = bytes.toString("latin1", 0, 2);
+  if (mark === "\xff\xfe") return "utf-16le";
+  if (mark === "\xfe\xff") return "utf-16be";
+  if (bytes.includes(0)) return null;
+  if (isText(bytes, start)) return "utf-8";
+  if (bytes.some((byte) => byte < 0x20 && !CONTROLS.includes(byte))) return null;
+  const signs = bytes.toString("latin1").match(/[\x81-\xfe][^]/g) ?? [], count = (kind: RegExp): number => signs.filter((sign) => kind.test(sign)).length;
+  const syllables = count(/[\xb0-\xc8][\xa1-\xfe]/), chinese = count(/[\xca-\xfd][\xa1-\xfe]/), marks = count(/[\xa1-\xa3\xa6-\xac][\xa1-\xfe]/);
+  if (syllables * 2 > signs.length - chinese - marks && syllables * 4 > chinese) return "euc-kr";
+  const read = bytes.toString("utf8");
+  return (read.match(/\ufffd/g)?.length ?? 0) * 3 > read.length ? null : "utf-8";
+}
+
 /** Pictures, sound, films and PDFs are what their name says; any other text is only text, a page and a script too. */
 function typeOf(path: string, text: boolean): string {
   const [type] = Bun.file(path).type.split(";");
   return /^(?:image|audio|video)\/|^application\/pdf$/.test(type!) ? type! : text ? "text/plain" : "application/octet-stream";
 }
 
+/** A tag as it was given: whoever packs an answer on its way calls it a weak one. */
+const strong = (tag: string): string => tag.replace(/^W\//, "");
 const tagOf = (bytes: Uint8Array): string => `"${new Bun.CryptoHasher("sha256").update(bytes).digest("hex")}"`;
 
 /** The bytes from the first to before the second; null for a header that means nothing, "none" for a part there is not. */

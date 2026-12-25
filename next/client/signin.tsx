@@ -3,12 +3,14 @@ import { Check, Copy, ExternalLink, SquareTerminal, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import * as z from "zod/mini";
 import { serviceOf } from "./allowance.ts";
-import { copy } from "./chat/code.tsx";
+import { handy, useBack } from "./back.ts";
+import { copy } from "./copy.ts";
 import { go } from "./go.ts";
 import { within } from "./outbox.ts";
 import { TOOL } from "./parts.tsx";
-import { fetch, HOME } from "./way.ts";
-import { t } from "./words.ts";
+import { inWords } from "./refused.ts";
+import { fetch, HOME, ownAddress } from "./way.ts";
+import { t } from "./limits-words.ts";
 
 // The old host runs the program's own sign-in, where no terminal shows it, and ties it to this browser by a cookie
 // (apps/host/services/usage/usage-login.ts). It is asked at its own address: it has nothing in /v1.
@@ -30,7 +32,7 @@ async function ask(path: string, body?: unknown): Promise<unknown> {
   const said: unknown = answer.status === 204 ? null : await answer.json().catch(() => null);
   if (answer.ok) return said;
   const { data } = Failed.safeParse(said);
-  throw new Refused(data?.error.code === "follow_unsupported" ? t.onlyInTerminal : data?.error.code === "read_only" ? t.onlyWatches : data?.error.message ?? t.signInFailed, answer.status, data?.error.code ?? "");
+  throw new Refused(data?.error.code === "follow_unsupported" ? t.onlyInTerminal : data?.error.code === "read_only" ? t.onlyWatches : data ? await inWords(data.error.message) : t.signInFailed, answer.status, data?.error.code ?? "");
 }
 /** Whether it is over. Also from a page that is being closed: nobody could end it afterwards, and until it ends the account takes no other sign-in. */
 async function end(login: string): Promise<boolean> {
@@ -111,7 +113,7 @@ export function SignIn({ agent, account, done, close }: { agent: string; account
       const { pane_id: pane } = z.object({ pane_id: z.string() }).parse(await ask("", { provider: agent, account }));
       if (run.closed) return;
       close();
-      go(`${HOME}/pane/${encodeURIComponent(pane)}/terminal`);
+      go(`${HOME}${ownAddress()}/pane/${encodeURIComponent(pane)}/terminal`);
     } catch (error) { setMoving(false); setFailed(error instanceof Refused ? error.message : t.signInFailed); }
   };
   const send = async (field: HTMLInputElement): Promise<void> => {
@@ -128,6 +130,7 @@ export function SignIn({ agent, account, done, close }: { agent: string; account
     setSending(false);
   };
 
+  useBack(close, handy());
   const over = failed !== null || step?.ended === true, main = "flex min-h-8.5 items-center gap-2 self-start rounded-md bg-primary px-4 font-medium text-on-primary disabled:opacity-50 touch:min-h-11";
   const body = (): ReactNode => {
     if (moving) return <p>{t.signInStarts}</p>;
@@ -143,7 +146,7 @@ export function SignIn({ agent, account, done, close }: { agent: string; account
           <button type="button" className={TOOL} aria-label={copied === step.user_code ? t.copied : t.copyCode} title={t.copyCode} onClick={() => { const text = step.user_code!; void copy(text).then((done) => setCopied(done ? text : null)); }}>{copied === step.user_code ? <Check size={16} className="text-done" /> : <Copy size={16} />}</button></p>
         <p className="text-dim">{t.waitsForPage}</p></>}
       {step.wants_code && !sent && <form className="flex flex-col gap-2.5" onSubmit={(event) => { event.preventDefault(); if (!sending) void send(event.currentTarget.elements.namedItem("code") as HTMLInputElement); }}>
-        <label className="flex flex-col gap-1.5">{t.pasteCode}<input name="code" required readOnly={sending} maxLength={2048} autoComplete="off" spellCheck={false} className="h-8.5 w-full rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-11 touch:text-lg" /></label>
+        <label className="flex flex-col gap-1.5">{t.pasteCode}<input name="code" required readOnly={sending} maxLength={2048} autoComplete="off" spellCheck={false} className="h-8.5 w-full rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-11 touch:text-field" /></label>
         {wrong && <p className="text-blocked">{wrong}</p>}
         <button className={main} disabled={sending}>{sending ? t.sending : t.sendCode}</button></form>}
       {(sent || step.user_code === null && !step.wants_code) && <p className="text-dim">{t.signInEnds}</p>}

@@ -1,13 +1,26 @@
+import type { AlertDevice, Notices } from "../../../next/protocol/v1.ts";
+import { isDone, type Wired } from "../../../next/server/terminals.ts";
+import { type AlertPrefs, isAlertLanguage } from "../../../packages/protocol/notify-policy.ts";
 import { jsonResponse, setRequestRoute } from "../platform/http.ts";
 import { connectionData } from "../core/index.ts";
+import { type FrameRecorder } from "../services/access/audit-log.ts";
 import { nextPath } from "../services/access/auth.ts";
-import type { DeviceStore } from "../services/access/devices.ts";
+import { lanExposed } from "../services/access/access.ts";
+import { type DeviceStore, streamKeys } from "../services/access/devices.ts";
+import { decoded } from "../services/access/next-audit.ts";
+import { cameBy } from "../services/next-counts.ts";
 import { sameOrigin } from "../services/access/machine-security.ts";
 import { passOn, passOnSocket } from "../services/machines/next-pcs.ts";
+import { waitingJoins } from "./machine-pairing-events.ts";
 import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.ts";
 
 /** Who has no device of their own here: let in because nothing on this PC is locked. */
 const OPEN = "open";
+/** The owner of an alert, as the devices of this PC and its own alerts name it. */
+export const deviceOf = (owner: string | null): string | null | undefined => owner === OPEN ? undefined : owner;
+/** What a device wishes to hear of, as today's alerts and as the new ones name it. */
+export const choicesOf = ({ wishes: { questions, permissions = questions, finished, failed, workers = false, off = [] }, language }: AlertDevice): AlertPrefs => ({ input: questions, permission: permissions, done: finished, error: failed, workers, pcs_off: off, ...isAlertLanguage(language) && { language } });
+export const wishesOf = ({ input, permission = input, done, error = true, workers = false, pcs_off: off = [] }: AlertPrefs): AlertDevice["wishes"] => ({ questions: input, permissions: permission, finished: done, failed: error, workers, off });
 
 /** What the owner of an alert may do now, for next/server: a device paired to watch gets the alert, never its buttons. While a removal could not be written nobody knows whose it was, and only this PC itself is let in. */
 export const alertAccess = (devices: Pick<DeviceStore, "gated" | "failsClosed" | "has" | "canDrive">) => (owner: string | null): "all" | "watch" | null =>
@@ -17,27 +30,60 @@ export const alertAccess = (devices: Pick<DeviceStore, "gated" | "failsClosed" |
  * The one door from this host to the new Ovis (next/server), of this PC or behind `/pc/:id` of another one. Who may come
  * in is decided before it, as for every route here; next/ itself knows neither devices nor tokens.
  */
-export function nextRoutes({ request, url, pathname, ctx, permissions }: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
+export function nextRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnswer> {
+  const { request, url, pathname, ctx, permissions, loopback, requestIngress, actor } = route;
   const { next, devices, core: { machines } } = ctx.services, path = nextPath(pathname);
   if (path === null) return NO_ROUTE;
   const pc = pathname === path ? null : pathname.split("/")[2]!;
   setRequestRoute(pc === null ? "/v1" : "/pc/:id/v1");
-  if (next === null) return failure(404, "not_found", "This server shows another machine's terminals");
+  const until = permissions.streamLifetime(devices), owner = permissions.alertOwner === undefined ? OPEN : permissions.alertOwner;
   // only `upgrade` knows whether it can be one: what comes through the relay has no header that says so
-  const relay = pc === null ? next.socket(url, !permissions.readOnly)
-    : machines && isTerminal(path) ? passOnSocket(machines, pc, path + url.search, permissions.readOnly) : null;
+  const relay = pc === null ? next.socket(url, !permissions.readOnly, until, owner)
+    : machines && lookedAt(path) ? passOnSocket(machines, pc, path + url.search, permissions.readOnly) : null;
   // nor does another page draw a file of another PC, which cannot see who asks
   if ((relay || pc !== null) && !sameOrigin(request)) return failure(403, "invalid_origin", "Another page asks for this");
-  if (relay && ctx.upgrade(request, { data: connectionData({ relay, ...permissions.terminalGrant() }) })) return undefined;
+  const looked = relay && actor && lookedAt(path);
+  const wired = looked ? heard(relay, ctx.services.auditLog.frames(actor), { pane_id: decoded(looked), ...pc === null ? {} : { machine_id: pc } }, url.searchParams.has("take"), permissions.readOnly || url.searchParams.has("watches")) : relay;
+  if (wired && ctx.upgrade(request, { data: connectionData({ relay: wired, ...permissions.terminalGrant() }) })) return undefined;
   ctx.timeout(request, 60);
-  const until = permissions.streamLifetime(devices);
   if (pc !== null) {
-    // a device of this PC is called by this PC, about every PC of the list: another one does not know whom to stop calling, nor who is here
-    if (path === "/v1/alerts" || path === "/v1/here" || !machines) return failure(404, "not_found", "Only this PC itself has that");
+    // a device of this PC is called by this PC, about every PC of the list: another one does not know whom to stop calling, who is here, nor what it counts
+    if (path === "/v1/alerts" || path === "/v1/here" || path === "/v1/look" || path === "/v1/mute" || path === "/v1/pin" || path === "/v1/counts" || path === "/v1/alerts/opened" || path === "/v1/notices" || !machines) return failure(404, "not_found", "Only this PC itself has that");
     return passOn(machines, pc, path + url.search, request, permissions.readOnly, until);
   }
-  return next.fetch(request, until, permissions.alertOwner === undefined ? OPEN : permissions.alertOwner, !permissions.readOnly).then((answer) => answer ?? NO_ROUTE);
+  if (path === "/v1/notices" && request.method === "GET") return jsonResponse(notices(route), 200, { "cache-control": "no-store" });
+  if (path === "/v1/counts") {
+    const way = requestIngress();
+    cameBy(request, way === "direct" ? loopback ? "local" : "lan" : way);
+  }
+  return next.fetch(request, until, owner, !permissions.readOnly).then((answer) => answer ?? NO_ROUTE);
+}
+
+/** What only this host knows and whoever uses this PC ought to: how open it is, which devices are new, and which Ovis. */
+function notices({ request, url, ctx, access, joinViewer, permissions }: RouteRequest): Notices {
+  const { hostname, token, devices, options: { updates } } = ctx.services, offer = permissions.readOnly ? undefined : updates?.status();
+  // one that signed in with the token or a login was added at no time: as in today's, it hears of who came since its page was opened
+  const opened = Date.now() - Number(url.searchParams.get("age")), viewer = joinViewer.since === undefined && opened > 0 ? { ...joinViewer, since: new Date(opened).toISOString() } : joinViewer;
+  return {
+    ...lanExposed({ hostname, tokenConfigured: token !== "", gated: devices.gated }) ? { open: hostname } : {},
+    devices: waitingJoins(ctx, access, streamKeys(request), viewer).map(({ event_id, label, enrolled_at, approved_by }) => ({ id: event_id, name: label, at: Date.parse(enrolled_at), ...approved_by ? { by: approved_by.label } : {} })),
+    // one that is being put on is none to offer. While it looks for another, the one it knows stands
+    ...offer?.available && offer.latest_revision && (offer.phase === "idle" || offer.phase === "checking" || offer.phase === "error") ? { version: { id: offer.latest_revision, name: offer.latest_version } } : {},
+  };
 }
 
 const failure = (status: number, code: string, message: string): Response => jsonResponse({ error: { code, message } }, status);
-const isTerminal = (path: string): boolean => /^\/v1\/panes\/[^/]+\/terminal$/.test(path);
+/** The pane whose terminal the socket at `path` is of. */
+const lookedAt = (path: string): string | undefined => /^\/v1\/panes\/([^/]+)\/terminal$/.exec(path)?.[1];
+
+/** The same connection, and the log of remote actions hears that somebody types there or takes the terminal, not what. */
+function heard(relay: Wired, record: FrameRecorder, where: { pane_id: string; machine_id?: string }, takes: boolean, watches: boolean): Wired {
+  return {
+    bind(wire) { relay.bind(wire); if (takes && !watches) record({ type: "take-over", ...where }, false); },
+    message(message) {
+      relay.message(message);
+      if (typeof message !== "string" && isDone(message)) record({ type: "input", ...where, text: "" }, false, watches);
+    },
+    close: (code) => relay.close(code),
+  };
+}

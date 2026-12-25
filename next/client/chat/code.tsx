@@ -1,8 +1,13 @@
 import { Check, Copy, WrapText } from "lucide-react";
-import { memo, useEffect, useState } from "react";
-import { TOOL } from "../parts.tsx";
-import { t } from "../words.ts";
-import { Drawing, isDrawing } from "./drawing.tsx";
+import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
+import { copy } from "../copy.ts";
+import { Kind, Language } from "../kind.tsx";
+import { SMALL } from "../parts.tsx";
+import { t } from "./words.ts";
+import { later } from "../later.ts";
+import { isDrawing } from "./drawing.tsx";
+import { Linked } from "./linked.tsx";
+import { upTo } from "./scroll.ts";
 
 /** The highlighter's word for a language that people name otherwise. */
 const NAMES: Record<string, string> = {
@@ -25,32 +30,43 @@ export async function coloured(code: string, language: string): Promise<Token[] 
   return tokens;
 }
 
-export function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
+/** A copy of `text`, by its sign alone. */
+export function CopyButton({ text, look = "" }: { text: string; look?: string }) {
+  const [copied, setCopied] = useState(false), Sign = copied ? Check : Copy;
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(false), 1_500);
     return () => clearTimeout(timer);
   }, [copied]);
-  return <button type="button" className={`${TOOL} w-auto min-w-8.5 grid-flow-col gap-1 px-1.5 font-sans`} aria-label={copied ? t.copied : t.copy} title={t.copy} onClick={() => { void copy(text).then(setCopied); }}>
-    {copied ? <Check size={13} className="text-done" /> : <Copy size={13} />}<span className="touch:hidden" aria-hidden>{copied ? t.copied : t.copy}</span></button>;
+  return <button type="button" className={`${SMALL} ${look}`} aria-label={copied ? t.copied : t.copy} title={t.copy} onClick={() => { void copy(text).then(setCopied); }}><Sign size={14} className={copied ? "text-done" : ""} /></button>;
 }
 
-/** The clipboard is there only on a page with HTTPS; elsewhere a hidden field does it. */
-export async function copy(text: string): Promise<boolean> {
-  try { await navigator.clipboard.writeText(text); return true; } catch { /* the other way */ }
-  const field = Object.assign(document.createElement("textarea"), { value: text, readOnly: true });
-  field.style.cssText = "position:fixed;opacity:0";
-  document.body.append(field);
-  field.focus();
-  field.select();
-  try { return document.execCommand("copy"); } finally { field.remove(); }
-}
+const usePicture = later(() => import("./picture.tsx"));
+const isPicture = (code: string, language: string): boolean => code.length <= MOST && /^(?:svg|xml|html)?$/.test(language) && /^\s*(?:<\?xml\s[^?]*\?>\s*)?<svg[\s>][^]*<\/svg>\s*$/.test(code);
 
-export const Code = memo(function Code({ code, language }: { code: string; language: string }) {
+/** What stands here is still being written. */
+export const Unfinished = createContext(false);
+
+/** `title`: the file it is of, where the agent says so. */
+interface Written { code: string; language: string; title?: string | undefined }
+/** Of code with more lines than this so many are shown; a picture drawn with boxes is cut only when it is taller. */
+const LONG = 30, HEAD = 20, WHOLE = 60;
+
+/** Code, or the picture that somebody drew as SVG. */
+export const Code = memo(function Code(written: Written) {
+  const drawn = isPicture(written.code, written.language), part = usePicture(drawn), plain = <Listing {...written} />;
+  return drawn && part ? <part.Figure code={written.code}>{plain}</part.Figure> : plain;
+});
+
+function Listing({ code: whole, language, title }: Written) {
+  const lines = whole.replace(/\n$/, "").split("\n"), long = lines.length > (/[┌╭╔][─━═]/.test(whole) ? WHOLE : LONG);
+  // what somebody sees being written is not folded under their eyes
+  const [open, setOpen] = useState(useContext(Unfinished)), code = long && !open ? lines.slice(0, HEAD).join("\n") : whole, box = useRef<HTMLElement>(null);
+  const fold = (): void => { setOpen(!open); if (open) upTo(box.current!); };
   const [done, setDone] = useState<{ code: string; tokens: Token[] } | null>(null);
-  const tokens = done?.code === code ? done.tokens : null;
   const drawn = isDrawing(code);
+  // what is still being written keeps its colours, and the rest gets them a moment later
+  const tokens = !drawn && done && code.startsWith(done.code) ? [...done.tokens, { text: code.slice(done.code.length), type: undefined }] : null;
   const [wrap, setWrap] = useState(false);
   useEffect(() => {
     if (!language || drawn) return;
@@ -59,14 +75,14 @@ export const Code = memo(function Code({ code, language }: { code: string; langu
     coloured(code, language).then((tokens) => { if (here && tokens) setDone({ code, tokens }); }, () => {});
     return () => { here = false; };
   }, [code, language, drawn]);
-  // a picture somebody drew as SVG is shown as one; an image runs none of its scripts
-  if (code.length <= MOST && /^(?:svg|xml|html)?$/.test(language) && /^\s*<svg[\s>][\s\S]*<\/svg>\s*$/.test(code))
-    return <img alt={/<title>([^<]+)/.exec(code)?.[1] ?? "SVG"} src={`data:image/svg+xml,${encodeURIComponent((/<svg[^>]*\sxmlns=/.test(code) ? code : code.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"')).replace(/\p{Surrogate}/gu, "\ufffd"))}`} />;
   return (
-    <figure className="overflow-hidden rounded-xl border border-hair-strong bg-code">
-      <figcaption className="flex items-center border-b border-hair bg-code-head py-1 pr-2 pl-3 font-mono text-xs text-dim"><span className="flex-1">{language}</span>
-        <button type="button" className={`${TOOL} aria-pressed:text-accent`} aria-label={t.wrap} title={t.wrap} aria-pressed={wrap} onClick={() => setWrap(!wrap)}><WrapText size={13} /></button><CopyButton text={code} /></figcaption>
-      <pre className={`overflow-x-auto overscroll-x-contain px-4 py-3 text-sm/[1.6] ${wrap ? "break-words whitespace-pre-wrap" : ""}`}><code>{tokens ? tokens.map(({ text, type }, i) => type ? <span key={i} className={`c-${type}`}>{text}</span> : text) : <Drawing text={code} />}</code></pre>
+    <figure ref={box} className="overflow-hidden rounded-lg bg-code forced-colors:border">
+      <figcaption className="flex min-h-8 items-center gap-1.5 pt-1 pr-1 pl-3 text-xs text-dim select-none touch:pt-0">
+        {title ? <><Kind of={title} other={language && !title.toLowerCase().endsWith(language) ? <Language of={language} /> : undefined} /><span className="truncate font-mono text-text">{title}</span></> : language && <Language of={language} />}
+        <button type="button" className={`${SMALL} ml-auto aria-pressed:text-accent`} aria-label={t.wrap} title={t.wrap} aria-pressed={wrap} onClick={() => setWrap(!wrap)}><WrapText size={14} /></button><CopyButton text={whole} />
+      </figcaption>
+      <pre className={`overflow-x-auto overscroll-x-contain px-3 pt-0.5 pb-3 text-sm/[1.6] ${wrap ? "break-words whitespace-pre-wrap" : ""}`}><code><Linked text={code} {...tokens && { tokens }} /></code></pre>
+      {long && <button type="button" className="block min-h-8.5 w-full px-3 text-left text-xs text-dim select-none hover:bg-hover hover:text-text touch:min-h-11" aria-expanded={open} onClick={fold}>{open ? t.showLess : t.allLines(lines.length)}</button>}
     </figure>
   );
-});
+}

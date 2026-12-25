@@ -22,6 +22,7 @@ const said: Entry = { type: "text", id: "2", at: 2_000, text: "I looked.\n\n- **
 it("tells since when an agent rests, its last words and what it proposes", async () => {
   expect(await told([asked, said], "idle")).toEqual({ ...pane, status: "idle", since: 2_000, said: "Done: see the test", suggestion: expect.stringMatching(/\w/) });
   expect(await told([asked, said], "idle", 3_000)).toMatchObject({ since: 3_000 });
+  expect(await told([asked, { ...said, text: "Here:\n\n![report \\[1\\].png](</tmp/report (1).png>)" }], "idle")).toMatchObject({ said: "report [1].png" });
 });
 
 it("tells of an agent at work only since when: its words are not the last ones yet", async () => {
@@ -53,14 +54,14 @@ it("tells the new last words of an agent that worked while nobody was there, and
 describe("an agent that ends its turn while a command it started goes on", () => {
   const start = Date.now(), running = "2.1.357-background-119.ansi", over = "2.1.311-suggestion-119.ansi", dialog = "2.1.354-model.ansi", typing = "2.1.354-input-bash.ansi";
   /** What the list tells `seconds` after the turn's end, with this on the screen; the record is as it says. */
-  function follow(record: { background?: boolean | "unknown"; wakes?: number; entries?: Entry[] }, broken = () => false): (seconds: number, recording: string, status?: Pane["status"], mark?: string) => Promise<Pane> {
+  function follow(record: { background?: boolean | "unknown"; wakes?: number; entries?: Entry[] }, broken = () => false, agent = pane.agent): (seconds: number, recording: string, status?: Pane["status"], mark?: string) => Promise<Pane> {
     let screen = "";
     const entries = [{ ...asked, at: start }, { ...said, at: start }];
     const rests = new Rests({ screen: async () => { if (broken()) throw new Error("Not now"); return screen; } } as unknown as Runtime, { last: async () => ({ entries, ...record }) } as unknown as Chats);
     return async (seconds, recording, status = "done", mark = "2") => {
       setSystemTime(start + seconds * 1_000);
       screen = await Bun.file(join(import.meta.dir, "../agents/claude/recordings", recording)).text();
-      const [told] = await rests.of([{ ...pane, status }], new Map([["p", mark]]));
+      const [told] = await rests.of([{ ...pane, agent, status }], new Map([["p", mark]]));
       // only a first look is waited for
       await Bun.sleep(1);
       return told!;
@@ -87,14 +88,34 @@ describe("an agent that ends its turn while a command it started goes on", () =>
     expect((await after(51, over)).status).toBe("done");
   });
 
+  it("has not finished by its record alone, where neither its screen nor its runtime tells it", async () => {
+    const record: Parameters<typeof follow>[0] = { background: true }, after = follow(record, undefined, { id: "opencode", name: "OpenCode" });
+    for (const second of [0, 5, 100]) expect((await after(second, over)).background).toBe(true);
+    record.background = false;
+    await after(105, over);
+    expect((await after(116, over)).status).toBe("done");
+  });
+
   it("has not finished while it is to go on by itself at a time it set", async () => {
     const record: Parameters<typeof follow>[0] = { wakes: start + 1_200_000 }, after = follow(record);
     await after(-5, over, "working", "1");
     for (const second of [0, 5]) expect((await after(second, over)).background).toBe(true);
     // its record is not found for a while
-    Object.assign(record, { wakes: 0, entries: [], background: "unknown" });
+    Object.assign(record, { wakes: undefined, entries: [], background: "unknown" });
     for (const second of [10, 100, 1_200, 1_209]) expect((await after(second, dialog)).background).toBe(true);
     expect((await after(1_210, over)).status).toBe("done");
+
+    // somebody took that back, and it is told once, also where the record does not tell what a turn long ago has started
+    for (const background of [undefined, "unknown"] as const) {
+      const taken: Parameters<typeof follow>[0] = { wakes: start + 1_200_000, ...background && { background } }, then = follow(taken);
+      await then(-5, over, "working", "1");
+      expect((await then(0, over)).background).toBe(true);
+      Object.assign(taken, { wakes: 0 });
+      const told: Pane["status"][] = [];
+      for (let second = 5; second < 60; second += 1) told.push((await then(second, over)).status);
+      expect(told.lastIndexOf("working")).toBeLessThan(15);
+      expect(new Set(told)).toEqual(new Set(["working", "done"]));
+    }
   });
 
   it("has finished when nothing follows the command's end, and when half an hour has brought none", async () => {
@@ -160,8 +181,19 @@ it("keeps what somebody looked at, also after a restart, until the agent worked 
     expect(await status("done")).toBe("idle");
     rests = start();
     expect(await status("done")).toBe("idle");
+    // somebody opened a page of its own and closed it, and it did nothing
+    for (const now of ["blocked", "working"] as const) expect(await status(now)).toBe(now);
+    expect(await status("done")).toBe("idle");
     expect(await status("working")).toBe("working");
     entries = [...entries, { ...said, id: "3", at: 5_000 }];
     expect(await status("done")).toBe("done");
+    // of one whose record is not found nobody knows when it ended
+    expect(await status("working")).toBe("working");
+    entries = [];
+    expect(await status("done")).toBe("done");
+    await rests.seen("p", null);
+    expect(await status("done")).toBe("idle");
+    rests = start();
+    expect(await status("done")).toBe("idle");
   } finally { rmSync(folder, { recursive: true }); }
 });

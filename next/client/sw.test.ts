@@ -7,11 +7,11 @@ interface Shown { title: string; body: string; tag: string; silent: boolean; act
 type Handler = (event: object) => void;
 
 /** The worker in a browser that shows what it is told, as Chrome does: one alert for each tag, which a handle from before closes too. */
-let shown: Shown[], handlers: Record<string, Handler>, pages: { url: string; visibilityState: string; focused: boolean; heard: unknown[]; postMessage(said: unknown): void; focus(): Promise<void> }[], opened: string[], asked: { path: string; body: Record<string, unknown> }[], answer: () => Response, told: object | null, turn: Promise<unknown>;
-const source = await Bun.file(join(import.meta.dir, "public/sw.js")).text();
+let shown: Shown[], handlers: Record<string, Handler>, pages: { url: string; visibilityState: string; focused: boolean; heard: unknown[]; postMessage(said: unknown): void; focus(): Promise<void> }[], opened: string[], asked: { path: string; body: Record<string, unknown> }[], answer: () => Response, told: object | null, turn: Promise<unknown>, keeping: Promise<unknown>, kept: string[];
+const source = await Bun.file(join(import.meta.dir, "sw.js")).text();
 
 beforeEach(() => {
-  [shown, handlers, pages, opened, asked, told, turn, answer] = [[], {}, [], [], [], null, Promise.resolve(), () => Response.json({ request: "r", result: "delivered" })];
+  [shown, handlers, pages, opened, asked, told, turn, keeping, kept, answer] = [[], {}, [], [], [], null, Promise.resolve(), Promise.resolve(), [], () => Response.json({ request: "r", result: "delivered" })];
   const standing = (): Shown[] => shown.filter(({ closed }) => !closed);
   const self = {
     addEventListener: (name: string, handler: Handler) => { handlers[name] = handler; },
@@ -25,15 +25,15 @@ beforeEach(() => {
       },
     },
   };
-  const ask = async (path: string, { body }: { body?: string }): Promise<Response> => { asked.push({ path, body: JSON.parse(body ?? "null") as Record<string, unknown> }); return answer(); };
-  runInNewContext(source, { self, URL, crypto, AbortController, clearTimeout, navigator: { locks: { request: async (_: string, work: () => Promise<unknown>) => turn = turn.then(work) } }, caches: { open: async () => ({ match: async () => told && Response.json(told) }) }, location: { origin: "https://pc" }, fetch: ask, setTimeout: (go: () => void) => setTimeout(go, 0) });
+  const ask = async (path: string, { body }: { body?: string } = {}): Promise<Response> => { asked.push({ path, body: JSON.parse(body ?? "null") as Record<string, unknown> }); return answer(); };
+  runInNewContext(source, { self, URL, crypto, AbortController, clearTimeout, navigator: { locks: { request: async (_: string, work: () => Promise<unknown>) => turn = turn.then(work) } }, caches: { open: async () => ({ match: async () => told && Response.json(told), put: ({ url }: Request) => { kept.push(url); return keeping; } }) }, location: { origin: "https://pc" }, fetch: ask, setTimeout: (go: () => void) => setTimeout(go, 0) });
 });
 
 const happen = async (name: string, event: object): Promise<void> => { let done: unknown; handlers[name]!({ ...event, waitUntil: (work: unknown) => { done = work; } }); await done; };
 const push = (alert: Alert) => happen("push", { data: { json: () => alert } });
 const tap = (at: number, action = "") => happen("notificationclick", { notification: { ...shown[at], close: () => { shown[at]!.closed = true; } }, action });
 const standing = () => shown.filter(({ closed }) => !closed).map(({ tag, body }) => `${tag}: ${body}`);
-const call = (tag: string, mark: string): Alert => ({ kind: "call", language: "en", tag, mark, pane: tag, title: "Fix", text: `Run ${mark}?`, question: `q-${mark}`, buttons: [{ option: "0", label: "Yes" }, { option: "2", label: "No" }] });
+const call = (tag: string, mark: string, since?: number): Alert => ({ kind: "call", since, language: "en", tag, mark, pane: tag, title: "Fix", text: `Run ${mark}?`, question: `q-${mark}`, buttons: [{ option: "0", label: "Yes" }, { option: "2", label: "No" }] });
 const over = (tag: string, mark: string): Alert => ({ kind: "over", language: "en", tag, mark });
 
 it("takes back only the call that is over, and shows a push that would leave nothing a word of its own for a while", async () => {
@@ -81,12 +81,21 @@ it("opens the pane in the window that is there, and never in one of today's Ovis
   const page = (url: string) => ({ url, visibilityState: "hidden", focused: false, heard: [] as unknown[], postMessage(said: unknown) { this.heard.push(said); }, focus: async () => {} });
   pages = [page("https://pc/")];
   await push(call("a", "1"));
+  answer = () => new Response(null, { status: 204 });
   await tap(0);
   expect(opened).toEqual(["/next/pane/a"]);
+  // sent while nothing was counted, a tap on it is told nobody
+  expect(asked).toEqual([]);
   pages.push(page("https://pc/next"));
-  await push(call("a", "2"));
+  await push(call("a", "2", 4));
   await tap(1);
+  expect(asked).toEqual([{ path: "/v1/alerts/opened", body: { since: 4 } }]);
   expect([opened.length, pages[0]!.heard.length, pages[1]!.heard[0]]).toEqual([1, 0, { open: "/next/pane/a" }]);
+  // one of another PC opens and is answered there
+  await push({ ...call("b a", "3"), pc: "b", pane: "a" } as Alert);
+  await tap(2);
+  await tap(2, "0");
+  expect([pages[1]!.heard.at(-1), asked.at(-1)?.path]).toEqual([{ open: "/next/pc/b/pane/a" }, "/pc/b/v1/panes/a/answer"]);
 });
 
 it("tells the PC the new address a browser gave this device, with the wishes it had, and nothing where alerts are off", async () => {
@@ -101,4 +110,15 @@ it("tells the PC the new address a browser gave this device, with the wishes it 
   turn = turn.then(() => { told = null; });
   await happen("pushsubscriptionchange", {});
   expect(asked).toEqual([]);
+});
+
+it("gives the page a file as it comes, and does not hold it back until it is kept", async () => {
+  let written!: () => void, given: Promise<Response> | undefined;
+  keeping = new Promise<void>((done) => { written = done; });
+  answer = () => new Response("code");
+  const work = happen("fetch", { request: new Request("https://pc/next/assets/a.js"), respondWith: (response: Promise<Response>) => { given = response; } });
+  expect(await (await given!).text()).toBe("code");
+  expect(kept).toEqual(["https://pc/next/assets/a.js"]);
+  written();
+  await work;
 });

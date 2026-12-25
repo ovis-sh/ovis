@@ -18,9 +18,11 @@ const MOST_GONE = 50;
 const SUBJECT = "https://github.com/ovis-sh/ovis";
 
 const Keys = z.object({ publicKey: z.string(), privateKey: z.string() });
-/** `owner`: who subscribed it, as the host knows them; null for the person at this PC. `gone`: its push service said so, and a browser may still hand that address over. */
-const Device = z.extend(AlertDevice, { owner: z.nullable(z.string()), gone: z.optional(z.boolean()) });
+/** `owner`: who subscribed it, as the host knows them; null for the person at this PC. `gone`: its push service said so, and a browser may still hand that address over. `refused`: that did not take the last alert, and gives no hope of another try. */
+const Device = z.extend(AlertDevice, { owner: z.nullable(z.string()), gone: z.optional(z.boolean()), refused: z.optional(z.boolean()) });
 type Device = z.infer<typeof Device>;
+/** `answers`: it may also answer. `since`: when it subscribed, 0 for one that already had when Ovis was started. */
+export type Listener = Device & { answers: boolean; since: number };
 
 /** What a device may do now; null: it is not let in any more. */
 export type Access = "all" | "watch" | null;
@@ -29,6 +31,7 @@ export type Access = "all" | "watch" | null;
 export class Push {
   #devices: Device[] | undefined;
   #topics = new Map<string, Map<string, number>>();
+  #since = new Map<string, number>();
 
   /** `folder` has the key pair all devices of this PC subscribed with. */
   constructor(private readonly folder: string, private readonly access: (owner: string | null) => Access) {}
@@ -54,13 +57,19 @@ export class Push {
     this.#devices = devices;
   }
 
-  /** The devices that may be told now. `answers`: it may also answer. */
-  devices(): (Device & { answers: boolean })[] {
-    return this.#all().flatMap((device) => { const access = device.gone ? null : this.access(device.owner); return access ? [{ ...device, answers: access === "all" }] : []; });
+  /** The devices that may be told now. */
+  devices(): Listener[] {
+    return this.#all().flatMap((device) => { const access = device.gone ? null : this.access(device.owner); return access ? [{ ...device, answers: access === "all", since: this.#since.get(device.endpoint) ?? 0 }] : []; });
   }
 
   /** Whether any device wants alerts, let in now or not. */
   known(): boolean { return this.#all().some(({ gone }) => !gone); }
+
+  /** Whether this device is told here; `drop`: it is told elsewhere from now on, whoever owned it. */
+  has = (endpoint: string): boolean => this.#all().some((device) => !device.gone && device.endpoint === endpoint);
+  /** What it wishes to hear of, changed elsewhere. */
+  wish(endpoint: string, wishes: AlertDevice["wishes"]): void { if (this.has(endpoint)) this.#put(this.#all().map((device) => device.endpoint === endpoint ? { ...device, wishes } : device)); }
+  drop(endpoint: string): void { if (this.has(endpoint)) this.#put(this.#all().filter((device) => device.gone || device.endpoint !== endpoint)); }
 
   subscribe(device: AlertDevice, owner: string | null): "taken" | "invalid" | "gone" {
     // a browser has only addresses with https here; anything else would have this PC knock on doors in its own network
@@ -68,30 +77,43 @@ export class Push {
     if (protocol !== "https:" || isIP(hostname.replace(/^\[|\]$/g, "")) || !/\.(?!local$|localhost$|internal$)[a-z][a-z\d-]*$/i.test(hostname)) return "invalid";
     if (Buffer.from(device.keys.p256dh, "base64url").length !== 65 || Buffer.from(device.keys.auth, "base64url").length !== 16) return "invalid";
     if (this.#all().some(({ endpoint, gone }) => gone && endpoint === device.endpoint)) return "gone";
-    this.#put([...this.#all().filter(({ endpoint }) => endpoint !== device.endpoint), { ...device, owner }]);
+    if (!this.has(device.endpoint)) this.#since.set(device.endpoint, Date.now());
+    this.#put([...this.#all().filter(({ endpoint }) => endpoint !== device.endpoint), { ...device, owner, ...this.refused(device.endpoint, null) ? { refused: true } : {} }]);
     return "taken";
   }
 
-  /** `owner` ends its own; the person at this PC ends any. */
-  unsubscribe(endpoint: string, owner: string | null): void {
-    this.#put(this.#all().filter((device) => device.gone || device.endpoint !== endpoint || (owner !== null && device.owner !== owner)));
+  /** Whether the push service refused the last alert to this address of `owner`, or of anybody for the person at this PC; one that is gone was refused for good. */
+  refused = (address: string, owner: string | null): boolean => this.#all().some((device) => device.endpoint === address && device.refused === true && (owner === null || device.owner === owner));
+
+  /** `owner` ends its own; the person at this PC ends any. Whether that one had been told here. */
+  unsubscribe(endpoint: string, owner: string | null): boolean {
+    const others = this.#all().filter((device) => device.gone || device.endpoint !== endpoint || (owner !== null && device.owner !== owner)), ends = others.length < this.#all().length;
+    if (ends) this.#put(others);
+    return ends;
   }
 
-  /** Sends `alert`, again and again while the push service is busy and it is `still` true. */
-  async send(endpoint: string, alert: Alert, { lasting, still = () => true }: { lasting: boolean; still?: () => boolean }): Promise<void> {
+  /** Sends what `alertFor` the device there is, again and again while the push service is busy and there is one; whether that took it. */
+  async send(endpoint: string, alertFor: (device: Listener) => Alert | null, lasting: boolean): Promise<boolean> {
     for (const wait of [0, ...AGAIN_MS]) {
       if (wait > 0) await Bun.sleep(wait);
       const device = this.devices().find((one) => one.endpoint === endpoint);
-      if (!device || !still()) return;
+      const alert = device && alertFor(device);
+      if (!alert) return false;
       const status = await this.#post(device, alert, lasting ? LASTING_S : PASSING_S).catch(() => null);
       if (status === 404 || status === 410) {
         // subscribed anew meanwhile: that one is not gone
         if (this.#all().find((one) => one.endpoint === endpoint)?.keys.auth !== device.keys.auth) continue;
         const others = this.#all().filter((one) => one.endpoint !== endpoint), gone = others.filter((one) => one.gone);
-        return this.#put([...others.filter((one) => !one.gone), ...gone.slice(1 - MOST_GONE), { ...device, gone: true }]);
+        this.#put([...others.filter((one) => !one.gone), ...gone.slice(1 - MOST_GONE), { ...device, gone: true, refused: true }]);
+        return false;
       }
-      if (status !== null && status !== 429 && status < 500) return;
+      if (status !== null && status !== 429 && status < 500) {
+        const refused = status >= 300;
+        if (refused !== this.refused(endpoint, null)) this.#put(this.#all().map((one) => one.endpoint === endpoint ? { ...one, refused } : one));
+        return !refused;
+      }
     }
+    return false;
   }
 
   async #post(device: Device, alert: Alert, ttl: number): Promise<number> {

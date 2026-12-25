@@ -1,6 +1,9 @@
 import { afterEach, expect, it, setSystemTime } from "bun:test";
 import type { Event, Pane, Pc } from "../protocol/v1.ts";
+import { overSocket } from "./over-socket.ts";
 import { PcConnection, type PcView } from "./pc.ts";
+
+Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })) });
 
 const pane: Pane = { kind: "pane", id: "p", agent: null, status: "idle", title: "shop", folder: "/shop" };
 const pc: Pc = { kind: "pc", name: "desk", runtime: "herdr", version: "1", problem: null, workspaces: [] };
@@ -10,9 +13,9 @@ let connection: PcConnection | undefined;
 afterEach(async () => { connection?.close(); setSystemTime(); await server?.stop(true); });
 
 const opened = (address: string, retryMs: number) => {
-  const pc = connection = new PcConnection(address, retryMs);
+  const pc = connection = new PcConnection({ address, id: null, name: "" }, retryMs);
   return (wanted: (view: PcView) => boolean) => new Promise<PcView>((resolve) => {
-    const look = (): void => { if (wanted(pc.view())) { stop(); resolve(pc.view()); } };
+    const look = (): void => { const [own] = pc.views(); if (wanted(own!)) { stop(); resolve(own!); } };
     const stop = pc.subscribe(look);
     look();
   });
@@ -50,6 +53,31 @@ it("follows the stream, keeps what it knows through a lost connection, and is to
   await until((view) => view.connection === "signed_out");
 });
 
+it("tries again at once after a cut, however short the stream was, but not twice in a row", async () => {
+  const asked: number[] = [], retryMs = 1_000;
+  server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => { asked.push(performance.now()); return new Response(line({ type: "all", entities: [pc] })); } });
+  opened(server.url.origin, retryMs);
+  while (asked.length < 3) await Bun.sleep(5);
+  const [first, again, third] = asked as [number, number, number];
+  expect(again - first).toBeLessThan(retryMs / 2);
+  expect(third - again).toBeGreaterThan(retryMs - 50);
+});
+
+it("keeps what is known of a PC whose runtime has not answered since its Ovis was started", async () => {
+  let say!: (event: Event) => void;
+  server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: () => new Response(new ReadableStream({ start(controller) { say = (event) => controller.enqueue(new TextEncoder().encode(line(event))); say({ type: "all", entities: [{ ...pc, workspaces: ["w"] }, pane] }); } })) });
+  const until = opened(server.url.origin, 10);
+  await until(({ entities }) => entities.size === 2);
+  say({ type: "all", entities: [{ ...pc, version: null, problem: "no answer yet" }] });
+  const { entities } = await until(({ entities }) => (entities.get("pc") as Pc).problem !== null);
+  expect([...entities.values()]).toEqual([{ ...pc, version: null, problem: "no answer yet", workspaces: ["w"] }, pane]);
+  say({ type: "change", put: [{ ...pc, version: null, problem: "gone" }], gone: [] });
+  expect((await until(({ entities }) => (entities.get("pc") as Pc).problem === "gone")).entities.get("pc")).toMatchObject({ workspaces: ["w"] });
+  // the pane was closed meanwhile
+  say({ type: "all", entities: [pc] });
+  expect([...(await until(({ entities }) => (entities.get("pc") as Pc).problem === null)).entities.values()]).toEqual([pc]);
+});
+
 it("connects at once when the page is looked at again, after a failure and after a stream that fell silent", async () => {
   let asked = 0;
   server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: () => ++asked === 1 ? new Response("", { status: 502 }) : new Response(new ReadableStream({
@@ -67,4 +95,55 @@ it("connects at once when the page is looked at again, after a failure and after
   connection!.wake();
   await version("3");
   expect(asked).toBe(3);
+});
+
+it("asks a PC that is quiet once more beside its stream, and reads on whichever speaks first", async () => {
+  const lines: { say: (text: string) => void; reader: string | null; before: string | null; cut: boolean }[] = [], looks: unknown[] = [];
+  server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: async (request) => request.method === "POST" ? new Response(null, { status: looks.push(await request.json()) && 204 }) : new Response(new ReadableStream({ start(controller) {
+    const asked = new URL(request.url).searchParams, line = { say: (text: string) => controller.enqueue(new TextEncoder().encode(text)), reader: asked.get("reader"), before: asked.get("before"), cut: false };
+    lines.push(line);
+    request.signal.addEventListener("abort", () => { line.cut = true; });
+    // the head of an answer comes with its first part
+    line.say(lines.length === 1 ? data({ type: "all", entities: [pc, pane] }) : " ");
+  } })) });
+  const until = opened(server.url.origin, 3_600_000), shown: string[] = [], data = line, quiet = async (count: number) => { setSystemTime(Date.now() + 5_500); while (lines.length < count) await Bun.sleep(1); };
+  await until((view) => view.connection === "live");
+  connection!.subscribe(() => { shown.push(connection!.views()[0]!.connection); });
+  await quiet(2);
+  // the PC is to know the first one still
+  expect(lines.map(({ before }) => before)).toEqual(["", null]);
+  lines[0]!.say(":\n\n");
+  while (!lines[1]!.cut) await Bun.sleep(1);
+  lines[0]!.say(data({ type: "change", put: [{ ...pane, status: "blocked" }], gone: [] }));
+  await until(({ entities }) => (entities.get("pane:p") as Pane).status === "blocked");
+  await quiet(3);
+  lines[2]!.say(`\n\n${data({ type: "all", entities: [pc] })}`);
+  await until(({ entities }) => entities.size === 1);
+  while (!lines[0]!.cut) await Bun.sleep(1);
+  expect(new Set(shown)).toEqual(new Set(["live"]));
+  expect(lines).toHaveLength(3);
+  // a PC that does not know yet that the first one is over goes on telling it what the agents write
+  while (!looks.length) await Bun.sleep(1);
+  expect(looks).toEqual([{ reader: lines[0]!.reader, panes: [] }]);
+});
+
+it("opens no WebSocket for what was given up before", async () => {
+  expect(await overSocket(() => { throw new Error("opened"); }, async () => {}, AbortSignal.abort())).toBeNull();
+});
+
+it("shows each PC behind the first as that one tells of it, and only a longer loss", async () => {
+  let say!: (event: Event) => void;
+  server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: ({ url }) => {
+    expect(new URL(url).searchParams.has("others")).toBe(true);
+    return new Response(new ReadableStream({ start: (controller) => { say = (event) => controller.enqueue(new TextEncoder().encode(line(event))); say({ type: "all", entities: [{ ...pc, others: [{ id: "b", name: "far" }, { id: "c", name: "old" }] }] }); } }));
+  } });
+  const until = opened(server.url.origin, 10), far = () => connection!.views().slice(1).map(({ address, connection, brief, entities }) => [address.slice(server!.url.origin.length), connection, brief, entities.size]);
+  await until((view) => view.connection === "live");
+  expect(far()).toEqual([["/pc/b", "connecting", false, 0], ["/pc/c", "connecting", false, 0]]);
+  const told = async (event: Event) => { const change = new Promise<void>((resolve) => { const stop = connection!.subscribe(() => { stop(); resolve(); }); }); say(event); await change; return far(); };
+  await told({ type: "all", pc: "b", entities: [pc, pane] });
+  expect(await told({ type: "away", pc: "c", why: "update" })).toEqual([["/pc/b", "live", false, 2], ["/pc/c", "update", false, 0]]);
+  // it is gone only just now, and is back before anybody is told
+  expect((await told({ type: "away", pc: "b", why: "off" }))[0]).toEqual(["/pc/b", "off", true, 2]);
+  expect((await told({ type: "all", pc: "b", entities: [pc] }))[0]).toEqual(["/pc/b", "live", false, 1]);
 });

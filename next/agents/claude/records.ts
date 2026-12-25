@@ -1,36 +1,71 @@
-import { readdir, readFile, stat } from "node:fs/promises";
-import { homedir } from "node:os";
-import { basename, join } from "node:path";
-import type { Records } from "../agent.ts";
+import { createHash } from "node:crypto";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
+import * as z from "zod/mini";
+import type { Runs } from "../../protocol/v1.ts";
+import type { Records, Running } from "../agent.ts";
+import { type Home, homedir, homesFor, readJson } from "../homes.ts";
 import { modelOf, runsAfter } from "./models.ts";
-import { endedOf, type Json, jsonlRecords, type NoteKind, type Told } from "../jsonl.ts";
+import { pagesIn } from "./pages.ts";
+import { endedOf, type Json, jsonlRecords, type NoteKind, picturesOf, planOf, stepIs, type Told } from "../jsonl.ts";
 
-const home = (): string => process.env["CLAUDE_CONFIG_DIR"] || join(homedir(), ".claude");
+const homesOf = (running: Parameters<typeof homesFor>[0]): Promise<Home[]> =>
+  homesFor(running, ".claude", "CLAUDE_CONFIG_DIR", async (at) => (await Promise.all(running.processes.map(({ pid }) => noteOf([{ at }], pid)))).some(Boolean));
+/** The home of these processes: the one that conversation is in, where several may be it. */
+export async function homeOf(processes: Running["processes"], record = ""): Promise<Home> {
+  const homes = await homesOf({ processes });
+  return homes.find(({ at }) => record.startsWith(join(at, "projects", sep))) ?? homes[0]!;
+}
 
-/** The conversation Claude says this process is in, then the one herdr or its command names, then the newest of its folder. */
-const of: Records["of"] = async ({ folder, processes, session }) => {
-  const names: string[] = [];
+/** What Claude notes of this process, the conversation it is in among it. */
+const noteOf = async (homes: readonly Pick<Home, "at">[], pid: number): Promise<Json | null> => {
+  const notes = await Promise.all(homes.map(({ at }) => readFile(join(at, "sessions", `${pid}.json`), "utf8").then(JSON.parse).catch(() => null)));
+  return notes.find((note) => typeof note?.sessionId === "string") ?? null;
+};
+/** Whether that note is not of a dead process that had the same number: by the start of it, as Claude writes that. On Windows nobody tells. */
+async function isOf(pid: number, start: string): Promise<boolean> {
+  if (process.platform === "linux") return /^.*\) (?:\S+ ){19}(\d+)/s.exec(await readFile(`/proc/${pid}/stat`, "utf8").catch(() => ""))?.[1] === start;
+  if (process.platform !== "darwin") return false;
+  const told = await Bun.$`/bin/ps -o lstart= -p ${pid}`.env({ LC_ALL: "C", TZ: "UTC" }).quiet().nothrow().text(), words = (text: string): string => text.trim().replace(/\s+/g, " ");
+  return words(told) !== "" && words(told) === words(start);
+}
+
+/** The conversation Claude says this process is in, or herdr, then the newest of its folder: among them the one its command names, which `/clear` leaves. */
+const of: Records["of"] = async ({ folder, processes, session, past }) => {
+  const named: string[] = [], begun: string[] = [], homes = await homesOf({ processes, past });
   for (const { pid, argv } of processes) {
-    const own = await readFile(join(home(), "sessions", `${pid}.json`), "utf8").then(JSON.parse).catch(() => null);
-    if (typeof own?.sessionId === "string") names.unshift(own.sessionId);
-    names.push(argv[argv.findIndex((word) => /^(?:--resume|-r|--session-id)$/.test(word)) + 1] ?? "");
+    const own = await noteOf(homes, pid);
+    // one that went on in the background and was opened again here is another by now, and the note stays on the old one
+    if (own && !own["parkedJobId"]) named.unshift(own["sessionId"]);
+    begun.push(argv[argv.findIndex((word) => /^(?:--resume|-r|--session-id)$/.test(word)) + 1] ?? "");
   }
-  const ids = [...names, session ? basename(session, ".jsonl") : ""].filter((name) => /^[\da-f-]{36}$/.test(name));
-  const projects = await readdir(join(home(), "projects")).catch(() => []);
-  const files = [...ids.flatMap((id) => projects.map((project) => ({ project, name: `${id}.jsonl` }))), ...await inFolder(folder)];
-  const found = await Promise.all(files.map(async ({ project, name }) => {
-    const path = join(home(), "projects", project, name);
-    return await stat(path).then(({ mtimeMs }) => ({ path, mtimeMs, named: ids.includes(name.slice(0, -6)) }), () => null);
-  }));
-  const there = found.flatMap((file) => file ?? []);
-  const newest = there.filter(({ named }) => !named).sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, 20);
-  return [...new Set([...there.filter(({ named }) => named), ...newest].map(({ path }) => path))];
+  if (session) named.push(basename(session, ".jsonl"));
+  const ids = [...named, ...begun].filter((name) => /^[\da-f-]{36}$/.test(name));
+  const found = (await Promise.all(homes.map(async ({ at }) => {
+    const all = join(at, "projects"), projects = await readdir(all).catch(() => []);
+    const files = new Set([...ids.flatMap((id) => projects.map((project) => join(all, project, `${id}.jsonl`))), ...await inFolder(all, folder)]);
+    const there = (await Promise.all([...files].map((path) => stat(path).then(({ mtimeMs }) => [{ path, at: mtimeMs, id: basename(path, ".jsonl") }], () => [])))).flat().sort((a, b) => b.at - a.at);
+    let room = past ? 100 : 20;
+    return there.filter(({ id }) => ids.includes(id) || room-- > 0);
+  }))).flat();
+  // a copy of a home has the same conversations, and all of them newer: of the same one that of the likelier home stands first
+  const last = new Map<string, number>();
+  for (const { id, at } of found) last.set(id, Math.max(at, last.get(id) ?? 0));
+  const newest = found.filter(({ id }) => !named.includes(id)).sort((a, b) => last.get(b.id)! - last.get(a.id)!);
+  return [...named.flatMap((name) => found.filter(({ id }) => id === name)), ...newest].map(({ path }) => path);
 };
 
-async function inFolder(folder: string): Promise<{ project: string; name: string }[]> {
-  const project = folder.replace(/[^A-Za-z0-9]/g, "-");
-  const names = await readdir(join(home(), "projects", project)).catch(() => []);
-  return names.filter((name) => name.endsWith(".jsonl")).map((name) => ({ project, name }));
+async function inFolder(projects: string, at: string): Promise<string[]> {
+  // macOS may name a folder with its letters taken apart, and Claude puts them together first
+  const folder = at.normalize("NFC");
+  let project = folder.replace(/[^A-Za-z0-9]/g, "-"), hash = 0;
+  // Claude cuts a long name, and tells it apart by a sum of the whole path
+  if (project.length > 200) {
+    for (let i = 0; i < folder.length; i++) hash = (hash * 31 + folder.charCodeAt(i)) | 0;
+    project = `${project.slice(0, 200)}-${Math.abs(hash).toString(36)}`;
+  }
+  const names = await readdir(join(projects, project)).catch(() => []);
+  return names.filter((name) => name.endsWith(".jsonl")).map((name) => join(projects, project, name));
 }
 
 /** A report without what frames it; its first line may be set in, as code is. */
@@ -51,26 +86,27 @@ function tell(line: Json): Told[] {
   const answered = (text: string): Told[] => {
     // somebody may have pasted such a line into a message
     const words = printed(text), runs = words && typeof line["permissionMode"] !== "string" && /^\s*<local-command-stdout>[^]*<\/local-command-stdout>\s*$/.test(text) ? runsAfter(Bun.stripANSI(words)) : null;
-    return [...note(words, { of: "output" }), ...runs ? [{ type: "runs" as const, runs }] : []];
+    return [...note(words, { of: "output" }), ...runs ? [{ type: "runs" as const, runs: { ...runs, ...runs.model && { context: null } } }] : []];
   };
   /** The report of a subagent. Up to three lines tell it: one waits, one is read, and a hand-back comes on its own. */
   const reported = (name: string, text: string, outcome: NoteKind, run = ""): Told[] => [{ type: "note", at, of: "task", ...outcome, text, same: `task.${name}.${Bun.hash(run + text).toString(36)}` }];
   /** Words in the person's place: theirs, or what Claude Code writes there for itself. */
-  const said = (text: string, origin: Json | undefined): Told[] => {
+  const said = (text: string, origin: Json | undefined, held: ReturnType<typeof picturesOf> = {}): Told[] => {
     const tagged = (tag: string, from = text): string | undefined => new RegExp(`<${tag}>([\\s\\S]*)</${tag}>`).exec(from)?.[1];
     if (origin?.["kind"] === "task-notification" || (!origin && text.startsWith("<task-notification>"))) {
       // what a subagent wrote, below, may hold such tags itself
-      const at = text.indexOf("\n<result>"), head = at < 0 ? text : text.slice(0, at), summary = tagged("summary", head) ?? "", status = tagged("status", head);
-      // a watch also tells what it sees, without a status, and goes on
-      if (!status || (status === "completed" && /^Agent "[^]*" is waiting on its own background work$/.test(summary))) return [];
+      const cut = text.indexOf("\n<result>"), head = cut < 0 ? text : text.slice(0, cut), summary = tagged("summary", head) ?? "", status = tagged("status", head);
+      // a watch also tells what it sees, without a status, and goes on until its time is over
+      if (!status) return /<event>\[Monitor expired after \d/.test(head) ? over(tagged("task-id", head), at, undefined) : [];
+      if (status === "completed" && /^Agent "[^]*" is waiting on its own background work$/.test(summary)) return [];
       // that a command has ended Claude tells itself, where it matters
-      const [, title, why = ""] = /^Agent "([^]*?)" failed: ([^]*)$/.exec(summary) ?? /^Agent "([^]*)" [^":]*$/.exec(summary) ?? /^Agent "([^]*?)" [^":]*: ([^]*)$/.exec(summary) ?? [], name = tagged("task-id", head), result = at < 0 ? "" : bare(tagged("result", text.slice(at))) ?? "";
-      if (!title || !name) return over(name);
-      const outcome = { title, ...endedOf(status) };
-      if (!result.startsWith("This agent's report was delivered to you as a message")) return [...reported(name, result || why.trim(), outcome, tagged("tool-use-id", head)), ...over(name)];
+      const [, title, why = ""] = /^Agent "([^]*?)" failed: ([^]*)$/.exec(summary) ?? /^Agent "([^]*)" [^":]*$/.exec(summary) ?? /^Agent "([^]*?)" [^":]*: ([^]*)$/.exec(summary) ?? [], name = tagged("task-id", head), result = cut < 0 ? "" : bare(tagged("result", text.slice(cut))) ?? "";
+      const { ended } = endedOf(status), outcome = { title: title ?? "", ...ended && { ended } };
+      if (!title || !name) return over(name, at, ended);
+      if (!result.startsWith("This agent's report was delivered to you as a message")) return [...reported(name, result || why.trim(), outcome, tagged("tool-use-id", head)), ...over(name, at, ended)];
       const back = handed.get(name)?.text;
       hand(name, { ...back !== undefined && { text: back }, ...outcome });
-      return [...line["type"] === "queue-operation" ? [] : reported(name, back ?? "", outcome), ...over(name)];
+      return [...line["type"] === "queue-operation" ? [] : reported(name, back ?? "", outcome), ...over(name, at, ended)];
     }
     if (origin?.["kind"] === "peer") {
       const body = String(origin["body"] ?? text), title = String(origin["name"] ?? "");
@@ -83,7 +119,14 @@ function tell(line: Json): Told[] {
     if (line["isMeta"]) return [];
     // only what begins a turn says how much may be done in it: not `/model`, nor a command of the person's own
     const during = line["type"] !== "user" || typeof line["permissionMode"] !== "string";
-    const user = (words: string): Told[] => words.trim() ? [{ type: "user", at, text: words.trim(), files: [], ...during && { during } }] : [];
+    const user = (words: string): Told[] => words.trim() || held.pictures ? [{ type: "user", at, text: words.trim(), files: [], ...held, ...during && { during } }] : [];
+    // in a message of the person's own, pasted, they are the person's words
+    const team = !origin && during && line["type"] === "user" ? fromTeam(text) : null;
+    // who leads the team says what to do, and the others only tell something
+    if (team) return team.flatMap(({ who, words }): Told[] => {
+      const program = toldByProgram(words);
+      return program ? note(program.text, { of: "task", title: who, ...program.ended && { ended: program.ended } }) : who === "team-lead" ? user(words) : note(words, { of: "session", title: who });
+    });
     if (/^\s*<command-(?:name|message)>/.test(text)) return user(`${tagged("command-name")} ${tagged("command-args") ?? ""}`);
     if (!origin && /^\s*<bash-input>/.test(text)) return user(`! ${tagged("bash-input")}`);
     if (!origin && /^\s*<(?:bash|local-command)-std(?:out|err)>/.test(text)) return answered(text);
@@ -95,21 +138,28 @@ function tell(line: Json): Told[] {
   const content = line["message"]?.content;
   const blocks: Json[] = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : [];
   if (line["isCompactSummary"]) return note(textOf(content), { of: "summary" });
+  const isText = ({ type }: Json): boolean => type === "text";
   switch (line["type"]) {
     case "user":
       // a picture without a word is a message too
-      if (blocks.length > 0 && blocks.every((block) => block["type"] === "image")) return said(textOf(blocks), line["origin"]);
-      return blocks.flatMap((block): Told[] => {
-        if (block["type"] !== "tool_result") return block["type"] === "text" ? said(block["text"], line["origin"]) : [];
+      if (blocks.length > 0 && blocks.every((block) => block["type"] === "image")) { const held = picturesOf(blocks); return said(held.pictures ? "" : textOf(blocks), line["origin"], held); }
+      return blocks.flatMap((block, i): Told[] => {
+        // they stand with the first of its words
+        if (block["type"] !== "tool_result") return isText(block) ? said(block["text"], line["origin"], blocks.findIndex(isText) === i ? picturesOf(blocks) : {}) : [];
         const ok = block["is_error"] !== true, result = ok ? line["toolUseResult"] : undefined;
-        return [{ type: "answer", call: block["tool_use_id"], ok, text: textOf(block["content"]), background: startedBy(result), edits: editedBy(result) }, ...changedBy(result)];
+        return [{ type: "answer", call: block["tool_use_id"], ok, text: textOf(block["content"]), ...picturesOf(block["content"]), background: startedBy(result), edits: editedBy(result) }, ...changedBy(result, at)];
       });
     // a message that was sent while Claude worked
-    case "attachment": return line["attachment"]?.type === "queued_command" ? said(textOf(line["attachment"].prompt), line["attachment"].origin) : [];
+    case "attachment": {
+      const { type, prompt, origin, wakeup }: Json = line["attachment"] ?? {};
+      // what still waits for its time, told anew where somebody has stopped some of it, and at `/clear` and `/compact`, which take it along
+      if (type === "session_cron_carry") return [{ type: "wakes", at: typeof wakeup?.scheduledFor === "number" ? wakeup.scheduledFor : 0 }];
+      return type === "queued_command" ? said(textOf(Array.isArray(prompt) ? prompt.filter(isText) : prompt), origin, picturesOf(prompt)) : [];
+    }
     // a notice that waits: it comes once more where Claude reads it, if it does
     case "queue-operation": return typeof line["content"] === "string" && line["content"].startsWith("<task-notification>") ? said(line["content"], undefined) : [];
     case "assistant": return [...blocks.flatMap((block): Told[] => {
-      if (block["type"] === "tool_use") return [{ type: "call", at, call: block["id"], name: block["name"], input: block["input"] ?? {} }];
+      if (block["type"] === "tool_use") return [{ type: "call", at, call: block["id"], name: block["name"], input: block["input"] ?? {}, hands: block["name"] === "SendUserFile" ? handedOver(block["input"] ?? {}, String(line["cwd"] ?? "")) : undefined }];
       const text: string = block["type"] === "text" ? block["text"] : block["type"] === "thinking" ? block["thinking"] : "";
       if (!text.trim()) return [];
       // what the API refused, and what Claude Code says in the model's place
@@ -118,22 +168,52 @@ function tell(line: Json): Told[] {
       return [{ type: block["type"] === "text" || line["thinkingDisplay"] === "updates" ? "text" : "thinking", at, text }, ...isLast ? [{ type: "over" as const }] : []];
     }), ...ranOn(line)];
     // where a conversation is shortened its summary follows
-    case "system": return line["subtype"] === "local_command" ? answered(line["content"]) : line["subtype"] === "compact_boundary" ? [] : note(line["content"]);
+    case "system": return line["subtype"] === "local_command" ? answered(line["content"]) : line["subtype"] === "compact_boundary" ? [{ type: "runs", runs: { context: null } }] : note(line["content"]);
     default: return [];
   }
 }
 
-/** What an answer ran at. Claude Code signs what it says itself as `<synthetic>`. */
-const ranOn = (line: Json): Told[] => /^<|^$/.test(line["message"]["model"] ?? "") ? [] : [{ type: "runs", runs: { model: modelOf(line["message"]["model"]), ..."effort" in line && { effort: line["effort"] ?? null } } }];
+/** Files that Claude hands to the person, as its words with a link to each, or with the picture itself. */
+function handedOver({ files, caption }: Json, folder: string): string {
+  const links = (Array.isArray(files) ? files : []).filter((file) => typeof file === "string").map((file) => {
+    const path = isAbsolute(file) || file.startsWith("~") ? file : join(folder, file);
+    return `${/\.(?:png|jpe?g|gif|webp|svg)$/i.test(path) ? "!" : ""}[${basename(path).replace(/[\\[\]*_`~<&]/g, "\\$&")}](<${path.replace(/[%<>#\\\n]/g, encodeURIComponent)}>)`;
+  });
+  return [...typeof caption === "string" && caption.trim() ? [caption.trim()] : [], ...links].join("\n\n");
+}
 
-/** What a tool started that goes on: a command, a watch, a subagent or a workflow. */
+/** What an answer ran at, and how much it had to read; another model counts that anew. Claude Code signs what it says itself as `<synthetic>`. `read` below knows the window. */
+const ranOn = (line: Json): Told[] => {
+  const { model: named, usage }: Json = line["message"], model: string = named ?? "", used = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].reduce((sum, key) => sum + (Number(usage?.[key]) || 0), 0);
+  return /^<|^$/.test(model) ? [] : [{ type: "runs", runs: { model: modelOf(model), ..."effort" in line && { effort: line["effort"] ?? null }, ...used > 0 && { context: { used, window: 0 } } } }];
+};
+const planning = ({ permissionMode: mode }: Json): Told[] => typeof mode === "string" ? [{ type: "runs", runs: { plans: mode === "plan" } }] : [];
+
+const Kept = z.object({ session_id: z.string(), model: z.string(), window: z.number() });
+/**
+ * How much the model of this conversation takes. Its record does not say, and of one model there may be two sizes. What
+ * Claude Code gives the status line that Ovis puts in for it does, and that keeps it.
+ */
+async function windowOf(record: string, model: string | undefined): Promise<number | null> {
+  const session = basename(record, ".jsonl"), folder = await realpath(dirname(dirname(dirname(record)))).catch(() => "");
+  const kept = await readJson(join(homedir(), ".herdr", "statusline-context", `${createHash("sha256").update(folder).digest("hex").slice(0, 16)}-${session}.json`), Kept);
+  return kept?.session_id === session && kept.model === model && kept.window > 0 ? kept.window : null;
+}
+
+/** What a tool started that goes on: a command, a watch, a subagent or a workflow; or a subagent that had ended and goes on by a message. */
 const startedBy = (result: Json | undefined): string | undefined =>
-  result?.["backgroundTaskId"] ?? (result?.["persistent"] !== undefined || result?.["status"] === "async_launched" ? result["taskId"] ?? result["agentId"] : undefined);
+  result?.["backgroundTaskId"] ?? result?.["resumedAgentId"] ?? (result?.["persistent"] !== undefined || result?.["status"] === "async_launched" ? result["taskId"] ?? result["agentId"] : undefined);
 const editedBy = (result: Json | undefined): unknown[] | undefined => result?.["structuredPatch"] ? [result["type"] === "create" ? { added: result["filePath"] } : result["filePath"]] : result?.["updated_file"] ? [result["notebook_path"]] : undefined;
-const over = (background: unknown): Told[] => typeof background === "string" ? [{ type: "ended", background }] : [];
-/** What a tool stopped, or when it lets Claude go on by itself: 0 where no more. */
-const changedBy = (result: Json | undefined): Told[] =>
-  [...over(result?.["task_id"] ?? result?.["shell_id"]), ...typeof result?.["scheduledFor"] === "number" ? [{ type: "wakes" as const, at: result["scheduledFor"] }] : []];
+const over = (background: unknown, at: number | null, how: "failed" | "cancelled" | undefined): Told[] => typeof background === "string" ? [{ type: "ended", background, at, how }] : [];
+/** What a tool stopped, what it changed of the plan, or when it lets Claude go on by itself: 0 where no more. */
+const changedBy = (result: Json | undefined, at: number | null): Told[] =>
+  [...over(result?.["task_id"] ?? result?.["shell_id"], at, "cancelled"), ...planOf(at, result?.["newTodos"], "content"), ...stepBy(result, at), ...typeof result?.["scheduledFor"] === "number" ? [{ type: "wakes" as const, at: result["scheduledFor"] }] : []];
+
+/** A step it wrote down or looked at, or how one stands now. */
+function stepBy(result: Json | undefined, at: number | null): Told[] {
+  const { id, subject, status = "pending" }: Json = result?.["task"] ?? {}, now = result?.["statusChange"]?.to;
+  return id && typeof subject === "string" ? [{ type: "step", at, step: String(id), title: subject, state: stepIs(status) }] : now && result!["taskId"] ? [{ type: "step", at, step: String(result!["taskId"]), state: stepIs(now) }] : [];
+}
 
 const textOf = (content: unknown): string => typeof content === "string" ? content
   : Array.isArray(content) ? content.map((block) => block.type === "text" ? block.text : `[${block.type}]`).join("\n") : "";
@@ -142,8 +222,63 @@ const textOf = (content: unknown): string => typeof content === "string" ? conte
 const printed = (text: string): string | null =>
   /^\s*<(?:bash|local-command)-std/.test(text) ? text.replace(/<\/?(?:bash|local-command)-std(?:out|err)>/g, "\n") : null;
 
-export const records = jsonlRecords({
-  of, tell,
+/** A helper's conversation lies in a file of its own beside that of the agent that started it, and each line of it says that it is one. */
+const helpers = jsonlRecords({ of: () => Promise.resolve([]), tell: (line) => tell({ ...line, isSidechain: false }).map((told) => told.type === "user" ? { ...told, text: told.text.replace(/^<fork-boilerplate>[^]*?<\/fork-boilerplate>\s*/, "") } : told) });
+const TEAM = /^(?:Another Claude session sent a message[^\n:]*:\s*)?(<teammate-message teammate_id="[^]*)<\/teammate-message>\s*(?:This came from another Claude session\b[^]*)?$/;
+/** What the agents of a team wrote to one of them, by who did: null where it is no such message, or one that cannot be read whole. */
+function fromTeam(text: string): { who: string; words: string }[] | null {
+  const all = TEAM.exec(text)?.[1]?.split(/<\/teammate-message>\s*(?=<teammate-message teammate_id=")/).map((one) => /^<teammate-message teammate_id="([^"]*)"(?: [\w-]+="[^"]*")*\s*>([^]*)$/.exec(one));
+  return all?.every((one) => one !== null) ? all.map(([, who, words]) => ({ who: who!, words: words!.trim() })) : null;
+}
+/** What their programs tell each other: of that a person reads the last answer of one that rests, and why it failed, is to stop or does not. */
+function toldByProgram(words: string): { text: string; ended?: "failed" } | null {
+  if (!words.startsWith("{")) return null;
+  let told: Json;
+  try { told = JSON.parse(words); } catch { return null; }
+  return /^(?:idle_notification|teammate_terminated|shutdown_(?:request|approved|rejected))$/.test(told["type"]) ? { text: [told["result"], told["failureReason"], told["reason"]].filter(Boolean).join("\n\n"), ...told["failureReason"] && { ended: "failed" } } : null;
+}
+const isHelper = (record: string): boolean => basename(dirname(record)) === "subagents";
+const kept = jsonlRecords({
+  of, tell: (line) => line["isSidechain"] ? [] : [...tell(line), ...planning(line)],
+  about(record, lines) {
+    const resume = basename(record, ".jsonl"), folder = lines.find((line) => typeof line["cwd"] === "string")?.["cwd"] as string | undefined;
+    // a conversation that goes on from another begins with that one's lines, its title too
+    const named = (key: string) => lines.findLast((line) => line[key] && line["sessionId"] === resume)?.[key] as string | undefined;
+    return folder ? { resume, folder, title: named("customTitle") ?? named("aiTitle") } : null;
+  },
   place: (line) => typeof line["uuid"] !== "string" || line["isSidechain"] ? null
     : { id: line["uuid"], parent: line["parentUuid"] ?? null, prompt: line["type"] === "user" && line["promptSource"] !== undefined },
 });
+/** By record, what its newest answer read and at which model: the window may be told only after it. null where there is none. */
+const newest = new Map<string, { used: number; model: string | undefined } | null>();
+async function contextOf(record: string): Promise<Runs["context"]> {
+  const last = newest.get(record), window = last ? await windowOf(record, last.model) : null;
+  return window === null ? null : { used: last!.used, window };
+}
+export const records: Records = {
+  ...kept,
+  pages: pagesIn,
+  mark: async (record) => `${await kept.mark(record)} ${(await contextOf(record))?.window ?? ""}`,
+  async helper(record, task) {
+    const path = join(record.slice(0, -".jsonl".length), "subagents", `agent-${task}.jsonl`);
+    return /^[\w-]+$/.test(task) && await stat(path).then((file) => file.isFile(), () => false) ? path : null;
+  },
+  detail: (record, entry) => (isHelper(record) ? helpers : kept).detail(record, entry),
+  picture: (record, entry, n) => (isHelper(record) ? helpers : kept).picture!(record, entry, n),
+  async read(record, from = {}) {
+    if (isHelper(record)) return await helpers.read(record, from);
+    const stretch = await kept.read(record, from), { context, model } = stretch?.runs ?? {};
+    if (!stretch || "before" in from) return stretch;
+    if (context !== undefined || !("after" in from)) newest.set(record, context ? { used: context.used, model: model?.id } : null);
+    return newest.has(record) ? { ...stretch, runs: { ...stretch.runs, context: await contextOf(record) } } : stretch;
+  },
+  async own({ processes }, records) {
+    const homes = await homesOf({ processes });
+    for (const { pid } of processes) {
+      const note = await noteOf(homes, pid);
+      if (!note) continue;
+      const own = records.find((path) => basename(path, ".jsonl") === note["sessionId"]);
+      return own && !note["parkedJobId"] && await isOf(pid, String(note["procStart"])) ? own : undefined;
+    }
+  },
+};

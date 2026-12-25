@@ -1,7 +1,9 @@
 import type { Agent } from "../agent.ts";
+import { asks } from "./asks.ts";
+import { commands } from "./commands.ts";
 import { models, runs } from "./models.ts";
 import { records } from "./records.ts";
-import { input, press, question } from "./screen.ts";
+import { input, press, question, queued, unsaid, written } from "./screen.ts";
 
 /** "π - <name> - <folder>", without the name while there is none; OmO also what it runs, "OmO - Running bash: ls" or "OmO - PreToolUse: …", and what it asks. */
 export function topic(title: string): string | null | undefined {
@@ -10,7 +12,7 @@ export function topic(title: string): string | null | undefined {
 }
 
 export const pi: Agent = {
-  id: "pi", name: "pi",
+  id: "pi", name: "Pi",
   start: ({ model, resume }) => ["pi", ...model ? ["--model", model] : [], ...resume ? ["--session", resume] : []],
-  question, press, input, queueKey: "alt+enter", topic, records, models, runs,
+  asks, question, press, input, unsaid, written, queued, commands, queueKey: "alt+enter", topic, records, models, runs,
 };

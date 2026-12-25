@@ -91,6 +91,7 @@ export interface AppActionInputs {
   setFindRequest: Dispatch<SetStateAction<{ paneId: string | null; serial: number }>>;
   setSettingsSection: ReturnType<typeof useSettingsDialog>["setSettingsSection"];
   setSettingsOpen: ReturnType<typeof useSettingsDialog>["setSettingsOpen"];
+  closeSettings: ReturnType<typeof useSettingsDialog>["closeSettings"];
   auth: ReturnType<typeof useAccessState>["auth"];
   canSignOut: ReturnType<typeof useAccessState>["canSignOut"];
   lock: () => Promise<void>;
@@ -113,7 +114,7 @@ export function useAppActions({
   selectPane, snapshotRef, selectedPaneId, selectedMachineId, selectedPane, reorderCoordinator, load, afterTabCreate, settings, updateSettings, resolvedTheme, setView, view,
   terminalPeek, endPeek, setDrawerOpen, setSidebarCollapsed, openSidebarFilter, paneControls, paneActionsRef, setNewSessionMachineId, setNewTab, setNewSessionOpen,
   setSessionHistory, setWorktreeFor, tabStripMounted, appLayout, requestRename, requestCloseTab, selectionRef, movingPanes, selectTarget, selectTargetRef, picks,
-  machinesRef, shownMachinesRef, followPaneMove, moveRefused, layoutRefused, openPalette, lenses, setFindRequest, setSettingsSection, setSettingsOpen, auth, canSignOut, lock, bell, enableNotifications, revealFiles, canReopenPanel, reopenClosedPanel, openWebPage, selectedSearchable,
+  machinesRef, shownMachinesRef, followPaneMove, moveRefused, layoutRefused, openPalette, lenses, setFindRequest, setSettingsSection, setSettingsOpen, closeSettings, auth, canSignOut, lock, bell, enableNotifications, revealFiles, canReopenPanel, reopenClosedPanel, openWebPage, selectedSearchable,
   requestSearch, split, soloSlot, guideShown, paneLocked
 }: AppActionInputs): AppActions {
   const latestSettings = useSettingsRef();
@@ -321,7 +322,7 @@ export function useAppActions({
         setSettingsOpen(true);
       },
       connectPc: (machine) => {
-        setSettingsOpen(false);
+        closeSettings();
         const at = picks.current;
         void load().finally(() => { if (picks.current === at) selectTarget(machine.id, null); });
       },

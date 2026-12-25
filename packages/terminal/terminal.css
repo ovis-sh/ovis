@@ -44,6 +44,11 @@
   overflow: auto;
 }
 
+/* places marked in the text (index.ts) */
+.pane-places { position: absolute; top: 0; left: 0; z-index: 4; pointer-events: none; }
+.pane-places i { position: absolute; border-radius: 2px; background: color-mix(in srgb, var(--accent) 24%, transparent); }
+.pane-places i[data-strong] { background: color-mix(in srgb, var(--accent) 40%, transparent); outline: 1px solid var(--accent); outline-offset: -1px; }
+
 /* The helper textarea is not hidden: typing still reaches xterm */
 .pane-terminal[data-folded] {
   overflow-x: hidden;

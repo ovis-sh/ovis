@@ -32,6 +32,15 @@ export function paste(text: string, textarea: HTMLTextAreaElement, bracketed: bo
   textarea.value = "";
 }
 
+/**
+ * Answers a copy with what is marked. Blanks alone, as of two presses on an empty place, leave what was copied before: the
+ * browser's own copy, which would take what the hidden field holds, is held back all the same.
+ */
+export function copyMarked(event: ClipboardEvent, words: string): void {
+  if (words) event.clipboardData?.setData("text/plain", words);
+  event.preventDefault();
+}
+
 export function handlePasteEvent(event: ClipboardEvent, pasteText: (text: string) => void): void {
   event.stopPropagation();
   if (event.clipboardData) pasteText(event.clipboardData.getData("text/plain"));
@@ -44,14 +53,4 @@ export function moveTextAreaUnderMouseCursor(event: MouseEvent, textarea: HTMLTe
     top: (event.clientY - rect.top - 10) + "px", zIndex: "1000",
   });
   textarea.focus();
-}
-
-export function rightClickHandler(
-  event: MouseEvent, textarea: HTMLTextAreaElement, screen: HTMLElement,
-  selectionText?: () => string, selectWordAt?: (event: MouseEvent) => void,
-): void {
-  moveTextAreaUnderMouseCursor(event, textarea, screen);
-  selectWordAt?.(event);
-  textarea.value = selectionText?.() ?? "";
-  textarea.select();
 }

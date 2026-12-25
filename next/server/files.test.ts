@@ -1,5 +1,5 @@
 import { afterAll, expect, it, spyOn } from "bun:test";
-import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import { join } from "node:path";
 import { Folder } from "../protocol/v1.ts";
@@ -56,10 +56,57 @@ it("gives a folder, a file and the part of a film that is asked for", async () =
   const some = await files.read(path, shop, { range: "bytes=2000000-2000009" });
   expect([some.status, some.headers.get("content-range"), await some.bytes()]).toEqual([206, `bytes 2000000-2000009/${film.length}`, film.subarray(2_000_000, 2_000_010)]);
   expect((await files.read(path, shop, { range: "bytes=9000000-" })).status).toBe(416);
-  const long = put(join(shop, "long.log"), "line\n".repeat(500_000));
+  expect(await (await files.read(put(join(shop, "short.log"), "line\n".repeat(1_600_000)), shop)).bytes()).toHaveLength(8_000_000);
+  const long = put(join(shop, "long.log"), "line\n".repeat(1_700_000));
   expect(await why(files.read(long, shop))).toBe("too_large");
   expect(await (await files.read(long, shop, { range: "bytes=-5" })).text()).toBe("line\n");
   expect(await why(files.read(long, shop, { range: "all of it" }))).toBe("too_large");
+});
+
+it("says how the letters of an old text are written, which nobody edits, and gives none of what is no text", async () => {
+  const korean = [0xb0, 0xa1, 0xb3, 0xaa, 0xb4, 0xd9], of = async (name: string, bytes: readonly number[] | string) => {
+    const { headers } = await files.read(put(join(shop, "old", name), typeof bytes === "string" ? bytes : new Uint8Array(bytes)), shop, { anyLetters: true });
+    return [headers.get("content-type"), headers.get("allow")];
+  };
+  // 가나다, with a letter that came later (똠) and one that broke off
+  expect(await of("a.txt", [...korean, 0x0a, 0x8c, 0x63, 0x20, 0x61, 0xb0])).toEqual(["text/plain; charset=euc-kr", "GET"]);
+  expect(await Promise.all([of("b.txt", [0xff, 0xfe, 0x00, 0xac, 0x0a, 0x00]), of("c.txt", [0xfe, 0xff, 0xac, 0x00])])).toEqual([["text/plain; charset=utf-16le", "GET"], ["text/plain; charset=utf-16be", "GET"]]);
+  // café in Latin letters, and new Korean ones of which one broke: neither is old Korean
+  for (const [i, bytes] of [[0x63, 0x61, 0x66, 0xe9, 0x20], [...Buffer.from("가나다라 마바사").subarray(1)]].entries()) expect(await of(`d${i}.txt`, bytes)).toEqual(["text/plain; charset=utf-8", "GET"]);
+  // ruled lines, a comment in a frame, a table, Chinese signs among them, and the sign that ends a file of DOS
+  const hex = (text: string) => [...Buffer.from(text, "hex")], old = [
+    "a6a1a6a1a6a1a6a1a6a1a6a1a6a1a6a10abbe7bfeb20bcb3b8edbcad0aa6a1a6a1a6a1a6a1a6a1a6a1a6a1a6a10a",
+    "2f2a20a6aca6aca6aca6aca6aca6aca6aca6aca6aca6ac0a202a20c7d5b0e8b8a620b1b8c7d1b4d90a202a20a6aca6aca6aca6aca6aca6aca6aca6aca6aca6ac202a2f0a696e7420613b0a",
+    "a6a3a6a1a6a1a6a8a6a1a6a1a6a40aa6a2b0a1a6a2b3aaa6a20aa6a6a6a1a6a1a6aaa6a1a6a1a6a50a",
+    "d3def9dbdac5cfd020facadbf620c1a631c1b620b4ebc7d1b9ceb1b9c0ba20b9cec1d6b0f8c8adb1b9c0ccb4d92e0a",
+    "b0a1b3aab4d91a",
+  ];
+  for (const [i, text] of old.entries()) expect(await of(`g${i}.txt`, hex(text))).toEqual(["text/plain; charset=euc-kr", "GET"]);
+  // Russian, Japanese and French ones of that time are none of these: of the first two hardly a letter could be read
+  const others = ["cff0e8e2e5f22c20fdf2ee20eee1fbf7edfbe920f0f3f1f1eae8e920f2e5eaf1f22e20deebff20e820dff8e020f7e8f2e0fef220e6f3f0ede0eb2e0a", "a4b3a4eca4cfb8c5a4a4c6fccbdcb8eca4cecab8becfa4c7a4b9a1a3b4c1bbfaa4e2beafa4b7a4a2a4eaa4dea4b9a1a30a", "44e96ae02076753a20e0206c61206372e86d65206272fb6ce9652c20e96ce876652e0a"];
+  expect(await Promise.all(others.map((text, i) => of(`h${i}.txt`, hex(text))))).toEqual([["application/octet-stream", "GET"], ["application/octet-stream", "GET"], ["text/plain; charset=utf-8", "GET"]]);
+  // what a program wrote for itself is no text, however little of it there is
+  expect(await of("i.bin", [...korean, 0x02, 0x17, ...korean])).toEqual(["application/octet-stream", "GET"]);
+  expect(await of("k.bin", [0x89, 0xa2, 0xc3, 0xf0, 0x9b, 0x41, 0xe2, 0x85, 0xd0, 0x99, 0xff, 0x7a, 0xaa, 0x84, 0xc1, 0x92])).toEqual(["application/octet-stream", "GET"]);
+  // a page from before this takes every text for UTF-8: it is told of none
+  expect((await files.read(join(shop, "old/a.txt"), shop)).headers.get("content-type")).toBe("application/octet-stream");
+  expect([await of("e.txt", "가나다\n"), await of("f.txt", [...korean, 0])]).toEqual([["text/plain; charset=utf-8", "GET, PUT"], ["application/octet-stream", "GET"]]);
+});
+
+it("answers with a word while a folder or a file is as it was read, and a folder is another only by its names", async () => {
+  const folder = join(shop, "same"), log = put(join(folder, "a.log"), "one\n"), read = async (path: string, known: string | null) => { const { status, headers } = await files.read(path, shop, { known }); return [status, headers.get("etag")!] as const; };
+  const [, list] = await read(folder, null), [, text] = await read(log, null);
+  expect([await read(folder, list), await read(log, text)]).toEqual([[304, list], [304, text]]);
+  // a long one is packed on its way, which gives it a weak tag
+  expect(await read(log, `W/${text}`)).toEqual([304, text]);
+  put(log, "one\ntwo\n");
+  expect([await read(folder, list), (await read(log, text))[0]]).toEqual([[304, list], 200]);
+  put(join(folder, "b.log"));
+  const [status, now] = await read(folder, list);
+  expect([status, now === list, (await read(folder, now))[0]]).toEqual([200, false, 304]);
+  rmSync(log);
+  mkdirSync(log);
+  expect((await read(folder, now))[0]).toBe(200);
 });
 
 it("writes over the text somebody read and over no other", async () => {
@@ -86,6 +133,39 @@ it("writes only text, and only below the pane's folder", async () => {
   expect([readFileSync(other, "utf8"), readFileSync(hook, "utf8")]).toEqual(["a", "a"]);
 });
 
+it("makes a file or a folder below the pane's folder, with those on the way to it, and never over one that is there", async () => {
+  await files.make("notes/plan/a.md", shop, "file");
+  await files.make(join(shop, "empty"), shop, "folder");
+  expect([readFileSync(join(shop, "notes/plan/a.md"), "utf8"), statSync(join(shop, "empty")).isDirectory()]).toEqual(["", true]);
+  for (const path of ["src/pay.ts", "src", "empty"]) for (const what of ["file", "folder"] as const) expect([path, await why(files.make(path, shop, what))]).toEqual([path, "exists"]);
+  symlinkSync(join(home, "other"), join(shop, "out"));
+  for (const [path, folder, code] of [
+    ["../b.md", shop, "outside"], ["out/b.md", shop, "outside"], [".git/hooks/post-merge", shop, "outside"], ["b.md", home, "outside"], ["b.md", "", "invalid"], ["a\nb", shop, "invalid"],
+    [".env", shop, "secret"], ["keys/tls.key", shop, "secret"], ["../.ssh/more/b", shop, "secret"], ["src/pay.ts/b", shop, "exists"],
+  ] as const) expect([path, await why(files.make(path, folder, "file"))]).toEqual([path, code]);
+  expect(existsSync(join(shop, "keys"))).toBe(false);
+  expect(await Promise.all(["src", "..", ".git"].map(async (path) => (await files.read(path, shop)).headers.get("allow")))).toEqual(["GET, PUT", "GET", "GET"]);
+});
+
+it("makes a folder for new work without a pane, also in one's own folder, and nothing among keys or in Git's", async () => {
+  await files.make(join(home, "new/app"), null, "folder");
+  await files.make("~/.hidden", null, "folder");
+  expect([statSync(join(home, "new/app")).isDirectory(), existsSync(join(home, ".hidden"))]).toEqual([true, true]);
+  // folders of keys are closed also while they are not there, by any way to write them
+  symlinkSync(home, join(root, "way"));
+  for (const path of [".aws", ".AWS/x", ".codex/more"]) for (const from of [home, "~", join(root, "way")]) expect([path, from, await why(files.make(`${from}/${path}`, null, "folder"))]).toEqual([path, from, "secret"]);
+  at.mockReturnValue(join(root, "way"));
+  expect(await why(files.make(join(home, ".aws"), null, "folder"))).toBe("secret");
+  at.mockReturnValue(home);
+  mkdirSync(join(root, "gitdir"));
+  symlinkSync(join(root, "gitdir"), join(home, "new/.git"));
+  expect(await why(files.make(join(home, "new/.git/hooks"), null, "folder"))).toBe("outside");
+  expect(await Promise.all([home, join(shop, ".git"), join(root, "way/new")].map(async (path) => (await files.read(path, null)).headers.get("allow")))).toEqual(["GET, PUT", "GET", "GET, PUT"]);
+  for (const [path, what, code] of [[join(home, "new"), "folder", "exists"], [join(home, "a.md"), "file", "outside"], ["app", "folder", "invalid"], [join(home, ".ssh/more"), "folder", "secret"], [join(shop, ".git/more"), "folder", "outside"]] as const) {
+    expect([path, await why(files.make(path, null, what))]).toEqual([path, code]);
+  }
+});
+
 it("answers over /v1 with the tag to save with, refuses a stale one with the new tag, and other pages altogether", async () => {
   const none = (): never => { throw new Error("Only files"); };
   const runtime: Runtime = { kind: "herdr", read: none, state: none, screen: none, history: none, type: none, change: none, open: none, watched: none, seen: none, running: async () => ({ folder: shop, processes: [], session: null }) };
@@ -93,10 +173,52 @@ it("answers over /v1 with the tag to save with, refuses a stale one with the new
   const etag = (await ask()).headers.get("etag")!, save = (tag: string, body: string) => ask({ method: "PUT", headers: { "if-match": tag }, body });
   const saved = await save(etag, "new\n"), stale = await save(etag, "old\n");
   expect([saved.status, stale.status, stale.headers.get("etag"), readFileSync(pay, "utf8")]).toEqual([204, 412, saved.headers.get("etag"), "new\n"]);
+  expect((await ask({ headers: { "if-none-match": saved.headers.get("etag")! } })).status).toBe(304);
+  const make = (path: string) => next.fetch(new Request(`http://pc/v1/files?pane=p&path=${path}`, { method: "PUT", headers: { "if-none-match": "*" } }));
+  expect([(await make("made&folder"))!.status, (await make("made/a.md"))!.status, (await make("made/a.md"))!.status, statSync(join(shop, "made/a.md")).size]).toEqual([201, 201, 409, 0]);
+  // without a pane a folder is made in one's own folder too, and nothing is written
+  const alone = async (method: string, more: string, headers: Record<string, string> = {}) => (await next.fetch(new Request(`http://pc/v1/files?path=${encodeURIComponent(home)}${more}`, { method, headers })))!;
+  expect([(await alone("GET", "")).headers.get("allow"), (await alone("PUT", "/project&folder", { "if-none-match": "*" })).status, (await alone("PUT", "/a.md", { "if-none-match": "*" })).status, statSync(join(home, "project")).isDirectory()]).toEqual(["GET, PUT", 201, 403, true]);
+  // a folder is listed though that of the pane is gone
+  expect((await files.read(shop, join(root, "gone"))).headers.get("allow")).toBe("GET");
+  // the files of the folder that is shown, by a part of their name
+  const found = async (more: string) => (await next.fetch(new Request(`http://pc/v1/panes/p/files?named=pa&${more}`)))!.json();
+  expect([await found("below=src"), await found("below=..&most=-1"), await found("below=../.ssh")]).toEqual([{ files: ["pay.ts"] }, { files: [expect.any(String)] }, { error: expect.objectContaining({ code: "not_found" }) }]);
   // who lost the right to it while they waited reads and writes nothing
   const ends = async (init: RequestInit): Promise<number> => (await next.fetch(new Request("http://pc/v1/files?pane=p&path=src/pay.ts", init), (end) => { end(); return () => {}; }))!.status;
   expect([await ends({}), await ends({ method: "PUT", headers: { "if-match": saved.headers.get("etag")! }, body: "late\n" }), readFileSync(pay, "utf8")]).toEqual([403, 403, "new\n"]);
   expect([(await ask({ method: "PUT", body: "x" })).status, (await ask({ method: "DELETE" })).status, (await ask({ headers: { "sec-fetch-site": "same-site" } })).status]).toEqual([428, 405, 403]);
+});
+
+it("tells which file is meant by a path where none is: the letters as a Mac takes them apart, or the folders an agent left out", async () => {
+  const none = (): never => { throw new Error("Only files"); }, mac = join(home, "mac");
+  const runtime: Runtime = { kind: "herdr", read: none, state: none, screen: none, history: none, type: none, change: none, open: none, watched: none, seen: none, running: async () => ({ folder: mac, processes: [], session: null }) };
+  const next = createNext(runtime), ask = async (path: string, named?: string, more = ""): Promise<unknown> => {
+    const answer = (await next.fetch(new Request(`http://pc/v1/files?${new URLSearchParams({ pane: "p", path, ...named === undefined ? {} : { named } })}${more}`)))!;
+    return answer.ok ? await answer.text() : ((await answer.json()) as { error: unknown }).error;
+  };
+  const apart = (path: string): string => path.normalize("NFD"), missing = (...files: string[]) => ({ code: "not_found", message: "There is no such file", files: files.map((file) => join(mac, file)) });
+  put(join(mac, apart("보고서/요약.md")), "all is well");
+  for (const file of ["web/src/pay.ts", "api/src/pay.ts", "api/src/only.ts", "web/shot.png", ...Array.from({ length: 12 }, (_, n) => `many/${n}/one.ts`)]) put(join(mac, file), file);
+  // Git tells of links too, and nobody hears of one that leads to a key, by whichever kind
+  const key = put(join(home, ".ssh/id_mac"));
+  symlinkSync(key, join(mac, "web/linked.md"));
+  linkSync(key, join(mac, "web/twin.md"));
+  symlinkSync(join(mac, "web/shot.png"), join(mac, "web/fine.md"));
+  expect(Bun.spawnSync(["git", "-C", mac, "init", "-q"]).exitCode).toBe(0);
+  // as the disk has it, wherever the path begins, and also without its folder
+  for (const path of ["보고서/요약.md", join(mac, "보고서/요약.md"), "~/mac/보고서/요약.md"]) expect(await ask(path)).toEqual(missing(apart("보고서/요약.md")));
+  expect([await ask(join(mac, apart("보고서/요약.md"))), await ask("요약.md", "요약.md")]).toEqual(["all is well", missing(apart("보고서/요약.md"))]);
+  // without the folders before it, by the name as it was written, whichever folder the text is in
+  expect([await ask("only.ts", "only.ts"), await ask(join(mac, "docs/only.ts"), "only.ts"), await ask(join(mac, "src/pay.ts"), "./src/pay.ts")]).toEqual([missing("api/src/only.ts"), missing("api/src/only.ts"), missing("api/src/pay.ts", "web/src/pay.ts")]);
+  // one that is told whole is that one or none, and nothing is looked for above the pane's own folder
+  expect([await ask(join(mac, "only.ts")), await ask(join(mac, "only.ts"), join(mac, "only.ts")), await ask("../only.ts", "../only.ts"), await ask("gone.ts", "gone.ts"), await ask(mac + "/x", ".")]).toEqual(Array(5).fill(missing()));
+  expect([await ask("linked.md", "linked.md"), await ask("twin.md", "twin.md"), await ask("fine.md", "fine.md")]).toEqual([missing(), missing(), missing("web/fine.md")]);
+  expect(await ask("one.ts", "one.ts")).toEqual({ ...missing(...[0, 1, 10, 11, 2, 3, 4, 5, 6, 7].map((n) => `many/${n}/one.ts`)), more: true });
+  // the pane has gone elsewhere since: its folder has another file of that name, which is not the one
+  expect(await ask(join(shop, "only.ts"), "only.ts")).toEqual(missing());
+  // a picture in a text has nobody to choose
+  expect([await ask("shot.png", "shot.png", "&meant"), await ask("pay.ts", "pay.ts", "&meant")]).toEqual(["web/shot.png", missing("api/src/pay.ts", "web/src/pay.ts")]);
 });
 
 it("stops in the middle of a film when the right to it ends", async () => {

@@ -45,13 +45,13 @@ export class Rests {
   #known: Map<string, Known> | undefined;
   #due: Due[] = [];
   #looking = 0;
-  /** By pane, when the work ended that somebody looked at: where the runtime keeps no word of it. */
-  #seen: Map<string, number>;
+  /** By pane, when the work ended that somebody looked at, or the mark of it where its record says no time: where the runtime keeps no word of it. */
+  #seen: Map<string, number | string>;
 
   /** `file` null keeps what was seen only while this runs. */
   constructor(private readonly runtime: Runtime, private readonly chats: Chats, private readonly file: string | null = null) {
     this.#seen = new Map();
-    if (file) try { this.#seen = new Map(Object.entries(JSON.parse(readFileSync(file, "utf8")) as Record<string, number>)); } catch { /* none yet */ }
+    if (file) try { this.#seen = new Map(Object.entries(JSON.parse(readFileSync(file, "utf8")) as Record<string, number | string>)); } catch { /* none yet */ }
   }
 
   /** Somebody looked at the work of `pane` that ended at `since`; of work that ended later it says nothing. */
@@ -61,18 +61,15 @@ export class Rests {
     if (known?.told.has(since)) known.seen = true;
   }
 
-  /** Whether somebody looked at it, which is forgotten with its next work. */
-  #wasSeen(pane: string, status: Pane["status"], { seen }: Known, since: number | undefined): boolean {
-    const kept = this.#seen.get(pane);
-    if (status !== "done") {
-      if (this.#seen.delete(pane)) this.#write();
-      return false;
-    }
-    if (seen && since !== undefined && since !== kept) {
-      this.#seen.set(pane, since);
+  /** Whether somebody looked at it: at the end of this work, and not of one before. */
+  #wasSeen(pane: string, status: Pane["status"], { seen, mark }: Known, since: number | undefined): boolean {
+    const kept = this.#seen.get(pane), end = since ?? mark;
+    if (status !== "done") return false;
+    if (seen && end !== kept) {
+      this.#seen.set(pane, end);
       this.#write();
     }
-    return seen || (since !== undefined && since === kept);
+    return seen || end === kept;
   }
 
   #write(): void {
@@ -105,7 +102,8 @@ export class Rests {
     if (first.length > 0) await Promise.race([Promise.all(first), Bun.sleep(WAIT_MS)]);
     return panes.map((pane) => {
       const known = pane.agent ? all.get(pane.id) : undefined;
-      if (!known) return pane;
+      // one that asks waits, whatever goes on beside that
+      if (!known || pane.status === "blocked") return pane;
       if (goesOn(known)) return { ...pane, status: "working", background: true };
       // that it has finished is told only once somebody looked, unless that takes too long
       if (pane.status === "done" && !known.looked && !known.old && agentOf(pane.agent!.id)?.background && Date.now() - known.from < WAKES_MS) return { ...pane, status: "working" };
@@ -131,20 +129,21 @@ export class Rests {
   }
 
   async #read(pane: Pane, known: Known): Promise<void> {
-    const { id, agent, status } = pane, resting = status !== "working", program = agentOf(agent!.id), background = resting && !this.runtime.tellsBackground ? program?.background : undefined;
-    const [{ entries, background: started, wakes = 0 }, screen] = await Promise.all([this.chats.last(id, background !== undefined), resting && (program?.suggestion || background) ? this.runtime.screen(id) : null]);
+    const { id, agent, status } = pane, resting = status !== "working", program = agentOf(agent!.id), background = resting && !(this.runtime.tellsBackground && program?.background?.told) ? program?.background : undefined;
+    const [{ entries, background: started, wakes }, screen] = await Promise.all([this.chats.last(id, background !== undefined), resting && (program?.suggestion || background?.shown) ? this.runtime.screen(id) : null]);
     const last = entries.findLast(({ type }) => type !== "files"), failed = resting && last?.type === "note" && last.failed === true;
     // for a runtime that does not know since when: an agent works since it was written to, and rests since its last line
     const since = (resting ? last : entries.findLast(({ type }) => type === "user"))?.at;
-    const said = resting ? lineOf(failed ? last : entries.findLast(({ type }) => type === "text")) : undefined;
+    const said = resting ? lineOf(failed ? last : entries.findLast((entry) => entry.type === "text" && entry.text !== "")) : undefined;
     const suggestion = screen === null ? null : program?.suggestion?.(screen);
     // where its record is not found for a moment, what is known stays
     known.more = { ...entries.length === 0 && known.more, ...since ? { since } : {}, ...said ? { said } : {}, ...failed ? { failed } : {}, ...suggestion ? { suggestion } : {} };
-    const now = Date.now(), shown = background && screen !== null ? background.shown(screen) : false;
-    if (resting && wakes > now) known.busy = wakes + WAKES_MS;
+    const now = Date.now(), shown = background ? background.shown?.(screen ?? "") ?? null : false;
+    if (resting && wakes !== undefined && wakes > now) known.busy = wakes + WAKES_MS;
     // the screen counts what an earlier turn started too, and at times tells nothing: then its record alone does
     else if (started && (shown ?? started === true)) known.busy = Infinity;
-    else if (!started || (shown === false && known.busy === Infinity)) known.busy = Math.min(known.busy, now + WAKES_MS);
+    // a wake-up that was taken back leaves nothing to wait for, whatever else is not known
+    else if (!started || (shown === false && known.busy === Infinity) || (wakes === 0 && known.busy !== Infinity)) known.busy = Math.min(known.busy, now + WAKES_MS);
     // its record ends with its own words, so there is no more to come
     if (known.old && !shown && !goesOn(known) && (failed || last?.type === "text")) known.looks = LOOKS;
   }
@@ -152,5 +151,5 @@ export class Rests {
 
 /** The last line of what was said, without its Markdown. */
 const lineOf = (entry: Entry | undefined): string | undefined => entry && "text" in entry
-  ? entry.text.replace(/^```[^]*?^```/gm, "").split("\n").map((line) => line.replace(/^\s*(?:#+|[-*+>]|\d+\.)\s+/, "").replace(/\*\*|__|`/g, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").trim()).findLast((line) => /[\p{L}\p{N}]/u.test(line))?.slice(0, 300)
+  ? entry.text.replace(/^```[^]*?^```/gm, "").split("\n").map((line) => line.replace(/^\s*(?:#+|[-*+>]|\d+\.)\s+/, "").replace(/\*\*|__|`/g, "").replace(/!?\[((?:\\.|[^\]\\])+)\]\((?:<[^>]*>|[^)]*)\)/g, (_, name: string) => name.replace(/\\(.)/g, "$1")).trim()).findLast((line) => /[\p{L}\p{N}]/u.test(line))?.slice(0, 300)
   : undefined;

@@ -95,6 +95,8 @@ describe("the shared health state", () => {
     const restoreGlob = stubGlobals({
       PushManager: class {},
       Notification: { permission: "granted" },
+      // a page of a PC that opens these screens first
+      document: { querySelector: () => null },
       fetch: async (url: string, init?: RequestInit) => {
         if (url === "/api/push") return Response.json({ public_key: SERVER_KEY });
         if (url === "/api/push/status") { statusRequests += 1; return answer(init); }

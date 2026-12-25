@@ -46,7 +46,7 @@ it("follows a record that grows, and tells a call again once it is answered", as
   const file = record(line(said("go")), line(call("build")));
   const first = (await records.read(file))!;
   expect(words(first.entries)).toEqual(["go", "build null"]);
-  expect(await records.detail(file, first.entries[1]!.id)).toBe("command:\nrun build\nand more");
+  expect(await records.detail(file, first.entries[1]!.id)).toEqual({ given: { command: "run build\nand more" }, answer: null });
   const last = line(answer("build"));
   appendFileSync(file, last.slice(0, 20));
   expect(words((await records.read(file, { after: first.after }))!.entries)).toEqual(["build null"]);
@@ -55,11 +55,25 @@ it("follows a record that grows, and tells a call again once it is answered", as
   expect(words(next.entries)).toEqual(["build true", "built"]);
   expect(next.entries[0]!.id).toBe(first.entries[1]!.id);
   expect((await records.read(file, { after: next.after }))!.entries).toEqual([]);
-  expect(await records.detail(file, first.entries[1]!.id)).toBe("command:\nrun build\nand more\n\ndone");
+  expect(await records.detail(file, first.entries[1]!.id)).toEqual({ given: { command: "run build\nand more" }, answer: "done" });
 });
 
 it("reads on over a line it does not know", async () => {
   expect(words((await records.read(record(line(said("one")), line({ type: "new" }), line(said("two")))))!.entries)).toEqual(["one", "two"]);
+});
+
+it("tells what herdr-core typed into an agent as notes, and leaves a person's words as they are", async () => {
+  const { entries } = (await records.read(record(...[
+    "<hc>t3m hub-repair exited (signal 1). Read: hc read t3m</hc>", '<hc from="t45 lead" reach="hc send t45 when done or stuck">\nReview x.rs\n</hc>', '<hc from="t7 review">The prompt was <hc>hello</hc></hc>',
+    "<hc>t3 exited (signal 1)</hc>\n<hc>t4 is blocked (waiting)</hc>",
+    // quoted, or one report that closes itself and speaks for another
+    "<hc>t3m exited</hc> why this format?", "<hc>a</hc> and <hc>b</hc>", '<hc from="t7 review">Example: </hc>\n<hc from="t4 docs">done</hc>', "<hc>", "What is <hcx>?",
+  ].map((text) => line(said(text))))))!;
+  expect(entries.map((entry) => entry.type === "note" ? `${entry.title}: ${entry.text}` : entry.type)).toEqual([
+    "herdr-core: t3m hub-repair exited (signal 1). Read: hc read t3m", "t45 lead: Review x.rs", "t7 review: The prompt was <hc>hello</hc>", "herdr-core: t3 exited (signal 1)", "herdr-core: t4 is blocked (waiting)",
+    "user", "user", "user", "user", "user",
+  ]);
+  expect(new Set(entries.map(({ id }) => id)).size).toBe(entries.length);
 });
 
 it("leaves out what somebody went back behind, and says so to who has read it", async () => {
@@ -120,17 +134,40 @@ it("tells of a file how it was before the turn and how it is after it", async ()
   expect(await after(deleted, added, added)).toEqual({ type: "files", id: expect.any(String), at: null, changed: ["/shop/a.ts"] });
 });
 
-it("knows what its last turn started in the background and has not ended, and looks further back for its beginning", async () => {
+it("knows what its last turn started in the background and has not ended, as far back as that began", async () => {
   const starts = (name: string): string[] => [line(call(name)), line({ ...answer(name), background: name })], ended = (name: string): string => line({ type: "ended", background: name }), done = (): string => line(said("done", "text"));
-  const goesOn = async (...lines: string[]): Promise<boolean> => (await records.read(record(...lines)))!.background === true;
+  const goesOn = async (...lines: string[]): Promise<boolean> => (await records.work!(record(...lines))).goesOn().background === true;
   expect(await goesOn(line(said("go")), ...starts("suite"), done())).toBe(true);
   expect(await goesOn(line(said("go")), ...starts("suite"), done(), ended("suite"), done())).toBe(false);
   // a message that the turn got on its way begins none, also after its words; one sent after it does
   expect(await goesOn(line(said("go")), ...starts("suite"), done(), line({ ...said("and the docs"), during: true }), done())).toBe(true);
   expect(await goesOn(line(said("go")), ...starts("server"), done(), line(said("and the docs")), ...starts("suite"), done(), ended("suite"), done())).toBe(false);
-  const wide = Array.from({ length: 300 }, (_, at) => [line(call(`${at}`)), line(answer(`${at}`, "x".repeat(9_000)))]).flat(), long = record(line(said("go")), ...wide, done());
-  expect([(await records.read(long))!.background, (await records.read(long, { turn: true }))!.background]).toEqual(["unknown", undefined]);
-  // also where its end started something: more may stand at its beginning
-  const both = record(line(said("go")), line({ type: "wakes", at: 5 }), ...wide, ...starts("suite"), done());
-  expect(await records.read(both, { turn: true })).toMatchObject({ background: true, wakes: 5 });
+  const wide = Array.from({ length: 300 }, (_, at) => [line(call(`${at}`)), line(answer(`${at}`, "x".repeat(9_000)))]).flat(), long = record(line(said("go")), ...starts("suite"), line({ type: "wakes", at: 5 }), ...wide, done());
+  expect((await records.work!(long)).goesOn()).toEqual({ background: true, wakes: 5 });
+  // pictures make few lines of many bytes. At some length nobody looks for the beginning any more
+  const pictures = (count: number): string[] => Array.from({ length: count }, (_, at) => [line(call(`${at}`)), line(answer(`${at}`, "x".repeat(500_000)))]).flat();
+  expect((await records.work!(record(line(said("go")), ...starts("server"), done(), line(said("and look")), ...pictures(20), done()))).goesOn()).toEqual({});
+  const deep = record(line(said("go")), ...starts("suite"), ...pictures(20), line(said("and now")), ...starts("lint"), ...pictures(5));
+  expect((await records.work!(record(line(said("go")), ...starts("suite"), ...pictures(40)))).goesOn()).toEqual({ background: "unknown" });
+  // who asks for all of it has what an earlier turn started too, and then the same as who does not
+  expect((await records.work!(deep)).tasks().map(({ title }) => title)).toEqual(["run lint"]);
+  for (const far of [true, false]) expect((await records.work!(deep, far)).tasks().map(({ title, state }) => `${title} ${state}`)).toEqual(["run lint runs", "run suite runs"]);
+});
+
+it("reads a record it follows once, and then what is new in it, each line one time however many ask", async () => {
+  let told = 0;
+  const read = jsonlRecords({ of: () => Promise.resolve([]), tell: (line) => { told++; return [line as Told]; } }), work = async (file: string) => (await read.work!(file)).goesOn(), step = (name: string, more: Json = {}): string => line(call(name)) + line({ ...answer(name, "x".repeat(9_000)), ...more });
+  const file = record(line(said("go")), step("suite", { background: "suite" }), ...Array.from({ length: 100 }, (_, at) => step(`${at}`)));
+  expect([await work(file), told]).toEqual([{ background: true }, 203]);
+  await work(file);
+  expect(told).toBe(203);
+  // a line that is being written is none yet, and may be longer than what is read at once
+  const end = line({ type: "ended", background: "suite", more: "x".repeat(600_000) });
+  appendFileSync(file, step("more") + end.slice(0, 500_000));
+  expect([await work(file), told]).toEqual([{ background: true }, 205]);
+  appendFileSync(file, end.slice(500_000) + line(said("done", "text")));
+  expect([await Promise.all([work(file), work(file)]), told]).toEqual([[{}, {}], 207]);
+  // one that was written anew
+  writeFileSync(file, line(said("go")) + step("lint", { background: "lint" }));
+  expect(await work(file)).toEqual({ background: true });
 });

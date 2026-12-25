@@ -52,6 +52,7 @@
     "src"
   ],
   "exclude": [
+    "src/next",
     "src/**/*.test.ts",
     "src/**/*.test.tsx",
     "src/**/*.fixture.ts",

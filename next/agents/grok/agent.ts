@@ -1,14 +1,16 @@
-import type { Agent } from "../agent.ts";
+import { type Agent, option } from "../agent.ts";
+import { commands } from "./commands.ts";
 import { limits } from "./limits.ts";
 import { records } from "./records.ts";
-import { input, press, question, stop, suggestion } from "./screen.ts";
+import { input, press, question, stop, suggestion, unsaid } from "./screen.ts";
 
 export const grok: Agent = {
   id: "grok", name: "Grok",
   start: ({ model, resume }) => ["grok", ...model ? ["--model", model] : [], ...resume ? ["--resume", resume] : []],
+  permissions: option("--permission-mode", "default", "acceptEdits", "auto", "dontAsk", "bypassPermissions", "plan"),
   signIn: ["grok", "login"],
   // Enter keeps a message for after the turn; a second one, on the emptied line, sends it at once
-  question, press, input, stop, suggestion, records, limits,
+  question, press, input, unsaid, commands, stop, suggestion, records, limits,
   // "<name> - grok", at work "⠋ - Responding - <name> - grok", and where it waits it says that action is required
   topic: (title) => /^(?:(?:- |.{0,6}action required).*? - )?(?:(.+) - )?grok$/i.exec(title)?.[1] ?? null,
 };

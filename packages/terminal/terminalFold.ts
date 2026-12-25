@@ -406,6 +406,8 @@ export interface TerminalFold {
   readonly active: boolean;
   sync(): void;
   cursorBottom(): number | null;
+  /** Where the cells `from` up to `to` of a row of the screen are drawn: a box for each line they were broken into. `reveal`: a table that shows others moves to them. */
+  boxesOf(row: number, from: number, to: number, reveal: boolean): DOMRect[];
   dispose(): void;
 }
 
@@ -638,18 +640,20 @@ export function createTerminalFold(term: GhosttyTerminal, host: HTMLElement, { f
     for (let walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT), text = walker.nextNode(); text && text !== node; text = walker.nextNode()) offset += (text as Text).data.length;
     return { row: index, offset: offset + at, text: row.textContent ?? "", node };
   };
-  const onText = (row: number, start: number, end: number, x: number, y: number): boolean => {
+  const rangeIn = (row: HTMLElement, start: number, end: number): Range | null => {
     const range = document.createRange();
     let at = 0;
     let started = false;
-    for (let walker = document.createTreeWalker(rows[row]!, NodeFilter.SHOW_TEXT), node = walker.nextNode(); node; node = walker.nextNode()) {
+    for (let walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT), node = walker.nextNode(); node; node = walker.nextNode()) {
       const text = node as Text;
       if (!started && start < at + text.data.length) { range.setStart(text, start - at); started = true; }
       if (started && end <= at + text.data.length) { range.setEnd(text, end - at); break; }
       at += text.data.length;
     }
-    return started && [...range.getClientRects()].some((rect) => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom);
+    return started ? range : null;
   };
+  const onText = (row: number, start: number, end: number, x: number, y: number): boolean =>
+    [...rangeIn(rows[row]!, start, end)?.getClientRects() ?? []].some((rect) => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom);
   const tap = (event: MouseEvent): void => {
     const selection = window.getSelection();
     if (selection && !selection.isCollapsed && selection.anchorNode && view.contains(selection.anchorNode)) return;
@@ -669,6 +673,24 @@ export function createTerminalFold(term: GhosttyTerminal, host: HTMLElement, { f
       if (web && onText(hit.row, hit.offset, hit.offset + 1, event.clientX, event.clientY) && onLink({ url: web.url }, event)) return;
     }
     onTap();
+  };
+  const boxesOf = (y: number, from: number, to: number, reveal: boolean): DOMRect[] => {
+    const buffer = reader(), scratch = buffer.getNullCell(), line = buffer.getLine(buffer.viewportY + y), row = rows[y];
+    if (!line || !row) return [];
+    const offsetOf = (column: number): number => {
+      let at = 0;
+      for (let x = 0; x < column; x++) {
+        const cell = line.getCell(x, scratch);
+        if (cell && cell.getWidth() > 0) at += drawnText(cell).length;
+      }
+      return at;
+    };
+    const range = rangeIn(row, offsetOf(from), offsetOf(to)), table = row.closest(".terminal-fold-table");
+    if (!range || !table) return [...range?.getClientRects() ?? []];
+    // a table shows only a part of its rows
+    const { left, right, width } = table.getBoundingClientRect(), [first] = range.getClientRects();
+    if (reveal && first && (first.left < left || first.right > right)) table.scrollLeft += first.left - left - width / 4;
+    return [...range.getClientRects()].map((box) => new DOMRect(Math.max(left, box.left), box.top, Math.min(right, box.right) - Math.max(left, box.left), box.height)).filter(({ width }) => width > 0);
   };
   // xterm's wheel handler is on the grid, which the view covers: the folded rows pan in the host while
   // they can, and past their edge the wheel goes on to xterm, which scrolls the mirror's history
@@ -707,6 +729,7 @@ export function createTerminalFold(term: GhosttyTerminal, host: HTMLElement, { f
     get active() { return active; },
     sync,
     cursorBottom,
+    boxesOf,
     dispose() {
       rendered.dispose();
       host.removeEventListener(GHOSTTY_DREW_EVENT, ghosttyDrew);

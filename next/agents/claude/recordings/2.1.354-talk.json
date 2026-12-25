@@ -11,7 +11,8 @@
    "id": "614.0",
    "type": "text",
    "at": 1798042744197,
-   "text": "Understood: hello 안녕"
+   "text": "Understood: hello 안녕",
+   "ends": true
   },
   {
    "id": "1855.0",
@@ -39,7 +40,8 @@
    "id": "5015.0",
    "type": "text",
    "at": 1798042746664,
-   "text": "Result was: \"done\""
+   "text": "Result was: \"done\"",
+   "ends": true
   },
   {
    "id": "6252.0",
@@ -81,7 +83,8 @@
    "id": "10784.0",
    "type": "text",
    "at": 1798042750365,
-   "text": "Result was: \"The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.\""
+   "text": "Result was: \"The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.\"",
+   "ends": true
   },
   {
    "id": "12242.0",
@@ -94,7 +97,8 @@
    "id": "12890.0",
    "type": "text",
    "at": 1798042751375,
-   "text": "Understood: queued words"
+   "text": "Understood: queued words",
+   "ends": true
   },
   {
    "id": "14131.0",
@@ -114,7 +118,8 @@
    "id": "15281.0",
    "type": "text",
    "at": 1798042766687,
-   "text": "Understood: queued words"
+   "text": "Understood: queued words",
+   "ends": true
   },
   {
    "id": "16522.0",
@@ -139,7 +144,8 @@
    "id": "21855.0",
    "type": "text",
    "at": 1798042778795,
-   "text": "Understood: the right turn"
+   "text": "Understood: the right turn",
+   "ends": true
   }
  ],
  "shown": [
@@ -164,10 +170,12 @@
  "before": null,
  "after": "23098",
  "runs": {
+  "plans": false,
   "model": {
    "id": "claude-opus-5-6",
    "name": "Opus 5.6"
   },
-  "effort": "medium"
+  "effort": "medium",
+  "context": null
  }
 }

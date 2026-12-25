@@ -1,0 +1,187 @@
+import { expect, it } from "bun:test";
+import type { Entry } from "../../protocol/v1.ts";
+import type { Sent } from "../outbox.ts";
+import type { ChatView } from "./reader.ts";
+import { begunAt, found, isAbove, isMissing, MANY, rowsOf, shown, spent } from "./rows.ts";
+
+const entry = (id: string, at: number, more: object): Entry => ({ id, at, files: [], name: "Bash", summary: "", ok: true, detail: true, text: id, ...more }) as unknown as Entry;
+
+it("counts a turn that another session began from there, and not one that a task spoke into", () => {
+  const all = [
+    entry("go", 1, { type: "user" }), entry("t1", 1_000, { type: "tool" }), entry("handed over", 4_000, { type: "text", update: true }), entry("task", 5_000, { type: "note", of: "task" }), entry("t2", 9_000, { type: "tool" }), entry("done", 11_000, { type: "text" }), entry("changed", 11_000, { type: "files" }),
+    entry("session", 3_600_000, { type: "note", of: "session" }), entry("t3", 3_601_000, { type: "tool" }), entry("read", 3_605_000, { type: "text" }),
+  ], rows = rowsOf(all, [], { resting: true, thinking: false });
+  expect(rows.flatMap((row) => row.kind === "work" ? [row.took] : [])).toEqual([null, 10_999, 5_000]);
+  expect(rows.flatMap((row) => row.kind === "entry" && row.begins ? [row.id] : [])).toEqual(["session"]);
+  expect([begunAt(all, true), begunAt(all.slice(0, 5), true), begunAt(all.slice(1, 5), false), begunAt(all.slice(3), false)]).toEqual([{ at: 3_600_000 }, { at: 1 }, null, { at: 3_600_000 }]);
+});
+
+it("begins a turn where an agent goes on after its answer, whatever woke it", () => {
+  const all = [
+    entry("go", 1, { type: "user" }), entry("t1", 1_000, { type: "tool" }), entry("I wait for it.", 4_000, { type: "text", ends: true }), entry("changed", 4_000, { type: "files" }), entry("recap", 300_000, { type: "note" }),
+    entry("t2", 3_600_000, { type: "tool" }), entry("half", 3_610_000, { type: "text" }), entry("t3", 3_620_000, { type: "tool" }), entry("It passed.", 3_660_000, { type: "text", ends: true }),
+    entry("One more.", 7_200_000, { type: "text", ends: true }),
+  ], rows = rowsOf(all, [], { resting: true, thinking: false });
+  expect(rows.flatMap((row): unknown[] => row.kind === "work" ? [row.took] : row.kind === "foot" ? [row.text] : [])).toEqual([3_999, "I wait for it.", null, 60_000, "half\n\nIt passed.", "One more."]);
+  expect([begunAt(all.slice(0, 8), true), begunAt(all.slice(3, 8), false), begunAt(all, true)]).toEqual([{ at: 3_600_000 }, null, { at: 7_200_000 }]);
+  // by its status it set to work a little before the first that is seen of it. One that is older tells nothing
+  expect([begunAt(all.slice(0, 8), true, 3_590_000), begunAt(all.slice(0, 8), true, 2_000)]).toEqual([{ at: 3_590_000 }, { at: 3_600_000 }]);
+});
+
+it("takes several words that were said to an agent at work for one turn, and what a command answered for its end", () => {
+  const all = [entry("go", 1_000, { type: "user" }), entry("t1", 2_000, { type: "tool" }), entry("and this", 3_000, { type: "user" }), entry("and that", 4_000, { type: "user" }), entry("t2", 5_000, { type: "tool" })];
+  expect(begunAt(all, true)).toEqual({ at: 1_000 });
+  expect(begunAt([entry("/model", 1_000, { type: "note", of: "output" }), entry("task", 9_000, { type: "note", of: "task" }), entry("t1", 9_500, { type: "tool" })], false)).toEqual({ at: 9_000 });
+});
+
+it("counts a turn from its beginning, also over what somebody said while the agent worked, and an answer has the time it came", () => {
+  const rows = rowsOf([
+    entry("go", 1, { type: "user" }), entry("t1", 1_000, { type: "tool" }), entry("also", 60_000, { type: "user" }), entry("t2", 61_000, { type: "tool" }), entry("half", 70_000, { type: "text", update: true }), entry("and", 71_000, { type: "user" }), entry("t3", 90_000, { type: "tool" }), entry("done", 100_000, { type: "text" }),
+    entry("next", 200_000, { type: "user" }), entry("t4", 201_000, { type: "tool" }), entry("first", 202_000, { type: "text" }), entry("last", 210_000, { type: "text" }), entry("changed", 211_000, { type: "files" }),
+  ], [], { resting: true, thinking: false });
+  expect(rows.flatMap((row) => row.kind === "work" ? [row.took] : [])).toEqual([null, null, 99_999, 10_000]);
+  expect(rows.flatMap((row) => row.kind === "foot" ? [[row.text, row.at]] : [])).toEqual([["done", 100_000], ["first\n\nlast", 210_000]]);
+  // closed in the middle of its work, and taken up on the next day
+  const cut = (more: object, at: number): unknown[] => rowsOf([entry("go", 1, { type: "user" }), entry("t1", 1_000, { type: "tool", ...more }), entry("on", at, { type: "user" }), entry("t2", at + 1_000, { type: "tool" }), entry("done", at + 9_000, { type: "text" })], [], { resting: true, thinking: false }).flatMap((row) => row.kind === "work" ? [row.took] : []);
+  expect([cut({}, 86_400_000), cut({ ok: null }, 60_000), cut({}, 60_000)]).toEqual([[999, 9_000], [999, 9_000], [null, 68_999]]);
+  // with its beginning further up nobody says how long it took
+  const later = rowsOf([entry("t1", 1_000, { type: "tool" }), entry("also", 60_000, { type: "user" }), entry("t2", 61_000, { type: "tool" }), entry("done", 100_000, { type: "text" })], [], { resting: true, thinking: false, begun: false });
+  expect(later.flatMap((row): unknown[] => row.kind === "work" ? [row.took] : row.kind === "foot" ? [row.text] : [])).toEqual([null, null, "done"]);
+});
+
+it("ends a turn with the last thing the agent did, and takes what was said to it before it did anything for one turn", () => {
+  const turns = (...entries: Entry[]) => {
+    const rows = rowsOf(entries, [], { resting: true, thinking: false });
+    return { took: rows.flatMap((row) => row.kind === "work" ? [row.took] : []), during: rows.flatMap((row) => row.kind === "entry" && row.during ? [row.id] : []), ids: rows.map(({ id }) => id) };
+  };
+  const go = entry("go", 1, { type: "user" }), work = (id: string, at: number, more: object = {}): Entry => entry(id, at, { type: "tool", ...more }), done = (id: string, at: number): Entry => entry(id, at, { type: "text" });
+  // Claude Code sums up what was done while nobody looked, minutes after the answer. Others shorten a conversation at rest
+  for (const of of [undefined, "summary"]) expect(turns(go, work("t1", 1_000), done("read", 300_001), entry("recap", 600_000, { type: "note", of }), entry("next", 720_000, { type: "user" }), work("t2", 730_000), done("mended", 900_000)))
+    .toEqual({ took: [300_000, 180_000], during: [], ids: ["go", "t1", "read", "foot:t1", "recap", "next", "t2", "mended", "foot:t2"] });
+  // two that waited came to it together, and with a command of the person's own what that printed
+  expect(turns(go, work("t1", 1_000), entry("also", 240_000, { type: "user" }), entry("and", 240_001, { type: "user" }), entry("! ls", 240_002, { type: "user" }), entry("a b", 240_003, { type: "note", of: "output" }), entry("report", 240_004, { type: "note", of: "task" }), work("t2", 250_000), done("done", 600_001)))
+    .toMatchObject({ took: [null, 600_000], during: ["also", "and", "! ls", "a b"] });
+  // its program was closed in the middle of a step, after it had changed a file
+  expect(turns(go, work("t1", 1_000), entry("changed", 1_000, { type: "files" }), work("t2", 20_001, { ok: null }), entry("on", 320_000, { type: "user" }), work("t3", 321_000), done("done", 380_000))).toMatchObject({ took: [null, 20_000, 60_000], during: [] });
+});
+
+it("does not sum up a turn whose beginning is not here", () => {
+  const sums = (begun: boolean): (string | number | null)[] => rowsOf([entry("t1", 1_000, { type: "tool" }), entry("half", 5_000, { type: "text" }), entry("next", 9_000, { type: "user" }), entry("whole", 11_000, { type: "text" })], [], { resting: true, thinking: false, begun }).flatMap((row): (string | number | null)[] => row.kind === "foot" ? [row.text] : row.kind === "work" ? [row.took] : []);
+  expect(sums(false)).toEqual([null, "whole"]);
+  expect(sums(true)).toEqual([4_000, "half", "whole"]);
+});
+
+const viewOf = (entries: Entry[], more: Partial<ChatView> = {}): ChatView => ({ from: "record", conversation: "a", entries, before: null, after: null, ...more }) as ChatView;
+
+it("shows what was sent until the record has it, and not where another conversation has it", () => {
+  const sent = (request: string, conversation: string, after: string, state = "delivered"): Sent => ({ request, state, settled: Date.now(), what: { kind: "message", text: "Go on", files: [], conversation, after } }) as unknown as Sent;
+  const all = [sent("old", "a", "a9"), sent("new", "b", "b1")], here = [entry("b1", 1, { type: "text" })];
+  const left = (sent: Sent[], entries: Entry[]): string[] => shown(sent, viewOf(entries, { conversation: "b" }), false).map(({ request }) => request);
+  expect(left(all, here)).toEqual(["new"]);
+  expect(left(all, [...here, entry("b2", 2, { type: "user", text: "Go on" })])).toEqual([]);
+  // twice the same words are two messages, and one that was refused is told wherever it is
+  expect(left([...all, sent("again", "b", "b1")], [...here, entry("b2", 2, { type: "user", text: "Go on" })])).toEqual(["again"]);
+  expect(left([sent("no", "a", "a9", "refused")], here)).toEqual(["no"]);
+});
+
+it("shows no word of a conversation that /clear has emptied, and one that nobody has answered yet stays", () => {
+  const said = (request: string, text: string, after: string | null): Sent => ({ request, address: "", pane: "p", made: 1, settled: 1, state: "delivered", what: { kind: "message", text, files: [], conversation: after, after } }) as Sent;
+  const first = said("1", "count the bolts", null), clear = said("2", "/clear", "answer"), next = said("3", "count the nuts", null);
+  const left = (...sent: Sent[]): string[] => shown(sent, viewOf([], { conversation: null }), true, 2).map(({ request }) => request);
+  expect(left(first)).toEqual(["1"]);
+  expect(left(first, clear)).toEqual([]);
+  expect(left(first, clear, next)).toEqual(["3"]);
+  // the empty one has another name by now, and the agent is at work
+  expect(shown([first, clear, { ...next, what: { ...next.what, conversation: "b" } } as Sent], viewOf([], { conversation: "c" }), false, 2).map(({ request }) => request)).toEqual(["1", "3"]);
+  // said while the agent was still starting, and its screen stood there
+  expect(left(said("4", "count the bolts", "terminal"))).toEqual(["4"]);
+});
+
+const sent = (request: string, text: string, after: string | null, more: Partial<Sent> = {}, conversation: string | null = "a"): Sent => ({ request, address: "", pane: "p", made: 100, settled: 100, state: "delivered", what: { kind: "message", text, files: [], conversation, after }, ...more });
+const said = (id: string, text: string, at = 90): Entry => entry(id, at, { type: "user", text }), one = entry("one", 90, { type: "text" });
+/** Which of them the chat still shows, while the agent works. */
+const left = (items: Sent[], entries: Entry[], more: Partial<ChatView> = {}, now = 101): string[] => shown(items, viewOf(entries, more), false, now).map(({ request }) => request);
+
+it("says at the last of the messages on their way how many they are, and so of those that wait for the agent", () => {
+  // what an agent carries out at once does not wait
+  const all = [sent("0", "/status", "one"), sent("1", "Fix it", "one"), sent("2", "And this", "one", { settled: 200 }), sent("3", "/config", "one", { opened: true }), sent("4", "And that", "one", { state: "refused" })];
+  const told = (waits: number | null, items = all): object[] => rowsOf([one], items, { thinking: false, resting: false, waits }).flatMap((row) => row.kind === "sent" && row.waits ? [{ [row.id]: row.waits }] : []);
+  expect(told(0)).toEqual([{ 2: { n: 2, since: 100 } }]);
+  // the first is what it is at
+  expect(told(1)).toEqual([{ 2: { n: 1, since: 200 } }]);
+  expect(told(1, all.slice(0, 2))).toEqual([]);
+  expect(told(null)).toEqual([]);
+  const going = [sent("5", "One", "one", { state: "sending", made: 300 }), sent("6", "Two", "one", { state: "sending", made: 400 })];
+  expect(told(0, [...all, ...going])).toEqual([{ 2: { n: 2, since: 100 } }, { 6: { n: 2, since: 300 } }]);
+});
+
+it("keeps a message in sight until the record has it, and never brings one back from before what is here", () => {
+  // it works on, and may come to it yet
+  expect(left([sent("1", "Fix it", "one")], [one])).toEqual(["1"]);
+  expect(left([sent("1", "Fix it", "one")], [one, said("two", "Fix it")])).toEqual([]);
+  // the record had it, and it was taken back there or is no longer in sight
+  expect(left([sent("1", "Fix it", "one", { entry: "a two" })], [one])).toEqual([]);
+  // where it was written stands further up: what is there tells more, unless all of it is older
+  const above = sent("1", "Fix it", "zero"), more = { before: "9" };
+  expect([left([above], [one], more), isAbove(above, viewOf([one], more)), isAbove(above, viewOf([one])), isAbove({ ...above, made: 3_600_000 }, viewOf([one], more))]).toEqual([[], true, false, false]);
+  expect(left([{ ...above, state: "unclear" }], [one, said("two", "Fix it")], more)).toEqual(["1"]);
+  // the first of all goes by its time
+  expect(left([sent("1", "Fix it", null, { made: 80 }), sent("2", "Fix it", null), sent("3", "Fix it", "terminal")], [one])).toEqual(["2", "3"]);
+  // a program whose record is not found shows itself what was said to it
+  const screen = [entry("terminal", 0, { type: "text", at: null })];
+  expect([101, 30_000].map((now) => left([sent("1", "Fix it", "zero"), sent("2", "And this", "zero", { state: "unclear" })], screen, { from: "screen", conversation: null }, now))).toEqual([["1", "2"], ["2"]]);
+});
+
+it("takes no entry for two messages, and none for one that was written elsewhere", () => {
+  const twice = [one, said("two", "Go on")];
+  expect([...found([sent("1", "Go on", "one"), sent("2", "Go on", "one")], viewOf(twice))]).toEqual([["1", "a two"]]);
+  // one from further up, one that may not have arrived and one of another conversation leave it to the one that was said here
+  for (const other of [sent("1", "Go on", "zero"), sent("1", "Go on", "one", { state: "unclear" }), sent("1", "Go on", "one", {}, "b")]) {
+    for (const state of ["delivered", "sending"] as const) expect([...found([other, sent("2", "Go on", "one", { state })], viewOf(twice, { before: "9" }))]).toEqual([["2", "a two"]]);
+  }
+  // written before the chat was there: not what was said long before, and the later of two has the later entry
+  expect([...found([sent("1", "Go on", null, { made: 3_600_000, state: "unclear" })], viewOf(twice))]).toEqual([]);
+  expect([...found([sent("1", "Go on", null, { made: 80 }), sent("2", "Go on", null)], viewOf(twice))]).toEqual([["2", "a two"]]);
+  // two conversations begin alike: `two` was another message there
+  expect(left([sent("1", "Fix A", "one", { entry: "b two" }, "b"), sent("2", "Fix B", "one")], [one, said("two", "Fix B")])).toEqual([]);
+});
+
+it("is done with a command that no record has once the agent rests, or comes to what was sent after it", () => {
+  const command = sent("1", "/compact", "one"), next = sent("2", "Go on", "one"), done = (items: Sent[], resting: boolean, now: number, entries = [one]): string[] => [...spent(items, viewOf(entries), resting, now)];
+  expect([done([command], false, 60_000), done([command], true, 101), done([command], true, 60_000)]).toEqual([[], [], ["1"]]);
+  expect([done([command, next], false, 101), done([command, next], false, 101, [one, said("two", "Go on")])]).toEqual([[], ["1"]]);
+  // of words it is not known yet that they are lost
+  expect(done([sent("1", "And this", "one"), next], false, 101, [one, said("two", "Go on")])).toEqual([]);
+  // Claude writes "! ls" for it
+  expect([...found([sent("1", "!ls", "one")], viewOf([one, said("two", "! ls")]))]).toEqual([["1", "a two"]]);
+});
+
+it("calls a message missing only where the record goes on without it, and keeps it until that is told", () => {
+  const gone = sent("1", "Fix it", "one"), next = sent("2", "And this", "one", { entry: "a two" }), three = entry("three", 95, { type: "text" });
+  const missing = (item: Sent, entries: Entry[], more: Partial<ChatView> = {}): boolean => isMissing(item, viewOf(entries, more), [item, next], found([item, next], viewOf(entries, more)));
+  const file = (item: Sent): Sent => ({ ...item, what: { ...item.what, files: [{ name: "a.png", file: new Blob() }] } }) as Sent;
+  expect([missing(gone, [one]), missing(gone, [one, said("two", "And this"), three]), missing(sent("3", "/etc/hosts is empty", "one"), [one]), missing(sent("3", "네", "one"), [one])]).toEqual([true, true, true, true]);
+  // it is there, or may be: in other words, joined to another, further up, in another conversation, or where no record is found
+  expect(missing(gone, [one, said("two", "Fix it")])).toBe(false);
+  expect(missing(gone, [one, said("four", "Fix it, as they write it")])).toBe(false);
+  expect(missing(gone, [one, said("two", "And this /shop/a.png Fix it")])).toBe(false);
+  expect([missing(gone, [three]), missing(sent("3", "Fix it", null), [one], { before: "9" }), missing(gone, [one], { conversation: "b" }), missing(gone, [one], { from: "screen" })]).toEqual([false, false, false, false]);
+  // the first one of all: a conversation without a word may be the next one
+  expect([missing(sent("3", "Fix it", null, {}, null), [], { conversation: null }), missing(sent("3", "Fix it", null), [])]).toEqual([false, false]);
+  // what the other one has in it is that one's
+  expect([missing(sent("3", "And", "one"), [one, said("two", "And this")]), missing(file(sent("3", "", "one")), [one, said("two", "And this")])]).toEqual([true, true]);
+  // of two alike only the first one came; and one that was told missing may come after all
+  expect(missing(sent("3", "And this", "one"), [one, said("two", "And this")])).toBe(true);
+  expect([...found([{ ...gone, state: "missing" }], viewOf([one, said("five", "Fix it")]))]).toEqual([["1", "a five"]]);
+  // it was there, and somebody took it back
+  expect(missing({ ...gone, entry: "a two" }, [one])).toBe(false);
+  // what leaves nothing there
+  for (const text of ["/compact", "/skill:x now", "!ls", "$ 1 + 1", "$$ 2", "<skill name", ".", "c "]) expect([text, missing(sent("3", text, "one"), [one])]).toEqual([text, false]);
+  const later = 60_000, done = (item: Sent, entries = [one]): number => spent([item], viewOf(entries), true, later).size;
+  expect([done(gone), done(sent("3", "/compact", "one")), done(sent("3", "Fix it", "zero"))]).toEqual([0, 1, 1]);
+  // older entries tell, but not for a command, and only so many
+  const above = (text: string, entries = [one]): number => spent([sent("3", text, "zero")], viewOf(entries, { before: "9" }), true, later).size;
+  expect([above("Fix it"), above("/compact"), above("Fix it", Array.from({ length: MANY }, (_, i) => entry(`e${i}`, 90, { type: "text" })))]).toEqual([0, 1, 1]);
+  expect(isAbove({ ...gone, state: "missing" }, viewOf([three], { before: "9" }))).toBe(true);
+  expect(shown([gone, { ...gone, request: "3", state: "missing" }], viewOf([one]), true, later).map(({ request }) => request)).toEqual(["1", "3"]);
+});

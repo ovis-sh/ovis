@@ -153,7 +153,7 @@ there("where nobody turned it on or off for all devices, tells a device that sho
   const said: string[] = [], log = spyOn(console, "warn").mockImplementation((text: string) => { said.push(text); });
   const none = (): never => { throw new Error("only the list is read"); };
   const runtime: Runtime = { kind: "herdr", read: async () => ({ version: "1", workspaces: [], tabs: [], panes: [], marks: new Map() }), state: none, screen: none, history: none, type: none, running: none, open: none, change: none, watched: none, seen: none };
-  const next = createNext(runtime, state, { usage: () => on, hidden: () => new Set(["claude:two", "claude:three", "codex:me__shop"]), order: () => [], kept: [], access: () => null, muted: () => false, others: () => [] });
+  const next = createNext(runtime, state, { usage: () => on, hidden: () => new Set(["claude:two", "claude:three", "codex:me__shop"]), order: () => [], kept: [], run: () => undefined, access: () => null, finish: () => undefined, typed: () => {}, seen: () => {}, mute: () => {}, muted: () => false, server: () => undefined, others: () => [], ask: async () => new Response(null, { status: 404 }) });
   /** The accounts that are told within `ms`. */
   const told = async (path: string, ms: number): Promise<string[]> => {
     const reader = (await next.fetch(new Request(`http://pc${path}`)))!.body!.getReader(), over = Bun.sleep(ms).then(() => null);
@@ -273,6 +273,19 @@ there("leaves a maker alone also after an account was hidden, and gives nobody t
   later = 12 * 60_000;
   expect(await read(limits)).toEqual(["claude|one@example.com|, down"]);
   expect(asked.at(-1)).toStartWith("key-new ");
+});
+
+there("asks nobody to sign in again where Claude's maker refuses the numbers of a sign-in that holds, as a company's", async () => {
+  for (const name of [".codex", "ovis/cliproxy.json"]) rmSync(join(home, name), { recursive: true, force: true });
+  await claude(".claude", "one", "one@example.com", "key-one");
+  const codex = token({ exp: real() / 1000 + 3600, "https://api.openai.com/auth": { chatgpt_account_user_id: "me__shop" }, "https://api.openai.com/profile": { email: "me@example.com" } });
+  await write(".codex/auth.json", { tokens: { access_token: codex, account_id: "shop" } });
+  let said = "Your organization does not allow this";
+  maker.mockImplementation((async () => Response.json({ error: { message: said } }, { status: 403 })) as unknown as typeof fetch);
+  const now = async (): Promise<unknown> => { const limits = new Limits(state, () => new Set()); return [await read(limits), limits.now().flatMap(({ agent, renew }) => renew ? [agent] : [])]; };
+  expect(await now()).toEqual([["claude|one@example.com|, failed", "codex|me@example.com|shop, signed_out"], ["codex"]]);
+  said = "OAuth token has been revoked. Please obtain a new token or refresh your existing token.";
+  expect(await now()).toEqual([["claude|one@example.com|, signed_out", "codex|me@example.com|shop, signed_out"], ["claude", "codex"]]);
 });
 
 there("uses no key that was hidden while it was read, and the one that Codex has now", async () => {

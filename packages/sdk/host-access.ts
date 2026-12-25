@@ -217,8 +217,9 @@ export function createAccessRequests(http: HostHttp) {
     return (await getJson<PushKey>("/api/push")).public_key;
   }
 
-  async function registerPushSubscription(subscription: PushRegistration, alerts?: AlertPrefs): Promise<void> {
-    await sendJson("/api/push/subscribe", "POST", alerts === undefined ? { subscription } : { subscription, alerts });
+  /** `stays`: the new Ovis on the same PC goes on telling this device, where it did. */
+  async function registerPushSubscription(subscription: PushRegistration, alerts?: AlertPrefs, stays = false): Promise<void> {
+    await sendJson("/api/push/subscribe", "POST", { subscription, ...(alerts === undefined ? {} : { alerts }), ...(stays ? { stays } : {}) });
   }
 
   async function unregisterPushSubscription(endpoint: string): Promise<void> {

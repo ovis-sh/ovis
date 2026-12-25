@@ -1,7 +1,7 @@
 import { createConnection, type Socket } from "node:net";
 
 /** The kinds of frame on herdr-core's connections (its schema/README.md): `[channel u32][kind u8][length u32][payload]`. */
-export const DATA = 0, CREDIT = 1, CLOSE = 2, RESIZE = 3, FOCUS = 4;
+export const DATA = 0, CREDIT = 1, CLOSE = 2, RESIZE = 3, FOCUS = 4, FACTS = 5;
 const HEAD = 9;
 
 /** One terminal looked at, or typed into, through a connection. */

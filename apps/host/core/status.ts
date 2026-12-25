@@ -69,11 +69,10 @@ import { SessionPlans } from "../panes/session-plan.ts";
 import { readStatuslineContext } from "../agents/claude/statusline.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
 import type { Telemetry } from "../services/telemetry.ts";
-import type { VisitPane } from "../services/telemetry-records.ts";
+import type { TelemetryVisit, VisitPane } from "../services/telemetry-records.ts";
 import type { UsageLoginService } from "../services/usage/usage-login.ts";
 import type { UsageService } from "../services/usage/usage.ts";
 import { broadcastMessage, type Client } from "./connections.ts";
-import type { TelemetryIngress, TelemetrySurface } from "../../../packages/protocol/telemetry.ts";
 import { readRawSnapshot, type RawSnapshotHub } from "./status-raw-snapshot.ts";
 import { statusCollectorArgs } from "./status-collector.ts";
 import { plain } from "../agents/claude/claude-subagent-files.ts";
@@ -148,6 +147,8 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   asking?: (terminal: string) => boolean;
 }) {
   const { lifetime, currentHerdrLifetime } = sessions;
+  /** Until when a page of the new client counts as in use: it has no socket here, and says so again and again (`/v1/here`). */
+  let usedUntil = -Infinity;
   const canDeliver = (id: string | null | undefined): boolean => id === null || (id === undefined ? !devices.gated : devices.has(id));
   const mutes = lifetime.register(keepPaneMutes(options.stateDir ?? defaultStateDir(), preferences,
     () => lifetime.known === null ? undefined : { place: coreIdentity()?.socket ?? herdrSocketPath(), life: herdrLifetime(lifetime.known) }), kept => kept.resetLocal());
@@ -161,7 +162,8 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     // a device paired to watch gets the alert, never its answer buttons
     canAnswer: (id) => id === null || (id === undefined ? !devices.gated : devices.canDrive(id)),
     lookupPrompt: (paneId, signal) => currentPrompt(paneId, { codexHome: options.codexHome, openCodeStateDir: options.openCodeStateDir, openCodeState: options.openCodeState, signal }),
-    inUse: () => present.size > 0,
+    inUse: () => present.size > 0 || Date.now() < usedUntil,
+    endsShown: () => present.size > 0,
     muted: (machineId, paneId) => paneAlertsMuted(preferences.get().muted_panes, machineId, paneId),
     // another PC says it with its rows, as it says it to the pages
     finishAlert: (machineId, paneId): string | undefined => machineId === LOCAL_MACHINE ? workers?.alertOf(paneId)
@@ -526,7 +528,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     display: raw => stopped ? raw : views.display(raw),
   });
   let visitReadAt = -Infinity;
-  function countVisit(snapshot?: ReturnType<typeof clientSnapshot>, visit: { surface?: TelemetrySurface | undefined; ingress?: TelemetryIngress | undefined } = {}): void {
+  function countVisit(snapshot?: ReturnType<typeof clientSnapshot>, visit: TelemetryVisit = {}): void {
     const telemetry = options.telemetry;
     if (!telemetry?.counting()) return;
     let agents: Promise<VisitPane[]> | VisitPane[] = [];
@@ -1140,7 +1142,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     if (local && shown && present.size > 0) workers?.seen(finish.pane);
     push.finishRead(finish.pane, { shown, marked: local && capabilities().seen === "label" }, finish.pc);
   }
-  return { push, finishRead, atWork, finishAlertChanged, askChanged,
+  return { push, finishRead, inUse: (): boolean => present.size > 0, usedTill: (time: number): void => { usedUntil = time; }, lostAt: (): number => holderLostAt, atWork, finishAlertChanged, askChanged,
     get omo() { return omo; },
     get letta() { return letta; },
     get claudeAgents() { return claudeAgents; },

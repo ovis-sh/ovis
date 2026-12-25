@@ -78,6 +78,22 @@ describe("agents a runtime restart stopped", () => {
     ] });
   });
 
+  it("tells the new client's list the same without a look, once its runtime had time to resume, and no pane that was answered", async () => {
+    const { ports, state } = runtime(), service = new StoppedSessions(ports), offered = () => service.offers().sessions.map(({ pane_id }) => pane_id);
+    state.panes = [pane("p1", "claude"), pane("p2", "cline")];
+    await service.sweep();
+    Object.assign(state, { lifetime: "life-2", panes: [pane("p1", null), pane("p2", null)] });
+    await service.sweep();
+    expect(offered()).toEqual([]);
+    state.now += STOPPED_SETTLE_MS;
+    expect(offered()).toEqual(["p1", "p2"]);
+    expect(service.offers()).toEqual(await service.list());
+    await service.restore("life-2", ["p1"]);
+    expect(offered()).toEqual(["p2"]);
+    await service.dismiss("life-2", ["p2"]);
+    expect(offered()).toEqual([]);
+  });
+
   it("starts every agent fresh in its own pane, a Claude too: never on a conversation it may have left", async () => {
     const { state, service } = await restarted();
     expect(await service().restore("life-2", ["p1", "p2"])).toEqual({ results: [{ pane_id: "p1", outcome: "started" }, { pane_id: "p2", outcome: "started" }] });

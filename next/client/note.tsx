@@ -4,13 +4,16 @@ import { flushSync } from "react-dom";
 import { plain } from "../protocol/plain.ts";
 import { askedIn, saidOf, useRead } from "./card.tsx";
 import { Drawing } from "./chat/drawing.tsx";
+import { Held } from "./held.tsx";
 import { answerTo, type Item, type News } from "./news.ts";
 import { isOpen, isTrouble, type Outbox, type Sent } from "./outbox.ts";
 import { Mark, TOOL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
-import { pcOf, workspacesOf } from "./pcs.ts";
-import { HOME } from "./way.ts";
-import { t } from "./words.ts";
+import { workspacesOf } from "./pcs.ts";
+import { say } from "./spoken.tsx";
+import { shows, used, wasShown } from "./used.ts";
+import { HOME, isOwn } from "./way.ts";
+import { t } from "./card-words.ts";
 
 /** So long the line of something that needs no answer stays, once there is room for it. */
 const HOLD_MS = 3_600;
@@ -24,10 +27,16 @@ export function Note({ pcs, news, outbox }: { pcs: readonly PcView[]; news: News
   const items = useSyncExternalStore(news.subscribe, news.items), item = items[0], all = useSyncExternalStore(outbox.subscribe, outbox.items);
   const place = useRef<HTMLDivElement>(null);
   return (
-    <div ref={place} role="status" className="absolute inset-x-3 top-[calc(4rem+env(safe-area-inset-top,0px))] z-1 mx-auto max-w-85 wide:top-13.5 wide:max-w-99">
-      {item && <One key={item.key} {...{ item, news, outbox, place }} sent={item.question && answerTo(all, item.address, item.question)} pc={pcs.find(({ address }) => address === item.address)} many={pcs.length > 1} others={items.length - 1} />}
+    <div ref={place} className="absolute inset-x-3 top-[calc(4rem+var(--top))] z-1 mx-auto max-w-85 wide:top-[calc(3.375rem+var(--top))] wide:max-w-99">
+      {item && <Held key={item.key} instead={() => <Gone news={news} item={item} />}><One {...{ item, news, outbox, place }} sent={item.question && answerTo(all, item.address, item.question)} pc={pcs.find(({ address }) => address === item.address)} many={pcs.length > 1} others={items.length - 1} /></Held>}
     </div>
   );
+}
+
+/** One that cannot be drawn holds up no other. */
+function Gone({ news, item: { key } }: { news: News; item: Item }) {
+  useEffect(() => news.drop(key), [news, key]);
+  return null;
 }
 
 function One({ item: { key, address, pane, question }, sent, news, outbox, place, pc, many, others }: {
@@ -42,14 +51,17 @@ function One({ item: { key, address, pane, question }, sent, news, outbox, place
     const timer = setTimeout(() => news.drop(key), HOLD_MS);
     return () => clearTimeout(timer);
   }, [news, key, question === undefined, form === null]);
+  useEffect(() => { if (said) say(said); }, [said]);
+  // also where it goes before somebody looks what stands here
+  useEffect(() => { if (isOwn(address) && form !== null) wasShown("in_app_alert"); }, [address, form === null]);
   const from = useRef(0), swiped = useRef(false);
 
   if (form === null) return null;
   const answers = question && whole && !pc?.watch && sent?.state !== "gone" ? plain(question) : null;
   const out = sent && !trouble && sent.what.kind === "answer" ? sent.what.options[0] : undefined;
-  const give = (id: string): void => { if (question && out === undefined) outbox.send(address, pane.id, { kind: "answer", question, options: [id], text: null }); };
+  const give = (id: string): void => { if (question && out === undefined) void outbox.send(address, pane.id, { kind: "answer", question, options: [id], text: null }); };
   const href = `${HOME}${address}/pane/${encodeURIComponent(pane.id)}`;
-  const where = pc && [workspacesOf(pc).find(({ panes }) => panes.includes(pane.id))?.name, many && pcOf(pc)?.name].filter(Boolean).join(" · ");
+  const where = pc && [workspacesOf(pc).find(({ panes }) => panes.includes(pane.id))?.name, many && pc.name].filter(Boolean).join(" · ");
   const [Sign, tone, what] = question ? [CircleHelp, "text-blocked", t.needsYou] as const : pane.failed ? [TriangleAlert, "text-blocked", t.stopped] as const : [Check, "text-done", t.done] as const;
   const button = "flex min-h-8.5 flex-1 items-center justify-center gap-1.5 rounded-md px-3 text-sm font-semibold aria-disabled:opacity-50 touch:min-h-11";
   const answer = (id: string, label: string, look: string): ReactNode =>
@@ -57,11 +69,11 @@ function One({ item: { key, address, pane, question }, sent, news, outbox, place
   return (
     // a press takes the focus from nobody: who types goes on, and a word that is being composed stays whole
     <section ref={box} aria-label={t.news} className={`note touch-none bg-bg text-text rounded-2xl ${form === "all" ? "p-3" : "px-3 py-1"}`} onMouseDown={(event) => event.preventDefault()}
-      {...begins} onPointerDownCapture={(event) => { from.current = event.clientY; swiped.current = false; begins.onPointerDownCapture(event); }}
+      {...isOwn(address) && shows("in_app_alert")} {...begins} onPointerDownCapture={(event) => { from.current = event.clientY; swiped.current = false; begins.onPointerDownCapture(event); }}
       onPointerMove={(event) => { if (event.buttons > 0 && event.clientY - from.current < -SWIPE_PX) swiped.current = true; }}
       onPointerUp={() => { if (swiped.current && isMeant()) news.drop(key); }}
       // a key's click has no `detail`, and no swipe before it
-      onClickCapture={(event) => { if (!isMeant() || (swiped.current && event.detail > 0)) { event.preventDefault(); event.stopPropagation(); } }}>
+      onClickCapture={(event) => { if (!isMeant() || (swiped.current && event.detail > 0)) { event.preventDefault(); event.stopPropagation(); } else if (isOwn(address) && (event.target as Element).closest("a")) used("in_app_alert"); }}>
       <header className="flex items-center gap-2.5">
         <a href={href} draggable={false} className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 pl-1">
           <Mark agent={pane.agent} size={22} />
@@ -73,7 +85,7 @@ function One({ item: { key, address, pane, question }, sent, news, outbox, place
       </header>
       {question && form === "all" && <>
         <div className={`mt-1 max-h-44 overflow-hidden ${whole ? "" : "[mask-image:linear-gradient(#000_70%,transparent)]"}`}><div ref={words} className="flex flex-col gap-2 px-1 pb-1">
-          <p className="text-sm whitespace-pre-wrap">{question.text || (pc?.watch ? t.unreadable : t.answerInTerminal)}</p>
+          <p className="text-sm whitespace-pre-wrap">{question.text || (pc?.watch || question.screen ? t.unreadable : t.answerInTerminal)}</p>
           {question.about && <pre className="rounded-md bg-raised px-2.5 py-2 text-xs/normal break-words whitespace-pre-wrap text-strong"><Drawing text={question.about} /></pre>}
         </div></div>
         <div className="mt-2 flex gap-2">

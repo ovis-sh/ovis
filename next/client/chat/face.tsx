@@ -1,46 +1,95 @@
-import { useCallback, useMemo, useSyncExternalStore } from "react";
-import { addressOf, linkToFile } from "../box/files.ts";
-import { isLocalPage } from "../box/pages.ts";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { Broken } from "../broken.tsx";
 import { Card } from "../card.tsx";
-import { Composer } from "../composer.tsx";
+import { type Back, Composer } from "../composer.tsx";
+import type { Draft } from "../drafts.ts";
+import { go, led, overlays } from "../go.ts";
+import { Held } from "../held.tsx";
 import { useModel } from "../model.tsx";
 import { answerTo } from "../news.ts";
-import type { Sent } from "../outbox.ts";
+import { isOpen, isTrouble, openedIn, type Sent } from "../outbox.ts";
+import { later } from "../later.ts";
 import { linkTo, questionIn } from "../pcs.ts";
 import type { FaceProps } from "../screens/pane.tsx";
-import { t } from "../words.ts";
-import { ChatBox } from "./chat.tsx";
-import type { Acts } from "./entries.tsx";
-import { BoxAddress } from "./markdown.tsx";
+import { use, viewed } from "../used.ts";
+import { t } from "./words.ts";
+import { look } from "../writing.ts";
+import { Aloud } from "./aloud.ts";
+import { ChatBox, type Shown } from "./chat.tsx";
+import { type Acts, RowView } from "./entries.tsx";
+import { Reaches } from "./reaches.tsx";
 import { ChatReader } from "./reader.ts";
+import { rowsOf } from "./rows.ts";
+
+const useOpened = later(() => import("./opened.tsx"));
+/** So long after they sent a command nobody expects any more to be led anywhere for it. */
+const LEADS_MS = 5_000;
 
 /** The chat of a pane, with the question that waits and the box a message is written in. */
-export function Chat({ pc, pane, outbox, drafts }: FaceProps) {
-  const { address } = pc, draftKey = `${address}|${pane.id}`;
+export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }: FaceProps) {
+  const { address } = pc, connected = pc.connection === "live", draftKey = `${address}|${pane.id}`;
   const reader = useMemo(() => new ChatReader(address, pane.id), [address, pane.id]);
+  const seen = !behind && !covered;
+  useEffect(() => seen ? look(address, pane.id, reader.hear) : undefined, [address, pane.id, reader, seen]);
+  const conversation = useSyncExternalStore(reader.subscribe, () => reader.view()?.conversation);
+  // at first, with each connection, and whenever the PC says that there is more
+  useEffect(() => { if (connected) void reader.read(); }, [reader, connected, pane.chat, pane.status]);
   const all = useSyncExternalStore(outbox.subscribe, outbox.items);
   const sent = useMemo(() => all.filter((item) => item.address === address && item.pane === pane.id), [all, address, pane.id]);
   const asks = questionIn(pc, pane.id), model = useModel(address, pane, reader, asks?.id);
   // what its program asks about a change made here its PC answers itself
   const question = asks && model.asks(asks.id) ? undefined : asks;
-  // a device that may only watch is given no files
-  const box = useCallback((named: string, whole?: boolean): string | null => pc.watch && (whole || !isLocalPage(named)) ? null : (whole ? linkToFile : addressOf)(pc, pane.id, named), [address, pane.id, pc.watch]);
+  const terminal = useMemo(() => <a className="text-accent" href={linkTo(pc, pane.id, "terminal")} data-replace {...use(...viewed("terminal", "pane", pane.agent))}>{t.seeTerminal}</a>, [pc.address, pane.id, pane.agent?.id]);
+  // to go on, or to try again, is nothing to say to who has not begun
+  const unsaid = useSyncExternalStore(reader.subscribe, () => reader.view()?.entries.length === 0);
+  const chat = useRef<Shown>(null);
+  /** Whoever says something wants to see it there, and what comes of it, also from further up. */
+  const send = useCallback((what: Sent["what"]): Promise<void> => { if (what.kind === "message") chat.current?.toEnd(); return outbox.send(address, pane.id, what); }, [outbox, address, pane.id]);
   const act = useMemo((): Acts => ({
+    terminal,
     forget: ({ request }) => outbox.forget(request),
-    again: pc.watch ? null : ({ request, what }) => { outbox.forget(request); outbox.send(address, pane.id, what.kind === "message" && reader.view() ? { ...what, ...reader.end() } : what); },
+    recorded: (sent, entry) => outbox.recorded(sent, entry),
+    again: pc.watch ? null : ({ request, what, draft }) => { outbox.forget(request); void send(what.kind === "message" ? { ...what, ...reader.view() && reader.end(), over: draft ?? what.over } : what); },
     edit: ({ request, what }) => { outbox.forget(request); if (what.kind === "message") drafts.add(draftKey, { text: what.text, files: what.files.map(({ file }) => file) }); },
-  }), [outbox, drafts, reader, address, pane.id, draftKey, pc.watch]);
-  const send = (what: Sent["what"]): void => outbox.send(address, pane.id, what);
+  }), [terminal, outbox, send, drafts, reader, draftKey, pc.watch]);
+  // a view that a command opened is only in the terminal: it leads there, but nobody who has gone on to something else
+  const view = openedIn(sent);
+  useEffect(() => {
+    const next = drafts.of(draftKey), writes = next.text !== "" || next.files.length > 0 || document.activeElement?.matches(":read-write:not(.composer [role=combobox])");
+    if (!view || !front || document.hidden || overlays() || writes || Date.now() - view.made > LEADS_MS) return;
+    led.at = performance.now();
+    go(linkTo(pc, pane.id, "terminal"), true);
+  }, [view?.request]);
+  // into the box, with their files where they were sent from here, before what was begun since; and out of the chat, whose record does not have them
+  const returned = (messages: Back): void => {
+    const all = messages.map(({ request, text }): Draft => {
+      const what = outbox.items().find((item) => item.request === request)?.what;
+      outbox.forget(request);
+      return what?.kind === "message" ? { text: what.text, files: what.files.map(({ file }) => file) } : { text, files: [] };
+    });
+    all.push(drafts.of(draftKey));
+    drafts.put(draftKey, { text: all.map(({ text }) => text).filter(Boolean).join("\n"), files: all.flatMap(({ files }) => files) });
+  };
+  const opened = useOpened(pane.page !== undefined);
   const answered = question && answerTo(sent, address, question);
-  const answer = (options: string[], text: string | null): void => { if (question) send({ kind: "answer", question, options, text }); };
+  const answer = (options: string[], text: string | null): void => {
+    if (!question) return;
+    // of the keys pressed into one dialog only the last one is worth a word
+    if (question.screen && answered) outbox.forget(answered.request);
+    void send({ kind: "answer", question, options, text });
+  };
   return (
-    <BoxAddress.Provider value={box}>
-      <ChatBox reader={reader} pane={pane} connected={pc.connection === "live"} known={pc.connection === "live" || pc.brief} sent={sent} carded={question?.id} act={act} />
-      {question && <Card key={question.id} question={question} sent={answered} answer={answer} watch={pc.watch} terminal={<a className="text-accent" href={linkTo(pc, pane.id, "terminal")} data-replace>{t.seeTerminal}</a>} />}
+    <Reaches pc={pc} pane={pane}>
+      <Aloud reader={reader} address={address} pane={pane} question={question} sent={sent} here={front} live={connected} />
+      {/* one can still answer and write, and sees what did not go */}
+      <Held of={conversation} instead={(again, error) => <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-safe-4 pb-2"><Broken again={again} error={error} />{rowsOf([], sent.filter((one) => isOpen(one) || isTrouble(one)), { resting: false, thinking: false }).map((row) => <RowView key={row.id} row={row} reader={reader} act={act} />)}</div>}><ChatBox ref={chat} reader={reader} pc={pc} pane={pane} sent={sent} carded={question?.id} act={act} drafts={pc.watch || !pane.agent ? null : drafts} draftKey={draftKey} front={front} offer={offer} /></Held>
+      {question && <Card key={question.id} question={question} behind={behind} sent={answered} answer={answer} watch={pc.watch} terminal={terminal} />}
+      {pane.page && pane.agent && opened && <opened.Opened key={pane.page.at} pc={pc} pane={pane.id} page={pane.page} />}
       {pc.watch && <p className="flex-none px-safe-4 pt-1 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] text-center text-sm text-dim">{t.onlyWatches}</p>}
       {/* a dialog that only the terminal can answer leaves nothing to write */}
-      {!pc.watch && pane.agent && (!question || question.write || question.options.length > 0) && <Composer address={address} pane={pane} drafts={drafts} draftKey={draftKey} model={model} asked={question && { question, answered, answer }}
+      {!pc.watch && pane.agent && (!question || question.write || question.options.length > 0) && <Composer address={address} pane={pane} front={front} seen={seen} live={connected} unsaid={unsaid} drafts={drafts} draftKey={draftKey} model={model} asked={question && { question, answered, answer }} conversation={() => reader.end().conversation}
+        returned={returned}
         send={(text, files) => send({ kind: "message", text, files: files.map((file) => ({ name: file.name, file })), ...reader.end() })} />}
-    </BoxAddress.Provider>
+    </Reaches>
   );
 }
