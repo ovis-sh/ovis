@@ -10884,6 +10884,272 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.locator(".connection").getByText(/No answer/).waitFor({ timeout: 15_000 });
   } },
 
+  "agent updates: nothing to update stays quiet": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    pc.agentUpdates = [];
+    await open("/next/pane/pay");
+    await see(page.locator("main footer").getByText("Connected"));
+    await until(() => pc.agentUpdatesAsked.length >= 1);
+    equal(await page.locator("main footer").getByRole("button", { name: /update/i }).count(), 0);
+  } },
+
+  "agent updates: a watching device asks nothing and sees no update pill": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    pc.watch = true;
+    pc.agentUpdates = [{ id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" }];
+    await open("/next/pane/pay");
+    await see(page.locator("main footer").getByText("Connected"));
+    await Bun.sleep(400);
+    equal(pc.agentUpdatesAsked.length, 0);
+    equal(pc.forbidden, 0);
+    equal(await page.locator("main footer").getByRole("button", { name: /update/i }).count(), 0);
+  } },
+
+  "agent updates: two updates open from the bottom line, run one to done, and show failure with tail and retry": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    pc.agentUpdates = [
+      { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },
+      { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0" },
+    ];
+    let codexTries = 0;
+    pc.onAgentUpdate = (agent) => {
+      if (agent === "claude") {
+        pc.agentUpdates = pc.agentUpdates.map((row) => row.id === "claude" ? { ...row, state: "running" } : row);
+        setTimeout(() => { pc.agentUpdates = pc.agentUpdates.map((row) => row.id === "claude" ? { ...row, state: "done", installed: "2.1.357" } : row); }, 350);
+      } else if (agent === "codex") {
+        codexTries += 1;
+        pc.agentUpdates = pc.agentUpdates.map((row) => row.id === "codex"
+          ? codexTries === 1 ? { ...row, state: "failed", error: "Update exited with code 1.", tail: "error: ETIMEDOUT\nretrying failed" } : { ...row, state: "done", installed: "0.179.0", error: undefined, tail: undefined }
+          : row);
+      }
+    };
+    await open("/next/pane/pay");
+    const foot = page.locator("main footer"), pill = foot.getByRole("button", { name: "2 updates" }), conn = foot.getByText("Connected");
+    await see(pill);
+    // pill stands in the bottom line left of connection, never in the sidebar
+    ok((await pill.boundingBox())!.x < (await conn.boundingBox())!.x);
+    equal(await page.locator(".list").getByRole("button", { name: /2 updates/ }).count(), 0);
+    await pill.click();
+    await see(page.getByText("Agent updates"));
+    await until(() => pc.agentUpdatesAsked.includes(true));
+    await see(page.getByRole("button", { name: "Update all" }));
+    await see(page.getByText("2.1.350 → 2.1.357"));
+    await see(page.getByText("0.178.0 → 0.179.0"));
+    await see(page.getByText("Open agents keep using the old version until you restart them."));
+    // run Claude: spinner, then green check + new version
+    const claudeRow = page.locator("li", { hasText: "Claude Code" });
+    await claudeRow.getByRole("button", { name: "Update" }).click();
+    await see(claudeRow.getByText("Updating…"));
+    await see(claudeRow.getByText("2.1.357", { exact: true }));
+    // run Codex: fails with plain message + expandable tail, then retries cleanly
+    const codexRow = page.locator("li", { hasText: "Codex" });
+    await codexRow.getByRole("button", { name: "Update" }).click();
+    await see(codexRow.getByText("Update exited with code 1."));
+    await codexRow.getByRole("button", { name: "Output" }).click();
+    await see(codexRow.getByText(/error: ETIMEDOUT/));
+    await codexRow.getByRole("button", { name: "Again" }).click();
+    await see(codexRow.getByText("0.179.0", { exact: true }));
+    // closing the card clears finished updates and hides the pill
+    await page.keyboard.press("Escape");
+    await gone(pill);
+  } },
+
+  "agent updates: unwritable or unknown installs say so without a command, known managers offer a copyable command, and PCs group by name": { size: { width: 1200, height: 800 }, async walk({ page, pc, pcs, open }) {
+    pc.agentUpdates = [
+      { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357", why: "no_rights" },
+      { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0", command: "brew upgrade --cask codex", why: "managed" },
+    ];
+    pcs.get("mini")!.agentUpdates = [{ id: "agy", name: "Antigravity", installed: "1.6.3", latest: "1.6.4" }];
+    await open("/next/pane/pay");
+    const pill = page.locator("main footer").getByRole("button", { name: "3 updates" });
+    await see(pill);
+    await pill.click();
+    await see(page.getByRole("heading", { name: "쓰래드리퍼" }));
+    await see(page.getByRole("heading", { name: "맥미니" }));
+    equal(await page.getByRole("button", { name: "Update all" }).count(), 0);
+    const claudeRow = page.locator("li", { hasText: "Claude Code" });
+    await see(claudeRow.getByText("Update with what installed it."));
+    equal(await claudeRow.getByRole("button", { name: "Update" }).count(), 0);
+    equal(await claudeRow.getByRole("button", { name: "Copy" }).count(), 0);
+    const codexRow = page.locator("li", { hasText: "Codex" });
+    await see(codexRow.getByText("brew upgrade --cask codex"));
+    equal(await codexRow.getByRole("button", { name: "Update" }).count(), 0);
+    await codexRow.getByRole("button", { name: "Copy" }).click();
+    await see(codexRow.getByRole("button", { name: "Copied" }));
+    deepEqual(pc.agentUpdatesRun, []);
+  } },
+
+  "agent updates: hidden PCs stay out of the list and Update all, unless looked at directly": { size: { width: 1200, height: 800 }, async walk({ page, pc, pcs, open }) {
+    pc.agentUpdates = [
+      { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },
+      { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0" },
+    ];
+    const mini = pcs.get("mini")!;
+    mini.agentUpdates = [{ id: "agy", name: "Antigravity", installed: "1.6.3", latest: "1.6.4" }];
+    await page.addInitScript(() => { localStorage.setItem("ovis:hidden-pcs", '["mini"]'); });
+    await open("/next/pane/pay");
+    const pill = page.locator("main footer").getByRole("button", { name: "2 updates" });
+    await see(pill);
+    await pill.click();
+    equal(await page.getByRole("heading", { name: "맥미니" }).count(), 0);
+    equal(mini.agentUpdatesAsked.length, 0);
+    await page.getByRole("button", { name: "Update all" }).click();
+    await until(() => pc.agentUpdatesRun.includes("claude"));
+    deepEqual(mini.agentUpdatesRun, []);
+    // navigating directly to a pane on the hidden PC still shows its updates
+    await open("/next/pc/mini/pane/flag");
+    await see(page.locator("main footer").getByRole("button", { name: "3 updates" }));
+    ok(mini.agentUpdatesAsked.length >= 1);
+  } },
+
+  "agent updates: Update all posts every runnable agent at once and shows waiting rows without a button": { size: { width: 1200, height: 800 }, async walk({ page, pc, pcs, open }) {
+    pc.agentUpdates = [
+      { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },
+      { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0" },
+    ];
+    const mini = pcs.get("mini")!;
+    mini.agentUpdates = [{ id: "agy", name: "Antigravity", installed: "1.6.3", latest: "1.6.4" }];
+    pc.onAgentUpdate = (agent) => {
+      const busy = pc.agentUpdates.some((row) => row.state === "running" || row.state === "waiting");
+      pc.agentUpdates = pc.agentUpdates.map((row) => row.id === agent ? { ...row, state: busy ? "waiting" : "running" } : row);
+    };
+    mini.onAgentUpdate = (agent) => {
+      mini.agentUpdates = mini.agentUpdates.map((row) => row.id === agent ? { ...row, state: "running" } : row);
+    };
+    await open("/next/pane/pay");
+    const pill = page.locator("main footer").getByRole("button", { name: "3 updates" });
+    await see(pill);
+    await pill.click();
+    await page.getByRole("button", { name: "Update all" }).click();
+    // all runnable ids are posted at once so the PC's server-side queue runs even when the page is locked
+    await until(() => pc.agentUpdatesRun.includes("claude") && pc.agentUpdatesRun.includes("codex") && mini.agentUpdatesRun.includes("agy"));
+    const [first, second] = pc.agentUpdatesRun as [string, string];
+    const labelOf = (id: string) => id === "claude" ? "Claude Code" : "Codex";
+    const doneVer = (id: string) => id === "claude" ? "2.1.357" : "0.179.0";
+    const firstRow = page.locator("li", { hasText: labelOf(first) }), secondRow = page.locator("li", { hasText: labelOf(second) });
+    await see(firstRow.getByText("Updating…"));
+    await see(secondRow.getByText("Waiting…"));
+    equal(await secondRow.getByRole("button").count(), 0);
+    equal(await page.getByRole("button", { name: "Update all" }).count(), 0);
+    // once the server finishes the first and starts the waiting one, polling picks up the transition
+    pc.agentUpdates = pc.agentUpdates.map((row) => row.id === first ? { ...row, state: "done", installed: doneVer(first) } : row.id === second ? { ...row, state: "running" } : row);
+    await see(firstRow.getByText(doneVer(first), { exact: true }));
+    await see(secondRow.getByText("Updating…"));
+    pc.agentUpdates = pc.agentUpdates.map((row) => row.id === second ? { ...row, state: "done", installed: doneVer(second) } : row);
+    await see(secondRow.getByText(doneVer(second), { exact: true }));
+  } },
+
+  "agent updates: failed and stale answers retry, and a visible window checks again while resting when hidden": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    pc.agentUpdatesFail = true;
+    pc.agentUpdates = [{ id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" }];
+    await page.addInitScript(() => {
+      const w = window as unknown as { __clockOffset?: number; __hidden?: boolean };
+      w.__clockOffset = 0;
+      w.__hidden = false;
+      const realNow = Date.now.bind(Date), realSetInterval = window.setInterval.bind(window);
+      Date.now = () => realNow() + (w.__clockOffset ?? 0);
+      window.setInterval = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => realSetInterval(handler, typeof timeout === "number" && timeout >= 60_000 ? 150 : timeout, ...args)) as typeof window.setInterval;
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => Boolean(w.__hidden) });
+    });
+    await open("/next/pane/pay");
+    await see(page.locator("main footer").getByText("Connected"));
+    await until(() => pc.agentUpdatesAsked.length >= 1);
+    equal(await page.locator("main footer").getByRole("button", { name: /update/i }).count(), 0);
+    // once the PC answers with a stale snapshot, becoming visible retries immediately and then re-asks shortly after for the fresh result
+    pc.agentUpdatesFail = false;
+    pc.agentUpdatesStale = true;
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    const pill = page.locator("main footer").getByRole("button", { name: "1 update" });
+    await see(pill);
+    pc.agentUpdatesStale = false;
+    pc.agentUpdates = [
+      { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },
+      { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0" },
+    ];
+    await see(page.locator("main footer").getByRole("button", { name: "2 updates" }));
+    // while hidden, the slow timer rests even past six hours
+    await page.evaluate(() => {
+      const w = window as unknown as { __clockOffset: number; __hidden: boolean };
+      w.__hidden = true;
+      document.dispatchEvent(new Event("visibilitychange"));
+      w.__clockOffset = 15 * 60_000;
+    });
+    const whileHidden = pc.agentUpdatesAsked.length;
+    await Bun.sleep(400);
+    equal(pc.agentUpdatesAsked.length, whileHidden);
+    // once visible again after 15 minutes (well under 6 hours), it asks right away
+    pc.agentUpdates = [
+      { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },
+      { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0" },
+      { id: "agy", name: "Antigravity", installed: "1.6.3", latest: "1.6.4" },
+    ];
+    await page.evaluate(() => {
+      const w = window as unknown as { __hidden: boolean };
+      w.__hidden = false;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await see(page.locator("main footer").getByRole("button", { name: "3 updates" }));
+    // staying visible, each beat of the slow timer asks again without waiting 6 hours (so a server 10-minute feed retry is picked up)
+    const afterWake = pc.agentUpdatesAsked.length;
+    pc.agentUpdates = [
+      { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },
+      { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0" },
+      { id: "agy", name: "Antigravity", installed: "1.6.3", latest: "1.6.4" },
+      { id: "opencode", name: "OpenCode", installed: "2.0.1", latest: "2.1.0" },
+    ];
+    await until(() => pc.agentUpdatesAsked.length > afterWake);
+    await see(page.locator("main footer").getByRole("button", { name: "4 updates" }));
+  } },
+
+  "agent updates: a fresh look asked while an ordinary one is under way runs afterwards": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    pc.agentUpdates = [{ id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" }];
+    let ordinarySeen = 0, releaseOrdinary!: () => void;
+    const ordinaryGate = new Promise<void>((r) => { releaseOrdinary = r; });
+    pc.onAgentUpdatesGet = async (fresh) => {
+      if (!fresh) {
+        ordinarySeen += 1;
+        if (ordinarySeen === 2) await ordinaryGate;
+      } else {
+        pc.agentUpdates = [
+          { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },
+          { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0" },
+        ];
+      }
+    };
+    await page.addInitScript(() => {
+      const realSetInterval = window.setInterval.bind(window);
+      window.setInterval = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => realSetInterval(handler, typeof timeout === "number" && timeout >= 60_000 ? 150 : timeout, ...args)) as typeof window.setInterval;
+    });
+    await open("/next/pane/pay");
+    const pill = page.locator("main footer").getByRole("button", { name: "1 update" });
+    await see(pill);
+    // wait until the second ordinary GET is held in flight
+    await until(() => ordinarySeen >= 2);
+    // opening the card asks for ?fresh=1 while the ordinary GET is still under way
+    await pill.click();
+    await see(page.getByText("Agent updates"));
+    await Bun.sleep(100);
+    equal(pc.agentUpdatesAsked.includes(true), false);
+    // releasing the ordinary GET triggers the deferred ?fresh=1 look right afterwards
+    releaseOrdinary();
+    await until(() => pc.agentUpdatesAsked.includes(true));
+    await see(page.getByText("0.178.0 → 0.179.0"));
+  } },
+
+  "agent updates: on a 390 px phone, one row in the PCs window opens a sheet": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    pc.agentUpdates = [
+      { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },
+      { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0" },
+    ];
+    await open("/next/pane/pay");
+    equal(await page.locator("main footer").count(), 0);
+    await open("/next/");
+    const row = page.locator(".list").getByRole("button", { name: "2 updates" });
+    await see(row);
+    await row.tap();
+    await see(page.getByRole("heading", { name: "Agent updates" }));
+    await see(page.getByRole("button", { name: "Update all" }));
+    await see(page.getByText("2.1.350 → 2.1.357"));
+    await see(page.getByText("0.178.0 → 0.179.0"));
+  } },
+
   "the mark of a rarer agent has its room before it comes": { async walk({ page, pc, open }) {
     pc.change("export", { agent: { id: "grok", name: "Grok" } });
     const bring = pc.hold(/\/marks-.*\.js$/), opened = open("/next/");

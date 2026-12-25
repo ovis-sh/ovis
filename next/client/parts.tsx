@@ -42,6 +42,7 @@ export const shortOf = ({ id, name }: { id: string; name: string }): string => i
 /** The marks of the agents most people have. The others come with the first of them. */
 const MARKS = marksOf(import.meta.glob<string>("./marks/{claude,codex,agy,pi}.svg", { query: "?raw", import: "default", eager: true }));
 export const useMarks = later(() => import("./marks.ts"));
+export const useUpdates = later(() => import("./updates.tsx"));
 
 /** The agent's mark; an unknown one has its first letter in a circle, a plain terminal its icon. */
 export function Mark({ agent, size = 18, tint = "" }: { agent: { id: string; name: string } | null; size?: number; tint?: string }) {
