@@ -350,6 +350,8 @@ export const TERMINAL_WAYS: Ways = {
 
   "a program that empties its screen for a new size is shown once it has drawn it": { size: { width: 1400, height: 900 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay"), rows = (words: string, count: number): string => Array.from({ length: count }, (_, row) => `${words} ${row}`).join("\r\n");
+    // drawn by the graphics card, as in WebKit here, its rows are not what one sees but a copy for screen readers, which comes later
+    await chosen(page, { renderer: "dom" });
     terminal.print(rows("agy row", 13));
     await open(TERMINAL);
     await shows(page, "agy row 12");
