@@ -787,11 +787,12 @@ export type Notices = z.infer<typeof Notices>;
  * next answer, so the app asks again at every greeting. POST a WayKey, base64url of 32 bytes: from now on this device
  * comes in with that key too, with the rights it has, and the one it had before is out. That goes over any other way than
  * this one, and the app does it whenever it comes by another: a device that was linked to an account since is let in
- * only after that.
+ * only after that. A key belongs to one pairing. An app that is paired anew makes a new one and drops the old: it would
+ * come in as the device it was. 409: another device has this key.
  */
 export const Way = z.object({ addresses: z.array(z.string()) });
 export type Way = z.infer<typeof Way>;
-export const WayKey = z.object({ key: z.string().check(z.regex(/^[\w-]{43}$/)) });
+export const WayKey = z.object({ key: z.string().check(z.regex(/^[\w-]{42}[AEIMQUYcgkosw048]$/)) });
 
 // ── Alerts, of a device that does not show Ovis now ──────────────────────────────────────────────────────────────────
 

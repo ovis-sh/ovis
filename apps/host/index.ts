@@ -688,6 +688,7 @@ export function createServer(
     commitList: snapshot => {
       devices.reconcileSnapshotMembers(snapshot);
       accountRows?.store()?.commitList(snapshot);
+      devices.recheckListedSessions();
     },
   });
   // a panel goes with its tab: each roster this server reads says which tabs are left (BrowserPanels.observe)

@@ -1,4 +1,5 @@
 import { closeSync, fsyncSync, openSync, renameSync, writeSync } from "node:fs";
+import { dirname } from "node:path";
 
 /** Writes a file that only its owner reads, whole or not at all. `lasts`: also through a power cut a moment later, for what nobody can make again. */
 export function writePrivate(path: string, text: string, lasts = false): void {
@@ -8,4 +9,7 @@ export function writePrivate(path: string, text: string, lasts = false): void {
     if (lasts) fsyncSync(file);
   } finally { closeSync(file); }
   renameSync(beside, path);
+  if (!lasts || process.platform === "win32") return;
+  const folder = openSync(dirname(path), "r");
+  try { fsyncSync(folder); } catch { /* some file systems have no such thing */ } finally { closeSync(folder); }
 }

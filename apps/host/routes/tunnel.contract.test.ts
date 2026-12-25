@@ -7,14 +7,14 @@ import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createListedPc } from "../account/listed-pc.test-helpers.ts";
+import { ACCOUNT, createListedPc } from "../account/listed-pc.test-helpers.ts";
 import { createServer } from "../index.ts";
 import { relayConnection, relayDevice, relayFixture } from "../relay/test-helpers.ts";
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
-const key = (letter: string): string => letter.repeat(43);
+const key = (letter: string): string => `${letter.repeat(42)}A`;
 interface Told { secret?: string; shared?: string; relays?: string[]; to?: string; pass?: string; keys: string[] }
 
 function env(name: string, value: string | undefined): void {
@@ -102,7 +102,7 @@ describe.skipIf(process.platform === "win32")("the way to this PC from any netwo
     const ovis = start(folder()), drives = await ovis.pair("phone", "drive"), watches = await ovis.pair("tablet", "watch");
     await until(() => ovis.told()[0]);
     expect((await fetch(`http://127.0.0.1:${ovis.app.port}/v1/way`)).status).toBe(404);
-    expect((await drives.ask("/v1/way", { key: "short" })).status).toBe(400);
+    for (const wrong of ["short", "a".repeat(43)]) expect((await drives.ask("/v1/way", { key: wrong })).status).toBe(400);
     expect(await (await drives.ask("/v1/way", { key: key("a") })).json()).toEqual({ addresses: ["tc-free"] });
     expect((await watches.ask("/v1/way", { key: key("b") })).status).toBe(200);
     await until(() => ovis.told().at(-1)!.keys.length === 2);
@@ -237,10 +237,19 @@ describe.skipIf(process.platform === "win32")("the way to this PC from any netwo
     env("OVIS_TUNNEL", "1");
     const dir = folder();
     env("OVIS_TUNNEL_BIN", program(dir));
-    const { fixture, device } = await createListedPc((close) => cleanups.push(close)), ovis = asked(fixture.app, dir);
+    const { fixture, device, service } = await createListedPc((close) => cleanups.push(close)), ovis = asked(fixture.app, dir);
     expect(ovis.tunnel!.bind(key("a"), device.id)).toBe(true);
     await until(() => ovis.told().at(-1)?.keys[0] === key("a"));
-    using asks = spyOn(fixture.app.context.services.accountMailbox, "confirmsListing").mockImplementation(async () => "unreachable");
+    const { accountMailbox } = fixture.app.context.services;
+    // once the account names it no more it is out, and in again with the same key once it does
+    for (const eligible of [false, true]) {
+      const list = service["registry"](ACCOUNT);
+      list.devices.get(device.publicKey)!.eligible = eligible;
+      list.version++;
+      await accountMailbox.readSnapshot();
+      await until(() => ovis.told().at(-1)?.keys.length === Number(eligible));
+    }
+    using asks = spyOn(accountMailbox, "confirmsListing").mockImplementation(async () => "unreachable");
     expect((await ovis.through(key("a"), "/v1/way")).status).toBe(503);
     asks.mockImplementation(async () => "confirmed");
     expect((await ovis.through(key("a"), "/v1/way")).status).toBe(200);
