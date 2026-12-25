@@ -1,8 +1,10 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { Maximize2, Minus, Plus, Scan, X } from "lucide-react";
+import { Download, Maximize2, Minus, Plus, Scan, X } from "lucide-react";
 import { type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useBack } from "../back.ts";
 import { TOOL } from "../parts.tsx";
+import { t as files } from "../box/words.ts";
+import { download } from "../way.ts";
 import { t } from "../words.ts";
 import { more } from "./more-words.ts";
 
@@ -62,10 +64,14 @@ export function Picture({ src, label, children }: { src: string; label: string |
 
 const STEP = 1.5, EDGE = 16, PAN = 80;
 
-/** Moved and made larger with two fingers or one, the mouse and its wheel, or the keys. `at`: the part of it that was pressed. */
-export function Viewer({ src, name, at, close }: { src: string; name: string; at: Point; close: (at: null) => void }) {
+/**
+ * Moved and made larger with two fingers or one, the mouse and its wheel, or the keys. It opens as a whole; with `at`, the
+ * part of a drawing that was pressed, its words can be read there. `file`: where the PC has it, for whoever wants to keep it.
+ */
+export function Viewer({ src, name, at, file, close }: { src: string; name: string; at?: Point; file?: string; close: (at: null) => void }) {
   const stage = useRef<HTMLDivElement>(null), image = useRef<HTMLImageElement>(null), fingers = useRef(new Map<number, Point>());
-  const [view, setView] = useState<View | null>(null);
+  const [view, setView] = useState<View | null>(null), [told, setTold] = useState<string | null>(null), moved = useRef(false);
+  const keep = (): void => { setTold(files.downloading); void download!(file!).then((end) => setTold(end && files.downloaded[end])); };
   const fitted = useCallback((): View => {
     const { clientWidth: width, clientHeight: height } = stage.current!, { naturalWidth: w, naturalHeight: h } = image.current!, scale = Math.min((width - 2 * EDGE) / w, (height - 2 * EDGE) / h, 2);
     return { scale, x: (width - w * scale) / 2, y: (height - h * scale) / 2 };
@@ -76,7 +82,7 @@ export function Viewer({ src, name, at, close }: { src: string; name: string; at
   const begin = (): void => {
     const fit = fitted(), { clientWidth: width, clientHeight: height } = stage.current!, { naturalWidth: w, naturalHeight: h } = image.current!;
     const place = (room: number, size: number, part: number): number => size <= room ? (room - size) / 2 : Math.max(room - size - EDGE, Math.min(EDGE, room / 2 - size * part));
-    setView(fit.scale >= .7 ? fit : { scale: 1, x: place(width, w, at.x), y: place(height, h, at.y) });
+    setView(!at || fit.scale >= .7 ? fit : { scale: 1, x: place(width, w, at.x), y: place(height, h, at.y) });
   };
   const zoom = (by: number, { x, y }: Point): void => {
     const least = fitted().scale / 2;
@@ -86,6 +92,9 @@ export function Viewer({ src, name, at, close }: { src: string; name: string; at
   const onPointerMove = ({ pointerId, clientX: x, clientY: y }: PointerEvent): void => {
     const all = fingers.current, before = all.get(pointerId), other = [...all].find(([id]) => id !== pointerId)?.[1];
     if (!before) return;
+    // a finger that rests trembles
+    if (!moved.current && !other && Math.hypot(x - before.x, y - before.y) < 5) return;
+    moved.current = true;
     all.set(pointerId, { x, y });
     if (!other) return move(x - before.x, y - before.y);
     const apart = (one: Point): number => Math.max(1, Math.hypot(one.x - other.x, one.y - other.y));
@@ -113,7 +122,8 @@ export function Viewer({ src, name, at, close }: { src: string; name: string; at
         <Dialog.Popup className="still fixed inset-0 z-30 bg-bg text-text outline-none" onKeyDown={onKeyDown}>
           <Dialog.Title className="sr-only">{name}</Dialog.Title>
           <div ref={stage} className="absolute inset-0 cursor-grab touch-none overflow-hidden select-none active:cursor-grabbing" onPointerMove={onPointerMove} onPointerUp={up} onPointerCancel={up}
-            onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); fingers.current.set(event.pointerId, { x: event.clientX, y: event.clientY }); }}
+            onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); if (!fingers.current.size) moved.current = false; fingers.current.set(event.pointerId, { x: event.clientX, y: event.clientY }); }}
+            onClick={({ clientX: x, clientY: y }) => { const { left, right, top, bottom } = image.current!.getBoundingClientRect(); if (view && !moved.current && (x < left || x > right || y < top || y > bottom)) close(null); }}
             onDoubleClick={({ clientX: x, clientY: y }) => { if (view && view.scale > fitted().scale * 1.01) setView(fitted()); else zoom(2, { x, y }); }}
             onWheel={({ clientX: x, clientY: y, deltaY }) => zoom(Math.exp(-Math.max(-100, Math.min(100, deltaY)) / 300), { x, y })}>
             <img ref={image} src={src} alt={name} draggable={false} onLoad={begin} className="absolute top-0 left-0 max-w-none" style={view ? { width: image.current!.naturalWidth * view.scale, transform: `translate(${view.x}px, ${view.y}px)` } : { visibility: "hidden" }} />
@@ -123,8 +133,10 @@ export function Viewer({ src, name, at, close }: { src: string; name: string; at
             <span className="min-w-12 text-center font-mono text-xs text-dim">{Math.round((view?.scale ?? 1) * 100)}%</span>
             <button type="button" className={TOOL} aria-label={more.larger} onClick={() => zoom(STEP, middle())}><Plus size={16} /></button>
             <button type="button" className={TOOL} aria-label={more.fit} title={more.fit} onClick={() => setView(fitted())}><Scan size={16} /></button>
+            {file && (download ? <button type="button" className={TOOL} aria-label={files.download} title={files.download} onClick={keep}><Download size={16} /></button> : <a className={TOOL} aria-label={files.download} title={files.download} href={file} download={/\.\w+$/.test(name) ? name.replace(/^.*?: /, "") : ""}><Download size={16} /></a>)}
             <Dialog.Close className={TOOL} aria-label={t.close}><X size={16} /></Dialog.Close>
           </div>
+          <p role="status" className="absolute inset-x-0 bottom-[calc(.75rem+env(safe-area-inset-bottom,0px))] mx-auto w-max max-w-[90%] rounded-lg border border-hair-strong bg-pop px-3 py-1.5 text-center text-sm shadow-menu empty:hidden">{told}</p>
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>

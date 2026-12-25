@@ -5,7 +5,7 @@ import { address } from "../way.ts";
 import { BoxAddress } from "./linked.tsx";
 import { Live } from "./markdown.tsx";
 import { more } from "./more-words.ts";
-import { type Point, Viewer } from "./picture.tsx";
+import { Viewer } from "./picture.tsx";
 import { t } from "./words.ts";
 
 const isHere = (url: string): boolean => /^(?:data|blob):/.test(url);
@@ -31,16 +31,16 @@ function useSource(url: string, live: boolean): string | null | undefined {
 
 /** One picture; a press shows it over the whole window. `children` stand there where it did not come or the browser cannot draw it, and `sign` upon it. `early` is the same one on this device, drawn until the PC's is here. */
 export function Shot({ url, label, look, room = "", sign, early, children }: { url: string; label: string; look: string; room?: string; sign?: ReactNode; early?: string | undefined; children?: ReactNode }) {
-  const [at, setAt] = useState<Point | null>(null), [broken, setBroken] = useState(""), live = useContext(Live), there = useSource(url, live);
+  const [large, setLarge] = useState(false), [broken, setBroken] = useState(""), live = useContext(Live), there = useSource(url, live);
   const [first] = useState(early), [isOver, setOver] = useState(false), here = isOver ? undefined : first, src = here ?? there;
   // not under somebody who looks at it large
   useEffect(() => {
-    if (!here || !there || at) return;
+    if (!here || !there || large) return;
     const image = new Image();
     image.onload = () => setOver(true);
     image.src = there;
     return () => { image.onload = null; };
-  }, [here, there, at]);
+  }, [here, there, large]);
   useEffect(() => {
     if (!here) return;
     held.add(here);
@@ -50,10 +50,10 @@ export function Shot({ url, label, look, room = "", sign, early, children }: { u
   if (broken === url || src === null) return <>{children}</>;
   return <>
     <button type="button" aria-label={label || more.picture} aria-busy={!src} className={`${room} relative max-w-full min-w-11 cursor-zoom-in overflow-hidden rounded-md border border-hair-strong bg-raised align-top hover:border-line-strong`}
-      onClick={({ clientX, clientY, currentTarget }) => { const { left, top, width, height } = currentTarget.getBoundingClientRect(); setAt(clientX ? { x: (clientX - left) / width, y: (clientY - top) / height } : { x: .5, y: 0 }); }}>
+      onClick={() => setLarge(true)}>
       {src && <img loading={first ? "eager" : "lazy"} decoding={first ? "sync" : "auto"} src={src} alt="" draggable={false} className={look} onError={() => { if (here) setOver(true); else setBroken(url); }} />}{sign}
     </button>
-    {at && src && <Viewer src={src} name={label || more.picture} at={at} close={setAt} />}
+    {large && src && <Viewer src={src} name={label || more.picture} {...!url.startsWith("blob:") && { file: url }} close={() => setLarge(false)} />}
   </>;
 }
 
