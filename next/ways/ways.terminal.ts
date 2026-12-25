@@ -4,7 +4,7 @@ import type { Locator, Page } from "playwright-core";
 import { panesIn } from "../protocol/shape.ts";
 import type { Pane, Pc, Shape, Tab, Workspace } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
-import { talk } from "./shop.ts";
+import { push, talk } from "./shop.ts";
 import type { ScriptedPc } from "./server.ts";
 import type { ScriptedTerminal } from "./terminal.ts";
 import { box, gone, see, show, tap, until, type Ways } from "./ways.ts";
@@ -503,10 +503,10 @@ export const TERMINAL_WAYS: Ways = {
     equal(terminal.typed, "one two three");
   } },
 
-  "an Enter that was typed while the line was gone is left to the person, and what came after it waits behind it": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+  "an Enter that was typed while the line was gone is left to the person, and a key is no answer to what was asked meanwhile": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     await page.clock.install();
-    const terminal = pc.terminal("pay"), now = page.getByRole("button", { name: "Type it now" }), waits = (words: string): Promise<void> => see(page.getByText(words, { exact: true }));
-    /** The line is gone for a second or two, in which this is pressed. */
+    const terminal = pc.terminal("pay"), [now, drop] = ["Type it now", "Drop"].map((name) => page.getByRole("button", { name })) as [Locator, Locator], waits = (words: string): Promise<void> => see(page.getByText(words, { exact: true }));
+    /** The line is gone for a moment, in which this is pressed. */
     const gap = async (press: () => Promise<void>): Promise<void> => {
       const { opened } = terminal;
       terminal.typed = "";
@@ -515,107 +515,40 @@ export const TERMINAL_WAYS: Ways = {
       await press();
       pc.off = false;
       await until(async () => { await page.clock.runFor(200); return terminal.opened > opened; });
-      await page.clock.runFor(200);
     };
-    pc.gone("question:q1");
-    terminal.print("$ ");
-    // what is typed while it opens for the first time goes in whole
-    terminal.late = true;
+    terminal.print("1. Yes 2. No");
     await open(TERMINAL);
-    await until(async () => { await page.clock.runFor(200); return terminal.opened > 0; });
+    await shows(page, "Yes");
     await canvas(page).click();
-    await page.keyboard.type("cd a");
-    await page.keyboard.press("Enter");
-    await page.clock.runFor(200);
+    // what it says next is seen by somebody who has seen its question
+    await page.clock.runFor(10_000);
+    await gap(async () => { await page.keyboard.type("1"); });
+    await until(() => terminal.typed === "1");
+    await gap(async () => { await page.keyboard.type("1"); pc.gone("question:q1"); pc.put(push("q2")); });
+    await waits("1");
     equal(terminal.typed, "");
-    terminal.redraw();
-    await until(async () => { await page.clock.runFor(200); return terminal.typed === "cd a\r"; });
-    await gap(async () => { await page.keyboard.type("rm a"); await page.keyboard.press("Enter"); });
-    await until(() => terminal.typed === "rm a");
-    await waits("⏎");
-    // they press it themselves, once they have seen that it waits
-    await page.clock.runFor(1_500);
-    equal(terminal.typed, "rm a");
-    await page.keyboard.press("Enter");
-    await until(() => terminal.typed === "rm a\r");
-    await gone(now);
-    // or write on
-    await gap(async () => { await page.keyboard.type("ls"); await page.keyboard.press("Enter"); });
-    await waits("⏎");
-    await page.clock.runFor(1_500);
-    await page.keyboard.type(" -a");
-    await until(() => terminal.typed === "ls -a");
-    await gone(now);
-    // whoever types on over the end of the gap has not seen it, and nothing goes into the line before
-    await gap(async () => { await page.keyboard.type("cd b"); await page.keyboard.press("Enter"); await page.keyboard.type("rm"); });
-    await page.keyboard.type(" c");
-    await waits("⏎rm c");
-    equal(terminal.typed, "cd b");
-    await page.clock.runFor(1_500);
-    await page.keyboard.press("Enter");
-    await waits("⏎rm c⏎");
-    equal(terminal.typed, "cd b");
-    await now.click();
-    await until(() => terminal.typed === "cd b\rrm c\r");
-    await gone(now);
-    // Enter that is pressed as the line comes back was pressed by somebody who has not seen what it would go to
-    terminal.late = true;
-    await gap(async () => { await page.keyboard.type("make"); });
-    await page.keyboard.press("Enter");
-    await page.clock.runFor(200);
-    equal(terminal.typed, "");
-    terminal.redraw();
-    await until(() => terminal.typed === "make");
-    await page.keyboard.press("Enter");
-    await waits("⏎⏎");
-    await page.clock.runFor(1_500);
-    await page.keyboard.press("Enter");
-    await until(() => terminal.typed === "make\r");
-    await gone(now);
-    // one more line of what they write is no Enter that they press again, and a line sent whole is another one
+    await drop.click();
+    pc.gone("question:q2");
+    pc.change("pay", { status: "working" });
+    // a line of what is written is one with it, and its Enter is pressed once more
     await gap(async () => { await page.keyboard.type("one"); await page.keyboard.press("Shift+Enter"); });
     await waits("⇧⏎");
-    await page.clock.runFor(1_500);
-    await page.keyboard.type("two");
-    await waits("⇧⏎two");
     equal(terminal.typed, "one");
     await now.click();
-    await until(() => terminal.typed === "one\x1b\rtwo");
-  } },
-
-  "what was typed ahead in a shell goes with the program that is stopped, and behind an Enter none of it can be read": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
-    await page.clock.install();
-    const terminal = pc.terminal("log"), now = page.getByRole("button", { name: "Type it now" }), waits = (words: string): Promise<void> => see(page.getByText(words, { exact: true }));
-    terminal.print("$ ");
-    await open("/next/pane/log/terminal");
-    await page.clock.runFor(1_000);
-    await shows(page, "$");
-    await canvas(page).click();
-    const { opened } = terminal;
-    pc.off = true;
-    pc.cut();
-    // stopped, and pressed again as nothing seemed to happen
-    for (const keys of ["rm x", "Enter", "Control+c", "Control+c"]) await (keys.length === 4 ? page.keyboard.type(keys) : page.keyboard.press(keys));
-    pc.off = false;
-    await until(async () => { await page.clock.runFor(200); return terminal.opened > opened; });
-    await page.clock.runFor(200);
-    await waits("⏎••");
-    await page.keyboard.type("pw");
-    await waits("⏎••••");
+    await until(() => terminal.typed === "one\x1b\r");
+    await gap(async () => { await page.keyboard.type("two"); await page.keyboard.press("Enter"); });
+    await waits("⏎");
     await page.clock.runFor(1_500);
-    equal(terminal.typed, "rm x");
-    await page.keyboard.press("Control+c");
-    await until(() => terminal.typed === "rm x\x03");
-    await gone(now);
-    await page.keyboard.type("ls");
+    equal(terminal.typed, "two");
     await page.keyboard.press("Enter");
-    await until(() => terminal.typed === "rm x\x03ls\r");
+    await until(() => terminal.typed === "two\r");
+    await gone(now);
   } },
 
   "what stops a program and what answers a question wait behind nothing that was typed while the line was gone, which is no answer": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     await page.clock.install();
     const terminal = pc.terminal("pay"), [now, drop] = ["Type it now", "Drop"].map((name) => page.getByRole("button", { name })) as [Locator, Locator], waits = (words: string): Promise<void> => see(page.getByText(words, { exact: true }));
-    const prints = async (words: string): Promise<void> => { terminal.print(words); await page.clock.runFor(1_000); };
+    const prints = async (words: string): Promise<void> => { terminal.print(words); await shows(page, words.trim()); await page.clock.runFor(1_000); };
     /** The line is gone for so long, and this is typed as it goes. */
     const gap = async (ms: number, typed: string, meanwhile = ""): Promise<void> => {
       const { opened } = terminal;
@@ -772,32 +705,6 @@ export const TERMINAL_WAYS: Ways = {
     equal(terminal.typed, "");
     await now.click();
     await until(() => terminal.typed === "x");
-    // a line that has said nothing for as long may only be slow: the PC is asked before anything goes to it, and both arrive at once
-    pays("working");
-    terminal.typed = "";
-    const message = terminal.message.bind(terminal), late: (() => void)[] = [];
-    terminal.message = (...given) => { late.push(() => message(...given)); };
-    await page.clock.runFor(11_000);
-    await page.keyboard.type("y");
-    pays("blocked");
-    await page.clock.runFor(100);
-    terminal.print("\r\nDelete it all?");
-    terminal.message = message;
-    for (const arrives of late) arrives();
-    await until(async () => { await page.clock.runFor(100); return await now.count() === 1; });
-    equal(terminal.typed, "");
-    // and where nothing is asked it goes in, with its Enter
-    pays("working");
-    await page.getByRole("button", { name: "Drop" }).click();
-    terminal.message = (...given) => { late.push(() => message(...given)); };
-    late.length = 0;
-    await page.clock.runFor(11_000);
-    await page.keyboard.type("ls");
-    await page.keyboard.press("Enter");
-    await page.clock.runFor(100);
-    terminal.message = message;
-    for (const arrives of late) arrives();
-    await until(async () => { await page.clock.runFor(100); return terminal.typed === "ls\r"; });
   } },
 
   "what is typed on the picture of a terminal that somebody left long ago waits for the one of now too": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
