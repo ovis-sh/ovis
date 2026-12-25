@@ -21,6 +21,7 @@ import { aboveOf, begunAt, found, GONE_MS, isAbove, isAside, isEnd, isMissing, i
 import { usePassage } from "./comments.ts";
 import { useReading } from "./scroll.ts";
 import { useSteps } from "./steps.ts";
+import "../written.css";
 
 const useSearch = later(() => import("./search.tsx"));
 
