@@ -1,6 +1,7 @@
 import { Popover } from "@base-ui/react/popover";
 import { useEffect, useState } from "react";
 import type { Load } from "../protocol/v1.ts";
+import { handy, useBack } from "./back.ts";
 import type { PcView } from "./pc.ts";
 import { isOn } from "./pcs.ts";
 import { fetch } from "./way.ts";
@@ -46,12 +47,15 @@ function useLoad(pc: PcView): Load | null {
 
 /** The load of the PC in the status line, and all there is to say of it at a press. */
 export function PcLoad({ pc }: { pc: PcView }) {
-  const load = useLoad(pc);
+  const load = useLoad(pc), [open, setOpen] = useState(false);
+  // they do not come back by themselves with a PC that was away
+  if (open && !load) setOpen(false);
+  useBack(() => setOpen(false), open && handy());
   if (!load) return null;
   const disks = load.disks.map(({ path, used, size }) => ({ path, part: used / size, note: `${bytes(used)} / ${bytes(size)}` })), fullest = [...disks].sort((a, b) => b.part - a.part)[0];
   const memory = load.memory && load.memory.used / load.memory.size;
   const parts = [...load.cpu === null ? [] : [{ name: "CPU", part: load.cpu }], ...memory === null ? [] : [{ name: WORDS.memory, part: memory }], ...fullest ? [{ name: WORDS.disk, part: fullest.part }] : []];
-  return <Popover.Root>
+  return <Popover.Root open={open} onOpenChange={setOpen}>
     <Popover.Trigger className="flex h-6 min-w-0 items-center gap-2 truncate rounded-sm px-1 text-dim tabular-nums hover:bg-hover" title={WORDS.loadOf(pc.name)}>
       {parts.map(({ name, part }) => <span key={name} className={isHigh(part) ? "text-blocked" : ""}>{name} {percent(part)}</span>)}
     </Popover.Trigger>
