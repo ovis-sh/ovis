@@ -421,7 +421,11 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: leaves the 
     await until(all, (sizes) => sizes.at(-1) === size);
     // as it is on the disk when a server ends with them there
     const kept = await until(() => Bun.file(file).text(), (kept) => kept.includes("pc") && kept.includes("phone"));
+    before.stop();
     for (const viewer of [one, two]) viewer.leave();
+    // wait until the previous server has let go of the pane before the next one attaches
+    await Promise.resolve();
+    await before.giveWay(live.runtime.own?.(pane) ?? pane);
     await Bun.write(`${file}-again`, kept);
     const { length } = await all(), after = new Terminals(live.runtime, new Turns(), undefined, `${file}-again`);
     const first = look(after, pane, { ...other, mark: one.mark });
@@ -435,6 +439,7 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: leaves the 
     last.leave();
     await until(all, (sizes) => sizes.at(-1) === `${other.rows} ${other.columns}`);
     first.leave();
+    after.stop();
   }
 }, 30_000);
 

@@ -229,8 +229,9 @@ export class Files {
 
   /** Whether one of `names` is in such a folder by its name: one that is not there has no number, and would be made with rights for everybody. */
   async #isKept(names: readonly string[]): Promise<boolean> {
+    const fold = (path: string): string => path.normalize("NFC").toLowerCase().toUpperCase();
     const closed = this.#closed([...homes(), ...await Promise.all(homes().map((home) => realpath(home).catch(() => home)))]);
-    return closed.some((folder) => names.some((name) => inside(folder.toLowerCase(), name.toLowerCase())));
+    return closed.some((folder) => names.some((name) => inside(fold(folder), fold(name))));
   }
 
   /** Whether something new may stand at `real`: below the pane's folder, or without a pane, as for new work, anywhere but in Git's. */
