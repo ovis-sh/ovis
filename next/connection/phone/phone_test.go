@@ -377,9 +377,11 @@ func TestNothingHangsWhereTheNetworkChanges(t *testing.T) {
 		eventually(t, 5*time.Second, p, `"connected"`)
 		gets(t, at+"/a", "/a")
 		var all sync.WaitGroup
+		var over atomic.Int32
 		before := o.sent.Load()
 		for range 6 {
 			all.Go(func() {
+				defer over.Add(1)
 				ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
 				defer cancel()
 				r, _ := http.NewRequestWithContext(ctx, "GET", at+"/v1/slow", nil)
@@ -389,7 +391,8 @@ func TestNothingHangsWhereTheNetworkChanges(t *testing.T) {
 				}
 			})
 		}
-		for o.sent.Load() < before+6 {
+		// they wait at the PC, or gave up before they came there, as on a machine that has much to do
+		for o.sent.Load() < before+6 && over.Load() < 6 {
 			time.Sleep(time.Millisecond)
 		}
 		p.Network()
