@@ -1,5 +1,6 @@
 import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
+import { pickSharedSettings, preferencesConflict, projectNextSettings, UPDATE_HEADER } from "../protocol/preferences.ts";
 import { panesIn } from "../protocol/shape.ts";
 import { NO_CONNECTION, PAGE_HOST, PAGE_POLICY } from "../protocol/page.ts";
 import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
@@ -82,7 +83,10 @@ export class ScriptedPc {
   preferences: Record<string, unknown> = {};
   preferencesRev = 0;
   preferencesFail = false;
+  preferences403 = false;
   readonly preferencesPut: Record<string, unknown>[] = [];
+  readonly preferencesPuts: { settings: Record<string, unknown>; expected_revision?: number | undefined }[] = [];
+  readonly alertPuts: unknown[] = [];
   telemetryEnabled = true;
   telemetryList = 2;
   readonly telemetryReadings: unknown[] = [];
@@ -312,7 +316,12 @@ export class ScriptedPc {
     if (this.watch && !/^\/v1\/(?:panes\/[^/]+\/chat|here$|alerts$|notices$)/.test(path)) { this.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
     if (path === "/v1/here" && request.method === "POST" && this.hereFails > 0) { this.hereFails -= 1; return new Response(null, { status: 503 }); }
     if (path === "/v1/notices") return Response.json(this.notices satisfies Notices);
-    if (path === "/v1/alerts") return this.alertsFail ? new Response(null, { status: 503 }) : request.method === "GET" ? Response.json({ key: "", ...this.refusedAlert !== null && query.get("endpoint") === this.refusedAlert && { refused: true } } satisfies AlertKey) : new Response(null, { status: 204 });
+    if (path === "/v1/alerts") {
+      if (this.alertsFail) return new Response(null, { status: 503 });
+      if (request.method === "GET") return Response.json({ key: "", ...this.refusedAlert !== null && query.get("endpoint") === this.refusedAlert && { refused: true } } satisfies AlertKey);
+      if (request.method === "PUT") this.alertPuts.push(await request.json().catch(() => null));
+      return new Response(null, { status: 204 });
+    }
     if (path === "/v1/late") { this.late.push(Late.parse(await request.json())); return new Response(null, { status: 204 }); }
     if (path === "/v1/pin") {
       const { pin, on, before } = PinChange.parse(await request.json()), now = this.entities.get("pc") as Pc, are = (a: Pin, b: Pin): boolean => a.pc === b.pc && a.kind === b.kind && a.id === b.id, others = now.pins!.filter((one) => !are(one, pin)), at = before ? others.findIndex((one) => are(one, before)) : others.length;
@@ -686,21 +695,33 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
         if (!target || target.off) return new Response(null, { status: 502 });
         if (apiPath === "/api/updates") return Response.json({ current_version: target.appVersion });
         if (apiPath === "/api/telemetry") {
-          if (request.method === "POST") { target.telemetryReadings.push(await request.json().catch(() => null)); return Response.json({ ok: true }); }
+          if (request.method === "POST") {
+            if (request.headers.get(UPDATE_HEADER) !== "1") return Response.json({ error: { code: "invalid_telemetry_request", message: "Use the controls from this app." } }, { status: 403 });
+            target.telemetryReadings.push(await request.json().catch(() => null));
+            return Response.json({ ok: true });
+          }
           const runtime = (target.entities.get("pc") as Pc | undefined)?.runtime ?? "herdr";
           return Response.json({ enabled: target.telemetryEnabled, notice_seen: true, settings_list: target.telemetryList, counts_generation: 1, active: { runtime } });
         }
         if (request.method === "GET") return Response.json({ revision: target.preferencesRev, settings: target.preferences });
         if (request.method === "PUT") {
-          if (target.watch) return Response.json({ error: { message: "read only" } }, { status: 403 });
+          await target.part(apiPath);
+          if (target.watch || target.preferences403) return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 });
           if (target.preferencesFail) return Response.json({ error: { message: "save failed" } }, { status: 500 });
           const body = await request.json() as { settings?: Record<string, unknown>; expected_revision?: number };
-          if (body.expected_revision !== undefined && body.expected_revision !== target.preferencesRev) return Response.json({ error: { code: "conflict", current: { revision: target.preferencesRev, settings: target.preferences } } }, { status: 409 });
+          const filtered = pickSharedSettings(body.settings ?? {});
+          if (body.expected_revision !== undefined && body.expected_revision !== target.preferencesRev) {
+            return Response.json(preferencesConflict({ revision: target.preferencesRev, settings: target.preferences }), { status: 409 });
+          }
           target.preferencesRev++;
-          target.preferences = { ...target.preferences, ...body.settings };
-          target.preferencesPut.push(body.settings ?? {});
+          target.preferences = { ...target.preferences, ...filtered };
+          target.preferencesPut.push(filtered);
+          target.preferencesPuts.push({ settings: filtered, expected_revision: body.expected_revision });
           const entity = target.entities.get("pc") as Pc | undefined;
-          if (entity) target.put({ ...entity, settings: { ...target.preferences } });
+          if (entity) {
+            const showUsage = target.preferences["showUsage"];
+            target.put({ ...entity, settings: projectNextSettings(target.preferences), ...typeof showUsage === "boolean" && { usage: showUsage } });
+          }
           return Response.json({ revision: target.preferencesRev, settings: target.preferences });
         }
       }
