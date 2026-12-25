@@ -259,7 +259,7 @@ async function start(): Promise<void> {
     arrive();
     go(`${HOME}${pc && pc !== "local" ? `/pc/${encodeURIComponent(pc)}` : ""}/pane/${encodeURIComponent(pane)}`);
   });
-  const [before, outbox, drafts, read] = await Promise.all([soon(keptUnder<PcKept>("pc:"), STORE_MS, "store").then((all) => all ?? new Map<string, PcKept>()), Outbox.open(), Drafts.open(), ReadMarks.open(), learned, Promise.race([themed, new Promise((resolve) => { setTimeout(resolve, 500); })])]);
+  const [before, outbox, drafts, read] = await Promise.all([soon(keptUnder<PcKept>("pc:"), STORE_MS, "store").then((all) => all ?? new Map<string, PcKept>()), Outbox.open(), Drafts.open(), ReadMarks.open(), learned, Promise.race([themed, wait(500)])]);
   const all = new Pcs(before, settings.usage), begun = screenAt(location.href);
   drafts.follow(all.views());
 
@@ -325,17 +325,18 @@ async function start(): Promise<void> {
   document.addEventListener("visibilitychange", ask);
   root.render(<StrictMode><Held as="page"><App all={all} useNews={useNews} outbox={outbox} drafts={drafts} read={read} /></Held></StrictMode>);
 }
+const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const at = screenAt(location.href).slice(HOME.length), opened = match("/pane/:pane", at);
 // opened at a chat, as from an alert: what is said in it comes beside what draws it
 if (opened) askAhead(opened["pc"]!, opened["pane"]!);
 /** What draws the chat or the terminal that was opened has the line to itself, for so long at most: all that nobody waits for comes after it. */
 const first = learned.then(() => {
   const drawn = opened ? useChat.get() : match("/pane/:pane/terminal", at) && useTerminal.get().then(({ engine }) => engine);
-  return drawn && Promise.race([drawn.catch(() => {}), new Promise((done) => setTimeout(done, 10_000))]);
+  return drawn && Promise.race([drawn.catch(() => {}), wait(10_000)]);
 });
 start().catch(async (error: unknown) => { console.error(error); await learned; root.render(<Broke as="page" error={error} />); });
 // they come beside a chat. Until they are here, or without a connection, the browser draws them with the device's own
-void (opened ? learned : first).then(letters).catch(() => {});
+const typed = (opened ? learned : first).then(letters).catch(() => {});
 // a font somebody chose may be on the PC alone; until it is here the words are drawn as on a device without it
 const { uiFont, chatFont } = settings;
 if (uiFont || chatFont) void first.then(() => import("./pc-fonts.ts")).then(({ fontsOfPc }) => fontsOfPc([uiFont, chatFont].filter(Boolean).join())).catch(() => {});
@@ -344,9 +345,14 @@ if (/Macintosh/.test(userAgent) && /Version\/[\d.]+ Safari\//.test(userAgent) &&
 // these come one after the other, for whoever opens something meanwhile needs the line too, and at the first visit once what is read has come
 void first.then(async () => {
   await withOld().catch(() => {});
-  if (!navigator.serviceWorker?.controller) await new Promise((done) => setTimeout(done, 3_000));
+  if (!navigator.serviceWorker?.controller) await wait(3_000);
   await import("./count.tsx").catch(() => {});
   for (const part of [useNote, useListMenu, useUsage, usePaneMenu, useArrange, useBroken, useBoxes, useNotice]) await part.get().catch(part.want);
 });
-// it keeps this page for a time without a connection, but none that broke
-if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(async ({ active }) => { await standing; await first; active?.postMessage({ keep: `${HOME}/` }); }).catch((error: unknown) => { console.warn(error); });
+// it keeps this page for a time without a connection, but none that broke; after the fonts, lest they share a slow line
+if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(async ({ active }) => {
+  await standing; await first;
+  // one frame lets the drawn screen begin its font files before fonts.ready settles; a hanging sheet does not hold caching for ever
+  await Promise.race([typed.then<unknown>(() => document.hidden || new Promise<number>(requestAnimationFrame)).then(() => { void document.body.offsetWidth; return document.fonts.ready; }), wait(10_000)]);
+  active?.postMessage({ keep: `${HOME}/` });
+}).catch((error: unknown) => { console.warn(error); });

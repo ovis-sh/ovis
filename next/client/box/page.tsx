@@ -97,9 +97,9 @@ export function Page({ pc, pane, path, text, cut }: { pc: PcView; pane: Pane; pa
   // the button that was pressed is gone
   useLayoutEffect(() => { if (on) frame.current?.focus({ preventScroll: true }); }, [on]);
   return <>
-    {runs && !on && <div className="flex flex-none items-center gap-3 border-b border-hair px-safe-3 py-1 text-sm text-dim">
-      <p className="min-w-0 flex-1">{scripts === "took" ? t.tookKeyboard : t.scriptsOff}{SENDS && ` ${t.scriptsSend}`}</p>
-      <button type="button" className="min-h-8.5 flex-none rounded-md px-2 font-semibold text-accent hover:bg-hover touch:min-h-11" onClick={() => setScripts("on")}>{t.runScripts}</button>
+    {runs && !on && <div className="flex flex-none flex-wrap items-center gap-x-3 gap-y-1 border-b border-hair px-safe-3 py-1 text-sm text-dim">
+      <p className="min-w-[min(100%,11rem)] flex-1">{scripts === "took" ? t.tookKeyboard : t.scriptsOff}{SENDS && ` ${t.scriptsSend}`}</p>
+      <button type="button" className="ml-auto min-h-8.5 flex-none rounded-md px-2 font-semibold text-accent hover:bg-hover touch:min-h-11" onClick={() => setScripts("on")}>{t.runScripts}</button>
     </div>}
     {whole ? <iframe key={key} ref={frame} className="min-h-0 w-full flex-1 bg-[#fff]" src={drawsIn} sandbox="allow-scripts" referrerPolicy="no-referrer" title={nameOf(path)}
       onLoad={({ currentTarget }) => { if (sent.current !== key) currentTarget.contentWindow!.postMessage({ type: "ovis-page", html: whole.html, scripts: on }, "*"); sent.current = key; }} /> : <Note>{t.opening}</Note>}
