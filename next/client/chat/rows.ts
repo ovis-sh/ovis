@@ -184,7 +184,7 @@ export function found(sent: readonly Sent[], view: Of): Map<string, string> {
 
 /** What agents take without a word of it in their record: a command, but not a path, code for Python, a block of context, and "." or "c", that let Oh My Pi go on. */
 const UNWRITTEN = /^\s*(?:\/[^\s/]*(?:\s|$)|[!<]|\$\$?\s|[.c]\s*$)/;
-const isUnwritten = ({ what }: Sent): boolean => what.kind === "message" && UNWRITTEN.test(what.text);
+export const isUnwritten = ({ what }: Sent): boolean => what.kind === "message" && UNWRITTEN.test(what.text);
 
 /**
  * Whether the agent took a message and its record goes on without it: from where that was written, all that somebody said

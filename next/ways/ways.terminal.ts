@@ -1015,17 +1015,21 @@ export const TERMINAL_WAYS: Ways = {
     pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
       { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
     for (const pane of ["pay", "export"]) pc.terminal(pane).print(`$ ${pane}`);
+    const known = pc.hold(/^\/v1\/panes\/export\/changes$/);
     await open("/next/pane/export/terminal");
     const left = page.getByRole("region", { name: "결제 중복 막기", exact: true }), right = page.getByRole("region", { name: "내보내기 버튼", exact: true });
     const switches = page.getByRole("link", { name: "Terminal", exact: true });
     await see(right.locator("section.terminal"));
-    // how many files have changed comes a moment later, and moves what stands left of it: no press before that
-    const counted = page.getByRole("link", { name: /^Changed files \d/ });
-    await see(counted);
     // the one in the bar stands where it stands over one pane alone, and says and changes what the pane shows that somebody is in
     const bar = page.locator(".pane > header nav").filter({ has: switches }), faces = async (): Promise<(string | null)[]> => [await bar.locator("[aria-current]").getAttribute("aria-label"), ...await Promise.all([left, right].map((pane) => pane.getByRole("link", { name: /^Switch to/ }).getAttribute("aria-label")))];
     const [toChat, toTerminal] = ["Switch to the chat", "Switch to the terminal"];
     deepEqual(await faces(), ["Terminal", toChat, toChat]);
+    // how many files have changed comes a moment later, and moves nothing that somebody may be about to press
+    const counted = page.getByRole("link", { name: /^Changed files \d/ }), end = async (): Promise<number> => { const { x, width } = (await bar.boundingBox())!; return x + width; }, before = await end();
+    equal(await counted.count(), 0);
+    known();
+    await see(counted);
+    equal(await end(), before);
     await bar.getByRole("link", { name: "Chat", exact: true }).click();
     await see(right.getByRole("combobox"));
     deepEqual(await faces(), ["Chat", toChat, toTerminal]);
