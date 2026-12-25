@@ -92,8 +92,8 @@ export const Workspace = z.object({
   folder: z.optional(z.string()),
   /** Not a workspace, but the terminals that are in none: it is not closed as one. */
   loose: z.optional(z.literal(true)),
-  /** The git repository of that folder: all workspaces with the same `id` are of one. `linked`: in one of its worktrees, not in its main checkout. */
-  repo: z.optional(z.object({ id, linked: z.boolean() })),
+  /** The git repository of that folder: all workspaces with the same `id` are of one. `linked`: in one of its worktrees, not in its main checkout. `told`: the runtime knows it too, as it does of a workspace that worktrees were made from, and not only from looking at the folder. */
+  repo: z.optional(z.object({ id, linked: z.boolean(), told: z.optional(z.literal(true)) })),
   /** What can be done here with the worktrees of that repository: from its main checkout others are made and opened (`starts`), and one that is a worktree itself can be deleted (`deletes`). */
   worktrees: z.optional(word(["starts", "deletes"], undefined)),
   /** The folder that is deleted then: the workspace may work further down in it. */
@@ -862,7 +862,8 @@ export type AlertWishes = z.infer<typeof AlertWishes>;
 
 /**
  * POST /v1/here, without a body: somebody uses Ovis on this device now. Said again every 30 seconds while that is so, as
- * alerts wait meanwhile.
+ * alerts wait meanwhile. `?page=` tells the pages apart, by any word of their own: DELETE of the same address says that this
+ * one is out of sight.
  *
  * GET /v1/alerts: the key to subscribe with (`applicationServerKey`). With `?endpoint=` of a device, `refused` tells that its
  * push service did not take the last alert to it, and would not take it later.
