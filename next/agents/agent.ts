@@ -64,7 +64,7 @@ export interface Agent {
   unsaid?(terminal: string): string | null;
   /** Whether somebody looks further up in it, where it scrolls by itself: its last lines without colours are not there then. */
   isUp?(terminal: string): boolean;
-  /** Whether what fills it is a talk beside the conversation, which is written down nowhere. */
+  /** Whether what fills it is a talk beside the conversation, which may be written down nowhere. */
   isBeside?(terminal: string): boolean;
   /**
    * What tells that its turn has ended while something it started in it goes on, and wakes it when it ends: `told`, its

@@ -266,9 +266,13 @@ it("shows each of two agents its own conversation where the last message is long
     write("e", 6, "/shop", ...steps);
     expect([await at(0), await at(10), await at(200), await at(200), (await known.find("b")).chat?.sure]).toEqual(["b", "b", "b", "b", true]);
     expect([await at(200, 60), await at(200), await at(0), await at(200)]).toEqual(["none", "none", "b", "b"]);
-    // a side chat of it is in no record
-    panes["b"].said = [...said, "What is this?", " Side chat  ×                               +  ›"];
+    // a side chat of it shows nothing of it, and may have a record of its own
+    panes["b"].said = [" Side chat  ×                               +  ›", "What is the other way?", "It is the way over the hill, and then through the long tunnel.", "Shall I look?"];
     expect(await at(0)).toBe("none");
+    write("s", 7, "/shop", ...panes["b"].said.slice(1));
+    expect([await at(0), await at(10)]).toEqual(["s", "none"]);
+    panes["b"].said = said;
+    expect([await at(0), await at(10)]).toEqual(["b", "b"]);
   } finally {
     setSystemTime();
     list.close();

@@ -98,7 +98,7 @@ it("tells a conversation that is scrolled up, and a side chat that fills the ter
   for (const other of [`It draws\n\n${sign}\n\nover the line${line}`, `It draws\n${sign}\n\n› Go on\n\nDone.\n${line}`]) expect(isUp(other)).toBe(false);
 
   const tabs = " Side chat  ×                               +  ›", under = (row: string): string => `Done.\n${line}${row}`;
-  for (const side of [`${tabs}\n${line}`, under("  ← for agents · Side from main thread · ^/ to switch · ^c to archive  ⚠ 1 · f2"), under("  Side 1/1 from main · main finished · ^/ to cycle\n")]) expect(isBeside(side), side).toBe(true);
+  for (const side of [`${tabs}\n${line}`, `${tabs.slice(0, -1)}\n${line}`, "Done.\n\n› Ask a follow-up question\n\n  gpt-6\n  ← for agents", under("  ← for agents · Side from main thread · ^/ to switch · ^c to archive  ⚠ 1 · f2"), under("  Side 1/1 from main · main finished · ^/ to cycle\n")]) expect(isBeside(side), side).toBe(true);
   // beside the conversation, and what is only told of one
-  for (const main of [`› Go on                │${tabs}\n${line}`, under("  ? for shortcuts      │  Side from main thread · ^/ to switch"), `  Side from main thread · ^/ to switch\n${line}`]) expect(isBeside(main), main).toBe(false);
+  for (const main of [`› Go on                │${tabs}\n${line}`, `It draws\n  ${tabs}\n${line}`, `› Ask a follow-up question\n\nWhich?\n${line}`, under("  ? for shortcuts      │  Side from main thread · ^/ to switch"), `  Side from main thread · ^/ to switch\n${line}`]) expect(isBeside(main), main).toBe(false);
 });

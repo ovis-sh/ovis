@@ -161,5 +161,9 @@ export const unsaid = (terminal: string): string | null => written(terminal) ===
 /** The sign stands right over the line for messages. */
 export const isUp = (terminal: string): boolean => /^ +↓ Back to bottom · esc *\n(?:[ ─]*\n)*[›»!] (?![\s\S]*\n[›»!] )/m.test(terminal);
 
-/** A side chat has a row of tabs over it, or says so in the last row. Where there is room it stands beside the conversation, behind a line. */
-export const isBeside = (terminal: string): boolean => /^[^│\n]* × +\+ +› *$|^ {2}(?:[^│\n]* · )?Side (?:from main thread|\d+\/\d+ from main) · [^│\n]*\s*$(?![\s\S])/m.test(terminal);
+/**
+ * A side chat has a row of tabs over it, or other words in its empty line for messages, or says so in the last row. Where
+ * there is room it stands beside the conversation, behind a line.
+ */
+const SIDE = /^ \S[^│\n]* × +\+(?: +›)? *$|^› Ask a follow-up question *$(?![\s\S]*\n[›»!] )|^ {2}(?:[^│\n]* · )?Side (?:from main thread|\d+\/\d+ from main)(?: · [^│\n]*)?\s*$(?![\s\S])/m;
+export const isBeside = (terminal: string): boolean => SIDE.test(terminal);
