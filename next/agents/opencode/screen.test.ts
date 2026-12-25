@@ -52,13 +52,16 @@ it("goes back, says what a question was answered with, and takes another answer 
 
 it("takes own words that are let go out of their line, or the next ones would stand behind them", () => {
   const words = "4the invoices, and the letters that go with them to everybody", go = { ...option("2", "3"), over: words };
-  const without = recorded("2.2.2-question-back-let-go.ansi"), open = recorded("2.2.2-question-back-let-go-open.ansi"), clean = recorded("2.2.2-question-ticked.ansi");
+  const without = recorded("2.2.2-question-back-let-go.ansi"), open = recorded("2.2.2-question-back-let-go-open.ansi"), clean = recorded("2.2.2-question-back-emptied.ansi");
   expect(question(without)!.given).toEqual({ options: ["2", "3"], text: null });
   expect(press(without, go)).toMatchObject({ key: "up" });
   expect(press(open, go)).toMatchObject({ key: "ctrl+u" });
   expect(press(open.replace(words, "4the invoices, and"), go)).toMatchObject({ key: "ctrl+u" });
   expect(press(open.replace(words, "Type your own answer"), go)).toMatchObject({ key: "enter" });
-  expect(press(clean, { ...option("1"), over: words })).toMatchObject({ key: "tab", last: true });
+  expect(question(clean)!.given).toEqual({ options: ["2", "3"], text: null });
+  expect(press(clean, go)).toMatchObject({ key: "tab", last: true });
+  // the pointer is there still
+  expect(press(clean, { ...go, options: ["2"] })).toMatchObject({ key: "up" });
   // who has gone on writing there keeps it, and so does who let go of other words
   expect(press(open.replace(words, `${words}, too`), go)).toBeNull();
   expect(press(open, option("2", "3"))).toBeNull();

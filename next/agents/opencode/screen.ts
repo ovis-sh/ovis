@@ -61,8 +61,8 @@ function form(box: readonly Cell[][], parts: string[][]): Dialog | null {
   const columns = Math.max(0, ...box.map((row) => row.length));
   // in a narrow terminal the words stand under their keys
   const keys = parts.pop()?.join(" ").replace(/\s+/g, " ").trim() ?? "";
-  const does = /^(?:⇆ tab )?(?:↑↓ select )?enter (submit|confirm|toggle|done) esc (?:dismiss|close)$/.exec(keys)?.[1]
-    ?? /^(?:⇆ )?(?:↑↓ )?enter esc (?:tab )?(?:select )?(submit|confirm|toggle|done) (?:dismiss|close)$/.exec(keys)?.[1];
+  const does = /^(?:⇆ tab )?(?:↑↓ select )?enter (submit|confirm|toggle|edit|done) esc (?:dismiss|close)$/.exec(keys)?.[1]
+    ?? /^(?:⇆ )?(?:↑↓ )?enter esc (?:tab )?(?:select )?(submit|confirm|toggle|edit|done) (?:dismiss|close)$/.exec(keys)?.[1];
   if (!does || parts.length === 0) return null;
   const several = keys.includes("⇆"), writing = keys.endsWith("close");
   const [title] = parts[0]!, head = parts.length > 2 && title === "Questions" ? parts.slice(1) : parts, pages = several ? head.shift()! : [];
