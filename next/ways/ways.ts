@@ -3516,7 +3516,7 @@ export const WAYS: Ways = {
     await open();
     await see(page.getByText("Line 11."));
     await log.evaluate((box) => { box.scrollTop -= box.scrollHeight; });
-    await see(page.getByRole("button", { name: "To the end" }));
+    await see(page.getByRole("button", { name: "To the newest" }));
     await page.reload();
     await see(page.getByText("Line 0."));
     ok(await leftBelow(log) > 100, "it is found where it was left");
