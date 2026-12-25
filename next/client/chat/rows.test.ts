@@ -242,6 +242,9 @@ it("puts a command above what it printed, says where its answer is while the rec
   // the first thing said in a conversation, and one of which the chat shows by itself what came of it
   const first = sent("1", "/cost", null), late = sent("1", "/cost", null, { settled: 3_600_000 });
   expect([by([first], []), by([first], [output("p1")]), by([late], [output("p1")]), by([sent("1", "/compact", "one")], [one])]).toEqual([[["1", null]], [["1", "p1"]], [["1", null]], []]);
+  // two that were sent at one place, of which only the second one printed something, by when that came
+  const both = [sent("1", "/cost", "one", { made: 100 }), sent("2", "/context", "one", { made: 5_000, settled: 5_100 })];
+  expect([by(both, [one, output("p1", 5_050)]), by(both, [one, output("p1", 200)]), by(both, [one, output("p1", 5_050), output("p2", 5_060)])]).toEqual([[["1", null], ["2", "p1"]], [["1", "p1"], ["2", null]], [["1", "p1"], ["2", "p2"]]]);
   const view = viewOf([one, output("p1")]), rows = rowsOf(view.entries, shown([cost], view, true, 60_000), { resting: true, thinking: false, above: new Map([["1", "p1"]]) });
   expect(rows.map(({ id }) => id).filter((id) => !id.startsWith("foot"))).toEqual(["one", "1", "p1"]);
   expect([spent([cost], viewOf([one]), true, 60_000).size, spent([cost], viewOf([one]), true, 900_000).size, spent([cost], view, true, 900_000).size]).toEqual([0, 1, 0]);

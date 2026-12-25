@@ -260,13 +260,17 @@ export function isMissing({ request, what, state, entry }: Sent, view: ChatView,
  */
 export function printedBy(sent: readonly Sent[], view: ChatView, has: ReadonlyMap<string, string> = found(sent, view)): Map<string, string | null> {
   const all = new Map<string, string | null>(), taken = new Set<string>();
-  if (view.from === "record") for (const { request, what, state, entry, opened, settled } of sent) {
-    if (what.kind !== "message" || state !== "delivered" || opened || entry !== undefined || has.has(request) || !/^\s*\/[^\s/]*(?:\s|$)/.test(what.text) || isElsewhere(what, view)) continue;
+  const commands = view.from !== "record" ? [] : sent.flatMap(({ request, what, state, entry, opened, settled, made }) =>
+    what.kind === "message" && state === "delivered" && !opened && entry === undefined && !has.has(request) && /^\s*\/[^\s/]*(?:\s|$)/.test(what.text) && !isElsewhere(what, view) ? [{ request, what, settled, made }] : []);
+  for (const [i, { request, what, settled }] of commands.entries()) {
     // the first thing said has no place to count from: then the times tell
     const place = placeOf(what, view), near = ({ at }: Entry): boolean => at === null || Math.abs(at - settled!) < CLOCKS_MS;
     if (place === null) continue;
     const since = (place === undefined ? view.entries.filter(near) : view.entries.slice(place)).filter((one) => !isAside(one) && !taken.has(one.id)), next = since.find(isPersons);
-    if (next?.type === "note" && near(next)) { taken.add(next.id); all.set(request, next.id); } else if (since.length === 0 && !TOLD_ELSEWHERE.test(what.text)) all.set(request, null);
+    // where fewer printed something than were sent, what came only after the next one was sent is not of this one
+    const later = commands[i + 1], rest = commands.length - i, printed = since.filter((one) => isPersons(one) && one.type === "note").length;
+    if (later && later.what.after === what.after && printed > 0 && printed < rest && next?.type === "note" && next.at !== null && next.at >= later.made) { if (!TOLD_ELSEWHERE.test(what.text)) all.set(request, null); }
+    else if (next?.type === "note" && near(next)) { taken.add(next.id); all.set(request, next.id); } else if (since.length === 0 && !TOLD_ELSEWHERE.test(what.text)) all.set(request, null);
   }
   return all;
 }

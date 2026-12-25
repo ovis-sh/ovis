@@ -51,14 +51,14 @@ function fits(path: string, letters: string): boolean {
 }
 /** One row of the menu, and the words it puts into the box. */
 interface Offer { words: string; name: string; about: string; /** Only a guess: what was typed is no part of its name. */ guess?: true; /** Its path, where it is a file. */ file?: string }
-/** The commands that begin with that word, and after them, where it begins the message, those that contain it, whose description has a word that begins so, or that have its letters in this order. */
+/** The commands that begin with that word, and after them, where it begins the message, those that contain it, that have its letters in this order, or whose description has a word that begins so. */
 function matching(commands: readonly Command[], { typed, from }: { typed: string; from: number }): (readonly [Command, rank: number])[] {
   const sign = typed[0], name = typed.slice(1).toLowerCase(), few = name.length < 2;
   const rank = (command: Command): number => {
     const own = command.name.toLowerCase(), at = (command.sign ?? "/") === sign ? own.indexOf(name) : -2;
     if (at === 0) return from === 0 || command.inside ? 0 : 4;
     if (at === -2 || from !== 0) return 4;
-    return at > 0 ? 1 : few ? 4 : command.about.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((word) => word.startsWith(name)) ? 2 : fits(own, name) ? 3 : 4;
+    return at > 0 ? 1 : few ? 4 : fits(own, name) ? 2 : command.about.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((word) => word.startsWith(name)) ? 3 : 4;
   };
   const ranks = commands.map((command) => [command, rank(command)] as const);
   return [0, 1, 2, 3].flatMap((wanted) => ranks.flatMap(([command, rank]) => rank === wanted ? [[command, rank] as const] : []));

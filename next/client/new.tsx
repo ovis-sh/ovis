@@ -1,6 +1,6 @@
 import { Check, ChevronLeft, ExternalLink, Eye, EyeOff, Folder as FolderIcon, FolderOpen, FolderPlus, GitBranchPlus, History, X } from "lucide-react";
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
-import { type Agents, type Change, type Conversations, type Folder, LaunchModel, type Start, type Workspace } from "../protocol/v1.ts";
+import { type Agents, type Change, type Conversations, type Folder, LaunchModel, type Pane, type Start, type Workspace } from "../protocol/v1.ts";
 import { make, nameOf } from "./box/files.ts";
 import { read } from "./box/read.ts";
 import { ROW } from "./box/frame.tsx";
@@ -244,10 +244,10 @@ const keyOf = ({ agent, resume }: Earlier): string => `${agent.id} ${resume}`;
 const resumed = (change: Change): string | null => "start" in change && change.start?.resume !== undefined ? `${change.start.agent} ${change.start.resume}` : null;
 const talksIn = (folder: string): string | null => folder ? `/v1/conversations?${new URLSearchParams({ folder })}` : null;
 
-/** Where the earlier conversations of the pane's agent are listed; null where the list has none of it, or its PC does not know any. */
-export async function earlierOf(pc: PcView, workspace: Workspace, agent: string): Promise<string | null> {
-  const path = talksIn(workFolder(pc, workspace)), talks = path && await get<Conversations>(pc, path).catch(() => null);
-  return talks && talks.conversations.some((one) => one.agent.id === agent) ? `${linkToNew(pc, workspace.id)}/earlier` : null;
+/** Where the earlier conversations of the pane's agent are listed; null where the list has none of it, as it is that of the workspace and the pane may be in another folder, or its PC does not know any. */
+export async function earlierOf(pc: PcView, workspace: Workspace, { agent, folder }: Pane): Promise<string | null> {
+  const path = folder === workFolder(pc, workspace) && talksIn(folder), talks = path && await get<Conversations>(pc, path).catch(() => null);
+  return talks && talks.conversations.some((one) => one.agent.id === agent?.id) ? `${linkToNew(pc, workspace.id)}/earlier` : null;
 }
 
 /** What was talked about in this folder before: a tap goes on with it, or to where it is open. */
