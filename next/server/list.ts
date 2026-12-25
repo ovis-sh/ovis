@@ -156,7 +156,7 @@ export class List {
       const now = look === undefined ? this.#instead.get(key(id)) : look && !look.question && (look.state.otherwise || look.state.status === "working") ? look.state.status : undefined;
       if (status === "blocked" && now) instead.set(key(id), now);
       // herdr says so for some seconds of a Claude that runs a command, whose own line goes on counting them
-      if (status === "unknown" && look && look.agent?.turn?.(look.screen)?.seconds != null) instead.set(key(id), "working");
+      if (status === "unknown" && (look === undefined ? now === "working" : look?.agent?.turn?.(look.screen)?.seconds != null)) instead.set(key(id), "working");
       return [id, look === undefined ? before : look?.question] as const;
     });
     const asking = await Promise.all(looks);
