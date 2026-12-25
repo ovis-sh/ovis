@@ -5337,6 +5337,22 @@ export const WAYS: Ways = {
     deepEqual([holes(lines), lines.at(-1)], [0, 799]);
   } },
 
+  "what was found far up keeps its place over a reload": { async walk({ page, pc, open }) {
+    const { line, find } = await farUp(page, pc, open);
+    await find();
+    await until(() => page.evaluate(() => (sessionStorage.getItem("ovis:next-places") ?? "").includes("pay|")));
+    await until(() => page.evaluate(() => new Promise<boolean>((done) => {
+      indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+        const db = (target as IDBOpenDBRequest).result, got = db.transaction("kept").objectStore("kept").get("chat:|pay");
+        got.onsuccess = () => { db.close(); done(Boolean(got.result?.view?.apart?.entries?.some((entry: { text?: string }) => entry.text?.includes("Line 312.")))); };
+      };
+    })));
+    await page.reload();
+    await see(line(312));
+    await until(() => inView(line(312)));
+    equal(await inView(line(312)), true);
+  } },
+
   "while an agent makes its conversation shorter the chat says that and names no step, and says after it that it works": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.chats.set("pay", talk({ type: "user", text: "Fix it" }, { type: "tool", name: "Bash", summary: "bun test", ok: true }));

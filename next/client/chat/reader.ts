@@ -57,7 +57,7 @@ export interface Apart {
 const KEPT_ENTRIES = 50, KEPT_ABOVE = 20, KEPT_LEFT = 2_000, KEPT_CHATS = 20;
 type LeftOf = (conversation: string | null) => string | boolean | undefined;
 /** A chat as this page showed it last, with the names of its entries and what its agent wrote. */
-interface Lately { view: ChatView; names: Map<string, string>; words: Words | undefined; cuts: Map<string, string | null>; keptFrom: { id: string | null }; isLeft?: LeftOf | undefined; at: number }
+interface Lately { view: ChatView; names: Map<string, string>; words: Words | undefined; cuts: Map<string, string | null>; keptFrom: { id: string | null; apart: string | null }; isLeft?: LeftOf | undefined; at: number }
 /** Those chats by their keys, so many entries in all: the device tells what it kept only after an empty frame. */
 const lately = new Map<string, Lately>(), LATELY_ENTRIES = 5_000;
 /** How many answers this page saw being written. */
@@ -97,11 +97,12 @@ export class ChatReader {
   readonly names: Map<string, string>;
   /** By its first entry id, the server's `before` cursor for each page seen in this conversation (null once seen with two different cursors). */
   readonly #cuts: Map<string, string | null>;
-  /** The first entry id of the scrolled-up slice last kept on the device (shared with `lately` for `keepLeft`). */
-  readonly #keptFrom: { id: string | null };
+  /** The first entry id of the scrolled-up slice (and `apart` slice) last kept on the device (shared with `lately` for `keepLeft`). */
+  readonly #keptFrom: { id: string | null; apart: string | null };
   #keptRow: string | boolean | undefined;
   #keptEntries: readonly Entry[] | undefined;
-  #saving: { seq: number; row: string | boolean | undefined; entries: readonly Entry[]; from: string | null } | null = null;
+  #keptApart: readonly Entry[] | undefined;
+  #saving: { seq: number; row: string | boolean | undefined; entries: readonly Entry[]; apart: readonly Entry[] | undefined; from: string | null; apartFrom: string | null } | null = null;
   #saveSeq = 0;
   #savedSeq = 0;
 
@@ -112,7 +113,7 @@ export class ChatReader {
     const here = helper === undefined ? lately.get(this.#key) : undefined;
     this.names = here?.names ?? new Map();
     this.#cuts = here?.cuts ?? new Map();
-    this.#keptFrom = here?.keptFrom ?? { id: null };
+    this.#keptFrom = here?.keptFrom ?? { id: null, apart: null };
     this.#at = here?.at ?? 0;
     if (helper !== undefined) return;
     // all that they had read stands there then, and the PC is asked for what came since. At the end only the newest page counts
@@ -131,11 +132,16 @@ export class ChatReader {
     const before = here ? undefined : kept<{ at?: number; form?: number; view: ChatView }>(this.#key).then((before) => {
       if (!before || this.#view) return;
       this.#at = before.at ?? 0;
-      const view = { ...before.view, ...before.form !== FORM && { after: null }, entries: entriesIn(before.view.entries) };
+      const apart = before.form === FORM && before.view.apart ? { ...before.view.apart, entries: entriesIn(before.view.apart.entries) } : undefined;
+      const view = { ...before.view, ...before.form !== FORM && { after: null }, entries: entriesIn(before.view.entries), apart };
       const keepAll = isLeft?.(view.conversation);
       this.#show(keepAll ? view : endOf(view));
       this.#mark(view.entries, view.before);
-      if (keepAll && view.after !== null) this.#keptFrom.id = view.entries[0]?.id ?? null;
+      if (keepAll && view.apart) this.#mark(view.apart.entries, view.apart.before);
+      if (keepAll && view.after !== null) {
+        this.#keptFrom.id = view.entries[0]?.id ?? null;
+        this.#keptFrom.apart = view.apart?.entries[0]?.id ?? null;
+      }
     }).catch(() => {});
     const ahead = askedAhead(this.at);
     if (!ahead) return;
@@ -348,8 +354,10 @@ export class ChatReader {
       this.names.clear();
       this.#cuts.clear();
       this.#keptFrom.id = null;
+      this.#keptFrom.apart = null;
       this.#keptRow = undefined;
       this.#keptEntries = undefined;
+      this.#keptApart = undefined;
       this.#saving = null;
       this.#savedSeq = ++this.#saveSeq;
     }
@@ -363,15 +371,31 @@ export class ChatReader {
   keep(onlyHigher = false): void {
     const view = this.#view;
     if (!view || this.helper !== undefined) return;
-    const left = this.isLeft?.(view.conversation);
-    const same = this.#saving ? left === this.#saving.row && view.entries === this.#saving.entries : left === this.#keptRow && view.entries === this.#keptEntries;
+    const left = this.isLeft?.(view.conversation), apart = view.apart?.entries;
+    const same = this.#saving
+      ? left === this.#saving.row && view.entries === this.#saving.entries && apart === this.#saving.apart
+      : left === this.#keptRow && view.entries === this.#keptEntries && apart === this.#keptApart;
     if (onlyHigher) {
       if (!left || same) return;
-      const { start } = keptSlice(view, left, this.#cuts), id = view.entries[start]?.id ?? null;
+      const { start, apart: apartStart } = keptSlice(view, left, this.#cuts);
+      const id = view.entries[start]?.id ?? null, apartId = apartStart >= 0 ? apart?.[apartStart]?.id ?? null : null;
       const from = this.#saving ? this.#saving.from : this.#keptFrom.id;
-      const had = from === null ? -1 : view.entries.findIndex((entry) => entry.id === from);
-      if ((had >= 0 && start >= had) || id === from) {
-        if (!this.#saving && from !== null) { this.#keptRow = left; this.#keptEntries = view.entries; }
+      const apartFrom = this.#saving ? this.#saving.apartFrom : this.#keptFrom.apart;
+      const covers = (list: readonly Entry[] | undefined, at: number, nextId: string | null, prevId: string | null): boolean => {
+        if (nextId === prevId) return true;
+        if (prevId === null || !list || at < 0) return false;
+        const had = list.findIndex((entry) => entry.id === prevId);
+        return had >= 0 && at >= had;
+      };
+      const covered = apartId !== null
+        ? covers(apart, apartStart, apartId, apartFrom)
+        : apartFrom === null && covers(view.entries, start, id, from);
+      if (covered) {
+        if (!this.#saving && (apartId !== null ? apartFrom !== null : from !== null)) {
+          this.#keptRow = left;
+          this.#keptEntries = view.entries;
+          this.#keptApart = apart;
+        }
         return;
       }
     } else if (same) {
@@ -392,9 +416,11 @@ export class ChatReader {
   /** Nothing waits for it. While the store is late the next reading is early enough. */
   async #keep(): Promise<void> {
     if (this.helper !== undefined) return;
-    const view = this.#view!, left = this.isLeft?.(view.conversation), { start, view: kept } = keptSlice(view, left, this.#cuts);
-    const from = left ? view.entries[start]?.id ?? null : null, seq = ++this.#saveSeq;
-    this.#saving = { seq, row: left, entries: view.entries, from };
+    const view = this.#view!, left = this.isLeft?.(view.conversation), { start, apart, view: kept } = keptSlice(view, left, this.#cuts);
+    const from = left ? view.entries[start]?.id ?? null : null;
+    const apartFrom = left && apart >= 0 ? view.apart?.entries[apart]?.id ?? null : null;
+    const seq = ++this.#saveSeq;
+    this.#saving = { seq, row: left, entries: view.entries, apart: view.apart?.entries, from, apartFrom };
     let saved = false;
     try { saved = await this.save(this.#key, kept, this.#at); } catch { saved = false; }
     if (this.#saving?.seq === seq) this.#saving = null;
@@ -402,7 +428,9 @@ export class ChatReader {
     this.#savedSeq = seq;
     this.#keptRow = left;
     this.#keptEntries = view.entries;
+    this.#keptApart = view.apart?.entries;
     this.#keptFrom.id = from;
+    this.#keptFrom.apart = apartFrom;
   }
 }
 
@@ -427,21 +455,33 @@ async function keepChat(key: string, view: ChatView, at: number): Promise<boolea
 const endOf = (view: ChatView): ChatView =>
   ({ ...view, entries: view.entries.slice(-KEPT_ENTRIES), ...view.entries.length > KEPT_ENTRIES && { before: null, after: null }, writing: undefined, unsure: undefined, apart: undefined, compacts: undefined, round: undefined });
 
-function keptSlice(view: ChatView, left: string | boolean | undefined, cuts?: ReadonlyMap<string, string | null>): { start: number; view: ChatView } {
-  if (!left) return { start: Math.max(0, view.entries.length - KEPT_ENTRIES), view: endOf(view) };
-  let start = 0, before = view.before;
-  if (typeof left === "string" && cuts && cuts.size > 0) {
-    const id = left.replace(/^(?:foot|turn):/, ""), at = view.entries.findIndex((entry) => entry.id === id);
-    if (at >= 0) {
-      for (let i = Math.max(0, at - KEPT_ABOVE); i > 0; i -= 1) {
-        const cursor = cuts.get(view.entries[i]!.id);
-        if (typeof cursor === "string") { start = i; before = cursor; break; }
-      }
+function cutAbove(entries: readonly Entry[], at: number, before: string | null, cuts?: ReadonlyMap<string, string | null>): { start: number; before: string | null } {
+  if (at >= 0 && cuts && cuts.size > 0) {
+    for (let i = Math.max(0, at - KEPT_ABOVE); i > 0; i -= 1) {
+      const cursor = cuts.get(entries[i]!.id);
+      if (typeof cursor === "string") return { start: i, before: cursor };
     }
   }
+  return { start: 0, before };
+}
+
+function keptSlice(view: ChatView, left: string | boolean | undefined, cuts?: ReadonlyMap<string, string | null>): { start: number; apart: number; view: ChatView } {
+  if (!left) return { start: Math.max(0, view.entries.length - KEPT_ENTRIES), apart: -1, view: endOf(view) };
+  const id = typeof left === "string" ? left.replace(/^(?:foot|turn):/, "") : "";
+  const at = id ? view.entries.findIndex((entry) => entry.id === id) : -1;
+  const apartAt = at < 0 && id && view.apart ? view.apart.entries.findIndex((entry) => entry.id === id) : -1;
+  if (apartAt >= 0 && view.apart) {
+    const cut = cutAbove(view.apart.entries, apartAt, view.apart.before, cuts);
+    const entries = cut.start > 0 ? view.apart.entries.slice(cut.start) : view.apart.entries;
+    const tail = cutAbove(view.entries, view.entries.length, view.before, cuts);
+    const main = tail.start > 0 ? view.entries.slice(tail.start) : view.entries;
+    if (entries.length + main.length > KEPT_LEFT) return { start: Math.max(0, view.entries.length - KEPT_ENTRIES), apart: -1, view: endOf(view) };
+    return { start: tail.start, apart: cut.start, view: { ...view, entries: main, before: tail.before, apart: { ...view.apart, entries, before: cut.before }, writing: undefined, unsure: undefined, compacts: undefined, round: undefined } };
+  }
+  const { start, before } = cutAbove(view.entries, at, view.before, cuts);
   // beyond KEPT_LEFT entries from a little above the reading place to the end, fall back to KEPT_ENTRIES (after: null) so a reload returns to the end instead of writing an unbounded chat
-  if (view.entries.length - start > KEPT_LEFT) return { start, view: endOf(view) };
-  return { start, view: { ...view, entries: start > 0 ? view.entries.slice(start) : view.entries, before, writing: undefined, unsure: undefined, apart: undefined, compacts: undefined, round: undefined } };
+  if (view.entries.length - start > KEPT_LEFT) return { start: Math.max(0, view.entries.length - KEPT_ENTRIES), apart: -1, view: endOf(view) };
+  return { start, apart: -1, view: { ...view, entries: start > 0 ? view.entries.slice(start) : view.entries, before, writing: undefined, unsure: undefined, apart: undefined, compacts: undefined, round: undefined } };
 }
 
 /** What the device keeps of a chat: the newest tail at the end, or from a little above the reading place to the end when left further up. */
@@ -452,8 +492,12 @@ function keepLeft(): void {
   for (const [key, { view, isLeft, at, cuts, keptFrom }] of lately) {
     const left = isLeft?.(view.conversation);
     if (!left) continue;
-    const { start, view: kept } = keptSlice(view, left, cuts), from = view.entries[start]?.id ?? null, had = keptFrom.id;
-    void keepChat(key, kept, at).then((saved) => { if (saved && keptFrom.id === had) keptFrom.id = from; });
+    const { start, apart, view: kept } = keptSlice(view, left, cuts);
+    const from = view.entries[start]?.id ?? null, apartFrom = apart >= 0 ? view.apart?.entries[apart]?.id ?? null : null;
+    const hadId = keptFrom.id, hadApart = keptFrom.apart;
+    void keepChat(key, kept, at).then((saved) => {
+      if (saved && keptFrom.id === hadId && keptFrom.apart === hadApart) { keptFrom.id = from; keptFrom.apart = apartFrom; }
+    });
   }
 }
 if (typeof window !== "undefined" && typeof document !== "undefined") {

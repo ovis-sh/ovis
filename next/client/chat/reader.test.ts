@@ -334,3 +334,65 @@ it("retries keeping a scrolled-up view when an earlier save was skipped or faile
     expect(saved[4]!.entries.at(-1)!.id).toBe("e124");
   } finally { globalThis.fetch = fetched; }
 });
+
+it("keeps the apart slice and its cursors when the reading place is only in apart", async () => {
+  const text = (from: number, to: number): Entry[] => Array.from({ length: to - from }, (_, i) => ({ type: "text", id: `e${from + i}`, at: from + i, text: `Line ${from + i}` }));
+  const cuts = new Map<string, string | null>([["e50", "50"], ["e200", "200"]]);
+  const apart = { entries: text(0, 80), before: null, end: "80", newer: ["150", "100"] };
+  const view: ChatView = { from: "record", conversation: "c-apart", entries: text(150, 250), before: "150", after: "250", apart };
+
+  // reading e70 (only in apart) keeps apart trimmed to e50..e79 and entries trimmed to e200..e249
+  const kept = keptView(view, "e70", cuts);
+  expect([kept.apart?.entries.length, kept.apart?.entries[0]!.id, kept.apart?.before, kept.apart?.end, kept.apart?.newer]).toEqual([30, "e50", "50", "80", ["150", "100"]]);
+  expect([kept.entries.length, kept.entries[0]!.id, kept.before, kept.after]).toEqual([50, "e200", "200", "250"]);
+  // turn:/foot: prefixes resolve inside apart as well
+  expect(keptView(view, "turn:e70", cuts).apart?.entries[0]!.id).toBe("e50");
+  // reading inside view.entries drops apart
+  const inMain = keptView(view, "e225", cuts);
+  expect(inMain.apart).toBeUndefined();
+  expect([inMain.entries[0]!.id, inMain.before]).toEqual(["e200", "200"]);
+  // exceeding KEPT_LEFT across apart + entries falls back to endOf(view) (newest 50, no apart)
+  const huge: ChatView = { ...view, apart: { entries: text(0, 1_960), before: null, end: "1960", newer: ["2000"] }, entries: text(2_000, 2_060), before: "2000", after: "2060" };
+  const fallback = keptView(huge, "e10", new Map());
+  expect([fallback.entries.length, fallback.after, fallback.apart]).toEqual([50, null, undefined]);
+
+  // ChatReader.keep(true) saves when jumping into apart while already scrolled up, and on older() in apart
+  const fetched = globalThis.fetch;
+  const answers: object[] = [
+    { from: "record", conversation: "c-apart-r", fresh: true, entries: text(400, 450), before: "400", after: "450" },
+    { from: "record", conversation: "c-apart-r", fresh: false, entries: text(100, 150), before: "100", after: "150" },
+    { from: "record", conversation: "c-apart-r", fresh: false, entries: text(50, 100), before: "50", after: "100" },
+  ];
+  globalThis.fetch = (async () => Response.json(answers.shift())) as unknown as typeof fetch;
+  const saved: ChatView[] = [];
+  let left: string | undefined;
+  const settled = (): Promise<void> => new Promise((done) => queueMicrotask(() => queueMicrotask(done)));
+  try {
+    const reader = new ChatReader("", "p-apart-r", undefined, () => left, async (_k, v) => { saved.push(v); return true; });
+    await reader.read();
+    await settled();
+    left = "e410";
+    reader.keep();
+    await settled();
+    expect(saved.at(-1)!.apart).toBeUndefined();
+    await reader.go("150", ["400", "350"], new AbortController().signal);
+    left = "e120";
+    reader.keep(true);
+    await settled();
+    expect([saved.at(-1)!.apart?.entries[0]!.id, saved.at(-1)!.apart?.end]).toEqual(["e100", "150"]);
+    // scrolling within the same apart slice does not rewrite
+    const count = saved.length;
+    left = "e125";
+    reader.keep(true);
+    await settled();
+    expect(saved.length).toBe(count);
+    // paging older inside apart does not rewrite until the reading place moves above the prior cut
+    await reader.older();
+    await settled();
+    expect(saved.at(-1)!.apart?.entries[0]!.id).toBe("e100");
+    left = "e70";
+    reader.keep(true);
+    await settled();
+    expect(saved.at(-1)!.apart?.entries[0]!.id).toBe("e50");
+  } finally { globalThis.fetch = fetched; }
+});

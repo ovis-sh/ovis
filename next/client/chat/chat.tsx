@@ -302,8 +302,9 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
     if (!shownNow.current.some((row) => row.kind !== "turn" && row.kind !== "gap" && isIn(row, entry))) flushSync(() => open(entry));
     if (!toRow(entry, below)) { drawTo(entry); if (!toRow(entry, below)) return false; }
     setMarked(`${conversation}|${entry}`);
+    reader.keep(true);
     return true;
-  }, [conversation, open, toRow, drawTo]);
+  }, [conversation, open, toRow, drawTo, reader]);
   // the browser's own search has found something in what is folded
   useEffect(() => {
     const over = new AbortController();
