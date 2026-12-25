@@ -140,8 +140,9 @@ interface Source {
   whose: readonly string[];
   /** Its plan, as it stood beside the key that was used. */
   plan?: string | null;
-  /** Set when the hub set this account aside while its limit is used up. */
+  /** Set when the hub set this account aside while its limit is used up, or when its hub sign-in expired. */
   resting?: { until: number | undefined };
+  auth?: true;
   /** `check` throws where the account was hidden meanwhile, by whichever name. */
   get(check: () => void, url: string, headers: Record<string, string>, body?: unknown): Promise<Response>;
 }
@@ -388,7 +389,7 @@ export class Limits {
       }
       // what is known of a hidden one stays here unseen, with how long its maker is to be left alone
       if (isHidden()) return;
-      const resting = sources.find((source) => source.resting)?.resting;
+      const resting = sources.find((source) => source.resting)?.resting, hubAuth = sources.every((source) => source.auth);
       if (before && before.next > Date.now()) {
         const { last, limit } = before;
         // restore or clear the local sign-in target against current sources
@@ -396,7 +397,8 @@ export class Limits {
           ? (last?.renew && sources.some(({ account }) => account.renew === last.renew) ? last.renew : sources.find(({ account }) => account.renew)?.account.renew)
           : undefined;
         if (last && last.renew !== renew) Object.assign(before, { last: { ...last, renew }, limit: limit && { ...limit, renew } });
-        if (resting && (!before.problem || before.problem === "resting")) Object.assign(before, { problem: "resting", until: resting.until });
+        if (hubAuth && !before.problem) Object.assign(before, { problem: "hub_signed_out", until: undefined, at: Date.now() });
+        else if (resting && (!before.problem || before.problem === "resting")) Object.assign(before, { problem: "resting", until: resting.until });
         else if (!resting && before.problem === "resting") {
           const base = keptOf(before);
           Object.assign(before, { problem: null, until: undefined, limit: base && { ...base, problem: null, until: undefined } });
@@ -405,7 +407,7 @@ export class Limits {
         return;
       }
       // fresh passive numbers (status line, Codex rollout, hub headers) skip an extra usage poll when the last full read is recent
-      if (before && before.next > 0 && before.last?.read && Date.now() - before.last.read < RECENT_MS && !resting) {
+      if (before && before.next > 0 && before.last?.read && Date.now() - before.last.read < RECENT_MS && !resting && !sources.some((source) => source.auth)) {
         const passive = (await Promise.all(sources.flatMap(({ account }) => account.shown ? [account.shown()] : []))).find((told) => told && Date.now() - told.read < FRESH_MS && told.read > before.last!.read!);
         if (passive) { Object.assign(before, { limit: { ...mergeShown(before.last, passive, before.limit ?? before.last), problem: null, until: undefined }, problem: null, until: undefined, at: Date.now(), next: passive.read + FRESH_MS }); return; }
       }
@@ -530,7 +532,7 @@ export class Limits {
       const namesIn = (written: [name: string, marks: string[]][]): string[] => [id, ...written.filter(([, own]) => own.some((mark) => marks.includes(mark))).map(([key]) => key)];
       return [{
         agent, account: { name, workspace, ...noted ? { shown: () => Promise.resolve({ windows: noted.windows, read: noted.read }) } : {} }, hub: true, plan: noted?.plan ?? null,
-        ...state.resting ? { resting: state.resting } : {},
+        ...state.resting ? { resting: state.resting } : {}, ...state.auth ? { auth: true } : {},
         names: namesIn(moved), whose: email || of ? marks.filter((mark) => email || !mark.startsWith("email:")) : [marks[1]!],
         async get(check, url, header) {
           if (state.auth) throw new Fault("hub_signed_out");

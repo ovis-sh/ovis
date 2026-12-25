@@ -865,3 +865,30 @@ there("persists an empty 429 whose maker-requested Retry-After is 30 seconds or 
   expect(await read(new Limits(state, () => new Set()))).toEqual(["claude|one@example.com|, down"]);
   expect(asked).toHaveLength(1);
 });
+
+there("surfaces hub_signed_out even when the hub still carries a fresh quota note", async () => {
+  for (const name of [".claude", ".claude.json", ".codex", ".codex-b", ".herdr", "ovis/cliproxy.json", "ovis/cliproxy-hidden.json"]) rmSync(join(home, name), { recursive: true, force: true });
+  await write("ovis/cliproxy.json", { url: "http://hub", management_key: "hub-key" });
+  await write("ovis/cliproxy-hidden.json", { hub: null, accounts: {}, keys: [], blind: false });
+  const futureSec = String(Math.floor((Date.now() + 3 * HOUR) / 1000));
+  let hubFiles: Record<string, unknown>[] = [{ provider: "codex", auth_index: "1", name: "auth.json", email: "auth@example.com" }];
+  let apiCalls = 0;
+  maker.mockImplementation((async (_url: string, { body }: { body?: string }) => {
+    if (!body) return Response.json({ files: hubFiles });
+    apiCalls++;
+    return Response.json({ status_code: 200, body: JSON.stringify(OTHER) });
+  }) as typeof fetch);
+  const limits = new Limits(state, () => new Set());
+  expect(await read(limits)).toEqual(["codex|auth@example.com|, session 0.4, week 0.1"]);
+  expect(apiCalls).toBe(1);
+  // past next (6m), hub marks the account unavailable/unauthorized while retaining a fresh quota note (4m)
+  later = 6 * 60_000;
+  apiCalls = 0;
+  hubFiles = [{
+    provider: "codex", auth_index: "1", name: "auth.json", email: "auth@example.com",
+    unavailable: true, status_message: "unauthorized",
+    quota: { observed_at: new Date(real() + 4 * 60_000).toISOString(), signals: { "X-Codex-Primary-Used-Percent": "55", "X-Codex-Primary-Window-Minutes": "300", "X-Codex-Primary-Reset-At": futureSec } },
+  }];
+  expect(await read(limits)).toEqual(["codex|auth@example.com|, session 0.55, week 0.1, hub_signed_out"]);
+  expect(apiCalls).toBe(0);
+});
