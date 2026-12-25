@@ -153,7 +153,7 @@ export const WAYS: Ways = {
     await tap(option(page, 1));
     await until(() => [...pc.asked.values()][0] === 2);
     pc.gone("question:q1");
-    await see(page.locator(".answered", { hasText: "This time only · git push origin feat/idempotency" }));
+    await see(page.locator(".answered", { hasText: "Yes · git push origin feat/idempotency" }));
     deepEqual(pc.typed, ["pay answers q1: 1"]);
     // what allows nothing is known by what it asked, and not by the last that was said about it
     pc.put({ kind: "question", id: "q2", pane: "pay", asked: Date.now(), text: "Auto mode can't check actions", about: "The check isn't getting through.\n\nTo fix this, use a Claude model.", options: [{ id: "1", label: "Stay in auto mode", detail: null }, { id: "2", label: "Leave it and stop", detail: null }], many: false, write: false });
