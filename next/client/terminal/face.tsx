@@ -59,7 +59,7 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, offer }: Fa
   watch.current = pc.watch;
   const [box, setBox] = useState<TerminalBox | null>(null), [finding, find] = useState(0), [round, anew] = useState(0);
   // herdr 1 finds it for all who look, and does nothing for who may only look
-  const [, { types }] = useBox(box), finds = keeps || types;
+  const [{ broken }, { types }] = useBox(box), finds = keeps || types;
   useKey("find", box && offer && finds ? () => find((asked) => asked + 1) : undefined);
   useKey("up", box && front ? () => box.turnPage(-1) : undefined);
   useKey("down", box && front ? () => box.turnPage(1) : undefined);
@@ -97,6 +97,12 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, offer }: Fa
       setBox(null);
     };
   }, [address, id, keeps, round]);
+  // without a connection what draws it did not come either: with one it is opened once more
+  const live = pc.connection === "live", was = useRef(live);
+  useEffect(() => {
+    if (broken && live && !was.current) anew((before) => before + 1);
+    was.current = live;
+  }, [broken, live]);
   const quote = pane.agent && types ? (text: string): void => {
     const to = `${address}|${id}`, draft = drafts.of(to), words = quoted(pane.title, text), all = behind(draft.text, words);
     if (!words) return box!.unmark();

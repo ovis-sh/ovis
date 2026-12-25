@@ -177,6 +177,19 @@ export const TERMINAL_WAYS: Ways = {
     await until(() => asked(rest).size > 0);
   } },
 
+  "a terminal whose engine did not come is drawn as soon as there is a connection again": { async walk({ page, pc, open }) {
+    pc.lacks = /\.wasm$/;
+    pc.terminal("pay").print("$ here it is");
+    await open(TERMINAL);
+    await see(page.getByText("This terminal could not be drawn."));
+    pc.lacks = null;
+    pc.off = true;
+    pc.cut();
+    await Bun.sleep(500);
+    pc.off = false;
+    await shows(page, "$ here it is");
+  } },
+
   "letters that come late to a phone get the room they need": { walk: lettersLate(({ cell }) => cell) },
 
   "a terminal that is there before its letters gets the size they have": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, walk: lettersLate(({ sizes }) => sizes.at(-1), "Times, serif") },

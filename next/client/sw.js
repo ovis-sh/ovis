@@ -13,9 +13,13 @@ const DEVICE = "/v1/alerts";
 
 self.addEventListener("install", () => { self.skipWaiting(); });
 self.addEventListener("activate", (event) => { event.waitUntil(self.clients.claim()); });
-// the first page came past this one and says so: it is read once more. Whoever never opens it is spared that
+/** What the PC said when a page was opened last. */
+let opened;
+// the page says so once it stands, and is kept then: that takes the line from nothing that somebody waits for. The first one came past this
 self.addEventListener("message", (event) => {
-  if (event.data?.keep === PAGE) event.waitUntil(cache.then((all) => all.match(PAGE)).then((kept) => kept ? undefined : fetch(PAGE).then(keep)).catch(() => {}));
+  if (event.data?.keep !== PAGE) return;
+  event.waitUntil((opened ?? fetch(PAGE)).then(keep).catch(() => {}));
+  opened = undefined;
 });
 
 self.addEventListener("fetch", (event) => {
@@ -26,10 +30,10 @@ self.addEventListener("fetch", (event) => {
   else if (pathname.startsWith("/next/assets/")) event.respondWith(file(event));
 });
 
-async function page(event) {
-  const kept = await (await cache).match(PAGE);
-  const fresh = fetch(event.request);
-  event.waitUntil(fresh.then((answer) => keep(answer.clone())).catch(() => {}));
+async function page({ request }) {
+  const kept = await (await cache).match(PAGE), fresh = fetch(request);
+  opened = fresh.then((answer) => answer.clone());
+  opened.catch(() => {});
   if (!kept) return fresh;
   return Promise.race([
     // what stands between here and the PC says 502 and the like when the PC is off
@@ -43,10 +47,12 @@ async function file(event) {
   const { request } = event, all = await cache, kept = await all.match(request);
   if (kept) return kept;
   const answer = await fetch(request);
-  // a full disk takes nothing, and the page needs its file all the same. An Ovis from before has a page for whatever it does not know
-  if (answer.ok && !answer.headers.get("content-type")?.includes("text/html")) event.waitUntil(all.put(request, answer.clone()).catch(() => {}));
+  // a full disk takes nothing, and the page needs its file all the same
+  if (isFile(answer)) event.waitUntil(all.put(request, answer.clone()).catch(() => {}));
   return answer;
 }
+/** An Ovis from before has a page for whatever it does not know. */
+const isFile = (answer) => answer.ok && !answer.headers.get("content-type")?.includes("text/html");
 
 /**
  * What draws diagrams, formulas and pictures is larger than all else together: it is kept once there was one to draw. And
@@ -65,12 +71,17 @@ async function keepPage(answer) {
   const files = [...html.matchAll(/"(\/next\/assets\/[^"]+)"/g)].map(([, path]) => path);
   // another page than ours, as one to sign in, or the one that is kept
   if (files.length === 0 || html === before) return;
-  await all.addAll(files);
+  // two at a time, for whoever opens something meanwhile needs the line too. Where the PC goes in the middle of it, the next visit goes on from there
+  const take = (paths) => { const rest = paths.values(); return Promise.all([1, 2].map(async () => { for (const path of rest) if (!await all.match(path)) await bring(path); })); };
+  const bring = async (path) => { const file = await fetch(path); if (file.status >= 500) throw new Error(`${path}: ${file.status}`); if (isFile(file)) await all.put(path, file); };
+  await take(files);
+  // the first one opens without a connection from here on. The blank says that some of its parts are not here yet
+  if (before === undefined) await all.put(PAGE, new Response(`${html} `, answer));
   // its pictures and the parts it fetches later came before this was there to keep them; only its code names them
   const code = await Promise.all(files.map(async (path) => (await all.match(path)).text()));
-  const named = new Set([...code.join().matchAll(/(?:assets|[`"']\.)\/([\w.-]+\.(?:png|svg|js|css))/g)].map(([, name]) => `/next/assets/${name}`));
-  // one that is not to be had takes no other with it: it is asked for again when it is needed
-  await Promise.all([...named].filter((path) => !files.includes(path) && !LARGE.test(path)).map((path) => all.add(path).catch(() => {})));
+  const named = [...new Set([...code.join().matchAll(/(?:assets|[`"']\.)\/([\w.-]+\.(?:png|svg|js|css|wasm))/g)].map(([, name]) => `/next/assets/${name}`))];
+  // what draws terminals is as large as all of these together, and the last
+  await take(named.filter((path) => !LARGE.test(path)).sort((a, b) => a.endsWith(".wasm") - b.endsWith(".wasm")));
   await all.put(PAGE, answer);
   // letters stay: they are many files, and the same in the next page
   for (const { url } of await all.keys()) if (!url.endsWith(".woff2") && ![PAGE, DEVICE, ...files, ...named].includes(new URL(url).pathname)) await all.delete(url);

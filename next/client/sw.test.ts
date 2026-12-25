@@ -7,11 +7,11 @@ interface Shown { title: string; body: string; tag: string; silent: boolean; act
 type Handler = (event: object) => void;
 
 /** The worker in a browser that shows what it is told, as Chrome does: one alert for each tag, which a handle from before closes too. */
-let shown: Shown[], handlers: Record<string, Handler>, pages: { url: string; visibilityState: string; focused: boolean; heard: unknown[]; postMessage(said: unknown): void; focus(): Promise<void> }[], opened: string[], asked: { path: string; body: Record<string, unknown> }[], answer: () => Response, told: object | null, turn: Promise<unknown>, keeping: Promise<unknown>, kept: string[];
+let shown: Shown[], handlers: Record<string, Handler>, pages: { url: string; visibilityState: string; focused: boolean; heard: unknown[]; postMessage(said: unknown): void; focus(): Promise<void> }[], opened: string[], asked: { path: string; body: Record<string, unknown> }[], answer: () => Response | Promise<Response>, told: object | null, turn: Promise<unknown>, keeping: Promise<unknown>, kept: string[], files: Map<string, Response>;
 const source = await Bun.file(join(import.meta.dir, "sw.js")).text();
 
 beforeEach(() => {
-  [shown, handlers, pages, opened, asked, told, turn, keeping, kept, answer] = [[], {}, [], [], [], null, Promise.resolve(), Promise.resolve(), [], () => Response.json({ request: "r", result: "delivered" })];
+  [shown, handlers, pages, opened, asked, told, turn, keeping, kept, files, answer] = [[], {}, [], [], [], null, Promise.resolve(), Promise.resolve(), [], new Map(), () => Response.json({ request: "r", result: "delivered" })];
   const standing = (): Shown[] => shown.filter(({ closed }) => !closed);
   const self = {
     addEventListener: (name: string, handler: Handler) => { handlers[name] = handler; },
@@ -25,8 +25,15 @@ beforeEach(() => {
       },
     },
   };
-  const ask = async (path: string, { body }: { body?: string } = {}): Promise<Response> => { asked.push({ path, body: JSON.parse(body ?? "null") as Record<string, unknown> }); return answer(); };
-  runInNewContext(source, { self, URL, crypto, AbortController, clearTimeout, navigator: { locks: { request: async (_: string, work: () => Promise<unknown>) => turn = turn.then(work) } }, caches: { open: async () => ({ match: async () => told && Response.json(told), put: ({ url }: Request) => { kept.push(url); return keeping; } }) }, location: { origin: "https://pc" }, fetch: ask, setTimeout: (go: () => void) => setTimeout(go, 0) });
+  const at = (of: string | Request): string => new URL(typeof of === "string" ? of : of.url, "https://pc").pathname;
+  const ask = async (what: string | Request, { body }: { body?: string } = {}): Promise<Response> => { asked.push({ path: typeof what === "string" ? what : at(what), body: JSON.parse(body ?? "null") as Record<string, unknown> }); return answer(); };
+  const cache = {
+    match: async (of: string | Request) => at(of) === "/v1/alerts" ? told && Response.json(told) : files.get(at(of))?.clone(),
+    put: (of: string | Request, file: Response) => { kept.push(at(of)); files.set(at(of), file); return keeping; },
+    keys: async () => [...files.keys()].map((path) => ({ url: `https://pc${path}` })),
+    delete: async (url: string) => files.delete(at(url)),
+  };
+  runInNewContext(source, { self, URL, Response, crypto, AbortController, clearTimeout, navigator: { locks: { request: async (_: string, work: () => Promise<unknown>) => turn = turn.then(work) } }, caches: { open: async () => cache }, location: { origin: "https://pc" }, fetch: ask, setTimeout: (go: () => void) => setTimeout(go, 0) });
 });
 
 const happen = async (name: string, event: object): Promise<void> => { let done: unknown; handlers[name]!({ ...event, waitUntil: (work: unknown) => { done = work; } }); await done; };
@@ -118,7 +125,40 @@ it("gives the page a file as it comes, and does not hold it back until it is kep
   answer = () => new Response("code");
   const work = happen("fetch", { request: new Request("https://pc/next/assets/a.js"), respondWith: (response: Promise<Response>) => { given = response; } });
   expect(await (await given!).text()).toBe("code");
-  expect(kept).toEqual(["https://pc/next/assets/a.js"]);
+  expect(kept).toEqual(["/next/assets/a.js"]);
   written();
   await work;
+});
+
+it("keeps a page once it says that it stands, two files at a time and none that is here, goes on where the PC went away, and lets go of those of the one before", async () => {
+  const page = (...names: string[]) => new Response(names.map((name) => `<script src="/next/assets/${name}"></script>`).join(""), { headers: { "content-type": "text/html" } });
+  let now = 0, most = 0, html = ["a.js"], left = 4;
+  answer = async () => {
+    const { path } = asked.at(-1)!, comes = left-- > 0;
+    if (path === "/next/") return page(...html);
+    most = Math.max(most, now += 1);
+    await Bun.sleep(1);
+    now -= 1;
+    return comes ? new Response(path.endsWith("/a.js") ? '"./engine-1.wasm" "./1.js" "./2.js" "./3.js" "./4.js" "./diagram-1.js"' : "") : new Response(null, { status: 502 });
+  };
+  const keep = async () => { asked = []; await happen("message", { data: { keep: "/next/" } }); while (now) await Bun.sleep(1); return asked.map(({ path }) => path.split("/").at(-1)); };
+  // at a first visit it opens without a connection as soon as its own files are here
+  expect(await keep()).toEqual(["", "a.js", "1.js", "2.js", "3.js", "4.js"]);
+  expect(await files.get("/next/")!.clone().text()).toContain("a.js");
+  left = 99;
+  // the engine of the terminals is the last, and what few ever need waits until they do
+  expect(await keep()).toEqual(["", "3.js", "4.js", "engine-1.wasm"]);
+  expect([await keep(), most]).toEqual([[""], 2]);
+  // one that is opened is not read once more for that
+  await new Promise((given) => { void happen("fetch", { request: { method: "GET", mode: "navigate", url: "https://pc/next/" }, respondWith: (response: Promise<Response>) => given(response) }); });
+  expect(await keep()).toEqual([]);
+  expect(await keep()).toEqual([""]);
+  // the page of the next version takes the place of this one once all of it is here
+  html = ["b.js"];
+  left = 0;
+  await keep();
+  expect(await files.get("/next/")!.clone().text()).toContain("a.js");
+  left = 99;
+  await keep();
+  expect([...files.keys()]).toEqual(["/next/", "/next/assets/b.js"]);
 });

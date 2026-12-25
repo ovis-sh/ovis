@@ -65,6 +65,19 @@ export const WAYS: Ways = {
     ok((await words.boundingBox())!.y > (await yes.boundingBox())!.y);
   } },
 
+  "opened at a chat, a page asks for the menus once what draws it is here": { async walk({ page, pc, open }) {
+    const asked = (file: RegExp): boolean => pc.parts.some((path) => file.test(path));
+    // from the second visit on they come at once after that
+    await page.addInitScript("Object.defineProperty(navigator.serviceWorker, 'controller', { value: {} })");
+    const chat = pc.hold(/\/markdown-.*\.js$/), opened = open();
+    await until(() => asked(/\/markdown-/));
+    await Bun.sleep(500);
+    equal(asked(/\/(?:count|note|pane-menu)-/), false);
+    chat();
+    await opened;
+    await until(() => asked(/\/pane-menu-/));
+  } },
+
   "a tap on a card nobody can have read yet does nothing": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();

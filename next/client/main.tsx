@@ -71,6 +71,10 @@ window.addEventListener("keydown", (event) => {
   ended = (keyCode === 13 || (event.ctrlKey && keyCode === 68)) && target instanceof Element && target.matches(".terminal textarea, .composer [role=combobox]") ? { at: timeStamp, box: target } : undefined;
 }, true);
 
+/** The app stands on the page: it has been drawn, and nothing broke. */
+let stands!: () => void;
+const standing = new Promise<void>((resolve) => { stands = resolve; });
+
 function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pick<ScreenProps, "outbox" | "drafts" | "read">) {
   const views = useSyncExternalStore(all.subscribe, all.views);
   const path = useSyncExternalStore(onNavigate, () => screenAt(location.href).slice(HOME.length));
@@ -143,6 +147,7 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   useEffect(() => { news.look(looked); });
   const needs = inNeed(views), title = here && of && at["pane"] !== undefined && paneOf(of, at["pane"])?.title;
   useEffect(() => { document.title = `${needs > 0 ? `(${needs}) ` : ""}${title ? `${title} · ` : ""}Ovis`; }, [needs, title]);
+  useEffect(stands, []);
   useKey("waiting", waiting === undefined ? undefined : () => go(waiting));
   // before the list is drawn, whose link to this pane leads to the face one sees
   if (shown?.Screen === PaneScreen) seenWith(address, at["pane"]!, at["face"] ?? "");
@@ -280,20 +285,23 @@ async function start(): Promise<void> {
   document.addEventListener("visibilitychange", ask);
   root.render(<StrictMode><Held as="page"><App all={all} news={news} outbox={outbox} drafts={drafts} read={read} /></Held></StrictMode>);
 }
-// opened at a chat, as from an alert: what draws it and what is said in it come beside each other
-const opened = match("/pane/:pane", screenAt(location.href).slice(HOME.length));
-if (opened) { fetchChat(); askAhead(opened["pc"]!, opened["pane"]!); }
-/** Opened at a terminal, what draws that has the line to itself, for so long at most: all that nobody waits for comes after it. */
-const first = learned.then(() => match("/pane/:pane/terminal", screenAt(location.href).slice(HOME.length))
-  ? Promise.race([useTerminal.get().then(({ engine }) => engine).catch(() => {}), new Promise((done) => setTimeout(done, 10_000))]) : undefined);
+const at = screenAt(location.href).slice(HOME.length), opened = match("/pane/:pane", at);
+// opened at a chat, as from an alert: what is said in it comes beside what draws it
+if (opened) askAhead(opened["pc"]!, opened["pane"]!);
+/** What draws the chat or the terminal that was opened has the line to itself, for so long at most: all that nobody waits for comes after it. */
+const first = learned.then(() => {
+  const drawn = opened ? useChat.get() : match("/pane/:pane/terminal", at) && useTerminal.get().then(({ engine }) => engine);
+  return drawn && Promise.race([drawn.catch(() => {}), new Promise((done) => setTimeout(done, 10_000))]);
+});
 start().catch(async (error: unknown) => { console.error(error); await learned; root.render(<Broke as="page" error={error} />); });
-// until they are here, or without a connection, the browser draws them with the device's own
-void first.then(letters).catch(() => {});
-// at the first visit these are many files on their way, and wait until what is read has come
-void first.then(() => setTimeout(() => {
-  import("./count.tsx").catch(() => {});
-  withOld().catch(() => {});
-  for (const part of [useNote, useListMenu, useUsage, usePaneMenu, useArrange, useBroken, useBoxes]) part.want();
-}, navigator.serviceWorker?.controller ? 0 : 3_000));
-// it keeps this page for a time without a connection
-if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(async ({ active }) => { await first; active?.postMessage({ keep: `${HOME}/` }); }).catch((error: unknown) => { console.warn(error); });
+// they come beside a chat. Until they are here, or without a connection, the browser draws them with the device's own
+void (opened ? learned : first).then(letters).catch(() => {});
+// these come one after the other, for whoever opens something meanwhile needs the line too, and at the first visit once what is read has come
+void first.then(async () => {
+  await withOld().catch(() => {});
+  if (!navigator.serviceWorker?.controller) await new Promise((done) => setTimeout(done, 3_000));
+  await import("./count.tsx").catch(() => {});
+  for (const part of [useNote, useListMenu, useUsage, usePaneMenu, useArrange, useBroken, useBoxes]) await part.get().catch(part.want);
+});
+// it keeps this page for a time without a connection, but none that broke
+if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(async ({ active }) => { await standing; await first; active?.postMessage({ keep: `${HOME}/` }); }).catch((error: unknown) => { console.warn(error); });
