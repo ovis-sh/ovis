@@ -39,6 +39,32 @@ it("knows a conversation that nobody has begun, also under what is left of anoth
   } finally { rmSync(home, { recursive: true, force: true }); delete process.env["CLAUDE_CONFIG_DIR"]; }
 });
 
+it("stays with a pane's own conversation while words stand in its line that begin like what was said in another one", async () => {
+  const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-"));
+  try {
+    mkdirSync(join(home, "projects/-shop"), { recursive: true });
+    const path = "/home/sam/shop/.ovis/worktrees/quiet-river/uploads/", write = (name: string, ...said: string[]): void => writeFileSync(join(home, `projects/-shop/${name}.jsonl`), said.map((text, at) => `${JSON.stringify({ type: at % 2 ? "assistant" : "user", uuid: `${at}`, message: { content: [{ type: "text", text }] } })}\n`).join(""));
+    write("own", "Look at the door", "Done.");
+    write("other", `${path}a1.png`, "Done.");
+    let line = "";
+    const none = (): never => { throw new Error("Only looks"); };
+    const chats = new Chats({
+      kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, screen: none,
+      state: async () => ({ agent: "claude", status: "idle", background: false, mark: "1", since: 1 }),
+      history: async () => `❯ Look at the door\n\n● Done.\n\n${"─".repeat(40)}\n❯ ${line.match(/.{1,38}/g)?.join("\n  ") ?? ""}\n${"─".repeat(40)}\n  ⏵⏵ auto mode on`,
+      running: async () => ({ folder: "/shop", processes: [], session: null }),
+    });
+    const found: unknown[] = [], look = async (said?: string): Promise<void> => { const { chat } = await chats.find("p", said); found.push([/[a-z]+(?=\.jsonl$)/.exec(chat?.record ?? "")?.[0], chat?.sure]); };
+    await look();
+    // sent from here, and typed by a person, who has no more than the beginning yet
+    line = `${path}b2.png`;
+    await look(line);
+    line = path;
+    await look();
+    expect(found).toEqual(Array.from({ length: 3 }, () => ["own", true]));
+  } finally { rmSync(home, { recursive: true, force: true }); delete process.env["CLAUDE_CONFIG_DIR"]; }
+});
+
 it("says that messages wait in the agent's queue, and not that some did further up", async () => {
   let terminal = "";
   const none = (): never => { throw new Error("Only looks"); };
