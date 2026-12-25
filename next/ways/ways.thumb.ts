@@ -26,6 +26,11 @@ const atOnce = (page: Page, [x, y]: At, ms: number, ...to: number[]): Promise<vo
   for (const x of to) tell("touchmove", x);
   tell("touchend", to.at(-1)!);
 }, { x, y, ms, to });
+/** How tall a sheet is that has come to rest at the lower edge. */
+const settled = async (sheet: Locator): Promise<number> => {
+  let was = "";
+  for (;;) { const now = await sheet.boundingBox(); if (now && JSON.stringify(now) === was) return now.height; was = JSON.stringify(now); await Bun.sleep(60); }
+};
 /** Nothing comes of a stroke: the list is not there a moment later. */
 const nothing = async (page: Page, at: string): Promise<void> => {
   await Bun.sleep(300);
@@ -304,5 +309,140 @@ export const THUMB_WAYS: Ways = {
     await open("/next/pc/mini/pane/flag/chat");
     await see(head.getByRole("heading", { name: "결제 중복 막기" }));
     await see(head.getByText("맥미니"));
+  } },
+
+  "a sheet goes once it is pulled down by a third of its height, and stays for less": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/pane/pay/chat");
+    const sheet = page.getByRole("dialog", { name: "More" });
+    await tap(page.locator("main > header").getByRole("button", { name: "More" }));
+    await see(sheet.getByRole("button", { name: "Copy link" }));
+    const height = await settled(sheet), pull = async (part: number): Promise<void> => { const { x, y } = (await sheet.boundingBox())!; await stroke(page, [x + 180, y + 12], 0, height * part, 20); };
+    await pull(.2);
+    await until(async () => await settled(sheet) === height);
+    ok(await sheet.isVisible());
+    await pull(.4);
+    await gone(sheet);
+  } },
+
+  "a finger that reads back in a chat, or taps on it, puts the phone's keyboard away, and what was written stays": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.another("pay", Array.from({ length: 40 }, (_, i) => ({ id: `e${i}`, at: Date.now(), type: "text" as const, text: `Before ${i}.` })));
+    await open("/next/pane/pay/chat");
+    const box = page.getByRole("combobox"), log = page.getByRole("log"), size = page.viewportSize()!, writes = (): Promise<boolean> => box.evaluate((box) => box === document.activeElement), at = async (): Promise<At> => [120, (await log.boundingBox())!.y + 60];
+    await see(log.getByText("Before 39."));
+    await tap(box);
+    await page.keyboard.type("half");
+    // there is no keyboard of the phone's: somebody writes with one of their own
+    await stroke(page, await at(), 0, 110);
+    ok(await writes());
+    for (const does of [async () => stroke(page, await at(), 0, 110), async () => log.getByText(/^Before \d+\.$/).last().click({ force: true })]) {
+      await tap(box);
+      await page.setViewportSize({ ...size, height: size.height - 320 });
+      await until(async () => (await box.boundingBox())!.y < size.height - 320);
+      // on is no way back
+      await stroke(page, [120, (await log.boundingBox())!.y + 120], 0, -60);
+      ok(await writes());
+      await does();
+      await until(async () => !await writes());
+      equal(await box.inputValue(), "half");
+      await page.setViewportSize(size);
+      await until(async () => (await box.boundingBox())!.y > size.height - 320);
+    }
+  } },
+
+  "the screen stays lit while somebody looks at an agent, where they asked for it": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(() => {
+      const lit = { now: 0, asked: 0 };
+      Object.assign(globalThis, { lit });
+      Object.defineProperty(navigator, "wakeLock", { value: { request: async () => { lit.now++; lit.asked++; let over = false; return { release: async () => { if (!over) lit.now--; over = true; } }; } } });
+      localStorage.setItem("ovis:settings", JSON.stringify({ keepScreenOn: sessionStorage.getItem("off") === null }));
+    });
+    const lit = (): Promise<number> => page.evaluate("lit.now");
+    await open("/next/pane/pay/chat");
+    await until(async () => await lit() === 1);
+    // the list lies over it
+    await tap(page.locator("a.back"));
+    await until(async () => await lit() === 0);
+    await page.goBack();
+    await until(async () => await lit() === 1);
+    await page.evaluate("sessionStorage.setItem('off', '1')");
+    await page.reload();
+    await see(page.getByRole("combobox"));
+    await Bun.sleep(200);
+    equal(await page.evaluate("lit.asked"), 0);
+  } },
+
+  "no field makes an iPhone zoom, however small somebody wants the letters": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(() => localStorage.setItem("ovis:settings", JSON.stringify({ uiFontSize: 10, chatFontSize: 10 })));
+    const small = async (): Promise<string[]> => await page.locator("input:not([type=file], [type=checkbox], [type=radio]), textarea:not(.xterm-helper-textarea), select").evaluateAll((all) => all.filter((one) => parseFloat(getComputedStyle(one).fontSize) < 16).map((one) => one.outerHTML.slice(0, 120)));
+    for (const [path, field] of [["/next/", "Search"], ["/next/pane/pay/chat", "Message"], ["/next/new", "Folder"], [`/next/pane/pay/file/${encodeURIComponent("/home/me/shop")}`, "Find a file"]] as const) {
+      await open(path);
+      await see(page.getByLabel(field, { exact: false }).first());
+      deepEqual(await small(), [], path);
+    }
+  } },
+
+  "three dots at a tab and at a row of the list open all that can be done with it": { async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab");
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
+      { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null }, { kind: "tab", id: "retry-tab", name: "Again", shape: { pane: "retry" }, alone: null });
+    pc.onChange = () => null;
+    await open("/next/pane/pay/chat");
+    const ofTab = page.locator("[data-asks]").and(page.getByRole("button", { name: "Actions for Both" })), sheet = page.getByRole("dialog", { name: "Both" });
+    await tap(ofTab);
+    for (const name of ["Move tab right", "New tab with agent…", "Rename tab", "Rename pane", "Close pane", "Close tab", "Close other tabs"]) await see(sheet.getByText(name, { exact: true }));
+    // the other pane of it is there too
+    await see(sheet.getByText("내보내기 버튼"));
+    await tap(sheet.getByText("Rename pane", { exact: true }));
+    const name = page.getByRole("textbox", { name: "Pane name" });
+    await see(name);
+    await name.fill("Paying");
+    await name.press("Enter");
+    await until(() => pc.layouts.length === 1);
+    deepEqual(pc.layouts[0], { do: "name", pane: "pay", name: "Paying" });
+    await open("/next/");
+    await tap(list(page).getByRole("button", { name: "Actions for checkout-api" }).first());
+    await see(page.getByRole("dialog", { name: "checkout-api" }).getByText("Rename workspace", { exact: true }));
+    equal(path(page), "/next/");
+    await tap(page.getByRole("button", { name: "Cancel" }));
+    await gone(page.getByRole("dialog", { name: "checkout-api" }));
+    await tap(list(page).locator(".agents, section").getByRole("button", { name: "Actions for 결제 중복 막기" }).first());
+    await see(page.getByRole("dialog", { name: "결제 중복 막기" }).getByText("Mute alerts", { exact: true }));
+  } },
+
+  "a link that a finger rests on has its menu in the Android app, which has none of its own": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.another("pay", [{ id: "e1", at: Date.now(), type: "text", text: "See [the docs](https://docs.test/guide) for it." }]);
+    await page.addInitScript(() => {
+      Object.assign(globalThis, { Capacitor: {} });
+      Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (Linux; Android 16; wv)" });
+    });
+    await open("/next/pane/pay/chat");
+    const link = page.getByRole("log").getByRole("link", { name: "the docs" }), sheet = page.getByRole("dialog", { name: "the docs" });
+    await see(link);
+    const rests = (on: Locator, by: string): Promise<boolean> => on.evaluate((on, by) => { on.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true })); return on.dispatchEvent(new PointerEvent("contextmenu", { pointerType: by, bubbles: true, cancelable: true })); }, by);
+    await until(async () => { await rests(link, "touch"); return await sheet.isVisible(); });
+    await see(sheet.getByText("Copy link", { exact: true }));
+    await see(sheet.getByText("Open link", { exact: true }));
+    await tap(sheet.getByRole("button", { name: "Cancel" }));
+    await gone(sheet);
+    // the words beside it are marked as ever, and so is what a finger drew over them
+    equal(await rests(page.getByRole("log").getByText("See the docs for it."), "touch"), true);
+    equal(await rests(link, "mouse"), true);
+    // a file on a screen of its own has it, and a device that may only watch
+    const rested = async (there: Locator): Promise<void> => {
+      await see(there);
+      await until(async () => { await rests(there, "touch"); return await sheet.isVisible(); });
+      await see(sheet.getByText("Copy link", { exact: true }));
+    };
+    pc.files.set("/home/me/shop/notes.md", "See [the docs](https://docs.test/guide).");
+    await open(`/next/pane/pay/file/${encodeURIComponent("/home/me/shop/notes.md")}`);
+    await rested(page.locator(".says").getByRole("link", { name: "the docs" }));
+    pc.watch = true;
+    await open();
+    await rested(link);
   } },
 };

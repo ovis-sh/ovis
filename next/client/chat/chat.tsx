@@ -18,8 +18,9 @@ import { Drawing } from "./drawing.tsx";
 import { type Acts, type Live, RowView, Working } from "./entries.tsx";
 import type { ChatReader } from "./reader.ts";
 import type { Place, Revealed } from "./search.tsx";
-import { aboveOf, begunAt, found, GONE_MS, isAbove, isAside, isBack, isEnd, isJoined, isMissing, isPersons, isUnwritten, lastTold, MANY, type Row, rowsOf, shown, spent } from "./rows.ts";
+import { aboveOf, begunAt, found, GONE_MS, isAbove, isAside, isBack, isEnd, isJoined, isMissing, isPersons, isUnwritten, lastTold, MANY, printedBy, type Row, rowsOf, shown, spent } from "./rows.ts";
 import { usePassage } from "./comments.ts";
+import { putsKeyboardAway } from "./reads.ts";
 import { useFolds } from "./folds.ts";
 import { useReading } from "./scroll.ts";
 import { useSteps } from "./steps.ts";
@@ -49,7 +50,7 @@ const isUnread = (row: AnyRow): boolean => row.kind === "queued" || row.kind ===
 /** What nobody of this chat said: after it the agent's name stands anew. */
 const isOutside = (row: AnyRow | undefined): boolean => row?.kind === "entry" && row.begins === true;
 /** Whether the agent has it and will say something to it: not to a command, which is carried out, nor to what never got there. */
-const isAsked = (row: AnyRow | undefined): boolean => isOutside(row) || (row?.kind === "sent" ? isMine(row) && row.sent.state === "delivered" && !isUnwritten(row.sent) : row?.kind === "queued" || (row?.kind === "entry" && row.entry.type === "user"));
+const isAsked = (row: AnyRow | undefined): boolean => isOutside(row) || (row?.kind === "sent" ? isMine(row) && row.sent.state === "delivered" && !isUnwritten(row.sent) : row !== undefined && (isUnread(row) || (row.kind === "entry" && row.entry.type === "user")));
 /** By chat, the newest that was seen of it, and what went wrong there, which may go further up: what came while somebody was elsewhere is new too. */
 const seen = new Map<string, { newest: string | undefined; wrong: readonly string[] }>();
 const isWrong = (row: AnyRow): boolean => row.kind === "sent" && isTrouble(row.sent);
@@ -115,7 +116,9 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
     const isDone = over && !writing, last = lastTold(record), begins = over || !last || (last.type === "text" && last.ends);
     // the first message of a conversation, and the first after a turn that ended, is what it is at; none waits once it rests for good, but where it keeps them itself
     const waits = !known || view?.from !== "record" || (rested && !view.waits) ? null : begins && !(resting && view.waits) ? 1 : 0;
-    return rowsOf(entries, shown(sent, view, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: isDone && view?.from === "record", thinking, begun, waits, above: view ? aboveOf(sent, view, has!) : undefined, queue: view?.queue, has, back, now: known && heard && !failed ? view?.now === true : null });
+    const printed = view ? [...printedBy(sent, view, has!)] : [], above = view && new Map([...aboveOf(sent, view, has!), ...printed.flatMap(([request, entry]) => entry === null ? [] : [[request, entry] as const])]);
+    const silent = new Set(resting ? printed.flatMap(([request, entry]) => entry === null ? [request] : []) : []);
+    return rowsOf(entries, shown(sent, view, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: isDone && view?.from === "record", thinking, begun, waits, above: above ?? undefined, queue: view?.queue, has, back, now: known && heard && !failed ? view?.now === true : null }).map((row) => row.kind === "sent" && silent.has(row.id) ? { ...row, silent: true } : row);
   }, [entries, record, sent, view, has, back, resting, rested, over, writing, begun, carded, thinking, known, heard, failed]);
   // one that the record goes on without is told, once that was read again. One at a time. Where nobody knows whether the agent rests, only if it came to a later one
   const lost = view && rested && known ? sent.find((item, at) => isMissing(item, view, sent, has!) && (pane.status !== "unknown" || sent.some(({ entry }, i) => i > at && entry !== undefined))) : undefined, all = useRef(sent);
@@ -203,6 +206,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   }, [before, view?.before, apart?.end, connected, failed, heard, reading, lacks, isShort, isWhole, atEnd, seeks, reader, read, readOlder, readBetween]);
   /** What somebody found in it: only the part around it is read. */
   const [searching, setSearching] = useState(false), [marked, setMarked] = useState<string | null>(null), search = useSearch(searching), left = useRef<Element | null>(null);
+  useEffect(() => putsKeyboardAway(scroller.current!), []);
   const find = useCallback((): void => { left.current = document.activeElement; setSearching(true); }, []);
   useKey("find", offer && front ? find : undefined);
   // a page less two lines, to read on from

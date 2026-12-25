@@ -1,3 +1,4 @@
+import { Ellipsis } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Pane, Status, Workspace } from "../../protocol/v1.ts";
 import { isTrouble, type Sent } from "../outbox.ts";
@@ -17,6 +18,8 @@ export const ROW = "flex w-full items-center gap-2 rounded-md px-2 text-left";
 export const SIGN = "grid w-4 flex-none place-items-center";
 /** A button that is only its icon, in a row of the list. */
 export const BUTTON = "grid size-7 flex-none place-items-center rounded-sm hover:bg-hover touch:size-11";
+/** What a row can do, for a finger that knows nothing of resting on it; at its end, or over that where the row is `of` that menu but not around it. */
+export const Asks = ({ name, of }: { name: string; of?: string | undefined }) => <button type="button" data-asks data-menu={of} aria-haspopup="menu" aria-label={t.tabActions(name)} className={`hidden size-11 flex-none place-items-center text-dim touch:grid ${of ? "absolute inset-y-0 right-0" : "relative -mx-2"}`}><Ellipsis size={16} /></button>;
 /** The lines from a row to those under it: one down along them, one across to each. */
 export const TREE = "relative before:absolute before:top-0 before:bottom-0 before:left-4 before:w-px before:bg-hair-strong first:before:-top-1.5 last:before:bottom-1/2 after:absolute after:top-1/2 after:left-4 after:h-px after:w-2.75 after:bg-hair-strong";
 
