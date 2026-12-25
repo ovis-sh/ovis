@@ -24,9 +24,9 @@ document.addEventListener("copy", (event) => {
   (inside.closest(".says, article") ?? document.body).append(copied);
   try {
     for (const one of copied.querySelectorAll("*")) { const { userSelect, webkitUserSelect } = getComputedStyle(one); if ((userSelect || webkitUserSelect) === "none") one.remove(); }
-    const text = copied.innerText.trim();
+    const text = copied.innerText;
     // the browser's own copy is better than none
-    if (!text) return;
+    if (!text.trim()) return;
     event.clipboardData.setData("text/plain", text);
     event.clipboardData.setData("text/html", copied.innerHTML);
     event.preventDefault();

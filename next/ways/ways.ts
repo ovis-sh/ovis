@@ -2504,7 +2504,7 @@ export const WAYS: Ways = {
   } },
 
   "on a phone the page an agent opened is in reach, and an address written as code is a link": { async walk({ page, pc, open }) {
-    pc.another("count", talk({ type: "user", text: "Where?" }, { type: "text", text: "At `https://example.com/a?b=c`, not at `https://…`, `https://example.com/v1/:id`, `https://example.com/$ID` or `npm test`." }));
+    pc.another("count", talk({ type: "user", text: "Where?" }, { type: "text", text: "At `https://example.com/a?b=c` and `https://example.com/find?tags[]=chat`, not at `https://…`, `https://example.com/v1/:id`, `https://example.com/$ID` or `npm test`." }));
     pc.change("count", { page: { url: "https://example.com/docs", at: Date.now() } });
     await open("/next/pane/count");
     const link = page.getByRole("link", { name: "example.com/docs", exact: true });
@@ -2514,7 +2514,7 @@ export const WAYS: Ways = {
     const [line, message] = await Promise.all([page.locator(".opened > p"), page.locator(".composer form")].map(async (one) => (await one.boundingBox())!));
     ok(Math.abs(line!.x - message!.x) < 2 && Math.abs(line!.width - message!.width) < 4, JSON.stringify([line, message]));
     equal(await page.getByRole("log").getByRole("link", { name: "https://example.com/a?b=c", exact: true }).getAttribute("href"), "https://example.com/a?b=c");
-    equal(await page.getByRole("log").getByRole("link").count(), 1);
+    equal(await page.getByRole("log").getByRole("link").count(), 2);
     pc.change("count", { page: undefined });
   } },
 

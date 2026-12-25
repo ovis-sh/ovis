@@ -129,7 +129,7 @@ function table(all: Tokens.Table): ReactNode {
 }
 
 /** Whether it is nothing but the address of a page: not one that is an example, with `:id`, `[slug]` or `*` in its path. */
-const isAddress = (text: string): boolean => /^https?:/i.test(text) && !/\s|\/:[a-z]|[[*]/i.test(text) && addressesIn(text)[0]?.address === text;
+const isAddress = (text: string): boolean => /^https?:/i.test(text) && !/\s|^[^?#]*(?:\/:[a-z]|[[*])/i.test(text) && addressesIn(text)[0]?.address === text;
 function words(token: Token, before?: Token): ReactNode {
   switch (token.type) {
     case "text": return inline(token.tokens, token["text"], before);
