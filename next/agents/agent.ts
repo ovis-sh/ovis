@@ -2,6 +2,9 @@ import type { Answer, Commands, Detail, Entry, Limit, Page, Question, Runs } fro
 import type { ModelChoice } from "./models.ts";
 import type { Work } from "./work.ts";
 
+/** `Agent.names` of one that takes in what stands behind an `@`: in quotes where the path would seem to end earlier, and without it where it would so in quotes too, or be taken for one with the number of a line. */
+export const behindAt = (path: string): string => /"|#L\d/.test(path) ? path : /[\s@]|\W$/.test(path) ? `@"${path}"` : `@${path}`;
+
 /** What one option of a command takes, each with its words. */
 export const option = (name: string, ...values: string[]): Readonly<Record<string, readonly string[]>> => Object.fromEntries(values.map((value) => [value, [name, value]]));
 
@@ -58,6 +61,11 @@ export interface Agent {
    */
   readsNow?(screen: Screen, calls: readonly string[]): string | null;
   /**
+   * How a message names a file that goes along, so that the agent has it before it begins: a model that is told the path
+   * alone has to read it first, and may not. Without this that is all it gets.
+   */
+  names?(path: string): string;
+  /**
    * All that stands in that line, without the sign before it; null where it is not on the screen, or takes an answer.
    * Ctrl+U takes out what stands before its cursor and Ctrl+K what stands behind it, a row for one or two of either.
    */
@@ -78,6 +86,8 @@ export interface Agent {
    * too, which nobody waits for: the record leaves that out.
    */
   background?: { told?(words: string): boolean; shown?(screen: Screen): boolean | null };
+  /** How many questions it says on its screen, while it works, that it goes on without, and that a message answers; null where what covers that, or cuts it off, leaves it open. */
+  asides?(screen: Screen): number | null;
   /** Whether its terminal counts commands that it left running, by its last lines without colours: they end with it, and nobody waits for them. */
   leaves?(terminal: string): boolean;
   /**

@@ -1,5 +1,5 @@
 import { expect, it, setSystemTime } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { keep, Pieces } from "./upload.ts";
@@ -53,6 +53,21 @@ it("puts the pieces of a file together, whatever comes twice, too early or after
     utimesSync(join(folder, "left-over-9-"), 0, 0);
     await pieces.add("another", "", 9, 0, whole.subarray(0, 4), keeps);
     expect(readdirSync(folder)).toEqual(["another-9-"]);
+  } finally { rmSync(folder, { recursive: true, force: true }); }
+});
+
+it("keeps a file once, and leaves nothing of it, where a piece comes twice at once and the last one is through before it", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "pieces-")), whole = Buffer.from("one two"), pieces = new Pieces(folder), kept: string[] = [];
+  try {
+    // so many others are looked through before the first piece of one goes in, and the last one does not wait for that
+    for (let i = 0; i < 300; i++) writeFileSync(join(folder, `other-${i}`), "");
+    const add = (at: number) => pieces.add("of-one-file", "", whole.length, at, whole.subarray(at, at + 4), async (all) => { kept.push(await new Response(all).text()); return "/kept"; });
+    expect(await add(0)).toBe(4);
+    // the one that was asked first may be through first all the same: then there are four of it
+    const [first, last] = await Promise.all([add(0), add(4)]);
+    expect([[4, "/kept"].includes(first!), last]).toEqual([true, "/kept"]);
+    // and nothing of it is left lying there
+    expect([kept, readdirSync(folder).filter((name) => name.startsWith("of"))]).toEqual([["one two"], []]);
   } finally { rmSync(folder, { recursive: true, force: true }); }
 });
 

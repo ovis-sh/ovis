@@ -7,12 +7,12 @@ import { More } from "../more.tsx";
 import { joins } from "../moves.ts";
 import type { Sent } from "../outbox.ts";
 import { Mark, useNow } from "../parts.tsx";
-import { linkTo } from "../pcs.ts";
+import { linkTo, questionIn } from "../pcs.ts";
 import { shows } from "../used.ts";
 import { isOwn } from "../way.ts";
 import { age, t } from "../words.ts";
 import { nameOf } from "../workspaces.ts";
-import { Behind, BUTTON, keyOf, type Place, ROW, SMALL, State, TREE } from "./rows.tsx";
+import { Asks, Behind, BUTTON, keyOf, type Place, ROW, SMALL, State, TREE } from "./rows.tsx";
 
 /** How agents stand, as they are grouped: who waits for somebody first. */
 const GROUPS = ["blocked", "done", "working", "unknown", "idle"] as const;
@@ -34,9 +34,9 @@ interface Stood { part: string; at: number; seen: boolean }
 interface Held { at: Map<string, Stood>; /** Whoever comes stands behind all of those. */ next: number; /** The heads there were. */ heads: ReadonlySet<string>; known: ReadonlySet<string>; asking: ReadonlySet<string>; chosen: string | undefined }
 
 /** Every agent, by how it stands or as somebody chose, each with its helpers under it. `searching`: what is looked for shows also where it was folded away. */
-export function Agents({ places, pinned, statusOf, chosen, searching, sent, open: shown, turn, isOpen, fold, menuOf }: {
+export function Agents({ places, pinned, statusOf, chosen, searching, sent, open: shown, turn, isOpen, fold, menuOf, asks }: {
   places: readonly Place[]; /** By their keys, in their order. */ pinned: readonly string[]; statusOf: (place: Place) => Status; chosen: string | undefined; searching: boolean; sent: readonly Sent[];
-  open: boolean; turn: () => void; isOpen: (key: string, usual?: boolean) => boolean; fold: (key: string, open: boolean) => void; menuOf: (place: Place) => string | undefined;
+  open: boolean; turn: () => void; isOpen: (key: string, usual?: boolean) => boolean; fold: (key: string, open: boolean) => void; menuOf: (place: Place) => string | undefined; /** That menu is here. */ asks: boolean;
 }) {
   const now = useNow(), [order, setOrder] = useState(orderNow), [held, setHeld] = useState<Held | null>(null), letting = useRef<ReturnType<typeof setTimeout>>(undefined);
   const groupOf = (place: Place): Group => place.pane.failed ? "blocked" : statusOf(place);
@@ -103,16 +103,22 @@ export function Agents({ places, pinned, statusOf, chosen, searching, sent, open
     if (link) link.focus({ preventScroll: true }); else at.current = null;
   });
 
+  /** What it waits for, in a few lines. */
+  const asksOf = ({ pc, pane }: Place): string => {
+    const asks = pc.connection === "live" ? questionIn(pc, pane.id) : undefined, text = [asks?.text, asks?.about].filter(Boolean).join("\n");
+    return text.length > 300 ? `${text.slice(0, 299)}…` : text;
+  };
   const row = (place: Place, helpers?: readonly Place[], open = false): ReactNode => {
     const { pc, workspace, pane } = place, key = keyOf(place), status = statusOf(place), current = chosen === key, helps = helpers === undefined, id = `agent-${encodeURIComponent(key)}`;
     const behind = [...order.by === "workspace" && !isPinned(place) ? [] : [nameOf(workspace), pc.id !== null && pc.name], pane.topic].filter((text) => text && text !== pane.title).join(" · "), time = pane.since !== undefined && status !== "unknown" && age(now - pane.since);
     // the link lies over all of the row, and under the button in it
     return <div data-menu={menuOf(place)} className={`${ROW} relative touch:min-h-11 ${current ? "bg-row font-semibold text-strong" : "hover:bg-row-hover"} ${helps ? "min-h-6.5 pl-8" : "min-h-7"}`}>
-      <a id={id} href={linkTo(pc, pane.id)} aria-labelledby={`${id} ${id}-now`} aria-current={current ? "page" : undefined} title={[pane.title, behind, time].filter(Boolean).join(" · ")} className={`flex min-w-0 flex-1 items-center gap-2 rounded-md after:absolute after:inset-0 after:rounded-md ${current ? "" : helps || (status === "idle" && !pane.failed && (isPinned(place) || (order.by !== "state" && order.by !== "waiting"))) ? "text-name" : "text-text"}`}>
+      <a id={id} href={linkTo(pc, pane.id)} aria-labelledby={`${id} ${id}-now`} aria-current={current ? "page" : undefined} title={[[pane.title, behind, time].filter(Boolean).join(" · "), asksOf(place)].filter(Boolean).join("\n")} className={`flex min-w-0 flex-1 items-center gap-2 rounded-md after:absolute after:inset-0 after:rounded-md ${current ? "" : helps || (status === "idle" && !pane.failed && (isPinned(place) || (order.by !== "state" && order.by !== "waiting"))) ? "text-name" : "text-text"}`}>
         <Mark agent={pane.agent} size={helps ? 14 : 16} tint="text-text" /><span className="title min-w-0 truncate leading-5">{pane.title}</span><Behind lit={current}>{!helps && behind}</Behind>
       </a>
       {helpers && helpers.length > 0 && <button type="button" className="relative -mx-1 grid size-6 flex-none place-items-center rounded-sm text-dim hover:bg-hover touch:size-11" aria-label={t.helpersOf(pane.title)} aria-expanded={open} onClick={() => fold(`helpers:${key}`, !open)}>{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</button>}
       <span id={`${id}-now`} className="contents">{!helps && time && <small className={`flex-none tabular-nums ${SMALL} ${current ? "text-dim" : "text-faint"}`}>{time}</small>}<State place={place} status={status} sent={sent} /></span>
+      {asks && menuOf(place) && <Asks name={pane.title} />}
     </div>;
   };
   const family = ({ agent, helpers }: Family): ReactNode => {

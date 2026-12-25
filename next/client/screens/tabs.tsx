@@ -3,6 +3,7 @@ import { type ComponentProps, type ReactNode, useEffect, useRef, useState, useSy
 import { panesIn } from "../../protocol/shape.ts";
 import type { Change, Cuts, Pane, Pc, Tab, Workspace } from "../../protocol/v1.ts";
 import { tellClosed } from "../closed.ts";
+import type { Drafts } from "../drafts.ts";
 import { go } from "../go.ts";
 import { composes } from "../keys.ts";
 import { later } from "../later.ts";
@@ -14,7 +15,7 @@ import { Mark, SMALL, StatusSign, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { linkTo, orderOf, paneOf, tabsOf } from "../pcs.ts";
 import { place, placings } from "../placing.ts";
-import { isRead } from "../read.ts";
+import { standOf } from "../read.ts";
 import { screenAt } from "../way.ts";
 import { t } from "../words.ts";
 import { lastOf, viewed } from "../workspaces.ts";
@@ -40,6 +41,8 @@ export interface Layout {
   place(tab: string, before: string | null): void;
   /** Closes a tab, or one pane of it. Asked first where an agent ends with it, or the workspace. */
   close(tab: Tab, pane?: string): void;
+  /** What is to be said before these panes are closed, where something for them is not sent. */
+  unsent(panes: readonly string[]): string | false;
   /** The tab or the pane whose name is written now, by its key. */
   naming: string | null;
   name(key: string | null): void;
@@ -47,7 +50,7 @@ export interface Layout {
   said: ReactNode;
 }
 
-export function useLayout(pc: PcView | undefined, workspace: Workspace | undefined, shown: Pane | undefined): Layout {
+export function useLayout(pc: PcView | undefined, workspace: Workspace | undefined, shown: Pane | undefined, drafts: Drafts): Layout {
   const [made, setMade] = useState<{ pane: string; from: string } | null>(null), [naming, name] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null), [asked, setAsked] = useState<{ tab: Tab; pane: string | undefined; ending: string; text: string; /** It says what an agent does there: the PC need not look once more. */ told: boolean; /** What was looked at then. */ on: string | undefined } | null>(null);
   /** What is being closed, tabs and panes, by its PC: it does not count for what is left. */
@@ -89,6 +92,7 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
   };
   const say = (outcome: Outcome): void => { if ("unsure" in outcome) setFailed(t.maybeDone); else if ("failed" in outcome) setFailed(`${t.notDone} ${outcome.failed}`); };
   const looks = (pc?.entities.get("pc") as Pc | undefined)?.looks === true;
+  const unsent = (panes: readonly string[]): string | false => panes.some((id) => drafts.holds(`${pc?.address}|${id}`)) && t.losesUnsent;
   /** What closing it does as things are now. null: there is no such tab any more. `text`: what is to be asked first. */
   const closing = (id: string, pane?: string) => {
     const isGoing = (id: string): boolean => going.includes(`${pc?.address}|${id}`);
@@ -101,7 +105,7 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
       : are("unknown") || (agents.length > 0 && !looks) ? t.cuts.unknown : null;
     const beside = whole ? tabs[at + 1] ?? tabs[at - 1] : tab;
     return {
-      tab, last, told: asks !== null, ending, title: t.closeWhat((whole ? tab.name : null) ?? paneOf(pc, ending[0]!)?.title ?? ""), text: [last && t.closesWorkspace(workspace.name), asks].filter(Boolean).join(" ") || null,
+      tab, last, told: asks !== null, ending, title: t.closeWhat((whole ? tab.name : null) ?? paneOf(pc, ending[0]!)?.title ?? ""), text: [last && t.closesWorkspace(workspace.name), asks, unsent(ending)].filter(Boolean).join(" ") || null,
       next: beside && lastOf(pc.address, panesIn(beside.shape).filter((id) => !ending.includes(id) && !isGoing(id))), // one beside it that is on its way out may stay after all, if the PC sees that something goes on there
       what: (pane === undefined || panesIn(tab.shape).length === 1 ? { do: "close_tab", tab: id } : { do: "close", pane }) satisfies Change,
     };
@@ -139,7 +143,7 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
     setFailed(null);
     void place(pc!.address, orderOf(pc!, workspace!), tabsOf(pc!, workspace!), tab, before).then((outcome) => { if (outcome) say(outcome); });
   };
-  return { may: pc?.watch === false, change, place: move, close, naming, name, said: <>
+  return { may: pc?.watch === false, change, place: move, close, unsent, naming, name, said: <>
     {failed !== null && <Failed why={failed} onClose={() => setFailed(null)} />}
     {asked && sureOf && !stale && <Ask title={sureOf.title} text={/* one that came to rest meanwhile leaves the question to whoever reads it */ sureOf.told ? sureOf.text! : asked.text} yes={t.close} act={() => void end(asked.tab.id, asked.pane, !asked.told && !sureOf.told)} onClose={() => setAsked(null)} />}
   </> };
@@ -171,12 +175,15 @@ const PRESSING = ["blocked", "working", "done"] as const;
 const useOrder = later(() => import("./order.ts"));
 
 /** The tabs of a workspace, one tap apart. A tab shows the pane of it that was looked at last. */
-export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView; away: boolean; workspace: Workspace; pane: Pane; read: ScreenProps["read"]; layout: Layout }) {
+export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: PcView; away: boolean; workspace: Workspace; pane: Pane; read: ScreenProps["read"]; layout: Layout; /** The menu of a tab is here, with all that can be done with it. */ asks: boolean }) {
+  // its first menu is not taken away while it is open
+  const whole = useRef(asks);
+  if (asks && !document.querySelector("[aria-haspopup][aria-expanded=true]")) whole.current = true;
   const seen = useSyncExternalStore(read.subscribe, read.panes), narrow = useNarrow(), row = useRef<HTMLDivElement>(null), were = viewed(), part = useOrder(false);
   const tabs = tabsOf(pc, workspace).flatMap((tab, place) => {
     const ids = panesIn(tab.shape), on = ids.includes(pane.id), panes = ids.flatMap((id) => paneOf(pc, id) ?? []), front = on ? pane : paneOf(pc, lastOf(pc.address, ids, were)!);
     if (!front) return [];
-    const states = panes.filter(({ agent }) => agent).map((one) => isRead(seen, `${pc.address}|${one.id}`, one) ? "idle" : one.status);
+    const states = panes.filter(({ agent }) => agent).map((one) => standOf(seen, `${pc.address}|${one.id}`, one));
     const agent = front.agent ? front : panes.find((one) => one.agent), background = panes.every((one) => one.status !== "working" || one.background);
     return [{ tab, ids, on, panes, front, agent, label: nameOfTab(pc, tab, place, agent), sign: away ? null : <StatusSign status={PRESSING.find((state) => states.includes(state)) ?? "idle"} failed={panes.some((one) => one.failed)} background={background} /> }];
   });
@@ -247,7 +254,7 @@ export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView;
                   {panes.length > 1 && <small className="flex-none text-xs font-normal text-dim tabular-nums">{ids.indexOf(front.id) + 1}/{ids.length}</small>}
                   <span className="grid flex-none place-items-center empty:hidden wide:ml-auto">{sign}</span>
                 </a>
-                {choices.length > 0 && (!narrow || on) && <span className="flex-none wide:-mr-1 wide:w-0 wide:overflow-hidden wide:group-hover:w-auto wide:focus-within:w-auto wide:has-aria-expanded:w-auto"><More label={t.tabActions(label)} head={narrow ? label : undefined} choices={choices} trigger={<Ellipsis size={14} />} look={SMALL} /></span>}
+                {narrow && on && whole.current && layout.may ? <button type="button" data-asks className={SMALL} aria-label={t.tabActions(label)} aria-haspopup="menu"><Ellipsis size={14} /></button> : choices.length > 0 && (!narrow || on) && <span className="flex-none wide:-mr-1 wide:w-0 wide:overflow-hidden wide:group-hover:w-auto wide:focus-within:w-auto wide:has-aria-expanded:w-auto"><More label={t.tabActions(label)} head={narrow ? label : undefined} choices={choices} trigger={<Ellipsis size={14} />} look={SMALL} /></span>}
                 {layout.may && !narrow && on && <button type="button" className={SMALL} aria-label={t.closeTab} title={t.closeTab} onClick={() => layout.close(tab)}><X size={14} /></button>}
                 {!(on && layout.may) && <span className="w-2 flex-none" />}
               </>}

@@ -58,6 +58,8 @@ export const Pc = z.object({
   run: z.optional(z.string()),
   /** Why the runtime does not answer now; what it said last stays in the list. */
   problem: z.nullable(z.string()),
+  /** Told with `problem`: it is being asked, and has not failed to answer so far. */
+  reads: z.optional(z.boolean()),
   /** Told with `problem`: it does not run, and somebody has to start it. */
   off: z.optional(z.boolean()),
   /** The workspaces in the order to show them. */
@@ -92,8 +94,8 @@ export const Workspace = z.object({
   folder: z.optional(z.string()),
   /** Not a workspace, but the terminals that are in none: it is not closed as one. */
   loose: z.optional(z.literal(true)),
-  /** The git repository of that folder: all workspaces with the same `id` are of one. `linked`: in one of its worktrees, not in its main checkout. */
-  repo: z.optional(z.object({ id, linked: z.boolean() })),
+  /** The git repository of that folder: all workspaces with the same `id` are of one. `linked`: in one of its worktrees, not in its main checkout. `told`: the runtime knows it too, as it does of a workspace that worktrees were made from, and not only from looking at the folder. */
+  repo: z.optional(z.object({ id, linked: z.boolean(), told: z.optional(z.literal(true)) })),
   /** What can be done here with the worktrees of that repository: from its main checkout others are made and opened (`starts`), and one that is a worktree itself can be deleted (`deletes`). */
   worktrees: z.optional(word(["starts", "deletes"], undefined)),
   /** The folder that is deleted then: the workspace may work further down in it. */
@@ -150,6 +152,8 @@ export const Pane = z.object({
   chat: z.optional(z.string()),
   /** When its status became what it is, where that is known. */
   since: z.optional(time),
+  /** So many questions it asks in words of its own while it is `working`, and goes on without: somebody may want to look. A message answers them. */
+  asks: z.optional(z.number()),
   /** The last words of an agent at rest, one line. */
   said: z.optional(z.string()),
   /** Its last turn ended with an error, which `said` tells: it is not finished, and goes on only when somebody writes. */
@@ -545,6 +549,10 @@ export type AsideQuestion = z.infer<typeof AsideQuestion>;
 export const AsideAnswer = z.union([z.object({ answer: z.string(), retold: z.optional(z.literal(true)) }), z.object({ failed: word(["unsupported", "no_conversation", "conversation", "unsure", "busy", "too_slow", "failed"], "failed") })]);
 export type AsideAnswer = z.infer<typeof AsideAnswer>;
 
+/** GET /v1/panes/:pane/view: whether something else stands in its terminal where the agent has its line for messages, as `/config` opens it, and whether that line has words of somebody (`draft`); 404 where nobody can tell. */
+export const Viewing = z.object({ view: z.boolean(), draft: z.optional(z.literal(true)) });
+export type Viewing = z.infer<typeof Viewing>;
+
 /** GET /v1/panes/:pane/commands: what the agent does for a message that starts with `/`, or this `sign`, and one of these names; or has it anywhere, where it counts `inside`. */
 const Command = z.object({ name: z.string(), about: z.string(), sign: z.optional(z.literal("$")), inside: z.optional(z.literal(true)) });
 export const Commands = z.object({ commands: z.pipe(z.array(z.unknown()), z.transform((commands) => known(Command, commands))) });
@@ -817,11 +825,18 @@ export type Load = z.infer<typeof Load>;
  *   open      whoever reaches this address of it on its network can type into every pane: no device is paired and no token set
  *   devices   those that were let in and nobody has looked at yet. Somebody did, for every device, once their id went to today's
  *             POST /api/devices/joins/seen. `by`: the device it was allowed on
+ *   waits     a Tailscale device that was removed here asks to be let in again. Only this PC's own window hears of it,
+ *             and answers it in today's Ovis
+ *   relay     Ovis's relay lets this PC's devices in no longer, or will not `from` then on: nobody is signed in on this
+ *             PC, its account does not have it, or has as many PCs or as much data as it may.
+ *             "other": nobody can tell just now, and what was put away of it stays so
  *   version   a newer Ovis can be put on it, by who may type here. Whatever puts it on is asked for elsewhere
  */
 export const Notices = z.object({
   open: z.optional(z.string()),
   devices: z.array(z.object({ id, name: z.string(), at: time, by: z.optional(z.string()) })),
+  waits: z.optional(z.object({ id, name: z.string() })),
+  relay: z.optional(z.object({ why: word(["sign_in", "not_listed", "pcs", "data", "other"], "other"), from: z.optional(time) })),
   version: z.optional(z.object({ id, name: z.nullable(z.string()) })),
 });
 export type Notices = z.infer<typeof Notices>;
@@ -849,7 +864,8 @@ export type AlertWishes = z.infer<typeof AlertWishes>;
 
 /**
  * POST /v1/here, without a body: somebody uses Ovis on this device now. Said again every 30 seconds while that is so, as
- * alerts wait meanwhile.
+ * alerts wait meanwhile. `?page=` tells the pages apart, by any word of their own: DELETE of the same address says that this
+ * one is out of sight.
  *
  * GET /v1/alerts: the key to subscribe with (`applicationServerKey`). With `?endpoint=` of a device, `refused` tells that its
  * push service did not take the last alert to it, and would not take it later.
