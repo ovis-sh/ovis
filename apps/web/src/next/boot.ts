@@ -68,11 +68,11 @@ function show(place: string, replace = false): void {
 /** What today's page does for the alerts at each of its starts, and a phone that opens here would never do again: once the PC is there, and whenever somebody comes back and finds them otherwise. */
 let stayed = false, tried = false;
 const stay = async (): Promise<void> => {
+  // there may be an address that the PC does not know yet, also where it cannot be told now
+  stayed = false;
   const transport = await (await (await pcs).find(page))?.connected();
   if (!transport) return;
   countBack(page, true);
-  // the phone may get an address that the PC does not know yet
-  stayed = false;
   // where that fails, the line that says so has to look
   await (await import("./alerts.ts")).stayRegistered(page, transport).finally(() => { tried = true; });
   stayed = true;

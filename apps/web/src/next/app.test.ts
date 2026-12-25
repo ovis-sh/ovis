@@ -20,6 +20,9 @@ it("saves a file, and pastes and copies, through the app, on a page that a PC se
   stand("navigator", { userAgent: "Android", languages: ["en"], maxTouchPoints: 5, userActivation: { isActive: true } });
   stand("Capacitor", { isNativePlatform: () => true, getPlatform: () => "android", PluginHeaders: [plugin("OvisClipboard", "readText", "writeText", "read"), plugin("OvisSave", "saveFile")],
     nativePromise: async (plugin: string, method: string, options: unknown) => { asked.push([`${plugin}.${method}`, options]); return answers[method] ?? {}; } });
+  // what looks after the alerts 5 s later would do so in the midst of another test
+  const real = setTimeout;
+  stand("setTimeout", (run: () => void, ms?: number) => real(ms === 5_000 ? () => {} : run, ms === 5_000 ? 0 : ms));
   // anew, as another test may have loaded it for a browser
   await import(`./served.ts?${"app"}`);
   const way = (given["ovisWay"] as (browsers: Way) => Way)({ home: "/next", served: true, page: null, openSocket: () => { throw new Error("no socket"); }, today: () => "/",
@@ -29,6 +32,7 @@ it("saves a file, and pastes and copies, through the app, on a page that a PC se
   expect(await way.download!("/v1/panes/p/files?path=gone")).toBe("failed");
   const deadline = Date.now() + 10_000;
   while (!("clipboard" in navigator)) { if (Date.now() > deadline) throw new Error("It has no clipboard"); await Bun.sleep(25); }
+  stand("setTimeout", real);
   await navigator.clipboard.writeText("mine");
   expect(asked.pop()).toEqual(["OvisClipboard.writeText", { text: "mine" }]);
   expect(await navigator.clipboard.readText()).toBe("ls -la");
@@ -83,10 +87,16 @@ it("keeps the app's alerts at the PC, takes away what is over, and tells the app
 });
 
 it("tells the PC of a new address until the PC has it, also where it was away meanwhile", async () => {
-  const { appHears, lookAfterAlerts } = await import("./app.ts"), real = setTimeout, waits: (() => void)[] = [];
+  const { appHears, lookAfterAlerts, troubledHere } = await import("./app.ts"), real = setTimeout, waits: { run: () => void; ms: number }[] = [];
   const until = async (what: string, is: () => boolean): Promise<void> => { const deadline = Date.now() + 10_000; while (!is()) { if (Date.now() > deadline) throw new Error(`Never: ${what}`); await Bun.sleep(25); } };
   // it is told by the test when the time to try again has come
-  stand("setTimeout", (run: () => void, ms?: number) => ms === 5_000 ? run() : ms === 30_000 ? waits.push(run) : real(run, ms));
+  stand("setTimeout", (run: () => void, ms?: number) => {
+    if (ms === 5_000) run();
+    else if (ms! >= 30_000) waits.push({ run, ms: ms! });
+    else return real(run, ms);
+    return real(() => {}, 0);
+  });
+  const again = (): number[] => waits.splice(0).map(({ run, ms }) => { run(); return ms; });
   try {
     let seen = (): void => {}, held: object | null = null, now = "live", refuses = false;
     const told: string[] = [];
@@ -111,12 +121,20 @@ it("tells the PC of a new address until the PC has it, also where it was away me
     refuses = true;
     waits.length = 0;
     await until("it is to be tried again", () => { if (told.length === 2 && waits.length > 0) return true; seen(); return false; });
+    expect(again()).toEqual([30_000]);
+    await until("it is tried again, and later once more", () => told.length === 3 && waits.length > 0);
     // nothing is asked of a PC that is away
     here("connecting");
-    for (const run of waits.splice(0)) run();
-    refuses = false;
+    expect(again()).toEqual([60_000]);
+    // its answer comes after whatever was begun
+    await troubledHere();
+    expect([told.length, waits.length]).toEqual([3, 0]);
+    // once it is reached that is done at once, and what fails then is not left for longer
     here("live");
-    await until("the PC has the new one", () => told.length === 3);
-    expect(told).toEqual(["live", "live", "live"]);
+    await until("it is tried as the PC is back", () => told.length === 4 && waits.length > 0);
+    refuses = false;
+    expect(again()).toEqual([30_000]);
+    await until("the PC has the new one", () => told.length === 5);
+    expect(told).toEqual(Array(5).fill("live"));
   } finally { stand("setTimeout", real); }
 });

@@ -29,8 +29,8 @@ export function useAppsClipboard(): void {
 const warn = (error: unknown): void => { console.warn("Ovis: this device's alerts were not looked after", error); };
 /** How an alert names a PC, and where that stands on a page a PC serves itself. */
 const addressOf = (machine: string): string => machine === "local" || !machine ? "" : machine.startsWith("shell-pc-") ? nextPc("", machine) : `/pc/${encodeURIComponent(machine)}`;
-/** So long until one that failed is tried again, and twice as long each time. */
-const AGAIN_MS = 30_000;
+/** So long until one that failed is tried again, and twice as long each time, up to an hour. */
+const AGAIN_MS = 30_000, MOST_MS = 3_600_000;
 let latest: Shown = [], settled = false, stayed = false, tried = false, waits = AGAIN_MS, again: ReturnType<typeof setTimeout> | undefined, looking: Promise<void> | undefined, told = "";
 
 /**
@@ -52,7 +52,7 @@ async function lookAfter(): Promise<void> {
   } catch (error) {
     clearTimeout(again);
     again = setTimeout(look, waits);
-    waits *= 2;
+    waits = Math.min(waits * 2, MOST_MS);
     throw error;
   }
 }
@@ -65,7 +65,8 @@ const tidy = (): void => { if (settled) import("./alerts.ts").then(({ tidyAlerts
 export function appHears(now: Shown): void {
   const was = isLive();
   latest = now;
-  if (!was && !stayed && isLive()) look();
+  // one that is on its way still may fail for the line that broke: the next one then comes soon
+  if (!was && isLive()) { waits = AGAIN_MS; if (!stayed) look(); }
   const own = now.find(({ address, connection }) => address === "" && connection === "live")?.entities.get("pc") as Pc | undefined;
   if (own && own.name + own.server !== told) { told = own.name + own.server; tellAppWhichPc({ serverId: own.server ?? "", name: own.name }); }
   tidy();
