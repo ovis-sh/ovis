@@ -51,6 +51,20 @@ it("tells the new last words of an agent that worked while nobody was there, and
   expect(await now("idle", "2")).toBe("Two");
 });
 
+it("does not tell of a turn that it began with the one before, while its record has no more", async () => {
+  let entries: Entry[] = [asked, said];
+  const rests = new Rests({ screen: async () => "" } as unknown as Runtime, { last: async () => ({ entries }) } as unknown as Chats);
+  const since = async (status: Pane["status"]): Promise<number | undefined> => { const of = () => rests.of([{ ...pane, status }], new Map([["p", status]])); await of(); await Bun.sleep(1); return (await of())[0]!.since; };
+  expect(await since("idle")).toBe(2_000);
+  expect(await since("working")).toBeUndefined();
+  entries = [asked, said, { ...asked, id: "3", at: 5_000 }];
+  await since("working");
+  expect(await since("working")).toBe(5_000);
+  // what somebody says on the way begins none
+  entries = [...entries, { ...asked, id: "4", at: 6_000 }];
+  expect(await since("working")).toBe(5_000);
+});
+
 it("tells an agent whose turn is over as at rest while its runtime says that it works, as long as its helpers do", async () => {
   for (const tellsBackground of [undefined, true] as const) {
     const start = Date.now();
