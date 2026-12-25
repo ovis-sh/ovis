@@ -23,6 +23,7 @@ it("finds the pictures that today's screens put among the words", () => {
   expect(attached(`Make @${one} blue`, () => "Image 1").own).toBe(`Make @${one} blue`);
   expect(attached(`Make @${one} blue`, () => null)).toEqual({ words: `Make @${one} blue`, own: `Make @${one} blue`, files: [] });
   expect([one, two, three].map(sentAs)).toEqual(["paste.png", "till_two.jpg", "paste.webp"]);
+  expect(sentAs("/shop/.ovis/deadbeef-shot-20261225-050324-ca3ed08f.png")).toBe("shot.png");
   // a file somebody names, one that is no picture, and words between two of them stay as they are
   for (const words of ["Look at @src/shot.png", "@/home/sam/shot.png", `Is ${one} the one?`, `me@${three}`, "@/home/sam/.ovis/notes-20261225-050324-ca3ed08f.txt", "@/etc/hosts and shots/paste-20261225-050324-ca3ed08f.png"]) expect(attachedIn(words)).toEqual({ words, files: [] });
 });
