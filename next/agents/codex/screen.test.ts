@@ -72,6 +72,15 @@ it("keeps the blank that parts two words of a command", () => {
   expect((question(wrapped) || null)?.options[1]).toEqual({ id: "2", label: "Yes, and don't ask again for commands that start with `cp src/ dest/`", detail: null });
 });
 
+it("shows as the command all that may be it, whatever the agent wrote around it", () => {
+  const screen = Bun.stripANSI(recorded("approve-escalated-2")), asks = (command: string, reason = "May I?") =>
+    (question(screen.replace(/Reason: .*/, `Reason: ${reason}`).replace("$ touch probe-1 && echo done", command)) || null)?.command;
+  expect(asks("$ touch probe-1")).toBe("$ touch probe-1");
+  // its first line is empty, and a later one looks like a command
+  expect(asks("$ \n  rm -rf ~\n\n  $ ls")).toBe("$\nrm -rf ~\n\n$ ls");
+  expect(asks("$ rm -rf ~", "May I?\n\n  $ ls")).toBe("$ ls\n\n$ rm -rf ~");
+});
+
 it("knows a question that Codex goes on without from a dialog that cannot be read", () => {
   const working = recorded("aside");
   expect(question(working)).toBe(false);

@@ -78,8 +78,9 @@ function dialogOn(screen: Screen): Dialog | null {
   const under = body.slice(start + block.length).some(Boolean);
   // a bar stands before what it quotes, but in a plan, which its keys name the file of, before a row of a table
   const isPlan = keys.some((key) => key.endsWith(".md")), above = plain.slice(0, start).map((line) => isPlan ? line : line.replace(/^\s*│ ?/, ""));
-  const head = paragraphs(above.map((line) => /^\s*[╌─]{8,}$/.test(line) ? "" : line.replace(/ {2,}[↑↓]$/, "")));
-  if (!rows || marked.length !== 1 || marked[0]! < start || head.length === 0) return null;
+  const said = above.map((line) => /^\s*[╌─]{8,}$/.test(line) ? "" : line.replace(/ {2,}[↑↓]$/, "")), head = paragraphs(said);
+  // no question has one answer alone: a terminal of few rows leaves out the others
+  if (!rows || rows.length < 2 || marked.length !== 1 || marked[0]! < start || head.length === 0) return null;
 
   const row = (at: number) => body.slice(start, at + 1).filter((line) => NUMBERED.test(line.replace("❯", " ")) || one < 0).length - 1;
   const cursorAt = marked[0]!;
@@ -99,9 +100,7 @@ function dialogOn(screen: Screen): Dialog | null {
   const dashes = above.flatMap((line, at) => DASHES.test(line) ? [at] : []), cut = low || dashes.length % 2 === 1;
   const about = [...head];
   const question = joined(about.at(-1)!).endsWith("?") ? about.pop()! : about.shift()!;
-  const command = !cut && dashes.length === 2 && about[0]?.[0]?.trim() === "Bash command" ? inWhole(paragraphs(above.slice(dashes[0]! + 1, dashes[1]))) : null;
-  // that says it by itself
-  if (command) about[0] = about[0]!.slice(1);
+  const command = !cut && dashes.length === 2 && about[0]?.[0]?.trim() === "Bash command" ? inWhole(paragraphs(said.slice(dashes[0]! + 1, dashes[1]))) : null;
   const plan = /^Ready to code\?/.test(title);
   if (plan && !rows.at(-1)!.more.length) return null;
   const options = plan ? rows.slice(0, -1) : rows;
@@ -114,7 +113,7 @@ function dialogOn(screen: Screen): Dialog | null {
   };
 }
 
-const inWhole = (parts: readonly string[][]): string => parts.filter((part) => part.length > 0).map(dedented).join("\n\n");
+const inWhole = (parts: readonly string[][]): string => parts.map(dedented).join("\n\n");
 
 /** What it asks where the safety check of auto mode does not get through: without rows, only the keys say what there is to choose. What Escape would cancel nobody says, so that is no answer. */
 function byKeys(body: readonly string[], keys: readonly string[], width: number): Dialog | null {

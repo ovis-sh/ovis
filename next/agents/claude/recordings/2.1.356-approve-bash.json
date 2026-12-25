@@ -1,7 +1,7 @@
 {
  "question": {
   "text": "Do you want to proceed?",
-  "about": "Run the test suite\n\ntouch probe-662484 && npm test --silent",
+  "about": "Bash command\nRun the test suite\n\ntouch probe-662484 && npm test --silent",
   "command": "touch probe-662484 && npm test --silent",
   "many": false,
   "write": false,

@@ -168,8 +168,8 @@ export const WAYS: Ways = {
     pc.put({ ...push(), text: "Do you want to proceed?", about: `Empty dist, rm -rf dist\n\n${command}\n\n${why}`, command });
     pc.onAnswer = () => {};
     await open();
-    const [first, under] = await Promise.all([page.locator(".card pre"), page.locator(".card pre + p")].map((part) => part.innerText()));
-    deepEqual([first, under], [command, `Empty dist, rm -rf dist\n${why}`]);
+    await see(page.locator(".card pre"));
+    deepEqual([await page.locator(".card pre").innerText(), await page.locator(".card pre ~ p").allInnerTexts()], [command, [why, "Empty dist, rm -rf dist"]]);
     await tap(option(page, 1));
     await until(() => pc.typed.length === 1);
     pc.gone("question:q1");

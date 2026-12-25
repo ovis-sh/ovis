@@ -1,7 +1,7 @@
 {
  "question": {
   "text": "Do you want to proceed?",
-  "about": "Empty the output folder\n\nrm -rf dist && mkdir dist\n\nRule Bash(rm:*) from command line arguments says to ask.\n/permissions to update rules",
+  "about": "Bash command\nEmpty the output folder\n\nrm -rf dist && mkdir dist\n\nRule Bash(rm:*) from command line arguments says to ask.\n/permissions to update rules",
   "command": "rm -rf dist && mkdir dist",
   "many": false,
   "write": false,

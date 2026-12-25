@@ -1,7 +1,7 @@
 {
  "question": {
   "text": "Do you want to proceed?",
-  "about": "Run shell command\n\nnpm test -- --reporter=dot --bail 1 --shard 1/4 && npm run lint && npm run typecheck && npm run build -- --mode production\n --out-dir dist/production --report",
+  "about": "Bash command\nRun shell command\n\nnpm test -- --reporter=dot --bail 1 --shard 1/4 && npm run lint && npm run typecheck && npm run build -- --mode production\n --out-dir dist/production --report",
   "command": "npm test -- --reporter=dot --bail 1 --shard 1/4 && npm run lint && npm run typecheck && npm run build -- --mode production\n --out-dir dist/production --report",
   "many": false,
   "write": false,
