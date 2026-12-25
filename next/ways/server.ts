@@ -78,6 +78,15 @@ export class ScriptedPc {
   because = "not_done";
   /** The worktrees of its repository, and the workspaces on one that has changes in it. */
   trees: Worktrees["worktrees"] = [];
+  /** Shared settings served at /api/preferences, and telemetry / version for the Settings screen. */
+  preferences: Record<string, unknown> = {};
+  preferencesRev = 0;
+  preferencesFail = false;
+  readonly preferencesPut: Record<string, unknown>[] = [];
+  telemetryEnabled = true;
+  telemetryList = 2;
+  readonly telemetryReadings: unknown[] = [];
+  appVersion = "0.5.19";
   readonly dirty = new Set<string>();
   readonly patches = new Map<string, string>();
   load: Load = { cpu: .124, cores: 64, memory: { used: 71 * 1024 ** 3, size: 184 * 1024 ** 3 }, waiting: [3.2, 4, 4.4], since: Date.now() - 5 * 24 * 60 * 60_000, disks: [{ path: "/", used: 1.62 * 1024 ** 4, size: 1.8 * 1024 ** 4 }] };
@@ -671,6 +680,30 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
         return fonts.has(family) ? new Response(fonts.get(family)) : new Response(null, { status: 404 });
       }
       if (pathname.startsWith("/api/usage/login")) return await pcs().get("")!.login(request, pathname.slice("/api/usage/login".length));
+      const [, apiPc, apiPath] = /^(?:\/pc\/([^/]+))?(\/api\/(?:preferences|telemetry|updates))$/.exec(pathname) ?? [];
+      if (apiPath) {
+        const target = pcs().get(apiPc ?? "");
+        if (!target || target.off) return new Response(null, { status: 502 });
+        if (apiPath === "/api/updates") return Response.json({ current_version: target.appVersion });
+        if (apiPath === "/api/telemetry") {
+          if (request.method === "POST") { target.telemetryReadings.push(await request.json().catch(() => null)); return Response.json({ ok: true }); }
+          const runtime = (target.entities.get("pc") as Pc | undefined)?.runtime ?? "herdr";
+          return Response.json({ enabled: target.telemetryEnabled, notice_seen: true, settings_list: target.telemetryList, counts_generation: 1, active: { runtime } });
+        }
+        if (request.method === "GET") return Response.json({ revision: target.preferencesRev, settings: target.preferences });
+        if (request.method === "PUT") {
+          if (target.watch) return Response.json({ error: { message: "read only" } }, { status: 403 });
+          if (target.preferencesFail) return Response.json({ error: { message: "save failed" } }, { status: 500 });
+          const body = await request.json() as { settings?: Record<string, unknown>; expected_revision?: number };
+          if (body.expected_revision !== undefined && body.expected_revision !== target.preferencesRev) return Response.json({ error: { code: "conflict", current: { revision: target.preferencesRev, settings: target.preferences } } }, { status: 409 });
+          target.preferencesRev++;
+          target.preferences = { ...target.preferences, ...body.settings };
+          target.preferencesPut.push(body.settings ?? {});
+          const entity = target.entities.get("pc") as Pc | undefined;
+          if (entity) target.put({ ...entity, settings: { ...target.preferences } });
+          return Response.json({ revision: target.preferencesRev, settings: target.preferences });
+        }
+      }
       const file = Bun.file(join(dist, normalize(pathname)));
       if (pathname.startsWith("/next/assets/")) {
         const pc = pcs().get("")!;

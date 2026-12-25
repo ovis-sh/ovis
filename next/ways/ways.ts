@@ -10586,7 +10586,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await press("KeyO");
     await page.waitForURL("**/next/new");
     await press("Comma");
-    await page.waitForURL(({ pathname }) => !pathname.startsWith("/next"));
+    await page.waitForURL("**/next/settings");
   } },
 
   "a browser on a Mac keeps the usual keys of tabs for its own, and there Control does it": { size: { width: 1200, height: 800 }, device: { platform: "MacIntel", touch: 0 }, async walk({ page, pc, open }) {
@@ -10746,6 +10746,141 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     deepEqual([Math.round(afterTitle.x), Math.round(afterTitle.y), Math.round(afterTitle.width)], [Math.round(beforeTitle.x), Math.round(beforeTitle.y), Math.round(beforeTitle.width)]);
     await row.locator("a").tap();
     await page.waitForURL("**/next/pane/export");
+  } },
+
+  "settings open from the list, by address and by key, keep the chat place on return, and lead to other settings": { size: { width: 1300, height: 900 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => ({ type: i % 8 === 0 ? "user" as const : "text" as const, text: `Turn line ${i} with enough words to take space.` }))));
+    await open("/next/pane/pay");
+    const log = page.locator("[role=log]");
+    await see(log.getByText("Turn line 119"));
+    await log.evaluate((el) => { el.scrollTop = getComputedStyle(el).flexDirection === "column-reverse" ? -800 : 800; });
+    const beforeScroll = await leftBelow(log);
+    ok(beforeScroll > 200);
+    await page.getByRole("link", { name: "Settings" }).click();
+    await page.waitForURL("**/next/settings");
+    await see(page.getByRole("heading", { name: "Appearance", level: 1 }));
+    // the workspace list stays beside settings on a PC
+    await see(page.locator(".list"));
+    await page.getByRole("link", { name: "Chat" }).click();
+    await page.waitForURL("**/next/settings/chat");
+    await see(page.getByRole("heading", { name: "Chat", level: 1 }));
+    await page.getByRole("link", { name: "About" }).click();
+    await see(page.getByText("Running v0.5.19"));
+    await see(page.getByText(/herdr/));
+    equal(await page.getByText("new client").count(), 0);
+    const otherHref = await page.getByRole("link", { name: "Other settings" }).getAttribute("href");
+    match(otherHref ?? "", /\/\?settings=menu|\/$/);
+    await page.getByRole("button", { name: "Close settings" }).click();
+    await page.waitForURL("**/next/pane/pay");
+    await see(log);
+    await until(async () => Math.abs((await leftBelow(log)) - beforeScroll) < 80);
+    // direct address opens that group, and Escape returns
+    await open("/next/settings/shortcuts");
+    await see(page.getByRole("heading", { name: "Shortcuts", level: 1 }));
+    await see(page.getByText("Command palette"));
+    await page.keyboard.press("Escape");
+    await until(() => !new URL(page.url()).pathname.startsWith("/next/settings"));
+  } },
+
+  "settings change live, persist across reload, write the old client's storage keys, and count without personal values": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/settings/appearance");
+    await see(page.getByRole("heading", { name: "Appearance", level: 1 }));
+    await page.getByRole("radiogroup", { name: "Theme" }).getByRole("radio", { name: "Light" }).click();
+    await see(page.locator('html[data-theme="light"]'));
+    await until(() => pc.preferencesPut.some((p) => p["theme"] === "light"));
+    await page.getByRole("radiogroup", { name: "Light theme" }).getByRole("radio", { name: "Amber" }).click();
+    await see(page.locator('html[data-palette="amber"]'));
+    await page.getByRole("button", { name: "Increase Interface font size" }).click();
+    await page.getByRole("combobox", { name: "Interface font" }).click();
+    await page.getByRole("option", { name: "Noto Sans" }).click();
+    await page.getByRole("link", { name: "Chat" }).click();
+    await page.getByRole("radiogroup", { name: "Chat width" }).getByRole("radio", { name: "Wide" }).click();
+    await see(page.locator('html[data-chat="wide"]'));
+    const quick = page.getByRole("switch", { name: "Show quick replies" });
+    await quick.click();
+    equal(await quick.getAttribute("aria-checked"), "true");
+    const firstReply = page.getByRole("textbox", { name: "Quick reply 1" });
+    await firstReply.fill("secret-personal-phrase");
+    await page.getByRole("link", { name: "Alerts" }).click();
+    // toggling Long turn / Any turn must never clear alertInput (Needs input)
+    const needsInput = page.getByRole("button", { name: "Needs input" });
+    const anyTurn = page.getByRole("button", { name: "Any turn finished" });
+    equal(await needsInput.getAttribute("aria-pressed"), "true");
+    await anyTurn.click();
+    equal(await anyTurn.getAttribute("aria-pressed"), "true");
+    equal(await needsInput.getAttribute("aria-pressed"), "true");
+    const sound = page.getByRole("switch", { name: "Play sounds" });
+    await sound.click();
+    equal(await sound.getAttribute("aria-checked"), "true");
+    // thumb of Base UI Switch carries data-checked so it visually moves
+    ok(await sound.locator("[data-checked]").count() > 0);
+    // telemetry reading sent without personal text
+    await until(() => pc.telemetryReadings.length > 0);
+    const serialized = JSON.stringify(pc.telemetryReadings);
+    ok(!serialized.includes("secret-personal-phrase"));
+    ok(serialized.includes('"quickReplies":null'));
+    // old client's storage keys hold the exact values and persist after reload
+    const stored = await page.evaluate(() => ({
+      settings: JSON.parse(localStorage.getItem("ovis:settings") ?? "{}"),
+      uiFont: JSON.parse(localStorage.getItem("ovis:ui-font") ?? "null"),
+      themes: JSON.parse(localStorage.getItem("ovis:themes") ?? "{}"),
+    }));
+    equal(stored.settings.theme, "light");
+    equal(stored.settings.chatWidth, "wide");
+    equal(stored.settings.alertInput, undefined);
+    equal(stored.settings.alertDone, "always");
+    equal(stored.uiFont, '"Noto Sans"');
+    equal(stored.themes.lightTheme, "amber");
+    await page.reload();
+    await see(page.locator('html[data-theme="light"][data-palette="amber"][data-chat="wide"]'));
+    equal(await page.getByRole("button", { name: "Any turn finished" }).getAttribute("aria-pressed"), "true");
+    equal(await page.getByRole("button", { name: "Needs input" }).getAttribute("aria-pressed"), "true");
+  } },
+
+  "settings block shared edits on a watch-only device and retry when saving fails": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.watch = true;
+    await open("/next/settings/appearance");
+    await see(page.getByText("This device can only watch."));
+    equal(await page.getByRole("radiogroup", { name: "Theme" }).getByRole("radio", { name: "Light" }).isDisabled(), true);
+    // local settings still work while watching
+    await page.getByRole("radiogroup", { name: "Density" }).getByRole("radio", { name: "Compact" }).click();
+    equal(pc.preferencesPut.length, 0);
+    // now writable, but saving fails first then succeeds on Retry
+    pc.watch = false;
+    pc.preferencesFail = true;
+    await open("/next/settings/appearance");
+    await page.getByRole("radiogroup", { name: "Theme" }).getByRole("radio", { name: "Light" }).click();
+    const alert = page.getByRole("alert");
+    await see(alert);
+    pc.preferencesFail = false;
+    await alert.getByRole("button", { name: "Retry" }).click();
+    await gone(alert);
+    equal(pc.preferences["theme"], "light");
+  } },
+
+  "settings on a phone fill the screen without sideways scroll and retry when the chunk fails": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.lacks = /settings-screen-/;
+    await open("/next/settings");
+    const retry = page.getByRole("button", { name: "Try again" });
+    await see(retry);
+    pc.lacks = null;
+    await retry.tap();
+    await see(page.getByRole("heading", { name: "Settings", level: 1 }));
+    // Shortcuts is hidden on a touch phone
+    equal(await page.getByRole("link", { name: "Shortcuts" }).count(), 0);
+    for (const group of ["Appearance", "Chat", "Terminal", "Alerts", "About"]) {
+      await page.getByRole("link", { name: group }).tap();
+      await see(page.getByRole("heading", { name: group, level: 1 }));
+      equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
+      await page.getByRole("link", { name: "Back to settings" }).tap();
+      await see(page.getByRole("heading", { name: "Settings", level: 1 }));
+    }
+    await page.getByRole("button", { name: "Close settings" }).tap();
+    await until(() => !new URL(page.url()).pathname.startsWith("/next/settings"));
   } },
 };
 
