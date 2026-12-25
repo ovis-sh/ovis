@@ -1061,13 +1061,6 @@ export const TERMINAL_WAYS: Ways = {
     await turn.focus();
     for (const there of [right.getByRole("combobox"), right.locator("section.terminal"), right.getByRole("combobox")]) { await page.keyboard.press("Enter"); await see(there); await Bun.sleep(200); }
     equal(pc.terminal("export").typed, "");
-    // a message that is begun gets nothing of what is typed once its chat is covered
-    await right.getByRole("combobox").fill("half");
-    await press();
-    await page.keyboard.type("ls -la");
-    await see(right.locator("section.terminal"));
-    await press();
-    equal(await right.getByRole("combobox").inputValue(), "half");
     await press();
     await see(right.locator("section.terminal"));
     await see(left.getByRole("combobox"));
@@ -1121,6 +1114,21 @@ export const TERMINAL_WAYS: Ways = {
     await page.getByRole("alertdialog").getByRole("button", { name: "Close" }).click();
     await until(() => pc.layouts.at(-1)?.do === "close_tab");
     deepEqual(pc.layouts.at(-1), { do: "close_tab", tab: "pay-tab" });
+  } },
+
+  "a message that is begun gets nothing of what is typed once the terminal covers it": { size: { width: 1024, height: 768 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.terminal("pay").print("$ pay");
+    await open("/next/pane/pay/chat");
+    const pane = page.getByRole("region", { name: "결제 중복 막기", exact: true }), box = pane.getByRole("combobox");
+    await box.tap();
+    await page.keyboard.type("half");
+    await pane.getByRole("link", { name: "Switch to the terminal" }).tap();
+    await see(pane.locator("section.terminal"));
+    await page.keyboard.type("hello");
+    await pane.getByRole("link", { name: "Switch to the chat" }).tap();
+    await see(box);
+    equal(await box.inputValue(), "half");
   } },
 
   "a phone has no head over one pane, also held on its side": { size: { width: 844, height: 390 }, async walk({ page, pc, open }) {
