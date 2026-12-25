@@ -3,7 +3,7 @@ import { settings } from "./settings.ts";
 import { used } from "./used.ts";
 
 /** Everything a key does, wherever one types, with the old client's name for it. The one for who waits is new, no browser takes it for itself; and so is the one to what one said above, which a browser leaves to a page that wants it. */
-const KEYS = {
+export const KEYS = {
   waiting: ["1", null], search: ["k", "palette"], face: ["j", "toggle-view"], quote: ["9", "quote-chat"], find: ["f", "find"], mine: ["m", null],
   write: ["e", "focus-input"], up: ["PageUp", "scroll-up"], down: ["PageDown", "scroll-down"], list: ["b", "toggle-sidebar"], begin: ["o", "new-session"], settings: [",", "settings"],
   tabBefore: ["[", "previous-tab"], tabAfter: ["]", "next-tab"], paneBefore: ["ArrowUp", "previous-pane"], paneAfter: ["ArrowDown", "next-pane"],

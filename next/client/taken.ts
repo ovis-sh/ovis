@@ -1,5 +1,5 @@
 import { remember } from "./remember.ts";
-import { all, change, fields, paint, said, saved, TOOK } from "./settings.ts";
+import { all, apply, change, fields, notifySettings, paint, said, saved, TOOK } from "./settings.ts";
 import { isOutdated } from "./words.ts";
 
 /** What a page looks like, of the settings somebody has for all their devices. */
@@ -31,6 +31,8 @@ export function take(told: Kept): void {
   // another window may have kept it before this one shows it
   Object.assign(all, news(all, told));
   said.byPc = told;
+  apply();
+  notifySettings();
   dispatchEvent(new Event(TOOK));
   void paint();
   // the page is still new to whoever opened it, and is loaded again once at most. Else the next one has the other language

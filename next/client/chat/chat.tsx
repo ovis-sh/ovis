@@ -11,7 +11,7 @@ import { later } from "../later.ts";
 import type { PcView } from "../pc.ts";
 import { isOn } from "../pcs.ts";
 import type { FaceProps } from "../screens/pane.tsx";
-import { settings as app } from "../settings.ts";
+import { settings as app, settingsVersion, subscribeSettings } from "../settings.ts";
 import { chatSettings as settings } from "./settings.ts";
 import { t } from "./words.ts";
 import { Unfolded } from "./code.tsx";
@@ -90,6 +90,7 @@ function heightOf(row: AnyRow, width: number): number {
 }
 /** The conversation of a pane. `carded` is the question that stands below on its card, whose answer the card shows. */
 export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draftKey, front, inSight, offer }: Pick<FaceProps, "front" | "offer"> & { ref?: Ref<Shown>; reader: ChatReader; pc: PcView; pane: Pane; /** Nothing on this page covers it. */ inSight: boolean; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
+  useSyncExternalStore(subscribeSettings, settingsVersion);
   // what the PC said of the pane still holds for a moment after a cut
   const connected = pc.connection === "live", known = isOn(pc);
   // while the PC is gone the line below says so, and what it could not answer meanwhile is asked again once it is back

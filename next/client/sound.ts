@@ -15,12 +15,19 @@ let audio: AudioContext | undefined;
 let ends = 0, asks = false;
 /** By what is told, the least number a window named for it: that window sounds. Below them all is one where it sounded or somebody looks at it. */
 const least = new Map<string, number>(), DONE = -1;
-const windows = settings.sound && "BroadcastChannel" in window ? new BroadcastChannel("ovis-next-sound") : null;
+let windows: BroadcastChannel | null = null;
+const channel = (): BroadcastChannel | null => {
+  if (!settings.sound || !("BroadcastChannel" in window)) return null;
+  if (!windows) {
+    windows = new BroadcastChannel("ovis-next-sound");
+    windows.onmessage = ({ data }: MessageEvent<[string, number]>) => { hear(data); };
+  }
+  return windows;
+};
 const hear = ([key, number]: readonly [string, number]): void => {
   if (!least.has(key)) setTimeout(() => least.delete(key), SOON_MS);
   least.set(key, Math.min(number, least.get(key) ?? 1));
 };
-if (windows) windows.onmessage = ({ data }: MessageEvent<[string, number]>) => { hear(data); };
 /** Whether another window took this before, as the store they share knows: what one says to the other comes too late where a PC has much to do, and the browser's locks are only for a page with https. */
 async function isTaken(key: string, forMs: number): Promise<boolean> {
   let taken = false;
@@ -40,15 +47,25 @@ async function isTaken(key: string, forMs: number): Promise<boolean> {
 }
 
 /** A page may sound only after a press on it, which an iPhone's call or another app undoes. */
-if (settings.sound && "AudioContext" in window) for (const kind of ["pointerdown", "pointerup", "keydown"]) window.addEventListener(kind, () => {
+const wake = (): AudioContext | undefined => {
+  if (!("AudioContext" in window)) return undefined;
   if (!audio || audio.state === "closed") audio = new AudioContext();
   if (audio.state !== "running") void audio.resume().catch(() => {});
-}, { capture: true, passive: true });
+  return audio;
+};
+if ("AudioContext" in window) for (const kind of ["pointerdown", "pointerup", "keydown"]) window.addEventListener(kind, () => { if (settings.sound) wake(); }, { capture: true, passive: true });
+
+/** Plays one chime right away when somebody turns sounds on. */
+export function previewSound(): void {
+  const ctx = wake();
+  if (ctx) void ctx.resume().then(() => { if (settings.sound) play(ctx, "question"); }, () => {});
+}
 
 /** Sounds for what `key` names, in one of the windows that are open; in none where somebody `looks` at it. `dated`: the key says when it was. */
 export function sound(kind: Kind, key: string, looks: boolean, dated: boolean): void {
   if (!settings.sound || (!looks && audio?.state !== "running")) return;
-  const say = (number: number): void => { hear([key, number]); windows?.postMessage([key, number]); };
+  const bus = channel();
+  const say = (number: number): void => { hear([key, number]); bus?.postMessage([key, number]); };
   const mine = looks ? DONE : Math.random(), take = (): Promise<boolean> => isTaken(key, dated ? KEPT_MS : SOON_MS);
   say(mine);
   if (looks) void take();
@@ -60,7 +77,7 @@ export function sound(kind: Kind, key: string, looks: boolean, dated: boolean): 
       say(DONE);
       play(audio, kind);
     });
-  }, windows ? TURN_MS : 0);
+  }, bus ? TURN_MS : 0);
 }
 
 /** Of several at once one is heard, but a question also after work that ended. */

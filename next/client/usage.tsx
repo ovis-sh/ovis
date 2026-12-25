@@ -1,11 +1,11 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { accountsOf, choice, choose, type Choice, glanceAt, glanceOf, isOver, percentOf, serviceOf, sourcesOf, toneOf, type Window } from "./allowance.ts";
 import { t } from "./limits-words.ts";
 import { Limits } from "./limits.tsx";
 import { Mark, useNow } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { ownOf, pcOf } from "./pcs.ts";
-import { settings } from "./settings.ts";
+import { settings, settingsVersion, subscribeSettings } from "./settings.ts";
 import { use } from "./used.ts";
 import { percent } from "./words.ts";
 
@@ -13,6 +13,7 @@ const TEXT = { high: "text-blocked", warn: "text-notice", ok: "text-text" }, BAR
 
 /** What is left of the accounts, at the foot of the list: one entry for each service, as many as have room. A press opens all there is to know. */
 export function Usage({ pcs }: { pcs: readonly PcView[] }) {
+  useSyncExternalStore(subscribeSettings, settingsVersion);
   const now = useNow(30_000), [glance] = useState(glanceAt), [chosen, setChosen] = useState(choice);
   const services = accountsOf(sourcesOf(pcs, chosen.source), chosen.sort, glance, now);
   const change = (some: Partial<Choice>): void => { choose(some); setChosen({ ...chosen, ...some }); };

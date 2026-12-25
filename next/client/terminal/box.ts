@@ -4,7 +4,7 @@ import { within } from "../outbox.ts";
 import type { PcView } from "../pc.ts";
 import { paneOf, pcAt } from "../pcs.ts";
 import { runOf } from "../run.ts";
-import { touch } from "../settings.ts";
+import { subscribeSettings, touch } from "../settings.ts";
 import { t } from "./words.ts";
 import { type Grid, isHere, same, type Screen, TerminalConnection } from "./connection.ts";
 import { type Count, Finder } from "./finder.ts";
@@ -73,7 +73,7 @@ export interface Opened {
 }
 
 /** These mark text under the mouse themselves. What Codex copies does not arrive through herdr 1, so with that it is a choice. */
-const MARK_THEMSELVES: ReadonlySet<string> = new Set(["opencode", ...settings.codexDrag ? ["codex"] : []]);
+const marksItself = (agent: string | null): boolean => agent === "opencode" || (agent === "codex" && settings.codexDrag);
 /** A terminal that herdr's own window shares is given back so long after somebody left here, or used it last. */
 const LEFT_MS = 1_000, UNUSED_MS = 10_000;
 /** A PC that has not made it another size by then does not do so any more. */
@@ -259,7 +259,14 @@ export class TerminalBox {
       this.#forget();
     };
     box.addEventListener("mousedown", pressed, true);
-    this.#off.push(() => measured.delete(again), () => boxes.disconnect(), () => themes.disconnect(), () => document.removeEventListener("visibilitychange", away), () => smallScreen.removeEventListener("change", turned), () => box.removeEventListener("mousedown", pressed, true));
+    const follow = subscribeSettings(() => {
+      this.#wanted = settings.size;
+      this.#sizes = settings.wide === "fit";
+      if (settings.wide !== "fit") this.view.fold(settings.wide !== "original");
+      this.view.look({ font: settings.font, lineHeight: settings.lineHeight });
+      this.#fit();
+    });
+    this.#off.push(follow, () => measured.delete(again), () => boxes.disconnect(), () => themes.disconnect(), () => document.removeEventListener("visibilitychange", away), () => smallScreen.removeEventListener("change", turned), () => box.removeEventListener("mousedown", pressed, true));
     if (touch) this.#touch = attachTouch(box, this.view, {
       size: () => this.#wanted,
       resize: (size, done) => { this.#wanted = size; this.#fit(); if (done) keepSize(size); },
@@ -281,7 +288,7 @@ export class TerminalBox {
     if (before) void this.#put(before.grid, before.whose, before.bytes);
   }
 
-  #marksItself = (): boolean => MARK_THEMSELVES.has(this.opened.agent() ?? "");
+  #marksItself = (): boolean => marksItself(this.opened.agent());
   readonly shown = (): Shown => this.#shown;
   readonly subscribe = (changed: () => void): (() => void) => {
     this.#changed.add(changed);
