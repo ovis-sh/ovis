@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { chromium, type Response as PageResponse } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { CONTENT_SECURITY_POLICY } from "../apps/host/routes/static.ts";
+import { appContext } from "./app-context.ts";
+import { gotoFirstLoad } from "./browser-page.ts";
 import { chromePath } from "./chrome-path.ts";
 import { parseClaudeTranscript } from "../apps/host/panes/conversation.ts";
 import type { ConversationTurn, InteractivePrompt } from "../packages/protocol/protocol.ts";
@@ -83,7 +85,8 @@ try {
     return new Response(Bun.file(join(output, url.pathname === "/" ? "index.html" : url.pathname.slice(1))), { headers: { "content-security-policy": CONTENT_SECURITY_POLICY } });
   } });
   browser = await chromium.launch({ executablePath: chromePath(), headless: true, args: ["--no-sandbox"] });
-  const page = await browser.newPage(); page.setDefaultTimeout(10_000);
+  const context = await appContext(browser);
+  const page = await context.newPage(); page.setDefaultTimeout(10_000);
   await page.addInitScript(() => {
     localStorage.setItem("ovis:settings", JSON.stringify({ language: "en" }));
     // The run-split case below exercises the reader's choice to group updates with commands.
@@ -91,11 +94,10 @@ try {
   });
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(`http://127.0.0.1:${server.port}`);
   // The separate live region can repeat a reply's words; these checks are about the transcript.
   const transcript = page.getByRole("log");
   const summary = page.locator(".chat-terminal-fallback summary");
-  await summary.waitFor();
+  await gotoFirstLoad(page, `http://127.0.0.1:${server.port}`, { waitFor: summary });
   await page.getByText("Loading conversation…", { exact: true }).waitFor({ state: "detached" });
   assert.equal(terminalReads.length, 0, "a hidden terminal read cannot hold the initial chat");
   const historyButton = page.getByRole("button", { name: "View Codex history by ID" });
@@ -475,7 +477,8 @@ try {
   console.log("PASS same-id Pi navigation refresh restores Back/question buttons without losing web drafts at desktop and mobile widths");
   assert.deepEqual(errors, []);
   structured = false;
-  const polling = await browser.newPage();
+  const pollingContext = await appContext(browser);
+  const polling = await pollingContext.newPage();
   let pollingReads = 0;
   polling.on("request", (request) => {
     if (new URL(request.url()).pathname === "/api/pane/conversation") pollingReads += 1;
@@ -486,8 +489,7 @@ try {
   await polling.addInitScript(() => {
     localStorage.setItem("ovis:settings", JSON.stringify({ language: "en" }));
   });
-  await polling.goto(`http://127.0.0.1:${server.port}/?pushes`);
-  await polling.locator(".chat-terminal-fallback summary").waitFor();
+  await gotoFirstLoad(polling, `http://127.0.0.1:${server.port}/?pushes`, { waitFor: ".chat-terminal-fallback summary" });
   const codexReads = pollingReads;
   // a response is in before the chat has handled it, and only then does it set the next poll: the
   // clock moves on once the chat forwarded that read's metadata, in the same task that sets it
@@ -501,14 +503,15 @@ try {
   await codexBackstop;
   await handled(beforeBackstop);
   assert.equal(pollingReads, codexReads + 1);
-  await polling.close();
+  await pollingContext.close();
   console.log("PASS fallback polling keeps 10s under a controlled clock");
   {
     // A Codex that reported no session: the scrollback stands in with the model its live footer
     // states, and a conversation not begun with the model its screen states. No file changes when
     // that model does, so the terminal's output re-reads them. Pushes are on and the clock is
     // paused, so neither the 2s poll nor the 10s backstop reads in its place.
-    const screen = await browser.newPage();
+    const screenContext = await appContext(browser);
+    const screen = await screenContext.newPage();
     let screenReads = 0;
     screen.on("request", (request) => {
       const url = new URL(request.url());
@@ -516,8 +519,7 @@ try {
     });
     await screen.clock.pauseAt(new Date());
     await screen.addInitScript(() => localStorage.setItem("ovis:settings", JSON.stringify({ language: "en" })));
-    await screen.goto(`http://127.0.0.1:${server.port}/?pushes`);
-    await screen.locator(".chat-terminal-fallback summary").waitFor();
+    await gotoFirstLoad(screen, `http://127.0.0.1:${server.port}/?pushes`, { waitFor: ".chat-terminal-fallback summary" });
     const within = async (what: string, until: Promise<void>): Promise<void> => {
       let deadline: ReturnType<typeof setTimeout> | undefined;
       try {
@@ -564,9 +566,10 @@ try {
     await screen.evaluate(() => getSelection()?.removeAllRanges());
     await reply.filter({ hasText: screenReply }).waitFor();
     console.log("PASS Codex keeps a selected fallback reply until release, then shows the latest terminal read");
-    await screen.close();
+    await screenContext.close();
     screenAnswer = {};
   }
+  await context.close();
   console.log("PASS a scrollback or not-begun answer forwards the model its screen states, and terminal output re-reads it");
   console.log("chat fallback: browser OK (no hidden terminal reads, opened stalled output cannot block structured refresh, late cleanup, non-agent inline output, fallback error announcement and accurate empty state)");
 

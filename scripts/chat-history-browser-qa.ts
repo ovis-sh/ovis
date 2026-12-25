@@ -7,6 +7,8 @@ import { chromium } from "playwright-core";
 import type { HerdrUiConfig } from "../packages/protocol/protocol.ts";
 import type {} from "./chat-history-fixture.tsx";
 import { parseAgyTranscript } from "../apps/host/agents/agy/agy.ts";
+import { appContext } from "./app-context.ts";
+import { gotoFirstLoad } from "./browser-page.ts";
 import { chromePath } from "./chrome-path.ts";
 import { applyFixtureTailwindToCss, skipTailwindCssPlugin } from "./fixture-css.ts";
 
@@ -53,7 +55,8 @@ try {
   } });
   browser = await chromium.launch({ executablePath: chromePath(), headless: true, args: ["--no-sandbox"] });
   // The fixture follows the browser's language; its text assertions below use English.
-  const page = await browser.newPage({ locale: "en-US" });
+  const context = await appContext(browser);
+  const page = await context.newPage();
   page.setDefaultTimeout(10_000);
   const errors: string[] = [];
   page.on("pageerror", (error) => { errors.push(error.message); console.error(error.stack); });
@@ -152,8 +155,7 @@ try {
       await route.fulfill({ json: { source: "omp-transcript", history_id: epoch, cursor: before, turns: newest ? [user(newest), ...(notice ? [held] : []), tool] : [] } });
     }
   });
-  await page.goto(`http://127.0.0.1:${server.port}/`);
-  await page.getByText("old newest", { exact: true }).waitFor();
+  await gotoFirstLoad(page, `http://127.0.0.1:${server.port}/`, { waitFor: page.getByText("old newest", { exact: true }) });
   const refresh = () => page.evaluate(() => window.qa.refresh());
   await page.locator(".work-block-head").click();
   await page.locator(".work-row-head").click();

@@ -7,6 +7,7 @@ import type { HeldCells } from "./terminalInput/composition.ts";
 import { canPanTerminalGrid, forwardWheel } from "./terminalWheel.ts";
 import { viewRows, type ScreenCell, type ScreenLine, type ScreenRows } from "./terminalScreen.ts";
 import { GHOSTTY_DREW_EVENT } from "./ghostty/viewMoved.ts";
+import { addressIn } from "./terminalSelection/webLinks.ts";
 
 /*
  * The folded view of a grid wider than its screen that this browser does not size. A Windows PC's
@@ -404,8 +405,10 @@ const trimUrl = (url: string): string => {
 };
 
 export function webLinkAt(text: string, offset: number): { url: string; start: number; end: number } | null {
-  for (const match of text.matchAll(/https?:\/\/[^\s<>"'`]+/gi)) {
-    const url = trimUrl(match[0]);
+  const search = /https?:\/\/[^\s<>"'`]+/gi;
+  for (let match = search.exec(text); match; match = search.exec(text)) {
+    const url = trimUrl(addressIn(trimUrl(match[0])));
+    if (url.length < match[0].length && url.length > 0) search.lastIndex = match.index + url.length;
     if (offset >= match.index && offset < match.index + url.length) return { url, start: match.index, end: match.index + url.length };
   }
   return null;
