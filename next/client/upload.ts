@@ -1,6 +1,7 @@
 import { MOST_BYTES, Piece, Uploaded } from "../protocol/v1.ts";
 import { type Attached, PATIENCE_MS, post, uuid } from "./outbox.ts";
 import { photo } from "./photo.ts";
+import { bytesOf } from "./whole.ts";
 
 /** Those of `files` that can be sent, and the others with how large they are, in words; "" where there is none. */
 export function fitting(files: readonly File[]): { fit: File[]; large: string } {
@@ -39,7 +40,7 @@ export async function uploadTo(at: string, files: readonly Attached[], id: strin
 }
 
 /** The same for the same bytes; `crypto.subtle` is only there with https. */
-const sumOf = async (file: File): Promise<string> => `${(new Uint8Array(await file.arrayBuffer()).reduce((sum, byte) => Math.imul(sum ^ byte, 16_777_619), 0) >>> 0).toString(36)}`;
+const sumOf = async (file: File): Promise<string> => (new Uint8Array(await bytesOf(file)).reduce((sum, byte) => Math.imul(sum ^ byte, 16_777_619), 0) >>> 0).toString(36);
 
 /** Where the PC keeps it; "" where it does not take it, null as above. */
 async function inPieces(at: string, its: { name: string; of: string; sum: string }, file: File, wanted: () => boolean, far: (there: number) => void): Promise<string | null> {

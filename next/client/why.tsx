@@ -9,5 +9,5 @@ export const useAway = later(() => import("./away.tsx"));
 /** In place of a pane of `pc` that is not to be seen, which may not be in the list. */
 export function None({ pcs, pc = ownOf(pcs) }: { pcs: readonly PcView[]; pc: PcView | undefined }) {
   const away = useAway();
-  return away ? <away.None pcs={pcs} pc={pc} /> : pc.connection !== "live" ? t.connection[pc.brief ? "connecting" : pc.connection] : !pcOf(pc)?.problem && t.gone;
+  return away ? <away.None pcs={pcs} pc={pc} /> : pc.connection !== "live" ? t.connection[pc.brief ? "connecting" : pc.connection] : pcOf(pc)?.reads ? t.connection.connecting : !pcOf(pc)?.problem && t.gone;
 }

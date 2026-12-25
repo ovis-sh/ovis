@@ -51,6 +51,10 @@ export function accountNow(): number {
  */
 let doorbellPut: Promise<void> = Promise.resolve();
 
+/** Whoever ends a sign-in themselves need not be told that it is over, also where the service had said so a moment before. */
+const withoutEnded = <T extends { ended_signin?: LinkSignIn | undefined }>(current: T, { account, sign_in_id: id }: AccountSession): T =>
+  current.ended_signin?.account === account && current.ended_signin.sign_in_id === id ? { ...current, ended_signin: undefined } : current;
+
 /**
  * Calls on the signed-in account. An access token about to run out is refreshed first; a refused
  * refresh, or a 401 after one, signs this client out (the stored session goes) and throws
@@ -97,13 +101,13 @@ export class AccountService {
     if (session.sign_in_generation === undefined) return false;
     let kept = false;
     let replaced: AccountSession | undefined;
-    await store.updateMany(["session", "generation", "doorbell", "removed_signin"], (current) => {
+    await store.updateMany(["session", "generation", "doorbell", "removed_signin", "ended_signin"], (current) => {
       kept = current.generation === session.sign_in_generation
         && (options.wanted?.(current.session) ?? true);
       if (!kept) return current;
       const { replacing } = options;
       replaced = replacing !== undefined && current.session !== undefined && sameSignIn(current.session, replacing) && holdsDoorbell(current.doorbell, current.session) ? current.session : undefined;
-      return { ...current, session, removed_signin: undefined,
+      return { ...current, session, removed_signin: undefined, ended_signin: undefined,
         ...(replaced === undefined ? {} : { doorbell: undefined }) };
     });
     const ended = replaced;
@@ -642,9 +646,9 @@ export class AccountService {
 
   private async forgetEnded(started: SignInSnapshot): Promise<boolean> {
     let cleared = false;
-    await this.options.store.updateMany(["session", "generation", "doorbell"], (current) => {
+    await this.options.store.updateMany(["session", "generation", "doorbell", "ended_signin"], (current) => {
       cleared = current.generation === started.generation && current.session !== undefined && sameSignIn(current.session, started.session);
-      return cleared ? { generation: crypto.randomUUID(), doorbell: undefined } : current;
+      return cleared ? { generation: crypto.randomUUID(), doorbell: undefined, ended_signin: undefined } : withoutEnded(current, started.session);
     });
     if (cleared && this.options.store === indexedAccountStore) globalThis.window?.dispatchEvent(new Event(ACCOUNT_SIGN_OUT_EVENT));
     return cleared;
@@ -683,14 +687,14 @@ export class AccountService {
     let cleared = false;
     // the doorbell this phone put for the sign-in that ends, taken in the same write: its removal goes with the revoke
     let doorbell = false;
-    await this.options.store.updateMany(["session", "generation", "doorbell"], (current) => {
+    await this.options.store.updateMany(["session", "generation", "doorbell", "ended_signin"], (current) => {
       const from = this.options.signIn;
       if (from !== undefined && (current.session === undefined || !sameSignIn(current.session, from))) ended = from;
       else if (current.session !== undefined) { ended = current.session; cleared = true; }
       if (ended === undefined) return current;
       doorbell = holdsDoorbell(current.doorbell, ended);
       const rest = doorbell ? { ...current, doorbell: undefined } : current;
-      return cleared ? { generation: crypto.randomUUID(), doorbell: undefined } : rest;
+      return cleared ? { generation: crypto.randomUUID(), doorbell: undefined, ended_signin: undefined } : withoutEnded(rest, ended);
     });
     if (cleared && this.options.store === indexedAccountStore) globalThis.window?.dispatchEvent(new Event(ACCOUNT_SIGN_OUT_EVENT));
     locallyEnded?.();
@@ -702,11 +706,11 @@ export class AccountService {
 
   /** Forgets the refused token only while it and its generation are still current. */
   private async signedOut(started: SignInSnapshot, from: AccountSession, removed = false): Promise<never> {
-    await this.options.store.updateMany(["session", "generation", "removed_signin"], (current) => {
+    await this.options.store.updateMany(["session", "generation", "removed_signin", "ended_signin"], (current) => {
       if (current.generation !== started.generation || current.session?.refresh_token !== from.refresh_token) return current;
       const signIn = from.sign_in_id === undefined ? undefined : { account: from.account, sign_in_id: from.sign_in_id };
       return { generation: crypto.randomUUID(),
-        removed_signin: removed && signIn !== undefined ? signIn : undefined };
+        removed_signin: removed ? signIn : undefined, ended_signin: removed ? undefined : signIn };
     });
     throw new SignedOutError();
   }

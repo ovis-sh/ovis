@@ -7,7 +7,7 @@ import type { Way } from "./run.ts";
 import { talk } from "./shop.ts";
 import type { ScriptedPc } from "./server.ts";
 import type { ScriptedTerminal } from "./terminal.ts";
-import { box, gone, see, show, tap, until, type Ways } from "./ways.ts";
+import { box, gone, see, show, sleepy, tap, until, type Ways } from "./ways.ts";
 
 /** The program under it wants the mouse, as herdr always does. */
 const MOUSE = "\x1b[?1000h\x1b[?1006h";
@@ -217,6 +217,19 @@ export const TERMINAL_WAYS: Ways = {
     equal(asked(face).size, 1);
     engine();
     await until(() => asked(rest).size > 0);
+  } },
+
+  "a terminal whose engine did not come is drawn as soon as there is a connection again": { async walk({ page, pc, open }) {
+    pc.lacks = /\.wasm$/;
+    pc.terminal("pay").print("$ here it is");
+    await open(TERMINAL);
+    await see(page.getByText("This terminal could not be drawn."));
+    pc.lacks = null;
+    pc.off = true;
+    pc.cut();
+    await Bun.sleep(500);
+    pc.off = false;
+    await shows(page, "$ here it is");
   } },
 
   "letters that come late to a phone get the room they need": { walk: lettersLate(({ cell }) => cell) },
@@ -699,6 +712,11 @@ export const TERMINAL_WAYS: Ways = {
     await page.locator("section.terminal input[type=file]").setInputFiles({ name: "IMG_2035.HEIC", mimeType: "image/heic", buffer: Buffer.from("x") });
     await see(page.getByText("Goes unchanged, as this browser cannot turn HEIC into JPEG: IMG_2035.HEIC. The place a photo was taken at may still be in it."));
     await until(() => terminal.typed.endsWith("'/shop/.ovis/IMG_2035.HEIC' "));
+    // one that cannot be read keeps none of the others
+    await page.evaluate(sleepy);
+    await page.locator("section.terminal input[type=file]").setInputFiles(["gone.txt", "b.txt"].map((name) => ({ name, mimeType: "text/plain", buffer: Buffer.from(name) })));
+    await see(page.getByText("Left out, as it could not be read: gone.txt"));
+    await until(() => terminal.typed.endsWith("HEIC' '/shop/.ovis/b.txt' "));
   } },
 
   "several lines from a finger are looked over first where herdr cannot tell whether each would run": { async walk({ page, pc, open }) {
@@ -1743,6 +1761,7 @@ export const TERMINAL_WAYS: Ways = {
       { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null }, { kind: "tab", id: "retry-tab", name: "Again", shape: { pane: "retry" }, alone: null });
     for (const id of ["pay", "export"]) { const { said: _, since: __, failed: ___, background: ____, ...pane } = pc.entities.get(`pane:${id}`) as Pane; pc.put({ ...pane, status: "idle", agent: { id: "claude", name: "Claude Code" } } as Pane); }
     pc.onChange = () => null;
+    await page.addInitScript(sleepy);
     await open("/next/pane/pay");
     const part = page.getByRole("region", { name: "결제 중복 막기", exact: true }), box = part.getByRole("combobox"), asked = page.getByRole("alertdialog");
     await box.fill("not sent yet");
@@ -1761,8 +1780,16 @@ export const TERMINAL_WAYS: Ways = {
     deepEqual(pc.layouts, []);
     await page.locator("[data-tab='pay-tab']").getByRole("link").first().click();
     await see(box);
-    // nothing written, nothing asked
     await box.fill("");
+    // a file that is still read is not in the box yet
+    await part.locator("input[type=file]").setInputFiles({ name: "asleep.txt", mimeType: "text/plain", buffer: Buffer.from("asleep") });
+    await see(part.getByRole("button", { name: "Remove asleep.txt" }));
+    await part.getByRole("button", { name: "Close pane" }).click();
+    await see(asked.getByText("Something there is not sent yet"));
+    await asked.getByRole("button", { name: "Cancel" }).click();
+    await gone(asked);
+    await part.getByRole("button", { name: "Remove asleep.txt" }).click();
+    // nothing written, nothing asked
     await part.getByRole("button", { name: "Close pane" }).click();
     await until(() => pc.layouts.length === 1);
     deepEqual(pc.layouts, [{ do: "close", pane: "pay", resting: true }]);
