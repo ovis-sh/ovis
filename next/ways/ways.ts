@@ -3926,13 +3926,21 @@ export const WAYS: Ways = {
     pc.compacts("pay", false);
     await see(works);
     await see(step);
-    // and under a message, where no step stands yet
-    pc.say("pay", { type: "text", id: "e2", at: Date.now(), text: "Done.", ends: true }, { type: "user", id: "e3", at: Date.now(), text: "/compact", files: [] });
+    // and long after a turn, where no step stands yet and nobody knows since when: the record has the command only at the end, after what came of it
+    const ago = Date.now() - 3_600_000;
+    pc.say("pay", { type: "text", id: "e2", at: ago, text: "Done.", ends: true });
+    pc.change("pay", { status: "idle", since: undefined });
+    await gone(works);
+    pc.change("pay", { status: "working", since: undefined });
     pc.compacts("pay", true);
     await see(shorter);
-    equal(await works.count(), 0);
-    pc.change("pay", { status: "idle" });
+    deepEqual([await works.count(), await shorter.locator("..").textContent()], [0, "Compacting the conversation…"]);
+    pc.say("pay", { type: "note", of: "summary", id: "e3", at: Date.now(), text: "The gist of it." }, { type: "user", id: "e4", at: Date.now() - 9_000, text: "/compact", files: [] }, { type: "note", of: "output", id: "e5", at: Date.now(), text: "Compacted (ctrl+o to see full summary)" });
+    pc.compacts("pay", false);
+    pc.change("pay", { status: "idle", since: undefined });
     await gone(shorter);
+    match((await log.locator(".row").allTextContents()).slice(-2).join(" | "), /^\/compact.* \| .*Conversation compacted/);
+    equal(await log.getByText("ctrl+o").count(), 0);
   } },
 
   "an answer is seen while it is written, and the record's takes its place without a jump or a line twice": { async walk({ page, pc, pcs, open }) {

@@ -76,7 +76,11 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
       // what is told beside the work may come long after it, and with what changed no time is told
       if (!open || !(entry.type === "files" || isAside(entry))) close(entry.at); else if (entry.type !== "files") open.beside ??= entry.at;
       from = entry.at;
+      // with a key of the terminal, and the line across the chat says it
+      if (entry.type === "note" && entry.of === "output" && /^Compacted \([^()\n]+\)$/.test(entry.text)) continue;
       rows.push({ kind: "entry", id: entry.id, of, entry, after, begins: how === "begins" && !isPersons(entry), during: how === "during" });
+      // its record has the command that made the conversation shorter only after that
+      if (last?.kind === "entry" && last.entry.type === "note" && last.entry.of === "summary" && entry.type === "user" && /^\/compact(?!\S)/.test(entry.text)) rows.push(...rows.splice(-2, 1).map((summary) => ({ ...summary, of }) as Row));
     } else if (entry.type === "thinking" && !thinking) continue;
     else if (last?.kind === "work") last.entries.push(entry);
     else {
