@@ -1,6 +1,6 @@
 import { Check, ChevronLeft, ExternalLink, Eye, EyeOff, Folder as FolderIcon, FolderOpen, FolderPlus, GitBranchPlus, History, X } from "lucide-react";
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
-import { type Agents, type Change, type Conversations, type Folder, LaunchModel, type Start, type Workspace } from "../protocol/v1.ts";
+import { type Agents, type Change, type Conversations, type Folder, LaunchModel, type Pane, type Start, type Workspace } from "../protocol/v1.ts";
 import { make, nameOf } from "./box/files.ts";
 import { read } from "./box/read.ts";
 import { ROW } from "./box/frame.tsx";
@@ -37,7 +37,7 @@ type Earlier = Conversations["conversations"][number];
 /** How long something is waited for that a PC knows. */
 const PATIENCE_MS = 20_000;
 
-const FIELD = "h-10 w-full rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-11 touch:text-lg";
+const FIELD = "h-10 w-full rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-11 touch:text-field";
 
 /** Whether somebody makes a worktree of the repository there, or opens one that is there. */
 type Making = "make" | "open" | null;
@@ -244,6 +244,12 @@ const keyOf = ({ agent, resume }: Earlier): string => `${agent.id} ${resume}`;
 const resumed = (change: Change): string | null => "start" in change && change.start?.resume !== undefined ? `${change.start.agent} ${change.start.resume}` : null;
 const talksIn = (folder: string): string | null => folder ? `/v1/conversations?${new URLSearchParams({ folder })}` : null;
 
+/** Where the earlier conversations of the pane's agent are listed; null where the list has none of it, as it is that of the workspace and the pane may be in another folder, or its PC does not know any. */
+export async function earlierOf(pc: PcView, workspace: Workspace, { agent, folder }: Pane): Promise<string | null> {
+  const path = folder === workFolder(pc, workspace) && talksIn(folder), talks = path && await get<Conversations>(pc, path).catch(() => null);
+  return talks && talks.conversations.some((one) => one.agent.id === agent?.id) ? `${linkToNew(pc, workspace.id)}/earlier` : null;
+}
+
 /** What was talked about in this folder before: a tap goes on with it, or to where it is open. */
 function Talks({ pc, folder, maybe, sought, onPick }: { pc: PcView; folder: string; sought: boolean; /** What may have been started already. */ maybe: Change | undefined; onPick: (earlier: Earlier) => void }) {
   const now = useNow(60_000), [all, setAll] = useState(false);
@@ -307,7 +313,7 @@ function Browse({ pc, at, naming, setNaming, making, unname, onPick }: { pc: PcV
     </div>}
     {naming && <div className="flex flex-none items-center gap-2 pl-2 text-dim"><FolderPlus size={16} className="flex-none" />
       <input autoFocus value={naming.name} readOnly={naming.making} aria-label={files.newFolder} placeholder={files.nameOfNew} maxLength={1000} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} enterKeyHint="done"
-        className="h-7 min-w-0 flex-1 rounded-sm border border-line-strong bg-input px-1.5 text-sm text-strong outline-none focus:border-accent touch:h-11 touch:text-lg"
+        className="h-7 min-w-0 flex-1 rounded-sm border border-line-strong bg-input px-1.5 text-sm text-strong outline-none focus:border-accent touch:h-11 touch:text-field"
         onChange={({ target }) => setNaming({ name: target.value })} onKeyDown={(event) => {
           if (composes(event.nativeEvent)) return;
           // Enter begins no work here

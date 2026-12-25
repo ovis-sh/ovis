@@ -43,13 +43,13 @@ function RowBroke({ row, act, again }: RowProps & { again: () => void }) {
   const text = row.kind === "entry" && "text" in row.entry ? row.entry.text : row.kind === "sent" && row.sent.what.kind === "message" ? row.sent.what.text : "";
   // of one's own message the same word sends it again
   const own = row.kind === "sent" && row.sent.what.kind === "message";
-  return <><p className="text-sm text-dim">{broken.part} {!own && <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={again}>{t.tryAgain}</button>}</p>{text && <p className="text-chat break-words whitespace-pre-wrap">{text}</p>}{own && <Went sent={row.sent} act={act} slow behind={row.behind} n={row.waits?.n} />}</>;
+  return <><p className="text-sm text-dim">{broken.part} {!own && <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={again}>{t.tryAgain}</button>}</p>{text && <p className="text-chat break-words whitespace-pre-wrap">{text}</p>}{own && <Went sent={row.sent} act={act} slow behind={row.behind} silent={row.silent} n={row.waits?.n} />}</>;
 }
 function RowIn({ row, live = null, reader, act, within = false, onFold }: RowProps) {
   if (row.kind === "turn") return <TurnLine turn={row} onFold={onFold!} />;
   if (row.kind === "work") return <WorkRow work={row} live={live} reader={reader} within={within} />;
   if (row.kind === "foot") return <Foot text={row.text} at={row.at} />;
-  if (row.kind === "sent") return row.sent.what.kind === "answer" ? <AnswerRow sent={row.sent} act={act} /> : <MessageRow sent={row.sent} waits={row.waits} behind={row.behind} act={act} />;
+  if (row.kind === "sent") return row.sent.what.kind === "answer" ? <AnswerRow sent={row.sent} act={act} /> : <MessageRow sent={row.sent} waits={row.waits} behind={row.behind} silent={row.silent} act={act} />;
   const { entry } = row;
   switch (entry.type) {
     case "user": return <Mine entry={entry} reader={reader} />;
@@ -118,7 +118,7 @@ function Said({ text }: { text: string }) {
 function same(a: Row | TurnRow, b: Row | TurnRow): boolean {
   if (a.kind === "turn" && b.kind === "turn") return a.open === b.open && a.took === b.took && a.way.length === b.way.length && a.way.every((row, i) => same(row, b.way[i]!));
   if (a.kind === "entry" && b.kind === "entry") return a.entry === b.entry;
-  if (a.kind === "sent" && b.kind === "sent") return a.sent === b.sent && a.behind === b.behind && a.waits?.n === b.waits?.n && a.waits?.since === b.waits?.since;
+  if (a.kind === "sent" && b.kind === "sent") return a.sent === b.sent && a.behind === b.behind && a.silent === b.silent && a.waits?.n === b.waits?.n && a.waits?.since === b.waits?.since;
   if (a.kind === "foot" && b.kind === "foot") return a.text === b.text && a.at === b.at;
   return a.kind === "work" && b.kind === "work" && a.took === b.took && a.turn === b.turn && a.entries.length === b.entries.length && a.entries.every((entry, i) => entry === b.entries[i]);
 }
@@ -297,9 +297,10 @@ function useWhile(since: number): boolean {
   useEffect(() => { const timer = setTimeout(() => setOver(true), since + WHILE_MS - Date.now()); return () => clearTimeout(timer); }, [since]);
   return over;
 }
-interface News { sent: Sent; /** It takes a while. */ slow: boolean; behind: true | undefined; /** So many wait for the agent, of which it is the last. */ n: number | undefined }
+interface News { sent: Sent; /** It takes a while. */ slow: boolean; behind: true | undefined; /** Only the terminal has its answer. */ silent: boolean | undefined; /** So many wait for the agent, of which it is the last. */ n: number | undefined }
 /** What is to be told of a message, but for one that simply goes or went. */
-function newsOf({ sent, slow, behind, n }: News): string | null {
+function newsOf({ sent, slow, behind, silent, n }: News): string | null {
+  if (silent) return t.answersThere;
   if (sent.state === "refused") return t.why[sent.why ?? "failed"];
   if (sent.opened) return t.opensThere;
   if (sent.state !== "sending" && sent.state !== "delivered") return saidOf(sent);
@@ -308,26 +309,26 @@ function newsOf({ sent, slow, behind, n }: News): string | null {
 }
 /** What became of it, and what can still be done with it. It is there before there is anything to say, or nobody hears it. */
 function Went({ act, ...news }: News & { act: Acts }) {
-  const { sent, slow } = news, missing = sent.state === "missing", sending = slow && sent.state === "sending", far = sending ? sent.far : undefined, said = newsOf(news);
+  const { sent, slow, silent } = news, missing = sent.state === "missing", sending = slow && sent.state === "sending", far = sending ? sent.far : undefined, said = newsOf(news);
   // once it is their turn words alone may be with the PC, and those with files are not before all of these are
   const stays = sending && !sent.went && (!sent.turn || (sent.what.kind === "message" && sent.what.files.length > 0));
   return <p className={`text-right text-xs not-empty:mt-1 ${isTrouble(sent) ? "text-blocked" : "text-dim"}`} role="status">{said}{far !== undefined && <span aria-hidden="true"> {far} %</span>}{sent.draft?.trim() && <q className="block max-h-24 overflow-y-auto break-words text-text">{sent.draft}</q>}
     {sent.state === "refused" && act.again && <><button type="button" className={DO} onClick={() => act.again!(sent)}>{sent.draft === undefined ? t.tryAgain : t.clearAndSend}</button><button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button></>}
     {missing && act.again && <button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button>}
-    {(sent.opened || missing || (sent.state === "refused" && (sent.why === "draft" || sent.why === "no_input"))) && <span className="[&>a]:inline-flex [&>a]:min-h-8.5 [&>a]:items-center [&>a]:px-2 [&>a]:font-medium touch:[&>a]:min-h-11">{act.terminal}</span>}
+    {(sent.opened || silent || missing || (sent.state === "refused" && (sent.why === "draft" || sent.why === "no_input"))) && <span className="[&>a]:inline-flex [&>a]:min-h-8.5 [&>a]:items-center [&>a]:px-2 [&>a]:font-medium touch:[&>a]:min-h-11">{act.terminal}</span>}
     {(sent.state === "waiting" || stays) && <button type="button" className={DO} onClick={() => act.edit(sent)}>{t.cancel}</button>}
     {(missing || sent.state === "unclear" || (sent.state === "refused" && !act.again)) && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}
   </p>;
 }
-function MessageRow({ sent, waits, behind, act }: { sent: Sent; waits: Extract<Row, { kind: "sent" }>["waits"]; behind: true | undefined; act: Acts }) {
-  const late = useWhile(waits?.since ?? sent.made), slow = useWhile(sent.made), look = sent.state === "waiting" || (slow && sent.state === "sending") ? "opacity-65" : "";
+function MessageRow({ sent, waits, behind, silent, act }: { sent: Sent; waits: Extract<Row, { kind: "sent" }>["waits"]; behind: true | undefined; silent: boolean | undefined; act: Acts }) {
+  const late = useWhile(waits?.since ?? sent.made), slow = useWhile(sent.made), isSilent = useWhile(sent.settled ?? sent.made) && silent, look = sent.state === "waiting" || (slow && sent.state === "sending") ? "opacity-65" : "";
   const files = sent.what.kind === "message" ? sent.what.files : NO_FILES, others = files.filter(({ name }) => !PICTURE.test(name)), pictures = useMemo(() => files.filter(({ name }) => PICTURE.test(name)), [files]), shots = useShots(pictures.length > 0);
   if (sent.what.kind !== "message") return null;
   return (
     <div className="mine">
       {pictures.length > 0 && <div className={`${SHOTS} justify-end ${look}`}>{shots && <shots.Leaving files={pictures} />}</div>}
       {(sent.what.text !== "" || others.length > 0) && <Bubble text={sent.what.text} files={others.map(({ name }) => name)} at={sent.made} look={look} />}
-      <Went sent={sent} act={act} slow={slow} behind={behind} n={late ? waits?.n : 0} />
+      <Went sent={sent} act={act} slow={slow} behind={behind} silent={isSilent} n={late ? waits?.n : 0} />
     </div>
   );
 }
