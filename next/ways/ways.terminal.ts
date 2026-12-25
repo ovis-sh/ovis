@@ -650,7 +650,9 @@ export const TERMINAL_WAYS: Ways = {
 
   "what is typed on a picture from long ago waits for the one of now, and answers nothing that is asked there by then": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     await page.clock.install();
-    const terminal = pc.terminal("pay"), now = page.getByRole("button", { name: "Type it now" }), pays = (status: "blocked" | "working"): void => pc.change("pay", { status });
+    const terminal = pc.terminal("pay"), now = page.getByRole("button", { name: "Type it now" });
+    /** Its agent works, or asks something. */
+    const works = (): void => { pc.gone("question:q1"); pc.change("pay", { status: "working" }); }, asks = (): void => { pc.put(push()); pc.change("pay", { status: "blocked" }); };
     const keys = page.context().browser()!.browserType().name() === "chromium" ? await page.context().newCDPSession(page) : null;
     /** The PC is away for a minute. As it comes back something is typed, then pasted, and a syllable is begun that ends on the screen it has now. */
     const wakes = async (typed: string, pasted: string, meanwhile: string): Promise<void> => {
@@ -672,8 +674,7 @@ export const TERMINAL_WAYS: Ways = {
       await page.keyboard.insertText("한");
       await page.clock.runFor(500);
     };
-    pc.gone("question:q1");
-    pays("working");
+    works();
     terminal.print("$ ");
     await open(TERMINAL);
     await page.clock.runFor(1_000);
@@ -682,7 +683,9 @@ export const TERMINAL_WAYS: Ways = {
     await wakes("ls", " -a", "\r\nready");
     await until(() => terminal.typed === "ls -a한");
     terminal.typed = "";
-    pays("blocked");
+    pc.off = true;
+    pc.cut();
+    asks();
     await wakes("y", "es", "\r\nDelete it all?");
     await see(now);
     await see(page.getByText("yes한", { exact: true }));
@@ -690,10 +693,11 @@ export const TERMINAL_WAYS: Ways = {
     await now.click();
     await until(() => terminal.typed === "yes한");
     // a machine that slept with the page in sight says nothing of it. What it has heard last is no word of what is asked by now
-    pays("working");
+    works();
     terminal.typed = "";
+    terminal.print("\r\n$ ");
     await page.clock.runFor(100);
-    pc.entities.set("pane:pay", { ...pc.entities.get("pane:pay") as Pane, status: "blocked" });
+    for (const asked of [push(), { ...pc.entities.get("pane:pay") as Pane, status: "blocked" as const }]) pc.entities.set(`${asked.kind}:${asked.id}`, asked);
     terminal.late = true;
     const { opened } = terminal;
     await page.clock.setSystemTime(await page.evaluate(() => Date.now()) + 60_000);

@@ -66,7 +66,7 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, offer }: Fa
   const agent = useRef(pane.agent?.id ?? null), question = useRef<Opened["question"]>(() => undefined), whole = useRef(pane.whole ?? false), watch = useRef(pc.watch);
   agent.current = pane.agent?.id ?? null;
   // a PC whose runtime does not answer tells its list as it was, and one that has been silent for a while may have been gone for as long
-  const asks = questionIn(pc, id)?.id ?? (pane.status === "blocked" ? String(pane.since) : null);
+  const asks = questionIn(pc, id)?.id ?? (pane.status === "blocked" ? undefined : null);
   question.current = () => !pane.agent ? null : pc.connection === "live" && !pcOf(pc)?.problem && Date.now() - (pc.seen ?? 0) < SILENT_MS ? asks : undefined;
   whole.current = pane.whole ?? false;
   watch.current = pc.watch;
