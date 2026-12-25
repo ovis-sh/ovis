@@ -66,6 +66,8 @@ export const Pc = z.object({
   /** Whether what is left of the accounts is shown, as somebody said it for all devices; null where each says it for itself. */
   usage: z.optional(z.nullable(z.boolean())),
   stopped: z.optional(Stopped),
+  /** It looks itself whether closing something cuts anything off (`Change.resting`), which an older one does not. */
+  looks: z.optional(z.literal(true)),
   /** What somebody chose there for all their devices, by the names today's settings have. What nobody chose is not among it. */
   settings: z.optional(z.looseObject({})),
   /** What somebody pinned, on whichever device, in the order it stands in: of this PC, and of those behind it. */
@@ -414,8 +416,8 @@ export type Receipt = z.infer<typeof Receipt>;
 export const Entry = z.discriminatedUnion("type", [
   // `pictures`: so many are to be had at the entry's address, one after the other from 0; without a word beside them `text` is empty
   z.object({ type: z.literal("user"), id, at: z.nullable(time), text: z.string(), files: z.array(z.string()), pictures: z.optional(z.number()) }),
-  // `update`: said on the way, as far as the record tells it from the answer. `ends`: the turn was over with it, where the record says so there: what comes after it is another turn, also where nothing tells what woke the agent. One of its own `pictures` it drew
-  z.object({ type: z.literal("text"), id, at: z.nullable(time), text: z.string(), update: z.optional(z.literal(true)), ends: z.optional(z.literal(true)), pictures: z.optional(z.number()) }),
+  // `update`: said on the way, as far as the record tells it from the answer. `ends`: the turn was over with it, where the record says so there: what comes after it is another turn, also where nothing tells what woke the agent. One of its own `pictures` it drew. `hands`: files that it gave to the person, with a link to each. `asks`: a question that it goes on without; a message answers it
+  z.object({ type: z.literal("text"), id, at: z.nullable(time), text: z.string(), update: z.optional(z.literal(true)), ends: z.optional(z.literal(true)), hands: z.optional(z.literal(true)), asks: z.optional(z.literal(true)), pictures: z.optional(z.number()) }),
   z.object({ type: z.literal("thinking"), id, at: z.nullable(time), text: z.string() }),
   z.object({ type: z.literal("tool"), id, at: z.nullable(time), name: z.string(), summary: z.string(), ok: z.nullable(z.boolean()), detail: z.boolean(), pictures: z.optional(z.number()) }),
   // at the end of a turn, the files its tools changed, each by its whole path, and which of them are new or gone now, as far as the record tells. What a command changed no record tells. `lines`: of each of `changed`, in its order, how many lines are new since the turn began and how many gone, null where the record does not tell
@@ -620,8 +622,9 @@ export const Change = z.discriminatedUnion("do", [
   /** Deletes the checkout at `folder`, which somebody was shown, and closes its workspace; the branch stays. With changes in it that is refused as `dirty`, but for `force`. */
   z.object({ do: z.literal("delete_worktree"), workspace: id, folder: z.string().check(z.minLength(1)), force: z.optional(z.boolean()) }),
   z.object({ do: z.literal("split"), pane: id, to: z.enum(["right", "down"]) }),
-  z.object({ do: z.literal("close"), pane: id }),
-  z.object({ do: z.literal("close_tab"), tab: id }),
+  /** `resting`: nobody was asked. It is done only where nothing is cut off or lost by it; else it is refused, and a `Cuts` is the code. */
+  z.object({ do: z.literal("close"), pane: id, resting: z.optional(z.literal(true)) }),
+  z.object({ do: z.literal("close_tab"), tab: id, resting: z.optional(z.literal(true)) }),
   z.object({ do: z.literal("name"), pane: id, name: z.string().check(z.trim(), z.maxLength(200)) }),
   z.object({ do: z.literal("name_tab"), tab: id, name: z.string().check(z.trim(), z.minLength(1), z.maxLength(200)) }),
   z.object({ do: z.literal("name_workspace"), workspace: id, name: z.string().check(z.trim(), z.minLength(1), z.maxLength(200)) }),
@@ -634,6 +637,9 @@ export const Change = z.discriminatedUnion("do", [
   z.object({ do: z.literal("alone"), pane: id, on: z.boolean() }),
 ]);
 export type Change = z.infer<typeof Change>;
+/** What an agent that would end with a pane does: it works; it waits for an answer; nobody can say; something it started goes on, or it is to go on by itself; its conversation is not among the earlier ones that `GET /v1/conversations` finds. */
+export const Cuts = z.enum(["works", "asks", "unknown", "goes_on", "not_found_again"]);
+export type Cuts = z.infer<typeof Cuts>;
 /** A checkout of a repository, the main one first. `gone`: its folder is not there any more. `open`: the workspace that is on it. */
 export const Worktree = z.object({ path: z.string(), branch: z.nullable(z.string()), detached: z.optional(z.literal(true)), gone: z.optional(z.literal(true)), open: z.optional(id) });
 export type Worktree = z.infer<typeof Worktree>;
