@@ -418,8 +418,8 @@ const sinceOf = (entries: readonly Entry[]): number => entries.find(({ at }) => 
 const CLOCKS_MS = 10 * 60_000;
 /** So many entries are read by themselves for the beginning of a turn, or for what was sent further up. */
 export const MANY = 400;
-/** Whether it went just now, and what it comes after, as its PC told, is not here yet. */
-const isAhead = ({ settled }: Sent, what: Message, view: Of, now: number): boolean => placeOf(what, view) === null && !isElsewhere(what, view) && now - settled! < GONE_MS;
+/** Whether it went just now, and what it comes after, as its PC told, is not here yet. That of one that was written before all that is here stands further up. */
+const isAhead = ({ made, settled }: Sent, what: Message, view: Of, now: number): boolean => placeOf(what, view) === null && !isElsewhere(what, view) && sinceOf(view.entries) <= made && now - settled! < GONE_MS;
 /** Whether it was written further up in this conversation than what is here, so that only older entries tell what became of it. */
 export const isAbove = (item: Sent, view: ChatView, now = Date.now()): boolean => item.what.kind === "message" && item.entry === undefined && (item.state === "delivered" || item.state === "unclear" || item.state === "missing")
   && !isUnwritten(item) && view.entries.length < MANY && view.from === "record" && view.before !== null && !isElsewhere(item.what, view) && placeOf(item.what, view) === null && !isAhead(item, item.what, view, now) && sinceOf(view.entries) > item.made - CLOCKS_MS;

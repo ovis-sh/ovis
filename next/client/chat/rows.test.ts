@@ -204,6 +204,8 @@ it("keeps a message in sight until the record has it, and never brings one back 
   // where it was written stands further up: what is there tells more, unless all of it is older. Right after it went that may still be on its way
   const above = sent("1", "Fix it", "zero"), more = { before: "9" };
   expect([left([above], [one], more), isAbove(above, viewOf([one], more), 101)]).toEqual([["1"], false]);
+  // not of one that waited for its PC while more than a page was written
+  expect([left([{ ...above, made: 80 }], [one], more), isAbove({ ...above, made: 80 }, viewOf([one], more), 101)]).toEqual([[], true]);
   expect([left([above], [one], more, 30_000), isAbove(above, viewOf([one], more)), isAbove(above, viewOf([one])), isAbove({ ...above, made: 3_600_000 }, viewOf([one], more))]).toEqual([[], true, false, false]);
   expect(left([{ ...above, state: "unclear" }], [one, said("two", "Fix it")], more)).toEqual(["1"]);
   // the first of all goes by its time
