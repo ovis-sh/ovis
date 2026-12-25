@@ -5370,7 +5370,11 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
   "what comes in while a phone goes back from a pane that ended does not leave that behind its list": { async walk({ page, pc, open }) {
     // a phone takes a moment for it
-    await page.addInitScript(() => { const back = history.back.bind(history); history.back = () => { setTimeout(back, 500); }; });
+    await page.addInitScript(() => {
+      const go = history.go.bind(history), { navigation } = window as unknown as { navigation?: { traverseTo(key: string): unknown } }, to = navigation?.traverseTo.bind(navigation);
+      history.go = (by) => { setTimeout(go, 500, by); };
+      if (navigation) navigation.traverseTo = (key) => { const committed = new Promise<void>((done) => { setTimeout(() => { to!(key); done(); }, 500); }); return { committed, finished: committed }; };
+    });
     pc.gone("question:q1");
     await open("/next/");
     await page.getByRole("link", { name: /환불 화면/ }).first().tap();

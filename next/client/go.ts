@@ -9,11 +9,11 @@ let uncovering = false;
 /** Another page is on its way in place of these screens. */
 let ending = false;
 let changed = (): void => {};
-/** Ends the wait for a step that goes nowhere here. */
-let late: ReturnType<typeof setTimeout> | undefined;
+/** The step that is on its way. */
+let step: object | undefined;
 // whoever draws the screens may come later than the first of these
 addEventListener("popstate", () => {
-  clearTimeout(late);
+  step = undefined;
   if (!leaving) alone = false;
   leaving = uncovering = false;
   changed();
@@ -22,7 +22,7 @@ addEventListener("popstate", () => {
 /** How many things lie over the screen that a phone's back closes first (`useBack`). */
 export const overlays = (): number => (history.state as { over?: number } | null)?.over ?? 0;
 
-/** So long a browser takes at most for a step to another screen, as in the old client. */
+/** So long a step takes at most where the browser does not say what became of it, as in the old client. */
 const STEP_MS = 1_000;
 /**
  * So many of these screens' own places back. The pages that somebody followed in the box of a web page have places in the same
@@ -31,13 +31,21 @@ const STEP_MS = 1_000;
  */
 function back(places: number, other: () => void): void {
   leaving = true;
+  const mine = step = {}, miss = (): void => {
+    if (step !== mine) return;
+    other();
+    dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
+  };
   const { navigation } = window as { navigation?: { currentEntry: { index: number } | null; entries(): { key: string }[]; traverseTo(key: string): Record<"committed" | "finished", Promise<unknown>> } };
   const to = navigation?.currentEntry && navigation.entries()[navigation.currentEntry.index - places];
-  // what calls one off is told by no step
-  if (to) for (const end of Object.values(navigation!.traverseTo(to.key))) end.catch(() => {});
-  else history.go(-places);
-  clearTimeout(late);
-  late = setTimeout(() => { other(); dispatchEvent(new PopStateEvent("popstate", { state: history.state })); }, STEP_MS);
+  if (to) {
+    const { committed, finished } = navigation!.traverseTo(to.key);
+    committed.catch(miss);
+    finished.catch(() => {});
+  } else {
+    history.go(-places);
+    setTimeout(miss, STEP_MS);
+  }
 }
 
 export const isLeaving = (): boolean => leaving || ending;
