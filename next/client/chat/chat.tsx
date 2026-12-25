@@ -35,6 +35,8 @@ const WOKEN_MS = 10_000;
 const NONE: readonly Entry[] = [];
 /** So few of the rows that come at once fill a screen, and so many from the end none is on it any more. */
 const SCREEN = 12, OFF = 40;
+/** Hardly a step of a turn takes less room than this, so a screen has no more of them. */
+const STEP = 40;
 /** The line below the rows that says how the agent stands; and as high as that is, with what parts it from the rows. */
 const SAYS = "flex min-h-8.5 items-center gap-2 text-sm text-dim touch:min-h-11", ROOM = "min-h-11.5 touch:min-h-14";
 /** Stands where something is left out. */
@@ -243,7 +245,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
     if (row !== undefined) keepOpen(row);
     onPress(target);
   };
-  let part = "";
+  let part = "", turnAt = 0;
   // an agent that its own background work wakes again and again is told as working for hours: this counts from what it works on now, as its end will say.
   // Right after it was woken nothing tells yet when that was
   const said = lastTold(entries), isWoken = said?.type === "text" && said.ends && said.at !== null && Date.now() - said.at > WOKEN_MS;
@@ -282,7 +284,8 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
               if (mine || first || i === 0 || before!.kind === "gap" || before!.kind === "foot" || (isOutside(before) && !isOutside(row))) part = nameOf(row);
               if (i < from) return null;
               const behind = stand.length - 1 - i;
-              return <Box key={`${conversation}|${nameOf(row)}`} comes={looksOn && row.kind !== "foot" && behind < SCREEN} rests={rests && behind >= OFF} data-id={row.id} data-within={within} data-out={out} data-part={part} data-over={near === part || undefined} aria-busy={row.id === writing?.id || undefined} data-found={`${conversation}|${row.id}` === marked || undefined} className={`${row.kind === "foot" ? `ends ${inFoot && row === newestRow ? `flow-root ${ROOM}` : ""}` : within ? "ml-2.5 border-l border-line pt-3 pl-3" : i === 0 ? "" : mine && first ? "mt-8" : "mt-3"}`}>
+              if (row.kind === "turn") turnAt = i;
+              return <Box key={`${conversation}|${nameOf(row)}`} comes={row.kind !== "foot" && (within === undefined ? looksOn && behind < SCREEN : isThere.current && i - turnAt <= screen.height / STEP)} rests={rests && behind >= OFF} data-id={row.id} data-within={within} data-out={out} data-part={part} data-over={near === part || undefined} aria-busy={row.id === writing?.id || undefined} data-found={`${conversation}|${row.id}` === marked || undefined} className={`${row.kind === "foot" ? `ends ${inFoot && row === newestRow ? `flow-root ${ROOM}` : ""}` : within ? "ml-2.5 border-l border-line pt-3 pl-3" : i === 0 ? "" : mine && first ? "mt-8" : "mt-3"}`}>
                 {!mine && (first || isOutside(before)) && !isOutside(row) && who}
                 {view?.from === "screen" && row.kind === "entry" && row.entry.type === "text" ? <pre className="overflow-x-auto overscroll-x-contain text-xs/normal"><Drawing text={row.entry.text} /></pre>
                   : <Unfolded.Provider value={row.id === writing?.id}><RowView row={row} live={i === liveAt ? live : null} reader={reader} act={act} within={within !== undefined} onFold={toggle} /></Unfolded.Provider>}

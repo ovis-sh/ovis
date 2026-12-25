@@ -2877,6 +2877,36 @@ export const WAYS: Ways = {
     ok(up < at && tops.every((top) => Math.min(Math.abs(top - at), Math.abs(top - up)) <= 2), `${at}, then ${up}: ${tops.join(" ")}`);
   } },
 
+  "the line of a turn stands still under the finger in every picture, as it opens and as it closes": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    const turn = (i: number, n: number) => [{ type: "user" as const, text: `Order ${i}` }, ...Array.from({ length: n }, (_, n) => n % 2 ? { type: "tool" as const, name: "Bash", summary: `bun test ${n}`, ok: true } : { type: "text" as const, text: `Look ${i}, ${n}.`, update: true as const }), { type: "text" as const, text: `Order ${i} is done.` }];
+    pc.another("pay", talk(...turn(0, 6), ...turn(1, 30), ...turn(2, 6), ...turn(3, 14)));
+    await open();
+    const log = page.getByRole("log"), lines = log.locator("[data-turn] > button"), moves: string[] = [];
+    await see(log.getByText("Order 3 is done."));
+    await until(async () => await lines.count() === 4);
+    for (const i of [1, 3]) {
+      const line = lines.nth(i);
+      await show(line);
+      for (const what of ["opens", "closes"]) {
+        const at = await rest(line);
+        await line.evaluate((line) => {
+          const stood: number[] = [], drawn = new MessageChannel(), next = (): number => requestAnimationFrame(() => drawn.port2.postMessage(0));
+          drawn.port1.onmessage = () => { stood.push(line.getBoundingClientRect().top); next(); };
+          Object.assign(globalThis, { stood });
+          next();
+        });
+        await line.tap();
+        await until(async () => await page.evaluate("stood.length") as number > 40);
+        // what it opens may have to come up for it to be seen, and that in one go
+        const stood = await page.evaluate<number[]>("stood"), to = stood.at(-1)!, between = stood.filter((top) => Math.min(Math.abs(top - at), Math.abs(top - to)) > 2);
+        if (between.length) moves.push(`${i} ${what} at ${at}, then ${to}: ${between.join(" ")}`);
+      }
+    }
+    deepEqual(moves, []);
+  } },
+
   "nothing folds or moves for whoever reads further up, whatever is said meanwhile": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "working", since: Date.now() - 3_600_000 });
