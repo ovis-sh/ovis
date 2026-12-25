@@ -5450,6 +5450,29 @@ export const WAYS: Ways = {
     ok(Math.abs(after - before) <= 2, `${before}, and with the older ones ${after}`);
   } },
 
+  // a browser that goes there smoothly counts from the top, where rows that nobody has seen are as high as the page says
+  "each PageUp in a long chat goes up by a part of a screen, and in no frame back": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 400 }, (_, i) => ({ type: i % 5 ? "text" as const : "user" as const, text: `Line ${i}.` }))));
+    await open();
+    await see(page.getByText("Line 399."));
+    const log = page.getByRole("log"), high = await log.evaluate((box) => box.clientHeight);
+    // how far the row in the middle went from one frame to the next
+    await page.evaluate(`went = []; (function look(row, top) {
+      if (row?.isConnected) went.push(row.getBoundingClientRect().top - top);
+      const box = document.querySelector("[role=log]").getBoundingClientRect(), next = [...document.querySelectorAll("[role=log] .row")].find((one) => one.getBoundingClientRect().bottom > box.top + box.height / 2), at = next.getBoundingClientRect().top;
+      requestAnimationFrame(() => look(next, at));
+    })();`);
+    await log.focus();
+    for (let i = 0; i < 12; i++) {
+      await page.evaluate("went.length = 0");
+      await page.keyboard.press("PageUp");
+      await until(() => page.evaluate<boolean>("went.some((by) => by > 0) && went.length > 12 && went.slice(-12).every((by) => by === 0)"));
+      const went = await page.evaluate<number[]>("went"), far = went.reduce((all, by) => all + by, 0);
+      ok(went.every((by) => by > -4) && far < high, `${i}: ${far} of ${high}: ${went.filter((by) => by !== 0).map(Math.round).join(" ")}`);
+    }
+  } },
+
   "a chat one comes back to is there in the first frame": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     const tab = (pane: string): Locator => page.locator(`.pane nav a[href$="/pane/${pane}"]`);
     pc.gone("question:q1");
