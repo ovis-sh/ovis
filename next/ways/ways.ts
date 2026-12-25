@@ -6931,10 +6931,11 @@ export const WAYS: Ways = {
   "a README with HTML in it reads as a page and not as tags, nothing of it runs or is loaded, and no tag takes the words after it": { async walk({ page, pc, open }) {
     const box = page.locator("article"), away: string[] = [], file = (text: string): unknown => pc.files.set("/home/me/shop/README.md", text);
     page.on("request", (request) => { if (request.url().includes(".example")) away.push(request.url()); });
-    pc.files.set("/home/me/shop/docs/logo.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="60"/>');
+    pc.files.set("/home/me/shop/docs/logo.svg", '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 60"/>');
     file(`<h1 align="center">
-  <img src="docs/logo.svg" width="120" alt="Logo"><br>checkout-api
+  <img src="docs/logo.svg" width="120" alt="Logo"><br>checkout-api <img src="docs/logo.svg" height="20" alt="Small">
 </h1>
+<img src="docs/logo.svg" width="49.5%" alt="Half">
 
 <!-- nobody reads this -->
 <div align="center">
@@ -6974,6 +6975,9 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     doesNotMatch(await box.innerText(), /[<>]|nobody|ran/);
     deepEqual([await box.locator("script, style, iframe, #root, .fixed, [onclick], [href^=javascript]").count(), away], [0, []]);
     doesNotMatch(await page.title(), /ran/);
+    const small = (await box.getByRole("button", { name: "Small" }).locator("img").boundingBox())!;
+    deepEqual([small.width, small.height], [80, 20]);
+    ok((await box.getByRole("button", { name: "Half" }).boundingBox())!.width > 100);
 
     // a tag that would take what follows it for its own, or all of the page
     file("A page has a <title> of its own.\n\n<b>Bold</b> it is.\n");
