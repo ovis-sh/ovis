@@ -30,10 +30,11 @@ export interface ChatView {
   task?: Task | undefined;
 }
 
-/** A part further up, where somebody went to what they had found. What is between it and the rest is not here. */
+/** A part further up, where somebody reads: they went to what they had found, or the newest page was told anew meanwhile. What is between it and the rest is not here. */
 export interface Apart {
   entries: readonly Entry[];
-  before: string | null;
+  /** undefined where it was here before that page: what came before it is known once the two have met. */
+  before: string | null | undefined;
   /** Where its last page ends, and where the pages after that do, the next one last. */
   end: string;
   newer: readonly string[];
@@ -66,6 +67,8 @@ export class ChatReader {
   #placed: Words | undefined;
   #unsure = false;
   #parts = 0;
+  /** Whether somebody reads further up in it, which stays there then. */
+  reads = (): boolean => false;
   /** By its id, the name under which an entry was seen while it was written: on the screen it stays the same one. */
   readonly names = new Map<string, string>();
 
@@ -142,8 +145,8 @@ export class ChatReader {
       if (!chat.fresh && chat.program !== now?.program) chat = { ...await this.#ask({}), fresh: true };
       this.#told = which;
       // what stood apart may have been left meanwhile
-      const here = this.#view;
-      this.#show(chat.fresh || !here ? this.#anew(chat)
+      const here = this.#view, stays = here && here.conversation !== null && here.conversation === chat.conversation && this.reads();
+      this.#show(chat.fresh || !here ? met({ ...this.#anew(chat), apart: stays ? { entries: here.entries, before: undefined, end: "", newer: [] } : undefined })
         : { ...here, entries: joined(here.entries, chat.entries), after: chat.after, runs: { ...here.runs, ...chat.runs }, program: chat.program, waits: chat.waits, later: chat.later, task: chat.task });
       void this.#keep();
     });
@@ -151,6 +154,8 @@ export class ChatReader {
 
   /** Reads the page before the oldest entry. */
   older(): Promise<void> {
+    const apart = this.#view?.apart;
+    if (apart && apart.before === undefined) return this.fill();
     return this.#page(({ apart, before }) => apart ? apart.before : before, ({ apart, ...now }, page) =>
       apart ? { ...now, apart: { ...apart, entries: without(page.entries, apart.entries), before: page.before } } : { ...now, entries: without(page.entries, now.entries), before: page.before });
   }
@@ -173,7 +178,7 @@ export class ChatReader {
   leave(): void { if (this.#view?.apart) this.#show({ ...this.#view, apart: undefined }); }
 
   /** Puts the page that ends there into the view. */
-  #page(endOf: (now: ChatView) => string | null, into: (now: ChatView, page: Chat) => ChatView): Promise<void> {
+  #page(endOf: (now: ChatView) => string | null | undefined, into: (now: ChatView, page: Chat) => ChatView): Promise<void> {
     return this.#turn(async () => {
       const now = this.#view, before = now && endOf(now);
       if (!now?.conversation || before == null) return;
@@ -260,14 +265,16 @@ const without = (page: readonly Entry[], now: readonly Entry[]): Entry[] => { co
 
 /**
  * Once nothing is left out between them, the part that stood apart and the rest are one: the first entry of one is in the
- * other too. A note may have the id of an earlier one that said the same.
+ * other too, and from there on it is as the rest tells it. A note may have the id of an earlier one that said the same.
  */
 export function met({ apart, ...view }: ChatView): ChatView {
   if (!apart) return view;
-  const begins = (part: readonly Entry[], other: readonly Entry[]): boolean => { const first = part.find(({ type }) => type !== "note"); return first !== undefined && other.some(({ id }) => id === first.id); };
+  const begins = (part: readonly Entry[], other: readonly Entry[]): number => { const first = part.find(({ type }) => type !== "note"); return other.findIndex(({ id }) => id === first?.id); };
   // cut short on the device, the rest does not tell what came before
-  const whole = view.before === null && view.after !== null;
-  return whole || apart.end === view.before || begins(view.entries, apart.entries) || begins(apart.entries, view.entries) ? { ...view, entries: without(apart.entries, view.entries), before: apart.before } : { ...view, apart };
+  if ((view.before === null && view.after !== null) || begins(apart.entries, view.entries) >= 0) return view;
+  const at = begins(view.entries, apart.entries);
+  if (at < 0 && apart.end !== view.before) return { ...view, apart };
+  return { ...view, entries: without(at < 0 ? apart.entries : apart.entries.slice(0, at), view.entries), before: apart.before === undefined ? view.before : apart.before };
 }
 
 /** `now` and what came since: an entry with a known id takes the place of that one. */

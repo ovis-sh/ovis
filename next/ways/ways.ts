@@ -4799,24 +4799,39 @@ export const WAYS: Ways = {
     ok(await inView(page.getByText("Line 119.")));
   } },
 
-  "where a chat was left holds where its PC tells the newest page anew, and that begins further down than what the device kept": { async walk({ page, pc, open }) {
+  "where a chat was left holds where its PC tells the newest page anew, however much further down than what the device kept that begins": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.page = 45;
-    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(20)}` }))));
+    const said = (what: string) => ({ type: "text" as const, text: `${what}. ${"More words of it. ".repeat(20)}` }), line = page.getByText("Line 90.");
+    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => said(`Line ${i}`))));
     await open();
-    await page.getByText("Line 76.").waitFor({ state: "attached" });
-    await page.getByText("Line 76.").evaluate((line) => line.scrollIntoView());
-    await page.getByText("Line 35.").waitFor({ state: "attached" });
-    pc.say("pay", { type: "text", id: "more", at: Date.now(), text: "One more." });
-    // the last fifty of them, without a word of what came before those
-    await until(() => page.evaluate<boolean>(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => { const got = target.result.transaction("kept").objectStore("kept").get("chat:|pay"); got.onsuccess = () => { target.result.close(); done(got.result?.view.entries.at(-1).id === "more"); }; }; })`));
-    const line = page.getByText("Line 90.");
-    await line.evaluate((line) => line.scrollIntoView());
-    const at = await rest(line);
-    await page.reload();
-    await line.waitFor({ state: "attached" });
-    await until(async () => await page.getByText("Line 35.").count() === 1);
-    ok(Math.abs(await rest(line) - at) <= 2);
+    for (const [round, since] of [0, 60].entries()) {
+      await page.getByText("Line 76.").waitFor({ state: "attached" });
+      await page.getByText("Line 76.").evaluate((line) => line.scrollIntoView());
+      await page.getByText("Line 35.").waitFor({ state: "attached" });
+      pc.say("pay", { type: "text", id: `more${round}`, at: Date.now(), text: "One more." });
+      // the last fifty of them, without a word of what came before those
+      await until(() => page.evaluate<boolean>(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => { const got = target.result.transaction("kept").objectStore("kept").get("chat:|pay"); got.onsuccess = () => { target.result.close(); done(got.result?.view.entries.at(-1).id === "more${round}"); }; }; })`));
+      await line.evaluate((line) => line.scrollIntoView());
+      const at = await rest(line);
+      await page.goto("about:blank");
+      pc.say("pay", ...Array.from({ length: since }, (_, i) => ({ ...said(`Since ${i}`), id: `since${i}`, at: Date.now() })));
+      pc.delayMs = 300;
+      await open();
+      await line.waitFor({ state: "attached" });
+      // each frame until all of it is there
+      const moved = await line.evaluate(async (line, [at, last]) => {
+        let most = 0;
+        for (let times = 0; times < 600 && !document.querySelector(".chat")!.textContent!.includes(last); times += 1) {
+          await new Promise(requestAnimationFrame);
+          most = Math.max(most, line.isConnected ? Math.abs(line.getBoundingClientRect().top - at) : Infinity);
+        }
+        return most;
+      }, [at, "Line 50."] as const);
+      ok(moved <= 2, `${moved} away from ${at}`);
+      equal(await page.getByText("Since").count(), since);
+      pc.delayMs = 0;
+    }
   } },
 
   "a place further up is found also where the PC is slow, and the window becomes another one meanwhile": { async walk({ page, pc, open }) {
