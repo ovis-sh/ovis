@@ -260,14 +260,22 @@ async function start(): Promise<void> {
     arrive();
     go(`${HOME}${pc && pc !== "local" ? `/pc/${encodeURIComponent(pc)}` : ""}/pane/${encodeURIComponent(pane)}`);
   });
-  const [before, outbox, drafts, read] = await Promise.all([soon(keptUnder<PcKept>("pc:"), STORE_MS, "store").then((all) => all ?? new Map<string, PcKept>()), Outbox.open(), Drafts.open(), ReadMarks.open(), learned, Promise.race([themed, wait(500)])]);
+  const draftsReady = Drafts.open();
+  const [before, outbox, drafts, read] = await Promise.all([
+    soon(keptUnder<PcKept>("pc:"), STORE_MS, "store").then((all) => all ?? new Map<string, PcKept>()),
+    Outbox.open(async (sent) => {
+      const [{ recover }, ready] = await Promise.all([import("./earlier.ts"), draftsReady]);
+      const got = await recover(sent);
+      if (got) ready.addGone(got);
+      return got !== false;
+    }),
+    draftsReady,
+    ReadMarks.open(),
+    learned,
+    Promise.race([themed, wait(500)]),
+  ]);
   const all = new Pcs(before, settings.usage), begun = screenAt(location.href);
   drafts.follow(all.views());
-  outbox.onGone = async (sent) => {
-    const { recover } = await import("./earlier.ts"), saved = await recover(sent);
-    if (saved) drafts.addGone();
-    return saved;
-  };
 
   let live = "", knownPcs: string | null = null, found = false, leaving = false, onIcon: number | undefined, taken: object | undefined;
   all.subscribe(() => {

@@ -53,20 +53,21 @@ export const settle = async (
 };
 const sameText = ({ machine_id, pane_id, kind, text, message_id, agent_only }: Record<string, unknown>): string => JSON.stringify([machine_id, pane_id, kind, text, message_id, agent_only === true]);
 
-/** Keeps an expired message for a PC no longer in the list where unsent texts are recovered. */
-export async function recover(sent: Sent, title?: string): Promise<boolean> {
-  if (sent.what.kind !== "message") return true;
+/** Keeps an expired message for a PC no longer in the list where unsent texts are recovered. Answers notice flags, "" when empty, or false if storage failed. */
+export async function recover(sent: Sent, title?: string): Promise<string | false> {
+  if (sent.what.kind !== "message") return "";
   const text = await inWords({ text: sent.what.text, files: sent.what.files.map(({ file }) => file) });
-  if (!text.trim()) return true;
-  const act = (): boolean => {
+  if (!text.trim()) return "";
+  const flags = (sent.unsure ? "u" : "s") + (sent.what.files.some(({ name }) => !PASTED.test(name)) ? "f" : "");
+  const act = (): string | false => {
     const pc = oldName(sent.address), one: Text = { kind: "pending", text, message_id: sent.request };
     const there = new Set(Object.keys(localStorage).filter((key) => key.startsWith("ovis:unsent:")).map((key) => sameText(json(recall(key) ?? ""))));
-    if (there.has(sameText({ machine_id: pc, pane_id: sent.pane, ...one }))) return true;
+    if (there.has(sameText({ machine_id: pc, pane_id: sent.pane, ...one }))) return flags;
     const key = `ovis:unsent:${uuid()}`, kept = JSON.stringify({ machine_id: pc, pane_id: sent.pane, pane_title: title, at: Date.now(), ...one });
     remember(key, kept);
     if (recall(key) !== kept) return false;
     window.dispatchEvent(new StorageEvent("storage"));
-    return true;
+    return flags;
   };
   return "locks" in navigator ? navigator.locks.request("ovis-earlier", act) : act();
 }

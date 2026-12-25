@@ -90,8 +90,9 @@ export class Outbox {
   /** Called once an expired message's PC is gone from the list, to keep its words for recovery. */
   onGone?: (sent: Sent) => Promise<boolean>;
 
-  static async open(): Promise<Outbox> {
+  static async open(onGone?: (sent: Sent) => Promise<boolean>): Promise<Outbox> {
     const outbox = new Outbox();
+    outbox.onGone = onGone;
     onKept((key) => { if (key.startsWith("sent:")) void outbox.#read(); });
     await soon(outbox.#read(), STORE_MS, "store");
     return outbox;

@@ -12,7 +12,7 @@ const NOTHING: readonly File[] = [], NONE: Draft = { text: "", files: NOTHING };
 /** Whether nothing was written, chosen or taken out between the two. */
 export const isSame = (one: Partial<Draft>, other: Partial<Draft>): boolean => one.text === other.text && one.to === other.to && one.files!.length === other.files!.length && one.files!.every((file, i) => file === other.files![i]);
 
-const MESSAGE = "ovis:composer-draft:", LINE = "|line";
+const MESSAGE = "ovis:composer-draft:", LINE = "|line", GONE = "ovis:next-gone-pc";
 /** Where the old client has the words of a pane: what is begun in one of the two goes on in the other. `|line` behind a pane is what waits for its terminal. */
 const placeOf = (pane: string): string => pane.endsWith(LINE) ? `ovis:terminal-line:${oldPane(pane.slice(0, -LINE.length))}` : MESSAGE + oldPane(pane);
 const addressOf = (pane: string): string => pane.slice(0, pane.indexOf("|"));
@@ -50,7 +50,7 @@ export class Drafts {
   /** What each PC runs now, by address; `sure` once it said so itself. */
   #runs = new Map<string, { pc: PcView; run: string; sure: boolean }>();
   #left = new Set<string>();
-  #gone = false;
+  #gone = "";
   #changed = new Set<() => void>();
   /** Counts what did not come from the box itself: then the box takes the draft over. */
   #given = 0;
@@ -62,6 +62,7 @@ export class Drafts {
 
   private constructor(own: Map<string, Own>) {
     this.#own = own;
+    this.#gone = recall(GONE) ?? "";
     onKept((key) => {
       if (!key.startsWith("draft:")) return;
       const id = key.slice("draft:".length), turn = this.#next(id);
@@ -69,6 +70,7 @@ export class Drafts {
     });
     // the words, and those that the old client has under way, from another tab of either client, or since this page was put aside
     window.addEventListener("storage", ({ key, newValue }) => {
+      if (key === null || key === GONE) { const now = recall(GONE) ?? ""; if (now !== this.#gone) { this.#gone = now; this.#tell(); } }
       if (key === null || /^ovis:(?:composer|terminal-line|pane-lifetime|pending|queue)/.test(key)) this.#again();
       // words left their panes there; a copy did not
       if (!key?.startsWith("ovis:unsent:") || !newValue) return;
@@ -146,9 +148,15 @@ export class Drafts {
     }).catch((error: unknown) => { console.warn(error); setTimeout(() => { this.#settle(address, old, title, true); }, 10_000); });
   }
   /** Whether words left the panes at `address` as its runtime restarted, or a message for a gone PC was kept for recovery. */
-  left(address: string): "restarted" | "gone" | false { return this.#left.has(address) ? "restarted" : this.#gone ? "gone" : false; }
-  addGone(): void { if (!this.#gone) { this.#gone = true; this.#tell(); } }
-  readLeft(address: string): void { if (!this.#left.delete(address)) this.#gone = false; this.#tell(); }
+  left(address: string): string | false { return this.#left.has(address) ? "restarted" : this.#gone || false; }
+  addGone(flags: string): void {
+    const next = [..."suf"].filter((flag) => this.#gone.includes(flag) || flags.includes(flag)).join("");
+    if (next === this.#gone) return;
+    this.#gone = next;
+    remember(GONE, next);
+    this.#tell();
+  }
+  readLeft(address: string): void { if (!this.#left.delete(address)) { this.#gone = ""; remember(GONE, null); } this.#tell(); }
 
   /** Whether a file is on its way into this box, which does not hold it yet, as coming.ts knows. */
   comes = (_pane: string): boolean => false;

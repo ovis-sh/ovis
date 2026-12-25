@@ -424,6 +424,47 @@ export const WAYS: Ways = {
     deepEqual(kept.map(({ machine_id, pane_id, text }) => ({ machine_id, pane_id, text })), [{ machine_id: "mini", pane_id: "flag", text: "Save this note" }]);
   } },
 
+  "the notice for a PC that left the list survives a reload until dismissed, and tells unsure messages and file names apart": { async walk({ page, pc, pcs, open }) {
+    await page.clock.install();
+    const mini = pcs.get("mini")!;
+    const miniFetch = mini.fetch.bind(mini);
+    let failReceipt = true;
+    mini.fetch = async (request, path, query, behind) => {
+      const answer = await miniFetch(request, path, query, behind);
+      if (failReceipt && path.endsWith("/message")) return new Response("", { status: 504 });
+      return answer;
+    };
+    await open("/next/pc/mini/pane/flag");
+    await see(box(page));
+    await page.locator("input[type=file]").setInputFiles({ name: "notes.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(16) });
+    await write(page, "Check this");
+    await until(() => mini.typed.length === 1);
+    await see(page.locator(".mine", { hasText: "Check this" }).getByText("It may have arrived already."));
+    // remove mini from the list while offline, go to the list screen, and expire the message there before reloading
+    mini.off = true;
+    mini.cut();
+    failReceipt = false;
+    await page.getByRole("link", { name: /^Back/ }).tap();
+    await see(page.locator(".agents"));
+    const own = pc.entities.get("pc") as Pc;
+    pc.put({ ...own, others: (own.others ?? []).filter(({ id }) => id !== "mini") });
+    await page.clock.fastForward("11:00");
+    await until(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith("ovis:unsent:"))));
+    // close/reload after expiring on the list screen, then open a pane: the notice must still be shown
+    await open("/next/pane/pay");
+    const notice = page.getByRole("status").filter({ hasText: "Recover unsent text" });
+    await see(notice);
+    ok((await notice.textContent())!.includes("may already have arrived"), `expected unsure notice, got: ${await notice.textContent()}`);
+    ok(!(await notice.textContent())!.includes("was not sent"), `must not say 'was not sent', got: ${await notice.textContent()}`);
+    ok((await notice.textContent())!.includes("only by name"), `expected file-name note, got: ${await notice.textContent()}`);
+    // dismissing clears the persisted notice across reloads
+    await notice.getByRole("button", { name: "Dismiss", exact: true }).tap();
+    await gone(notice);
+    await page.reload();
+    await see(card(page));
+    equal(await notice.count(), 0);
+  } },
+
   "a message older than 10 minutes to a directly reached PC goes out while the page's own PC is off": { async walk({ page, pc, pcs, open }) {
     await page.clock.install();
     const mini = pcs.get("mini")!;
