@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -13,21 +14,25 @@ import (
 
 // relayAt finds the relay that a setting names: "https://relay.example.com" (also with a port, "?stun=3478" and, for a
 // certificate it signed itself, "&cert=sha256-raw:…"), or "free" for the nearest that Tailcat offers. Of "free" it also
-// says which one it took ("free:5"), so that the PC stays where its phones look for it.
+// says which one it took ("free:5"), so that the PC stays where its phones look for it. Where that one is not offered any
+// more it takes another.
 func relayAt(ctx context.Context, name string) (*tailcfg.DERPRegion, string, error) {
 	if free, ok := strings.CutPrefix(name, "free"); ok {
-		info := tailcat.ConnInfo{RegionID: -1}
-		if at, ok := strings.CutPrefix(free, ":"); ok {
-			n, err := strconv.Atoi(at)
-			if err != nil || n < 1 {
-				return nil, "", fmt.Errorf("no such relay: %q", name)
-			}
-			info.RegionID = tailcfg.DERPRegionID(n)
-		}
-		if err := info.Expand(ctx, tailcat.ExpandForServer); err != nil {
+		all, err := tailcat.FetchDERPMap(ctx)
+		if err != nil {
 			return nil, "", err
 		}
-		region := info.Region[0]
+		n, _ := strconv.Atoi(strings.TrimPrefix(free, ":"))
+		region := all.Regions[tailcfg.DERPRegionID(n)]
+		if region == nil {
+			nearest, err := tailcat.PickBestRegion(ctx, all)
+			if err != nil {
+				return nil, "", err
+			}
+			if region = all.Regions[nearest]; region == nil {
+				return nil, "", errors.New("none of the free relays answers")
+			}
+		}
 		return region, fmt.Sprintf("free:%d", region.RegionID), nil
 	}
 	u, err := url.Parse(name)

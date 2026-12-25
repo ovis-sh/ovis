@@ -30,9 +30,10 @@ type PC struct {
 	line *derphttp.Client
 }
 
-// Listen puts a PC on a relay. Its address stays the same as long as secret, shared and relay do. Allow is asked about
-// every key that wants in; whom it refuses gets no answer at all. It may be asked again and again.
-func Listen(ctx context.Context, secret, shared Secret, relay string, allow func(Key) bool, logf func(string, ...any)) (*PC, error) {
+// Listen puts a PC on a relay. Its address stays the same as long as secret, shared and relay do, that of a free relay
+// also only until its operator changes something there. Allow is asked about every key that wants in; whom it refuses
+// gets no answer at all. It may be asked again and again.
+func Listen(ctx context.Context, secret, shared Secret, relay string, allow func(Key) bool) (*PC, error) {
 	region, relay, err := relayAt(ctx, relay)
 	if err != nil {
 		return nil, err
@@ -40,7 +41,7 @@ func Listen(ctx context.Context, secret, shared Secret, relay string, allow func
 	p := &PC{Relay: relay, region: region, asker: key.NewNode(), heard: make(chan struct{}, 1)}
 	asker := p.asker.Public()
 	p.server = &tailcat.Server{
-		Key: secret.private(), PresharedKey: tailcat.PresharedKey(shared), Region: region, Logf: logf,
+		Key: secret.private(), PresharedKey: tailcat.PresharedKey(shared), Region: region, Logf: logger.Discard,
 		AllowClient: func(k key.NodePublic) bool {
 			if k == asker {
 				select {
@@ -133,8 +134,16 @@ func (p *PC) hangUp(line *derphttp.Client) {
 	line.Close()
 }
 
-// Renew looks at the line to the relay and makes a new one if it is dead. Phones that are connected directly stay.
-func (p *PC) Renew() { inside(p.server).MagicSock.Get().Rebind() }
+// Brought counts the bytes that phones have sent over the relay.
+func (p *PC) Brought() int64 { return received(p.server, true) }
+
+// Renew looks at the line to the relay and makes a new one if it is dead. Phones that are connected directly stay. It
+// also finds out anew where this PC is, for those that look for a direct way.
+func (p *PC) Renew() {
+	sock := inside(p.server).MagicSock.Get()
+	sock.Rebind()
+	sock.ReSTUN("renew")
+}
 
 // Close says goodbye to whoever is connected, so that phones look for the PC again at once.
 func (p *PC) Close() {

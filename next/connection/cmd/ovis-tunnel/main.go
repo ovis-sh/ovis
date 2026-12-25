@@ -3,8 +3,11 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"log"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"ovis.sh/connection/pc"
 )
@@ -15,7 +18,13 @@ func main() {
 		os.Exit(2)
 	}
 	log.SetFlags(0)
-	if err := pc.Run(os.Stdin, os.Stdout); err != nil {
+	// a signal, which often goes to Ovis and this program alike, is as the end of what Ovis says: the phones hear of it
+	in, hears := io.Pipe()
+	go func() { io.Copy(hears, os.Stdin); hears.Close() }()
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	go func() { <-signals; hears.Close() }()
+	if err := pc.Run(in, os.Stdout); err != nil {
 		log.Fatal(err)
 	}
 }

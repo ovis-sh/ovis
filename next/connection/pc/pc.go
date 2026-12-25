@@ -54,7 +54,7 @@ type program struct {
 
 	mu    sync.Mutex
 	keys  map[tunnel.Key]bool
-	open  map[tunnel.Key][]net.Conn
+	open  map[tunnel.Key][]*conn
 	lines []Line
 	pcs   []*tunnel.PC
 }
@@ -70,7 +70,7 @@ func Run(in io.Reader, out io.Writer) error {
 	if err := json.Unmarshal(hears.Bytes(), &first); err != nil {
 		return err
 	}
-	p := &program{open: map[tunnel.Key][]net.Conn{}, say: func(l []Line) {
+	p := &program{open: map[tunnel.Key][]*conn{}, say: func(l []Line) {
 		json.NewEncoder(out).Encode(map[string]any{"lines": l})
 	}}
 	var err, err2 error
@@ -85,6 +85,10 @@ func Run(in io.Reader, out io.Writer) error {
 	web := &http.Server{
 		Handler:           p.toOvis(first.To, first.Pass),
 		ReadHeaderTimeout: 20 * time.Second,
+		// A phone that changes its network leaves its connections behind without a word. The phone itself closes one that
+		// it does not use after four minutes.
+		IdleTimeout: 5 * time.Minute,
+		ConnState:   func(c net.Conn, now http.ConnState) { p.rests(c.(*conn), now == http.StateIdle) },
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
 			return context.WithValue(ctx, whose{}, c.(*conn).key)
 		},
@@ -93,6 +97,8 @@ func Run(in io.Reader, out io.Writer) error {
 	p.lines, p.pcs = make([]Line, len(first.Relays)), make([]*tunnel.PC, len(first.Relays))
 	for i, relay := range first.Relays {
 		p.lines[i].Relay = relay
+	}
+	for i := range p.lines {
 		go p.hold(ctx, i, web)
 	}
 	for hears.Scan() {
@@ -153,7 +159,7 @@ func (p *program) hold(ctx context.Context, i int, web *http.Server) {
 	var pc *tunnel.PC
 	for wait := time.Second; ; wait = min(2*wait, time.Minute) {
 		var err error
-		if pc, err = tunnel.Listen(ctx, p.secret, p.shared, p.lines[i].Relay, p.may, func(string, ...any) {}); err == nil {
+		if pc, err = tunnel.Listen(ctx, p.secret, p.shared, p.lines[i].Relay, p.may); err == nil {
 			break
 		}
 		log.Printf("relay %s: %v", p.lines[i].Relay, err)
@@ -166,8 +172,13 @@ func (p *program) hold(ctx context.Context, i int, web *http.Server) {
 	p.mu.Unlock()
 	go web.Serve(&listener{pc, p})
 
+	brought, sooner := pc.Brought(), time.Second
 	for missed, first := 0, true; ; first = false {
 		relay, itself := pc.Asks(ctx)
+		// behind a big photo on a slow line the question comes late or not at all, and the line is well
+		if n := pc.Brought(); n != brought {
+			brought, itself = n, true
+		}
 		if ctx.Err() != nil {
 			return
 		}
@@ -179,9 +190,13 @@ func (p *program) hold(ctx context.Context, i int, web *http.Server) {
 		p.mu.Unlock()
 		wait := askEvery
 		if itself {
-			missed = 0
-		} else if wait = min(wait, 2*time.Second); relay {
-			missed++
+			missed, sooner = 0, time.Second
+		} else {
+			sooner = min(2*sooner, askEvery)
+			wait = min(wait, sooner)
+			if relay {
+				missed++
+			}
 		}
 		if missed == 2 {
 			log.Printf("relay %s: brings nothing any more, connected anew", pc.Relay)
@@ -248,6 +263,7 @@ type conn struct {
 	net.Conn
 	key  tunnel.Key
 	p    *program
+	idle bool // no request is on its way; under p.mu
 	once sync.Once
 }
 
@@ -270,18 +286,33 @@ func (l *listener) Addr() net.Addr { return &net.UnixAddr{Name: "tunnel"} }
 func (p *program) enter(c *conn) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if !p.keys[c.key] || len(p.open[c.key]) >= maxFromOne {
+	open := p.open[c.key]
+	if !p.keys[c.key] {
 		return false
 	}
-	p.open[c.key] = append(p.open[c.key], c)
+	if len(open) >= maxFromOne {
+		oldest := slices.IndexFunc(open, func(o *conn) bool { return o.idle })
+		if oldest < 0 {
+			return false
+		}
+		go open[oldest].Close()
+		open = slices.Delete(open, oldest, oldest+1)
+	}
+	p.open[c.key] = append(open, c)
 	return true
+}
+
+func (p *program) rests(c *conn, idle bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	c.idle = idle
 }
 
 func (c *conn) Close() error {
 	c.once.Do(func() {
 		c.p.mu.Lock()
 		defer c.p.mu.Unlock()
-		left := slices.DeleteFunc(c.p.open[c.key], func(o net.Conn) bool { return o == c })
+		left := slices.DeleteFunc(c.p.open[c.key], func(o *conn) bool { return o == c })
 		if c.p.open[c.key] = left; len(left) == 0 {
 			delete(c.p.open, c.key)
 		}
@@ -296,6 +327,7 @@ func (p *program) toOvis(to, pass string) http.Handler {
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(&url.URL{Scheme: "http", Host: to})
+			r.Out.URL.RawQuery = r.In.URL.RawQuery // as it was sent, and not as Go would write it
 			r.Out.Header.Set(passHeader, pass)
 			r.Out.Header.Set(keyHeader, r.In.Context().Value(whose{}).(tunnel.Key).String())
 		},

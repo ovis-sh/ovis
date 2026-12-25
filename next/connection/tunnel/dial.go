@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/tailscale/tailcat"
-	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/net/tsaddr"
 	"tailscale.com/types/logger"
 )
@@ -23,7 +22,7 @@ func Dial(address string, mine Secret) (*Way, error) {
 	return &Way{&tailcat.Client{Server: tailcat.Addr(address), Key: mine.private(), Logf: logger.Discard}}, nil
 }
 
-// Reach returns when the PC has answered through the relay.
+// Reach returns when the PC has answered through the relay, which is asked about once: later it says nothing new.
 func (w *Way) Reach(ctx context.Context) error {
 	_, err := w.client.Ping(ctx)
 	return err
@@ -33,15 +32,7 @@ func (w *Way) Open(ctx context.Context) (net.Conn, error) { return w.client.Dial
 
 // Heard counts the bytes that have come from the PC, also the small ones that only say "got it". It grows as long as the
 // PC is there and something is on its way in either direction. Only after Reach.
-func (w *Way) Heard() (n int64) {
-	var all ipnstate.StatusBuilder
-	all.WantPeers = true
-	inside(w.client).Engine.Get().UpdateStatus(&all)
-	for _, peer := range all.Status().Peer {
-		n += peer.RxBytes
-	}
-	return n
-}
+func (w *Way) Heard() int64 { return received(w.client, false) }
 
 // Path says how the packets go ("relay", "lan", "tailscale", "internet") and how long there and back takes. Asking also
 // makes both ends look for a direct way.

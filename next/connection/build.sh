@@ -2,7 +2,7 @@
 # Builds the PC's program as a release has it: small and static, for GOOS and GOARCH, here or for another system.
 # Usage: build.sh OUT
 set -e
-out=$(realpath -m "$1")
+case $1 in /*) out=$1 ;; *) out=$PWD/$1 ;; esac
 cd "$(dirname "$0")"
 go mod download github.com/tailscale/tailcat
 tags=$(cat "$(go list -m -f '{{.Dir}}' github.com/tailscale/tailcat)/build-tags.txt")

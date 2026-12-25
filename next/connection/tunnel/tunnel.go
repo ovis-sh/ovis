@@ -8,6 +8,7 @@ import (
 	"reflect"
 
 	"go4.org/mem"
+	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tsd"
 	"tailscale.com/types/key"
 )
@@ -45,4 +46,17 @@ func parse(s string) (out [32]byte, err error) {
 func inside(end any) *tsd.System {
 	sys := reflect.ValueOf(end).Elem().FieldByName("lb").Elem().FieldByName("sys")
 	return (*tsd.System)(sys.Addr().UnsafePointer())
+}
+
+// received counts the bytes that came from the other ends, or only from those that are reached over the relay now.
+func received(end any, relayed bool) (n int64) {
+	var all ipnstate.StatusBuilder
+	all.WantPeers = true
+	inside(end).Engine.Get().UpdateStatus(&all)
+	for _, peer := range all.Status().Peer {
+		if !relayed || peer.CurAddr == "" {
+			n += peer.RxBytes
+		}
+	}
+	return n
 }
