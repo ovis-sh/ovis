@@ -44,8 +44,10 @@ it("goes back, says what a question was answered with, and takes another answer 
   // own words go only as what they were said to be
   expect(press(many, { ...option("1"), over: "the invoices" })).toMatchObject({ key: "up" });
   expect(press(many, option("1"))).toBeNull();
-  const writing = recorded("2.2.2-question-writing.ansi").replace("Type your own answer", "the invoices");
-  expect(press(writing, { ...own("by hand"), over: "the invoices" })).toMatchObject({ key: "ctrl+u" });
+  // the same question while they are open to be written, or its id would be another one
+  const writing = recorded("2.2.2-question-back-writing.ansi");
+  expect(question(writing)!.options).toEqual(question(first)!.options);
+  expect(press(writing, { ...own("by hand"), over: words })).toMatchObject({ key: "ctrl+u" });
   expect(press(writing, own("by hand"))).toBeNull();
 });
 

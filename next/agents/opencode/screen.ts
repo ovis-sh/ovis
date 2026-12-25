@@ -75,8 +75,8 @@ function form(box: readonly Cell[][], parts: string[][]): Dialog | null {
   if (!answers || head.length === 0) return null;
   const many = /^\[[ ✓]\] /.test(answers[0]!.label), rows = answers.map(({ label, more }) => [many ? label.slice(4) : label, ...more]);
   const texts = rows.map((lines) => unwrapped(lines, columns - (many ? 13 : 9)));
-  // what it was answered with has a sign: before it where there may be several, else at the end of its first line
-  const taken = answers.map(({ label }) => many ? label.startsWith("[✓]") : several && !writing && label.endsWith("✓"));
+  // what it was answered with has a sign: before it where there may be several, else at the end of its first line. Words that are being written may end so too
+  const taken = answers.map(({ label }, at) => many ? label.startsWith("[✓]") : several && label.endsWith("✓") && !(writing && at === answers.length - 1));
   const bare = (text: string, at: number): string => !many && taken[at] ? text.replace(/ ?✓(?= |$)/, "") : text;
   const labels = texts.map(([label], at) => bare(label!, at)), details = texts.map(([, ...detail]) => joined(detail) || null);
   // the last line is for own words. Those of before have nothing under them, which the answers do
