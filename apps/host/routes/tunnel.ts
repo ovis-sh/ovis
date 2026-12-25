@@ -7,8 +7,8 @@ import { installedBinaryVouched } from "../platform/native-binary.ts";
 import type { SocketData } from "../core/index.ts";
 import { RELAY_ORIGIN } from "../relay/clock.ts";
 import { relayHeaders } from "../relay/session-policy.ts";
-import type { ServerContext } from "../routes/dispatch.ts";
-import type { DeviceStore } from "./access/devices.ts";
+import type { ServerContext } from "./dispatch.ts";
+import type { DeviceStore } from "../services/access/devices.ts";
 
 const PASS = "x-ovis-tunnel", KEY = "x-ovis-tunnel-key";
 
