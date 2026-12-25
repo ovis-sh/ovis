@@ -40,6 +40,11 @@ export const overlays = (): number => (history.state as { over?: number } | null
 /** So long a step takes at most where the browser does not say what became of it, as in the old client. */
 const STEP_MS = 1_000;
 /**
+ * Where the browser does say it, a step may take longer than that: a phone that wakes, a heavy page. Who gives up sooner goes on
+ * to the next screen, and the step still arrives and leads away from it. `SAID_MS` after the step is done, no popstate comes any more.
+ */
+const TOLD_STEP_MS = 10_000, SAID_MS = 100;
+/**
  * So many of these screens' own places back. The pages that somebody followed in the box of a web page have places in the same
  * history: where the browser can, it passes them by, and else the first step goes back in that box and nobody here hears of it.
  * Then `other` leads there, and all go on as after a step.
@@ -55,15 +60,15 @@ function back(places: number, other: () => void): void {
     if (mayArrive) late = { screen: screenAt(location.href), over: overlays() };
     dispatchEvent(missed = new PopStateEvent("popstate", { state: history.state }));
   };
-  timer = setTimeout(miss, STEP_MS);
   const { navigation } = window as { navigation?: { currentEntry: { index: number } | null; entries(): { key: string }[]; traverseTo(key: string): Record<"committed" | "finished", Promise<unknown>> } };
   const to = navigation?.currentEntry && navigation.entries()[navigation.currentEntry.index - places];
+  timer = setTimeout(miss, to ? TOLD_STEP_MS : STEP_MS);
   if (to) {
     try {
       const { committed, finished } = navigation!.traverseTo(to.key);
       committed.catch(() => miss(false));
       // Safari 27.3 can resolve committed and finished without moving or sending popstate
-      finished.then(() => { setTimeout(miss, 0); }, () => miss(false));
+      finished.then(() => { setTimeout(miss, SAID_MS); }, () => miss(false));
     } catch { miss(false); }
   } else {
     history.go(-places);

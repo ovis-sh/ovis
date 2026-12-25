@@ -30,7 +30,7 @@ it("settles when traverseTo finishes without popstate and ignores a late popstat
     },
     go(delta: number) { at = Math.max(0, Math.min(entries.length - 1, at + delta)); },
   };
-  let mode: "silent" | "reject" = "silent";
+  let mode: "silent" | "reject" | "slow" = "silent";
   const navigation = {
     get currentEntry() { return { index: at, key: entries[at]!.key }; },
     entries: () => entries.map(({ key }) => ({ key })),
@@ -40,6 +40,7 @@ it("settles when traverseTo finishes without popstate and ignores a late popstat
         err.catch(() => {});
         return { committed: err, finished: err };
       }
+      if (mode === "slow") return { committed: new Promise(() => {}), finished: new Promise(() => {}) };
       // Imitates Safari 27.3 fault 58: resolves committed and finished in 0 ms without moving or firing popstate
       return { committed: Promise.resolve(), finished: Promise.resolve() };
     },
@@ -76,7 +77,7 @@ it("settles when traverseTo finishes without popstate and ignores a late popstat
     // 1. Safari fault 58: traverseTo resolves committed/finished without moving or sending popstate
     uncover(1);
     expect(isLeaving()).toBe(true);
-    await Bun.sleep(30);
+    await Bun.sleep(150);
     expect(isLeaving()).toBe(false);
     expect(overlays()).toBe(0);
     expect(navigated).toBe(1);
@@ -94,7 +95,7 @@ it("settles when traverseTo finishes without popstate and ignores a late popstat
 
     // 4. Going back to cameFrom() when traverseTo finishes silently also settles once and ignores a late popstate
     go("http://pc/next/pane/pay/chat");
-    await Bun.sleep(30);
+    await Bun.sleep(150);
     expect(isLeaving()).toBe(false);
     expect(location.pathname).toBe("/next/pane/pay/chat");
     expect(navigated).toBe(3);
@@ -107,7 +108,7 @@ it("settles when traverseTo finishes without popstate and ignores a late popstat
     entries.push({ key: "k9", url: "http://pc/next/pane/pay/chat", state: { from: "/next/", over: 1 } });
     at = entries.length - 1;
     uncover(1);
-    await Bun.sleep(30);
+    await Bun.sleep(150);
     expect(navigated).toBe(4);
     at = 0;
     target.dispatchEvent(new FakePopState("popstate", { state: history.state }));
@@ -118,12 +119,26 @@ it("settles when traverseTo finishes without popstate and ignores a late popstat
     entries.push({ key: "k10", url: "http://pc/next/pane/pay/chat", state: { from: "/next/", over: 1 } });
     at = entries.length - 1;
     uncover(1);
-    await Bun.sleep(30);
+    await Bun.sleep(150);
     expect(isLeaving()).toBe(false);
     expect(overlays()).toBe(0);
     expect(navigated).toBe(6);
     target.dispatchEvent(new FakePopState("popstate", { state: history.state }));
     expect(navigated).toBe(7);
+
+    // 7. A step that takes the browser longer than a second is waited for: what was pressed meanwhile comes after it, once
+    mode = "slow";
+    entries.push({ key: "k11", url: "http://pc/next/pane/pay/chat", state: { from: "/next/" } }, { key: "k12", url: "http://pc/next/pane/pay/chat", state: { from: "/next/", over: 1 } });
+    at = entries.length - 1;
+    go("http://pc/next/pane/other/chat");
+    await Bun.sleep(1_200);
+    expect(isLeaving()).toBe(true);
+    expect(location.pathname).toBe("/next/pane/pay/chat");
+    at -= 1;
+    target.dispatchEvent(new FakePopState("popstate", { state: history.state }));
+    expect(isLeaving()).toBe(false);
+    expect(location.pathname).toBe("/next/pane/other/chat");
+    expect(entries.slice(-2).map(({ url }) => new URL(url).pathname)).toEqual(["/next/pane/pay/chat", "/next/pane/other/chat"]);
 
     stop();
   } finally {
