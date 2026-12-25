@@ -7,7 +7,7 @@ import type { Words } from "../writing.ts";
 
 /** What is known of a pane's conversation. */
 export interface ChatView {
-  from: "record" | "screen";
+  from: Chat["from"];
   conversation: string | null;
   /** Oldest first. */
   entries: readonly Entry[];

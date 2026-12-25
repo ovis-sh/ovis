@@ -366,7 +366,7 @@ it("calls for a question of a newer PC that is made otherwise, with no buttons, 
   const ovis = await start(pane("blocked"), { ...question(), options: { from: 0, to: 10 } } as unknown as Question), heard = await subscribe(ovis, "phone");
   put(pane("blocked", { id: "o" }), { ...question({ id: "q2", pane: "o" }), options: [{ id: "1", says: "Yes" }] } as unknown as Question);
   await pass(12);
-  expect(heard.map((alert) => [alert.kind === "call" && alert.pane, alert.kind === "call" && alert.text, "buttons" in alert && alert.buttons])).toEqual([["p", "Do you want to proceed?", false], ["o", "Do you want to proceed?", false]]);
+  expect(heard.map((alert) => [alert.kind === "call" && alert.pane, alert.kind === "call" && alert.text, alert.kind === "call" && alert.buttons])).toEqual([["p", "Do you want to proceed?", []], ["o", "Do you want to proceed?", []]]);
 });
 
 it("keeps the devices it can read where one has a wish of a newer version", async () => {
