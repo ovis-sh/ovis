@@ -12,10 +12,13 @@ export const inFront = (): boolean => !document.hidden && document.hasFocus();
 export const isHere = (): boolean => inFront() && Date.now() - used <= USED_MS;
 /** `listener` hears of each touch and key in the page, once it counts. */
 export const onUse = (listener: () => void): (() => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
-/** Somebody did something that brought them here, as a tap on an alert. */
-export function use(): void {
+/** Somebody came here by something outside of the page, as a tap on an alert. What they see is what that leads to, and not what stands here yet. */
+export function arrive(): void {
   used = Date.now();
   if (timer === undefined) tell();
+}
+function use(): void {
+  arrive();
   if (inFront()) for (const listener of listeners) listener();
 }
 

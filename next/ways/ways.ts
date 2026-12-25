@@ -3687,7 +3687,8 @@ export const WAYS: Ways = {
     await page.mouse.move(600, 300);
     await page.mouse.move(610, 310);
     await until(() => status() === "idle");
-    // who was there a moment ago may have gone: only what they do after it finished says that they saw it
+    // who came a while ago may have gone: only what they do after it finished says that they saw it
+    await page.evaluate("{ const now = Date.now; Date.now = () => now() + 15_000; }");
     pc.change("export", { status: "working", since: Date.now() });
     await gone(row.getByRole("img", { name: "Done" }));
     pc.change("export", { status: "done", since: Date.now() });
@@ -3703,6 +3704,15 @@ export const WAYS: Ways = {
     await see(row.getByRole("img", { name: "Done" }));
     equal(status(), "done");
     await row.click();
+    await until(() => status() === "idle");
+    // also where a phone that was asleep hears of it a moment later
+    await rowOf(page.locator(".agents"), "결제 중복 막기").click();
+    pc.change("export", { status: "working", since: Date.now() });
+    await gone(row.getByRole("img", { name: "Done" }));
+    await row.click();
+    await see(page.locator("main > header").getByText("내보내기 버튼").first());
+    await Bun.sleep(500);
+    pc.change("export", { status: "done", since: Date.now() });
     await until(() => status() === "idle");
   } },
 

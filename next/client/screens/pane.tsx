@@ -65,6 +65,9 @@ const FACES: readonly { face: string; icon: LucideIcon; label: string; Face: Com
 /** What an address ends with names a face, and any other word the first. */
 const named = (word = "") => FACES.find(({ face }) => face === word) ?? FACES[0]!;
 
+/** A device that was asleep hears only so long after somebody came what they came to. */
+const CAME_MS = 10_000;
+
 /** One pane, as the face its address names. */
 export function PaneScreen(props: ScreenProps) {
   const { pcs, read, at, covered, drafts } = props;
@@ -76,15 +79,14 @@ export function PaneScreen(props: ScreenProps) {
   const [offered, offer] = useState<readonly Choice[]>([]);
 
   // read is what somebody comes to, or touches the page at: one that merely stands open says nothing of a person, and the alert is still to come
-  const came = useRef<string>(undefined), done = pane?.status === "done", live = pc?.connection === "live";
+  const came = useRef<{ place: string; at: number }>(undefined), done = pane?.status === "done";
   useEffect(() => {
     const place = pane && `${address}|${pane.id}`;
     const add = (): void => { if (place && done && !covered) read.add(place, pane); };
     const look = (): void => {
-      const front = !covered && inFront() ? place : undefined;
-      if (front && front !== came.current && isHere()) add();
-      // what its PC says first is what somebody came to
-      if (!front || live) came.current = front;
+      if (!place || covered || !inFront()) { came.current = undefined; return; }
+      if (came.current?.place !== place) came.current = { place, at: Date.now() };
+      if (isHere() && Date.now() - came.current.at < CAME_MS) add();
     };
     look();
     const leave = onUse(add);
