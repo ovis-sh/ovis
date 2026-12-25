@@ -1,6 +1,7 @@
 import * as z from "zod/mini";
 import type { Records, Stretch } from "../agents/agent.ts";
-import { isSaid, type Workspace } from "../protocol/v1.ts";
+import { type Entity, isSaid, type Workspace } from "../protocol/v1.ts";
+import { checkoutOf } from "./repos.ts";
 
 type Pull = NonNullable<Workspace["pulls"]>[number];
 
@@ -17,9 +18,9 @@ const ORDER: readonly Pull["state"][] = ["failing", "changes", "pending", "open"
 const ADDRESS = /https:\/\/github\.com\/([A-Za-z0-9][\w.-]{0,99})\/([A-Za-z0-9][\w.-]{0,99})\/pull\/([1-9]\d{0,8})(?![\w-])/g;
 
 // a check that was cancelled fails the state only where the checks are asked for too
-const FIELDS = "number url title state isDraft isCrossRepository reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:1){totalCount}}}}}";
+const FIELDS = "number url title state baseRefName isDraft isCrossRepository reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:1){totalCount}}}}}";
 const Asked = z.object({
-  number: z.number(), url: z.string(), title: z.string(), state: z.string(), isDraft: z.boolean(), isCrossRepository: z.boolean(), reviewDecision: z.nullish(z.string()),
+  number: z.number(), url: z.string(), title: z.string(), state: z.string(), baseRefName: z.optional(z.string()), isDraft: z.boolean(), isCrossRepository: z.boolean(), reviewDecision: z.nullish(z.string()),
   commits: z.object({ nodes: z.array(z.object({ commit: z.object({ statusCheckRollup: z.nullish(z.object({ state: z.string() })) }) })) }),
 });
 const OfBranches = z.object({ data: z.object({ repository: z.record(z.string(), z.object({ nodes: z.array(Asked) })) }) });
@@ -28,7 +29,7 @@ const Spoken = z.object({ data: z.record(z.string(), z.nullable(z.object({ pullR
 
 type Chat = { records: Records; record: string } | null;
 /** As it stood at that time: two questions may have an answer to the same one. */
-type Known = Pull & { asked: number };
+type Known = Pull & { asked: number; base: string | undefined };
 /** The address of a pull request, when it was spoken of, and in which entry. */
 interface Mention { address: string; at: number; entry?: string }
 
@@ -68,9 +69,10 @@ export class Pulls {
       void this.#ofChats(workspaces, marks).then((of) => { this.#spoken.of = of; }, () => { this.#spoken.next = Date.now() + WITHOUT_MS; }).finally(() => { this.#spoken.asking = false; });
     }
     return workspaces.map((workspace) => {
-      const { id, repo, branch } = workspace, all = [...repo && branch ? this.#repos.get(repo.id)?.pulls.get(branch) ?? [] : [], ...this.#spoken.of.get(id) ?? []];
+      const { id, repo, branch } = workspace, own = repo && branch ? this.#repos.get(repo.id)?.pulls.get(branch) ?? [] : [], all = [...own, ...this.#spoken.of.get(id) ?? []];
       const pulls = [...new Map(all.toSorted((a, b) => a.asked - b.asked).map(({ number, url, title, state }) => [url, { number, url, title, state }])).values()].sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || b.number - a.number);
-      return pulls.length > 0 ? { ...workspace, pulls } : workspace;
+      const base = own.findLast(({ state }) => state !== "merged" && state !== "closed")?.base;
+      return pulls.length > 0 ? { ...workspace, pulls, ...base && { base } } : workspace;
     });
   }
 
@@ -150,7 +152,7 @@ export class Pulls {
   }
 }
 
-const told = (pull: z.infer<typeof Asked>, asked: number): Known[] => pull.url.startsWith("https://") ? [{ number: pull.number, url: pull.url, title: pull.title, state: stateOf(pull), asked }] : [];
+const told = (pull: z.infer<typeof Asked>, asked: number): Known[] => pull.url.startsWith("https://") ? [{ number: pull.number, url: pull.url, title: pull.title, state: stateOf(pull), asked, base: pull.baseRefName }] : [];
 
 /** Those spoken of last, each once. */
 const newest = (all: readonly Mention[]): Mention[] => {
@@ -165,4 +167,10 @@ function stateOf({ state, isDraft, reviewDecision, commits }: z.infer<typeof Ask
   if (checks === "FAILURE" || checks === "ERROR") return "failing";
   if (reviewDecision === "CHANGES_REQUESTED") return "changes";
   return checks === "PENDING" || checks === "EXPECTED" ? "pending" : "open";
+}
+
+/** The branch that the pull request of `branch` is to go into, as far as the list knows, in the repository that `folder` is in: a pane may be in another one than its workspace. */
+export async function intoOf(entities: readonly Entity[], branch: string, folder: string): Promise<string | undefined> {
+  const of = entities.flatMap((entity) => entity.kind === "workspace" && entity.branch === branch && entity.base ? [entity] : []), repo = of.length > 0 ? (await checkoutOf(folder))?.repo.id : undefined;
+  return of.find((one) => one.repo?.id === repo)?.base;
 }

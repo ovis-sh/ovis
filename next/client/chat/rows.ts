@@ -4,14 +4,14 @@ import { kindOf } from "./did.ts";
 import type { ChatView } from "./reader.ts";
 
 export type Failed = Extract<Entry, { type: "note" }>;
-/** What stands in the chat, from top to bottom: an entry, a stretch of work folded to one line, what can be done with an answer, or something sent from here. */
+/** What stands in the chat, from top to bottom: an entry, a stretch of work folded to one line, what can be done with an answer, or something sent from here. `of`: the turn it belongs to, by the entry that one began with; "" where that is not here. */
 export type Row =
-  | { kind: "entry"; id: string; entry: Exclude<Entry, { type: "tool" | "thinking" }>; /** A word from outside, by another session or a task, with which a turn begins. */ begins?: boolean; /** Said while the agent worked: its turn goes on. */ during?: boolean; /** Requests that failed and were tried again: this one, which is the first of them, and those right after it. */ tries?: readonly Failed[] }
+  | { kind: "entry"; id: string; of: string; entry: Exclude<Entry, { type: "tool" | "thinking" }>; /** For how long the agent had been at it by then, since somebody last said something; null where nobody can tell. */ after: number | null; /** A word from outside, by another session or a task, with which a turn begins. */ begins?: boolean; /** Said while the agent worked: its turn goes on. */ during?: boolean; /** Requests that failed and were tried again: this one, which is the first of them, and those right after it. */ tries?: readonly Failed[] }
   | WorkRow
-  | { kind: "foot"; id: string; text: string; at: number | null }
+  | { kind: "foot"; id: string; of: string; text: string; at: number | null }
   | SentRow;
 /** `took`: how long it was from what stands before it until what stands after it; null while it goes on, and where nobody can tell. `turn`, with the last of a turn that took much longer: how long all of that did. */
-type WorkRow = { kind: "work"; id: string; entries: Extract<Entry, { type: "tool" | "thinking" }>[]; took: number | null; turn?: number };
+export type WorkRow = { kind: "work"; id: string; of: string; entries: Extract<Entry, { type: "tool" | "thinking" }>[]; took: number | null; turn?: number };
 /** `waits`, at the last of the messages that are on their way, and of those that wait for the agent, which is at something else: how many they are, and since when. */
 type SentRow = { kind: "sent"; id: string; sent: Sent; waits?: { n: number; since: number } };
 
@@ -34,6 +34,8 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   // for how long a person was asked in this turn, and when what stands before the next stretch was told, undefined where that is not here
   let asked = 0, from: number | null | undefined = begun ? null : undefined;
   const askedFor = asking();
+  // the turn that this belongs to; and since when the agent is at what somebody last said, or later by as long as a person was asked since
+  let of = "", spoken: number | null = null;
   const close = (at: number | null | undefined): void => {
     if (work && open?.since && at && at < Infinity && at - open.asked > open.since) work.took = at - open.asked - open.since;
     open = null;
@@ -41,7 +43,7 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   const told = (): void => {
     const said = part.flatMap((entry) => entry.type === "text" && !entry.update ? [entry] : []), last = said.at(-1);
     // what its program noted since stands below that
-    if (whole && last) rows.splice(rows.findLastIndex((row) => row.kind !== "entry" || !isAside(row.entry)) + 1, 0, { kind: "foot", id: `foot:${part[0]!.id}`, text: said.map(({ text }) => text).join("\n\n"), at: last.at });
+    if (whole && last) rows.splice(rows.findLastIndex((row) => row.kind !== "entry" || !isAside(row.entry)) + 1, 0, { kind: "foot", id: `foot:${part[0]!.id}`, of, text: said.map(({ text }) => text).join("\n\n"), at: last.at });
   };
   const over = (): void => {
     // of a call it is told when it began, and of the last one nothing when it was over; but with a question its work was
@@ -56,9 +58,12 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   for (const [entry, how] of heard(entries, begun)) {
     // what a yes allowed runs from then on, and nobody knows for how long the person was asked for it
     for (; answers[0] && entry.at !== null && askedAt(answers[0]) < entry.at; from = null) { close(isProse(answers[0]) ? askedAt(answers[0]) : null); rows.push(row(answers.shift()!)); }
-    if (how === "during") told(); else if (how) { over(); since = entry.at; from = null; }
+    if (how === "during") told(); else if (how) { over(); since = entry.at; from = null; of = entry.id; }
     const waited = askedFor(entry, how);
     asked += waited;
+    if (spoken) spoken += waited;
+    const after = spoken && how !== "begins" && entry.at && entry.at < Infinity ? entry.at - spoken : null;
+    if (how) spoken = entry.at;
     if (open) open.asked += waited;
     if (how) { part = []; whole = true; }
     if (how && above?.size) {
@@ -72,12 +77,12 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
       // what is told beside the work may come long after it, and with what changed no time is told
       if (!open || !(entry.type === "files" || isAside(entry))) close(entry.at); else if (entry.type !== "files") open.beside ??= entry.at;
       from = entry.at;
-      rows.push({ kind: "entry", id: entry.id, entry, begins: how === "begins" && !isPersons(entry), during: how === "during" });
+      rows.push({ kind: "entry", id: entry.id, of, entry, after, begins: how === "begins" && !isPersons(entry), during: how === "during" });
     } else if (entry.type === "thinking" && !thinking) continue;
     else if (last?.kind === "work") last.entries.push(entry);
     else {
       close(open?.beside);
-      rows.push(work = { kind: "work", id: entry.id, entries: [entry], took: null });
+      rows.push(work = { kind: "work", id: entry.id, of, entries: [entry], took: null });
       open = { since: from === null ? entry.at : from ?? null, asked: 0 };
     }
   }
@@ -158,7 +163,7 @@ function asking(since?: number): (entry: Entry | null, how: How) => number {
     return waited;
   };
 }
-const isAsk = (entry: Entry): boolean => entry.type === "tool" && kindOf(entry.name) === "ask";
+export const isAsk = (entry: Entry): boolean => entry.type === "tool" && kindOf(entry.name) === "ask";
 
 /** The last of them that tells how the agent stands: not what its program notes beside it, nor what changed, which is told after its last words. */
 export const lastTold = (entries: readonly Entry[]): Entry | undefined => entries.findLast((entry) => entry.type !== "files" && !isAside(entry));
