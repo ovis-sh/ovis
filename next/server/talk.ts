@@ -134,9 +134,9 @@ export class Talk {
         access?.throwIfAborted();
         const still = "last" in press ? this.questions.hand(id) : null;
         last = { press, at: Date.now() };
-        if ("text" in press) this.questions.written.add(pane);
         // from here on its like is another question, asked anew
-        else if (still) this.questions.written.delete(pane);
+        if (still) this.questions.writing.delete(pane);
+        else if (text || over) this.questions.writing.add(pane);
         await this.runtime.type(pane, "text" in press ? { text: press.text } : { key: press.key });
         if (!still) continue;
         // it is gone, or its like is asked anew: without our words. One that only is not drawn over yet stands there while the agent works
@@ -146,7 +146,7 @@ export class Talk {
       }
     } catch {
       return last ? { result: "unclear" } : { result: "refused", why: "failed" };
-    } finally { this.questions.written.delete(pane); }
+    } finally { this.questions.writing.delete(pane); }
     return last ? { result: "unclear" } : { result: "refused", why: "failed" };
   }
 
