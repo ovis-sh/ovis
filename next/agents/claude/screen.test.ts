@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import type { Choice } from "../agent.ts";
-import { input, press, question, suggestion } from "./screen.ts";
+import { input, press, question, staysPut, suggestion } from "./screen.ts";
 
 const FOLDER = new URL("recordings/", import.meta.url);
 const recorded = (name: string): string => Bun.stripANSI(readFileSync(new URL(name, FOLDER), "utf8")).replaceAll("\r", "");
@@ -31,7 +31,8 @@ function after(screen: string, key: string, text = ""): string {
 function handedIn(screen: string, choice: Choice): string | null {
   const asked = question(screen);
   for (let presses = 0; presses < 40; presses++) {
-    expect(question(screen)).toEqual(asked);
+    // but for what is chosen in it
+    expect({ ...question(screen), given: undefined }).toEqual({ ...asked!, given: undefined });
     const next = press(screen, choice);
     if (!next) return null;
     if ("text" in next) screen = after(screen, "text", next.text);
@@ -46,7 +47,7 @@ function handedIn(screen: string, choice: Choice): string | null {
   throw new Error("It never handed the answer in");
 }
 
-it.each(dialogs.filter((name) => !name.includes("tabs-typed")))("hands in the option that was chosen: %s", (name) => {
+it.each(dialogs.filter((name) => !/tabs-typed|auto-check/.test(name)))("hands in the option that was chosen: %s", (name) => {
   const screen = recorded(name);
   for (const { id, label } of question(screen)!.options) {
     const given = handedIn(screen, { options: [id], text: null })!;
@@ -74,6 +75,59 @@ it("hands in one's own words, alone and beside ticks", () => {
   expect(handedIn(recorded("2.1.356-approve-bash.txt"), { options: [], text: "only on Friday" })).toBeNull();
 });
 
+it("offers what its keys do where the safety check of auto mode does not get through", () => {
+  const screen = recorded("2.1.356-auto-check.txt"), asked = question(screen)!;
+  expect(asked).toMatchObject({ text: "Auto mode can't check actions in this session", many: false, write: false, options: [{ label: "Stay in auto mode" }, { label: "Leave for accept edits mode and stop" }] });
+  expect(asked.about).toContain("These then run without asking: file edits and commands such as rm and cp in your working folders");
+  expect(["1", "2"].map((id) => press(screen, { options: [id], text: null }))).toMatchObject([{ key: "enter", last: true }, { key: "shift+tab", last: true }]);
+  expect(press(screen, { options: [], text: "stay" })).toBeNull();
+  // the same one in a narrow pane, where the address in it has two rows
+  expect(question(recorded("2.1.357-auto-check-47.txt"))).toEqual({ ...asked, about: asked.about!.replace("18461", "42815") });
+});
+
+/** Which tab is the open one, only its colour tells. */
+const colored = (name: string): string => readFileSync(new URL(`2.1.357-ask-back-${name}.ansi`, FOLDER), "utf8");
+
+it("goes back, says what a question was answered with, and takes another answer in its place", () => {
+  const own = colored("own"), many = colored("many");
+  expect(question(colored("option"))).toMatchObject({ options: [{ label: "Postgres (Recommended)" }, { label: "SQLite" }], given: { options: ["2"], text: null } });
+  expect(question(own)).toMatchObject({ given: { options: [], text: "mongo, please" } });
+  expect(question(many)).toMatchObject({ back: "left", given: { options: ["1"], text: null } });
+  // the key would lead to the last one from the first
+  for (const name of ["option", "own"]) expect(question(colored(name))!.back).toBeUndefined();
+  expect(handedIn(recorded("2.1.357-ask-back-many.ansi"), { options: ["2"], text: null })).toBe("Checkout");
+  expect(press(own, { options: ["1"], text: null })).toMatchObject({ key: "enter", last: true });
+  // own words go only as what they were said to be
+  expect(press(own, { options: [], text: "redis", over: { options: [], text: "mongo, please" } })).toMatchObject({ key: "down" });
+  expect(press(recorded("2.1.340-ask-tabs-typed-120.ansi"), { options: [], text: "others", over: { options: [], text: "docs" } })).toMatchObject({ key: "ctrl+u" });
+  expect(press(own, { options: [], text: "redis" })).toBeNull();
+});
+
+it("changes own words that take several rows, and no others", () => {
+  const over = "mongo, on the machine of the team that has it already, as nobody wants to look after another one of those, and then there is the matter of the backups, which somebody has to look after too, so ask them first and write down what they say";
+  const rows = colored("own-rows"), writing = recorded("2.1.357-ask-back-own-rows-writing.ansi"), redis = { options: [], text: "redis", over: { options: [], text: over } };
+  expect(question(rows)).toMatchObject({ given: { options: [], text: over } });
+  // with the pointer in them somebody may be writing: nobody says then that they may go
+  expect(question(colored("own-rows-writing"))!.given).toBeUndefined();
+  expect(press(rows, redis)).toMatchObject({ key: "down" });
+  expect(press(writing, { options: [], text: over })).toMatchObject({ key: "enter", last: true });
+  // the key takes one row at a time
+  for (const left of [writing, writing.replace(/\n +write down what they say.*/, ""), writing.replace(/\n +and then there[^]*?they say.*/, "")]) expect(press(left, redis)).toMatchObject({ key: "ctrl+u" });
+  expect(press(writing.replace("they say", "they say, please"), redis)).toBeNull();
+  // one of them may be empty
+  const parted = "the bills\n\nand the letters";
+  expect(press(recorded("2.1.357-ask-back-own-parted.ansi"), { options: [], text: parted })).toMatchObject({ key: "enter", last: true });
+  // as the last one is before it goes
+  const many = recorded("2.1.340-ask-tabs-typed-120.ansi"), line = many.replace("] docs", "] docs\n");
+  expect(question(line)!.options).toEqual(question(many)!.options);
+  expect(press(line, { options: ["1"], text: "others", over: { options: [], text: "docs\nand more" } })).toMatchObject({ key: "ctrl+u" });
+  // the sign is not theirs, but words may end so
+  for (const label of ["mongo ✔", "mongo ✔ ✔"]) {
+    const checked = recorded("2.1.357-ask-back-own.ansi").replace("❯ 1.", "  1.").replace("  3. mongo, please ✔", `❯ 3. ${label}`);
+    expect(press(checked, { options: [], text: "mongo ✔" })).toMatchObject({ key: "enter", last: true });
+  }
+});
+
 it("leaves alone what somebody typed into the dialog in the terminal", () => {
   expect(handedIn(recorded("2.1.340-ask-one-typed-120.ansi"), { options: [], text: "onlythenewestmonth" })).toBeNull();
   for (const answer of [{ options: ["2"], text: null }, { options: [], text: "others" }]) expect(press(recorded("2.1.340-ask-tabs-typed-120.ansi"), answer)).toBeNull();
@@ -98,4 +152,9 @@ it("tells Claude's own words from typed ones by their colour and by the cursor",
   for (const line of [`${on("r")}un the tests`, `${on("T")}ry "bun test"`, 'Try "bun test"', on("/") + grey("clear"), grey("/clear"), grey("run the tests") + on(" ")]) expect([line, input(light(line))]).toEqual([line, "draft"]);
   for (const line of [`${on("T")}ry "bun test"`, 'Try "bun test"']) expect([line, input(plain(line))]).toEqual([line, "empty"]);
   for (const line of [`${on("T")}ry "bun test" first`, `Try "bun test"${on(" ")}`]) expect([line, input(plain(line))]).toEqual([line, "draft"]);
+});
+
+it("knows from under its box alone that Claude goes on by itself once a limit is over", () => {
+  const plain = (name: string): string => recorded(`2.1.357-limit-${name}.ansi`), waits = plain("waits"), own = "Continuing automatically at 12am · esc to cancel";
+  expect([waits, plain("waits-draft"), waits.replace(own, "Continuing shortly"), waits.replace(own, ""), waits.replace(own, "").replace("\n\n", `\n${own}\n`), own].map(staysPut)).toEqual(["esc", "esc", "esc", null, null, null]);
 });

@@ -54,7 +54,7 @@ export type Told =
 export type Place = { id: string; parent: string | null; prompt: boolean } | { without: string };
 
 /** What a note is beside its words. */
-export type NoteKind = Pick<Extract<Told, { type: "note" }>, "of" | "title" | "ended" | "failed">;
+export type NoteKind = Pick<Extract<Told, { type: "note" }>, "of" | "title" | "ended" | "failed" | "limit">;
 
 /** The kinds of picture that every browser draws and that are nothing else. */
 const DRAWN = /^image\/(?:png|jpeg|gif|webp)$/;

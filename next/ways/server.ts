@@ -97,7 +97,7 @@ export class ScriptedPc {
   off = false;
   /** The files of its page that it has no more, as after an update. */
   lacks: RegExp | null = null;
-  /** Those that were asked for, and those that come late, as also what changes the layout can: `hold` says until when. */
+  /** Those that were asked for, and those that come late, as also what changes the layout and the changed files can: `hold` says until when. */
   readonly parts: string[] = [];
   readonly #late: [file: RegExp, until: Promise<void>][] = [];
   hold(file: RegExp): () => void {
@@ -321,6 +321,7 @@ export class ScriptedPc {
       if (helper !== null && !this.chats.has(`${pane}/${helper}`)) return new Response(null, { status: 404 });
       return entry ? Response.json(this.details.get(decodeURIComponent(entry)) ?? { given: {}, answer: null }) : this.#chat(helper === null ? pane : `${pane}/${helper}`, query, helper, task);
     }
+    if (what === "changes") await this.part(path);
     if (what === "changes") return query.has("path") ? new Response(this.patches.get(query.get("path")!)) : Response.json(this.changes);
     if (what === "aside") {
       const asked = await request.json() as AsideQuestion;
@@ -471,7 +472,7 @@ export class ScriptedPc {
     if (what === "answer") {
       const answer = Answer.parse(body);
       if (open?.id !== answer.question || open.screen?.id !== answer.screen) return { request, result: "gone", now: open };
-      this.typed.push(`${pane} answers ${open.id}: ${[...answer.options, ...answer.text ? [answer.text] : []].join(" ")}`);
+      this.typed.push(`${pane} answers ${open.id}: ${answer.back ? "back" : [...answer.options, ...answer.text ? [answer.text] : []].join(" ")}`);
       this.onAnswer(open, answer);
     } else if (what === "message") {
       if (open) return { request, result: "refused", why: "question" };

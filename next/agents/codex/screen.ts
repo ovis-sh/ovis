@@ -13,12 +13,14 @@ interface Dialog {
   /** The row that takes own words, as a note beside it, and the note so far: null while its line is not open. */
   write: number | null;
   note: string[] | null;
+  /** The keys are on the answers, as where somebody came back to a question that has a note. */
+  beside: boolean;
   /** The key that takes the row at `›`. */
   take: string;
 }
 
 const TITLE = /^ {2}(?:Would you like to |Do you want to approve |Implement this plan\?|Enable full access\?|Folder access$|Hooks need review$|Advanced Reasoning$|Select Reasoning Level for(?: |$)|Question \d+\/\d+|Update available · |Field 1\/1(?: |$))/;
-const KEYS = /^(?:press enter to confirm or esc to cancel|enter to submit [|]? ?esc to cancel|enter (?:select|continue|default|confirm|session|apply) · .*|tab to add notes [|]? ?enter to submit .*|tab or esc to clear notes [|]? ?enter to submit (?:answer|all))$/i;
+const KEYS = /^(?:press enter to confirm or esc to cancel|enter to submit [|]? ?esc to cancel|enter (?:select|continue|default|confirm|session|apply) · .*|tab to add notes [|]? ?enter to submit .*|tab or esc to clear notes [|]? ?enter to submit (?:answer|all)(?: [|]? ?←\/→ to navigate questions)?)$/i;
 /** `[… 76 lines] ^a view all` under the part of a long command that is shown. */
 const CUT = /^\s*\[… \d+ lines\]/;
 /** Over its input line, while it goes on with its work: a question that waits for no answer. */
@@ -42,7 +44,7 @@ function dialogOn(screen: Screen): Dialog | null {
   if (!rows || rows.length < 2 || marked.length !== 1) return null;
   const cursor = numbered(bare.slice(0, marked[0]! + 1))!.length - 1;
   const typed = lines.slice(stop, keysAt).filter((line) => !/^[ ─]*$/.test(line));
-  const on = { rows, cursor, write: null, note: null, take: /\bs session\b/.test(keys) ? "s" : "enter" };
+  const on = { rows, cursor, write: null, note: null, beside: true, take: /\bs session\b/.test(keys) ? "s" : "enter" };
 
   const [title, ...about] = paragraphs(lines.slice(titles[0], start)) as [string[], ...string[][]];
   const field = /^ {2}Field/.test(title[0]!), rest = about.flat();
@@ -54,10 +56,11 @@ function dialogOn(screen: Screen): Dialog | null {
     const words = [title.slice(1), ...about].filter((part) => part.length > 0), options = columns(rows, pane);
     const open = /^tab or esc/i.test(keys);
     if (!options || words.length === 0 || options.at(-1)!.label !== "None of the above" || (typed.length > 0) !== open || (open && !/^ {2}› /.test(typed[0]!))) return null;
-    const count = /^ {2}(Question \d+\/(?!1\b)\d+)/.exec(title[0]!)?.[1];
+    const count = /^ {2}(Question \d+\/(?!1\b)\d+)/.exec(title[0]!)?.[1], beside = !open || keys.includes("←"), back = keys.includes("←") && count !== undefined && !count.startsWith("Question 1/");
+    const note = open ? [typed[0]!.slice(4), ...typed.slice(1)] : null, own = joined(note ?? []).replace(/^Add notes$/, "");
     return {
-      ...on, write: rows.length - 1, note: open ? [typed[0]!.slice(4), ...typed.slice(1)] : null,
-      asked: { text: asProse(words, pane - 2), about: count ?? null, many: false, write: true, prose: true, options: options.slice(0, -1) },
+      ...on, write: rows.length - 1, note, beside,
+      asked: { text: asProse(words, pane - 2), about: count ?? null, many: false, write: true, prose: true, ...back ? { back: "left" } : {}, ...own && beside ? { given: { options: cursor < rows.length - 1 ? [String(cursor + 1)] : [], text: own } } : {}, options: options.slice(0, -1) },
     };
   }
   if (typed.length > 0) return null;
@@ -100,17 +103,22 @@ function columns(rows: readonly Row[], pane: number): Asked["options"] | null {
 export const question = (screen: Screen): Asked | null | false =>
   dialogOn(screen)?.asked ?? (ASIDE.test(linesOf(screen).join("\n")) && input(screen) !== null ? false : null);
 
-export function press(screen: Screen, { options, text }: Choice): Press | null {
+export function press(screen: Screen, { options, text, over }: Choice): Press | null {
   const dialog = dialogOn(screen);
   if (!dialog) return null;
-  const { asked, cursor, write, note, take } = dialog;
+  const { asked, cursor, write, note, beside, take } = dialog;
   const row = text ? write : asked.options.findIndex(({ id }) => id === options[0]);
   if (row === null || row < 0 || options.length !== (text ? 0 : 1)) return null;
-  const at = JSON.stringify([cursor, note]);
+  const at = JSON.stringify([cursor, note, beside]), same = note !== null && text !== null && showsText(note, text);
+  // the first one goes to the note, the next one takes it away
+  if (note !== null && !same && over?.text && showsText(note, over.text)) return { at, key: "tab" };
+  // the words that stand beside an answer go with it, but with no other one than they were seen at
+  if (same && beside && over?.options[0] !== asked.options[cursor]?.id) return null;
+  if (same && beside && cursor !== write) return { at, key: take, last: true };
   // a note somebody began in the terminal stays theirs
-  if (note !== null && (row !== cursor || !text)) return null;
+  if (note !== null && (beside ? !same : row !== cursor || !text)) return null;
   if (row !== cursor) return { at, key: row > cursor ? "down" : "up" };
-  if (text && note === null) return { at, key: "tab" };
+  if (text && (note === null || beside)) return { at, key: "tab" };
   if (text && note?.join() === "Add notes") return text.trim() === "Add notes" ? null : { at, text };
   if (text && !showsText(note!, text)) return null;
   return { at, key: take, last: true };
