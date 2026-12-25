@@ -303,6 +303,7 @@ export class ScriptedPc {
       const change = Change.parse(await request.json());
       this.layouts.push(change);
       if (this.cuts && "resting" in change) return Response.json({ error: { code: this.cuts, message: "Refused" } }, { status: 409 });
+      if (this.refuses && change.do === "order_workspaces") return Response.json({ error: { code: this.because, message: this.refuses } }, { status: 409 });
       const made = this.onChange ? Response.json({ pane: await this.onChange(change) } satisfies Changed) : this.#layout(change);
       return this.loseNext > 0 ? (this.loseNext -= 1, Response.json({ error: { code: "machine_unavailable", message: "The connection to the PC was interrupted" } }, { status: 502 })) : made;
     }
