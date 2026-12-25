@@ -15,17 +15,22 @@ const LINE = /^(?:Image \d+: )?(?!.*[\s"'][\\/])((?:[A-Za-z]:|[\\/]{1,2}[^\s\\/]
  */
 const AMONG = /(^|\s)@((?:[A-Za-z]:)?[\\/](?:(?:(?!\s(?:@\S|~?[\\/]|[A-Za-z]:[\\/]))[^\r\n\t]){0,1024}?[\\/]\.ovis[\\/]|(?:\S{0,1024}[\\/])?)[^\s\\/]*-\d{8}-\d{6}-[\da-f]{8}\.(?:png|jpe?g|gif|webp))(?=\s|$)/g;
 
-/** What somebody wrote, and the files they sent along. One that stood among the words is called there by its number, as `called` says it. */
-export function attachedIn(text: string, called: (n: number) => string): { words: string; files: string[] } {
+/**
+ * What somebody wrote, and the files they sent along. One that stood among the words is called there as `called` says it by
+ * its number, or stays as it is where that says nothing. `own`: the words with all that stood among them, as for a copy.
+ */
+export function attachedIn(text: string, called: (n: number, path: string) => string | null): { words: string; own: string; files: string[] } {
   const lines = text.trimEnd().split("\n"), behind: string[] = [], files: string[] = [];
   for (let file; (file = LINE.exec(lines.at(-1)?.trimEnd() ?? "")); lines.pop()) behind.unshift(file[1]!);
   const own = behind.length > 0 ? lines.join("\n").trimEnd() : text;
-  const words = own.replace(AMONG, (_, gap: string, path: string) => {
-    if (!files.includes(path)) files.push(path);
-    return gap + called(files.indexOf(path) + 1);
+  const words = own.replace(AMONG, (whole: string, gap: string, path: string) => {
+    const n = files.includes(path) ? files.indexOf(path) : files.length, name = called(n + 1, path);
+    if (name === null) return whole;
+    files[n] = path;
+    return gap + name;
   });
   // with nothing but pictures there are no words to say where they stood
-  return { words: files.length > 0 && !own.replace(AMONG, "").trim() ? "" : words, files: [...files, ...behind] };
+  return { words: files.length > 0 && !own.replace(AMONG, "").trim() ? "" : words, own, files: [...files, ...behind] };
 }
 /** What Claude Code writes in place of pictures, where that is all: they are drawn, and need no second bubble. */
 export const NAMED = /^\s*(?:\[Image #\d+\]\s*)+$/;
