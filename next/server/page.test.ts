@@ -68,6 +68,11 @@ it("has a link that leads out of the page open nothing in its place, and one to 
     .toBe('<a href="#two">2</a><a href="https://away.example" target="_blank">out</a><a href="other.html" target="_blank">other</a><a name="x">x</a>');
 });
 
+it("tells nobody outside that a page was opened, as a link that a browser follows ahead of time would", async () => {
+  expect(await drawn('<link rel="preconnect" href="https://away.example" crossorigin><LINK HREF="//away.example" REL="DNS-Prefetch"><link rel="pre&#99;onnect" href="https://away.example"><link rel="icon preconnect" href="https://away.example"><link rel="canonical" href="https://away.example/a">'))
+    .toBe('<link rel="preconnect" crossorigin><LINK REL="DNS-Prefetch"><link rel="pre&#99;onnect"><link rel="icon preconnect"><link rel="canonical" href="https://away.example/a">');
+});
+
 it("shows the picture itself where a sharper or darker one is named beside it", async () => {
   expect(await drawn('<picture><source srcset="dark.png" media="(prefers-color-scheme: dark)"><source srcset="data:image/gif;base64,AA"><img src="chart.png"></picture>'))
     .toBe(`<picture><source media="(prefers-color-scheme: dark)"><source srcset="data:image/gif;base64,AA"><img src="${data("image/png", "png")}"></picture>`);

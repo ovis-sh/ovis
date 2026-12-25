@@ -60,6 +60,8 @@ export async function whole(html: string, page: string, read: (path: string, mos
   } });
   // the browser takes what one of these names, though it is not there, and not the picture after it
   put.on("picture source[srcset]", { element: (one) => { if (!/^\s*data:/i.test(one.getAttribute("srcset")!)) one.removeAttribute("srcset"); } });
+  // Safari and Firefox go to such an address though no script runs, so somebody there would hear that the page was opened. A sign of a word may be written as "&#99;" too
+  put.on("link[rel][href]", { element: (one) => { if (/preconnect|dns-prefetch|&/i.test(one.getAttribute("rel")!)) one.removeAttribute("href"); } });
   put.on("a[href], area[href]", { element: (one) => { if (!one.getAttribute("href")!.trim().startsWith("#")) one.setAttribute("target", "_blank"); } });
   return put.transform(html);
 }
