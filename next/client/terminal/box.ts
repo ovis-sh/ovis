@@ -228,7 +228,7 @@ export class TerminalBox {
     };
     this.#finder = new Finder(this.view, opened.keeps, opened.finds, { count: (found) => this.#show({ found }), behind });
     this.#place = touch ? null : new Place(host);
-    this.#long = opened.keeps || touch ? null : new LongMark(host, this.view, opened.lines, (event) => this.view.holds(event) && this.line.line().types && (event.shiftKey || event.altKey || !this.#marksItself()), behind);
+    this.#long = opened.keeps || touch ? null : new LongMark(host, this.view, opened.lines, (event) => this.view.holds(event) && this.line.line().types && (event.shiftKey || event.altKey || !this.#marksItself()), behind, () => this.#place?.now());
 
     const boxes = new ResizeObserver(this.#fit);
     boxes.observe(box);

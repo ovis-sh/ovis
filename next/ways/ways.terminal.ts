@@ -2850,7 +2850,8 @@ export const TERMINAL_WAYS: Ways = {
     const first = now.above - now.behind + 5;
     equal(await taken(1), [all[first]!.slice(4), ...all.slice(first + 1, 195), "row"].join("\n"));
 
-    // the word of a second press belongs to it, also where only the wheel moves
+    // the word of a second press belongs to it, also where only the wheel moves and a late timer would miss the browser's grace
+    await page.evaluate("{ const own = setTimeout; window.setTimeout = (act, ms, ...given) => own(act, ms === 1_500 ? 2_100 : ms, ...given); }");
     await press(2);
     await page.mouse.wheel(0, -400);
     await until(() => now.behind > 0);
