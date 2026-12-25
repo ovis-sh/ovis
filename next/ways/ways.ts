@@ -9118,13 +9118,22 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   } },
 
   "the pull requests and the load of the PC stand in the status line, and a pull request is found by its number": { size: { width: 1280, height: 800 }, async walk({ page, open }) {
-    await open("/next/pane/refund");
-    const line = page.locator("main footer");
+    using served = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("<h1>Shop</h1>", { headers: { "content-type": "text/html" } }) });
+    await open(`/next/pane/refund/web/${encodeURIComponent(`http://localhost:${served.port}/`)}`);
+    const line = page.locator("main footer"), numbers = page.getByText("71 GB / 184 GB"), load = line.getByRole("button", { name: /CPU 12%.*Memory 39%.*Disk 90%/ });
+    await see(page.frameLocator("iframe").getByRole("heading", { name: "Shop" }));
     equal(await line.getByRole("link", { name: /#482/ }).getAttribute("href"), "https://github.com/me/shop/pull/482");
-    await line.getByRole("button", { name: /CPU 12%.*Memory 39%.*Disk 90%/ }).click();
-    await see(page.getByText("71 GB / 184 GB"));
+    await load.click();
+    await see(numbers);
     await see(page.getByText("up for 5d"));
+    // a press over a web page in the box beside it closes the load too
+    const spot = (await page.locator("iframe").boundingBox())!;
+    await page.mouse.click(spot.x + spot.width / 2, spot.y + spot.height / 2);
+    await gone(numbers);
+    await load.click();
+    await see(numbers);
     await page.keyboard.press("Escape");
+    await gone(numbers);
     await page.getByRole("searchbox").fill("#482");
     await see(page.locator(".workspace a").filter({ hasText: "환불 화면" }));
     equal(await page.locator(".pc").count(), 1);

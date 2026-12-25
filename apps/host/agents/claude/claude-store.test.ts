@@ -595,6 +595,13 @@ describe("claudeProjectDir", () => {
     expect(claudeProjectDir(cwd)).toBe(`${"-home-u-" + "deep-".repeat(38)}de-5cuwtt`);
     expect(claudeProjectDir(cwd).length).toBe(207);
   });
+
+  it("folds a Mac's decomposed path to NFC before encoding and hashing it", () => {
+    const nfc = "/home/u/문서/app";
+    expect(claudeProjectDir(nfc.normalize("NFD"))).toBe(claudeProjectDir(nfc));
+    const long = `/home/u/${"문서/".repeat(70)}app`;
+    expect(claudeProjectDir(long.normalize("NFD"))).toBe(claudeProjectDir(long));
+  });
 });
 
 describe("claudeProjectDirName", () => {

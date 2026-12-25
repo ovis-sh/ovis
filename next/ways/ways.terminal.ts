@@ -284,6 +284,22 @@ export const TERMINAL_WAYS: Ways = {
     await until(() => terminal.typed === "\x1b[200~one\rtwo\x1b[201~\x1bOA\x1b[27;5;13~");
   } },
 
+  "the notice of a terminal that is still opening stays under the open list on a phone": { async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), hold = pc.hold(/\/sheet-/);
+    terminal.misses = true;
+    try {
+      await open(TERMINAL);
+      const notice = page.getByText("Opening the terminal…");
+      await see(notice);
+      await tap(page.locator("main > header").getByRole("link", { name: /^Back/ }));
+      await see(page.getByRole("dialog", { name: "Workspaces" }));
+      ok(await notice.evaluate((words) => {
+        const { left, top, width, height } = words.getBoundingClientRect();
+        return Boolean(document.elementFromPoint(left + width / 2, top + height / 2)?.closest("[role=dialog]"));
+      }));
+    } finally { hold(); }
+  } },
+
   "who comes back to a terminal is shown no question, which may be answered by now, and nothing of another run": { async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay"), goes = (name: string): Promise<void> => tap(page.getByRole("link", { name })), field = page.getByLabel("Password or PIN");
     const works = (): void => pc.change("pay", { status: "working" });
