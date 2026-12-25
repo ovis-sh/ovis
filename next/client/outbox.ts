@@ -1,7 +1,7 @@
 import { Failure, Receipt, type Question } from "../protocol/v1-first.ts";
 import { inTime, keep, keptUnder, onKept, STORE_MS, write } from "./kept.ts";
 import { soon } from "./soon.ts";
-import { fetch, isElsewhere } from "./way.ts";
+import { fetch, isElsewhere, ownAddress } from "./way.ts";
 
 /** A file of a message: the bytes until the PC has it, then where the PC keeps it. */
 export interface Attached { name: string; file: File; path?: string }
@@ -154,9 +154,10 @@ export class Outbox {
 
   /** Tells which PCs are in the list now; null while that is not known yet. */
   know(addresses: ReadonlySet<string> | null): void {
+    const had = this.#known !== null;
     this.#known = addresses;
     if (!addresses) return;
-    if (this.#items.some((sent) => isOpen(sent) && this.#isGone(sent.address))) this.wake();
+    if (!had || this.#items.some((sent) => isOpen(sent) && this.#isGone(sent.address))) this.wake();
     for (const sent of this.#items) if (sent.what.kind === "message" && sent.state === "expired" && !sent.left && this.#isGone(sent.address)) this.#recover(sent);
   }
 
@@ -225,12 +226,23 @@ export class Outbox {
       // taken back in another tab, which this one is told of only later
       if (!there) await this.#read();
     };
+    const pause = (): Promise<void> => new Promise<void>((resolve) => {
+      const go = (): void => { clearTimeout(timer); this.#wake.delete(go); resolve(); };
+      const timer = setTimeout(go, AGAIN_MS);
+      this.#wake.add(go);
+    });
     while (open()) {
       const age = Date.now() - sent.made, gonePc = what.kind === "message" && this.#isGone(sent.address);
       if (what.kind === "answer" ? age > ANSWER_LIVES_MS : (what.conversation === null || gonePc) && age > MESSAGE_LIVES_MS) {
         await this.#settle(request, { state: "expired" });
         if (gonePc) this.#recover(this.#items.find((item) => item.request === request) ?? sent);
         return;
+      }
+      // after 10 minutes, wait until the live list says whether another PC is still there before sending
+      if (what.kind === "message" && age > MESSAGE_LIVES_MS && this.onGone && this.#known === null && sent.address !== ownAddress() && !isElsewhere(sent.address)) {
+        this.#change(request, { state: "waiting", far: undefined });
+        await pause();
+        continue;
       }
       let unsure = navigator.onLine;
       const receipt = await ask(sent, open, gone, () => { unsure = false; }, far, goes).catch(() => null);
@@ -239,11 +251,7 @@ export class Outbox {
       if (receipt) return this.#settle(request, { state: receipt.result, ...receipt.result === "refused" ? { why: receipt.why, draft: receipt.draft } : receipt.result === "delivered" ? { opened: receipt.opened } : {}, ..."place" in receipt && receipt.place && what.kind === "message" && { what: { ...what, ...receipt.place } } });
       if (!open()) return;
       this.#change(request, { state: "waiting", far: undefined, ...unsure || (now()?.went && !here) ? { unsure: true } : {} });
-      await new Promise<void>((resolve) => {
-        const go = (): void => { clearTimeout(timer); this.#wake.delete(go); resolve(); };
-        const timer = setTimeout(go, AGAIN_MS);
-        this.#wake.add(go);
-      });
+      await pause();
     }
   }
 

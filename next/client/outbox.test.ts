@@ -99,6 +99,22 @@ it("expires a message without a known conversation or to a gone PC after 10 minu
     outbox.know(new Set([""]));
     await Bun.sleep(20);
     expect(recovered).toHaveLength(2);
+    // before the live list arrives after a reload, a >10m message to another PC waits for know() instead of sending blindly
+    status = 503;
+    const start = clock;
+    void outbox.send(origin, "p5", { kind: "message", text: "Wait for list", files: [], conversation: "c5", after: "e5" });
+    await Bun.sleep(50);
+    outbox.know(null);
+    clock = start + 10 * 60_000 + 1_000;
+    status = 200;
+    outbox.wake();
+    await Bun.sleep(50);
+    expect(outbox.items().find(({ pane }) => pane === "p5")).toMatchObject({ state: "waiting" });
+    expect(typed).toEqual(["Known chat", "Gone pc"]);
+    outbox.know(new Set([""]));
+    await Bun.sleep(50);
+    expect(outbox.items().find(({ pane }) => pane === "p5")).toMatchObject({ state: "expired", left: true });
+    expect(recovered.map(({ what }) => what.kind === "message" ? what.text : "")).toEqual(["No record", "Removed pc", "Wait for list"]);
     expect(typed).toEqual(["Known chat", "Gone pc"]);
   } finally {
     Date.now = now;

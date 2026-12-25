@@ -294,7 +294,7 @@ export const WAYS: Ways = {
     pc.cut();
     await write(page, "Wait for me");
     const first = page.locator(".mine", { hasText: "Wait for me" });
-    await see(first.getByText("No connection. Goes out as soon as there is one, within 10 minutes."));
+    await see(first.getByText("No connection. Goes out as soon as there is one. Stops trying after 10 minutes."));
     await page.clock.fastForward("11:00");
     await see(first.getByText("No connection for 10 minutes, so this message was not sent."));
     await see(first.getByRole("button", { name: "Send", exact: true }));
@@ -320,7 +320,7 @@ export const WAYS: Ways = {
     pc.cut();
     await write(page, "Send me now");
     const second = page.locator(".mine", { hasText: "Send me now" });
-    await see(second.getByText("No connection. Goes out as soon as there is one, within 10 minutes."));
+    await see(second.getByText("No connection. Goes out as soon as there is one. Stops trying after 10 minutes."));
     await page.clock.fastForward("11:00");
     await see(second.getByText("No connection for 10 minutes, so this message was not sent."));
     pc.off = false;
@@ -346,6 +346,7 @@ export const WAYS: Ways = {
     const own = pc.entities.get("pc") as Pc;
     pc.put({ ...own, others: (own.others ?? []).filter(({ id }) => id !== "mini") });
     await open("/next/pane/pay");
+    await see(card(page));
     await page.clock.fastForward("11:00");
     // even if mini answers again, the message is never sent by itself
     mini.off = false;
