@@ -341,7 +341,7 @@ export class ScriptedPc {
       return Response.json({ plan, tasks: tasks.map(({ step, ...task }) => ({ ...task, ...query.has("steps") && { step } })), ...query.has("pages") && { pages } } satisfies Work);
     }
     if (what === "commands") return Response.json({ commands: this.commands } satisfies Commands);
-    if (what === "view") return Response.json({ view: this.viewing.has(pane) } satisfies OfView);
+    if (what === "view") return Response.json({ view: this.viewing.has(pane), ...this.lines.has(pane) && { draft: true as const } } satisfies OfView);
     if (what === "find") {
       const find = Find.parse(await request.json());
       this.finds.push(find);

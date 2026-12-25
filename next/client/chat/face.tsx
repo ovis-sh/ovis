@@ -10,7 +10,7 @@ import { brought, useViewEnds } from "../view.ts";
 import { answerTo } from "../news.ts";
 import { isOpen, isTrouble, openedIn, type Sent } from "../outbox.ts";
 import { later } from "../later.ts";
-import { linkTo, linkToNew, questionIn, workspacesOf } from "../pcs.ts";
+import { linkTo, questionIn, workspacesOf } from "../pcs.ts";
 import type { FaceProps } from "../screens/pane.tsx";
 import { use, viewed } from "../used.ts";
 import { t } from "./words.ts";
@@ -46,7 +46,7 @@ function useBriefly(is: boolean, ms: number): boolean {
 export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }: FaceProps) {
   const { address } = pc, connected = pc.connection === "live", draftKey = `${address}|${pane.id}`;
   const reader = useMemo(() => new ChatReader(address, pane.id), [address, pane.id]);
-  const isShown = useShown(), seen = !behind && !covered, place = workspacesOf(pc).find(({ panes }) => panes.includes(pane.id))?.id;
+  const isShown = useShown(), seen = !behind && !covered, place = workspacesOf(pc).find(({ panes }) => panes.includes(pane.id));
   useEffect(() => seen ? look(address, pane.id, reader.hear) : undefined, [address, pane.id, reader, seen]);
   const conversation = useSyncExternalStore(reader.subscribe, () => reader.view()?.conversation);
   // at first, with each connection, and whenever the PC says that there is more
@@ -122,7 +122,7 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
       {pane.page && pane.agent && opened && <opened.Opened key={pane.page.at} pc={pc} pane={pane.id} page={pane.page} />}
       {pc.watch && <p className="flex-none px-safe-4 pt-1 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] text-center text-sm text-dim">{t.onlyWatches}</p>}
       {/* a dialog that only the terminal can answer leaves nothing to write */}
-      {!pc.watch && pane.agent && (!question || question.write || question.options.length > 0) && <Composer address={address} pane={now} front={front} seen={seen} live={connected} earlier={place && `${linkToNew(pc, place)}/earlier`} unsaid={unsaid} drafts={drafts} draftKey={draftKey} model={model} asked={question && { question, answered, answer }} conversation={() => reader.end().conversation}
+      {!pc.watch && pane.agent && (!question || question.write || question.options.length > 0) && <Composer address={address} pane={now} front={front} seen={seen} live={connected} earlier={place && (() => import("../new.tsx").then(({ earlierOf }) => earlierOf(pc, place, pane.agent!.id)).catch(() => null))} unsaid={unsaid} drafts={drafts} draftKey={draftKey} model={model} asked={question && { question, answered, answer }} conversation={() => reader.end().conversation}
         returned={returned}
         send={(text, files) => send({ kind: "message", text, files: files.map((file) => ({ name: file.name, file })), ...reader.end() })} />}
     </Reaches>

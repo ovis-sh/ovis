@@ -9,7 +9,7 @@ import { addressOf } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
 import { behind, isCommand, MOST } from "../chat/comments.ts";
 import { useShown } from "../chat/task.tsx";
-import { cameAlone, go } from "../go.ts";
+import { cameAlone, go, overlays } from "../go.ts";
 import { press, useKey, written } from "../keys.ts";
 import { type Attached, openedIn, uuid } from "../outbox.ts";
 import { isOn, linkTo, pcOf } from "../pcs.ts";
@@ -55,9 +55,10 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, offer }: Fa
   // a view that a command from here opened: whoever goes away again has seen it
   const opened = openedIn(useSyncExternalStore(outbox.subscribe, outbox.items).filter((item) => item.address === address && item.pane === id));
   const isShown = useShown();
-  useViewEnds(`${address}/v1/panes/${encodeURIComponent(id)}`, opened?.request, front && pc.connection === "live" && isShown, (request) => {
-    // who was brought here for it goes back to what they were at; who came by themselves stays
-    if (brought.by === request) go(linkTo(pc, id, ""), true); else outbox.forget(request);
+  useViewEnds(`${address}/v1/panes/${encodeURIComponent(id)}`, opened?.request, front && pc.connection === "live" && isShown, (request, written) => {
+    // who was brought here for it goes back to what they were at; who came by themselves stays, and who has begun something here
+    const field = document.activeElement, writes = written || (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) && field.value.trim() !== "";
+    if (brought.by === request && !writes && overlays() === 0) go(linkTo(pc, id, ""), true); else outbox.forget(request);
   });
   useEffect(() => front && opened ? () => outbox.forget(opened.request) : undefined, [front, opened?.request, outbox]);
   const agent = useRef(pane.agent?.id ?? null), whole = useRef(pane.whole ?? false), watch = useRef(pc.watch);

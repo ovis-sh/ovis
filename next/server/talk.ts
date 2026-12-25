@@ -96,10 +96,15 @@ export class Talk {
   /** `writes` is told of each pane that somebody writes into or stops, in the moment they do. An answer is none: with it the agent goes on with the work it has. */
   constructor(private readonly runtime: Runtime, private readonly questions: Questions, private readonly chats: Chats, private readonly receipts: Receipts, private readonly turns: Turns, private readonly writes: (pane: string) => void = () => {}) {}
 
-  /** Whether a view stands where the agent has its line for messages; null where nobody can tell. A question is none: the chat has a card for it. */
-  async views(pane: string): Promise<boolean | null> {
-    const look = await this.questions.look(pane), holds = look && line(look);
-    return look === null || holds === undefined ? null : holds === null && !look.question;
+  /**
+   * Whether something else stands where the agent has its line for messages, as a view does or a question of one; and whether
+   * somebody has written into that line. null of an agent of which nobody knows the line. It throws where that cannot be seen just now.
+   */
+  async views(pane: string): Promise<{ view: boolean; draft?: true } | null> {
+    const look = await this.questions.look(pane);
+    if (!look) throw new Error(`No agent is seen in ${pane}`);
+    const holds = line(look);
+    return look.agent?.input === undefined ? null : { view: holds === null, ...holds === "draft" && { draft: true as const } };
   }
 
   /** `access` ends when the one who asks may type no more: from then on no key goes in for them. */

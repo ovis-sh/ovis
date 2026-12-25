@@ -50,9 +50,9 @@ function fits(path: string, letters: string): boolean {
   return true;
 }
 /** One row of the menu, and the words it puts into the box. */
-interface Offer { words: string; name: string; about: string; /** Its path, where it is a file. */ file?: string }
+interface Offer { words: string; name: string; about: string; /** Only a guess: what was typed is no part of its name. */ guess?: true; /** Its path, where it is a file. */ file?: string }
 /** The commands that begin with that word, and after them, where it begins the message, those that contain it, whose description has a word that begins so, or that have its letters in this order. */
-function matching(commands: readonly Command[], { typed, from }: { typed: string; from: number }): Command[] {
+function matching(commands: readonly Command[], { typed, from }: { typed: string; from: number }): (readonly [Command, rank: number])[] {
   const sign = typed[0], name = typed.slice(1).toLowerCase(), few = name.length < 2;
   const rank = (command: Command): number => {
     const own = command.name.toLowerCase(), at = (command.sign ?? "/") === sign ? own.indexOf(name) : -2;
@@ -61,7 +61,7 @@ function matching(commands: readonly Command[], { typed, from }: { typed: string
     return at > 0 ? 1 : few ? 4 : command.about.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((word) => word.startsWith(name)) ? 2 : fits(own, name) ? 3 : 4;
   };
   const ranks = commands.map((command) => [command, rank(command)] as const);
-  return [0, 1, 2, 3].flatMap((wanted) => ranks.flatMap(([command, rank]) => rank === wanted ? [command] : []));
+  return [0, 1, 2, 3].flatMap((wanted) => ranks.flatMap(([command, rank]) => rank === wanted ? [[command, rank] as const] : []));
 }
 
 /** What an agent that was stopped had not begun on. */
@@ -81,12 +81,12 @@ const OVER = "over max-wide:-mt-(--over,0px) max-wide:bg-[linear-gradient(transp
 const GLASS = "max-wide:bg-raised/80 max-wide:backdrop-blur-[20px] max-wide:backdrop-saturate-180 max-wide:contrast-more:bg-raised max-wide:contrast-more:backdrop-filter-none";
 
 /** Where a message is written. What stands in the box belongs to the browser: a script that sets it breaks Korean and Japanese input. */
-export function Composer({ address, pane, front, seen, live, unsaid, earlier, drafts, draftKey, model, asked, conversation, send, returned }: { address: string; pane: Pane; front: boolean; /** Its chat is on the screen. */ seen: boolean; /** Its PC is there. */ live: boolean; /** Where the earlier conversations of its folder are listed. */ earlier: string | undefined; /** Nobody has said anything in this chat yet. */ unsaid: boolean; drafts: Drafts; draftKey: string; model: ModelControl; asked: Asked | undefined; conversation: () => string | null; send: (text: string, files: readonly File[]) => Promise<void>; /** Takes what a stop gave back. */ returned: (messages: Back) => void }) {
+export function Composer({ address, pane, front, seen, live, unsaid, earlier, drafts, draftKey, model, asked, conversation, send, returned }: { address: string; pane: Pane; front: boolean; /** Its chat is on the screen. */ seen: boolean; /** Its PC is there. */ live: boolean; /** Where the earlier conversations of its folder are listed; null where that list has none of its program. */ earlier: (() => Promise<string | null>) | undefined; /** Nobody has said anything in this chat yet. */ unsaid: boolean; drafts: Drafts; draftKey: string; model: ModelControl; asked: Asked | undefined; conversation: () => string | null; send: (text: string, files: readonly File[]) => Promise<void>; /** Takes what a stop gave back. */ returned: (messages: Back) => void }) {
   const box = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null);
   const given = useSyncExternalStore(drafts.subscribe, drafts.given);
   const draft = useSyncExternalStore(drafts.subscribe, () => drafts.of(draftKey));
   useKey("write", front ? () => box.current?.focus({ preventScroll: true }) : undefined);
-  const [marked, setMarked] = useState(0);
+  const [marked, setMarked] = useState(0), [moved, setMoved] = useState(false);
   const [closed, setClosed] = useState("");
   const [dragged, setDragged] = useState(false);
   /** Why what was typed to a question went nowhere. */
@@ -121,7 +121,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     return () => { clearTimeout(wait); over.abort(); };
   }, [at, meant]);
   const menu: readonly Offer[] = !word ? [] : meant !== null ? files.map((path) => ({ words: `@${path}`, name: nameOf(path), about: path.slice(0, -nameOf(path).length), file: path }))
-    : matching(commands, word).map((command) => ({ words: written(command), name: written(command), about: command.about }));
+    : matching(commands, word).map(([command, rank]) => ({ words: written(command), name: written(command), about: command.about, ...rank > 1 && { guess: true as const } }));
   const chosen = Math.min(marked, menu.length - 1);
   // a path is no command, and `/btw` is Ovis's own
   const unknown = word?.from === 0 && menu.length === 0 && commands.length > 0 && /^\/[\p{L}\p{N}_:-]+$/u.test(word.typed) && !"/btw".startsWith(word.typed);
@@ -139,7 +139,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     box.current!.style.height = `${box.current!.scrollHeight}px`;
   }, [draft.text, given]);
 
-  const write = (text: string, files = drafts.of(draftKey).files): void => { setMarked(0); setClosed(""); setRefused(null); if (model.trouble) model.look(null); drafts.write(draftKey, { text, files, to: empty ? asked?.question.id : draft.to }); };
+  const write = (text: string, files = drafts.of(draftKey).files): void => { setMarked(0); setMoved(false); setClosed(""); setRefused(null); if (model.trouble) model.look(null); drafts.write(draftKey, { text, files, to: empty ? asked?.question.id : draft.to }); };
   // a question takes no files, and they must not go out with the message after it
   const attach = (files: Iterable<File>): void => {
     if (asked) return setRefused(t.why.question);
@@ -216,9 +216,16 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     }
     // that list is Ovis's own: the program's opens in the terminal, and no message goes in until it is closed there
     if (earlier && files.length === 0 && /^\/resume$/i.test(field.value.trim())) {
-      field.value = "";
-      write("");
-      return go(earlier);
+      const text = field.value;
+      // of a program or a PC that has no such list it goes on as any other
+      return void earlier().then((to) => {
+        const here = box.current;
+        if (!here || here.value !== text) return;
+        if (!to) say(text, []);
+        here.value = "";
+        write("");
+        if (to) go(to);
+      });
     }
     if (withComments(carried, field.value).length > MOST) return setRefused(t.tooMuch(MOST));
     if (beside(field.value, files.length)) return;
@@ -286,9 +293,9 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     // held, a key does no more than its first press did: Enter that took a command from the list, or Escape that closed it
     if (event.repeat && (sends || event.key === "Escape")) return event.preventDefault();
     if (menu.length > 0) {
-      const picks = (event.key === "Tab" && !event.shiftKey) || (event.key === "Enter" && !event.shiftKey && menu[chosen]!.words !== draft.text.slice(word!.from, word!.to));
+      const picks = (event.key === "Tab" && !event.shiftKey) || (event.key === "Enter" && !event.shiftKey && /* a command that no list has is sent as it is, unless somebody chose another one */ (!menu[chosen]!.guess || moved) && menu[chosen]!.words !== draft.text.slice(word!.from, word!.to));
       const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
-      if (step) setMarked((chosen + step + menu.length) % menu.length);
+      if (step) { setMarked((chosen + step + menu.length) % menu.length); setMoved(true); }
       else if (picks) choose(menu[chosen]!);
       else if (event.key === "Tab") setClosed(draft.text);
       if (step || picks) return event.preventDefault();

@@ -160,7 +160,7 @@ export function hasEnded(view: ChatView | null, sent: readonly Sent[]): boolean 
   const last = lastTold(view.entries);
   if (!view.runs?.over && !(last?.type === "note" && last.of === "stop")) return false;
   const has = found(sent, view);
-  return !sent.some(({ request, what, state, entry, opened }) => what.kind === "message" && state === "delivered" && !opened && entry === undefined && !has.has(request) && !carried.has(request));
+  return !sent.some(({ request, what, state, entry, opened }) => what.kind === "message" && state === "delivered" && !opened && entry === undefined && !has.has(request) && !carried.get(request));
 }
 
 /** What its program notes beside a turn, as what was done while nobody looked. */
@@ -260,16 +260,19 @@ export function isMissing({ request, what, state, entry }: Sent, view: ChatView,
  */
 export function printedBy(sent: readonly Sent[], view: ChatView, has: ReadonlyMap<string, string> = found(sent, view)): Map<string, string | null> {
   const all = new Map<string, string | null>(), taken = new Set<string>();
-  if (view.from === "record") for (const { request, what, state, entry, opened } of sent) {
+  if (view.from === "record") for (const { request, what, state, entry, opened, settled } of sent) {
     if (what.kind !== "message" || state !== "delivered" || opened || entry !== undefined || has.has(request) || !/^\s*\/[^\s/]*(?:\s|$)/.test(what.text) || isElsewhere(what, view)) continue;
-    const place = placeOf(what, view) ?? (view.entries.length === 0 && what.after === null ? 0 : null);
+    // the first thing said has no place to count from: then the times tell
+    const place = placeOf(what, view), near = ({ at }: Entry): boolean => at === null || Math.abs(at - settled!) < CLOCKS_MS;
     if (place === null) continue;
-    const since = view.entries.slice(place).filter((one) => !isAside(one) && !taken.has(one.id)), next = since.find(isPersons);
-    if (next?.type === "note") { taken.add(next.id); all.set(request, next.id); } else if (since.length === 0) all.set(request, null);
+    const since = (place === undefined ? view.entries.filter(near) : view.entries.slice(place)).filter((one) => !isAside(one) && !taken.has(one.id)), next = since.find(isPersons);
+    if (next?.type === "note" && near(next)) { taken.add(next.id); all.set(request, next.id); } else if (since.length === 0 && !TOLD_ELSEWHERE.test(what.text)) all.set(request, null);
   }
   return all;
 }
 
+/** Of these the chat shows by itself what came of them, or there is nothing left that could. */
+const TOLD_ELSEWHERE = /^\s*\/(?:compact|compress|clear|new)\b/i;
 /** So long it is said of a command that its answer is in the terminal. */
 const SILENT_FOR_MS = 10 * 60_000;
 /**
@@ -311,7 +314,7 @@ export const isAbove = (item: Sent, view: ChatView): boolean => item.what.kind =
  * A key that went into a dialog only where that went wrong: the dialog showed itself what came of it.
  */
 export const shown = (sent: readonly Sent[], view: ChatView | null, resting: boolean, now = Date.now()): Sent[] => {
-  const entries = view?.entries ?? [], since = sinceOf(entries), has = view && found(sent, view), done = view && spent(sent, view, resting, now);
+  const entries = view?.entries ?? [], since = sinceOf(entries), has = view && found(sent, view), done = view && spent(sent, view, resting, now), carried = view && printedBy(sent, view, has!);
   const cleared = entries.length > 0 ? -1 : sent.findLastIndex(({ state, what }) => state === "delivered" && what.kind === "message" && what.after !== null && what.after !== SCREEN);
   const isEarlier = (item: Sent, what: Message): boolean => view?.from === "record" && entries.length > 0
     && (isElsewhere(what, view) || placeOf(what, view) === null || (placeOf(what, view) === undefined && item.made < since));
@@ -319,6 +322,8 @@ export const shown = (sent: readonly Sent[], view: ChatView | null, resting: boo
     const { what, state } = item;
     if (what.kind === "answer") return what.question.screen ? isTrouble(item) : state !== "delivered" || askedAt(item) >= since;
     if (item.entry !== undefined || has?.has(item.request)) return false;
+    // it stands above what it printed
+    if (carried?.get(item.request)) return true;
     return state !== "delivered" || !(isEarlier(item, what) || done?.has(item.request) || (i <= cleared && (resting || (view !== null && isElsewhere(what, view)))));
   });
 };

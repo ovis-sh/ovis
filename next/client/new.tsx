@@ -244,6 +244,12 @@ const keyOf = ({ agent, resume }: Earlier): string => `${agent.id} ${resume}`;
 const resumed = (change: Change): string | null => "start" in change && change.start?.resume !== undefined ? `${change.start.agent} ${change.start.resume}` : null;
 const talksIn = (folder: string): string | null => folder ? `/v1/conversations?${new URLSearchParams({ folder })}` : null;
 
+/** Where the earlier conversations of the pane's agent are listed; null where the list has none of it, or its PC does not know any. */
+export async function earlierOf(pc: PcView, workspace: Workspace, agent: string): Promise<string | null> {
+  const path = talksIn(workFolder(pc, workspace)), talks = path && await get<Conversations>(pc, path).catch(() => null);
+  return talks && talks.conversations.some((one) => one.agent.id === agent) ? `${linkToNew(pc, workspace.id)}/earlier` : null;
+}
+
 /** What was talked about in this folder before: a tap goes on with it, or to where it is open. */
 function Talks({ pc, folder, maybe, sought, onPick }: { pc: PcView; folder: string; sought: boolean; /** What may have been started already. */ maybe: Change | undefined; onPick: (earlier: Earlier) => void }) {
   const now = useNow(60_000), [all, setAll] = useState(false);
