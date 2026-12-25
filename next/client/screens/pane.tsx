@@ -8,7 +8,7 @@ import { change, NO_PAGE, type Place, placeOf, useOpen, withOpen } from "../box/
 import { useChanges } from "../box/use-changes.ts";
 import { Awaited } from "../awaited.tsx";
 import { copyTold } from "../copy.ts";
-import type { Drafts } from "../drafts.ts";
+import { useLeft } from "../drafts.ts";
 import { go } from "../go.ts";
 import { Held } from "../held.tsx";
 import { inFront, isHere, onUse } from "../here.ts";
@@ -22,7 +22,7 @@ import icon from "../icon.png?no-inline";
 import { useAwake } from "../awake.ts";
 import { Mark, SMALL, TOOL, useNarrow, useRoomy } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { faceOf, isAway, isOn, lastLooked, linkTo, linkToNew, needs, ownOf, paneOf, type Pcs, tabsOf, waitingAfter, workspacesOf } from "../pcs.ts";
+import { faceOf, isAway, isOn, lastLooked, linkTo, linkToNew, needs, ownOf, paneOf, tabsOf, waitingAfter, workspacesOf } from "../pcs.ts";
 import { pullChoices, PullFoot } from "../pull.tsx";
 import { standOf } from "../read.ts";
 import { remember } from "../remember.ts";
@@ -41,22 +41,7 @@ import { Strip, useLayout } from "./tabs.tsx";
 export const usePaneMenu = later(() => import("./pane-menu.tsx"));
 export const useAlertSwitch = later(() => import("../alert-switch.tsx"));
 export const useOutbox = later(() => import("../outbox.ts").then(({ Outbox }) => Outbox.open()));
-/** Says where words are that no box shows. */
-export const useLeft = later(() => import("../left.tsx"));
-let pcsNow: Pcs | undefined, draftsNow: Drafts | undefined;
-export const useDrafts = later(async () => {
-  const drafts = await (await import("../drafts.ts")).Drafts.open();
-  draftsNow = drafts;
-  if (pcsNow) drafts.follow(pcsNow.views());
-  return drafts;
-});
-/** Keeps the drafts in step with what each PC runs, whether they opened before or after the list began. */
-export function bindDrafts(all: Pcs): void {
-  pcsNow = all;
-  draftsNow?.follow(all.views());
-  all.subscribe(() => { draftsNow?.follow(all.views()); });
-}
-const useClose = later(async () => { const [part] = await Promise.all([import("./close.tsx"), useDrafts.get()]); return part; });
+const useClose = later(() => import("./close.tsx"));
 export const useBoxes = later(() => import("../box/boxes.tsx"));
 const useLoad = later(() => import("../load.tsx"));
 const useSteps = later(() => import("../steps.ts"));
@@ -79,17 +64,17 @@ function turnAlerts(part: ReturnType<typeof useAlertSwitch>): void {
 const PHONE = Math.min(screen.width, screen.height) < 500 && matchMedia("(pointer: coarse)").matches;
 
 /** What a face of a pane is given. `front`: it is the one shown of the pane the address names, and so what somebody types into. `behind`: the other face covers it. `offer` puts what else can be done with it into the pane's menu. */
-export interface FaceProps extends Omit<ScreenProps, "outbox" | "drafts"> { outbox: Outbox; drafts: Drafts; pc: PcView; pane: Pane; front: boolean; behind: boolean; offer: ((choices: readonly Choice[]) => void) | undefined }
-type ArrivingFaceProps = Omit<FaceProps, "outbox" | "drafts"> & { outbox: Outbox | null; drafts: Drafts | null };
+export interface FaceProps extends Omit<ScreenProps, "outbox"> { outbox: Outbox; pc: PcView; pane: Pane; front: boolean; behind: boolean; offer: ((choices: readonly Choice[]) => void) | undefined }
+type ArrivingFaceProps = Omit<FaceProps, "outbox"> & { outbox: Outbox | null };
 
 /** The engine that draws a terminal is as large as all the rest: it comes with the first terminal somebody opens. */
-export const useTerminal = later(async () => { const [face] = await Promise.all([import("../terminal/face.tsx"), useOutbox.get(), useDrafts.get()]); return face; });
+export const useTerminal = later(async () => { const [face] = await Promise.all([import("../terminal/face.tsx"), useOutbox.get()]); return face; });
 /** What reads and draws a conversation. The list alone does without it; main.tsx fetches it at once where the page opens at a chat, and else after the list. */
-export const useChat = later(async () => { const [face] = await Promise.all([import("../chat/face.tsx"), useOutbox.get(), useDrafts.get()]); return face; });
+export const useChat = later(async () => { const [face] = await Promise.all([import("../chat/face.tsx"), useOutbox.get()]); return face; });
 /** A face that comes later. What stands there until then is where the chat says that it is read. */
 const arriving = <T,>(part: Later<T>, faceIn: (part: T) => ComponentType<FaceProps>, says: () => string) => function Arriving(given: ArrivingFaceProps) {
-  const here = part(), { outbox, drafts } = given, Face = here && outbox && drafts && faceIn(here);
-  return Face ? <Face {...given} outbox={outbox} drafts={drafts} /> : <div className="min-h-0 flex-1 px-safe-4 pt-4"><Awaited part={part} says={says()} /></div>;
+  const here = part(), { outbox } = given, Face = here && outbox && faceIn(here);
+  return Face ? <Face {...given} outbox={outbox} /> : <div className="min-h-0 flex-1 px-safe-4 pt-4"><Awaited part={part} says={says()} /></div>;
 };
 
 /** The faces of one pane, one tap apart, and what each adds to the pane's address. One that `stays` is as it was left when it is opened again. Files and web pages are boxes of their own, and hang on a pane the same way. */
@@ -110,7 +95,7 @@ export function PaneScreen(props: ScreenProps) {
   const pc = pcs.find((pc) => pc.address === address), pane = pc && paneOf(pc, at["pane"]!);
   const { face: shown } = named(at["face"]);
   const narrow = useNarrow(), roomy = useRoomy(), load = useLoad(!narrow && settings.pcLoad), why = useAway(), alertsPart = useAlertSwitch(false), alerts = useSyncExternalStore(alertsPart?.listen ?? never, alertsPart?.state ?? noAlerts), seen = useSyncExternalStore(read.subscribe, read.panes);
-  const gone = useSyncExternalStore(drafts?.subscribe ?? never, () => drafts?.left(address) ?? false), left = useLeft(gone);
+  const gone = useSyncExternalStore(drafts.subscribe, () => drafts.left(address)), left = useLeft(gone);
   const [offered, offer] = useState<readonly Choice[]>([]);
   useAwake(settings.staysLit && pane !== undefined && !covered);
 
@@ -166,7 +151,7 @@ export function PaneScreen(props: ScreenProps) {
   const changes = useChanges(pc, narrow || pc?.watch ? undefined : pane, false), changed = changes && "files" in changes ? changes.files.length : 0;
   const other = FACES.find(({ face }) => face !== shown)!;
   const boxed = !narrow && open.length > 0 && loaded;
-  const layout = useLayout(pc, workspace, pane, drafts, useDrafts.get);
+  const layout = useLayout(pc, workspace, pane, drafts);
   const steps = useSteps(), strip = pc && pane && workspace && <Strip pc={pc} away={away} workspace={workspace} pane={pane} read={read} layout={layout} asks={menu !== null} />;
   const toOther = pc && pane && linkTo(pc, pane.id, other.face), kind = (face: string) => face === "terminal" ? "terminal" as const : "chat" as const;
   useKey("face", toOther && !covered ? () => { go(toOther, true); if (isOwn(address)) used(...viewed(kind(other.face), "shortcut", pane.agent)); } : undefined);
@@ -246,7 +231,7 @@ export function PaneScreen(props: ScreenProps) {
       {narrow && pc && pane && shown !== "terminal" && why && <why.Trouble pcs={pcs} pc={pc} />}
       {layout.said}
       {pc && pane && <Restarted key={`stopped ${address}|${pane.id}`} pcs={[pc]} pane={pane.id} />}
-      {gone && left && drafts && <left.Gone href={today(address, at["pane"], shown || "chat")} close={() => drafts.readLeft(address)} />}
+      {gone && left && <left.Gone href={today(address, at["pane"], shown || "chat")} close={() => drafts.readLeft(address)} />}
       {pc && pane ? <div className="flex min-h-0 flex-1">
         <div className={`flex min-w-0 flex-1 flex-col wide:bg-chrome wide:pl-0.75 ${boxed ? "" : "wide:pr-0.75"}`}><Panes key={address} pc={pc} tab={tab} shown={pane} layout={layout}
           head={!narrow && tab && !(PHONE && "pane" in tab.shape) ? (one) => <Head pc={pc} workspace={workspace!} tab={tab} pane={one} on={one === pane} layout={layout} turn={turnOf(one)}

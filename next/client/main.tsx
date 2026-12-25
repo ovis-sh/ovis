@@ -3,7 +3,7 @@ import { type ComponentType, type ReactNode, StrictMode, useEffect, useLayoutEff
 import { createRoot } from "react-dom/client";
 import { Beside } from "./beside.tsx";
 import { askAhead } from "./chat/ahead.ts";
-import type { Drafts } from "./drafts.ts";
+import { Drafts } from "./drafts.ts";
 import { cameAlone, go, isLeaving, led, onNavigate, removed } from "./go.ts";
 import { Broke, Held, useBroken } from "./held.tsx";
 import { arrive, tellHere } from "./here.ts";
@@ -21,7 +21,7 @@ import { useArrange } from "./screens/agents.tsx";
 import { BoxScreen } from "./screens/box.tsx";
 import { List, useListMenu, useNotice, useUsage } from "./screens/list.tsx";
 import { NewScreen } from "./screens/new.tsx";
-import { bindDrafts, PaneScreen, useAlertSwitch, useBoxes, useChat, useDrafts, useOutbox, usePaneMenu, useTerminal } from "./screens/pane.tsx";
+import { PaneScreen, useAlertSwitch, useBoxes, useChat, useOutbox, usePaneMenu, useTerminal } from "./screens/pane.tsx";
 import { LAST, recall, remember } from "./remember.ts";
 import { Restarted } from "./restarted.tsx";
 import { followTheme, settings } from "./settings.ts";
@@ -34,7 +34,7 @@ import { view } from "./workspaces.ts";
 import "./style.css";
 
 /** What every screen is given: the PCs as they are known now, what its path names (`/pane/:pane` gives `pane`, and `pc` is the address of its PC), and what this device keeps. */
-export interface ScreenProps { pcs: readonly PcView[]; at: Record<string, string>; /** Its own path after HOME, which is not the address while it is `covered`. */ path: string; outbox: Outbox | null; drafts: Drafts | null; read: ReadMarks; /** The list lies over it: nobody looks at it now. */ covered: boolean }
+export interface ScreenProps { pcs: readonly PcView[]; at: Record<string, string>; /** Its own path after HOME, which is not the address while it is `covered`. */ path: string; outbox: Outbox | null; drafts: Drafts; read: ReadMarks; /** The list lies over it: nobody looks at it now. */ covered: boolean }
 
 /** Every screen beside the list and the path it stands at, after the address of its PC. A new one is its file and its line; any other path is the list alone. */
 const SCREENS: readonly (readonly [path: string, screen: ComponentType<ScreenProps>])[] = [
@@ -83,10 +83,10 @@ window.addEventListener("keydown", (event) => {
 let stands!: () => void;
 const standing = new Promise<void>((resolve) => { stands = resolve; });
 
-function App({ all, useNews, read }: { all: Pcs; useNews: Later<News> } & Pick<ScreenProps, "read">) {
+function App({ all, useNews, drafts, read }: { all: Pcs; useNews: Later<News> } & Pick<ScreenProps, "drafts" | "read">) {
   const views = useSyncExternalStore(all.subscribe, all.views);
   const path = useSyncExternalStore(onNavigate, () => screenAt(location.href).slice(HOME.length));
-  const narrow = useNarrow(), outbox = useOutbox(false), drafts = useDrafts(false);
+  const narrow = useNarrow(), outbox = useOutbox(false);
   const find = (path: string) => SCREENS.flatMap(([pattern, Screen]) => { const at = match(pattern, path); return at ? [{ Screen, at, path }] : []; })[0];
   const here = find(path);
   const shown = here ?? (narrow ? find(recall(LAST) ?? "") : undefined);
@@ -258,9 +258,9 @@ async function start(): Promise<void> {
     arrive();
     go(`${HOME}${pc && pc !== "local" ? `/pc/${encodeURIComponent(pc)}` : ""}/pane/${encodeURIComponent(pane)}`);
   });
-  const [before, read] = await Promise.all([soon(keptUnder<PcKept>("pc:"), STORE_MS, "store").then((all) => all ?? new Map<string, PcKept>()), ReadMarks.open(), learned, Promise.race([themed, new Promise((resolve) => { setTimeout(resolve, 500); })])]);
+  const [before, drafts, read] = await Promise.all([soon(keptUnder<PcKept>("pc:"), STORE_MS, "store").then((all) => all ?? new Map<string, PcKept>()), Drafts.open(), ReadMarks.open(), learned, Promise.race([themed, new Promise((resolve) => { setTimeout(resolve, 500); })])]);
   const all = new Pcs(before, settings.usage), begun = screenAt(location.href);
-  bindDrafts(all);
+  drafts.follow(all.views());
   const wakeOutbox = (): void => { void first.then(() => useOutbox.get()).then((outbox) => outbox.wake(), useOutbox.want); };
 
   let live = "", found = false, leaving = false, onIcon: number | undefined, taken: object | undefined;
@@ -271,6 +271,7 @@ async function start(): Promise<void> {
     // of several that it says while that part is on its way the last holds: Chromium has them ready in any order
     if (told && told !== taken) { taken = told; import("./taken.ts").then(({ take }) => { if (told === taken) take(told); }, () => { taken = undefined; }).catch((error: unknown) => { console.warn(error); }); }
     read.follow(pcs);
+    drafts.follow(pcs);
     shows?.(pcs);
     const now = pcs.filter(({ connection }) => connection === "live").map(({ address }) => `${address}|`).join();
     if (now !== live) { live = now; wakeOutbox(); void first.then(fetchChat); }
@@ -283,7 +284,7 @@ async function start(): Promise<void> {
       leaving = true;
       // nothing more can be begun here, and what was typed into a terminal goes into its line
       root.render(<p className="p-8 text-dim">{t.connection.connecting}</p>);
-      Promise.all([withOld(), useOutbox.get(), useDrafts.get()]).then(([{ leave }, outbox, drafts]) => leave(outbox, drafts)).catch(() => { location.replace("/"); });
+      Promise.all([withOld(), useOutbox.get()]).then(([{ leave }, outbox]) => leave(outbox, drafts)).catch(() => { location.replace("/"); });
     }
     // the icon of the installed app says the same. Other windows write it too: one that has no list yet does not
     if (waiting !== onIcon && (now || onIcon !== undefined)) {
@@ -315,7 +316,7 @@ async function start(): Promise<void> {
     document.removeEventListener("visibilitychange", forget);
     return new News(all, outbox, (item, where) => { useSpoken.get().then(({ tell }) => tell(item, where), () => {}); }, sounds, told, looks);
   });
-  root.render(<StrictMode><Held as="page"><App all={all} useNews={useNews} read={read} /></Held></StrictMode>);
+  root.render(<StrictMode><Held as="page"><App all={all} useNews={useNews} drafts={drafts} read={read} /></Held></StrictMode>);
 }
 const at = screenAt(location.href).slice(HOME.length), opened = match("/pane/:pane", at);
 // opened at a chat, as from an alert: what is said in it comes beside what draws it
@@ -332,9 +333,8 @@ void (opened ? learned : first).then(letters).catch(() => {});
 const { uiFont, chatFont } = settings;
 if (uiFont || chatFont) void first.then(() => import("./pc-fonts.ts")).then(({ fontsOfPc }) => fontsOfPc([uiFont, chatFont].filter(Boolean).join())).catch(() => {});
 // these come one after the other, for whoever opens something meanwhile needs the line too, and at the first visit once what is read has come
-void Promise.all([standing, first]).then(async () => {
+void first.then(async () => {
   void useOutbox.get().catch(useOutbox.want);
-  void useDrafts.get().catch(useDrafts.want);
   void useAlertSwitch.get().catch(useAlertSwitch.want);
   await withOld().catch(() => {});
   if (!navigator.serviceWorker?.controller) await new Promise((done) => setTimeout(done, 3_000));
