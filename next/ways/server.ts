@@ -2,7 +2,7 @@ import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
 import { panesIn } from "../protocol/shape.ts";
 import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
-import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Cuts, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, keyOf, Later, limitIn, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, type Piece, PinChange, type Question, type Receipt, type Runs, type Shape, type Tab, type Task, Told, type Work, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
+import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Cuts, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, keyOf, Later, limitIn, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, type Pin, type Piece, PinChange, type Question, type Receipt, type Runs, type Shape, type Tab, type Task, Told, type Work, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
 const without = (shape: Shape, pane: string): Shape | null => {
