@@ -1434,6 +1434,17 @@ export const WAYS: Ways = {
     await gone(same);
   } },
 
+  "what a newer PC tells in words of its own stands in the list and the chat, and its question is answered in the terminal": { async walk({ page, pc, open }) {
+    const newer = (what: object): never => what as never;
+    pc.change("count", newer({ status: "dancing", finish: "danced" }));
+    pc.put(newer({ ...pc.entities.get("pc"), pins: [{ kind: "file", id: "f" }] }), newer({ kind: "question", id: "loud", pane: "count", asked: Date.now(), text: "How loud?", about: null, options: { from: 0, to: 10 }, many: false, write: true }));
+    pc.another("count", [newer({ type: "sound", id: "s", at: Date.now() }), ...talk({ type: "text", text: "Counted." })]);
+    await open("/next");
+    await page.getByRole("link", { name: /재고 세기/ }).first().tap();
+    for (const words of ["Counted.", "This version of Ovis cannot show this entry. See the terminal.", "How loud?", "Ovis cannot read this dialog. Answer it in the terminal."]) await see(page.getByText(words));
+    equal(await page.getByRole("button", { name: "Send answer" }).count(), 0);
+  } },
+
   "many files stand in one row on a phone, the last one in sight, and the way to send stays where it is": { size: { width: 360, height: 480 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();
