@@ -6,6 +6,7 @@ import { canBegin, isOn, ownOf, panesOf, pinKey, pinsIn, tabsOf, workspacesOf } 
 import { arrange } from "./placing.ts";
 import { refused } from "./refused.ts";
 import { fetch } from "./way.ts";
+import { t } from "./words.ts";
 import { pinnedFirst, treeOf } from "./workspaces.ts";
 
 /** Where somebody else says which tab a terminal is in, there is no order to change here. */
@@ -38,6 +39,7 @@ export const orderAll = (pc: PcView, order: readonly string[], ask: () => Promis
 async function pinBefore(pin: Pin, next: Pin | undefined): Promise<Outcome> {
   const bare = ({ pc, kind, id }: Pin): Pin => ({ ...pc !== undefined && { pc }, kind, id });
   const answer = await fetch("/v1/pin", { method: "POST", headers: { "x-herdr-machine": "1", "content-type": "application/json" }, body: JSON.stringify({ pin: bare(pin), on: true, before: next ? bare(next) : null } satisfies PinChange), signal: within(30_000) });
+  if (answer.status === 204) return { failed: t.tooOld };
   return answer.ok ? { pane: null } : { failed: (await refused(await answer.json())).message };
 }
 
@@ -55,6 +57,8 @@ export async function putRow(pcs: readonly PcView[], pc: PcView, id: string, ahe
     const one = branch.under.find((other) => other.id === id);
     return one ? { ...branch, under: before(branch.under, one, branch.under.find((other) => other.id === ahead), branch.under.filter((other) => peers.includes(other.id))) } : branch;
   });
-  const order = [...moved.flatMap(({ workspace, under }) => [workspace, ...under]), ...workspacesOf(pc).filter((one) => !all.includes(one))].map((workspace) => workspace.id);
+  const order = moved.flatMap(({ workspace, under }) => [workspace, ...under]).map((workspace) => workspace.id);
+  // one that shows no terminal stays behind the one it stands behind
+  workspacesOf(pc).forEach((one, i, told) => { if (!order.includes(one.id)) order.splice(i && order.indexOf(told[i - 1]!.id) + 1, 0, one.id); });
   return orderAll(pc, order, () => change(pc.address, { do: "order_workspaces", workspaces: order }));
 }

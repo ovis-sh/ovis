@@ -804,6 +804,7 @@ export const MENU_WAYS: Ways = {
     deepEqual(orders(), ["tools checkout stock refund blog", "tools blog checkout stock refund", "tools blog checkout refund stock", "blog tools checkout refund stock", "tools blog checkout refund stock", "tools checkout refund stock blog"]);
     // the menu has it for a finger, and says why where it was not done
     answers = true;
+    pc.put({ ...now(), workspaces: ["tools", "checkout", "refund", "stock", "blog"] });
     deepEqual((await menuOf(page, line("tools"))).slice(0, 2), ["Pin workspace", "Move down"]);
     await page.keyboard.press("Escape");
     pc.refuses = "herdr is gone";
@@ -824,7 +825,7 @@ export const MENU_WAYS: Ways = {
     await shows("blog tools stock checkout refund");
     await until(() => (now().pins ?? []).map(({ id }) => id).join(" ") === "blog flag tools stock");
     equal(pc.layouts.length, keeps);
-    // what is looked for stands as it was found, and a device that may only watch moves nothing
+    // what is looked for stands as it was found
     await page.getByRole("searchbox").fill("o");
     await shows("blog tools stock checkout refund");
     await line("tools").focus();

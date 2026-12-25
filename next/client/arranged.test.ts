@@ -8,7 +8,7 @@ Object.defineProperty(navigator, "language", { value: "en", configurable: true }
 const { peersOf, putRow } = await import("./arranged.ts"), { workspacesOf, pinsIn } = await import("./pcs.ts");
 
 const asked = spyOn(globalThis, "fetch");
-beforeEach(() => { asked.mockImplementation((async (url: string) => url.endsWith("/v1/pin") ? new Response(null, { status: 204 }) : Response.json({ pane: null })) as never); });
+beforeEach(() => { asked.mockImplementation((async (url: string) => url.endsWith("/v1/pin") ? Response.json({ placed: true }) : Response.json({ pane: null })) as never); });
 afterEach(() => { asked.mockReset(); });
 const heard = (): unknown[] => asked.mock.calls.map(([url, init]) => [url, JSON.parse(init!.body as string)]);
 
@@ -36,12 +36,12 @@ it("lets a workspace go among those that stand as it does in the list, and none 
 it("takes the worktrees of a workspace along, and tells its PC of all in their new order", async () => {
   const own = pc("/pc/w1", null, "a+1 a b empty- a+2 c");
   expect(await putRow([own], own, "a", null)).toEqual({ pane: null });
-  expect(heard()).toEqual([["/pc/w1/v1/layout", { do: "order_workspaces", workspaces: ["b", "c", "a", "a+1", "a+2", "empty-"] }]]);
+  expect(heard()).toEqual([["/pc/w1/v1/layout", { do: "order_workspaces", workspaces: ["b", "empty-", "c", "a", "a+1", "a+2"] }]]);
   // it stands so before the PC tells it, and what is moved next goes on from there
-  expect(order(own)).toBe("b c a a+1 a+2 empty-");
+  expect(order(own)).toBe("b empty- c a a+1 a+2");
   await putRow([own], own, "a+2", "a+1");
   await putRow([own], own, "c", "b");
-  expect(order(own)).toBe("c b a a+2 a+1 empty-");
+  expect(order(own)).toBe("c b empty- a a+2 a+1");
   // one that is there no more, or is none of these, is moved nowhere
   expect([await putRow([own], own, "c", "a+1"), await putRow([own], own, "gone", null), await putRow([own], own, "c", "c")]).toEqual([null, null, null]);
   expect(asked).toHaveBeenCalledTimes(3);
@@ -57,5 +57,9 @@ it("gives a pin its place among those of its PC, and leaves the others where the
   expect(heard()).toEqual([["/v1/pin", { pin: { kind: "workspace", id: "c" }, on: true, before: { kind: "workspace", id: "a" } }], ["/v1/pin", { pin: { kind: "workspace", id: "a" }, on: true, before: { kind: "pane", id: "c:p" } }]]);
   asked.mockImplementation((async () => Response.json({ error: { code: "failed", message: "This is not pinned any more" } }, { status: 500 })) as never);
   expect(await putRow(all, own, "a", "c")).toEqual({ failed: "This is not pinned any more" });
+  expect(now()).toBe("c x b a *c:p *a:p");
+  // an Ovis from before takes it for a pin that is there already
+  asked.mockImplementation((async () => new Response(null, { status: 204 })) as never);
+  expect("failed" in (await putRow(all, own, "a", "c"))!).toBe(true);
   expect(now()).toBe("c x b a *c:p *a:p");
 });

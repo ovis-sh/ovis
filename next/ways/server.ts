@@ -275,7 +275,7 @@ export class ScriptedPc {
     if (path === "/v1/pin") {
       const { pin, on, before } = PinChange.parse(await request.json()), now = this.entities.get("pc") as Pc, others = now.pins!.filter((one) => !Bun.deepEquals(one, pin)), at = before ? others.findIndex((one) => Bun.deepEquals(one, before)) : others.length;
       this.put({ ...now, pins: on ? others.toSpliced(at, 0, pin) : others });
-      return new Response(null, { status: 204 });
+      return before === undefined ? new Response(null, { status: 204 }) : Response.json({ placed: true });
     }
     if (path === "/v1/mute") {
       const { pane, pc = "", on } = Mute.parse(await request.json());

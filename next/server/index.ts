@@ -329,7 +329,8 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     // herdr gives an id out again, whose pin would then be another one's. Of the panes of another PC nobody here knows that they are closed
     const gone = ({ pc, kind, id }: Pin): boolean => pc === undefined && here?.problem === null && !there.has(`${kind} ${id}`);
     try { host.pins.pin(given.data.pin, given.data.on, gone, given.data.before); } catch (error) { return failure(500, "failed", error instanceof Error ? error.message : String(error)); } finally { void list.news(); }
-    return new Response(null, { status: 204 });
+    // an Ovis from before does not know `before`, and says nothing of it
+    return given.data.before === undefined ? new Response(null, { status: 204 }) : Response.json({ placed: true });
   }
 
   /** What the agents of the other PCs write. */

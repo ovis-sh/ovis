@@ -33,8 +33,10 @@ test("one that is pinned goes before another or behind all, and only while both 
   // somebody else took the one or the other away meanwhile
   expect(() => { pins.pin({ kind: "workspace", id: "w3" }, true, here, w1); }).toThrow("not pinned any more");
   expect(() => { pins.pin(w1, true, here, { kind: "workspace", id: "w3" }); }).toThrow("not pinned any more");
-  expect(() => { pins.pin(w1, true, ({ id }) => id === "w2", w2); }).toThrow("not pinned any more");
   expect([kept.pins, kept.settings.lockedAgents]).toEqual([["no pin", "local:w1:p1", "local:workspace:w2", "far:workspace:w1", "local:workspace:w1"], ["local:w1:p1"]]);
+  // one that is closed is still on the page that names it, and goes with this
+  pins.pin(w1, true, ({ id }) => id === "w2", w2);
+  expect(kept.pins).toEqual(["no pin", "local:w1:p1", "local:workspace:w1", "far:workspace:w1"]);
 });
 
 test("an agent stays pinned and locked under the id it gets, and no other is by that", () => {
