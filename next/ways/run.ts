@@ -14,7 +14,8 @@ import { TYPING_WAYS } from "./ways.typing.ts";
 /**
  * `bun next/ways/run.ts [word…]`: every way of ways.ts whose name has the words, on Chromium and WebKit at the size of a
  * phone, against the built client (`bun run build`) and scripted PCs, once with these screens beside today's and once
- * with a PC that opens them first (next/protocol/first.ts). OVIS_WAYS_BROWSER names one of the two browsers.
+ * with a PC that opens them first (next/protocol/first.ts). OVIS_WAYS_BROWSER names one of the two browsers,
+ * and OVIS_WAYS_PART=1/2 is the first half of the ways.
  */
 export interface Way {
   page: Page;
@@ -27,8 +28,6 @@ export interface Way {
 }
 
 const DIST = join(import.meta.dirname, "../../dist");
-/** Of each engine; more than the processor has room for, and taps come late. */
-const AT_ONCE = Math.min(6, Math.ceil(availableParallelism() / 2));
 const LIMIT_MS = 20_000;
 /** What WebKit reports though the page did nothing wrong: a request that a reload ended, and heights that settle a frame later. */
 const NOISE = /access control checks|ResizeObserver loop/;
@@ -47,7 +46,13 @@ async function firstLoad(): Promise<number> {
 const words = process.argv.slice(2);
 const ways = Object.entries({ ...WAYS, ...TERMINAL_WAYS, ...TYPING_WAYS, ...MENU_WAYS, ...THUMB_WAYS, ...RECORDED_WAYS }).flatMap(([name, way]) => [{ name, way, first: false }, { name: `${name}, these screens first`, way, first: true }])
   .filter(({ name }) => words.every((word) => name.includes(word)));
-const browsers = [["chromium", chromium], ["webkit", webkit]] as const;
+const only = process.env["OVIS_WAYS_BROWSER"];
+if (!["chromium", "webkit", undefined].includes(only)) throw new Error("OVIS_WAYS_BROWSER is chromium, webkit, or both without it");
+const browsers = ([["chromium", chromium], ["webkit", webkit]] as const).filter(([name]) => (only ?? name) === name);
+const [part, parts] = /^([1-9]\d*)\/([1-9]\d*)$/.exec(process.env["OVIS_WAYS_PART"] ?? "1/1")?.slice(1).map(Number) ?? [];
+if (!part || !parts || part > parts) throw new Error("OVIS_WAYS_PART is 1/2, 2/2 and the like, or all of them without it");
+/** Of each engine; more than the processor has room for, and taps come late. */
+const AT_ONCE = Math.min(6, Math.ceil(availableParallelism() / browsers.length));
 
 async function walk(browser: Browser, way: Ways[string], first: boolean): Promise<void> {
   const pcs = shop(), server = serve(() => pcs, DIST, 0, first);
@@ -72,12 +77,11 @@ async function walk(browser: Browser, way: Ways[string], first: boolean): Promis
   }
 }
 
-if (!["chromium", "webkit", undefined].includes(process.env["OVIS_WAYS_BROWSER"])) throw new Error("OVIS_WAYS_BROWSER is chromium, webkit, or both without it");
 let failed = 0, walked = 0;
 const began = performance.now();
-await Promise.all(browsers.filter(([name]) => (process.env["OVIS_WAYS_BROWSER"] ?? name) === name).map(async ([engine, type]) => {
+await Promise.all(browsers.map(async ([engine, type]) => {
   const browser = await type.launch(engine === "chromium" && process.env["CHROME_PATH"] ? { executablePath: process.env["CHROME_PATH"] } : {});
-  const queue = ways.filter(({ way: { on } }) => (on ?? engine) === engine);
+  const queue = ways.filter(({ way: { on } }) => (on ?? engine) === engine).filter((_, i) => i % parts === part - 1);
   await Promise.all(Array.from({ length: AT_ONCE }, async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
       const { name, way, first } = next, start = performance.now();
@@ -92,5 +96,5 @@ await Promise.all(browsers.filter(([name]) => (process.env["OVIS_WAYS_BROWSER"] 
 const loads = await firstLoad();
 if (loads > FIRST_LOAD_MOST) failed += 1;
 console.log(`${loads > FIRST_LOAD_MOST ? "FAIL" : "ok  "} the first load is ${loads} bytes, at most ${FIRST_LOAD_MOST}`);
-console.log(`${ways.length} ways, ${failed} failed, ${((performance.now() - began) / 1000).toFixed(1)} s`);
+console.log(`${walked} walked, ${failed} failed, ${((performance.now() - began) / 1000).toFixed(1)} s`);
 process.exit(failed > 0 || walked === 0 ? 1 : 0);
