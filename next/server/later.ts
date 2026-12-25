@@ -39,7 +39,9 @@ export class Later {
         if (!("off" in wish)) return await this.#keep(pane, wish, owner);
         const kept = this.#kept.has(pane);
         if (kept) this.#put(pane, null);
-        return await this.talk.staysPut(pane, kept, access);
+        // it may have met the limit again since, and be about to go on by itself now
+        const limit = kept ? await this.chats.limit(pane).catch(() => undefined) : undefined;
+        return await this.talk.staysPut(pane, limit !== undefined && !limit?.itself, access);
       } catch { return { result: "refused", why: "failed" }; }
     }));
   }

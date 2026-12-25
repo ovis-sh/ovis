@@ -381,9 +381,9 @@ export type Entry = z.infer<typeof Entry>;
 /** Whether it is words to the agent or from it: somebody's, its own, or another session's. */
 export const isSaid = (entry: Entry): entry is Extract<Entry, { type: "user" | "text" | "note" }> => entry.type === "user" || entry.type === "text" || (entry.type === "note" && entry.of === "session");
 
-/** The limit a chat ends with, whatever its program has noted since; undefined where somebody said something after it, or stopped the agent, or that went on. `entry` and `Chat.later` of /v1/panes/:pane/later are about this one. */
+/** The limit a chat ends with, whatever its program has noted since; undefined where somebody said something after it, or stopped the agent, or that went on or failed at something else. `entry` and `Chat.later` of /v1/panes/:pane/later are about this one. */
 export function limitIn(entries: readonly Entry[]): Extract<Entry, { type: "note" }> & { limit: { opens: number | null } } | undefined {
-  const last = entries.findLast((entry) => entry.type !== "note" || entry.limit || isWord(entry));
+  const last = entries.findLast((entry) => entry.type !== "note" || entry.limit || entry.failed || isWord(entry));
   return last?.type === "note" && last.limit ? { ...last, limit: last.limit } : undefined;
 }
 /** Whether somebody said something with it, if only that the agent is to stop. */

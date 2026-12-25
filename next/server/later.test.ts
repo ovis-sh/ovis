@@ -57,8 +57,17 @@ it("knows it again after a new start, also long after the time, and says it once
 });
 
 it("is taken back with one press, which also keeps the program from going on by itself", async () => {
-  const { keep, off, later, said, put, chats } = pane();
+  const { keep, off, later, said, put, chats, at } = pane();
   expect([await keep(), await off(), await off(), put]).toEqual(["delivered", "delivered", "delivered", [true, false]]);
+  // it met the limit again meanwhile and is about to go on by itself, or nobody can say: then the wish alone is not all
+  for (const now of [{ conversation: "c", entry: "f", opens: OPENS, itself: true }, new Error("deaf")]) {
+    const before = at.limit;
+    await keep();
+    at.limit = now;
+    await off();
+    expect([put.at(-1), chats.later.size]).toEqual([false, 0]);
+    at.limit = before;
+  }
   // one that comes while the wish is still being kept
   await Promise.all([keep(), off()]);
   expect(chats.later.size).toBe(0);
