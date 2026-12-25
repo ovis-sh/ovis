@@ -1,5 +1,6 @@
 import { panesIn } from "../protocol/shape.ts";
 import type { Pane, Pc, Pin, Question, Stopped, Tab, Workspace } from "../protocol/v1.ts";
+import { onClosed } from "./closed.ts";
 import { keep } from "./kept.ts";
 import { isSaid, PcConnection, type PcKept, type PcView } from "./pc.ts";
 import { standing } from "./placing.ts";
@@ -29,6 +30,7 @@ export class Pcs {
     this.#open();
     reached?.follow(this.#open);
     onHidden(this.#tell);
+    onClosed((address, panes, tabs) => { for (const connection of this.#connections.values()) connection.drop(address, [...panes.map((id) => `pane:${id}`), ...tabs.map((id) => `tab:${id}`)]); });
     // why a PC is not reached is another matter then
     for (const turned of ["online", "offline"]) window.addEventListener(turned, this.#tell);
   }
