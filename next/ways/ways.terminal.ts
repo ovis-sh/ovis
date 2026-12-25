@@ -650,6 +650,50 @@ export const TERMINAL_WAYS: Ways = {
     await until(() => agent.typed === "\x1b[200~echo one\recho two\r\x1b[201~");
   } },
 
+  "a line goes into the terminal without its Enter too, and a question for a password can be cancelled": { async walk({ page, pc, open }) {
+    await chosen(page, { settings: { terminalInputMode: "line" } });
+    const shell = pc.terminal("log"), agent = pc.terminal("pay"), line = page.getByRole("textbox", { name: "Input line" }), insert = page.getByRole("button", { name: "Put in without Enter" });
+    for (const terminal of [shell, agent]) terminal.print("\x1b[?2004h$ ");
+    await open("/next/pane/log/terminal");
+    await shows(page, "$");
+    // an empty line has nothing to put in
+    await gone(insert);
+    await line.fill("git log --on");
+    await tap(insert);
+    await until(() => shell.typed === "git log --on");
+    equal(await line.inputValue(), "");
+    // of several lines the shell of herdr 1 would run all but the last
+    await line.fill("one\ntwo");
+    await tap(insert);
+    await see(page.getByText("Not put in: of several lines each would run"));
+    equal(await line.inputValue(), "one\ntwo");
+    equal(shell.typed, "git log --on");
+    // Send goes on as it did, and Enter after what was put in is no second one of that
+    await line.fill("eline");
+    await tap(page.getByRole("button", { name: "Send" }));
+    await until(() => shell.typed === "git log --oneline\r");
+    shell.print("\r\n[sudo] password for one: ");
+    const field = page.getByLabel("Password or PIN"), cancel = page.getByRole("button", { name: "Cancel" });
+    await field.fill("half");
+    shell.typed = "";
+    await tap(cancel);
+    await until(() => shell.typed === "\x03");
+    equal(await field.inputValue(), "");
+    // nor does a second press, or one right after an answer, stop what runs since: the question goes once the terminal is drawn
+    await until(() => cancel.isDisabled());
+    await until(() => cancel.isEnabled());
+    await field.fill("whole");
+    await field.press("Enter");
+    await until(() => cancel.isDisabled());
+    await until(() => shell.typed === "\x03whole\r");
+    // an agent takes several lines as one paste
+    await open(TERMINAL);
+    await shows(page, "$");
+    await line.fill("one\ntwo");
+    await tap(insert);
+    await until(() => agent.typed === "\x1b[200~one\rtwo\x1b[201~");
+  } },
+
   "a picture that was copied is pasted as the file it is put into, and as text where there is some": { async walk({ page, pc, open }) {
     await chosen(page, { settings: { keyBarItems: [{ type: "control", control: "paste" }] } });
     const terminal = pc.terminal("pay"), paste = page.getByRole("button", { name: "Paste" });
