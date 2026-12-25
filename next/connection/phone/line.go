@@ -578,7 +578,7 @@ func (p *Ways) Send(server, path, body string, seconds int) int {
 	defer want(-1)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(seconds)*time.Second)
 	defer cancel()
-	refused := map[*line]bool{}
+	refused, none := map[*line]bool{}, 0
 	for len(all) > 0 {
 		one := p.standing(all, refused)
 		if one != nil {
@@ -587,7 +587,7 @@ func (p *Ways) Send(server, path, body string, seconds int) int {
 			cancel()
 			switch left := (unsent{}); {
 			case err == nil && res.StatusCode == http.StatusForbidden && len(refused) < len(all)-1:
-				refused[one] = true // this pairing may only watch, and another one may do it
+				refused[one], none = true, res.StatusCode // this pairing may only watch, and another one may do it
 				continue
 			case err == nil && !slices.Contains([]int{http.StatusBadGateway, http.StatusServiceUnavailable}, res.StatusCode):
 				return res.StatusCode
@@ -597,7 +597,7 @@ func (p *Ways) Send(server, path, body string, seconds int) int {
 		}
 		select {
 		case <-ctx.Done():
-			return 0
+			return none
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
