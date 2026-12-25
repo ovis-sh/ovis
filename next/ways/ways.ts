@@ -2572,6 +2572,8 @@ export const WAYS: Ways = {
     pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => ({ type: "text" as const, text: `Line ${i}.` }))));
     await open();
     await see(page.getByText("Line 119."));
+    // all that comes at once
+    await page.getByText("Line 70.").waitFor({ state: "attached" });
     pc.delayMs = 2_500;
     await page.locator(".scroller").evaluate((box) => { box.scrollTop = -box.scrollHeight; });
     const line = page.getByText("Line 72."), before = await rest(line);
@@ -2608,6 +2610,26 @@ export const WAYS: Ways = {
     await see(page.getByText("Line 119."));
     await Bun.sleep(1_000);
     ok(await inView(page.getByText("Line 119.")));
+  } },
+
+  "where a chat was left holds where its PC tells the newest page anew, and that begins further down than what the device kept": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.page = 45;
+    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(20)}` }))));
+    await open();
+    await page.getByText("Line 76.").waitFor({ state: "attached" });
+    await page.getByText("Line 76.").evaluate((line) => line.scrollIntoView());
+    await page.getByText("Line 35.").waitFor({ state: "attached" });
+    pc.say("pay", { type: "text", id: "more", at: Date.now(), text: "One more." });
+    // the last fifty of them, without a word of what came before those
+    await until(() => page.evaluate<boolean>(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => { const got = target.result.transaction("kept").objectStore("kept").get("chat:|pay"); got.onsuccess = () => { target.result.close(); done(got.result?.view.entries.at(-1).id === "more"); }; }; })`));
+    const line = page.getByText("Line 90.");
+    await line.evaluate((line) => line.scrollIntoView());
+    const at = await rest(line);
+    await page.reload();
+    await line.waitFor({ state: "attached" });
+    await until(async () => await page.getByText("Line 35.").count() === 1);
+    ok(Math.abs(await rest(line) - at) <= 2);
   } },
 
   "a place further up is found also where the PC is slow, and the window becomes another one meanwhile": { async walk({ page, pc, open }) {

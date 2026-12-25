@@ -44,12 +44,12 @@ function Take({ label, words, done, sign = true, children }: { label: string; wo
     onClick={() => { void copy(words()).then((ok) => { setCopied(ok); done(ok); }); }}><Sign size={13} className={`${copied ? "text-done" : ""} ${sign || copied ? "" : "touch:block hidden"}`} />{children}</button>;
 }
 
-/** What says a time takes longer to make than all the rest of a foot: one of each kind is kept, and of each distance from UTC, as somebody may travel. */
+/** What says a time takes longer to make than all the rest of a foot, so one of each kind is kept. It is given the hour of here as one of UTC: somebody may travel. */
 const sayers = new Map<string, Intl.DateTimeFormat>();
 function said(at: number, how: Intl.DateTimeFormatOptions): string {
-  const kind = `${JSON.stringify(how)} ${new Date(at).getTimezoneOffset()}`, sayer = sayers.get(kind) ?? new Intl.DateTimeFormat(language, how);
+  const kind = JSON.stringify(how), sayer = sayers.get(kind) ?? new Intl.DateTimeFormat(language, { ...how, timeZone: "UTC" });
   sayers.set(kind, sayer);
-  return sayer.format(at);
+  return sayer.format(at - new Date(at).getTimezoneOffset() * 60_000);
 }
 
 const DAY = 86_400_000;
