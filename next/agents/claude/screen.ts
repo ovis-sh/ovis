@@ -70,7 +70,8 @@ function dialogOn(screen: Screen): Dialog | null {
   // rows without numbers begin in one column, and what they answer may stand right over them in another
   const start = one >= 0 ? one : plain.findLastIndex((line, at) => at < marked[0]! && column(line) !== column(plain[marked[0]!]!)) + 1;
   // own words may have an empty line, as the last of several is while they are taken out: under a question of its own there is nothing but the list
-  const asks = /^\s*Ask(?: · |\s{2}|$)/.test(body.find(Boolean) ?? "");
+  // of a dialog higher than the pane the first line may be the agent's
+  const asks = !low && /^\s*Ask(?: · |\s{2}|$)/.test(body.find(Boolean) ?? "");
   const stop = asks ? body.findLastIndex(Boolean) + 1 : body.findIndex((line, at) => at > start && !line);
   const block = plain.slice(start, stop < 0 ? undefined : stop);
   const list = one >= 0 ? numbered(block) : null, indent = list?.[0]?.indent ?? 0;
@@ -100,7 +101,7 @@ function dialogOn(screen: Screen): Dialog | null {
   const about = [...head];
   const question = joined(about.at(-1)!).endsWith("?") ? about.pop()! : about.shift()!;
   const command = !cut && dashes.length === 2 && about[0]?.[0]?.trim() === "Bash command" ? inWhole(paragraphs(said.slice(dashes[0]! + 1, dashes[1]))) : null;
-  const plan = /^Ready to code\?/.test(title);
+  const plan = !low && /^Ready to code\?/.test(title);
   // where a dialog is higher than the pane, "↑ 4 more lines" may stand in the place of the last answer
   if (plan ? !rows.at(-1)!.more.length : /^Yes\b/.test(rows[0]!.label) && !/^No\b/.test(rows.at(-1)!.label)) return null;
   const options = plan ? rows.slice(0, -1) : rows;

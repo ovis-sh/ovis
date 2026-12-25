@@ -12,6 +12,12 @@ import { Drawing } from "./drawing.tsx";
 import { Markdown, Words } from "./markdown.tsx";
 import { chatSettings as settings } from "./settings.ts";
 
+/** What stands with a command: first what the program itself says, as a warning, and apart from it the agent's words, which may have the command in them too. */
+const besides = (about: string, command: string): string[] => {
+  const all = `\n${about}\n`, at = all.lastIndexOf(`\n${command}\n`);
+  return [all.slice(at + command.length + 1), all.slice(0, at)].map((part) => part.trim()).filter(Boolean);
+};
+
 const useKeyed = later(() => import("../keyed.tsx"));
 
 /** What an option is called, without the "(Recommended)" that Claude Code writes into its own pick: that is shown beside it. */
@@ -91,8 +97,7 @@ export function Card({ address, question, behind, sent, drafts, answer, watch, t
       {!folded && <>
         {about && prose && <p className="px-2 text-xs whitespace-pre-line text-dim">{about}</p>}
         {about && !prose && <pre className={`${panel} px-3 py-2 text-xs/normal break-words whitespace-pre-wrap`} tabIndex={0}><Drawing text={command ?? about} /></pre>}
-        {/* first what the program itself says, as a warning, and apart from it the agent's words, which may have the command in them too */}
-        {about && command && [about.slice(about.lastIndexOf(command) + command.length), about.slice(0, about.lastIndexOf(command))].map((part) => part.trim()).filter(Boolean).map((part, at) => <p key={at} className="px-2 text-xs break-words whitespace-pre-line text-dim">{part}</p>)}
+        {about && command && besides(about, command).map((part, at) => <p key={at} className="px-2 text-xs break-words whitespace-pre-line text-dim">{part}</p>)}
         {options.length === 0 && !write && (screen && keyed
           ? <keyed.Keyed {...{ screen, sent, still, terminal }} question={question.id} busy={out !== undefined} press={watch ? null : (key, words, free) => { const goes = isMeant() ? !still : free && !out; if (goes) answer(key ? [key] : [], words); return goes; }} />
           : <p className="px-2 pb-1 text-sm text-dim">{watch ? t.unreadable : t.answerInTerminal} {terminal}</p>)}
