@@ -66,7 +66,7 @@ type Reader = Pick<ChatReader, "detail" | "picture">;
 
 /** What somebody said. The pictures they sent along stand over it as they did on their way, the other files under it. */
 function Mine({ entry, reader }: { entry: Extract<Entry, { type: "user" }>; reader: Reader }) {
-  const { words, files } = attachedIn(entry.text), address = useContext(PictureAddress), pictures = files.filter((file) => address(file)), others = files.filter((file) => !address(file)), shots = useShots(pictures.length > 0);
+  const { words, files } = attachedIn(entry.text, t.image), address = useContext(PictureAddress), pictures = files.filter((file) => address(file)), others = files.filter((file) => !address(file)), shots = useShots(pictures.length > 0);
   return <>
     <Pictures of={entry} reader={reader} look="justify-end" />
     {pictures.length > 0 && <div className={`${SHOTS} justify-end`}>{shots ? <shots.Shots urls={pictures.map((file) => address(file)!)} names={pictures.map(sentAs)} paths={pictures} /> : pictures.length > 1 && pictures.map((file) => <i key={file} className="size-36" />)}</div>}

@@ -9,11 +9,23 @@ export const PICTURE = /\.(?:png|jpe?g|jfif|gif|webp|avif|bmp|tiff?|hei[cf]|ico|
  */
 const LINE = /^(?:Image \d+: )?(?!.*[\s"'][\\/])((?:[A-Za-z]:|[\\/]{1,2}[^\s\\/]+)[\\/](?:.*[\\/])?\.ovis[\\/][\da-f]{8}-[\p{L}\p{N}._-]+)$/u;
 
-/** What somebody wrote, and the files they sent along. */
-export function attachedIn(text: string): { words: string; files: string[] } {
-  const lines = text.trimEnd().split("\n"), files: string[] = [];
-  for (let file; (file = LINE.exec(lines.at(-1)?.trimEnd() ?? "")); lines.pop()) files.unshift(file[1]!);
-  return { words: files.length > 0 ? lines.join("\n").trimEnd() : text, files };
+/**
+ * A picture that was sent from today's screens stands among the words, `@` before its path (apps/host/services/files/paste.ts).
+ * A blank in the path is one of a folder only on the way to a `.ovis`: elsewhere `@/etc/hosts` and a file named later are two.
+ */
+const AMONG = /(^|\s)@((?:[A-Za-z]:)?[\\/](?:(?:(?!\s(?:@\S|~?[\\/]|[A-Za-z]:[\\/]))[^\r\n\t]){0,1024}?[\\/]\.ovis[\\/]|(?:\S{0,1024}[\\/])?)[^\s\\/]*-\d{8}-\d{6}-[\da-f]{8}\.(?:png|jpe?g|gif|webp))(?=\s|$)/g;
+
+/** What somebody wrote, and the files they sent along. One that stood among the words is called there by its number, as `called` says it. */
+export function attachedIn(text: string, called: (n: number) => string): { words: string; files: string[] } {
+  const lines = text.trimEnd().split("\n"), behind: string[] = [], files: string[] = [];
+  for (let file; (file = LINE.exec(lines.at(-1)?.trimEnd() ?? "")); lines.pop()) behind.unshift(file[1]!);
+  const own = behind.length > 0 ? lines.join("\n").trimEnd() : text;
+  const words = own.replace(AMONG, (_, gap: string, path: string) => {
+    if (!files.includes(path)) files.push(path);
+    return gap + called(files.indexOf(path) + 1);
+  });
+  // with nothing but pictures there are no words to say where they stood
+  return { words: files.length > 0 && !own.replace(AMONG, "").trim() ? "" : words, files: [...files, ...behind] };
 }
 /** What it was called where it came from. */
-export const sentAs = (path: string): string => path.replace(/^.*[\\/][\da-f]{8}-/, "");
+export const sentAs = (path: string): string => path.replace(/^.*[\\/][\da-f]{8}-/, "").replace(/^.*[\\/](.*)-\d{8}-\d{6}-[\da-f]{8}(?=\.\w+$)/, "$1");
