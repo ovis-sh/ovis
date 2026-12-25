@@ -1,10 +1,8 @@
 import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
-import type { Records } from "../agents/agent.ts";
 import { panesIn } from "../protocol/shape.ts";
-import { search } from "../server/search.ts";
 import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
-import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Cuts, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, keyOf, Later, limitIn, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, type Piece, PinChange, type Question, type Receipt, type Runs, type Shape, type Tab, type Task, Told, type Work, type Workspace, type Worktrees, type Writing, type Viewing as OfView } from "../protocol/v1.ts";
+import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Cuts, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, isSaid, keyOf, Later, limitIn, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, type Piece, PinChange, type Question, type Receipt, type Runs, type Shape, type Tab, type Task, Told, type Work, type Workspace, type Worktrees, type Writing, type Viewing as OfView } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
 const without = (shape: Shape, pane: string): Shape | null => {
@@ -320,9 +318,13 @@ export class ScriptedPc {
     const picture = entry && /^.+\/(\d+)$/.exec(entry) && this.pictures.get(entry);
     if (picture) return new Response(Buffer.from(picture, "base64"), { headers: { "content-type": "image/png" } });
     if (what === "chat" && entry === "search") {
-      const all = this.chats.get(pane) ?? [];
-      const read: Records["read"] = async (_, from) => { const end = Number((from as { before?: string }).before ?? all.length), start = Math.max(0, end - this.page); return { entries: all.slice(start, end), shown: [], before: start > 0 ? String(start) : null, after: "" }; };
-      return Response.json({ conversation: this.#conversationOf(pane), ...await search({ read }, pane, query.get("words")!, query.get("before") ?? undefined) } satisfies Finds);
+      const all = this.chats.get(pane) ?? [], words = query.get("words")!, end = Number(query.get("before") ?? all.length), start = Math.max(0, end - this.page);
+      const finds = all.slice(start, end).toReversed().flatMap((entry): Finds["finds"] => {
+        // as a PC does: also over the end of a line and where a word is bold, but not in what an agent said on its way
+        const text = isSaid(entry) && !(entry.type === "text" && entry.update) ? entry.text.replaceAll("**", "").replace(/\s+/g, " ") : "", at = text.toLowerCase().indexOf(words.toLowerCase());
+        return at < 0 ? [] : [{ entry: entry.id, end: query.get("before"), mine: entry.type === "user", at: entry.at, lead: text.slice(0, at), words: text.slice(at, at + words.length), rest: text.slice(at + words.length) }];
+      });
+      return Response.json({ conversation: this.#conversationOf(pane), before: start > 0 ? String(start) : null, ends: query.has("before") ? [query.get("before")!] : [], finds } satisfies Finds);
     }
     if (what === "chat") {
       const helper = this.knowsHelpers ? query.get("helper") : null, task = helper === null ? undefined : this.work.get(pane)?.tasks.find(({ id }) => id === helper);

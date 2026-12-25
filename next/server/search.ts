@@ -24,7 +24,7 @@ function prose(text: string): string {
 }
 
 /** The newest first of what somebody wrote, of what came from another agent and of the answers that hold `words`, in this order and whatever blanks are between them. */
-export async function search(records: Pick<Records, "read">, record: string, words: string, before?: string): Promise<Omit<Finds, "conversation">> {
+export async function search(records: Records, record: string, words: string, before?: string): Promise<Omit<Finds, "conversation">> {
   const pattern = new RegExp(words.trim().split(/\s+/).map((word) => word.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&")).join(" "), "iu");
   const finds: Finds["finds"] = [], ends: string[] = [], until = Date.now() + LONG_MS;
   for (let at = before; ;) {
