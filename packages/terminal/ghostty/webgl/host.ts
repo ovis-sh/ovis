@@ -1,3 +1,4 @@
+import { followLateFaces, type LateFaces } from "../../terminalGlyphs.ts";
 import { autoRenderer, forcedRenderer, probeGpu, RENDERER_KEY, settingsRenderer, type AutoPick, type GpuProbe } from "../rendererPick.ts";
 import { ATLAS_MIN_HEIGHT, ATLAS_SIZE, chooseAtlasSize, GlyphAtlas } from "./atlas.ts";
 import { LINES_PER_CELL } from "./lines.ts";
@@ -91,7 +92,7 @@ function instanced(gl: WebGL2RenderingContext, quad: WebGLBuffer, buffer: WebGLB
 
 const ATTRIBUTES: Readonly<Record<Pass, readonly number[]>> = { under: [4, 4], glyphs: [4, 2, 4, 3], over: [4, 4] };
 
-function build(gl: WebGL2RenderingContext, onFace: () => void): Programs {
+function build(gl: WebGL2RenderingContext, lateFaces: LateFaces): Programs {
   const atlasSize = chooseAtlasSize(gl.getParameter(gl.MAX_TEXTURE_SIZE) as number) || ATLAS_SIZE;
   const initialHeight = Math.min(atlasSize, ATLAS_MIN_HEIGHT);
   const quad = gl.createBuffer()!;
@@ -105,7 +106,7 @@ function build(gl: WebGL2RenderingContext, onFace: () => void): Programs {
   for (const param of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, param, gl.CLAMP_TO_EDGE);
   const rect = compile(gl, RECT_VERTEX, RECT_FRAGMENT), glyph = compile(gl, GLYPH_VERTEX, GLYPH_FRAGMENT);
   return {
-    rect, glyph, quad, atlas: new GlyphAtlas(gl, texture, onFace, atlasSize, initialHeight),
+    rect, glyph, quad, atlas: new GlyphAtlas(gl, texture, lateFaces, atlasSize, initialHeight),
     rectSize: gl.getUniformLocation(rect, "size")!, glyphSize: gl.getUniformLocation(glyph, "size")!,
     rectPlaces: gl.getUniformLocation(rect, "places")!, rectPerSlot: gl.getUniformLocation(rect, "perSlot")!,
     glyphPlaces: gl.getUniformLocation(glyph, "places")!, glyphPerSlot: gl.getUniformLocation(glyph, "perSlot")!,
@@ -184,10 +185,15 @@ export class GlHost {
   private readonly loseContext: WEBGL_lose_context | null;
   /** goes up with every context the host builds: pane buffers of an older one are gone */
   private generation = 0;
+  /**
+   * each face that a glyph may be drawn with is followed by itself: WebKit sends no `loadingdone`, and asked by `check` or
+   * `load` it speaks only of the first face that claims a text, here the Latin one
+   */
+  private readonly lateFaces = followLateFaces(document.fonts, (callback) => requestAnimationFrame(callback), () => this.facesArrived());
 
   private constructor(private readonly canvas: HTMLCanvasElement, private readonly gl: WebGL2RenderingContext) {
     this.loseContext = gl.getExtension("WEBGL_lose_context");
-    this.programs = build(gl, () => this.facesArrived());
+    this.programs = build(gl, this.lateFaces);
     this.generation++;
     canvas.addEventListener("webglcontextlost", (event) => {
       event.preventDefault();
@@ -208,7 +214,7 @@ export class GlHost {
     canvas.addEventListener("webglcontextrestored", () => {
       if (this.dropped) return;
       try {
-        this.programs = build(gl, () => this.facesArrived());
+        this.programs = build(gl, this.lateFaces);
         this.generation++;
       } catch (error) {
         // a context that came back but cannot build its programs draws nothing: the page goes to DOM now

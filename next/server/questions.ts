@@ -38,7 +38,7 @@ const goesOn = (was: Pick<State, "status" | "mark">, now: State, any: boolean): 
   : OVERLOOKED.has(was.status) && OVERLOOKED.has(now.status) && placeOf(was.mark) === placeOf(now.mark);
 
 /** Whether two questions read the same: one asked again, or still the same one. */
-export const alike = (one: Question, other: Question): boolean =>
+export const alike = (one: Question, other: Question): boolean => (one.place ?? other.place) === (other.place ?? one.place) &&
   JSON.stringify([one.text, one.about, one.command, one.options]) === JSON.stringify([other.text, other.about, other.command, other.options]);
 
 /** What stands around a dialog and is no word of it: the sides of a box, and a row that is only a line. */

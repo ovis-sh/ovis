@@ -1,5 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { ATLAS_SIZE, atlasFontCss, chooseAtlasSize, drawBoxGlyph, isProceduralBoxGlyph, MAX_ATLAS_SIZE } from "./atlas.ts";
+import { withGlobals } from "../../../../apps/web/src/lib/test-helpers.ts";
+import { followLateFaces } from "../../terminalGlyphs.ts";
+import { ATLAS_SIZE, atlasFontCss, chooseAtlasSize, drawBoxGlyph, GlyphAtlas, isProceduralBoxGlyph, MAX_ATLAS_SIZE } from "./atlas.ts";
 
 describe("chooseAtlasSize", () => {
   it("selects 4096px when the GPU supports textures at or above MAX_ATLAS_SIZE", () => {
@@ -36,6 +38,28 @@ describe("atlasFontCss", () => {
     expect(atlasFontCss({ family: "monospace", size: 13, weight: "normal", weightBold: "600" }, false, false)).toBe("13px monospace");
     expect(atlasFontCss({ family: "monospace", size: 13, weight: "normal", weightBold: "600" }, true, false)).toBe("600 13px monospace");
   });
+});
+
+it("has its glyphs drawn again once their font is here, also where the page got it only after they were drawn", async () => {
+  // as in WebKit: failed from the moment it begins to load (`font-display: swap`), and nothing but its own promise tells that it is here
+  const { promise: loaded, resolve: arrive } = Promise.withResolvers<void>(), korean = { family: "Ovis Korean", unicodeRange: "U+AC00-D7A3", status: "error", loaded };
+  const fonts = new Set([{ family: "Ovis Mono", unicodeRange: "U+0-10FFFF", status: "loaded", loaded: Promise.resolve() }]);
+  const frames: (() => void)[] = [];
+  let arrivals = 0;
+  await withGlobals({
+    document: { fonts },
+    OffscreenCanvas: class { getContext() { return { measureText: () => ({ width: 11, fontBoundingBoxAscent: 13, fontBoundingBoxDescent: 4 }) }; } },
+  }, async () => {
+    const atlas = new GlyphAtlas({} as WebGL2RenderingContext, {} as WebGLTexture, followLateFaces(fonts, (frame) => { frames.push(frame); }, () => { arrivals++; }));
+    const draw = (): void => { atlas.use({ family: '"Ovis Mono", "Ovis Korean", monospace', size: 13, darkInk: false }); atlas.natural("같", false, false); };
+    draw();
+    fonts.add(korean);
+    draw();
+    arrive();
+    await loaded;
+    for (const frame of frames) frame();
+  });
+  expect(arrivals).toBe(1);
 });
 
 describe("procedural box-drawing and block glyphs", () => {

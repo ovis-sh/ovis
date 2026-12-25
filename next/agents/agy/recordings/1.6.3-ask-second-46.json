@@ -1,7 +1,8 @@
 {
  "question": {
   "text": "Which colors?",
-  "about": "Question 2/2",
+  "about": null,
+  "place": "2/2",
   "many": true,
   "write": true,
   "prose": true,

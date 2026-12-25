@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { asProse, cells, colorsUnder, dedented, joined, linesOf, numbered, paragraphs, showsText, unsaidUnder } from "../screen.ts";
+import { asProse, cells, colorsUnder, dedented, joined, linesOf, numbered, paragraphs, placed, showsText, unsaidUnder } from "../screen.ts";
 
 /**
  * Antigravity draws a dialog under a title over a rule: what it is about, what it asks, the answers with `>` at one of
@@ -62,12 +62,12 @@ function dialogOn(screen: Screen): Dialog | null {
   const head = list.slice(0, first);
 
   if (rule > folder && lines[rule - 1] === "Question") {
-    const [, count, text] = /^Question (\d+\/\d+): ([^]*)$/.exec(asProse(paragraphs(head), pane)) ?? [];
+    const [, at, all, text] = /^Question (\d+)\/(\d+): ([^]*)$/.exec(asProse(paragraphs(head), pane)) ?? [];
     const ticks = labels.slice(0, -1).flatMap((label) => /^\[[x ]\] /.test(label) ? [label.startsWith("[x]")] : []);
     if (!text || labels.at(-1) !== WRITE || (ticks.length > 0 && ticks.length !== labels.length - 1)) return null;
     return {
       ticks, cursor, own: open ? body.slice(editor + 1).filter(Boolean).map((line) => line.replace(/^ {2}(?:> )?/, "")) : null,
-      asked: { text, about: count!.endsWith("/1") ? null : `Question ${count}`, many: ticks.length > 0, write: true, prose: true, options: options(labels.slice(0, -1).map((label) => label.replace(/^(?:\[[x ]\]|✓) /, ""))) },
+      asked: { text, about: null, ...placed(Number(at), Number(all)), many: ticks.length > 0, write: true, prose: true, options: options(labels.slice(0, -1).map((label) => label.replace(/^(?:\[[x ]\]|✓) /, ""))) },
     };
   }
   if (open || labels.includes(WRITE)) return null;
