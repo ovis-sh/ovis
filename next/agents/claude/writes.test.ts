@@ -38,6 +38,18 @@ it("keeps what it has of a long answer when the terminal gets another width", ()
   expect(read(looks[8]!.replace(/─{100,}/g, (rule) => rule.slice(20)))).toEqual(seen);
 });
 
+it("takes nothing that wakes the agent for its words", () => {
+  const [rests, woken] = recorded("woken") as [string, string], news = "Monitor event: build 12: all 48 tests are green";
+  for (const words of [news, "Goal check-in: background work still running", 'Agent "Count" was resumed by the user', "Claude Code has stopped checking on a background MCP task. Its outcome is not known."]) {
+    const read = writes();
+    read(rests);
+    expect(read(woken.replace(news, words))).toBeNull();
+  }
+  const read = writes();
+  read(rests);
+  expect(read(woken.replace(news, "The build is green."))?.text).toStartWith("The build is green.");
+});
+
 it("takes a mark for the agent's only by its colour", () => {
   const look = recorded("queued")[1]!, grey = look.replaceAll("\x1b[38;2;255;255;255m●", "\x1b[38;2;168;168;168m●");
   expect(grey).not.toBe(look);

@@ -9,8 +9,8 @@ import { type Cell, cells } from "../screen.ts";
 const isDot = (text: string | undefined): boolean => text === "●" || /* on a Mac */ text === "⏺";
 /** The colour of the dot before its own words: of its dark and light themes, and of the two with a terminal's 16 colours. The dot of a tool or of thinking has another. */
 const WORDS = new Set(["38;2;255;255;255", "38;2;0;0;0", "38;5;15", "38;5;0"]);
-/** What a watch in the background has seen, which wakes Claude: one line, with the dot of its own words. An answer that begins so comes from the record. */
-const NEWS = /^[●⏺] Monitor event: /;
+/** What wakes Claude and has not ended, as what a watch has seen: Claude Code draws it with the dot of Claude's own words. An answer that begins so comes from the record. */
+const NEWS = /^[●⏺] (?:Monitor event: |(?:Goal|Worker) check-in: |Agent "[^]*" was resumed by |Claude Code (?:cannot follow|has stopped checking on) a background )/;
 /** What is no word of its own is grey: a tool that has run, thinking, a hint. In code a comment is so too, but in one of the 16 colours, which only the themes of these use for all else. */
 const GREY = /^38;2;(\d+);\1;\1$/, GREY16 = /^38;5;[78]$/;
 const RULE = /^─{8,}$/;
