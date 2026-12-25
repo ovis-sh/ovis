@@ -3924,7 +3924,9 @@ export const WAYS: Ways = {
     await open();
     await see(page.getByText("It goes on."));
     const own = page.getByText("The long one"), log = page.getByRole("log");
-    await page.keyboard.press("ControlOrMeta+Shift+KeyM");
+    // held for a moment, it is still the same press
+    for (const key of ["ControlOrMeta", "Shift", "KeyM", "KeyM"]) await page.keyboard.down(key);
+    for (const key of ["KeyM", "Shift", "ControlOrMeta"]) await page.keyboard.up(key);
     await until(async () => await own.count() === 1);
     await rest(own);
     deepEqual([await inView(own), await leftBelow(log) < 4], [true, true]);
@@ -3947,11 +3949,13 @@ export const WAYS: Ways = {
     const leads = async (to: string): Promise<void> => { let last = ""; await until(async () => (last = await at()) === to).catch(async () => { throw new Error(`At "${last}" and not at "${to}" after ${pressed}: ${await log.evaluate((log) => Array.from(log.querySelectorAll(".row")).map((row) => [Math.round(row.getBoundingClientRect().top - log.getBoundingClientRect().top), row.textContent!.slice(0, 14)]).filter(([top]) => Math.abs(top as number) < 700).join(" | "))}`); }); }, up = (): Promise<void> => { pressed += 1; return page.keyboard.press("ControlOrMeta+Shift+KeyM"); };
     let pressed = 0;
     // whoever does something else before it comes is not led there
+    await page.keyboard.down("PageUp");
     await up();
-    await page.keyboard.press("Shift");
+    await page.keyboard.down("PageUp");
     soon.resolve();
     await Bun.sleep(700);
     equal(await page.getByText("The long one").count(), 0);
+    await page.keyboard.up("PageUp");
     for (const said of ["The long one", "/model opus", "Order 159.", "Order 158."]) { await up(); await leads(said); }
     // far above that something was found: what is left out between comes late
     await page.keyboard.press("ControlOrMeta+Shift+KeyF");
@@ -4791,6 +4795,32 @@ export const WAYS: Ways = {
     await see(bar);
     await write(page, "/config");
     await page.waitForURL("**/pane/pay/terminal");
+  } },
+
+  "a search goes on in the conversation that comes after, which says nothing of a match that was looked for in the one before": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.page = 40;
+    const lines = (cause: number) => talk(...Array.from({ length: 200 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${i === cause ? "It was the cause." : ""}` })));
+    pc.another("pay", lines(20));
+    const { promise: gate, resolve: come } = Promise.withResolvers<void>(), fetch = pc.fetch.bind(pc);
+    pc.fetch = async (request, path, query, behind) => { if (path.endsWith("/chat") && query.has("before")) await gate; return fetch(request, path, query, behind); };
+    await open();
+    await see(page.getByText("Line 199."));
+    await page.keyboard.press("ControlOrMeta+Shift+KeyF");
+    const field = page.getByRole("combobox", { name: "Search conversation" });
+    await field.fill("the cause");
+    await see(page.getByRole("option"));
+    await field.press("Enter");
+    await see(page.getByText("Loading earlier messages…"));
+    pc.another("pay", lines(190));
+    come();
+    await see(page.getByRole("option", { name: "Line 190." }));
+    await Bun.sleep(700);
+    deepEqual([await page.getByText("This message is no longer in the conversation.").count(), await page.getByText("Searched the whole conversation.").count()], [0, 1]);
+    await field.press("Enter");
+    await see(page.getByRole("search", { name: "Search conversation" }).getByText("1/1", { exact: true }));
+    ok(await inView(page.getByRole("log").getByText("Line 190.")));
   } },
 
   "words are found in the whole conversation, and the chat goes there": { async walk({ page, pc, open }) {

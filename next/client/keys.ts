@@ -68,10 +68,13 @@ function isUnder({ target }: KeyboardEvent, key: Key): boolean {
   return [...document.querySelectorAll(MODAL)].some((over) => !isList(over)) || target instanceof Element && target.closest(OVER) !== null && !isList(target.closest(OVER));
 }
 
+/** Which of them it is. */
+export const keyIn = (event: KeyboardEvent): Key | undefined => composes(event) ? undefined : chords.get(pressed(event));
+
 const acts = new Map<Key, () => void>();
 /** Comes before the terminal and the message box: what is a key here is none there. */
 export function onKey(event: KeyboardEvent): void {
-  const key = composes(event) ? undefined : chords.get(pressed(event)), act = key && acts.get(key);
+  const key = keyIn(event), act = key && acts.get(key);
   // what somebody chose is not typed into a program either while there is nothing for it to do
   if (!key || !act && !isOwn(key) || marks(event) || !OVER_ALL.has(key) && isUnder(event, key)) return;
   event.preventDefault();
