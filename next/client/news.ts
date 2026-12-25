@@ -8,9 +8,6 @@ import { alertsOf, settings } from "./settings.ts";
 /** Something somebody is told of a pane they do not look at: its question, or else that it finished or stopped on an error. */
 export interface Item { key: string; address: string; pane: Pane; question: Question | undefined }
 
-/** Loaded only where somebody wants it. */
-const sounds = settings.sound ? import("./sound.ts").catch(() => null) : null;
-
 /** Finished work is told of where it took this long, for somebody who wants to hear only of that. */
 const LONG_MS = 60_000;
 /** A PC that has said nothing for this long when somebody comes back is connected anew. */
@@ -45,8 +42,12 @@ export class News {
   /** Hears of what comes while nobody sees the page. */
   unseen: ((item: Item) => void) | undefined;
 
-  /** `say` has a screen reader tell of each once, with where that is: also of short work, and while the alerts are off. */
-  constructor(private readonly pcs: Pcs, private readonly outbox: Outbox, private readonly say?: (item: Item, where: string) => void) {
+  /**
+   * `say` has a screen reader tell of each once, with where that is: also of short work, and while the alerts are off.
+   * `before` is what each PC told first while this was on its way: whatever came since is news. `sounds` is there where somebody wants them.
+   */
+  constructor(private readonly pcs: Pcs, private readonly outbox: Outbox, private readonly say: (item: Item, where: string) => void, private readonly sounds: Promise<typeof import("./sound.ts") | null> | null, before: Iterable<PcView>) {
+    for (const view of before) if (!view.twin) this.#hear(view);
     pcs.subscribe(this.#follow);
     outbox.subscribe(this.#follow);
     document.addEventListener("visibilitychange", () => {
@@ -116,9 +117,9 @@ export class News {
       known.set(pane.id, { busy, working, told: tells(news, before?.told), said: tells(aloud, before?.said) });
       if ((!news && !aloud) || first || pane.quiet || silent) continue;
       const key = asked ?? `${address}|${pane.id} ${rest} ${pane.since}`, shown = !document.hidden && `${address}|${pane.id}` === this.#looked;
-      if (aloud && !old && !this.#sees({ key, address, pane, question })) this.say?.({ key, address, pane, question }, [workspacesOf(view).find(({ panes }) => panes.includes(pane.id))?.name, this.pcs.views().length > 1 && view.name].filter(Boolean).join(" · "));
+      if (aloud && !old && !this.#sees({ key, address, pane, question })) this.say({ key, address, pane, question }, [workspacesOf(view).find(({ panes }) => panes.includes(pane.id))?.name, this.pcs.views().length > 1 && view.name].filter(Boolean).join(" · "));
       if (!news) continue;
-      if (!shown || document.hasFocus()) void sounds?.then((loaded) => { loaded?.sound(question || pane.failed ? "question" : "done", key, shown, question !== undefined || pane.since !== undefined); });
+      if (!shown || document.hasFocus()) void this.sounds?.then((loaded) => { loaded?.sound(question || pane.failed ? "question" : "done", key, shown, question !== undefined || pane.since !== undefined); });
       if (!old) found.push({ key, address, pane, question });
       else this.unseen?.({ key, address, pane, question });
     }

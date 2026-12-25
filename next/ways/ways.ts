@@ -6615,6 +6615,20 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     deepEqual(pc.typed, ["refund answers refund?: 3"]);
   } },
 
+  "what is asked elsewhere while the page still fetches what finds out the news is told once that is here": { async walk({ page, pc, open }) {
+    let come = (): void => {};
+    const here = new Promise<void>((resolve) => { come = resolve; });
+    await page.route(/\/news-[^/]+\.js$/, async (route) => { await here; await route.continue(); });
+    await elsewhere(page, open);
+    // the title counts it: the page has heard of it, and there is no note yet
+    const title = await page.title();
+    asks(pc, "refund", { id: "early", text: "Asked early" });
+    await until(async () => await page.title() !== title);
+    equal(await note(page).getByText("Asked early").count(), 0);
+    come();
+    await see(note(page).getByText("Asked early"));
+  } },
+
   "a note has a yes and a no only where all that is asked can be seen": { async walk({ page, pc, open }) {
     await elsewhere(page, open);
     const only = async (more: Partial<Question>): Promise<void> => {

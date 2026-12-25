@@ -54,6 +54,8 @@ const useSheet = later(() => import("./sheet.tsx"));
 /** Comes after the first picture, or with the first thing it has to tell. */
 const useNote = later(() => import("./note.tsx"));
 const useSpoken = later(() => import("./spoken.tsx"));
+/** Loaded only where somebody wants it, and at once: the first press on the page lets it sound. */
+const sounds = settings.sound ? import("./sound.ts").catch(() => null) : null;
 /** Until what finds out the news is here there is none. */
 const never = () => () => {};
 
@@ -273,8 +275,17 @@ async function start(): Promise<void> {
 
   const named = new URLSearchParams(location.search).get("ws");
   if (named !== null) void withOld().then(({ follow }) => { follow(all, begun, named); }).catch(warn);
-  // nothing is news before the first picture stands, which does not wait for what finds it out
-  const useNews = later(async () => new (await import("./news.ts")).News(all, outbox, (item, where) => { useSpoken.get().then(({ tell }) => tell(item, where), () => {}); }));
+  // the first picture does not wait for what finds out the news, which hears then what each PC told first since somebody looks
+  const known = new Map<string, PcView>(), hear = (): void => { for (const view of all.views()) if (!document.hidden && view.connection === "live" && !known.has(view.address)) known.set(view.address, view); }, forget = (): void => known.clear();
+  const heard = all.subscribe(hear);
+  document.addEventListener("visibilitychange", forget);
+  hear();
+  const useNews = later(async () => {
+    const { News } = await import("./news.ts");
+    heard();
+    document.removeEventListener("visibilitychange", forget);
+    return new News(all, outbox, (item, where) => { useSpoken.get().then(({ tell }) => tell(item, where), () => {}); }, sounds, known.values());
+  });
   const look = (): void => { if (alertsNow() === "page") Promise.all([import("./alone.ts"), useNews.get()]).then(([{ begin }, news]) => { begin(news, all); }).catch(warn); };
   for (const type of ["storage", TURNED]) window.addEventListener(type, look);
   look();
