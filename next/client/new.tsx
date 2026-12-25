@@ -26,14 +26,23 @@ const AGENT = "ovis:next-agent";
 const WORDS = {
   en: { newIn: (name: string) => `New tab in ${name}`, pc: "PC", folder: "Folder", browse: "Browse", recentFolders: "Recent folders", agent: "Agent", onlyTerminal: "Terminal only", lookingForAgents: "Looking for the agents on this PC…", goneWorkspace: "This workspace is not open any more.",
     goOnWith: "Go on with an earlier conversation", openNow: "open now", start: "Start", startAnyway: "Start all the same", starting: "Starting…", maybeStarted: "No answer from the PC. It may have started all the same: look in the list first.",
-    permissions: "Permissions", usual: "Agent default", once: "This launch only", startsWith: (how: string) => `Starts with ${how}, as in your settings.`, workspaceName: "Workspace name (optional)", tabName: "Tab name (optional)", noFolders: "No folders here.", nameFirst: "Make the new folder first, or cancel it.",
+    permissions: "Permissions", usual: "Agent default", once: "This launch only", startsWith: (how: string) => `Starts with ${how}, as in your settings.`, workspaceName: "Workspace name (optional)", tabName: "Tab name (optional)", noFolders: "No folders here.", noneSo: (part: string) => `No folder here has “${part}” in its name.`, nameFirst: "Make the new folder first, or cancel it.",
     may: { on: "Run without asking", acceptEdits: "Accept edits", auto: "Auto", plan: "Plan", dontAsk: "Don't ask", bypassPermissions: "Bypass permissions", readOnly: "Read only", fullAccess: "Full access" } },
   ko: { newIn: (name: string) => `${name}에 새 탭`, pc: "PC", folder: "폴더", browse: "찾아보기", recentFolders: "최근 폴더", agent: "에이전트", onlyTerminal: "터미널만", lookingForAgents: "이 PC에 있는 에이전트를 찾는 중…", goneWorkspace: "이 워크스페이스는 이제 없어요.",
     goOnWith: "이전 대화 이어서 하기", openNow: "열려 있음", start: "시작", startAnyway: "그래도 시작", starting: "시작하는 중…", maybeStarted: "PC가 답하지 않았어요. 그래도 시작됐을 수 있으니 먼저 목록을 보세요.",
-    permissions: "권한", usual: "에이전트 기본값", once: "이번 실행에만", startsWith: (how: string) => `설정해 둔 대로 ${how}로 시작해요.`, workspaceName: "워크스페이스 이름 (선택)", tabName: "탭 이름 (선택)", noFolders: "여기에는 폴더가 없어요.", nameFirst: "새 폴더를 먼저 만들거나 취소하세요.",
+    permissions: "권한", usual: "에이전트 기본값", once: "이번 실행에만", startsWith: (how: string) => `설정해 둔 대로 ${how}로 시작해요.`, workspaceName: "워크스페이스 이름 (선택)", tabName: "탭 이름 (선택)", noFolders: "여기에는 폴더가 없어요.", noneSo: (part: string) => `이름에 “${part}”이(가) 들어간 폴더가 여기에 없어요.`, nameFirst: "새 폴더를 먼저 만들거나 취소하세요.",
     may: { on: "묻지 않고 실행", acceptEdits: "편집 자동 허용", auto: "자동", plan: "계획", dontAsk: "묻지 않기", bypassPermissions: "권한 확인 건너뛰기", readOnly: "읽기 전용", fullAccess: "전체 권한" } },
 }[language];
 type Earlier = Conversations["conversations"][number];
+/** What somebody wrote into the form of a workspace, or of new work, and has not begun: it stays in this tab, for whoever looks something up in between. */
+interface Written { folder?: string | undefined; name?: string }
+const WRITTEN = "ovis:next-new-work";
+const written = new Map<string, Written>((() => { try { return JSON.parse(sessionStorage.getItem(WRITTEN) ?? "[]"); } catch { return []; } })());
+function write(form: string, now: Written | null): void {
+  const all = { ...now && written.get(form), ...now };
+  if (Object.values(all).some(Boolean)) written.set(form, all); else written.delete(form);
+  try { sessionStorage.setItem(WRITTEN, JSON.stringify([...written])); } catch { /* until the page is closed */ }
+}
 /** How long something is waited for that a PC knows. */
 const PATIENCE_MS = 20_000;
 
@@ -81,19 +90,19 @@ const Field = ({ label, children }: { label: string; children: ReactNode }) => <
 
 function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, children }: { tree: Making; setTree: (tree: Making) => void; pc: PcView; own: PcView; workspace: Workspace | undefined; covered: boolean; /** Somebody came for a conversation there was before. */ earlier: boolean; children: ReactNode }) {
   const known = recent(pc);
-  const [folder, pickFolder] = useState(workspace ? workFolder(pc, workspace) : known[0] ?? "~"), [browsing, setBrowsing] = useState(false), [every, showEvery] = useState(false), [pressed, setPressed] = useState(false), [meant, setMeant] = useState<string | null>(null);
+  const draft = `${pc.address}|${workspace?.id ?? ""}`, /* herdr gives the number of a workspace again */ begun = `${draft}|${workspace?.name ?? ""}`, usual = workspace ? workFolder(pc, workspace) : known[0] ?? "~", [folder, pickFolder] = useState(() => (workspace?.folder === undefined && written.get(begun)?.folder) || usual), [browsing, setBrowsing] = useState(false), [every, showEvery] = useState(false), [pressed, setPressed] = useState(false), [meant, setMeant] = useState<string | null>(null);
   // work begun now would begin beside the folder somebody just gives a name
   const [naming, setNaming] = useState<Naming>(null), making = useRef<AbortController>(null);
   /** Whoever goes elsewhere meanwhile, or thinks better of it, is not led into it. */
   const unname = (then: (naming: Naming) => Naming): void => { making.current?.abort(); setNaming(then); };
-  const { agents = null, takes = false } = useAnswer<Agents>(pc, "/v1/agents") ?? {}, draft = `${pc.address}|${workspace?.id ?? ""}`, [planned, setPlanned] = useState(() => drafts.get(draft) ?? newTree()), [picked, pickAgent] = useState(() => planned.agent ?? recall(AGENT) ?? recall("ovis:new-session-agent"));
-  const [name, setName] = useState(""), [may, setMay] = useState<{ agent: string; permission: string } | null>(null);
+  const { agents = null, takes = false } = useAnswer<Agents>(pc, "/v1/agents") ?? {}, [planned, setPlanned] = useState(() => drafts.get(draft) ?? newTree()), [picked, pickAgent] = useState(() => planned.agent ?? recall(AGENT) ?? recall("ovis:new-session-agent"));
+  const [name, setName] = useState(() => written.get(begun)?.name ?? ""), [may, setMay] = useState<{ agent: string; permission: string } | null>(null);
   // the one that was started last may not be on this PC; null until that is known
   const agent = picked === "" ? "" : agents === null ? null : agents.some(({ id }) => id === picked) ? picked : agents[0]?.id ?? "";
   // `maybe`: what nobody answered for. It is begun once more only as it was, and by somebody who was told
   const [state, setState] = useState<{ sending?: true; pane?: string; /** Not every PC tells at once that an agent runs there. */ agent?: boolean; failed?: string; maybe?: Change }>({});
   const { pane: made = null, failed } = state, starting = state.sending || (made !== null && isOn(pc)), stands = made !== null && paneOf(pc, made) !== undefined;
-  const live = pc.connection === "live", choose = <T,>(before: T, pick: (value: T) => void) => (value: T): void => { pick(value); if (value !== before) setState({}); }, setFolder = choose(folder, (one: string) => { pickFolder(one); setPressed(false); setMeant(null); }), setPicked = choose(agent, (agent: string | null) => { pickAgent(agent); plan({ ...planned, agent: agent ?? undefined }); });
+  const live = pc.connection === "live", choose = <T,>(before: T, pick: (value: T) => void) => (value: T): void => { pick(value); if (value !== before) setState({}); }, setFolder = choose(folder, (one: string) => { pickFolder(one); write(begun, { folder: one === usual ? undefined : one }); setPressed(false); setMeant(null); }), setPicked = choose(agent, (agent: string | null) => { pickAgent(agent); plan({ ...planned, agent: agent ?? undefined }); });
   /** What an agent is started with: as in the settings, but for what was chosen here, and only what this PC knows of it. */
   const kept = startsWith(agent ?? "", pcOf(own)?.settings, pcOf(pc)?.settings), one = agents?.find(({ id }) => id === agent);
   const permits = (id: string | null, permission: string): Pick<Start, "permission"> => agents?.find((one) => one.id === id)?.permissions?.includes(permission) ? { permission } : {};
@@ -130,8 +139,12 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, chil
     const talks = wanted && path ? await get<Conversations>(pc, path).catch(() => null) : { conversations: [] };
     if (!talks) return setState({ failed: t.connection.lost, ...again });
     const open = talks.conversations.find((one) => one.pane !== null && keyOf(one) === wanted);
+    // what may have begun is no draft any more, for whoever comes back meanwhile either
+    const wrote = written.get(begun);
+    write(begun, null);
     if (open) return setState({ pane: open.pane! });
     const outcome = await ask(pc.address, change);
+    if ("failed" in outcome && wrote && !written.has(begun)) write(begun, wrote);
     if ("pane" in outcome && asks && "folder" in change && change.folder) rememberFolder(pc, change.folder);
     // but for what was written since, by somebody who came back meanwhile
     const kept = "pane" in outcome && drafts.get(draft);
@@ -183,7 +196,7 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, chil
             <p className="text-sm text-dim">{WORDS.once}</p>
           </Field>}</>}
           {isOn(pc) && !tree && <Talks pc={pc} folder={folder} maybe={maybe} sought={earlier} onPick={({ agent, resume }) => begin({ agent: agent.id, resume, ...may?.agent === agent.id && permits(agent.id, may.permission) })} />}
-          {takes && !tree && <Field label={workspace ? WORDS.tabName : WORDS.workspaceName}><input className={FIELD} value={name} maxLength={80} placeholder={workspace ? undefined : nameOf(folder)} aria-label={workspace ? WORDS.tabName : WORDS.workspaceName} onChange={({ target }) => { setName(target.value); setState({}); }} autoComplete="off" /></Field>}
+          {takes && !tree && <Field label={workspace ? WORDS.tabName : WORDS.workspaceName}><input className={FIELD} value={name} maxLength={80} placeholder={workspace ? undefined : nameOf(folder)} aria-label={workspace ? WORDS.tabName : WORDS.workspaceName} onChange={({ target }) => { setName(target.value); write(begun, { name: target.value }); setState({}); }} autoComplete="off" /></Field>}
         </fieldset>
       </div>
       <footer className="flex-none border-t border-hair bg-chrome pb-safe">
@@ -271,18 +284,22 @@ function Talks({ pc, folder, maybe, sought, onPick }: { pc: PcView; folder: stri
 /** The name of a folder that is to be made, while it is written and until it is there. */
 type Naming = { name: string; making?: true; why?: string } | null;
 
-/** The folders in a folder: a tap goes into one, which is then the one that is meant. A new one is made in it. */
+/** The folders in a folder: a tap goes into one, which is then the one that is meant. A new one is made in it. Of a path that leads nowhere yet they are those that go on as its last part begins. */
 function Browse({ pc, at, naming, setNaming, making, unname, onPick }: { pc: PcView; at: string; naming: Naming; setNaming: (naming: Naming) => void; making: RefObject<AbortController | null>; unname: (then: (naming: Naming) => Naming) => void; onPick: (folder: string) => void }) {
-  const [{ of, folder }, setFolder] = useState<{ of: string; folder: Folder | null }>({ of: at, folder: null }), [why, setWhy] = useState<string | null>(null), live = pc.connection === "live";
+  const [{ of, folder, part }, setFolder] = useState<{ of: string; folder: Folder | null; part: string }>({ of: at, folder: null, part: "" }), [why, setWhy] = useState<string | null>(null), live = pc.connection === "live";
   const [hidden, setHidden] = useState(false), [may, setMay] = useState(false);
   useEffect(() => () => unname((naming) => naming && { name: naming.name }), [pc.address, at]);
   useEffect(() => {
     // what is seen stays while a cut is short
     if (pc.brief && folder) return;
     const stop = new AbortController(), timer = setTimeout(() => {
-      read(pc.address, null, at || "~", { signal: within(PATIENCE_MS, stop.signal) }).then((opened) => {
+      const ask = (path: string): ReturnType<typeof read> => read(pc.address, null, path, { signal: within(PATIENCE_MS, stop.signal) }), [, before, part = ""] = /^(.*[\\/])([^\\/]+)$/.exec(at) ?? [];
+      void ask(at || "~").then(async (opened) => {
+        const near = opened.kind === "none" && opened.why === "not_found" && before ? await ask(before) : opened;
+        return near.kind === "folder" ? { opened: near, part: near === opened ? "" : part } : { opened, part: "" };
+      }).then(({ opened, part }) => {
         setWhy(opened.kind === "folder" ? null : opened.kind === "none" ? opened.why : "failed");
-        if (opened.kind === "folder") { setFolder({ of: at, folder: opened.folder }); setMay(opened.takes); }
+        if (opened.kind === "folder") { setFolder({ of: at, folder: opened.folder, part }); setMay(opened.takes); }
         if (opened.kind !== "folder" || !opened.takes) unname(() => null);
       }, () => { if (!stop.signal.aborted) setWhy("connection"); });
     }, folder ? 200 : 0);
@@ -292,8 +309,11 @@ function Browse({ pc, at, naming, setNaming, making, unname, onPick }: { pc: PcV
   const windows = folder !== null && /^(?:[a-z]:|\\\\)/i.test(folder.path), slash = windows ? "\\" : "/";
   const into = (name: string): string => `${folder!.path.replace(windows ? /[\\/]$/ : /\/$/, "")}${slash}${name}`;
   // out of one that cannot be read too
-  const above = folder && (windows ? /^(.*[\\/])[^\\/]+[\\/]?$/ : /^(.*\/)[^/]+\/?$/).exec(why ? at : folder.path)?.[1];
-  const shown = folder?.entries.filter((entry) => entry.folder && (hidden || !entry.name.startsWith("."))) ?? [];
+  const above = part && !why ? folder!.path : folder && (windows ? /^(.*[\\/])[^\\/]+[\\/]?$/ : /^(.*\/)[^/]+\/?$/).exec(why ? at : folder.path)?.[1];
+  /** A Mac has the names of its files in parts. */
+  const plain = (name: string): string => name.normalize("NFC").toLowerCase(), sought = plain(part), all = folder?.entries.filter(({ folder, name }) => folder && (hidden || part.startsWith(".") || !name.startsWith(".")) && plain(name).includes(sought)) ?? [];
+  // those that begin so stand before those that have it somewhere
+  const begins = ({ name }: { name: string }): boolean => plain(name).startsWith(sought), shown = [...all.filter(begins), ...all.filter((one) => !begins(one))];
   const store = async (): Promise<void> => {
     const name = naming!.name.trim().replace(/[\\/]+$/, ""), path = into(windows ? name.replace(/\//g, slash) : name);
     if (!name || naming!.making || of !== at) return;
@@ -307,7 +327,7 @@ function Browse({ pc, at, naming, setNaming, making, unname, onPick }: { pc: PcV
   // those of the folder before go nowhere while the next one is on its way
   return <fieldset disabled={of !== at && !why} className="flex max-h-72 min-w-0 flex-col rounded-md border border-line p-1">
     {folder && <div className="flex flex-none items-center">
-      {above ? <button type="button" className={`${ROW} min-w-0 flex-1 pl-2 text-dim`} onClick={() => onPick(above.length > 1 && !/^[a-z]:\\$/i.test(above) ? above.slice(0, -1) : above)}><FolderIcon size={16} className="flex-none" />{files.folderAbove}</button> : <span className="flex-1" />}
+      {above ? <button type="button" className={`${ROW} min-w-0 flex-1 pl-2 text-dim`} onClick={() => onPick(above.length > 1 && /[\\/]$/.test(above) && !/^[a-z]:\\$/i.test(above) ? above.slice(0, -1) : above)}><FolderIcon size={16} className="flex-none" />{files.folderAbove}</button> : <span className="flex-1" />}
       {!why && <><button type="button" className={`${TOOL} text-dim aria-pressed:text-accent`} aria-pressed={hidden} aria-label={files.showHidden} title={files.showHidden} onClick={() => setHidden(!hidden)}>{hidden ? <Eye size={16} /> : <EyeOff size={16} />}</button>
         {may && <button type="button" className={`${TOOL} text-dim`} aria-label={files.newFolder} title={files.newFolder} aria-expanded={naming !== null} onClick={() => unname(() => naming ? null : { name: "" })}><FolderPlus size={16} /></button>}</>}
     </div>}
@@ -326,7 +346,7 @@ function Browse({ pc, at, naming, setNaming, making, unname, onPick }: { pc: PcV
     <div className="min-h-0 overflow-y-auto overscroll-contain">
       {why && <p className="p-2 text-sm text-dim" role="status">{files.noFile[why as keyof typeof files.noFile] ?? files.noFile.failed}</p>}
       {!why && shown.map(({ name }) => <button key={name} type="button" className={`${ROW} pl-2`} onClick={() => onPick(into(name))}><FolderIcon size={16} className="flex-none text-dim" /><span className="truncate">{name}</span></button>)}
-      {!why && folder && shown.length === 0 && <p className="p-2 text-sm text-dim">{WORDS.noFolders}</p>}
+      {!why && folder && shown.length === 0 && <p className="p-2 text-sm text-dim">{part ? WORDS.noneSo(part) : WORDS.noFolders}</p>}
       {!why && folder?.cut && <p className="p-2 text-sm text-dim">{files.andMore}</p>}
     </div>
   </fieldset>;

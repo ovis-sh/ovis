@@ -1,4 +1,5 @@
 import type { TokenizerAndRendererExtension } from "marked";
+import { chartOf } from "./charts.ts";
 
 /** Whether it makes words of its own for others: a line of them is enough for a million signs. */
 export const isWild = (tex: string): boolean => /\\(?:[egx]?def|(?:re)?newcommand|providecommand|(?:future)?let)(?![A-Za-z])/.test(tex);
@@ -17,8 +18,15 @@ function wordBefore(text: string): number | undefined {
   while (from > 0 && /[A-Za-z\d]/.test(text[from - 1]!)) from--;
   return from < at || text[at + 1] === "$" ? from : undefined;
 }
+/** Where a line that names a page begins. Only a whole one: at each that is none the paragraph would be cut and put together again, which takes seconds for a few hundred. */
+const chartIn = (text: string): number | undefined => [...text.matchAll(/^\uE200visualize\uE202.*$/gm)].find(([line]) => chartOf(line))?.index;
 export const formulas: TokenizerAndRendererExtension[] = [
   { name: "maths", level: "block", start: (text) => /^ {0,3}(?:\$\$|\\\[)/m.exec(text)?.index, tokenizer: (text) => formula(BLOCK.exec(text)) },
+  // the page that Codex made and names in a line of its own
+  { name: "chart", level: "block", start: chartIn, tokenizer: (text) => {
+    const raw = /^.*(?:\n+|$)/.exec(text)![0], chart = chartOf(raw);
+    return chart ? { type: "chart", raw, ...chart } : undefined;
+  } },
   // a `$` right after a word begins none, nor does `$$` in a line, and whoever reads the next `$` no longer sees that
   { name: "text", level: "inline", start: wordBefore, tokenizer: (text) => { const raw = /^(?:[A-Za-z\d]+\$|\$\$+)/.exec(text)?.[0]; return raw ? { type: "text", raw, text: raw } : undefined; } },
   { name: "maths", level: "inline", start: (text) => /\\\(|\$/.exec(text)?.index, tokenizer: (text) => formula(INLINE.exec(text)) },

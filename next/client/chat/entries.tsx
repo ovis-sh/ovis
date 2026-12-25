@@ -18,7 +18,7 @@ import { didOf, kindOf, LISTS, ownName, pathsOf, serverOf, workOf } from "./did.
 import { FileName } from "./file-name.tsx";
 import { BoxAddress } from "./linked.tsx";
 import { Markdown, Own, PictureAddress, Words } from "./markdown.tsx";
-import { Folded, NoteRow } from "./notes.tsx";
+import { Folded, NoteRow, Tries } from "./notes.tsx";
 import { sharedEnds } from "./paths.ts";
 import type { ChatReader } from "./reader.ts";
 import type { Row } from "./rows.ts";
@@ -46,7 +46,7 @@ function RowBroke({ row, act, again }: RowProps & { again: () => void }) {
   return <><p className="text-sm text-dim">{broken.part} {!own && <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={again}>{t.tryAgain}</button>}</p>{text && <p className="text-chat break-words whitespace-pre-wrap">{text}</p>}{own && <Went sent={row.sent} act={act} said={newsOf(row.sent, row.waits?.n)} />}</>;
 }
 function RowIn({ row, live = null, reader, act, within = false, onFold }: RowProps) {
-  if (row.kind === "turn") return <TurnLine turn={row} onFold={onFold!} />;
+  if (row.kind === "turn") return <TurnLine turn={row} reader={reader} onFold={onFold!} />;
   if (row.kind === "work") return <WorkRow work={row} live={live} reader={reader} within={within} />;
   if (row.kind === "foot") return <Foot text={row.text} at={row.at} />;
   if (row.kind === "sent") return row.sent.what.kind === "answer" ? <AnswerRow sent={row.sent} act={act} /> : <MessageRow sent={row.sent} waits={row.waits} silent={row.silent ?? false} act={act} />;
@@ -54,7 +54,7 @@ function RowIn({ row, live = null, reader, act, within = false, onFold }: RowPro
   switch (entry.type) {
     case "user": return <Mine entry={entry} reader={reader} />;
     case "text": return <>{entry.text !== "" && <div className="says"><Markdown text={entry.text} /></div>}<Pictures of={entry} reader={reader} /></>;
-    case "note": return <NoteRow note={entry} />;
+    case "note": return row.tries ? <Tries of={row.tries} /> : <NoteRow note={entry} />;
     // where they do not fit beside it, the files stand below what is said of all of them
     case "files": return <div className={`${LINE} flex-wrap gap-y-0 text-xs`}><FileDiff size={13} className="flex-none" /><b className="flex-none font-semibold text-strong">{t.filesChanged(entry.changed.length)}</b>{entry.changed.length > 1 && <Sum of={entry.lines} />}<Files names={entry.changed} of={entry} open /></div>;
   }
@@ -80,9 +80,10 @@ function Mine({ entry, reader }: { entry: Extract<Entry, { type: "user" }>; read
 const useFoot = later(() => import("./foot.tsx")), useShots = later(() => import("./shots.tsx")), useStep = later(() => import("./step.tsx"));
 const SHOTS = "mb-2 flex min-h-36 flex-wrap gap-2", NO_FILES: readonly Attached[] = [];
 /** The pictures in what somebody said or a tool answered, and those that the agent drew. Their room is there before them. */
-function Pictures({ of: { id, pictures = 0 }, reader, look = "" }: { of: Tool | Extract<Entry, { type: "user" | "text" }>; reader: Reader; look?: string }) {
-  const part = useShots(pictures > 0), late = useShots.useFailed();
-  return pictures > 0 && <div className={`${SHOTS} ${look}`} aria-busy={!part && !late}>{part && <part.Shots urls={Array.from({ length: pictures }, (_, n) => reader.picture(id, n))} />}</div>;
+function Pictures({ of, reader, look = "", most = Infinity }: { of: Tool | Extract<Entry, { type: "user" | "text" }> | readonly Tool[]; reader: Reader; look?: string; /** Only so many, the last ones, and how many more there are. */ most?: number }) {
+  const all = [of].flat().flatMap(({ id, pictures = 0 }) => Array.from({ length: pictures }, (_, n) => reader.picture(id, n)));
+  const urls = all.slice(-most), part = useShots(urls.length > 0), late = useShots.useFailed();
+  return urls.length > 0 && <div className={`${SHOTS} ${look}`} aria-busy={!part && !late}>{all.length > urls.length && <span className="self-end text-xs text-dim">+{all.length - urls.length}</span>}{part && <part.Shots urls={urls} />}</div>;
 }
 /** When it was said, and copies of it. With a mouse its room is there before it. */
 function Foot(what: { text: string; at: number | null; own?: boolean }) {
@@ -117,7 +118,7 @@ function Said({ text }: { text: string }) {
 /** Rows are made anew at each reading, from entries that stay the same objects. */
 function same(a: Row | TurnRow, b: Row | TurnRow): boolean {
   if (a.kind === "turn" && b.kind === "turn") return a.open === b.open && a.took === b.took && a.way.length === b.way.length && a.way.every((row, i) => same(row, b.way[i]!));
-  if (a.kind === "entry" && b.kind === "entry") return a.entry === b.entry;
+  if (a.kind === "entry" && b.kind === "entry") return a.entry === b.entry && a.tries?.length === b.tries?.length;
   if (a.kind === "sent" && b.kind === "sent") return a.sent === b.sent && a.waits?.n === b.waits?.n && a.waits?.since === b.waits?.since && a.silent === b.silent;
   if (a.kind === "foot" && b.kind === "foot") return a.text === b.text && a.at === b.at;
   return a.kind === "work" && b.kind === "work" && a.took === b.took && a.turn === b.turn && a.entries.length === b.entries.length && a.entries.every((entry, i) => entry === b.entries[i]);
@@ -200,9 +201,12 @@ function counted(tools: readonly Tool[]): string[] {
 const FINDS = "onbeforematch" in document.body;
 /** Only that search shows it. React knows only that something is hidden. */
 const shut = (words: HTMLElement | null): void => words?.setAttribute("hidden", "until-found");
+/** So many of what an agent looked at stand under a line that is closed, the last ones: all of them are at their steps. */
+const LOOKED = 6;
+
 /** What an agent did and said on its way to its last words, as one line. */
-function TurnLine({ turn: { id, way, took, open }, turn, onFold }: { turn: TurnRow; onFold: (turn: TurnRow) => void }) {
-  const tools = toolsOf(way), notes = way.flatMap((row) => row.kind === "entry" && row.entry.type === "note" ? [row.entry] : []), many = (of: "session" | "task"): number => notes.filter((note) => note.of === of).length;
+function TurnLine({ turn: { id, way, took, open }, turn, reader, onFold }: { turn: TurnRow; reader: Reader; onFold: (turn: TurnRow) => void }) {
+  const tools = toolsOf(way), notes = way.flatMap((row) => row.kind === "entry" && row.entry.type === "note" ? row.tries ?? [row.entry] : []), many = (of: "session" | "task"): number => notes.filter((note) => note.of === of).length;
   const failed = tools.filter(({ ok }) => ok === false).length + notes.filter((note) => note.failed || note.ended === "failed").length, got = many("session"), ended = many("task");
   const what = [took !== null && took >= 500 ? t.workedFor(spent(took)) : t.worked, ...counted(tools), ...got > 0 ? [t.messagesGot(got)] : [], ...ended > 0 ? [t.tasksEnded(ended)] : [], ...failed > 0 ? [t.failedOnes(failed)] : []];
   return (
@@ -212,7 +216,8 @@ function TurnLine({ turn: { id, way, took, open }, turn, onFold }: { turn: TurnR
         {/* where it takes two lines, no number is parted from its word */}
         <span className="min-w-0">{what.map((one, i) => <Fragment key={i}>{i > 0 && " "}<span className="inline-block">{one}{i < what.length - 1 && " ·"}</span></Fragment>)}</span>
       </button>
-      {!open && FINDS && way.map((row) => row.kind === "entry" && "text" in row.entry && <p key={row.id} ref={shut} data-said={row.id}>{row.entry.text}</p>)}
+      {!open && FINDS && way.map((row) => row.kind === "entry" && "text" in row.entry && <p key={row.id} ref={shut} data-said={row.id}>{(row.tries ?? [row.entry]).map(({ text }) => text).join("\n")}</p>)}
+      {!open && <Pictures of={tools} reader={reader} look="mt-1" most={LOOKED} />}
     </div>
   );
 }
@@ -235,6 +240,8 @@ function WorkRow({ work, live, reader, within }: { work: Work; live: Live; reade
       {isBare && !lone.detail ? <div className={LINE}>{line}{apart}</div>
         : <button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => setOpen(!open)}><ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} />{line}{apart}</button>}
       {open && steps(isBare ? "" : "mt-1 ml-2.5 border-l border-line pl-3", lone !== undefined)}
+      {/* what an agent looked at is often the answer itself: it is seen without a press, and at its own step where the line is open */}
+      {!open && <Pictures of={tools} reader={reader} look="mt-1" most={LOOKED} />}
     </div>
   );
 }
@@ -262,8 +269,8 @@ function ToolRow({ tool, isNamed, shared, working, reader }: { tool: Tool; isNam
     {!isNamed && (tool.detail ? <button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => { setOpen(!open); setAsked(!open); }}>{line}<ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} /></button> : <div className={LINE}>{line}</div>)}
     {open && <div aria-busy={asked || (typeof more !== "string" && !part && !late)}>
       {part && more !== null && typeof more !== "string" ? <part.Step detail={more} ok={tool.ok} summary={tool.summary} command={kindOf(tool.name) === "command"} /> : <p className="px-3 pb-2 text-xs text-dim">{typeof more === "string" ? more : "…"}</p>}
-      <Pictures of={tool} reader={reader} />
     </div>}
+    <Pictures of={tool} reader={reader} />
   </>;
 }
 
