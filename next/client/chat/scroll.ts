@@ -20,8 +20,8 @@ const CLEAR = 40;
 /** So long after the PC answered older rows are read for the place that was left: later somebody reads at the end already. */
 const LEFT_MS = 5_000;
 
-/** Where somebody left a chat above its end: the first row on the screen, and how far below the edge it stood. `out`: it stood out of a turn that was closed. */
-interface Place { row: string; below: number; out?: true }
+/** Where somebody left a chat above its end: the first row on the screen, and how far below the edge it stood. `out`: it stood out of a turn that was closed. `next`: they read the row after it, which was still written. */
+interface Place { row: string; below: number; out?: true; next?: true }
 /** Those that were left last, also over a reload of this window. */
 const PLACES = "ovis:next-places", MOST = 100, SAVE_MS = 300;
 const places = new Map<string, Place>(kept());
@@ -122,18 +122,18 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     // whoever follows the end is there again when they come back
     // until it has a name that holds, the row before it stands for it
     const named = nameless ? row.previousElementSibling : row, id = named && idOf(named);
-    if (key !== null) if (!id || follows.current !== null || fromEnd.current) leave(key); else if (scrolled || !places.has(key)) leave(key, placeOf(named, id, topOf(named) - topOf(box)));
+    if (key !== null) if (!id || follows.current !== null || fromEnd.current) leave(key); else if (scrolled || !places.has(key)) leave(key, { ...placeOf(named, id, topOf(named) - topOf(box)), ...nameless && { next: true } });
   }, [scroller, content, key, setAtEnd]);
 
   const rowOf = useCallback((id: string) => Array.from(content.current?.children ?? []).find((one) => idOf(one) === id) as HTMLElement | undefined, [content]);
   /** Brings a row to its place. "short": what is read so far begins before it gets so far down; null: it is not here. */
-  const stand = useCallback(({ row: id, below }: Place): "there" | "short" | null => {
+  const stand = useCallback(({ row: id, below, next }: Place): "there" | "short" | null => {
     const box = scroller.current, row = rowOf(id);
     if (!box || !row) return null;
     const gap = gapIn(content.current!);
     under.current = !gap || (gap.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
     // before it is drawn: a row that was as high as the browser guessed may have been left where all of it is out of sight by now
-    const height = (): number => row.getBoundingClientRect().bottom - offBy(row) - topOf(row), isLower = below < -height();
+    const height = (): number => row.getBoundingClientRect().bottom - offBy(row) - topOf(row), isLower = !next && below < -height();
     // of what was not on the screen yet the browser only guesses how high it is, and where the row stands by that
     drawFrom(row, box.clientHeight - below);
     // what was open in it when it was left may not be any more
