@@ -333,6 +333,53 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, ["pay gets Send me now"]);
   } },
 
+  "a message whose receipt was lost before reload after 10 minutes is told as unsure, with no Send button": { async walk({ page, pc, open }) {
+    await page.clock.install();
+    pc.gone("question:q1");
+    pc.unread.add("pay");
+    const fetch = pc.fetch.bind(pc);
+    let dropReceipt = true;
+    const held: (() => void)[] = [];
+    pc.fetch = async (request, path, query, behind) => {
+      const answer = await fetch(request, path, query, behind);
+      if (dropReceipt && path.endsWith("/message")) {
+        await new Promise<void>((done) => { held.push(done); request.signal.addEventListener("abort", () => done(), { once: true }); });
+        return new Response("", { status: 504 });
+      }
+      return answer;
+    };
+    await open();
+    await see(page.getByText("No record of this conversation was found."));
+    await write(page, "Already typed");
+    await until(() => pc.typed.length === 1);
+    // the PC typed it, and the phone ends the page before any receipt arrives, then returns 11 minutes later
+    dropReceipt = false;
+    await page.clock.setSystemTime(await page.evaluate(() => Date.now()) + 11 * 60_000);
+    await page.reload();
+    for (const done of held.splice(0)) done();
+    const row = page.locator(".mine", { hasText: "Already typed" });
+    await see(row.getByText("No answer for 10 minutes. It may have arrived already. Look at the terminal."));
+    equal(await row.getByRole("button", { name: "Send", exact: true }).count(), 0);
+    await see(row.getByRole("button", { name: "Edit", exact: true }));
+    await see(row.getByRole("button", { name: "Dismiss", exact: true }));
+    await page.clock.fastForward("00:15");
+    await Bun.sleep(300);
+    // never typed a second time
+    deepEqual(pc.typed, ["pay gets Already typed"]);
+    // whereas one that surely failed offline persisted "waiting" and still offers Send after reload >10m
+    pc.off = true;
+    pc.cut();
+    await write(page, "Surely offline");
+    const offline = page.locator(".mine", { hasText: "Surely offline" });
+    await see(offline.getByText("No connection. Goes out as soon as there is one. Stops trying after 10 minutes."));
+    await page.clock.setSystemTime(await page.evaluate(() => Date.now()) + 11 * 60_000);
+    pc.off = false;
+    await page.reload();
+    await see(offline.getByText("No connection for 10 minutes, so this message was not sent."));
+    await see(offline.getByRole("button", { name: "Send", exact: true }));
+    deepEqual(pc.typed, ["pay gets Already typed"]);
+  } },
+
   "a message to a PC that left the list waits 10 minutes, is never sent by itself, and is kept for recovery": { async walk({ page, pc, pcs, open }) {
     await page.clock.install();
     const mini = pcs.get("mini")!;

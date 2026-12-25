@@ -183,7 +183,7 @@ export class Outbox {
     const here = new Map(this.#items.map((sent) => [sent.request, sent]));
     const unwritten = this.#items.filter((sent) => (this.isLoose(sent.request) || !isKept(sent)) && !all.has(sent.request));
     // and of one on its way it knows more than was written, but for that another tab had its words go. Unless another has seen it in the record since, or that it is not there
-    const known = (sent: Sent, own = here.get(sent.request)): Sent => own && isOpen(own) ? isOpen(sent) ? { ...own, ...sent.went && { went: true, what: sent.what } } : sent : own && (own.entry !== undefined || (sent.entry === undefined && !(sent.settled! > own.settled!))) ? own : sent;
+    const known = (sent: Sent, own = here.get(sent.request)): Sent => own && isOpen(own) ? isOpen(sent) ? { ...own, ...sent.went && { went: true, what: sent.what }, ...sent.unsure && { unsure: true } } : sent : own && (own.entry !== undefined || (sent.entry === undefined && !(sent.settled! > own.settled!))) ? own : sent;
     this.#items = [...[...all.values()].map((sent) => known(sent)), ...unwritten].sort((a, b) => a.made - b.made);
     this.#tell();
     this.#work();
@@ -232,27 +232,46 @@ export class Outbox {
       this.#wake.add(go);
     });
     while (open()) {
-      const age = Date.now() - sent.made, gonePc = what.kind === "message" && this.#isGone(sent.address);
+      const current = now() ?? sent, age = Date.now() - sent.made, gonePc = what.kind === "message" && this.#isGone(sent.address);
       if (what.kind === "answer" ? age > ANSWER_LIVES_MS : (what.conversation === null || gonePc) && age > MESSAGE_LIVES_MS) {
-        await this.#settle(request, { state: "expired" });
-        if (gonePc) this.#recover(this.#items.find((item) => item.request === request) ?? sent);
+        const expired = await this.#expire(request, current);
+        if (gonePc && expired.state === "expired" && !expired.left) this.#recover(expired);
         return;
       }
       // after 10 minutes, wait until the live list says whether another PC is still there before sending
       if (what.kind === "message" && age > MESSAGE_LIVES_MS && this.onGone && this.#known === null && sent.address !== ownAddress() && !isElsewhere(sent.address)) {
-        this.#change(request, { state: "waiting", far: undefined });
+        this.#change(request, { state: "waiting", far: undefined, ...current.state === "sending" && { unsure: true } });
         await pause();
         continue;
       }
-      let unsure = navigator.onLine;
+      let unsure = navigator.onLine !== false;
       const receipt = await ask(sent, open, gone, () => { unsure = false; }, far, goes).catch(() => null);
       // it was not done now, but an earlier try may have been
       if (receipt?.result === "refused" && receipt.why === "failed" && this.#items.find((item) => item.request === request)?.unsure) return this.#settle(request, { state: "unclear" });
       if (receipt) return this.#settle(request, { state: receipt.result, ...receipt.result === "refused" ? { why: receipt.why, draft: receipt.draft } : receipt.result === "delivered" ? { opened: receipt.opened } : {}, ..."place" in receipt && receipt.place && what.kind === "message" && { what: { ...what, ...receipt.place } } });
       if (!open()) return;
-      this.#change(request, { state: "waiting", far: undefined, ...unsure || (now()?.went && !here) ? { unsure: true } : {} });
+      const was = now(), isUnsure = Boolean(was?.unsure || unsure || (was?.went && !here)), save = was?.state === "sending" || (isUnsure && !was?.unsure);
+      this.#change(request, { state: "waiting", far: undefined, ...isUnsure && { unsure: true } });
+      if (save && isKept(sent) && !this.isLoose(request)) { const next = now(); if (next) void keep(`sent:${request}`, { ...next, turn: undefined }, (kept) => kept !== undefined && isOpen(kept as Sent)); }
       await pause();
     }
+  }
+
+  async #expire(request: string, fallback: Sent): Promise<Sent> {
+    const current = this.#items.find((item) => item.request === request) ?? fallback;
+    const isUnsure = (item: Sent): boolean => Boolean(item.unsure || item.went || item.state === "sending");
+    const next: Sent = { ...current, state: "expired", turn: undefined, far: undefined, settled: Date.now(), ...isUnsure(current) && { unsure: true } };
+    let wrote = true;
+    if (isKept(next) && !this.isLoose(request)) {
+      await keep(`sent:${request}`, next, (kept) => {
+        if (!kept || !isOpen(kept as Sent)) return wrote = false;
+        if (!next.unsure && isUnsure(kept as Sent)) next.unsure = true;
+        return true;
+      });
+    }
+    if (!wrote) { await this.#read(); return this.#items.find((item) => item.request === request) ?? next; }
+    this.#change(request, next);
+    return next;
   }
 
   async #settle(request: string, how: Partial<Sent>): Promise<void> {
