@@ -10584,7 +10584,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await press("KeyO");
     await page.waitForURL("**/next/new");
     await press("Comma");
-    await page.waitForURL(({ pathname }) => !pathname.startsWith("/next"));
+    await page.waitForURL("**/next/settings");
   } },
 
   "a browser on a Mac keeps the usual keys of tabs for its own, and there Control does it": { size: { width: 1200, height: 800 }, device: { platform: "MacIntel", touch: 0 }, async walk({ page, pc, open }) {

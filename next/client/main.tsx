@@ -42,6 +42,7 @@ export interface ScreenProps { pcs: readonly PcView[]; at: Record<string, string
 const SCREENS: readonly (readonly [path: string, screen: ComponentType<ScreenProps>])[] = [
   ["/pane/:pane/file/:path", BoxScreen], ["/pane/:pane/web/:page", BoxScreen], ["/pane/:pane/helper/:task", BoxScreen], ["/pane/:pane/changes", BoxScreen], ["/pane/:pane", PaneScreen], ["/pane/:pane/:face", PaneScreen],
   ["/new", NewScreen], ["/new/:workspace", NewScreen], ["/new/:workspace/:for", NewScreen],
+  ["/settings", SettingsScreen], ["/settings/:section", SettingsScreen],
 ];
 
 /** What `path` names in `pattern`, and as `pc` the address of the PC it begins with, or null when it is another path. */
@@ -52,6 +53,7 @@ function match(pattern: string, path: string): Record<string, string> | null {
 }
 
 const useSheet = later(() => import("./sheet.tsx"));
+const useSettingsScreen = later(() => import("./screens/settings.tsx"));
 /** Comes after the first picture, or with the first thing it has to tell. */
 const useNote = later(() => import("./note.tsx"));
 const useSpoken = later(() => import("./spoken.tsx"));
@@ -62,6 +64,13 @@ const NO_LINK_MENU = "Capacitor" in window && /Android/.test(navigator.userAgent
 const sounds = settings.sound ? import("./sound.ts").catch(() => null) : null;
 /** Until what finds out the news is here there is none. */
 const never = () => () => {};
+
+/** Settings is a screen of its own, but its code is asked for only after somebody opens it. */
+function SettingsScreen(props: ScreenProps) {
+  const screen = useSettingsScreen();
+  if (screen) return <screen.SettingsScreen {...props} />;
+  return <p>{t.notLoaded} <button onClick={() => { void useSettingsScreen.get(); }}>{t.tryAgain}</button></p>;
+}
 /** The pane somebody looks at, also before that is here. */
 let looks: string | undefined;
 

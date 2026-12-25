@@ -3,11 +3,11 @@ import { Check, Settings, SquareTerminal, TriangleAlert } from "lucide-react";
 import type { Status } from "../protocol/v1.ts";
 import logoDark from "./logo-dark.png";
 import logoLight from "./logo-light.png";
-import { exit } from "./go.ts";
+import { go } from "./go.ts";
 import { later } from "./later.ts";
 import { marksOf } from "./marks-of.ts";
 import { use } from "./used.ts";
-import { FIRST_HERE, SERVED, settingsAt } from "./way.ts";
+import { FIRST_HERE, HOME, SERVED, settingsAt } from "./way.ts";
 import { t } from "./words.ts";
 
 /** A button that is only its icon: 44px under a finger, less with a mouse. */
@@ -20,10 +20,10 @@ export const SMALL = "relative grid size-6.5 flex-none place-items-center rounde
 export const CARD = "flex min-h-0 flex-1 flex-col border-hair bg-panel wide:overflow-hidden wide:rounded-md wide:border data-on:border-accent/60";
 
 /** What leads to the settings, or to one page of them. Where they lead back here they take this screen's place in the history, so that Back does not open them once more. In an app they do not open without a PC that is `on`, and Back is the way here. */
-export const settingsLink = (on: boolean, page?: string, section?: string, href = settingsAt(page, section)) => ({ href, onClick: (event: MouseEvent): void => {
+export const settingsLink = (on: boolean, page?: string, section?: string, href = page === undefined ? `${HOME}/settings` : settingsAt(page, section)) => ({ href, onClick: (event: MouseEvent): void => {
   if (!FIRST_HERE || (!SERVED && !on) || event.metaKey || event.ctrlKey || event.shiftKey) return;
   event.preventDefault();
-  exit(href, true);
+  go(href);
 } });
 export const SettingsLink = ({ size, on }: { size: number; on: boolean }) => <a className={`${TOOL} text-dim`} {...use("settings_by_button")} aria-label={t.settings} title={t.settings} {...settingsLink(on)}><Settings size={size} /></a>;
 

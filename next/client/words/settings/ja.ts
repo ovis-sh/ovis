@@ -1,0 +1,2 @@
+import { words as en } from "./en.ts";
+export const words = { ...en, appearance: "外観", chat: "チャット", terminal: "ターミナル", alerts: "通知", shortcuts: "ショートカット", about: "情報", settings: "設定", back: "戻る", otherSettings: "その他の設定", theme: "テーマ", language: "言語", typography: "フォントとサイズ", conversation: "会話", composer: "入力", quickReplies: "クイック返信", alertMeWhen: "通知するもの", alertsOnDevice: "このデバイスの通知", playSounds: "音を鳴らす", version: "Ovis のバージョン", website: "ウェブサイト", sourceCode: "ソースコード", questionsChat: "質問とチャット", openToday: "今日の Ovis で開く", tryAgain: "再試行" } as unknown as typeof en;

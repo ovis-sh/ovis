@@ -1,0 +1,2 @@
+import { words as en } from "./en.ts";
+export const words = { ...en, appearance: "外观", chat: "聊天", terminal: "终端", alerts: "提醒", shortcuts: "快捷键", about: "关于", settings: "设置", back: "返回", otherSettings: "其他设置", theme: "主题", language: "语言", typography: "字体和大小", conversation: "对话", composer: "输入框", quickReplies: "快捷回复", alertMeWhen: "提醒我", alertsOnDevice: "此设备的提醒", playSounds: "播放声音", version: "Ovis 版本", website: "网站", sourceCode: "源代码", questionsChat: "问题和聊天", openToday: "在今天的 Ovis 中打开", tryAgain: "重试" } as unknown as typeof en;
