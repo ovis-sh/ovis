@@ -10,7 +10,7 @@ export const PICTURE = /\.(?:png|jpe?g|jfif|gif|webp|avif|bmp|tiff?|hei[cf]|ico|
 const LINE = /^(?:Image \d+: )?(?!.*[\s"'][\\/])((?:[A-Za-z]:|[\\/]{1,2}[^\s\\/]+)[\\/](?:.*[\\/])?\.ovis[\\/][\da-f]{8}-[\p{L}\p{N}._-]+)$/u;
 
 /** The sign before that path, by which an agent takes the file in itself, and the quotes around one with a blank (`behindAt` in next/agents/agent.ts). */
-const BEHIND = /^(Image \d+: )?@(?:"(.*)"|(?!")(.*))$/;
+const BEHIND = /^(Image \d+: )?@(?:"(.*)"|(?!")(\S*))$/;
 
 /**
  * A picture that was sent from today's screens stands among the words, `@` before its path (apps/host/services/files/paste.ts).

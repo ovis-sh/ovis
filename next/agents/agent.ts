@@ -2,8 +2,8 @@ import type { Answer, Commands, Detail, Entry, Limit, Page, Question, Runs } fro
 import type { ModelChoice } from "./models.ts";
 import type { Work } from "./work.ts";
 
-/** `Agent.names` of one that takes in what stands behind an `@`: in quotes where the path has a blank in it, or would seem to end earlier. */
-export const behindAt = (path: string): string => path.includes('"') ? path : /\s|\W$/.test(path) ? `@"${path}"` : `@${path}`;
+/** `Agent.names` of one that takes in what stands behind an `@`: in quotes where the path would seem to end earlier, and without it where it would so in quotes too, or be taken for one with the number of a line. */
+export const behindAt = (path: string): string => /"|#L\d/.test(path) ? path : /[\s@]|\W$/.test(path) ? `@"${path}"` : `@${path}`;
 
 /** What one option of a command takes, each with its words. */
 export const option = (name: string, ...values: string[]): Readonly<Record<string, readonly string[]>> => Object.fromEntries(values.map((value) => [value, [name, value]]));

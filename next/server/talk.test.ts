@@ -355,6 +355,9 @@ it("names a file as its agent takes it in by itself, or tells the path alone", a
   // behind the quotes its list of files would stay open, and take the Enter
   expect(await typedInto("claude", inClaude, files)).toEqual([{ text: 'Look\nImage 1: @/srv/shop/.ovis/0a1b2c3d-a.png\nImage 2: @"/srv/My Shop/.ovis/1a1b2c3d-b.png" ' }, { key: "enter" }]);
   expect(await typedInto("claude", inClaude, ["/srv/shop/.ovis/0a1b2c3d-메모"])).toEqual([{ text: 'Look\n@"/srv/shop/.ovis/0a1b2c3d-메모" ' }, { key: "enter" }]);
+  // another `@` ends a path for Oh My Pi, which then lists the folder before it, and what looks like the number of a line ends it in quotes too
+  expect(await typedInto("claude", inClaude, ["/srv/packages/@acme/.ovis/0a1b2c3d-a.png"])).toEqual([{ text: 'Look\n@"/srv/packages/@acme/.ovis/0a1b2c3d-a.png" ' }, { key: "enter" }]);
+  expect(await typedInto("claude", inClaude, ["/srv/C#L10/.ovis/0a1b2c3d-a.png"])).toEqual([{ text: "Look\n/srv/C#L10/.ovis/0a1b2c3d-a.png" }, { key: "enter" }]);
   expect(await typedInto("codex", inCodex, files)).toEqual([{ text: `Look\n${files.join("\n")}` }, { key: "enter" }]);
 });
 

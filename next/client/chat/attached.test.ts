@@ -21,6 +21,9 @@ it("finds the pictures that today's screens put among the words", () => {
   const one = "/home/sam/My Shop/.ovis/paste-20261225-050324-ca3ed08f.png", two = "C:\\shop\\.ovis\\till_two-20261225-050325-0a3ed08f.jpg", three = "/tmp/shots/paste-20261225-050326-1a3ed08f.webp";
   expect(attachedIn(`@${one} @${two} `)).toEqual({ words: "", files: [one, two] });
   expect(attachedIn(`Make @${one} look like\n@${two}, or @${three} and not @${one}`)).toEqual({ words: `Make Image 1 look like\n@${two}, or Image 2 and not Image 1`, files: [one, three] });
+  // no line of them is a file of its own, though the last one is called so
+  const last = "/srv/shop/.ovis/0a1b2c3d-x-20261225-050327-2a3ed08f.png";
+  expect(attachedIn(`Look\n@/srv/shop/.ovis/shot-20261225-050324-ca3ed08f.png what is that? @${last}`)).toEqual({ words: "Look\nImage 1 what is that? Image 2", files: ["/srv/shop/.ovis/shot-20261225-050324-ca3ed08f.png", last] });
   // a copy has them as they were sent, and where none can be drawn they stay
   expect(attached(`Make @${one} blue`, () => "Image 1").own).toBe(`Make @${one} blue`);
   expect(attached(`Make @${one} blue`, () => null)).toEqual({ words: `Make @${one} blue`, own: `Make @${one} blue`, files: [] });
