@@ -150,26 +150,24 @@ export const THUMB_WAYS: Ways = {
   "what is pressed while the list comes in is done, a finger that rests on it there or comes back at once has it, and with nothing below it it stays": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const whole = page.viewportSize()!.width, wide = wideOf(page), row = page.locator(".agents").getByRole("link", { name: "내보내기 버튼" });
-    const halfway = async (): Promise<() => Promise<void>> => { const goesOn = await halts(page); await tap(page.locator(".back")); await until(async () => await shown(page) === wide / 2); return goesOn; };
+    /** It comes in and stands halfway; whatever begins after that takes its usual time. */
+    const halfway = async (): Promise<void> => { const goesOn = await halts(page); await tap(page.locator(".back")); await until(async () => await shown(page) === wide / 2); await goesOn(); };
     /** The pane is there, and the list does not come again. */
     const there = async (): Promise<void> => { await until(async () => path(page).startsWith("/next/pane/export") && await away(page)); await Bun.sleep(300); deepEqual([path(page).startsWith("/next/pane/export"), await away(page)], [true, true]); };
     await open("/next/pane/pay/chat");
     await ready(page);
-    let goesOn = await halfway();
+    await halfway();
     const { y, height } = (await row.boundingBox())!;
     await page.touchscreen.tap(60, y + height / 2);
-    await goesOn();
     await there();
-    goesOn = await halfway();
+    await halfway();
     await page.touchscreen.tap(whole - 20, 500);
-    await goesOn();
     await there();
-    goesOn = await halfway();
+    await halfway();
     await finger(page, ["down", 60]);
     await Bun.sleep(500);
     await finger(page, ["to", 90]);
     equal(await shown(page), wide / 2 + 30);
-    await goesOn();
     await finger(page, ["to", 60 - wide], ["up"]);
     await there();
     // before the page has done what the first one did
