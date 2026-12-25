@@ -2,6 +2,7 @@ import "./old.ts";
 import { type ComponentType, type ReactNode, StrictMode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { alertsNow, alertTrouble, stayOn, TURNED } from "./alerts.ts";
+import { Awaited } from "./awaited.tsx";
 import { Beside } from "./beside.tsx";
 import { askAhead } from "./chat/ahead.ts";
 import { Drafts } from "./drafts.ts";
@@ -19,9 +20,7 @@ import type { PcKept, PcView } from "./pc.ts";
 import { besideOf, canBegin, inNeed, isAway, isOn, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, seenWith, shownOf, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { useArrange } from "./screens/agents.tsx";
-import { BoxScreen } from "./screens/box.tsx";
 import { List, useListMenu, useNotice, useUsage } from "./screens/list.tsx";
-import { NewScreen } from "./screens/new.tsx";
 import { PaneScreen, useBoxes, useChat, usePaneMenu, useTerminal } from "./screens/pane.tsx";
 import { LAST, recall, remember } from "./remember.ts";
 import { Restarted } from "./restarted.tsx";
@@ -37,6 +36,17 @@ import "./style.css";
 
 /** What every screen is given: the PCs as they are known now, what its path names (`/pane/:pane` gives `pane`, and `pc` is the address of its PC), and what this device keeps. */
 export interface ScreenProps { pcs: readonly PcView[]; at: Record<string, string>; /** Its own path after HOME, which is not the address while it is `covered`. */ path: string; outbox: Outbox; drafts: Drafts; read: ReadMarks; /** The list lies over it: nobody looks at it now. */ covered: boolean }
+
+const useBoxScreen = later(() => { void useBoxes.get().catch(() => {}); return import("./screens/box.tsx"); });
+const useNewScreen = later(() => { void import("./new.tsx").catch(() => {}); return import("./screens/new.tsx"); });
+function BoxScreen(props: ScreenProps) {
+  const part = useBoxScreen();
+  return part ? <part.BoxScreen {...props} /> : <main className="grid h-full place-items-center bg-panel p-8 text-center text-dim"><Awaited part={useBoxScreen} /></main>;
+}
+function NewScreen(props: ScreenProps) {
+  const part = useNewScreen();
+  return part ? <part.NewScreen {...props} /> : <main className="grid h-full place-items-center bg-panel p-8 text-center text-dim"><Awaited part={useNewScreen} /></main>;
+}
 
 /** Every screen beside the list and the path it stands at, after the address of its PC. A new one is its file and its line; any other path is the list alone. */
 const SCREENS: readonly (readonly [path: string, screen: ComponentType<ScreenProps>])[] = [
@@ -346,7 +356,7 @@ void first.then(async () => {
   await withOld().catch(() => {});
   if (!navigator.serviceWorker?.controller) await new Promise((done) => setTimeout(done, 3_000));
   await import("./count.tsx").catch(() => {});
-  for (const part of [useNote, useListMenu, useUsage, usePaneMenu, useArrange, useBroken, useBoxes, useNotice]) await part.get().catch(part.want);
+  for (const part of [useNote, useListMenu, useUsage, usePaneMenu, useArrange, useBroken, useBoxes, useBoxScreen, useNewScreen, useNotice]) await part.get().catch(part.want);
 });
 // it keeps this page for a time without a connection, but none that broke
 if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(async ({ active }) => { await standing; await first; active?.postMessage({ keep: `${HOME}/` }); }).catch((error: unknown) => { console.warn(error); });
