@@ -8,8 +8,17 @@ on:
       - 'next/client/**'
       - 'next/protocol/**'
       - 'next/ways/**'
+      # what the client is built from beside its own folders. Of today's client (apps/web/src/lib) only what a page has
+      # before it reaches a PC by an account or a pairing, which no way does
+      - 'packages/account/**'
+      - 'packages/crypto/**'
+      - 'packages/ghostty-wasm/**'
+      - 'packages/mux/**'
+      - 'packages/protocol/**'
       - 'packages/terminal/**'
       - 'apps/web/src/next/**'
+      - 'apps/web/src/lib/nextKept.ts'
+      - 'apps/web/src/lib/relay/device.ts'
       - 'apps/web/vite.next.config.ts'
       - 'package.json'
       - 'bun.lock'
