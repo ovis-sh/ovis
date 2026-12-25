@@ -146,7 +146,8 @@ export function Passage({ chat, scroller, drafts }: { chat: string; scroller: Re
 
   const button = "flex min-h-8.5 items-center gap-1.5 px-3 text-sm text-strong hover:bg-hover aria-disabled:text-dim touch:min-h-11 touch:min-w-11", key = written("quote");
   return (
-    <div className="pointer-events-none absolute inset-0 z-10" ref={layer}>
+    // over a note, but for why nothing can be quoted: that would lie on the words of its question
+    <div className={`pointer-events-none absolute inset-0 ${fits ? "z-20" : "z-10"}`} ref={layer}>
       {offer && !form && <>
         {!fits && <p className="absolute inset-x-2 top-2 rounded-xl border border-hair-strong bg-pop px-3 py-2 text-center text-sm text-strong shadow-menu" role="status">{why}</p>}
         <div role="group" aria-label={more.selection} className="pointer-events-auto absolute flex overflow-hidden rounded-full border border-hair-strong bg-pop shadow-menu select-none [-webkit-touch-callout:none]" style={{ left: offer.left, top: offer.top }}

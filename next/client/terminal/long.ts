@@ -57,7 +57,7 @@ export class LongMark {
   #drawn = "";
 
   /** `behind`: so many lines are further down than what the runtime shows now. */
-  constructor(host: HTMLElement, private readonly view: TerminalView, private readonly url: string, private readonly may: (event: MouseEvent) => boolean, private readonly behind: (lines: number) => void) {
+  constructor(host: HTMLElement, private readonly view: TerminalView, private readonly url: string, private readonly may: (event: MouseEvent) => boolean, private readonly behind: (lines: number) => void, private readonly moved?: () => void) {
     const how = { capture: true, signal: this.#over.signal };
     host.addEventListener("mousedown", this.#press, how);
     host.addEventListener("wheel", this.#wheel, { ...how, passive: false });
@@ -172,8 +172,12 @@ export class LongMark {
     if (!said) return false;
     mark.went = performance.now();
     this.behind(said.behind);
+    const was = mark.moved;
     if (!this.#hears(mark, said) || mark.top !== top) mark.moved = true;
-    if (mark.moved && this.#mark === mark) this.#show(mark);
+    if (mark.moved && this.#mark === mark) {
+      if (!was) this.moved?.();
+      this.#show(mark);
+    }
     return true;
   }
 

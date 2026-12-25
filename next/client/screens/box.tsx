@@ -1,18 +1,16 @@
 import { ChevronLeft } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Awaited } from "../awaited.tsx";
 import { fixed } from "../box/first.ts";
 import { change, placeOf, withOpen } from "../box/open.ts";
 import { cameFrom, go } from "../go.ts";
-import { later } from "../later.ts";
 import type { ScreenProps } from "../main.tsx";
 import { TOOL, useNarrow } from "../parts.tsx";
 import { linkTo, paneOf, workspacesOf } from "../pcs.ts";
 import { HOME } from "../way.ts";
 import { None } from "../why.tsx";
 import { t } from "../words.ts";
-
-const useBoxes = later(() => import("../box/boxes.tsx"));
+import { useBoxes } from "./pane.tsx";
 
 /** The box that its address names: alone on a phone, and on a PC beside its pane, whose address it then takes. */
 export function BoxScreen({ pcs, at, path, covered }: ScreenProps) {
@@ -22,11 +20,14 @@ export function BoxScreen({ pcs, at, path, covered }: ScreenProps) {
   // Where the pane is now is known only of a PC that is connected
   const there = place && pane && fixed(pane, place.at), whole = there === place?.at || pc?.connection === "live" ? there : undefined;
   const workspace = pane && workspacesOf(pc).find(({ panes }) => panes.includes(pane.id)), beside = !narrow && place && whole && workspace && `${pc.address}|${workspace.id}`;
+  // the file it was when it was asked for, though its pane goes to another folder before the box is here
+  const asked = useRef<typeof whole>(undefined);
+  useEffect(() => { if (beside) asked.current = whole; }, [beside, path]);
   useEffect(() => {
-    if (!beside) return;
-    change(beside, (all) => withOpen(all, { pane: pane.id, at: whole }));
+    if (!beside || !boxes) return;
+    change(beside, (all) => withOpen(all, { pane: pane.id, at: asked.current ?? whole }));
     go(linkTo(pc, place.pane), true);
-  }, [beside]);
+  }, [beside, boxes]);
   useEffect(() => { if (narrow && !covered && pc && place && whole && whole !== place.at) go(linkTo(pc, place.pane, whole), true); }, [narrow, covered, whole]);
   if (!place || !pc || !pane || !boxes || beside) return <main className="grid h-full place-items-center bg-panel p-8 text-center text-dim">{!place ? t.gone : pc && pane ? <Awaited part={useBoxes} /> : <span><None pcs={pcs} pc={pc} /></span>}</main>;
   // back to what was there before: the chat, or the folder it was opened from
