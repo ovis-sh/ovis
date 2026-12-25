@@ -2514,6 +2514,24 @@ export const WAYS: Ways = {
     await until(async () => await line.count() === 1 && Math.abs(await rest(line) - stood) <= 2);
   } },
 
+  "what somebody opened at the end of a chat and is so small that no button leads there does not keep it from what is new": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 30 }, (_, i) => ({ type: "text" as const, text: `Before ${i}.` })), { type: "user", text: "Go on" }, { type: "tool", name: "Bash", summary: "Look around" }, { type: "tool", name: "Bash", summary: "Wait for it" }, { type: "text", text: "It is done.\n\nNothing is left.", ends: true }));
+    pc.details.set("e31", { given: {}, answer: null });
+    await open();
+    const log = page.getByRole("log"), step = log.getByRole("listitem").getByRole("button", { name: /Look around/ }), left = (): Promise<number> => log.evaluate((log) => -log.scrollTop);
+    await log.getByRole("button", { name: /2 commands/ }).tap();
+    const stood = await rest(step);
+    ok(await left() <= 1);
+    await step.tap();
+    await see(page.getByText("There is nothing more."));
+    const now = await rest(step), had = await left();
+    ok(Math.abs(now - stood) < 2 && had > 4 && had < 32, `${stood}, ${now}, ${had} px left`);
+    pc.say("pay", { type: "text", id: "more", at: Date.now(), text: "One thing more.", ends: true });
+    await see(page.getByText("One thing more."));
+    await until(async () => await left() <= 1);
+  } },
+
   "of an agent at work the steps that one opened at the end of the chat go on in sight": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "working", since: Date.now() });

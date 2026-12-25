@@ -139,6 +139,8 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
       if (key !== null) leave(key, { row: idOf(row)!, below: wanted - topOf(box) });
     }
     if (Math.abs(moved) < 2 && taken === 0) return Math.abs(scrolled) >= 1;
+    // what somebody opened there moved the end so little out of sight that no button tells of it: they go on with it
+    if (moved < 0 && fromEnd.current && !pressed.current && Math.abs(scrolled) < 1 && at > -NEAR) { box.scrollTop = 0; hold(false); return false; }
     if (Math.abs(moved) >= 2) box.scrollTop += moved;
     // the wanted place and not the one it got: WebKit scrolls by whole pixels, and what it drops would add up. And what
     // cannot be reached at the very beginning can be once older ones have come in
