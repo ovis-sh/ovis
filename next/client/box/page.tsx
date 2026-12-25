@@ -41,7 +41,7 @@ const TYPED = "textarea, input, [contenteditable]";
  * A page whose scripts run can take the keyboard, and again as often as it is taken back: what somebody types to an agent
  * then goes to the page, which can send it nowhere, but it is lost. Whether somebody has pressed something in the page
  * only the document around it knows, and it says so of the last seconds, and of a key too that came after the page took the
- * keyboard: whoever is typing, with the mouse elsewhere, has pressed nothing in it. If nobody has, `took` is called, which has to take the scripts away; then the
+ * keyboard. With the mouse elsewhere nobody has, unless by a finger, and that not in the middle of a word. Then `took` is called, which has to take the scripts away; then the
  * keyboard goes back to where it was.
  */
 function useKeyboard(frame: RefObject<HTMLIFrameElement | null>, scripts: boolean, took: () => void): void {
@@ -61,10 +61,10 @@ function useKeyboard(frame: RefObject<HTMLIFrameElement | null>, scripts: boolea
     window.addEventListener("blur", () => {
       const field = last, isIn = (): boolean => !signal.aborted && document.activeElement === frame.current;
       if (!isIn() || !(field instanceof HTMLElement) || !field.matches(TYPED) || performance.now() - tabbed < TAB_MS) return;
-      const { port1, port2 } = new MessageChannel(), types = !over && performance.now() - typed < TYPING_MS;
+      const { port1, port2 } = new MessageChannel(), elsewhere = !over && (navigator.maxTouchPoints === 0 || performance.now() - typed < TYPING_MS);
       port1.onmessage = ({ data: pressed }) => {
         port1.close();
-        if ((pressed !== false && !types) || !isIn()) return;
+        if ((pressed !== false && !elsewhere) || !isIn()) return;
         back.current = field;
         say(t.tookKeyboard);
         took();

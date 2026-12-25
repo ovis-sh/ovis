@@ -317,12 +317,12 @@ export const PAGE_WAYS: Ways = {
     await Bun.sleep(500);
     equal(await off.count(), 0);
     const loses = async (): Promise<void> => {
+      await Bun.sleep(500);
       if (await took.count() === 0) await grabs();
       await see(took);
       await until(() => field.evaluate((field) => field === document.activeElement));
     };
     await field.focus();
-    await Bun.sleep(500);
     await loses();
     await page.keyboard.press("End");
     await page.keyboard.type("and then");
@@ -333,13 +333,24 @@ export const PAGE_WAYS: Ways = {
     await page.keyboard.type("mine");
     await Bun.sleep(500);
     deepEqual([await it.locator("#own").inputValue(), await off.count()], ["mine", 0]);
-    // and is not taken for it once the words go to the agent again, though that press was only just now
+    // and once the words are to go to the agent again it is no excuse for the page that this was only just now
     await field.click();
-    await page.keyboard.press("End");
     await loses();
     await page.keyboard.press("End");
     await page.keyboard.type(" on");
     equal(await field.inputValue(), "First and then on");
+    // from the box straight into a page that takes nothing by itself
+    has(pc, `<!doctype html><h1>Quiet</h1><input id="own"><script>top.postMessage("runs", "*")</script>`);
+    pc.change("pay", { status: "working", since: Date.now() });
+    pc.change("pay", { status: "idle" });
+    await see(it.getByRole("heading", { name: "Quiet" }));
+    await runs();
+    await field.click();
+    await page.keyboard.type("!");
+    await it.locator("#own").click();
+    await page.keyboard.type("mine");
+    await Bun.sleep(300);
+    deepEqual([await field.inputValue(), await it.locator("#own").inputValue(), await off.count()], ["First and then on!", "mine", 0]);
   } },
 
   "a device that may only look is given no page, and no link to one": { async walk({ page, pc, open }) {
