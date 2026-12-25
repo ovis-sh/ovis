@@ -79,7 +79,8 @@ async function open(url: string, signal: AbortSignal): Promise<Document> {
     GlobalWorkerOptions.rendererPorts = draws ? [draws] : [];
     task = getDocument({ data, worker: new PDFWorker({ port: reads as never }), wasmUrl: carried, cMapUrl: carried, maxImageSize: MOST_POINTS, canvasMaxAreaInBytes: 4 * MOST_PIXELS });
     GlobalWorkerOptions.rendererPorts = [];
-    const doc = await task.promise, shapes: number[] = [];
+    // it may also end when it was there already, as for want of memory
+    const doc = await Promise.race([task.promise, new Promise<never>((_, fail) => reads.addEventListener("error", () => fail(new Lost())))]), shapes: number[] = [];
     if (!(doc.numPages > 0)) throw new Error("no pages");
     for (let n = 1; n <= Math.min(doc.numPages, MOST_PAGES) && !signal.aborted; n++) {
       // a damaged page is empty, and those around it are shown
@@ -101,16 +102,20 @@ function shapeOf(page: PDFPageProxy): number {
 /** The pages of the PDF at `url`, one below the other; `read` is another one each time the PC was asked for it. `otherwise` stands below the word that it, or not all of it, cannot be shown. */
 export function Pdf({ url, read, name, otherwise }: { url: string; read: Opened; name: string; otherwise: ReactNode }) {
   const [opened, setOpened] = useState<Document | null>(null), [failed, setFailed] = useState<"away" | "lost" | "bad" | null>(null), [tries, setTries] = useState(0), pages = useRef<HTMLDivElement>(null);
-  const [near, setNear] = useState<ReadonlySet<number>>(new Set()), [width, setWidth] = useState(0), asked = useRef(false);
+  const [near, setNear] = useState<ReadonlySet<number>>(new Set()), [width, setWidth] = useState(0), asked = useRef(false), latest = useRef(read);
+  latest.current = read;
   // one that was written anew takes the place of the old one when it is here, and whoever reads stays where they are
   useEffect(() => {
-    const over = new AbortController(), { signal } = over;
-    open(url, signal).then((now) => { if (signal.aborted) now.end(); else { setOpened(now); setFailed(null); } }, async (error: unknown) => {
+    const over = new AbortController(), { signal } = over, before = latest.current;
+    open(url, signal).then((now) => { if (signal.aborted) now.end(); else { asked.current = false; setOpened(now); setFailed(null); } }, async (error: unknown) => {
       if (signal.aborted) return;
       // after an update only the new page has the part, and whoever pressed is led to it
-      if (error instanceof Lost && asked.current && await pageIsThere()) return location.reload();
+      if (error instanceof Lost && asked.current && await pageIsThere()) { if (!signal.aborted) location.reload(); return; }
+      if (signal.aborted) return;
       asked.current = false;
-      if (!signal.aborted) setFailed(error instanceof Away ? "away" : error instanceof Lost ? "lost" : "bad");
+      // the PC was asked for the file meanwhile, so it is there again
+      if (error instanceof Away && latest.current !== before) return setTries(tries + 1);
+      setFailed(error instanceof Away ? "away" : error instanceof Lost ? "lost" : "bad");
     });
     return () => over.abort();
   }, [url, tries]);
@@ -143,12 +148,13 @@ export function Pdf({ url, read, name, otherwise }: { url: string; read: Opened;
 
 /** What is on a page: its picture, the words over it, and its links. */
 function Sheet({ of, n, width, onPage, otherwise }: { of: Document; n: number; width: number; onPage: (n: number) => void; otherwise: ReactNode }) {
-  const [short, setShort] = useState(false), paper = useRef<HTMLCanvasElement>(null), words = useRef<HTMLDivElement>(null), [links, setLinks] = useState<readonly Link[]>([]);
+  const [lack, setLack] = useState<string | null>(null), paper = useRef<HTMLCanvasElement>(null), words = useRef<HTMLDivElement>(null), [links, setLinks] = useState<readonly Link[]>([]);
   useEffect(() => {
     const canvas = paper.current!, layer = words.current!, over = new AbortController(), { signal } = over, { doc } = of;
     void doc.getPage(n).then((page) => {
       const shape = shapeOf(page), scale = width / page.getViewport({ scale: 1 }).width;
-      if (signal.aborted || !shape) return;
+      if (signal.aborted) return;
+      if (!shape) throw new Error("nobody can draw it");
       const draw = async (again = true): Promise<void> => {
         if (signal.aborted) return;
         of.short = false;
@@ -160,7 +166,7 @@ function Sheet({ of, n, width, onPage, otherwise }: { of: Document; n: number; w
         const failed = await picture.promise.then(() => false, () => true);
         // without the worker that draws, pdf.js draws here
         if (failed && again && !signal.aborted) return draw(false);
-        if (!signal.aborted) setShort(of.short);
+        if (!signal.aborted) setLack(failed ? t.pageNotShown : of.short ? t.pictureLeftOut : null);
         // what a picture is made of, such as the scan of a page, can be a hundred times as large
         page.cleanup();
       };
@@ -183,7 +189,7 @@ function Sheet({ of, n, width, onPage, otherwise }: { of: Document; n: number; w
         }
       });
       linksOf(of, page, signal).then((found) => { if (!signal.aborted) setLinks(found); }, () => {});
-    }).catch(() => {});
+    }).catch(() => { if (!signal.aborted) setLack(t.pageNotShown); });
     return () => {
       over.abort();
       layer.replaceChildren();
@@ -194,7 +200,7 @@ function Sheet({ of, n, width, onPage, otherwise }: { of: Document; n: number; w
   return <>
     <canvas ref={paper} width={0} height={0} aria-hidden className="absolute inset-0 size-full" />
     <div ref={words} />
-    {short && <div className="absolute inset-x-0 top-0 bg-raised p-3 text-center text-sm text-text">{t.pictureLeftOut}<br />{otherwise}</div>}
+    {lack && <div className="absolute inset-x-0 top-0 bg-raised p-3 text-center text-sm text-text">{lack}<br />{otherwise}</div>}
     {links.map(({ to, ...style }, i) => typeof to === "string" ? <a key={i} href={to} target="_blank" rel="noreferrer" aria-label={to} title={to} className={look} style={style} /> : <button key={i} type="button" aria-label={t.goToPage(to + 1)} className={look} style={style} onClick={() => onPage(to)} />)}
   </>;
 }

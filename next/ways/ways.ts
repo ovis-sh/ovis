@@ -4162,6 +4162,8 @@ export const WAYS: Ways = {
     // the first page and the last one are there, and none of those that it says are between them
     put("endless", 1_000_000_000, "4 0 R 5 0 R", "", "<</Type/Pages/Parent 2 0 R/Count 999999998/Kids[]>>", `${sheet}>>`);
     put("none", -5, "", "");
+    // a line that is a page, and one below it that anybody can look at
+    put("tall", 2, "4 0 R", "/MediaBox[0 0 1 900]", `${sheet}>>`);
     // a picture that no phone could hold
     put("huge", 1, "", "/Resources<</XObject<</I 5 0 R>>>>/Contents 4 0 R", stream("", "300 0 0 400 0 0 cm /I Do"), stream("/Type/XObject/Subtype/Image/Width 30000/Height 40000/ColorSpace/DeviceGray/BitsPerComponent 1/Filter/ASCIIHexDecode", "00>"));
     // after an update of the PC the page that is open lacks a part: that is no fault of the file, and is asked for again
@@ -4177,6 +4179,9 @@ export const WAYS: Ways = {
     ok(await document.locator("canvas").count() < 10);
     await open(file("huge"));
     await see(page.getByText("A picture on this page is too large to be shown."));
+    await open(file("tall"));
+    await see(document.getByRole("group", { name: "Page 1 of 2" }).getByText("This page cannot be shown."));
+    equal(await page.getByText("This page cannot be shown.").count(), 1);
     await open(file("none"));
     await see(page.getByText("Ovis cannot show this file."));
   } },
