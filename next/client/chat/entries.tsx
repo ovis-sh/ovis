@@ -211,7 +211,7 @@ function WorkRow({ work, live, reader }: { work: Work; live: Live; reader: Reade
   );
 }
 
-const Thought = ({ text }: { text: string }) => <Folded look="" open={settings.thoughtsOpen} line={<summary className={`${LINE} cursor-pointer list-none hover:bg-row-hover`}><Brain size={13} className="flex-none" /><span className="flex-1">{t.thinking}</span><ChevronRight size={13} className="flex-none opacity-50 group-open:rotate-90" /></summary>}>
+const Thought = ({ text }: { text: string }) => <Folded look="" words={text} open={settings.thoughtsOpen} line={<summary className={`${LINE} cursor-pointer list-none hover:bg-row-hover`}><Brain size={13} className="flex-none" /><span className="flex-1">{t.thinking}</span><ChevronRight size={13} className="flex-none opacity-50 group-open:rotate-90" /></summary>}>
   <div className="says py-1 text-dim [--chat-size:calc(.8125rem*var(--chat))]"><Markdown text={text} /></div>
 </Folded>;
 

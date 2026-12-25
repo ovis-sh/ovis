@@ -2624,9 +2624,11 @@ export const WAYS: Ways = {
     equal(await last.isVisible(), false);
     await peer.locator("summary").tap();
     await see(last);
-    // a chat has many of these, and some are longer than all else in it: what nobody opened is not drawn
-    equal(await page.locator(".told h3, .row h3").count(), 0);
-    await page.getByText("Check the prices").tap();
+    // a chat has many of these, and some are longer than all else in it: what nobody opened is not drawn, but its words are there for the browser's own search
+    equal(await page.locator(".row :is(h3, h4)").count(), 0);
+    ok((await page.locator("details", { hasText: "Show summary" }).textContent())!.includes("All of it."));
+    // that search opens one without a press, and so do tools
+    await page.locator("details", { hasText: "Check the prices" }).evaluate((one) => { (one as HTMLDetailsElement).open = true; });
     await see(page.getByRole("heading", { name: "Prices" }));
     const summary = page.getByRole("heading", { name: "The work so far" });
     await page.getByText("Show summary").tap();

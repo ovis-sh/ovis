@@ -20,10 +20,10 @@ const WORDS = "overflow-auto overscroll-x-contain text-xs/normal";
 /** Lines are wrapped, but not where something is drawn with them. */
 const wraps = (text: string): string => isDrawing(text) ? "whitespace-pre" : "break-words whitespace-pre-wrap";
 
-/** A line that opens to more. That is drawn from the first press on: the summary of a conversation alone is as long as 40 answers. */
-export function Folded({ line, look, open = false, children }: { line: ReactNode; look: string; open?: boolean; children: ReactNode }) {
-  const [pressed, setPressed] = useState(false);
-  return <details className={`group ${look}`} open={open} onClick={() => setPressed(true)}>{line}{(open || pressed) && children}</details>;
+/** A line that opens to more. Until a press, the browser's own search or a tool opens it only its words stand there, for that search to find: drawn, the summary of a conversation alone is as long as 40 answers. */
+export function Folded({ line, look, words, open = false, children }: { line: ReactNode; look: string; words: string; open?: boolean; children: ReactNode }) {
+  const [opened, setOpened] = useState(open), draw = (): void => setOpened(true);
+  return <details className={`group ${look}`} open={open} onClick={draw} onToggle={({ currentTarget }) => { if (currentTarget.open) draw(); }}>{line}{opened ? children : words}</details>;
 }
 
 /** What no person and no model said: a line across the chat where it is short, else one that opens to all of it. */
@@ -39,7 +39,7 @@ export function NoteRow({ note }: { note: Note }) {
   );
   if (of === "output") return <pre className={`${WORDS} ${wraps(text)} ml-auto max-h-[60vh] w-fit max-w-full rounded-lg bg-code forced-colors:border px-3 py-2 wide:max-w-[80%]`} tabIndex={0}><Linked text={text} /></pre>;
   if (of === "summary" && text) return (
-    <Folded look="my-2" line={<summary className={`${RULED} cursor-pointer list-none touch:min-h-11`}><span>{t.compacted}{time && <> · {time}</>}</span><span className="flex-none text-text group-open:hidden">{t.showSummary}</span><span className="flex-none text-text not-group-open:hidden">{t.hideSummary}</span></summary>}>
+    <Folded look="my-2" words={text} line={<summary className={`${RULED} cursor-pointer list-none touch:min-h-11`}><span>{t.compacted}{time && <> · {time}</>}</span><span className="flex-none text-text group-open:hidden">{t.showSummary}</span><span className="flex-none text-text not-group-open:hidden">{t.hideSummary}</span></summary>}>
       <div className="says py-1 text-dim [--chat-size:calc(.8125rem*var(--chat))]"><Markdown text={text} /></div>
     </Folded>
   );
@@ -51,7 +51,7 @@ export function NoteRow({ note }: { note: Note }) {
     : of === "session" ? [t.fromSession(title), Bell, lines[0]] : [lines[0] ?? text, Bell, lines[1]];
   const Icon = ended === "failed" ? CircleAlert : icon;
   return (
-    <Folded look="told my-1" line={
+    <Folded look="told my-1" words={text} line={
       <summary className="flex min-h-8.5 cursor-pointer list-none items-start gap-2 rounded-md px-1 py-1.5 hover:bg-row-hover touch:min-h-11">
         <Icon size={14} className={`mt-0.75 flex-none ${ended === "failed" ? "text-blocked" : "text-dim"}`} />
         <span className="min-w-0 flex-1">

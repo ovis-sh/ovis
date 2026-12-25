@@ -12,6 +12,8 @@ it("finds the files a text names, up to the word that is written onto them, and 
   expect(paths("Saved to docs/shots/demo-mobile.mp4 and ~/out/shot.png, see /tmp/run.log, a/b.ts#L12-L18 and a/b.ts:3-9.")).toEqual(["docs/shots/demo-mobile.mp4", "~/out/shot.png", "/tmp/run.log", "a/b.ts#L12-L18", "a/b.ts:3-9"]);
   expect(paths("docs/a.md를 열고 파일apps/web/src/앱.ts에서 확인, ~/사진/화면.png")).toEqual(["docs/a.md", "apps/web/src/앱.ts", "~/사진/화면.png"]);
   expect(paths("修改了apps/web/src/a.ts和docs/b.md")).toEqual(["apps/web/src/a.ts", "docs/b.md"]);
+  // a letter of two units, and one whose mark stands behind it
+  expect(paths("𠮷野家 docs/𠮷野家.md and src/cafe\u0301.ts")).toEqual(["docs/𠮷野家.md", "src/cafe\u0301.ts"]);
   expect(paths("backend/go.mod, docker/Dockerfile, config/.env.local, ~/.zshrc, src/MyApp.csproj, x/y/z.rare.")).toEqual(["backend/go.mod", "docker/Dockerfile", "config/.env.local", "~/.zshrc", "src/MyApp.csproj", "x/y/z.rare"]);
   expect(paths("/tmp/a.length, a/b.length:3, conf.d/a.conf, socket.x/index.js, .github/a.yml, node_modules/highlight.js/lib/core.js, Ovis.app/Contents/Info.plist")).toEqual(["/tmp/a.length", "a/b.length:3", "conf.d/a.conf", "socket.x/index.js", ".github/a.yml", "node_modules/highlight.js/lib/core.js", "Ovis.app/Contents/Info.plist"]);
   // what looks like one loses its beginning, so it has to be one
