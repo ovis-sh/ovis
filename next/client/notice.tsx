@@ -41,14 +41,14 @@ const AWAY = `ovis:next-put-away${PAGE === null ? "" : `:${PAGE}`}`, NEW = "new"
 const putAway = (): string[] => { const kept = saved(AWAY); return Array.isArray(kept) ? kept : []; };
 
 type Found = Notices & { alerts: Awaited<ReturnType<typeof alertTrouble>> };
-interface Line { name: string; text: ReactNode; does?: ReactNode; /** The device it is about. */ device?: string }
+interface Line { name: string; text: ReactNode; does?: ReactNode; /** The device it is about. */ device?: string; /** Nobody puts it away: it goes once it is so no longer. */ stays?: true }
 
 const inShell = (word: string): string => /^[\w.-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
 const LINK = "relative font-medium text-accent touch:before:absolute touch:before:-inset-x-1 touch:before:-inset-y-3.5";
 
 /**
  * What whoever uses this PC or this device ought to know and no row of the list tells: one line at its foot, the
- * weightiest first, and the next one once that is put away. `newHere`: they know the earlier screens, and not yet that these are new.
+ * weightiest first, and the next one once that is put away. That this PC is open to its network stays above it. `newHere`: they know the earlier screens, and not yet that these are new.
  */
 export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[]; newHere: boolean }) {
   const { address } = pc, live = pc.connection === "live";
@@ -106,7 +106,7 @@ export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[
   const shown = shownOf(pcs), whose = ({ name }: PcView): string => shown.length > 1 ? `${name}: ` : "";
   function linesOf({ open, devices, version, alerts }: Found): Line[] {
     return [
-      ...open !== undefined ? [{ name: `open:${open}`, text: WORDS.open(open), does: settings(WORDS.devices, "environments") }] : [],
+      ...open !== undefined ? [{ name: "open", stays: true as const, text: WORDS.open(open), does: settings(WORDS.devices, "environments") }] : [],
       ...devices.map(({ id, name, at, by }) => { const line = { name: `device:${id}`, device: id }; return { ...line, text: WORDS.joined(name, clock(at), by), does: settings(WORDS.devices, "environments", line) }; }),
       ...shown.flatMap((one) => { const lost = pcOf(one)?.lost; return lost === undefined || Date.now() - lost > LOST_MS ? [] : [{ name: `lost:${one.address}:${lost}`, text: whose(one) + WORDS.lost(clock(lost)) }]; }),
       ...shown.flatMap((one) => { const ends = pcOf(one)?.logout; return ends ? [{ name: `logout:${one.address}`, text: <>{whose(one)}{WORDS.logout}<code className="font-mono select-all">sudo loginctl enable-linger -- {ends.user === null ? "<user>" : inShell(ends.user)}</code></> }] : []; }),
@@ -119,7 +119,7 @@ export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[
 
   // that these screens are new waits until it is known that nothing weightier is there. This PC says nothing while it is away, and others may
   const all: Line[] = found ? [...linesOf(found), { name: NEW, text: <>{WORDS.before}<a className={LINK} href={today()} onClick={(event) => { event.preventDefault(); leaveFor(event.currentTarget.href); }}>{WORDS.back}</a>{WORDS.after}</> }] : live ? [] : linesOf({ devices: [], alerts: null });
-  const line = all.find(({ name }) => !away.includes(name)), { isMeant } = useMeant(line?.name);
+  const open = all.find(({ stays }) => stays), line = all.find(({ name, stays }) => !stays && !away.includes(name)), { isMeant } = useMeant(line?.name);
   // once it has stood there for a moment it does not come again
   const isNew = line?.name === NEW;
   useEffect(() => {
@@ -128,8 +128,8 @@ export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[
     return () => clearInterval(timer);
   }, [isNew]);
   // a press meant for the line before it does not put this one away unread; the button is at the foot, where it stays though the next line is shorter
-  return line && <p role="status" className="flex flex-none items-end gap-2 border-t border-hair px-safe-3 py-1 text-xs/normal text-dim" onClickCapture={(event) => { if (!isMeant()) { event.preventDefault(); event.stopPropagation(); } }}>
+  return <>{open && <p role="alert" className="flex-none border-t border-hair px-safe-3 py-2 text-xs/normal text-dim wrap-anywhere">{open.text} {open.does}</p>}{line && <p role="status" className="flex flex-none items-end gap-2 border-t border-hair px-safe-3 py-1 text-xs/normal text-dim" onClickCapture={(event) => { if (!isMeant()) { event.preventDefault(); event.stopPropagation(); } }}>
     <span className="min-w-0 flex-1 self-center py-1 wrap-anywhere">{line.text}{line.does && <> {line.does}</>}</span>
     <button type="button" className={`${TOOL} text-dim`} aria-label={WORDS.dismiss} title={WORDS.dismiss} onClick={() => close(line)}><X size={14} /></button>
-  </p>;
+  </p>}</>;
 }
