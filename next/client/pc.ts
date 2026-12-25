@@ -138,8 +138,10 @@ export class PcConnection {
     const { id, name, server, cause, again } = this.of, pc = this.#at(this.of.address).entities.get("pc") as Pc | undefined;
     this.#views = [{ id, name: name || pc?.name || "", server: server ?? pc?.server, cause, again }, ...id === null && pc?.others || []].map(({ id, name, server, way, update, cut, cause, again }: Omit<OtherPc, "id"> & Pick<PcView, "id" | "cause" | "again">) => {
       const address = id === this.of.id ? this.of.address : this.#behind(id!), known = this.#at(address);
-      if (known.id === id && known.name === name && known.server === server && known.way === way && known.update === update && known.cut === cut && known.cause === cause && known.again === again) return known;
-      const now = { ...known, id, name, server, way, update, cut, cause, again };
+      const brief = cut ? false : known.brief;
+      if (cut && known.brief) { clearTimeout(this.#brief.get(address)); this.#brief.delete(address); }
+      if (known.id === id && known.name === name && known.server === server && known.way === way && known.update === update && known.cut === cut && known.brief === brief && known.cause === cause && known.again === again) return known;
+      const now = { ...known, id, name, server, way, update, cut, brief, cause, again };
       this.#known.set(address, now);
       return now;
     });
@@ -155,9 +157,10 @@ export class PcConnection {
   #lose(address: string, connection: PcView["connection"]): void {
     const before = this.#at(address);
     if (before.connection === connection) return;
-    const brief = (connection === "lost" || connection === "off") && (before.connection === "live" || before.brief);
+    // a PC that somebody disconnected is not a momentary cut
+    const brief = !before.cut && (connection === "lost" || connection === "off") && (before.connection === "live" || before.brief);
     this.#show(address, { connection, brief });
-    if (brief && !this.#brief.has(address)) this.#brief.set(address, setTimeout(() => this.#show(address, { brief: false }), BRIEF_MS));
+    if (brief && !this.#brief.has(address)) this.#brief.set(address, setTimeout(() => { this.#brief.delete(address); this.#show(address, { brief: false }); }, BRIEF_MS));
   }
 
   #hear(said: unknown): void {
