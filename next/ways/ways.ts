@@ -2648,7 +2648,7 @@ export const WAYS: Ways = {
     const top = (await row(12).boundingBox())!.y;
     await say(4);
     deepEqual([await isDrawn(46), await isDrawn(49), Math.abs((await row(12).boundingBox())!.y - top) < 0.05], [false, false, true]);
-    // marked with the mouse, off the screen again, and then more than that comes in
+    // marked with the mouse, off the screen again, and then more than a few screens of it come in
     const at = async (n: number): Promise<{ x: number; y: number }> => { const { x, y } = (await row(n).locator(".says p").boundingBox())!; return { x: x + 3, y: y + 10 }; }, from = await at(11), to = await at(15);
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();
@@ -2656,9 +2656,10 @@ export const WAYS: Ways = {
     await page.mouse.up();
     const rows = (): Promise<string> => page.evaluate("(getSelection().toString().match(/Row \\d+/g) ?? []).join()"), marked = "Row 11,Row 12,Row 13,Row 14,Row 15";
     equal(await rows(), marked);
-    await scroll(300, async () => await page.getByRole("log").evaluate((log) => log.scrollTop) > -1);
+    // whoever goes on to the end by the button follows it, with the words still marked
+    await page.getByRole("button", { name: /To the end|New below/ }).click();
     await say(50);
-    equal(await rows(), marked);
+    deepEqual([await rows(), await page.getByRole("log").evaluate((log) => log.scrollTop) > -1], [marked, true]);
   } },
 
   "an address in code can be pressed, also across its colours, and the code is copied as it is": { async walk({ page, pc, open }) {
