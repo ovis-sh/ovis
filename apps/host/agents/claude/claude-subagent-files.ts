@@ -1,6 +1,7 @@
 import { type BigIntStats, closeSync, constants, fstatSync, lstatSync, openSync, readlinkSync, readSync, realpathSync } from "node:fs";
 import { lstat, readlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { PIECE } from "../../platform/pieces.ts";
 import type { DetailRefusal } from "../common/subagent-detail.ts";
 
 /**
@@ -45,6 +46,14 @@ export function readLines(path: string, from: number, file: { size: number; exac
     }
     return { offset: from + end, skipping: false, more };
   } catch { return { offset: from, skipping, more: true, failed: true }; } finally { closeSync(fd); }
+}
+
+/** The same for PIECE bytes of it, or where the line that begins there ends later for as many as that takes, up to `limit`: it finds what a read of `limit` finds, in more reads. */
+export function readPiece(path: string, from: number, file: { size: number; exact: string }, limit: number, each: (line: string, end: number) => void, skipping: boolean): ReturnType<typeof readLines> {
+  for (let most = PIECE; ; most *= 2) {
+    const read = readLines(path, from, file, Math.min(limit, most), each, skipping);
+    if ((read.offset > from && !read.skipping) || !read.more || read.failed || most >= limit) return read;
+  }
 }
 
 export type PlainStat = { size: number; mtimeMs: number; id: string; exact: string };
