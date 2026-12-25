@@ -15,7 +15,7 @@ const RADIUS = 6, ROUND = 2 * Math.PI * RADIUS;
 
 /** What stands behind the model: that it only plans, and how full its memory of the conversation is. */
 export const Standing = ({ plans, context }: Pick<Runs, "plans" | "context">) => <>
-  {plans && <span className="flex-none text-xs text-dim" role="img" aria-label={WORDS.plans} title={WORDS.plans}><ClipboardList size={14} className="@min-[28rem]:hidden" aria-hidden /><span className="hidden @min-[28rem]:inline" aria-hidden>{WORDS.plans}</span></span>}
+  {plans && <span className="flex-none text-xs text-dim @max-[16rem]:sr-only" role="img" aria-label={WORDS.plans} title={WORDS.plans}><ClipboardList size={14} className="@min-[28rem]:hidden" aria-hidden /><span className="hidden @min-[28rem]:inline" aria-hidden>{WORDS.plans}</span></span>}
   {context && <Ring {...context} />}
 </>;
 

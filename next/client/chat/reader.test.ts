@@ -18,6 +18,29 @@ it("joins the part that stood apart to the rest only where nothing is left out i
   expect(of(said("a"), said("x"), { before: null as unknown as string, after: null })).toBe("a|x null");
 });
 
+it("keeps what stands before the newest page where the PC tells that anew, but for what was taken back, and says where nothing of it is known to be there", async () => {
+  const fetched = globalThis.fetch, said = (from: number, to: number, more = ""): object[] => Array.from({ length: to - from }, (_, n) => ({ type: "text", id: `${from + n}${more}`, at: 1, text: "Words" }));
+  const answers: object[] = [], tells = (entries: object[], fresh: boolean, before: string | null, program = "one"): void => { answers.push({ from: "record", conversation: "c", fresh, entries, before, after: "end", program, helper: "h" }); };
+  globalThis.fetch = (async () => Response.json(answers.shift())) as unknown as typeof fetch;
+  try {
+    const reader = new ChatReader("", "p", "h"), is = (): unknown => { const { entries, before, program, round } = reader.view()!; return [entries.length, entries.at(-1)!.id, before, program, round]; };
+    tells(said(10, 90), true, "ten");
+    await reader.read();
+    expect(is()).toEqual([80, "89", "ten", "one", 1]);
+    tells([...said(50, 70), ...said(70, 80, "b")], true, "fifty");
+    await reader.read();
+    expect(is()).toEqual([70, "79b", "ten", "one", 1]);
+    // the conversation goes on in another program
+    tells(said(80, 200), false, null, "two");
+    tells(said(160, 200), true, "hundred", "two");
+    await reader.read();
+    expect(is()).toEqual([190, "199", "ten", "two", 1]);
+    tells(said(300, 340), true, "three hundred", "two");
+    await reader.read();
+    expect(is()).toEqual([40, "339", "three hundred", "two", 2]);
+  } finally { globalThis.fetch = fetched; }
+});
+
 it("does not know what is new until it was read again, though what failed without its PC is no trouble any more", async () => {
   const fetched = globalThis.fetch;
   let isThere = false;
@@ -52,5 +75,32 @@ it("tells at once that the agent makes the conversation shorter, also where the 
     expect(is()).toEqual(["What it writes", true]);
     await reader.read();
     expect(is()).toEqual(["What it writes", true]);
+  } finally { globalThis.fetch = fetched; }
+});
+
+it("is there at once as this page showed it last: all of it for who read further up, and its end for anybody else", async () => {
+  const fetched = globalThis.fetch, all = Array.from({ length: 80 }, (_, n) => ({ type: "text", id: `${n}`, at: n, text: `${n}` })), asked: (string | null)[] = [];
+  globalThis.fetch = (async (at: string) => {
+    const after = new URL(at, "http://pc.test").searchParams.get("after");
+    asked.push(after);
+    return Response.json({ from: "record", conversation: "c", fresh: after === null, entries: after === null ? all : [], before: after === null ? "7" : null, after: "87" });
+  }) as unknown as typeof fetch;
+  try {
+    const read = async (pane: string, helper?: string): Promise<void> => new ChatReader("", pane, helper).read(), of = (isLeft: boolean): ChatReader => new ChatReader("", "p", undefined, (conversation) => isLeft && conversation === "c");
+    const is = (reader: ChatReader): unknown => { const view = reader.view(); return view && [view.entries.length, view.before, view.after]; };
+    await read("p");
+    const left = of(true);
+    expect(is(left)).toEqual([80, "7", "87"]);
+    await left.read();
+    const ended = of(false);
+    // so few that the newest page is read anew
+    expect(is(ended)).toEqual([50, null, null]);
+    await ended.read();
+    expect(asked).toEqual([null, "87", null]);
+    // what a helper says is none of the pane's, and those from longest ago are forgotten
+    await read("other", "h");
+    expect(is(new ChatReader("", "other"))).toBeNull();
+    for (let n = 0; n < 62; n += 1) await read(`${n}`);
+    expect(is(of(true))).toBeNull();
   } finally { globalThis.fetch = fetched; }
 });

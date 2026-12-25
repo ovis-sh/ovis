@@ -8,6 +8,7 @@ import type { Drafts } from "../drafts.ts";
 import type { Choice } from "../more.tsx";
 import type { PcView } from "../pc.ts";
 import { linkToNew, ownOf, paneOf, pcOf, pinsIn, tabOf, tabsOf, todays, workspacesOf } from "../pcs.ts";
+import { pullChoices } from "../pull.tsx";
 import { Rename } from "../rename.tsx";
 import { used } from "../used.ts";
 import { isOwn, isReached } from "../way.ts";
@@ -70,6 +71,8 @@ export function ListMenu({ pcs, list, drafts, chosen, isOpen, fold }: { pcs: rea
       ...workspace.worktrees === "deletes" ? [{ icon: Trash2, label: words.deleteWorktree, ends: true as const, act: () => setDeletes(key) }] : [],
       // a pinned one stands elsewhere
       ...open !== undefined && under.some(({ id }) => !pins.some((one) => one.kind === "workspace" && one.id === id)) ? [{ icon: open ? ChevronDown : ChevronRight, label: open ? words.fold : words.unfold, act: () => fold(key, !open) }] : [],
+      // the card at their mark is for a pointer alone
+      ...pullChoices(workspace.pulls ?? []).map((choice, i) => i > 0 ? choice : { ...choice, part: "" }),
     ] };
     const panes = tab ? panesIn(tab.shape).length : 0;
     if (!pane) return null;

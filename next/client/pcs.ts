@@ -40,7 +40,7 @@ export class Pcs {
     this.#changed.add(changed);
     return () => { this.#changed.delete(changed); };
   };
-  wake(): void { for (const connection of this.#connections.values()) connection.wake(); }
+  wake(anew = false): void { for (const connection of this.#connections.values()) connection.wake(anew); }
 
   /** Writes down what the PCs show, at once: a page put away may never come back. */
   keepNow = (): void => {
@@ -85,9 +85,12 @@ export class Pcs {
     const views = this.#reached.flatMap(({ address }) => this.#connections.get(address)!.views());
     // on a page that a PC serves two may say the same of themselves, as a copied machine does, and both are shown
     const itself = new Set(reached ? views.flatMap(({ address, server }) => server && isReached(address) ? [server] : []) : []);
-    return views.map((pc) => pc.server && itself.has(pc.server) && !isReached(pc.address) ? { ...pc, twin: true } : pc);
+    return views.map((pc) => pc.server && itself.has(pc.server) && !isReached(pc.address) ? shownAs(pc, { twin: true }) : pc);
   }
 }
+
+/** The same PC, shown otherwise. When it was `seen` last goes on without a new view each time, and so it does here. */
+const shownAs = (pc: PcView, as: Partial<PcView>): PcView => Object.defineProperty({ ...pc, ...as }, "seen", { get: () => pc.seen, enumerable: true });
 
 /** By the old client's name for each; one that was added since stands after those. Of two that go by one name each says the first signs of what it is by itself, four or as many as tell them apart. */
 function arranged(pcs: readonly PcView[]): PcView[] {
@@ -98,7 +101,7 @@ function arranged(pcs: readonly PcView[]): PcView[] {
     if (!pc.server || others.length === 0) return pc;
     let signs = 4;
     while (signs < 12 && others.some(({ server }) => server!.slice(0, signs) === pc.server!.slice(0, signs))) signs += 1;
-    return { ...pc, name: `${pc.name} · ${pc.server.slice(0, signs)}` };
+    return shownAs(pc, { name: `${pc.name} · ${pc.server.slice(0, signs)}` });
   });
 }
 

@@ -24,6 +24,7 @@ import { Reaches } from "./reaches.tsx";
 import { ChatReader } from "./reader.ts";
 import { useShown } from "./task.tsx";
 import { hasEnded, isUnwritten, rowsOf } from "./rows.ts";
+import { isLeft } from "./scroll.ts";
 
 const useOpened = later(() => import("./opened.tsx"));
 /** So long after they sent a command nobody expects any more to be led anywhere for it. */
@@ -45,7 +46,7 @@ function useBriefly(is: boolean, ms: number): boolean {
 /** The chat of a pane, with the question that waits and the box a message is written in. */
 export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }: FaceProps) {
   const { address } = pc, connected = pc.connection === "live", draftKey = `${address}|${pane.id}`;
-  const reader = useMemo(() => new ChatReader(address, pane.id), [address, pane.id]);
+  const reader = useMemo(() => new ChatReader(address, pane.id, undefined, (conversation) => isLeft(`${draftKey}|${conversation}`)), [address, pane.id]);
   const isShown = useShown(), seen = !behind && !covered, place = workspacesOf(pc).find(({ panes }) => panes.includes(pane.id));
   useEffect(() => seen ? look(address, pane.id, reader.hear) : undefined, [address, pane.id, reader, seen]);
   const conversation = useSyncExternalStore(reader.subscribe, () => reader.view()?.conversation);

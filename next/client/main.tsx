@@ -296,7 +296,7 @@ async function start(): Promise<void> {
   read.subscribe(() => read.follow(all.views()));
   document.addEventListener("visibilitychange", () => { say(); if (document.hidden) all.keepNow(); else { all.wake(); outbox.wake(); } });
   window.addEventListener("pagehide", all.keepNow);
-  window.addEventListener("online", () => { all.wake(); outbox.wake(); });
+  window.addEventListener("online", () => { all.wake(true); outbox.wake(); });
 
   tellHere();
   const warn = (error: unknown): void => { console.warn(error); };

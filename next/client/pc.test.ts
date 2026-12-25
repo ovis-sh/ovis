@@ -115,7 +115,10 @@ it("connects at once when the page is looked at again, after a failure and after
   setSystemTime(Date.now() + 30_000);
   connection!.wake();
   await version("3");
-  expect(asked).toBe(3);
+  // the net is another one, and what it spoke over just now may be dead
+  connection!.wake(true);
+  await version("4");
+  expect(asked).toBe(4);
 });
 
 it("asks a PC that is quiet once more beside its stream, and reads on whichever speaks first", async () => {
