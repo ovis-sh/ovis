@@ -1,5 +1,4 @@
 import { draw, goes, type There } from "./draw.ts";
-export { place } from "../place.ts";
 
 /**
  * The tabs in `row` (`data-tab`, their id) are drawn to another place with a mouse, and with Alt, Shift and an arrow. The

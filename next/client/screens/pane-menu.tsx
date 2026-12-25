@@ -9,7 +9,6 @@ import type { Choice } from "../more.tsx";
 import type { PcView } from "../pc.ts";
 import { useNarrow } from "../parts.tsx";
 import { linkTo, linkToNew, paneOf, tabsOf } from "../pcs.ts";
-import { place as putTab } from "../place.ts";
 import { Rename } from "../rename.tsx";
 import { Sure } from "../sure.tsx";
 import { screenAt } from "../way.ts";
@@ -31,7 +30,7 @@ export function PaneMenu({ pc, workspace, shown, layout, offered }: { pc: PcView
       const several = (label: string, icon: Choice["icon"], those: Tab[]): Choice[] => those.length === 0 ? [] : [{ icon, label, ends: true, act: () => end({ tabs: those.map(({ id }) => id), stays: tab }) }];
       // where somebody else says which tab a terminal is in, there is no order to change here
       const moved = tabs.filter(({ fixed }) => !fixed), from = moved.indexOf(tab);
-      const place = (icon: Choice["icon"], label: string, to: number): Choice[] => from < 0 || !moved[to] ? [] : [{ icon, label, act: () => layout.place(id, moved[to > from ? to + 1 : to]?.id ?? null, putTab) }];
+      const place = (icon: Choice["icon"], label: string, to: number): Choice[] => from < 0 || !moved[to] ? [] : [{ icon, label, act: () => layout.place(id, moved[to > from ? to + 1 : to]?.id ?? null) }];
       // a phone shows one pane of it at a time, and none of them has a head there
       const ids = panesIn(tab.shape), panes = narrow ? ids.flatMap((id) => paneOf(pc, id) ?? []) : [], front = narrow ? paneOf(pc, ids.includes(shown.id) ? shown.id : lastOf(pc.address, ids)!) : undefined;
       return { title: nameOfTab(pc, tab, at), choices: [

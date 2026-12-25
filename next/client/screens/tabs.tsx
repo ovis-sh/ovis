@@ -14,8 +14,7 @@ import { joins } from "../moves.ts";
 import { Mark, SMALL, StatusSign, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { linkTo, orderOf, paneOf, tabsOf } from "../pcs.ts";
-import { placings } from "../placing.ts";
-import type { place as putTab } from "../place.ts";
+import { place, placings } from "../placing.ts";
 import { standOf } from "../read.ts";
 import { screenAt } from "../way.ts";
 import { t } from "../words.ts";
@@ -39,7 +38,7 @@ export interface Layout {
   /** Whether it was done. null: nobody can say. */
   change(what: Change): Promise<boolean | null>;
   /** Puts a tab before another one, or behind them all. */
-  place(tab: string, before: string | null, put: typeof putTab): void;
+  place(tab: string, before: string | null): void;
   /** Closes a tab, or one pane of it. Asked first where an agent ends with it, or the workspace. */
   close(tab: Tab, pane?: string): void;
   /** What is to be said before these panes are closed, where something for them is not sent. */
@@ -140,9 +139,9 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
   // another pane or agent came to it while it was asked: that is another question
   const stale = asked !== null && sureOf?.ending.join() !== asked.ending;
   useEffect(() => { if (stale) setAsked(null); }, [stale]);
-  const move = (tab: string, before: string | null, put: typeof putTab): void => {
+  const move = (tab: string, before: string | null): void => {
     setFailed(null);
-    void put(pc!.address, orderOf(pc!, workspace!), tabsOf(pc!, workspace!), tab, before).then((outcome) => { if (outcome) say(outcome); });
+    void place(pc!.address, orderOf(pc!, workspace!), tabsOf(pc!, workspace!), tab, before).then((outcome) => { if (outcome) say(outcome); });
   };
   return { may: pc?.watch === false, change, place: move, close, unsent, naming, name, said: <>
     {failed !== null && <Failed why={failed} onClose={() => setFailed(null)} />}
@@ -227,7 +226,7 @@ export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: P
     return () => { stop.abort(); sizes.disconnect(); };
   }, []);
   const put = useRef<(tab: string, before: string | null, keys: boolean) => void>(undefined);
-  put.current = (tab, before, keys) => { byKeys.current = keys; layout.place(tab, before, part!.place); };
+  put.current = (tab, before, keys) => { byKeys.current = keys; layout.place(tab, before); };
   useEffect(() => part?.orders(row.current!, layout.may && ((...given) => put.current!(...given))), [part, layout.may]);
   return (
     <nav className="flex bg-chrome max-wide:flex-none max-wide:border-b max-wide:border-line wide:items-center" aria-label={workspace.name}>

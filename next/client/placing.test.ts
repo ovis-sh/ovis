@@ -4,8 +4,7 @@ import type { Tab } from "../protocol/v1.ts";
 // it belongs to a browser: what it reads of one while it loads
 Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })) });
 Object.defineProperty(navigator, "language", { value: "en", configurable: true });
-const { moved, place } = await import("./place.ts");
-const { standing } = await import("./placing.ts");
+const { moved, place, standing } = await import("./placing.ts");
 
 const asked = spyOn(globalThis, "fetch");
 afterEach(() => { asked.mockReset(); jest.useRealTimers(); });
