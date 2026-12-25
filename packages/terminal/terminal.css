@@ -75,6 +75,8 @@
   white-space: pre-wrap;
   word-break: keep-all;
   overflow-wrap: anywhere;
+  font-variant-ligatures: none;
+  font-feature-settings: "calt" 0, "liga" 0;
   text-spacing-trim: space-all;
   text-autospace: no-autospace;
   -webkit-user-select: text;

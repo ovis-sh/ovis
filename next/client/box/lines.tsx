@@ -33,7 +33,16 @@ function between(text: Line["text"], from: number, to: number): Line["text"] {
 /** A box of lines with numbers and signs that are not copied, for `Parts` of a file with `most` lines. `mark` is the one to show. */
 export function Lines({ most, mark = null, wrap, label, children }: { most: number; mark?: number | null; wrap: boolean; label: string; children: ReactNode }) {
   const box = useRef<HTMLPreElement>(null);
-  useEffect(() => { if (mark !== null) box.current?.querySelector(`[data-n="${mark}"]`)?.scrollIntoView({ block: "center" }); }, [mark]);
+  useEffect(() => {
+    const host = box.current, row = mark === null ? null : host?.querySelector<HTMLElement>(`[data-n="${mark}"]`);
+    if (!host || !row) return;
+    const go = (): number => { row.scrollIntoView({ block: row.offsetHeight > host.clientHeight ? "start" : "center" }); return host.scrollTop; };
+    let at = go(), gone = false;
+    const again = (): void => { if (!gone && host.scrollTop === at) at = go(); };
+    void document.fonts?.ready.then(again);
+    document.fonts?.addEventListener("loadingdone", again);
+    return () => { gone = true; document.fonts?.removeEventListener("loadingdone", again); };
+  }, [mark]);
   return <pre ref={box} tabIndex={0} aria-label={label} className={`lines of-file min-h-0 flex-1 overflow-auto overscroll-contain py-2 text-sm leading-[calc(1.25rem*var(--file-lead))] outline-none ${wrap ? "wraps" : ""}`} style={{ "--n": `${Math.max(3, String(most).length)}ch` } as CSSProperties}>{children}</pre>;
 }
 
@@ -52,7 +61,7 @@ const Part = memo(function Part({ from, to, line, late, mark }: { from: number; 
   }, [near]);
   const height = `calc(${(to - from) * 1.25}rem * var(--file-lead))`;
   if (!near) return <div ref={own} style={{ height }} />;
-  return <div className="part" style={{ containIntrinsicBlockSize: `auto ${height}` }}>{Array.from({ length: to - from }, (_, i) => {
+  return <div className="part" style={mark === null ? { containIntrinsicBlockSize: `auto ${height}` } : { contentVisibility: "visible" }}>{Array.from({ length: to - from }, (_, i) => {
     const { n, text, sign, mark: changed } = line(from + i);
     return <div key={i} data-n={n} data-s={sign} className={n === mark ? "bg-accent-soft" : undefined}>{changed ? <>{drawn(between(text, 0, changed[0]))}<mark>{drawn(between(text, ...changed))}</mark>{drawn(between(text, changed[1], Infinity))}</> : drawn(text)}{"\n"}</div>;
   })}</div>;

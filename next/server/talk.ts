@@ -499,8 +499,9 @@ export class Talk {
       await this.#see(pane, (now, from) => {
         over = isOver(now) ? over + 1 : 0;
         if (more > 0 && over === 0 && now && !now.question && !now.early && now.screen !== last) {
-          const { seconds, stops } = agent!.turn!(now.screen), counted = seconds === null ? null : seconds * 1_000 - (Date.now() - first);
-          isNext ||= stops > agent!.turn!(last).stops || (counted !== null && counted <= 0);
+          const was = agent!.turn!(last), { seconds, stops, open } = agent!.turn!(now.screen), counted = seconds === null ? null : seconds * 1_000 - (Date.now() - first);
+          // closing a list or view can bring an earlier turn's stop back into sight, so count stops anew after it
+          isNext ||= (!(was.open && !open) && stops > was.stops) || (counted !== null && counted <= 0);
           last = now.screen;
           if (from - pressed >= DRAWN_MS && (counted === null ? !isNext : counted > ROUND_MS)) draws++;
         }

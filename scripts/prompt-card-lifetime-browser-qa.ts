@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import type { Page } from "playwright-core";
 import { CONTENT_SECURITY_POLICY } from "../apps/host/routes/static.ts";
 import type { InteractivePrompt } from "../packages/protocol/protocol.ts";
+import { waitForFirstLoad } from "./browser-page.ts";
 import { withViteFixtureBrowser } from "./fixture-browser-harness.ts";
 
 const question = (id: string, text: string): InteractivePrompt => ({
@@ -51,7 +52,7 @@ await withViteFixtureBrowser({
   await scenario("another session's card", async () => {
     answer = { prompt: question("a", "SESSION-A: deploy the old branch?") };
     await open(async (page) => {
-      await card(page).getByText("SESSION-A: deploy the old branch?").waitFor();
+      await waitForFirstLoad(card(page).getByText("SESSION-A: deploy the old branch?"));
       await unmount(page);
       answer = "fail";
       const twoReads = nextRead().then(nextRead);
@@ -76,7 +77,7 @@ await withViteFixtureBrowser({
   await scenario("typed offline", async () => {
     answer = { prompt: question("c", "Which branch?") };
     await open(async (page) => {
-      await card(page).getByText("Which branch?").waitFor();
+      await waitForFirstLoad(card(page).getByText("Which branch?"));
       await setChat(page, { connected: false });
       await card(page).locator(".prompt-card-custom input").fill("my offline answer");
       answer = { prompt: null };
@@ -91,7 +92,7 @@ await withViteFixtureBrowser({
   await scenario("typed before the Terminal lens", async () => {
     answer = { prompt: question("e", "Which remote?") };
     await open(async (page) => {
-      await card(page).getByText("Which remote?").waitFor();
+      await waitForFirstLoad(card(page).getByText("Which remote?"));
       await card(page).locator(".prompt-card-custom input").fill("upstream please");
       await unmount(page);
       await setChat(page, { mounted: true });
@@ -110,7 +111,7 @@ await withViteFixtureBrowser({
   await scenario("answer sent while the question goes", async () => {
     answer = { prompt: question("f", "Which feature branch?") };
     await open(async (page) => {
-      await card(page).getByText("Which feature branch?").waitFor();
+      await waitForFirstLoad(card(page).getByText("Which feature branch?"));
       let release = (): void => {};
       const arrived = new Promise<void>((resolve) => { heldAnswer = { arrived: resolve, release: new Promise((done) => { release = done; }) }; });
       const input = card(page).locator(".prompt-card-custom input");
@@ -132,7 +133,7 @@ await withViteFixtureBrowser({
     answer = { prompt: question("g", "Which branch?") };
     await open(async (page) => {
       const input = card(page).locator(".prompt-card-custom input");
-      await card(page).getByText("Which branch?").waitFor();
+      await waitForFirstLoad(card(page).getByText("Which branch?"));
       await input.fill("session A answer");
       await unmount(page);
       await setChat(page, { mounted: true, agentSession: "session-b" });
@@ -147,7 +148,7 @@ await withViteFixtureBrowser({
     answer = { prompt: question("h", "Which tag?") };
     await open(async (page) => {
       const input = card(page).locator(".prompt-card-custom input");
-      await card(page).getByText("Which tag?").waitFor();
+      await waitForFirstLoad(card(page).getByText("Which tag?"));
       let release = (): void => {};
       const arrived = new Promise<void>((resolve) => { heldAnswer = { arrived: resolve, refuse: true, release: new Promise((done) => { release = done; }) }; });
       await input.fill("old answer");

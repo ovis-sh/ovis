@@ -104,7 +104,7 @@ func (o *ovis) starts() {
 	ended := o.ended
 	o.at.Store(&[]string{})
 	up := make(chan struct{}, 10)
-	go func() { ended <- pc.Run(in, out); out.Close() }()
+	go func() { ended <- pc.Run(in, out, func(func(string)) pc.Reaches { return nil }); out.Close() }()
 	go func() {
 		for lines := bufio.NewScanner(hear); lines.Scan(); {
 			var l struct{ Lines []pc.Line }
@@ -593,15 +593,15 @@ func TestAnAnswerGoesOverThePairingThatMayGiveIt(t *testing.T) {
 	o.looks = o.keys[0]
 	o.starts()
 	// the one that may only watch is asked first: its line stands before there is another
-	p.keep("pc.1", *o.at.Load())
+	p.keep(p.lines["pc.1"], *o.at.Load())
 	if got := p.Send("pc", "/v1/answer", "{}", 10); got != http.StatusForbidden {
 		t.Errorf("one that may only watch: %d", got)
 	}
-	p.keep("pc.gone", *o.at.Load())
+	p.keep(p.lines["pc.gone"], *o.at.Load())
 	if got := p.Send("pc", "/v1/answer", "{}", 3); got != http.StatusForbidden {
 		t.Errorf("and no other gets through: %d", got)
 	}
-	p.keep("pc.2", *o.at.Load())
+	p.keep(p.lines["pc.2"], *o.at.Load())
 	for range 3 {
 		if got := p.Send("pc", "/v1/answer", "{}", 10); got != http.StatusOK {
 			t.Error(got)
@@ -636,7 +636,21 @@ func TestWhatIsKept(t *testing.T) {
 	if _, err := p.Open("one"); err == nil {
 		t.Error("opened without an address")
 	}
+	// what a PC says of itself may be anything
+	p.Keep("one", `["tcx","tcx","tc`+strings.Repeat("a", 2000)+`","tcy","tc1","tc2","tc3","tc4","tc5","tc6","tc7"]`)
+	if got := p.Addresses("one"); got != `["tcx","tcy","tc1","tc2","tc3","tc4","tc5","tc6"]` {
+		t.Errorf("kept %s", got)
+	}
 	p.Keep("one", `["tcx"]`)
+	// a greeting that comes over a line which is another one by now
+	p.keep(p.lines["other"], []string{"tcy"})
+	was := p.lines["other"]
+	p.Drop("other")
+	other, _ = p.Key("other")
+	p.keep(was, []string{"tcz"})
+	if knows("other") {
+		t.Error("a line that is gone says where the PC is")
+	}
 	p = start()
 	if again, _ := p.Key("one"); again != one || !knows("one") || knows("other") {
 		t.Error("another one after a start")
