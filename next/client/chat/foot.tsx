@@ -3,9 +3,9 @@ import type { Token, Tokens } from "marked";
 import { type ReactNode, useEffect, useState } from "react";
 import { language, t } from "../words.ts";
 import { copy } from "../copy.ts";
+import { chartOf } from "./charts.ts";
 import { isBreak, plain } from "./markdown.tsx";
 import { more } from "./more-words.ts";
-import { visualizationName, visualizationReference, visualizationTitle } from "../../../packages/protocol/visualization.ts";
 
 /** What stands under an answer, or beside a message of one's own: its time, and copies of it as it was written and as plain words. */
 export function Foot({ text, at, own }: { text: string; at: number | null; own?: boolean }) {
@@ -72,8 +72,8 @@ export function plainly(markdown: string): string {
       return [];
     }
     if (mark && !mark[2]!.includes("`")) { fence = mark[1]!; return []; }
-    const chart = visualizationReference(line);
-    if (chart) return [visualizationTitle(chart) ?? visualizationName(chart.path)];
+    const chart = chartOf(line);
+    if (chart) return [chart.title ?? chart.name];
     return [line.replace(/!?\[([^[\]]*)\]\((?:https?:\/\/|mailto:)[^)\s]{0,2000}\)/gi, "$1").replace(/(\*\*|__|~~|`)(?=\S)(.*?)\1/g, "$2").replace(/^(?:#{1,6}[ \t]+|>[ \t]?)/, "")];
   }).join("\n");
 }
