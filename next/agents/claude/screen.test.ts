@@ -80,6 +80,8 @@ it("offers what its keys do where the safety check of auto mode does not get thr
   expect(asked.about).toContain("These then run without asking: file edits and commands such as rm and cp in your working folders");
   expect(["1", "2"].map((id) => press(screen, { options: [id], text: null }))).toMatchObject([{ key: "enter", last: true }, { key: "shift+tab", last: true }]);
   expect(press(screen, { options: [], text: "stay" })).toBeNull();
+  // the same one in a narrow pane, where the address in it has two rows
+  expect(question(recorded("2.1.357-auto-check-47.txt"))).toEqual({ ...asked, about: asked.about!.replace("18461", "42815") });
 });
 
 it("leaves alone what somebody typed into the dialog in the terminal", () => {

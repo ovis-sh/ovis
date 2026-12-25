@@ -109,7 +109,7 @@ function byKeys(body: readonly string[], keys: readonly string[], width: number)
   const [title, ...about] = paragraphs(body), does = keys.flatMap((key) => { const [, name, what] = /^(enter|shift\+tab) to (.+)$/.exec(key) ?? []; return name ? [{ name, what: what! }] : []; });
   if (!/^ {2}Auto mode\b/.test(title?.[0] ?? "") || does.length !== 2 || body.some((line) => /^\s*❯ /.test(line))) return null;
   const options = does.map(({ what }, at) => ({ id: String(at + 1), label: what[0]!.toUpperCase() + what.slice(1), detail: null }));
-  return { rows: [], cursor: 0, write: null, submit: null, take: "enter", each: does.map(({ name }) => name), asked: { text: joined(title!, width - 2), about: about.map((part) => joined(part, width - 2)).join("\n\n") || null, many: false, write: false, options } };
+  return { rows: [], cursor: 0, write: null, submit: null, take: "enter", each: does.map(({ name }) => name), asked: { text: joined(title!, width - 4), about: about.map((part) => joined(part, width - 4)).join("\n\n") || null, many: false, write: false, options } };
 }
 
 /** Rows without numbers, a line each. Where one may be the rest of the line above it, nothing tells which: no rows. */
