@@ -1,4 +1,5 @@
-import { lstat } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { lstat, readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, normalize } from "node:path";
 import type { Changes } from "../protocol/v1.ts";
 import { type Files, Refused } from "./files.ts";
@@ -12,7 +13,7 @@ const DEADLINE_MS = 8_000;
 
 /** Nothing here runs a program that the repository or its settings name, asks for a password, or writes. */
 const QUIET = ["--no-pager", "--no-optional-locks", "--literal-pathspecs", "-c", "core.quotePath=false", "-c", "core.fsmonitor=", "-c", "color.ui=never"];
-const DIFF = ["diff", "--no-ext-diff", "--no-textconv", "--find-renames", "-l1000", "--ignore-submodules=dirty", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", "-z", "--raw"];
+const DIFF = ["diff", "--no-ext-diff", "--no-textconv", "--find-renames", "-l1000", "--ignore-submodules=dirty", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", "--no-abbrev", "-z", "--raw"];
 /** The branch that others start from, by its usual names. */
 const MAIN = ["remotes/origin/HEAD", "remotes/origin/main", "remotes/origin/master", "heads/main", "heads/master"].map((name) => `refs/${name}`);
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -37,17 +38,19 @@ async function rootOf(folder: string, files: Files): Promise<string> {
 }
 
 /** The files that differ from the last commit, or from where the branch began: what is committed since, staged, unstaged and new. `into`: which branch the pull request of a branch is to go into. */
-export async function changes(folder: string, branch: boolean, files: Files, into: (branch: string) => string | undefined = () => undefined): Promise<Changes> {
+export async function changes(folder: string, branch: boolean, files: Files, into: (branch: string, root: string) => Promise<string | undefined> = async () => undefined): Promise<Changes> {
   const root = await rootOf(folder, files);
   const [name, head] = await Promise.all([line(root, "symbolic-ref", "--quiet", "--short", "HEAD"), line(root, "rev-parse", "--quiet", "--verify", "HEAD^{commit}")]);
   let main: string | null = null, from = head ?? await line(root, "hash-object", "-t", "tree", "--stdin");
   if (branch) {
-    const base = name === null ? undefined : into(name);
+    const base = name === null ? undefined : await into(name, root);
     // no name of a branch has these in it, and Git would look for others with them
     const all = [...base && !/[*?[\]\\]/.test(base) ? [`refs/remotes/origin/${base}`, `refs/heads/${base}`] : [], ...MAIN];
-    const there = (await git(root, ["for-each-ref", "--format=%(refname)", ...all]))?.text.split("\n") ?? [], first = all.find((name) => there.includes(name));
-    from = first && head ? await line(root, "merge-base", first, "HEAD") : null;
-    main = first?.replace(/^refs\/(?:remotes|heads)\//, "") ?? null;
+    // `origin/HEAD` only leads to the one that is meant
+    const there = new Map((await git(root, ["for-each-ref", "--format=%(refname) %(symref)", ...all]))?.text.split("\n").map((ref) => { const [name, leads] = ref.split(" "); return [name!, leads || name!]; }));
+    from = null;
+    // one that has nothing in common with this branch, as after somebody has begun it anew, says nothing
+    for (const one of new Set(all.flatMap((name) => there.get(name) ?? []))) if (!from && head) [from, main] = [await line(root, "merge-base", one, "HEAD"), one.replace(/^refs\/(?:remotes|heads)\//, "")];
     if (!from) throw new Refused(409, "no_base", "This repository has no main branch to compare with");
   }
   if (!from) throw new Refused(500, "failed", "Git could not compare this repository");
@@ -64,10 +67,26 @@ export async function changes(folder: string, branch: boolean, files: Files, int
     if (file && added !== "-") Object.assign(file, { added: Number(added), removed: Number(removed) });
   }
   for (const path of fresh.text.split("\0").slice(0, -1)) if (!found.has(path)) found.set(path, { path, was: null, what: "new", added: null, removed: null });
-  const all = [...found.values()].sort((a, b) => a.path < b.path ? -1 : 1), told = all.slice(0, MOST_FILES);
-  // of a file that is not in Git as it is now the disk knows when it was written
-  await Promise.all(told.map(async (file) => { file.now ??= await lstat(join(root, file.path)).then(({ size, mtimeMs }) => `${size} ${mtimeMs}`, () => "gone"); }));
+  const all = [...found.values()].sort((a, b) => a.path < b.path ? -1 : 1), told = all.slice(0, MOST_FILES), { length } = from;
+  for (let at = 0; at < told.length; at += 50) await Promise.all(told.slice(at, at + 50).map(async (file) => { file.now ??= await idOf(join(root, file.path), length, files); }));
   return { root, branch: name, main, from, files: told, cut: changed.cut || fresh.cut || all.length > MOST_FILES };
+}
+
+/** By path, size and time, as nobody has written it since. */
+const ids = new Map<string, string>();
+/** What Git would call the text of a file that it does not have like this yet, so that a commit makes no other one of it. A long one, and one that nobody may read here, goes by its time. */
+async function idOf(path: string, length: number, files: Files): Promise<string> {
+  const it = await lstat(path).catch(() => null);
+  if (!it) return "gone";
+  const { size, mtimeMs } = it, mark = `${size} ${mtimeMs}`, key = `${path} ${mark}`, known = ids.get(key);
+  if (known || !it.isFile() || size > MOST_PATCH) return known ?? mark;
+  try {
+    await files.reach(path, path);
+    const text = await readFile(path), id = createHash(length === 64 ? "sha256" : "sha1").update(`blob ${text.length}\0`).update(text).digest("hex");
+    if (ids.size > 2 * MOST_FILES) ids.clear();
+    ids.set(key, id);
+    return id;
+  } catch { return mark; }
 }
 
 /** What changed in one file since the commit `from`; `was` is its name there. */

@@ -1,6 +1,7 @@
 import * as z from "zod/mini";
 import type { Records, Stretch } from "../agents/agent.ts";
-import { isSaid, type Workspace } from "../protocol/v1.ts";
+import { type Entity, isSaid, type Workspace } from "../protocol/v1.ts";
+import { checkoutOf } from "./repos.ts";
 
 type Pull = NonNullable<Workspace["pulls"]>[number];
 
@@ -166,4 +167,10 @@ function stateOf({ state, isDraft, reviewDecision, commits }: z.infer<typeof Ask
   if (checks === "FAILURE" || checks === "ERROR") return "failing";
   if (reviewDecision === "CHANGES_REQUESTED") return "changes";
   return checks === "PENDING" || checks === "EXPECTED" ? "pending" : "open";
+}
+
+/** The branch that the pull request of `branch` is to go into, as far as the list knows, in the repository that `folder` is in: a pane may be in another one than its workspace. */
+export async function intoOf(entities: readonly Entity[], branch: string, folder: string): Promise<string | undefined> {
+  const of = entities.flatMap((entity) => entity.kind === "workspace" && entity.branch === branch && entity.base ? [entity] : []), repo = of.length > 0 ? (await checkoutOf(folder))?.repo.id : undefined;
+  return of.find((one) => one.repo?.id === repo)?.base;
 }

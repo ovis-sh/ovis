@@ -4,7 +4,7 @@ import type { Hunk } from "../../protocol/patch.ts";
 export type Mark = readonly [from: number, to: number];
 /** With less in common the two lines are not one that was changed, and all of it would be marked. */
 const COMMON = 1 / 3;
-const isWord = (sign: string | undefined): boolean => sign !== undefined && /[\p{L}\p{N}_]/u.test(sign);
+const isWord = (sign: string | undefined): boolean => sign !== undefined && /[\p{L}\p{M}\p{N}_]/u.test(sign);
 
 /** Where a changed line and the one it was differ, in whole words; null where they have little in common. */
 export function marksOf(was: string, now: string): { was: Mark; now: Mark } | null {
@@ -13,10 +13,13 @@ export function marksOf(was: string, now: string): { was: Mark; now: Mark } | nu
   while (from < least && was[from] === now[from]) from++;
   while (behind < least - from && was.at(-1 - behind) === now.at(-1 - behind)) behind++;
   // what a line begins with says little: two of the same block stand equally far in
-  const inset = /^\s*/.exec(now)![0].length;
+  const inset = Math.max(...[was, now].map((line) => /^\s*/.exec(line)![0].length));
   if (from + behind - Math.min(from, inset) < COMMON * (Math.max(was.length, now.length) - inset)) return null;
   while (from > 0 && isWord(was[from - 1]) && (isWord(was[from]) || isWord(now[from]))) from--;
   while (behind > 0 && isWord(was.at(-behind)) && (isWord(was[was.length - behind - 1]) || isWord(now[now.length - behind - 1]))) behind--;
+  // a sign of two halves is one
+  if (/[\ud800-\udbff]/.test(was[from - 1] ?? "")) from--;
+  if (/[\udc00-\udfff]/.test(was[was.length - behind] ?? "")) behind--;
   return { was: [from, was.length - behind], now: [from, now.length - behind] };
 }
 

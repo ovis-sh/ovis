@@ -1,5 +1,5 @@
 import { ChevronRight, ExternalLink, GitCompare, Square, SquareCheck } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Hunk, hunksOf } from "../../protocol/patch.ts";
 import type { Changes } from "../../protocol/v1.ts";
 import type { Token } from "../chat/code.tsx";
@@ -28,13 +28,15 @@ export function ChangesBox({ pc, pane, ends }: BoxProps) {
   /** The next one that is not read yet is opened once this is. */
   const view = (one: Changed): void => {
     const on = !viewed.is(one), at = files!.indexOf(one);
-    viewed.set(one, on);
+    viewed.set(one, on, changes && "files" in changes && !changes.cut ? files : null);
     const next = [...files!.slice(at + 1), ...files!.slice(0, at)].find((other) => !viewed.is(other));
     if (on && one === file && next) choose(next.path);
   };
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => { list.current?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" }); }, [file?.path]);
   const count = (which: "added" | "removed"): number => files?.reduce((sum, file) => sum + (file[which] ?? 0), 0) ?? 0;
   const all = !changes ? <Note>{t.opening}</Note> : !files || "why" in changes ? <Note>{why("why" in changes ? changes.why : "failed")}</Note> : !file ? <Note>{t.nothingChanged}</Note> : <>
-      <ul className="max-h-[38%] min-h-0 flex-initial overflow-y-auto overscroll-contain border-b border-hair px-safe-1.5 pb-1.5" aria-label={t.changes}>{files.map((one) => {
+      <ul ref={list} className="max-h-[38%] min-h-0 flex-initial overflow-y-auto overscroll-contain border-b border-hair px-safe-1.5 pb-1.5" aria-label={t.changes}>{files.map((one) => {
         const [letter, tint] = SIGNS[one.what] ?? [], on = one === file, href = linkToFile(pc, pane.id, `${changes.root}/${one.path}`);
         return <li key={one.path} className={`flex items-center rounded-md ${on ? "bg-row" : "hover:bg-row-hover"}`}>
           <button type="button" className="flex min-h-8 min-w-0 flex-1 items-center gap-2 px-2 text-left text-sm touch:min-h-11" aria-current={on || undefined} onClick={() => choose(one.path)}>
@@ -44,7 +46,7 @@ export function ChangesBox({ pc, pane, ends }: BoxProps) {
             {one.added !== null && one.removed !== null && <Counts added={one.added} removed={one.removed} />}
           </button>
           {on && one.what !== "deleted" && <a className={`${TOOL} size-8 text-dim`} href={href} aria-label={t.openFile(nameOf(one.path))} title={t.openFile(nameOf(one.path))}><ExternalLink size={14} /></a>}
-          {viewed.can(one) && <button type="button" role="checkbox" className={`${TOOL} size-8 ${viewed.is(one) ? "text-done" : "text-dim"}`} aria-checked={viewed.is(one)} aria-label={t.viewedFile(nameOf(one.path))} title={t.viewed} onClick={() => view(one)}>{viewed.is(one) ? <SquareCheck size={15} /> : <Square size={15} />}</button>}
+          {viewed.can(one) && <button type="button" role="checkbox" className={`${TOOL} size-8 ${viewed.is(one) ? "text-done" : "text-dim"}`} aria-checked={viewed.is(one)} aria-label={t.viewedFile(one.path)} title={t.viewed} onClick={() => view(one)}>{viewed.is(one) ? <SquareCheck size={15} /> : <Square size={15} />}</button>}
         </li>;
       })}{changes.cut && <li className="p-2 text-sm text-dim">{t.andMore}</li>}</ul>
       <Patch key={JSON.stringify([changes.from, file.was, file.path])} pc={pc} pane={pane} changes={changes} file={file} />

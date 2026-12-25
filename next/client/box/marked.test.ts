@@ -8,6 +8,9 @@ it("marks the words in which a changed line differs, whole, and none where two l
   expect(cut("  const total = price * count;", "  const total = price * amount;")).toEqual(["count", "amount"]);
   expect(cut("Sells apples.", "Sells apples with a cart.")).toEqual(["", " with a cart"]);
   expect(cut("가격을 정한다", "가격표를 정한다")).toEqual(["가격을", "가격표를"]);
+  expect(cut("so good 😀!", "so good 😁!")).toEqual(["😀", "😁"]);
+  expect(cut("यह किताब है", "यह किताबें है")).toEqual(["किताब", "किताबें"]);
+  expect(cut("                    done();", "done();")).toEqual(["                    ", ""]);
   expect(cut("same", "same")).toEqual(["", ""]);
   expect(cut("        return null;", "        throw new Error(why);")).toBeNull();
 });

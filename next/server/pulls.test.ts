@@ -1,10 +1,10 @@
 import { afterAll, afterEach, expect, it, spyOn } from "bun:test";
-import { appendFileSync, chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { records } from "../agents/claude/records.ts";
 import type { Workspace } from "../protocol/v1.ts";
-import { Pulls } from "./pulls.ts";
+import { intoOf, Pulls } from "./pulls.ts";
 
 const root = mkdtempSync(join(tmpdir(), "pulls-")), real = Date.now;
 const now = spyOn(Date, "now");
@@ -82,4 +82,14 @@ it.skipIf(process.platform === "win32")("tells those that were spoken of in a wo
     now.mockImplementation(() => real() + at);
     await until(() => { const [now] = told(pulls, all, new Map([["p", `${at}`]])); return left ? asked().length === left : now === undefined; });
   }
+});
+
+it("compares a branch with where its pull request goes, only in the repository that this is of", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "into-")));
+  try {
+    for (const name of ["shop", "other"]) { mkdirSync(join(root, name, ".git"), { recursive: true }); writeFileSync(join(root, name, ".git", "HEAD"), "ref: refs/heads/dev\n"); }
+    const on = (id: string, repo: string, base?: string) => ({ kind: "workspace", id, name: id, panes: [], branch: "dev", repo: { id: join(root, repo, ".git"), linked: false }, ...base && { base } }) as unknown as Workspace;
+    const all = [on("a", "shop", "release"), on("b", "other")];
+    expect([await intoOf(all, "dev", join(root, "shop")), await intoOf(all, "dev", join(root, "other")), await intoOf(all, "main", join(root, "shop"))]).toEqual(["release", undefined, undefined]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

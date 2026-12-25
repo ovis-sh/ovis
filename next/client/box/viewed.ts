@@ -14,8 +14,9 @@ export function useViewed(of: string) {
     // an older PC does not say how a file is
     can: ({ now }: Changed): boolean => now !== undefined,
     is: ({ path, now }: Changed): boolean => now !== undefined && read[path] === now,
-    set({ path, now }: Changed, on: boolean): void {
-      const { [of]: before, ...others } = fields(saved(KEY)), { [path]: _, ...rest } = fields(before);
+    /** `files`: all that there are, where nobody cut the list: of others nothing is kept. */
+    set({ path, now }: Changed, on: boolean, files: readonly Changed[] | null): void {
+      const { [of]: before, ...others } = fields(saved(KEY)), { [path]: _, ...kept } = fields(before), rest = Object.fromEntries(Object.entries(kept).filter(([name]) => !files || files.some((file) => file.path === name)));
       // the one that was read in last stands behind the others
       remember(KEY, JSON.stringify(Object.fromEntries([...Object.entries(others).slice(1 - MOST), [of, on ? { ...rest, [path]: now } : rest]])));
       again((n) => n + 1);

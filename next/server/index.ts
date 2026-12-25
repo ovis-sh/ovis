@@ -17,6 +17,7 @@ import { Limits } from "./limits.ts";
 import { List } from "./list.ts";
 import { Named } from "./named.ts";
 import { load } from "./load.ts";
+import { intoOf } from "./pulls.ts";
 import { type Access, Push } from "./push.ts";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
@@ -211,17 +212,11 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     } catch (error) { return refusal(error); } finally { done?.(); }
   }
 
-  /** The branch that the pull request of `branch` is to go into, as far as the list knows. */
-  const intoOf = (pane: string, branch: string): string | undefined => {
-    const all = list.all().entities.filter((entity) => entity.kind === "workspace"), repo = all.find(({ panes }) => panes.includes(pane))?.repo?.id;
-    return all.find((one) => one.branch === branch && one.repo?.id === repo && one.base)?.base;
-  };
-
   /** What changed in the pane's repository, or in one file of it. */
   async function changed(pane: string, asked: URLSearchParams): Promise<Response> {
     try {
       const { folder } = await runtime.running(pane), path = asked.get("path");
-      if (path === null) return Response.json(await changes(folder, asked.get("of") === "branch", files, (branch) => intoOf(pane, branch)) satisfies Changes, { headers: { "cache-control": "no-store" } });
+      if (path === null) return Response.json(await changes(folder, asked.get("of") === "branch", files, (branch, root) => intoOf(list.all().entities, branch, root)) satisfies Changes, { headers: { "cache-control": "no-store" } });
       return new Response(await patch(folder, asked.get("from") ?? "", path, asked.get("was"), files), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
     } catch (error) { return refusal(error); }
   }
