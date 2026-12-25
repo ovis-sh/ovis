@@ -155,10 +155,10 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
   };
   // a prompt that was printed and not read yet counts for the key that is typed now
   const isSecret = (): boolean => { reads.now(); return secret !== null; };
-  const typing = attachTyping(term, host, isSecret, { ...options, typed: (bytes, mouse) => {
+  const typing = attachTyping(term, host, isSecret, { ...options, typed: (bytes, mouse, whole) => {
     inputs++;
     if (!mouse && !over) back();
-    options.typed(bytes, mouse);
+    options.typed(bytes, mouse, whole);
   } });
   off.push(typing.detach);
   // what a keyboard composes stands at the cursor before any of it is typed

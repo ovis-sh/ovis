@@ -43,6 +43,8 @@ export class ScriptedTerminal {
   dead = false;
   /** Whoever comes is known from then on, and what they are told is lost. */
   misses = false;
+  /** Whoever comes is greeted, and the screen is on its way until `redraw`. */
+  late = false;
   /** Whoever comes may type, and not only look: what one sends who may not is counted. */
   types = true;
   refused = 0;
@@ -65,7 +67,8 @@ export class ScriptedTerminal {
 
   /** Everybody gets the whole screen anew, as when somebody has changed its size. */
   redraw(): void {
-    for (const wire of this.#wires.keys()) this.#screen(wire, false);
+    for (const wire of this.#wires.keys()) this.#screen(wire, false, this.late);
+    this.late = false;
   }
 
   /** Its program is over. */
@@ -91,7 +94,7 @@ export class ScriptedTerminal {
     this.opened++;
     if (this.misses) return;
     wire.send(JSON.stringify({ type: "here", mark: now.id, typed: mark === now.id ? now.typed : null, goes_on: false, types: this.types, ...packed && { packed: true } } satisfies TerminalWord));
-    this.#screen(wire, !this.theirs && this.#sizer === viewer, true);
+    if (!this.late) this.#screen(wire, !this.theirs && this.#sizer === viewer, true);
   }
 
   message(wire: Wire, message: string | Uint8Array): void {

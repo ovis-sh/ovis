@@ -1208,6 +1208,9 @@ export const WAYS: Ways = {
     await page.getByRole("button", { name: "Send", exact: true }).tap();
     await until(() => pc.typed.length === 2);
     pc.change("pay", { status: "working" });
+    // the way to stop comes where the one to send was, and a second tap on that one is none on this
+    await see(page.getByRole("button", { name: "Stop" }));
+    await Bun.sleep(1_100);
     await page.getByRole("button", { name: "Stop" }).tap();
     await until(() => pc.typed.length === 3);
     deepEqual(pc.typed, ["pay gets continue", "pay gets look /shop/.ovis/shot.png", "pay stops"]);
@@ -1524,10 +1527,11 @@ export const WAYS: Ways = {
     equal(await box(page).inputValue(), "The first one\nAnd this\nTheirs\nOr 한글");
     await see(page.locator("form").getByText("shot.png"));
     equal(await page.locator(".mine", { hasText: "The first one" }).count(), 0);
-    // a second one, that gives nothing back, leaves them theirs, also for what is sent before that is known
+    // a second one, that gives nothing back, leaves them theirs, also for what is sent before that is known. With words in the box it is Escape
     pc.change("pay", { status: "working" });
-    await page.getByRole("button", { name: "Stop" }).tap();
-    await Bun.sleep(100);
+    await see(page.getByText("Working…").first());
+    await box(page).press("Escape");
+    await Bun.sleep(1_000);
     pc.delayMs = 0;
     await page.getByRole("button", { name: "Send", exact: true }).tap();
     await until(() => pc.typed.length === 6);
@@ -2461,6 +2465,8 @@ export const WAYS: Ways = {
     const stop = page.getByRole("button", { name: "Stop" }), { x, y } = (await page.getByRole("button", { name: "Send", exact: true }).boundingBox())!;
     for (let i = 0; i < 2; i++) await page.touchscreen.tap(x + 20, y + 20);
     await see(page.getByText("세 번."));
+    // it came under that tap
+    await see(stop);
     deepEqual(pc.typed, []);
     await box(page).fill("고마워");
     for (let i = 0; i < 2; i++) await page.touchscreen.tap(x + 20, y + 20);
@@ -2542,32 +2548,100 @@ export const WAYS: Ways = {
     equal(await box(page).inputValue(), "wait");
   } },
 
-  "the way to stop goes away under the keyboard, and Enter pressed once more sends nothing": { size: { width: 720, height: 844 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+  "one tap too many neither stops who was just asked nor sends what a stop gave back": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    await open();
+    const stop = page.getByRole("button", { name: "Stop" }), send = page.getByRole("button", { name: "Send", exact: true });
+    const { x, y } = (await send.boundingBox())!, tap = () => page.touchscreen.tap(x + 20, y + 20);
+    await box(page).fill("Look at the till");
+    await tap();
+    await until(() => pc.typed.length === 1);
+    // an agent that begins later than a second tap would come
+    await Bun.sleep(1_200);
+    pc.change("pay", { status: "working" });
+    await see(stop);
+    await tap();
+    await Bun.sleep(300);
+    deepEqual(pc.typed.splice(0), ["pay gets Look at the till"]);
+    await Bun.sleep(1_000);
+    pc.back.push({ request: crypto.randomUUID(), text: "Theirs" });
+    await tap();
+    await until(async () => await box(page).inputValue() === "Theirs");
+    await see(send);
+    await tap();
+    await Bun.sleep(300);
+    deepEqual(pc.typed, ["pay stops"]);
+    await Bun.sleep(1_000);
+    await tap();
+    await until(() => pc.typed.some((one) => one === "pay gets Theirs"));
+  } },
+
+  "one button turns into the other under the keyboard, and Enter pressed once more does nothing": { size: { width: 720, height: 844 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "working" });
     await open();
-    await box(page).fill("half a thought");
-    await page.keyboard.press("Tab");
-    const stop = page.getByRole("button", { name: "Stop" });
-    while (!await stop.evaluate((button) => button === document.activeElement)) await page.keyboard.press("Tab");
+    const stop = page.getByRole("button", { name: "Stop" }), send = page.getByRole("button", { name: "Send", exact: true });
+    const to = async (button: typeof stop): Promise<void> => { do await page.keyboard.press("Tab"); while (!await button.evaluate((button) => button === document.activeElement)); };
+    await box(page).focus();
+    await to(stop);
     await page.keyboard.press("Enter");
     await gone(stop);
     await page.keyboard.press("Enter");
     await Bun.sleep(300);
-    deepEqual(pc.typed, ["pay stops"]);
+    deepEqual(pc.typed.splice(0), ["pay stops"]);
+    // also when that gives words back, and longer than a moment later
+    pc.change("pay", { status: "working" });
+    pc.back.push({ request: crypto.randomUUID(), text: "Theirs" });
+    await see(stop);
+    await box(page).focus();
+    await to(stop);
+    await page.keyboard.press("Enter");
+    await until(async () => await box(page).inputValue() === "Theirs");
+    await Bun.sleep(700);
+    await page.keyboard.press("Enter");
+    await Bun.sleep(100);
+    deepEqual(pc.typed.splice(0), ["pay stops"]);
+    // nor where Escape stopped it and Enter was for what stood there
+    await box(page).fill("mine");
+    pc.change("pay", { status: "working" });
+    pc.back.push({ request: crypto.randomUUID(), text: "Theirs" });
+    await Bun.sleep(700);
+    await page.keyboard.press("Escape");
+    await until(async () => await box(page).inputValue() === "Theirs\nmine");
+    await page.keyboard.press("Enter");
+    await Bun.sleep(300);
+    deepEqual(pc.typed.splice(0), ["pay stops"]);
+    await box(page).fill("");
     // what is typed next goes into the box
-    await page.keyboard.type(" more");
-    equal(await box(page).inputValue(), "half a thought more");
+    await page.keyboard.type("half a thought");
+    equal(await box(page).inputValue(), "half a thought");
+    pc.change("pay", { status: "working" });
+    await Bun.sleep(700);
+    await to(send);
+    await page.keyboard.press("Enter");
+    await see(stop);
+    await page.keyboard.press("Enter");
+    await Bun.sleep(300);
+    equal(pc.typed.splice(0).at(-1), "pay gets half a thought");
+    await page.keyboard.type("more");
+    equal(await box(page).inputValue(), "more");
+    // who sent with Enter in the box had no finger on the button, and may stop at once
+    await page.keyboard.press("Enter");
+    await stop.click();
+    await until(() => pc.typed.length === 2);
+    deepEqual(pc.typed, ["pay gets more", "pay stops"]);
   } },
 
-  "an agent can be stopped while somebody writes, and nothing moves for that": { size: { width: 360, height: 740 }, async walk({ page, pc, open }) {
+  "one button stops while nothing is written and sends once something is, and nothing moves for that": { size: { width: 360, height: 740 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.runs.set("pay", { model: { id: "claude-opus-5-6", name: "Opus 5.6" }, effort: "medium", context: { used: 42_000, window: 258_000 } });
     pc.change("pay", { status: "idle" });
     await open();
-    const stop = page.getByRole("button", { name: "Stop" }), model = page.locator(".composer").getByRole("button", { name: /Opus/ }), chip = page.locator(".composer").getByRole("button", { name: "1 background task" }), all = [page.getByRole("button", { name: "Send", exact: true }), chip, model, page.getByRole("button", { name: /^Context/ }), page.locator(".composer form")];
-    const places = () => Promise.all(all.map((one) => one.boundingBox()));
-    await rest(all[3]!);
+    const stop = page.getByRole("button", { name: "Stop" }), send = page.getByRole("button", { name: "Send", exact: true }), model = page.locator(".composer").getByRole("button", { name: /Opus/ }), chip = page.locator(".composer").getByRole("button", { name: "1 background task" });
+    const all = [chip, model, page.getByRole("button", { name: /^Context/ }), page.locator(".composer form")];
+    const places = async () => Promise.all([stop.or(send), ...all].map((one) => one.boundingBox()));
+    await rest(all[2]!);
     ok(await page.getByText("medium", { exact: true }).evaluate((effort) => { const { bottom } = effort.getBoundingClientRect(); return bottom <= effort.parentElement!.getBoundingClientRect().bottom; }), "how hard it thinks has its place too");
     // nor on the narrowest, where that has none and a background task runs. The maker's sign goes nowhere, and the name keeps its letters as long as it can
     pc.work.set("pay", { tasks: [{ id: "t1", title: "bun test --watch", state: "runs", began: Date.now() - 5_000, ended: null }], plan: [] });
@@ -2577,18 +2651,30 @@ export const WAYS: Ways = {
       pc.change("pay", { status: "working", background: true });
       await see(chip);
       await gone(stop);
-      await rest(all[3]!);
+      await rest(all[2]!);
       before = await places();
       pc.change("pay", { status: "working", background: false });
       await see(stop);
       deepEqual(await places(), before);
       await see(model.locator(".mark svg"));
+      const [button, task, words, ring] = before.map((box) => box!);
+      ok(task!.x + task!.width <= words!.x && words!.x + words!.width <= ring!.x && ring!.x + ring!.width <= button!.x, "the background, the model, the ring and the button, from left to right");
+      ok(Math.min(button!.width, button!.height) >= 44, "as large as a finger");
+      const last = await model.locator("span span").evaluateAll((words, foot) => Math.max(...words.map((word) => word.getBoundingClientRect()).filter(({ top }) => top < foot).map(({ right }) => right)), words!.y + words!.height / 2);
+      ok(ring!.x - last < 12, `no empty stretch before the ring: ${ring!.x - last}`);
     }
     ok(await model.getByText("Opus 5.6").evaluate((name) => name.scrollWidth <= name.clientWidth), "the whole name");
     await box(page).fill("wait");
+    await see(send);
+    await gone(stop);
     deepEqual(await places(), before);
-    const { x, width, height } = (await stop.boundingBox())!;
-    ok(Math.min(width, height) >= 44 && x >= before[1]!.x + before[1]!.width && Math.abs(before[0]!.x - x - width) < 10, "a way to stop as large as a finger, beside the one to send");
+    // a file is something to send too
+    await box(page).fill("");
+    await see(stop);
+    await page.locator("input[type=file]").setInputFiles({ name: "shot.png", mimeType: "image/png", buffer: Buffer.from("12345") });
+    await see(send);
+    await gone(stop);
+    await page.getByRole("button", { name: "Remove shot.png" }).tap();
     // what came of it is said where there is room for the words
     pc.goesOn = 1;
     await stop.tap();
@@ -2604,7 +2690,7 @@ export const WAYS: Ways = {
       await page.setViewportSize({ width, height: 740 });
       pc.change("pay", { status: "working", background: false });
       await see(stop);
-      await rest(all[3]!);
+      await rest(all[2]!);
       before = await places();
       await stop.tap();
       const stopping = page.locator("[role=status]", { hasText: "Stopping…" });
@@ -2616,7 +2702,6 @@ export const WAYS: Ways = {
       deepEqual(await places(), before);
     }
     deepEqual(pc.typed, ["pay stops", "pay stops", "pay stops"]);
-    equal(await box(page).inputValue(), "wait");
     ok(await box(page).evaluate((field) => field !== document.activeElement), "nobody asked for the keyboard");
   } },
 
@@ -9882,6 +9967,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
   "a key somebody chose is not typed into the program while it has nothing to do, and a page key of the app is none for a shell": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1", "tab:export-tab");
+    pc.change("pay", { status: "working" });
     pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay"], tabs: ["pay-tab"] }, { kind: "tab", id: "pay-tab", name: "Payments", shape: { pane: "pay" }, alone: null, fixed: true });
     pc.onChange = () => null;
     await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ shortcutOverrides: { "split-right": "ctrl+d", "zoom-pane": "ctrl+g", "reopen-panel": "ctrl+t" } }))`);
