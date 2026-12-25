@@ -7846,6 +7846,28 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     for (let i = 0; i < 2; i++) { await looksAgain(page); equal(await line.count(), 0); }
   } },
 
+  "a part that did not come is asked for again, but not once an update took it away": { async walk({ page, pc, open }) {
+    const asked = (): number => pc.parts.filter((path) => path.includes("/usage-")).length;
+    const passes = async (): Promise<void> => { await page.clock.fastForward(10_500); await Bun.sleep(300); };
+    const isAskedAgain = async (): Promise<void> => { const before = asked(); await until(async () => { await passes(); return asked() > before; }); };
+    pc.before = true;
+    pc.lacks = /\/usage-/;
+    await page.clock.install();
+    await open("/next/");
+    await until(async () => { await page.clock.runFor(500); return asked() > 0; });
+    await isAskedAgain();
+    // also where the PC does not say whether it was updated
+    pc.halfPage = true;
+    await isAskedAgain();
+    await isAskedAgain();
+    pc.halfPage = false;
+    pc.before = false;
+    // one more may have been on its way already
+    const most = asked() + 1;
+    for (let i = 0; i < 4; i++) await passes();
+    ok(asked() <= most, `${asked()} of ${most}`);
+  } },
+
   "terminals that stopped all at once are told of for a day, and that they would with the last login, each until it is put away": { async walk({ page, pc, pcs, open }) {
     const tell = (where: typeof pc, more: Partial<Pc>): void => where.put({ ...where.entities.get("pc") as Pc, ...more });
     await page.addInitScript(() => { localStorage.setItem("ovis:next-told", "1"); });
