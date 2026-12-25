@@ -13,7 +13,6 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -34,9 +33,8 @@ final class ShownAlerts {
 
     private ShownAlerts() {}
 
-    /** Shows the alert under `tag`; `about` is the PC's decrypted alert, null for one that could not be read. */
-    static synchronized void show(Context context, String tag, JSONObject about, NotificationCompat.Builder notification) {
-        String id = UUID.randomUUID().toString();
+    /** Shows the alert under `tag` as `id`, a new one; `about` is the PC's decrypted alert, null for one that could not be read. */
+    static synchronized void show(Context context, String tag, String id, JSONObject about, NotificationCompat.Builder notification) {
         Bundle extras = new Bundle();
         extras.putString(ID, id);
         extras.putString(ENDPOINT, field(about, "endpoint"));

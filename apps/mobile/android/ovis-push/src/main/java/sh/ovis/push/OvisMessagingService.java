@@ -18,6 +18,7 @@ import com.google.firebase.messaging.RemoteMessage;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.util.Base64;
+import java.util.UUID;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -145,7 +146,8 @@ public class OvisMessagingService extends FirebaseMessagingService {
         }
         PendingIntent tap = open == null ? null : PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         NotificationCompat.Builder shown = builder(title, body).setWhen(at).setShowWhen(true).setContentIntent(tap);
-        AlertAnswers.offer(this, alert, tag, shown);
-        ShownAlerts.show(this, tag, alert, shown);
+        String id = UUID.randomUUID().toString();
+        AlertAnswers.offer(this, alert, tag, id, shown);
+        ShownAlerts.show(this, tag, id, alert, shown);
     }
 }

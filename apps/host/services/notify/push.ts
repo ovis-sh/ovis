@@ -720,7 +720,7 @@ export function createPushService(options: PushServiceOptions): PushService {
       const taken = (by: PushSubscriptionRecord): void => { got = true; told(deviceName(by)); options.onAlertDelivered?.(); };
       const left = (await Promise.all([
         // the buttons go with what they answer: a bare "Yes" under "waiting for your input" says nothing of what it allows
-        broadcast({ ...alert, ...(answer === null ? {} : { body: answer.body, prompt_id: answer.promptId, actions: answer.actions }) }, urgency, answering, taken),
+        broadcast({ ...alert, ...(answer === null ? {} : { body: answer.body, prompt_id: answer.promptId, actions: answer.actions, allows: answer.allows }) }, urgency, answering, taken),
         broadcast(alert, urgency, live.filter((subscription) => !answering.includes(subscription)), taken),
       ])).flat();
       // nobody has it yet: should the pane turn to another conversation, this was not told there (`toldQuestion`)
