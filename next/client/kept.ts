@@ -37,10 +37,9 @@ export async function run<T>(mode: IDBTransactionMode, ask: (kept: IDBObjectStor
 /** Safari may freeze a page that is left with a write still open, and no page after it could read (Safari 14 has no commit). */
 export const commit = (all: IDBObjectStore): void => (all.transaction as Partial<IDBTransaction>).commit?.();
 
-/** So long somebody waits for the store. */
+/** So long somebody waits for the store who can go on without it. What it says later still counts. */
 export const STORE_MS = 3_000;
-/** undefined also where the store does not say so in time. */
-export const kept = <T>(key: string): Promise<T | undefined> => soon(run<T>("readonly", (all) => all.get(key)), STORE_MS, "store");
+export const kept = <T>(key: string): Promise<T | undefined> => run("readonly", (all) => all.get(key));
 
 /** Everything whose key begins with `prefix`, by the rest of its key. */
 export async function keptUnder<T>(prefix: string): Promise<Map<string, T>> {
@@ -56,18 +55,17 @@ export async function keptUnder<T>(prefix: string): Promise<Map<string, T>> {
 let late = 0;
 export const isLate = (): boolean => late > 0;
 
-/**
- * Keeps `value`, or forgets the key where there is none, and tells the other tabs. What cannot be kept holds nothing up,
- * and gives false; undefined where that takes long: it is kept later, in its turn. `over`: only where it holds for what is there now.
- */
-export async function keep(key: string, value: unknown, over?: (now: unknown) => boolean): Promise<boolean | undefined> {
-  const writes = write(key, value, over);
+/** What `writes` gives, undefined where that takes long: the store has it later, in its turn. */
+export async function inTime(writes: Promise<boolean>): Promise<boolean | undefined> {
   if (late > 0) return undefined;
   const done = await soon(writes, STORE_MS, "store");
   if (done === undefined) { late++; void writes.then(() => { late--; }); }
   return done;
 }
-async function write(key: string, value: unknown, over?: (now: unknown) => boolean): Promise<boolean> {
+/** `write` for who does not wait longer than that. */
+export const keep = (key: string, value: unknown, over?: (now: unknown) => boolean): Promise<boolean | undefined> => inTime(write(key, value, over));
+/** Keeps `value`, or forgets the key where there is none, and tells the other tabs. What cannot be kept gives false. `over`: only where it holds for what is there now. */
+export async function write(key: string, value: unknown, over?: (now: unknown) => boolean): Promise<boolean> {
   if (!await store) return false;
   let stands = true;
   const put = (all: IDBObjectStore): void => {
