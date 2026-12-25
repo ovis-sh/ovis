@@ -27,6 +27,13 @@ const finger = (page: Page, ...words: readonly ["down" | "to" | "up" | "taken", 
     if (word === "to" && goesOn && Math.abs(x - from) >= 8) kept.finger!.scrolls = true;
   }
 }, words);
+/** A list on its way stays halfway, for a finger to come down on it there, until what this gives back is called. */
+const halts = async (page: Page): Promise<() => Promise<void>> => {
+  const style = await page.addStyleTag({ content: "[role=dialog] { transition-duration: 60s !important; transition-timing-function: steps(1, jump-both) !important; }" });
+  return () => style.evaluate((style) => { (style as Element).remove(); });
+};
+/** So wide it is beside a pane. */
+const wideOf = (page: Page): number => Math.min(300, .8 * page.viewportSize()!.width);
 /** A page that was busy hears of where the finger went, and that it is lifted, in one go: so long after it came down. */
 const atOnce = (page: Page, [x, y]: At, ms: number, ...to: number[]): Promise<void> => page.locator("main").evaluate(async (main, { x, y, ms, to }) => {
   const target = main.ownerDocument.elementFromPoint(x, y)!, tell = (type: string, clientX: number): void => {
@@ -91,7 +98,7 @@ export const THUMB_WAYS: Ways = {
 
   "the list has one width beside a pane, and a finger holds it at any moment, turns it back and puts it away": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    const whole = page.viewportSize()!.width, wide = Math.min(300, .8 * whole), rests = (): Promise<unknown> => page.evaluate("new Promise((done) => setTimeout(done, 150))");
+    const whole = page.viewportSize()!.width, wide = wideOf(page), rests = (): Promise<unknown> => page.evaluate("new Promise((done) => setTimeout(done, 150))");
     // with nothing open below it, it had all the width
     await open("/next/");
     equal(await list(page).evaluate((list) => list.getBoundingClientRect().width), whole);
@@ -116,9 +123,8 @@ export const THUMB_WAYS: Ways = {
     await rests();
     await finger(page, ["up"]);
     await until(async () => path(page) === here && await away(page));
-    // now it stays halfway, for a finger to come down on it there, until `goesOn`
-    const stays = (): Promise<unknown> => page.addStyleTag({ content: "[role=dialog] { transition-duration: 60s !important; transition-timing-function: steps(1, jump-both) !important; }" }), goesOn = (): Promise<void> => page.evaluate("document.querySelector('head').lastElementChild.remove()"), halfway = (): Promise<void> => until(async () => await shown(page) === wide / 2);
-    await stays();
+    const halfway = (): Promise<void> => until(async () => await shown(page) === wide / 2);
+    let goesOn = await halts(page);
     await tap(page.locator(".back"));
     await halfway();
     await finger(page, ["down", 5], ["to", 35]);
@@ -131,7 +137,7 @@ export const THUMB_WAYS: Ways = {
     // on its way back to its side it is caught, and comes again
     await tap(page.locator(".back"));
     await until(async () => await out(page) === 1);
-    await stays();
+    goesOn = await halts(page);
     await page.touchscreen.tap(whole - 20, 500);
     await halfway();
     await finger(page, ["down", 2], ["to", 330]);
@@ -139,6 +145,51 @@ export const THUMB_WAYS: Ways = {
     await goesOn();
     await finger(page, ["up"]);
     await until(async () => path(page) === "/next/" && await out(page) === 1);
+  } },
+
+  "what is pressed while the list comes in is done, a finger that rests on it there or comes back at once has it, and with nothing below it it stays": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const whole = page.viewportSize()!.width, wide = wideOf(page), row = page.locator(".agents").getByRole("link", { name: "내보내기 버튼" });
+    const halfway = async (): Promise<() => Promise<void>> => { const goesOn = await halts(page); await tap(page.locator(".back")); await until(async () => await shown(page) === wide / 2); return goesOn; };
+    /** The pane is there, and the list does not come again. */
+    const there = async (): Promise<void> => { await until(async () => path(page).startsWith("/next/pane/export") && await away(page)); await Bun.sleep(300); deepEqual([path(page).startsWith("/next/pane/export"), await away(page)], [true, true]); };
+    await open("/next/pane/pay/chat");
+    await ready(page);
+    let goesOn = await halfway();
+    const { y, height } = (await row.boundingBox())!;
+    await page.touchscreen.tap(60, y + height / 2);
+    await goesOn();
+    await there();
+    goesOn = await halfway();
+    await page.touchscreen.tap(whole - 20, 500);
+    await goesOn();
+    await there();
+    goesOn = await halfway();
+    await finger(page, ["down", 60]);
+    await Bun.sleep(500);
+    await finger(page, ["to", 90]);
+    equal(await shown(page), wide / 2 + 30);
+    await goesOn();
+    await finger(page, ["to", 60 - wide], ["up"]);
+    await there();
+    // before the page has done what the first one did
+    await tap(page.locator(".back"));
+    await until(async () => await out(page) === 1);
+    await finger(page, ["down", 200], ["to", 180], ["to", 60], ["up"], ["down", 60], ["to", 90]);
+    await Bun.sleep(300);
+    equal(await shown(page), wide - 110);
+    await finger(page, ["to", 240], ["up"]);
+    await until(async () => path(page) === "/next/" && await out(page) === 1);
+    await page.touchscreen.tap(whole - 20, 500);
+    await there();
+    for (const pane of ["pay", "retry", "export"]) pc.ends(pane);
+    await until(async () => path(page) === "/next/" && await shown(page) === whole);
+    await ready(page);
+    await finger(page, ["down", 300], ["to", 280], ["to", 20]);
+    equal(await shown(page), whole);
+    await finger(page, ["up"]);
+    await Bun.sleep(300);
+    equal(await shown(page), whole);
   } },
 
   "a list that a finger let go of before it was ever there comes with its button, whole": { async walk({ page, pc, open }) {
@@ -342,6 +393,15 @@ export const THUMB_WAYS: Ways = {
     deepEqual([path(page), await list(page).isVisible()], ["/next/", true]);
     ok(!await back());
     await until(() => path(page) === "/next/pane/pay/chat");
+    // also where the list is the first place, before which there is no page of Ovis
+    await open("/next/");
+    await tap(page.locator(".agents").getByRole("link", { name: "결제 중복 막기" }));
+    await until(async () => path(page).startsWith("/next/pane/pay") && await away(page));
+    await ready(page);
+    await tap(page.locator(".back"));
+    await until(async () => path(page) === "/next/" && await page.evaluate<boolean>("watchers.length > 0"));
+    ok(!await back());
+    await until(async () => path(page).startsWith("/next/pane/pay") && await away(page));
   } },
 
   "a phone's back closes the window for a new name": { on: "chromium", async walk({ page, open }) {

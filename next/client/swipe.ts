@@ -59,16 +59,18 @@ export function clear({ list, shade }: Drawn): void {
 /**
  * The list is under a finger from where it began to move until it is lifted, and then goes the way the finger did: one
  * that goes to the right over the screen draws it out, one to the left puts it back, and one that comes down while it
- * is on its way holds it there. `holds`: it is to be there; `done`: it is to stay, or not. What is given back says
- * whether a finger has it, and with `end` lets nobody have it any more.
+ * is on its way holds it there. `isOpen` says null where it has to stay; `holds`: it is to be there; `done`: it is to
+ * stay, or not. What is given back says whether a finger has it, and with `end` lets nobody have it any more.
  */
-export function underFinger(drawn: () => Drawn, isOpen: () => boolean, holds: () => void, done: (out: boolean) => void): { held: () => boolean; end: () => void } {
+export function underFinger(drawn: () => Drawn, isOpen: () => boolean | null, holds: () => void, done: (out: boolean) => void): { held: () => boolean; end: () => void } {
   const over = new AbortController();
-  let held = false, ends = (): void => {};
+  /** `says`: what the last finger did, until it is told. */
+  let held = false, ends = (): void => {}, says: { out: boolean } | null = null;
+  const say = (): void => { const now = says; says = null; if (now && !over.signal.aborted) done(now.out); };
   document.addEventListener("touchstart", (down) => {
     ends();
-    const target = down.target as Element, finger = down.touches[0]!, parts = drawn(), open = isOpen(), shown = inSight(parts);
-    if (down.touches.length > 1 || isTaken(target, finger.clientX, parts)) return;
+    const target = down.target as Element, finger = down.touches[0]!, parts = drawn(), open = says?.out ?? isOpen(), shown = inSight(parts);
+    if (down.touches.length > 1 || open === null || isTaken(target, finger.clientX, parts)) return say();
     const { clientX: from, clientY, identifier } = finger, stroke = new AbortController(), steps = [{ x: from, at: down.timeStamp }], side = from < EDGE;
     /** From there on the list goes with the finger. */
     let begins = 0, moves = 0, taken = false, told: Event | undefined;
@@ -79,11 +81,15 @@ export function underFinger(drawn: () => Drawn, isOpen: () => boolean, holds: ()
       held = false;
       if (!taken && !caught) return;
       letGo(drawn(), out, speed);
+      const mine = says = { out };
+      // a tap goes on to what is under it, and that may lead elsewhere
+      if (!taken) return say();
       // first it is on its way: on a slow phone it would stand still while the screen is worked out
-      requestAnimationFrame(() => setTimeout(() => { if (!over.signal.aborted) done(out); }));
+      requestAnimationFrame(() => setTimeout(() => { if (says === mine) say(); }));
     };
     ends = () => lift(open);
-    if (caught) { held = true; place(parts, shown); if (!open) holds(); }
+    // this finger says now what becomes of it
+    if (caught) { held = true; says = null; place(parts, shown); if (!open) holds(); } else say();
     // what the finger is on hears of it to the end, also when it is drawn anew meanwhile and stands in no page
     const hears = (type: string, act: (event: TouchEvent) => void): void => target.addEventListener(type, (event) => act(event as TouchEvent), { capture: true, passive: false, signal: stroke.signal });
     hears("touchmove", (move) => {
@@ -94,7 +100,7 @@ export function underFinger(drawn: () => Drawn, isOpen: () => boolean, holds: ()
         if (Math.hypot(across, along) < (moves++ ? SLOP : FIRST)) return;
         // flat from its beginning, and more so in the middle of a screen, where much else is meant with it. What the browser scrolls already is its own
         const flat = shown > 0 ? Math.abs(across) > along && (caught || across < 0) : across >= along * (side ? 1 : 2);
-        if (!flat || !move.cancelable || move.timeStamp - down.timeStamp > RESTS_MS || document.getSelection()?.isCollapsed === false) return lift(open);
+        if (!flat || !move.cancelable || (!caught && (move.timeStamp - down.timeStamp > RESTS_MS || document.getSelection()?.isCollapsed === false))) return lift(open);
         taken = held = true;
         if (!shown) { holds(); if (!side) begins = across; }
         // it is no longer theirs who have begun something with it
