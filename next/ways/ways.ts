@@ -2295,14 +2295,6 @@ export const WAYS: Ways = {
     for (const [id, text] of [["/root/till", "It rounds each line."], ["h2", "It rounds the sum in `src/tax.ts`."]] as const) pc.chats.set(`pay/${id}`, talk({ type: "user", text: "How does it round?" }, { type: "text", text }));
     await open();
     const chip = page.locator(".composer").getByRole("button", { name: "1 background task" }), all = page.getByRole("dialog", { name: "Background tasks" }), beside = page.locator("[data-box]");
-    // a PC from before knows no helpers, and tells what is said in the pane: those are not the words of one
-    pc.knowsHelpers = false;
-    await chip.click();
-    await all.getByRole("link", { name: "Read the till" }).click();
-    await see(beside.getByRole("alert"));
-    equal(await beside.getByText("테스트 14개가 모두 통과했습니다").count(), 0);
-    pc.knowsHelpers = true;
-    await beside.getByRole("button", { name: "Try again" }).click();
     for (const [title, text] of [["Read the till", "It rounds each line."], ["Read the tax", /It rounds the sum/]] as const) {
       await chip.click();
       if (title === "Read the tax") await all.getByRole("button", { name: "1 recently ended" }).click();

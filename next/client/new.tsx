@@ -95,7 +95,7 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, chil
   const [naming, setNaming] = useState<Naming>(null), making = useRef<AbortController>(null);
   /** Whoever goes elsewhere meanwhile, or thinks better of it, is not led into it. */
   const unname = (then: (naming: Naming) => Naming): void => { making.current?.abort(); setNaming(then); };
-  const { agents = null, takes = false } = useAnswer<Agents>(pc, "/v1/agents") ?? {}, [planned, setPlanned] = useState(() => drafts.get(draft) ?? newTree()), [picked, pickAgent] = useState(() => planned.agent ?? recall(AGENT) ?? recall("ovis:new-session-agent"));
+  const { agents = null } = useAnswer<Agents>(pc, "/v1/agents") ?? {}, [planned, setPlanned] = useState(() => drafts.get(draft) ?? newTree()), [picked, pickAgent] = useState(() => planned.agent ?? recall(AGENT) ?? recall("ovis:new-session-agent"));
   const [name, setName] = useState(() => written.get(begun)?.name ?? ""), [may, setMay] = useState<{ agent: string; permission: string } | null>(null);
   // the one that was started last may not be on this PC; null until that is known
   const agent = picked === "" ? "" : agents === null ? null : agents.some(({ id }) => id === picked) ? picked : agents[0]?.id ?? "";
@@ -108,7 +108,7 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, chil
   const permits = (id: string | null, permission: string): Pick<Start, "permission"> => agents?.find((one) => one.id === id)?.permissions?.includes(permission) ? { permission } : {};
   const allowed = permits(agent, may?.agent === agent ? may!.permission : kept.permission);
   // a conversation that is gone on with keeps its own, unless somebody chose here what it may do
-  const runs = { ...takes && LaunchModel.safeParse(kept.model).success && { model: kept.model }, ...one?.efforts?.includes(kept.effort) && { effort: kept.effort } };
+  const runs = { ...LaunchModel.safeParse(kept.model).success && { model: kept.model }, ...one?.efforts?.includes(kept.effort) && { effort: kept.effort } };
   // nor is it begun as the settings said before, where somebody chose otherwise in them since
   const asked = state.maybe && "start" in state.maybe ? state.maybe.start : undefined, now: Partial<Start> = { ...allowed, ...runs };
   const maybe = !asked || asked.resume !== undefined || (["permission", "model", "effort"] as const).every((name) => asked[name] === now[name]) ? state.maybe : undefined;
@@ -196,7 +196,7 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, chil
             <p className="text-sm text-dim">{WORDS.once}</p>
           </Field>}</>}
           {isOn(pc) && !tree && <Talks pc={pc} folder={folder} maybe={maybe} sought={earlier} onPick={({ agent, resume }) => begin({ agent: agent.id, resume, ...may?.agent === agent.id && permits(agent.id, may.permission) })} />}
-          {takes && !tree && <Field label={workspace ? WORDS.tabName : WORDS.workspaceName}><input className={FIELD} value={name} maxLength={80} placeholder={workspace ? undefined : nameOf(folder)} aria-label={workspace ? WORDS.tabName : WORDS.workspaceName} onChange={({ target }) => { setName(target.value); write(begun, { name: target.value }); setState({}); }} autoComplete="off" /></Field>}
+          {!tree && <Field label={workspace ? WORDS.tabName : WORDS.workspaceName}><input className={FIELD} value={name} maxLength={80} placeholder={workspace ? undefined : nameOf(folder)} aria-label={workspace ? WORDS.tabName : WORDS.workspaceName} onChange={({ target }) => { setName(target.value); write(begun, { name: target.value }); setState({}); }} autoComplete="off" /></Field>}
         </fieldset>
       </div>
       <footer className="flex-none border-t border-hair bg-chrome pb-safe">

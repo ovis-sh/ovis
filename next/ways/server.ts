@@ -24,8 +24,6 @@ export class ScriptedPc {
   worked = 0;
   /** How often the conversation of a helper was asked for, which `chats` has as `<pane>/<task>`. */
   helped = 0;
-  /** A PC from before does not, and tells what is said in the pane. */
-  knowsHelpers = true;
   /** What was asked beside a conversation, and what is answered to it, once `answering` is over. */
   readonly asides: AsideQuestion[] = [];
   aside: AsideAnswer = { failed: "failed" };
@@ -294,7 +292,7 @@ export class ScriptedPc {
       behind.get(pc)!.change(pane, { quiet: on || undefined });
       return new Response(null, { status: 204 });
     }
-    if (path === "/v1/agents") return Response.json({ takes: true, agents: this.agents } satisfies Agents);
+    if (path === "/v1/agents") return Response.json({ agents: this.agents } satisfies Agents);
     if (path === "/v1/conversations") return Response.json({ conversations: this.earlier.get(query.get("folder")!) ?? [] } satisfies Conversations);
     if (path === "/v1/worktrees") return Response.json({ worktrees: this.trees } satisfies Worktrees);
     if (path === "/v1/stopped") {
@@ -331,7 +329,7 @@ export class ScriptedPc {
       return Response.json({ conversation: this.#conversationOf(pane), before: start > 0 ? String(start) : null, ends: query.has("before") ? [query.get("before")!] : [], finds } satisfies Finds);
     }
     if (what === "chat") {
-      const helper = this.knowsHelpers ? query.get("helper") : null, task = helper === null ? undefined : this.work.get(pane)?.tasks.find(({ id }) => id === helper);
+      const helper = query.get("helper"), task = helper === null ? undefined : this.work.get(pane)?.tasks.find(({ id }) => id === helper);
       if (helper !== null) this.helped += 1;
       if (helper !== null && !this.chats.has(`${pane}/${helper}`)) return new Response(null, { status: 404 });
       return entry ? Response.json(this.details.get(decodeURIComponent(entry)) ?? { given: {}, answer: null }) : this.#chat(helper === null ? pane : `${pane}/${helper}`, query, helper, task);
@@ -386,12 +384,6 @@ export class ScriptedPc {
       this.uploaded = known.bytes;
       this.uploads.push({ name, size: there });
       return Response.json({ there, path: `/shop/.ovis/${name}` } satisfies Piece);
-    }
-    if (what === "files") {
-      this.uploaded = Buffer.from(await request.arrayBuffer());
-      const file = { name: query.get("name") ?? "", size: this.uploaded.byteLength };
-      this.uploads.push(file);
-      return Response.json({ path: `/shop/.ovis/${file.name}` });
     }
     const receipt = this.#act(pane, what, await request.json() as { request: string });
     if (what === "model") await this.changing;

@@ -1,4 +1,4 @@
-import { MOST_BYTES, Piece, Uploaded } from "../protocol/v1.ts";
+import { MOST_BYTES, Piece } from "../protocol/v1.ts";
 import { type Attached, PATIENCE_MS, post, uuid } from "./outbox.ts";
 import { photo } from "./photo.ts";
 
@@ -47,18 +47,12 @@ async function inPieces(at: string, its: { name: string; of: string; sum: string
   let there = 0, size = 0, missed = false;
   while (wanted()) {
     const from = Date.now(), piece = file.slice(there, there + size);
-    let answer = await post(`${at}/pieces?${new URLSearchParams({ ...its, by: WINDOW, size: String(file.size), ...size > 0 && { at: String(there) } })}`, piece, PATIENCE_MS).catch(() => null);
+    const answer = await post(`${at}/pieces?${new URLSearchParams({ ...its, by: WINDOW, size: String(file.size), ...size > 0 && { at: String(there) } })}`, piece, PATIENCE_MS).catch(() => null);
     if (!answer) {
       if (missed) return null;
       missed = true;
       size = 0;
       continue;
-    }
-    if (answer.status === 404) {
-      if (!wanted()) return null;
-      // an Ovis from before the pieces takes it as a whole
-      answer = await post(`${at}/files?name=${encodeURIComponent(its.name)}`, file, 10 * PATIENCE_MS).catch(() => null);
-      return answer && (Uploaded.safeParse(answer.said).data?.path ?? "");
     }
     const now = Piece.safeParse(answer.said).data;
     if (!now) return "";
