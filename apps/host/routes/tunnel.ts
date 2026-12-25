@@ -1,4 +1,4 @@
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { accessSync, chmodSync, constants, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Brought, Tunnel } from "../../../next/server/tunnel.ts";
@@ -22,13 +22,17 @@ export interface OpenTunnel {
   stop(): Promise<unknown>;
 }
 
-/** The program of next/connection that a release carries in itself (scripts/server-artifact.ts), unpacked into the folder of its state. */
+/**
+ * The program of next/connection that a release carries in itself (scripts/server-artifact.ts), unpacked into the folder
+ * of its state, by its content: another Ovis on that folder may be of another release, and starts its own again whenever
+ * that ends. So nothing here clears an old one away; there is another one only where a release changed the program.
+ */
 function carried(stateDir: string): string | null {
   const packed = (Bun.embeddedFiles as readonly (Blob & { name: string })[]).find(({ name }) => name.startsWith("ovis-tunnel-"));
   if (!packed) return null;
-  const program = Bun.gunzipSync(readFileSync(new URL(packed.name, import.meta.url))), file = join(stateDir, "ovis-tunnel"), beside = `${file}.${process.pid}.tmp`;
+  const program = Bun.gunzipSync(readFileSync(new URL(packed.name, import.meta.url))), file = join(stateDir, `ovis-tunnel-${createHash("sha256").update(program).digest("hex").slice(0, 16)}`), beside = `${file}.${process.pid}.tmp`;
   if (!existsSync(file) || !readFileSync(file).equals(program)) {
-    try { writeFileSync(beside, program); renameSync(beside, file); }
+    try { writeFileSync(beside, program); chmodSync(beside, 0o700); renameSync(beside, file); }
     catch (error) { rmSync(beside, { force: true }); throw error; }
   }
   chmodSync(file, 0o700);
