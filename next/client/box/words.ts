@@ -7,7 +7,7 @@ const megabytes = (bytes: number, round: (n: number) => number): string => `${ro
 const en = {
   findFile: "Find a file by its name", newFile: "New file", newFolder: "New folder", make: "Make", nameOfNew: "Name, or folder/name", showHidden: "Show hidden files", hideHidden: "Hide hidden files", onlyHidden: "Only hidden files",
   notMade: "This could not be made.", noneNamed: "No matching files.", severalNamed: (name: string) => `Several files are named ${name}:`, moreNamed: "There are more.", bestNamed: (n: number) => `Only the best ${n} are looked at. Type more of the name.`, emptyFolder: "Empty",
-  openFile: (name: string) => `Open ${name}`, notCommitted: "Not committed", wholeBranch: "Whole branch", nothingChanged: "Nothing has changed.", reading: "Read", source: "Source", noWrap: "Do not wrap lines",
+  openFile: (name: string) => `Open ${name}`, notCommitted: "Not committed", wholeBranch: "Whole branch", comparedWith: (main: string) => `Compared with ${main}`, viewed: "Viewed", viewedFile: (name: string) => `Viewed: ${name}`, seenOf: (n: number, all: number) => `${n} of ${all} viewed`, nothingChanged: "Nothing has changed.", reading: "Read", source: "Source", noWrap: "Do not wrap lines",
   onlyBeginning: (here: number, all: number) => `Only the first ${megabytes(here, Math.round)} of ${megabytes(all, Math.ceil)} are shown. Download the file to read all of it.`,
   pageOf: (n: number, all: number) => `Page ${n} of ${all}`, goToPage: (n: number) => `Go to page ${n}`, firstPages: (n: number) => `Only the first ${n} pages are shown.`, pictureLeftOut: "A picture on this page is too large to be shown.", pageNotShown: "This page cannot be shown.",
   copyPath: "Copy path", download: "Download", openAlone: "Open in a tab of its own", notShown: "Ovis cannot show this file.", unchanged: (n: number) => `${n} unchanged ${n === 1 ? "line" : "lines"}`,
@@ -31,7 +31,7 @@ type Words = typeof en;
 
 const ko: Words = {
   findFile: "파일 이름으로 찾기", newFile: "새 파일", newFolder: "새 폴더", make: "만들기", nameOfNew: "이름, 또는 폴더/이름", showHidden: "숨김 파일 보기", hideHidden: "숨김 파일 숨기기", onlyHidden: "숨김 파일만 있음", notMade: "만들지 못했어요.", noneNamed: "맞는 파일이 없어요.", severalNamed: (name) => `이름이 ${name}인 파일이 여러 개예요:`, moreNamed: "더 있어요.",
-  bestNamed: (n) => `가장 잘 맞는 ${n}개까지만 봐요. 이름을 더 적어 보세요.`, emptyFolder: "비어 있음", openFile: (name) => `${name} 열기`, notCommitted: "커밋 전", wholeBranch: "브랜치 전체", nothingChanged: "바뀐 것이 없어요.", reading: "읽기", source: "원문",
+  bestNamed: (n) => `가장 잘 맞는 ${n}개까지만 봐요. 이름을 더 적어 보세요.`, emptyFolder: "비어 있음", openFile: (name) => `${name} 열기`, notCommitted: "커밋 전", wholeBranch: "브랜치 전체", comparedWith: (main) => `비교 기준: ${main}`, viewed: "확인함", viewedFile: (name) => `확인함: ${name}`, seenOf: (n, all) => `${all}개 중 ${n}개 확인`, nothingChanged: "바뀐 것이 없어요.", reading: "읽기", source: "원문",
   onlyBeginning: (here, all) => `전체 ${megabytes(all, Math.ceil)} 중 처음 ${megabytes(here, Math.round)}만 보여요. 모두 읽으려면 파일을 내려받으세요.`,
   pageOf: (n, all) => `${all}쪽 중 ${n}쪽`, goToPage: (n) => `${n}쪽으로 가기`, firstPages: (n) => `처음 ${n}쪽만 보여요.`, pictureLeftOut: "이 쪽에 있는 그림이 너무 커서 보여 줄 수 없어요.", pageNotShown: "이 쪽은 보여 줄 수 없어요.",
   noWrap: "줄 바꿈 끄기", copyPath: "경로 복사", download: "내려받기", openAlone: "새 탭에서 열기", notShown: "Ovis가 보여 줄 수 없는 파일이에요.", unchanged: (n) => `그대로인 줄 ${n}개`, downloading: "내려받는 중…",
