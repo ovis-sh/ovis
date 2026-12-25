@@ -431,6 +431,8 @@ export const TERMINAL_WAYS: Ways = {
     await open(TERMINAL);
     const rows = page.locator(".terminal-fold-row"), row = (text: string): Locator => rows.filter({ hasText: text }).first();
     await see(row("Payments now"));
+    // ligatures stay off on folded rows too, as on the other rows
+    equal(await page.locator(".terminal-fold").evaluate((el) => getComputedStyle(el).fontVariantLigatures), "none");
     const edges = async (which: Locator) => { const { x, width, height } = (await which.boundingBox())!; return { left: Math.round(x), right: Math.round(x + width), height: Math.round(height) }; };
     /** Where the last letter of a row stands. */
     const end = (which: Locator): Promise<number> => which.evaluate((row) => { const range = row.ownerDocument.createRange(), last = [...row.querySelectorAll("span")].at(-1)!; range.selectNodeContents(last); return Math.round(range.getBoundingClientRect().right); });
@@ -2938,9 +2940,9 @@ export const TERMINAL_WAYS: Ways = {
   "a file's name and an address in the output are links, the address without the Korean right behind it": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay");
     pc.files.set("/home/me/shop/src/pay/refund.ts", "\n".repeat(41) + "export const window = 24;\n");
-    terminal.print("src/pay/refund.ts:42:7 changed\r\nnotes.md too\r\nhttps://example.com/pull/7907에서 봅니다\r\n$ ");
+    terminal.print("src/pay/refund.ts:42:7 changed\r\nnotes.md too\r\nhttps://example.com/pull/7907에서 봅니다\r\nhttp://localhost:3000에서 봅니다\r\n$ ");
     await open(TERMINAL);
-    await shows(page, "7907");
+    await shows(page, "localhost:3000");
     await page.evaluate(() => { Object.assign(window, { open: (url: string) => { Object.assign(window, { went: url }); return window; } }); });
     const address = (await face(page).locator(".ghostty-row", { hasText: "example.com" }).first().boundingBox())!;
     await page.mouse.move(address.x + 60, address.y + 8);
@@ -2948,6 +2950,9 @@ export const TERMINAL_WAYS: Ways = {
     await page.mouse.click(address.x + 60, address.y + 8);
     await until(async () => await page.evaluate(() => (window as unknown as { went?: string }).went) !== undefined);
     equal(await page.evaluate(() => (window as unknown as { went?: string }).went), "https://example.com/pull/7907");
+    const local = (await face(page).locator(".ghostty-row", { hasText: "localhost:3000" }).first().boundingBox())!;
+    await page.mouse.move(local.x + 60, local.y + 8);
+    await see(page.locator(".xterm-cursor-pointer"));
     const { x, y } = (await face(page).locator(".ghostty-row", { hasText: "refund.ts" }).first().boundingBox())!;
     await page.mouse.move(x + 60, y + 8);
     await see(page.locator(".xterm-cursor-pointer"));

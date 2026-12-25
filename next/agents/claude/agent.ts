@@ -5,7 +5,7 @@ import { commands } from "./commands.ts";
 import { limits } from "./limits.ts";
 import { models, runs } from "./models.ts";
 import { records } from "./records.ts";
-import { background, input, press, question, readsNow, staysPut, suggestion, unsaid, written } from "./screen.ts";
+import { background, covers, input, press, question, readsNow, staysPut, suggestion, unsaid, written } from "./screen.ts";
 import { WORKS, writes } from "./writes.ts";
 
 export const claude: Agent = {
@@ -15,5 +15,5 @@ export const claude: Agent = {
   permissions: option("--permission-mode", "acceptEdits", "auto", "plan", "dontAsk", "bypassPermissions"),
   efforts: option("--effort", "low", "medium", "high", "xhigh", "max"),
   signIn: ["claude", "auth", "login"],
-  names: behindAt, question, press, input, staysPut, readsNow, unsaid, written, suggestion, background, writes, compacts: says(/^[·✢✳✶✻✽*] Compacting conversation…/), turn: turnOn(WORKS, /^[∷⎿\s]*Interrupted · /), runs, models, commands, limits, aside, records, staysAtWork: true,
+  names: behindAt, question, press, input, staysPut, readsNow, unsaid, written, suggestion, background, writes, compacts: says(/^[·✢✳✶✻✽*] Compacting conversation…/), turn: turnOn(WORKS, /^[∷⎿\s]*Interrupted · /, covers), runs, models, commands, limits, aside, records, staysAtWork: true,
 };

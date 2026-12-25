@@ -13,6 +13,8 @@ import { closeDocuments } from "./doc-panel.ts";
 import { drawsNoDroplet } from "./draws-no-droplet.ts";
 import { sheetEntryLeft, sheetsSettled } from "./sheets-settled.ts";
 import { chromePath } from "./chrome-path.ts";
+import { appContext } from "./app-context.ts";
+import { FIRST_LOAD_TIMEOUT_MS, gotoFirstLoad } from "./browser-page.ts";
 import { recordHistory, tracedWait } from "./history-trace.ts";
 import type { FileViewerShared } from "./file-viewer-regression.ts";
 import { runClientDir } from "./built-client.ts";
@@ -53,7 +55,7 @@ export async function fileViewerReader(m: FileViewerShared) {
   m.browser = await chromium.launch({ executablePath: chromePath(), headless: true, args: ["--no-sandbox"] });
   // the launched browser itself, which this part and the later ones read: `m.browser` stays possibly undefined for the cleanup
   const browser = m.browser;
-  const context = await withoutWorker(await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }));
+  const context = await withoutWorker(await appContext(browser, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: "allow" }));
   await drawsNoDroplet(context);
   const page = await context.newPage();
   await page.addInitScript(() => {
@@ -113,8 +115,7 @@ export async function fileViewerReader(m: FileViewerShared) {
     stepStart, frozen, context, contentsLink };
   if (!m.units.firstVisit) return reader;
   await page.goto(`${origin}/api/health`);
-  await page.goto(`${origin}/?pane=${encodeURIComponent(pane)}`);
-  await page.locator(".conn-live").waitFor();
+  await gotoFirstLoad(page, `${origin}/?pane=${encodeURIComponent(pane)}`, { waitFor: ".conn-live", timeoutMs: FIRST_LOAD_TIMEOUT_MS });
   assert.equal(await page.evaluate(() => {
     const probe = document.body.appendChild(Object.assign(document.createElement("div"), { className: "droplet" }));
     const visibility = getComputedStyle(probe).visibility;
