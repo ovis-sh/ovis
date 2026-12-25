@@ -105,3 +105,20 @@ it("is there at once as this page showed it last: all of it for who read further
     expect(is(of(true))).toBeNull();
   } finally { globalThis.fetch = fetched; }
 });
+
+it("keeps taken-back entry mappings when cutting a chat to its end", async () => {
+  const fetched = globalThis.fetch, said = (from: number, to: number, more = ""): object[] => Array.from({ length: to - from }, (_, n) => ({ type: "text", id: `${from + n}${more}`, at: from + n, text: "Words" }));
+  const answers: object[] = [
+    { from: "record", conversation: "c-gone", fresh: true, entries: said(0, 10), before: null, after: "9" },
+    { from: "record", conversation: "c-gone", fresh: true, entries: [...said(0, 6), ...said(6, 7, "b")], before: null, after: "6b" },
+  ];
+  globalThis.fetch = (async () => Response.json(answers.shift())) as unknown as typeof fetch;
+  try {
+    const reader = new ChatReader("", "p-gone");
+    await reader.read();
+    await reader.read();
+    expect(reader.view()!.gone?.get("9")).toBe("5");
+    // returning at the end runs endOf(), which must keep `gone` so a message sent before the rewind still resolves
+    expect(new ChatReader("", "p-gone").view()!.gone?.get("9")).toBe("5");
+  } finally { globalThis.fetch = fetched; }
+});

@@ -234,9 +234,16 @@ it("takes no entry for two messages, and none for one that was written elsewhere
   expect([...found([afterRewind], viewOf([e1, e2], { before: "e0", after: "e2", gone }))]).toEqual([]);
   expect([...found([afterRewind], viewOf([e1, e2, e4, e5], { before: "e0", after: "e5", gone }))]).toEqual([["r1", "a e4"]]);
   expect(left([afterRewind], [e1, e2, e4, e5], { before: "e0", after: "e5", gone }, 106)).toEqual([]);
-  // rewound all the way to the beginning, or reloaded with the whole conversation in view
+  // rewound all the way to the beginning: gone maps the taken-back entry to null
   expect([...found([sent("r2", "Start over", "e3")], viewOf([said("e4", "Start over", 105)], { after: "e4", gone: new Map([["e3", null]]) }))]).toEqual([["r2", "a e4"]]);
-  expect([...found([sent("r3", "Fix it", "taken")], viewOf([one, said("e4", "Fix it", 105)], { after: "e4" }))]).toEqual([["r3", "a e4"]]);
+  // with `after` missing and not in `gone`, a wholly loaded chat must never tie a new message to an earlier one with the same words
+  const earlier = said("e1", "continue", 100_000), reply = entry("e2", 105_000, { type: "text" });
+  const newer = sent("r3", "continue", "taken", { made: 280_000, settled: 280_000 });
+  expect([...found([newer], viewOf([earlier, reply], { after: "e2" }))]).toEqual([]);
+  // when `gone` records the rewind, the older "continue" still does not match and a lost one is told missing
+  const rewoundView = viewOf([earlier, reply], { after: "e2", gone: new Map([["taken", "e2"]]) });
+  expect([...found([newer], rewoundView)]).toEqual([]);
+  expect(isMissing(newer, rewoundView, [newer], found([newer], rewoundView))).toBe(true);
 });
 
 it("is done with a command that no record has once the agent rests, or comes to what was sent after it", () => {

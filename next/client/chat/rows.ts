@@ -281,10 +281,10 @@ function placeOf({ after }: Message, { entries, gone }: Of): number | null | und
   return before === null ? 0 : entries.findIndex(({ id }) => id === before) + 1 || null;
 }
 
-/** What came after it was written; nothing where that place is not here, unless nothing older is left out. */
+/** What came after it was written; nothing where that place is not here. */
 function sinceIn({ made }: Sent, what: Message, view: Of): readonly Entry[] {
   const place = placeOf(what, view);
-  if (place === undefined || (place === null && view.before === null && view.after !== null)) return view.entries.filter(({ at }) => (at ?? Infinity) > made - CLOCKS_MS);
+  if (place === undefined) return view.entries.filter(({ at }) => (at ?? Infinity) > made - CLOCKS_MS);
   return place === null ? [] : view.entries.slice(place);
 }
 

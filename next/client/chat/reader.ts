@@ -305,7 +305,7 @@ export class ChatReader {
 
 /** The end of it, as the device keeps it. Cut short, it does not tell what came before: without `after` the next visit reads the newest page. */
 const endOf = (view: ChatView, most = KEPT_ENTRIES): ChatView =>
-  ({ ...view, entries: view.entries.slice(-most), ...view.entries.length > most && { before: null, after: null }, writing: undefined, unsure: undefined, apart: undefined, compacts: undefined, round: undefined, gone: undefined });
+  ({ ...view, entries: view.entries.slice(-most), ...view.entries.length > most && { before: null, after: null }, writing: undefined, unsure: undefined, apart: undefined, compacts: undefined, round: undefined });
 
 /** Keeps up to `KEPT_LEFT` entries for every chat left further up when the page goes out of sight. */
 function keepLeft(): void {
