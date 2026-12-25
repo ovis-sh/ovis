@@ -10,7 +10,7 @@ import "./pdf.css";
 
 /** What pdf.js fetches by its own names (vite.config.ts): what draws scanned pages, and the letters of Korean, Chinese and Japanese fonts that a document names and does not bring. */
 const carried = new URL(`${import.meta.env.BASE_URL}assets/pdfjs-${version}/`, location.href).href;
-/** An iPhone draws nothing on a larger canvas, and most browsers nothing on a longer one. */
+/** An iPhone draws nothing on a larger canvas, and most browsers nothing on a longer one. A picture in the document that has more points is made smaller before it is drawn. */
 const MOST_PIXELS = 2 ** 24, LONGEST = 32_000;
 // Anybody may have written the document. A few bytes can ask for more than a phone, or any browser, has: that is not shown
 /** A larger file is not taken into memory, and a larger picture is left out of its page: a sheet that was scanned at 600 dpi has half as many points. */
@@ -23,7 +23,7 @@ class Away extends Error {}
 class Lost extends Error {}
 
 /** `shapes`: the height of each page by its width, of those that are shown. `end`: its workers end, whatever they do, and its fonts leave the page. */
-interface Document { doc: PDFDocumentProxy; shapes: readonly number[]; end: () => void }
+interface Document { doc: PDFDocumentProxy; shapes: readonly number[]; /** The page that is drawn now, or was last: two at once would take the memory of two, and no less time. */ drawn: Promise<unknown>; end: () => void }
 
 /** A worker, and when it listens: what it is sent before that is lost. */
 function begin(worker: Worker): [Worker, Promise<void>] {
@@ -78,7 +78,7 @@ async function open(url: string, signal: AbortSignal): Promise<Document> {
     const [data] = await Promise.all([got.catch((error: unknown) => { throw error instanceof TypeError ? new Away() : error; }), listens, drawing]);
     if (signal.aborted) throw new Away();
     GlobalWorkerOptions.rendererPorts = draws ? [draws] : [];
-    task = getDocument({ data, worker: new PDFWorker({ port: reads as never }), wasmUrl: carried, cMapUrl: carried, maxImageSize: MOST_POINTS });
+    task = getDocument({ data, worker: new PDFWorker({ port: reads as never }), wasmUrl: carried, cMapUrl: carried, maxImageSize: MOST_POINTS, canvasMaxAreaInBytes: 4 * MOST_PIXELS });
     GlobalWorkerOptions.rendererPorts = [];
     const doc = await task.promise, shapes: number[] = [];
     if (!(doc.numPages > 0)) throw new Error("no pages");
@@ -87,7 +87,7 @@ async function open(url: string, signal: AbortSignal): Promise<Document> {
       const page = await doc.getPage(n).catch(() => null);
       shapes.push(page && shapeOf(page) || (shapes.at(-1) ?? Math.SQRT2));
     }
-    return { doc, shapes, end };
+    return { doc, shapes, drawn: Promise.resolve(), end };
   } catch (error) { end(); throw error; } finally { signal.removeEventListener("abort", end); }
 }
 
@@ -134,27 +134,32 @@ export function Pdf({ url, read, name, otherwise }: { url: string; read: Opened;
   return <div ref={pages} role="document" aria-label={name} tabIndex={0} className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain bg-code p-2 pb-safe outline-none">
     {/* the height of a page is known before anything measures it: no `aspect-ratio`, which Safari 14 lacks */}
     {shapes.map((shape, n) => <div key={n} data-n={n} role="group" aria-label={t.pageOf(n + 1, doc.numPages)} tabIndex={-1} className="relative w-full flex-none overflow-hidden bg-[#fff] outline-none" style={{ paddingTop: `${100 * shape}%` }}>
-      {near.has(n) && width > 0 && <Sheet doc={doc} n={n + 1} width={width} onPage={lead} />}
+      {near.has(n) && width > 0 && <Sheet of={opened} n={n + 1} width={width} onPage={lead} />}
     </div>)}
     {doc.numPages > shapes.length && <Note>{t.firstPages(shapes.length)}<br />{otherwise}</Note>}
   </div>;
 }
 
 /** What is on a page: its picture, the words over it, and its links. */
-function Sheet({ doc, n, width, onPage }: { doc: PDFDocumentProxy; n: number; width: number; onPage: (n: number) => void }) {
+function Sheet({ of, n, width, onPage }: { of: Document; n: number; width: number; onPage: (n: number) => void }) {
   const paper = useRef<HTMLCanvasElement>(null), words = useRef<HTMLDivElement>(null), [links, setLinks] = useState<readonly Link[]>([]);
   useEffect(() => {
-    const canvas = paper.current!, layer = words.current!, over = new AbortController(), { signal } = over;
+    const canvas = paper.current!, layer = words.current!, over = new AbortController(), { signal } = over, { doc } = of;
     void doc.getPage(n).then((page) => {
       const shape = shapeOf(page), scale = width / page.getViewport({ scale: 1 }).width;
       if (signal.aborted || !shape) return;
-      const dense = Math.min(devicePixelRatio, Math.sqrt(MOST_PIXELS / shape) / width, LONGEST / shape / width), viewport = page.getViewport({ scale: scale * dense });
-      canvas.width = Math.floor(viewport.width);
-      canvas.height = Math.floor(viewport.height);
-      const picture = page.render({ canvas, viewport }), forget = (): void => { page.cleanup(); };
-      signal.addEventListener("abort", () => picture.cancel());
-      // what a picture is made of, such as the scan of a page, can be a hundred times as large
-      picture.promise.then(forget, forget);
+      const draw = async (): Promise<void> => {
+        if (signal.aborted) return;
+        const dense = Math.min(devicePixelRatio, Math.sqrt(MOST_PIXELS / shape) / width, LONGEST / shape / width), viewport = page.getViewport({ scale: scale * dense });
+        canvas.width = Math.floor(viewport.width);
+        canvas.height = Math.floor(viewport.height);
+        const picture = page.render({ canvas, viewport });
+        signal.addEventListener("abort", () => picture.cancel());
+        await picture.promise.catch(() => {});
+        // what a picture is made of, such as the scan of a page, can be a hundred times as large
+        page.cleanup();
+      };
+      of.drawn = of.drawn.then(draw).catch(() => {});
       // each by itself: a page whose words cannot be read is still seen
       page.getTextContent().then((content) => {
         if (signal.aborted) return;
@@ -170,7 +175,7 @@ function Sheet({ doc, n, width, onPage }: { doc: PDFDocumentProxy; n: number; wi
       layer.replaceChildren();
       canvas.width = canvas.height = 0;
     };
-  }, [doc, n, width]);
+  }, [of, n, width]);
   const look = "absolute rounded-sm outline-accent focus-visible:outline-2";
   return <>
     <canvas ref={paper} width={0} height={0} aria-hidden className="absolute inset-0 size-full" />
