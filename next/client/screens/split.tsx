@@ -35,8 +35,8 @@ export function place(shape: Shape, area = WHOLE, path: boolean[] = []): { panes
 const css = ({ left, top, width, height }: Area) => ({ left: `${left * 100}%`, top: `${top * 100}%`, width: `${width * 100}%`, height: `${height * 100}%` });
 
 /**
- * The panes of a tab as they stand in it, each under its `head`. Without heads the one the address names, `shown`, has
- * all the room, as in a tab of its own and on a phone. `face` draws what is in a pane.
+ * The panes of a tab as they stand in it, each under its `head`. Without heads, as on a phone, the one the address
+ * names, `shown`, has all the room. `face` draws what is in a pane.
  */
 export function Panes({ pc, tab, shown, layout, head, face }: { pc: PcView; tab: Tab | undefined; shown: Pane; layout: Layout; head: ((pane: Pane) => ReactNode) | undefined; face: (pane: Pane) => ReactNode }) {
   const canvas = useRef<HTMLDivElement>(null);
@@ -56,7 +56,7 @@ export function Panes({ pc, tab, shown, layout, head, face }: { pc: PcView; tab:
     <div ref={canvas} className="relative min-h-0 flex-1">
       {panes.flatMap(({ id, area }) => {
         const pane = paneOf(pc, id);
-        return pane ? [<Frame key={id} pc={pc} pane={pane} on={pane === shown} may={layout.may} area={area} head={head?.(pane)}>{face(pane)}</Frame>] : [];
+        return pane ? [<Frame key={id} pc={pc} pane={pane} on={pane === shown} only={!tab || "pane" in tab.shape} may={layout.may} area={area} head={head?.(pane)}>{face(pane)}</Frame>] : [];
       })}
       {layout.may && !tab?.fixed && dividers.map((divider) => <Handle key={`${divider.path.map(Number).join("")} ${divider.between}`} {...divider} canvas={canvas} onDraw={(to) => setDrawn(to === null ? null : { of: tab!.shape, path: divider.path, share: to })} onDone={(to) => void share(divider.path, to)} />)}
     </div>
@@ -64,11 +64,11 @@ export function Panes({ pc, tab, shown, layout, head, face }: { pc: PcView; tab:
 }
 
 /** One pane. Whatever in it is pressed or gets the focus makes it the one the address names; to ask for its menu does not. */
-function Frame({ pc, pane, on, may, area, head, children }: { pc: PcView; pane: Pane; on: boolean; may: boolean; area: Area; head: ReactNode; children: ReactNode }) {
+function Frame({ pc, pane, on, only, may, area, head, children }: { pc: PcView; pane: Pane; on: boolean; /** It has its tab to itself: nobody asks which one is in use. */ only: boolean; may: boolean; area: Area; head: ReactNode; children: ReactNode }) {
   const choose = (): void => { if (!on) go(linkTo(pc, pane.id), true); };
   return (
     <section style={css(area)} aria-label={pane.title} data-menu={may ? `pane:${pane.id}` : undefined} onPointerDownCapture={(event) => { if (!asksMenu(event)) choose(); }} onFocus={choose} className="absolute flex flex-col wide:p-0.75">
-      <div ref={stands} data-on={(head && on) || undefined} className={CARD}>{head}{children}</div>
+      <div ref={stands} data-on={(head && on && !only) || undefined} className={CARD}>{head}{children}</div>
     </section>
   );
 }

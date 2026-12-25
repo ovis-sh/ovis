@@ -300,10 +300,14 @@ export type Uploaded = z.infer<typeof Uploaded>;
 /**
  * POST /v1/panes/:pane/pieces?name=&of=&at=&size=, a piece of such a file as the body: over a slow line a file takes
  * minutes, and a cut is to cost no more than a piece. `of` is an id that whoever sends it makes up for the file, which has
- * `size` bytes, and the piece begins after the first `at` of them. The answer says how much is `there` from its beginning,
- * which is where the next piece begins, whatever was lost on the way; and once all of it is, where the PC keeps it.
+ * `size` bytes, and the piece begins after the first `at` of them; without `at` none is sent, that only asks. The answer
+ * says how much is `there` from its beginning, which is where the next piece begins, whatever was lost on the way; and
+ * once all of it is, where the PC keeps it. `sum` tells other bytes of the same file apart, as of a photo drawn once more.
+ *
+ * A message lies in every window of a device, and each hands it over, so `by` names the one that sends. One has the turn
+ * at a time, and the others are told how long to `waits` before they ask again: whichever does so once it is silent goes on.
  */
-export const Piece = z.object({ there: z.int(), path: z.optional(z.string()) });
+export const Piece = z.object({ there: z.int(), path: z.optional(z.string()), waits: z.optional(z.int()) });
 export type Piece = z.infer<typeof Piece>;
 
 /** POST /v1/panes/:pane/stop ends what the agent does now. `delivered`: its turn is over; what it started in the background goes on. */
@@ -388,12 +392,14 @@ export const isWord = (entry: Entry): boolean => entry.type === "user" || (entry
 /**
  * What a program runs: the model by the name it takes itself and as a person reads it, and how hard it thinks, null where
  * nothing says so. `context`: how many tokens the conversation takes of the `window` there is for it, null where
- * that is not known now. `plans`: it is in plan mode, where it changes nothing. What is left out is not known or, after
- * `after`, as it was.
+ * that is not known now. `plans`: it is in plan mode, where it changes nothing. `over`: its record says that its turn has
+ * ended, which its status tells a little later; only of a program that writes down where each one begins and ends. What is
+ * left out is not known or, after `after`, as it was.
  */
 export const Runs = z.object({
   model: z.optional(z.object({ id: z.string(), name: z.string() })), effort: z.optional(z.nullable(z.string())),
   context: z.optional(z.nullable(z.object({ used: z.number(), window: z.number() }))), plans: z.optional(z.boolean()),
+  over: z.optional(z.boolean()),
 });
 export type Runs = z.infer<typeof Runs>;
 

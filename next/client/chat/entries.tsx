@@ -10,13 +10,14 @@ import { isTrouble, type Sent } from "../outbox.ts";
 import { useNow } from "../parts.tsx";
 import { chatSettings as settings } from "./settings.ts";
 import { spent, t } from "./words.ts";
+import { attachedIn, PICTURE, sentAs } from "./attached.ts";
 import { FileName } from "./file-name.tsx";
 import { BoxAddress } from "./linked.tsx";
-import { Markdown, Own } from "./markdown.tsx";
+import { Markdown, Own, PictureAddress } from "./markdown.tsx";
 import { NoteRow } from "./notes.tsx";
 import { isPath, sharedEnds } from "./paths.ts";
 import type { ChatReader } from "./reader.ts";
-import { isPicture, type Kind, kindOf, type Row } from "./rows.ts";
+import { type Kind, kindOf, type Row } from "./rows.ts";
 import { upTo } from "./scroll.ts";
 
 type Work = Extract<Row, { kind: "work" }>;
@@ -44,10 +45,7 @@ function RowIn({ row, live = null, reader, act }: RowProps) {
   if (row.kind === "sent") return row.sent.what.kind === "answer" ? <AnswerRow sent={row.sent} act={act} /> : <MessageRow sent={row.sent} waits={row.waits} act={act} />;
   const { entry } = row;
   switch (entry.type) {
-    case "user": return <>
-      <Pictures of={entry} reader={reader} look="justify-end" />
-      {(entry.text !== "" || !entry.pictures) && <Bubble text={entry.text} files={entry.files} at={entry.at} />}
-    </>;
+    case "user": return <Mine entry={entry} reader={reader} />;
     case "text": return <>{entry.text !== "" && <div className="says"><Markdown text={entry.text} /></div>}<Pictures of={entry} reader={reader} /></>;
     case "note": return <NoteRow note={entry} />;
     case "files": return <div className={`${LINE} text-xs`}><FileDiff size={13} className="flex-none" /><b className="flex-none font-semibold text-strong">{t.filesChanged(entry.changed.length)}</b><Files names={entry.changed} of={entry} open /></div>;
@@ -55,11 +53,21 @@ function RowIn({ row, live = null, reader, act }: RowProps) {
 }
 
 /** A message of a person, with its time and a copy of it: the same on its way and once the record has it. */
-const Bubble = ({ text, files, at, look = "" }: { text: string; files: readonly string[]; at: number | null; look?: string }): ReactNode => <div className="flex flex-col items-end gap-1 wide:flex-row-reverse wide:gap-2 touch:flex-col">
-  <div className={`me m-0 ml-auto w-fit max-w-[92%] min-w-0 rounded-xl rounded-br-sm border border-bubble-line bg-bubble px-4 py-3 text-chat/[1.65] text-strong wide:max-w-[80%] ${look}`}><Said text={text} /><Files names={files} /></div><Foot text={text} at={at} own />
+const Bubble = ({ text, files, sent = [], at, look = "" }: { text: string; files: readonly string[]; /** Paths of files they sent along. */ sent?: readonly string[]; at: number | null; look?: string }): ReactNode => <div className="flex flex-col items-end gap-1 wide:flex-row-reverse wide:gap-2 touch:flex-col">
+  <div className={`me m-0 ml-auto w-fit max-w-[92%] min-w-0 rounded-xl rounded-br-sm border border-bubble-line bg-bubble px-4 py-3 text-chat/[1.65] text-strong wide:max-w-[80%] ${look}`}><Said text={text} /><Files names={files} /><Files names={sent} called={sentAs} open /></div><Foot text={text} at={at} own />
 </div>;
 
 type Reader = Pick<ChatReader, "detail" | "picture">;
+
+/** What somebody said. The pictures they sent along stand over it as they did on their way, the other files under it. */
+function Mine({ entry, reader }: { entry: Extract<Entry, { type: "user" }>; reader: Reader }) {
+  const { words, files } = attachedIn(entry.text), address = useContext(PictureAddress), pictures = files.filter((file) => address(file)), others = files.filter((file) => !address(file)), shots = useShots(pictures.length > 0);
+  return <>
+    <Pictures of={entry} reader={reader} look="justify-end" />
+    {pictures.length > 0 && <div className={`${SHOTS} justify-end`}>{shots ? <shots.Shots urls={pictures.map((file) => address(file)!)} names={pictures.map(sentAs)} paths={pictures} /> : pictures.length > 1 && pictures.map((file) => <i key={file} className="size-36" />)}</div>}
+    {(words !== "" || others.length > 0 || !(entry.pictures || pictures.length > 0)) && <Bubble text={words} files={entry.files} sent={others} at={entry.at} />}
+  </>;
+}
 
 const useFoot = later(() => import("./foot.tsx")), useShots = later(() => import("./shots.tsx")), useStep = later(() => import("./step.tsx"));
 const SHOTS = "mb-2 flex min-h-36 flex-wrap gap-2", NO_FILES: readonly { name: string; file: Blob }[] = [];
@@ -108,14 +116,14 @@ function same(a: Row, b: Row): boolean {
 
 /** So many files stand on their line; a press shows the others. */
 const FEW = 3;
-/** Files by their names, or their whole paths; with `open` a press on one shows it. What each is, new or gone, stands before it. */
-function Files({ names, of = {}, open = false }: { names: readonly string[]; of?: { added?: string[] | undefined; deleted?: string[] | undefined }; open?: boolean }) {
-  const [all, setAll] = useState(false), more = open && !all ? names.length - FEW : 0;
+/** Files by their names, or their whole paths; with `open` a press on one shows it, and `called` tells another name of it. What each is, new or gone, stands before it. */
+function Files({ names, of = {}, open = false, called }: { names: readonly string[]; of?: { added?: string[] | undefined; deleted?: string[] | undefined }; open?: boolean; called?: (path: string) => string }) {
+  const [all, setAll] = useState(false), more = open && !called && !all ? names.length - FEW : 0;
   const address = useContext(BoxAddress), shared = useMemo(() => sharedEnds(names, true), [names]), look = "max-w-64 truncate text-xs/4.5 touch:py-3";
   return names.length === 0 ? null : <span className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 touch:gap-y-0">{(more > 0 ? names.slice(0, FEW) : names).map((name, i) => {
-    const what = of.added?.includes(name) ? "added" : of.deleted?.includes(name) ? "deleted" : null, file = open && what !== "deleted" ? address(name, true) : null, [letter, tint] = what && SIGNS[what] || [], said = <span className="file"><FileName path={name} shared={shared} sure /></span>;
+    const what = of.added?.includes(name) ? "added" : of.deleted?.includes(name) ? "deleted" : null, file = open && what !== "deleted" ? address(name, true) : null, [letter, tint] = what && SIGNS[what] || [], said = <span className="file"><FileName path={name} shared={shared} sure words={called?.(name)} /></span>;
     return <span key={i} className="flex min-w-0 items-center gap-1">{letter && <b className={`text-xs font-semibold ${tint}`} title={t.what[what!]}>{letter}</b>}
-      {file !== null ? <a className={`text-file hover:underline ${look}`} href={file} title={name} aria-label={name}>{said}</a> : <span className={look} title={open ? name : undefined}>{said}</span>}</span>;
+      {file !== null ? <a className={`text-file hover:underline ${look}`} href={file} title={name} aria-label={called?.(name) ?? name}>{said}</a> : <span className={look} title={open ? name : undefined}>{said}</span>}</span>;
   })}{more > 0 && <button type="button" className={`rounded-sm px-1 text-dim hover:bg-hover hover:text-strong ${look}`} aria-label={`${t.showMore} +${more}`} aria-expanded={false} onClick={() => setAll(true)}>+{more}</button>}</span>;
 }
 
@@ -267,7 +275,7 @@ function MessageRow({ sent, waits, act }: { sent: Sent; waits: Extract<Row, { ki
   const late = useWhile(waits?.since ?? sent.made), slow = useWhile(sent.made), look = sent.state === "waiting" || (slow && sent.state === "sending") ? "opacity-65" : "";
   // the one whose files are on their way says so itself, whichever goes last
   const far = slow && sent.state === "sending" ? sent.far : undefined, said = newsOf(sent, (late && waits?.n) || (far === undefined ? 0 : 1));
-  const files = sent.what.kind === "message" ? sent.what.files : NO_FILES, others = files.filter(({ file }) => !isPicture(file)), pictures = useMemo(() => files.filter(({ file }) => isPicture(file)), [files]), shots = useShots(pictures.length > 0);
+  const files = sent.what.kind === "message" ? sent.what.files : NO_FILES, others = files.filter(({ name }) => !PICTURE.test(name)), pictures = useMemo(() => files.filter(({ name }) => PICTURE.test(name)), [files]), shots = useShots(pictures.length > 0);
   if (sent.what.kind !== "message") return null;
   return (
     <div className="mine">

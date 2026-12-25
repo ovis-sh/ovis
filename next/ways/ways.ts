@@ -1,4 +1,5 @@
 import { deepEqual, doesNotMatch, equal, match, ok } from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import type { Locator, Page } from "playwright-core";
 import type { Entry, Limit, Pane, Pc, Question, Shape, Start, Step, Tab, Task, Workspace } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
@@ -542,10 +543,8 @@ export const WAYS: Ways = {
     // a private window of WebKit, as this one, keeps no file for the next page
     if (page.context().browser()!.browserType().name() !== "webkit") {
       await page.reload();
-      await until(() => from.length === 4);
       // it asks how much is there
-      equal(from.at(-1), 0);
-      await next(true);
+      await until(() => from.length === 4);
       equal(from.at(-1), second);
     }
     pc.takes = async () => true;
@@ -561,6 +560,31 @@ export const WAYS: Ways = {
     goOn.at(-1)!(true);
     equal(await box(page).inputValue(), "read this");
     equal(pc.typed.length, 1);
+  } },
+
+  // a private window of WebKit, as in these ways, keeps no file for another one
+  "with two windows open a file goes over the line once, and where the one that sends it is closed the other goes on": { on: "chromium", async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    await see(box(page));
+    const other = await page.context().newPage(), from: number[] = [], sends: Page[] = [], bytes = 10 * 16 * 1024;
+    await other.goto(page.url());
+    await see(box(other));
+    for (const one of [page, other]) one.on("request", (request) => { if (/\/pieces\?.*\bat=/.test(request.url())) sends.push(one); });
+    pc.takes = async (at) => { from.push(at); return from.length < 3 || new Promise(() => {}); };
+    await page.locator("input[type=file]").setInputFiles({ name: "report.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(bytes) });
+    await write(page, "read this");
+    await until(() => from.length === 3);
+    const [first] = sends, second = first === page ? other : page;
+    deepEqual([new Set(sends).size, new Set(from).size], [1, 3]);
+    // the one that waits says how far it is, too
+    await see(second.locator(".mine", { hasText: "read this" }).getByText(/^Sending… [1-9]\d %/));
+    pc.takes = async (at) => { from.push(at); return true; };
+    await first!.close();
+    await until(() => pc.typed.length === 1);
+    deepEqual([pc.typed, pc.uploads], [["pay gets read this /shop/.ovis/report.pdf"], [{ name: "report.pdf", size: bytes }]]);
+    // nothing went twice but the piece that was on its way
+    equal(new Set(from).size, from.length - 1);
   } },
 
   "a message written for a conversation that is over goes nowhere, until it is sent again": { async walk({ page, pc, open }) {
@@ -641,8 +665,6 @@ export const WAYS: Ways = {
     await page.getByRole("button", { name: "Send", exact: true }).tap();
     await until(() => pc.typed.length === 2);
     pc.change("pay", { status: "working" });
-    // the way to stop comes where the other button was, and a double tap on that one is none on this
-    await Bun.sleep(1_000);
     await page.getByRole("button", { name: "Stop" }).tap();
     await until(() => pc.typed.length === 3);
     deepEqual(pc.typed, ["pay gets continue", "pay gets look /shop/.ovis/shot.png", "pay stops"]);
@@ -724,6 +746,45 @@ export const WAYS: Ways = {
     await gone(row);
   } },
 
+  "an agent works no longer once its record says so, though its PC sees that later, and still does with an answer it may go on after": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const since = Date.now() - 60_000, over = (is: boolean): void => { pc.runs.set("pay", { over: is }); pc.change("pay", { chat: `${Math.random()}` }); };
+    pc.another("pay", [{ type: "user", id: "ask", at: since, text: "Look into the refunds", files: [] }, { type: "tool", id: "look", at: since + 1_000, name: "Bash", summary: "make test", ok: true, detail: true }]);
+    pc.change("pay", { status: "working", since });
+    over(false);
+    await open();
+    const works = page.getByText("Working…"), stop = page.getByRole("button", { name: "Stop" }), ends = (id: string, text: string): void => pc.say("pay", { type: "text", id, at: Date.now(), text, ends: true });
+    await see(works);
+    await see(stop);
+    ends("first", "Three were paid twice.");
+    await see(page.getByText("Three were paid twice."));
+    await Bun.sleep(300);
+    await see(works);
+    await see(stop);
+    over(true);
+    await gone(works);
+    await gone(stop);
+    // nobody has said a word, and yet it goes on
+    over(false);
+    await see(works);
+    await see(stop);
+    // that somebody stopped it any record tells
+    pc.say("pay", { type: "note", id: "stop", at: Date.now(), text: "", of: "stop" });
+    await gone(works);
+    // a PC that says for longer that it works is right
+    await see(works);
+    // with a message that waits it goes on at once
+    pc.say("pay", { type: "user", id: "again", at: Date.now(), text: "All but the last", files: [] });
+    await write(page, "And tell them");
+    await until(() => pc.typed.length === 1);
+    await said(page, "Sent");
+    pc.runs.set("pay", { over: true });
+    ends("second", "Two are paid back.");
+    await see(page.getByText("Two are paid back."));
+    await Bun.sleep(300);
+    await see(works);
+  } },
+
   "a message refused for words in the terminal's line shows them, and takes their place once somebody says so": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.lines.set("pay", "half a thou");
@@ -769,9 +830,14 @@ export const WAYS: Ways = {
     equal(await box(page).inputValue(), "The first one\nAnd this\nTheirs\nOr 한글");
     await see(page.locator("form").getByText("shot.png"));
     equal(await page.locator(".mine", { hasText: "The first one" }).count(), 0);
+    // a second one, that gives nothing back, leaves them theirs, also for what is sent before that is known
+    pc.change("pay", { status: "working" });
+    await page.getByRole("button", { name: "Stop" }).tap();
+    await Bun.sleep(100);
+    pc.delayMs = 0;
     await page.getByRole("button", { name: "Send", exact: true }).tap();
-    await until(() => pc.typed.length === 5);
-    deepEqual(pc.typed.slice(2), ["pay stops", "pay clears The first one And this\n/shop/.ovis/shot.png Theirs", "pay gets The first one\nAnd this\nTheirs\nOr 한글 /shop/.ovis/shot.png"]);
+    await until(() => pc.typed.length === 6);
+    deepEqual(pc.typed.slice(2), ["pay stops", "pay stops", "pay clears The first one And this\n/shop/.ovis/shot.png Theirs", "pay gets The first one\nAnd this\nTheirs\nOr 한글 /shop/.ovis/shot.png"]);
   } },
 
   "words of a stop whose answer was lost are not taken out of the terminal before somebody saw them": { async walk({ page, pc, open }) {
@@ -783,6 +849,7 @@ export const WAYS: Ways = {
     pc.loseNext = 1;
     pc.delayMs = 1_500;
     await page.getByRole("button", { name: "Stop" }).tap();
+    await write(page, "At once");
     await Bun.sleep(300);
     pc.off = true;
     await write(page, "Another one");
@@ -790,7 +857,7 @@ export const WAYS: Ways = {
     await Bun.sleep(300);
     pc.delayMs = 0;
     pc.off = false;
-    await see(page.locator(".mine", { hasText: "Another one" }).locator("q", { hasText: "Theirs" }));
+    for (const text of ["At once", "Another one"]) await see(page.locator(".mine", { hasText: text }).locator("q", { hasText: "Theirs" }));
     deepEqual(pc.typed, ["pay stops"]);
   } },
 
@@ -864,6 +931,35 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, ["pay gets Look Image 1: /shop/.ovis/shot.png /shop/.ovis/notes.txt Image 2: /shop/.ovis/IMG_2034.jpg"]);
     ok(!pc.uploaded.includes("taken at"));
     equal(await page.evaluate<string>(`createImageBitmap(new Blob([Uint8Array.from(atob("${pc.uploaded.toString("base64")}"), (sign) => sign.charCodeAt(0))], { type: "image/jpeg" })).then(({ width, height }) => width + " x " + height)`), "2048 x 1024");
+    // one that this browser cannot draw goes with all that is in it: that is said before it goes
+    await picker.setInputFiles({ name: "IMG_2035.HEIC", mimeType: "", buffer: told });
+    const same = page.getByText("Goes unchanged, as this browser cannot turn HEIC into JPEG: IMG_2035.HEIC. The place a photo was taken at may still be in it.");
+    await see(same);
+    await page.getByRole("button", { name: "Remove IMG_2035.HEIC" }).tap();
+    await gone(same);
+  } },
+
+  "a picture somebody sent stands over their words, in its room before it is there, and a press makes it large": { async walk({ page, pc, open }) {
+    const sent = (name: string): string => `/home/me/shop/.ovis/${name}`;
+    let come = (): void => {};
+    pc.reading = new Promise((done) => { come = done; });
+    for (const name of ["2a1b2c3d-door.svg", "3a1b2c3d-one.svg"]) pc.files.set(sent(name), '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="300"/>');
+    await open("/next/pane/count");
+    pc.another("count", talk({ type: "user", text: `And this?\n${sent("3a1b2c3d-one.svg")}` }, { type: "text", text: "Neither." },
+      { type: "user", text: `Which one?\nImage 1: ${sent("0a1b2c3d-till.HEIC")}\n${sent("1a1b2c3d-notes.txt")}\nImage 2: ${sent("2a1b2c3d-door.svg")}` }, { type: "text", text: "The left one." },
+      { type: "user", text: `/review ${sent("2a1b2c3d-door.svg")}` }));
+    const chat = page.getByRole("log"), pictures = ["one.svg", "Image 2: door.svg"].map((name) => chat.getByRole("button", { name, exact: true }));
+    // one that the browser cannot draw has its room and its number too, and leads to the file as any other
+    const all = [chat.getByText("Neither.", { exact: true }), chat.getByText("Which one?", { exact: true }), ...["Image 1: till.HEIC", "notes.txt"].map((name) => chat.getByRole("link", { name, exact: true })), ...pictures];
+    for (const one of all) await see(one);
+    // these are words, and not a file alone
+    await see(chat.getByText("/review /home/me/shop/.ovis"));
+    const places = async (): Promise<number[]> => Promise.all(all.map(async (one) => (await one.boundingBox())!.y)), before = await places();
+    come();
+    for (const one of pictures) await until(() => one.locator("img").evaluate((image) => { const { naturalWidth, clientHeight } = image as unknown as { naturalWidth: number; clientHeight: number }; return naturalWidth === 900 && clientHeight === 142; }));
+    deepEqual(await places(), before);
+    await pictures[1]!.tap();
+    await see(page.getByRole("dialog", { name: "Image 2: door.svg" }));
   } },
 
   "a command that opens a view of its own leads to the terminal, and back": { async walk({ page, pc, open }) {
@@ -1084,17 +1180,15 @@ export const WAYS: Ways = {
     await write(page, "/btw");
     await see(page.getByText("Write your question after /btw."));
     await box(page).fill("/btw 몇 번?");
-    const stop = page.getByRole("button", { name: "Stop" });
-    await page.getByRole("button", { name: "Send", exact: true }).evaluate(async (send: HTMLElement) => {
-      send.click();
-      let second: HTMLElement | null;
-      while (!(second = document.querySelector("[aria-label=Stop]"))) await new Promise(requestAnimationFrame);
-      second.click();
-    });
+    const stop = page.getByRole("button", { name: "Stop" }), { x, y } = (await page.getByRole("button", { name: "Send", exact: true }).boundingBox())!;
+    for (let i = 0; i < 2; i++) await page.touchscreen.tap(x + 20, y + 20);
     await see(page.getByText("세 번."));
     deepEqual(pc.typed, []);
-    // a double tap is over by then
-    await Bun.sleep(1_000);
+    await box(page).fill("고마워");
+    for (let i = 0; i < 2; i++) await page.touchscreen.tap(x + 20, y + 20);
+    await until(() => pc.typed.length === 1);
+    await Bun.sleep(300);
+    deepEqual(pc.typed.splice(0), ["pay gets 고마워"]);
     await page.getByRole("button", { name: "continue" }).focus();
     await page.keyboard.down("Enter");
     await until(() => pc.typed.length === 1);
@@ -1164,11 +1258,76 @@ export const WAYS: Ways = {
     pc.change("pay", { status: "working" });
     await see(page.getByRole("button", { name: "Stop" }));
     await box(page).fill("wait");
-    await gone(page.getByRole("button", { name: "Stop" }));
     await box(page).press("Escape");
     await until(() => pc.typed.length === 1);
     deepEqual(pc.typed, ["pay stops"]);
     equal(await box(page).inputValue(), "wait");
+  } },
+
+  "the way to stop goes away under the keyboard, and Enter pressed once more sends nothing": { size: { width: 720, height: 844 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    await open();
+    await box(page).fill("half a thought");
+    await page.keyboard.press("Tab");
+    const stop = page.getByRole("button", { name: "Stop" });
+    while (!await stop.evaluate((button) => button === document.activeElement)) await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await gone(stop);
+    await page.keyboard.press("Enter");
+    await Bun.sleep(300);
+    deepEqual(pc.typed, ["pay stops"]);
+    // what is typed next goes into the box
+    await page.keyboard.type(" more");
+    equal(await box(page).inputValue(), "half a thought more");
+  } },
+
+  "an agent can be stopped while somebody writes, and nothing moves for that": { size: { width: 360, height: 740 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.runs.set("pay", { model: { id: "claude-opus-5-6", name: "Opus 5.6" }, effort: "medium", context: { used: 42_000, window: 258_000 } });
+    pc.change("pay", { status: "idle" });
+    await open();
+    const stop = page.getByRole("button", { name: "Stop" }), all = [page.getByRole("button", { name: "Send", exact: true }), page.locator(".composer").getByRole("button", { name: /Opus/ }), page.getByRole("button", { name: /^Context/ }), page.locator(".composer form")];
+    const places = () => Promise.all(all.map((one) => one.boundingBox()));
+    await rest(all[2]!);
+    ok(await page.getByText("medium", { exact: true }).evaluate((effort) => { const { bottom } = effort.getBoundingClientRect(); return bottom <= effort.parentElement!.getBoundingClientRect().bottom; }), "how hard it thinks has its place too");
+    // nor on the narrowest, where that has none
+    let before: Awaited<ReturnType<typeof places>> = [];
+    for (const width of [320, 360]) {
+      await page.setViewportSize({ width, height: 740 });
+      pc.change("pay", { status: "idle" });
+      await gone(stop);
+      await rest(all[2]!);
+      before = await places();
+      pc.change("pay", { status: "working" });
+      await see(stop);
+      deepEqual(await places(), before);
+    }
+    await box(page).fill("wait");
+    deepEqual(await places(), before);
+    const { x, width, height } = (await stop.boundingBox())!;
+    ok(Math.min(width, height) >= 44 && x + width <= before[1]!.x, "a way to stop as large as a finger, beside the model");
+    // what came of it is said where there is room for the words
+    pc.goesOn = 1;
+    await stop.tap();
+    const trouble = page.getByText("It may still be working. Look at the terminal.");
+    await see(trouble);
+    const said = (await trouble.boundingBox())!;
+    ok(said.y + said.height <= before[3]!.y && await trouble.evaluate((words: HTMLElement) => words.scrollWidth <= words.clientWidth), "all of it above the box");
+    deepEqual(await places(), before);
+    // nor while it stops, which a screen reader hears. The keyboard stays away
+    pc.delayMs = 400;
+    await box(page).evaluate((field) => field.blur());
+    await stop.tap();
+    await page.locator("[role=status]", { hasText: "Stopping…" }).waitFor({ state: "attached" });
+    deepEqual(await places(), before);
+    await until(() => pc.typed.length === 2);
+    await gone(stop);
+    await gone(trouble);
+    deepEqual(await places(), before);
+    deepEqual(pc.typed, ["pay stops", "pay stops"]);
+    equal(await box(page).inputValue(), "wait");
+    ok(await box(page).evaluate((field) => field !== document.activeElement), "nobody asked for the keyboard");
   } },
 
   "what is counted is said before anything is, where somebody can read it, and then only names are told": { async walk({ page, pc, open }) {
@@ -2126,6 +2285,29 @@ export const WAYS: Ways = {
     await until(async () => /^· \d+s$/.test(await page.getByText(/^· \d+s$/).innerText().catch(() => "")));
   } },
 
+  "from when a watch wakes the agent until its first step nothing but that it works is seen": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.chats.set("pay", talk({ type: "user", text: "Watch the build" }, { type: "text", text: "I wait for it.", ends: true }));
+    await open();
+    await see(page.getByText("I wait for it."));
+    // all that stands under what was said, after each frame is drawn
+    await page.evaluate(`{ window.frames = []; const drawn = new MessageChannel(), look = () => requestAnimationFrame(() => drawn.port2.postMessage(0));
+      drawn.port1.onmessage = () => { const now = document.querySelector("[role=log]").innerText.split("I wait for it.").at(-1).replace(/^\\s*MD\\s+TXT\\s+\\d+:\\d+ [AP]M|\\d+s/g, "").replace(/[\\s·]+/g, " ").trim(); if (now !== frames.at(-1)) frames.push(now); look(); };
+      look(); }`);
+    pc.change("pay", { status: "working" });
+    // what the PC reads off the real screen, from the look before it to the one with the step
+    const looks = (JSON.parse(readFileSync(new URL("../agents/claude/recordings/2.1.357-writes-woken.json", import.meta.url), "utf8")) as ({ text: string } | null)[]).slice(0, 3);
+    for (const look of looks) { pc.writes("pay", look?.text ?? ""); await Bun.sleep(300); }
+    await see(page.getByText("Working…"));
+    pc.writes("pay", "");
+    pc.say("pay", { type: "tool", id: "step", at: Date.now(), name: "Bash", summary: "cat log", ok: null, detail: true });
+    const frames = (): Promise<string[]> => page.evaluate("frames");
+    await until(async () => (await frames()).at(-1)!.endsWith("cat log"));
+    // WebKit draws a row that has just come only in the frame after
+    deepEqual([...new Set(await frames())].filter(Boolean), ["Working…", "Working… Running cat log"]);
+  } },
+
   "an address in code can be pressed, also across its colours, and the code is copied as it is": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const code = "// see https://example.com/guide에서\nconst at = 'https://example.com/a?b=1';\nopen(`https://${host}/`);";
@@ -2313,7 +2495,7 @@ export const WAYS: Ways = {
       pc.writes("pay", "");
       await until(async () => await page.getByText("Written 59.").count() === 1);
     });
-    await page.getByRole("button", { name: /below|end/i }).tap();
+    await page.getByRole("button", { name: "New below" }).tap();
     await until(() => inView(page.getByText("Written 59.")));
   } },
 
@@ -4051,7 +4233,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await other.evaluate(`localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings")), suggestionChip: false }))`);
     await toChat.tap();
     await until(async () => await box(page).getAttribute("placeholder") === "run the load test");
-    equal(await suggested.count(), 0);
+    // what another window writes is here a moment later
+    await gone(suggested);
   } },
 
   "a phone keeps the colours it has where only something else was chosen for all devices": { async walk({ page, pc, open }) {

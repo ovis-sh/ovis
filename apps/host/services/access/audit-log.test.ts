@@ -264,7 +264,7 @@ describe("the new screens", () => {
       ["POST", `${pane}/later`, { request, off: true }],
       ["POST", `${pane}/files?name=my hunter2.json`, { path: "/hunter2", command: "hunter2", do: "hunter" }],
       // a file in pieces is one action
-      ["POST", `${pane}/pieces?name=my hunter2.json&of=hunter2-0&at=00&size=9`, "my "], ["POST", `${pane}/pieces?name=my hunter2.json&of=hunter2-0&at=3&size=9`, "hunter"],
+      ["POST", `${pane}/pieces?name=my hunter2.json&of=hunter2-0&size=9`], ["POST", `${pane}/pieces?name=my hunter2.json&of=hunter2-0&at=00&size=9`, "my "], ["POST", `${pane}/pieces?name=my hunter2.json&of=hunter2-0&at=3&size=9`, "hunter"],
       ["POST", "/v1/layout", { do: "split", pane: "w1:p2", to: "right" }],
       ["POST", "/v1/layout", { do: "close", pane: "w1:p2" }],
       ["POST", "/v1/layout", { do: "close_tab", tab: "w1:t1" }],
