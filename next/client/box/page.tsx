@@ -35,8 +35,6 @@ function useWhole(pc: PcView, pane: Pane, path: string, text: string): { html: s
 const TAB_MS = 150;
 /** Whose last key was so long ago is in the middle of a word. */
 const TYPING_MS = 1_000;
-/** So much later than the page this one may hear that the mouse went there. */
-const MOUSE_MS = 100;
 /** Where somebody types. */
 const TYPED = "textarea, input, [contenteditable]";
 /**
@@ -63,16 +61,13 @@ function useKeyboard(frame: RefObject<HTMLIFrameElement | null>, scripts: boolea
     window.addEventListener("blur", () => {
       const field = last, isIn = (): boolean => !signal.aborted && document.activeElement === frame.current;
       if (!isIn() || !(field instanceof HTMLElement) || !field.matches(TYPED) || performance.now() - tabbed < TAB_MS) return;
-      const { port1, port2 } = new MessageChannel(), byMouse = navigator.maxTouchPoints === 0 || performance.now() - typed < TYPING_MS;
-      const takes = (): void => {
-        if (!isIn()) return;
+      const { port1, port2 } = new MessageChannel(), elsewhere = !over && (navigator.maxTouchPoints === 0 || performance.now() - typed < TYPING_MS);
+      port1.onmessage = ({ data: pressed }) => {
+        port1.close();
+        if ((pressed !== false && !elsewhere) || !isIn()) return;
         back.current = field;
         say(t.tookKeyboard);
         took();
-      };
-      port1.onmessage = ({ data: pressed }) => {
-        port1.close();
-        if (pressed === false) takes(); else if (byMouse) setTimeout(() => { if (!over) takes(); }, MOUSE_MS);
       };
       frame.current!.contentWindow!.postMessage({ type: "ovis-pressed" }, "*", [port2]);
     }, { signal });
