@@ -10411,6 +10411,67 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pcs.get("")!.hung = true;
     await page.locator(".connection").getByText(/No answer/).waitFor({ timeout: 15_000 });
   } },
+
+  "the Changes button opens the diff while its file count part is still on its way": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    const bring = pc.hold(/\/use-changes-.*\.js$/), opened = open("/next/pane/pay");
+    const changes = page.locator(".pane header").getByRole("link", { name: "Changed files", exact: true });
+    const files = page.locator(".pane header").getByRole("link", { name: "Files", exact: true });
+    await see(changes);
+    await see(files);
+    await until(() => pc.parts.some((path) => /\/use-changes-/.test(path)));
+    const beforeFiles = (await files.boundingBox())!;
+    // pressing Changes before use-changes arrives still keeps the press and opens the diff box beside the pane
+    await changes.click();
+    bring();
+    await opened;
+    await see(page.locator("[data-box]"));
+    await see(page.locator(".pane header").getByRole("link", { name: "Changed files 3", exact: true }));
+    await see(page.getByRole("heading", { name: /Changed files 3/ }));
+    const afterFiles = (await files.boundingBox())!;
+    deepEqual([afterFiles.x, afterFiles.y], [beforeFiles.x, beforeFiles.y]);
+  } },
+
+  "a secondary agent mark keeps its room while marks are on their way": { async walk({ page, pc, open }) {
+    pc.change("export", { agent: { id: "agy", name: "Antigravity" } });
+    const bring = pc.hold(/\/marks-.*\.js$/), opened = open("/next/");
+    const row = page.locator(".agents li > div", { hasText: "내보내기 버튼" });
+    const mark = row.locator(".mark"), title = row.locator(".title");
+    await see(row);
+    await until(() => pc.parts.some((path) => /\/marks-/.test(path)));
+    equal(await mark.locator("svg").count(), 0);
+    const beforeMark = (await mark.boundingBox())!, beforeTitle = (await title.boundingBox())!;
+    deepEqual([Math.round(beforeMark.width), Math.round(beforeMark.height)], [16, 16]);
+    bring();
+    await opened;
+    await see(mark.locator("svg"));
+    const afterTitle = (await title.boundingBox())!;
+    deepEqual([Math.round(afterTitle.x), Math.round(afterTitle.y), Math.round(afterTitle.width)], [Math.round(beforeTitle.x), Math.round(beforeTitle.y), Math.round(beforeTitle.width)]);
+    await row.locator("a").tap();
+    await page.waitForURL("**/next/pane/export");
+  } },
+
+  "new work and file screens recover after their screen chunk fails once": { async walk({ page, open }) {
+    await page.context().addInitScript("delete Navigator.prototype.serviceWorker");
+    let blockNew = true;
+    await page.route(/\/assets\/new-.*\.js$/, (route) => blockNew ? route.abort("failed") : route.continue());
+    await open("/next/new");
+    const retry = page.getByRole("button", { name: "Try again" });
+    await see(retry);
+    await page.evaluate("window.__samePage = 1");
+    blockNew = false;
+    await retry.tap();
+    await see(page.getByRole("button", { name: "Start", exact: true }));
+    equal(await page.evaluate("window.__samePage"), 1);
+    let blockBox = true;
+    await page.route(/\/assets\/box-.*\.js$/, (route) => blockBox ? route.abort("failed") : route.continue());
+    await open("/next/pane/pay/changes");
+    await see(retry);
+    await page.evaluate("window.__samePage = 2");
+    blockBox = false;
+    await retry.tap();
+    await see(page.getByRole("heading", { name: /Changed files 3/ }));
+    equal(await page.evaluate("window.__samePage"), 2);
+  } },
 };
 
 /** The row of an agent below the workspaces. */
