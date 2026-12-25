@@ -163,7 +163,7 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, outb
     write(begun, open && wrote?.first?.trim() ? { first: wrote.first } : null);
     if (open) return setState({ pane: open.pane! });
     const going = wrote?.first?.trim() ? `going:${uuid()} ${begun}` : null;
-    if (going) write(going, { first: wrote!.first });
+    if (going) write(going, { first: wrote!.first! });
     const outcome = await ask(pc.address, change);
     // the words of a message are not lost where nobody can say what became of it
     if (!("pane" in outcome) && wrote) write(begun, { ...joined("failed" in outcome ? wrote : { first: wrote.first ?? "" }, written.get(begun)), began: !("failed" in outcome) && Boolean(wrote.first?.trim()) });

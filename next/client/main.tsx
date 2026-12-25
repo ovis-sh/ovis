@@ -342,6 +342,6 @@ void first.then(async () => {
 if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void first.then(() => import("./worker.ts")).then(({ worker }) => worker()).then(async ({ active }) => {
   await standing; await typed;
   // one frame lets the drawn screen begin its font files before fonts.ready settles
-  await Promise.race([new Promise((done) => { (document.hidden ? setTimeout : requestAnimationFrame)(() => { document.body.offsetWidth; void document.fonts.ready.then(done); }); }), wait(10_000)]);
+  await Promise.race([new Promise((done) => { (document.hidden ? setTimeout : requestAnimationFrame)(() => { void document.body.offsetWidth; void document.fonts.ready.then(done); }); }), wait(10_000)]);
   active?.postMessage({ keep: `${HOME}/` });
 }).catch((error: unknown) => { console.warn(error); });

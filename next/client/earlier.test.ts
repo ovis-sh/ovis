@@ -15,8 +15,8 @@ it("writes down no line that looks like a key, as its terminal is gone", async (
     expect(kept).toEqual({ "ovis:pane-lifetime:local": "second", "ovis:pane-lifetimes-retired:local": '["first"]', [Object.keys(kept).find((name) => name.startsWith("ovis:unsent:"))!]: expect.stringContaining('"npm test"') });
     expect(await inWords({ text: "look at", files: [new File(["one\ntwo"], "pasted-text-2.txt"), new File(["x"], "shot.png")] })).toBe("look at\n\none\ntwo\n\n[shot.png]");
     // a stale tab on a retired run leaves the newer one alone, whereas a runtime switch clears the retired list and recovers its draft
-    storage.setItem("ovis:next-runtime:local", "herdr-core");
-    storage.setItem("ovis:composer-draft:w1:p1", "written on core");
+    localStorage.setItem("ovis:next-runtime:local", "herdr-core");
+    localStorage.setItem("ovis:composer-draft:w1:p1", "written on core");
     expect(await settle("", "first", [], () => undefined, "herdr-core")).toEqual({ left: 0, were: 0, all: true });
     expect(kept["ovis:composer-draft:w1:p1"]).toBe("written on core");
     expect(await settle("", "first", [], () => undefined, "herdr")).toEqual({ left: 1, were: 0, all: true });
