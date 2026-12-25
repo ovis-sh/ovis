@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Changes, Pane } from "../../protocol/v1.ts";
 import type { PcView } from "../pc.ts";
-import { changesOf } from "./files.ts";
+import { changesOf } from "./first.ts";
 
 /** What changed in the pane's repository, looked at anew when a turn ends and now and then during one. Null until it is known. Panes in one folder have the same, so that what is known stays in sight on the way from one to the other. */
 export function useChanges(pc: PcView | undefined, pane: Pane | undefined, branch: boolean): Changes | { why: string } | null {

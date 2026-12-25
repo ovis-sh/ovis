@@ -9730,21 +9730,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     }
   } },
 
-  "the alerts of the device are turned on in the bar of a pane, and in its menu on a phone": { async walk({ page, pc, open }) {
+  "the alerts of the device are turned on in the bar of a pane, and in its menu on a phone": { async walk({ page, open }) {
     await page.addInitScript(() => {
       class Notification { static permission = "default"; static requestPermission = async (): Promise<string> => "denied"; }
       Object.assign(globalThis, { Notification, PushManager: class {} });
     });
     const said = page.locator(".pane header").getByText("This browser does not allow alerts from Ovis.");
-    // on a phone More waits until the alerts part arrives so Alerts does not pop into an open menu
-    const release = pc.hold(/\/alert-switch-/), opened = open();
+    await open();
     await page.getByRole("button", { name: "More", exact: true }).tap();
-    await until(() => page.evaluate<boolean>(`performance.getEntriesByType("resource").some(({ name, responseEnd }) => /\\/assets\\/sheet-(?!words)/.test(name) && responseEnd > 0)`));
-    await until(() => pc.parts.some((path) => /\/alert-switch-/.test(path)));
-    await Bun.sleep(200);
-    equal(await page.getByRole("dialog", { name: "More" }).count(), 0);
-    release();
-    await opened;
     await tap(page.getByRole("button", { name: "Alerts on this device On in the app" }));
     await see(said);
     // on an iPad held upright it would leave the tabs no room
@@ -9757,27 +9750,6 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.locator(".pane header").getByRole("button", { name: "Alerts on this device" }).click();
     await see(said);
     equal(await page.locator(".list").getByRole("button", { name: "Alerts" }).count(), 0);
-  } },
-
-  "a press on the bell before its part arrives still turns alerts on": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
-    await page.addInitScript(() => {
-      class Notification { static permission = "default"; static requestPermission = async (): Promise<string> => "denied"; }
-      Object.assign(globalThis, { Notification, PushManager: class {} });
-    });
-    const release = pc.hold(/\/alert-switch-/), opened = open();
-    const bell = page.locator(".pane header").getByRole("button", { name: "Alerts on this device" });
-    await see(bell);
-    equal(await bell.locator("svg").count(), 0);
-    const { x, y } = (await bell.boundingBox())!;
-    await bell.click();
-    await until(() => pc.parts.some((path) => /\/alert-switch-/.test(path)));
-    equal(await bell.getAttribute("aria-busy"), "true");
-    release();
-    await opened;
-    await see(page.locator(".pane header").getByText("This browser does not allow alerts from Ovis."));
-    await see(bell.locator("svg"));
-    const { x: left, y: top } = (await bell.boundingBox())!;
-    deepEqual([left, top], [x, y]);
   } },
 
   "that the sign-in to the account is over is told until somebody puts it away": { async walk({ page, open }) {
@@ -10039,7 +10011,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     deepEqual(await page.evaluate("kept"), [{ keep: "/next/" }]);
   } },
 
-  "the worker keeps the page even if its part fails once or the fonts sheet hangs": { async walk({ page, pc, open }) {
+  "the worker still keeps the page when the fonts sheet hangs": { async walk({ page, open }) {
     await page.addInitScript(() => {
       const kept: unknown[] = [];
       Object.assign(globalThis, { kept });
@@ -10057,33 +10029,19 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.clock.fastForward(10_500);
     await until(async () => (await page.evaluate<unknown[]>("kept")).length === 1);
     deepEqual(await page.evaluate("kept"), [{ keep: "/next/" }]);
-    await page.unroute(/\/next\/assets\/font-.*\.css$/);
-    // and if the worker chunk fails once, registration retries once it comes back
-    pc.lacks = /\/worker-/;
-    await open("/next/pane/pay");
-    await see(page.getByText("결제 중복 막기"));
-    await until(() => pc.parts.some((path) => path.includes("/worker-")));
-    pc.lacks = null;
-    await until(async () => { await page.clock.fastForward(10_500); return (await page.evaluate<unknown[]>("kept")).length === 1; });
-    deepEqual(await page.evaluate("kept"), [{ keep: "/next/" }]);
   } },
 
-  "where no push brings them, alerts still begin even while the bell's part does not load": { async walk({ page, pc, open }) {
+  "where the browser refuses the service worker, the page asks only once": { async walk({ page, pc, open }) {
     await page.addInitScript(() => {
-      let up: { tag: string; close(): void }[] = [{ tag: "alone |gone", close: () => { up = up.slice(1); } }];
-      Object.assign(globalThis, { Notification: class { static permission = "granted"; static requestPermission = () => Promise.resolve("granted"); }, PushManager: class {} });
-      const one = { scope: "", active: { postMessage() {} }, update: () => Promise.resolve(),
-        pushManager: { getSubscription: () => Promise.resolve(null), subscribe: () => Promise.reject(new DOMException("Registration failed", "AbortError")) },
-        getNotifications: () => Promise.resolve(up),
-        showNotification: () => Promise.resolve(),
-      };
-      for (const name of ["getRegistration", "register"]) Object.defineProperty(navigator.serviceWorker, name, { value: () => Promise.resolve(one) });
+      Object.assign(globalThis, { registered: 0 });
+      Object.defineProperty(navigator.serviceWorker, "register", { value: () => { (globalThis as { registered: number }).registered += 1; return Promise.reject(new DOMException("ServiceWorker refused", "SecurityError")); } });
     });
-    pc.lacks = /\/(?:alerts|alert-switch)-/;
+    await page.clock.install();
     await open("/next/pane/pay");
     await see(page.getByText("결제 중복 막기"));
-    await until(async () => await page.evaluate("localStorage.getItem('ovis:next-alerts')") === "push");
-    await until(async () => await page.evaluate<number>("navigator.serviceWorker.getRegistration('/').then((one) => one.getNotifications()).then((all) => all.length)") === 0);
+    for (let i = 0; i < 7; i++) { await page.clock.fastForward(5_000); await Bun.sleep(50); }
+    equal(await page.evaluate<number>("registered"), 1);
+    equal(pc.parts.filter((part) => part === "page").length, 1);
   } },
 
   "terminals that stopped all at once are told of for a day, and that they would with the last login, each until it is put away": { async walk({ page, pc, pcs, open }) {

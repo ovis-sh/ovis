@@ -1,7 +1,7 @@
 import "./old.ts";
 import { type ComponentType, type ReactNode, StrictMode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
-import { alertsNow, alertTrouble, stayOn, TURNED, useWorker } from "./alerts.ts";
+import { alertsNow, alertTrouble, stayOn, TURNED } from "./alerts.ts";
 import { Beside } from "./beside.tsx";
 import { askAhead } from "./chat/ahead.ts";
 import { Drafts } from "./drafts.ts";
@@ -14,7 +14,6 @@ import { type Later, later } from "./later.ts";
 import { letters } from "./letters.ts";
 import type { News } from "./news.ts";
 import { Outbox } from "./outbox.ts";
-import { newerPage } from "./page.ts";
 import { Logo, UNDER, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
 import { besideOf, canBegin, inNeed, isAway, isOn, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, seenWith, shownOf, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
@@ -30,6 +29,7 @@ import { followTheme, settings } from "./settings.ts";
 import { soon } from "./soon.ts";
 import { FIRST_HERE, HOME, isOwn, pcIn, screenAt, SERVED, shows, unlock } from "./way.ts";
 import { language, learn, t } from "./words.ts";
+import { worker } from "./worker.ts";
 import { say } from "./writing.ts";
 import { None } from "./why.tsx";
 import { view } from "./workspaces.ts";
@@ -350,15 +350,9 @@ void first.then(async () => {
   for (const part of [useNote, useListMenu, useUsage, usePaneMenu, useArrange, useBroken, useBoxes, useNotice]) await part.get().catch(part.want);
 });
 // it keeps this page for a time without a connection, but none that broke; after the fonts, lest they share a slow line
-const keep = (): void => {
-  void useWorker.get().then(({ worker }) => worker()).then(async ({ active }) => {
-    await standing; await first;
-    // one frame lets the drawn screen begin its font files before fonts.ready settles; a hanging sheet does not hold caching for ever
-    await Promise.race([typed.then(() => new Promise((done) => { (document.hidden ? setTimeout : requestAnimationFrame)(() => { void document.body.offsetWidth; void document.fonts.ready.then(done); }); })), wait(10_000)]);
-    active?.postMessage({ keep: `${HOME}/` });
-  }).catch(async (error: unknown) => {
-    console.warn(error);
-    if (await newerPage() === undefined) setTimeout(keep, 10_000);
-  });
-};
-if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) keep();
+if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(async ({ active }) => {
+  await standing; await first;
+  // one frame lets the drawn screen begin its font files before fonts.ready settles; a hanging sheet does not hold caching for ever
+  await Promise.race([typed.then(() => new Promise((done) => { (document.hidden ? setTimeout : requestAnimationFrame)(() => { void document.body.offsetWidth; void document.fonts.ready.then(done); }); })), wait(10_000)]);
+  active?.postMessage({ keep: `${HOME}/` });
+}).catch((error: unknown) => { console.warn(error); });

@@ -1,11 +1,14 @@
 import { CircleHelp, Ellipsis, ExternalLink, FolderOpen, GitBranch, GitCompare, Globe, Link, type LucideIcon, Menu, MessageCircle, Monitor, Plus, Search, SquareTerminal, Undo2, X } from "lucide-react";
-import { type ComponentType, type MouseEvent, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type ComponentType, type MouseEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { SCREENS } from "../../protocol/first.ts";
 import { panesIn } from "../../protocol/shape.ts";
 import type { Pane } from "../../protocol/v1.ts";
+import { AlertButton, useAlerts } from "../alert-switch.tsx";
 import { fixed, linkToFile } from "../box/first.ts";
 import { change, NO_PAGE, type Place, placeOf, useOpen, withOpen } from "../box/open.ts";
+import { useChanges } from "../box/use-changes.ts";
 import { Awaited } from "../awaited.tsx";
+import { copyTold } from "../copy.ts";
 import { useLeft } from "../drafts.ts";
 import { go } from "../go.ts";
 import { Held } from "../held.tsx";
@@ -13,9 +16,10 @@ import { inFront, isHere, onUse } from "../here.ts";
 import { press, useKey, written } from "../keys.ts";
 import { type Later, later } from "../later.ts";
 import type { ScreenProps } from "../main.tsx";
-import { type Choice, More, useEarly } from "../more.tsx";
+import { type Choice, More } from "../more.tsx";
 import { stands } from "../moves.ts";
 import icon from "../icon.png?no-inline";
+import { useAwake } from "../awake.ts";
 import { Mark, SMALL, TOOL, useNarrow, useRoomy } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { faceOf, isAway, isOn, lastLooked, linkTo, linkToNew, needs, ownOf, paneOf, tabsOf, waitingAfter, workspacesOf } from "../pcs.ts";
@@ -25,7 +29,7 @@ import { remember } from "../remember.ts";
 import { Restarted } from "../restarted.tsx";
 import { settings } from "../settings.ts";
 import { shows, use, used, viewed } from "../used.ts";
-import { FIRST_HERE, HOME, isOwn, screenAt, SERVED, today } from "../way.ts";
+import { FIRST_HERE, HOME, isOwn, screenAt, today } from "../way.ts";
 import { None, useAway } from "../why.tsx";
 import { t } from "../words.ts";
 import { onOf } from "../workspaces.ts";
@@ -39,9 +43,6 @@ const useClose = later(() => import("./close.tsx"));
 export const useBoxes = later(() => import("../box/boxes.tsx"));
 const useLoad = later(() => import("../load.tsx"));
 const useSteps = later(() => import("../steps.ts"));
-const useBoxChanges = later(() => import("../box/use-changes.ts"));
-const useAlertSwitch = later(() => import("../alert-switch.tsx"));
-const CAN_ALERTS = SERVED && !("Capacitor" in window), never = () => () => {}, none = () => null;
 
 /** It has no room for a head over one pane, also where it is held on its side and is as wide as a tablet. */
 const PHONE = Math.min(screen.width, screen.height) < 500 && matchMedia("(pointer: coarse)").matches;
@@ -76,15 +77,10 @@ export function PaneScreen(props: ScreenProps) {
   const address = at["pc"]!;
   const pc = pcs.find((pc) => pc.address === address), pane = pc && paneOf(pc, at["pane"]!);
   const { face: shown } = named(at["face"]);
-  const narrow = useNarrow(), roomy = useRoomy(), load = useLoad(!narrow && settings.pcLoad), why = useAway(), alertSwitch = useAlertSwitch(CAN_ALERTS), alertFailed = useAlertSwitch.useFailed(), alerts = useSyncExternalStore(alertSwitch?.listen ?? never, alertSwitch?.snapshot ?? none), bell = useEarly({ label: t.alerts, trigger: null, choices: [] }), seen = useSyncExternalStore(read.subscribe, read.panes);
+  const narrow = useNarrow(), roomy = useRoomy(), load = useLoad(!narrow && settings.pcLoad), why = useAway(), alerts = useAlerts(), seen = useSyncExternalStore(read.subscribe, read.panes);
   const gone = useSyncExternalStore(drafts.subscribe, () => drafts.left(address)), left = useLeft(gone);
-  const [offered, offer] = useState<readonly Choice[]>([]), lit = settings.staysLit && pane !== undefined && !covered;
-  useEffect(() => {
-    if (!lit) return;
-    let gone = false, stop = (): void => {};
-    void import("../awake.ts").then(({ stayAwake }) => { if (!gone) stop = stayAwake(); }).catch(() => {});
-    return () => { gone = true; stop(); };
-  }, [lit]);
+  const [offered, offer] = useState<readonly Choice[]>([]);
+  useAwake(settings.staysLit && pane !== undefined && !covered);
 
   // read is what somebody comes to, or touches the page at: one that merely stands open says nothing of a person, and the alert is still to come
   const came = useRef<{ place: string; at: number }>(undefined), done = pane?.status === "done";
@@ -135,7 +131,7 @@ export function PaneScreen(props: ScreenProps) {
   // it asks about the workspace that is shown, and of nobody who may only watch
   if (closing !== null && (closing !== home || pc?.watch)) setClosing(null);
 
-  const boxChanges = useBoxChanges(!narrow && !pc?.watch && pane !== undefined);
+  const changes = useChanges(pc, narrow || pc?.watch ? undefined : pane, false), changed = changes && "files" in changes ? changes.files.length : 0;
   const other = FACES.find(({ face }) => face !== shown)!;
   const boxed = !narrow && open.length > 0 && loaded;
   const layout = useLayout(pc, workspace, pane, drafts);
@@ -167,17 +163,15 @@ export function PaneScreen(props: ScreenProps) {
   };
   // a device that may only watch is given no files
   const boxes = pc && pane && !pc.watch ? [{ icon: GitCompare, label: t.changes, href: linkTo(pc, pane.id, "changes") }, { icon: FolderOpen, label: t.files, href: linkToFile(pc, pane.id, pane.folder || "."), uses: isOwn(address) && use(narrow ? "files_by_menu" : "files_by_button") }] : [];
-  const plainChanges = boxes[0] && <a key={boxes[0].label} data-toggle className={TOOL} href={boxes[0].href} aria-label={t.changes} title={t.changes}><GitCompare size={16} /></a>;
-  const beside = pc && pane && !pc.watch ? [
-    boxChanges ? <ChangedLink key={boxes[0]!.label} use={boxChanges.useChanges} pc={pc} pane={pane} href={boxes[0]!.href} plain={plainChanges} /> : plainChanges,
-    <a key={boxes[1]!.label} {...boxes[1]!.uses} className={TOOL} href={boxes[1]!.href} aria-label={boxes[1]!.label} title={boxes[1]!.label}><FolderOpen size={16} /></a>,
-  ] : [];
+  const beside = boxes.map(({ icon: Icon, label, href, uses }, i) => i === 0 && changed > 0
+    ? <a key={label} data-toggle className="flex h-7 flex-none items-center gap-1.5 rounded-md border border-hair-strong px-2.5 text-xs font-semibold tracking-tight text-strong hover:bg-hover" href={href} aria-label={t.changedFiles(changed)} title={t.changedFiles(changed)}><Icon size={14} /><span className="@min-[48rem]:hidden">{changed}</span><span className="hidden @min-[48rem]:inline">{t.changedFiles(changed)}</span></a>
+    : <a key={label} data-toggle={i === 0 || undefined} {...uses} className={TOOL} href={href} aria-label={label} title={label}><Icon size={16} /></a>);
   const more = pc && pane && <More label={t.more} head={pane.folder} trigger={<><Ellipsis size={18} />{count > 0 && <b className="absolute top-0.5 right-0.5 min-w-4 rounded-full bg-blocked px-1 text-center text-xs/4 font-semibold text-bg">{count}</b>}</>}
-    choices={!roomy && CAN_ALERTS && !alerts && !alertFailed ? [] : [
+    choices={[
       ...elsewhere[0] ? [{ icon: CircleHelp, label: t.nextWaiting, hint: String(elsewhere.length), keys: written("waiting"), href: elsewhere[0] }] : [],
       ...offered,
       ...narrow ? boxes : [],
-      ...!roomy && alerts?.can ? [{ icon: alerts.icon, label: t.alerts, hint: t.alertsNow(alerts.is), act: alerts.turn }] : [],
+      ...!roomy && alerts.can ? [{ icon: alerts.icon, label: t.alerts, hint: t.alertsNow(alerts.is), act: alerts.turn }] : [],
       // on a phone both have their buttons in sight, and no keys
       ...narrow ? [] : [
         { icon: other.icon, label: shown ? t.toFace.chat : t.toFace.terminal, keys: written("face"), act: () => { if (toOther) go(toOther, true); }, uses: isOwn(address) && use(...viewed(kind(other.face), "header", pane.agent)) },
@@ -185,7 +179,7 @@ export function PaneScreen(props: ScreenProps) {
       ],
       { icon: Globe, label: t.webPage, href: linkTo(pc, pane.id, `web/${NO_PAGE}`) },
       ...workspace && !pc.watch ? [{ icon: Plus, label: t.newHere, href: linkToNew(pc, workspace.id) }] : [],
-      { icon: Link, label: t.copyLink, act: () => void import("../copy.ts").then(({ copyTold }) => copyTold(location.href, "link")).catch(() => {}) },
+      { icon: Link, label: t.copyLink, act: () => void copyTold(location.href, "link") },
       // from then on this device stays with those
       FIRST_HERE ? { icon: Undo2, label: t.toEarlier, href: today(address, pane.own ?? pane.id, shown || "chat"), act: () => remember(SCREENS, "today") } : { icon: ExternalLink, label: t.openInOld, href: today(address, pane.own ?? pane.id, shown || "chat") },
       ...narrow && pulls ? pullChoices(pulls) : [],
@@ -194,7 +188,7 @@ export function PaneScreen(props: ScreenProps) {
   return (
     <main data-away={isOwn(address) ? undefined : ""} className="pane flex h-full min-w-0 flex-col bg-panel max-wide:has-[.composer.over]:not-has-[.opened]:[--over:2rem]" onClick={openBeside}>
       <header ref={stands} className="relative flex-none border-hair bg-chrome pt-safe max-wide:border-b">
-        <p role="status" className="pointer-events-none absolute top-full right-2 z-20 mt-1.5 max-w-85 rounded-md border border-hair-strong bg-pop px-3 py-2 text-xs text-text shadow-menu empty:hidden">{alerts?.said}</p>
+        <p role="status" className="pointer-events-none absolute top-full right-2 z-20 mt-1.5 max-w-85 rounded-md border border-hair-strong bg-pop px-3 py-2 text-xs text-text shadow-menu empty:hidden">{alerts.said}</p>
         <div className="@container flex h-12.75 items-center gap-2 pr-[calc(.75rem+env(safe-area-inset-right,0px))] pl-[calc(.75rem+var(--beside,env(safe-area-inset-left,0px)))] wide:h-10.25">
           {narrow && !covered && <a className={`back ${TOOL}`} href={`${HOME}/`} aria-label={elsewhere.length ? t.backWaiting(elsewhere.length) : t.back}><Menu size={18} /></a>}
           {narrow && covered && <><span className="grid size-11 flex-none place-items-center"><img className="rounded-sm" width={22} height={22} src={icon} alt="Ovis" /></span>{pc && <span className="min-w-0 flex-1 truncate font-semibold tracking-tight text-strong">{pc.name}{workspace && <small className="ml-2 text-xs font-normal text-dim">{workspace.name}</small>}</span>}</>}
@@ -208,7 +202,7 @@ export function PaneScreen(props: ScreenProps) {
             ? FACES.map(({ face, icon: Icon, label }) => face !== shown && <a key={face} className={TOOL} href={linkTo(pc, pane.id, face)} data-replace {...shows("view_switch_header")} {...views(face)} aria-label={label} title={label}><Icon size={18} /></a>)
             // the first one grows when the number of files is known: away from the others, which somebody may be about to press
             : <>{beside[0]}{switchOf(pane)}{turnOf(pane, `${TOOL} @min-[38rem]:hidden`, 16)}{beside[1]}</>)}
-          {roomy && CAN_ALERTS && (alerts && alertSwitch && !bell.held ? <alertSwitch.AlertButton {...alerts} tapped={bell.tapped} /> : bell.early)}
+          {roomy && <AlertButton {...alerts} />}
           {more}
         </div>
       </header>
@@ -238,14 +232,6 @@ export function PaneScreen(props: ScreenProps) {
       </footer>}
     </main>
   );
-}
-
-/** The changed-files button in the wide header, once `useChanges` has loaded. */
-function ChangedLink({ use, pc, pane, href, plain }: { use: typeof import("../box/use-changes.ts").useChanges; pc: PcView; pane: Pane; href: string; plain: ReactNode }) {
-  const changes = use(pc, pane, false), count = changes && "files" in changes ? changes.files.length : 0;
-  return count > 0
-    ? <a data-toggle className="flex h-7 flex-none items-center gap-1.5 rounded-md border border-hair-strong px-2.5 text-xs font-semibold tracking-tight text-strong hover:bg-hover" href={href} aria-label={t.changedFiles(count)} title={t.changedFiles(count)}><GitCompare size={14} /><span className="@min-[48rem]:hidden">{count}</span><span className="hidden @min-[48rem]:inline">{t.changedFiles(count)}</span></a>
-    : plain;
 }
 
 /** The face shown of a pane, and behind it those that stay. */
