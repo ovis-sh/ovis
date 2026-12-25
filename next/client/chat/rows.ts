@@ -114,7 +114,8 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
  */
 export const steady = (rows: readonly Row[], names: Map<string, string>): Row[] => rows.map((row) => {
   if (row.kind !== "work") return row;
-  const had = row.entries.find(({ id }) => names.has(id)), name = had && names.get(had.id), id = row.entries.find((step) => step.id === name)?.id ?? row.id;
+  // prefer the latest known step so returning to a cut tail keeps the id shown before the full page arrives
+  const had = row.entries.findLast(({ id }) => names.has(id)), name = had && names.get(had.id), id = row.entries.find((step) => step.id === name)?.id ?? row.id;
   names.set(row.id, id);
   return { ...row, id };
 });

@@ -7898,6 +7898,32 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByText("Done from the first."));
     equal(await page.getByRole("log").getByText("Try from the first", { exact: true }).count(), 1);
   } },
+  "a stretch of work opened after returning to the end of a chat stays open once the PC answers": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    pc.page = 80;
+    pc.chats.set("pay", talk(
+      { type: "user", text: "Check every file" },
+      ...Array.from({ length: 55 }, (_, i) => ({ type: "tool" as const, name: "Read", summary: `src/f${i}.ts`, ok: true, detail: false })),
+    ));
+    await open();
+    await see(page.getByText("Check every file"));
+    await page.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: '/next/pane/count' } }))");
+    await see(page.getByRole("heading", { name: "재고 세기" }));
+    pc.off = true;
+    await page.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: '/next/pane/pay' } }))");
+    const fold = page.getByRole("log").locator("button[aria-expanded]");
+    await see(fold);
+    await see(page.getByRole("button", { name: "Try again" }));
+    equal(await page.getByText("Check every file").count(), 0);
+    await fold.tap();
+    await see(page.getByText("src/f50.ts"));
+    pc.off = false;
+    await page.getByRole("button", { name: "Try again" }).tap();
+    await see(page.getByText("Check every file"));
+    equal(await fold.getAttribute("aria-expanded"), "true");
+    await see(page.getByText("src/f50.ts"));
+  } },
   "an agent starts with its first message, the model and the effort that somebody chose, and an old PC is not asked for them": { async walk({ page, pc, open }) {
     const [claude, ...others] = pc.agents, start = page.getByRole("button", { name: "Start", exact: true }), startOf = () => (pc.layouts.at(-1) as { start?: Start } | undefined)?.start;
     pc.agents = [{ ...claude!, efforts: ["low", "high", "max"], models: true, first: true }, ...others];
