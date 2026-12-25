@@ -2375,7 +2375,7 @@ export const WAYS: Ways = {
     const copied = await step("Run the tests").evaluate((row) => { const all = [...row.querySelectorAll("pre")].slice(-2), chosen = getSelection()!; chosen.setBaseAndExtent(all[0]!, 0, all[1]!, all[1]!.childNodes.length); const text = chosen.toString(); chosen.removeAllRanges(); return text; });
     deepEqual(copied.split("\n").map((line) => line.trim()).filter(Boolean).slice(5, 8), ["test 6;", "…", "test 118;"]);
     const heights = await step("Run the tests").locator("pre > span").filter({ hasText: "…" }).evaluate((sign) => { const { classList } = document.documentElement, height = (): number => sign.getBoundingClientRect().height, before = height(); classList.add("copying"); const copying = height(); classList.remove("copying"); return [before, copying]; });
-    ok(heights[0]! <= 1 && heights[1]! > 10, `${heights}`);
+    ok(heights[0]! <= 1 && heights[1]! > 10, heights.join(" and "));
     await step("Run the tests").getByRole("button", { name: "Show all 131 lines" }).tap();
     deepEqual(await shown("Run the tests", "test 6;\ntest 7;", "test 117;\ntest 118;", "…"), [true, true, false]);
     await step("Run the tests").getByRole("button", { name: "Show less" }).tap();
