@@ -3634,6 +3634,29 @@ export const WAYS: Ways = {
     await until(() => pages >= by + 10);
   } },
 
+  "whoever goes up to where a chat begins is shown what is before that, however much an agent did in between": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.page = 100;
+    let pages = 0;
+    const fetch = pc.fetch.bind(pc), all = Array.from({ length: 2_400 }, (_, i) => ({ type: "tool" as const, name: "Bash", summary: `bun test ${i}` })), more = page.getByRole("button", { name: "Show earlier messages" });
+    pc.fetch = async (request, path, query, behind) => { if (path.endsWith("/chat") && query.has("before")) pages += 1; return fetch(request, path, query, behind); };
+    pc.another("pay", talk({ type: "user", text: "What is it for?" }, { type: "text", text: "It sells cups." }, { type: "user", text: "Look at all of it" }, ...all, { type: "text", text: "It is done." }, { type: "user", text: "And now?" }, { type: "text", text: `Nothing. ${"More words of it. ".repeat(200)}` }));
+    await open();
+    await see(page.getByText("Nothing. More words of it."));
+    await page.locator(".scroller").evaluate((box) => { box.scrollTop = -box.scrollHeight; });
+    await see(page.getByText("It sells cups."));
+    // where there is nothing to scroll nobody went anywhere: only so much, until somebody presses
+    pages = 0;
+    pc.another("pay", talk({ type: "user", text: "Look at all of it again" }, ...all, { type: "text", text: "It is done again." }));
+    await see(page.getByText("It is done again."));
+    await until(() => pages >= 15);
+    await Bun.sleep(1000);
+    deepEqual([pages, await more.isEnabled()], [15, true]);
+    await more.tap();
+    await see(page.getByText("Look at all of it again"));
+  } },
+
   "a turn of very many steps stands below what was asked, and tells how long all of it took": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });

@@ -187,7 +187,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
 
   const read = useCallback((what: "older" | "between", how: Promise<void>): void => { setReading(what); void how.finally(() => setReading(null)); }, []);
   const readOlder = useCallback((): void => read("older", reader.older()), [reader, read]);
-  // each turn is a line, so all of a long chat has room near the screen: by itself it reads only so many entries on from where somebody last went, or pressed for more. Where there is not enough here to scroll it goes on
+  // each turn is a line, so all of a long chat has room near the screen: by itself it reads only so many entries on from where somebody last went, or pressed for more
   const many = useRef(0), went = useRef({ key, at: 0 }), next = useRef<(() => void) | null>(null);
   many.current = entries.length + (view?.apart?.entries.length ?? 0);
   if (went.current.key !== key) went.current = { key, at: 0 };
@@ -211,8 +211,10 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
     next.current = null;
     const watch = new IntersectionObserver((seen) => {
       const near = seen.find(({ isIntersecting }) => isIntersecting), read = near?.target === gap.current ? readBetween : readOlder;
-      const { scrollHeight, clientHeight } = scroller.current!;
-      if (near) if (many.current - went.current.at < (scrollHeight > clientHeight ? MANY : FAR)) read(); else next.current = read;
+      if (!near) return;
+      // more where there is not enough to scroll; and to whoever went up to where it begins, what is before that comes however much lies between
+      const { top, bottom } = scroller.current!.getBoundingClientRect(), isIn = near.boundingClientRect.bottom > top && near.boundingClientRect.top < bottom;
+      if (many.current - went.current.at < (!isIn ? MANY : atEnd ? FAR : Infinity)) read(); else next.current = read;
     }, { root: scroller.current, rootMargin: `${atEnd ? EARLY : SOONER}px 0px` });
     for (const mark of [more.current, gap.current]) if (mark) watch.observe(mark);
     return () => watch.disconnect();
