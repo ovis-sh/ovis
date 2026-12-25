@@ -1,4 +1,4 @@
-import { keep, kept, keptUnder, onKept, STORE_MS } from "./kept.ts";
+import { inTime, kept, keptUnder, onKept, STORE_MS, write } from "./kept.ts";
 import { later } from "./later.ts";
 import type { PcView } from "./pc.ts";
 import { paneOf } from "./pcs.ts";
@@ -226,8 +226,10 @@ export class Drafts {
     this.#save(id);
   }
   #save(id: string): void {
-    const own = this.#own.get(id);
-    this.#saved = keep(`draft:${id}`, !own?.secret ? own : own.files.length > 0 ? { files: own.files, to: own.to } : undefined);
+    const own = this.#own.get(id), written = write(`draft:${id}`, !own?.secret ? own : own.files.length > 0 ? { files: own.files, to: own.to } : undefined);
+    this.#saved = written;
+    // nobody waits for others while this one is late
+    void inTime(written);
   }
   #next(id: string): number {
     const turn = (this.#turn.get(id) ?? 0) + 1;

@@ -5005,23 +5005,28 @@ export const WAYS: Ways = {
     await page.context().route(/\/\?machine=/, (route) => route.fulfill({ contentType: "text/html", body: "The earlier screens" }));
     await open("/next/pane/export");
     await written(page);
-    const other = await page.context().newPage();
+    const second = await page.context().newPage(), other = await page.context().newPage();
+    await second.goto(new URL("/next/pane/retry", page.url()).href);
+    await see(box(second));
     await other.goto(new URL("/v1/load", page.url()).href);
     pc.off = true;
     pc.cut();
     await write(page, "sent while it was away");
     await see(page.getByText("No connection. Goes out as soon as there is one."));
     await blocks(other);
+    await write(page, "sent once it was silent");
+    await write(second, "from the other window");
+    await see(second.getByText("from the other window"));
     pc.old = true;
-    await see(page.getByText("The earlier screens"));
-    // only the store knows whether it is still to go: it stays there, and goes once with these screens
-    equal(await page.evaluate("localStorage['ovis:composer-draft:export'] ?? null"), null);
+    for (const tab of [page, second]) await see(tab.getByText("The earlier screens"));
+    // only the store knows whether the first is still to go: it stays there, and goes once with these screens. The others only their pages had
+    deepEqual(await page.evaluate("[localStorage['ovis:composer-draft:export'], localStorage['ovis:composer-draft:retry']]"), ["sent once it was silent", "from the other window"]);
     await letsGo(other);
     pc.off = pc.old = false;
     await open("/next/pane/export");
     await until(() => pc.typed.length > 0);
     await Bun.sleep(500);
-    deepEqual([pc.typed, await box(page).inputValue()], [["export gets sent while it was away"], ""]);
+    deepEqual([pc.typed, await box(page).inputValue()], [["export gets sent while it was away"], "sent once it was silent"]);
   } },
 
   "a link of the old client to a PC with an Ovis from before these screens opens it there": { async walk({ page, pcs, open }) {

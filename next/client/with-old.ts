@@ -66,16 +66,25 @@ export async function leave(outbox: Outbox, drafts: Drafts): Promise<void> {
   // what the screens have still to write down as they go
   await new Promise((resolve) => { setTimeout(resolve, 100); });
   const hand = async (): Promise<void> => {
-    for (const { request, address, pane, what } of outbox.items().filter(isOpen)) {
-      // that box cannot have files: they wait in the one of these screens, and their names say so there. A long paste is text again, where that box takes it
-      const box = `${address}|${pane}`, files = what.kind === "message" ? what.files.map(({ file }) => file) : [], words = await inWords({ text: what.text ?? "", files }), fits = drafts.of(box).text.length + words.length < MOST;
-      const text = fits ? words : [what.text, ...files.map(({ name }) => `[${name}]`)].filter(Boolean).join("\n\n");
-      if (await outbox.take(request) && text) drafts.add(box, { text, files: fits ? files.filter(({ name }) => !PASTED.test(name)) : files });
-    }
-    await drafts.saved();
+    let over = false;
+    const give = async (loose: boolean): Promise<void> => {
+      for (const { request, address, pane, what } of outbox.items().filter((sent) => isOpen(sent) && outbox.isLoose(sent.request) === loose)) {
+        // that box cannot have files: they wait in the one of these screens, and their names say so there. A long paste is text again, where that box takes it
+        const box = `${address}|${pane}`, files = what.kind === "message" ? what.files.map(({ file }) => file) : [], words = await inWords({ text: what.text ?? "", files }), fits = drafts.of(box).text.length + words.length < MOST;
+        const text = fits ? words : [what.text, ...files.map(({ name }) => `[${name}]`)].filter(Boolean).join("\n\n");
+        if (await outbox.take(request, () => !over) && text) drafts.add(box, { text, files: fits ? files.filter(({ name }) => !PASTED.test(name)) : files });
+      }
+    };
+    // what only this page has would go with it
+    await give(true);
+    // what a silent store does not give back stays kept there, and goes once these screens are back
+    await soon(give(false), STORE_MS, "store");
+    over = true;
+    // the files, which are nowhere else now
+    await soon(drafts.saved(), 2 * STORE_MS, "store");
   };
-  // one window does it for all: two would write over each other in the box of one pane. What a silent store does not give back stays kept there, and goes once these screens are back
-  await soon<void>("locks" in navigator ? navigator.locks.request("ovis-leave", hand) : hand(), 2 * STORE_MS, "store");
+  // one window does it for all: two would write over each other in the box of one pane
+  await ("locks" in navigator ? navigator.locks.request("ovis-leave", hand) : hand());
   toEarlier();
 }
 
