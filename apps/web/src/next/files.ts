@@ -10,8 +10,11 @@ const HELD_MS = 60_000;
 /** A file that was fetched, but could only be handed on with another press: iOS opens its sheet for a press alone. A later one is for the file as it is by then. */
 let held: { readonly url: string; readonly file: File; readonly until: number } | undefined;
 
+/** Where a file is fetched; the id tells its PC from the others. */
+type From = Pick<PhonePc, "fetch" | "address"> & { readonly candidate: Pick<PhonePc["candidate"], "server_id"> };
+
 /** Puts the file at `target` of `pc` where today's Ovis puts one on this device: among the downloads, or in the hands of the phone's sheet. */
-export async function download(pc: PhonePc, target: string): Promise<Saved> {
+export async function download(pc: From, target: string): Promise<Saved> {
   const route = fileSaveRoute(), name = new URL(target, location.href).searchParams.get("path")?.split(/[\\/]/).at(-1) || "file";
   if (route === "update") return "update";
   if (route === "link") {
