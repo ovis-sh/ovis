@@ -5281,7 +5281,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByRole("button", { name: "shop", exact: true }));
     equal(await page.getByText("There is no such file.").count(), 0);
     await folder.fill("/home/me/xyz");
-    await see(page.getByText("No folders here."));
+    await see(page.getByText("No folder here has “xyz” in its name."));
     // the way back to all of them
     await page.getByRole("button", { name: "Folder above" }).tap();
     equal(await folder.inputValue(), "/home/me");
@@ -5301,15 +5301,43 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next/new");
     await see(name);
     equal(await name.inputValue(), "");
+    // what was refused is there to be mended, and what may have begun is not begun twice by who comes back
+    await name.fill("returns");
+    pc.refuses = "No";
+    await page.getByRole("button", { name: "Start", exact: true }).tap();
+    await see(page.getByText("No", { exact: true }));
+    await open("/next/new");
+    await until(async () => await name.inputValue() === "returns");
+    pc.refuses = null;
+    pc.loseNext = 1;
+    await page.getByRole("button", { name: "Start", exact: true }).tap();
+    await see(page.getByRole("button", { name: "Start all the same" }));
+    await open("/next/new");
+    await see(name);
+    equal(await name.inputValue(), "");
   } },
 
-  "a link to a terminal that was closed says that it shows another one, and what a finger holds is paler": { async walk({ page, open }) {
+  "a link to a terminal that was closed says that it shows another one, and what a finger holds is paler": { async walk({ page, pc, open }) {
     await open("/next/pane/w9:p9?ws=checkout-checkout-api");
     const said = page.getByRole("button", { name: /^The terminal of this link is closed\./ });
     await see(said);
     ok(new URL(page.url()).pathname !== "/next/pane/w9:p9");
+    // it goes with the screen it is about
+    await page.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: '/next/pane/count' } }))");
+    await gone(said);
+    // an alert of one that has ended leads there too, in a window that is open
+    await page.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: '/next/pane/w9:p9?ws=checkout-checkout-api' } }))");
+    await see(said);
     await said.tap();
     await gone(said);
+    // one that went to another workspace is found by the id it had and by the one it has now
+    const count = pc.entities.get("pane:count") as Pane;
+    pc.put({ ...count, own: "w7:p2" });
+    for (const link of ["count", "w7:p2"]) {
+      await open(`/next/pane/${link}?ws=gone-gone`);
+      await until(() => page.url().endsWith("/next/pane/count"));
+      equal(await said.count(), 0);
+    }
     // one that is there is just shown
     await open("/next/pane/pay?ws=checkout-checkout-api");
     await see(page.getByRole("button", { name: "More" }));

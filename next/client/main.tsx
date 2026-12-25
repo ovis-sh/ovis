@@ -218,8 +218,15 @@ async function start(): Promise<void> {
   followKeyboard();
   // an iPad, which may have an app in a window
   if ("ongesturestart" in window && navigator.maxTouchPoints > 1) import("./window-buttons.ts").catch(() => {});
+  /** To the pane that an alert or a link names, which may be another one by now: once the PCs are known. */
+  let named: [string, string] | undefined, lead = (...to: [string, string]): void => { named = to; };
   // somebody tapped an alert, which may be while this still starts
-  navigator.serviceWorker?.addEventListener("message", ({ data }: MessageEvent<{ open?: string }>) => { if (data.open?.startsWith(`${HOME}/`)) { arrive(); go(data.open); } });
+  navigator.serviceWorker?.addEventListener("message", ({ data }: MessageEvent<{ open?: string }>) => { if (data.open?.startsWith(`${HOME}/`)) {
+    const { pathname, searchParams } = new URL(data.open, location.href), ws = searchParams.get("ws");
+    arrive();
+    go(pathname);
+    if (ws !== null) lead(pathname, ws);
+  } });
   // and a phone app that shows this page says it so, as it does to today's. Whoever hands in the way hears it themselves
   if (SERVED) window.addEventListener("ovis-select-pane", (event) => {
     const { pane_id: pane, machine_id: pc } = (event as MessageEvent<{ pane_id: string; machine_id?: string }>).data;
@@ -268,8 +275,9 @@ async function start(): Promise<void> {
   tellHere();
   const warn = (error: unknown): void => { console.warn(error); };
 
-  const named = new URLSearchParams(location.search).get("ws");
-  if (named !== null) void withOld().then(({ follow }) => { follow(all, begun, named); }).catch(warn);
+  const ws = new URLSearchParams(location.search).get("ws");
+  lead = (opened, ws) => { void withOld().then(({ follow }) => { follow(all, opened, ws); }).catch(warn); };
+  if (named) lead(...named); else if (ws !== null) lead(begun, ws);
   const news = new News(all, outbox, (item, where) => { useSpoken.get().then(({ tell }) => tell(item, where), () => {}); });
   const look = (): void => { if (alertsNow() === "page") import("./alone.ts").then(({ begin }) => { begin(news, all); }).catch(warn); };
   for (const type of ["storage", TURNED]) window.addEventListener(type, look);

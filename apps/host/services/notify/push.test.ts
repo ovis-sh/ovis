@@ -385,7 +385,7 @@ describe("push delivery", () => {
     await push.settled();
     expect(fake.received.map(({ payload }) => payload.kind)).toEqual(["ended"]);
     // in the form of their own, so that a press opens them
-    expect(fake.received[0]!.payload).toMatchObject({ mark: "ended", pane: "w1:p1", text: fake.received[0]!.payload.body });
+    expect(fake.received[0]!.payload).toMatchObject({ mark: "ended", pane: "w1:p1", ws: "w1", text: fake.received[0]!.payload.body });
     // a PC with an older Ovis, whose panes the new screens never see
     push.seed([{ ...pane("w1:p1", "working", "claude"), agent: "claude" }], "old");
     await push.onStatus("w1:p1", "blocked", "old");

@@ -284,10 +284,10 @@ export function createPushService(options: PushServiceOptions): PushService {
       // the phone app shows the alerts of all its PCs side by side, and one replaces another of its tag
       ...(toApp ? { tag: `${pcMark()}-${sent.tag}` } : {}),
     };
-    // what the new screens do not call for themselves, in the form of theirs (`Alert` in next/protocol/v1.ts), so that a press opens them and not today's in a second window
+    // what the new screens do not call for themselves, in the form of theirs (`Alert` in next/protocol/v1.ts), so that a press opens them and not today's in a second window. With the workspace, as the pane is gone or another one has its number
     if (!toApp && (message.kind === "ended" || message.pane_id === null) && newScreens?.has(subscription.endpoint)) {
-      const { pane_id: pane, machine_id: pc, body: text } = message;
-      Object.assign(message, { mark: "ended", text, ...(pane === null ? {} : { pane }), ...(pc === undefined ? {} : { pc }) });
+      const { pane_id: pane, workspace_id: ws, machine_id: pc, body: text } = message;
+      Object.assign(message, { mark: "ended", text, ...(pane === null ? {} : { pane, ...(ws && { ws }) }), ...(pc === undefined ? {} : { pc }) });
     }
     // denied here, nothing went out: not a delivery, so nothing is recorded
     if (options.canDeliver && !options.canDeliver(subscription.device_id)) return { delivery: { ok: false, status: null, gone: false }, again: null };
