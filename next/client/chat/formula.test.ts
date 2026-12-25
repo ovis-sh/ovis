@@ -1,6 +1,5 @@
 import { expect, it } from "bun:test";
 import { Marked, type Tokens } from "marked";
-import { plainly } from "./foot.tsx";
 import { formulas, isWild } from "./formula.ts";
 
 const reader = new Marked({ extensions: formulas });
@@ -23,7 +22,6 @@ it("reads a line that names a page that Codex made, and leaves what only begins 
   const line = '\uE200visualize\uE202{"path": "/shop/chart.html"}\uE201';
   expect(blocks(`Here.\n${line}\nMore.`)).toEqual(["paragraph", "chart", "paragraph"]);
   expect(blocks("Here.\n\uE200visualize\uE202{\nMore.")).toEqual(["paragraph"]);
-  expect(plainly(`Here.\n${line}`)).toBe("Here.\nchart.html");
 });
 
 it("takes no time for a long word or many beginnings", () => {

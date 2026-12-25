@@ -2471,7 +2471,9 @@ export const WAYS: Ways = {
     await see(chart);
     await see(chat.getByText("More soon."));
     equal(await chat.getByText("visualize").count(), 0);
-    // the same under the one line of a turn that was over before somebody came
+    // the same under the one line of a turn that was over before somebody came: who left at its end finds it closed
+    await chat.evaluate((one) => { (one as unknown as { scrollTop: number }).scrollTop = 0; });
+    await Bun.sleep(500);
     await page.reload();
     await until(async () => await pictures.count() === 2);
     equal(await tries.count(), 0);

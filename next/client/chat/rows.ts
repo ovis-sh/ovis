@@ -105,7 +105,7 @@ function retried(rows: readonly Row[]): Row[] {
     const failed = failedIn(row);
     if (!failed && run && isBetween(row)) { all.push(row); return; }
     const next = failed && rows.slice(i + 1).find((next) => !isBetween(next));
-    if (!failed || !next || !("of" in next) || next.of !== (row as { of: string }).of || !(failedIn(next) || next?.kind === "work" || (next?.kind === "entry" && next.entry.type === "text"))) { run = null; all.push(row); return; }
+    if (!failed || !next || !(failedIn(next) || next?.kind === "work" || (next?.kind === "entry" && next.entry.type === "text"))) { run = null; all.push(row); return; }
     if (run) { run.tries.push(failed); return; }
     all.push({ ...row as Extract<Row, { kind: "entry" }>, ...run = { id: row.id, tries: [failed] } });
   });
