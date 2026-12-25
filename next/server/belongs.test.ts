@@ -83,6 +83,27 @@ it("knows the conversation it is in, or that is named, by the rest of a long lin
   for (const named of [true, false]) expect(where(shown(rest(one), ...exchange), [[one, ...exchange, "Go on", "The next part is written too."], [one, ...exchange]], 0, named)).toBe(1);
 });
 
+it("stays in a conversation in which the same short words are said again and again, also once nothing else is in sight", () => {
+  const before = Array.from({ length: 12 }, (_, at) => [`Now look at place ${at + 1} of the shop, please`, `In place ${at + 1} of the shop the amounts were rounded too early. ${at + 3} tests pass.`]).flat();
+  const drawn = (lines: readonly string[]): string[] => lines.flatMap((line, at) => at % 2 ? [`• ${line}`, "", "  Worked for 3s • 9:00 AM", ""] : [`› ${line}`, ""]);
+  for (const [says, answers] of [["Go on", "Nothing is left to do."], ["?", "How can I help?"], ["ok", "Fine."]] as const) for (const height of [16, 24, 40]) for (let n = 1; n < 10; n++) {
+    const lines = [...before, ...Array.from({ length: n }, () => [says, answers]).flat()], on = (line: string): string => shown(...[...drawn(lines), "", `› ${line}`, "", "  gpt-5 medium · ~/shop"].slice(-height));
+    expect([says, height, n, belongs(on("Ask Codex to do anything"), [lines], 0).at, belongs(on(says), [lines], 0, true, says).at]).toEqual([says, height, n, 0, 0]);
+  }
+  // but not where it went on since, and that is not there: another says the same
+  const same = ["Go on", "Nothing is left to do."], often = shown(...drawn([...same, ...same, ...same]), ...Array.from({ length: 12 }, (_, at) => `Somebody else's line ${at}, as long as these.`));
+  expect(belongs(often, [[...before, ...same, ...same, ...same, "And the door", "It is shut."]], 0).at).toBe(-1);
+});
+
+it("says that it is a guess where two conversations end in the same short words, and takes none where another has gone on below them", () => {
+  const lines = (what: string): string[] => Array.from({ length: 12 }, (_, at) => `Line ${at}, ${what}`), times = (count: number, ...said: string[]): string[] => Array.from({ length: count }, () => said).flat();
+  // left for the other: only the agent itself can tell
+  for (const says of ["Go on", "👍"]) expect(belongs(shown(...times(5, `❯ ${says}`, "● Done.", "  Worked for 3s • 9:00 AM")), [[...lines("blog"), ...times(5, says, "Done.")], [...lines("shop"), ...times(4, says, "Done.")]], 1)).toMatchObject({ thin: true });
+  const on = shown(...times(4, "› 👍", "• Done.", "  Worked for 3s • 9:00 AM"), "› Deploy the blog now", "• Explored", "  └ Read a.ts, b.ts");
+  // it is there with too little of its own, so it is nobody's
+  expect(belongs(on, [[...lines("blog"), ...times(4, "👍", "Done."), "Deploy the blog now", "git status -sb"], [...lines("shop"), ...times(4, "👍", "Done.")]], 1).at).toBe(-1);
+});
+
 it("follows into a fork in which the last words are said again", () => {
   const long = Array.from({ length: 90 }, (_, at) => `rule ${at} of the shop`).join(", "), fork = ["Go on", "Step three is done."];
   for (const before of [["Build the shop", "The door is done."], ["Build the shop", long]]) for (const just of [true, false])

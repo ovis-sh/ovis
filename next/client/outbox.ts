@@ -194,8 +194,11 @@ export class Outbox {
   }
 }
 
-/** By `address|pane`, the last stop from here, unless its answer was lost. What it put back into the line of the terminal comes into the box, and what goes there after it takes its place. */
-export const stops = new Map<string, string>();
+/**
+ * By `address|pane`, the last stop from here that put words back into the line of the terminal, as soon as that is known.
+ * They come into the box, and what goes there after them takes their place. Where its answer was lost nobody saw them, and they stay.
+ */
+export const stops = new Map<string, Promise<string | undefined>>();
 
 /**
  * Hands `sent` over and says what became of it; null where nothing answered, which is worth another try. `never` is called
@@ -213,12 +216,13 @@ async function ask({ request, address, pane, what }: Sent, open: () => boolean, 
     if (!done) return { request, result: "refused", why: "failed" };
     await goes();
   }
+  const stop = what.kind === "message" ? await stops.get(`${address}|${pane}`) : undefined;
   // somebody took it back while its files were on their way
   if (!open()) { never(); return null; }
   const numbers = what.kind === "message" ? pictures?.numberedPictures(what.files.map(({ name }) => name)) ?? [] : [];
   const receipt = await act(`${at}/${what.kind}`, what.kind === "answer"
-    ? { request, question: what.question.id, options: what.options, text: what.text, screen: what.question.screen?.id }
-    : { request, conversation: what.conversation, text: what.text, files: what.files.map(({ path }, i) => numbers[i] ? `Image ${numbers[i]}: ${path}` : path), over: what.over, stop: stops.get(`${address}|${pane}`) });
+    ? { request, question: what.question.id, options: what.options, text: what.text, screen: what.question.screen?.id, over: what.question.given }
+    : { request, conversation: what.conversation, text: what.text, files: what.files.map(({ path }, i) => numbers[i] ? `Image ${numbers[i]}: ${path}` : path), over: what.over, stop });
   if (!receipt) never();
   return receipt;
 }

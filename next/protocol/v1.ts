@@ -176,6 +176,12 @@ export const Question = z.object({
   many: z.boolean(),
   /** An answer in one's own words is possible. */
   write: z.boolean(),
+  /** The agent asks it in words of its own, its `text` is Markdown, and no answer allows it anything. `about` is then a word on it, as which of how many it is. */
+  prose: z.optional(z.literal(true)),
+  /** The key that leads back to the question before this one, where there is one now. */
+  back: z.optional(z.string()),
+  /** What it is answered with already, as its program shows that: somebody has come back to it. `text` is only there while nobody can be writing it in the terminal. */
+  given: z.optional(z.object({ options: z.array(id), text: z.nullable(z.string()) })),
   /** What the terminal shows of a dialog that cannot be read. `id` is another one whenever that is, but for a time that runs on: the question stays the same one while somebody moves in it. */
   screen: z.optional(z.object({ id, text: z.string() })),
 });
@@ -274,9 +280,10 @@ const request = z.uuid();
 /**
  * POST /v1/panes/:pane/answer. `options` in the order they were chosen, `text` where the question takes one. With `screen`,
  * for a dialog that cannot be read: one of the `KEYS`, or else `text`, which goes in without Enter; and only while the
- * terminal shows the screen of this `id` still.
+ * terminal shows the screen of this `id` still. With `back` it is no answer: the question before this one is to come again.
+ * `over`: what the question was `given` where this was chosen. Its text may go; any other stays, and with it the question.
  */
-export const Answer = z.object({ request, question: id, options: z.array(id), text: z.nullable(z.string()), screen: z.optional(id) });
+export const Answer = z.object({ request, question: id, options: z.array(id), text: z.nullable(z.string()), screen: z.optional(id), back: z.optional(z.literal(true)), over: Question.shape.given });
 export const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "up", "down", "left", "right", "space", "tab", "esc", "enter"] as const;
 export type Answer = z.infer<typeof Answer>;
 
@@ -300,15 +307,28 @@ export type Uploaded = z.infer<typeof Uploaded>;
 /**
  * POST /v1/panes/:pane/pieces?name=&of=&at=&size=, a piece of such a file as the body: over a slow line a file takes
  * minutes, and a cut is to cost no more than a piece. `of` is an id that whoever sends it makes up for the file, which has
- * `size` bytes, and the piece begins after the first `at` of them. The answer says how much is `there` from its beginning,
- * which is where the next piece begins, whatever was lost on the way; and once all of it is, where the PC keeps it.
+ * `size` bytes, and the piece begins after the first `at` of them; without `at` none is sent, that only asks. The answer
+ * says how much is `there` from its beginning, which is where the next piece begins, whatever was lost on the way; and
+ * once all of it is, where the PC keeps it. `sum` tells other bytes of the same file apart, as of a photo drawn once more.
+ *
+ * A message lies in every window of a device, and each hands it over, so `by` names the one that sends. One has the turn
+ * at a time, and the others are told how long to `waits` before they ask again: whichever does so once it is silent goes on.
  */
-export const Piece = z.object({ there: z.int(), path: z.optional(z.string()) });
+export const Piece = z.object({ there: z.int(), path: z.optional(z.string()), waits: z.optional(z.int()) });
 export type Piece = z.infer<typeof Piece>;
 
 /** POST /v1/panes/:pane/stop ends what the agent does now. `delivered`: its turn is over; what it started in the background goes on. */
 export const Stop = z.object({ request });
 export type Stop = z.infer<typeof Stop>;
+
+/**
+ * POST /v1/panes/:pane/later, of a chat that ends with a `limit` (`limitIn`): says `text` to the agent once that is over, though nobody
+ * has Ovis open then or it started anew. Once, and only where the pane is in that chat still and nobody has said anything
+ * there since `entry`. `delivered`: it is kept, and `Chat.later` tells until when. With `off` it is taken back; or, where
+ * the program would go on by itself, that is.
+ */
+export const Later = z.union([z.object({ request, off: z.literal(true) }), z.object({ request, conversation: id, entry: id, text: z.string().check(z.regex(/\S/), z.maxLength(2_000)) })]);
+export type Later = z.infer<typeof Later>;
 
 /** POST /v1/panes/:pane/seen, of a pane that is `done`: somebody looked at the work that ended at its `since`. It is `idle` then, on every device. */
 export const Seen = z.object({ since: z.nullable(time) });
@@ -351,8 +371,8 @@ export const Entry = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text"), id, at: z.nullable(time), text: z.string(), update: z.optional(z.literal(true)), ends: z.optional(z.literal(true)), pictures: z.optional(z.number()) }),
   z.object({ type: z.literal("thinking"), id, at: z.nullable(time), text: z.string() }),
   z.object({ type: z.literal("tool"), id, at: z.nullable(time), name: z.string(), summary: z.string(), ok: z.nullable(z.boolean()), detail: z.boolean(), pictures: z.optional(z.number()) }),
-  // at the end of a turn, the files its tools changed, each by its whole path, and which of them are new or gone now, as far as the record tells. What a command changed no record tells
-  z.object({ type: z.literal("files"), id, at: z.nullable(time), changed: z.array(z.string()), added: z.optional(z.array(z.string())), deleted: z.optional(z.array(z.string())) }),
+  // at the end of a turn, the files its tools changed, each by its whole path, and which of them are new or gone now, as far as the record tells. What a command changed no record tells. `lines`: of each of `changed`, in its order, how many lines are new since the turn began and how many gone, null where the record does not tell
+  z.object({ type: z.literal("files"), id, at: z.nullable(time), changed: z.array(z.string()), added: z.optional(z.array(z.string())), deleted: z.optional(z.array(z.string())), lines: z.optional(z.array(z.nullable(z.object({ added: z.number(), removed: z.number() })))) }),
   /**
    * What no person and no model said. `failed`: an error, which ends the turn where nothing comes after it. `of` tells what else it is:
    *   session  another session's message; `title` is the name of that one
@@ -360,22 +380,34 @@ export const Entry = z.discriminatedUnion("type", [
    *   summary  the conversation goes on from this summary of it, which may be empty
    *   output   what a command printed that the person ran
    *   stop     the person ended the turn
+   * `limit`: what the account may use up is used up, until it `opens` again; null where nothing says when.
    */
-  z.object({ type: z.literal("note"), id, at: z.nullable(time), text: z.string(), failed: z.optional(z.literal(true)), of: z.optional(z.enum(["session", "task", "summary", "output", "stop"])), title: z.optional(z.string()), ended: z.optional(z.enum(["failed", "cancelled"])) }),
+  z.object({ type: z.literal("note"), id, at: z.nullable(time), text: z.string(), failed: z.optional(z.literal(true)), of: z.optional(z.enum(["session", "task", "summary", "output", "stop"])), title: z.optional(z.string()), ended: z.optional(z.enum(["failed", "cancelled"])), limit: z.optional(z.object({ opens: z.nullable(time) })) }),
 ]);
 export type Entry = z.infer<typeof Entry>;
 /** Whether it is words to the agent or from it: somebody's, its own, or another session's. */
 export const isSaid = (entry: Entry): entry is Extract<Entry, { type: "user" | "text" | "note" }> => entry.type === "user" || entry.type === "text" || (entry.type === "note" && entry.of === "session");
 
+/** The limit a chat ends with, whatever its program has noted since; undefined where somebody said something after it, or stopped the agent, or that went on or failed at something else. `entry` and `Chat.later` of /v1/panes/:pane/later are about this one. */
+export function limitIn(entries: readonly Entry[]): Extract<Entry, { type: "note" }> & { limit: { opens: number | null } } | undefined {
+  // the files that the turn changed are told after its last word
+  const last = entries.findLast((entry) => entry.type !== "files" && (entry.type !== "note" || entry.limit || entry.failed || isWord(entry)));
+  return last?.type === "note" && last.limit ? { ...last, limit: last.limit } : undefined;
+}
+/** Whether somebody said something with it, if only that the agent is to stop. */
+export const isWord = (entry: Entry): boolean => entry.type === "user" || (entry.type === "note" && (entry.of === "session" || entry.of === "stop"));
+
 /**
  * What a program runs: the model by the name it takes itself and as a person reads it, and how hard it thinks, null where
  * nothing says so. `context`: how many tokens the conversation takes of the `window` there is for it, null where
- * that is not known now. `plans`: it is in plan mode, where it changes nothing. What is left out is not known or, after
- * `after`, as it was.
+ * that is not known now. `plans`: it is in plan mode, where it changes nothing. `over`: its record says that its turn has
+ * ended, which its status tells a little later; only of a program that writes down where each one begins and ends. What is
+ * left out is not known or, after `after`, as it was.
  */
 export const Runs = z.object({
   model: z.optional(z.object({ id: z.string(), name: z.string() })), effort: z.optional(z.nullable(z.string())),
   context: z.optional(z.nullable(z.object({ used: z.number(), window: z.number() }))), plans: z.optional(z.boolean()),
+  over: z.optional(z.boolean()),
 });
 export type Runs = z.infer<typeof Runs>;
 
@@ -411,6 +443,8 @@ export const Chat = z.object({
   program: z.optional(z.string()),
   /** Its screen shows messages that wait in the agent's own queue. */
   waits: z.optional(z.literal(true)),
+  /** When its agent is told to go on, as somebody asked for at /v1/panes/:pane/later; null where its program says that it goes on by itself once the limit is over. */
+  later: z.optional(z.nullable(time)),
   /** Whose it is: with `?helper=` the id of a task that `talks`, all that is at /v1/panes/:pane/chat but the search is of its conversation. A PC that knows no helpers tells that of the pane. */
   helper: z.optional(z.string()),
   /** What that one works on, where that is not long ago. */

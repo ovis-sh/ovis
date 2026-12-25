@@ -2,6 +2,7 @@ import { expect, it } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Answer } from "../protocol/v1.ts";
 import { Chats } from "./chats.ts";
 import { type Counts, delivered } from "./counts.ts";
 import { Questions } from "./questions.ts";
@@ -23,7 +24,7 @@ function pane(agent: string, screen: (typed: number) => string, state: (typed: n
   return {
     typed, written, talk, look: async () => { program = (await chats.program("p"))!; }, change: async (to: { model: string } | { effort: string }) => await talk.model("p", { request: crypto.randomUUID(), program, ...to }), stop: async () => (await talk.stop("p", { request: crypto.randomUUID() })).result,
     message: async (text: string, over?: string) => (await talk.message("p", { request: crypto.randomUUID(), text, files: [], conversation: null, over })).result,
-    answer: async (text: string) => (await talk.answer("p", { request: crypto.randomUUID(), question: (await questions.look("p"))!.question!.id, options: [], text })).result,
+    answer: async (text: string | null, more: Partial<Pick<Answer, "back" | "options" | "over">> = {}) => (await talk.answer("p", { request: crypto.randomUUID(), question: (await questions.look("p"))!.question!.id, options: [], text, ...more })).result,
   };
 }
 const recorded = (name: string): Promise<string> => Bun.file(join(import.meta.dir, "../agents", name)).text();
@@ -103,6 +104,17 @@ it("lets 2 s pass before it presses again what stops an agent, as twice quits He
   expect(Date.now() - start).toBeGreaterThanOrEqual(2_000);
 }, 10_000);
 
+it("says of boxes too only then that they went, where the runtime calls the agent something else the moment they are handed in", async () => {
+  const first = await recorded("claude/recordings/2.1.357-ask-back-many.ansi"), row = (line: string): boolean => /^ +(?:❯ 1\.|Next)/.test(Bun.stripANSI(line));
+  // the pointer on the last row, and the like of it asked anew
+  const last = first.split("\n").map((line) => !row(line) ? line : line.includes("Next") ? "     ❯ Next" : line.replace("❯", " ")).join("\n"), anew = first.replace("[✔]", "[ ]");
+  for (const [after, status, result] of [["", "working", "delivered"], [anew, "blocked", "delivered"], [last, "blocked", "unclear"]] as const) {
+    const { answer, typed } = pane("claude", (keys) => keys ? after : last, (keys) => ({ status: keys ? status : "done", mark: `p.${keys}` }));
+    expect(await answer(null, { options: ["1"] }), result).toBe(result);
+    expect(typed).toEqual([{ key: "enter" }]);
+  }
+}, 15_000);
+
 it("gives an agent at work the keys that queue a message, and those that stop it, one after the other", async () => {
   const [start, draft] = await Promise.all(["start", "draft"].map((name) => recorded(`opencode/recordings/2.2.2-${name}.ansi`)));
   const words = "and the tests", line = draft!.replace("a draft", words);
@@ -132,18 +144,38 @@ it("answers a question whose program cuts an answer short once its pointer has l
   expect(typed).toEqual([{ key: "z" }, { key: "enter" }]);
 }, 10_000);
 
-it("answers a question also where the runtime calls the agent done once the words are in its line, and says only then that they went", async () => {
+it("answers a question also where the runtime calls the agent done once the pointer or the words are in its line, and says only then that they went", async () => {
   const written = await recorded("claude/recordings/2.1.340-ask-one-typed-120.ansi"), empty = written.replace("only the newest month", "Type something else");
+  const above = empty.replace("❯ 3. ", "  3. ").replace("  2. Skip", "❯ 2. Skip");
   const answered = async (after: string, status: State["status"]): Promise<string> => {
-    const { answer, typed } = pane("claude", (keys) => [empty, written][keys] ?? after, (keys) => ({ status: (["blocked", "done"] as const)[keys] ?? status, mark: `p.${keys}` }));
+    const { answer, typed } = pane("claude", (keys) => [above, empty, written][keys] ?? after, (keys) => ({ status: (["blocked", "done", "done"] as const)[keys] ?? status, mark: `p.${keys}` }));
     const result = await answer("only the newest month");
-    expect(typed).toEqual([{ text: "only the newest month" }, { key: "enter" }]);
+    expect(typed).toEqual([{ key: "down" }, { text: "only the newest month" }, { key: "enter" }]);
     return result;
   };
   expect(await answered("", "working")).toBe("delivered");
   // the like of it at once, and an Enter that was not taken
   expect(await answered(empty, "blocked")).toBe("delivered");
   expect(await answered(written, "blocked")).toBe("unclear");
+}, 15_000);
+
+it("goes back to the question before where there is one, and puts other words in the place of those it was answered with", async () => {
+  const [second, first, own] = await Promise.all(["many", "option", "own"].map((name) => recorded(`claude/recordings/2.1.357-ask-back-${name}.ansi`))) as [string, string, string];
+  const asks = (...screens: string[]) => pane("claude", (after) => screens[after] ?? "", (after) => ({ status: after < screens.length ? "blocked" : "working", mark: `p.${after < screens.length ? 0 : 1}` }));
+  const back = asks(second, first);
+  expect(await back.answer(null, { back: true })).toBe("delivered");
+  // the first has none before it
+  expect(await back.answer(null, { back: true })).toBe("refused");
+  expect(back.typed).toEqual([{ key: "left" }]);
+  // the pointer stands in the line for own words
+  const line = own.replace("❯ \x1b[0m\x1b[38;2;168;168;168m1. ", "  1. ").replace("    \x1b[0m\x1b[38;2;168;168;168m3. ", "  ❯ 3. ");
+  const says = (words: string): string => line.replace("mongo, please", words), again = asks(line, says("Type something else"), says("sqlite, please"));
+  expect(await again.answer("sqlite, please", { over: { options: [], text: "mongo, please" } })).toBe("delivered");
+  expect(again.typed).toEqual([{ key: "ctrl+u" }, { text: "sqlite, please" }, { key: "enter" }]);
+  // somebody at the terminal wrote others there meanwhile: those stay
+  const other = asks(says("their own"));
+  expect(await other.answer("sqlite, please", { over: { options: [], text: "mongo, please" } })).toBe("refused");
+  expect(other.typed).toEqual([]);
 }, 15_000);
 
 it("knows a message that went into a queue which shows only how many there are", async () => {
@@ -167,6 +199,32 @@ it("presses no Enter where somebody typed into the line just before the words we
     expect(typed).toEqual([{ text: words }, ...result === "delivered" ? [{ key: "enter" }] : []]);
   }
 }, 20_000);
+
+it("keeps Claude from going on by itself after a limit with one key, and only from an empty line", async () => {
+  const [waits, draft] = await Promise.all(["waits", "waits-draft"].map((name) => recorded(`claude/recordings/2.1.357-limit-${name}.ansi`))), over = waits!.replace(/.*Continuing automatically.*\n/, "");
+  for (const [screens, status, enough, result, keys] of [[[waits, over], "idle", false, "delivered", 1], [[waits, over], "idle", true, "delivered", 1], [[draft], "idle", true, "refused", 0], [[waits], "idle", false, "unclear", 1], [[over], "idle", false, "delivered", 0], [[over], "working", false, "refused", 0], [[over], "working", true, "delivered", 0]] as const) {
+    const { talk, typed } = pane("claude", (after) => screens[after] ?? screens.at(-1)!, () => ({ status }));
+    expect([(await talk.staysPut("p", enough)).result, typed]).toEqual([result, Array(keys).fill({ key: "esc" })]);
+  }
+  // a dialog covers whether it will
+  const asks = await recorded("claude/recordings/2.1.356-trust.txt");
+  for (const [enough, result] of [[false, { result: "refused", why: "question" }], [true, { result: "delivered" }]] as const) expect(await pane("claude", () => asks).talk.staysPut("p", enough)).toEqual(result);
+}, 10_000);
+
+it("tells an agent to go on only where it is not at work, whatever goes on in the background, and says what stands there meanwhile", async () => {
+  const draft = await recorded("claude/recordings/2.1.354-input-draft.ansi"), line = (words: string): string => draft.replace("leftover 글", words);
+  // its first line counts no seconds yet
+  let turns = 0;
+  const works = (words: string): string => line(words).replace("\n\x1b", `\n${"✢✳✶✻"[turns++ % 4]} Baking…\n\x1b`);
+  for (const [status, background, draw, result, keys] of [["working", false, line, "refused", 0], ["working", true, line, "delivered", 2], ["unknown", false, line, "delivered", 2], ["unknown", false, works, "refused", 0]] as const) {
+    const { talk, typed } = pane("claude", (after) => draw(after === 1 ? "Go on" : ""), (after) => ({ status: after > 1 ? "working" : status, background, mark: after > 1 ? "3" : "1" }));
+    expect([status, (await talk.goOn("p", { request: crypto.randomUUID(), text: "Go on", files: [] })).result, typed.length]).toEqual([status, result, keys]);
+  }
+  // it set to work while its line was drawn, after the first look
+  let looks = 0, drawn = 0;
+  const { talk, typed } = pane("claude", () => drawn++ ? line("") : "", () => ({ status: looks++ ? "working" : "idle" }));
+  expect([await talk.goOn("p", { request: crypto.randomUUID(), text: "Go on", files: [] }), typed]).toEqual([{ result: "refused", why: "working" }, []]);
+}, 10_000);
 
 it("sends what ends in the name of a skill or a file with the agent's list of those closed, and words that its screen showed before", async () => {
   const [idle, draft] = await Promise.all(["idle", "draft"].map((name) => recorded(`codex/recordings/0.179.0-input-${name}.ansi`)));

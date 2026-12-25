@@ -55,11 +55,11 @@ export function dialogOn(screen: Screen): Dialog | null {
   if (many && (write.box !== " " || own)) return null;
   const words = paragraphs(inner.slice(0, first));
   const badge = words.length > 1 && /^ {2}\S/.test(words[0]![0]!) ? joined(words.shift()!) : null;
-  const [text, ...more] = words.map((part) => unwrapped(part, columns - 2).join("\n")).join("\n\n").split("\n");
+  const text = words.map((part) => unwrapped(part, columns - 2).join("\n")).join("\n\n");
   if (!text) return null;
   const ticks = many ? rows.map(({ box }) => box === "✔") : [];
   return {
-    asked: { text, about: more.join("\n").trim() || badge, many, write: !many, options: options() }, cursor, ticks, own,
+    asked: { text, about: badge, many, write: !many, prose: true, options: options() }, cursor, ticks, own,
     press: (answer) => press(answer, { rows: rows.length, many, ticks, cursor, own }),
   };
 }

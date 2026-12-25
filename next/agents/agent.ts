@@ -50,6 +50,8 @@ export interface Agent {
    * nobody knows, and a message is typed without a look.
    */
   input?(screen: Screen): "empty" | "draft" | null;
+  /** The key that keeps it from going on by itself once a limit is over; null where its screen does not say that it will. */
+  staysPut?(screen: Screen): string | null;
   /**
    * All that stands in that line, without the sign before it; null where it is not on the screen, or takes an answer.
    * Ctrl+U takes out what stands before its cursor and Ctrl+K what stands behind it, a row for one or two of either.
@@ -60,6 +62,10 @@ export interface Agent {
    * where nobody seems to have said anything there yet; null where somebody has, or that is not certain.
    */
   unsaid?(terminal: string): string | null;
+  /** Whether somebody looks further up in it, where it scrolls by itself: its last lines without colours are not there then. */
+  isUp?(terminal: string): boolean;
+  /** Whether what fills it is a talk beside the conversation, which may be written down nowhere. */
+  isBeside?(terminal: string): boolean;
   /**
    * What tells that its turn has ended while something it started in it goes on, and wakes it when it ends: `told`, its
    * words to the runtime beside its status; or, where the runtime does not hand those on, the `work` of its record, and
@@ -181,7 +187,7 @@ export type Screen = string;
  * answer yet, and holds that part; where none does, the question is for the terminal.
  */
 export type Asked = Omit<Question, "kind" | "id" | "pane" | "asked" | "screen"> & { cut?: true };
-export type Choice = Pick<Answer, "options" | "text">;
+export type Choice = Pick<Answer, "options" | "text" | "over">;
 
 /**
  * One key by its name (`enter`, `down`, `space`, `s`), or text to paste. `at` is how the dialog stands before it, so that

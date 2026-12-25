@@ -6,9 +6,9 @@ let added: Promise<void> | undefined;
  * Gives the terminals the Korean of the font that the chat is written in, and nothing else of it: its other letters are not as
  * wide as a cell. A device fetches the parts of it that something printed is in, old lines too, and has many from the chat.
  */
-export const addKorean = (): Promise<void> => added ??= import("../fonts/pretendard/pretendardvariable-dynamic-subset.css").then(() => {
+export const addKorean = (): Promise<void> => added ??= import("../fonts/sans/font.css").then(() => {
   for (const sheet of document.styleSheets) for (const rule of rulesOf(sheet)) {
-    if (!(rule instanceof CSSFontFaceRule) || !rule.style.getPropertyValue("font-family").includes("Pretendard")) continue;
+    if (!(rule instanceof CSSFontFaceRule) || !rule.style.getPropertyValue("font-family").includes("Ovis Sans")) continue;
     const ranges = rule.style.getPropertyValue("unicode-range").split(",").flatMap((range) => {
       const [from = 0, to = from] = range.trim().slice("U+".length).split("-").map((digits) => parseInt(digits, 16));
       return KOREAN.flatMap(([least, most]) => from > most || to < least ? [] : [`U+${Math.max(from, least).toString(16)}-${Math.min(to, most).toString(16)}`]);

@@ -2,7 +2,7 @@ import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
 import { panesIn } from "../protocol/shape.ts";
 import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
-import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, keyOf, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, type Piece, PinChange, type Question, type Receipt, type Runs, type Shape, type Tab, type Task, Told, type Work, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
+import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, keyOf, Later, limitIn, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, type Piece, PinChange, type Question, type Receipt, type Runs, type Shape, type Tab, type Task, Told, type Work, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
 const without = (shape: Shape, pane: string): Shape | null => {
@@ -32,6 +32,8 @@ export class ScriptedPc {
   answering: Promise<void> = Promise.resolve();
   /** The panes in whose queue messages wait. */
   readonly waits = new Set<string>();
+  /** By pane, when its agent is told to go on after a limit, as somebody asked for; null where it does so by itself. */
+  readonly later = new Map<string, number | null>();
   /** Those of which no record is found: their terminal is the chat. */
   readonly unread = new Set<string>();
   /** By pane, what its program runs and offers. */
@@ -50,6 +52,8 @@ export class ScriptedPc {
   readonly pictures = new Map<string, string>();
   /** A save is answered only after this. */
   saving: Promise<void> = Promise.resolve();
+  /** What is in a file goes out no sooner than this. */
+  reading: Promise<void> = Promise.resolve();
   /** The same for a new file or folder, and how many were asked for. */
   making: Promise<void> = Promise.resolve();
   /** Folders in which it makes nothing. */
@@ -75,8 +79,8 @@ export class ScriptedPc {
   /** Everything that was typed into a terminal, in order: one line for each time, so that twice shows. */
   readonly typed: string[] = [];
   readonly uploads: { name: string; size: number }[] = [];
-  /** What is there of each file that comes in pieces. `takes`: whether the piece that begins there arrives. */
-  readonly #pieces = new Map<string, Buffer<ArrayBuffer>>();
+  /** What is there of each file that comes in pieces, and whose turn it is to send it. `takes`: whether the piece that begins there arrives. */
+  readonly #pieces = new Map<string, { bytes: Buffer<ArrayBuffer>; by: string; until: number }>();
   takes?: (at: number) => Promise<boolean>;
   /** The last of them. */
   uploaded = Buffer.alloc(0);
@@ -95,7 +99,7 @@ export class ScriptedPc {
   off = false;
   /** The files of its page that it has no more, as after an update. */
   lacks: RegExp | null = null;
-  /** Those that were asked for, and those that come late, as also what changes the layout can: `hold` says until when. */
+  /** Those that were asked for, and those that come late, as also what changes the layout and the changed files can: `hold` says until when. */
   readonly parts: string[] = [];
   readonly #late: [file: RegExp, until: Promise<void>][] = [];
   hold(file: RegExp): () => void {
@@ -117,6 +121,8 @@ export class ScriptedPc {
   requests = false;
   /** Loses the next so many: the answer to one that types or opens something, after it was carried out, or the word that a pane was looked at. */
   loseNext = 0;
+  /** So many stops end nothing. */
+  goesOn = 0;
   /** Before every answer, and before another PC says what it has. */
   delayMs = 0;
   /** What the next answer or message comes to instead of being taken. */
@@ -297,7 +303,7 @@ export class ScriptedPc {
       return this.loseNext > 0 ? (this.loseNext -= 1, Response.json({ error: { code: "machine_unavailable", message: "The connection to the PC was interrupted" } }, { status: 502 })) : made;
     }
     if (path === "/v1/files") return this.#file(request, query);
-    const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|pieces|chat|commands|aside|seen|changes|model|find|work|lines)(?:\/(.+))?$/.exec(path) ?? [];
+    const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|pieces|chat|commands|aside|seen|changes|model|later|find|work|lines)(?:\/(.+))?$/.exec(path) ?? [];
     if (!what) return new Response(null, { status: 404 });
     const pane = decodeURIComponent(id!);
     if (this.delayMs) await Bun.sleep(this.delayMs);
@@ -317,6 +323,7 @@ export class ScriptedPc {
       if (helper !== null && !this.chats.has(`${pane}/${helper}`)) return new Response(null, { status: 404 });
       return entry ? Response.json(this.details.get(decodeURIComponent(entry)) ?? { given: {}, answer: null }) : this.#chat(helper === null ? pane : `${pane}/${helper}`, query, helper, task);
     }
+    if (what === "changes") await this.part(path);
     if (what === "changes") return query.has("path") ? new Response(this.patches.get(query.get("path")!)) : Response.json(this.changes);
     if (what === "aside") {
       const asked = await request.json() as AsideQuestion;
@@ -350,13 +357,19 @@ export class ScriptedPc {
       return new Response(null, { status: 204 });
     }
     if (what === "pieces") {
-      const [name, of, at, size] = ["name", "of", "at", "size"].map((key) => query.get(key)!) as [string, string, string, string], bytes = Buffer.from(await request.arrayBuffer());
+      const [name, of, by, at, size] = ["name", "of", "by", "at", "size"].map((key) => query.get(key)!) as [string, string, string, string | null, string], known = this.#pieces.get(of) ?? { bytes: Buffer.alloc(0), by, until: 0 }, wait = known.until - Date.now();
+      if (known.by !== by && wait > 0) return Response.json({ there: known.bytes.length, waits: Math.min(wait, 200) } satisfies Piece);
+      this.#pieces.set(of, Object.assign(known, { by, until: Infinity }));
+      const ends = (): void => { known.until = Date.now() + 500; };
+      request.signal.addEventListener("abort", ends);
+      const bytes = Buffer.from(await request.arrayBuffer()), arrives = at === null || await this.takes?.(Number(at)) !== false;
+      ends();
       // a piece that is lost on its way is sent again
-      if (await this.takes?.(Number(at)) === false) return new Response(null, { status: 503 });
-      const known = this.#pieces.get(of) ?? Buffer.alloc(0), all = known.length === Number(at) ? Buffer.concat([known, bytes]) : known, there = all.length;
-      this.#pieces.set(of, all);
-      if (there < Number(size)) return Response.json({ there } satisfies Piece);
-      this.uploaded = all;
+      if (!arrives) return new Response(null, { status: 503 });
+      if (known.bytes.length === Number(at)) known.bytes = Buffer.concat([known.bytes, bytes]);
+      const there = known.bytes.length;
+      if (at === null || there < Number(size)) return Response.json({ there } satisfies Piece);
+      this.uploaded = known.bytes;
       this.uploads.push({ name, size: there });
       return Response.json({ there, path: `/shop/.ovis/${name}` } satisfies Piece);
     }
@@ -415,6 +428,7 @@ export class ScriptedPc {
       await this.saving;
       return new Response(null, { status: 204, headers: { etag: tag(this.files.get(path)!) } });
     }
+    await this.reading;
     const part = Number(/^bytes=0-(\d+)$/.exec(request.headers.get("range") ?? "")?.[1] ?? NaN) + 1, long = text.length > 8 * 1024 * 1024;
     if (long && !part) return none(413, "too_large");
     return send({ "content-type": path.endsWith(".svg") ? "image/svg+xml" : path.endsWith(".pdf") ? "application/pdf" : "text/plain; charset=utf-8", etag: tag(text), allow: long ? "GET" : "GET, PUT", ...long && { "content-range": `bytes 0-${part - 1}/${text.length}` } }, long ? text.slice(0, part) : text, long ? 206 : 200);
@@ -460,7 +474,7 @@ export class ScriptedPc {
     if (what === "answer") {
       const answer = Answer.parse(body);
       if (open?.id !== answer.question || open.screen?.id !== answer.screen) return { request, result: "gone", now: open };
-      this.typed.push(`${pane} answers ${open.id}: ${[...answer.options, ...answer.text ? [answer.text] : []].join(" ")}`);
+      this.typed.push(`${pane} answers ${open.id}: ${answer.back ? "back" : [...answer.options, ...answer.text ? [answer.text] : []].join(" ")}`);
       this.onAnswer(open, answer);
     } else if (what === "message") {
       if (open) return { request, result: "refused", why: "question" };
@@ -479,8 +493,15 @@ export class ScriptedPc {
       this.typed.push(`${pane} takes ${"model" in to ? to.model : to.effort}`);
       this.runs.set(pane, "model" in to ? { ...runs, model: { id: to.model, name: this.models.get(pane)!.models.find(({ id }) => id === to.model)!.name } } : { ...runs, effort: to.effort });
       this.change(pane, { chat: `${this.#conversation.get(pane) ?? 0}.runs.${Math.random()}` });
+    } else if (what === "later") {
+      const wish = Later.parse(body), limit = limitIn(this.chats.get(pane) ?? []);
+      if (!("off" in wish) && (limit?.id !== wish.entry || limit.limit.opens === null)) return { request, result: "refused", why: "conversation" };
+      this.typed.push(`${pane} ${"off" in wish ? "is not told" : `is told later: ${wish.text}`}`);
+      if ("off" in wish) this.later.delete(pane); else this.later.set(pane, limit!.limit.opens! + 120_000);
+      this.change(pane, { chat: `${this.#conversation.get(pane) ?? 0}.later.${Math.random()}` });
     } else {
       this.typed.push(`${pane} stops`);
+      if (this.goesOn > 0) { this.goesOn -= 1; return { request, result: "unclear" }; }
       this.change(pane, { status: "idle" });
       if (this.back.length > 0) {
         this.#put = { stop: request, line: this.back.map(({ text }) => text).join(" ") };
@@ -506,7 +527,7 @@ export class ScriptedPc {
     return Response.json({
       from: "record", conversation, fresh: before === null && after === null, entries: all.slice(start, end),
       before: after === null && start > 0 ? String(start) : null, after: before === null ? String(open < 0 ? all.length : open) : null,
-      ...this.waits.has(pane) && { waits: true }, ...this.runs.has(pane) && { runs: this.runs.get(pane) }, ...this.models.has(pane) && { program: `p${this.entities.has(`pane:${pane}`) ? (this.entities.get(`pane:${pane}`) as Pane).agent?.id : ""}` }, ...helper !== null && { helper }, ...task && { task },
+      ...this.waits.has(pane) && { waits: true }, ...this.later.has(pane) && { later: this.later.get(pane)! }, ...this.runs.has(pane) && { runs: this.runs.get(pane) }, ...this.models.has(pane) && { program: `p${this.entities.has(`pane:${pane}`) ? (this.entities.get(`pane:${pane}`) as Pane).agent?.id : ""}` }, ...helper !== null && { helper }, ...task && { task },
     });
   }
 

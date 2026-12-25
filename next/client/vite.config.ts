@@ -56,7 +56,7 @@ const facesEarly: Plugin = {
     // a file that both faces need stands there once: public/sw.js keeps none of a page that names one twice
     const rels = new Map<string, string>();
     for (const { name, part } of faces) for (const file of [part!.fileName, ...part!.imports]) if (!html.includes(file)) rels.set(file, rels.has(file) ? `${rels.get(file)} ${name}` : name);
-    const links = [[palettes, { rel: "palettes", as: "style", crossorigin: true }] as const, ...languages, ...[...rels].map(([file, rel]) => [file, { rel }] as const)];
+    const links = [[palettes, { rel: "palettes", as: "fetch" }] as const, ...languages, ...[...rels].map(([file, rel]) => [file, { rel }] as const)];
     return [...links.map(([file, attrs]) => ({ tag: "link", attrs: { ...attrs, href: `${base}${file}` } })), { tag: "script", attrs: { src: `${base}${early}` } }].map((tag) => ({ ...tag, injectTo: "head-prepend" as const }));
   } },
 };

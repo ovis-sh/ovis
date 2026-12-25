@@ -30,10 +30,10 @@ const placeOf = (mark: string): string => mark.slice(0, mark.lastIndexOf("."));
 const terminalOf = (mark: string): string => mark.split(".")[0]!;
 /**
  * Whether the same question may stand there still when the runtime says something else of its agent. It calls that blocked
- * a moment after the dialog came up, by which herdr-core counts the turn as over; and while words of ours stand in the line
- * of a question of Claude (`written`), herdr may call that done.
+ * a moment after the dialog came up, by which herdr-core counts the turn as over. herdr calls Claude done at a question with
+ * boxes to tick, and in the line for own words of any: where a change of the status tells nothing, that does not count (`any`).
  */
-const goesOn = (was: Pick<State, "status" | "mark">, now: State, written: boolean): boolean => written ? terminalOf(was.mark) === terminalOf(now.mark) : now.status === "blocked"
+const goesOn = (was: Pick<State, "status" | "mark">, now: State, any: boolean): boolean => any ? terminalOf(was.mark) === terminalOf(now.mark) : now.status === "blocked"
   ? (was.status === "working" || was.status === "unknown") && terminalOf(was.mark) === terminalOf(now.mark)
   : OVERLOOKED.has(was.status) && OVERLOOKED.has(now.status) && placeOf(was.mark) === placeOf(now.mark);
 
@@ -97,13 +97,13 @@ export class Questions {
   #answered = new Map<string, number>();
   /** When each was seen here first. */
   #seen = new Map<string, number>();
-  /** By pane, the dialog of the last look, how it was first seen, what the runtime said, and until when it is the same one under another mark. */
-  #last = new Map<string, { mark: string; first: Pick<State, "mark" | "since">; asked: Asked; status: Status; until: number }>();
+  /** By pane, the dialog of the last look, how it was first seen, what the runtime said, until when it is the same one under another mark, and its `id` for whoever may answer it. */
+  #last = new Map<string, { mark: string; first: Pick<State, "mark" | "since">; asked: Asked; status: Status; until: number; id?: string }>();
   /** By pane, the screen of a dialog that nobody can read, as it was first seen. */
   #screens = new Map<string, { question: string; last: Drawn; screen: NonNullable<Question["screen"]> }>();
 
-  /** The panes where the words of an answer were typed, and not handed in yet. */
-  readonly written = new Set<string>();
+  /** The panes where keys go in for an answer in own words, or in the place of such, and it is not handed in yet. */
+  readonly writing = new Set<string>();
 
   /** By pane, the mark with which it is called blocked while its line for messages is there, and since when. */
   #bare = new Map<string, { mark: string; at: number }>();
@@ -117,9 +117,11 @@ export class Questions {
       if (!state) return null;
       let screen = await this.runtime.screen(pane);
       const agent = agentOf(state.agent), shown = agent?.question?.(screen), last = this.#last.get(pane);
-      const stands = last && (last.mark === state.mark || (Date.now() < last.until && goesOn(last, state, this.written.has(pane))));
+      // no answer to a question in the agent's own words allows anything: for herdr one that reads the same may have it, unless it had one
+      const any = this.writing.has(pane) || (this.runtime.kind === "herdr" && last?.id !== undefined && last.asked.prose === true && state.status !== "working");
+      const stands = last && (last.mark === state.mark || (Date.now() < last.until && goesOn(last, state, any)));
       // what its pointer has left a program may cut short: that is still the question of the last look, whole as it was
-      const same = shown && stands && (shown.cut || !last.asked.cut) && sameQuestion(last.asked, shown), told = same ? last.asked : shown;
+      const same = shown && stands && (shown.cut || !last.asked.cut) && sameQuestion(last.asked, shown), told = same ? { ...last.asked, back: shown.back, given: shown.given } : shown;
       let whole: string | null = null;
       if (told && told.cut) {
         whole = await this.chats.whole(pane, told.about ?? "").catch(() => null);
@@ -140,7 +142,8 @@ export class Questions {
       if (!read) return { state: blocked ? { ...state, status: state.otherwise ?? "working" } : state, agent, screen, early, question: null };
       // where the line for messages is there all the same, a key would go into that: no `screen`
       // nobody may answer the whole who saw only a part of it, or another whole
-      const { cut, ...asked } = read, question = this.#question(pane, { ...state, ...first }, cut && whole !== null ? { ...asked, about: whole } : asked);
+      const { cut, ...asked } = read, question = this.#question(pane, { ...state, ...first }, cut && whole !== null ? { ...asked, about: whole } : asked), shows = this.#last.get(pane);
+      if (told && shows) shows.id = question.id;
       return { state, agent, screen, question: read === UNREADABLE || (cut && whole === null) ? { ...question, ...UNREADABLE, ...line ? {} : { screen: this.#screen(pane, question.id, screen) } } : question };
     }
     throw new Error(`The status of ${pane} does not rest`);
@@ -168,6 +171,7 @@ export class Questions {
 
   /** An answer to `id` was handed in: from now on what stands there is another question, whose id this answers. */
   hand(id: string): string {
+    for (const last of this.#last.values()) if (last.id === id) delete last.id;
     const [like] = id.split("~") as [string];
     const times = (this.#answered.get(like) ?? 0) + 1;
     keep(this.#answered, like, times);
@@ -193,7 +197,8 @@ export class Questions {
   }
 
   #question(pane: string, { mark, since }: State, asked: Asked): Question {
-    const like = Bun.hash(JSON.stringify([pane, mark, asked])).toString(36);
+    // it is the same one wherever its pointer stands, and whatever is chosen
+    const like = Bun.hash(JSON.stringify([pane, mark, { ...asked, back: undefined, given: undefined }])).toString(36);
     const times = this.#answered.get(like);
     const id = times ? `${like}~${times}` : like;
     if (!this.#seen.has(id)) keep(this.#seen, id, Date.now());

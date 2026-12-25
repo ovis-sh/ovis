@@ -30,11 +30,13 @@ export function agentNamed(name: string): { id: string; name: string } {
 
 /**
  * Whether two readings of a pane are of one question. A program may show only the answer at its pointer whole and end the
- * others with `…`: its words then change with the pointer, and the question does not.
+ * others with `…`: its words then change with the pointer, and the question does not. Nor does one where the pane got
+ * another width, and a line of its Markdown reads as one more point of a list, or as none.
  */
 export function sameQuestion(one: Asked, other: Asked): boolean {
   const same = (a: string | null, b: string | null): boolean => a === b || (a !== null && b !== null && (begins(a, b) || begins(b, a)));
-  return one.text === other.text && one.about === other.about && one.many === other.many && one.write === other.write && one.options.length === other.options.length
+  const flat = (text: string | null): string | null | undefined => one.prose && other.prose ? text?.replace(/\s+/g, " ") : text;
+  return flat(one.text) === flat(other.text) && flat(one.about) === flat(other.about) && one.many === other.many && one.write === other.write && one.options.length === other.options.length
     && one.options.every(({ label, detail }, at) => same(label, other.options[at]!.label) && same(detail, other.options[at]!.detail));
 }
 

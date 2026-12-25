@@ -15,7 +15,8 @@
     "label": "Cancel",
     "detail": null
    }
-  ]
+  ],
+  "back": "left"
  },
  "input": null,
  "suggestion": null

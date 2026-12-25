@@ -163,15 +163,18 @@ function tell(line: Json): Told[] {
       const text: string = block["type"] === "text" ? block["text"] : block["type"] === "thinking" ? block["thinking"] : "";
       if (!text.trim()) return [];
       // what the API refused, and what Claude Code says in the model's place
-      if (line["isApiErrorMessage"]) return note(text).map((told) => ({ ...told, failed: true }));
+      if (line["isApiErrorMessage"]) return note(text, { failed: true, ...line["apiError"] === "usage_limit_reached" && { limit: { opens: opensAt(line["apiErrorParams"]?.rate_limit_info?.resetsAt) } } });
       const isLast = block["type"] === "text" && /^(?:end_turn|stop_sequence)$/.test(line["message"].stop_reason);
       return [{ type: block["type"] === "text" || line["thinkingDisplay"] === "updates" ? "text" : "thinking", at, text }, ...isLast ? [{ type: "over" as const }] : []];
     }), ...ranOn(line)];
     // where a conversation is shortened its summary follows
-    case "system": return line["subtype"] === "local_command" ? answered(line["content"]) : line["subtype"] === "compact_boundary" ? [{ type: "runs", runs: { context: null } }] : note(line["content"]);
+    // whether it goes on by itself then its screen tells, as long as that is so
+    case "system": return /^(?:Usage limit reached(?: again)? · set to continue automatically|Automatic continue cancelled)\b/.test(line["content"]) ? [] : line["subtype"] === "local_command" ? answered(line["content"]) : line["subtype"] === "compact_boundary" ? [{ type: "runs", runs: { context: null } }] : note(line["content"]);
     default: return [];
   }
 }
+
+const opensAt = (seconds: unknown): number | null => typeof seconds === "number" ? seconds * 1_000 : null;
 
 /** Files that Claude hands to the person, as its words with a link to each, or with the picture itself. */
 function handedOver({ files, caption }: Json, folder: string): string {
@@ -203,7 +206,11 @@ async function windowOf(record: string, model: string | undefined): Promise<numb
 /** What a tool started that goes on: a command, a watch, a subagent or a workflow; or a subagent that had ended and goes on by a message. */
 const startedBy = (result: Json | undefined): string | undefined =>
   result?.["backgroundTaskId"] ?? result?.["resumedAgentId"] ?? (result?.["persistent"] !== undefined || result?.["status"] === "async_launched" ? result["taskId"] ?? result["agentId"] : undefined);
-const editedBy = (result: Json | undefined): unknown[] | undefined => result?.["structuredPatch"] ? [result["type"] === "create" ? { added: result["filePath"] } : result["filePath"]] : result?.["updated_file"] ? [result["notebook_path"]] : undefined;
+/** What it says that it changed. An edit that is `staged` waits until somebody has looked at it, and the file is as it was. */
+function editedBy(result: Json | undefined): unknown[] | undefined {
+  const { staged, type, filePath: path, originalFile: before, structuredPatch: patch, content: all, notebook_path: notebook, original_file, updated_file }: Json = Object(result);
+  return staged ? [] : patch ? [{ [type === "create" ? "added" : "changed"]: path, before, patch, all }] : updated_file ? [{ changed: notebook, before: original_file, all: updated_file }] : undefined;
+}
 const over = (background: unknown, at: number | null, how: "failed" | "cancelled" | undefined): Told[] => typeof background === "string" ? [{ type: "ended", background, at, how }] : [];
 /** What a tool stopped, what it changed of the plan, or when it lets Claude go on by itself: 0 where no more. */
 const changedBy = (result: Json | undefined, at: number | null): Told[] =>

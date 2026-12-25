@@ -6,8 +6,8 @@
 /* The names a class can use. The sizes and radii are those of the Ovis before this one, 14px its body; the colours are themes.css's. */
 @theme inline reference {
   --spacing: .25rem;
-  --font-sans: var(--font-ui, "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", "Malgun Gothic", sans-serif);
-  --font-mono: "Ovis Mono", ui-monospace, "SF Mono", Menlo, Consolas, "Pretendard Variable", monospace;
+  --font-sans: var(--font-ui, "Ovis Sans", Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", "Malgun Gothic", sans-serif);
+  --font-mono: "Ovis Mono", ui-monospace, "SF Mono", Menlo, Consolas, "Ovis Sans", monospace;
   --text-2xs: calc(.6875rem * var(--ui)); --text-xs: calc(.75rem * var(--ui)); --text-sm: calc(.8125rem * var(--ui)); --text-base: calc(.875rem * var(--ui)); --text-chat: var(--chat-size); --text-lg: calc(1rem * var(--ui)); --text-field: max(16px, calc(1rem * var(--ui)));
   --leading-tight: 1.25; --leading-normal: 1.5; --tracking-tight: -.01em;
   --font-weight-normal: 400; --font-weight-medium: 500; --font-weight-semibold: 600; --font-weight-bold: 700;
@@ -78,6 +78,8 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 /* weighs nothing, so that a class can take it away */
 :where(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 ::placeholder { color: var(--dim); opacity: 1; }
+/* with no layer of its own Safari draws a hint anew only where the words stood that were sent */
+textarea::placeholder { transform: translateZ(0); }
 [data-theme="light"] .for-dark, [data-theme="dark"] .for-light { display: none; }
 .mark svg, .kind svg { display: block; width: 100%; height: 100%; }
 /* the sign of what kind of file it is, as high as the words it stands before */
@@ -113,6 +115,8 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 .row:not(tspan) { content-visibility: auto; contain-intrinsic-size: auto 7rem; }
 /* with a finger this one has no height at all, and coming near it would take all above it along */
 .row.ends { content-visibility: visible; }
+/* what has just come. All else about it is as if the browser looked after it, where one does */
+@supports (content-visibility: auto) { .row.drawn { content-visibility: visible; contain: layout style paint; } }
 /* with a mouse the time and the copies of what it is on, with a finger those of what was tapped */
 .foot { opacity: 0; pointer-events: none; }
 .row[data-over] .foot, .foot:focus-within { opacity: 1; pointer-events: auto; }

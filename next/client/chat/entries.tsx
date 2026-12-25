@@ -1,22 +1,26 @@
 import { Brain, Check, ChevronRight, FileDiff, FilePenLine, FileText, Images, LoaderCircle, Search, SquareTerminal, Wrench, X, type LucideIcon } from "lucide-react";
 import { memo, type ReactNode, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { asksToAllow } from "../../protocol/plain.ts";
 import type { Detail, Entry } from "../../protocol/v1.ts";
 import { SIGNS } from "../box/files.ts";
 import { broken } from "../broken-words.ts";
-import { answerOf, saidOf } from "../card.tsx";
+import { saidOf } from "../card.tsx";
+import { copyTold } from "../copy.ts";
 import { Held } from "../held.tsx";
 import { later } from "../later.ts";
-import { isTrouble, type Sent } from "../outbox.ts";
-import { useNow } from "../parts.tsx";
+import { type Attached, isTrouble, type Sent } from "../outbox.ts";
+import { Counts, useNow } from "../parts.tsx";
 import { chatSettings as settings } from "./settings.ts";
 import { spent, t } from "./words.ts";
+import { attachedIn, PICTURE, sentAs } from "./attached.ts";
+import { answerOf } from "./card.tsx";
 import { FileName } from "./file-name.tsx";
 import { BoxAddress } from "./linked.tsx";
-import { Markdown, Own } from "./markdown.tsx";
+import { Markdown, Own, PictureAddress, Words } from "./markdown.tsx";
 import { NoteRow } from "./notes.tsx";
 import { isPath, sharedEnds } from "./paths.ts";
 import type { ChatReader } from "./reader.ts";
-import { isPicture, type Kind, kindOf, type Row } from "./rows.ts";
+import { type Kind, kindOf, type Row } from "./rows.ts";
 import { upTo } from "./scroll.ts";
 
 type Work = Extract<Row, { kind: "work" }>;
@@ -44,25 +48,33 @@ function RowIn({ row, live = null, reader, act }: RowProps) {
   if (row.kind === "sent") return row.sent.what.kind === "answer" ? <AnswerRow sent={row.sent} act={act} /> : <MessageRow sent={row.sent} waits={row.waits} act={act} />;
   const { entry } = row;
   switch (entry.type) {
-    case "user": return <>
-      <Pictures of={entry} reader={reader} look="justify-end" />
-      {(entry.text !== "" || !entry.pictures) && <Bubble text={entry.text} files={entry.files} at={entry.at} />}
-    </>;
+    case "user": return <Mine entry={entry} reader={reader} />;
     case "text": return <>{entry.text !== "" && <div className="says"><Markdown text={entry.text} /></div>}<Pictures of={entry} reader={reader} /></>;
     case "note": return <NoteRow note={entry} />;
-    case "files": return <div className={`${LINE} text-xs`}><FileDiff size={13} className="flex-none" /><b className="flex-none font-semibold text-strong">{t.filesChanged(entry.changed.length)}</b><Files names={entry.changed} of={entry} open /></div>;
+    // where they do not fit beside it, the files stand below what is said of all of them
+    case "files": return <div className={`${LINE} flex-wrap gap-y-0 text-xs`}><FileDiff size={13} className="flex-none" /><b className="flex-none font-semibold text-strong">{t.filesChanged(entry.changed.length)}</b>{entry.changed.length > 1 && <Sum of={entry.lines} />}<Files names={entry.changed} of={entry} open /></div>;
   }
 }
 
 /** A message of a person, with its time and a copy of it: the same on its way and once the record has it. */
-const Bubble = ({ text, files, at, look = "" }: { text: string; files: readonly string[]; at: number | null; look?: string }): ReactNode => <div className="flex flex-col items-end gap-1 wide:flex-row-reverse wide:gap-2 touch:flex-col">
-  <div className={`me m-0 ml-auto w-fit max-w-[92%] min-w-0 rounded-xl rounded-br-sm border border-bubble-line bg-bubble px-4 py-3 text-chat/[1.65] text-strong wide:max-w-[80%] ${look}`}><Said text={text} /><Files names={files} /></div><Foot text={text} at={at} own />
+const Bubble = ({ text, files, sent = [], at, look = "" }: { text: string; files: readonly string[]; /** Paths of files they sent along. */ sent?: readonly string[]; at: number | null; look?: string }): ReactNode => <div className="flex flex-col items-end gap-1 wide:flex-row-reverse wide:gap-2 touch:flex-col">
+  <div className={`me m-0 ml-auto w-fit max-w-[92%] min-w-0 rounded-xl rounded-br-sm border border-bubble-line bg-bubble px-4 py-3 text-chat/[1.65] text-strong wide:max-w-[80%] ${look}`}><Said text={text} /><Files names={files} /><Files names={sent} called={sentAs} open /></div><Foot text={text} at={at} own />
 </div>;
 
 type Reader = Pick<ChatReader, "detail" | "picture">;
 
+/** What somebody said. The pictures they sent along stand over it as they did on their way, the other files under it. */
+function Mine({ entry, reader }: { entry: Extract<Entry, { type: "user" }>; reader: Reader }) {
+  const { words, files } = attachedIn(entry.text), address = useContext(PictureAddress), pictures = files.filter((file) => address(file)), others = files.filter((file) => !address(file)), shots = useShots(pictures.length > 0);
+  return <>
+    <Pictures of={entry} reader={reader} look="justify-end" />
+    {pictures.length > 0 && <div className={`${SHOTS} justify-end`}>{shots ? <shots.Shots urls={pictures.map((file) => address(file)!)} names={pictures.map(sentAs)} paths={pictures} /> : pictures.length > 1 && pictures.map((file) => <i key={file} className="size-36" />)}</div>}
+    {(words !== "" || others.length > 0 || !(entry.pictures || pictures.length > 0)) && <Bubble text={words} files={entry.files} sent={others} at={entry.at} />}
+  </>;
+}
+
 const useFoot = later(() => import("./foot.tsx")), useShots = later(() => import("./shots.tsx")), useStep = later(() => import("./step.tsx"));
-const SHOTS = "mb-2 flex min-h-36 flex-wrap gap-2", NO_FILES: readonly { name: string; file: Blob }[] = [];
+const SHOTS = "mb-2 flex min-h-36 flex-wrap gap-2", NO_FILES: readonly Attached[] = [];
 /** The pictures in what somebody said or a tool answered, and those that the agent drew. Their room is there before them. */
 function Pictures({ of: { id, pictures = 0 }, reader, look = "" }: { of: Tool | Extract<Entry, { type: "user" | "text" }>; reader: Reader; look?: string }) {
   const part = useShots(pictures > 0);
@@ -108,14 +120,19 @@ function same(a: Row, b: Row): boolean {
 
 /** So many files stand on their line; a press shows the others. */
 const FEW = 3;
-/** Files by their names, or their whole paths; with `open` a press on one shows it. What each is, new or gone, stands before it. */
-function Files({ names, of = {}, open = false }: { names: readonly string[]; of?: { added?: string[] | undefined; deleted?: string[] | undefined }; open?: boolean }) {
-  const [all, setAll] = useState(false), more = open && !all ? names.length - FEW : 0;
+/** The lines of several files together; nothing where one of them is not known, as less than all of them would be wrong. */
+function Sum({ of = [] }: { of: Extract<Entry, { type: "files" }>["lines"] }) {
+  const all = of.filter((lines) => lines !== null), sum = (which: "added" | "removed"): number => all.reduce((n, lines) => n + lines[which], 0);
+  return all.length > 0 && all.length === of.length && <Counts added={sum("added")} removed={sum("removed")} />;
+}
+/** Files by their names, or their whole paths; with `open` a press on one shows it, and `called` tells another name of it. What each is, new or gone, stands before it, and behind it how many lines came and went. */
+function Files({ names, of = {}, open = false, called }: { names: readonly string[]; of?: Partial<Pick<Extract<Entry, { type: "files" }>, "added" | "deleted" | "lines">>; open?: boolean; called?: (path: string) => string }) {
+  const [all, setAll] = useState(false), more = open && !called && !all ? names.length - FEW : 0;
   const address = useContext(BoxAddress), shared = useMemo(() => sharedEnds(names, true), [names]), look = "max-w-64 truncate text-xs/4.5 touch:py-3";
   return names.length === 0 ? null : <span className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 touch:gap-y-0">{(more > 0 ? names.slice(0, FEW) : names).map((name, i) => {
-    const what = of.added?.includes(name) ? "added" : of.deleted?.includes(name) ? "deleted" : null, file = open && what !== "deleted" ? address(name, true) : null, [letter, tint] = what && SIGNS[what] || [], said = <span className="file"><FileName path={name} shared={shared} sure /></span>;
+    const what = of.added?.includes(name) ? "added" : of.deleted?.includes(name) ? "deleted" : null, lines = of.lines?.[i], file = open && what !== "deleted" ? address(name, true) : null, [letter, tint] = what && SIGNS[what] || [], said = <span className="file"><FileName path={name} shared={shared} sure words={called?.(name)} /></span>;
     return <span key={i} className="flex min-w-0 items-center gap-1">{letter && <b className={`text-xs font-semibold ${tint}`} title={t.what[what!]}>{letter}</b>}
-      {file !== null ? <a className={`text-file hover:underline ${look}`} href={file} title={name} aria-label={name}>{said}</a> : <span className={look} title={open ? name : undefined}>{said}</span>}</span>;
+      {file !== null ? <a className={`text-file hover:underline ${look}`} href={file} title={name} aria-label={called?.(name) ?? name}>{said}</a> : <span className={look} title={open ? name : undefined}>{said}</span>}{lines && <Counts {...lines} />}</span>;
   })}{more > 0 && <button type="button" className={`rounded-sm px-1 text-dim hover:bg-hover hover:text-strong ${look}`} aria-label={`${t.showMore} +${more}`} aria-expanded={false} onClick={() => setAll(true)}>+{more}</button>}</span>;
 }
 
@@ -223,14 +240,16 @@ function ToolRow({ tool, shared, working, reader }: { tool: Tool; shared: string
 /** `again`: null where this device may only watch. */
 export interface Acts { forget(sent: Sent): void; /** The record has it as this entry, or never had it. */ recorded(sent: Sent, entry?: string): void; again: ((sent: Sent) => void) | null; edit(sent: Sent): void; /** The way there. */ terminal: ReactNode }
 
+/** Where it was only asked whether it may, or whether to go on, the last that was said about it tells more. */
 function AnswerRow({ sent, act }: { sent: Sent; act: Acts }) {
   if (sent.what.kind !== "answer") return null;
-  const { about, text } = sent.what.question;
-  const bad = isTrouble(sent), Sign = bad ? X : Check;
+  const { about, text, prose, screen } = sent.what.question;
+  // a yes to something that is over allows nothing any more, and must not be taken for one to something else
+  const bad = isTrouble(sent), Sign = bad ? X : Check, answer = answerOf(sent.what), late = bad && !screen && (prose || sent.what.text), asks = prose ? text.split("\n")[0]! : (text.includes("?") || asksToAllow(sent.what.question)) && about?.trim().split("\n").at(-1) || text;
   return (
     <div className="answered px-1 text-sm text-dim">
-      <p className="flex min-h-8.5 items-center gap-2"><Sign size={13} className={`flex-none ${bad ? "text-blocked" : "text-done"}`} /><span className="line-clamp-2">{[answerOf(sent.what), about?.trim().split("\n").at(-1) || text].filter(Boolean).join(" · ")}</span></p>
-      {sent.state !== "delivered" && <p className={bad ? "text-blocked" : ""} role="status">{saidOf(sent)}{bad && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}</p>}
+      <p className="flex min-h-8.5 items-center gap-2"><Sign size={13} className={`flex-none ${bad ? "text-blocked" : "text-done"}`} /><span className="line-clamp-2">{answer}{answer && asks && " · "}{prose ? <Words text={asks} /> : asks}</span></p>
+      {sent.state !== "delivered" && <p className={bad ? "text-blocked" : ""} role="status">{saidOf(sent)}{late && act.again && sent.state !== "unclear" && !(sent.state === "expired" && sent.unsure) && <button type="button" className={DO} onClick={() => act.again!(sent)}>{t.asMessage}</button>}{late && <button type="button" className={DO} onClick={() => void copyTold(answer, "text")}>{t.copy}</button>}{bad && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}</p>}
     </div>
   );
 }
@@ -267,7 +286,7 @@ function MessageRow({ sent, waits, act }: { sent: Sent; waits: Extract<Row, { ki
   const late = useWhile(waits?.since ?? sent.made), slow = useWhile(sent.made), look = sent.state === "waiting" || (slow && sent.state === "sending") ? "opacity-65" : "";
   // the one whose files are on their way says so itself, whichever goes last
   const far = slow && sent.state === "sending" ? sent.far : undefined, said = newsOf(sent, (late && waits?.n) || (far === undefined ? 0 : 1));
-  const files = sent.what.kind === "message" ? sent.what.files : NO_FILES, others = files.filter(({ file }) => !isPicture(file)), pictures = useMemo(() => files.filter(({ file }) => isPicture(file)), [files]), shots = useShots(pictures.length > 0);
+  const files = sent.what.kind === "message" ? sent.what.files : NO_FILES, others = files.filter(({ name }) => !PICTURE.test(name)), pictures = useMemo(() => files.filter(({ name }) => PICTURE.test(name)), [files]), shots = useShots(pictures.length > 0);
   if (sent.what.kind !== "message") return null;
   return (
     <div className="mine">

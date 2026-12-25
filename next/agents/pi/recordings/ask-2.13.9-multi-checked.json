@@ -4,6 +4,7 @@
   "about": "单元格内容",
   "many": true,
   "write": false,
+  "prose": true,
   "options": [
    {
     "id": "1",

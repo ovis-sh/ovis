@@ -1,6 +1,7 @@
 import type { Changes, NamedFiles, Pane } from "../../protocol/v1.ts";
 import type { PcView } from "../pc.ts";
 import { linkTo } from "../pcs.ts";
+import { PICTURE } from "../chat/attached.ts";
 import { fetch } from "../way.ts";
 import { bare, nameOf, part, placed, WHOLE, wholePath, whyOf } from "./first.ts";
 import { isLocalPage } from "./pages.ts";
@@ -20,7 +21,7 @@ export function addressOf(pc: PcView, pane: string, named: string, folder = ""):
 
 /** Where the picture is that a text of the pane shows, from `folder`, or below the pane's as with a file; null where its name is none of a picture. */
 export const pictureOf = (pc: string, pane: string, named: string, folder = ""): string | null =>
-  /\.(?:png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i.test(named) ? urlOf(pc, pane, from(folder, named), { meant: "", ...!WHOLE.test(named) && { named } }) : null;
+  PICTURE.test(named) ? urlOf(pc, pane, from(folder, named), { meant: "", ...!WHOLE.test(named) && { named } }) : null;
 
 /** The file a link leads to, without the heading in it. What stays: a line, `a.ts#L12`, and names with the sign in them, `C#/a.md` and `notes#1.md`. */
 export function withoutPart(link: string): string {
