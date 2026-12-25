@@ -210,7 +210,7 @@ export const THUMB_WAYS: Ways = {
     equal(path(page), "/next/pane/pay/chat");
   } },
 
-  "what a phone's menu has of other pages leads there, and back from there is the screen": { async walk({ page, pc, first, open }) {
+  "what a phone's menu has of other pages leads there, and back from there is the screen": { both: true, async walk({ page, pc, first, open }) {
     pc.gone("question:q1");
     const pane = "/next/pane/pay/chat", more = page.locator("main > header").getByRole("button", { name: "More", exact: true }), sheet = page.getByRole("dialog", { name: "More" });
     await page.context().route(({ pathname }) => pathname === "/", (route) => route.fulfill({ contentType: "text/html", body: "<title>another page</title>" }));

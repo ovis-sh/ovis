@@ -1,7 +1,7 @@
 name: New client
 # The ways people use the new client (next/ways/ways.ts), at the size of a phone, on Chromium and on WebKit, the engine
 # of every browser on an iPhone. Not a required check while /next is being built; the merge queue does not run it.
-# Each engine walks them in parts, as all of them take one runner more than twenty minutes.
+# Each engine has a runner of its own, as both take one more than twenty minutes.
 on:
   pull_request:
     paths:
@@ -31,14 +31,13 @@ concurrency:
   cancel-in-progress: true
 jobs:
   ways:
-    name: Ways through the new client (${{ matrix.browser }} ${{ matrix.part }}/2)
+    name: Ways through the new client (${{ matrix.browser }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         browser: [chromium, webkit]
-        part: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,4 +61,3 @@ jobs:
         run: bun next/ways/run.ts
         env:
           OVIS_WAYS_BROWSER: ${{ matrix.browser }}
-          OVIS_WAYS_PART: ${{ matrix.part }}/2

@@ -502,7 +502,7 @@ export const MENU_WAYS: Ways = {
     await page.mouse.up();
   } },
 
-  "a tab goes to another workspace, with who looks at it and what they wrote, and a pane comes in beside another one": { ...PC, async walk({ page, pc, first, open }) {
+  "a tab goes to another workspace, with who looks at it and what they wrote, and a pane comes in beside another one": { both: true, ...PC, async walk({ page, pc, first, open }) {
     pc.gone("question:q1");
     pc.onChange = (change) => {
       if (change.do !== "to_workspace") return null;

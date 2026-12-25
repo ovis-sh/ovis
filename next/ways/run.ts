@@ -13,9 +13,8 @@ import { TYPING_WAYS } from "./ways.typing.ts";
 
 /**
  * `bun next/ways/run.ts [word…]`: every way of ways.ts whose name has the words, on Chromium and WebKit at the size of a
- * phone, against the built client (`bun run build`) and scripted PCs, once with these screens beside today's and once
- * with a PC that opens them first (next/protocol/first.ts). OVIS_WAYS_BROWSER names one of the two browsers,
- * and OVIS_WAYS_PART=1/2 is the first half of the ways.
+ * phone, against the built client (`bun run build`) and scripted PCs that open these screens first (next/protocol/first.ts).
+ * Those that say `both` are walked with a PC that opens today's first as well. OVIS_WAYS_BROWSER names one of the two browsers.
  */
 export interface Way {
   page: Page;
@@ -44,13 +43,11 @@ async function firstLoad(): Promise<number> {
   return [...files, words].reduce((sum, size) => sum + size, gzipSync(page).length);
 }
 const words = process.argv.slice(2);
-const ways = Object.entries({ ...WAYS, ...TERMINAL_WAYS, ...TYPING_WAYS, ...MENU_WAYS, ...THUMB_WAYS, ...RECORDED_WAYS }).flatMap(([name, way]) => [{ name, way, first: false }, { name: `${name}, these screens first`, way, first: true }])
+const ways = Object.entries({ ...WAYS, ...TERMINAL_WAYS, ...TYPING_WAYS, ...MENU_WAYS, ...THUMB_WAYS, ...RECORDED_WAYS }).flatMap(([name, way]) => [{ name, way, first: true }, ...way.both ? [{ name: `${name}, today's screens first`, way, first: false }] : []])
   .filter(({ name }) => words.every((word) => name.includes(word)));
 const only = process.env["OVIS_WAYS_BROWSER"];
 if (!["chromium", "webkit", undefined].includes(only)) throw new Error("OVIS_WAYS_BROWSER is chromium, webkit, or both without it");
 const browsers = ([["chromium", chromium], ["webkit", webkit]] as const).filter(([name]) => (only ?? name) === name);
-const [part, parts] = /^([1-9]\d*)\/([1-9]\d*)$/.exec(process.env["OVIS_WAYS_PART"] ?? "1/1")?.slice(1).map(Number) ?? [];
-if (!part || !parts || part > parts) throw new Error("OVIS_WAYS_PART is 1/2, 2/2 and the like, or all of them without it");
 /** Of each engine; more than the processor has room for, and taps come late. */
 const AT_ONCE = Math.min(6, Math.ceil(availableParallelism() / browsers.length));
 
@@ -81,7 +78,7 @@ let failed = 0, walked = 0;
 const began = performance.now();
 await Promise.all(browsers.map(async ([engine, type]) => {
   const browser = await type.launch(engine === "chromium" && process.env["CHROME_PATH"] ? { executablePath: process.env["CHROME_PATH"] } : {});
-  const queue = ways.filter(({ way: { on } }) => (on ?? engine) === engine).filter((_, i) => i % parts === part - 1);
+  const queue = ways.filter(({ way: { on } }) => (on ?? engine) === engine);
   await Promise.all(Array.from({ length: AT_ONCE }, async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
       const { name, way, first } = next, start = performance.now();
