@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
 import * as v1 from "./v1.ts";
-import { type Entry, entitiesIn, entriesIn, Event, limitIn, type Limit, type Pane, type Pc, type Question, Receipt, type Tab, type Workspace } from "./v1.ts";
+import { Commands, type Entry, entitiesIn, entriesIn, Event, limitIn, type Limit, type Pane, type Pc, type Question, Receipt, type Tab, type Workspace } from "./v1.ts";
 
 /** What an older version is told, with a word for each that only a newer one has: what it stands in is still there. */
 it("keeps all that a newer PC tells of in the list, and passes over kinds of things and fields it does not know", () => {
@@ -33,21 +33,25 @@ it("keeps the place of an entry of a newer PC in the chat, with its words", () =
   const said = { type: "text", id: "a", at: 1, text: "Done" } as const;
   expect(entriesIn([said, { type: "drawing", id: "b", at: 2, text: "A till" }, { type: "sound", id: "c", seconds: 3 }, { type: "note", id: "d", at: 4, text: "It rains", of: "weather" }, { type: "nothing" }]))
     .toEqual([said, { type: "note", id: "b", at: 2, text: "A till" }, { type: "note", id: "c", at: null, text: "" }, { type: "note", id: "d", at: 4, text: "It rains" }]);
+  const clear = { name: "clear", about: "Empties it" };
+  expect(Commands.parse({ commands: [clear, { ...clear, sign: "@" }] })).toEqual({ commands: [clear] });
   expect(Event.parse({ type: "away", pc: "far", why: "on holiday" })).toEqual({ type: "away", pc: "far", why: "off" });
 });
 
 /** The lists of words in a shape of which another word takes along what it stands in. */
-function brittle(shape: unknown, seen = new Set<unknown>()): string[] {
+function brittle(shape: unknown, seen = new Set<unknown>(), name = ""): string[] {
   if (typeof shape !== "object" || shape === null || seen.has(shape)) return [];
   seen.add(shape);
-  const def = (shape as { _zod?: { def: { type: string; entries?: object } } })._zod?.def;
+  const def = (shape as { _zod?: { def: { type: string; entries?: object; values?: unknown[] } } })._zod?.def;
   if (def?.type === "enum") return [Object.values(def.entries!).join()];
+  // one word alone is a list too, but for those that say what a thing is
+  if (def?.type === "literal" && typeof def.values![0] === "string" && !["kind", "type", "result"].includes(name)) return def.values!.map(String);
   if (def?.type === "lazy") return [];
-  return Object.values(def ?? shape).flatMap((part) => brittle(part, seen));
+  return Object.entries(def ?? shape).flatMap(([part, of]) => brittle(of, seen, def || /^\d+$/.test(part) ? name : part));
 }
 it("has no list of words, in all that a PC tells, that a newer PC could not make longer", () => {
   // a request is another thing: it is refused where a word in it is not known. And a tab is read again by `entitiesIn`
-  const told = { Event: v1.Event, Entity: v1.Entity, Receipt: v1.Receipt, Entry: v1.Entry, Chat: v1.Chat, Models: v1.Models, AsideAnswer: v1.AsideAnswer, Commands: v1.Commands, Finds: v1.Finds, Work: v1.Work, Detail: v1.Detail, Worktrees: v1.Worktrees, Changed: v1.Changed, Agents: v1.Agents, Conversations: v1.Conversations, Begun: v1.Begun, TerminalWord: v1.TerminalWord, Folder: v1.Folder, Changes: v1.Changes, Load: v1.Load, Notices: v1.Notices, Alert: v1.Alert, AlertDevice: v1.AlertDevice };
+  const told = { Event: v1.Event, Entity: v1.Entity, Receipt: v1.Receipt, Entry: v1.Entry, Chat: v1.Chat, Models: v1.Models, AsideAnswer: v1.AsideAnswer, Commands: v1.Commands, Finds: v1.Finds, Work: v1.Work, Detail: v1.Detail, Worktrees: v1.Worktrees, Changed: v1.Changed, Agents: v1.Agents, Conversations: v1.Conversations, Begun: v1.Begun, TerminalWord: v1.TerminalWord, Folder: v1.Folder, Changes: v1.Changes, Load: v1.Load, Notices: v1.Notices, Alert: v1.Alert };
   expect(Object.entries(told).flatMap(([name, shape]) => brittle(shape).map((words) => `${name}: ${words}`))).toEqual(["Entity: right,down"]);
   expect(brittle(v1.Pin)).toEqual(["workspace,pane"]);
 });

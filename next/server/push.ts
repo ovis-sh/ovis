@@ -4,7 +4,7 @@ import { isIP } from "node:net";
 import { join } from "node:path";
 import webpush from "web-push";
 import * as z from "zod/mini";
-import { type Alert, AlertDevice } from "../protocol/v1.ts";
+import { type Alert, AlertDevice, known } from "../protocol/v1.ts";
 import { writePrivate } from "./private.ts";
 
 /** What waits for a person still waits when the phone has signal again; that something is finished is no news after an hour. */
@@ -47,7 +47,7 @@ export class Push {
   #all(): Device[] {
     if (!this.#devices) {
       const path = this.#path();
-      this.#devices = existsSync(path) ? z.array(Device).parse(JSON.parse(readFileSync(path, "utf8"))) : [];
+      this.#devices = existsSync(path) ? known(Device, z.array(z.unknown()).parse(JSON.parse(readFileSync(path, "utf8")))) : [];
     }
     return this.#devices;
   }

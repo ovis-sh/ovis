@@ -103,7 +103,8 @@ function Chip({ label, says, look, seen, onOpen, inside, children }: { label: st
 const HEAD = "flex items-baseline gap-2 px-2 pt-2 pb-1 text-xs font-medium text-dim", LIST = "min-h-0 overflow-y-auto overscroll-contain p-1 outline-none max-wide:px-2 max-wide:pb-4 [scrollbar-width:thin]";
 
 function All({ ref, tasks, plan, done, talkOf, close }: Pick<Work, "tasks" | "plan"> & { ref: Ref<HTMLDivElement>; done: number; talkOf: TalkOf; close: () => void }) {
-  const run = tasks.filter(({ state }) => state === "runs"), ended = tasks.filter(({ state }) => state !== "runs"), failed = ended.filter(({ state }) => state === "failed" || state === "lost").length;
+  // one of which a newer PC says something else may go on
+  const goesOn = ({ state, ended }: Task): boolean => state === "runs" || (state === "unknown" && ended === null), run = tasks.filter(goesOn), ended = tasks.filter((task) => !goesOn(task)), failed = ended.filter(({ state }) => state === "failed" || state === "lost").length;
   const talk = ({ id, talks }: Task) => talks && { href: talkOf(id), close };
   const [unfolded, unfold] = useState(run.length + plan.length === 0), Fold = unfolded ? ChevronDown : ChevronRight;
   return (

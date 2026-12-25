@@ -188,7 +188,7 @@ function said({ box, line: { state, since, held, unsure }, shown: { ready, broke
     {held !== null && <><span className="basis-full">{t.heldTyped}</span>{words(held)}{state === "live" && <>{button(t.typeNow, () => box.line.settle(true), true)}{button(t.drop, () => box.line.settle(false))}</>}</>}
   </>;
   if (state === "live") return held === null && unsure === null ? null : <Said>{left}</Said>;
-  return <Said><span className="min-w-0 flex-1">{{ exited: t.exited, gone: t.gone, taken: t.taken }[state]}</span>{state === "taken" && button(t.openHere, () => box.line.reopen(), true)}{left}</Said>;
+  return <Said><span className="min-w-0 flex-1">{{ exited: t.exited, gone: t.gone, taken: t.taken, ended: t.ended }[state]}</span>{state === "taken" && button(t.openHere, () => box.line.reopen(), true)}{state === "ended" && button(t.openAgain, () => box.line.reopen(), true)}{left}</Said>;
 }
 
 const CONTROL = /\p{Cc}/u;
@@ -222,7 +222,7 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
   const hidden = settings.hiddenField || line ? shown.question : null, open = line && hidden === null;
   const folds = touch && settings.foldBar && open, bar = keys && (!folds || unfolded);
   /** Nobody would get what is typed now. */
-  const over = !box || !types || shown.broken || state === "exited" || state === "gone" || state === "taken";
+  const over = !box || !types || shown.broken || state === "exited" || state === "gone" || state === "taken" || state === "ended";
   // no key is held that nobody sees
   useEffect(() => () => { if (bar) box?.unhold(); }, [box, bar]);
 

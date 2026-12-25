@@ -361,3 +361,16 @@ it("asks for a permission or for a word, as each device wishes", async () => {
   const texts = (heard: Alert[]): number => heard.filter(({ kind }) => kind === "call").length;
   expect([texts(both), texts(words)]).toEqual([2, 1]);
 });
+
+it("calls for a question of a newer PC that is made otherwise, with no buttons, and for all else there", async () => {
+  const ovis = await start(pane("blocked"), { ...question(), options: { from: 0, to: 10 } } as unknown as Question), heard = await subscribe(ovis, "phone");
+  put(pane("blocked", { id: "o" }), { ...question({ id: "q2", pane: "o" }), options: [{ id: "1", says: "Yes" }] } as unknown as Question);
+  await pass(12);
+  expect(heard.map((alert) => [alert.kind === "call" && alert.pane, alert.kind === "call" && alert.text, "buttons" in alert && alert.buttons])).toEqual([["p", "Do you want to proceed?", false], ["o", "Do you want to proceed?", false]]);
+});
+
+it("keeps the devices it can read where one has a wish of a newer version", async () => {
+  const { device } = browser("phone"), kept = { ...device, owner: null };
+  await Bun.write(join(folder, "next-alerts.json"), JSON.stringify([{ ...kept, endpoint: "https://push.example/other", wishes: { ...device.wishes, finished: "at night" } }, kept]));
+  expect(new Push(folder, () => "all").devices().map(({ endpoint }) => endpoint)).toEqual([device.endpoint]);
+});

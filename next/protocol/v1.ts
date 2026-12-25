@@ -103,7 +103,9 @@ export const Workspace = z.object({
 });
 export type Workspace = z.infer<typeof Workspace>;
 
-/** How the panes of a tab stand: `second` right of or under `first`, which has `share` of the whole, 0 to 1. */
+/**
+ * How the panes of a tab stand, each as `{ pane: id }` in whatever way a later version may add, or this one would lose it: `second` right of or under `first`, which has `share` of the whole, 0 to 1.
+ */
 export type Shape = { pane: string } | { split: "right" | "down"; share: number; first: Shape; second: Shape };
 export const Shape: z.ZodMiniType<Shape> = z.union([
   z.object({ pane: id }),
@@ -476,7 +478,7 @@ export type Task = z.infer<typeof Task>;
  */
 export const Chat = z.object({
   /** Whether the entries are the agent's own record or, where none agrees with the screen, the terminal's text. */
-  from: word(["record", "screen"], "record"),
+  from: word(["record", "screen", "other"], "other"),
   /** Another one when the pane goes on with another conversation; null for the terminal's text, and for a record without entries where nobody has said anything yet. */
   conversation: z.nullable(id),
   /** These are the newest and take the place of all that was read before. So it is also where the pane has moved on to another conversation, or somebody went back to an earlier message. */
@@ -538,7 +540,8 @@ export const AsideAnswer = z.union([z.object({ answer: z.string(), retold: z.opt
 export type AsideAnswer = z.infer<typeof AsideAnswer>;
 
 /** GET /v1/panes/:pane/commands: what the agent does for a message that starts with `/`, or this `sign`, and one of these names; or has it anywhere, where it counts `inside`. */
-export const Commands = z.object({ commands: z.array(z.object({ name: z.string(), about: z.string(), sign: z.optional(z.literal("$")), inside: z.optional(z.literal(true)) })) });
+const Command = z.object({ name: z.string(), about: z.string(), sign: z.optional(z.literal("$")), inside: z.optional(z.literal(true)) });
+export const Commands = z.object({ commands: z.pipe(z.array(z.unknown()), z.transform((commands) => known(Command, commands))) });
 export type Commands = z.infer<typeof Commands>;
 
 /**
@@ -708,7 +711,7 @@ export const TerminalWord = z.discriminatedUnion("type", [
   z.object({ type: z.literal("typed"), bytes: z.number() }),
   z.object({ type: z.literal("screen"), columns: z.number(), rows: z.number(), yours: z.boolean(), theirs: z.optional(z.literal(true)) }),
   z.object({ type: z.literal("shown") }),
-  z.object({ type: z.literal("end"), why: word(["exited", "gone", "taken"], "gone") }),
+  z.object({ type: z.literal("end"), why: word(["exited", "gone", "taken", "ended"], "ended") }),
 ]);
 export type TerminalWord = z.infer<typeof TerminalWord>;
 
@@ -818,7 +821,7 @@ export type Notices = z.infer<typeof Notices>;
 /** What a device speaks, as `en`. One that is newer than its PC may speak what that has no words for: it hears English then. */
 const language = z.string();
 /** What a device wants to hear of. `long`: only of a turn that worked for a minute or more. `workers`: also of an agent whose finish another agent has heard of (`Pane.finish`). `off`: the PCs it wants to hear nothing of, each by its `server` or its name; one that leaves this out hears of the PC alone that it asks. */
-export const AlertWishes = z.object({ questions: z.boolean(), permissions: z.optional(z.boolean()), finished: word(["off", "long", "always"], "always"), failed: z.boolean(), workers: z.optional(z.boolean()), off: z.optional(z.array(z.string())) });
+export const AlertWishes = z.object({ questions: z.boolean(), permissions: z.optional(z.boolean()), finished: z.enum(["off", "long", "always"]), failed: z.boolean(), workers: z.optional(z.boolean()), off: z.optional(z.array(z.string())) });
 export type AlertWishes = z.infer<typeof AlertWishes>;
 
 /**
