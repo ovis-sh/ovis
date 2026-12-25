@@ -199,6 +199,14 @@ export class BrowserControls {
     return { control: this.shown(control), key, ...(cdp === null ? {} : { cdp: { url: cdp, header: KEY_HEADER } }) };
   }
 
+  /** The page that the pane's agent drives now, by the address of its panel, and since when; of several the newest. */
+  drivenBy(paneId: string): { url: string; at: number } | undefined {
+    if (this.controls.size === 0) return undefined;
+    const pane = this.local()?.snapshot?.panes.find(({ pane_id }) => pane_id === paneId);
+    const control = pane && [...this.controls.values()].findLast(({ agent }) => sameAgent(agent, { tab_id: pane.tab_id, pane_id: pane.pane_id, ...(pane.terminal_id ? { terminal_id: pane.terminal_id } : {}) }));
+    return control && { url: this.options.panels.get(control.panelId).url, at: control.startedAt };
+  }
+
   private shown(control: Control): BrowserControl {
     this.lapse(control);
     return {

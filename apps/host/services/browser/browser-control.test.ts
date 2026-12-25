@@ -132,6 +132,20 @@ describe("starting a control", () => {
     expect(fake.opened).toHaveLength(1);
   }));
 
+  it("is told by the pane of its agent, with the panel's address, until it ends", () => withTempDir("ovis-control-", async (dir) => {
+    const { controls, panels, panelId, tick, roster } = await setup(dir, pages().open);
+    expect(controls.drivenBy("w1:p3")).toBeUndefined();
+    await controls.start(panelId, "w1:p3");
+    expect(["w1:p1", "w1:p2", "w1:p3", "w9:p9"].map((pane) => controls.drivenBy(pane))).toEqual([undefined, undefined, { url: "http://localhost:5173/", at: 1_000 }, undefined]);
+    // the newest of two
+    const second = await panels.open({ machineId: "local", paneId: "w1:p3", url: "http://localhost:4000/" });
+    tick(5);
+    await controls.start(second.id, "w1:p3");
+    expect(controls.drivenBy("w1:p3")).toEqual({ url: "http://localhost:4000/", at: 1_005 });
+    roster([TWO_TABS[0]!, TWO_TABS[1]!, pane("w1:p3", "w1:t3", "term-other")]);
+    expect(controls.drivenBy("w1:p3")).toBeUndefined();
+  }));
+
   it("runs on the agent profile, or on an empty one of its own when asked for a fresh one", () => withTempDir("ovis-control-", async (dir) => {
     const fake = pages();
     const { controls, panelId } = await setup(dir, fake.open);

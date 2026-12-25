@@ -745,7 +745,10 @@ export function createServer(
       ...options.telemetry ? { counts: nextCounts(options.telemetry, (visit) => core.countVisit(undefined, visit)) } : {},
       finish: (pane) => core.workers.alertOf(pane),
       starter: (pane) => core.started.starterOf(pane),
-      page: (pane) => browserPanels?.openedByAgent(pane),
+      page(pane) {
+        const driven = browserControls?.drivenBy(pane);
+        return driven ? { ...driven, driven: true } : browserPanels?.openedByAgent(pane);
+      },
       typed: core.personTyped,
       seen: (pane) => { core.workers.seen(pane); },
       asks,

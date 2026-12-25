@@ -162,8 +162,8 @@ export const Pane = z.object({
   finish: z.optional(word(["held", "told", "long"], undefined)),
   /** The pane that started this one, or whose agent had it opened for a task, where that is known and still there. */
   parent: z.optional(id),
-  /** The page that its agent opened last and that is still open, and when it did that. */
-  page: z.optional(z.object({ url: z.string(), at: time })),
+  /** The page that its agent opened last and that is still open, and when it did that. `driven`: one that it presses and types in now, since then, in a browser of its own, which only today's Ovis shows. */
+  page: z.optional(z.object({ url: z.string(), at: time, driven: z.optional(z.literal(true)) })),
   /** herdr 1: nothing is above what its agent shows. The wheel goes to the agent then, and does not move old lines of herdr's. */
   whole: z.optional(z.boolean()),
   /** herdr 1 could not bring it back when it was started anew, and says so why: there is no terminal in it, and nobody can type there. */

@@ -5104,6 +5104,30 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.change("export", { page: undefined });
   } },
 
+  "an agent that uses a browser is told in one line, which leads to its pane in today's screens, where that is seen": { size: { width: 360, height: 740 }, async walk({ page, pc, open }) {
+    const line = page.getByText("Using a browser"), shows = page.getByRole("link", { name: "Show in the old Ovis" }), url = "http://localhost:5173/";
+    pc.change("export", { page: { url, at: 1, driven: true } });
+    await open("/next/pane/export");
+    await see(line);
+    const { pathname, searchParams } = new URL((await shows.getAttribute("href"))!, page.url());
+    deepEqual([pathname, searchParams.get("machine"), searchParams.get("pane"), searchParams.get("view")], ["/", "local", "export", "chat"]);
+    equal(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+    // all of the words stand there, with room for a finger
+    ok(await line.evaluate((words) => words.scrollWidth <= words.clientWidth));
+    ok((await shows.boundingBox())!.height >= 44);
+    // it is through with that: what it opened is told as before, and once that was put away the next browser is told again
+    pc.change("export", { page: { url, at: 2 } });
+    await see(page.getByText("Opened a page"));
+    equal(await line.count(), 0);
+    pc.change("export", { page: { url, at: 3, driven: true } });
+    await see(line);
+    await page.getByRole("button", { name: "Dismiss" }).click();
+    await until(async () => await line.count() === 0);
+    pc.change("export", { page: { url, at: 4, driven: true } });
+    await see(line);
+    pc.change("export", { page: undefined });
+  } },
+
   "what is left of the accounts: the short of it below the list, all of it on a press": { async walk({ page, pc, open }) {
     await open("/next/");
     const strip = page.getByRole("button", { name: /^Subscription usage/ }), usage = page.getByRole("dialog", { name: "Subscription usage" }), list = page.getByRole("dialog", { name: "Workspaces" });
