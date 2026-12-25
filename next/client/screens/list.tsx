@@ -53,7 +53,7 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: 
   const isUnfolded = (pc: PcView, { id, repo }: Workspace): boolean => isOpen(`${pc.address}|${id}`, recall(`ovis:worktree-group-collapsed:${oldName(pc.address)}:${repo?.id}`) !== "1");
   /** What the menu of a row is known by. A device that may only watch gets none, but to hide a PC. */
   const menuOf = (kind: "pc" | "workspace" | "agent", pc: PcView, id = ""): string | undefined => (kind === "pc" && pc.id !== null || isOn(pc) && canBegin(all, pc)) ? `${kind}:${pc.address}|${id}` : undefined;
-  const narrow = useNarrow(), updates = useUpdates(narrow && all.some((one) => isOn(one) && !one.watch));
+  const narrow = useNarrow(), updates = useUpdates(narrow && covered && all.some((one) => one.connection === "live" && !one.watch));
   /** How high the workspaces are above the agents, once somebody moved the edge between them. */
   const [height, resize] = useSize("ovis:next-folders-height", "ovis:sidebar-split");
   /** One that stands alone needs no name, but for another one than the PC the page came from. */
@@ -183,7 +183,7 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: 
         className="relative z-10 h-px flex-none cursor-row-resize bg-line outline-none before:absolute before:inset-x-0 before:-top-1 before:h-2 hover:bg-line-strong focus-visible:bg-accent active:bg-accent touch:before:inset-x-[calc(50%-3rem)] touch:before:-top-6 touch:before:h-8 touch:after:absolute touch:after:top-1/2 touch:after:left-1/2 touch:after:h-1 touch:after:w-8 touch:after:-translate-1/2 touch:after:rounded-full touch:after:bg-line-strong" />}
       {everyone.length > 0 && <Agents places={everyone} pinned={pins.flatMap(({ on, kind, id }) => kind === "pane" ? everyone.filter(({ pc, pane }) => pc === on && todays(pane) === id).map(keyOf) : [])} searching={word !== ""} open={agents} turn={() => fold(half, !isOpen(half))} menuOf={({ pc, pane }) => menuOf("agent", pc, pane.id)} {...{ statusOf, chosen, sent, isOpen, fold }} asks={menu !== null} />}
       {notice && !away && <notice.Notice pc={own} pcs={all} newHere={NEW_HERE} />}
-      {narrow && updates && <updates.UpdatesRow pcs={all} current={on} />}
+      {narrow && covered && updates && <updates.UpdatesRow pcs={all} current={on} />}
       <footer className="flex-none border-t border-line pb-safe">
         <div className="relative flex h-9.5 items-center pr-2 pl-1.75 touch:h-14 touch:pl-1">
           <SettingsLink size={16} on={all.some(({ connection }) => connection === "live")} />

@@ -55,7 +55,7 @@ interface Group { pc: PcView; rows: readonly AgentUpdate[] }
 
 function useAgentUpdates(pcs: readonly PcView[], current: PcView | undefined, open: boolean) {
   useSyncExternalStore(subscribe, () => version);
-  const eligible = pcs.filter((pc) => isOn(pc) && !pc.watch && !pc.twin), key = JSON.stringify(eligible.map(({ address }) => address));
+  const eligible = pcs.filter((pc) => pc.connection === "live" && !pc.watch && !pc.twin), key = JSON.stringify(eligible.map(({ address }) => address));
   const eligibleRef = useRef(eligible);
   eligibleRef.current = eligible;
 
@@ -79,7 +79,7 @@ function useAgentUpdates(pcs: readonly PcView[], current: PcView | undefined, op
   const ordered = current ? [current, ...eligible.filter((pc) => pc.address !== current.address)] : eligible;
   const groups: Group[] = ordered.flatMap((pc) => { const rows = isOn(pc) && !pc.watch && !pc.twin ? byPc.get(pc.address) : undefined; return rows?.length ? [{ pc, rows }] : []; });
   const all = groups.flatMap(({ rows }) => rows);
-  const runningPcs = groups.filter(({ rows }) => rows.some((row) => row.state === "running")).map(({ pc }) => pc.address), runningKey = JSON.stringify(runningPcs);
+  const runningPcs = groups.filter(({ pc, rows }) => pc.connection === "live" && !pc.watch && !pc.twin && rows.some((row) => row.state === "running")).map(({ pc }) => pc.address), runningKey = JSON.stringify(runningPcs);
 
   useEffect(() => {
     if (runningPcs.length === 0) return;
