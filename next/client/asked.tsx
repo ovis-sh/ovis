@@ -1,6 +1,6 @@
 import { type MouseEvent as Press, type ReactNode, useEffect, useRef, useState } from "react";
 import { asksMenu } from "./keys.ts";
-import { type Choice, inside, row, useMenu, useSheet } from "./more.tsx";
+import { type Choice, useMenu, useSheet } from "./more.tsx";
 import { useNarrow } from "./parts.tsx";
 
 /** A finger that rests as long on a row as in today's Ovis asks for its menu, and one that went this far scrolls. */
@@ -118,6 +118,6 @@ export function AskedMenu({ asked, subject, onClose }: { asked: Asked; subject: 
   const since = useRef(0), onClickCapture = (event: Press): void => { if (event.detail > 0 && performance.now() - since.current < DOUBLE_MS) { event.preventDefault(); event.stopPropagation(); } };
   if (over) return null;
   const { title } = into ?? subject, choices = (into ?? subject).choices.map((choice) => choice.into ? { ...choice, act: () => { since.current = performance.now(); choose({ asked, label: choice.label }); } } : choice);
-  if (below) return sheet && <sheet.PhoneMenu label={title} head={<span className="font-sans text-sm font-medium text-strong">{title}</span>} {...{ choices, row, inside, onClose, onClickCapture }} />;
-  return menu && <menu.PointMenu key={`${asked.x} ${asked.y} ${into ? 1 : 0}`} x={asked.x} y={asked.y} keys={into !== undefined || asked.by === "keys"} place={into ? null : subject.place} {...{ title, choices, row, inside, onClose, onClickCapture }} />;
+  if (below) return sheet && <sheet.PhoneMenu label={title} head={<span className="font-sans text-sm font-medium text-strong">{title}</span>} {...{ choices, onClose, onClickCapture }} />;
+  return menu && <menu.PointMenu key={`${asked.x} ${asked.y} ${into ? 1 : 0}`} x={asked.x} y={asked.y} keys={into !== undefined || asked.by === "keys"} place={into ? null : subject.place} {...{ title, choices, onClose, onClickCapture }} />;
 }

@@ -3,7 +3,7 @@ import { change, type Outcome } from "./layout.ts";
 import { within } from "./outbox.ts";
 import type { PcView } from "./pc.ts";
 import { canBegin, isOn, ownOf, panesOf, pinKey, pinsIn, tabsOf, workspacesOf } from "./pcs.ts";
-import { arrange } from "./placing.ts";
+import { arrange } from "./place.ts";
 import { refused } from "./refused.ts";
 import { fetch } from "./way.ts";
 import { t } from "./words.ts";

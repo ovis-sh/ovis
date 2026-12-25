@@ -3,7 +3,8 @@ import { Drawer } from "@base-ui/react/drawer";
 import { type MouseEvent, type ReactElement, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { closeLast, useBack } from "./back.ts";
 import { go } from "./go.ts";
-import { type Choice, partsOf } from "./more.tsx";
+import { inside, partsOf, row } from "./menu-rows.tsx";
+import type { Choice } from "./more.tsx";
 import { UNDER } from "./parts.tsx";
 import { clear, underFinger } from "./swipe.ts";
 import { HOME } from "./way.ts";
@@ -80,7 +81,7 @@ export function Side({ label, open, width, onClose, onGone, children }: { label:
 }
 
 /** The menu of `More` on a phone; without a button that of a row a finger rested on. */
-export function PhoneMenu({ label, head, button, onClose, onClickCapture, choices, row, inside, tapped = false }: { label: string; head: ReactNode; choices: readonly Choice[]; row: string; inside: (choice: Choice) => ReactNode } & ({ tapped: boolean; button: ReactElement; onClose?: never; onClickCapture?: never } | { onClose: () => void; onClickCapture: (event: MouseEvent) => void; button?: never; tapped?: never })) {
+export function PhoneMenu({ label, head, button, onClose, onClickCapture, choices, tapped = false }: { label: string; head: ReactNode; choices: readonly Choice[] } & ({ tapped: boolean; button: ReactElement; onClose?: never; onClickCapture?: never } | { onClose: () => void; onClickCapture: (event: MouseEvent) => void; button?: never; tapped?: never })) {
   return (
     <Sheet label={label} {...button ? { trigger: button, tapped } : { open: true, onClose, focus: () => null }}>
       <div onClickCapture={onClickCapture} className="min-h-0 overflow-y-auto overscroll-contain px-3 pb-5">
