@@ -34,24 +34,24 @@ export const cardOf = (chat: string): string => `${chat}|card`;
  * The question of a pane and its answers. `sent` is the last answer given to it, which the outbox keeps, so the card
  * may close and open again and still says what was pressed. Give it the question's id as `key`: another question is another card.
  */
-export function Card({ address, question, behind, sent: last, drafts, answer, watch, terminal }: {
+export function Card({ address, question, behind, sent, drafts, answer, watch, terminal }: {
   address: string; question: Question; /** Something covers it: nobody has read it before that is gone. */ behind: boolean; sent: Sent | undefined; drafts: Drafts; answer: (options: string[], text: string | null) => void; /** Nobody can answer from here. */ watch: boolean; terminal: ReactNode;
 }) {
   const { text, about, options, many, write, prose, screen, given: before } = question, keyed = useKeyed(screen !== undefined), place = cardOf(`${address}|${question.pane}`);
-  // one that was taken before this card came up: somebody came back to the question since
-  const [past] = useState(last?.state === "delivered" ? last.request : null), sent = last?.request === past ? undefined : last;
   const given = sent?.what.kind === "answer" ? sent.what : undefined;
   /** What is on its way, also from the message box or another tab: it shows instead of what was picked here. A key is that until the screen has changed. */
   const out = sent && !isTrouble(sent) && given?.question.screen?.id === screen?.id ? given : undefined;
   const [chosen, setChosen] = useBegun<readonly string[]>(question.id, given?.options ?? before?.options ?? []);
-  const [typed, setOwn] = useState(() => { const was = drafts.of(place); return screen ? undefined : was.to === question.id ? was.text : given?.text ?? undefined; });
+  /** That the words were taken out here: those it was answered with before do not come again. */
+  const emptied = `${question.id} emptied`;
+  const [typed, setOwn] = useState(() => { const was = drafts.of(place); return screen ? undefined : was.to === question.id ? was.text : begun.has(emptied) ? "" : given ? given.text ?? "" : undefined; });
   const own = typed ?? before?.text ?? "";
   const { fresh, anew, begins, isMeant } = useRead(`${askedIn(question)}${sent && isTrouble(sent) ? sent.request : ""}${behind}${screen !== undefined && !keyed}`);
   /** Down to one line, so that what the answer depends on can be read above it. */
   const [folded, setFolded] = useState(false);
   /** What came of the way back. It is worth nothing later: without a connection it only says so. */
-  const [turned, setTurned] = useState<string | null>(null);
-  const still = fresh || watch || out !== undefined || turned === t.sending;
+  const [turned, setTurned] = useState<"sending" | "lost" | "unclear" | null>(null);
+  const still = fresh || watch || out !== undefined || turned === "sending";
   const words = own.trim() || null;
   const press = (id: string): void => {
     if (!isMeant() || still) return;
@@ -66,11 +66,13 @@ export function Card({ address, question, behind, sent: last, drafts, answer, wa
   };
   const turn = async (): Promise<void> => {
     if (!isMeant() || still) return;
-    setTurned(t.sending);
-    const receipt = await act(`${address}/v1/panes/${encodeURIComponent(question.pane)}/answer`, { request: uuid(), question: question.id, options: [], text: null, back: true }).catch(() => undefined);
-    setTurned(receipt === null ? t.connection.lost : receipt?.result === "delivered" ? null : t.notBack);
+    setTurned("sending");
+    const receipt = await act(`${address}/v1/panes/${encodeURIComponent(question.pane)}/answer`, { request: uuid(), question: question.id, options: [], text: null, back: true }).catch(() => navigator.onLine ? undefined : null);
+    // the other question may be a moment behind: this one is new again
+    anew();
+    setTurned(receipt === null ? "lost" : receipt?.result === "delivered" ? null : "unclear");
   };
-  const said = sent && saidOf(sent) || turned;
+  const said = sent && saidOf(sent) || turned && { sending: t.sending, lost: t.connection.lost, unclear: t.notBack }[turned];
 
   const kinds = grants(options.map(({ label }) => label));
   const panel = "flex-none rounded-xl border border-hair bg-frame shadow-edge", /** A file's name such as __init__.py stays as it is. */ inWords = (text: string): ReactNode => prose && /[*`]/.test(text) ? <Words text={text} /> : text;
@@ -111,7 +113,7 @@ export function Card({ address, question, behind, sent: last, drafts, answer, wa
           })}
         </div>}
         {write && !watch && <label className="flex flex-none flex-col gap-1 px-2 text-xs text-dim">{options.length > 0 && t.orOwnWords}
-          <textarea className="max-h-36 min-h-8.5 w-full resize-none rounded-md border border-line-strong bg-input px-3 py-1.5 text-text [field-sizing:content] touch:min-h-11 touch:py-2.5 text-chat/normal touch:text-[length:max(16px,var(--chat-size))]" rows={1} value={out ? out.text ?? "" : own} placeholder={t.ownWords} aria-label={t.ownWords} readOnly={out !== undefined} onChange={({ target: { value } }) => { setOwn(value); drafts.write(place, { text: value, files: [], to: question.id }); }}
+          <textarea className="max-h-36 min-h-8.5 w-full resize-none rounded-md border border-line-strong bg-input px-3 py-1.5 text-text [field-sizing:content] touch:min-h-11 touch:py-2.5 text-chat/normal touch:text-[length:max(16px,var(--chat-size))]" rows={1} value={out ? out.text ?? "" : own} placeholder={t.ownWords} aria-label={t.ownWords} readOnly={out !== undefined} onChange={({ target: { value } }) => { setOwn(value); if (value) begun.delete(emptied); else begun.set(emptied, true); drafts.write(place, { text: value, files: [], to: question.id }); }}
             onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing && event.keyCode !== 229 && (settings.enterSends || event.metaKey || event.ctrlKey)) { event.preventDefault(); if (words) hand(); } }} />
         </label>}
         {!watch && (many || words) && <button type="button" className="mx-2 mb-1 min-h-8.5 flex-none self-start rounded-md bg-primary px-4 font-medium text-on-primary aria-disabled:opacity-50 touch:min-h-11" aria-disabled={still || (!words && chosen.length === 0)} onClick={hand}>{t.submit}</button>}

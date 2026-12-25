@@ -12,6 +12,7 @@ import { cameAlone } from "../go.ts";
 import { press, useKey, written } from "../keys.ts";
 import { type Attached, openedIn, uuid } from "../outbox.ts";
 import { isOn, linkTo, pcOf } from "../pcs.ts";
+import { isHeic } from "../photo.ts";
 import { handOver, leave, typesAhead } from "../typed-ahead.ts";
 import { oldName } from "../remember.ts";
 import type { FaceProps } from "../screens/pane.tsx";
@@ -140,7 +141,7 @@ function Over({ box, quote, again, trouble, children }: { box: TerminalBox; quot
   const [shown, line] = useBox(box);
   const { above, foreign, theirs, asked, copy, note, marked } = shown;
   return <>
-    <Notices {...{ box, line, shown, again, trouble }}>{children}{copy !== null && <Said><span className="min-w-0 flex-1 truncate">{copy.all ? t.partCopied : t.wantsCopy}</span><button type="button" className={`${SMALL} bg-hover`} onClick={() => void box.copy(copy.text)}>{copy.all ? t.copyAll : t.copy}</button><button type="button" className={`${SMALL} text-dim`} onClick={() => box.uncopied()}>{t.dismiss}</button></Said>}
+    <Notices {...{ box, line, shown, again, trouble }}>{children}{copy !== null && <Said><span className="min-w-0 flex-1 truncate">{copy.all ?? t.wantsCopy}</span><button type="button" className={`${SMALL} bg-hover`} onClick={() => void box.copy(copy.text)}>{copy.all ? t.copyAll : t.copy}</button><button type="button" className={`${SMALL} text-dim`} onClick={() => box.uncopied()}>{t.dismiss}</button></Said>}
       {marked && quote && <button type="button" className="pointer-events-auto flex min-h-8.5 items-center gap-2 self-center rounded-lg border border-hair-strong bg-raised px-3 text-sm font-medium text-strong shadow-card" onMouseDown={(event) => event.preventDefault()} onClick={() => quote(marked)}><Quote size={16} />{t.quote}</button>}</Notices>
     {note !== null && <p className="pointer-events-none absolute inset-x-0 bottom-3 z-10 mx-auto w-max max-w-[90%] rounded-2xl border border-hair-strong bg-raised px-3 py-1.5 text-center text-sm shadow-card [overflow-wrap:anywhere]" role="status">{note}</p>}
     {above && <button type="button" className={ROUND} aria-label={t.toEnd} title={t.toEnd} onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()}
@@ -286,7 +287,7 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
   const upload = async (files: readonly File[], there = to): Promise<void> => {
     if (files.length === 0 || !box) return;
     if (shown.question !== null) return box.note(t.asksSecret);
-    const { fit, large } = fitting(files), tell = (trouble = ""): void => box.note([trouble, large && t.tooLarge(large)].filter(Boolean).join(" · ") || null);
+    const { fit, large } = fitting(files), tell = (trouble = "", same = ""): void => box.note([trouble, large && t.tooLarge(large), same && t.unchanged(same)].filter(Boolean).join(" · ") || null);
     if (fit.length === 0) return tell();
     box.note(t.uploading, true);
     const all = fit.map((file): Attached => ({ name: file.name, file })), id = uuid();
@@ -303,7 +304,7 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
     }
     // a line break in it would be an Enter
     if (!done || all.some(({ path }) => CONTROL.test(path!))) return tell(t.notUploaded);
-    tell();
+    tell("", all.filter(({ file, path }) => isHeic(file) && !path!.endsWith(".jpg")).map(({ name }) => name).join(", "));
     put.current(`${all.map(({ path }) => `'${path!.replaceAll("'", "'\\''")}'`).join(" ")} `, there);
   };
   const paste = async (): Promise<void> => {

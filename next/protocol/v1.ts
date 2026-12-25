@@ -180,7 +180,7 @@ export const Question = z.object({
   prose: z.optional(z.literal(true)),
   /** The key that leads back to the question before this one, where there is one now. */
   back: z.optional(z.string()),
-  /** What it was answered before somebody came back to it, as its program shows that. */
+  /** What it is answered with already, as its program shows that: somebody has come back to it. `text` is only there while nobody can be writing it in the terminal. */
   given: z.optional(z.object({ options: z.array(id), text: z.nullable(z.string()) })),
   /** What the terminal shows of a dialog that cannot be read. `id` is another one whenever that is, but for a time that runs on: the question stays the same one while somebody moves in it. */
   screen: z.optional(z.object({ id, text: z.string() })),
@@ -280,8 +280,8 @@ const request = z.uuid();
 /**
  * POST /v1/panes/:pane/answer. `options` in the order they were chosen, `text` where the question takes one. With `screen`,
  * for a dialog that cannot be read: one of the `KEYS`, or else `text`, which goes in without Enter; and only while the
- * terminal shows the screen of this `id` still. With `back` it is no answer: the question before this one is to come again. `over`: the own words this
- * question was answered with before, which may go.
+ * terminal shows the screen of this `id` still. With `back` it is no answer: the question before this one is to come again.
+ * `over`: the `text` that the question was `given`, which may go; any others stay, and with them the question.
  */
 export const Answer = z.object({ request, question: id, options: z.array(id), text: z.nullable(z.string()), screen: z.optional(id), back: z.optional(z.literal(true)), over: z.optional(z.string()) });
 export const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "up", "down", "left", "right", "space", "tab", "esc", "enter"] as const;
@@ -377,12 +377,14 @@ export const isSaid = (entry: Entry): entry is Extract<Entry, { type: "user" | "
 /**
  * What a program runs: the model by the name it takes itself and as a person reads it, and how hard it thinks, null where
  * nothing says so. `context`: how many tokens the conversation takes of the `window` there is for it, null where
- * that is not known now. `plans`: it is in plan mode, where it changes nothing. What is left out is not known or, after
- * `after`, as it was.
+ * that is not known now. `plans`: it is in plan mode, where it changes nothing. `over`: its record says that its turn has
+ * ended, which its status tells a little later; only of a program that writes down where each one begins and ends. What is
+ * left out is not known or, after `after`, as it was.
  */
 export const Runs = z.object({
   model: z.optional(z.object({ id: z.string(), name: z.string() })), effort: z.optional(z.nullable(z.string())),
   context: z.optional(z.nullable(z.object({ used: z.number(), window: z.number() }))), plans: z.optional(z.boolean()),
+  over: z.optional(z.boolean()),
 });
 export type Runs = z.infer<typeof Runs>;
 
