@@ -203,10 +203,10 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     const changes = new MutationObserver(() => { settle(); }), around = box.closest(".chat")!.parentElement!, heard = new AbortController(), { signal } = heard;
     if (!HANGS) {
       changes.observe(around, { childList: true, characterData: true, subtree: true });
-      // so it is within an edit, which takes out the words that it replaces first. Nobody scrolls meanwhile
-      let at = 0;
+      // so it is within an edit, which takes out the words that it replaces first. Nobody scrolls meanwhile. A file that is chosen is no edit
+      let at: number | null = null;
       around.addEventListener("beforeinput", () => { at = box.scrollTop; }, { signal });
-      around.addEventListener("input", () => { box.scrollTop = at; }, { signal, capture: true });
+      around.addEventListener("input", () => { if (at !== null) box.scrollTop = at; at = null; }, { signal, capture: true });
     }
     return () => { sizes.disconnect(); changes.disconnect(); heard.abort(); };
   }, [scroller, content, hold, settle]);

@@ -3461,6 +3461,11 @@ export const WAYS: Ways = {
     const log = page.getByRole("log");
     /** What it led to is drawn, and whatever comes of that. */
     const isAtEnd = async (why: string): Promise<void> => { await Bun.sleep(300); equal(await leftBelow(log), 0, why); };
+    await page.locator("input[type=file]").setInputFiles({ name: "shot.png", mimeType: "image/png", buffer: Buffer.from("12345") });
+    await see(page.getByText("shot.png"));
+    await isAtEnd("a file is chosen");
+    await page.getByRole("button", { name: "Remove shot.png" }).tap();
+    await isAtEnd("and taken out again");
     // the box for a message is lower again as it is sent, and the chat higher
     await box(page).fill(Array.from({ length: 8 }, (_, i) => `Wish ${i}`).join("\n"));
     await isAtEnd("a message of several lines is written");
