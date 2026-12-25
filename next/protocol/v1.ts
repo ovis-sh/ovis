@@ -87,6 +87,8 @@ export const Workspace = z.object({
   checkout: z.optional(z.string()),
   /** The branch checked out there; none is told while no branch is. */
   branch: z.optional(z.string()),
+  /** HEAD is at a commit of its own there: what is committed is on no branch. */
+  detached: z.optional(z.literal(true)),
   /** Its branch's pull requests and those its agents spoke of last, the one that most needs somebody first. Of an open one the state tells what it waits for: `failing` checks, `changes` that were asked for, `pending` checks, or nothing. */
   pulls: z.optional(z.array(z.object({ number: z.number(), url: z.string(), title: z.string(), state: z.enum(["failing", "changes", "pending", "open", "draft", "merged", "closed"]) }))),
 });

@@ -101,7 +101,7 @@ export function List({ pcs: all, outbox, read, chosen, covered, hide }: ScreenPr
       {place === "under" ? <GitBranch size={14} className={sign} /> : <span className={SIGN}>{place === "top" && (workspace.repo?.linked ? <GitBranch size={15} className={sign} /> : <Tag id={workspace.id} />)}</span>}
       <span className="title min-w-0 truncate leading-5">{nameOf(workspace)}</span>
       {folded.length > 0 && <small className={`flex-none tabular-nums ${SMALL} ${lit ? "text-dim" : "text-faint"}`}>+{folded.length}</small>}
-      <Behind lit={lit}>{branchNote(workspace)}</Behind>
+      <Behind lit={lit}>{workspace.detached ? t.detached : branchNote(workspace)}</Behind>
       {pinnedOn(pc).includes(workspace.id) && <Pin size={12} className="flex-none text-faint" role="img" aria-label={t.pinned} />}
       {workspace.pulls && <PullMark pulls={workspace.pulls} small />}
       {/* its place is kept, so that what stands before it stands in one line */}
