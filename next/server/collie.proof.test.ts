@@ -54,16 +54,17 @@ it("proves the real createNext Collie path with a stream-json stand-in", async (
     const request = crypto.randomUUID();
     expect(await (await next.fetch(new Request("http://pc/v1/collie", { method: "POST", body: JSON.stringify({ request, act: "wake", text: "첫 메시지" }) })))!.json()).toMatchObject({ request, result: "delivered" });
     await waitFor(() => readFileSync(output, "utf8"), (value) => value.includes("permission-1"), 5_000);
-    const cardEvent = await waitFor(readEvent, (event) => event.type === "change" && event.put.some((entity) => entity.kind === "question" && entity.id.startsWith("permission-1")), 5_000);
-    const card = cardEvent.type === "change" ? cardEvent.put.find((entity) => entity.kind === "question" && entity.id.startsWith("permission-1")) : undefined;
+    const isQuestion = (entity: unknown, prefix: string): entity is Extract<Entity, { kind: "question" }> => { const item = entity as Entity; return item.kind === "question" && item.id.startsWith(prefix); };
+    const cardEvent = await waitFor(readEvent, (event) => event.type === "change" && event.put.some((entity) => isQuestion(entity, "permission-1")), 5_000);
+    const card = cardEvent.type === "change" ? cardEvent.put.find((entity) => isQuestion(entity, "permission-1")) : undefined;
     expect(card?.kind).toBe("question");
     const no = crypto.randomUUID();
     expect(await (await next.fetch(new Request("http://pc/v1/panes/collie-pane/answer", { method: "POST", body: JSON.stringify({ request: no, question: card!.id, options: ["no"], text: null }) })))!.json()).toMatchObject({ request: no, result: "delivered" });
     await waitFor(() => readFileSync(output, "utf8"), (value) => value.includes('"request_id":"permission-2"'), 5_000);
-    const secondEvent = await waitFor(readEvent, (event) => event.type === "change" && event.put.some((entity) => entity.kind === "question" && entity.id.startsWith("permission-2")), 5_000);
-    const second = secondEvent.type === "change" ? secondEvent.put.find((entity) => entity.kind === "question" && entity.id.startsWith("permission-2")) : undefined;
+    const secondEvent = await waitFor(readEvent, (event) => event.type === "change" && event.put.some((entity) => isQuestion(entity, "permission-2")), 5_000);
+    const second = secondEvent.type === "change" ? secondEvent.put.find((entity) => isQuestion(entity, "permission-2")) : undefined;
     const yes = crypto.randomUUID();
     expect(await (await next.fetch(new Request("http://pc/v1/panes/collie-pane/answer", { method: "POST", body: JSON.stringify({ request: yes, question: second!.id, options: ["yes"], text: null }) })))!.json()).toMatchObject({ request: yes, result: "delivered" });
-    expect(readFileSync(output, "utf8")).toContain('"request_id":"permission-2"');
+    expect(await waitFor(() => readFileSync(output, "utf8"), (value) => value.includes('"request_id":"permission-2"'), 5_000)).toContain('"request_id":"permission-2"');
   } finally { close(); }
 }, 20_000);

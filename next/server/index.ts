@@ -145,8 +145,9 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     let pane = binding.pane ?? savedPane;
     channel = new Channel(pane, binding.folder, (live) => live === undefined || pane === null ? void list.refresh() : list.live(pane, live), async () => {
       try {
-        const reading = await base.read(), exists = pane && reading.panes.some(({ id }) => id === pane);
-        if (!exists) pane = null;
+        const reading = await base.read(), found = pane && reading.panes.find(({ id }) => id === pane);
+        if (found && (found.folder !== files.dot || ![found.given, found.titled].includes("콜리"))) return false;
+        if (!found) pane = null;
         pane ??= await base.change({ do: "new_workspace", folder: files.dot, name: "콜리" });
         if (!pane) return false;
         writeColliePane(files.pane, pane);

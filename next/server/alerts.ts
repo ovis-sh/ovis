@@ -32,6 +32,7 @@ const todays = ({ id, own }: Pane): string => own ?? id;
 class Caller {
   readonly #panes = new Map<string, Pane>();
   readonly #questions = new Map<string, Question>();
+  #collie: string | null = null;
   /** By pane, what it calls for now. */
   readonly calls = new Map<string, Call>();
   /** By pane, since when it works, and which end of work nobody needs to hear of: it was there before. */
@@ -62,6 +63,7 @@ class Caller {
     if (event.type === "all") {
       this.#panes.clear();
       this.#questions.clear();
+      this.#collie = null;
     }
     // a newer PC may say what is not known here
     for (const entity of entitiesIn(event.type === "all" ? event.entities : event.put)) this.#take(entity);
@@ -79,12 +81,14 @@ class Caller {
   }
 
   #take(entity: Entity): void {
+    if (entity.kind === "collie") { this.#collie = entity.pane; return; }
     if (entity.kind === "pane") {
+      if (entity.id === this.#collie) return;
       if (entity.agent) this.#panes.set(entity.id, entity);
       // its agent ended: a terminal calls for nothing
       else this.#panes.delete(entity.id);
     }
-    else if (entity.kind === "question") this.#questions.set(keyOf(entity), entity);
+    else if (entity.kind === "question" && entity.pane !== this.#collie) this.#questions.set(keyOf(entity), entity);
   }
 
   #look(pane: Pane, question: Question | undefined, now: number): void {

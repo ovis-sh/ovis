@@ -1,4 +1,4 @@
-import { closeSync, constants, existsSync, fstatSync, openSync, readSync, watch, type FSWatcher, writeSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readSync, renameSync, statSync, watch, type FSWatcher, writeSync } from "node:fs";
 import { join } from "node:path";
 import type { Answer, Message, Question, Status } from "../protocol/v1.ts";
 import type { Json } from "../agents/jsonl.ts";
@@ -73,8 +73,13 @@ export class Channel {
   }
 
   async message({ text, files }: Message): Promise<Result> {
+    if (this.question && !this.#canWrite()) this.#now("idle", null);
     if (this.question) return { result: "refused", why: "question" };
     return this.#tell({ type: "user", message: { role: "user", content: [text, ...files].filter(Boolean).join("\n") }, parent_tool_use_id: null });
+  }
+
+  #canWrite(): boolean {
+    try { const pipe = openSync(join(this.folder, "in"), constants.O_WRONLY | constants.O_NONBLOCK); closeSync(pipe); return true; } catch { return false; }
   }
 
   async stop(): Promise<Result> {
@@ -130,6 +135,17 @@ export class Channel {
   /** Start Claude once, then wait until its FIFO exists and is held open. */
   async #begin(): Promise<boolean> {
     if (!this.#start) return false;
+    if (this.#at > 0) {
+      const output = join(this.folder, "out");
+      try { renameSync(output, join(this.folder, `out.${Date.now()}`)); } catch { /* the current run can still continue */ }
+      this.#watcher.close();
+      closeSync(this.#file);
+      this.#file = openSync(output, "a+");
+      this.#watcher = watch(output, () => this.#hear());
+      this.#at = 0;
+    } else {
+      try { if (statSync(join(this.folder, "out")).size > 0) { /* a prior output is already loaded */ } } catch { /* created by the channel constructor */ }
+    }
     this.#starting ??= this.#start().then((pane) => { if (typeof pane === "string") this.pane = pane; return pane; }).finally(() => { this.#starting = undefined; });
     if (!await this.#starting || this.pane === null) return false;
     for (let at = 0; at < 200; at++) {

@@ -20,10 +20,10 @@ export interface CollieFiles {
  */
 export function collieFiles(parent: string, id = "collie"): CollieFiles {
   if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(id)) throw new Error("A Collie id must contain lowercase letters, numbers and hyphens");
-  const root = join(parent, "Collie", id), dot = join(root, ".collie"), agents = join(dot, "AGENTS.md"), claude = join(dot, "CLAUDE.md"), memory = join(root, "MEMORY.md");
+  const root = join(parent, "Collie", id), dot = join(root, ".collie"), agents = join(dot, "AGENTS.md"), claude = join(dot, "CLAUDE.md"), memory = join(dot, "MEMORY.md");
   mkdirSync(dot, { recursive: true, mode: 0o700 });
   if (!existsSync(agents)) writeFileSync(agents, "# Collie instructions\n\nThis folder belongs to one Ovis Collie.\n", { mode: 0o600 });
-  if (!existsSync(claude)) writeFileSync(claude, "@AGENTS.md\n@../MEMORY.md\n", { mode: 0o600 });
+  if (!existsSync(claude)) writeFileSync(claude, "@AGENTS.md\n@MEMORY.md\n", { mode: 0o600 });
   if (!existsSync(memory)) writeFileSync(memory, "# Memory\n\n", { mode: 0o600 });
   return { root, dot, agents, claude, memory, input: join(dot, "in"), output: join(dot, "out"), pane: join(dot, "pane") };
 }
