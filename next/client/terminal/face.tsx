@@ -340,8 +340,10 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
   };
 
   // files that are pasted or dropped on the screen, and what the browser's own menu pastes there
-  const files = useRef(upload), looked = useRef(runs);
+  const files = useRef(upload), looked = useRef(runs), ready = useRef(enter);
   files.current = upload;
+  // whoever dropped something goes on typing behind it
+  ready.current = enter;
   looked.current = runs;
   useEffect(() => {
     const on = room.current!;
@@ -356,8 +358,17 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
       if (text) put.current(text, asked.current.turn);
       else void files.current(all);
     };
-    const over = (event: DragEvent): void => event.preventDefault();
-    const dropped = (event: DragEvent): void => { event.preventDefault(); if (!elsewhere(event)) void files.current([...event.dataTransfer?.files ?? []]); };
+    // what is dropped stays where it came from
+    const over = (event: DragEvent): void => { event.preventDefault(); if (event.dataTransfer) event.dataTransfer.dropEffect = "copy"; };
+    const dropped = (event: DragEvent): void => {
+      event.preventDefault();
+      const all = [...event.dataTransfer?.files ?? []], text = event.dataTransfer?.getData("text/plain");
+      if (elsewhere(event)) return;
+      if (all.length > 0) return void files.current(all);
+      if (!text) return;
+      put.current(text, asked.current.turn);
+      ready.current();
+    };
     on.addEventListener("paste", pasted, true);
     on.addEventListener("dragover", over);
     on.addEventListener("drop", dropped);

@@ -693,6 +693,22 @@ export const TERMINAL_WAYS: Ways = {
     deepEqual([pc.uploads.length - sent, terminal.typed], [1, ""]);
   } },
 
+  "text that is dropped on a terminal is typed there as one piece, and the keyboard goes on behind it": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay");
+    pc.gone("question:q1");
+    terminal.print("\x1b[?2004h$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    // somebody was in another field before
+    const drop = (text: string): Promise<string> => page.evaluate(`{ document.activeElement.blur(); const data = new DataTransfer(), at = document.querySelector(".terminal .pane-canvas"), tell = (type) => at.dispatchEvent(new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true })); data.setData("text/plain", ${JSON.stringify(text)}); [tell("dragover"), tell("drop")].join(); }`);
+    equal(await drop("/home/me/a b.txt"), "false,false");
+    await until(() => terminal.typed === "\x1b[200~/home/me/a b.txt\x1b[201~");
+    await page.keyboard.type("!");
+    await until(() => terminal.typed.endsWith("\x1b[201~!"));
+    await drop("one\ntwo");
+    await until(() => terminal.typed.endsWith("!\x1b[200~one\rtwo\x1b[201~"));
+  } },
+
   "the line of a terminal is left as it was typed: a phone's keyboard mends no flag and no path in it": { async walk({ page, pc, open }) {
     await chosen(page, { settings: { terminalInputMode: "line" } });
     pc.gone("question:q1");
