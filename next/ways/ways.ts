@@ -8278,7 +8278,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     });
     const fetch = pc.fetch.bind(pc);
     let offline = false;
-    pc.fetch = (request, path, query, behind) => offline && path.endsWith("/chat") ? new Response("offline", { status: 503 }) : fetch(request, path, query, behind);
+    pc.fetch = async (request, path, query, behind) => offline && path.endsWith("/chat") ? new Response("offline", { status: 503 }) : fetch(request, path, query, behind);
     const log = page.getByRole("log"), mark = log.getByText(/^Turn 20\./);
     const stored = (): Promise<{ id: string }[]> => page.evaluate(() => new Promise<{ id: string }[]>((done) => {
       indexedDB.open("ovis-next").onsuccess = ({ target }) => {
