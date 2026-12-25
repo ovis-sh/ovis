@@ -153,7 +153,7 @@ it("follows an agent at work into the conversation it began, and into none that 
     mkdirSync(join(home, "projects/-shop"), { recursive: true });
     const write = (name: string, at: number, ...words: string[]): void => {
       const path = join(home, `projects/-shop/${name}.jsonl`);
-      writeFileSync(path, words.map((text, n) => `${JSON.stringify({ type: n % 2 ? "assistant" : "user", uuid: `${n}`, message: { content: [{ type: "text", text }] } })}\n`).join(""));
+      writeFileSync(path, words.map((text, n) => `${JSON.stringify({ type: n % 2 ? "assistant" : "user", uuid: `${n}`, cwd: "/shop", message: { content: [{ type: "text", text }] } })}\n`).join(""));
       utimesSync(path, at, at);
     };
     const none = (): never => { throw new Error("Only looks"); }, terminals: Record<string, string> = {};
@@ -167,9 +167,16 @@ it("follows an agent at work into the conversation it began, and into none that 
     write(old, 1, "Fix the login", "The login works again.");
     terminals["p"] = "Fix the login\nThe login works again.\n/clear\nWrite the invoice";
     expect(await of("p")).toBe(old);
+    expect(await chats.called("p")).toEqual({ record: expect.stringContaining(old), title: "Fix the login" });
     write("new", 2, "/clear", "", "Write the invoice", "The invoice is in out/invoice.pdf.");
     terminals["p"] += "\nThe invoice is in out/invoice.pdf.";
     expect(await of("p")).toBe("new");
+    // the command it began with says nothing of it
+    expect(await chats.called("p")).toEqual({ record: expect.stringContaining("new"), title: "Write the invoice" });
+    // nor where the first words are long and stand behind it
+    write("long", 1, "/clear", "", `Look at this: ${"x".repeat(300_000)}`, "y".repeat(300_000));
+    expect((await agentOf("claude")!.records!.about(join(home, "projects/-shop/long.jsonl")))?.title).toStartWith("Look at this:");
+    rmSync(join(home, "projects/-shop/long.jsonl"));
     // another agent gives the same answer, and has it in its record first
     write("other", 3, "Write the invoice", "The invoice is in out/invoice.pdf.", "Write the reminder", "The reminder is in out/reminder.pdf.");
     terminals["q"] = "Write the invoice\nThe invoice is in out/invoice.pdf.\nWrite the reminder\nThe reminder is in out/reminder.pdf.";

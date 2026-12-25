@@ -5,6 +5,8 @@ import { nativeTransport } from "../lib/transport.ts";
 import type { Pc } from "../../../../next/protocol/v1.ts";
 import type { Shown } from "./alerts.ts";
 
+export { chooseAnotherPc } from "../lib/nativeApp.ts";
+
 /**
  * What a phone app gives the new client on a page that a PC serves itself: its WebView lets no page read the clipboard, and has none at
  * all on a plain address. The client asks the browser's clipboard, so the app's takes that place (OvisClipboardPlugin). An app
