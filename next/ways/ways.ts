@@ -2642,12 +2642,9 @@ export const WAYS: Ways = {
     await say(45);
     const isDrawn = (n: number): Promise<boolean> => row(n).evaluate((one) => one.firstElementChild!.checkVisibility({ contentVisibilityAuto: true }));
     deepEqual([await isDrawn(1), await isDrawn(45)], [false, true]);
-    const log = (await page.getByRole("log").boundingBox())!, wheel = async (by: number, until: () => Promise<boolean>): Promise<void> => {
-      await page.mouse.move(log.x + log.width / 2, log.y + log.height / 2);
-      for (let i = 0; i < 100 && !await until(); i++) { await page.mouse.wheel(0, by); await Bun.sleep(30); }
-    };
+    const scroll = async (by: number, until: () => Promise<boolean>): Promise<void> => { for (let i = 0; i < 100 && !await until(); i++) { await page.getByRole("log").evaluate((log, by) => log.scrollBy(0, by), by); await Bun.sleep(30); } };
     const isAbove = async (n: number, y: number): Promise<boolean> => (await row(n).boundingBox())!.y > y;
-    await wheel(-200, () => isAbove(10, 80));
+    await scroll(-200, () => isAbove(10, 80));
     const top = (await row(12).boundingBox())!.y;
     await say(4);
     deepEqual([await isDrawn(46), await isDrawn(49), Math.abs((await row(12).boundingBox())!.y - top) < 0.05], [false, false, true]);
@@ -2655,11 +2652,11 @@ export const WAYS: Ways = {
     const at = async (n: number): Promise<{ x: number; y: number }> => { const { x, y } = (await row(n).locator(".says p").boundingBox())!; return { x: x + 3, y: y + 10 }; }, from = await at(11), to = await at(15);
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();
-    await page.mouse.move(to.x + 40, to.y, { steps: 10 });
+    await page.mouse.move(to.x + 90, to.y, { steps: 10 });
     await page.mouse.up();
     const rows = (): Promise<string> => page.evaluate("(getSelection().toString().match(/Row \\d+/g) ?? []).join()"), marked = "Row 11,Row 12,Row 13,Row 14,Row 15";
     equal(await rows(), marked);
-    await wheel(300, async () => await page.getByRole("log").evaluate((log) => log.scrollTop) > -1);
+    await scroll(300, async () => await page.getByRole("log").evaluate((log) => log.scrollTop) > -1);
     await say(50);
     equal(await rows(), marked);
   } },
