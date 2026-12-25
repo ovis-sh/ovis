@@ -8,7 +8,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { until } from "../../../../next/server/live.fixture.ts";
-import { readPcCode } from "../../../../next/server/pc-code.ts";
+import { readPcCode, writePcCode } from "../../../../next/server/pc-code.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import type { PairingCode } from "../../../../packages/protocol/protocol.ts";
 import { createServer } from "../../index.ts";
@@ -131,7 +131,7 @@ describe.skipIf(process.platform === "win32")("another PC, with the code that it
     expect(here.machines().filter(({ kind }) => kind === "address")).toHaveLength(1);
   }, 60_000);
 
-  it("is said to be out where what this PC gets in with is gone, and is let in again with a code", async () => {
+  it("is said to be out where what this PC gets in with is gone", async () => {
     network();
     const there = pc(), here = pc();
     await until(() => there.app.context.services.tunnel!.addresses()[0]);
@@ -142,6 +142,22 @@ describe.skipIf(process.platform === "win32")("another PC, with the code that it
     writeFileSync(file, JSON.stringify(kept));
     const again = pc(here.dir);
     await until(() => again.machines().some((one) => one.id === id && one.state === "error"));
+  }, 60_000);
+
+  it("keeps its place here, whatever another code says", async () => {
+    network();
+    const there = pc(), here = pc(), third = pc();
+    await until(() => there.app.context.services.tunnel!.addresses()[0] && third.app.context.services.tunnel!.addresses()[0]);
+    const named = (shown: string | undefined): string => writePcCode({ ...readPcCode(shown!)!, server: "desk" });
+    const [, id] = await here.add(named((await there.code()).for_pc)), kept = (): string => readFileSync(join(here.dir, "next-tunnel.json"), "utf8"), had = kept();
+    const row = (): Machine => here.machines().find((one) => one.id === id)!;
+    await here.reaches(id);
+    // while it is away, another one says that it is this PC
+    await there.stop();
+    await until(() => row().state === "reconnecting");
+    expect(await here.add(named((await third.code()).for_pc))).toEqual([409, "address_pc_added"]);
+    expect(kept()).toBe(had);
+    expect(third.devices.list(null)).toEqual([]);
   }, 60_000);
 
   it("lets nobody in with a code that is used, ended, broken or this PC's own", async () => {

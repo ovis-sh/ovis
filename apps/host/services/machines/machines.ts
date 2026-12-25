@@ -565,7 +565,7 @@ export class MachineManager {
   private lost(runtime: Runtime, generation: number, error: unknown): void {
     if (generation !== runtime.generation || !runtime.machine.enabled || this.stopped) return;
     this.remoteDiagnostics.failed(runtime.machine.id, "connection_lost", { operation: "bridge", machine_id: runtime.machine.id });
-    const silent = isWay(runtime.machine.address) && runtime.machine.state !== "connected" && !(error instanceof AddressPcRefused);
+    const silent = isWay(runtime.machine.address) && runtime.machine.state !== "connected" && !(error instanceof AddressPcRefused) && this.ways?.stands(runtime.machine.id) === false;
     const message = silent ? SILENT_PC : error instanceof Error ? error.message : String(error);
     // a session that was up and is lost may come back on the first try again; a try that failed has said something
     if (runtime.machine.state === "connected") runtime.failingSince = undefined;
@@ -839,10 +839,12 @@ export class MachineManager {
     if (!ways || !code) throw new AddressPcError(ways ? "wrong_code" : "no_way");
     const at = ways.at(code.addresses);
     if (at === null) throw new AddressPcError("self");
-    // it may be known by its address, or through this PC's herdr-core
-    const before = (at && this.machines.get(at)) || [...this.machines.values()].find(({ machine }) => code.server !== "" && machine.server_id === code.server);
-    // one that is reached this way and is silent may have taken this PC off its list: it is let in there anew
-    if (before && (!isWay(before.machine.address) || before.machine.state === "connected")) throw new AddressPcError("added");
+    const known = at && this.machines.get(at);
+    // one that is silent may have taken this PC off its list: it is let in there anew
+    const before = known && known.machine.enabled && !ways.stands(at) ? known : undefined;
+    // by its other ways in, or through this PC's herdr-core. What a code says of itself changes no PC that is here
+    const added = at !== undefined || [...this.machines.values()].some(({ machine }) => code.server !== "" && machine.server_id === code.server);
+    if (added && !before) throw new AddressPcError("added");
     const id = before?.machine.id ?? randomUUID(), failure = await ways.join(id, code, pcLabel());
     if (failure !== null) throw new AddressPcError(failure);
     if (before && this.machines.get(id) === before) { this.again(before); return before.machine; }

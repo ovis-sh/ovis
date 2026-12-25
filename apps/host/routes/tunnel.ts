@@ -177,6 +177,7 @@ export function openTunnel(stateDir: string, devices: DeviceStore, context: Omit
     },
     door: (id) => tunnel.door(id),
     at: (addresses) => tunnel.at(addresses),
+    stands: (id) => tunnel.reaches(id),
     has: (id) => tunnel.pcs.includes(id),
     async join(id, { secret, addresses }, label) {
       const mine = newKey(), stranger = `${id} with a code`;

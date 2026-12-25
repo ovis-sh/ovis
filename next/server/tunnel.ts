@@ -137,14 +137,17 @@ export class Tunnel {
   /** Where that PC is asked, whether the way to it stands now or not. */
   door(pc: string): string | undefined { return this.#ways.get(pc)?.door; }
 
-  /** Whether the way to that PC stands, for which it waits so long. */
+  /** Whether the way to that PC stands now. */
+  reaches(pc: string): boolean { return this.#ways.get(pc)?.phase === "connected"; }
+
+  /** The same, for which it waits so long. */
   async arrives(pc: string, ms: number): Promise<boolean> {
-    const until = Date.now() + ms, stands = (): boolean => this.#ways.get(pc)?.phase === "connected";
-    while (!stands() && Date.now() < until && !this.#stopped) await new Promise<void>((resolve) => {
+    const until = Date.now() + ms;
+    while (!this.reaches(pc) && Date.now() < until && !this.#stopped) await new Promise<void>((resolve) => {
       const look = (): void => { clearTimeout(late); this.#waiting.delete(look); resolve(); }, late = setTimeout(look, until - Date.now());
       this.#waiting.add(look);
     });
-    return stands();
+    return this.reaches(pc);
   }
 
   /** The devices are others now: who is none any more is out at once. */
@@ -191,7 +194,7 @@ export class Tunnel {
   #hearOfPc({ pc, state, addresses }: z.infer<typeof SaidOfPc>): void {
     const kept = this.#kept.pcs?.[pc];
     if (!kept && !this.#passing.has(pc)) return;
-    const stood = this.#ways.get(pc)?.phase === "connected";
+    const stood = this.reaches(pc);
     this.#ways.set(pc, state);
     if (kept && addresses.length && String(addresses) !== String(kept.addresses)) this.#keep({ pcs: { ...this.#kept.pcs, [pc]: { ...kept, addresses } } });
     for (const look of [...this.#waiting]) look();

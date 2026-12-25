@@ -11,6 +11,8 @@ export interface PcWays {
   door(id: string): string | undefined;
   /** Which PC is to be found at one of these addresses: this one itself (null), or one that is reached. Undefined for a new one. */
   at(addresses: readonly string[]): string | null | undefined;
+  /** Whether the way to the PC `id` stands now: it lets this one in then. */
+  stands(id: string): boolean;
   /** Whether what this PC gets in with at the PC `id` is still kept. */
   has(id: string): boolean;
   /** Gets in at the PC of this code under `label`, which is reached as `id` from then on, whatever that was before; or why not. */
