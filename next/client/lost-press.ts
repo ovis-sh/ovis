@@ -9,14 +9,14 @@ const elementOf = (node: EventTarget | null): Element | null => node instanceof 
 const controlOf = (node: EventTarget | null): Element | null => elementOf(node)?.closest(CONTROL) ?? null;
 
 let isPressed = false, at: { x: number; y: number } | null = null;
-let down: { time: number; at: { x: number; y: number } | null; target: Element | null } | null = null;
+let down: { time: number; at: { x: number; y: number }; target: Element | null } | null = null;
 
 window.addEventListener("mousemove", ({ clientX: x, clientY: y, buttons }) => {
   if (buttons === 0) { at = { x, y }; isPressed = false; down = null; }
-  else if (down && !down.at && (buttons & 1)) down = { ...down, at: { x, y }, target: document.elementFromPoint(x, y) };
 }, true);
 window.addEventListener("compositionend", ({ timeStamp }) => {
-  down = isPressed ? null : { time: timeStamp, at: at && { ...at }, target: at && document.elementFromPoint(at.x, at.y) };
+  // where it began is where the pointer was seen last: without that nobody knows what was pressed
+  down = isPressed || !at ? null : { time: timeStamp, at, target: document.elementFromPoint(at.x, at.y) };
 }, true);
 window.addEventListener("mousedown", () => { isPressed = true; down = null; }, true);
 for (const over of ["keydown", "compositionstart"] as const) window.addEventListener(over, () => { down = null; }, true);
@@ -28,11 +28,9 @@ window.addEventListener("mouseup", (event) => {
   down = null;
   isPressed = false;
   if (pressed || event.button !== 0 || !from || event.timeStamp - from.time >= 3_000 || !(event.target instanceof Node) || !event.target.isConnected) return;
-  if (from.at) {
-    const start = controlOf(from.target), end = controlOf(event.target);
-    // a drag off what was pressed, or onto another control, is no click
-    if (start || end ? start !== end : from.target !== elementOf(event.target) || Math.hypot(event.clientX - from.at.x, event.clientY - from.at.y) > 8) return;
-  }
+  const start = controlOf(from.target), end = controlOf(event.target);
+  // a drag off what was pressed, or onto another control, is no click
+  if (start || end ? start !== end : from.target !== elementOf(event.target) || Math.hypot(event.clientX - from.at.x, event.clientY - from.at.y) > 8) return;
   beganAt(from.time);
   const { bubbles, cancelable, composed, view, screenX, screenY, clientX, clientY, ctrlKey, altKey, shiftKey, metaKey, button, buttons } = event;
   event.target.dispatchEvent(new MouseEvent("click", { bubbles, cancelable, composed, view, detail: event.detail || 1, screenX, screenY, clientX, clientY, ctrlKey, altKey, shiftKey, metaKey, button, buttons }));

@@ -84,7 +84,9 @@ function heightOf(row: AnyRow, width: number): number {
   const size = (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16) * (touch.matches || innerWidth <= 768 ? 1 : 15 / 16) * app.chatScale, line = 1.65 * size;
   if (row.kind !== "entry" || (row.entry.type !== "text" && row.entry.type !== "user")) return Math.round(1.6 * line);
   const signs = width / (size / 2);
-  return Math.round(row.entry.text.split("\n").reduce((sum, part) => sum + (part.trim() ? Math.ceil((part.length + (part.match(/[\u1100-\uffff]/g)?.length ?? 0)) / signs) : 0.4), row.entry.type === "user" ? 1 : 0) * line);
+  const lines = row.entry.text.split("\n").reduce((sum, part) => sum + (part.trim() ? Math.ceil((part.length + (part.match(/[\u1100-\uffff]/g)?.length ?? 0)) / signs) : 0.4), 0);
+  // what a person said is closed after twelve lines (`Said`), with a line above it
+  return Math.round((row.entry.type === "user" ? Math.min(lines, 12) + 1 : lines) * line);
 }
 /** The conversation of a pane. `carded` is the question that stands below on its card, whose answer the card shows. */
 export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draftKey, front, inSight, offer }: Pick<FaceProps, "front" | "offer"> & { ref?: Ref<Shown>; reader: ChatReader; pc: PcView; pane: Pane; /** Nothing on this page covers it. */ inSight: boolean; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
