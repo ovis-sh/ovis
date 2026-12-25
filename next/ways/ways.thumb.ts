@@ -351,4 +351,27 @@ export const THUMB_WAYS: Ways = {
     }
   } },
 
+  "the screen stays lit while somebody looks at an agent, where they asked for it": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(() => {
+      const lit = { now: 0, asked: 0 };
+      Object.assign(globalThis, { lit });
+      Object.defineProperty(navigator, "wakeLock", { value: { request: async () => { lit.now++; lit.asked++; let over = false; return { release: async () => { if (!over) lit.now--; over = true; } }; } } });
+      localStorage.setItem("ovis:settings", JSON.stringify({ keepScreenOn: sessionStorage.getItem("off") === null }));
+    });
+    const lit = (): Promise<number> => page.evaluate("lit.now");
+    await open("/next/pane/pay/chat");
+    await until(async () => await lit() === 1);
+    // the list lies over it
+    await tap(page.locator("a.back"));
+    await until(async () => await lit() === 0);
+    await page.goBack();
+    await until(async () => await lit() === 1);
+    await page.evaluate("sessionStorage.setItem('off', '1')");
+    await page.reload();
+    await see(page.getByRole("combobox"));
+    await Bun.sleep(200);
+    equal(await page.evaluate("lit.asked"), 0);
+  } },
+
 };

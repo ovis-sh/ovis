@@ -19,6 +19,7 @@ import type { ScreenProps } from "../main.tsx";
 import { type Choice, More } from "../more.tsx";
 import { stands } from "../moves.ts";
 import icon from "../icon.png?no-inline";
+import { useAwake } from "../awake.ts";
 import { Mark, SMALL, TOOL, useNarrow, useRoomy } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { faceOf, isAway, isOn, lastLooked, linkTo, linkToNew, ownOf, paneOf, tabsOf, waitingAfter, workspacesOf } from "../pcs.ts";
@@ -77,6 +78,7 @@ export function PaneScreen(props: ScreenProps) {
   const narrow = useNarrow(), roomy = useRoomy(), load = useLoad(!narrow && settings.pcLoad), why = useAway(), alerts = useAlerts(), seen = useSyncExternalStore(read.subscribe, read.panes);
   const gone = useSyncExternalStore(drafts.subscribe, () => drafts.left(address)), left = useLeft(gone);
   const [offered, offer] = useState<readonly Choice[]>([]);
+  useAwake(settings.staysLit && pane !== undefined && !covered);
 
   // read is what somebody comes to, or touches the page at: one that merely stands open says nothing of a person, and the alert is still to come
   const came = useRef<{ place: string; at: number }>(undefined), done = pane?.status === "done";
