@@ -63,6 +63,8 @@ export class ScriptedPc {
   made = 0;
   changes: Changes | null = null;
   agents: Agents["agents"] = [];
+  /** What each of those offers before it is started. */
+  readonly offers = new Map<string, Models>();
   /** By folder, the earlier conversations. */
   readonly earlier = new Map<string, Conversations["conversations"]>();
   /** Where something else runs by now, so that no agent is started there again. */
@@ -302,6 +304,8 @@ export class ScriptedPc {
       return new Response(null, { status: 204 });
     }
     if (path === "/v1/agents") return Response.json({ takes: true, agents: this.agents } satisfies Agents);
+    const offers = /^\/v1\/agents\/([^/]+)\/models$/.exec(path)?.[1];
+    if (offers) return this.offers.has(offers) ? Response.json(this.offers.get(offers)) : new Response(null, { status: 502 });
     if (path === "/v1/conversations") return Response.json({ conversations: this.earlier.get(query.get("folder")!) ?? [] } satisfies Conversations);
     if (path === "/v1/worktrees") return Response.json({ worktrees: this.trees } satisfies Worktrees);
     if (path === "/v1/stopped") {
@@ -473,7 +477,12 @@ export class ScriptedPc {
     const agent = this.agents.find((one) => "start" in change && one.id === change.start?.agent) ?? null, tab = { kind: "tab" as const, id: `${id}-tab`, name: null, shape: { pane: id }, alone: null };
     const home: Workspace = before ? { ...before, panes: [...before.panes, id], tabs: [...before.tabs, tab.id] } : { kind: "workspace", id: `${id}-home`, name: folder.split("/").at(-1)!, folder, panes: [id], tabs: [tab.id] };
     // herdr tells of the terminal before it knows what runs in it
-    if (agent) setTimeout(() => { if (this.entities.has(`pane:${id}`)) this.put({ kind: "pane", id, agent, status: "idle", title: agent.name, folder }); }, 200);
+    const first = "start" in change ? change.start?.first : undefined;
+    if (agent) setTimeout(() => {
+      if (!this.entities.has(`pane:${id}`)) return;
+      this.put({ kind: "pane", id, agent, status: "idle", title: agent.name, folder });
+      if (first) this.#act(id, "message", { ...first, conversation: null, files: [] } as Message);
+    }, 200);
     this.put({ kind: "pane", id, agent: null, status: "idle", title: "sh", folder }, tab, home, before ? pc : { ...pc, workspaces: [...pc.workspaces, home.id] });
     return Response.json({ pane: id } satisfies Changed);
   }

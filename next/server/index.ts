@@ -28,7 +28,7 @@ import { Talk } from "./talk.ts";
 import { Terminals, type Wired } from "./terminals.ts";
 import { Turns } from "./turns.ts";
 import { keep, Pieces } from "./upload.ts";
-import { asking, change as begin, conversations, installed } from "./work.ts";
+import { asking, change as begin, conversations, installed, sweepFirsts } from "./work.ts";
 import { FarWriting, type Source as Writes, telling, Writing } from "./writing.ts";
 
 /** Ends a stream, or what is about to be typed, when the right to it ends: takes what ends it, answers how to stop waiting for that. */
@@ -136,6 +136,8 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   const pieces = new Pieces(join(folder ?? join(tmpdir(), "ovis"), "next-pieces"));
   const asides = new Asides(chats), named = new Named(files.closed);
   const turns = new Turns(), terminals = new Terminals(runtime, turns, (pane) => host?.typed(pane), folder && join(folder, "next-sizes.json"));
+  const firstsIn = folder && join(folder, "next-first");
+  if (firstsIn) sweepFirsts(firstsIn);
   const receipts = new Receipts(folder && join(folder, "next-requests.jsonl")), talk = new Talk(runtime, questions, chats, receipts, turns, (pane) => host?.typed(pane));
   const later = new Later(chats, talk, receipts, turns, folder && join(folder, "next-later.json"), (owner) => !host || host.access(owner) === "all");
   /** What types: each checks its body, and answers with a receipt. */
@@ -246,7 +248,12 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     try {
       const wanted = Change.safeParse(await request.json().catch(() => null));
       if (!wanted.success) return failure(400, "invalid", "This is no change of a layout");
-      const pane = await begin(counted, wanted.data, turns, access.signal, asking(folder, (agent) => host?.asks?.(agent) ?? true));
+      const tells = { place: firstsIn, went: (request: string, went: boolean) => { firsts.push({ request, went }); } }, firsts: { request: string; went: boolean }[] = [];
+      const pane = await begin(counted, wanted.data, turns, access.signal, asking(folder, (agent) => host?.asks?.(agent) ?? true), tells);
+      for (const { request: id, went } of pane ? firsts : []) {
+        talk.begun(id, went);
+        if (went) { counts?.used(request, ["chat_send"]); list.expect(pane!); writing.expect(pane!); void list.refresh(); }
+      }
       if ("start" in wanted.data && wanted.data.start?.resume) counts?.used(request, ["session_resume"]);
       return Response.json({ pane } satisfies Changed);
     } catch (error) {
@@ -302,6 +309,12 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     if (await chats.program(pane).catch(() => undefined) !== program) return failure(409, "gone", "Another program runs there now");
     return known && listed?.length ? Response.json({ models: listed, ...known.keeps && { keeps: true } } satisfies Models)
       : failure(known ? 502 : 404, known ? "not_told" : "not_found", known ? "The program did not say which models it has" : `The model of ${pane} is chosen in its terminal`);
+  }
+
+  /** What a program offers that is not started yet. */
+  async function modelsOf(id: string): Promise<Response> {
+    const known = runtime.elsewhere ? undefined : agentOf(id)?.models, listed = await known?.list();
+    return known && listed?.length ? Response.json({ models: listed, ...known.keeps && { keeps: true } } satisfies Models) : failure(known ? 502 : 404, known ? "not_told" : "not_found", `Nobody knows the models of ${id}`);
   }
 
   /** The lists of the other PCs, with the accounts and without. */
@@ -444,6 +457,8 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (pathname === "/v1/limits") return use("GET") ?? list.readLimits().then(() => new Response(null, { status: 204 }));
       if (pathname === "/v1/load") return use("GET") ?? Response.json(await load() satisfies Load, { headers: { "cache-control": "no-store" } });
       if (pathname === "/v1/agents") return use("GET") ?? Response.json(await installed(runtime) satisfies Agents);
+      const program = /^\/v1\/agents\/([^/]+)\/models$/.exec(pathname)?.[1];
+      if (program) return use("GET") ?? modelsOf(decodeURIComponent(program));
       if (pathname === "/v1/conversations") {
         const of = searchParams.get("folder");
         return use("GET") ?? (of ? Response.json(await conversations(runtime, chats, of) satisfies Conversations) : failure(400, "invalid", "Say of which folder"));

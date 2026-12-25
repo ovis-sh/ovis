@@ -117,6 +117,11 @@ export class Talk {
     return this.#once(pane, given.request, () => this.#message(pane, given, access), begins);
   }
 
+  /** What became of the first message that a new agent was started with: whoever sends the same one hears it, and nothing is typed for it. */
+  begun(request: string, went: boolean): void {
+    this.receipts.tell(request, went ? { result: "delivered" } : { result: "refused", why: "failed" });
+  }
+
   stop(pane: string, { request }: Stop, access?: AbortSignal, begins?: Begins): Promise<Receipt> {
     return this.#once(pane, request, () => this.#stop(pane, request, access), begins);
   }
