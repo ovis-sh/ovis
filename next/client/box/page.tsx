@@ -1,7 +1,7 @@
 import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Pane } from "../../protocol/v1.ts";
 import type { PcView } from "../pc.ts";
-import { drawsIn, fetch } from "../way.ts";
+import { APP, drawsIn, fetch } from "../way.ts";
 import { say } from "../spoken.tsx";
 import { nameOf, urlOf } from "./files.ts";
 import { Note } from "./frame.tsx";
@@ -30,6 +30,9 @@ function useWhole(pc: PcView, pane: Pane, path: string, text: string): { html: s
   }, [url, text, pane.status === "working", pc.connection === "live", asked]);
   return whole;
 }
+
+/** Whether a page whose scripts run can send out what it reads, by the names of the servers it has the browser connect to. Chromium from 152 on lets it reach none (`NO_CONNECTION` in next/protocol/page.ts); no other browser can be told so, and the Android app does not. */
+const SENDS = APP !== undefined || !(Number(/Chrome\/(\d+)/.exec(navigator.userAgent)?.[1]) >= 152);
 
 /** So long after Tab the keyboard may have gone into the page by that. */
 const TAB_MS = 150;
@@ -95,7 +98,7 @@ export function Page({ pc, pane, path, text, cut }: { pc: PcView; pane: Pane; pa
   useLayoutEffect(() => { if (on) frame.current?.focus({ preventScroll: true }); }, [on]);
   return <>
     {runs && !on && <div className="flex flex-none items-center gap-3 border-b border-hair px-safe-3 py-1 text-sm text-dim">
-      <p className="min-w-0 flex-1">{scripts === "took" ? t.tookKeyboard : t.scriptsOff}</p>
+      <p className="min-w-0 flex-1">{scripts === "took" ? t.tookKeyboard : t.scriptsOff}{SENDS && ` ${t.scriptsSend}`}</p>
       <button type="button" className="min-h-8.5 flex-none rounded-md px-2 font-semibold text-accent hover:bg-hover touch:min-h-11" onClick={() => setScripts("on")}>{t.runScripts}</button>
     </div>}
     {whole ? <iframe key={key} ref={frame} className="min-h-0 w-full flex-1 bg-[#fff]" src={drawsIn} sandbox="allow-scripts" referrerPolicy="no-referrer" title={nameOf(path)}
