@@ -158,6 +158,8 @@ function tell(line: Json): Told[] {
       if (item["type"] === "SubAgentActivity") return helping(at, item);
       if (item["type"] === "CollabAgentToolCall") return helpingBy(at, item);
       if (item["type"] === "FileChange" && item["status"] === "completed") return editedBy(item["changes"]);
+      // it runs its commands in a script, and that one is over says nothing of how they went
+      if ((item["type"] === "CommandExecution" || item["type"] === "McpToolCall") && item["status"] === "failed") return foundNothing(item) ? [] : [{ type: "failed", what: item["id"] }];
       // what it says while its turn goes on. What it asks then is told with the call
       return item["delivery"] === "async" && !item["questions"] ? text("text", textOf(item["content"]), true) : [];
     }
@@ -169,7 +171,7 @@ function tell(line: Json): Told[] {
     case "function_call": case "custom_tool_call": {
       const input = inputOf(payload["arguments"] ?? payload["input"]);
       // a question it goes on without: a message answers it
-      if (payload["name"] === ASIDE) return text("text", ((input["questions"] ?? []) as Json[]).map(({ title, options }) => [title, ...(options ?? []).map((option: string) => `- ${option}`)].join("\n")).join("\n\n")).map((told) => ({ ...told, call: payload["call_id"] }));
+      if (payload["name"] === ASIDE) return text("text", ((input["questions"] ?? []) as Json[]).map(({ title, options }) => [title, ...(options ?? []).map((option: string) => `- ${option}`)].join("\n")).join("\n\n")).map((told) => ({ ...told, asks: true, call: payload["call_id"] }));
       // a patch is one, also where the shell or a script is given it. What else such a script does is a call of its own
       const { path, patch, ...rest }: Json = input, call = { type: "call" as const, at, call: payload["call_id"], name: payload["name"], input }, isPatch = patch && /^(?:exec|shell)/.test(call.name);
       if (isPatch && input["script"]) return [{ ...call, call: `${call.call}${IN_SCRIPT}`, name: "apply_patch", input: { path, patch } }, { ...call, input: rest }];
@@ -249,7 +251,14 @@ function inputOf(given: unknown): Json {
 const textOf = (content: unknown): string => typeof content === "string" ? content
   : Array.isArray(content) ? content.map((part) => part.text ?? `[${part.type}]`).join("\n") : "";
 
-/** Codex keeps no sign of a failure but the words its runner puts first. */
+/** Its last command looked for something that is not there, or for a difference and found one: Claude Code calls neither a failure. */
+function foundNothing({ exit_code: code, command }: Json): boolean {
+  const all = String(command?.at?.(-1) ?? "").replace(/"(?:\\[^]|[^"\\])*"|'[^']*'/g, "…").replace(/\d?>&?\s*[\w/.]+/g, "").trimEnd();
+  // behind `&&` it may never have run, for what stands before it failed. Of a folder that is not there it would be said seldom
+  const last = all.split(/;|\n|\|\|/).at(-1)!.replace(/^\s*cd\s+\S+\s*&&/, "");
+  return code === 1 && !last.includes("&&") && /(?:^|[|&({]|\b(?:then|do)\b)\s*(?:(?:git\s+)?[efuz]?grep|rg|diff|git\s+diff(?=.*\s--(?:exit-code|quiet|check|no-index)\b))\b[^|&]*$/.test(last);
+}
+/** By the words its runner puts first: an older Codex keeps no other sign, and of a script that broke off no newer one does. */
 const failed = (answer: string): boolean => /^(?:Script failed\b|(?:Process exited with code|Exit code:) [1-9]|apply_patch verification failed|(?:patch|exec command) rejected\b|(?:command )?aborted by user\b)/m.test(answer.slice(0, 2000)) && !/^Script completed\b/m.test(answer.slice(0, 2000));
 /** The patch itself did not go in, or a person did not let it. */
 const UNPATCHED = /\b(?:apply_patch verification failed|patch rejected)\b/;
@@ -324,6 +333,22 @@ export const records: Records = {
     const id = await shownBy(processes);
     // after somebody went back in it, the name goes on behind that
     return id && records.find((path) => path.includes(`-${id}`));
+  },
+  /** A command says by its number that it runs on, also to a script of Codex's own, which may do so in turn; only what a script prints is here. */
+  async leaves(record, since) {
+    const calls = new Map<unknown, unknown>(), open = new Set<string>();
+    for (const { value } of await newestOf(record, undefined, () => false)) {
+      const { type, call_id: call, arguments: given, input, output } = (value["payload"] ?? {}) as Json;
+      if (type === "function_call") try { const { session_id: session, cell_id: cell } = JSON.parse(given) as Json; calls.set(call, cell === undefined ? session : `cell ${cell}`); } catch { /* another kind of tool */ }
+      if (type === "custom_tool_call") calls.set(call, /\bsession_id"?:\s*(\d+)/.exec(String(input))?.[1]);
+      if ((type !== "function_call_output" && type !== "custom_tool_call_output") || Date.parse(value["timestamp"]) < since) continue;
+      const parts: string[] = (Array.isArray(output) ? output : [output]).map((part) => typeof part === "string" ? part : String(part?.text ?? "")), said = parts.join("\n");
+      const own = parts.map((part) => /^\{(?=.*"wall_time_seconds")(?!.*"exit_code":\s*-?\d).*?"session_id":\s*(\d+)/s.exec(part)?.[1]).find(Boolean);
+      const running = /Process running with session ID (\d+)/.exec(said)?.[1] ?? own ?? /^Script running with (cell ID \d+)/.exec(said)?.[1]?.replace(" ID", "");
+      const about = String(calls.get(call));
+      if (running) open.add(running); else if ((about.startsWith("cell ") ? /^Script (?:completed|failed)/ : /Process exited with code|"exit_code":\s*-?\d/).test(said)) open.delete(about);
+    }
+    return open.size > 0;
   },
   /**
    * The conversation names its helpers, and the own record of each says how it stands: of one that fails, or that somebody

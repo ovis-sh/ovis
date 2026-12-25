@@ -93,7 +93,8 @@ const quiet = (alert, body) => self.registration.showNotification(alert.title ??
 const ours = (alert) => typeof alert?.mark === "string";
 
 self.addEventListener("push", (event) => {
-  const alert = event.data?.json();
+  // a newer PC may send a kind of its own, and a push must show something
+  const said = event.data?.json(), alert = said && { ...said, title: said.title ?? "Ovis", text: said.text ?? "" };
   if (ours(alert)) event.waitUntil(alert.kind === "over" ? takeBack(alert) : call(alert));
 });
 self.addEventListener("notificationclick", (event) => {

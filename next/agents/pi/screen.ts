@@ -13,10 +13,12 @@ const LIST = /^Enter to select · \S+ to set as default · \S+ to cancel$/i;
  * rule over and under it, all the way across: a shorter one stands in the command it asks about, which must be told whole.
  */
 function slot(lines: readonly string[], dialog = false): { inner: string[]; end: number; columns: number } | null {
-  const end = lines.findLastIndex((line) => RULE.test(line));
-  const start = lines.findLastIndex((line, at) => at < end && (dialog ? line === lines[end] : RULE.test(line)));
+  const end = lines.findLastIndex((line) => RULE.test(line)), rule = lines[end] ?? "";
+  const from = (rule: string): number => lines.findLastIndex((line, at) => at < end && line === rule), whole = dialog && !lines.slice(end + 1).some(Boolean) ? from(rule.slice(0, -1)) : -1;
+  // before it has begun nothing stands under its first question, and herdr-core hands out the last line of a screen one sign longer than it is
+  const start = dialog ? Math.max(from(rule), whole) : lines.findLastIndex((line, at) => at < end && RULE.test(line));
   // under it are the folder, the counts and what extensions say
-  return start < 0 ? null : { inner: lines.slice(start + 1, end), end, columns: Bun.stringWidth(lines[end]!) };
+  return start < 0 ? null : { inner: lines.slice(start + 1, end), end, columns: Bun.stringWidth(start === whole ? lines[start]! : rule) };
 }
 
 /**

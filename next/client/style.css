@@ -122,6 +122,9 @@ textarea::placeholder { transform: translateZ(0); }
 .row[data-over] .foot, .foot:focus-within { opacity: 1; pointer-events: auto; }
 /* a finger beside a mouse has no other way to see them */
 @media (pointer: fine) and (any-pointer: coarse) { .foot { opacity: 1; pointer-events: auto; } }
+/* what goes on below its edge fades away there, where the browser can tell; `--fades` is higher than the room between two paragraphs */
+@supports (animation-timeline: scroll()) { .goes-on { animation: goes-on linear; animation-timeline: scroll(self); animation-range: 0% calc(100% - 1px); } }
+@keyframes goes-on { from, to { mask-image: linear-gradient(#000 calc(100% - var(--fades, 1.5rem)), transparent); } }
 /* what somebody looked for is seen at once */
 .row[data-found] { border-radius: .5rem; animation: found 3s; }
 @keyframes found { 0%, 60% { background: var(--accent-soft); box-shadow: 0 0 0 .5rem var(--accent-soft); } }
@@ -187,21 +190,6 @@ textarea::placeholder { transform: translateZ(0); }
 .says th { background: var(--well); color: var(--strong); font-weight: 600; }
 .says img { max-width: 100%; max-height: 60vh; }
 .katex-mathml { -webkit-user-select: none; user-select: none; }
-
-/* ── A file ── */
-.part { content-visibility: auto; }
-.lines:not(.wraps) .part { width: max-content; min-width: 100%; }
-.lines .part > div { padding-right: 1rem; padding-left: calc(var(--n) + 2rem); }
-.lines .part > div::before { content: attr(data-n); position: sticky; left: 0; display: inline-block; width: calc(var(--n) + .5rem); margin-left: calc(-2rem - var(--n)); margin-right: 1.5rem; background: var(--panel); color: var(--dim); text-align: right; -webkit-user-select: none; user-select: none; }
-.lines .part > [data-s]::before { content: attr(data-n) " " attr(data-s); width: calc(var(--n) + .5rem + 2ch); margin-right: calc(1.5rem - 2ch); background: none; }
-.lines [data-s="+"] { background: var(--done-soft); }
-.lines [data-s="-"] { background: var(--blocked-soft); }
-/* its number stands before the line and would cover the mark */
-.lines [data-picked], .lines .part > [data-picked]::before { box-shadow: inset 3px 0 0 var(--accent); }
-.wraps .part > div { white-space: pre-wrap; overflow-wrap: anywhere; }
-
-.c-cmnt { color: var(--dim); } .c-kwd, .c-esc { color: var(--s-keyword); } .c-str { color: var(--s-string); } .c-num, .c-bool { color: var(--s-number); } .c-func { color: var(--s-function); } .c-class, .c-type { color: var(--s-type); }
-.c-var { color: var(--s-variable); } .c-section { color: var(--s-meta); } .c-insert { color: var(--done); } .c-deleted, .c-err { color: var(--blocked); }
 
 /* What opens over the page comes out of its button. It is gone at once: a movement would keep the focus until its end. */
 .shadow-menu[data-open] { transform-origin: var(--transform-origin, center); animation: opens .12s ease-out; }

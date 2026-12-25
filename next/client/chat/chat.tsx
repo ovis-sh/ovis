@@ -65,7 +65,7 @@ function Box({ comes, rests, className, ...rest }: ComponentProps<"div"> & { com
 export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draftKey, front, inSight, offer }: Pick<FaceProps, "front" | "offer"> & { ref?: Ref<Shown>; reader: ChatReader; pc: PcView; pane: Pane; /** Nothing on this page covers it. */ inSight: boolean; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
   // what the PC said of the pane still holds for a moment after a cut
   const connected = pc.connection === "live", known = isOn(pc);
-  const failed = useSyncExternalStore(reader.subscribe, reader.failed) && !pc.brief, heard = useSyncExternalStore(reader.subscribe, reader.heard);
+  const failed = useSyncExternalStore(reader.subscribe, reader.failed) && !pc.brief, reads = useSyncExternalStore(reader.subscribe, reader.told), heard = reads > 0;
   const [reading, setReading] = useState<"older" | "between" | null>(null);
   const scroller = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null);
   // what the browser did to the place is only to be told from a finger before other rows come in
@@ -115,6 +115,9 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   }, [reader, lost, act]);
   // cut short on the device, it does not tell what came before
   const begun = view?.before === null && view.after !== null, end = entries.findLast((entry) => !isAside(entry));
+  // one of which there is more than what came first hangs on its lower end for good: older ones that come in above, each turn of them a line, would move its last words down time and again
+  const hung = useRef<string | null>(null);
+  if (view?.from === "record" && !begun && record.length > 0) hung.current = key;
   // its last answer stands, and what it works on now began after it
   const over = resting || (end !== undefined && end.at !== null && pane.since !== undefined && pane.since > end.at && isEnd(lastTold(entries)));
   // what is written now is no answer yet that somebody copies
@@ -129,8 +132,10 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   const apart = view?.apart, further = useMemo(() => apart && rowsOf(apart.entries, [], { resting: false, thinking, begun: apart.before === null }), [apart, thinking]), rows = useMemo(() => further ? [...further, GAP, ...own] : own, [further, own]);
   const nameOf = ({ id }: Pick<Row, "id">): string => reader.names.get(id) ?? id, isAtWork = !over || !!writing || (pane.status === "unknown" && !isEnd(lastTold(entries)));
   // what led to the last words of a turn that is over is one line
-  const isSeen = useShown() && inSight, { toggle, open, touch: keepOpen, ...folds } = useFolds({ key, own, further, isAtWork, rests: known && !isAtWork, follows: atEnd && !held.current, isSeen, heard, nameOf });
-  const lines = useMemo((): (Line | { row: typeof GAP; within?: never })[] => folds.further ? [...folds.further, { row: GAP }, ...folds.own] : folds.own, [folds.further, folds.own]), stand = useMemo(() => lines.map(({ row }) => row), [lines]), shownNow = useRef(stand);
+  const isSeen = useShown() && inSight, { toggle, open, touch: keepOpen, ...folds } = useFolds({ key, own, further, isAtWork, rests: known && !isAtWork, follows: atEnd && !held.current, isSeen, told: reads, asked: reader.asked, nameOf, settle });
+  // whoever comes back to it is told what is new, and what comes in after that they see come
+  useEffect(() => { if (isSeen && connected && reader.asked() > 0) void reader.read(); }, [reader, isSeen]);
+  const lines = useMemo((): (Line | { row: typeof GAP; within?: never; out?: never })[] => folds.further ? [...folds.further, { row: GAP }, ...folds.own] : folds.own, [folds.further, folds.own]), stand = useMemo(() => lines.map(({ row }) => row), [lines]), shownNow = useRef(stand);
   shownNow.current = stand;
   const { first: from, drawTo } = useSteps(stand, returns, scroller, settle), isWhole = from === 0;
   // in the same frame: the browser may tell of the new sizes only after it has drawn them
@@ -145,6 +150,11 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
 
   const read = useCallback((what: "older" | "between", how: Promise<void>): void => { setReading(what); void how.finally(() => setReading(null)); }, []);
   const readOlder = useCallback((): void => read("older", reader.older()), [reader, read]);
+  // each turn is a line, so all of a long chat has room near the screen: by itself it reads only so many entries on from where somebody last went, or pressed for more
+  const many = useRef(0), went = useRef({ key, at: 0 }), next = useRef<(() => void) | null>(null);
+  many.current = entries.length + (view?.apart?.entries.length ?? 0);
+  if (went.current.key !== key) went.current = { key, at: 0 };
+  const goOn = (read = next.current): void => { next.current = null; went.current.at = many.current; read?.(); };
   /** From the side one comes from. */
   const readBetween = useCallback((): void => {
     read("between", under.current ? reader.fill() : reader.onward());
@@ -161,7 +171,11 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
     if (lacks || isSought) return read(apart ? "between" : "older", reader.fill());
     // what is here comes onto the screen first
     if (!isWhole) return;
-    const watch = new IntersectionObserver((seen) => { const near = seen.find(({ isIntersecting }) => isIntersecting); if (near) if (near.target === gap.current) readBetween(); else readOlder(); }, { root: scroller.current, rootMargin: `${atEnd ? EARLY : SOONER}px 0px` });
+    next.current = null;
+    const watch = new IntersectionObserver((seen) => {
+      const near = seen.find(({ isIntersecting }) => isIntersecting), read = near?.target === gap.current ? readBetween : readOlder;
+      if (near) if (many.current - went.current.at < MANY) read(); else next.current = read;
+    }, { root: scroller.current, rootMargin: `${atEnd ? EARLY : SOONER}px 0px` });
     for (const mark of [more.current, gap.current]) if (mark) watch.observe(mark);
     return () => watch.disconnect();
   }, [before, view?.before, apart?.end, connected, failed, heard, reading, lacks, isShort, isWhole, atEnd, seeks, reader, read, readOlder, readBetween]);
@@ -169,6 +183,10 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   const [searching, setSearching] = useState(false), [marked, setMarked] = useState<string | null>(null), search = useSearch(searching), left = useRef<Element | null>(null);
   const find = useCallback((): void => { left.current = document.activeElement; setSearching(true); }, []);
   useKey("find", offer && front ? find : undefined);
+  // a page less two lines, to read on from
+  const turnPage = (by: -1 | 1) => (): void => { const box = scroller.current; box?.scrollBy({ top: by * Math.max(box.clientHeight - 48, box.clientHeight / 2), behavior: "instant" }); };
+  useKey("up", front ? turnPage(-1) : undefined);
+  useKey("down", front ? turnPage(1) : undefined);
   useEffect(() => {
     if (!offer || !pane.agent) return;
     offer([{ icon: TextSearch, label: t.findInChat, keys: front ? written("find") : undefined, act: find }]);
@@ -179,9 +197,9 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
     const drawn = content.current!.children, at = Math.max(0, stand.findLastIndex((row, i) => isMine(row) && (i < from || isPast(drawn[i - from]!)))), { id } = stand[at]!;
     if (!toRow(id)) { drawTo(id); toRow(id); }
   };
-  /** Brings an entry that is here to the reader, out of the turn it is folded in. */
+  /** Brings an entry that is here to the reader, out of the turn it is folded in where it has no row of its own. */
   const goTo = useCallback((entry: string): boolean => {
-    if (shownNow.current.some((row) => row.kind === "turn" && !row.open && isIn(row, entry))) flushSync(() => open(entry));
+    if (!shownNow.current.some((row) => row.kind !== "turn" && row.kind !== "gap" && isIn(row, entry))) flushSync(() => open(entry));
     if (!toRow(entry)) { drawTo(entry); if (!toRow(entry)) return false; }
     setMarked(`${conversation}|${entry}`);
     return true;
@@ -219,8 +237,8 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
     setNear(part === near ? null : part);
   };
   const press = (target: Element): void => {
-    // a turn that is open has a line that closes it
-    const row = target.closest("[aria-expanded=false], details:not([open]) > summary")?.closest<HTMLElement>(".row:not([data-within])")?.dataset["id"];
+    // a turn that is open has a line that closes it, and one that is closed stays so beside what it asked
+    const row = target.closest("[aria-expanded=false], details:not([open]) > summary")?.closest<HTMLElement>(".row:not([data-within], [data-out])")?.dataset["id"];
     if (row !== undefined) keepOpen(row);
     onPress(target);
   };
@@ -232,9 +250,9 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   const { connection } = pc, cut = known || (connection === "connecting" && status !== "working") ? null
     : pc.update === "runs" ? t.updatesOvis : connection === "lost" || connection === "off" ? t.noPc : connection === "update" || connection === "refused" ? `${pc.name} · ${t.connection[connection]}` : t.connection[connection];
   // where the row of its work stands last, that says it, and nothing moves
-  const live: Live = !status ? null : known ? { status, since: over ? pane.since : isWoken ? undefined : turn?.at ?? pane.since } : cut && rows.at(-1)?.kind === "work" ? { status: "cut", since: undefined, says: cut } : null;
+  const live: Live = !status ? null : known ? { status, since: over ? pane.since : isWoken ? undefined : turn?.at ?? pane.since } : cut && stand.at(-1)?.kind === "work" ? { status: "cut", since: undefined, says: cut } : null;
   // where the line below the rows said last that it works, its room stays when it goes: nobody's words drop while they read them
-  const newestRow = rows.at(-1), isTold = live?.status === "working" && newestRow !== undefined && newestRow.kind !== "work", line = isTold ? `${key}|${newestRow.kind}` : null, [told, setTold] = useState<string | null>(null);
+  const newestRow = stand.at(-1), isTold = live?.status === "working" && newestRow !== undefined && newestRow.kind !== "work", line = isTold ? `${key}|${newestRow.kind}` : null, [told, setTold] = useState<string | null>(null);
   if (live && told !== line) setTold(line);
   // the line with the copies that came for it takes of that room
   const isKept = !live && told !== null && told.startsWith(`${key}|`), inFoot = isKept && !cut && newestRow?.kind === "foot" && told !== `${key}|foot`;
@@ -246,23 +264,23 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   const note = "py-2 text-center text-sm text-dim", last = key === null ? undefined : seen.get(key), news = (newest !== undefined && newest.id !== last?.newest && nameOf(newest) !== last?.newest) || wrong.some((id) => !last?.wrong.includes(id));
   return (
     <div className="chat relative min-h-0 flex-1">
-      <div className="scroller flex h-full flex-col-reverse overflow-y-auto overscroll-contain scroll-pb-8 -outline-offset-2" ref={scroller} onScroll={onScroll} tabIndex={0} role="log" aria-live="off" aria-label={t.chat}>
-        <div className={`mx-auto w-full ${begins ? "my-auto" : "mb-auto"} max-w-[calc(var(--chat-width)+2rem)] px-safe-4 pt-4 pb-[calc(1.25rem+var(--over,0px))] select-text`}>
-          {before != null && <button ref={more} type="button" className="mx-auto mb-2 block min-h-11 px-4 text-sm text-accent" disabled={reading === "older" || !isWhole} onClick={readOlder}>{reading === "older" || !isWhole ? t.loading : t.older}</button>}
+      <div className="scroller flex h-full flex-col-reverse overflow-y-auto overscroll-contain scroll-pb-8 -outline-offset-2" ref={scroller} onScroll={() => { onScroll(); goOn(); }} tabIndex={0} role="log" aria-live="off" aria-label={t.chat}>
+        <div className={`mx-auto w-full ${begins ? "my-auto" : key !== null && hung.current === key ? "" : "mb-auto"} max-w-[calc(var(--chat-width)+2rem)] px-safe-4 pt-4 pb-[calc(1.25rem+var(--over,0px))] select-text`}>
+          {before != null && <button ref={more} type="button" className="mx-auto mb-2 block min-h-11 px-4 text-sm text-accent" disabled={reading === "older" || !isWhole} onClick={() => goOn(readOlder)}>{reading === "older" || !isWhole ? t.loading : t.older}</button>}
           {view?.from === "screen" && pane.agent && <p className={note}>{t.fromScreen}</p>}
           {!view && !failed && <p className={note}>{known ? t.loading : cut ?? t.connection[connection]}</p>}
           {failed && <p className={`${note} text-blocked`} role="alert">{t.chatFailed} <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={() => void reader.read()}>{t.tryAgain}</button></p>}
           {empty && !begins && <p className={note}>{t.empty}</p>}
           {begins && <div className="py-6 text-center text-balance"><p className="text-[calc(1.375rem*var(--ui))]/tight font-semibold tracking-tight text-strong">{t.begins(shortOf(begins), lastOf(pane.folder))}</p><p className="mt-2 text-sm wrap-anywhere text-dim">{pc.name} · {pane.folder}</p></div>}
           <div ref={content} onClickCapture={({ target }) => press(target as Element)} onPointerOver={point} onPointerLeave={() => { if (!touch.matches) setNear(null); }} onPointerDown={() => { selecting.current = getSelection()?.isCollapsed === false; }} onClick={tap}>
-            {lines.map(({ row, within }, i) => {
+            {lines.map(({ row, within, out }, i) => {
               // whether the oldest one here begins its part is not known while there are older ones
-              if (row.kind === "gap") return i >= from && <div key="gap" data-gap className="my-4 flex items-center gap-3 before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line"><button ref={gap} type="button" className="min-h-11 text-sm text-accent" disabled={reading === "between"} onClick={readBetween}>{reading === "between" ? t.loading : t.between}</button></div>;
+              if (row.kind === "gap") return i >= from && <div key="gap" data-gap className="my-4 flex items-center gap-3 before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line"><button ref={gap} type="button" className="min-h-11 text-sm text-accent" disabled={reading === "between"} onClick={() => goOn(readBetween)}>{reading === "between" ? t.loading : t.between}</button></div>;
               const mine = isMine(row), before = stand[i - 1], first = i === 0 ? view?.before == null : isMine(before) !== mine;
               if (mine || first || i === 0 || before!.kind === "gap" || before!.kind === "foot" || (isOutside(before) && !isOutside(row))) part = nameOf(row);
               if (i < from) return null;
               const behind = stand.length - 1 - i;
-              return <Box key={`${conversation}|${nameOf(row)}`} comes={looksOn && row.kind !== "foot" && behind < SCREEN} rests={rests && behind >= OFF} data-id={row.id} data-within={within} data-part={part} data-over={near === part || undefined} aria-busy={row.id === writing?.id || undefined} data-found={`${conversation}|${row.id}` === marked || undefined} className={`${row.kind === "foot" ? `ends ${inFoot && row === newestRow ? `flow-root ${ROOM}` : ""}` : within ? "ml-2.5 border-l border-line pt-3 pl-3" : i === 0 ? "" : mine && first ? "mt-8" : "mt-3"}`}>
+              return <Box key={`${conversation}|${nameOf(row)}`} comes={looksOn && row.kind !== "foot" && behind < SCREEN} rests={rests && behind >= OFF} data-id={row.id} data-within={within} data-out={out} data-part={part} data-over={near === part || undefined} aria-busy={row.id === writing?.id || undefined} data-found={`${conversation}|${row.id}` === marked || undefined} className={`${row.kind === "foot" ? `ends ${inFoot && row === newestRow ? `flow-root ${ROOM}` : ""}` : within ? "ml-2.5 border-l border-line pt-3 pl-3" : i === 0 ? "" : mine && first ? "mt-8" : "mt-3"}`}>
                 {!mine && (first || isOutside(before)) && !isOutside(row) && who}
                 {view?.from === "screen" && row.kind === "entry" && row.entry.type === "text" ? <pre className="overflow-x-auto overscroll-x-contain text-xs/normal"><Drawing text={row.entry.text} /></pre>
                   : <Unfolded.Provider value={row.id === writing?.id}><RowView row={row} live={i === liveAt ? live : null} reader={reader} act={act} within={within !== undefined} onFold={toggle} /></Unfolded.Provider>}
