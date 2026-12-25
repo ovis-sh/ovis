@@ -2,7 +2,6 @@ import { Send, Square } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Chat, entriesIn, Receipt, type Entry, type Pane, type Question } from "../../protocol/v1.ts";
 import type { ScreenProps } from "../main.tsx";
-import { PaneScreen } from "./pane.tsx";
 import { collieOf, isOn } from "../pcs.ts";
 import { fetch } from "../way.ts";
 import { t } from "../words.ts";
@@ -56,7 +55,6 @@ export function CollieScreen({ pcs, at, outbox, drafts, read }: ScreenProps) {
     if (!endpoint) return;
     await fetch(`${endpoint}/stop`, { method: "POST", body: JSON.stringify({ request: crypto.randomUUID() }) });
   };
-  if (pane !== null && pane !== undefined) return <PaneScreen {...({ pcs, at: { ...at, pane }, path: "/collie", outbox, drafts, read, covered: false } as unknown as ScreenProps)} />;
   if (!pc || !collie) return <main className="flex h-full items-center justify-center p-8 text-dim">{t.collieUnavailable}</main>;
   return <main className="flex h-full min-h-0 flex-col bg-panel" aria-label={t.collieName}>
     <header className="flex flex-none items-center border-b border-hair px-safe-4 py-3"><div><h1 className="font-semibold text-strong">{t.collieName}</h1><p className="text-xs text-dim">{collie.away ? t.collieAway : t.collieGreeting}</p></div></header>
