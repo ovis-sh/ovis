@@ -1,4 +1,4 @@
-import { ArrowDown, TextSearch } from "lucide-react";
+import { ArrowDown, ArrowUp, TextSearch } from "lucide-react";
 import { type ComponentProps, type MouseEvent, type PointerEvent, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import type { Entry, Pane } from "../../protocol/v1.ts";
@@ -37,6 +37,7 @@ const NONE: readonly Entry[] = [];
 const SCREEN = 12, OFF = 40;
 /** The line below the rows that says how the agent stands; and as high as that is, with what parts it from the rows. */
 const SAYS = "flex min-h-8.5 items-center gap-2 text-sm text-dim touch:min-h-11", ROOM = "min-h-11.5 touch:min-h-14";
+const LEADS = "flex h-11 min-w-11 items-center justify-center gap-2 border border-hair-strong bg-pop px-3 text-sm shadow-card";
 /** Stands where something is left out. */
 const GAP = { kind: "gap", id: "gap" } as const;
 type AnyRow = Row | TurnRow | typeof GAP;
@@ -70,7 +71,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   // what the browser did to the place is only to be told from a finger before other rows come in
   const settled = useRef((): unknown => null), subscribe = useCallback((changed: () => void) => reader.subscribe(() => { settled.current(); changed(); }), [reader]);
   const view = useSyncExternalStore(subscribe, reader.view), has = useMemo(() => view && found(sent, view), [sent, view]);
-  const conversation = view?.conversation, key = view && `${draftKey}|${conversation}`, { atEnd, onScroll, toEnd, settle, onPress, toRow, seeks, returns, under, held } = useReading(scroller, content, key), passage = usePassage();
+  const conversation = view?.conversation, key = view && `${draftKey}|${conversation}`, { atEnd, atTop, onScroll, toEnd, settle, onPress, toRow, isAbove: isPast, seeks, returns, under, held } = useReading(scroller, content, key), passage = usePassage();
   useLayoutEffect(() => { settled.current = settle; }, [settle]);
   const toNewest = useCallback((): void => { reader.leave(); toEnd(); }, [reader, toEnd]);
   useImperativeHandle(ref, () => ({ toEnd: toNewest }), [toNewest]);
@@ -173,6 +174,11 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
     offer([{ icon: TextSearch, label: t.findInChat, keys: front ? written("find") : undefined, act: find }]);
     return () => offer([]);
   }, [offer, front, pane.agent, find]);
+  /** To the last that a person said above what is read now, and from there to the one before. Where none is here, to where that begins: that brings older ones. */
+  const toMine = (): void => {
+    const drawn = content.current!.children, at = Math.max(0, stand.findLastIndex((row, i) => isMine(row) && (i < from || isPast(drawn[i - from]!)))), { id } = stand[at]!;
+    if (!toRow(id)) { drawTo(id); toRow(id); }
+  };
   /** Brings an entry that is here to the reader, out of the turn it is folded in. */
   const goTo = useCallback((entry: string): boolean => {
     if (shownNow.current.some((row) => row.kind === "turn" && !row.open && isIn(row, entry))) flushSync(() => open(entry));
@@ -268,7 +274,10 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
           </div>
         </div>
       </div>
-      {!atEnd && <button type="button" className={`absolute bottom-[calc(.75rem+var(--over,0px))] left-1/2 flex h-11 min-w-11 -translate-x-1/2 items-center justify-center gap-2 border border-hair-strong bg-pop px-3 text-sm shadow-card ${news ? "rounded-md font-medium text-strong" : "rounded-full"}`} aria-label={news ? t.newBelow : t.toEnd} onClick={toNewest}>{news && t.newBelow}<ArrowDown size={18} /></button>}
+      {!atEnd && <div className="pointer-events-none absolute inset-x-0 bottom-[calc(.75rem+var(--over,0px))] flex justify-center gap-2 *:pointer-events-auto">
+        {(!atTop || before != null) && stand.length > 0 && <button type="button" className={`${LEADS} rounded-full`} aria-label={t.toMine} title={t.toMine} onClick={toMine}><ArrowUp size={18} /></button>}
+        <button type="button" className={`${LEADS} ${news ? "rounded-md font-medium text-strong" : "rounded-full"}`} aria-label={news ? t.newBelow : t.toEnd} onClick={toNewest}>{news && t.newBelow}<ArrowDown size={18} /></button>
+      </div>}
       {searching && search && <search.Search at={reader.at} conversation={conversation} agent={pane.agent} reveal={reveal} onClose={(there) => {
         setSearching(false);
         // whoever only looked goes on where they were

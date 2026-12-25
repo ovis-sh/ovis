@@ -2745,6 +2745,31 @@ export const WAYS: Ways = {
     await until(() => inView(page.getByText("line 12;")));
   } },
 
+  "beside the way to the newest there is one to what one said above, from there to the one before, and past what others said": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    // only the last of it is here at first
+    pc.page = 12;
+    const long = (name: string): { type: "text"; text: string }[] => Array.from({ length: 8 }, (_, i) => ({ type: "text", text: `${name} ${i}. ${"many words ".repeat(30)}` }));
+    pc.another("pay", talk({ type: "user", text: "The first" }, ...long("One"), { type: "user", text: "The second" }, ...long("Two"), { type: "note", of: "session", text: "From another" }, ...long("Three"), { type: "user", text: "The third" }, ...long("Four")));
+    await open();
+    const log = page.getByRole("log"), up = page.getByRole("button", { name: "To my message above" }), down = page.getByRole("button", { name: "To the newest" }), below = (said: string): Promise<number> => log.locator(".row", { hasText: said }).evaluate((row) => row.getBoundingClientRect().top - row.closest(".scroller")!.getBoundingClientRect().top);
+    // whoever is at the end sees neither
+    await see(page.getByText("Four 7."));
+    equal(await up.count() + await down.count(), 0);
+    await log.evaluate((log) => { log.scrollTop = -100; });
+    for (const said of ["The third", "The second"]) {
+      await see(up);
+      // where it is not here yet a press leads to where that begins, and on from there
+      await until(async () => { if (await log.locator(".row", { hasText: said }).count() === 1 && Math.abs(await below(said) - 80) < 2) return true; await up.tap(); await Bun.sleep(150); return false; });
+    }
+    await until(async () => { if (await up.count() === 0) return true; await up.tap({ timeout: 1_000 }).catch(() => {}); await Bun.sleep(150); return false; });
+    ok(await inView(page.getByText("The first")));
+    await down.tap();
+    await gone(down);
+    await until(async () => await log.evaluate((log) => log.scrollTop) === 0);
+    equal(await up.count(), 0);
+  } },
+
   "what is opened at the end of a chat is seen clear of the button that leads there, or the chat is at its end with it": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();
