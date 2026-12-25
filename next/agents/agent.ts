@@ -2,6 +2,9 @@ import type { Answer, Commands, Detail, Entry, Limit, Page, Question, Runs } fro
 import type { ModelChoice } from "./models.ts";
 import type { Work } from "./work.ts";
 
+/** `Agent.names` of one that takes in what stands behind an `@`: in quotes where the path has a blank in it, or would seem to end earlier. */
+export const behindAt = (path: string): string => path.includes('"') ? path : /\s|\W$/.test(path) ? `@"${path}"` : `@${path}`;
+
 /** What one option of a command takes, each with its words. */
 export const option = (name: string, ...values: string[]): Readonly<Record<string, readonly string[]>> => Object.fromEntries(values.map((value) => [value, [name, value]]));
 
@@ -57,6 +60,11 @@ export interface Agent {
    * nothing waits, or that would cut off what it writes. `calls`: the tools that have not answered yet, by its record.
    */
   readsNow?(screen: Screen, calls: readonly string[]): string | null;
+  /**
+   * How a message names a file that goes along, so that the agent has it before it begins: a model that is told the path
+   * alone has to read it first, and may not. Without this that is all it gets.
+   */
+  names?(path: string): string;
   /**
    * All that stands in that line, without the sign before it; null where it is not on the screen, or takes an answer.
    * Ctrl+U takes out what stands before its cursor and Ctrl+K what stands behind it, a row for one or two of either.

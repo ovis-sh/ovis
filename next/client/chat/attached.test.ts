@@ -7,6 +7,8 @@ it("tells the files of a message from its words", () => {
   const one = "/home/sam/My Shop/.ovis/0a1b2c3d-shot.png", two = "C:\\My Shop\\.ovis\\1a1b2c3d-나의_그림.jpg", three = "\\\\till\\srv\\.ovis\\2a1b2c3d-b.txt";
   expect(attachedIn(`Which?\n\nThe left?\n${one}`)).toEqual({ words: "Which?\n\nThe left?", files: [one] });
   expect(attachedIn(`Image 1: ${two}\n${three}\nImage 2: ${one}`)).toEqual({ words: "", files: [two, three, one] });
+  // as an agent that takes them in by itself is told them
+  expect(attachedIn(`Which?\nImage 1: @"${one}"\nImage 2: @/srv/shop/.ovis/1a1b2c3d-b.png\n@${three}`)).toEqual({ words: "Which?", files: [one, "/srv/shop/.ovis/1a1b2c3d-b.png", three] });
   expect([one, two, three].map(sentAs)).toEqual(["shot.png", "나의_그림.jpg", "b.txt"]);
   // what somebody writes about such a file, or of another one, stays with their words
   for (const words of [

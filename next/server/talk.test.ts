@@ -344,6 +344,20 @@ it("takes a command to one that is to be signed in, which the runtime calls bloc
   expect(typed).toEqual([{ text: "/login" }, { key: "enter" }]);
 });
 
+it("names a file as its agent takes it in by itself, or tells the path alone", async () => {
+  const claude = await recorded("claude/recordings/2.1.354-input-draft.ansi"), codex = await recorded("codex/recordings/0.179.0-input-idle.ansi"), files = ["Image 1: /srv/shop/.ovis/0a1b2c3d-a.png", "Image 2: /srv/My Shop/.ovis/1a1b2c3d-b.png"];
+  const typedInto = async (agent: string, line: (words: string) => string, files: string[]): Promise<Input[]> => {
+    const { talk, typed } = pane(agent, (after) => { const [first] = typed; return line(after === 1 && first && "text" in first ? first.text! : ""); }, (after) => ({ status: after > 1 ? "working" : "idle", mark: `${after}` }));
+    expect((await talk.message("p", { request: crypto.randomUUID(), text: "Look", files, conversation: null })).result).toBe("delivered");
+    return typed;
+  };
+  const inClaude = (words: string): string => claude.replace("leftover 글", words), inCodex = (words: string): string => words ? codex.replace("Ask Codex to do anything", `\x1b[0m${words}`) : codex;
+  // behind the quotes its list of files would stay open, and take the Enter
+  expect(await typedInto("claude", inClaude, files)).toEqual([{ text: 'Look\nImage 1: @/srv/shop/.ovis/0a1b2c3d-a.png\nImage 2: @"/srv/My Shop/.ovis/1a1b2c3d-b.png" ' }, { key: "enter" }]);
+  expect(await typedInto("claude", inClaude, ["/srv/shop/.ovis/0a1b2c3d-메모"])).toEqual([{ text: 'Look\n@"/srv/shop/.ovis/0a1b2c3d-메모" ' }, { key: "enter" }]);
+  expect(await typedInto("codex", inCodex, files)).toEqual([{ text: `Look\n${files.join("\n")}` }, { key: "enter" }]);
+});
+
 it("types nothing into an agent called blocked whose dialog is not drawn yet, and a message once that word is taken back", async () => {
   const draft = await recorded("claude/recordings/2.1.354-input-draft.ansi"), dialog = await recorded("claude/recordings/2.1.356-trust.txt"), line = (words: string): string => draft.replace("leftover 글", words);
   const drawn = Date.now() + 300, asks = pane("claude", () => Date.now() < drawn ? line("") : dialog, () => ({ status: "blocked" }));

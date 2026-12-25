@@ -233,13 +233,13 @@ export class Talk {
   /** `atRest`: only there. */
   async #message(pane: string, given: Message, access?: AbortSignal, atRest = false): Promise<Result> {
     const { request, conversation, text, files } = given;
-    // each file as its path on a line of its own: that every agent reads
-    const said = [text.trimEnd(), ...files].filter(Boolean).join("\n");
-    // "@src/a" last leaves the agent's list of files open, "$review" that of its skills, and Enter would take one of those; behind "\" it is a new line
-    const words = /(?:^|\s)[@$]\S*$|\\$/.test(said) ? `${said} ` : said;
     let typed = false;
     try {
       let before = await this.#look(pane);
+      // each file on a line of its own: its path, which every agent reads, as this one takes it in by itself
+      const said = [text.trimEnd(), ...files.map((line) => line.replace(/^(Image \d+: )?(.*)$/s, (_, number = "", path) => number + (before?.agent?.names?.(path) ?? path)))].filter(Boolean).join("\n");
+      // "@src/a" last leaves the agent's list of files open, "$review" that of its skills, and Enter would take one of those; behind "\" it is a new line
+      const words = /(?:^|\s)(?:[@$]\S*|@"[^"\n]*")$|\\$/.test(said) ? `${said} ` : said;
       // an agent that draws itself anew has no line for a moment
       if (before && !before.question && line(before) === null) before = (await this.#see(pane, (now) => !now || now.question !== null || line(now) !== null, 1)).look;
       if (before && !before.question && conversation) {
