@@ -449,7 +449,9 @@ export const WAYS: Ways = {
     // that was for the other one
     equal(await own.inputValue(), "");
     await until(async () => await box(page).inputValue() === "half a thought");
+    const took = page.waitForResponse((answer) => answer.url().endsWith("/answer"));
     await tap(option(page, 3));
+    await (await took).finished();
     await gone(card(page));
     // an Ovis that has begun anew meanwhile no longer knows that it was answered, and calls it as it did then
     pc.put(inWords({ write: true, given: { options: ["3"], text: null } }));
