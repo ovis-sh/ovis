@@ -59,20 +59,22 @@ it("tells an agent whose turn is over as at rest while its runtime says that it 
     const at = async (second: number): Promise<Pane> => {
       setSystemTime(start + second * 1_000);
       await rests.of([pane], new Map([["p", "1"]]));
-      await Bun.sleep(0);
+      await Bun.sleep(1);
       const now = (await rests.of([pane], new Map([["p", "1"]])))[0]!;
+      // that looked again, and is through before the record changes
+      await Bun.sleep(1);
       expect(now.status).toBe("working");
       return now;
     };
     expect(await at(0)).toEqual({ ...pane, since: 1_000 });
     // said on the way, and somebody said something too: its turn began when it did
     record = { entries: [asked, said, { ...asked, id: "3", at: 5_000 }, said], background: true };
-    expect(await at(5)).toEqual({ ...pane, since: 1_000 });
+    expect(await at(6)).toEqual({ ...pane, since: 1_000 });
     record = { entries: [asked, said], background: true, over: true };
-    for (const second of [10, 100]) expect((await at(second)).background).toBe(true);
+    for (const second of [12, 100]) expect((await at(second)).background).toBe(true);
     // what a helper came to begins its next turn, under the same word of the runtime
     record = { entries: [asked, said], background: true };
-    expect((await at(102)).background).toBeUndefined();
+    expect((await at(103)).background).toBeUndefined();
     // nobody is at it: its runtime tells its end in a moment
     for (const background of [undefined, "unknown"] as const) {
       record = { entries: [asked, said], over: true, ...background && { background } };
