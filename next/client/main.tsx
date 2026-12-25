@@ -8,7 +8,7 @@ import { Drafts } from "./drafts.ts";
 import { cameAlone, go, isLeaving, led, onNavigate, removed } from "./go.ts";
 import { Broke, Held, useBroken } from "./held.tsx";
 import { arrive, tellHere } from "./here.ts";
-import { keptUnder } from "./kept.ts";
+import { keptUnder, STORE_MS } from "./kept.ts";
 import { onKey, useKey } from "./keys.ts";
 import { type Later, later } from "./later.ts";
 import { letters } from "./letters.ts";
@@ -26,6 +26,7 @@ import { PaneScreen, useBoxes, useChat, usePaneMenu, useTerminal } from "./scree
 import { LAST, recall, remember } from "./remember.ts";
 import { Restarted } from "./restarted.tsx";
 import { followTheme, settings } from "./settings.ts";
+import { soon } from "./soon.ts";
 import { FIRST_HERE, HOME, isOwn, pcIn, screenAt, SERVED, shows, unlock } from "./way.ts";
 import { language, learn, t } from "./words.ts";
 import { worker } from "./worker.ts";
@@ -249,7 +250,7 @@ async function start(): Promise<void> {
     arrive();
     go(`${HOME}${pc && pc !== "local" ? `/pc/${encodeURIComponent(pc)}` : ""}/pane/${encodeURIComponent(pane)}`);
   });
-  const [before, outbox, drafts, read] = await Promise.all([keptUnder<PcKept>("pc:"), Outbox.open(), Drafts.open(), ReadMarks.open(), learned, Promise.race([themed, new Promise((resolve) => { setTimeout(resolve, 500); })])]);
+  const [before, outbox, drafts, read] = await Promise.all([soon(keptUnder<PcKept>("pc:"), STORE_MS, "store").then((all) => all ?? new Map<string, PcKept>()), Outbox.open(), Drafts.open(), ReadMarks.open(), learned, Promise.race([themed, new Promise((resolve) => { setTimeout(resolve, 500); })])]);
   const all = new Pcs(before, settings.usage), begun = screenAt(location.href);
   drafts.follow(all.views());
 
