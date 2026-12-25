@@ -784,6 +784,23 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, ["pay gets Look at the log", "pay gets Then the invoices", "pay gets First the refunds"]);
   } },
 
+  "what goes wrong at the end while somebody reads further up is told as new, once": { async walk({ page, pc, open }) {
+    const down = page.getByRole("button", { name: "To the newest" }), news = page.getByRole("button", { name: "New below" }), late = page.getByText("Too late: the question was gone. Nothing was typed.");
+    pc.chats.set("pay", talk(...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(i % 9)}` }))));
+    pc.next = (request) => { pc.gone("question:q1"); return { request, result: "gone", now: null }; };
+    await open();
+    await see(page.getByText("Line 59."));
+    await show(page.getByText("Line 30."));
+    await see(down);
+    await tap(option(page, 1));
+    await see(news);
+    await news.tap();
+    await until(() => inView(late));
+    await show(page.getByText("Line 30."));
+    await see(down);
+    equal(await news.count(), 0);
+  } },
+
   "a draft stays with its pane": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();
