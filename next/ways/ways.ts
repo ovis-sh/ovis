@@ -3470,6 +3470,8 @@ export const WAYS: Ways = {
     pc.writes("pay", Array.from({ length: 30 }, (_, i) => `Answer ${i}.`).join("\n\n"));
     await until(async () => await log.getByText("Answer 29.").count() === 1);
     await isAtEnd("it is answered");
+    // an edit takes out the words that it replaces before the new ones are there
+    for (const words of ["One\nTwo\nThree", "Four\nFive\nSix"]) { await box(page).fill(words); await isAtEnd(`three lines are written: ${words}`); }
     // the last of those that wait says how many they are, a moment after the one before it no longer does. Other parts of the page read where everything stands meanwhile
     await page.evaluate("new MutationObserver(() => document.body.offsetHeight).observe(document.body, { subtree: true, childList: true, characterData: true })");
     pc.onMessage = () => {};
@@ -3521,7 +3523,7 @@ export const WAYS: Ways = {
     await see(page.getByText("Line 0."));
     ok(await leftBelow(log) > 100, "it is found where it was left");
     await page.setViewportSize({ width, height });
-    await until(async () => await leftBelow(log) === 0);
+    await gone(page.getByRole("button", { name: "To the newest" }));
     pc.writes("pay", Array.from({ length: 60 }, (_, i) => `Answer ${i}.`).join("\n\n"));
     await until(async () => await log.getByText("Answer 59.").count() === 1);
     await Bun.sleep(300);

@@ -200,9 +200,15 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     sizes.observe(box);
     // and at each change, also of what stands around the box: where there is less for a moment and as much again before anybody
     // looks, the browser has taken the box back meanwhile, and it seems that somebody has gone up
-    const changes = new MutationObserver(() => { settle(); });
-    if (!HANGS) changes.observe(box.closest(".chat")!.parentElement!, { childList: true, characterData: true, subtree: true });
-    return () => { sizes.disconnect(); changes.disconnect(); };
+    const changes = new MutationObserver(() => { settle(); }), around = box.closest(".chat")!.parentElement!, heard = new AbortController(), { signal } = heard;
+    if (!HANGS) {
+      changes.observe(around, { childList: true, characterData: true, subtree: true });
+      // so it is within an edit, which takes out the words that it replaces first. Nobody scrolls meanwhile
+      let at = 0;
+      around.addEventListener("beforeinput", () => { at = box.scrollTop; }, { signal });
+      around.addEventListener("input", () => { box.scrollTop = at; }, { signal, capture: true });
+    }
+    return () => { sizes.disconnect(); changes.disconnect(); heard.abort(); };
   }, [scroller, content, hold, settle]);
 
   const toEnd = useCallback((): void => {
