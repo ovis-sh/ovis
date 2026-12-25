@@ -6744,7 +6744,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(stays);
   } },
 
-  "a page that goes out of sight tells the PC that nobody uses it any more, and that somebody does once it is back": { async walk({ page, open }) {
+  "a page that goes out of sight tells the PC that nobody uses it any more, and that somebody does once it is back": { async walk({ page, pc, open }) {
     const told: string[] = [];
     page.on("request", (request) => { const { pathname, search } = new URL(request.url()); if (pathname === "/v1/here") told.push(`${request.method()} ${search}`); });
     await open("/next/");
@@ -6759,8 +6759,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(/^\?page=\w+$/.test(name), true);
     deepEqual(told, [`POST ${name}`, `DELETE ${name}`, `POST ${name}`]);
     // where that word does not reach the PC it is told soon again, and not only after half a minute
-    let refused = 0;
-    await page.route(/\/v1\/here/, async (route) => { if (route.request().method() === "POST" && refused++ === 0) await route.fulfill({ status: 503 }); else await route.continue(); });
+    pc.hereFails = 1;
     await hide(true);
     await hide(false);
     await until(async () => told.length === 5);

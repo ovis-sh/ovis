@@ -151,6 +151,8 @@ export class ScriptedPc {
   refusedAlert: string | null = null;
   /** It cannot say whether that is so now. */
   alertsFail = false;
+  /** So many times more it does not hear that somebody is there. */
+  hereFails = 0;
 
   /** What the sign-in that somebody follows shows now, and all that was asked of it. */
   signIn = { url: null as string | null, user_code: null as string | null, wants_code: false, ended: false, succeeded: undefined as boolean | undefined, account: null as string | null };
@@ -270,6 +272,7 @@ export class ScriptedPc {
     }
     // as the host: such a device reads the chats, and says for itself that somebody is here and where its alerts go
     if (this.watch && !/^\/v1\/(?:panes\/[^/]+\/chat|here$|alerts$|notices$)/.test(path)) { this.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
+    if (path === "/v1/here" && request.method === "POST" && this.hereFails > 0) { this.hereFails -= 1; return new Response(null, { status: 503 }); }
     if (path === "/v1/notices") return Response.json(this.notices satisfies Notices);
     if (path === "/v1/alerts") return this.alertsFail ? new Response(null, { status: 503 }) : request.method === "GET" ? Response.json({ key: "", ...this.refusedAlert !== null && query.get("endpoint") === this.refusedAlert && { refused: true } } satisfies AlertKey) : new Response(null, { status: 204 });
     if (path === "/v1/pin") {
