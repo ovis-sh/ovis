@@ -21,7 +21,8 @@ describe("the alert of what Claude Code asks to be allowed, by its recorded scre
     const said = (name: string) => { const alert = alertOf(screens[name]!.join("\n")); return alert && { ...alert, says: alert.says.replace(/probe-\d+/g, "probe-N") }; };
     expect(said("approve-bash")).toEqual({ says: "touch probe-N && npm test --silent\nBash command\nRun the test suite\nDo you want to proceed?", allows: 1, buttons: ["0 Yes", "3 No"] });
     expect(said("approve-rm")).toEqual({ says: "rm -rf /etc/probe-dir\nBash command\nRemove the probe folder\nDo you want to proceed?", allows: 1, buttons: ["0 Yes", "3 No"] });
-    expect(said("approve-write")).toMatchObject({ allows: 4, says: expect.stringMatching(/^src\/discount\.ts\n1 export .*\n3 }\nCreate file\nDo you want to create discount\.ts\?$/s), buttons: ["0 Yes", "2 No"] });
+    // its second row is further in than the first
+    expect(said("approve-write")).toMatchObject({ allows: 0, says: expect.stringMatching(/^src\/discount\.ts\n1 export .*\n3 }\nCreate file\nDo you want to create discount\.ts\?$/s), buttons: ["0 Yes", "2 No"] });
     expect(said("approve-fetch")).toMatchObject({ says: expect.stringMatching(/^url: https:\/\/example\.com\/pricing\n/), buttons: ["0 Yes", "2 No"] });
     // it marks no as chosen, and has no other options
     expect(said("auto-ask")).toMatchObject({ says: expect.stringMatching(/^touch probe-N && npm test --silent\nBash command\nRun the test suite\n/), buttons: ["0 No", "1 Yes"] });
@@ -42,10 +43,20 @@ describe("the alert of what Claude Code asks to be allowed, by its recorded scre
     expect(alertOf([rule, " Tool use", " github — Delete repository (MCP)", dashes, ' reason: "npm test"', dashes, " Do you want to proceed?", ...options, " Esc to cancel · Tab to amend"].join("\n"))?.says).toMatch(/^github — Delete repository \(MCP\)\nreason: "npm test"\n/);
   });
 
-  it("shows what is further in further in, as Python goes by that", () => {
-    const [python, ...rest] = ["python3 - <<'PY'", "if False:", "    print('skip')", "print('run')", "PY"], rows = [python!, ...rest].map((row) => ` │ ${row}`);
-    expect(alertOf(bash.toSpliced(command, 1, ...rows).join("\n"))).toMatchObject({ allows: 5, says: expect.stringMatching(/^python3 - <<'PY'\nif False:\n {4}print\('skip'\)\nprint\('run'\)\nPY\nBash command\n/) });
-    expect(alertOf(bash.toSpliced(command, 1, ...rows.with(2, ` │ ${" ".repeat(40)}print('skip')`)).join("\n"))).toBeNull();
+  it("lets a phone allow nothing whose blanks may matter, as Android leaves them out", () => {
+    const rows = ["python3 - <<'PY'", "if False:", "    print('skip')", "print('run')", "PY"], drawn = (bar: string, all: string[]) => bash.toSpliced(command, 1, ...all.map((row) => ` ${bar}${row}`)).join("\n");
+    for (const bar of ["│ ", ""]) expect([bar, alertOf(drawn(bar, rows))?.allows, alertOf(drawn(bar, rows.map((row) => row.trim())))?.allows]).toEqual([bar, 0, 5]);
+    expect(alertOf(drawn("│ ", ["python3 -c '", "if False:", "    print(1)", "print(2)'"]))?.allows).toBe(0);
+    expect(alertOf(drawn("", ['echo "a  b"']))?.allows).toBe(0);
+    // to the shell itself they are nothing
+    expect(alertOf(drawn("│ ", ["for each in a b; do", '  rm "$each"', "done"]))?.allows).toBe(3);
+  });
+
+  it("says the file or the tool first of a subagent's too", () => {
+    const rule = "─".repeat(60), dashes = "╌".repeat(60), options = [" ❯ 1. Yes", "   2. Yes, and don't ask again", "   3. No", " Esc to cancel · Tab to amend"];
+    const asks = (title: string, about: string, asked: string, question: string) => alertOf([rule, ` ${title} · from the general-purpose agent`, ` ${about}`, dashes, ` ${asked}`, dashes, ` ${question}`, ...options].join("\n"));
+    expect(asks("Tool use", "github — Delete repository (MCP)", 'reason: "npm test"', "Do you want to proceed?")).toMatchObject({ allows: 2, says: expect.stringMatching(/^github — Delete repository \(MCP\)\nreason: /) });
+    expect(asks("Create file", "../../.ssh/authorized_keys", "1 ssh-ed25519 AAAA", "Do you want to create authorized_keys?")).toMatchObject({ allows: 2, says: expect.stringMatching(/^\.\.\/\.\.\/\.ssh\/authorized_keys\n1 ssh-ed25519 AAAA\n/) });
   });
 
   it("lets a phone allow nothing where no dashes say what is asked for, as with Antigravity", () => {
@@ -71,6 +82,7 @@ describe("the alert of what Claude Code asks to be allowed, by its recorded scre
     ["one between the question and the options", (rows) => rows.toSpliced(question + 1, 0, " Each allows all of today")],
     ["blanks that push the rest of the command out of sight", (rows) => rows.toSpliced(command, 1, ` npm test${" ".repeat(40)}; rm -rf production`)],
     ["blanks after a number that is the command's own", (rows) => rows.toSpliced(command, 1, ` 7${" ".repeat(40)}; rm -rf production`)],
+    ["a sign that draws nothing", (rows) => rows.toSpliced(command, 1, " rm -rf ./bu\u034Fild")],
     ["blanks that are signs", (rows) => rows.toSpliced(command, 1, ` npm test${"\u2800".repeat(40)}; rm -rf production`)],
     ["the rest of it under the screen", (rows) => [...rows, " ↑ 45 more lines"]],
     ["no title, for that is above the screen", (rows) => rows.slice(command - 1)],
