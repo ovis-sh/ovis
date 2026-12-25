@@ -1,7 +1,7 @@
 import { APP } from "./way.ts";
 
 /** So near to the left side of a screen a finger may mean the browser's own way back. */
-const EDGE = 30;
+export const EDGE = 30;
 /** So far a finger goes before it is a stroke, and one from the middle of the screen before it brings the list out for good. */
 const SLOP = 10, BRINGS = 56;
 /** Chrome on a phone tells of a finger only once it went about 8 pixels, fewer on a page made larger, and takes one that is not stopped there for its own. So the first move counts from here on. */
@@ -12,8 +12,8 @@ const RESTS_MS = 400;
 const THROWS = 0.35, LAST_MS = 100;
 /** Then the list goes on about as fast as the finger went, but never slower than so many pixels for each ms, and within these times. */
 const SLOWEST = 1.1, LEAST_MS = 90, MOST_MS = 240, SLOWS_DOWN = "cubic-bezier(.22,1,.36,1)";
-/** Safari and the apps of its home screen go back with a finger from the side, and no page can keep them from it. */
-const GOES_BACK = "ongesturestart" in window && !APP;
+/** Safari and the apps of its home screen go back with a finger from the side unless the page stops the move with preventDefault(). */
+export const GOES_BACK = "ongesturestart" in window && !APP;
 
 /** The list and what darkens the screen under it. */
 export interface Drawn { list: HTMLElement | null; shade: HTMLElement | null }

@@ -2,6 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { createRowsRenderer, cursorStyleName } from "./renderer.ts";
 import { paintUnderline } from "./layers.ts";
 import { GhosttyVt, STYLE_BOLD, STYLE_INVERSE, STYLE_UNDERLINE_MASK, type GhosttyRun } from "./vt.ts";
+import { activeBuffer } from "./screenRows.ts";
+import { selectionText } from "./selection.ts";
 import { rowHtml } from "../terminalFold.ts";
 import { stubGlobals } from "../../../apps/web/src/lib/test-helpers.ts";
 import { testTerminal } from "./testTerminal.test-support.ts";
@@ -575,6 +577,22 @@ test("resetNative clears previous pane text in native mode when no subsequent ou
     const textLayer = screen.children[0]!.children[1]!;
     const shown = textLayer.children.filter((c) => c.className === "ghostty-row").map((c) => c.innerHTML).join("");
     expect(shown).not.toContain("OLD-PANE-LINE");
+  });
+});
+
+test("draws Claude's record and pause symbols with U+FE0E while keeping selection and search plain", async () => {
+  await withRenderer({ rows: 3 }, ({ vt, screen, renderer }) => {
+    vt.write("⏺ Answered\r\n  ⏸ manual mode\r\n● ok ⏵ go");
+    renderer.draw(() => null, true, false);
+    const rows = screen.children[0]!.children[1]!.children.filter((c) => c.className === "ghostty-row").map((c) => c.innerHTML);
+    expect(rows[0]).toContain("\u23fa\ufe0e");
+    expect(rows[1]).toContain("\u23f8\ufe0e");
+    // symbols that already draw as text stay untouched
+    expect(rows[2]).not.toContain("\ufe0e");
+    // libghostty buffer, selection, and search never get the extra selector
+    expect(selectionText(activeBuffer(vt).active, [0, 0], [30, 1], false, "\n")).toBe("⏺ Answered\n  ⏸ manual mode");
+    expect(vt.search("⏺ Answered")).toHaveLength(1);
+    expect(vt.search("⏸ manual")).toHaveLength(1);
   });
 });
 

@@ -1,6 +1,6 @@
 import { cellPaint, keepsGlyphColor } from "../cellPaint.ts";
 import { isKittyPlaceholder } from "../domRows.ts";
-import { glyphBox, mayBePrivateUse } from "../glyphBox.ts";
+import { drawnGlyph, glyphBox, mayBePrivateUse } from "../glyphBox.ts";
 import type { DrawnRun, RendererFallback, RendererStyle } from "../renderer.ts";
 import { sameRuns, type Grid, type RowSelection, type TextLayer } from "../textLayer.ts";
 import { STYLE_BOLD, STYLE_ITALIC, type GhosttyColors, type GhosttyRun } from "../vt.ts";
@@ -447,8 +447,9 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
           // cell, an icon drawn smaller on the baseline, and a wide glyph centred in its two cells, grown and widened
           // where its font draws it narrower than them; anything else, or a wide glyph wider than its cells, is clipped.
           // The atlas draws the glyph at that fit, so the row reads its slot texel for pixel
+          const drawn = drawnGlyph(cell.text);
           const fitted = cell.wide || mayBePrivateUse(cell.text);
-          const natural = fitted ? atlas.natural(cell.text, bold, italic) : 0;
+          const natural = fitted ? atlas.natural(drawn, bold, italic) : 0;
           const fit = fitted ? glyphBox(cell, natural / dpr, style.fontSize, grid.cellW) : null;
           let scaleX = 1, scaleY = 1;
           if (fit?.kind === "powerline") scaleX = (x1 - x0) / natural;
@@ -457,7 +458,7 @@ export function createGlRows(text: HTMLElement, host: GlHost, currentStyle: () =
           // an italic letter leans out of its advance (the ascender of a d over the next cell): the DOM rows draw a run's
           // text whole, so its slot keeps that ink and the row draws all of it. A fitted glyph is boxed to its cells
           const leans = italic && fit === null;
-          const glyph = atlas.glyph(cell.text, bold, italic, cells, scaleX, scaleY, leans);
+          const glyph = atlas.glyph(drawn, bold, italic, cells, scaleX, scaleY, leans);
           // the slot is the glyph's box at its fit, drawn on the row's baseline and, but for a leaning letter, clipped to
           // its cells as the DOM rows clip it: ink past the cell's rounded edge would cross into the next
           if (glyph) {

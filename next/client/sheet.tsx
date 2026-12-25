@@ -5,7 +5,7 @@ import { closeLast, useBack } from "./back.ts";
 import { go } from "./go.ts";
 import { type Choice, partsOf } from "./more.tsx";
 import { UNDER } from "./parts.tsx";
-import { clear, underFinger } from "./swipe.ts";
+import { clear, EDGE, GOES_BACK, underFinger } from "./swipe.ts";
 import { HOME } from "./way.ts";
 import { t } from "./words.ts";
 
@@ -18,6 +18,25 @@ const PULLED = 0.3;
 export function Sheet({ label, trigger, tapped, open, onClose, focus, children }: { label: string; children: ReactNode } & ({ trigger: ReactElement; tapped: boolean; open?: never; onClose?: never; focus?: never } | { trigger?: never; tapped?: never; open: true; onClose: () => void; focus: () => HTMLElement | null })) {
   const [own, setOwn] = useState(tapped === true), shown = open ?? own, show = (now: boolean): void => { if (!open) setOwn(now); else if (!now) onClose(); };
   useBack(() => show(false), shown);
+  // Base UI's Drawer calls preventDefault() on every touchmove, blocking iOS's left-edge back swipe; keep edge touches from it
+  useEffect(() => {
+    if (!shown || !GOES_BACK) return;
+    const over = new AbortController(), opt = { capture: true, passive: true, signal: over.signal };
+    let edge: number | null = null;
+    window.addEventListener("touchstart", (event) => {
+      const finger = event.touches.length === 1 ? event.touches[0] : undefined;
+      if (finger && finger.clientX < EDGE) { edge = finger.identifier; event.stopPropagation(); } else edge = null;
+    }, opt);
+    window.addEventListener("touchmove", (event) => {
+      if (edge !== null && [...event.touches].some(({ identifier }) => identifier === edge)) event.stopPropagation();
+    }, opt);
+    const end = (event: TouchEvent): void => {
+      if (edge !== null && [...event.changedTouches].some(({ identifier }) => identifier === edge)) edge = null;
+    };
+    window.addEventListener("touchend", end, opt);
+    window.addEventListener("touchcancel", end, opt);
+    return () => over.abort();
+  }, [shown]);
   return (
     <Drawer.Root swipeDirection="down" open={shown} onOpenChange={show}>
       {trigger && <Drawer.Trigger render={trigger} />}

@@ -1,5 +1,6 @@
 import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
+import type { Pc } from "../protocol/v1.ts";
 import { fingers, middle, wordAt } from "./ways.terminal.ts";
 import { gone, see, tap, until, type Ways } from "./ways.ts";
 
@@ -589,5 +590,105 @@ export const THUMB_WAYS: Ways = {
     pc.watch = true;
     await open();
     await rested(link);
+  } },
+
+  "a page loaded again with a menu open still navigates when traverseTo sends no popstate": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const pane = "/next/pane/pay/chat", more = page.locator("main > header").getByRole("button", { name: "More", exact: true }), sheet = page.getByRole("dialog", { name: "More" });
+    await page.addInitScript(() => {
+      if (!sessionStorage.getItem("silent-traverse")) return;
+      const entries = [{ key: "e0" }, { key: "e1" }, { key: "e2" }];
+      const fake = { currentEntry: { index: 2, key: "e2" }, entries: () => entries, traverseTo: () => ({ committed: Promise.resolve(), finished: Promise.resolve() }) };
+      Object.defineProperty(window, "navigation", { configurable: true, value: fake });
+    });
+    await open(pane);
+    await tap(more);
+    await see(sheet);
+    await until(() => page.evaluate<boolean>("history.state?.over === 1"));
+    await page.evaluate("sessionStorage.setItem('silent-traverse', '1')");
+    await page.reload();
+    await see(more);
+    await until(() => page.evaluate<boolean>("!history.state?.over"));
+    await tap(page.locator(".back"));
+    await until(() => path(page) === "/next/");
+  } },
+
+  "nothing inside the list adds horizontal safe-area padding on a phone held sideways": { size: { width: 874, height: 402 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.notices = { open: "10.0.0.1:7421", devices: [], version: { id: "v9", name: "9.0.0" } };
+    const safeInsideList = (): Promise<string[]> => page.locator(".list").evaluate((list) => {
+      const rules: CSSStyleRule[] = [];
+      for (const sheet of document.styleSheets) {
+        let listRules: CSSRuleList;
+        try { listRules = sheet.cssRules; } catch { continue; }
+        for (const rule of listRules) if (rule instanceof CSSStyleRule) rules.push(rule);
+      }
+      const hits: string[] = [];
+      for (const el of list.querySelectorAll("*")) {
+        for (const rule of rules) {
+          if (!/safe-area-inset-(?:left|right)/.test(rule.style.cssText)) continue;
+          try { if (el.matches(rule.selectorText)) hits.push(`${el.tagName.toLowerCase()}:${rule.selectorText}`); } catch { /* ignore */ }
+        }
+      }
+      return hits;
+    });
+    await open("/next/pane/pay/chat");
+    const notice = page.locator(".list p[role=status]", { hasText: "Ovis v9.0.0 is available." });
+    await see(notice);
+    deepEqual(await safeInsideList(), []);
+    const box = (await notice.getByRole("button", { name: "Dismiss" }).boundingBox())!;
+    ok(box.y + box.height <= 402, `dismiss out of viewport: ${box.y + box.height}`);
+    // also check StoppedAll inside the narrow list
+    pc.change("pay", { agent: null, status: "unknown" });
+    pc.put({ ...pc.entities.get("pc") as Pc, stopped: { restart: "r1", panes: [{ pane: "pay", agent: { id: "claude", name: "Claude" }, at: Date.now() - 60_000 }] } });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open("/next/");
+    await see(page.locator(".list").getByText("1 agent session was stopped by the restart."));
+    deepEqual(await safeInsideList(), []);
+  } },
+
+  "on Safari a left-edge swipe is not prevented by a sheet, while pulling it down still closes it": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript("window.ongesturestart = null");
+    const more = page.locator("main > header").getByRole("button", { name: "More", exact: true }), sheet = page.getByRole("dialog", { name: "More" });
+    await open("/next/pane/pay/chat");
+    await tap(more);
+    await see(sheet.getByRole("button", { name: "Copy link" }));
+    const height = await settled(sheet);
+    const { x, y } = (await sheet.boundingBox())!;
+    // left-edge horizontal swipe must not have preventDefault() called by Base UI's Drawer
+    const prevented = await page.evaluate(({ sy }) => {
+      const target = document.elementFromPoint(10, sy)!;
+      const fire = (type: string, cx: number): boolean => {
+        const touch = { identifier: 7, target, clientX: cx, clientY: sy, pageX: cx, pageY: sy };
+        const touches = type === "touchend" ? [] : [touch];
+        const ev = Object.assign(new Event(type, { bubbles: true, cancelable: true }), { touches, targetTouches: touches, changedTouches: [touch] });
+        target.dispatchEvent(ev);
+        return ev.defaultPrevented;
+      };
+      fire("touchstart", 10);
+      const moves = [25, 50, 90, 140].map((cx) => fire("touchmove", cx));
+      fire("touchend", 140);
+      return moves;
+    }, { sy: y + 40 });
+    deepEqual(prevented, [false, false, false, false]);
+    // iOS back swipe triggers popstate -> closes sheet alone and keeps the chat
+    await page.goBack();
+    await gone(sheet);
+    equal(path(page), "/next/pane/pay/chat");
+    // pulling down away from the left edge still closes the sheet
+    await tap(more);
+    await see(sheet.getByRole("button", { name: "Copy link" }));
+    await settled(sheet);
+    await stroke(page, [x + 180, y + 12], 0, height * .4, 20);
+    await gone(sheet);
+    // tapping a button near the left edge still works
+    await tap(more);
+    const cancel = sheet.getByRole("button", { name: "Cancel" });
+    await see(cancel);
+    await settled(sheet);
+    const cb = (await cancel.boundingBox())!;
+    await page.mouse.click(Math.max(cb.x + 2, 15), cb.y + cb.height / 2);
+    await gone(sheet);
   } },
 };
