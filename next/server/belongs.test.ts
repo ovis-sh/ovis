@@ -128,6 +128,31 @@ it("takes the known one where it is named too and another agrees alike, and none
   expect(of(drawn, [before], -1, true)).toBe(-1);
 });
 
+it("knows a first answer whose links are drawn as nothing but their words, where that conversation is named or known", () => {
+  // as Codex 0.179 draws them
+  const all = [
+    ["I changed [src/app.ts](/home/me/shop/src/app.ts:2) as you asked, and nothing else.", "I changed src/app.ts as you asked, and nothing else."],
+    ["See [the plan](</home/me/shop/docs/my plan.md>) for it.", "See the plan for it."],
+    ["See [the guide](https://example.com/guide \"The Guide\") for it.", "See the guide (https://example.com/guide) for it."],
+    ["**Done**: see [`src/app.ts`](src/app.ts), [app.ts:2](/home/me/shop/src/app.ts:2).", "Done: see src/app.ts, app.ts:2."],
+  ] as const;
+  for (const [says, draws] of all) {
+    const terminal = shown("› Fix it", `• ${draws}`, "  Worked for <1s • 2:38 PM", "› Ask Codex to do anything"), at = (known: number, named: boolean): number => belongs(terminal, [["Fix it", says], login], known, false, "", named).at;
+    expect([draws, at(-1, true), at(0, false)]).toEqual([draws, 0, 0]);
+    // another may have been told the same but for where the link goes
+    expect(at(-1, false)).toBe(-1);
+  }
+});
+
+it("stays in the conversation that is named where a low terminal has room for nothing but its short last answer", () => {
+  const before = Array.from({ length: 6 }, (_, at) => [`Look at part ${at}`, `Part ${at} is fine.`]).flat(), own = [...before, "And the door", "The door is shut."];
+  const low = shown("• The door is shut.", "  Worked for <1s • 2:38 PM", "› Ask Codex to do anything", "  gpt-5 medium · ~/shop · Look at part 0", "  ← for agents · ? for shortcuts");
+  const at = (terminal: string, known: number, named: boolean): number => belongs(terminal, [own, login], known, false, "", named).at;
+  expect([at(low, 0, true), at(low, 0, false), at(low, -1, true)]).toEqual([0, -1, -1]);
+  // but not once its last answer is another
+  expect(at(low.replace("The door is shut", "The window is shut"), 0, true)).toBe(-1);
+});
+
 it("knows the call that a dialog shows a part of", () => {
   const whole = "command: cd shop &&\ntouch part-40 && \\\ntouch part-41\ndescription: Create the parts";
   expect(holds(whole, "touch part-40 && \\\ntouch part-41\n\nCreate the parts")).toBe(true);

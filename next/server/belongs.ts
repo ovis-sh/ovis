@@ -1,6 +1,10 @@
 /** Of a line only its letters and digits: a terminal wraps, marks and colours it, and leaves out what Markdown says with signs, or draws `a^2` as `a²`. */
 const bare = (line: string): string => line.normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, "");
 
+/** A line as Codex draws it: of a link to a file only its words are there, and of one to a page not its title. */
+const linked = (line: string): string => line.replace(/\[((?:[^[\]]|\[[^[\]]*\])+)\]\(\s*(<[^<>]*>|(?:[^\s()]|\([^\s()]*\))+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g,
+  (_, words: string, to: string) => /^<?[a-z][a-z\d+.-]+:/i.test(to) ? `${words} ${to}` : words);
+
 const times = (lines: readonly string[], line: string): number => lines.filter((other) => other === line).length;
 
 /** So many of its newest lines a record is known by, and so many of the lowest lines on the screen decide between two. */
@@ -48,7 +52,10 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
   const likely = known < 0 && named ? 0 : known;
   const top = new Map<number, number>(), unsent = said.split("\n").map(bare);
   const found = records.map((lines, index) => {
-    const all = lines.map(bare).filter(Boolean).reverse(), newest = [...new Set(all)].slice(0, NEWEST).filter((line) => !unsent.includes(line)), stand = newest.map(place), places = new Map<number, number>();
+    const all = lines.map(bare).filter(Boolean).reverse(), newest = [...new Set(all)].slice(0, NEWEST).filter((line) => !unsent.includes(line)), isNamed = named && index === 0, places = new Map<number, number>();
+    // two may differ in nothing but where a link goes, so that counts only for one that something else speaks for
+    const drawn = new Map(index === likely || isNamed ? lines.map((line) => [bare(line), bare(linked(line))]) : []);
+    const stand = newest.map((line) => { const as = place(line), other = as[0] < 0 && drawn.get(line); return other && other !== line ? place(other) : as; });
     // other lines may end like it, so that counts only for the likely one, and only where all that came later is there
     const above = index === likely ? stand.findIndex(([at]) => at < 0) : -1;
     if (above >= 0) stand[above] = rest(newest[above]!);
@@ -64,25 +71,26 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
     // they stand there counts: they leave no room for the others
     const there = new Set([...unsent, ...newest.filter((_, at) => stand[at]![0] >= 0)]), end = index === likely ? all.slice(0, [...all, ""].findIndex((line) => !line || !there.has(line))) : [];
     const more = end.length === 0 ? 0 : newest.reduce((sum, line) => sum + Math.max(1, Math.min(times(end, line), line.length < LONG ? times(rows, line) : text.split(line).length - 1)) - 1, 0);
-    return { all: newest.length, fit, more, places, ends: stand[0] !== undefined && stand[0][0] >= 0, last: newest[0]?.length ?? 0 };
+    return { all: newest.length, fit, more, places, ends: stand[0] !== undefined && stand[0][0] >= 0, last: newest[0]?.length ?? 0, named: isNamed };
   });
   const lowest = [...top.keys()].sort((a, b) => b - a).slice(0, LOWEST), alone = found.filter(({ places }) => places.has(lowest[0]!)).length === 1;
   /** Where the newest lines are the same, as of two agents that gave the same long answer: in how many places they stand with those before them. */
   const older = (index: number, least = 1): number => new Set([...new Set(records[index]!.map(bare))].flatMap((line) => line.length >= least && !unsent.includes(line) ? place(line)[0] : []).filter((at) => at >= 0)).size;
   let best = -1, most = [0, 0, 0, 0, 0], agrees = false;
-  for (const [index, { all, fit, ends, last, places, more: again }] of found.entries()) {
+  for (const [index, { all, fit, ends, last, places, more: again, named: isNamed }] of found.entries()) {
     const more = places.has(lowest[0]!) ? again : 0;
     // a third of those that have room, or of all where that is one. Or the very last one with another, or alone where it is
-    // a long one of the known record: a diagram is drawn as no record has it, and may push the rest away
+    // a long one of the known record: a diagram is drawn as no record has it, and may push the rest away, as a low terminal does.
+    // One that is named as well needs no long one
     const some = places.size >= (index === known ? 1 : Math.min(all, 2));
-    if (!(some && (places.size + more) * 3 >= (fit + more > 1 ? fit : all)) && !(ends && ((index === known && last >= HEAD) || places.size > 1 || older(index, LONG) > (last < LONG ? 0 : 1)))) continue;
+    if (!(some && (places.size + more) * 3 >= (fit + more > 1 ? fit : all)) && !(ends && ((index === known && last >= (isNamed ? LONG : HEAD)) || places.size > 1 || older(index, LONG) > (last < LONG ? 0 : 1)))) continue;
     const own = [...places].flatMap(([at, much]) => much === top.get(at) ? [at] : []);
     if (own.length === 0) continue;
     if (index === known) agrees = true;
     // then whether all of it is there and it alone has the lowest, as a fork in which the last words were said again. Then how many
     // there are, then whether it ends there and is known and named, then how few are missing. Of two that say the same it is the
     // known one, then the likelier, which comes first
-    const here = [lowest.filter((at) => own.includes(at)).length, Number(alone && places.size === all && own.includes(lowest[0]!)), own.length, Number(ends && named && index === 0 && index === known), own.length / all];
+    const here = [lowest.filter((at) => own.includes(at)).length, Number(alone && places.size === all && own.includes(lowest[0]!)), own.length, Number(ends && isNamed && index === known), own.length / all];
     const differs = here.findIndex((value, at) => value !== most[at]);
     if (differs < 0 ? older(index) + (index === known ? 0.5 : 0) > older(best) : here[differs]! > most[differs]!) { best = index; most = here; }
   }
