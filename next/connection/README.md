@@ -19,5 +19,8 @@ relay that it starts by itself. Both need the Go version in `go.mod`. `OVIS_TUNN
 `OVIS_TUNNEL_RELAYS` names the relays (`https://relay.example.com`, several with commas), where the nearest free one of
 Tailcat is not wanted.
 
+`./audit.sh` asks Go's vulnerability database about all of it, as `.github/workflows/deps.yml` does each day. A release has
+the Go that `go.mod` names: after a fault in Go itself, that line moves.
+
 Tailcat is pinned to a commit. Before moving it, run the tests: `tunnel.go` reaches into what Tailcat keeps to itself in
 one place, `inside`.

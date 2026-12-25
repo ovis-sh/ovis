@@ -2946,7 +2946,7 @@ Under the BSD 3-Clause license below, whose third clause names the holder of eac
 - `github.com/kr/fs`: `Copyright (c) 2012 The Go Authors. All rights reserved.`
 - `github.com/klauspost/compress`: `Copyright (c) 2012 The Go Authors. All rights reserved.` and
   `Copyright (c) 2019 Klaus Post. All rights reserved.`; in it `Copyright (c) 2011 The Snappy-Go Authors. All rights reserved.`
-  and, under the MIT license above, `Copyright (c) 2016 Caleb Spare`
+  and `Copyright (c) 2013, Yann Collet`, and under the MIT license above `Copyright (c) 2016 Caleb Spare`
 - `github.com/tailscale/gliderssh`: `Copyright (c) 2016 Glider Labs. All rights reserved.`
 - `github.com/u-root/u-root`: `Copyright (c) 2012-2019, u-root Authors`
 - `go4.org/netipx`: `Copyright (c) 2020 The Inet.af AUTHORS. All rights reserved.`

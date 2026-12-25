@@ -23,7 +23,7 @@ beforeAll(async () => {
   ].join("\n"));
   // the program that a release carries, as far as this test needs one: it notes what it is told first
   const carried = join(root, "ovis-tunnel.gz");
-  writeFileSync(carried, Bun.gzipSync('#!/bin/sh\nread -r line\nprintf %s "$line" > "$HOME/told"\nexec cat > /dev/null\n'));
+  writeFileSync(carried, Bun.gzipSync('#!/bin/sh\nread -r line\nprintf %s "$line" > "$HOME/told.tmp"\nmv "$HOME/told.tmp" "$HOME/told"\nexec cat > /dev/null\n'));
   await Promise.all([buildBinary(platform, binary, undefined, posix ? [carried] : []), buildBinary(platform, probe, entry)]);
 }, 180_000);
 
@@ -88,9 +88,9 @@ describe("the compiled server", () => {
     const [without, home] = [mkdtempSync(join(root, "h-")), mkdtempSync(join(root, "h-"))], program = join(home, "state-dir", "ovis-tunnel");
     await serve(without);
     expect(existsSync(join(without, "state-dir", "ovis-tunnel"))).toBe(false);
-    // what an earlier release left
+    // what an earlier release left, which cannot be run either
     mkdirSync(join(home, "state-dir"), { recursive: true, mode: 0o700 });
-    writeFileSync(program, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    writeFileSync(program, "#!/bin/sh\nexit 1\n", { mode: 0o600 });
     await serve(home, { OVIS_TUNNEL: "1" });
     const deadline = Date.now() + 20_000;
     while (!existsSync(join(home, "told"))) { if (Date.now() > deadline) throw new Error("the program was not started"); await Bun.sleep(20); }
