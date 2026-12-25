@@ -156,6 +156,7 @@ for (const { name, here, start } of LIVE) describe.skipIf(!here)(name, () => {
     await ovis.agent({ deaf: "enter" });
     expect(await ovis.message("Fix it")).toMatchObject({ result: "unclear" });
     expect(await ovis.agent({ draft: "", deaf: "paste" })).toMatchObject({ typed: pasted("Fix it") + ENTER, messages: [] });
+    await until(() => ovis.screen(), (screen) => !screen.includes("Fix it"));
     // the words never came to stand in the line: no Enter for whatever stands there
     expect(await ovis.message("Fix it")).toMatchObject({ result: "unclear" });
     // a question came up over them: Enter would answer it
