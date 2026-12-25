@@ -2,7 +2,7 @@ import { language, t as all } from "./words.ts";
 
 /** The words of the usage limits and of signing in again, fetched with it. */
 const en = {
-  usage: "Subscription usage", counted: (percent: string, count: "left" | "used") => count === "left" ? `${percent} left` : percent, spans: { session: "Session", day: "Daily", week: "Weekly", month: "Monthly" },
+  usage: "Subscription usage", counted: (percent: string, count: "left" | "used") => count === "left" ? `${percent} left` : percent, spans: { session: "Session", day: "Daily", week: "Weekly", month: "Monthly", other: "Other limit" },
   counts: { left: "Remaining", used: "Used" }, readAgain: "Refresh", sortAccounts: "Sort accounts", sorts: { manual: "Saved order", remaining: "Most left", used: "Most used" }, readFrom: "Read usage from",
   allPcs: "All PCs", noAccounts: "No accounts yet.", resetsIn: (time: string) => `Resets in ${time}`, resetSince: "Reset since last read", modelLimits: "Model limits", noLimits: "No limits reported",
   extraUse: "Usage credits", credits: "Credits", creditsLeft: (n: string) => `${n} credits`, available: "Available", unlimited: "Unlimited", spent: (sum: string) => `${sum} spent`,
@@ -22,7 +22,7 @@ const en = {
 type Words = typeof en;
 
 const ko: Words = {
-  usage: "구독 사용량", counted: (percent, count) => count === "left" ? `${percent} 남음` : percent, spans: { session: "세션", day: "일간", week: "주간", month: "월간" },
+  usage: "구독 사용량", counted: (percent, count) => count === "left" ? `${percent} 남음` : percent, spans: { session: "세션", day: "일간", week: "주간", month: "월간", other: "다른 한도" },
   counts: { left: "남은 양", used: "사용량" }, readAgain: "새로 고침", sortAccounts: "계정 정렬", sorts: { manual: "기본 순서", remaining: "여유 순", used: "사용량 순" }, readFrom: "사용량 출처 PC", allPcs: "모든 PC", noAccounts: "아직 계정이 없어요.",
   resetsIn: (time) => `${time} 후 초기화`, resetSince: "마지막 확인 뒤 초기화됨", modelLimits: "모델별 한도", noLimits: "보고된 한도 없음", extraUse: "사용 크레딧", credits: "크레딧", creditsLeft: (n) => `${n} 크레딧`, available: "사용 가능", unlimited: "무제한",
   spent: (sum) => `${sum} 사용`, readOn: (pc, when) => `${pc}에서 읽음, ${when}`,

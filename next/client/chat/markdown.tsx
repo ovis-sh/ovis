@@ -16,10 +16,14 @@ import { formulas } from "./formula.ts";
 import { isFolder, isPath, pathsIn, sharedEnds } from "./paths.ts";
 
 /** Reads the text only; what is shown is made here from what it read, so nothing an agent writes becomes HTML. */
-const reader = new Marked(cjkFriendly(), { breaks: true, extensions: formulas, tokenizer: { table(src) {
-  const table = Tokenizer.prototype.table.call(this as Tokenizer, src);
-  return table && whole(table, (text) => this.lexer.inline(text));
-} } });
+const reader = new Marked(cjkFriendly(), { breaks: true, extensions: formulas, tokenizer: {
+  // only two strike out: with one, Korean and Japanese write from where to where ("3~6개를 300~800줄")
+  del: (from) => from.startsWith("~~") ? false : undefined,
+  table(src) {
+    const table = Tokenizer.prototype.table.call(this as Tokenizer, src);
+    return table && whole(table, (text) => this.lexer.inline(text));
+  },
+} });
 /** What a row has beyond its head, as `git log | head` that nobody escaped, stands in its last cell: the reader drops it, and half a command looks like a whole one. */
 function whole(table: Tokens.Table, tokensOf: (text: string) => Token[]): Tokens.Table {
   const count = table.header.length;
