@@ -22,7 +22,7 @@ const LINE_REM = 4.5;
 /** A finger that goes up this far puts the note away. */
 const SWIPE_PX = 18;
 
-/** What happened in a pane that is not on the screen, on top of the one that is, a question with its answers: nothing of that one covers it, as what is covered would be answered unread. One at a time; the others are a number. */
+/** What happened in a pane that is not on the screen, on top of the one that is, a question with its answers. It lies over all that stands there by itself, as a question whose words are covered would be answered unread, and under what somebody chooses from or writes in (`z-20`). One at a time; the others are a number. */
 export function Note({ pcs, news, outbox }: { pcs: readonly PcView[]; news: News; outbox: Outbox }) {
   const items = useSyncExternalStore(news.subscribe, news.items), item = items[0], all = useSyncExternalStore(outbox.subscribe, outbox.items);
   const place = useRef<HTMLDivElement>(null);

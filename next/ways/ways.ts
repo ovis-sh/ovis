@@ -9191,7 +9191,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(new URL(page.url()).pathname, "/next/pane/count");
   } },
 
-  "a note covers what stands in the page, all but the list of commands, and is pressed in its very middle": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+  "a note covers what stands in the page, but not what somebody chooses from or writes in, and is pressed in its very middle": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     pc.gone("question:q1", "tab:export-tab");
     pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
       { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
@@ -9231,6 +9231,17 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     asks(pc, "refund", { id: "under a list", text: "Delete the refunds?" });
     await see(words);
     await page.getByRole("option").first().click({ trial: true });
+    pc.another("pay", talk({ type: "user", text: "why twice?" }, { type: "text", text: "It was tried again." }));
+    await open("/next/pane/pay");
+    const comment = page.getByRole("button", { name: "Comment", exact: true }), field = page.getByRole("textbox", { name: "Comment" });
+    // what the PC tells may be drawn over what was selected
+    await until(async () => { await page.evaluate(() => { const reply = document.querySelector(".row > .says"); if (reply) getSelection()!.selectAllChildren(reply); }); await Bun.sleep(100); return comment.isVisible(); });
+    await comment.tap();
+    await field.fill("and why?");
+    asks(pc, "refund", { id: "under a comment", text: "Delete the refunds?" });
+    await see(words);
+    // where its first words stand
+    await field.click({ trial: true, position: { x: 20, y: 16 } });
   } },
 
   "a press on a note counts for what stood there when it began": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
