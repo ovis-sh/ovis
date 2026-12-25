@@ -20,9 +20,9 @@ const besides = (about: string, command: string): string[] => {
   return [all.slice(0, at), all.slice(at + command.length + 1)].map((part) => part.trim());
 };
 
-/** What finds no room scrolls inside of these, down to a few lines of it, and what is asked about before its answers. An older browser scrolls the card. */
-const ASKED = "flex shrink-[99999] basis-[content] flex-col supports-[flex-basis:content]:h-24", ABOUT = "flex shrink-[99999] basis-[content] flex-col supports-[flex-basis:content]:h-13",
-  ANSWERS = "flex basis-[content] flex-col supports-[flex-basis:content]:h-20", SCROLLS = "goes-on overflow-y-auto";
+/** What finds no room scrolls inside of these, down to a few lines of it: first what is asked about, then what the program warns of, and the answers last. An older browser scrolls the card. */
+const GIVES = "flex basis-[content] flex-col", ASKED = `${GIVES} shrink-[99999] supports-[flex-basis:content]:h-24`, ABOUT = `${GIVES} shrink-[99999] supports-[flex-basis:content]:h-13`,
+  WARNED = `${GIVES} shrink-[999] supports-[flex-basis:content]:h-13`, ANSWERS = `${GIVES} supports-[flex-basis:content]:h-20`, SCROLLS = "goes-on overflow-y-auto";
 
 const useKeyed = later(() => import("../keyed.tsx"));
 
@@ -91,8 +91,8 @@ export function Card({ address, question, behind, sent, drafts, answer, watch, t
   const panel = "rounded-xl border border-hair bg-frame shadow-edge", aside = "px-2 text-xs break-words whitespace-pre-line text-dim", /** A file's name such as __init__.py stays as it is. */ inWords = (text: string): ReactNode => prose && /[*`]/.test(text) ? <Words text={text} /> : text;
   return (
     <section className="card mx-auto mb-2 flex max-h-[max(60%,min(85%,32rem))] w-[calc(100%-1.5rem)] max-w-(--chat-width) flex-col gap-2 overflow-y-auto overscroll-contain rounded-2xl border border-hair-strong bg-well p-2 shadow-card" aria-label={t.question} {...begins}>
-      <div className={folded ? "flex-none" : ASKED}><header className={`flex items-start gap-2 pl-2 ${folded ? "" : SCROLLS}`}>
-        {question.back && !watch && <button type="button" className="sticky top-0 -ml-1 flex min-h-8.5 flex-none items-center gap-1 self-start rounded-sm bg-well px-2 text-xs text-dim hover:bg-hover aria-disabled:opacity-50 touch:min-h-11 touch:text-sm" aria-disabled={still} onClick={() => void turn()}><ArrowLeft size={14} />{t.back}</button>}
+      <div className={folded ? "flex-none" : ASKED}><header className={`flex items-start gap-2 pl-2 [--fades:3rem] ${folded ? "" : SCROLLS}`}>
+        {question.back && !watch && <button type="button" className="sticky top-0 -ml-1 flex min-h-8.5 flex-none items-center gap-1 self-start rounded-sm bg-well px-2 text-xs text-dim -outline-offset-2 hover:bg-hover aria-disabled:opacity-50 touch:min-h-11 touch:text-sm" aria-disabled={still} onClick={() => void turn()}><ArrowLeft size={14} />{t.back}</button>}
         <div className="my-auto flex min-w-0 flex-1 items-baseline gap-2">
           <i className="size-1.75 flex-none rounded-full bg-accent" />
           {prose ? <div {...!text.includes("\n") && { role: "heading", "aria-level": 2 }} className={`says min-w-0 flex-1 break-words text-strong ${folded ? "max-h-[1lh] overflow-hidden" : ""}`}><Markdown text={text} /></div>
@@ -100,16 +100,16 @@ export function Card({ address, question, behind, sent, drafts, answer, watch, t
           {nth && <small className="flex-none text-xs text-dim tabular-nums">{nth}</small>}
         </div>
         {/* unfolded, the answers come to stand under the finger: they are new again */}
-        <button type="button" className={`${TOOL} sticky top-0 mr-1 self-start text-dim`} aria-label={t.wholeQuestion} aria-expanded={!folded} onClick={() => { setFolded(!folded); anew(); }}>{folded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}</button>
+        <button type="button" className={`${TOOL} sticky top-0 mr-1 self-start text-dim -outline-offset-2`} aria-label={t.wholeQuestion} aria-expanded={!folded} onClick={() => { setFolded(!folded); anew(); }}>{folded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}</button>
       </header></div>
       {!folded && <>
-        {about && <div className={ABOUT}><div className={`${SCROLLS} space-y-2`}>
+        {about && <div className={plan ? ASKED : ABOUT}><div className={`${SCROLLS} space-y-2`}>
           {prose ? <p className={aside}>{about}</p>
             : plan ? <div className={`says plan ${panel} px-3 py-2 -outline-offset-2`} tabIndex={0}><Unfolded.Provider value><Markdown text={about} /></Unfolded.Provider></div>
             : <pre className={`${panel} px-3 py-2 text-xs/normal break-words whitespace-pre-wrap -outline-offset-2`} tabIndex={0}><Drawing text={command ?? about} /></pre>}
           {told && <p className={aside}>{told}</p>}
         </div></div>}
-        {warned && <p className={`${aside} flex-none`}>{warned}</p>}
+        {warned && <div className={WARNED}><p className={`${aside} ${SCROLLS}`}>{warned}</p></div>}
         {ends !== undefined && <p className={`${aside} flex-none`}>{t.endsAt(clock(ends))}</p>}
         {options.length === 0 && !write && (screen && keyed
           ? <keyed.Keyed {...{ screen, sent, still, terminal }} question={question.id} busy={out !== undefined} press={watch ? null : (key, words, free) => { const goes = isMeant() ? !still : free && !out; if (goes) answer(key ? [key] : [], words); return goes; }} />

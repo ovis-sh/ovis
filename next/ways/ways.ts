@@ -179,7 +179,7 @@ export const WAYS: Ways = {
     pc.onAnswer = () => {};
     await open();
     await see(page.locator(".card pre"));
-    deepEqual([await page.locator(".card pre").innerText(), await page.locator(".card pre ~ p").allInnerTexts(), await page.locator(".card > p").first().innerText()], [command, [what], why]);
+    deepEqual([await page.locator(".card pre").innerText(), await page.locator(".card pre ~ p").allInnerTexts(), await page.locator(".card pre").locator("xpath=../../following-sibling::*[1]").innerText()], [command, [what], why]);
     await see(page.locator(".card").getByText("Without an answer it is denied at 11:58 PM."));
     await tap(option(page, 1));
     await until(() => pc.typed.length === 1);
@@ -287,8 +287,13 @@ export const WAYS: Ways = {
     await words.evaluate((element) => element.scrollTo(0, element.scrollHeight));
     ok(await seen(card(page).getByText("Remove what was built")), "to the last word of it");
     await answers();
-    // the agent's own words from their beginning, however long, and one's own beside the answers
+    // nor does a warning of many lines push an answer away
     pc.gone("question:q2");
+    pc.put({ ...push("q4"), text: "Do you want to proceed?", about: `Bash command\nRemove what was built\n\n${command}\n\n${"The hook of the shop says why it asks. ".repeat(12)}`, command, options: four.filter(({ id }) => id !== "2") });
+    await see(card(page).getByText("The hook of the shop"));
+    for (let n = 1; n <= 3; n++) { await rest(option(page, n)); ok(await seen(option(page, n)), `answer ${n} beside a long warning`); }
+    // the agent's own words from their beginning, however long, and one's own beside the answers
+    pc.gone("question:q4");
     pc.put({ ...push("q3"), text: Array.from({ length: 14 }, (_, i) => `Sentence ${i + 1} tells why the shop needs an answer now.`).join("\n\n"), about: null, prose: true, write: true, options: Array.from({ length: 12 }, (_, i) => ({ id: String(i + 1), label: `Way ${i + 1}`, detail: "What it means for the shop." })) });
     const first = card(page).getByText("Sentence 1 tells"), own = card(page).getByRole("textbox");
     await see(first);
