@@ -42,6 +42,8 @@ export interface Apart {
 
 /** So many entries of so many chats are kept on the device. */
 const KEPT_ENTRIES = 50, KEPT_CHATS = 20;
+/** The same by the key of each, for who comes back in this page: the device tells it only after an empty frame. */
+const lately = new Map<string, ChatView>();
 /** What entries tell since: those kept before are read anew. */
 const FORM = 7;
 /** One question to the PC may hold up the next so long. */
@@ -76,7 +78,9 @@ export class ChatReader {
     this.at = chatAt(address, pane);
     this.#whose = helper === undefined ? {} : { helper };
     if (helper !== undefined) return;
-    const before = kept<{ form?: number; view: ChatView }>(this.#key).then((before) => { if (before && !this.#view) this.#show({ ...before.view, ...before.form !== FORM && { after: null }, entries: entriesIn(before.view.entries) }); }).catch(() => {});
+    const here = lately.get(this.#key);
+    if (here) this.#show(here);
+    const before = here ? undefined : kept<{ form?: number; view: ChatView }>(this.#key).then((before) => { if (before && !this.#view) this.#show({ ...before.view, ...before.form !== FORM && { after: null }, entries: entriesIn(before.view.entries) }); }).catch(() => {});
     const ahead = askedAhead(this.at);
     if (!ahead) return;
     let over = false;
@@ -250,8 +254,11 @@ export class ChatReader {
     if (this.helper !== undefined || isLate()) return;
     const { entries, writing: _, unsure: __, apart: ___, ...rest } = this.#view!;
     // cut short, what stands before the kept ones is not known: without `after` the next visit reads the newest page
-    const whole = entries.length <= KEPT_ENTRIES;
-    await keep(this.#key, { at: Date.now(), form: FORM, view: { ...rest, entries: entries.slice(-KEPT_ENTRIES), ...whole ? {} : { before: null, after: null } } });
+    const whole = entries.length <= KEPT_ENTRIES, view = { ...rest, entries: entries.slice(-KEPT_ENTRIES), ...whole ? {} : { before: null, after: null } };
+    lately.delete(this.#key);
+    lately.set(this.#key, view);
+    if (lately.size > KEPT_CHATS) lately.delete(lately.keys().next().value!);
+    await keep(this.#key, { at: Date.now(), form: FORM, view });
     const all = await keptUnder<{ at: number }>("chat:").catch(() => []);
     for (const [key] of [...all].sort(([, a], [, b]) => b.at - a.at).slice(KEPT_CHATS)) void keep(`chat:${key}`, undefined);
   }

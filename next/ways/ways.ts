@@ -4771,6 +4771,26 @@ export const WAYS: Ways = {
     ok(Math.abs(after - before) <= 2, `${before}, and with the older ones ${after}`);
   } },
 
+  "a chat one comes back to is there in the first frame": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    const tab = (pane: string): Locator => page.locator(`.pane nav a[href$="/pane/${pane}"]`);
+    pc.gone("question:q1");
+    for (const pane of ["pay", "export"]) pc.chats.set(pane, talk({ type: "text", text: `All of ${pane}.` }));
+    await open();
+    await see(page.getByText("All of pay."));
+    await tab("export").click();
+    await see(page.getByText("All of export."));
+    const frames = page.evaluate(() => new Promise<string[]>((done) => {
+      const all: string[] = [], look = (): void => {
+        const text = document.querySelector(".chat .scroller")?.textContent ?? "";
+        all.push(text);
+        if (text.includes("All of pay.")) done(all); else requestAnimationFrame(look);
+      };
+      look();
+    }));
+    await tab("pay").click();
+    deepEqual((await frames).filter((text) => !text.includes("All of ")), []);
+  } },
+
   "where a chat was left holds over a reload, also further up than what comes first": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     // the last word of a person comes at once: nothing but the place asks for what is older
