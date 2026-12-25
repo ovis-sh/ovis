@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { accountsOf, choice, choose, type Choice, glanceAt, glanceOf, isCurrent, isOver, percentOf, serviceOf, sourcesOf, toneOf, type Window } from "./allowance.ts";
-import { noteOf, t } from "./limits-words.ts";
+import { ageOf, hubProblemsOf, noteOf, t } from "./limits-words.ts";
 import { Limits } from "./limits.tsx";
 import { Mark, useNow } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
@@ -36,12 +36,11 @@ export function Usage({ pcs }: { pcs: readonly PcView[] }) {
 
   // a PC that is off cannot take back what it told before they were turned off. One that was chosen has its choice, though it tells of no account
   if (!(pcOf(ownOf(pcs))?.usage ?? settings.usage) || (services.length === 0 && !pcs.some(({ entities }) => [...entities.values()].some(({ kind }) => kind === "limit")))) return null;
-  const hubDown = services.some(([, accounts]) => accounts.some(({ problem }) => problem === "hub_down"));
-  const said = [...hubDown ? [t.usageProblem.hub_down()] : [], ...services.flatMap(([agent, accounts]) => accounts.map((account) => {
+  const said = [...hubProblemsOf(services).map((kind) => t.usageProblem[kind]()), ...services.flatMap(([agent, accounts]) => accounts.map((account) => {
     const window = glanceOf(account, glance), short = account.windows.find((other) => other !== window && !isOver(other, now) && toneOf(other.used) === "high");
-    const say = ({ used }: Window): string => t.counted(percent(percentOf(used, chosen.count)), chosen.count), note = noteOf(account, now);
-    const value = !window ? "—" : isOver(window, now) ? `— (${t.resetSince})` : say(window);
-    return `${serviceOf(agent)} · ${account.account} ${value}${short ? ` (${[t.spans[short.span], short.of].filter(Boolean).join(" · ")} ${say(short)})` : ""}${note ? ` — ${note.text}` : ""}`;
+    const say = ({ used }: Window): string => t.counted(percent(percentOf(used, chosen.count)), chosen.count), note = noteOf(account, now), age = ageOf(account, now);
+    const value = !window ? "—" : isOver(window, now) ? `— (${t.resetSince})` : say(window), tail = [note?.text, age].filter(Boolean).join(" · ");
+    return `${serviceOf(agent)} · ${account.account || t.hubAccount} ${value}${short ? ` (${[t.spans[short.span], short.of].filter(Boolean).join(" · ")} ${say(short)})` : ""}${tail ? ` — ${tail}` : ""}`;
   }))].join(", ");
   return <Limits {...{ pcs, services, chosen, change, now }}><button type="button" {...use("usage_open")} aria-label={said ? `${t.usage}: ${said}` : t.usage} title={said || t.usage}
     className="usage flex h-7.5 min-w-0 items-center gap-1 overflow-hidden rounded-md px-1 hover:bg-row-hover aria-expanded:bg-hover touch:h-11">

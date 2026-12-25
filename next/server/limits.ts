@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import * as z from "zod/mini";
@@ -15,6 +16,7 @@ const SOON_MS = 30_000;
 const LOOK_MS = 60_000;
 const OLD_MS = 6 * 3_600_000;
 const RECENT_MS = 3_600_000;
+const DAY_MS = 24 * 3_600_000;
 
 const Hub = z.object({ url: z.string(), management_key: z.string() });
 /** What a hub tells in another way counts as not told, and does not lose the account. */
@@ -30,13 +32,52 @@ const HubAnswer = z.object({ status_code: z.number(), body: z.string(), header: 
 const HubHidden = z.object({ hub: z.nullish(z.string()), accounts: z.record(z.string(), z.array(z.string())), keys: z.array(z.string()), blind: z.literal(false), partial: z.nullish(z.array(z.string())) });
 /** Kept on disk by digest only — never an address, key or hub URL. */
 const SavedEntry = z.object({
-  whose: z.array(z.string()), plan: Limit.shape.plan, read: Limit.shape.read, windows: Limit.shape.windows, extra: Limit.shape.extra, spare: Limit.shape.spare,
+  agent: z.optional(z.string()), hub: z.optional(z.string()),
+  whose: z.array(z.string()), names: z.optional(z.array(z.string())), told: z.optional(z.array(z.string())),
+  plan: Limit.shape.plan, read: Limit.shape.read, windows: Limit.shape.windows, extra: Limit.shape.extra, spare: Limit.shape.spare,
   next: z.number(), soonest: z.number(), problem: z.optional(Limit.shape.problem), until: Limit.shape.until,
 });
-const Saved = z.record(z.string(), SavedEntry);
+type SavedData = z.infer<typeof SavedEntry>;
 
 const AUTH_ERROR = /\b(?:unauthori[sz]ed|invalid_grant|token expired|refresh token)\b|auth token (?:refresh failed|not found)/i;
-const KEEP_PROBLEM = new Set<NonNullable<Limit["problem"]>>(["resting", "signed_out", "hub_signed_out", "hub_down", "locked"]);
+const KEEP_PROBLEM = new Set<NonNullable<Limit["problem"]>>(["resting", "signed_out", "hub_signed_out", "hub_refused", "hub_down", "locked"]);
+const isHubOutage = (problem: Limit["problem"] | undefined): boolean => problem === "hub_down" || problem === "hub_refused";
+const hasNumbers = (limit: Pick<Limit, "windows" | "extra" | "spare"> | null | undefined): boolean =>
+  !!limit && (limit.windows.length > 0 || limit.extra !== null || !!limit.spare);
+
+/** Reads persisted limit entries one by one so a single broken entry never drops the rest. */
+function readSaved(path: string): { entries: Map<string, SavedData>; raw: string } {
+  const entries = new Map<string, SavedData>();
+  let raw = "";
+  try { raw = readFileSync(path, "utf8"); } catch { return { entries, raw }; }
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { return { entries, raw }; }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { entries, raw };
+  for (const [key, value] of Object.entries(parsed)) {
+    const one = SavedEntry.safeParse(value);
+    if (one.success) entries.set(key, one.data);
+  }
+  return { entries, raw };
+}
+
+/** Merges two persisted entries for the same account, keeping the newer reading and never overwriting numbers with an empty one. */
+function mergeSaved(disk: SavedData, mine: SavedData): SavedData {
+  const diskHas = hasNumbers(disk) || disk.read !== null, mineHas = hasNumbers(mine) || mine.read !== null;
+  const nums = mineHas && (!diskHas || (mine.read ?? 0) >= (disk.read ?? 0)) ? mine : diskHas ? disk : mine;
+  const mineNewer = (mine.read ?? -1) > (disk.read ?? -1)
+    || ((mine.read ?? -1) === (disk.read ?? -1) && Math.max(mine.next, mine.soonest) >= Math.max(disk.next, disk.soonest))
+    || mine.soonest > Math.max(disk.soonest, disk.next);
+  const state = mineNewer ? mine : disk;
+  const union = (a?: readonly string[], b?: readonly string[]): string[] => [...new Set([...a ?? [], ...b ?? []])];
+  const names = union(disk.names, mine.names), toldDigests = union(disk.told, mine.told), agent = mine.agent ?? disk.agent, hub = mine.hub ?? disk.hub;
+  return {
+    ...agent ? { agent } : {}, ...hub ? { hub } : {},
+    whose: union(disk.whose, mine.whose), ...names.length > 0 ? { names } : {}, ...toldDigests.length > 0 ? { told: toldDigests } : {},
+    plan: nums.plan, read: nums.read, windows: nums.windows, extra: nums.extra, ...nums.spare ? { spare: nums.spare } : {},
+    next: state.next, soonest: state.soonest, ...state.problem ? { problem: state.problem } : {}, ...state.until ? { until: state.until } : {},
+  };
+}
+
 function hubState(data: z.infer<typeof HubFile>): { auth?: true; resting?: { until: number | undefined } } {
   if (!data.unavailable) return {};
   const reasons = (data.cooldowns ?? []).map(({ reason }) => reason);
@@ -53,18 +94,19 @@ function hubShown(agent: string, quota: z.infer<typeof HubQuota> | null | undefi
   const map = new Map(Object.entries(quota.signals).map(([key, value]) => [key.toLowerCase(), value]));
   const windows: Limit["windows"] = [];
   const push = (span: Limit["windows"][number]["span"], used: number | null, resets: number | null): void => {
-    if (used !== null && (resets === null || resets > Date.now())) windows.push({ span, of: null, used, resets });
+    if (used !== null) windows.push({ span, of: null, used, resets });
   };
   if (agent === "claude") {
     for (const [span, tag] of [["session", "5h"], ["week", "7d"]] as const) {
       const raw = numberOf(map.get(`anthropic-ratelimit-unified-${tag}-utilization`));
-      push(span, raw === null ? null : raw > 1 ? shareOf(raw) : Math.min(1, Math.max(0, raw)), momentOf(map.get(`anthropic-ratelimit-unified-${tag}-reset`)));
+      push(span, raw === null ? null : Math.min(1, Math.max(0, raw)), momentOf(map.get(`anthropic-ratelimit-unified-${tag}-reset`)));
     }
   } else if (agent === "codex") {
     for (const [part, fallback] of [["primary", 300], ["secondary", 10_080]] as const) {
-      const used = numberOf(map.get(`x-codex-${part}-used-percent`)), mins = numberOf(map.get(`x-codex-${part}-window-minutes`)) ?? fallback;
+      const used = numberOf(map.get(`x-codex-${part}-used-percent`)), rawMins = numberOf(map.get(`x-codex-${part}-window-minutes`));
+      if (used === null || (rawMins !== null && rawMins <= 0)) continue;
       const after = numberOf(map.get(`x-codex-${part}-reset-after-seconds`)), resets = momentOf(map.get(`x-codex-${part}-reset-at`)) ?? (after !== null && after > 0 ? read + after * 1000 : null);
-      push(spanOf(mins * 60), used === null ? null : shareOf(used), resets);
+      push(spanOf((rawMins ?? fallback) * 60), shareOf(used), resets);
     }
   }
   return windows.length > 0 ? { windows, read, plan: named(map.get("x-codex-plan-type")) } : null;
@@ -81,8 +123,12 @@ const problemOf = (status: number, isOver: boolean): NonNullable<Limit["problem"
 /** What went wrong, without what it was about: that may be an address. */
 const kindOf = (error: unknown): string => error instanceof Fault ? error.problem : error instanceof Error ? error.name : typeof error;
 
-/** What `retry-after` says: seconds, or a date. */
-const waitOf = (said: string | null): number => said === null ? 0 : (/^\s*\d+\s*$/.test(said) ? Number(said) * 1000 : Date.parse(said) - Date.now()) || 0;
+/** What `retry-after` says: seconds, or a date, capped at a day. */
+const waitOf = (said: string | null): number => {
+  if (said === null) return 0;
+  const ms = /^\s*\d+\s*$/.test(said) ? Number(said) * 1000 : Date.parse(said) - Date.now();
+  return ms > 0 ? Math.min(ms, DAY_MS) : 0;
+};
 
 /** An account, the `names` it may be hidden by, and how it is asked: with the key on this PC, or through the hub, which has the key and tells it to nobody. */
 interface Source {
@@ -103,28 +149,36 @@ interface Known {
   /** The same as its maker told it last, without what stands in. */
   last: Limit | null;
   problem: Limit["problem"]; until?: number | undefined; next: number; soonest: number; names: readonly string[]; whose: readonly string[];
-  /** What it may be hidden by besides, as its maker said. */
+  /** What it may be hidden by besides, as its maker said (and their digests when restored from disk). */
   told: readonly string[];
+  toldDigests?: readonly string[];
+  /** The problem before a transient hub outage, restored once the hub answers again. */
+  was?: { problem: Limit["problem"]; until: number | undefined } | undefined;
   /** The hub that has it too, by its address and key. */
   hub: string | null;
   /** Nobody is signed in to it any more. It is known on only for how long its maker is to be left alone. */
   gone: boolean;
+  /** Shown from disk while the hub is unreachable at startup; never saved back under its neutral id. */
+  placeholder?: true;
 }
 
 /** The newest reading of an account that actually holds numbers, whether from its maker or a passive source. */
 const keptOf = ({ last, limit }: Pick<Known, "last" | "limit">): Limit | null =>
-  limit && (limit.read ?? 0) >= (last?.read ?? 0) && (limit.windows.length > 0 || limit.extra !== null || !!limit.spare) ? limit : last ?? limit;
+  hasNumbers(limit) && (limit!.read ?? 0) >= (last?.read ?? 0) ? limit : last ?? limit;
 
-/** Merges passive windows over older ones from `old`, keeping non-expired windows that the passive source omits. */
+/** Merges passive windows over older ones from `old`, keeping windows the passive source omits (including expired ones). */
 function mergeShown(limit: Limit, shown: { windows: Limit["windows"]; read: number }, old: Limit): Limit {
-  const rest = old.windows.map((window) => ({ ...window, read: window.read ?? old.read ?? 0 })).filter(({ span, of, resets }) => (resets === null || resets > Date.now()) && !shown.windows.some((window) => window.span === span && window.of === of));
+  const rest = old.windows.map((window) => ({ ...window, read: window.read ?? old.read ?? 0 })).filter(({ span, of }) => !shown.windows.some((window) => window.span === span && window.of === of));
   return { ...limit, windows: [...shown.windows, ...rest], read: shown.read };
 }
 
 /** What the program showed last goes before an older reading, or none, while its maker does not answer. */
 async function standIn(sources: readonly Source[], limit: Limit, problem: NonNullable<Limit["problem"]>, before?: Limit | null): Promise<Limit> {
   const shown = (await Promise.all(sources.flatMap(({ account }) => account.shown ? [account.shown()] : []))).find((told) => told && told.read >= (limit.read ?? 0));
-  if (!shown) return { ...limit, problem };
+  if (!shown) {
+    if (!hasNumbers(limit) && hasNumbers(before)) return { ...before!, problem, ...limit.until ? { until: limit.until } : { until: undefined }, ...limit.renew ? { renew: limit.renew } : {} };
+    return { ...limit, problem };
+  }
   // what the line does not say is as old as it was, also where an earlier line said it
   const keep = KEEP_PROBLEM.has(problem);
   return { ...mergeShown(limit, shown, before ?? limit), problem: keep ? problem : null, ...keep ? {} : { until: undefined } };
@@ -150,48 +204,56 @@ export class Limits {
   /** The names under which somebody was hidden, by whose they were: hidden they stay under another name too. */
   #hiders = new Map<string, readonly string[]>();
   /** Last readings and maker backoff times persisted by digest across restarts. */
-  #saved = new Map<string, z.infer<typeof SavedEntry>>();
-  #loaded: Promise<void> | null = null;
-  #written = "";
+  #saved = new Map<string, SavedData>();
+  #loaded = false;
 
   /** `folder` has the hub's address and key. `hidden` are the ids of accounts whose keys nobody may use; null: none is to be read at all. `sorted`: the ids in the order somebody put them in. */
   constructor(private readonly folder: string, private readonly hidden: () => ReadonlySet<string> | null, private readonly sorted: () => readonly string[] = () => []) {}
 
-  #load(): Promise<void> {
-    return this.#loaded ??= readJson(join(this.folder, "next-limits.json"), Saved).then((data) => {
-      for (const [key, entry] of Object.entries(data ?? {})) this.#saved.set(key, entry);
-    });
+  #load(): void {
+    if (this.#loaded) return;
+    this.#loaded = true;
+    for (const [key, entry] of readSaved(join(this.folder, "next-limits.json")).entries) this.#saved.set(key, entry);
   }
 
   #restore(id: string, agent: string, account: Source["account"], who: readonly string[]): Known | undefined {
     const saved = this.#saved.get(digestOf(id));
     if (!saved || !who.some((one) => saved.whose.includes(digestOf(one)))) return undefined;
-    const has = saved.read !== null || saved.windows.length > 0 || saved.extra !== null || saved.spare !== undefined;
+    const has = hasNumbers(saved) || saved.read !== null;
     if (!has && saved.soonest <= Date.now()) return undefined;
     const last: Limit = { kind: "limit", id, agent, account: account.name, plan: saved.plan, read: saved.read, windows: saved.windows, extra: saved.extra, ...saved.spare ? { spare: saved.spare } : {}, problem: null };
     const problem = saved.problem ?? null, until = saved.until;
-    return { limit: { ...last, problem, ...until ? { until } : {} }, last, problem, until, next: saved.next, soonest: saved.soonest, names: [], whose: who, told: [], hub: null, gone: false };
+    return { limit: { ...last, problem, ...until ? { until } : {} }, last, problem, until, next: saved.next, soonest: saved.soonest, names: [], whose: who, told: [], toldDigests: saved.told ?? [], hub: null, gone: false };
   }
 
-  #save(): void {
-    const now = Date.now(), out: Record<string, z.infer<typeof SavedEntry>> = {};
-    for (const [key, entry] of this.#saved) if (entry.soonest > now || (entry.read !== null && now - entry.read < 30 * 86_400_000)) out[key] = entry;
+  #save(dropped?: ReadonlySet<string>): void {
+    const path = join(this.folder, "next-limits.json"), now = Date.now(), disk = readSaved(path);
+    const keep = (entry: SavedData): boolean => entry.soonest > now || (entry.read !== null && now - entry.read < 30 * DAY_MS);
+    const out: Record<string, SavedData> = {};
+    for (const [key, entry] of disk.entries) if (keep(entry) && !dropped?.has(key)) out[key] = entry;
+    for (const [key, entry] of this.#saved) if (keep(entry) && !dropped?.has(key)) out[key] = out[key] ? mergeSaved(out[key], entry) : entry;
     for (const [id, known] of this.#known) {
-      const kept = keptOf(known), { whose, next, soonest, problem, until } = known;
-      const has = !!kept && (kept.read !== null || kept.windows.length > 0 || kept.extra !== null || !!kept.spare);
+      if (known.placeholder) continue;
+      const kept = keptOf(known), { whose, names, next, soonest } = known;
+      const has = !!kept && (hasNumbers(kept) || kept.read !== null);
       // never cache an empty failure that has no maker-requested backoff
       if (!has && soonest <= now + SOON_MS) continue;
-      const key = digestOf(id);
-      out[key] = {
-        whose: whose.map(digestOf), plan: kept?.plan ?? null, read: kept?.read ?? null, windows: kept?.windows ?? [], extra: kept?.extra ?? null,
+      const problem = isHubOutage(known.problem) ? known.was?.problem : known.problem;
+      const until = isHubOutage(known.problem) ? known.was?.until : known.until;
+      const toldDigests = [...new Set([...known.told.map(digestOf), ...known.toldDigests ?? []])];
+      const key = digestOf(id), agent = kept?.agent, hub = known.hub ? digestOf(known.hub) : undefined;
+      const mine: SavedData = {
+        ...agent ? { agent } : {}, ...hub ? { hub } : {},
+        whose: whose.map(digestOf), ...names.length > 0 ? { names: names.map(digestOf) } : {}, ...toldDigests.length > 0 ? { told: toldDigests } : {},
+        plan: kept?.plan ?? null, read: kept?.read ?? null, windows: kept?.windows ?? [], extra: kept?.extra ?? null,
         ...kept?.spare ? { spare: kept.spare } : {}, next, soonest, ...problem ? { problem } : {}, ...until ? { until } : {},
       };
-      this.#saved.set(key, out[key]!);
+      out[key] = out[key] ? mergeSaved(out[key], mine) : mine;
+      this.#saved.set(key, out[key]);
     }
     const text = JSON.stringify(out);
-    if (text === this.#written) return;
-    this.#written = text;
-    try { writePrivate(join(this.folder, "next-limits.json"), text); } catch { /* folder missing or read-only */ }
+    if (text === disk.raw) return;
+    try { writePrivate(path, text); } catch { /* folder missing or read-only */ }
   }
 
   now(): Limit[] {
@@ -210,7 +272,9 @@ export class Limits {
       const at = sorted.findIndex((name) => names.includes(name));
       return at < 0 ? sorted.length + this.#order.indexOf(id) : at;
     };
-    return [...this.#known].sort(([a, one], [b, two]) => place(a, one.names) - place(b, two.names)).flatMap(([, { limit, names, told, whose, gone }]) => limit && !gone && !this.#isHidden([...names, ...told, ...whose.flatMap((one) => this.#hiders.get(one) ?? [])]) ? [limit] : []).map((limit, place) => ({ ...limit, place }));
+    return [...this.#known].sort(([a, one], [b, two]) => place(a, one.names) - place(b, two.names))
+      .flatMap(([, { limit, names, told, toldDigests, whose, gone }]) => limit && !gone && !this.#isHidden([...names, ...told, ...whose.flatMap((one) => this.#hiders.get(one) ?? [])], toldDigests) ? [limit] : [])
+      .map((limit, place) => ({ ...limit, place }));
   }
 
   /** The same, once what is being read has come. */
@@ -227,7 +291,7 @@ export class Limits {
 
   async #askAgain(): Promise<void> {
     await this.#reading;
-    await this.#load();
+    this.#load();
     for (const known of [...this.#known.values(), ...this.#saved.values()]) if (known.soonest <= Date.now()) known.next = 0;
     this.#looked = 0;
     await this.whole();
@@ -240,15 +304,23 @@ export class Limits {
   }
 
   /** Asked anew before every use of a key: a person may hide an account while it is read. */
-  #isHidden(names: readonly string[]): boolean {
+  #isHidden(names: readonly string[], digests: readonly string[] = []): boolean {
     const hidden = this.hidden();
-    return !hidden || names.some((name) => hidden.has(name));
+    if (!hidden) return true;
+    if (names.some((name) => hidden.has(name))) return true;
+    if (digests.length === 0) return false;
+    for (const one of hidden) if (digests.includes(digestOf(one))) return true;
+    return false;
   }
 
   async #read(): Promise<void> {
-    await this.#load();
+    this.#load();
     const notes: string[] = [];
-    const [own, hub] = await Promise.all([this.#own(notes), this.#hub(notes).catch((error: unknown) => void notes.push(`the hub does not tell (${kindOf(error)})`))]);
+    let hubFault: "hub_down" | "hub_refused" = "hub_down";
+    const [own, hub] = await Promise.all([this.#own(notes), this.#hub(notes).catch((error: unknown) => {
+      if (error instanceof Fault && error.problem === "hub_refused") hubFault = "hub_refused";
+      notes.push(`the hub does not tell (${kindOf(error)})`);
+    })]);
     const accounts = new Map<string, Source[]>();
     for (const source of [...own, ...hub ?? []]) {
       const { name, workspace, here } = source.account, one = `${source.agent}|${name.toLowerCase()}|${workspace ?? ""}${here ? `|${hostname()}` : ""}`;
@@ -258,11 +330,30 @@ export class Limits {
     for (const [id, known] of this.#known) {
       if (accounts.has(id)) continue;
       if (hub || known.hub === null || known.hub !== this.#hubNow) {
-        if (known.soonest <= Date.now()) this.#known.delete(id);
+        if (known.placeholder || known.soonest <= Date.now()) this.#known.delete(id);
         else known.gone = true;
       } else {
-        const base = keptOf(known);
-        this.#known.set(id, { ...known, limit: base && { ...base, problem: "hub_down", until: undefined }, problem: "hub_down", until: undefined, next: known.soonest });
+        const base = keptOf(known), was = isHubOutage(known.problem) ? known.was : { problem: known.problem, until: known.until };
+        this.#known.set(id, { ...known, limit: base && { ...base, problem: hubFault, until: undefined }, problem: hubFault, until: undefined, was, next: known.soonest });
+      }
+    }
+    // accounts removed from a live hub are dropped from disk too so they do not reappear on a later blip
+    const dropped = new Set<string>();
+    if (hub && this.#hubNow) {
+      const hubDigest = digestOf(this.#hubNow), present = new Set([...accounts.keys()].map(digestOf));
+      for (const [key, entry] of this.#saved) if (entry.hub === hubDigest && !present.has(key) && entry.soonest <= Date.now()) { this.#saved.delete(key); dropped.add(key); }
+    }
+    // hub down or refused at startup: restore persisted hub readings under a neutral name so numbers never vanish
+    if (!hub && this.#hubNow) {
+      const hubDigest = digestOf(this.#hubNow);
+      const live = new Set([...accounts.keys(), ...[...this.#known.entries()].filter(([, known]) => !known.placeholder).map(([id]) => id)].map(digestOf));
+      for (const [key, entry] of this.#saved) {
+        if (entry.hub !== hubDigest || !entry.agent || !agentOf(entry.agent)?.limits?.inHub || !hasNumbers(entry) || live.has(key)) continue;
+        const digests = [...entry.names ?? [], ...entry.told ?? [], ...entry.whose];
+        if (this.#isHidden([], digests)) continue;
+        const pid = `${entry.agent}|hub:${key.slice(0, 12)}|`;
+        const base: Limit = { kind: "limit", id: pid, agent: entry.agent, account: "", plan: entry.plan, read: entry.read, windows: entry.windows, extra: entry.extra, ...entry.spare ? { spare: entry.spare } : {}, problem: null };
+        this.#known.set(pid, { limit: { ...base, problem: hubFault }, last: base, problem: hubFault, was: { problem: entry.problem ?? null, until: entry.until }, next: entry.soonest, soonest: entry.soonest, names: [], whose: [], told: [], toldDigests: digests, hub: this.#hubNow, gone: false, placeholder: true });
       }
     }
     this.#order = [...new Set([...accounts.keys(), ...this.#known.keys()])];
@@ -270,14 +361,23 @@ export class Limits {
       const { agent, account } = sources[0]!, own = sources.flatMap((source) => source.names), who = sources.flatMap((source) => source.whose), kept = this.#known.get(id) ?? this.#restore(id, agent, account, who);
       // somebody else, by the same address: neither the numbers nor the wait are theirs
       const before = kept && who.some((one) => kept.whose.includes(one)) ? kept : undefined, hasHub = sources.some((source) => source.hub) || (!hub && before?.hub === this.#hubNow);
-      const names = [...new Set([...own, ...hasHub && !hub ? before?.names ?? [] : []])], whose = [...new Set([...who, ...hasHub && !hub ? before?.whose ?? [] : []])], from = { names, whose, told: before?.told ?? [], hub: hasHub ? this.#hubNow : null, gone: false };
-      const isHidden = (): boolean => this.#isHidden([...names, ...from.told, ...whose.flatMap((one) => this.#hiders.get(one) ?? [])]), check = (): void => { if (isHidden()) throw new Fault("failed"); };
+      const names = [...new Set([...own, ...hasHub && !hub ? before?.names ?? [] : []])], whose = [...new Set([...who, ...hasHub && !hub ? before?.whose ?? [] : []])], from = { names, whose, told: before?.told ?? [], toldDigests: before?.toldDigests ?? [], hub: hasHub ? this.#hubNow : null, gone: false };
+      const isHidden = (): boolean => this.#isHidden([...names, ...from.told, ...whose.flatMap((one) => this.#hiders.get(one) ?? [])], from.toldDigests), check = (): void => { if (isHidden()) throw new Fault("failed"); };
       for (const source of sources) {
         const by = source.names.filter((name) => this.#isHidden([name]));
         if (by.length > 0) for (const one of source.whose) this.#hiders.set(one, by);
       }
       if (before) { Object.assign(before, from); this.#known.set(id, before); }
       else this.#known.delete(id);
+      // once the hub answers again, restore the account's earlier state instead of keeping a transient hub outage
+      if (before && hub && isHubOutage(before.problem)) {
+        const prev = before.was;
+        before.problem = prev?.problem ?? null;
+        before.until = prev?.until;
+        before.was = undefined;
+        if (before.last) before.limit = { ...before.last, problem: before.problem, ...before.until ? { until: before.until } : { until: undefined } };
+        if (before.soonest <= Date.now()) before.next = 0;
+      }
       // what is known of a hidden one stays here unseen, with how long its maker is to be left alone
       if (isHidden()) return;
       const resting = sources.find((source) => source.resting)?.resting;
@@ -295,7 +395,8 @@ export class Limits {
         const passive = (await Promise.all(sources.flatMap(({ account }) => account.shown ? [account.shown()] : []))).find((told) => told && Date.now() - told.read < FRESH_MS && told.read > before.last!.read!);
         if (passive) { Object.assign(before, { limit: { ...mergeShown(before.last, passive, before.limit ?? before.last), problem: null, until: undefined }, problem: null, until: undefined, next: passive.read + FRESH_MS }); return; }
       }
-      const limit: Limit = { kind: "limit", id, agent, account: account.name, plan: null, read: null, windows: [], extra: null, ...before?.last, problem: null, until: undefined, renew: undefined };
+      const prev = !before?.problem && hasNumbers(before?.limit) && (before!.limit!.read ?? 0) > (before?.last?.read ?? 0) ? before!.limit : hasNumbers(before?.last) ? before!.last : hasNumbers(before?.limit) ? before!.limit : before?.last;
+      const limit: Limit = { kind: "limit", id, agent, account: account.name, plan: null, read: null, windows: [], extra: null, ...prev, problem: null, until: undefined, renew: undefined };
       limit.plan ??= sources.find((source) => source.plan)?.plan ?? null;
       let problem: Limit["problem"] = null, wait = 0, quiet = 0, hasNone = false, renew: string | undefined;
       for (const source of sources) {
@@ -304,7 +405,7 @@ export class Limits {
             check();
             const answer = await source.get(check, url, { accept: "application/json", "user-agent": "ovis", ...headers }, body).catch((error: Error) => {
               if (!(error instanceof Fault)) quiet = Math.max(quiet, SOON_MS);
-              throw error instanceof Fault ? error : new Fault(source.hub ? "hub_down" : error.name === "TimeoutError" ? "timeout" : "offline", LOOK_MS);
+              throw error instanceof Fault ? error : new Fault(error.name === "TimeoutError" ? "timeout" : source.hub ? "hub_down" : "offline", LOOK_MS);
             });
             // where there was no key nobody was asked, and it may be tried again as soon as somebody signs in
             quiet = Math.max(quiet, SOON_MS);
@@ -334,14 +435,14 @@ export class Limits {
       if (hasNone) this.#known.set(id, { ...from, limit: null, last: null, problem: null, next: Date.now() + Math.max(FRESH_MS, quiet), soonest: Date.now() + quiet });
       else {
         let until: number | undefined;
-        if (resting && problem !== "hub_signed_out" && problem !== "hub_down" && problem !== "signed_out") { problem = "resting"; until = resting.until; }
+        if (resting && !isHubOutage(problem) && problem !== "hub_signed_out" && problem !== "signed_out") { problem = "resting"; until = resting.until; }
         else if (problem === "slow_down") until = Date.now() + Math.max(wait, quiet);
         const last: Limit = problem === "signed_out" && renew ? { ...limit, renew } : limit;
         const shown = await standIn(sources, { ...last, ...until ? { until } : {} }, problem!, before?.limit);
         this.#known.set(id, { ...from, limit: shown, last, problem, until, next: Date.now() + wait, soonest: Date.now() + quiet });
       }
     }));
-    this.#save();
+    this.#save(dropped);
     const hidden = [...accounts.values()].filter((sources) => this.#isHidden(sources.flatMap(({ names }) => names))).length, problems = [...this.#known.values()].flatMap(({ limit, gone }) => gone ? [] : limit?.problem ?? []);
     this.#say([
       `${accounts.size} found, ${own.length} on this PC and ${hub?.length ?? 0} in the hub`, `${hidden} hidden`,
@@ -374,12 +475,12 @@ export class Limits {
     this.#hubNow = secret;
     if (!hub || !secret) return [];
     const call = async (path: string, body?: unknown): Promise<unknown> => {
-      if (this.#refused === secret) throw new Fault("hub_down");
+      if (this.#refused === secret) throw new Fault("hub_refused");
       const answer = await fetch(`${hub.url}/v8/management${path}`, {
         method: body ? "POST" : "GET", ...body ? { body: JSON.stringify(body) } : {}, redirect: "error", signal: AbortSignal.timeout(15_000),
         headers: { "content-type": "application/json", authorization: `Bearer ${hub.management_key}` },
       });
-      if (answer.status === 401 || answer.status === 403) { this.#refused = secret; throw new Fault("hub_down"); }
+      if (answer.status === 401 || answer.status === 403) { this.#refused = secret; throw new Fault("hub_refused"); }
       if (!answer.ok) throw new Fault(body && AUTH_ERROR.test(await answer.text().catch(() => "")) ? "hub_signed_out" : body ? "hub" : "hub_down");
       return await answer.json();
     };

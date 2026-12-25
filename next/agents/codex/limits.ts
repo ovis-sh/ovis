@@ -6,14 +6,17 @@ import type { Account, Limits } from "../agent.ts";
 import { claims, digestOf, eachKey, fromKeychain, homedir, homesOf, named, placeOf, readJson } from "../homes.ts";
 import { momentOf, Num, numberOf, shareOf, spanOf } from "../numbers.ts";
 
-const OLD_MS = 6 * 3_600_000;
+const OLD_MS = 6 * 3_600_000, HEAD_CAP = 262_144;
 const Keys = z.object({ tokens: z.object({ access_token: z.string(), id_token: z.nullish(z.string()), account_id: z.nullish(z.string()) }) });
 const Claims = z.object({
   exp: z.nullish(z.number()), email: z.nullish(z.string()),
   "https://api.openai.com/auth": z.nullish(z.object({ chatgpt_account_id: z.nullish(z.string()), chatgpt_user_id: z.nullish(z.string()), user_id: z.nullish(z.string()), chatgpt_account_user_id: z.nullish(z.string()) })),
   "https://api.openai.com/profile": z.nullish(z.object({ email: z.nullish(z.string()) })),
 });
-const Meta = z.object({ type: z.literal("session_meta"), payload: z.object({ creator_account_id: z.nullish(z.string()), creator_user_id: z.nullish(z.string()) }) });
+const Meta = z.object({
+  type: z.literal("session_meta"),
+  payload: z.object({ model_provider: z.nullish(z.string()), creator_account_id: z.nullish(z.string()), creator_user_id: z.nullish(z.string()) }),
+});
 const Slot = z.nullish(z.object({ used_percent: Num, window_minutes: Num, resets_at: Num }));
 const Rollout = z.object({
   timestamp: z.nullish(z.string()), type: z.literal("event_msg"),
@@ -29,8 +32,12 @@ async function rolloutLimits(home: string, workspace: string | null, user: strin
   const files = (await Promise.all(days.map(async (day) => (await readdir(day).catch(() => [])).filter((name) => name.startsWith("rollout-") && name.endsWith(".jsonl")).map((name) => join(day, name))))).flat();
   const recent = (await Promise.all(files.map(async (path) => { const info = await stat(path).catch(() => null); return info && Date.now() - info.mtimeMs < OLD_MS ? { path, at: info.mtimeMs, size: info.size } : []; }))).flat().sort((a, b) => b.at - a.at).slice(0, 8);
   for (const { path, at, size } of recent) {
-    const head = await Bun.file(path).slice(0, 4096).text().catch(() => ""), meta = Meta.safeParse(parseLine(head.split("\n")[0] ?? "")).data?.payload;
-    if ((meta?.creator_account_id && workspace && meta.creator_account_id !== workspace) || (meta?.creator_user_id && user && meta.creator_user_id !== user)) continue;
+    const head = await Bun.file(path).slice(0, Math.min(size, HEAD_CAP)).text().catch(() => ""), nl = head.indexOf("\n");
+    if (nl < 0 && size > HEAD_CAP) continue;
+    const meta = Meta.safeParse(parseLine(nl < 0 ? head : head.slice(0, nl))).data?.payload;
+    const hasAccount = Boolean(meta?.creator_account_id), hasUser = Boolean(meta?.creator_user_id);
+    if (meta?.model_provider !== "openai" || (!hasAccount && !hasUser)) continue;
+    if ((hasAccount && meta.creator_account_id !== workspace) || (hasUser && meta.creator_user_id !== user)) continue;
     const tail = await Bun.file(path).slice(Math.max(0, size - 131_072), size).text().catch(() => ""), windows: Limit["windows"] = [];
     let read = 0;
     for (const line of tail.split("\n").reverse()) {
@@ -41,9 +48,9 @@ async function rolloutLimits(home: string, workspace: string | null, user: strin
       if (Date.now() - when >= OLD_MS) continue;
       const of = limits.limit_id && limits.limit_id !== "codex" ? named(limits.limit_name) ?? limits.limit_id : null;
       for (const [part, fallback] of [[limits.primary, 300], [limits.secondary, 10_080]] as const) {
-        const used = numberOf(part?.used_percent), resets = momentOf(part?.resets_at);
-        if (used === null || (resets !== null && resets <= Date.now())) continue;
-        const span = spanOf((numberOf(part?.window_minutes) ?? fallback) * 60);
+        const used = numberOf(part?.used_percent), mins = numberOf(part?.window_minutes);
+        if (used === null || (mins !== null && mins <= 0)) continue;
+        const span = spanOf((mins ?? fallback) * 60), resets = momentOf(part?.resets_at);
         if (!windows.some((one) => one.span === span && one.of === of)) { windows.push({ span, of, used: shareOf(used), resets }); read = Math.max(read, when); }
       }
       if (of === null && windows.length > 0) return { windows, read };
@@ -112,8 +119,8 @@ export const limits: Limits = {
     // a model that is counted by itself has windows of its own, by the name that Codex's /status has for it
     const rates = [{ of: null, rate: usage.rate_limit }, ...(usage.additional_rate_limits ?? []).flatMap(({ limit_name, metered_feature, rate_limit }) => (limit_name ?? metered_feature) ? [{ of: (limit_name ?? metered_feature)!, rate: rate_limit }] : [])];
     const windows = rates.flatMap(({ of, rate }) => [rate?.primary_window, rate?.secondary_window].flatMap((part) => {
-      const used = numberOf(part?.used_percent);
-      return used === null ? [] : [{ span: spanOf(numberOf(part?.limit_window_seconds) ?? 0), of, used: shareOf(used), resets: momentOf(part?.reset_at) }];
+      const used = numberOf(part?.used_percent), secs = numberOf(part?.limit_window_seconds);
+      return used === null || (secs !== null && secs <= 0) ? [] : [{ span: spanOf(secs ?? 0), of, used: shareOf(used), resets: momentOf(part?.reset_at) }];
     }));
     const { credits } = usage, count = numberOf(usage.rate_limit_reset_credits?.available_count), left = numberOf(credits?.balance) ?? 0;
     // when they end is told elsewhere: without that their number is worth telling

@@ -7672,14 +7672,15 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
   "resting, hub sign-in, hub down, and slow-down limits say the same in the strip and on the card": { size: { width: 1280, height: 800 }, async walk({ page, pc, pcs, open }) {
     const now = Date.now(), min = 60_000, hour = 60 * min;
-    // replace default limits across all PCs with one of each state: resting, fresh slow_down (<1h), old slow_down (>=1h), hub_signed_out, expired
+    // replace default limits across all PCs with one of each state: resting (>10m old), fresh slow_down (<1h), old slow_down (>=1h), hub_signed_out + expired
     for (const one of pcs.values()) for (const [key] of [...one.entities]) if (key.startsWith("limit:")) one.gone(key);
-    pc.put(
-      { kind: "limit", id: "claude|rest@example.com|", agent: "claude", account: "rest@example.com", plan: "max", place: 0, read: now - 3 * min, windows: [{ span: "session", of: null, used: 1, resets: now + 2 * hour + 10 * min }, { span: "week", of: null, used: .72, resets: now + 48 * hour }], extra: null, problem: "resting", until: now + 2 * hour + 10 * min },
+    const putStates = (): void => pc.put(
+      { kind: "limit", id: "claude|rest@example.com|", agent: "claude", account: "rest@example.com", plan: "max", place: 0, read: now - 25 * min - 35_000, windows: [{ span: "session", of: null, used: 1, resets: now + 2 * hour + 10 * min }, { span: "week", of: null, used: .72, resets: now + 48 * hour }], extra: null, problem: "resting", until: now + 2 * hour + 10 * min },
       { kind: "limit", id: "codex|fresh@example.com|", agent: "codex", account: "fresh@example.com", plan: "pro", place: 1, read: now - 12 * min - 35_000, windows: [{ span: "session", of: null, used: .38, resets: now + 3 * hour }], extra: null, problem: "slow_down", until: now + 10 * min },
       { kind: "limit", id: "cursor|old@example.com|", agent: "cursor", account: "old@example.com", plan: "pro", place: 2, read: now - 2 * hour - 35_000, windows: [{ span: "session", of: null, used: .25, resets: now + 3 * hour }], extra: null, problem: "slow_down", until: now + 15 * min },
-      { kind: "limit", id: "copilot|auth@example.com|", agent: "copilot", account: "auth@example.com", plan: null, place: 3, read: now - 40 * min, windows: [{ span: "session", of: null, used: .45, resets: now - 5 * min }], extra: null, problem: "hub_signed_out" },
+      { kind: "limit", id: "copilot|auth@example.com|", agent: "copilot", account: "auth@example.com", plan: null, place: 3, read: now - 40 * min - 35_000, windows: [{ span: "session", of: null, used: .45, resets: now - 5 * min }], extra: null, problem: "hub_signed_out" },
     );
+    putStates();
 
     const check = async (ko: boolean): Promise<void> => {
       if (ko) await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ language: "ko" }))`);
@@ -7688,17 +7689,19 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       const usage = page.getByRole("dialog", { name: ko ? "구독 사용량" : "Subscription usage" });
       await see(strip.getByText("0%"));
       const label = (await strip.getAttribute("aria-label")) ?? "";
-      const restText = ko ? /한도를 다 써서 쉬는 중 · 2시간 (?:9|10|11)분 후 다시/ : /Resting: its limit is used up · Again in 2h (?:9|10|11)m/;
+      const restText = ko ? /한도를 다 써서 쉬는 중 · 2시간 (?:9|10|11)분 후 다시 · 25분 전/ : /Resting: its limit is used up · Again in 2h (?:9|10|11)m · 25m ago/;
       const freshAge = ko ? "12분 전" : "12m ago";
       const oldSlowText = ko ? /방금 많이 물어봐서 1[456]분 뒤에 다시 읽어요/ : /Asked too often; reading again in 1[456]m/;
       const hubAuthText = ko ? "허브에서 다시 로그인해야 해요" : "Sign in again in the hub.";
+      const authAge = ko ? "40분 전" : "40m ago";
       const resetText = ko ? "마지막 확인 뒤 초기화됨" : "Reset since last read";
 
-      // strip aria-label carries the same words as the cards
+      // strip aria-label carries the same words and ages as the cards
       ok(restText.test(label), label);
       ok(label.includes(freshAge), label);
       ok(oldSlowText.test(label), label);
       ok(label.includes(hubAuthText), label);
+      ok(label.includes(authAge), label);
       ok(label.includes(resetText), label);
       // resting and fresh slow_down (<1h) are NOT dimmed on the strip; old slow_down and hub_signed_out ARE dimmed
       const dimmed = await strip.locator("> span > span").evaluateAll((els) => els.map((el) => el.className.includes("opacity-55")));
@@ -7721,32 +7724,43 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       // older slow_down (>=1h): quiet wording with wait time, nothing red
       await see(oldCard.getByText(oldSlowText));
       equal(await oldCard.locator(".text-blocked").count(), 0);
-      // hub sign-in refused + expired window
+      // hub sign-in refused + age (>10m) + expired window
       await see(authCard.getByText(hubAuthText));
+      await see(authCard.getByText(authAge, { exact: true }));
       await see(authCard.getByText(resetText));
 
-      // hub down across two accounts: ONE line for the hub, not repeated per card
+      // hub down at startup (neutral account name "") + hub_down >10m old: ONE line for the hub, neutral name + age on card and strip
       pc.put(
-        { kind: "limit", id: "claude|rest@example.com|", agent: "claude", account: "rest@example.com", plan: "max", place: 0, read: now - 3 * min, windows: [{ span: "session", of: null, used: .4, resets: now + 2 * hour }], extra: null, problem: "hub_down" },
-        { kind: "limit", id: "codex|fresh@example.com|", agent: "codex", account: "fresh@example.com", plan: "pro", place: 1, read: now - 12 * min, windows: [{ span: "session", of: null, used: .38, resets: now + 3 * hour }], extra: null, problem: "hub_down" },
+        { kind: "limit", id: "claude|rest@example.com|", agent: "claude", account: "", plan: "max", place: 0, read: now - 25 * min - 35_000, windows: [{ span: "session", of: null, used: .4, resets: now + 2 * hour }], extra: null, problem: "hub_down" },
+        { kind: "limit", id: "codex|fresh@example.com|", agent: "codex", account: "fresh@example.com", plan: "pro", place: 1, read: now - 25 * min - 35_000, windows: [{ span: "session", of: null, used: .38, resets: now + 3 * hour }], extra: null, problem: "hub_down" },
       );
-      const hubDownText = ko ? "허브에 연결하지 못했어요" : "Could not reach the hub.";
+      const hubDownText = ko ? "허브에 연결하지 못했어요" : "Could not reach the hub.", hubAccount = ko ? "허브 계정" : "Hub account", staleAge = ko ? "25분 전" : "25m ago";
       await see(usage.getByText(hubDownText));
       equal(await usage.getByText(hubDownText).count(), 1);
-      // last numbers stay visible on both cards
-      equal(await restCard.getByRole("meter", { name: ko ? "세션" : "Session" }).getAttribute("aria-valuetext"), ko ? "60% 남음" : "60% left");
+      const neutralCard = usage.getByRole("listitem", { name: `Claude · ${hubAccount}` });
+      await see(neutralCard.getByText(staleAge, { exact: true }));
+      equal(await neutralCard.getByRole("meter", { name: ko ? "세션" : "Session" }).getAttribute("aria-valuetext"), ko ? "60% 남음" : "60% left");
       equal(await freshCard.getByRole("meter", { name: ko ? "세션" : "Session" }).getAttribute("aria-valuetext"), ko ? "62% 남음" : "62% left");
-      // strip also mentions hub down ONCE, not once per account
       const downLabel = (await strip.getAttribute("aria-label")) ?? "";
       equal(downLabel.split(hubDownText).length - 1, 1);
+      ok(downLabel.includes(hubAccount), downLabel);
+      ok(downLabel.includes(staleAge), downLabel);
+
+      // refused hub management key has its own single line, distinct from hub_down
+      pc.put(
+        { kind: "limit", id: "claude|rest@example.com|", agent: "claude", account: "", plan: "max", place: 0, read: now - 25 * min - 35_000, windows: [{ span: "session", of: null, used: .4, resets: now + 2 * hour }], extra: null, problem: "hub_refused" },
+        { kind: "limit", id: "codex|fresh@example.com|", agent: "codex", account: "fresh@example.com", plan: "pro", place: 1, read: now - 25 * min - 35_000, windows: [{ span: "session", of: null, used: .38, resets: now + 3 * hour }], extra: null, problem: "hub_refused" },
+      );
+      const hubRefusedText = ko ? "허브 키가 거부되었어요" : "The hub refused the key.";
+      await see(usage.getByText(hubRefusedText));
+      equal(await usage.getByText(hubRefusedText).count(), 1);
+      equal(await usage.getByText(hubDownText).count(), 0);
+      const refusedLabel = (await strip.getAttribute("aria-label")) ?? "";
+      equal(refusedLabel.split(hubRefusedText).length - 1, 1);
     };
 
     await check(false);
-    // restore for Korean check
-    pc.put(
-      { kind: "limit", id: "claude|rest@example.com|", agent: "claude", account: "rest@example.com", plan: "max", place: 0, read: now - 3 * min, windows: [{ span: "session", of: null, used: 1, resets: now + 2 * hour + 10 * min }, { span: "week", of: null, used: .72, resets: now + 48 * hour }], extra: null, problem: "resting", until: now + 2 * hour + 10 * min },
-      { kind: "limit", id: "codex|fresh@example.com|", agent: "codex", account: "fresh@example.com", plan: "pro", place: 1, read: now - 12 * min - 35_000, windows: [{ span: "session", of: null, used: .38, resets: now + 3 * hour }], extra: null, problem: "slow_down", until: now + 10 * min },
-    );
+    putStates();
     await check(true);
   } },
 
