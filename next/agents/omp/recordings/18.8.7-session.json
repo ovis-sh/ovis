@@ -49,5 +49,6 @@
    "id": "handoff-fixture/handoff",
    "name": "handoff"
   }
- }
+ },
+ "over": true
 }
