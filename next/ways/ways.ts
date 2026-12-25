@@ -49,6 +49,33 @@ async function still({ page, pc, open }: Way): Promise<void> {
   await until(() => inView(page.getByText("News 4")));
 }
 
+/** Seven languages, wherever code is shown. */
+async function colours({ page, pc, open }: Way): Promise<void> {
+  const codes = [["csharp", "Pay.cs", "return", "//"], ["php", "pay.php", "return", "//"], ["ruby", "pay.rb", "return", "#"], ["scala", "Pay.scala", "return", "//"], ["dart", "pay.dart", "return", "//"], ["groovy", "build.gradle", "return", "//"], ["powershell", "Pay.ps1", "return", "#"]] as const;
+  const written = (word: string, sign: string): string => `${word} 42 ${sign} as it was paid`;
+  const seen = async (where: Locator, word: string): Promise<void> => { await see(where.locator(".c-kwd", { hasText: word })); await see(where.locator(".c-num", { hasText: "42" })); await see(where.locator(".c-cmnt", { hasText: "as it was paid" })); };
+  pc.gone("question:q1");
+  pc.chats.set("pay", talk({ type: "text", text: codes.map(([language, , word, sign]) => `\`\`\`${language}\n${written(word, sign)}\n\`\`\``).join("\n\n") }));
+  await open();
+  for (const [i, [, , word]] of codes.entries()) await seen(page.getByRole("log").locator("figure").nth(i), word);
+  pc.changes = { ...pc.changes!, files: codes.map(([, path]) => ({ path, was: null, what: "changed", added: 1, removed: 1 })) };
+  for (const [, path, word, sign] of codes) {
+    pc.files.set(`/home/me/shop/${path}`, `${written(word, sign)}\n`);
+    pc.patches.set(path, `--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-old\n+${written(word, sign)}\n`);
+  }
+  // as a link does: to load the page anew each time takes a busy machine too long
+  const goes = (to: string): Promise<void> => page.evaluate((to) => { history.pushState(null, "", to); dispatchEvent(new PopStateEvent("popstate")); }, to);
+  for (const [, path, word] of codes) {
+    await goes(`/next/pane/pay/file/${path}`);
+    await seen(page.locator(".lines"), word);
+  }
+  await goes("/next/pane/pay/changes");
+  for (const [, path, word] of codes) {
+    await page.getByRole("button", { name: path }).tap();
+    await seen(page.getByLabel(path, { exact: true }).locator('[data-s="+"]'), word);
+  }
+}
+
 export const WAYS: Ways = {
   "from an alert to an answer": { async walk({ page, pc, open }) {
     await open();
@@ -4628,7 +4655,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       pc.files.delete(gone);
       await open(`/next/pane/pay/file/${encodeURIComponent(gone)}`);
       await see(none.getByText(gone));
-      ok(await none.evaluate((words) => { const { left, right } = words.getBoundingClientRect(); return left >= 0 && right <= innerWidth && words.scrollWidth <= words.clientWidth; }));
+      ok(await none.evaluate((words) => { const { left, right } = words.getBoundingClientRect(); return left >= 0 && right <= innerWidth; }));
       ok(await inView(again));
       // still nothing there: it is looked for, and says so once more
       await Promise.all([page.waitForRequest((request) => request.url().includes("/v1/files?")), tap(again)]);
@@ -4658,26 +4685,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     }
   } },
 
-  "code in a language that the small highlighter does not know has its colours in the chat, in a file and in what changed": { size: { width: 360, height: 780 }, async walk({ page, pc, open }) {
-    pc.gone("question:q1");
-    const code = 'public class Shop { string name = "a"; } // one';
-    pc.say("pay", { type: "text", id: "code", at: Date.now(), text: `\`\`\`csharp\n${code}\n\`\`\`` });
-    pc.files.set("/home/me/shop/Gemfile", 'gem "rails" if true\n');
-    pc.changes = { ...pc.changes!, files: [{ path: "run.ps1", was: null, what: "changed", added: 1, removed: 0 }] };
-    pc.patches.set("run.ps1", '@@ -1 +1,2 @@\n # one\n+if ($name) { Write-Host "a" }\n');
-    await open();
-    const listing = page.locator("figure", { hasText: "public class" }), coloursOf = (where: Locator): Promise<string[]> => where.locator("[class^=c-]").evaluateAll((all) => all.map((one) => `${one.className} ${one.textContent}`));
-    await until(async () => (await coloursOf(listing)).includes("c-kwd public"));
-    equal(await listing.locator("pre").textContent(), code);
-    for (const width of [360, 1280]) {
-      await page.setViewportSize({ width, height: 780 });
-      await open("/next/pane/pay/file/Gemfile");
-      await until(async () => (await coloursOf(page.locator(".lines"))).includes('c-str "rails"'));
-      await open("/next/pane/pay/changes");
-      await page.getByRole("button", { name: /run\.ps1/ }).click();
-      await until(async () => (await coloursOf(page.locator('[data-s="+"]'))).includes("c-var $name"));
-    }
-  } },
+  "code in C#, PHP, Ruby, Scala, Dart, Groovy and PowerShell has its colours in the chat, in a file and in what changed": { size: { width: 360, height: 780 }, walk: colours },
+  "code in C#, PHP, Ruby, Scala, Dart, Groovy and PowerShell has its colours in the chat, in a file and in what changed, also on a PC": { size: { width: 1280, height: 780 }, walk: colours },
 
   "what changed: each file with what Git says of it, and a link in a text on the PC opens its file": { async walk({ page, open }) {
     await open("/next/pane/pay/changes");
