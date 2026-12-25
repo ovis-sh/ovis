@@ -62,6 +62,7 @@ function readSaved(path: string): { entries: Map<string, SavedData>; raw: string
 
 /** Merges two persisted entries for the same account, keeping the newer reading and never overwriting numbers with an empty one. */
 function mergeSaved(disk: SavedData, mine: SavedData): SavedData {
+  if (!mine.whose.some((one) => disk.whose.includes(one))) return mine;
   const diskHas = hasNumbers(disk) || disk.read !== null, mineHas = hasNumbers(mine) || mine.read !== null;
   const nums = mineHas && (!diskHas || (mine.read ?? 0) >= (disk.read ?? 0)) ? mine : diskHas ? disk : mine;
   const mineNewer = (mine.read ?? -1) > (disk.read ?? -1)
@@ -164,7 +165,7 @@ interface Known {
 
 /** The newest reading of an account that actually holds numbers, whether from its maker or a passive source. */
 const keptOf = ({ last, limit }: Pick<Known, "last" | "limit">): Limit | null =>
-  hasNumbers(limit) && (limit!.read ?? 0) >= (last?.read ?? 0) ? limit : last ?? limit;
+  hasNumbers(limit) && (!hasNumbers(last) || (limit!.read ?? 0) >= (last!.read ?? 0)) ? limit : last ?? limit;
 
 /** Merges passive windows over older ones from `old`, keeping windows the passive source omits (including expired ones). */
 function mergeShown(limit: Limit, shown: { windows: Limit["windows"]; read: number }, old: Limit): Limit {
@@ -174,14 +175,14 @@ function mergeShown(limit: Limit, shown: { windows: Limit["windows"]; read: numb
 
 /** What the program showed last goes before an older reading, or none, while its maker does not answer. */
 async function standIn(sources: readonly Source[], limit: Limit, problem: NonNullable<Limit["problem"]>, before?: Limit | null): Promise<Limit> {
-  const shown = (await Promise.all(sources.flatMap(({ account }) => account.shown ? [account.shown()] : []))).find((told) => told && told.read >= (limit.read ?? 0));
+  const base = keptOf({ last: limit, limit: before ?? null }) ?? limit;
+  const shown = (await Promise.all(sources.flatMap(({ account }) => account.shown ? [account.shown()] : []))).find((told) => told && told.read >= (base.read ?? 0));
   if (!shown) {
-    if (!hasNumbers(limit) && hasNumbers(before)) return { ...before!, problem, ...limit.until ? { until: limit.until } : { until: undefined }, ...limit.renew ? { renew: limit.renew } : {} };
-    return { ...limit, problem };
+    return { ...base, problem, ...limit.until ? { until: limit.until } : { until: undefined }, ...limit.renew ? { renew: limit.renew } : { renew: undefined } };
   }
   // what the line does not say is as old as it was, also where an earlier line said it
   const keep = KEEP_PROBLEM.has(problem);
-  return { ...mergeShown(limit, shown, before ?? limit), problem: keep ? problem : null, ...keep ? {} : { until: undefined } };
+  return { ...mergeShown(base, shown, base), ...limit.renew ? { renew: limit.renew } : { renew: undefined }, problem: keep ? problem : null, ...keep && limit.until ? { until: limit.until } : { until: undefined } };
 }
 
 /**
@@ -231,7 +232,7 @@ export class Limits {
     const keep = (entry: SavedData): boolean => entry.soonest > now || (entry.read !== null && now - entry.read < 30 * DAY_MS);
     const out: Record<string, SavedData> = {};
     for (const [key, entry] of disk.entries) if (keep(entry) && !dropped?.has(key)) out[key] = entry;
-    for (const [key, entry] of this.#saved) if (keep(entry) && !dropped?.has(key)) out[key] = out[key] ? mergeSaved(out[key], entry) : entry;
+    for (const [key, entry] of this.#saved) if (keep(entry) && !dropped?.has(key)) out[key] = out[key] ? mergeSaved(entry, out[key]) : entry;
     for (const [id, known] of this.#known) {
       if (known.placeholder) continue;
       const kept = keptOf(known), { whose, names, next, soonest } = known;
@@ -337,9 +338,9 @@ export class Limits {
         this.#known.set(id, { ...known, limit: base && { ...base, problem: hubFault, until: undefined }, problem: hubFault, until: undefined, was, next: known.soonest });
       }
     }
-    // accounts removed from a live hub are dropped from disk too so they do not reappear on a later blip
+    // accounts removed from a live hub are dropped from disk, except when the list is empty or hidden matching was unknown
     const dropped = new Set<string>();
-    if (hub && this.#hubNow) {
+    if (hub && hub.length > 0 && this.#hubNow) {
       const hubDigest = digestOf(this.#hubNow), present = new Set([...accounts.keys()].map(digestOf));
       for (const [key, entry] of this.#saved) if (entry.hub === hubDigest && !present.has(key) && entry.soonest <= Date.now()) { this.#saved.delete(key); dropped.add(key); }
     }
@@ -371,11 +372,11 @@ export class Limits {
       else this.#known.delete(id);
       // once the hub answers again, restore the account's earlier state instead of keeping a transient hub outage
       if (before && hub && isHubOutage(before.problem)) {
-        const prev = before.was;
+        const prev = before.was, base = keptOf(before);
         before.problem = prev?.problem ?? null;
         before.until = prev?.until;
         before.was = undefined;
-        if (before.last) before.limit = { ...before.last, problem: before.problem, ...before.until ? { until: before.until } : { until: undefined } };
+        if (base) before.limit = { ...base, problem: before.problem, ...before.until ? { until: before.until } : { until: undefined } };
         if (before.soonest <= Date.now()) before.next = 0;
       }
       // what is known of a hidden one stays here unseen, with how long its maker is to be left alone
@@ -386,7 +387,10 @@ export class Limits {
         // it can be signed in to again only where it still is
         if (last?.renew && !sources.some(({ account }) => account.renew === last.renew)) Object.assign(before, { last: { ...last, renew: undefined }, limit: limit && { ...limit, renew: undefined } });
         if (resting && (!before.problem || before.problem === "resting")) Object.assign(before, { problem: "resting", until: resting.until });
-        else if (!resting && before.problem === "resting") Object.assign(before, { problem: null, until: undefined, limit: before.last });
+        else if (!resting && before.problem === "resting") {
+          const base = keptOf(before);
+          Object.assign(before, { problem: null, until: undefined, limit: base && { ...base, problem: null, until: undefined } });
+        }
         if (before.last && before.problem) before.limit = await standIn(sources, { ...before.last, ...before.until ? { until: before.until } : { until: undefined } }, before.problem, before.limit);
         return;
       }
@@ -395,7 +399,7 @@ export class Limits {
         const passive = (await Promise.all(sources.flatMap(({ account }) => account.shown ? [account.shown()] : []))).find((told) => told && Date.now() - told.read < FRESH_MS && told.read > before.last!.read!);
         if (passive) { Object.assign(before, { limit: { ...mergeShown(before.last, passive, before.limit ?? before.last), problem: null, until: undefined }, problem: null, until: undefined, next: passive.read + FRESH_MS }); return; }
       }
-      const prev = !before?.problem && hasNumbers(before?.limit) && (before!.limit!.read ?? 0) > (before?.last?.read ?? 0) ? before!.limit : hasNumbers(before?.last) ? before!.last : hasNumbers(before?.limit) ? before!.limit : before?.last;
+      const prev = before ? keptOf(before) : undefined;
       const limit: Limit = { kind: "limit", id, agent, account: account.name, plan: null, read: null, windows: [], extra: null, ...prev, problem: null, until: undefined, renew: undefined };
       limit.plan ??= sources.find((source) => source.plan)?.plan ?? null;
       let problem: Limit["problem"] = null, wait = 0, quiet = 0, hasNone = false, renew: string | undefined;

@@ -136,11 +136,11 @@ there("shows what the status line said last while the maker does not answer, and
   // the file's own time is the real one, which is behind the later one of this test
   utimesSync(join(home, ".herdr/statusline-last.json"), Date.now() / 1000, Date.now() / 1000);
   expect(await read(limits)).toEqual(["claude|one@example.com|, session 0.9, week 0.6, week Fable 0.05"]);
-  // the week is not newer than it was, and without the line all is as the maker told it
+  // the week is not newer than it was; without the line, down shows again without stepping back to older numbers
   expect(limits.now()[0]!.windows.map(({ span, read }) => [span, (read ?? Infinity) < limits.now()[0]!.read!])).toEqual([["session", false], ["week", true], ["week", true]]);
   rmSync(join(home, ".herdr"), { recursive: true });
   later = 12 * 60_000;
-  expect(await read(limits)).toEqual([`${all}, down`]);
+  expect(await read(limits)).toEqual(["claude|one@example.com|, session 0.9, week 0.6, week Fable 0.05, down"]);
   answers = () => Response.json(USAGE);
   later = 18 * 60_000;
   expect(await read(limits)).toEqual([all]);
@@ -622,4 +622,156 @@ there("keeps hidden Copilot accounts hidden over a restart, merges two servers o
   answers = () => Response.json(USAGE);
   expect(await read(capped)).toEqual(["claude|one@example.com|, session 0.25, week 0.6, week Fable 0.05"]);
   expect(asked).toHaveLength(1);
+});
+
+there("never mixes two owners across restarts when the key or account at an address changes", async () => {
+  const savedPath = join(state, "next-limits.json");
+  const clear = (): void => {
+    for (const name of [".claude", ".claude.json", ".codex", ".codex-b", ".herdr", "ovis/cliproxy.json", "ovis/cliproxy-hidden.json"]) rmSync(join(home, name), { recursive: true, force: true });
+    rmSync(savedPath, { force: true });
+    asked = [];
+    later = 0;
+  };
+  clear();
+
+  // A (forward): owner 1 reads numbers -> owner 2 replaces at same address and gets 429 -> restart must not show owner 1's numbers
+  maker.mockImplementation((async (url: string, { headers }: { headers: Record<string, string> }) => { asked.push(`${headers["authorization"]!.slice("Bearer ".length)} ${url}`); return answers(url); }) as typeof fetch);
+  await claude(".claude", "one", "one@example.com", "key-one", Date.now() + 48 * HOUR);
+  answers = () => Response.json(USAGE);
+  expect(await read(new Limits(state, () => new Set()))).toEqual(["claude|one@example.com|, session 0.25, week 0.6, week Fable 0.05"]);
+  await claude(".claude", "two", "one@example.com", "key-two", Date.now() + 48 * HOUR);
+  answers = () => new Response("", { status: 429, headers: { "retry-after": "900" } });
+  expect(await read(new Limits(state, () => new Set()))).toEqual(["claude|one@example.com|, slow_down"]);
+  asked = [];
+  later = 2 * 60_000;
+  expect(await read(new Limits(state, () => new Set()))).toEqual(["claude|one@example.com|, slow_down"]);
+  expect(asked).toEqual([]);
+  // switching back to owner 1 after restart must not inherit owner 2's 429 wait
+  await claude(".claude", "one", "one@example.com", "key-one", Date.now() + 48 * HOUR);
+  answers = () => new Response("", { status: 500 });
+  expect(await read(new Limits(state, () => new Set()))).toEqual(["claude|one@example.com|, down"]);
+  expect(asked).toHaveLength(1);
+
+  // A (reverse): owner 1 gets 429 -> owner 2 gets 200 -> switch back to owner 1 + restart must not show owner 2's numbers
+  clear();
+  await claude(".claude", "one", "one@example.com", "key-one", Date.now() + 48 * HOUR);
+  answers = () => new Response("", { status: 429, headers: { "retry-after": "900" } });
+  expect(await read(new Limits(state, () => new Set()))).toEqual(["claude|one@example.com|, slow_down"]);
+  await claude(".claude", "two", "one@example.com", "key-two", Date.now() + 48 * HOUR);
+  answers = () => Response.json(USAGE);
+  expect(await read(new Limits(state, () => new Set()))).toEqual(["claude|one@example.com|, session 0.25, week 0.6, week Fable 0.05"]);
+  await claude(".claude", "one", "one@example.com", "key-one", Date.now() + 48 * HOUR);
+  answers = () => new Response("", { status: 500 });
+  later = 2 * 60_000;
+  expect(await read(new Limits(state, () => new Set()))).toEqual(["claude|one@example.com|, down"]);
+
+  // A (nameless slot): anonymous Codex key swapped -> 429 -> restart must not show the previous owner's numbers
+  clear();
+  const sign = (key: string): Promise<number> => write(".codex/auth.json", { tokens: { access_token: token({ key, "https://api.openai.com/auth": { chatgpt_account_id: "team" } }) } });
+  const nameless = `codex|${join(home, ".codex").toLowerCase()}|team`;
+  await sign("mine");
+  answers = () => Response.json(OTHER);
+  expect(await read(new Limits(state, () => new Set()))).toEqual([`${nameless}, session 0.4, week 0.1`]);
+  await sign("yours");
+  answers = () => new Response("", { status: 429, headers: { "retry-after": "900" } });
+  expect(await read(new Limits(state, () => new Set()))).toEqual([`${nameless}, slow_down`]);
+  later = 2 * 60_000;
+  expect(await read(new Limits(state, () => new Set()))).toEqual([`${nameless}, slow_down`]);
+});
+
+there("keeps saved hub numbers when hidden matching is unknown or the hub lists no accounts", async () => {
+  for (const name of [".claude", ".claude.json", ".codex", ".codex-b", ".herdr", "ovis/cliproxy.json", "ovis/cliproxy-hidden.json"]) rmSync(join(home, name), { recursive: true, force: true });
+  await write("ovis/cliproxy.json", { url: "http://hub", management_key: "hub-key" });
+  await write("ovis/cliproxy-hidden.json", { hub: null, accounts: {}, keys: [], blind: false });
+  const hubFiles = [{ provider: "codex", auth_index: "1", name: "keep.json", email: "keep@example.com" }];
+  maker.mockImplementation((async (url: string, { body }: { body?: string }) => Response.json(body ? { status_code: 200, body: JSON.stringify(OTHER) } : { files: hubFiles })) as typeof fetch);
+  expect(await read(new Limits(state, () => new Set()))).toEqual(["codex|keep@example.com|, session 0.4, week 0.1"]);
+  // advance past SOON_MS so entry.soonest <= Date.now()
+  later = 2 * 60_000;
+  // unknown(): hidden key cannot be matched -> returns [] without deleting saved hub entries
+  expect(await read(new Limits(state, () => new Set(["claude:cliproxy:gone.json"])))).toEqual([]);
+  maker.mockImplementation((async () => { throw new Error("ECONNREFUSED"); }) as unknown as typeof fetch);
+  expect((await new Limits(state, () => new Set()).whole()).map(({ agent, windows, problem }) => [agent, windows.map(({ span, used }) => `${span} ${used}`), problem])).toEqual([["codex", ["session 0.4", "week 0.1"], "hub_down"]]);
+  // empty list from hub ({ files: [] }) -> also does not delete saved hub entries
+  later = 4 * 60_000;
+  maker.mockImplementation((async () => Response.json({ files: [] })) as unknown as typeof fetch);
+  expect(await read(new Limits(state, () => new Set()))).toEqual([]);
+  maker.mockImplementation((async () => { throw new Error("ECONNREFUSED"); }) as unknown as typeof fetch);
+  expect((await new Limits(state, () => new Set()).whole()).map(({ agent, windows, problem }) => [agent, windows.map(({ span, used }) => `${span} ${used}`), problem])).toEqual([["codex", ["session 0.4", "week 0.1"], "hub_down"]]);
+});
+
+there("keeps hub note stand-in numbers when a hub outage or resting state ends without fresh notes", async () => {
+  for (const name of [".claude", ".claude.json", ".codex", ".codex-b", ".herdr", "ovis/cliproxy.json", "ovis/cliproxy-hidden.json"]) rmSync(join(home, name), { recursive: true, force: true });
+  await write("ovis/cliproxy.json", { url: "http://hub", management_key: "hub-key" });
+  await write("ovis/cliproxy-hidden.json", { hub: null, accounts: {}, keys: [], blind: false });
+  const observed = new Date(Date.now() - 60_000).toISOString(), retryAt = new Date(Date.now() + 2 * HOUR).toISOString(), futureSec = String(Math.floor((Date.now() + 3 * HOUR) / 1000));
+  let noteFiles: Record<string, unknown>[] = [
+    { provider: "codex", auth_index: "1", name: "note.json", email: "note@example.com", quota: { observed_at: observed, signals: { "X-Codex-Primary-Used-Percent": "42", "X-Codex-Primary-Window-Minutes": "300", "X-Codex-Primary-Reset-At": futureSec, "X-Codex-Secondary-Used-Percent": "18", "X-Codex-Secondary-Window-Minutes": "10080" } } },
+    { provider: "claude", auth_index: "2", name: "rest.json", email: "rest@example.com", unavailable: true, cooldowns: [{ scope: "credential", reason: "quota", retry_at: retryAt }], quota: { observed_at: observed, signals: { "Anthropic-Ratelimit-Unified-5h-Utilization": "1.0", "Anthropic-Ratelimit-Unified-5h-Reset": futureSec, "Anthropic-Ratelimit-Unified-7d-Utilization": "0.53" } } },
+  ];
+  maker.mockImplementation((async (url: string, { body }: { body?: string }) => {
+    if (!body) return Response.json({ files: noteFiles });
+    const { auth_index } = JSON.parse(body) as { auth_index: string };
+    return Response.json(auth_index === "1" ? { status_code: 429, body: "", header: { "Retry-After": ["900"] } } : { status_code: 503, body: "" });
+  }) as typeof fetch);
+  const noted = new Limits(state, () => new Set());
+  expect(await read(noted)).toEqual([
+    "claude|rest@example.com|, session 1, week 0.53, resting",
+    "codex|note@example.com|, session 0.42, week 0.18",
+  ]);
+  // hub goes down, then comes back without its in-memory quota notes, and resting ends on rest@example.com
+  maker.mockImplementation((async () => { throw new Error("ECONNREFUSED"); }) as unknown as typeof fetch);
+  later = 2 * 60_000;
+  expect(await read(noted)).toEqual([
+    "claude|rest@example.com|, session 1, week 0.53, hub_down",
+    "codex|note@example.com|, session 0.42, week 0.18, hub_down",
+  ]);
+  noteFiles = [
+    { provider: "codex", auth_index: "1", name: "note.json", email: "note@example.com", quota: null },
+    { provider: "claude", auth_index: "2", name: "rest.json", email: "rest@example.com", unavailable: false, cooldowns: [], quota: null },
+  ];
+  maker.mockImplementation((async (url: string, { body }: { body?: string }) => Response.json(body ? { status_code: 503, body: "" } : { files: noteFiles })) as typeof fetch);
+  later = 4 * 60_000;
+  expect(await read(noted)).toEqual([
+    "claude|rest@example.com|, session 1, week 0.53, down",
+    "codex|note@example.com|, session 0.42, week 0.18, slow_down",
+  ]);
+});
+
+there("keeps hub note stand-in numbers when resting ends within the fresh window", async () => {
+  for (const name of [".claude", ".claude.json", ".codex", ".codex-b", ".herdr", "ovis/cliproxy.json", "ovis/cliproxy-hidden.json"]) rmSync(join(home, name), { recursive: true, force: true });
+  await write("ovis/cliproxy.json", { url: "http://hub", management_key: "hub-key" });
+  await write("ovis/cliproxy-hidden.json", { hub: null, accounts: {}, keys: [], blind: false });
+  const observed2 = new Date(Date.now() - 60_000).toISOString(), retryAt2 = new Date(Date.now() + 2 * HOUR).toISOString(), futureSec2 = String(Math.floor((Date.now() + 3 * HOUR) / 1000));
+  let restFiles: Record<string, unknown>[] = [
+    { provider: "claude", auth_index: "2", name: "rest.json", email: "rest@example.com", unavailable: true, cooldowns: [{ scope: "credential", reason: "quota", retry_at: retryAt2 }], quota: { observed_at: observed2, signals: { "Anthropic-Ratelimit-Unified-5h-Utilization": "1.0", "Anthropic-Ratelimit-Unified-5h-Reset": futureSec2, "Anthropic-Ratelimit-Unified-7d-Utilization": "0.53" } } },
+  ];
+  maker.mockImplementation((async (url: string, { body }: { body?: string }) => Response.json(body ? { status_code: 503, body: "" } : { files: restFiles })) as typeof fetch);
+  const restingOnly = new Limits(state, () => new Set());
+  expect(await read(restingOnly)).toEqual(["claude|rest@example.com|, session 1, week 0.53, resting"]);
+  restFiles = [{ provider: "claude", auth_index: "2", name: "rest.json", email: "rest@example.com", unavailable: false, cooldowns: [], quota: null }];
+  later = 2 * 60_000;
+  expect(await read(restingOnly)).toEqual(["claude|rest@example.com|, session 1, week 0.53"]);
+  expect(restingOnly.now()[0]).toMatchObject({ problem: null, until: undefined });
+});
+
+there("keeps newer stand-in numbers during a quiet wait instead of stepping back to older maker numbers", async () => {
+  for (const name of [".claude", ".claude.json", ".codex", ".codex-b", ".herdr", "ovis/cliproxy.json", "ovis/cliproxy-hidden.json"]) rmSync(join(home, name), { recursive: true, force: true });
+  await claude(".claude", "one", "one@example.com", "key-one", Date.now() + 48 * HOUR);
+  maker.mockImplementation((async (url: string) => { asked.push(url); return answers(url); }) as typeof fetch);
+  answers = () => Response.json(USAGE);
+  const keptNewer = new Limits(state, () => new Set());
+  expect(await read(keptNewer)).toEqual(["claude|one@example.com|, session 0.25, week 0.6, week Fable 0.05"]);
+  answers = () => new Response("", { status: 429, headers: { "retry-after": "900" } });
+  later = 6 * 60_000;
+  expect(await read(keptNewer)).toEqual(["claude|one@example.com|, session 0.25, week 0.6, week Fable 0.05, slow_down"]);
+  later = 8 * 60_000;
+  await write(".herdr/statusline-last.json", { rate_limits: { five_hour: { used_percentage: 90, resets_at: (Date.now() + HOUR) / 1000 } }, _herdr: { account: { id: "one" } } });
+  utimesSync(join(home, ".herdr/statusline-last.json"), Date.now() / 1000, Date.now() / 1000);
+  expect(await read(keptNewer)).toEqual(["claude|one@example.com|, session 0.9, week 0.6, week Fable 0.05"]);
+  asked = [];
+  rmSync(join(home, ".herdr"), { recursive: true });
+  later = 10 * 60_000;
+  expect(await read(keptNewer)).toEqual(["claude|one@example.com|, session 0.9, week 0.6, week Fable 0.05, slow_down"]);
+  expect(asked).toEqual([]);
 });
