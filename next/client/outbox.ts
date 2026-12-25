@@ -1,5 +1,5 @@
 import { Failure, Receipt, type Question } from "../protocol/v1.ts";
-import { keep, keptUnder, onKept, STORE_MS } from "./kept.ts";
+import { inTime, keep, keptUnder, onKept, STORE_MS, write } from "./kept.ts";
 import { soon } from "./soon.ts";
 import { fetch } from "./way.ts";
 
@@ -24,6 +24,8 @@ export interface Sent {
   unsure?: boolean;
   /** How many percent of its files the PC has, while they are on their way. */
   far?: number | undefined;
+  /** This page hands it over now: its words may be with the PC. Without it, it waits for one before it. */
+  turn?: true | undefined;
   /** Its files are there and its words went after them, maybe from another tab: from then on nobody can take it back. */
   went?: true;
   why?: Extract<Receipt, { result: "refused" }>["why"];
@@ -71,6 +73,8 @@ export class Outbox {
   #writing = new Set<string>();
   /** Those that could not be written down, or not yet: only this page has them. */
   #loose = new Set<string>();
+  /** What was read before that was forgotten may still have it. */
+  #forgotten = new Set<string>();
 
   static async open(): Promise<Outbox> {
     const outbox = new Outbox();
@@ -92,7 +96,14 @@ export class Outbox {
     this.#tell();
     // on its way only once it is written down, or a page that dies now would forget it
     this.#writing.add(sent.request);
-    return (isKept(sent) ? keep(`sent:${sent.request}`, sent) : Promise.resolve(true)).then((kept) => { this.#writing.delete(sent.request); if (!kept) this.#loose.add(sent.request); this.#work(); if (!kept) return this.#settled(sent.request); });
+    const written = isKept(sent) ? write(`sent:${sent.request}`, sent) : Promise.resolve(true);
+    return inTime(written).then((kept) => {
+      this.#writing.delete(sent.request);
+      // once it is written down after all another tab may take it back
+      if (!kept) { this.#loose.add(sent.request); void written.then((kept) => { if (kept) this.#loose.delete(sent.request); }); }
+      this.#work();
+      if (!kept) return this.#settled(sent.request);
+    });
   }
 
   #settled(request: string): Promise<void> {
@@ -104,6 +115,7 @@ export class Outbox {
   }
 
   forget(request: string): void {
+    this.#forgotten.add(request);
     this.#items = this.#items.filter((sent) => sent.request !== request);
     void keep(`sent:${request}`, undefined);
     this.#tell();
@@ -111,13 +123,13 @@ export class Outbox {
   /** Takes one back for good, and says whether it is this tab's to go on with: not where another was first, or where it stays kept and is handed over later all the same. */
   async take(request: string): Promise<boolean> {
     let there = false;
-    const done = await keep(`sent:${request}`, undefined, (now) => there = now !== undefined && isOpen(now as Sent));
+    const done = await write(`sent:${request}`, undefined, (now) => there = now !== undefined && isOpen(now as Sent));
     this.#items = this.#items.filter((sent) => sent.request !== request);
     this.#tell();
     // what another tab knows to have arrived is shown so
     if (done && !there) void this.#read();
-    // asked last: it may have turned out only now that there is no room to write it down. What is forgotten later is so before anybody reads it again
-    return done === undefined || (done && there) || this.#loose.delete(request);
+    // asked last: it may have turned out only now that there is no room to write it down
+    return done && there || this.#loose.delete(request);
   }
 
   /** The record has it, as this `entry`; without one it goes on without the message. */
@@ -128,12 +140,13 @@ export class Outbox {
 
   async #read(): Promise<void> {
     const now = Date.now(), all = await keptUnder<Sent>("sent:");
+    for (const request of this.#forgotten) all.delete(request);
     for (const [request, { settled }] of all) if (settled && now - settled > REMEMBERED_MS) { all.delete(request); void keep(`sent:${request}`, undefined); }
     // what this tab knows to be settled stays so, whatever it read meanwhile
-    const settled = new Map(this.#items.filter((sent) => !isOpen(sent)).map((sent) => [sent.request, sent]));
+    const here = new Map(this.#items.map((sent) => [sent.request, sent]));
     const unwritten = this.#items.filter((sent) => (this.#writing.has(sent.request) || this.#loose.has(sent.request) || !isKept(sent)) && !all.has(sent.request));
     // unless another has seen it in the record since, or that it is not there
-    const known = (sent: Sent, own = settled.get(sent.request)): Sent => own && (own.entry !== undefined || (sent.entry === undefined && !(sent.settled! > own.settled!))) ? own : sent;
+    const known = (sent: Sent, own = here.get(sent.request)): Sent => own && isOpen(own) ? { ...sent, turn: own.turn } : own && (own.entry !== undefined || (sent.entry === undefined && !(sent.settled! > own.settled!))) ? own : sent;
     this.#items = [...[...all.values()].map((sent) => known(sent)), ...unwritten].sort((a, b) => a.made - b.made);
     this.#tell();
     this.#work();
@@ -161,6 +174,7 @@ export class Outbox {
   async #handOver(sent: Sent): Promise<void> {
     const { request, what } = sent;
     const gone = this.#settled(request).then(() => null);
+    this.#change(request, { turn: true });
     // another tab may settle or forget it meanwhile
     const now = (): Sent | undefined => this.#items.find((item) => item.request === request && isOpen(item)), open = (): boolean => now() !== undefined;
     const far = (part: number): void => { if (now()?.went === undefined && open()) this.#change(request, { state: "sending", far: Math.floor(part * 100) }); };

@@ -151,6 +151,8 @@ it("says at the last of the messages that wait for the agent how many they are, 
   // each of these can be taken back by itself, and all but the first wait for the one before
   expect(told(0, [...all, ...going])).toEqual([{ 2: { n: 2, since: 100 } }]);
   expect(rowsOf([one], [...all, ...going], { thinking: false, resting: false }).flatMap((row) => row.kind === "sent" && row.behind ? [row.id] : [])).toEqual(["6"]);
+  // an older one that the store told of late
+  expect(rowsOf([one], [going[0]!, { ...going[1]!, turn: true }], { thinking: false, resting: false }).flatMap((row) => row.kind === "sent" && row.behind ? [row.id] : [])).toEqual(["5"]);
 });
 
 it("keeps a message in sight until the record has it, and never brings one back from before what is here", () => {

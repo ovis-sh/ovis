@@ -1373,12 +1373,7 @@ export const WAYS: Ways = {
     pc.gone("question:q1");
     await open();
     await see(page.getByText("원인은 재시도였습니다."));
-    // one transaction that goes on and on: all that come after it wait, as after the copy of a file whose app sleeps
-    const holds = (on: Page): Promise<unknown> => on.evaluate(`new Promise((begun) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => {
-      const all = target.result.transaction("kept", "readwrite").objectStore("kept"), more = () => { begun(); if (!globalThis.ends) all.get("none").onsuccess = more; };
-      more();
-    }; })`);
-    await holds(page);
+    await blocks(page);
     await page.locator("input[type=file]").setInputFiles({ name: "report.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(16) });
     await write(page, "Look at this");
     await write(page, "And tell me");
@@ -1394,13 +1389,93 @@ export const WAYS: Ways = {
     await see(other.getByText("It says nothing."));
     await other.close();
     // and once it goes on all is there, and nothing goes twice
-    await page.evaluate("ends = true");
+    await letsGo(page);
     await write(page, "And then rest");
     await until(() => pc.typed.length === 3);
     await page.reload();
     await see(page.locator(".mine", { hasText: "And then rest" }));
     await Bun.sleep(500);
     equal(pc.typed.length, 3);
+  } },
+
+  "a message that waits is taken back in another window for good, however late the store had it": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    await see(box(page));
+    const other = await page.context().newPage(), mine = (on: Page): Locator => on.locator(".mine", { hasText: "take me back" });
+    await other.goto(page.url());
+    await see(box(other));
+    pc.off = true;
+    pc.cut();
+    await blocks(other);
+    await write(page, "take me back");
+    await see(mine(page).getByText("No connection. Goes out as soon as there is one."));
+    await letsGo(other);
+    await mine(other).getByRole("button", { name: "Cancel" }).tap();
+    await gone(mine(page));
+    pc.off = false;
+    await write(page, "but not this");
+    await until(() => pc.typed.length > 0);
+    await Bun.sleep(300);
+    deepEqual(pc.typed, ["pay gets but not this"]);
+  } },
+
+  "a message that the store tells of only after the start stands before one that went meanwhile, which nobody takes back": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    const other = await page.context().newPage(), mine = (words: string): Locator => page.locator(".mine", { hasText: words }), cancel = (words: string): Locator => mine(words).getByRole("button", { name: "Cancel" });
+    pc.off = true;
+    pc.cut();
+    await write(page, "before");
+    await see(cancel("before"));
+    pc.off = false;
+    await blocks(other);
+    pc.delayMs = 6_000;
+    await page.reload();
+    await write(page, "meanwhile");
+    await see(mine("meanwhile").getByText("Sending…"));
+    // it can be taken back until it goes
+    await gone(cancel("meanwhile"));
+    await letsGo(other);
+    await see(mine("before").getByText("Waits for the one before it"));
+    await see(cancel("before"));
+    equal(await cancel("meanwhile").count(), 0);
+    pc.delayMs = 0;
+    await until(() => pc.typed.length === 2);
+    deepEqual(pc.typed, ["pay gets meanwhile", "pay gets before"]);
+  } },
+
+  "a file opens while the store is late, and nobody writes over what they wrote in it before": { async walk({ page, open }) {
+    await open("/next/pane/pay/file/README.md");
+    const other = await page.context().newPage(), field = page.getByRole("textbox", { name: "README.md" }), edit = page.getByRole("button", { name: "Edit", exact: true });
+    await edit.tap();
+    await field.fill("the work of an hour");
+    await written(page);
+    await blocks(other);
+    await page.reload();
+    await see(page.getByText("결제를 받는 서버입니다"));
+    equal(await edit.count(), 0);
+    await letsGo(other);
+    await see(field);
+    equal(await field.inputValue(), "the work of an hour");
+  } },
+
+  // a private window of WebKit, as in these ways, keeps no file
+  "a file that was chosen before the start stands in the box with one that was chosen before the store said so": { on: "chromium", async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    const other = await page.context().newPage(), picks = (name: string): Promise<void> => page.locator("input[type=file]").setInputFiles({ name, mimeType: "application/pdf", buffer: Buffer.from(name) }), chips = page.locator(".composer form li");
+    await picks("first.pdf");
+    await written(page);
+    await blocks(other);
+    await page.reload();
+    await picks("second.pdf");
+    await see(page.getByText("second.pdf"));
+    await letsGo(other);
+    await until(async () => (await chips.allTextContents()).join() === "first.pdf,second.pdf");
+    await written(page);
+    await page.reload();
+    await until(async () => (await chips.allTextContents()).join() === "first.pdf,second.pdf");
   } },
 
   "a message that waited since the last visit goes also where the store of the device opens late": { async walk({ page, pc, open }) {
@@ -7177,6 +7252,11 @@ const bare = (files: Locator): Promise<string[]> => files.locator(".name").allTe
 
 /** What asks a page how large it draws a JPEG. */
 const sizeOf = (jpeg: Buffer): string => `createImageBitmap(new Blob([Uint8Array.from(atob("${jpeg.toString("base64")}"), (sign) => sign.charCodeAt(0))], { type: "image/jpeg" })).then(({ width, height }) => width + " x " + height)`;
+/** One transaction that goes on and on: whatever the store is asked after it waits, as after the copy of a file whose app sleeps. Until `letsGo`. An empty page does so without anything of Ovis in it. */
+const blocks = async (on: Page): Promise<unknown> => (on.url() === "about:blank" && await on.goto(new URL("/v1/load", on.context().pages()[0]!.url()).href), on.evaluate(`new Promise((begun) => { ends = false; indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+  const all = target.result.transaction("kept", "readwrite").objectStore("kept"), more = () => { begun(); if (!ends) all.get("none").onsuccess = more; };
+  more();
+}; })`)), letsGo = (on: Page): Promise<unknown> => on.evaluate("ends = true");
 async function write(page: Page, text: string): Promise<void> {
   await box(page).fill(text);
   await page.getByRole("button", { name: "Send", exact: true }).tap();

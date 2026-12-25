@@ -372,7 +372,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     return new Response(null, { status: 204 });
   }
 
-  /** What a page tells of itself, and whether somebody has to be told first what is counted. */
+  /** What a page went on without, for who looks into the log. */
   async function late(request: Request, drives: boolean): Promise<Response> {
     const given = Late.safeParse(await request.json().catch(() => null)).data;
     if (!given) return failure(400, "invalid", "Nothing was late");
@@ -381,6 +381,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     return new Response(null, { status: 204 });
   }
 
+  /** What a page tells of itself, and whether somebody has to be told first what is counted. */
   async function count(request: Request, drives: boolean): Promise<Response> {
     const told = Told.safeParse(await request.json().catch(() => null));
     if (!told.success) return failure(400, "invalid", "This is nothing to count");

@@ -1,4 +1,4 @@
-import { keep, keptUnder, onKept, run, STORE_MS } from "./kept.ts";
+import { keep, kept, keptUnder, onKept, STORE_MS } from "./kept.ts";
 import { later } from "./later.ts";
 import type { PcView } from "./pc.ts";
 import { paneOf } from "./pcs.ts";
@@ -62,7 +62,7 @@ export class Drafts {
     onKept((key) => {
       if (!key.startsWith("draft:")) return;
       const id = key.slice("draft:".length), turn = this.#next(id);
-      void run<Own>("readonly", (all) => all.get(key)).then((now) => { if (this.#turn.get(id) !== turn) return; if (now) this.#own.set(id, now); else this.#own.delete(id); this.#again(); });
+      void kept<Own>(key).then((now) => { if (this.#turn.get(id) !== turn) return; if (now) this.#own.set(id, now); else this.#own.delete(id); this.#again(); });
     });
     // the words, and those that the old client has under way, from another tab of either client, or since this page was put aside
     window.addEventListener("storage", ({ key, newValue }) => {
@@ -77,8 +77,14 @@ export class Drafts {
 
   static async open(): Promise<Drafts> {
     const all = keptUnder<Own>("draft:"), here = await soon(all, STORE_MS, "store"), drafts = new Drafts(here ?? new Map());
-    // what was put into a box meanwhile stays there
-    if (!here) void all.then((all) => { for (const [id, own] of all) if (!drafts.#own.has(id)) drafts.#own.set(id, own); drafts.#again(); });
+    if (!here) void all.then((all) => {
+      for (const [id, was] of all) {
+        const own = drafts.#own.get(id);
+        // what was put into the box meanwhile comes after it
+        if (own) drafts.#keep(id, { ...was, ...own, files: [...was.files, ...own.files], text: [was.text, own.text].filter(Boolean).join("\n\n") }); else drafts.#own.set(id, was);
+      }
+      drafts.#again();
+    });
     return drafts;
   }
 

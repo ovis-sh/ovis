@@ -83,7 +83,8 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   rows.push(...answers.map(row));
   if (resting) over();
   const count = (all: SentRow[], since: (sent: Sent) => number): void => { const last = all.at(-1); if (last) last.waits = { n: all.length, since: since(all[0]!.sent) }; };
-  for (const one of own.filter(({ sent }) => isOpen(sent)).slice(1)) one.behind = true;
+  const open = own.filter(({ sent }) => isOpen(sent)), first = open.find(({ sent }) => sent.turn) ?? open[0];
+  for (const one of open) if (one !== first) one.behind = true;
   if (waits !== null) count(own.filter(({ sent }) => sent.state === "delivered" && !sent.opened && !isUnwritten(sent)).slice(waits), ({ settled }) => settled!);
   return [...rows, ...own];
 }

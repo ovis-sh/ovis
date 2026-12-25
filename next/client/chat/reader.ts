@@ -174,7 +174,7 @@ export class ChatReader {
       // a line that was cut for a moment ends no way back
       const from = { conversation: now.conversation, before }, page = await this.#ask(from).catch(() => this.#ask(from));
       // the pane went on to another conversation meanwhile
-      if (page.fresh) { this.#show(this.#anew(page)); return this.#keep(); }
+      if (page.fresh) { this.#show(this.#anew(page)); void this.#keep(); return; }
       // it would be asked for without end
       if (page.before === before) throw new Error("The page before it is the same one");
       // it was read for a part that somebody has left since
