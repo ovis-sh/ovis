@@ -1,5 +1,6 @@
 import { Failure, Receipt, type Question } from "../protocol/v1.ts";
-import { keep, keptUnder, onKept } from "./kept.ts";
+import { keep, keptUnder, onKept, STORE_MS } from "./kept.ts";
+import { soon } from "./soon.ts";
 import { fetch } from "./way.ts";
 
 /** A file of a message: the bytes until the PC has it, then where the PC keeps it. */
@@ -68,13 +69,13 @@ export class Outbox {
   #wake = new Set<() => void>();
   /** Those not written down yet, which reading what is written would lose. */
   #writing = new Set<string>();
-  /** Those that could not be written down: only this page has them. */
+  /** Those that could not be written down, or not yet: only this page has them. */
   #loose = new Set<string>();
 
   static async open(): Promise<Outbox> {
     const outbox = new Outbox();
     onKept((key) => { if (key.startsWith("sent:")) void outbox.#read(); });
-    await outbox.#read();
+    await soon(outbox.#read(), STORE_MS, "store");
     return outbox;
   }
 
@@ -115,8 +116,8 @@ export class Outbox {
     this.#tell();
     // what another tab knows to have arrived is shown so
     if (done && !there) void this.#read();
-    // asked last: it may have turned out only now that there is no room to write it down
-    return done && there || this.#loose.delete(request);
+    // asked last: it may have turned out only now that there is no room to write it down. What is forgotten later is so before anybody reads it again
+    return done === undefined || (done && there) || this.#loose.delete(request);
   }
 
   /** The record has it, as this `entry`; without one it goes on without the message. */
@@ -146,9 +147,12 @@ export class Outbox {
   }
 
   #work(): void {
+    const held = new Set<string>();
     for (const sent of this.#items) {
       const lane = JSON.stringify([sent.address, sent.pane, sent.what.kind]);
-      if (!isOpen(sent) || this.#busy.has(lane) || this.#writing.has(sent.request)) continue;
+      if (!isOpen(sent) || this.#busy.has(lane) || held.has(lane)) continue;
+      // what comes after it may be through sooner, where the store is late by then
+      if (this.#writing.has(sent.request)) { held.add(lane); continue; }
       this.#busy.add(lane);
       void this.#handOver(sent).finally(() => { this.#busy.delete(lane); this.#work(); });
     }
@@ -156,6 +160,7 @@ export class Outbox {
 
   async #handOver(sent: Sent): Promise<void> {
     const { request, what } = sent;
+    const gone = this.#settled(request).then(() => null);
     // another tab may settle or forget it meanwhile
     const now = (): Sent | undefined => this.#items.find((item) => item.request === request && isOpen(item)), open = (): boolean => now() !== undefined;
     const far = (part: number): void => { if (now()?.went === undefined && open()) this.#change(request, { state: "sending", far: Math.floor(part * 100) }); };
@@ -173,7 +178,7 @@ export class Outbox {
     while (open()) {
       if (what.kind === "answer" && Date.now() - sent.made > ANSWER_LIVES_MS) return this.#settle(request, { state: "expired" });
       let unsure = navigator.onLine;
-      const receipt = await ask(sent, open, () => { unsure = false; }, far, goes).catch(() => null);
+      const receipt = await ask(sent, open, gone, () => { unsure = false; }, far, goes).catch(() => null);
       // it was not done now, but an earlier try may have been
       if (receipt?.result === "refused" && receipt.why === "failed" && this.#items.find((item) => item.request === request)?.unsure) return this.#settle(request, { state: "unclear" });
       if (receipt) return this.#settle(request, { state: receipt.result, ...receipt.result === "refused" ? { why: receipt.why, draft: receipt.draft } : receipt.result === "delivered" ? { opened: receipt.opened } : {} });
@@ -202,16 +207,17 @@ export const stops = new Map<string, Promise<string | undefined>>();
 
 /**
  * Hands `sent` over and says what became of it; null where nothing answered, which is worth another try. `never` is called
- * when it surely did not arrive, `far` as its files do, and `goes` before the words follow them.
+ * when it surely did not arrive, `far` as its files do, and `goes` before the words follow them. `gone` ends once it is no longer `open`.
  */
-async function ask({ request, address, pane, what }: Sent, open: () => boolean, never: () => void, far: (part: number) => void, goes: () => Promise<void>): Promise<Receipt | null> {
+async function ask({ request, address, pane, what }: Sent, open: () => boolean, gone: Promise<null>, never: () => void, far: (part: number) => void, goes: () => Promise<void>): Promise<Receipt | null> {
   const at = `${address}/v1/panes/${encodeURIComponent(pane)}`;
   // both are here already where files were chosen; a page that was loaded again waits for them as for the PC
-  const later = what.kind === "message" && what.files.length > 0 ? await Promise.all([import("./upload.ts"), import("./photo.ts")]).catch(() => null) : undefined;
-  if (later === null) { never(); return null; }
+  const later = what.kind === "message" && what.files.length > 0 ? await soon(Promise.all([import("./upload.ts"), import("./photo.ts")]), PATIENCE_MS, "parts").catch(() => undefined) : null;
+  if (later === undefined) { never(); return null; }
   const [sends, pictures] = later ?? [];
   if (what.kind === "message" && what.files.some(({ path }) => path === undefined)) {
-    const done = await sends!.uploadTo(at, what.files, request, open, far).catch(() => null);
+    // what comes after one that was taken back does not wait for what a browser still does with its files
+    const done = await Promise.race([sends!.uploadTo(at, what.files, request, open, far).catch(() => null), gone]);
     if (done === null) { never(); return null; }
     if (!done) return { request, result: "refused", why: "failed" };
     await goes();

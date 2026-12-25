@@ -1,12 +1,13 @@
+import { soon } from "./soon.ts";
+
 /**
  * What this device keeps of the new Ovis: what each PC showed last, chats, drafts and what is not handed over yet. One
  * IndexedDB store, told to the other tabs. Where a browser gives none, nothing outlives the page and all else works.
  */
 const tabs = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("ovis-next");
 
+/** Nobody waits for this without a limit: Safari has left such a request without any answer. But a store that opens late is used from then on. */
 const opened = (): Promise<IDBDatabase | null> => new Promise((resolve) => {
-  // Safari has left such a request without any answer
-  setTimeout(() => resolve(null), 1_500);
   try {
     const asked = indexedDB.open("ovis-next", 1);
     asked.onupgradeneeded = () => { asked.result.createObjectStore("kept"); };
@@ -36,7 +37,10 @@ export async function run<T>(mode: IDBTransactionMode, ask: (kept: IDBObjectStor
 /** Safari may freeze a page that is left with a write still open, and no page after it could read (Safari 14 has no commit). */
 export const commit = (all: IDBObjectStore): void => (all.transaction as Partial<IDBTransaction>).commit?.();
 
-export const kept = <T>(key: string): Promise<T | undefined> => run("readonly", (all) => all.get(key));
+/** So long somebody waits for the store. */
+export const STORE_MS = 3_000;
+/** undefined also where the store does not say so in time. */
+export const kept = <T>(key: string): Promise<T | undefined> => soon(run<T>("readonly", (all) => all.get(key)), STORE_MS, "store");
 
 /** Everything whose key begins with `prefix`, by the rest of its key. */
 export async function keptUnder<T>(prefix: string): Promise<Map<string, T>> {
@@ -48,8 +52,22 @@ export async function keptUnder<T>(prefix: string): Promise<Map<string, T>> {
   return new Map(found);
 }
 
-/** Keeps `value`, or forgets the key where there is none, and tells the other tabs. What cannot be kept holds nothing up, and gives false. `over`: only where it holds for what is there now. */
-export async function keep(key: string, value: unknown, over?: (now: unknown) => boolean): Promise<boolean> {
+/** How many writes took longer: the store does one after the other, so until they are done nobody waits for another. */
+let late = 0;
+export const isLate = (): boolean => late > 0;
+
+/**
+ * Keeps `value`, or forgets the key where there is none, and tells the other tabs. What cannot be kept holds nothing up,
+ * and gives false; undefined where that takes long: it is kept later, in its turn. `over`: only where it holds for what is there now.
+ */
+export async function keep(key: string, value: unknown, over?: (now: unknown) => boolean): Promise<boolean | undefined> {
+  const writes = write(key, value, over);
+  if (late > 0) return undefined;
+  const done = await soon(writes, STORE_MS, "store");
+  if (done === undefined) { late++; void writes.then(() => { late--; }); }
+  return done;
+}
+async function write(key: string, value: unknown, over?: (now: unknown) => boolean): Promise<boolean> {
   if (!await store) return false;
   let stands = true;
   const put = (all: IDBObjectStore): void => {

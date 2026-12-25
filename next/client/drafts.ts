@@ -1,9 +1,10 @@
-import { keep, kept, keptUnder, onKept } from "./kept.ts";
+import { keep, keptUnder, onKept, run, STORE_MS } from "./kept.ts";
 import { later } from "./later.ts";
 import type { PcView } from "./pc.ts";
 import { paneOf } from "./pcs.ts";
 import { isTaken, leased, LEASE_MS, oldName, oldPane, recall, remember } from "./remember.ts";
 import { fits, keptRun, runOf } from "./run.ts";
+import { soon } from "./soon.ts";
 
 /** What somebody has written and not sent, for one pane; `to` is the question it was begun as an answer to. */
 export interface Draft { text: string; files: readonly File[]; to?: string | undefined }
@@ -61,7 +62,7 @@ export class Drafts {
     onKept((key) => {
       if (!key.startsWith("draft:")) return;
       const id = key.slice("draft:".length), turn = this.#next(id);
-      void kept<Own>(key).then((now) => { if (this.#turn.get(id) !== turn) return; if (now) this.#own.set(id, now); else this.#own.delete(id); this.#again(); });
+      void run<Own>("readonly", (all) => all.get(key)).then((now) => { if (this.#turn.get(id) !== turn) return; if (now) this.#own.set(id, now); else this.#own.delete(id); this.#again(); });
     });
     // the words, and those that the old client has under way, from another tab of either client, or since this page was put aside
     window.addEventListener("storage", ({ key, newValue }) => {
@@ -74,7 +75,12 @@ export class Drafts {
     window.addEventListener("pageshow", ({ persisted }) => { if (persisted) this.#again(); });
   }
 
-  static async open(): Promise<Drafts> { return new Drafts(await keptUnder<Own>("draft:")); }
+  static async open(): Promise<Drafts> {
+    const all = keptUnder<Own>("draft:"), here = await soon(all, STORE_MS, "store"), drafts = new Drafts(here ?? new Map());
+    // what was put into a box meanwhile stays there
+    if (!here) void all.then((all) => { for (const [id, own] of all) if (!drafts.#own.has(id)) drafts.#own.set(id, own); drafts.#again(); });
+    return drafts;
+  }
 
   readonly given = (): number => this.#given;
   /** Over once this device's disk has all that was written so far, in whose order it is written. */
@@ -141,7 +147,6 @@ export class Drafts {
     // an answer is no message, and the old client has a place of its own for one: what stands in this one waits until that is over
     const { text, files } = draft, to = text || files.length > 0 ? draft.to : undefined, over = this.of(pane).to !== undefined, place = over || to !== undefined ? null : this.#place(pane);
     const shared = keeps && text !== "", stands = place !== null && put(place, shared ? text : null) && shared, id = this.#id(pane);
-    this.#next(id);
     this.#keep(id, { files, to, ...text && !stands && { text }, ...!keeps && { secret: true } });
     const now = over && to === undefined ? this.#read(pane) : text || files.length > 0 ? draft : NONE;
     if (now.text !== text) this.#given += 1;
@@ -188,6 +193,10 @@ export class Drafts {
     this.#tell();
   }
   #keep(id: string, own: Own): void {
+    const was = this.#own.get(id) ?? { files: NOTHING };
+    // the words stand elsewhere: with each letter all files would be written once more
+    if (was.files.length === own.files.length && was.files.every((file, i) => file === own.files[i]) && was.to === own.to && was.text === own.text && was.secret === own.secret) return;
+    this.#next(id);
     if (own.text || own.files.length > 0) this.#own.set(id, own); else this.#own.delete(id);
     this.#save(id);
   }

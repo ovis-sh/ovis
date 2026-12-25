@@ -1181,7 +1181,7 @@ export const WAYS: Ways = {
     await tells("", "", "");
   } },
 
-  "a message says when it takes long, and the last of those that wait for the agent how many they are": { async walk({ page, pc, open }) {
+  "a message says when it takes long and what it waits for, and the last of those that wait for the agent how many they are": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "working", since: Date.now() });
     await open();
@@ -1190,7 +1190,8 @@ export const WAYS: Ways = {
     await write(page, "Fix it");
     await tells("");
     await write(page, "And this");
-    await tells("", "Sending 2 messages…");
+    // what has not left yet can be taken back
+    await tells("Sending…", "Waits for the one before itCancel");
     pc.delayMs = 0;
     await tells("", "2 messages wait their turn");
     pc.say("pay", { type: "user", id: "fix", at: Date.now(), text: "Fix it", files: [] });
@@ -1365,6 +1366,58 @@ export const WAYS: Ways = {
     await until(() => pc.typed.length === 1);
     deepEqual([pc.typed, pc.uploads], [["pay gets Look at this /shop/.ovis/half.mov"], [{ name: "half.mov", size: 16 }]]);
     await gone(why);
+  } },
+
+  "a store of the device that never ends a write holds up no message, no chat and no start of these screens": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    await see(page.getByText("원인은 재시도였습니다."));
+    // one transaction that goes on and on: all that come after it wait, as after the copy of a file whose app sleeps
+    const holds = (on: Page): Promise<unknown> => on.evaluate(`new Promise((begun) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+      const all = target.result.transaction("kept", "readwrite").objectStore("kept"), more = () => { begun(); if (!globalThis.ends) all.get("none").onsuccess = more; };
+      more();
+    }; })`);
+    await holds(page);
+    await page.locator("input[type=file]").setInputFiles({ name: "report.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(16) });
+    await write(page, "Look at this");
+    await write(page, "And tell me");
+    await until(() => pc.typed.length === 2);
+    deepEqual(pc.typed, ["pay gets Look at this /shop/.ovis/report.pdf", "pay gets And tell me"]);
+    pc.say("pay", { type: "text", id: "news", at: Date.now(), text: "It says nothing." });
+    await see(page.getByText("It says nothing."));
+    // the PC says so in its log, and once for all that waited
+    deepEqual(pc.late, [{ what: "store", ms: 3_000 }]);
+    // another window starts without it
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    await see(other.getByText("It says nothing."));
+    await other.close();
+    // and once it goes on all is there, and nothing goes twice
+    await page.evaluate("ends = true");
+    await write(page, "And then rest");
+    await until(() => pc.typed.length === 3);
+    await page.reload();
+    await see(page.locator(".mine", { hasText: "And then rest" }));
+    await Bun.sleep(500);
+    equal(pc.typed.length, 3);
+  } },
+
+  "a message that waited since the last visit goes also where the store of the device opens late": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    await see(box(page));
+    pc.off = true;
+    pc.cut();
+    await write(page, "later");
+    await see(page.getByText("No connection. Goes out as soon as there is one."));
+    await page.addInitScript(`{ const { open } = IDBFactory.prototype; IDBFactory.prototype.open = function (...of) { const asked = open.apply(this, of); return Object.defineProperty(asked, "onsuccess", { set(then) { asked.addEventListener("success", () => setTimeout(then, 4_000)); } }); }; }`);
+    pc.off = false;
+    await page.reload();
+    await see(box(page));
+    equal(pc.typed.length, 0);
+    await until(() => pc.typed.length === 1);
+    await see(page.locator(".mine", { hasText: "later" }));
+    deepEqual(pc.typed, ["pay gets later"]);
   } },
 
   "a photo goes as a JPEG of a size to look at, without the place it was taken at, and several pictures have numbers": { async walk({ page, pc, open }) {

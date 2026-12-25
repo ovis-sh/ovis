@@ -1,7 +1,7 @@
 import { homedir, hostname, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
-import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, Later as Wish, type Load, Look, Message, ModelChange, type Models, MOST_BYTES, Mute, type NamedFiles, Now, type OtherPc, type Pane, type Pc, type Piece, type Pin, PinChange, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written } from "../protocol/v1.ts";
+import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, Late, Later as Wish, type Load, Look, Message, ModelChange, type Models, MOST_BYTES, Mute, type NamedFiles, Now, type OtherPc, type Pane, type Pc, type Piece, type Pin, PinChange, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written } from "../protocol/v1.ts";
 import { carried } from "./carried.ts";
 import { changes, patch } from "./changes.ts";
 import { agentOf } from "../agents/index.ts";
@@ -373,6 +373,14 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   }
 
   /** What a page tells of itself, and whether somebody has to be told first what is counted. */
+  async function late(request: Request, drives: boolean): Promise<Response> {
+    const given = Late.safeParse(await request.json().catch(() => null)).data;
+    if (!given) return failure(400, "invalid", "Nothing was late");
+    if (!drives) return failure(403, "read_only", "This device can only watch");
+    console.warn(`late: a page went on without "${given.what}" after ${given.ms} ms (${request.headers.get("user-agent")?.slice(0, 200)})`);
+    return new Response(null, { status: 204 });
+  }
+
   async function count(request: Request, drives: boolean): Promise<Response> {
     const told = Told.safeParse(await request.json().catch(() => null));
     if (!told.success) return failure(400, "invalid", "This is nothing to count");
@@ -434,6 +442,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (pathname === "/v1/worktrees") return use("GET") ?? worktrees(searchParams.get("workspace"));
       if (pathname === "/v1/files") return (request.method === "PUT" ? null : use("GET")) ?? file(request, searchParams, until);
       if (pathname === "/v1/counts") return use("POST") ?? count(request, types);
+      if (pathname === "/v1/late") return use("POST") ?? late(request, types);
       if (pathname === "/v1/alerts/opened") {
         const refused = use("POST"), tapped = refused ? null : Tapped.safeParse(await request.json().catch(() => null));
         if (tapped?.success) counts?.alert("opened", tapped.data.since);

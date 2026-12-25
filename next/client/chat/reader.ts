@@ -1,6 +1,6 @@
 import { Chat, Detail, Entry, known, type Runs, type Task } from "../../protocol/v1.ts";
 import { fetch } from "../way.ts";
-import { keep, kept, keptUnder } from "../kept.ts";
+import { isLate, keep, kept, keptUnder } from "../kept.ts";
 import { within } from "../outbox.ts";
 import { askedAhead, chatAt } from "./ahead.ts";
 import type { Words } from "../writing.ts";
@@ -139,7 +139,7 @@ export class ChatReader {
       const here = this.#view;
       this.#show(chat.fresh || !here ? this.#anew(chat)
         : { ...here, entries: joined(here.entries, chat.entries), after: chat.after, runs: { ...here.runs, ...chat.runs }, program: chat.program, waits: chat.waits, later: chat.later, task: chat.task });
-      await this.#keep();
+      void this.#keep();
     });
   }
 
@@ -234,8 +234,9 @@ export class ChatReader {
 
   #tell(): void { for (const changed of this.#changed) changed(); }
 
+  /** Nothing waits for it. While the store is late the next reading is early enough. */
   async #keep(): Promise<void> {
-    if (this.helper !== undefined) return;
+    if (this.helper !== undefined || isLate()) return;
     const { entries, writing: _, unsure: __, apart: ___, ...rest } = this.#view!;
     // cut short, what stands before the kept ones is not known: without `after` the next visit reads the newest page
     const whole = entries.length <= KEPT_ENTRIES;
