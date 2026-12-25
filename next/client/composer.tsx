@@ -8,6 +8,7 @@ import { goWith, MOST, useComments, usePassage, went, withComments } from "./cha
 import { isPicture } from "./chat/rows.ts";
 import { type Drafts, useLeft } from "./drafts.ts";
 import { cameAlone } from "./go.ts";
+import { useKey } from "./keys.ts";
 import { Kind } from "./kind.tsx";
 import { later } from "./later.ts";
 import { type ModelControl, ModelPill, type Part } from "./model.tsx";
@@ -77,6 +78,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
   const box = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null);
   const given = useSyncExternalStore(drafts.subscribe, drafts.given);
   const draft = useSyncExternalStore(drafts.subscribe, () => drafts.of(draftKey));
+  useKey("write", front ? () => box.current?.focus({ preventScroll: true }) : undefined);
   const [marked, setMarked] = useState(0);
   const [closed, setClosed] = useState("");
   const [dragged, setDragged] = useState(false);

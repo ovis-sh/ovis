@@ -302,6 +302,14 @@ export class TerminalBox {
     this.#up = 0;
     this.#look();
   }
+  /** Shows the page before or after this one, two lines of which stay in sight. Where no old lines are kept, that is the program's to do. */
+  turnPage(by: -1 | 1): void {
+    this.#touch?.stop();
+    const { view } = this, { left, top, width, height } = this.box.getBoundingClientRect(), page = height * Math.max(0.5, 1 - 2 / view.rows);
+    if (view.swipes === "nothing") return view.press(by < 0 ? "PageUp" : "PageDown", NO_MODIFIER_LATCH.held);
+    if (view.swipes !== "wheel") return void view.scroll(by * page);
+    for (let steps = Math.max(1, Math.floor(page / view.wheelStep)); steps > 0; steps--) view.wheel(by, { clientX: left + width / 2, clientY: top + height / 2 });
+  }
   /** Goes to the next place of `text`, up from what shows or from the last one, or down. */
   find(text: string, to: "up" | "down"): void { void this.#finder.go(text, to); }
   unfind(): void { this.#finder.end(); }

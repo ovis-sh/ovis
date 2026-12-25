@@ -3,8 +3,17 @@ import { settings } from "./settings.ts";
 import { used } from "./used.ts";
 
 /** Everything a key does, wherever one types, with the old client's name for it. The one for who waits is new; no browser takes it for itself. */
-const KEYS = { waiting: ["1", null], search: ["k", "palette"], face: ["j", "toggle-view"], quote: ["9", "quote-chat"], find: ["f", "find"] } as const;
+const KEYS = {
+  waiting: ["1", null], search: ["k", "palette"], face: ["j", "toggle-view"], quote: ["9", "quote-chat"], find: ["f", "find"],
+  write: ["e", "focus-input"], up: ["PageUp", "scroll-up"], down: ["PageDown", "scroll-down"], list: ["b", "toggle-sidebar"], begin: ["o", "new-session"], settings: [",", "settings"],
+  tabBefore: ["[", "previous-tab"], tabAfter: ["]", "next-tab"], paneBefore: ["ArrowUp", "previous-pane"], paneAfter: ["ArrowDown", "next-pane"],
+  // these have a key once somebody gives them one
+  workspaceBefore: [null, "previous-workspace"], workspaceAfter: [null, "next-workspace"], agentBefore: [null, "previous-agent"], agentAfter: [null, "next-agent"],
+  newTab: [null, "new-tab"], renameTab: [null, "rename-tab"], splitRight: [null, "split-right"], splitDown: [null, "split-down"], zoom: [null, "zoom-pane"], closePane: [null, "close-pane"], closeTab: [null, "close-tab"],
+} as const satisfies Record<string, readonly [string | null, string | null]>;
 export type Key = keyof typeof KEYS;
+/** They act also over what lies above the screen. The others are left to that. */
+const OVER_ALL: ReadonlySet<Key> = new Set(["waiting", "search", "face", "quote", "find"]);
 
 export const MAC = /Mac|iP/.test(navigator.platform);
 /** The button that asks for a menu. On a Mac Ctrl and the left one are it too; elsewhere those are for a program in a terminal. */
@@ -19,6 +28,9 @@ function chordOf(key: Key): string | null {
 const isOwn = (key: Key): boolean => { const [, name] = KEYS[key]; return name !== null && settings.keys[name] !== undefined; };
 // what somebody chose comes before the usual one of another
 const chords = new Map((Object.keys(KEYS) as Key[]).sort((a, b) => Number(isOwn(a)) - Number(isOwn(b))).map((key) => [chordOf(key), key]));
+chords.delete(null);
+/** The app on a Mac has its settings there, as every app has. Chrome keeps Ctrl+Shift+N for itself; where it is let through, it begins new work as it did before O. */
+for (const [chord, key] of [[MAC ? "shift+meta+n" : "ctrl+shift+n", "begin"], ...MAC && /\bOvisMac\//.test(navigator.userAgent) ? [["meta+,", "settings"] as const] : []] as const) if (!isOwn(key) && !chords.has(chord)) chords.set(chord, key);
 
 const SIGNS: Readonly<Record<string, string>> = { Comma: ",", Period: ".", Slash: "/", Semicolon: ";", Quote: "'", BracketLeft: "[", BracketRight: "]", Backslash: "\\", IntlBackslash: "§", Minus: "-", Equal: "=", Backquote: "`" };
 /** A Latin letter is the one that was typed. Any other key is known by its place: so are Hangul, a shifted 1 or comma, and the signs a Mac types with ⌥. */
@@ -33,14 +45,25 @@ const pressed = (event: KeyboardEvent): string =>
 /** The key ends a syllable or picks a Chinese character. Safari says so only by the number. */
 export const composes = ({ isComposing, keyCode }: KeyboardEvent): boolean => isComposing || keyCode === 229;
 
+/** With such a key somebody marks what they wrote, up to where there is nothing more to mark. A terminal's own field has nothing to mark. */
+function marks({ key, target }: KeyboardEvent): boolean {
+  if (!/^(?:Arrow|Home$|End$)/.test(key) || !(target instanceof HTMLElement) || target.matches(".terminal .pane-canvas textarea")) return false;
+  if (target.isContentEditable) return true;
+  if (!(target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) || !target.value) return false;
+  const { selectionStart: from, selectionEnd: to, selectionDirection } = target, moving = selectionDirection === "backward" ? from : to;
+  return moving === null || (/Up|Left|Home/.test(key) ? moving > 0 : moving < target.value.length);
+}
+const MODAL = "[aria-modal=true], [role=alertdialog]", OVER = `dialog, [role=dialog], [role=menu], [role=listbox], ${MODAL}`;
+const isUnder = ({ target }: KeyboardEvent): boolean => document.querySelector(MODAL) !== null || target instanceof Element && target.closest(OVER) !== null;
+
 const acts = new Map<Key, () => void>();
 // before the terminal and the message box: what is a key here is none there
 window.addEventListener("keydown", (event) => {
   const key = composes(event) ? undefined : chords.get(pressed(event)), act = key && acts.get(key);
-  if (!act) return;
+  if (!act || marks(event) || !OVER_ALL.has(key) && isUnder(event)) return;
   event.preventDefault();
   event.stopPropagation();
-  if (event.repeat) return;
+  if (event.repeat && key !== "up" && key !== "down") return;
   act();
   // one somebody chose for themselves
   if (isOwn(key)) used("own_shortcut");

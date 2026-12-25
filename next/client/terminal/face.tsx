@@ -58,6 +58,8 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, offer }: Fa
   // herdr 1 finds it for all who look, and does nothing for who may only look
   const [, { types }] = useBox(box), finds = keeps || types;
   useKey("find", box && offer && finds ? () => find((asked) => asked + 1) : undefined);
+  useKey("up", box && front ? () => box.turnPage(-1) : undefined);
+  useKey("down", box && front ? () => box.turnPage(1) : undefined);
   const keys = useSyncExternalStore(onKeysShown, () => keysShown.matches), bar = box && finding > 0 && <FindBar box={box} over={keys} asked={finding} close={() => find(0)} />;
   useEffect(() => {
     let open: TerminalBox | null = null, left = false;
@@ -230,6 +232,7 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
   const where = hidden !== null ? "answer" : open ? "line" : "screen", stood = useRef(where);
   const field = (is = where): HTMLElement | null | undefined => ({ answer: answer.current, line: typed.current?.field, screen: box?.view.field })[is];
   const enter = (): void => { if (where === "screen") box?.view.focus(); else field()?.focus({ preventScroll: true }); };
+  useKey("write", box && front ? enter : undefined);
   // who typed in one of the three goes on in the one that takes its place, and the keyboard stays as it is
   const typing = where !== stood.current && field(stood.current) === document.activeElement;
   useLayoutEffect(() => {

@@ -6893,6 +6893,78 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(search(page));
   } },
 
+  "the keys of today's Ovis lead to the next tab and pane, turn a page, fold the list, and go to the message box, to new work and to the settings": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab");
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
+      { kind: "tab", id: "pay-tab", name: "Payments", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null }, { kind: "tab", id: "retry-tab", name: "Again", shape: { pane: "retry" }, alone: null });
+    pc.chats.set("pay", talk(...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Before ${i}.` }))));
+    const at = (pane: string): Promise<void> => page.waitForURL((url) => url.pathname.replace(/\/terminal$/, "") === `/next/pane/${pane}`), press = (key: string): Promise<void> => page.keyboard.press(`Control+Shift+${key}`);
+    await open("/next/pane/pay");
+    const part = page.getByRole("region", { name: "결제 중복 막기", exact: true }), mine = part.getByRole("combobox"), log = part.getByRole("log"), from = (): Promise<number> => log.evaluate((log) => Math.round(-log.scrollTop));
+    await see(log.getByText("Before 59."));
+    await until(async () => { await press("KeyE"); return await mine.evaluate((box) => box === box.ownerDocument.activeElement); });
+    await page.keyboard.type("two words");
+    // there it marks what was written, and once nothing is left to mark it leads on
+    await press("ArrowUp");
+    ok(new URL(page.url()).pathname === "/next/pane/pay");
+    equal(await mine.evaluate((box) => { const { selectionStart, selectionEnd } = box as unknown as { selectionStart: number; selectionEnd: number }; return selectionEnd - selectionStart; }), 9);
+    await press("PageUp");
+    await until(async () => await from() > 300);
+    const once = await from();
+    await press("PageUp");
+    await until(async () => await from() > once);
+    for (let i = 0; i < 3; i++) await press("PageDown");
+    await until(async () => await from() === 0);
+    await mine.fill("");
+    await press("BracketRight");
+    await at("retry");
+    await press("BracketRight");
+    await at("pay");
+    await press("ArrowDown");
+    await at("export");
+    await press("ArrowUp");
+    await at("pay");
+    await press("BracketLeft");
+    await at("retry");
+    await press("KeyB");
+    await see(page.getByRole("button", { name: "Show workspace list" }));
+    await press("KeyB");
+    await see(page.getByRole("button", { name: "Hide workspace list" }));
+    await press("KeyO");
+    await page.waitForURL("**/next/new");
+    await press("Comma");
+    await page.waitForURL(({ pathname }) => !pathname.startsWith("/next"));
+  } },
+
+  "a key somebody gave to splitting, closing, agents or workspaces does that, and none while a menu is open": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ shortcutOverrides: { "split-right": "ctrl+alt+d", "zoom-pane": "u", "new-tab": "y", "close-tab": "ctrl+alt+w", "next-workspace": "ctrl+alt+j", "next-agent": "ctrl+alt+l", "next-tab": null } }))`);
+    pc.onChange = () => null;
+    await open("/next/pane/pay");
+    await see(page.getByRole("button", { name: "More", exact: true }).last());
+    const done = (): unknown[] => pc.layouts.map((change) => change.do);
+    await until(async () => { await page.keyboard.press("Control+Alt+KeyD"); return pc.layouts.length > 0; });
+    deepEqual(pc.layouts[0], { do: "split", pane: "pay", to: "right" });
+    pc.layouts.length = 0;
+    await page.getByRole("button", { name: "More", exact: true }).last().click();
+    await see(page.getByRole("menuitem", { name: "Copy link" }));
+    await page.keyboard.press("Control+Shift+KeyY");
+    await page.keyboard.press("Escape");
+    await gone(page.getByRole("menuitem", { name: "Copy link" }));
+    await page.keyboard.press("Control+Shift+BracketRight");
+    deepEqual(done(), []);
+    await page.keyboard.press("Control+Shift+KeyY");
+    await until(() => pc.layouts.length === 1);
+    deepEqual(done(), ["new_tab"]);
+    const pane = (): string => new URL(page.url()).pathname, seen = new Set([pane()]), agents = await page.locator(".agents a[href*='/pane/']").count();
+    ok(agents > 2);
+    for (let i = 1; i < agents; i++) { const before = pane(); await page.keyboard.press("Control+Alt+KeyL"); await until(() => pane() !== before); seen.add(pane()); }
+    equal(seen.size, agents);
+    const from = pane();
+    await page.keyboard.press("Control+Alt+KeyJ");
+    await until(() => pane() !== from);
+  } },
+
   "the search has a key on one narrow window too, and a key somebody chose is theirs": { async walk({ page, open }) {
     await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ shortcutOverrides: { palette: ",", "toggle-view": null } }))`);
     await open("/next/pane/count");
