@@ -1,6 +1,7 @@
 import { afterEach, expect, it } from "bun:test";
 import type { Entity, Pane } from "../../../../next/protocol/v1.ts";
 import type { Transport } from "../lib/transport.ts";
+import { nextPc } from "../lib/nextShell.ts";
 import { type Shown, stayRegistered, tidyAlerts } from "./alerts.ts";
 
 const HERE = "a".repeat(32), THERE = "b".repeat(32);
@@ -31,9 +32,9 @@ it("takes the phone app's alerts away once they are over, and leaves those of a 
     // it has not heard from its runtime yet: these panes are those of before
     pc(`/pc/${HERE}/pc/tower`, "live", ["pc", { kind: "pc", version: null } as Entity], pane("p1", "working")), pc(`/pc/${THERE}`, "lost", pane("p1", "working")),
   ];
-  await tidyAlerts(HERE, () => shown);
+  await tidyAlerts((machine) => nextPc(HERE, machine), () => shown);
   expect(up.map(({ id }) => id)).toEqual(["asks", "read", "stopped", "older", "unreached"]);
-  await tidyAlerts(HERE, () => [...shown]);
+  await tidyAlerts((machine) => nextPc(HERE, machine), () => [...shown]);
   expect(lists).toBe(1);
 });
 

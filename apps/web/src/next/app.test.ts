@@ -1,15 +1,18 @@
-import { afterAll, expect, it } from "bun:test";
+import { afterAll, expect, it, jest } from "bun:test";
 import type { Way } from "../../../../next/client/way.ts";
+import type { Entity } from "../../../../next/protocol/v1.ts";
 // before there is a location here: with one it is of a page
 import "../lib/newScreens.ts";
 
-const given = globalThis as unknown as Record<string, unknown>, names = ["Capacitor", "document", "localStorage", "navigator", "location", "ovisWay"], before = names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
+const given = globalThis as unknown as Record<string, unknown>, names = ["Capacitor", "document", "localStorage", "navigator", "location", "ovisWay", "fetch"], before = names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
 afterAll(() => { for (const [name, was] of before) { delete given[name]; if (was) Object.defineProperty(globalThis, name, was); } });
 
+const plugin = (name: string, ...methods: string[]) => ({ name, methods: methods.map((name) => ({ name })) });
+const stand = (name: string, value: unknown): void => { Object.defineProperty(globalThis, name, { value, configurable: true, writable: true }); };
+
 it("saves a file, and pastes and copies, through the app, on a page that a PC serves itself", async () => {
-  const asked: [string, unknown][] = [], plugin = (name: string, ...methods: string[]) => ({ name, methods: methods.map((name) => ({ name })) });
+  const asked: [string, unknown][] = [];
   const answers: Record<string, unknown> = { saveFile: { saved: "downloads" }, readText: { text: "ls -la" }, read: { image: { type: "image/png", data: btoa("a picture") } } };
-  const stand = (name: string, value: unknown): void => { Object.defineProperty(globalThis, name, { value, configurable: true, writable: true }); };
   stand("document", { hidden: true, addEventListener: () => {}, activeElement: null });
   stand("localStorage", { getItem: () => null, setItem: () => {} });
   stand("location", new URL("http://10.0.0.2:7317/next/pane/p"));
@@ -42,4 +45,36 @@ it("saves a file, and pastes and copies, through the app, on a page that a PC se
   stand("navigator", { userAgent: "iPhone", clipboard: own });
   useAppsClipboard();
   expect(navigator.clipboard as unknown).toBe(own);
+});
+
+it("keeps the app's alerts at the PC, takes away what is over, and tells the app which PC it is", async () => {
+  // told in the test before: the page is as it was opened
+  const { appHears, lookAfterAlerts } = await import("./app.ts");
+  jest.useFakeTimers();
+  // somebody looks at it, and turned them on
+  stand("document", { hidden: false, addEventListener: () => {}, activeElement: null, querySelector: () => null });
+  stand("localStorage", { getItem: (key: string) => key === "ovis:settings" ? JSON.stringify({ alertsOn: true }) : null, setItem: () => {}, removeItem: () => {} });
+  const asked: string[] = [], sent: string[] = [];
+  let up = [{ id: "answered", pane_id: "p", machine_id: null, kind: "input" }, { id: "asks", pane_id: "p", machine_id: "tower", kind: "input" }];
+  const app = { isNativePlatform: () => true, getPlatform: () => "android", PluginHeaders: [plugin("OvisPush", "checkPermissions", "subscribe", "getSubscription", "listAlerts", "dismiss"), plugin("HerdrShell", "identify")],
+    nativePromise: async (name: string, method: string, given: { ids?: string[]; server_id?: string }) => {
+      asked.push(`${name}.${method} ${given?.server_id ?? given?.ids?.join() ?? ""}`.trim());
+      if (method === "listAlerts") return { alerts: up };
+      if (method === "dismiss") up = up.filter(({ id }) => !given.ids!.includes(id));
+      if (method === "checkPermissions") return { notifications: "granted" };
+      return method === "subscribe" ? { subscription: { endpoint: "https://push.test/new", keys: { p256dh: "a", auth: "b" } } } : {};
+    } };
+  stand("Capacitor", app);
+  stand("fetch", async (url: string, init?: RequestInit) => { sent.push(`${init?.method ?? "GET"} ${url}`); return Response.json({ public_key: "key", ok: true }); });
+  const pane = (status: string): [string, Entity] => ["pane:p", { kind: "pane", id: "p", status, agent: null, title: "p", folder: "/" } as unknown as Entity], pc = ["pc", { kind: "pc", name: "Studio", server: "s1", version: "1" } as unknown as Entity] as const;
+  lookAfterAlerts();
+  appHears([{ address: "", connection: "live", entities: new Map([pc, pane("working")]) }, { address: "/pc/tower", connection: "live", entities: new Map([pc, pane("blocked")]) }]);
+  expect(asked).toEqual(["HerdrShell.identify s1"]);
+  jest.advanceTimersByTime(5_000);
+  jest.useRealTimers();
+  const deadline = Date.now() + 10_000;
+  while (up.length > 1 || !sent.some((one) => one.startsWith("POST"))) { if (Date.now() > deadline) throw new Error("It did not get there"); await Bun.sleep(25); }
+  expect(up.map(({ id }) => id)).toEqual(["asks"]);
+  expect(asked).toContain("OvisPush.subscribe");
+  expect(sent.filter((one) => one.startsWith("POST"))).toEqual(["POST /api/push/subscribe"]);
 });

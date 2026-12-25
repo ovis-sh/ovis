@@ -1,6 +1,6 @@
 import type { Way } from "../../../../next/client/way.ts";
-import { APP_BACK_EVENT } from "../lib/nativeApp.ts";
-import { countBack, nextHome, nextPane, nextShows, setReady, stillReady } from "../lib/nextShell.ts";
+import { APP_BACK_EVENT, chooseAnotherPc, inNativeApp } from "../lib/nativeApp.ts";
+import { countBack, nextHome, nextPane, nextPc, nextShows, setReady, stillReady } from "../lib/nextShell.ts";
 import { notificationTargets } from "../lib/notificationTarget.ts";
 import { nobodyChanged } from "../lib/otherClient.ts";
 import { serverIdOfPath } from "../lib/shellMode.ts";
@@ -31,7 +31,7 @@ const pcs = import("./pcs.ts").then(({ PhonePcs }) => new PhonePcs(shown, opensT
 // this device may have been told to forget the PC since
 void pcs.then((all) => all.find(page)).then((pc) => { if (!pc) opensToday(page); }, () => { opensToday(page); });
 let latest: Parameters<NonNullable<Way["shows"]>>[0] = [], settled = false;
-const tidy = async (): Promise<void> => { if (settled) await (await import("./alerts.ts")).tidyAlerts(page, () => latest); };
+const tidy = async (): Promise<void> => { if (settled) await (await import("./alerts.ts")).tidyAlerts((machine) => nextPc(page, machine), () => latest); };
 /** Today's page has settings only of a PC that is on. */
 const isOn = (id: string): boolean => latest.some(({ address, connection }) => address === `/pc/${id}` && connection === "live");
 const settings = (back: string, at: string): string => {
@@ -40,7 +40,7 @@ const settings = (back: string, at: string): string => {
 };
 // before they were looked after at this start, the PC may not know this device yet
 const troubled = async () => { const pc = tried ? await (await (await pcs).find(page))?.connected() : undefined; return pc && (await import("./alerts.ts")).troubled(pc); };
-Object.assign(globalThis, { ovisWay: { ...nextWay(shown, pcs), settings, troubled, shows: (now) => { latest = now; tidy().catch(warn); } } } satisfies { ovisWay: Way });
+Object.assign(globalThis, { ovisWay: { ...nextWay(shown, pcs), settings, troubled, ...inNativeApp() && { choosePc: () => { chooseAnotherPc().catch(warn); } }, shows: (now) => { latest = now; tidy().catch(warn); } } } satisfies { ovisWay: Way });
 stillReady(page);
 
 // an alert was tapped: the worker, and in the Android app the app itself, tells the page that is open

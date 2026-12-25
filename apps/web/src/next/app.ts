@@ -1,5 +1,9 @@
 import { readClipboardContent, readClipboardText } from "../lib/clipboard.ts";
-import { callNative, CLIPBOARD_PLUGIN, hasNativeMethod } from "../lib/nativeApp.ts";
+import { callNative, CLIPBOARD_PLUGIN, hasNativeMethod, tellAppWhichPc } from "../lib/nativeApp.ts";
+import { nextPc } from "../lib/nextShell.ts";
+import { nativeTransport } from "../lib/transport.ts";
+import type { Pc } from "../../../../next/protocol/v1.ts";
+import type { Shown } from "./alerts.ts";
 
 /**
  * What a phone app gives the new client on a page that a PC serves itself: its WebView lets no page read the clipboard, and has none at
@@ -19,3 +23,39 @@ export function useAppsClipboard(): void {
   const write = async (items: readonly ClipboardItem[]): Promise<void> => { for (const item of items) await writeText(await (await item.getType("text/plain")).text()); };
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText: readClipboardText, writeText, write, ...has("read") && { read } } });
 }
+
+const warn = (error: unknown): void => { console.warn("Ovis: this device's alerts were not looked after", error); };
+/** How an alert names a PC, and where that stands on a page a PC serves itself. */
+const addressOf = (machine: string): string => machine === "local" || !machine ? "" : machine.startsWith("shell-pc-") ? nextPc("", machine) : `/pc/${encodeURIComponent(machine)}`;
+let latest: Shown = [], settled = false, stayed = false, looking: Promise<void> | undefined, told = "";
+
+/**
+ * As boot.ts does for a PC that the relay reaches: the push relay gives an address up after 60 quiet days, and the phone may
+ * get another, so the PC is told at each start and whenever somebody comes back and finds it otherwise. A WebView has no
+ * push of its own, so the client does not look after that.
+ */
+async function lookAfter(): Promise<void> {
+  if (!settled || document.hidden || latest.find(({ address }) => address === "")?.connection !== "live") return;
+  const { isAmiss, stayRegistered } = await import("./alerts.ts");
+  if (stayed && !await isAmiss()) return;
+  await stayRegistered(null, nativeTransport);
+  stayed = true;
+}
+const look = (): void => { looking ??= lookAfter().catch(warn).finally(() => { looking = undefined; }); };
+const tidy = (): void => { if (settled) import("./alerts.ts").then(({ tidyAlerts }) => tidyAlerts(addressOf, () => latest)).catch(warn); };
+
+/** Hears what the PCs show: an alert that was answered elsewhere goes from the phone, and the app learns which PC this is. */
+export function appHears(now: Shown): void {
+  latest = now;
+  const own = now.find(({ address, connection }) => address === "" && connection === "live")?.entities.get("pc") as Pc | undefined;
+  if (own && own.name + own.server !== told) { told = own.name + own.server; tellAppWhichPc({ serverId: own.server, name: own.name }); }
+  tidy();
+}
+/** From when what somebody came to see is there. */
+export function lookAfterAlerts(): void {
+  setTimeout(() => { settled = true; look(); tidy(); }, 5_000);
+  setInterval(() => { if (!stayed) look(); }, 30_000);
+  document.addEventListener("visibilitychange", look);
+}
+/** What today's line tells of them; not before they were looked after at this start. */
+export const troubledHere = async () => stayed ? (await import("./alerts.ts")).troubled(nativeTransport) : undefined;

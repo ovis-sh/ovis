@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, GitBranch, Monitor, PanelLeft, Pin, Plus, Settings } from "lucide-react";
+import { ChevronDown, ChevronRight, GitBranch, Monitor, PanelLeft, Pin, Plus, Settings, Undo2 } from "lucide-react";
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Pane, Status, Workspace } from "../../protocol/v1.ts";
 import { Edge, useSize } from "../edge.tsx";
@@ -18,7 +18,7 @@ import { Restarted } from "../restarted.tsx";
 import { saved } from "../settings.ts";
 import sheep from "../sheep.svg?no-inline";
 import { use, used } from "../used.ts";
-import { FIRST_HERE, HOME, isOwn, PAGE, settingsAt, today } from "../way.ts";
+import { choosePc, FIRST_HERE, HOME, isOwn, PAGE, settingsAt, today } from "../way.ts";
 import { useAway } from "../why.tsx";
 import { t } from "../words.ts";
 import { type Branch, branchNote, nameOf, pinnedFirst, treeOf, viewed } from "../workspaces.ts";
@@ -203,6 +203,7 @@ function PcButton({ all, pcs, on, own, backAt }: { all: readonly PcView[]; pcs: 
         const place = backAt(pc), leads = place ? { href: linkTo(pc, place.pane.id) } : isOn(pc) && canBegin(all, pc) ? { href: `${HOME}${pc.address}/new` } : { off: true };
         return { icon: Monitor, label: pc.name, hint: hint(pc), on: pc === on, ...leads, ...index === 0 ? { part: t.pcs } : {} };
       }),
+      ...choosePc ? [{ icon: Undo2, label: t.otherPcs, part: "", act: choosePc }] : [],
       ...own.watch ? [] : [{ icon: Plus, label: t.addPc, part: "", href: settingsAt("environments") }, { icon: Settings, label: t.managePcs, href: settingsAt("environments") }],
     ]} />;
 }

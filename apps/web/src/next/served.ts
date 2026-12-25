@@ -1,6 +1,6 @@
 import type { Handed, Way } from "../../../../next/client/way.ts";
 import type { Pc } from "../../../../next/protocol/v1.ts";
-import { inNativeApp } from "../lib/nativeApp.ts";
+import { chooseAnotherPc, inNativeApp } from "../lib/nativeApp.ts";
 import type { PhonePcs } from "./pcs.ts";
 import { ITSELF, looks, says, Shown, until } from "./shown.ts";
 import type { reach } from "./way.ts";
@@ -37,7 +37,8 @@ const bring = async (): Promise<NonNullable<typeof far>> => {
 
 /** In a phone app, and on an iPhone as an app from the home screen, a link saves no file, or leads out of the page with no way back. */
 const inApp = inNativeApp(), linksSave = !inApp && (navigator as { standalone?: boolean }).standalone !== true;
-if (inApp) import("./app.ts").then(({ useAppsClipboard }) => { useAppsClipboard(); }).catch(failed);
+const app = inApp ? import("./app.ts") : undefined;
+app?.then(({ lookAfterAlerts, useAppsClipboard }) => { useAppsClipboard(); lookAfterAlerts(); }).catch(failed);
 
 const isItself = (url: string): boolean => ITSELF.test(url);
 /** As one that is refused: whoever opened it tries again. */
@@ -60,7 +61,7 @@ document.addEventListener("visibilitychange", () => { seek().catch(warn); });
 (globalThis as { ovisWay?: Handed }).ovisWay ??= (near) => ({
   ...near,
   pcs: shown,
-  shows,
+  ...app ? { shows: (now) => { shows(now); app.then(({ appHears }) => { appHears(now); }).catch(failed); }, troubled: async () => (await app).troubledHere(), choosePc: () => { chooseAnotherPc().catch(failed); } } : { shows },
   fetch: async (url, init = {}) => {
     if (!isItself(url)) return await near.fetch(url, init);
     if (!far && !looks(init)) return says(503, "machine_offline");
