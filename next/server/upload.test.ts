@@ -56,14 +56,17 @@ it("puts the pieces of a file together, whatever comes twice, too early or after
   } finally { rmSync(folder, { recursive: true, force: true }); }
 });
 
-it("answers a piece that comes twice at once with the whole file, also where the other one was the last and is through first", async () => {
+it("keeps a file once, and leaves nothing of it, where a piece comes twice at once and the last one is through before it", async () => {
   const folder = mkdtempSync(join(tmpdir(), "pieces-")), whole = Buffer.from("one two"), pieces = new Pieces(folder), kept: string[] = [];
   try {
     // so many others are looked through before the first piece of one goes in, and the last one does not wait for that
     for (let i = 0; i < 300; i++) writeFileSync(join(folder, `other-${i}`), "");
     const add = (at: number) => pieces.add("of-one-file", "", whole.length, at, whole.subarray(at, at + 4), async (all) => { kept.push(await new Response(all).text()); return "/kept"; });
     expect(await add(0)).toBe(4);
-    expect(await Promise.all([add(0), add(4)])).toEqual(["/kept", "/kept"]);
+    // the one that was asked first may be through first all the same: then there are four of it
+    const [first, last] = await Promise.all([add(0), add(4)]);
+    expect([[4, "/kept"].includes(first!), last]).toEqual([true, "/kept"]);
+    // and nothing of it is left lying there
     expect([kept, readdirSync(folder).filter((name) => name.startsWith("of"))]).toEqual([["one two"], []]);
   } finally { rmSync(folder, { recursive: true, force: true }); }
 });

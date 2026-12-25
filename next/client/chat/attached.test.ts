@@ -13,7 +13,7 @@ it("tells the files of a message from its words", () => {
   // what somebody writes about such a file, or of another one, stays with their words
   for (const words of [
     `Read ${one}`, `${one}\nis gone`, "/review ./.ovis/0a1b2c3d-shot.png", "/review shop/.ovis/0a1b2c3d-shot.png", `/review ${two}`, `/review ${one}`, `/goal make it look like '${one}' but in blue`, `/goal make it look like '${one}'`, `${one} is the old one`, `Image 1: ${one} is better`,
-    "Which?\n/var/log/20261104-shop.log", "Image 1: /srv/photos/20261104-beach.jpg", "Image 1: the left one", "/clear", "",
+    "Which?\n/var/log/20261104-shop.log", "Image 1: /srv/photos/20261104-beach.jpg", "Image 1: the left one", "/clear", "", `Which?\n@"${two}" or @"${two}"`,
   ]) expect(attachedIn(words)).toEqual({ words, files: [] });
 });
 
