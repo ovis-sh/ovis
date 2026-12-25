@@ -1,7 +1,7 @@
 import { deepEqual, doesNotMatch, equal, match, ok } from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { Locator, Page } from "playwright-core";
-import type { Entry, Limit, Pane, Pc, Question, Shape, Start, Step, Tab, Task, Workspace } from "../protocol/v1.ts";
+import type { Answer, Entry, Limit, Pane, Pc, Question, Shape, Start, Step, Tab, Task, Workspace } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
 import type { ScriptedPc } from "./server.ts";
 import { push, talk } from "./shop.ts";
@@ -365,6 +365,57 @@ export const WAYS: Ways = {
     await Bun.sleep(1_500);
     equal(await box(page).inputValue(), "");
     deepEqual(pc.typed, ["pay answers q2: the small one"]);
+  } },
+
+  "one goes back to the question before, which shows what it was answered with": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.put(inWords({ id: "q2", write: true, back: "left" }));
+    let over: Answer["over"];
+    pc.onAnswer = (question, answer) => {
+      over = answer.over;
+      pc.gone(`question:${question.id}`);
+      if (answer.back) pc.put(inWords({ write: true, given: { options: ["2"], text: null } }));
+    };
+    await open();
+    const own = card(page).getByRole("textbox"), back = card(page).getByRole("button", { name: "Back" });
+    await own.fill("half a thought");
+    await tap(back);
+    await until(async () => await option(page, 2).getAttribute("aria-pressed") === "true");
+    deepEqual(pc.typed, ["pay answers q2: back"]);
+    equal(await back.count(), 0);
+    // that was for the other one
+    equal(await own.inputValue(), "");
+    await until(async () => await box(page).inputValue() === "half a thought");
+    await tap(option(page, 3));
+    await gone(card(page));
+    // an Ovis that has begun anew meanwhile no longer knows that it was answered, and calls it as it did then
+    pc.put(inWords({ write: true, given: { options: ["3"], text: null } }));
+    await ready(option(page, 1));
+    equal(await option(page, 3).getAttribute("aria-pressed"), "true");
+    // the message box answers it too, once it is empty
+    for (const words of ["", "1"]) await box(page).fill(words);
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    await gone(card(page));
+    // own words are there to be changed, also where the way back leads nowhere
+    pc.put(inWords({ id: "q3", write: true, back: "left", given: { options: [], text: "the small one" } }));
+    await see(card(page));
+    await page.context().setOffline(true);
+    await tap(back);
+    await see(card(page).getByText("No connection", { exact: true }));
+    await page.context().setOffline(false);
+    pc.next = (request) => ({ request, result: "unclear" });
+    await tap(back);
+    await see(card(page).getByText("The question before did not come. Look at the terminal."));
+    equal(await own.inputValue(), "the small one");
+    // who took them out does not find them there again
+    await own.fill("");
+    await beside(page);
+    equal(await own.inputValue(), "");
+    await own.fill("the large one");
+    await tap(card(page).getByRole("button", { name: "Send answer" }));
+    await gone(card(page));
+    deepEqual(pc.typed, ["pay answers q2: back", "pay answers q1: 3", "pay answers q1: 1", "pay answers q3: the large one"]);
+    deepEqual(over, { options: [], text: "the small one" });
   } },
 
   "what comes from a card into the box takes no syllable that is being composed there, nor is taken by it": { on: "chromium", async walk({ page, pc, open }) {

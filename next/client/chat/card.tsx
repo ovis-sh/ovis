@@ -1,12 +1,12 @@
-import { Check, ChevronDown, ChevronUp, LoaderCircle } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { ArrowLeft, Check, ChevronDown, ChevronUp, LoaderCircle } from "lucide-react";
+import { type ReactNode, useState } from "react";
 import { grants } from "../../protocol/plain.ts";
 import type { Question } from "../../protocol/v1.ts";
 import { askedIn, saidOf, useRead } from "../card.tsx";
 import { t } from "../card-words.ts";
 import type { Drafts } from "../drafts.ts";
 import { later } from "../later.ts";
-import { isOpen, isTrouble, type Sent } from "../outbox.ts";
+import { act, isOpen, isTrouble, type Sent, uuid } from "../outbox.ts";
 import { TOOL } from "../parts.tsx";
 import { Drawing } from "./drawing.tsx";
 import { Markdown, Words } from "./markdown.tsx";
@@ -24,9 +24,8 @@ export const answerOf = ({ question, options, text }: Extract<Sent["what"], { ki
 /** What was begun on a card and is on no disk, by its question: it is there again for who has looked at another pane. */
 const begun = new Map<string, unknown>();
 export function useBegun<T>(id: string, first: T): [T, (change: (now: T) => T) => void] {
-  const [now, set] = useState(() => begun.has(id) ? begun.get(id) as T : first);
-  useEffect(() => { begun.set(id, now); }, [id, now]);
-  return [now, set];
+  const [now, set] = useState(begun.get(id) as T | undefined);
+  return [now ?? first, (change) => { const next = change((begun.get(id) as T | undefined) ?? first); begun.set(id, next); set(next); }];
 }
 /** Where the words on the card of `chat` are kept: those for its message box are others. */
 export const cardOf = (chat: string): string => `${chat}|card`;
@@ -35,19 +34,24 @@ export const cardOf = (chat: string): string => `${chat}|card`;
  * The question of a pane and its answers. `sent` is the last answer given to it, which the outbox keeps, so the card
  * may close and open again and still says what was pressed. Give it the question's id as `key`: another question is another card.
  */
-export function Card({ question, behind, sent, drafts, place, answer, watch, terminal }: {
-  question: Question; /** Something covers it: nobody has read it before that is gone. */ behind: boolean; sent: Sent | undefined; drafts: Drafts; /** Where they keep its words. */ place: string; answer: (options: string[], text: string | null) => void; /** Nobody can answer from here. */ watch: boolean; terminal: ReactNode;
+export function Card({ address, question, behind, sent, drafts, answer, watch, terminal }: {
+  address: string; question: Question; /** Something covers it: nobody has read it before that is gone. */ behind: boolean; sent: Sent | undefined; drafts: Drafts; answer: (options: string[], text: string | null) => void; /** Nobody can answer from here. */ watch: boolean; terminal: ReactNode;
 }) {
-  const { text, about, options, many, write, prose, screen } = question, keyed = useKeyed(screen !== undefined);
+  const { text, about, options, many, write, prose, screen, given: before } = question, keyed = useKeyed(screen !== undefined), place = cardOf(`${address}|${question.pane}`);
   const given = sent?.what.kind === "answer" ? sent.what : undefined;
   /** What is on its way, also from the message box or another tab: it shows instead of what was picked here. A key is that until the screen has changed. */
   const out = sent && !isTrouble(sent) && given?.question.screen?.id === screen?.id ? given : undefined;
-  const [chosen, setChosen] = useBegun<readonly string[]>(question.id, given?.options ?? []);
-  const [own, setOwn] = useState(() => { const was = drafts.of(place); return screen ? "" : was.to === question.id ? was.text : given?.text ?? ""; });
+  const [chosen, setChosen] = useBegun<readonly string[]>(question.id, given?.options ?? before?.options ?? []);
+  /** That the words were taken out here: those it was answered with before do not come again. */
+  const emptied = `${question.id} emptied`;
+  const [typed, setOwn] = useState(() => { const was = drafts.of(place); return screen ? undefined : was.to === question.id ? was.text : begun.has(emptied) ? "" : given ? given.text ?? "" : undefined; });
+  const own = typed ?? before?.text ?? "";
   const { fresh, anew, begins, isMeant } = useRead(`${askedIn(question)}${sent && isTrouble(sent) ? sent.request : ""}${behind}${screen !== undefined && !keyed}`);
   /** Down to one line, so that what the answer depends on can be read above it. */
   const [folded, setFolded] = useState(false);
-  const still = fresh || watch || out !== undefined;
+  /** What came of the way back. It is worth nothing later: without a connection it only says so. */
+  const [turned, setTurned] = useState<"sending" | "lost" | "unclear" | null>(null);
+  const still = fresh || watch || out !== undefined || turned === "sending";
   const words = own.trim() || null;
   const press = (id: string): void => {
     if (!isMeant() || still) return;
@@ -60,13 +64,22 @@ export function Card({ question, behind, sent, drafts, place, answer, watch, ter
     if (drafts.of(place).text === own) drafts.write(place, { text: "", files: [] });
     answer(many ? chosen.filter((id) => options.some((option) => option.id === id)) : [], words);
   };
-  const said = sent && saidOf(sent);
+  const turn = async (): Promise<void> => {
+    if (!isMeant() || still) return;
+    setTurned("sending");
+    const receipt = await act(`${address}/v1/panes/${encodeURIComponent(question.pane)}/answer`, { request: uuid(), question: question.id, options: [], text: null, back: true }).catch(() => navigator.onLine ? undefined : null);
+    // the other question may be a moment behind: this one is new again
+    anew();
+    setTurned(receipt === null ? "lost" : receipt?.result === "delivered" ? null : "unclear");
+  };
+  const said = sent && saidOf(sent) || turned && { sending: t.sending, lost: t.connection.lost, unclear: t.notBack }[turned];
 
   const kinds = grants(options.map(({ label }) => label));
   const panel = "flex-none rounded-xl border border-hair bg-frame shadow-edge", /** A file's name such as __init__.py stays as it is. */ inWords = (text: string): ReactNode => prose && /[*`]/.test(text) ? <Words text={text} /> : text;
   return (
     <section className="card mx-auto mb-2 flex max-h-[60%] w-[calc(100%-1.5rem)] max-w-(--chat-width) flex-col gap-2 overflow-y-auto overscroll-contain rounded-2xl border border-hair-strong bg-well p-2 shadow-card" aria-label={t.question} {...begins}>
       <header className="flex flex-none items-center gap-2 pl-2">
+        {question.back && !watch && <button type="button" className="-ml-1 flex min-h-8.5 flex-none items-center gap-1 self-start rounded-sm px-2 text-xs text-dim hover:bg-hover aria-disabled:opacity-50 touch:min-h-11 touch:text-sm" aria-disabled={still} onClick={() => void turn()}><ArrowLeft size={14} />{t.back}</button>}
         <div className="flex min-w-0 flex-1 items-baseline gap-2">
           <i className="size-1.75 flex-none rounded-full bg-accent" />
           {prose ? <div {...!text.includes("\n") && { role: "heading", "aria-level": 2 }} className={`says min-w-0 flex-1 break-words text-strong ${folded ? "max-h-[1lh] overflow-hidden" : ""}`}><Markdown text={text} /></div>
@@ -83,7 +96,7 @@ export function Card({ question, behind, sent, drafts, place, answer, watch, ter
           : <p className="px-2 pb-1 text-sm text-dim">{watch ? t.unreadable : t.answerInTerminal} {terminal}</p>)}
         {options.length > 0 && <div className={`${panel} divide-y divide-hair overflow-hidden`} role={many ? "group" : undefined}>
           {options.map(({ id, label, detail }, i) => {
-            const on = (out?.options ?? (many ? chosen : [])).includes(id), kind = kinds[i], { name, pick } = nameOf(label);
+            const on = (out?.options ?? (many ? chosen : before?.options ?? [])).includes(id), kind = kinds[i], { name, pick } = nameOf(label);
             return (
               <button key={id} type="button" aria-pressed={on} aria-disabled={still} disabled={watch} onClick={() => press(id)}
                 className="option flex min-h-8.5 w-full items-baseline gap-2 px-3 py-2 text-left text-sm text-strong hover:bg-hover aria-disabled:text-dim aria-pressed:bg-accent-soft aria-pressed:text-strong aria-pressed:shadow-[inset_0_0_0_1px_var(--accent)] touch:min-h-11 touch:text-lg">
@@ -94,13 +107,15 @@ export function Card({ question, behind, sent, drafts, place, answer, watch, ter
                   {kind && <small className="ml-auto rounded-full bg-raised px-1.75 text-xs/5 font-normal text-dim">{t.grants[kind]}</small>}
                   {detail && <small className="basis-full text-xs font-normal text-dim touch:text-base">{inWords(detail)}</small>}
                 </span>
-                {on && !many && isOpen(sent!) && <LoaderCircle size={16} className="flex-none animate-spin self-center text-accent" />}
+                {out && on && !many && isOpen(sent!) && <LoaderCircle size={16} className="flex-none animate-spin self-center text-accent" />}
               </button>
             );
           })}
         </div>}
         {write && !watch && <label className="flex flex-none flex-col gap-1 px-2 text-xs text-dim">{options.length > 0 && t.orOwnWords}
-          <textarea className="max-h-36 min-h-8.5 w-full resize-none rounded-md border border-line-strong bg-input px-3 py-1.5 text-text [field-sizing:content] touch:min-h-11 touch:py-2.5 text-chat/normal touch:text-[length:max(16px,var(--chat-size))]" rows={1} value={out ? out.text ?? "" : own} placeholder={t.ownWords} aria-label={t.ownWords} readOnly={out !== undefined} onChange={({ target: { value } }) => { setOwn(value); drafts.write(place, { text: value, files: [], to: question.id }); }}
+          {/* what an answer takes away is on the card: an empty box is no word of it, nor is one with other words */}
+          {before?.text && !out && own !== before.text && <span className="break-words whitespace-pre-wrap">{t.inPlaceOf(before.text)}</span>}
+          <textarea className="max-h-36 min-h-8.5 w-full resize-none rounded-md border border-line-strong bg-input px-3 py-1.5 text-text [field-sizing:content] touch:min-h-11 touch:py-2.5 text-chat/normal touch:text-[length:max(16px,var(--chat-size))]" rows={1} value={out ? out.text ?? "" : own} placeholder={t.ownWords} aria-label={t.ownWords} readOnly={out !== undefined} onChange={({ target: { value } }) => { setOwn(value); if (value) begun.delete(emptied); else begun.set(emptied, true); drafts.write(place, { text: value, files: [], to: question.id }); }}
             onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing && event.keyCode !== 229 && (settings.enterSends || event.metaKey || event.ctrlKey)) { event.preventDefault(); if (words) hand(); } }} />
         </label>}
         {!watch && (many || words) && <button type="button" className="mx-2 mb-1 min-h-8.5 flex-none self-start rounded-md bg-primary px-4 font-medium text-on-primary aria-disabled:opacity-50 touch:min-h-11" aria-disabled={still || (!words && chosen.length === 0)} onClick={hand}>{t.submit}</button>}
