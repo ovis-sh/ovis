@@ -20,7 +20,7 @@ export function kindOf(name: string): Kind {
   // whoever brought a tool along that asks, asks somebody else
   if (/^(?:ask(?:_?user)?(?:_?question)?|question|clarify|request_(?:user_input|permissions)|exit_?plan_?mode)$/i.test(name)) return "ask";
   if (GOES_ON.test(word)) return "command";
-  if (/edit|write|(?<!dis)patch|replace|create_file/.test(word)) return "edit";
+  if (/edit|write|patch|replace|create_file/.test(word.replaceAll("dispatch", ""))) return "edit";
   if (/^kill|^tool_?search$/.test(word)) return "other";
   if (/bash|shell|exec|command|terminal|^run/.test(word)) return "command";
   if (/web|url|fetch/.test(word)) return "web";
