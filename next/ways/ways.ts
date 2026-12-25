@@ -2205,6 +2205,76 @@ export const WAYS: Ways = {
     await see(page.getByRole("listitem").filter({ hasText: "Write" }).last());
   } },
 
+  "what a press opens at the end of a chat opens under the finger, comes into sight as far as its line has room, and a second press closes it": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const said = (lines: number): string => Array.from({ length: lines }, (_, i) => `line ${i + 1};`).join("\n");
+    pc.chats.set("pay", talk(...Array.from({ length: 8 }, (_, i) => ({ type: "text" as const, text: `Before ${i}.` })), { type: "user", text: "Go on" }, { type: "tool", name: "Bash", summary: "Look around" }, { type: "tool", name: "Read", summary: "src/a.ts" }, { type: "tool", name: "Read", summary: "src/b.ts" }, { type: "text", text: "It is done.\n\nBoth files are read.\n\nThey are as they were.\n\nNothing else is left.", ends: true }));
+    pc.details.set("e10", { given: { file_path: "src/a.ts" }, answer: said(15) });
+    pc.details.set("e11", { given: { file_path: "src/b.ts" }, answer: said(40) });
+    await open();
+    const log = page.getByRole("log"), work = log.getByRole("button", { name: /2 reads · 1 command/ }), end = (): Promise<number> => log.evaluate((log) => Math.round(Math.abs(log.scrollTop)));
+    await see(page.getByText("Nothing else is left."));
+    const top = async (of: Locator): Promise<number> => (await of.boundingBox())!.y;
+    /** Presses it, and says by how much it moved at most while the next thirty frames were drawn. */
+    const press = async (of: Locator): Promise<number> => {
+      const { x, y, height } = (await of.boundingBox())!;
+      await of.evaluate((one) => {
+        const stood: number[] = [], drawn = new MessageChannel(), next = (): number => requestAnimationFrame(() => drawn.port2.postMessage(0));
+        drawn.port1.onmessage = () => { stood.push(one.getBoundingClientRect().top); next(); };
+        Object.assign(globalThis, { stood });
+        next();
+      });
+      await page.touchscreen.tap(x + 60, y + height / 2);
+      await until(async () => await page.evaluate("stood.length") as number > 30);
+      return Math.max(...(await page.evaluate<number[]>("stood")).map((at) => Math.abs(at - y)));
+    };
+    // WebKit scrolls by whole pixels
+    const stays = (moved: number): string => moved < 2 ? "stays" : `moved by ${moved}`;
+    deepEqual([stays(await press(work)), await log.getByRole("listitem").count(), await end() > 40], ["stays", 3, true]);
+    // the same place again
+    deepEqual([stays(await press(work)), await log.getByRole("listitem").count(), await end()], ["stays", 0, 0]);
+    // the chat is at its end, and goes on there
+    await Bun.sleep(1_600);
+    pc.say("pay", { type: "text", id: "more", at: Date.now(), text: "One thing more.", ends: true });
+    await see(page.getByText("One thing more."));
+    equal(await end(), 0);
+    // more than has room below its line: all of it is seen, and the line goes up no further than that takes
+    await press(work);
+    const step = (name: string): Locator => log.getByRole("listitem").filter({ hasText: name }), short = step("src/a.ts"), long = step("src/b.ts"), was = await top(short);
+    await press(short.getByRole("button").first());
+    const { y, height } = (await short.boundingBox())!, foot = await top(page.getByRole("button", { name: "To the newest" }));
+    ok(y < was && y + height <= foot && y + height > foot - 20, `${was} ${y} ${height} ${foot}`);
+    // the rest of a text goes on where the button for it stood
+    await press(long.getByRole("button").first());
+    const first = await top(long), all = long.getByRole("button", { name: "Show all 40 lines" }), stood = await top(all);
+    await press(all);
+    await see(long.getByText("line 21;"));
+    const next = await long.locator("pre").last().evaluate((pre) => { const text = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT).nextNode()!, range = document.createRange(), from = text.textContent!.indexOf("line 21;"); range.setStart(text, from); range.setEnd(text, from + 8); return range.getBoundingClientRect().top; });
+    ok(Math.abs(await top(long) - first) < 2 && Math.abs(next - stood) < 12, `${first} ${await top(long)}, ${stood} ${next}`);
+    // more than a screen: its line goes up only so far that one sees what it stands under
+    pc.another("pay", talk(...Array.from({ length: 8 }, (_, i) => ({ type: "text" as const, text: `Before ${i}.` })), { type: "user", text: "All of it" }, ...Array.from({ length: 30 }, (_, i) => ({ type: "tool" as const, name: "Bash", summary: `Step ${i}` })), { type: "text", text: "All is done.", ends: true }));
+    await see(page.getByText("All is done."));
+    const many = log.getByRole("button", { name: /30 commands/ }), edge = await top(log);
+    await press(many);
+    ok(Math.abs(await top(many) - edge - 80) < 2, `${await top(many)} ${edge}`);
+  } },
+
+  "of an agent at work the steps that one opened at the end of the chat go on in sight": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", since: Date.now() });
+    pc.chats.set("pay", talk(...Array.from({ length: 12 }, (_, i) => ({ type: "text" as const, text: `Before ${i}.` })), { type: "user", text: "Go on" }, { type: "tool", name: "Bash", summary: "step 0", ok: null }));
+    await open();
+    const log = page.getByRole("log");
+    await log.getByRole("button", { name: /Working…/ }).tap();
+    await see(page.getByRole("listitem").filter({ hasText: "step 0" }));
+    for (let i = 1; i < 5; i++) {
+      await Bun.sleep(i === 1 ? 100 : 700);
+      pc.say("pay", { type: "tool", id: `step${i}`, name: "Bash", summary: `step ${i}`, ok: null, detail: true, at: Date.now() });
+      await until(() => inView(page.getByRole("listitem").filter({ hasText: `step ${i}` })));
+      equal(await log.evaluate((log) => Math.round(log.scrollTop)), 0);
+    }
+  } },
+
   "a question and its answer, opened again, are words and choices": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const store = { question: "Which store?", header: "Store", multiSelect: false, options: [{ label: "Redis", description: "Fast" }, { label: "Postgres", description: "One thing less to run" }] };
