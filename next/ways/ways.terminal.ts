@@ -484,6 +484,64 @@ export const TERMINAL_WAYS: Ways = {
     await gone(now);
   } },
 
+  "what stops a program and what answers a question wait behind nothing that was typed while the line was gone, which is no answer": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    await page.clock.install();
+    const terminal = pc.terminal("pay"), [now, drop] = ["Type it now", "Drop"].map((name) => page.getByRole("button", { name })) as [Locator, Locator], waits = (words: string): Promise<void> => see(page.getByText(words, { exact: true }));
+    const prints = async (words: string): Promise<void> => { terminal.print(words); await page.clock.runFor(1_000); };
+    /** The line is gone for so long, and this is typed as it goes. */
+    const gap = async (ms: number, typed: string, meanwhile = ""): Promise<void> => {
+      const { opened } = terminal;
+      pc.off = true;
+      pc.cut();
+      await page.keyboard.type(typed);
+      await page.clock.runFor(ms);
+      terminal.print(meanwhile);
+      pc.off = false;
+      await until(async () => { await page.clock.runFor(1_000); return terminal.opened > opened; });
+    };
+    pc.gone("question:q1");
+    terminal.print("$ ");
+    await open(TERMINAL);
+    await page.clock.runFor(1_000);
+    await shows(page, "$");
+    await canvas(page).click();
+    await gap(12_000, "ls");
+    await waits("ls");
+    await see(now);
+    await page.keyboard.press("Control+c");
+    await page.keyboard.press("Escape");
+    await until(() => terminal.typed === "\x03\x1b");
+    await waits("ls");
+    // it is no password, and what is typed on the question is
+    await prints("\r\n[sudo] password for one: ");
+    await gone(now);
+    await waits("ls");
+    await page.keyboard.type("pw");
+    await page.keyboard.press("Enter");
+    await until(() => terminal.typed === "\x03\x1bpw\r");
+    await prints("\r\n$ ");
+    await now.click();
+    await until(() => terminal.typed === "\x03\x1bpw\rls");
+    await gone(drop);
+    // nor does a password go into a line where it can be read
+    await prints("\r\n[sudo] password for two: ");
+    await gap(1_000, "pw", "\r\n$ ");
+    await waits("••");
+    await see(drop);
+    await gone(now);
+    await drop.click();
+    // also where it was typed on the picture from before
+    await prints("\r\n[sudo] password for three: ");
+    terminal.typed = "";
+    terminal.late = true;
+    await gap(60_000, "", "\r\n$ ");
+    await page.keyboard.type("pw");
+    terminal.redraw();
+    await waits("••");
+    await gone(now);
+    equal(terminal.typed, "");
+  } },
+
   "what was typed right before a long cut waits for a word, and goes in once": { async walk({ page, pc, open }) {
     await page.clock.install();
     const terminal = pc.terminal("pay");

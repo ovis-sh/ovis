@@ -19,6 +19,8 @@ export interface Line {
   since: number;
   /** Typed here, and not there: the connection was away too long to type it unasked. */
   held: string | null;
+  /** Among it is an answer that the screen does not show: that is for a question only, and what has none in it for no question. */
+  secret: boolean;
   /** Sent just before the PC forgot this viewer, as when its Ovis starts anew: it may be typed or not. */
   unsure: string | null;
   /** Whether this device may type into it, and not only look. */
@@ -61,7 +63,7 @@ export class TerminalConnection {
   #socket: WebSocket | null = null;
   /** The PC has said its first word on this connection: what it is told before that would come out of turn. */
   #greeted = false;
-  #line: Line = { state: "opening", since: Date.now(), held: null, unsure: null, types: true, caught: false };
+  #line: Line = { state: "opening", since: Date.now(), held: null, secret: false, unsure: null, types: true, caught: false };
   #changed = new Set<() => void>();
   #closed = false;
 
@@ -150,30 +152,34 @@ export class TerminalConnection {
     // there is nobody to type it to, and the screen says so; and where the mouse was is worth nothing later
     if (this.#closed || !bytes.length || !types || state === "exited" || state === "gone" || state === "taken" || (mouse && !live)) return false;
     const typed: Typed = { bytes, at: Date.now(), secret, went: false };
-    // where only an Enter waits, this is what they do instead: they press it now, or write on
-    if (live && !mouse && Date.now() - this.#seen > SEEN_MS && isEnter(this.#held)) this.#held = [];
-    // what the person has not decided on yet goes before it
-    if (!mouse && this.#held.length) this.#held.push(typed);
+    // where only keys wait, this is what they do instead: they press them now, or write on
+    if (live && !mouse && Date.now() - this.#seen > SEEN_MS && areKeys(this.#held)) this.#held = [];
+    // what the person has not decided on yet goes before it. But a program can be stopped at any time, and an answer is for the question that stands there now
+    const passes = live && (stops(bytes) || (secret && !this.#line.secret));
+    if (!mouse && this.#held.length && !passes) this.#held.push(typed);
     else {
       this.#typing.push(typed);
       if (live) this.#send(typed);
     }
-    this.#show({ held: this.#waiting() });
+    this.#show(this.#waiting());
     return true;
   }
 
   /** What stands here is what the terminal shows. */
   #isThere = (): boolean => this.#line.state === "live" && this.#line.caught;
-  /** What was typed on a screen from long ago goes out once the one of now is there, but never to a question: whoever typed it has seen none. */
+  /**
+   * What was typed on a screen from long ago goes out once the one of now is there, but never to a question: whoever typed it has
+   * seen none. Nor an answer where nothing is asked any more: it would be there to read.
+   */
   #decide = (): void => {
     clearTimeout(this.#deciding);
     if (!this.#old || this.#line.state !== "live") return;
     const asks = this.#line.caught ? this.asks() : null;
     if (asks === null && Date.now() < this.#by) { this.#deciding = setTimeout(this.#decide, 100); return; }
     this.#old = false;
-    if (asks === false) for (const typed of this.#typing) this.#send(typed);
+    if (asks === false && !this.#typing.some(({ secret }) => secret)) for (const typed of this.#typing) this.#send(typed);
     else [this.#held, this.#typing] = [[...this.#typing, ...this.#held], []];
-    this.#show({ held: this.#waiting() });
+    this.#show(this.#waiting());
   };
 
   /** What was held goes out now, or is dropped. */
@@ -184,7 +190,7 @@ export class TerminalConnection {
       this.#typing = [...this.#typing, ...held];
       for (const typed of held) this.#send(typed);
     }
-    this.#show({ held: this.#waiting() });
+    this.#show(this.#waiting());
   }
   /** The person has looked whether it was typed. */
   sure(): void { this.#show({ unsure: null }); }
@@ -393,7 +399,7 @@ export class TerminalConnection {
       this.#held = [...this.#typing.map((typed) => ({ ...typed, went: false })), ...this.#held];
       this.#typing = [];
     } else if (first && !opens) [this.#typing, this.#held] = atEnter(this.#typing);
-    this.#show({ state: "live", types, caught: false, held: this.#words(this.#held), unsure: lost.length ? (this.#line.unsure ?? "") + this.#words(lost)! : this.#line.unsure });
+    this.#show({ state: "live", types, caught: false, ...this.#waiting(true), unsure: lost.length ? (this.#line.unsure ?? "") + this.#words(lost)! : this.#line.unsure });
     if (goes_on) this.#say({ type: "there" });
     this.#sized();
     // somebody came while it was opened
@@ -449,7 +455,10 @@ export class TerminalConnection {
   }
 
   /** What is typed here and not there: without a connection that is all of it. */
-  #waiting(): string | null { return this.#words(this.#line.state === "live" ? this.#held : [...this.#typing, ...this.#held]); }
+  #waiting(live = this.#line.state === "live"): Pick<Line, "held" | "secret"> {
+    const all = live ? this.#held : [...this.#typing, ...this.#held];
+    return { held: this.#words(all), secret: all.some(({ secret }) => secret) };
+  }
 
   #words(all: readonly Typed[]): string | null {
     return all.length ? all.map(({ bytes, secret }) => secret ? "•".repeat(bytes.length) : inWords(bytes)).join("") : null;
@@ -468,8 +477,10 @@ export class TerminalConnection {
 const ENTER = new RegExp(`${"\x1b"}\\[200~.*?${"\x1b"}\\[201~|(${"\x1b"}?[\r\n]|${"\x1b"}(?:OM|\\[13(?:;[\\d:]+)?u|\\[27;\\d+;13~))`, "gs");
 /** A letter for each byte. */
 const lettersOf = (typed: readonly Typed[]): string => new TextDecoder("latin1").decode(joined(typed.map(({ bytes }) => bytes)));
-/** Whether nothing but Enter was pressed. */
-const isEnter = (typed: readonly Typed[]): boolean => typed.length > 0 && lettersOf(typed).replace(ENTER, (all, enter?: string) => enter === undefined ? all : "") === "";
+/** Ctrl+C, Ctrl+Z, Esc or Ctrl+\: what somebody presses to stop a program. */
+const stops = (bytes: Uint8Array): boolean => bytes.length === 1 && [0x03, 0x1a, 0x1b, 0x1c].includes(bytes[0]!);
+/** Whether nothing but Enter and these was pressed. */
+const areKeys = (typed: readonly Typed[]): boolean => lettersOf(typed.filter(({ bytes }) => !stops(bytes))).replace(ENTER, (all, enter?: string) => enter === undefined ? all : "") === "";
 /** What stands before the first Enter, and all from there on. */
 function atEnter(typed: readonly Typed[]): [Typed[], Typed[]] {
   let left = [...lettersOf(typed).matchAll(ENTER)].find(([, enter]) => enter !== undefined)?.index ?? Infinity;
