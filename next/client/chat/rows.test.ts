@@ -161,7 +161,7 @@ it("says at the last of the messages that wait for the agent how many they are, 
 it("marks what waits in the agent's own queue by its record, with what was sent from elsewhere in its place there, and says once how many they are", () => {
   const told = (queue: string[], items: Sent[], now: boolean | null = null, entries: Entry[] = [one], view = viewOf(entries, { queue })): unknown[] => rowsOf(entries, shown(items, view, false), { thinking: false, resting: false, waits: 0, queue, has: found(items, view), now }).slice(entries.length).map((row) => {
     if (row.kind === "sent") return [row.id, row.unread ? "waits" : "", row.sent.state, ...row.waits ? [row.waits.n] : []];
-    return row.kind === "entry" ? [row.id, row.unread ? "waits" : "", row.entry.type === "user" && row.entry.text] : row;
+    return row.kind === "queued" ? [row.id, "waits", row.entry.text] : row.kind === "entry" ? [row.id, "", row.entry.type === "user" && row.entry.text] : row;
   });
   const all = [sent("no", "First", "one", { state: "refused" }), sent("1", "Fix  it", "one", { settled: 200 }), sent("2", "And this", "one", { state: "unclear", settled: 300 }), sent("read", "And that", "one", { settled: 350 }), sent("3", "Fix it", "one", { state: "sending", made: 400 })];
   expect(told(["Fix it", "From the PC", "And this"], all, true)).toEqual([

@@ -23,6 +23,7 @@ import { sharedEnds } from "./paths.ts";
 import type { ChatReader } from "./reader.ts";
 import type { Row, UnreadRow } from "./rows.ts";
 import { upTo } from "./scroll.ts";
+import { toolsOf, type TurnRow } from "./turns.ts";
 
 type Work = Extract<Row, { kind: "work" }>;
 type Tool = Extract<Entry, { type: "tool" }>;
@@ -33,25 +34,27 @@ export type Live = { status: "working" | "blocked" | "cut"; since: number | unde
 const LINE = "flex min-h-8.5 w-full items-center gap-2 rounded-md px-1 text-left text-sm text-dim touch:min-h-11";
 
 /** One row of the chat. It is drawn again only when something in it changed, however long the chat is. */
-export const RowView = memo((given: RowProps) => <Held of={given.row} instead={(again) => <RowBroke {...given} again={again} />}><RowIn {...given} /></Held>, (a, b) => a.reader === b.reader && a.act === b.act && a.live?.status === b.live?.status && a.live?.since === b.live?.since && a.live?.says === b.live?.says && a.agent === b.agent && same(a.row, b.row));
+export const RowView = memo((given: RowProps) => <Held of={given.row} instead={(again) => <RowBroke {...given} again={again} />}><RowIn {...given} /></Held>, (a, b) => a.reader === b.reader && a.act === b.act && a.live?.status === b.live?.status && a.live?.since === b.live?.since && a.live?.says === b.live?.says && a.agent === b.agent && a.within === b.within && a.onFold === b.onFold && same(a.row, b.row));
 
-/** `agent`: what somebody calls the one that is talked with. */
-interface RowProps { row: Row; live?: Live; agent?: string | undefined; reader: Reader; act: Acts }
+/** `agent`: what somebody calls the one that is talked with. `within`: somebody has opened the turn that it belongs to, so its steps are there at once. `onFold` opens the turn that a line stands for, or closes it. */
+interface RowProps { row: Row | TurnRow; live?: Live; agent?: string | undefined; reader: Reader; act: Acts; within?: boolean; onFold?: (turn: TurnRow) => void }
 /** One that cannot be drawn takes no other with it, and its words are there as they were written. */
 function RowBroke({ row, act, again }: RowProps & { again: () => void }) {
-  const text = row.kind === "entry" && "text" in row.entry ? row.entry.text : row.kind === "sent" && row.sent.what.kind === "message" ? row.sent.what.text : "";
+  const text = (row.kind === "entry" || row.kind === "queued") && "text" in row.entry ? row.entry.text : row.kind === "sent" && row.sent.what.kind === "message" ? row.sent.what.text : "";
   // of one's own message the same word sends it again
   const own = row.kind === "sent" && row.sent.what.kind === "message";
   return <><p className="text-sm text-dim">{broken.part} {!own && <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={again}>{t.tryAgain}</button>}</p>{text && <p className="text-chat break-words whitespace-pre-wrap">{text}</p>}{own && <Went sent={row.sent} act={act} slow behind={row.behind} n={row.waits?.n} />}</>;
 }
-function RowIn({ row, live = null, agent = "", reader, act }: RowProps) {
-  if (row.kind === "work") return <WorkRow work={row} live={live} reader={reader} />;
+function RowIn({ row, live = null, agent = "", reader, act, within = false, onFold }: RowProps) {
+  if (row.kind === "turn") return <TurnLine turn={row} onFold={onFold!} />;
+  if (row.kind === "work") return <WorkRow work={row} live={live} reader={reader} within={within} />;
   if (row.kind === "foot") return <Foot text={row.text} at={row.at} />;
   if (row.kind === "unread") return <Unread row={row} agent={agent} act={act} />;
+  if (row.kind === "queued") return <Mine entry={row.entry} reader={reader} unread />;
   if (row.kind === "sent") return row.sent.what.kind === "answer" ? <AnswerRow sent={row.sent} act={act} /> : <MessageRow {...row} act={act} />;
   const { entry } = row;
   switch (entry.type) {
-    case "user": return <Mine entry={entry} reader={reader} unread={row.unread} />;
+    case "user": return <Mine entry={entry} reader={reader} />;
     case "text": return <>{entry.text !== "" && <div className="says"><Markdown text={entry.text} /></div>}<Pictures of={entry} reader={reader} /></>;
     case "note": return <NoteRow note={entry} />;
     // where they do not fit beside it, the files stand below what is said of all of them
@@ -67,7 +70,7 @@ const Bubble = ({ text, copied = text, files, sent = [], at, look = "", unread =
 type Reader = Pick<ChatReader, "detail" | "picture">;
 
 /** What somebody said. The pictures they sent along stand over it as they did on their way, the other files under it. */
-function Mine({ entry, reader, unread }: { entry: Extract<Entry, { type: "user" }>; reader: Reader; unread: boolean | undefined }) {
+function Mine({ entry, reader, unread = false }: { entry: Extract<Entry, { type: "user" }>; reader: Reader; unread?: boolean }) {
   const address = useContext(PictureAddress), { words, own, files } = attachedIn(entry.text, (n, path) => address(path) && t.image(n)), pictures = files.filter((file) => address(file)), others = files.filter((file) => !address(file)), shots = useShots(pictures.length > 0);
   return <>
     <Pictures of={entry} reader={reader} look="justify-end" />
@@ -114,8 +117,10 @@ function Said({ text }: { text: string }) {
 }
 
 /** Rows are made anew at each reading, from entries that stay the same objects. */
-function same(a: Row, b: Row): boolean {
+function same(a: Row | TurnRow, b: Row | TurnRow): boolean {
+  if (a.kind === "turn" && b.kind === "turn") return a.open === b.open && a.took === b.took && a.way.length === b.way.length && a.way.every((row, i) => same(row, b.way[i]!));
   if (a.kind === "entry" && b.kind === "entry") return a.entry === b.entry;
+  if (a.kind === "queued" && b.kind === "queued") return a.entry.text === b.entry.text;
   if (a.kind === "unread" && b.kind === "unread") return a.n === b.n && a.since === b.since && a.now === b.now;
   if (a.kind === "sent" && b.kind === "sent") return a.sent === b.sent && a.unread === b.unread && a.behind === b.behind && a.waits?.n === b.waits?.n && a.waits?.since === b.waits?.since;
   if (a.kind === "foot" && b.kind === "foot") return a.text === b.text && a.at === b.at;
@@ -195,23 +200,45 @@ function counted(tools: readonly Tool[]): string[] {
   return [...known, ...others.length > 2 ? [t.tools(others.reduce((all, [, n]) => all + n, 0), known.length > 0)] : others.map(([name, n]) => n > 1 ? t.times(name, n) : name)];
 }
 
-function WorkRow({ work, live, reader }: { work: Work; live: Live; reader: Reader }) {
+/** Where the browser's own search opens what it finds, words that are folded away can stand in the page for it. */
+const FINDS = "onbeforematch" in document.body;
+/** Only that search shows it. React knows only that something is hidden. */
+const shut = (words: HTMLElement | null): void => words?.setAttribute("hidden", "until-found");
+/** What an agent did and said on its way to its last words, as one line. */
+function TurnLine({ turn: { id, way, took, open }, turn, onFold }: { turn: TurnRow; onFold: (turn: TurnRow) => void }) {
+  const tools = toolsOf(way), notes = way.flatMap((row) => row.kind === "entry" && row.entry.type === "note" ? [row.entry] : []), many = (of: "session" | "task"): number => notes.filter((note) => note.of === of).length;
+  const failed = tools.filter(({ ok }) => ok === false).length + notes.filter((note) => note.failed || note.ended === "failed").length, got = many("session"), ended = many("task");
+  const what = [took !== null && took >= 500 ? t.workedFor(spent(took)) : t.worked, ...counted(tools), ...got > 0 ? [t.messagesGot(got)] : [], ...ended > 0 ? [t.tasksEnded(ended)] : [], ...failed > 0 ? [t.failedOnes(failed)] : []];
+  return (
+    <div className="work" data-turn={id}>
+      <button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => onFold(turn)}>
+        <ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} />
+        {/* where it takes two lines, no number is parted from its word */}
+        <span className="min-w-0">{what.map((one, i) => <Fragment key={i}>{i > 0 && " "}<span className="inline-block">{one}{i < what.length - 1 && " ·"}</span></Fragment>)}</span>
+      </button>
+      {!open && FINDS && way.map((row) => row.kind === "entry" && "text" in row.entry && <p key={row.id} ref={shut} data-said={row.id}>{row.entry.text}</p>)}
+    </div>
+  );
+}
+
+function WorkRow({ work, live, reader, within }: { work: Work; live: Live; reader: Reader; within: boolean }) {
   const [open, setOpen] = useState(false);
   const tools = work.entries.filter((entry): entry is Tool => entry.type === "tool"), failed = tools.filter(({ ok }) => ok === false).length;
   // of a single step one sees at once what it is, and by one press what it was given and answered
   const lone = tools.length === 1 ? tools[0] : undefined, step = lone && told(lone, false), isBare = lone !== undefined && work.entries.length === 1;
-  const shared = useMemo(() => open ? sharedEnds(tools.flatMap(pathsOf), true) : "", [open, work.entries]), what = tools.length > 0 ? counted(tools) : [t.thought];
+  const shared = useMemo(() => open || within ? sharedEnds(tools.flatMap(pathsOf), true) : "", [open, within, work.entries]), what = tools.length > 0 ? counted(tools) : [t.thought];
   const took = live ? "" : [work.took !== null && work.took >= 500 && spent(work.took), work.turn !== undefined && t.inAll(spent(work.turn), work.took === null)].filter(Boolean).join(" ");
   const state = live && (live.says ?? t.needsYou), ends = [failed > 0 && (lone ? t.failedTool : t.failedOnes(failed)), took].filter(Boolean), apart = (live?.status === "working" || step) && ends.length > 0 && <span className="flex-none">{ends.map((end) => `· ${end}`).join(" ")}</span>;
   const line = live?.status === "working" ? <Working since={live.since} tool={tools.findLast(({ ok }) => ok === null) ?? tools.at(-1)} counts={tools.length > 1 ? what.join(" · ") : ""} />
     : <>{live && !live.says && <i className="size-1.75 flex-none rounded-full bg-blocked" />}
       {step ? <span className="flex min-w-0 items-center gap-1.5">{state && <span className="flex-none">{state} ·</span>}<step.icon size={13} className="flex-none" /><Given words={step.words} tool={lone!} /></span>
         : <span className="min-w-0">{[state, ...what, ...ends].filter(Boolean).join(" · ")}</span>}</>;
-  return (
+  const steps = (look: string, isNamed: boolean): ReactNode => <ul className={look}>{work.entries.map((entry) => <li key={entry.id}>{entry.type === "tool" ? <ToolRow tool={entry} isNamed={isNamed} shared={shared} working={live?.status === "working"} reader={reader} /> : <Thought text={entry.text} />}</li>)}</ul>;
+  return within ? <div className="work">{steps("", false)}</div> : (
     <div className="work">
       {isBare && !lone.detail ? <div className={LINE}>{line}{apart}</div>
         : <button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => setOpen(!open)}><ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} />{line}{apart}</button>}
-      {open && <ul className={isBare ? "" : "mt-1 ml-2.5 border-l border-line pl-3"}>{work.entries.map((entry) => <li key={entry.id}>{entry.type === "tool" ? <ToolRow tool={entry} isNamed={lone !== undefined} shared={shared} working={live?.status === "working"} reader={reader} /> : <Thought text={entry.text} />}</li>)}</ul>}
+      {open && steps(isBare ? "" : "mt-1 ml-2.5 border-l border-line pl-3", lone !== undefined)}
     </div>
   );
 }

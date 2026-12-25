@@ -11,7 +11,8 @@
    "id": "3208.0",
    "type": "text",
    "at": 1798077943876,
-   "text": "Which page do you like better?\n- The one with big photos\n- The one with the menu first\n\nWhat should the shop be called?"
+   "text": "Which page do you like better?\n- The one with big photos\n- The one with the menu first\n\nWhat should the shop be called?",
+   "asks": true
   },
   {
    "id": "5960.0",
