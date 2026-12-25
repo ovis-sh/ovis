@@ -80,10 +80,10 @@ function Mine({ entry, reader }: { entry: Extract<Entry, { type: "user" }>; read
 const useFoot = later(() => import("./foot.tsx")), useShots = later(() => import("./shots.tsx")), useStep = later(() => import("./step.tsx"));
 const SHOTS = "mb-2 flex min-h-36 flex-wrap gap-2", NO_FILES: readonly Attached[] = [];
 /** The pictures in what somebody said or a tool answered, and those that the agent drew. Their room is there before them. */
-function Pictures({ of, reader, look = "" }: { of: Tool | Extract<Entry, { type: "user" | "text" }> | readonly Tool[]; reader: Reader; look?: string }) {
-  const urls = [of].flat().flatMap(({ id, pictures = 0 }) => Array.from({ length: pictures }, (_, n) => reader.picture(id, n)));
-  const part = useShots(urls.length > 0), late = useShots.useFailed();
-  return urls.length > 0 && <div className={`${SHOTS} ${look}`} aria-busy={!part && !late}>{part && <part.Shots urls={urls} />}</div>;
+function Pictures({ of, reader, look = "", most = Infinity }: { of: Tool | Extract<Entry, { type: "user" | "text" }> | readonly Tool[]; reader: Reader; look?: string; /** Only so many, the last ones, and how many more there are. */ most?: number }) {
+  const all = [of].flat().flatMap(({ id, pictures = 0 }) => Array.from({ length: pictures }, (_, n) => reader.picture(id, n)));
+  const urls = all.slice(-most), part = useShots(urls.length > 0), late = useShots.useFailed();
+  return urls.length > 0 && <div className={`${SHOTS} ${look}`} aria-busy={!part && !late}>{all.length > urls.length && <span className="self-end text-xs text-dim">+{all.length - urls.length}</span>}{part && <part.Shots urls={urls} />}</div>;
 }
 /** When it was said, and copies of it. With a mouse its room is there before it. */
 function Foot(what: { text: string; at: number | null; own?: boolean }) {
@@ -201,12 +201,10 @@ function counted(tools: readonly Tool[]): string[] {
 const FINDS = "onbeforematch" in document.body;
 /** Only that search shows it. React knows only that something is hidden. */
 const shut = (words: HTMLElement | null): void => words?.setAttribute("hidden", "until-found");
-/** What an agent did and said on its way to its last words, as one line. */
-/** A call that a picture came of. */
-const isSeen = ({ pictures = 0 }: Tool): boolean => pictures > 0;
-/** So many of what it looked at stand under the one line of a turn, the last ones: all of them are at their steps. */
+/** So many of what an agent looked at stand under a line that is closed, the last ones: all of them are at their steps. */
 const LOOKED = 6;
 
+/** What an agent did and said on its way to its last words, as one line. */
 function TurnLine({ turn: { id, way, took, open }, turn, reader, onFold }: { turn: TurnRow; reader: Reader; onFold: (turn: TurnRow) => void }) {
   const tools = toolsOf(way), notes = way.flatMap((row) => row.kind === "entry" && row.entry.type === "note" ? row.tries ?? [row.entry] : []), many = (of: "session" | "task"): number => notes.filter((note) => note.of === of).length;
   const failed = tools.filter(({ ok }) => ok === false).length + notes.filter((note) => note.failed || note.ended === "failed").length, got = many("session"), ended = many("task");
@@ -218,8 +216,8 @@ function TurnLine({ turn: { id, way, took, open }, turn, reader, onFold }: { tur
         {/* where it takes two lines, no number is parted from its word */}
         <span className="min-w-0">{what.map((one, i) => <Fragment key={i}>{i > 0 && " "}<span className="inline-block">{one}{i < what.length - 1 && " ·"}</span></Fragment>)}</span>
       </button>
-      {!open && FINDS && way.map((row) => row.kind === "entry" && "text" in row.entry && <p key={row.id} ref={shut} data-said={row.id}>{row.entry.text}</p>)}
-      {!open && <Pictures of={tools.filter(isSeen).slice(-LOOKED)} reader={reader} look="mt-1" />}
+      {!open && FINDS && way.map((row) => row.kind === "entry" && "text" in row.entry && <p key={row.id} ref={shut} data-said={row.id}>{(row.tries ?? [row.entry]).map(({ text }) => text).join("\n")}</p>)}
+      {!open && <Pictures of={tools} reader={reader} look="mt-1" most={LOOKED} />}
     </div>
   );
 }
@@ -236,15 +234,14 @@ function WorkRow({ work, live, reader, within }: { work: Work; live: Live; reade
     : <>{live && !live.says && <i className="size-1.75 flex-none rounded-full bg-blocked" />}
       {step ? <span className="flex min-w-0 items-center gap-1.5">{state && <span className="flex-none">{state} ·</span>}<step.icon size={13} className="flex-none" /><Given words={step.words} tool={lone!} /></span>
         : <span className="min-w-0">{[state, ...what, ...ends].filter(Boolean).join(" · ")}</span>}</>;
-  // what an agent looked at is often the answer itself: it is seen without a press, and in its own step where the line is open
-  const seen = open || within ? [] : tools.filter(isSeen);
   const steps = (look: string, isNamed: boolean): ReactNode => <ul className={look}>{work.entries.map((entry) => <li key={entry.id}>{entry.type === "tool" ? <ToolRow tool={entry} isNamed={isNamed} shared={shared} working={live?.status === "working"} reader={reader} /> : <Thought text={entry.text} />}</li>)}</ul>;
   return within ? <div className="work">{steps("", false)}</div> : (
     <div className="work">
       {isBare && !lone.detail ? <div className={LINE}>{line}{apart}</div>
         : <button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => setOpen(!open)}><ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} />{line}{apart}</button>}
       {open && steps(isBare ? "" : "mt-1 ml-2.5 border-l border-line pl-3", lone !== undefined)}
-      <Pictures of={seen} reader={reader} look="mt-1" />
+      {/* what an agent looked at is often the answer itself: it is seen without a press, and at its own step where the line is open */}
+      {!open && <Pictures of={tools} reader={reader} look="mt-1" most={LOOKED} />}
     </div>
   );
 }
@@ -272,8 +269,8 @@ function ToolRow({ tool, isNamed, shared, working, reader }: { tool: Tool; isNam
     {!isNamed && (tool.detail ? <button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => { setOpen(!open); setAsked(!open); }}>{line}<ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} /></button> : <div className={LINE}>{line}</div>)}
     {open && <div aria-busy={asked || (typeof more !== "string" && !part && !late)}>
       {part && more !== null && typeof more !== "string" ? <part.Step detail={more} ok={tool.ok} summary={tool.summary} command={kindOf(tool.name) === "command"} /> : <p className="px-3 pb-2 text-xs text-dim">{typeof more === "string" ? more : "…"}</p>}
-      <Pictures of={tool} reader={reader} />
     </div>}
+    <Pictures of={tool} reader={reader} />
   </>;
 }
 

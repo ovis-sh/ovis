@@ -91,7 +91,7 @@ function block(token: Token): ReactNode {
 function Chart({ path, name, title }: { path: string; name: string; title: string | null }) {
   const file = useContext(BoxAddress)(path), inside = <><ChartColumn size={18} className="flex-none text-accent" /><span className="min-w-0 flex-1"><b className="block truncate text-sm font-semibold text-strong">{title ?? name}</b>{title && <small className="block truncate text-xs text-dim">{name}</small>}</span></>;
   const look = "my-2 flex min-h-13 w-full max-w-112 items-center gap-3 rounded-lg border border-hair bg-frame px-3 py-2";
-  return file === null ? <div className={look} title={path}>{inside}</div> : <a className={`${look} no-underline hover:border-line-strong`} href={file} title={path}>{inside}<span className="flex-none text-xs font-medium text-accent">{t.chartOpens}</span></a>;
+  return file === null ? <div className={look} title={path}>{inside}</div> : <a className={`${look} no-underline! hover:border-line-strong`} href={file} title={path}>{inside}<span className="flex-none text-xs font-medium text-accent">{t.chartOpens}</span></a>;
 }
 
 /** GitHub's boxes: a quote that begins with `[!NOTE]` and the like. */

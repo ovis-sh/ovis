@@ -267,4 +267,7 @@ it("makes one row of requests that failed and were tried again, and keeps the la
   expect(rows([failed("a"), failed("b"), entry("c", 2, { type: "tool" }), failed("d"), entry("e", 3, { type: "text" })])).toEqual([["a", "b"], "work", ["d"], "e"]);
   expect(rows([failed("a"), failed("b")])).toEqual([["a"], "b"]);
   expect(rows([failed("a"), entry("b", 2, { type: "user" })])).toEqual(["a", "b"]);
+  // it went on, whatever its record tells beside that; a person who stopped it did not
+  expect(rows([failed("a"), entry("n", 2, { type: "note", of: "task" }), failed("b"), entry("f", 2, { type: "files" }), entry("c", 3, { type: "tool" })])).toEqual([["a", "b"], "n", "f", "work"]);
+  expect(rows([failed("a"), entry("n", 2, { type: "note", of: "stop" }), entry("c", 3, { type: "text" })])).toEqual(["a", "n", "c"]);
 });

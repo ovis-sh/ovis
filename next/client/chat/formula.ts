@@ -18,10 +18,12 @@ function wordBefore(text: string): number | undefined {
   while (from > 0 && /[A-Za-z\d]/.test(text[from - 1]!)) from--;
   return from < at || text[at + 1] === "$" ? from : undefined;
 }
+/** Where a line that names a page begins. Only a whole one: at each that is none the paragraph would be cut and put together again, which takes seconds for a few hundred. */
+const chartIn = (text: string): number | undefined => [...text.matchAll(/^\uE200visualize\uE202.*$/gm)].find(([line]) => visualizationReference(line))?.index;
 export const formulas: TokenizerAndRendererExtension[] = [
   { name: "maths", level: "block", start: (text) => /^ {0,3}(?:\$\$|\\\[)/m.exec(text)?.index, tokenizer: (text) => formula(BLOCK.exec(text)) },
   // the page that Codex made and names in a line of its own
-  { name: "chart", level: "block", start: (text) => /^\uE200visualize\uE202/m.exec(text)?.index, tokenizer: (text) => {
+  { name: "chart", level: "block", start: chartIn, tokenizer: (text) => {
     const raw = /^.*(?:\n+|$)/.exec(text)![0], chart = visualizationReference(raw);
     return chart ? { type: "chart", raw, path: chart.path, title: visualizationTitle(chart), name: visualizationName(chart.path) } : undefined;
   } },

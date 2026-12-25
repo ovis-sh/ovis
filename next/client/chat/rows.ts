@@ -94,14 +94,18 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   return [...retried(rows), ...own];
 }
 
+/** What may stand between a request that failed and what the agent did next, without being that. */
+const isBetween = (row: Row | undefined): boolean => row?.kind === "entry" && (row.entry.type === "files" || (row.entry.type === "note" && !row.entry.failed && !row.entry.limit && row.entry.of !== "stop"));
 /** The rows with one for all requests in a row that failed and were tried again. The last one says what went wrong as long as nothing came after it. */
 function retried(rows: readonly Row[]): Row[] {
   const failedIn = (row: Row | undefined): Failed | null => row?.kind === "entry" && row.entry.type === "note" && row.entry.failed && !row.entry.limit ? row.entry : null;
   const all: Row[] = [];
   let run: { id: string; tries: Failed[] } | null = null;
   rows.forEach((row, i) => {
-    const failed = failedIn(row), next = rows[i + 1];
-    if (!failed || !(failedIn(next) || next?.kind === "work" || (next?.kind === "entry" && next.entry.type === "text"))) { run = null; all.push(row); return; }
+    const failed = failedIn(row);
+    if (!failed && run && isBetween(row)) { all.push(row); return; }
+    const next = failed && rows.slice(i + 1).find((next) => !isBetween(next));
+    if (!failed || !next || !("of" in next) || next.of !== (row as { of: string }).of || !(failedIn(next) || next?.kind === "work" || (next?.kind === "entry" && next.entry.type === "text"))) { run = null; all.push(row); return; }
     if (run) { run.tries.push(failed); return; }
     all.push({ ...row as Extract<Row, { kind: "entry" }>, ...run = { id: row.id, tries: [failed] } });
   });

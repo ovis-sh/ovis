@@ -77,7 +77,7 @@ const STEP = 1.5, EDGE = 16, PAN = 80, TWICE_MS = 400;
  * Moved and made larger with two fingers or one, the mouse and its wheel, or the keys. It opens as a whole; with `at`, the
  * part of a drawing that was pressed, its words can be read there. `file`: where the PC has it, for whoever wants to keep it.
  */
-export function Viewer({ src, name, at, file, nearby, close }: { src: string; name: string; at?: Point; file?: string; /** Those that stand beside it, of which this is the `n`th. */ nearby?: { n: number; all: number; go: (by: number) => void }; close: (at: null) => void }) {
+export function Viewer({ src, name, at, file, nearby, lost, close }: { src: string; name: string; at?: Point; file?: string; /** Those that stand beside it, of which this is the `n`th. */ nearby?: { n: number; all: number; go: (by: number) => void }; /** The browser cannot draw it. */ lost?: () => void; close: (at: null) => void }) {
   const stage = useRef<HTMLDivElement>(null), image = useRef<HTMLImageElement>(null), fingers = useRef(new Map<number, Point>());
   const [view, setView] = useState<View | null>(null), [told, setTold] = useState<string | null>(null), moved = useRef(false), [opened] = useState(Date.now);
   const keep = (): void => { setTold(files.downloading); void download!(file!).then((end) => setTold(end && files.downloaded[end])); };
@@ -117,7 +117,7 @@ export function Viewer({ src, name, at, file, nearby, close }: { src: string; na
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     // where all of it is seen there is nowhere to move it
-    const turns = nearby && view && view.scale <= fitted().scale * 1.01;
+    const turns = nearby && (!view || view.scale <= fitted().scale * 1.01);
     switch (event.key) {
       case "+": case "=": zoom(STEP, middle()); break;
       case "-": zoom(1 / STEP, middle()); break;
@@ -141,7 +141,7 @@ export function Viewer({ src, name, at, file, nearby, close }: { src: string; na
             onClick={({ clientX: x, clientY: y }) => { if (Date.now() - opened < TWICE_MS) return; const { left, right, top, bottom } = image.current!.getBoundingClientRect(); if (view && !moved.current && (x < left || x > right || y < top || y > bottom)) close(null); }}
             onDoubleClick={({ clientX: x, clientY: y }) => { if (view && view.scale > fitted().scale * 1.01) setView(fitted()); else zoom(2, { x, y }); }}
             onWheel={({ clientX: x, clientY: y, deltaY }) => zoom(Math.exp(-Math.max(-100, Math.min(100, deltaY)) / 300), { x, y })}>
-            <img ref={image} src={src} alt={name} draggable={false} onLoad={begin} className="absolute top-0 left-0 max-w-none" style={view ? { width: image.current!.naturalWidth * view.scale, transform: `translate(${view.x}px, ${view.y}px)` } : { visibility: "hidden" }} />
+            <img ref={image} src={src} alt={name} draggable={false} onLoad={begin} onError={lost} className="absolute top-0 left-0 max-w-none" style={view ? { width: image.current!.naturalWidth * view.scale, transform: `translate(${view.x}px, ${view.y}px)` } : { visibility: "hidden" }} />
           </div>
           <div className="absolute top-[calc(.75rem+var(--top))] right-[calc(.75rem+env(safe-area-inset-right,0px))] flex items-center rounded-lg border border-hair-strong bg-pop p-1 shadow-menu">
             <button type="button" className={TOOL} aria-label={more.smaller} onClick={() => zoom(1 / STEP, middle())}><Minus size={16} /></button>
@@ -156,7 +156,7 @@ export function Viewer({ src, name, at, file, nearby, close }: { src: string; na
             <p role="status" className="max-w-[90%] rounded-lg border border-hair-strong bg-pop px-3 py-1.5 text-center text-sm shadow-menu empty:hidden">{told}</p>
             {nearby && <div className="pointer-events-auto flex items-center rounded-lg border border-hair-strong bg-pop p-1 shadow-menu">
               <button type="button" className={TOOL} aria-label={more.previousPicture} title={more.previousPicture} onClick={() => go(-1)}><ChevronLeft size={16} /></button>
-              <span className="min-w-12 text-center font-mono text-xs text-dim">{nearby.n} / {nearby.all}</span>
+              <span role="status" className="min-w-12 text-center font-mono text-xs text-dim">{nearby.n} / {nearby.all}</span>
               <button type="button" className={TOOL} aria-label={more.nextPicture} title={more.nextPicture} onClick={() => go(1)}><ChevronRight size={16} /></button>
             </div>}
           </div>

@@ -2458,9 +2458,10 @@ export const WAYS: Ways = {
     const chat = page.getByRole("log"), pictures = chat.getByRole("button", { name: /^Picture \d of 2$/ });
     await until(async () => await pictures.count() === 2);
     await until(async () => await pictures.last().locator("img").evaluate((one) => (one as unknown as { naturalWidth: number }).naturalWidth) === 1);
-    // open they stand at their own steps
+    // open they stand at their own steps, and nobody has to press again
+    const own = chat.getByRole("button", { name: /^Picture/ });
     await chat.getByRole("button", { name: /command/ }).first().tap();
-    await until(async () => await pictures.count() === 0);
+    await until(async () => await pictures.count() === 0 && await own.count() === 2);
     const tries = chat.getByText("3 requests failed, then it was tried again");
     await see(tries);
     equal(await chat.getByText("API Error: 529 Overloaded").first().isVisible(), false);
@@ -2475,8 +2476,9 @@ export const WAYS: Ways = {
     await until(async () => await pictures.count() === 2);
     equal(await tries.count(), 0);
     await chat.getByRole("button", { name: /3 failed/ }).tap();
-    await until(async () => await pictures.count() === 0);
+    await until(async () => await pictures.count() === 0 && await own.count() === 2);
     await see(tries);
+    equal(await chart.evaluate((one) => getComputedStyle(one as unknown as Element).textDecorationLine), "none");
     await chart.tap();
     await until(() => decodeURIComponent(page.url()).includes("chart.html"));
     await open("/next/pane/count");
@@ -2484,6 +2486,12 @@ export const WAYS: Ways = {
     pc.another("count", talk({ type: "user", text: "again" }, failed, failed));
     await see(chat.getByText("Request failed"));
     await see(chat.getByText("A request failed, then it was tried again"));
+    // of many the last ones, and how many more there are
+    const many = talk({ type: "user", text: "all of them" }, { type: "tool", name: "browser_take_screenshot", summary: "all", pictures: 10 }, { type: "text", text: "Seen." });
+    for (let n = 0; n < 10; n++) pc.pictures.set(`${many[1]!.id}/${n}`, dot);
+    pc.another("count", many);
+    await see(chat.getByText("+4", { exact: true }));
+    equal(await own.count(), 6);
   } },
 
   "a diagram, a formula and a drawing are drawn, and nothing in them reaches the page or another server": { async walk({ page, pc, open }) {
