@@ -31,7 +31,8 @@ export const withHtml: AsHtml = (tokens, show, { linked, pictured }) => {
       case "br": return <br key={key} />;
       case "hr": return <hr key={key} />;
       case "a": return <Hole key={key}>{said("href") ? linked(said("href"), within(node)) : within(node)}</Hole>;
-      case "img": return said("src") && <span key={key} className="sized" style={{ "--w": sizeOf(said("width")), "--h": said("width") ? undefined : sizeOf(said("height")) } as CSSProperties}>{pictured(said("src"), said("alt"))}</span>;
+      // a height in percent is a part of none, and counts for nothing in a browser
+      case "img": return said("src") && <span key={key} className="sized" style={{ "--w": sizeOf(said("width")), "--h": said("width") || said("height").includes("%") ? undefined : sizeOf(said("height")) } as CSSProperties}>{pictured(said("src"), said("alt"))}</span>;
       case "video": case "audio": { const src = said("src") || (node.querySelector("source")?.getAttribute("src") ?? ""); return <Hole key={key}>{src ? linked(src, src, src) : null}</Hole>; }
       case "input": return said("type") === "checkbox" && (node.hasAttribute("checked") ? "☑" : "☐");
       case "h1": case "h2": case "h3": case "h4": case "h5": case "h6": { const Heading = `h${Math.min(6, Number(name[1]) + 2)}` as "h3"; return <Heading key={key} {...look}>{within(node)}</Heading>; }
@@ -49,4 +50,4 @@ export const withHtml: AsHtml = (tokens, show, { linked, pictured }) => {
   return shown.size === tags.filter((made) => made === null).length ? all : undefined;
 };
 const Hole = ({ children }: { children: ReactNode }) => <>{children}</>;
-const sizeOf = (said: string): string | undefined => { const [, much, part] = /^(\d+)(%?)/.exec(said) ?? []; return much && `${much}${part || "px"}`; };
+const sizeOf = (said: string): string | undefined => { const [, much, part] = /^(\d+(?:\.\d+)?)(%?)/.exec(said) ?? []; return much && `${much}${part || "px"}`; };

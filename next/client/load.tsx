@@ -55,7 +55,8 @@ export function PcLoad({ pc }: { pc: PcView }) {
   const disks = load.disks.map(({ path, used, size }) => ({ path, part: used / size, note: `${bytes(used)} / ${bytes(size)}` })), fullest = [...disks].sort((a, b) => b.part - a.part)[0];
   const memory = load.memory && load.memory.used / load.memory.size;
   const parts = [...load.cpu === null ? [] : [{ name: "CPU", part: load.cpu }], ...memory === null ? [] : [{ name: WORDS.memory, part: memory }], ...fullest ? [{ name: WORDS.disk, part: fullest.part }] : []];
-  return <Popover.Root open={open} onOpenChange={setOpen}>
+  // it has all presses beside it, also those in a web page there, of which nobody here is told
+  return <Popover.Root modal open={open} onOpenChange={setOpen}>
     <Popover.Trigger className="flex h-6 min-w-0 items-center gap-2 truncate rounded-sm px-1 text-dim tabular-nums hover:bg-hover" title={WORDS.loadOf(pc.name)}>
       {parts.map(({ name, part }) => <span key={name} className={isHigh(part) ? "text-blocked" : ""}>{name} {percent(part)}</span>)}
     </Popover.Trigger>

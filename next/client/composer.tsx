@@ -152,8 +152,8 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     form.style.height = "";
   }, [draft.text, given]);
 
-  /** When the one button turned under a finger that may come down again. By what somebody does elsewhere in the box it does not: they look for it anew. */
-  const mine = useRef(false), turned = useRef(-Infinity), came = useRef(-Infinity), byHand = (): void => { mine.current = true; turned.current = came.current = -Infinity; setTimeout(() => { mine.current = false; }); };
+  /** When the one button turned under a finger that may come down again, or was pressed to send. By what somebody does elsewhere in the box it does not: they look for it anew. */
+  const mine = useRef(false), turned = useRef(-Infinity), came = useRef(-Infinity), pressed = useRef(-Infinity), byHand = (): void => { mine.current = true; turned.current = came.current = pressed.current = -Infinity; setTimeout(() => { mine.current = false; }); };
   const write = (text: string, files = drafts.of(draftKey).files): void => { setMarked(0); setMoved(false); setClosed(""); setRefused(null); if (model.trouble) model.look(null); drafts.write(draftKey, { text, files, to: !text.trim() ? undefined : draft.text.trim() ? draft.to : asked?.question.id }); };
   // a question takes no files, and they must not go out with the message after it
   const attach = (files: Iterable<File>, made = false): void => {
@@ -300,8 +300,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     if (turn.current === of) setStopped(!receipt ? t.notStopped : receipt.result === "delivered" ? null : t.stopUnclear);
   };
 
-  /** When it was pressed last to send. */
-  const pressed = useRef(-Infinity), did = useRef(does);
+  const did = useRef(does);
   useLayoutEffect(() => {
     const before = did.current;
     did.current = does;
