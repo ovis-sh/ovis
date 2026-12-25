@@ -50,4 +50,4 @@ export const withHtml: AsHtml = (tokens, show, { linked, pictured }) => {
   return shown.size === tags.filter((made) => made === null).length ? all : undefined;
 };
 const Hole = ({ children }: { children: ReactNode }) => <>{children}</>;
-const sizeOf = (said: string): string | undefined => { const [, much, part] = /^(\d+)(%?)/.exec(said) ?? []; return much && `${much}${part || "px"}`; };
+const sizeOf = (said: string): string | undefined => { const [, much, part] = /^(\d+(?:\.\d+)?)(%?)/.exec(said) ?? []; return much && `${much}${part || "px"}`; };
