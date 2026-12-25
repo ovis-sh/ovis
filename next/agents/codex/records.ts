@@ -173,7 +173,7 @@ function tell(line: Json): Told[] {
     }
     case "function_call_output": case "custom_tool_call_output": {
       const answer = textOf(payload["output"]);
-      return [{ type: "answer", call: payload["call_id"], ok: !failed(answer), text: answer, ...picturesOf(payload["output"]) }];
+      return [{ type: "answer", call: payload["call_id"], ok: !failed(answer), text: printed(answer), ...picturesOf(payload["output"]) }];
     }
     default: return [];
   }
@@ -236,6 +236,12 @@ const textOf = (content: unknown): string => typeof content === "string" ? conte
 
 /** Codex keeps no sign of a failure but the words its runner puts first. */
 const failed = (answer: string): boolean => /^(?:Script failed\b|(?:Process exited with code|Exit code:) [1-9]|apply_patch verification failed)/m.test(answer.slice(0, 2000)) && !/^Script completed\b/m.test(answer.slice(0, 2000));
+
+/** What a command printed. Of what Codex's runner says before that a person needs only that it goes on, or how it ended where that was not well. */
+function printed(answer: string): string {
+  const [head = ""] = /^(?:.+\n){0,4}?Wall time:? [\d.]+ seconds\n(?:.+\n){0,4}?Output:\n?/.exec(answer) ?? [];
+  return head.replace(/^(?:Chunk ID:|Wall time|Original token count:|Total output lines:|Script completed|Output:|(?:Process exited with code|Exit code:) 0$).*\n?/gm, "") + answer.slice(head.length);
+}
 
 const kept = jsonlRecords({
   of: newest, tell,

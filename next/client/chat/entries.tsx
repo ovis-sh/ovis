@@ -230,7 +230,7 @@ function ToolRow({ tool, shared, working, reader }: { tool: Tool; shared: string
   const line = <>{working && tool.ok === null ? <Turning /> : <Icon size={13} className={`flex-none ${tint}`} />}<Given words={words} tool={tool} shared={shared} />{tool.ok === false && <b className="flex-none text-xs font-medium text-blocked">{t.failedTool}</b>}{tool.pictures && <Images size={13} className="flex-none" />}</>;
   return tool.detail
     ? <><button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => setOpen(!open)}>{line}<ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} /></button>
-      {open && (part && more !== null && typeof more !== "string" ? <part.Step detail={more} ok={tool.ok} summary={tool.summary} /> : <p className="px-3 pb-2 text-xs text-dim">{typeof more === "string" ? more : "…"}</p>)}
+      {open && (part && more !== null && typeof more !== "string" ? <part.Step detail={more} ok={tool.ok} summary={tool.summary} command={kindOf(tool.name) === "command"} /> : <p className="px-3 pb-2 text-xs text-dim">{typeof more === "string" ? more : "…"}</p>)}
       {open && <Pictures of={tool} reader={reader} />}</>
     : <div className={LINE}>{line}</div>;
 }
@@ -242,9 +242,9 @@ export interface Acts { forget(sent: Sent): void; /** The record has it as this 
 /** Where it was only asked whether it may, or whether to go on, the last that was said about it tells more. */
 function AnswerRow({ sent, act }: { sent: Sent; act: Acts }) {
   if (sent.what.kind !== "answer") return null;
-  const { about, text, prose, screen } = sent.what.question;
+  const { about, command, text, prose, screen } = sent.what.question;
   // a yes to something that is over allows nothing any more, and must not be taken for one to something else
-  const bad = isTrouble(sent), Sign = bad ? X : Check, answer = answerOf(sent.what), late = bad && !screen && (prose || sent.what.text), asks = prose ? text.split("\n")[0]! : (text.includes("?") || asksToAllow(sent.what.question)) && about?.trim().split("\n").at(-1) || text;
+  const bad = isTrouble(sent), Sign = bad ? X : Check, answer = answerOf(sent.what), late = bad && !screen && (prose || sent.what.text), asks = prose ? text.split("\n")[0]! : command ?? ((text.includes("?") || asksToAllow(sent.what.question)) && about?.trim().split("\n").at(-1) || text);
   return (
     <div className="answered px-1 text-sm text-dim">
       <p className="flex min-h-8.5 items-center gap-2"><Sign size={13} className={`flex-none ${bad ? "text-blocked" : "text-done"}`} /><span className="line-clamp-2">{answer}{answer && asks && " · "}{prose ? <Words text={asks} /> : asks}</span></p>

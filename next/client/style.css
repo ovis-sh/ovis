@@ -154,6 +154,7 @@ textarea::placeholder { transform: translateZ(0); }
 /* What is copied, found and heard is the whole address, or the whole path. A copy takes the look along, and would paste nothing one can see. Safari gives a ligature its room at any size */
 .whole { font-size: 0; line-height: 0; white-space: nowrap; font-variant-ligatures: none; }
 .copying .whole { font-size: inherit; line-height: inherit; }
+.copying pre > .sr-only { position: static; width: auto; height: auto; margin: 0; overflow: visible; clip-path: none; }
 .chip:hover { background: var(--hover); }
 .says .chip > svg { top: .3em; left: .35em; }
 .web > svg { position: absolute; top: .16em; left: 0; width: .9em; height: .9em; }
