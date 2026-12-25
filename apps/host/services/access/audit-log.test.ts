@@ -263,6 +263,8 @@ describe("the new screens", () => {
       ["POST", `${pane}/later`, { request, conversation: "c", entry: "e", text: "my plans hunter2" }],
       ["POST", `${pane}/later`, { request, off: true }],
       ["POST", `${pane}/files?name=my hunter2.json`, { path: "/hunter2", command: "hunter2", do: "hunter" }],
+      // a file in pieces is one action
+      ["POST", `${pane}/pieces?name=my hunter2.json&of=hunter2-0&at=00&size=9`, "my "], ["POST", `${pane}/pieces?name=my hunter2.json&of=hunter2-0&at=3&size=9`, "hunter"],
       ["POST", "/v1/layout", { do: "split", pane: "w1:p2", to: "right" }],
       ["POST", "/v1/layout", { do: "close", pane: "w1:p2" }],
       ["POST", "/v1/layout", { do: "close_tab", tab: "w1:t1" }],
@@ -286,6 +288,7 @@ describe("the new screens", () => {
       ["POST /v1/panes/:id/later", { pane: "w1:p2" }, "handled"],
       ["POST /v1/panes/:id/later off", { pane: "w1:p2" }, "handled"],
       ["POST /v1/panes/:id/files", { pane: "w1:p2" }, "ok"],
+      ["POST /v1/panes/:id/pieces", { pane: "w1:p2" }, "ok"],
       ["POST /v1/layout split", { pane: "w1:p2" }, "ok"],
       ["POST /v1/layout close", { pane: "w1:p2" }, "ok"],
       ["POST /v1/layout close_tab", { tab: "w1:t1" }, "ok"],

@@ -27,12 +27,14 @@ const UNSEEN_MS = 3_000;
 const EARLY_MS = 3_000;
 /** All of a mark but the time of the last change: another terminal, or another turn where the runtime counts them, asks anew. */
 const placeOf = (mark: string): string => mark.slice(0, mark.lastIndexOf("."));
+const terminalOf = (mark: string): string => mark.split(".")[0]!;
 /**
  * Whether the same question may stand there still when the runtime says something else of its agent. It calls that blocked
- * a moment after the dialog came up, by which herdr-core counts the turn as over.
+ * a moment after the dialog came up, by which herdr-core counts the turn as over; and while words of ours stand in the line
+ * of a question of Claude (`written`), herdr may call that done.
  */
-const goesOn = (was: Pick<State, "status" | "mark">, now: State): boolean => now.status === "blocked"
-  ? (was.status === "working" || was.status === "unknown") && was.mark.split(".")[0] === now.mark.split(".")[0]
+const goesOn = (was: Pick<State, "status" | "mark">, now: State, written: boolean): boolean => written ? terminalOf(was.mark) === terminalOf(now.mark) : now.status === "blocked"
+  ? (was.status === "working" || was.status === "unknown") && terminalOf(was.mark) === terminalOf(now.mark)
   : OVERLOOKED.has(was.status) && OVERLOOKED.has(now.status) && placeOf(was.mark) === placeOf(now.mark);
 
 /** Whether two questions read the same: one asked again, or still the same one. */
@@ -100,6 +102,9 @@ export class Questions {
   /** By pane, the screen of a dialog that nobody can read, as it was first seen. */
   #screens = new Map<string, { question: string; last: Drawn; screen: NonNullable<Question["screen"]> }>();
 
+  /** The panes where the words of an answer were typed, and not handed in yet. */
+  readonly written = new Set<string>();
+
   /** By pane, the mark with which it is called blocked while its line for messages is there, and since when. */
   #bare = new Map<string, { mark: string; at: number }>();
 
@@ -112,7 +117,7 @@ export class Questions {
       if (!state) return null;
       let screen = await this.runtime.screen(pane);
       const agent = agentOf(state.agent), shown = agent?.question?.(screen), last = this.#last.get(pane);
-      const stands = last && (last.mark === state.mark || (Date.now() < last.until && goesOn(last, state)));
+      const stands = last && (last.mark === state.mark || (Date.now() < last.until && goesOn(last, state, this.written.has(pane))));
       // what its pointer has left a program may cut short: that is still the question of the last look, whole as it was
       const same = shown && stands && (shown.cut || !last.asked.cut) && sameQuestion(last.asked, shown), told = same ? last.asked : shown;
       let whole: string | null = null;
