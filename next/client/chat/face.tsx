@@ -6,10 +6,11 @@ import type { Draft } from "../drafts.ts";
 import { go, led, overlays } from "../go.ts";
 import { Held } from "../held.tsx";
 import { useModel } from "../model.tsx";
+import { brought, useViewEnds } from "../view.ts";
 import { answerTo } from "../news.ts";
 import { isOpen, isTrouble, openedIn, type Sent } from "../outbox.ts";
 import { later } from "../later.ts";
-import { linkTo, questionIn } from "../pcs.ts";
+import { linkTo, linkToNew, questionIn, workspacesOf } from "../pcs.ts";
 import type { FaceProps } from "../screens/pane.tsx";
 import { use, viewed } from "../used.ts";
 import { t } from "./words.ts";
@@ -21,6 +22,7 @@ import { type Acts, RowView } from "./entries.tsx";
 import { Limits } from "./notes.tsx";
 import { Reaches } from "./reaches.tsx";
 import { ChatReader } from "./reader.ts";
+import { useShown } from "./task.tsx";
 import { hasEnded, isUnwritten, rowsOf } from "./rows.ts";
 
 const useOpened = later(() => import("./opened.tsx"));
@@ -44,7 +46,7 @@ function useBriefly(is: boolean, ms: number): boolean {
 export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }: FaceProps) {
   const { address } = pc, connected = pc.connection === "live", draftKey = `${address}|${pane.id}`;
   const reader = useMemo(() => new ChatReader(address, pane.id), [address, pane.id]);
-  const seen = !behind && !covered;
+  const isShown = useShown(), seen = !behind && !covered, place = workspacesOf(pc).find(({ panes }) => panes.includes(pane.id))?.id;
   useEffect(() => seen ? look(address, pane.id, reader.hear) : undefined, [address, pane.id, reader, seen]);
   const conversation = useSyncExternalStore(reader.subscribe, () => reader.view()?.conversation);
   // at first, with each connection, and whenever the PC says that there is more
@@ -81,10 +83,12 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
   } }), [reader, connected, address, pane.id, pc.watch, send, program, lookAt, busy]);
   // a view that a command opened is only in the terminal: it leads there, but nobody who has gone on to something else
   const view = openedIn(sent);
+  useViewEnds(`${address}/v1/panes/${encodeURIComponent(pane.id)}`, view?.request, seen && connected && isShown, (request) => outbox.forget(request));
   useEffect(() => {
     const next = drafts.of(draftKey), writes = next.text !== "" || next.files.length > 0 || document.activeElement?.matches(":read-write:not(.composer [role=combobox])");
     if (!view || !front || document.hidden || overlays() || writes || Date.now() - view.made > LEADS_MS) return;
     led.at = performance.now();
+    brought.by = view.request;
     go(linkTo(pc, pane.id, "terminal"), true);
   }, [view?.request]);
   // into the box, with their files where they were sent from here, before what was begun since; and out of the chat, whose record does not have them
@@ -118,7 +122,7 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
       {pane.page && pane.agent && opened && <opened.Opened key={pane.page.at} pc={pc} pane={pane.id} page={pane.page} />}
       {pc.watch && <p className="flex-none px-safe-4 pt-1 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] text-center text-sm text-dim">{t.onlyWatches}</p>}
       {/* a dialog that only the terminal can answer leaves nothing to write */}
-      {!pc.watch && pane.agent && (!question || question.write || question.options.length > 0) && <Composer address={address} pane={now} front={front} seen={seen} live={connected} unsaid={unsaid} drafts={drafts} draftKey={draftKey} model={model} asked={question && { question, answered, answer }} conversation={() => reader.end().conversation}
+      {!pc.watch && pane.agent && (!question || question.write || question.options.length > 0) && <Composer address={address} pane={now} front={front} seen={seen} live={connected} earlier={place && `${linkToNew(pc, place)}/earlier`} unsaid={unsaid} drafts={drafts} draftKey={draftKey} model={model} asked={question && { question, answered, answer }} conversation={() => reader.end().conversation}
         returned={returned}
         send={(text, files) => send({ kind: "message", text, files: files.map((file) => ({ name: file.name, file })), ...reader.end() })} />}
     </Reaches>
