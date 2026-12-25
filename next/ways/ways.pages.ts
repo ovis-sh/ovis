@@ -200,17 +200,20 @@ export const PAGE_WAYS: Ways = {
     await page.addInitScript("if (window === top) { document.cookie = 'token=s3cret'; localStorage.setItem('token', 's3cret'); globalThis.heard = []; addEventListener('message', ({ data }) => heard.push(data)); }");
     await open();
     has(pc, reaches(new URL(page.url()).origin, elsewhere.url.origin));
-    await open(AT);
-    await run(page);
     const heard = (): Promise<[string, string][]> => page.evaluate("heard");
-    await until(async () => (await heard()).some(([name]) => name === "over"));
-    await Bun.sleep(500);
-    const all = await heard();
-    // it did run, and all it learned is that it is nobody
-    deepEqual(Object.fromEntries(all.filter(([, what]) => what !== "held" && what !== "")), Object.fromEntries([["element", "null"], ["eval", "2"], ["opener", "null"], ["origin", "null"], ["rtc", "undefined"]]));
-    ok(all.length > 40);
-    deepEqual([asked, pc.came.filter((url) => url.includes("out="))], [[], []]);
-    equal(page.context().pages().length, 1);
+    // and once more without the policy of the document around it: the page's own holds by itself
+    for (pc.bare of [false, true]) {
+      await open(AT);
+      await run(page);
+      await until(async () => (await heard()).some(([name]) => name === "over"));
+      await Bun.sleep(500);
+      const all = await heard();
+      // it did run, and all it learned is that it is nobody
+      deepEqual(Object.fromEntries(all.filter(([, what]) => what !== "held" && what !== "")), Object.fromEntries([["element", "null"], ["eval", "2"], ["opener", "null"], ["origin", "null"], ["rtc", "undefined"]]));
+      ok(all.length > 40);
+      deepEqual([asked, pc.came.filter((url) => url.includes("out="))], [[], []]);
+      equal(page.context().pages().length, 1);
+    }
   } },
 
   "a page whose scripts run moves the window nowhere, opens nothing over it and does not leave its own frame for Ovis": { noise: /sandbox/i, async walk({ page, pc, open }) {

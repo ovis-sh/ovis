@@ -81,6 +81,9 @@ const GUARD = `(() => {
   }, { once: true });
 })();`;
 
+/** What holds for both documents: no line names an address, not even `data:` for a script, as the guard takes the code out of those. */
+const NOWHERE = ["default-src 'none'", "worker-src 'none'", "style-src 'unsafe-inline' data:", "img-src data: blob:", "media-src data: blob:", "font-src data:", "base-uri about:", "form-action 'none'"].join("; ");
+
 /**
  * The outer document's own lines. It takes one page, from Ovis alone. The base of the page's address is its own document, so
  * that a link to a heading leads there. Asked with `ovis-pressed`, it says on the port that came with it whether somebody
@@ -95,7 +98,9 @@ const HOST = `(() => {
     drawn = true;
     const page = document.createElement("iframe"), scripts = data.scripts === true, word = Array.from(crypto.getRandomValues(new Uint32Array(5)), String).join("");
     page.setAttribute("sandbox", scripts ? "allow-scripts" : "");
-    page.srcdoc = '<!doctype html><base href="about:srcdoc">' + (scripts ? '<meta http-equiv="Content-Security-Policy" content="script-src \\'nonce-' + word + '\\' \\'unsafe-eval\\'"><script nonce="' + word + '">' + ${JSON.stringify(GUARD)} + "</" + "script>" : "") + data.html;
+    // the page has all of this from the document around it; it says so once more itself, should that ever come without its header
+    page.srcdoc = '<!doctype html><base href="about:srcdoc"><meta http-equiv="Content-Security-Policy" content="' + ${JSON.stringify(NOWHERE)} + (scripts ? "; script-src 'nonce-" + word + "' 'unsafe-eval'" : "") + '">'
+      + (scripts ? '<script nonce="' + word + '">' + ${JSON.stringify(GUARD)} + "</" + "script>" : "") + data.html;
     page.style.cssText = "position:fixed;inset:0;width:100%;height:100%;border:0";
     document.body.replaceChildren(page);
   });
@@ -103,8 +108,5 @@ const HOST = `(() => {
 
 export const PAGE_HOST = `<!doctype html><html><head><meta charset="utf-8"><title>Ovis</title></head><body><script>${HOST}</script></body></html>`;
 
-/** What the outer document is sent with, and nothing else ever. It names no address, not even `data:` for a script: the guard takes the code out of those. */
-export const PAGE_POLICY = [
-  "sandbox allow-scripts", "default-src 'none'", "script-src 'unsafe-inline' 'unsafe-eval'", "worker-src 'none'", "style-src 'unsafe-inline' data:", "img-src data: blob:", "media-src data: blob:", "font-src data:",
-  "base-uri about:", "form-action 'none'", "frame-ancestors 'self'",
-].join("; ");
+/** What the outer document is sent with, and nothing else ever. */
+export const PAGE_POLICY = `sandbox allow-scripts; ${NOWHERE}; script-src 'unsafe-inline' 'unsafe-eval'; frame-ancestors 'self'`;

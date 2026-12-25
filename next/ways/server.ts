@@ -402,7 +402,9 @@ export class ScriptedPc {
   }
 
   /** The document that a page is drawn in, as a PC sends it. */
-  pageHost(): Response { return new Response(PAGE_HOST, { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": PAGE_POLICY } }); }
+  pageHost(): Response { return new Response(PAGE_HOST, { headers: { "content-type": "text/html; charset=utf-8", ...this.bare ? {} : { "content-security-policy": PAGE_POLICY } } }); }
+  /** Somebody on the way took the policy from that document. */
+  bare = false;
 
   async #file(request: Request, query: URLSearchParams): Promise<Response> {
     if (this.unanswered?.(query)) return Response.json({ error: { code: "machine_unavailable", message: "The connection to the PC was interrupted" } }, { status: 503 });
