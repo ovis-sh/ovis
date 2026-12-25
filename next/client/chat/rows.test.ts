@@ -2,7 +2,7 @@ import { expect, it } from "bun:test";
 import type { Entry } from "../../protocol/v1.ts";
 import type { Sent } from "../outbox.ts";
 import type { ChatView } from "./reader.ts";
-import { aboveOf, begunAt, found, hasEnded, isAbove, isMissing, MANY, type Row, rowsOf, shown, spent } from "./rows.ts";
+import { aboveOf, begunAt, found, hasEnded, isAbove, isMissing, MANY, printedBy, type Row, rowsOf, shown, spent } from "./rows.ts";
 
 const entry = (id: string, at: number, more: object): Entry => ({ id, at, files: [], name: "Bash", summary: "", ok: true, detail: true, text: id, ...more }) as unknown as Entry;
 type Time = number | null | [number | null, number];
@@ -231,6 +231,17 @@ it("knows from the record that a turn is over which the PC still tells as going 
   // something waits that it goes on with, or is being written; what a terminal shows says nothing of it
   expect([over([go, end], said, [sent("1", "And this", "go")]), over([go, end], { ...said, waits: true }), over([go, end], { ...said, writing: entry("new", Infinity, { type: "text" }) as never }), over([go, end], { ...said, from: "screen" })]).toEqual([false, false, false, false]);
   expect(over([go, end], said, [sent("1", "And this", "go", { state: "refused" }), sent("2", "And that", "go", { entry: "a that" })])).toBe(true);
+});
+
+it("puts a command above what it printed, says where its answer is while the record has none, and lets go of one the record goes on after", () => {
+  const output = (id: string, at = 5): Entry => entry(id, at, { type: "note", of: "output", text: "Context usage" }), cost = sent("1", "/cost", "one"), next = sent("2", "/context", "p1");
+  const by = (items: Sent[], entries: Entry[], more: Partial<ChatView> = {}): [string, string | null][] => [...printedBy(items, viewOf(entries, more))];
+  expect([by([cost], [one]), by([cost], [one, output("p1")]), by([cost, next], [one, output("p1"), output("p2")])]).toEqual([[["1", null]], [["1", "p1"]], [["1", "p1"], ["2", "p2"]]]);
+  // it began a turn, somebody said something else, it is a view that stands there, it is no command, or nobody can tell
+  expect([by([cost], [one, entry("t", 5, { type: "text" })]), by([cost], [one, said("two", "Go on"), output("p1")]), by([{ ...cost, opened: true }], [one]), by([sent("1", "/home/me", "one")], [one]), by([cost], [one], { from: "screen" }), by([cost], [output("p1")])]).toEqual([[], [], [], [], [], []]);
+  const view = viewOf([one, output("p1")]), rows = rowsOf(view.entries, shown([cost], view, true, 60_000), { resting: true, thinking: false, above: new Map([["1", "p1"]]) });
+  expect(rows.map(({ id }) => id).filter((id) => !id.startsWith("foot"))).toEqual(["one", "1", "p1"]);
+  expect([spent([cost], viewOf([one]), true, 60_000).size, spent([cost], viewOf([one]), true, 900_000).size, spent([cost], view, true, 900_000).size]).toEqual([0, 1, 0]);
 });
 
 it("lets a message that went wrong stay at the end, where it is seen, until somebody says something more from here", () => {

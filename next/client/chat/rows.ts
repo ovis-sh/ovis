@@ -12,7 +12,7 @@ export type Row =
 /** `took`: how long it was from what stands before it until what stands after it; null while it goes on, and where nobody can tell. `turn`, with the last of a turn that took much longer: how long all of that did. */
 type WorkRow = { kind: "work"; id: string; entries: Extract<Entry, { type: "tool" | "thinking" }>[]; took: number | null; turn?: number };
 /** `waits`, at the last of the messages that are on their way, and of those that wait for the agent, which is at something else: how many they are, and since when. */
-type SentRow = { kind: "sent"; id: string; sent: Sent; waits?: { n: number; since: number } };
+type SentRow = { kind: "sent"; id: string; sent: Sent; waits?: { n: number; since: number }; /** A command of which only the terminal has an answer. */ silent?: boolean };
 
 /**
  * The rows of a conversation, with the answers given from this device at their time and its messages at the end until the
@@ -156,10 +156,11 @@ export const isEnd = (last: Entry | undefined): boolean => last !== undefined &&
  */
 export function hasEnded(view: ChatView | null, sent: readonly Sent[]): boolean {
   if (view?.from !== "record" || view.writing || view.waits) return false;
+  const carried = printedBy(sent, view);
   const last = lastTold(view.entries);
   if (!view.runs?.over && !(last?.type === "note" && last.of === "stop")) return false;
   const has = found(sent, view);
-  return !sent.some(({ request, what, state, entry, opened }) => what.kind === "message" && state === "delivered" && !opened && entry === undefined && !has.has(request));
+  return !sent.some(({ request, what, state, entry, opened }) => what.kind === "message" && state === "delivered" && !opened && entry === undefined && !has.has(request) && !carried.has(request));
 }
 
 /** What its program notes beside a turn, as what was done while nobody looked. */
@@ -254,13 +255,32 @@ export function isMissing({ request, what, state, entry }: Sent, view: ChatView,
 }
 
 /**
+ * Of commands that were carried out and that the record does not have, by their requests: the entry that is what one
+ * printed, which says itself nothing of who asked; null where the record has nothing at all since.
+ */
+export function printedBy(sent: readonly Sent[], view: ChatView, has: ReadonlyMap<string, string> = found(sent, view)): Map<string, string | null> {
+  const all = new Map<string, string | null>(), taken = new Set<string>();
+  if (view.from === "record") for (const { request, what, state, entry, opened } of sent) {
+    if (what.kind !== "message" || state !== "delivered" || opened || entry !== undefined || has.has(request) || !/^\s*\/[^\s/]*(?:\s|$)/.test(what.text) || isElsewhere(what, view)) continue;
+    const place = placeOf(what, view) ?? (view.entries.length === 0 && what.after === null ? 0 : null);
+    if (place === null) continue;
+    const since = view.entries.slice(place).filter((one) => !isAside(one) && !taken.has(one.id)), next = since.find(isPersons);
+    if (next?.type === "note") { taken.add(next.id); all.set(request, next.id); } else if (since.length === 0) all.set(request, null);
+  }
+  return all;
+}
+
+/** So long it is said of a command that its answer is in the terminal. */
+const SILENT_FOR_MS = 10 * 60_000;
+/**
  * What was delivered and is over, though the record never had it, as `/model`: the agent has rested since, or has no
- * record; not one that `isMissing`, or may stand further up, or opened a view that may be there still. A command also
+ * record; not one that `isMissing`, or may stand further up, or opened a view that may be there still, or whose output is here. A command also
  * where the agent came to something that was sent after it.
  */
 export function spent(sent: readonly Sent[], view: ChatView, resting: boolean, now = Date.now()): Set<string> {
-  const has = found(sent, view), opened = openedIn(sent, now), last = sent.findLastIndex(({ request, entry }) => entry !== undefined || has.has(request));
+  const has = found(sent, view), opened = openedIn(sent, now), carried = printedBy(sent, view, has), last = sent.findLastIndex(({ request, entry }) => entry !== undefined || has.has(request));
   const isOver = (item: Sent, at: number): boolean => item.what.kind === "message" && item.state === "delivered" && item.entry === undefined && !has.has(item.request)
+    && !carried.get(item.request) && !(carried.has(item.request) && now - item.settled! < SILENT_FOR_MS)
     && (((resting || view.from !== "record") && now - item.settled! > GONE_MS && item !== opened && !isAbove(item, view) && !isMissing(item, view, sent, has)) || (at < last && isUnwritten(item)));
   return new Set(sent.filter(isOver).map(({ request }) => request));
 }
