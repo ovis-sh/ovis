@@ -122,7 +122,12 @@ export class Tunnel {
 
   leave(pc: string): void {
     this.#ways.delete(pc);
-    if (!this.#passing.delete(pc) && this.#kept.pcs?.[pc]) this.#keep({ pcs: Object.fromEntries(Object.entries(this.#kept.pcs).filter(([id]) => id !== pc)) });
+    const { [pc]: kept, ...pcs } = this.#kept.pcs ?? {};
+    if (!this.#passing.delete(pc) && kept) {
+      // it is over also where that cannot be written down now: the next Ovis asks again who is in the list
+      this.#kept = { ...this.#kept, pcs };
+      try { this.#keep({}); } catch (error) { console.warn(`tunnel: what a PC was reached with is on the disk still: ${String(error)}`); }
+    }
     this.recheck();
   }
 

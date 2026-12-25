@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { ACCOUNT, createListedPc } from "../account/listed-pc.test-helpers.ts";
 import { createServer } from "../index.ts";
 import { openTunnel } from "./tunnel.ts";
+import { Tunnel } from "../../../next/server/tunnel.ts";
 import { relayConnection, relayDevice, relayFixture } from "../relay/test-helpers.ts";
 
 const cleanups: (() => void | Promise<void>)[] = [];
@@ -362,5 +363,17 @@ describe.skipIf(process.platform === "win32")("the way to this PC from any netwo
     const off = start(stateDir);
     expect(warns.mock.calls.flat()).toContain(`tunnel: it is off, as ${file} could not be followed (ENOENT)`);
     expect(off.told()).toEqual([]);
+  });
+
+  it("reaches a PC no more that is gone, also where that cannot be written down", () => {
+    const dir = folder(), file = join(dir, "next-tunnel.json"), begin = (): Tunnel => new Tunnel(file, ["true"], [], () => true), tunnel = begin();
+    tunnel.reach("desk", { secret: randomBytes(32).toString("base64url"), addresses: ["tc-desk"] });
+    chmodSync(dir, 0o500);
+    cleanups.push(() => { chmodSync(dir, 0o700); });
+    using warns = spyOn(console, "warn").mockImplementation(() => {});
+    tunnel.leave("desk");
+    expect([tunnel.pcs, tunnel.at(["tc-desk"]), warns.mock.calls.length]).toEqual([[], undefined, 1]);
+    // the next one asks for each whether it is in the list
+    expect(begin().pcs).toEqual(["desk"]);
   });
 });

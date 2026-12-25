@@ -130,6 +130,26 @@ describe.skipIf(process.platform === "win32")("another PC, with the code that it
     expect((await fetch(`${here.base}/pc/${id}/v1/load`)).status).toBe(200);
     expect(there.devices.list(null)).toHaveLength(1);
     expect(here.machines().filter(({ kind }) => kind === "address")).toHaveLength(1);
+
+    // one that is taken off the list here while it is let in anew stays off, and so does what it would be reached with
+    there.devices.revoke(there.devices.list(null)[0]!.id);
+    const { tunnel } = here.app.context.services;
+    await until(() => !tunnel!.stands(id));
+    const join = tunnel!.join.bind(tunnel);
+    using _ = spyOn(tunnel!, "join").mockImplementation(async (...of) => { const said = await join(...of); await fetch(`${here.base}/api/machines/${id}`, { method: "DELETE", headers: here.own }); return said; });
+    expect((await here.add((await there.code()).for_pc))[0]).not.toBe(201);
+    expect(here.machines().some((one) => one.id === id)).toBe(false);
+    expect(tunnel!.has(id)).toBe(false);
+  }, 60_000);
+
+  it("stays in the list once it has let this PC in, though its door is not there at first", async () => {
+    network();
+    const there = pc(), here = pc();
+    await until(() => there.app.context.services.tunnel!.addresses()[0]);
+    using _ = spyOn(here.app.context.services.tunnel!, "door").mockReturnValueOnce(undefined);
+    const [status, id] = await here.add((await there.code()).for_pc);
+    expect(status).toBe(201);
+    await here.reaches(id);
   }, 60_000);
 
   it("is said to be out where what this PC gets in with is gone", async () => {
@@ -166,10 +186,6 @@ describe.skipIf(process.platform === "win32")("another PC, with the code that it
     const both = async (): Promise<string> => { const code = readPcCode((await third.code()).for_pc!)!; return writePcCode({ ...code, addresses: [...code.addresses, ...theirs] }); };
     expect(await here.add(await both())).toEqual([502, "address_pc_no_answer"]);
     expect(joins.mock.calls.map(([to, { addresses }]) => [to, addresses])).toEqual([[id, theirs]]);
-    // and one that is taken off the list while it is asked stays off
-    joins.mockImplementation(async () => { await fetch(`${here.base}/api/machines/${id}`, { method: "DELETE", headers: here.own }); return null; });
-    expect((await here.add(await both()))[0]).not.toBe(201);
-    expect(here.machines().some((one) => one.id === id)).toBe(false);
   }, 60_000);
 
   it("lets nobody in with a code that is used, ended, broken or this PC's own", async () => {

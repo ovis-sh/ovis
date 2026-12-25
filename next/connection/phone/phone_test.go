@@ -637,6 +637,15 @@ func TestWhatIsKept(t *testing.T) {
 		t.Error("opened without an address")
 	}
 	p.Keep("one", `["tcx"]`)
+	// a greeting that comes over a line which is another one by now
+	p.keep(p.lines["other"], []string{"tcy"})
+	was := p.lines["other"]
+	p.Drop("other")
+	other, _ = p.Key("other")
+	p.keep(was, []string{"tcz"})
+	if knows("other") {
+		t.Error("a line that is gone says where the PC is")
+	}
 	p = start()
 	if again, _ := p.Key("one"); again != one || !knows("one") || knows("other") {
 		t.Error("another one after a start")
