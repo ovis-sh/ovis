@@ -2,6 +2,7 @@ import Capacitor
 import Foundation
 import OvisHomeCore
 import OvisWay
+import WebKit
 
 /// The way to a PC from any network for the app's own page (apps/web/src/next/tunnel.ts), in a build that has it. What a
 /// PC has is asked through a door on 127.0.0.1 that `open` names, not through here. BridgeGate lets only the shell's
@@ -17,10 +18,12 @@ public class OvisWayPlugin: CAPPlugin, CAPBridgedPlugin {
     private let tunnels = Tunnels.shared
     private var pageObserver: NSObjectProtocol?
     private var last: Task<Void, Never>?
+    /// What this web view was given last, beside what it was built with.
+    private var rule: WKContentRuleList?
 
     public override func load() {
         tunnels?.hears { [weak self] pc, state, doors in
-            self?.tell(doors) { self?.notifyListeners("changed", data: ["pc": pc, "state": state]) }
+            self?.tell(doors) { if $0 { self?.notifyListeners("changed", data: ["pc": pc, "state": state]) } }
         }
         // whatever the page before it held open, in the web view before this one or in this
         tunnels?.left()
@@ -31,15 +34,21 @@ public class OvisWayPlugin: CAPPlugin, CAPBridgedPlugin {
         if let pageObserver { NotificationCenter.default.removeObserver(pageObserver) }
     }
 
-    /// Lets the page ask at the doors there are now, then tells it, one after the other. Not a page that came instead: it
-    /// may be a PC's own.
-    private func tell(_ doors: Set<Int>, _ how: @escaping () -> Void) {
+    /// Lets the page ask at the doors there are now, then tells it whether it may, one after the other. Not a page that
+    /// came instead: it may be a PC's own.
+    private func tell(_ doors: Set<Int>, _ how: @escaping (_ may: Bool) -> Void) {
         DispatchQueue.main.async {
             let before = self.last
             self.last = Task { @MainActor in
                 await before?.value
-                await OvisSsh.letIn(doors, self.webView)
-                if Home.sameOrigin(self.webView?.url, PCStore.shellOrigin) { how() }
+                var may = true
+                do {
+                    let now = try await OvisSsh.rule(doors, self.rule)
+                    // one with the same name takes the place of the one before
+                    if let now, now !== self.rule { self.webView?.configuration.userContentController.add(now) }
+                    self.rule = now
+                } catch { may = false }
+                if Home.sameOrigin(self.webView?.url, PCStore.shellOrigin) { how(may) }
             }
         }
     }
@@ -50,7 +59,8 @@ public class OvisWayPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         tunnels.ask(call.methodName, pc: call.getString("pc") ?? "", more: more, origin: "\(scheme)://\(host)") { [weak self] said, doors in
-            self?.tell(doors) {
+            self?.tell(doors) { may in
+                guard may else { return call.reject("The page may not ask at this phone's own ports") }
                 switch said {
                 case let .success(said): call.resolve(["is": said.map { $0 as Any } ?? NSNull()])
                 case let .failure(error): call.reject(error.localizedDescription)

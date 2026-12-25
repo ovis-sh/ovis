@@ -28,14 +28,17 @@ enum OvisSsh {
     /// The web view's rule that no page loads anything from this phone's 127.0.0.1 but the saved SSH PCs' ports: cookies
     /// do not separate ports, so a request there would carry every SSH PC's gate to whatever else listens on it (a
     /// picture a PC's page shows included, which no navigation rule sees). Made again as SSH PCs come and go.
-    private static var rules: (ports: Set<Int>, list: WKContentRuleList)?
+    private static var rules: (ports: Set<Int>, doors: Set<Int>, list: WKContentRuleList)?
 
     /// The rule for the next web view: every saved SSH PC listens first, and only the ports this app holds now are let
     /// through; a port another app took stays blocked, and its PC opens nothing.
     @MainActor
     static func loopbackRules() async -> WKContentRuleList? {
-        let ports = await tunnels.listenAll().union(doors)
-        if let rules, rules.ports == ports { return rules.list }
+        let now = doors, ports = await tunnels.listenAll().union(now)
+        if let made = rules, made.ports == ports {
+            rules = (ports, now, made.list)
+            return made.list
+        }
         // WebKit's rule patterns have no alternation: each case is a rule of its own, and a URL always has "/" after its host
         // web schemes only: the app's own pages are capacitor://localhost, which must load
         var json: [[String: Any]] = []
@@ -57,8 +60,10 @@ enum OvisSsh {
             NSLog("Ovis: the loopback rule did not compile: %@ %@", String(describing: error), text)
             return nil
         }
+        // a door came or went meanwhile
+        guard now == doors else { return await loopbackRules() }
         guard let list else { return nil }
-        rules = (ports, list)
+        rules = (ports, now, list)
         return list
     }
 
@@ -69,17 +74,15 @@ enum OvisSsh {
     /// The rule made last, for a web view that is built now.
     static var latest: WKContentRuleList? { rules?.list }
 
-    /// Lets the pages of `webView` ask at these doors too, and at no others, where it has the rule.
+    /// The rule with which a page may ask at these doors too, and at no others: `has`, which its web view was given last,
+    /// where that is still the one. Nil where none is needed. Throws where it cannot be made: the next word of a door tries again.
     @MainActor
-    static func letIn(_ now: Set<Int>, _ webView: WKWebView?) async {
-        guard now != doors else { return }
+    static func rule(_ now: Set<Int>, _ has: WKContentRuleList?) async throws -> WKContentRuleList? {
         doors = now
-        guard rules != nil else { return }
-        // where it cannot be made, it is tried again with the next word of a door
-        guard let list = await loopbackRules() else { doors = []; return }
-        guard let controller = webView?.configuration.userContentController else { return }
-        controller.removeAllContentRuleLists()
-        controller.add(list)
+        guard let rules else { return nil }
+        if let has, has === rules.list, rules.doors == now { return has }
+        guard let list = await loopbackRules() else { throw CocoaError(.featureUnsupported) }
+        return list
     }
 
     /// The SSH PC saved under `key`, or nil for any other PC.
