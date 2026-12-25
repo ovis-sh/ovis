@@ -2522,7 +2522,7 @@ export const WAYS: Ways = {
       await Bun.sleep(80);
     }
     const frames = await page.evaluate<{ out: number; at?: number }[]>("frames");
-    deepEqual({ out: frames.filter(({ out }) => out > 0).length, at: [...new Set(frames.map(({ at }) => at))].length }, { out: 0, at: 1 });
+    deepEqual({ out: frames.filter(({ out }) => out > 0).length, gone: frames.filter(({ at }) => at === undefined).length, places: new Set(frames.map(({ at }) => at)).size }, { out: 0, gone: 0, places: 1 });
   } },
 
   "an address in code can be pressed, also across its colours, and the code is copied as it is": { async walk({ page, pc, open }) {
