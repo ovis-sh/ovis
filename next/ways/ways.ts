@@ -3602,7 +3602,7 @@ export const WAYS: Ways = {
     await until(() => page.getByRole("log").evaluate((log) => log.scrollHeight > log.clientHeight));
     await Bun.sleep(1000);
     const by = pages, stood = await places();
-    deepEqual([by > 12 && by < 40 || by, await more.isEnabled(), Math.max(...stood) - Math.min(...stood) <= 2 || stood], [true, true, true]);
+    deepEqual([by > 12 && by < 22 || by, await more.isEnabled(), Math.max(...stood) - Math.min(...stood) <= 2 || stood], [true, true, true]);
     await more.tap();
     await until(() => pages >= by + 10);
   } },
@@ -4306,23 +4306,24 @@ export const WAYS: Ways = {
 
   "a file named in an answer is the sign of its kind and its bare name, and a copy has the whole path": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    pc.another("pay", talk({ type: "text", text: "Look at `src/api/index.ts:12`, src/web/index.ts and docs/plan.md로, also `next/client/`.\n\nThen src/__tests__/cart.test.ts와 pkg/__init__.py.\n\n[plan.md](/work/docs/plan.md:3) and [what comes next](docs/plan.md), [`cart.ts`](https://example.com/cart.ts)" },
+    pc.another("pay", talk({ type: "text", text: "Look at `src/api/index.ts:12`, src/web/index.ts and docs/plan.md로, also `next/client/`.\n\nThen src/__tests__/cart.test.ts와 pkg/__init__.py, web/__init__.py.\n\n[plan.md](/work/docs/plan.md:3) and [what comes next](docs/plan.md), [`cart.ts`](https://example.com/cart.ts)" },
       // what only begins as a file keeps all its words, and so does the middle that Markdown takes for strong ones
       { type: "text", text: "Run `vendor/bin/phpunit tests/a.php` on **src**/pay/a.ts, a `res.json` of TypeScript/Node.js, __all__ of it. __Then__.so" },
       { type: "text", text: Array.from({ length: 24 }, (_, n) => `${"x".repeat(n % 9)} src/some-folder/a${n}.ts`).join(" ") }));
     await open();
     const files = page.locator(".says").first().locator(".file");
-    await until(async () => await files.count() === 8);
-    deepEqual(await bare(files), ["api/index.ts:12", "web/index.ts", "plan.md", "client/", "cart.test.ts", "__init__.py", "plan.md:3", "what comes next"]);
+    await until(async () => await files.count() === 9);
+    // two that are called the same are told apart, also by what stands between lines
+    deepEqual(await bare(files), ["api/index.ts:12", "web/index.ts", "plan.md", "client/", "cart.test.ts", "pkg/__init__.py", "web/__init__.py", "plan.md:3", "what comes next"]);
     equal(await page.locator(".says").nth(1).innerText(), "Run vendor/bin/phpunit tests/a.php on src/pay/a.ts, a res.json of TypeScript/Node.js, all of it. Then.so");
     // wherever a line ends, the sign stands on the one its name begins on
     const rows = page.locator(".says").nth(2).locator(".name");
     equal(await rows.count(), 24);
     deepEqual(await rows.evaluateAll((names) => names.filter((name) => { const range = name.ownerDocument.createRange(); range.setStart(name.firstChild!, 0); range.setEnd(name.firstChild!, 1); const letter = range.getBoundingClientRect(), sign = name.lastElementChild!.getBoundingClientRect(); return sign.right > letter.left || Math.abs(sign.top - letter.top) > 8; }).length), 0);
-    deepEqual(await Promise.all((await files.all()).map((one) => one.getAttribute("title"))), ["src/api/index.ts:12", "src/web/index.ts", "docs/plan.md", "next/client/", "src/__tests__/cart.test.ts", "pkg/__init__.py", "/work/docs/plan.md:3", "docs/plan.md"]);
+    deepEqual(await Promise.all((await files.all()).map((one) => one.getAttribute("title"))), ["src/api/index.ts:12", "src/web/index.ts", "docs/plan.md", "next/client/", "src/__tests__/cart.test.ts", "pkg/__init__.py", "web/__init__.py", "/work/docs/plan.md:3", "docs/plan.md"]);
     // nothing of the folder has any room, and each has its sign
     for (const whole of await page.locator(".says .file .whole").all()) equal(await whole.evaluate((folder) => folder.getBoundingClientRect().width), 0);
-    await until(async () => await files.locator(".kind svg").count() === 8);
+    await until(async () => await files.locator(".kind svg").count() === 9);
     // who hears it hears the whole path, and a link says its own words
     for (const [name, to] of [["src/api/index.ts:12", "src%2Fapi%2Findex.ts%3A12"], ["what comes next", "docs%2Fplan.md"]] as const) ok((await page.getByRole("link", { name, exact: true }).getAttribute("href"))!.startsWith(`/next/pane/pay/file/${to}`));
     equal(await page.getByRole("link", { name: "cart.ts", exact: true }).getAttribute("href"), "https://example.com/cart.ts");
