@@ -1,7 +1,7 @@
 import { Failure, Receipt, type Question } from "../protocol/v1-first.ts";
 import { inTime, keep, keptUnder, onKept, STORE_MS, write } from "./kept.ts";
 import { soon } from "./soon.ts";
-import { fetch, isElsewhere, ownAddress } from "./way.ts";
+import { fetch, isElsewhere, isReached } from "./way.ts";
 
 /** A file of a message: the bytes until the PC has it, then where the PC keeps it. */
 export interface Attached { name: string; file: File; path?: string }
@@ -239,7 +239,7 @@ export class Outbox {
         return;
       }
       // after 10 minutes, wait until the live list says whether another PC is still there before sending
-      if (what.kind === "message" && age > MESSAGE_LIVES_MS && this.onGone && this.#known === null && sent.address !== ownAddress() && !isElsewhere(sent.address)) {
+      if (what.kind === "message" && age > MESSAGE_LIVES_MS && this.onGone && this.#known === null && !isReached(sent.address) && !isElsewhere(sent.address)) {
         this.#change(request, { state: "waiting", far: undefined, ...current.state === "sending" && { unsure: true } });
         await pause();
         continue;

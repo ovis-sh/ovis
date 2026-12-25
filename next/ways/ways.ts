@@ -406,6 +406,33 @@ export const WAYS: Ways = {
     deepEqual(kept.map(({ machine_id, pane_id, text }) => ({ machine_id, pane_id, text })), [{ machine_id: "mini", pane_id: "flag", text: "Save this note" }]);
   } },
 
+  "a message older than 10 minutes to a directly reached PC goes out while the page's own PC is off": { async walk({ page, pc, pcs, open }) {
+    await page.clock.install();
+    const mini = pcs.get("mini")!;
+    await page.addInitScript(`{
+      const now = [{ address: "/pc/own", id: null, name: "Desk" }, { address: "/pc/mini", id: "phone-mini", name: "Server" }];
+      globalThis.ovisWay = {
+        home: "/next/app/#", served: false, page: null, openSocket: () => { throw new Error("none here"); },
+        fetch: (url, init) => fetch(url.replace(/^\\/pc\\/own/, ""), init),
+        openAlone: () => {}, today: () => "/today", pcs: { list: () => now, follow: () => {} },
+      };
+    }`);
+    await open("/next/app/#/pc/mini/pane/flag");
+    await see(box(page));
+    // both the own laptop and the server go offline, then only the server comes back after 11 minutes
+    pc.off = true;
+    pc.cut();
+    mini.off = true;
+    mini.cut();
+    await write(page, "Keep going");
+    await see(page.locator(".mine", { hasText: "Keep going" }).getByText("No connection. Goes out as soon as there is one."));
+    await page.clock.fastForward("11:00");
+    mini.off = false;
+    await page.clock.fastForward("00:15");
+    await until(() => mini.typed.length === 1);
+    deepEqual(mini.typed, ["flag gets Keep going"]);
+  } },
+
   "a long question folds, and keeps what was ticked": { async walk({ page, pc, open }) {
     pc.put({ ...push(), many: true, about: Array.from({ length: 80 }, (_, i) => `rm -rf build/part-${i}`).join("\n") });
     await open();
