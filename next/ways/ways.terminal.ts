@@ -2129,10 +2129,9 @@ export const TERMINAL_WAYS: Ways = {
       { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
     pc.terminal("export").print("a harbour\r\n$ ");
     await open("/next/pane/pay/chat");
-    for (const [at, name] of ["내보내기 버튼", "결제 중복 막기"].entries()) {
-      await page.getByRole("region", { name, exact: true }).getByRole("link", { name: "Terminal", exact: true }).click();
-      await until(async () => await page.locator("section.terminal").count() === at + 1);
-    }
+    // the pane beside it stands as its terminal by itself
+    await page.getByRole("region", { name: "결제 중복 막기", exact: true }).getByRole("link", { name: "Switch to the terminal" }).click();
+    await until(async () => await page.locator("section.terminal").count() === 2);
     const first = page.locator("section.terminal", { hasText: "row 199" });
     await see(first);
     const word = await drawnAt(page, "harbour"), screen = (await first.locator(".xterm-screen").boundingBox())!, x = screen.x + 4.2 * screen.width / 60, asked = pc.reached.length;
