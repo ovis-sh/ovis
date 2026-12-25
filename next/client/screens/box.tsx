@@ -1,5 +1,5 @@
 import { ChevronLeft } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Awaited } from "../awaited.tsx";
 import { fixed } from "../box/first.ts";
 import { change, placeOf, withOpen } from "../box/open.ts";
@@ -20,9 +20,12 @@ export function BoxScreen({ pcs, at, path, covered }: ScreenProps) {
   // Where the pane is now is known only of a PC that is connected
   const there = place && pane && fixed(pane, place.at), whole = there === place?.at || pc?.connection === "live" ? there : undefined;
   const workspace = pane && workspacesOf(pc).find(({ panes }) => panes.includes(pane.id)), beside = !narrow && place && whole && workspace && `${pc.address}|${workspace.id}`;
+  // the file it was when it was asked for, though its pane goes to another folder before the box is here
+  const asked = useRef<typeof whole>(undefined);
+  useEffect(() => { if (beside) asked.current = whole; }, [beside, path]);
   useEffect(() => {
     if (!beside || !boxes) return;
-    change(beside, (all) => withOpen(all, { pane: pane.id, at: whole }));
+    change(beside, (all) => withOpen(all, { pane: pane.id, at: asked.current ?? whole }));
     go(linkTo(pc, place.pane), true);
   }, [beside, boxes]);
   useEffect(() => { if (narrow && !covered && pc && place && whole && whole !== place.at) go(linkTo(pc, place.pane, whole), true); }, [narrow, covered, whole]);

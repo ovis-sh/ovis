@@ -6850,6 +6850,19 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByText("<details>"));
   } },
 
+  "a file by its address is the one that was asked for, though its pane goes to another folder before the box is here": { size: { width: 1280, height: 780 }, async walk({ page, pc, open }) {
+    pc.files.set("/home/me/shop/README.md", "the first folder").set("/home/me/shop/src/README.md", "the second folder");
+    const known = pc.entities.get("pane:pay") as Pane, give = pc.hold(/\/boxes-/), asked = page.waitForRequest(/\/boxes-/);
+    await open("/next/pane/pay/file/README.md");
+    await asked;
+    await Bun.sleep(300);
+    pc.put({ ...known, folder: "/home/me/shop/src" });
+    await Bun.sleep(300);
+    give();
+    await see(page.getByText("the first folder"));
+    equal(await page.getByText("the second folder").count(), 0);
+  } },
+
   "an edit stays with its file: the pane goes to another folder, and a second box on it saves first": { async walk({ page, pc, open }) {
     const path = "/home/me/shop/README.md", below = "/home/me/shop/src/README.md", text = pc.files.get(path)!, field = page.getByRole("textbox", { name: "README.md" });
     const known = pc.entities.get("pane:pay") as Pane;
@@ -6901,7 +6914,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       const hold = width > 768 ? pc.hold(/\/boxes-/) : null;
       if (hold) {
         await page.addInitScript(`{ const own = Element.prototype.animate; Element.prototype.animate = function (...given) { const move = own.apply(this, given); if (this.hasAttribute("data-box")) move.pause(); return move; }; }`);
-        setTimeout(hold, 200);
+        void page.waitForRequest(/\/boxes-/).then(() => setTimeout(hold, 200));
       }
       await open(`/next/pane/pay/file/${encodeURIComponent(gone)}`);
       await see(none.getByText(gone));
