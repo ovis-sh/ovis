@@ -27,5 +27,7 @@ export function attachedIn(text: string, called: (n: number) => string): { words
   // with nothing but pictures there are no words to say where they stood
   return { words: files.length > 0 && !own.replace(AMONG, "").trim() ? "" : words, files: [...files, ...behind] };
 }
+/** What Claude Code writes in place of pictures, where that is all: they are drawn, and need no second bubble. */
+export const NAMED = /^\s*(?:\[Image #\d+\]\s*)+$/;
 /** What it was called where it came from. */
 export const sentAs = (path: string): string => path.replace(/^.*[\\/][\da-f]{8}-/, "").replace(/^.*[\\/](.*)-\d{8}-\d{6}-[\da-f]{8}(?=\.\w+$)/, "$1");

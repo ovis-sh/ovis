@@ -1415,6 +1415,19 @@ export const WAYS: Ways = {
     await see(page.getByRole("dialog", { name: "Image 2: door.svg" }));
   } },
 
+  "a picture that was sent from today's screens is drawn, and one without words has no bubble beside it": { async walk({ page, pc, open }) {
+    const sent = (name: string): string => `/home/me/my shop/.ovis/${name}`, one = sent("paste-20261225-050324-ca3ed08f.png"), two = sent("paste-20261225-050325-0a3ed08f.png");
+    for (const name of [one, two]) pc.files.set(name, '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="300"/>');
+    await open("/next/pane/count");
+    pc.another("count", talk({ type: "user", text: `Make @${one} look like @${two}` }, { type: "text", text: "It does now." }, { type: "user", text: `@${one}` }, { type: "text", text: "Seen." },
+      { type: "user", text: "[Image #1]", pictures: 1 }, { type: "text", text: "Seen too." }));
+    const chat = page.getByRole("log");
+    await see(chat.getByText("Seen too."));
+    await see(chat.getByText("Make Image 1 look like Image 2", { exact: true }));
+    for (const name of ["Image 1: paste.png", "Image 2: paste.png", "paste.png"]) await see(chat.getByLabel(name, { exact: true }).or(chat.getByRole("link", { name, exact: true })));
+    equal(await chat.locator(".me").count(), 1);
+  } },
+
   "a picture somebody sends stays drawn in every frame as the record takes its message over": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const name = "0a1b2c3d-shot.svg", path = `/shop/.ovis/${name}`, picture = '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="300"/>', drawn = page.getByRole("log").locator("img");

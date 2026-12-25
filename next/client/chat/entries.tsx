@@ -12,7 +12,7 @@ import { type Attached, isTrouble, type Sent } from "../outbox.ts";
 import { Counts, useNow } from "../parts.tsx";
 import { chatSettings as settings } from "./settings.ts";
 import { spent, t } from "./words.ts";
-import { attachedIn, PICTURE, sentAs } from "./attached.ts";
+import { attachedIn, NAMED, PICTURE, sentAs } from "./attached.ts";
 import { answerOf } from "./card.tsx";
 import { didOf, kindOf, LISTS, ownName, pathsOf, serverOf, workOf } from "./did.ts";
 import { FileName } from "./file-name.tsx";
@@ -70,7 +70,7 @@ function Mine({ entry, reader }: { entry: Extract<Entry, { type: "user" }>; read
   return <>
     <Pictures of={entry} reader={reader} look="justify-end" />
     {pictures.length > 0 && <div className={`${SHOTS} justify-end`}>{shots ? <shots.Shots urls={pictures.map((file) => address(file)!)} names={pictures.map(sentAs)} paths={pictures} /> : pictures.length > 1 && pictures.map((file) => <i key={file} className="size-36" />)}</div>}
-    {(words !== "" || others.length > 0 || !(entry.pictures || pictures.length > 0)) && <Bubble text={words} files={entry.files} sent={others} at={entry.at} />}
+    {((words !== "" && !(entry.pictures && NAMED.test(words))) || others.length > 0 || !(entry.pictures || pictures.length > 0)) && <Bubble text={words} files={entry.files} sent={others} at={entry.at} />}
   </>;
 }
 
