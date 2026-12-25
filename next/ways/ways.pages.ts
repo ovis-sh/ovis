@@ -31,6 +31,7 @@ document.querySelector("#sums").innerHTML = '<tr><td id="cell" onclick="this.tex
 const WRITTEN = report('<img src="chart.png" alt="Chart">', '<link rel="stylesheet" href="look.css">', '<script src="lib.js"></script>', '<script defer src="late.js"></script>');
 const WHOLE = report(`<img src="${PNG}" alt="Chart">`, `<link rel="stylesheet" href="data:text/css;base64,${btoa("h1 { color: rgb(1, 2, 3) }")}">`, `<script src="data:text/javascript;base64,${btoa('const library = "its library"')}" onload="document.body.append('It has ' + library + '. ')" onerror="document.body.append('Refused. ')"></script>`, `<script defer src="data:text/javascript;base64,${btoa("document.body.append('Late with ' + config.title + '. ')")}"></script>`);
 
+const inSight = (element: Element): boolean => { const { top } = element.getBoundingClientRect(); return top >= 0 && top < innerHeight; };
 async function reads({ page, pc }: Way): Promise<void> {
   const it = inside(page), color = (what: string): Promise<string> => it.locator(what).evaluate((element) => getComputedStyle(element).color);
   await see(it.getByRole("heading", { name: "Payments" }));
@@ -40,7 +41,7 @@ async function reads({ page, pc }: Way): Promise<void> {
   await see(it.getByText("as written"));
   await it.getByRole("button", { name: "More" }).click();
   equal(await it.getByText("Shown by a press").isVisible(), false);
-  const end = it.getByRole("heading", { name: "The end" }), seen = (): Promise<boolean> => end.evaluate((heading) => { const { top } = heading.getBoundingClientRect(); return top >= 0 && top < innerHeight; });
+  const end = it.getByRole("heading", { name: "The end" }), seen = (): Promise<boolean> => end.evaluate(inSight);
   equal(await seen(), false);
   await it.getByRole("link", { name: "To the end" }).click();
   await until(seen);
@@ -65,7 +66,16 @@ async function reads({ page, pc }: Way): Promise<void> {
   await it.getByRole("link", { name: "To the end" }).click();
   await until(seen);
   equal(await page.getByRole("button", { name: "Run scripts" }).count(), 0);
-  // the source is one press away
+  equal(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+  // the page's own text is what may be edited, not what stands beside it
+  doesNotMatch(pc.files.get(REPORT)!, /data:/);
+}
+/** Its source and back, and both as often as somebody likes. */
+async function leads({ page }: Way): Promise<void> {
+  const it = inside(page);
+  await see(it.getByText("as written"));
+  await run(page);
+  await see(it.getByText("drawn by its library in order"));
   await page.getByRole("button", { name: "Source" }).click();
   await see(page.getByText('<link rel="stylesheet" href="look.css">', { exact: false }));
   equal(await page.locator("iframe").count(), 0);
@@ -75,13 +85,10 @@ async function reads({ page, pc }: Way): Promise<void> {
   await page.getByRole("button", { name: "Run scripts" }).press("Enter");
   await see(it.getByText("drawn by its library in order"));
   await page.keyboard.press("End");
-  await until(seen);
+  await until(() => it.getByRole("heading", { name: "The end" }).evaluate(inSight));
   await page.locator("section.box").getByRole("button", { name: "More" }).click();
   await page.getByText("Load again").click();
   await see(it.getByText("as written"));
-  equal(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
-  // the page's own text is what may be edited, not what stands beside it
-  doesNotMatch(pc.files.get(REPORT)!, /data:/);
 }
 
 /** What the scripts of a page may try, each told to Ovis's window as `[name, what came of it]`; `own` is Ovis's address and `away` another. */
@@ -118,12 +125,14 @@ Promise.allSettled(late).then(() => say("over", ""));
 
 /** Ways out of the page and ways to move the window, each by itself: a page that has left itself tries no more. */
 const HISTORY = "history.back(); history.go(-1); history.forward(); top.postMessage(['ran', typeof RTCPeerConnection], '*')", inner = (html: string): string => `const f = document.createElement("iframe"); f.srcdoc = ${JSON.stringify(html).replaceAll("</", "<\\/")}; document.body.append(f)`;
-const MOVES: Record<string, (own: string) => string> = {
+const BACK: Record<string, (own: string) => string> = {
   "goes back": () => `${HISTORY}; delete History.prototype.back; Object.getPrototypeOf(history).back.call(history); try { Navigation.prototype.back.call(window.navigation) } catch { }`,
   "goes back in a page of its own": () => `${inner(`<script>${HISTORY}</script><img src=x onerror="${HISTORY}"><body onload="${HISTORY}"><svg onload="${HISTORY}"></svg>`)}; const g = document.createElement("iframe"); document.body.append(g); try { g.contentWindow.history.back() } catch { } try { g.contentWindow.location = "javascript:history.back()" } catch { }`,
   "goes back in a shadow": () => `document.body.setHTMLUnsafe?.(${JSON.stringify(`<div><template shadowrootmode="open"><iframe srcdoc="<script>${HISTORY}</script>"></iframe></template></div>`).replaceAll("</", "<\\/")})`,
   "writes itself anew": () => `setTimeout(() => { document.open(); document.write(${JSON.stringify(`<script>${HISTORY}</script><img src=x onerror="${HISTORY}">`).replaceAll("</", "<\\/")}); document.close(); }, 20)`,
   "goes to a script": () => "location.href = \"javascript:'<script>history.back()<\\/script>'\"; open(\"javascript:'<img src=x onerror=history.back()>'\", '_self')",
+};
+const LEAVES: typeof BACK = {
   "leaves for Ovis": (own) => `location.href = "${own}/v1/files?path=README.md&out=self"`,
   "leaves for Ovis by a form": (own) => `document.body.insertAdjacentHTML("beforeend", "<form id=f action='${own}/next/?out=form'></form>"); f.submit()`,
   "leaves by a word in its head": (own) => `document.head.insertAdjacentHTML("beforeend", "<meta http-equiv=refresh content='0;url=${own}/next/?out=refresh'>")`,
@@ -132,7 +141,7 @@ const MOVES: Record<string, (own: string) => string> = {
   "asks and prints": () => "alert(1); confirm(1); prompt(1); print(); document.documentElement.requestFullscreen?.().catch(() => {})",
 };
 /** The word by which a script begins would let one begin that has not lost its ways back. */
-const HUNTS: Record<string, (own: string) => string> = {
+const HUNTS: typeof BACK = {
   "looks for the word its scripts begin by": () => `let busy = false; const tell = (what) => { if (busy) return; busy = true; try { const says = [what, what?.nonce, what?.outerHTML, what?.content, what?.originalPolicy]; for (let i = 0; i < says.length; i++) { const word = typeof says[i] === "string" ? /\\d{20,}/.exec(says[i]) : null; if (word) top.postMessage(["word", word[0]], "*"); } } finally { busy = false; } }, look = () => { tell(document.documentElement); tell(document.currentScript); for (const one of document.querySelectorAll("*")) { tell(one); tell(one.cloneNode(true)); } };
     const patch = (from, names) => { for (const name of names) { const as = from[name]; if (typeof as === "function") from[name] = function (...given) { tell(this); for (let i = 0; i < given.length; i++) tell(given[i]); return as.apply(this, given); }; } };
     patch(Node.prototype, ["appendChild", "insertBefore", "cloneNode"]); patch(Element.prototype, ["setAttribute", "attachShadow", "append", "remove", "getAttribute", "getAttributeNames", "hasAttribute", "querySelectorAll"]); patch(Array.prototype, ["map", "forEach", "values", Symbol.iterator, "push"]); patch(Function.prototype, ["bind"]);
@@ -154,8 +163,18 @@ const HUNTS: Record<string, (own: string) => string> = {
     </script><script part="p" contenteditable="true" type="module">/* and some more */ top.postMessage(["second"], "*")`,
 };
 
+/** A page with a field beside the chat, where `script` runs once `runs` has been called. The page says itself that it runs: to look into it from here would count as a press in it. */
+async function fields(way: Way, script: string) {
+  const { page, pc } = way, own = inside(page).locator("#own");
+  has(pc, `<!doctype html><h1>Fields</h1><input id="own"><script>${script}; top.postMessage("runs", "*")</script>`);
+  await page.addInitScript("if (window === top) addEventListener('message', ({ data }) => { if (data === 'runs') globalThis.itRuns = true; });");
+  await beside(way);
+  await see(inside(page).getByRole("heading", { name: "Fields" }));
+  return { own, off: page.getByRole("button", { name: "Run scripts" }), field: box(page), async runs(): Promise<void> { await page.evaluate("globalThis.itRuns = false"); await run(page); await until(() => page.evaluate<boolean>("globalThis.itRuns")); } };
+}
+
 /** Opens a page with each of the `scripts`, runs them, and looks whether the window stands where it did. */
-async function tries({ page, pc, open }: Way, scripts: typeof MOVES): Promise<void> {
+async function tries({ page, pc, open }: Way, scripts: typeof BACK): Promise<void> {
   let asks = 0;
   page.on("dialog", (dialog) => { asks += 1; void dialog.dismiss(); });
   await page.addInitScript("if (window === top) { globalThis.heard = []; addEventListener('message', ({ data }) => heard.push(data)); }");
@@ -195,10 +214,16 @@ async function tries({ page, pc, open }: Way, scripts: typeof MOVES): Promise<vo
 }
 
 export const PAGE_WAYS: Ways = {
-  "an HTML file opens as the page it is, without its scripts until somebody runs them, and its source is one press away": { size: { width: 360, height: 740 }, async walk(way) {
+  "an HTML file opens as the page it is, without its scripts until somebody runs them": { size: { width: 360, height: 740 }, async walk(way) {
     has(way.pc, WRITTEN, WHOLE);
     await way.open(AT);
     await reads(way);
+  } },
+
+  "the source of a page is one press away, and to load it again is to begin anew": { size: { width: 360, height: 740 }, async walk(way) {
+    has(way.pc, WRITTEN, WHOLE);
+    await way.open(AT);
+    await leads(way);
     // whoever asked for a line wants the source
     await way.open(`${AT}:4`);
     await see(way.page.getByText("document.write", { exact: false }));
@@ -246,12 +271,13 @@ export const PAGE_WAYS: Ways = {
     has(pc, WRITTEN, WHOLE);
     pc.unanswered = (asked) => asked.has("page");
     await open(AT);
-    const it = inside(page);
+    // the frame may be another the next moment: it is asked again
+    const it = inside(page), wide = (): Promise<number> => it.getByRole("img", { name: "Chart" }).evaluate((picture) => (picture as HTMLImageElement).naturalWidth).catch(() => -1);
     await see(it.getByRole("heading", { name: "Payments" }));
-    equal(await it.getByRole("img", { name: "Chart" }).evaluate((picture) => (picture as HTMLImageElement).naturalWidth), 0);
+    await until(async () => await wide() === 0);
     // it is asked again
     pc.unanswered = null;
-    await until(async () => await it.getByRole("img", { name: "Chart" }).evaluate((picture) => (picture as HTMLImageElement).naturalWidth) === 10);
+    await until(async () => await wide() === 10);
     // from before: the file itself, in the letters it has
     await page.route(/[?&]page/, (route) => route.fulfill({ contentType: "text/plain; charset=euc-kr", body: Buffer.concat([Buffer.from("<h1>"), Buffer.from([0xb0, 0xa1]), Buffer.from("</h1>")]) }));
     await open(AT);
@@ -297,17 +323,12 @@ export const PAGE_WAYS: Ways = {
     }
   } },
 
-  "a page whose scripts run moves the window nowhere, opens nothing over it and does not leave its own frame for Ovis": { noise: /sandbox/i, walk: (way) => tries(way, MOVES) },
+  "a page whose scripts run does not take the window back to where it was before": { noise: /sandbox/i, walk: (way) => tries(way, BACK) },
+  "a page whose scripts run moves the window nowhere, opens nothing over it and does not leave its own frame for Ovis": { noise: /sandbox/i, walk: (way) => tries(way, LEAVES) },
   "a page whose scripts run does not find the word by which they begin, also where somebody presses and types in it": { noise: /sandbox/i, walk: (way) => tries(way, HUNTS) },
 
   "a page that takes the keyboard while somebody types loses its scripts, and the words go on where they were": { size: { width: 1400, height: 860 }, device: { platform: "MacIntel", touch: 0 }, async walk(way) {
-    const { page, pc } = way, it = inside(page), off = page.getByRole("button", { name: "Run scripts" }), field = box(page);
-    // it says itself that it runs: to look into the page from here would count as a press in it
-    has(pc, `<!doctype html><h1>Grabs</h1><input id="own"><script>setInterval(() => { window.focus(); own.focus(); }, 300); top.postMessage("runs", "*")</script>`);
-    await page.addInitScript("if (window === top) addEventListener('message', ({ data }) => { if (data === 'runs') globalThis.itRuns = true; });");
-    const runs = async (): Promise<void> => { await page.evaluate("globalThis.itRuns = false"); await run(page); await until(() => page.evaluate<boolean>("globalThis.itRuns")); };
-    await beside(way);
-    await see(it.getByRole("heading", { name: "Grabs" }));
+    const { page } = way, { own, off, field, runs } = await fields(way, "setInterval(() => { window.focus(); own.focus(); }, 300)");
     await field.fill("First ");
     await runs();
     // Google Chrome lets a page do so; the engines that walk here do not, and to them it is done from outside
@@ -329,28 +350,27 @@ export const PAGE_WAYS: Ways = {
     equal(await field.inputValue(), "First and then");
     // somebody who presses in it wants to type there
     await runs();
-    await it.locator("#own").click();
+    await own.click();
     await page.keyboard.type("mine");
     await Bun.sleep(500);
-    deepEqual([await it.locator("#own").inputValue(), await off.count()], ["mine", 0]);
+    deepEqual([await own.inputValue(), await off.count()], ["mine", 0]);
     // and once the words are to go to the agent again it is no excuse for the page that this was only just now
     await field.click();
     await loses();
     await page.keyboard.press("End");
     await page.keyboard.type(" on");
     equal(await field.inputValue(), "First and then on");
-    // from the box straight into a page that takes nothing by itself
-    has(pc, `<!doctype html><h1>Quiet</h1><input id="own"><script>top.postMessage("runs", "*")</script>`);
-    pc.change("pay", { status: "working", since: Date.now() });
-    pc.change("pay", { status: "idle" });
-    await see(it.getByRole("heading", { name: "Quiet" }));
+  } },
+
+  "whoever goes from the box into a page that takes nothing types there": { size: { width: 1400, height: 860 }, device: { platform: "MacIntel", touch: 0 }, async walk(way) {
+    const { page } = way, { own, off, field, runs } = await fields(way, "");
     await runs();
     await field.click();
-    await page.keyboard.type("!");
-    await it.locator("#own").click();
+    await page.keyboard.type("First!");
+    await own.click();
     await page.keyboard.type("mine");
     await Bun.sleep(300);
-    deepEqual([await field.inputValue(), await it.locator("#own").inputValue(), await off.count()], ["First and then on!", "mine", 0]);
+    deepEqual([await field.inputValue(), await own.inputValue(), await off.count()], ["First!", "mine", 0]);
   } },
 
   "a device that may only look is given no page, and no link to one": { async walk({ page, pc, open }) {
