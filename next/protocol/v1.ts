@@ -804,7 +804,8 @@ export type AlertWishes = z.infer<typeof AlertWishes>;
 
 /**
  * POST /v1/here, without a body: somebody uses Ovis on this device now. Said again every 30 seconds while that is so, as
- * alerts wait meanwhile.
+ * alerts wait meanwhile. `?page=` tells the pages apart, by any word of their own: DELETE of the same address says that this
+ * one is out of sight.
  *
  * GET /v1/alerts: the key to subscribe with (`applicationServerKey`). With `?endpoint=` of a device, `refused` tells that its
  * push service did not take the last alert to it, and would not take it later.
