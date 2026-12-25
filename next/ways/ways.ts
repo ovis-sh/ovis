@@ -2656,9 +2656,8 @@ export const WAYS: Ways = {
     await see(image);
     const { x, y, width, height } = (await image.boundingBox())!;
     ok(x >= 0 && y >= 0 && x + width <= room.width && y + height <= room.height, JSON.stringify([x, y, width, height]));
-    const keep = whole.getByRole("link", { name: "Download" });
-    equal(await keep.getAttribute("download"), "phone.svg");
-    const [file] = await Promise.all([page.waitForEvent("download"), keep.click()]);
+    // a link, or a button in a client that a PC serves; the PC gives the file its name
+    const [file] = await Promise.all([page.waitForEvent("download"), whole.getByLabel("Download", { exact: true }).click()]);
     equal(file.suggestedFilename().endsWith("phone.svg"), true);
     // on the picture a press does nothing, beside it one is done with it
     await page.touchscreen.tap(room.width / 2, room.height / 2);
