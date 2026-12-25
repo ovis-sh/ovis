@@ -1768,33 +1768,37 @@ export const WAYS: Ways = {
     pc.runs.set("pay", { model: { id: "claude-opus-5-6", name: "Opus 5.6" }, effort: "medium", context: { used: 42_000, window: 258_000 } });
     pc.change("pay", { status: "idle" });
     await open();
-    const stop = page.getByRole("button", { name: "Stop" }), all = [page.getByRole("button", { name: "Send", exact: true }), page.locator(".composer").getByRole("button", { name: /Opus/ }), page.getByRole("button", { name: /^Context/ }), page.locator(".composer form")];
+    const stop = page.getByRole("button", { name: "Stop" }), model = page.locator(".composer").getByRole("button", { name: /Opus/ }), chip = page.locator(".composer").getByRole("button", { name: "1 background task" }), all = [page.getByRole("button", { name: "Send", exact: true }), chip, model, page.getByRole("button", { name: /^Context/ }), page.locator(".composer form")];
     const places = () => Promise.all(all.map((one) => one.boundingBox()));
-    await rest(all[2]!);
+    await rest(all[3]!);
     ok(await page.getByText("medium", { exact: true }).evaluate((effort) => { const { bottom } = effort.getBoundingClientRect(); return bottom <= effort.parentElement!.getBoundingClientRect().bottom; }), "how hard it thinks has its place too");
-    // nor on the narrowest, where that has none
+    // nor on the narrowest, where that has none and a background task runs. The maker's sign goes nowhere, and the name keeps its letters as long as it can
+    pc.work.set("pay", { tasks: [{ id: "t1", title: "bun test --watch", state: "runs", began: Date.now() - 5_000, ended: null }], plan: [] });
     let before: Awaited<ReturnType<typeof places>> = [];
     for (const width of [320, 360]) {
       await page.setViewportSize({ width, height: 740 });
-      pc.change("pay", { status: "idle" });
+      pc.change("pay", { status: "working", background: true });
+      await see(chip);
       await gone(stop);
-      await rest(all[2]!);
+      await rest(all[3]!);
       before = await places();
-      pc.change("pay", { status: "working" });
+      pc.change("pay", { status: "working", background: false });
       await see(stop);
       deepEqual(await places(), before);
+      await see(model.locator(".mark svg"));
     }
+    ok(await model.getByText("Opus 5.6").evaluate((name) => name.scrollWidth <= name.clientWidth), "the whole name");
     await box(page).fill("wait");
     deepEqual(await places(), before);
     const { x, width, height } = (await stop.boundingBox())!;
-    ok(Math.min(width, height) >= 44 && x + width <= before[1]!.x, "a way to stop as large as a finger, beside the model");
+    ok(Math.min(width, height) >= 44 && x >= before[1]!.x + before[1]!.width && Math.abs(before[0]!.x - x - width) < 10, "a way to stop as large as a finger, beside the one to send");
     // what came of it is said where there is room for the words
     pc.goesOn = 1;
     await stop.tap();
     const trouble = page.getByText("It may still be working. Look at the terminal.");
     await see(trouble);
     const said = (await trouble.boundingBox())!;
-    ok(said.y + said.height <= before[3]!.y && await trouble.evaluate((words: HTMLElement) => words.scrollWidth <= words.clientWidth), "all of it above the box");
+    ok(said.y + said.height <= before[4]!.y && await trouble.evaluate((words: HTMLElement) => words.scrollWidth <= words.clientWidth), "all of it above the box");
     deepEqual(await places(), before);
     // nor while it stops, which a screen reader hears. The keyboard stays away
     pc.delayMs = 400;

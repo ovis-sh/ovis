@@ -369,18 +369,16 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
           enterKeyHint={settings.enterSends ? "send" : "enter"} autoCapitalize="sentences" role="combobox" aria-expanded={menu.length > 0} aria-controls="commands"
           onChange={(event) => { write(event.target.value); setCaret(event.target.selectionStart); }} onSelect={(event) => setCaret(event.currentTarget.selectionStart)} onKeyDown={onKeyDown} onPaste={onPaste}
           onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} />
-        <div className="@container flex items-center gap-2 px-2.5 pt-1.5 pb-2 touch:px-1 touch:pt-1.5">
+        <div className="@container flex items-center gap-2 px-2.5 pt-1.5 pb-2 touch:gap-1 touch:px-1 touch:pt-1.5">
           <button type="button" {...use("composer_attach")} className="grid size-8.5 flex-none place-items-center rounded-full text-dim hover:bg-hover touch:size-11" aria-label={t.attach} disabled={asked !== undefined} onClick={() => picker.current!.click()}><Plus size={18} /></button>
           <input ref={picker} type="file" multiple hidden onChange={(event) => { attach(event.target.files ?? []); event.target.value = ""; }} />
+          <ModelPill control={model} pane={pane} />
           {/* in a narrow box what is said of the message comes before it */}
           {going && pane.agent && <span className={left > FEW_LEFT ? "contents" : "hidden @min-[28rem]:contents"}><going.Going address={address} pane={pane} seen={seen} live={live} /></span>}
           <span className="min-w-0 truncate text-xs text-dim empty:sr-only" role="status">{left > FEW_LEFT ? null : left > 0 ? t.signsLeft(left) : t.noneLeft(MOST)}</span>
           <span className="sr-only text-xs text-dim @min-[28rem]:not-empty:not-sr-only" role="status">{stopping && stopped}</span>
           {/* the way to stop has its place also while there is nothing to stop, so that nothing moves. What somebody writes need not go before the agent can be stopped */}
-          <span className="flex min-w-0 flex-1 items-center justify-end gap-2">
-            {!working || !model.known ? <i className="size-8.5 flex-none touch:size-11" /> : <button ref={stopButton} type="button" {...shows("composer_stop")} className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.stop} aria-disabled={stopping} onMouseDown={(event) => event.preventDefault()} onClick={() => void stop()}><i className="grid size-8 place-items-center rounded-full bg-pill text-strong group-hover:bg-hover group-aria-disabled:opacity-70">{stopping ? <LoaderCircle size={16} className="animate-spin" /> : <Square size={14} fill="currentColor" />}</i></button>}
-            <ModelPill control={model} pane={pane} />
-          </span>
+          {!working || !model.known ? <i className="ml-auto size-8.5 flex-none touch:size-11" /> : <button ref={stopButton} type="button" {...shows("composer_stop")} className="group ml-auto grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.stop} aria-disabled={stopping} onMouseDown={(event) => event.preventDefault()} onClick={() => void stop()}><i className="grid size-8 place-items-center rounded-full bg-pill text-strong group-hover:bg-hover group-aria-disabled:opacity-70">{stopping ? <LoaderCircle size={16} className="animate-spin" /> : <Square size={14} fill="currentColor" />}</i></button>}
           {/* it is there with nothing to send too: a finger's second tap would else go to what stands next to it */}
           <button type="submit" className="group grid size-8.5 flex-none place-items-center touch:size-11" aria-label={t.send} aria-disabled={nothing} onMouseDown={(event) => event.preventDefault()}><i className="grid size-8 place-items-center rounded-full bg-primary text-on-primary group-aria-disabled:opacity-70"><ArrowUp size={16} /></i></button>
         </div>
