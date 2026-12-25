@@ -109,6 +109,7 @@ import { holdCommandHistory } from "./agents/claude/claude-command-history.ts";
 import { holdFilePool } from "./platform/file-pool.ts";
 import { alertAccess, choicesOf, deviceOf, wishesOf } from "./routes/next-routes.ts";
 import { handleRequest, type RequestServices, type ServerContext } from "./routes/dispatch.ts";
+import { type OpenTunnel, openTunnel } from "./routes/tunnel.ts";
 import type { ServerOptions } from "./routes/server-options.ts";
 import { catalogLocate, startSideQuestions } from "./panes/side-question.ts";
 import { lanHttpsCertificate, lanHttpsConfig, privateLanAddresses, privateLanPeer } from "./services/access/lan-https.ts";
@@ -687,6 +688,7 @@ export function createServer(
     commitList: snapshot => {
       devices.reconcileSnapshotMembers(snapshot);
       accountRows?.store()?.commitList(snapshot);
+      devices.recheckListedSessions();
     },
   });
   // a panel goes with its tab: each roster this server reads says which tabs are left (BrowserPanels.observe)
@@ -710,7 +712,9 @@ export function createServer(
   // what a restart of the runtime stops is recorded from the first roster on, so it can be offered after the next one
   const stoppedSessions = new StoppedSessions(serverPorts(stateDir, core));
   stoppedSessions.start();
+  let tunnel: OpenTunnel | null = null;
   const services: RequestServices = {
+    get tunnel() { return tunnel; },
     next: next = nextOvis(stateDir, {
       usage() {
         const { showUsage } = preferences.get().settings;
@@ -786,6 +790,7 @@ export function createServer(
     drop: (endpoint) => { newAlerts.drop(endpoint); },
   });
   ovisRelay.resume(services, server.port ?? DEFAULT_PORT);
+  if (options.profile !== "machine" && !options.bridgeOnly) tunnel = openTunnel(stateDir, devices, { services, port: server.port }, () => ovisRelay.serverId(), handleRequest, { websocket: core.websocket, maxRequestBodySize: BUN_BODY_CEILING });
   accountMove?.resume();
   accountMailbox.start();
 
@@ -873,12 +878,13 @@ export function createServer(
       useTerminalCommandDeps(null);
       stopRelayAccountWatch?.();
       recoverySocket?.stop();
+      const parted = tunnel?.stop();
       for (const listener of lanListeners) void listener.stop(true);
       releaseFilePool();
       releaseCommandHistory();
       requestLog.close();
       auditLog.close();
-      return stopped;
+      return Promise.all([stopped, parted]).then(() => undefined);
     },
   };
 }

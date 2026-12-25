@@ -1,5 +1,5 @@
-import { ArrowUp, Ellipsis, LockKeyhole } from "lucide-react";
-import { type Ref, type RefObject, useEffect, useImperativeHandle, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { ArrowUp, Ellipsis, LockKeyhole, TextCursorInput } from "lucide-react";
+import { type Ref, type RefObject, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { looksLikeKey } from "../../../packages/terminal/index.ts";
 import type { Drafts } from "../drafts.ts";
 import { shows } from "../used.ts";
@@ -17,11 +17,13 @@ export interface Line { field: HTMLTextAreaElement; put(text: string): void }
 
 /** A keyboard that is asked for the word it composes has given it by then. */
 const WORD_MS = 300;
+/** What a program draws of an answer is here by then. */
+const ANSWERED_MS = 1_500;
 
-/** Where a line is written before it goes to the terminal: a phone's keyboard then completes and corrects as everywhere. `send`: null while nobody would get it. */
-export function InputLine({ line, drafts, draftKey, send, folded }: { line: Ref<Line>; drafts: Drafts; draftKey: string; send: ((line: string) => void) | null; folded: Folded | null }) {
+/** Where a line is written before it goes to the terminal: a phone's keyboard then completes and corrects as everywhere. `send`: null while nobody would get it; false: it did not go, and stays. `insert`: without the Enter that ends it. */
+export function InputLine({ line, drafts, draftKey, send, folded }: { line: Ref<Line>; drafts: Drafts; draftKey: string; send: ((line: string, insert: boolean) => boolean) | null; folded: Folded | null }) {
   const given = useSyncExternalStore(drafts.subscribe, drafts.given), held = useKeyboardHeld(), up = useKeyboardUp();
-  const field = useRef<HTMLTextAreaElement>(null), composing = useRef(false), waits = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const field = useRef<HTMLTextAreaElement>(null), composing = useRef(false), waits = useRef<ReturnType<typeof setTimeout>>(undefined), inserts = useRef(false);
   // what looks like a key to something is on no disk
   const keep = (text: string): void => drafts.write(draftKey, { text, files: [] }, !looksLikeKey(text));
   // the words in the box belong to the browser: only what came from elsewhere is put there, and not under what a keyboard composes
@@ -35,19 +37,21 @@ export function InputLine({ line, drafts, draftKey, send, folded }: { line: Ref<
     keep(box.value);
   } }));
 
-  const submit = (): void => {
+  const submit = (insert = inserts.current): void => {
     const box = field.current!;
+    inserts.current = insert;
     clearTimeout(waits.current);
     waits.current = undefined;
     if (!send) return;
     if (composing.current) {
       // the word goes into the box first, or the keyboard would write it into the emptied one. Where it does not come, the next tap sends
-      waits.current = setTimeout(() => { waits.current = undefined; composing.current = false; }, WORD_MS);
+      waits.current = setTimeout(() => { waits.current = undefined; composing.current = inserts.current = false; }, WORD_MS);
       box.blur();
       box.focus();
       return;
     }
-    send(box.value);
+    inserts.current = false;
+    if (!send(box.value, insert)) return;
     box.value = "";
     keep("");
   };
@@ -61,7 +65,7 @@ export function InputLine({ line, drafts, draftKey, send, folded }: { line: Ref<
     const line = (event: InputEvent): void => {
       if (shift || (event.inputType !== "insertLineBreak" && event.inputType !== "insertParagraph")) return;
       event.preventDefault();
-      now.current();
+      now.current(false);
     };
     box.addEventListener("keydown", key);
     box.addEventListener("beforeinput", line);
@@ -72,7 +76,7 @@ export function InputLine({ line, drafts, draftKey, send, folded }: { line: Ref<
     };
   }, []);
   return (
-    <form className={`flex flex-none items-end gap-1 border-t border-hair bg-panel px-safe-2 pt-1.5 ${folded && !folded.open && !up ? "pb-[max(.375rem,env(safe-area-inset-bottom,0px))]" : "pb-1.5"}`} onSubmit={(event) => { event.preventDefault(); submit(); }}>
+    <form className={`flex flex-none items-end gap-1 border-t border-hair bg-panel px-safe-2 pt-1.5 ${folded && !folded.open && !up ? "pb-[max(.375rem,env(safe-area-inset-bottom,0px))]" : "pb-1.5"}`} onSubmit={(event) => { event.preventDefault(); submit(false); }}>
       {folded && <button type="button" className={SEND} aria-label={t.terminalKeys} title={t.terminalKeys} aria-pressed={folded.open} onPointerDown={(event) => { event.preventDefault(); keepKeyboard(event.pointerId); }} onMouseDown={(event) => event.preventDefault()} onClick={folded.turn}><i className={`grid size-8 place-items-center rounded-full ${folded.open ? "bg-accent-soft text-strong" : "text-dim"}`}><Ellipsis size={18} /></i></button>}
       <textarea ref={field} rows={1} inputMode={held ? "none" : undefined} className={`${FIELD} max-h-28 resize-none [field-sizing:content]`} placeholder={t.typeLine} aria-label={t.inputLine} enterKeyHint="send" autoCapitalize="none"
         onInput={({ currentTarget }) => keep(currentTarget.value)} onCompositionStart={() => { composing.current = true; }}
@@ -83,6 +87,8 @@ export function InputLine({ line, drafts, draftKey, send, folded }: { line: Ref<
           // a keyboard may take its word back, and an Enter alone was not meant
           waits.current = setTimeout(() => { waits.current = undefined; if (field.current!.value) now.current(); });
         }} />
+      {/* only where something is written: with an empty line there is but Enter */}
+      <button type="button" className={`${SEND} text-dim active:text-strong disabled:opacity-40 [form:has(textarea:placeholder-shown)_&]:hidden`} aria-label={t.insertLine} title={t.insertLine} disabled={!send} onMouseDown={(event) => event.preventDefault()} onClick={() => submit(true)}><TextCursorInput size={18} /></button>
       <Send off={!send} />
     </form>
   );
@@ -94,17 +100,22 @@ const Send = ({ off }: { off: boolean }) =>
 /**
  * The answer to `question`, which the terminal does not show. It goes to the terminal alone, and nothing here keeps it. It
  * lies over the last lines: a program that asks is not made to draw anew. `send`: null without a connection, as another
- * one may have answered until there is one.
+ * one may have answered until there is one. `cancel` answers with Ctrl+C, null while that
+ * would wait.
  */
-export function HiddenLine({ field, question, send }: { field: RefObject<HTMLInputElement | null>; question: string; send: ((answer: string) => void) | null }) {
+export function HiddenLine({ field, question, send, cancel }: { field: RefObject<HTMLInputElement | null>; question: string; send: ((answer: string) => void) | null; cancel: (() => void) | null }) {
   useEffect(() => {
     const input = field.current!, clear = (): void => { if (document.hidden) input.value = ""; };
     document.addEventListener("visibilitychange", clear);
     return () => { document.removeEventListener("visibilitychange", clear); input.value = ""; };
   // what was typed for one question answers no other
   }, [field, question]);
+  // the question stands here until the terminal has drawn what came of an answer: a second press would stop what runs since
+  const [gone, setGone] = useState(false);
+  useEffect(() => { if (!gone) return; const over = setTimeout(() => setGone(false), ANSWERED_MS); return () => clearTimeout(over); }, [gone]);
   const submit = (): void => {
     if (!send) return;
+    setGone(true);
     const { value } = field.current!;
     field.current!.value = "";
     send(value);
@@ -114,6 +125,7 @@ export function HiddenLine({ field, question, send }: { field: RefObject<HTMLInp
       <p className="flex items-center gap-2 px-2 pb-1.5 text-sm"><LockKeyhole size={14} className="flex-none text-dim" /><span className="min-w-0 truncate">{question}</span><small className="ml-auto flex-none text-xs text-dim">{t.neverKept}</small></p>
       <div className="flex items-center gap-1">
         <input ref={field} type="password" className={FIELD} aria-label={t.password} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={4096} onKeyDown={(event) => { if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault(); }} />
+        <button type="button" className="min-h-11 flex-none rounded-md px-2.5 text-sm font-medium text-dim active:text-strong disabled:opacity-40" disabled={!send || !cancel || gone} onMouseDown={(event) => event.preventDefault()} onClick={() => { field.current!.value = ""; setGone(true); cancel!(); }}>{t.cancel}</button>
         <Send off={!send} />
       </div>
     </form>
