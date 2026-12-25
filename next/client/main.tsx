@@ -353,6 +353,6 @@ void first.then(async () => {
 if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(async ({ active }) => {
   await standing; await first;
   // one frame lets the drawn screen begin its font files before fonts.ready settles; a hanging sheet does not hold caching for ever
-  await Promise.race([typed.then(() => document.hidden || new Promise<number>(requestAnimationFrame)).then(() => { void document.body.offsetWidth; return document.fonts.ready; }), wait(10_000)]);
+  await Promise.race([typed.then<unknown>(() => document.hidden || new Promise<number>(requestAnimationFrame)).then(() => { void document.body.offsetWidth; return document.fonts.ready; }), wait(10_000)]);
   active?.postMessage({ keep: `${HOME}/` });
 }).catch((error: unknown) => { console.warn(error); });
