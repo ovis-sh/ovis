@@ -24,3 +24,8 @@ it("leaves the lines of code and what stands under a point of a list where they 
   const text = "Which one?\n\n```sql\ndelete from carts;\n\nselect 1;\n```\nIt goes at once.\n\n- one\n  - under it";
   expect(asProse(paragraphs(text.split("\n")), 60)).toBe(text);
 });
+
+it("keeps a heading, the rows of a table and the points of a list apart, also behind a line that fills its row", () => {
+  const text = "## Choose\nWhich one?\n| Name | Rows |\n| --- | --- |\n| carts | 12 |\n\n- the carts and all that is in them\n- the bills";
+  for (const columns of [36, 37, 60]) expect(asProse(paragraphs(drawn(text, columns)), columns)).toBe(text);
+});
