@@ -39,10 +39,10 @@ function place({ list, shade }: Drawn, shown: number): void {
   shade.style.opacity = String(Math.min(1, shown / (list.offsetWidth || Infinity)));
 }
 
-/** The list goes on from where a finger left it: out, or back to its side until it is gone. */
-function letGo(drawn: Drawn, out: boolean, speed: number): void {
+/** The list goes on from where a finger left it: out, or back to its side until it is gone. Says false where it was not drawn yet. */
+function letGo(drawn: Drawn, out: boolean, speed: number): boolean {
   const { list, shade } = drawn;
-  if (!list?.offsetWidth || !shade) return clear(drawn);
+  if (!list?.offsetWidth || !shade) { clear(drawn); return false; }
   const shown = inSight(drawn), ms = Math.min(MOST_MS, Math.max(LEAST_MS, (out ? list.offsetWidth - shown : shown) / Math.max(SLOWEST, 1.15 * Math.abs(speed))));
   list.style.transition = shade.style.transition = `transform ${ms}ms ${SLOWS_DOWN}, opacity ${ms}ms ${SLOWS_DOWN}`;
   list.style.transform = out ? "" : "translateX(-100%)";
@@ -50,6 +50,7 @@ function letGo(drawn: Drawn, out: boolean, speed: number): void {
   // now it is on its way, and what comes after it goes as the list does by itself
   list.getBoundingClientRect();
   list.style.transition = shade.style.transition = "";
+  return true;
 }
 
 /** Nothing is left of a finger. */
@@ -82,10 +83,9 @@ export function underFinger(drawn: () => Drawn, isOpen: () => boolean | null, ho
       ends = () => {};
       held = false;
       if (!taken && !caught) return;
-      letGo(drawn(), out, speed);
-      const mine = says = { out };
-      // a tap goes on to what is under it, and that may lead elsewhere
-      if (!taken) return say();
+      const goes = letGo(drawn(), out, speed), mine = says = { out };
+      // a tap goes on to what is under it, and that may lead elsewhere; and a list that was not there yet does not come only to go
+      if (!taken || !goes) return say();
       // first it is on its way: on a slow phone it would stand still while the screen is worked out
       requestAnimationFrame(() => setTimeout(() => { if (says === mine) say(); }));
     };
