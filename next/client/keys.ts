@@ -128,3 +128,5 @@ export function written(key: Key): string | undefined {
   const chord = chordOf(key);
   return chords.get(chord) !== key ? undefined : chord?.split("+").map((part) => NAMES[part] ?? (part.length === 1 ? part.toUpperCase() : part)).join(MAC ? "" : "+");
 }
+/** A button's hint with its key beside it, where it has one. */
+export const withKey = (label: string, key: Key): string => [label, written(key)].filter(Boolean).join(" ");
