@@ -3709,11 +3709,12 @@ export const WAYS: Ways = {
     await see(page.getByText("Ovis stopped on a mistake of its own."));
     await see(page.getByRole("link", { name: "Open in the old Ovis" }));
     // whoever reports it has something to send along, and nobody fears for the agents
-    await see(page.getByText("Your agents and terminals go on."));
+    await see(page.getByText("Your agents and terminals keep running."));
     await page.evaluate("Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text) => { globalThis.taken = text; } } })");
     await page.getByRole("button", { name: "Copy details" }).tap();
     await see(page.getByRole("button", { name: "Copied" }));
     match(await page.evaluate<string>("taken"), /^Error: no address\n[\s\S]+\nPath: \/next\/[^\n]*\nBrowser: Mozilla/);
+    equal(await page.evaluate("taken.includes(location.host)"), false);
     await page.getByRole("button", { name: "Load again" }).tap();
     await see(page.getByRole("log", { name: "Chat" }));
     // or before anything of it is drawn. The small script before it, which is a `currentScript`, may ask
@@ -6676,7 +6677,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.addInitScript(() => { localStorage.setItem("ovis:last-viewed-pane", "[]"); });
     await open("/next/");
     const line = page.getByRole("status").filter({ has: page.getByRole("button", { name: "Dismiss" }) });
-    const stays = page.getByRole("alert").getByText("Anyone who can reach 192.168.0.7 on your network");
+    const stays = page.getByRole("status").getByText("Anyone who can reach 192.168.0.7 on your network");
     await see(stays);
     if (first) while (await line.count() > 0) { await line.getByRole("button", { name: "Dismiss" }).tap(); await Bun.sleep(100); }
     await page.getByRole("link", { name: /brave-valley/ }).first().tap();
@@ -6704,6 +6705,13 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const name = told[0]!.slice("POST ".length);
     equal(/^\?page=\w+$/.test(name), true);
     deepEqual(told, [`POST ${name}`, `DELETE ${name}`, `POST ${name}`]);
+    // where that word does not reach the PC it is told soon again, and not only after half a minute
+    let refused = 0;
+    await page.route(/\/v1\/here/, async (route) => { if (route.request().method() === "POST" && refused++ === 0) await route.fulfill({ status: 503 }); else await route.continue(); });
+    await hide(true);
+    await hide(false);
+    await until(async () => told.length === 6);
+    deepEqual(told.slice(3), [`DELETE ${name}`, `POST ${name}`, `POST ${name}`]);
   } },
 
   "one line at the foot of the list tells what somebody ought to know, the weightiest first, until it is put away": { async walk({ page, pc, first, open }) {
@@ -6728,7 +6736,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       while (await line.getByText(text).count() > 0) { await (last ? dismiss.tap() : dismiss.dblclick()); await Bun.sleep(100); }
     };
     // that everybody in the network may type is told above it for as long as it is so, and nobody can put that away
-    const stays = page.getByRole("alert").filter({ hasText: "Anyone who can reach 192.168.0.7 on your network" });
+    const stays = page.getByRole("status").filter({ hasText: "Anyone who can reach 192.168.0.7 on your network" });
     await see(stays);
     equal([await stays.getByRole("link", { name: "Connect devices" }).getAttribute("href"), await stays.getByRole("button").count()].join(), `/?settings=environments${back},0`);
     await putAway(/A new device joined at .+: Pixel, approved on iPhone\./, "Connect devices", `/?settings=environments${back}`);

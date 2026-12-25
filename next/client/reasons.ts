@@ -25,7 +25,7 @@ const SENTENCES: readonly (readonly [RegExp, string])[] = [
   [/^Git did not answer in time$/, "Git이 제때 대답하지 않았어요."],
   [/^The checkout is at (.+), but no terminal opened in it: (.+)$/s, "체크아웃은 $1에 있지만 터미널을 열지 못했어요. …"],
   // tabs and panes
-  [/^This folder cannot be opened$/, "열 수 없는 폴더예요. PC에서 그 폴더의 권한을 확인하세요."],
+  [/^This folder cannot be opened\. Check its permissions on the PC$/, "열 수 없는 폴더예요. PC에서 그 폴더의 권한을 확인하세요."],
   [/^The terminals it started would close with it\. Close those first$/, "여기서 시작한 터미널도 함께 닫혀요. 그것부터 닫으세요."],
   [/^The workspaces of its worktrees would close with it\. Close those first$/, "딸린 워크트리의 워크스페이스도 함께 닫혀요. 그것부터 닫으세요."],
   [/^The program in (.+) did not end$/, "그 안의 프로그램이 끝나지 않았어요."],

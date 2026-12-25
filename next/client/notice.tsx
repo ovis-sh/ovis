@@ -20,7 +20,7 @@ const WORDS = {
     logout: "Agents and terminals stop when the last login to this account ends. To keep them, run on the PC: ",
     refused: "The push service refused the last alert to this device. Turn alerts on again to get another address there.",
     version: (name: string | null) => name === null ? "An Ovis update is available." : `Ovis v${name} is available.`,
-    install: { ios: "To get alerts on this device, add Ovis to its Home Screen: Share > Add to Home Screen.", android: "To get alerts here also while the browser is closed, install the app: browser menu > Install app." },
+    install: { ios: "To get alerts on this device, add Ovis to its Home Screen: Share > Add to Home Screen.", android: "Install Ovis as an app, with alerts and a window of its own: browser menu > Install app." },
     devices: "Connect devices", again: "Turn alerts on again", turning: "Turning alerts on…", alerts: "Alerts", news: "What's new",
     before: "New screens. ", back: "The earlier ones", after: " are in the ⋯ menu of a pane, too.", dismiss: "Dismiss",
   },
@@ -31,7 +31,7 @@ const WORDS = {
     logout: "이 계정의 마지막 로그인이 끝나면 에이전트와 터미널이 모두 멈춰요. 멈추지 않게 하려면 PC에서 실행하세요: ",
     refused: "푸시 서비스가 이 기기로 보낸 마지막 알림을 거부했어요. 알림을 다시 켜면 새 주소를 받아요.",
     version: (name: string | null) => name === null ? "Ovis 업데이트가 있어요." : `Ovis v${name}이 나왔어요.`,
-    install: { ios: "이 기기에서 알림을 받으려면 Ovis를 홈 화면에 추가하세요: 공유 > 홈 화면에 추가.", android: "브라우저를 닫아도 알림을 받으려면 앱을 설치하세요: 브라우저 메뉴 > 앱 설치." },
+    install: { ios: "이 기기에서 알림을 받으려면 Ovis를 홈 화면에 추가하세요: 공유 > 홈 화면에 추가.", android: "Ovis를 앱으로 설치하면 알림을 받고 따로 열어 쓸 수 있어요: 브라우저 메뉴 > 앱 설치." },
     devices: "기기 연결", again: "알림 다시 켜기", turning: "알림을 켜는 중…", alerts: "알림", news: "업데이트 내용",
     before: "새 화면이에요. ", back: "이전 화면", after: "은 패널 위 ⋯ 메뉴에도 있어요.", dismiss: "닫기",
   },
@@ -50,7 +50,7 @@ const INSTALL = "install", HINTED = "ovis:install-hint-dismissed";
 /** Which phone it is whose browser shows this, over https, which alerts need; null for an app, one from the home screen too. */
 function phone(): "ios" | "android" | null {
   const { userAgent, maxTouchPoints } = navigator;
-  if (APP || !isSecureContext || matchMedia("(display-mode: standalone)").matches || recall(HINTED) !== null) return null;
+  if (APP || "Capacitor" in window || !isSecureContext || matchMedia("(display-mode: standalone), (display-mode: minimal-ui)").matches || recall(HINTED) !== null) return null;
   return /iPhone|iPad|iPod/.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1) ? "ios" : /Android/.test(userAgent) ? "android" : null;
 }
 
@@ -141,7 +141,7 @@ export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[
     return () => clearInterval(timer);
   }, [isNew]);
   // a press meant for the line before it does not put this one away unread; the button is at the foot, where it stays though the next line is shorter
-  return <>{open && <p role="alert" className="flex-none border-t border-hair px-safe-3 py-2 text-xs/normal text-dim wrap-anywhere">{open.text} {open.does}</p>}{line && <p role="status" className="flex flex-none items-end gap-2 border-t border-hair px-safe-3 py-1 text-xs/normal text-dim" onClickCapture={(event) => { if (!isMeant()) { event.preventDefault(); event.stopPropagation(); } }}>
+  return <>{open && <p role="status" className="flex-none border-t border-hair px-safe-3 py-2 text-xs/normal text-dim wrap-anywhere">{open.text} {open.does}</p>}{line && <p role="status" className="flex flex-none items-end gap-2 border-t border-hair px-safe-3 py-1 text-xs/normal text-dim" onClickCapture={(event) => { if (!isMeant()) { event.preventDefault(); event.stopPropagation(); } }}>
     <span className="min-w-0 flex-1 self-center py-1 wrap-anywhere">{line.text}{line.does && <> {line.does}</>}</span>
     <button type="button" className={`${TOOL} text-dim`} aria-label={WORDS.dismiss} title={WORDS.dismiss} onClick={() => close(line)}><X size={14} /></button>
   </p>}</>;

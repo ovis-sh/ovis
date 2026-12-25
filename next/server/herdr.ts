@@ -271,7 +271,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
         done(z.object({ move_result: Done }).parse(await act("pane.move", { pane_id: panes[0], destination: to(...tabs), focus: false })).move_result);
       });
       switch (change.do) {
-        case "new_workspace": return made(z.object({ root_pane: Made }).parse(await act("workspace.create", { cwd: change.folder, label: change.name })).root_pane);
+        case "new_workspace": return made(z.object({ root_pane: Made }).parse(await act("workspace.create", { cwd: change.folder, label: change.name }).catch(closedFolder)).root_pane);
         case "close_workspace": await keepsWorktrees(({ workspace_id }) => workspace_id === change.workspace); await act("workspace.close", { workspace_id: change.workspace }); break;
         case "new_tab": return made(z.object({ root_pane: Made }).parse(await act("tab.create", { workspace_id: change.workspace, cwd: change.folder ?? null, label: change.name }).catch(closedFolder)).root_pane);
         case "new_worktree": {
@@ -290,7 +290,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
           await byGit("worktree.remove", { force: change.force ?? false });
           break;
         }
-        case "split": return made(z.object({ pane: Made }).parse(await act("pane.split", { target_pane_id: change.pane, direction: change.to })).pane);
+        case "split": return made(z.object({ pane: Made }).parse(await act("pane.split", { target_pane_id: change.pane, direction: change.to }).catch(closedFolder)).pane);
         case "close": await keepsWorktrees(({ pane_id }) => pane_id === change.pane); await act("pane.close", { pane_id: change.pane }); break;
         case "close_tab": await keepsWorktrees(({ tab_id }) => tab_id === change.tab); await act("tab.close", { tab_id: change.tab }); break;
         case "name": await act("pane.rename", { pane_id: change.pane, label: change.name || null }); break;

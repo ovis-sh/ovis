@@ -42,5 +42,5 @@ export function ask(socket: string, method: string, params: object = {}, ms = 10
 
 /** For a terminal that was to be opened: the system's own words for a folder nobody may go into say nothing to whoever pressed a button. */
 export function closedFolder(error: unknown): never {
-  throw error instanceof Error && /permission denied|access is denied/i.test(error.message) ? new Error("This folder cannot be opened", { cause: error }) : error;
+  throw error instanceof Error && /permission denied|access is denied/i.test(error.message) ? new Error("This folder cannot be opened. Check its permissions on the PC", { cause: error }) : error;
 }

@@ -14,10 +14,10 @@ export interface BrokenProps {
   error: unknown;
 }
 
-/** What somebody who reports it can send along. Of the address only the way, which names no PC. */
+/** What somebody who reports it can send along, without the address of their PC and what it is called there. */
 const detailsOf = (error: unknown): string => [
   String(error), error instanceof Error ? error.stack?.replace(`${String(error)}\n`, "") : "", `Path: ${location.pathname}`, `Browser: ${navigator.userAgent}`,
-].filter(Boolean).join("\n");
+].filter(Boolean).join("\n").replaceAll(location.origin, "").replace(/\/(pc|s)\/[^/\s:?]+/g, "/$1/…");
 
 /** Says that a part could not be drawn. Who writes to us about it can say what the mistake was, also from a phone. */
 export function Broken({ as, again, error }: BrokenProps) {

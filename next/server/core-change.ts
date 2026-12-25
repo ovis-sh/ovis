@@ -64,7 +64,7 @@ export async function changeCore(
     // `keep`: where its program is lost with the core, a shell comes back in its place. `seen`: nothing has finished in it yet
     return (await ask("terminal.run", { keep: true, cwd, env: { ...await env(), ...colours }, labels: { "herdr.seen": "0", ...labels } }) as { address: string }).address;
   };
-  /** `folder`, or where that is gone, as a worktree somebody has deleted, the nearest above it that is there; home where none is but the topmost. */
+  /** `folder`, or where that is gone, as a worktree somebody has deleted, the nearest folder above it that is there. Home where only the root of the disk is left. */
   const nearest = async (folder: string): Promise<string> => {
     // Windows signs in to a PC that a path names
     if (!isHere || /^[\\/]{2}/.test(folder) || await isFolder(folder)) return folder;
@@ -132,12 +132,17 @@ export async function changeCore(
   const why = (error: unknown): string => error instanceof Error ? error.message : String(error);
   /** Opens a workspace of its own. */
   const space = (folder: string, name: string, more: Record<string, string> = {}): Promise<string> => run(folder, { "ovis.workspace": name, "herdr.space": `ovis-${crypto.randomUUID()}`, "herdr.tab": `ovis-${crypto.randomUUID()}`, ...more });
-  const shows = ({ folder, name, label }: Opens): Promise<string> => space(folder, name, { "ovis.worktree": label }).catch((error: unknown) => { throw error instanceof Refusal && error.kind === "unsure" ? error : new Error(`The checkout is at ${folder}, but no terminal opened in it: ${why(error)}`, { cause: error }); });
+  const shows = async ({ folder, name, label: tree, main }: Opens, from: Workspace): Promise<string> => {
+    const made = await space(folder, name, { "ovis.worktree": tree }).catch((error: unknown) => { throw error instanceof Refusal && error.kind === "unsure" ? error : new Error(`The checkout is at ${folder}, but no terminal opened in it: ${why(error)}`, { cause: error }); });
+    // it is there, wherever the list shows it
+    if (main && !shared(from)["ovis.worktree"]) await label(from.panes, { "ovis.worktree": main }).catch((error: unknown) => { console.warn(`Ovis: ${from.name} is not known as where ${name} came from: ${why(error)}`); });
+    return made;
+  };
 
   switch (change.do) {
     case "new_workspace":
       mayChange(seen);
-      return await space(change.folder, change.name ?? folderName(change.folder));
+      return await space(change.folder, change.name ?? folderName(change.folder)).catch(closedFolder);
     case "close_workspace":
       if (change.workspace === OTHER) throw new Error("These terminals belong to no workspace, and may have nothing to do with each other: close them one by one");
       await end(spaceOf(change.workspace).panes);
@@ -151,11 +156,11 @@ export async function changeCore(
     }
     case "new_worktree":
       mayChange(seen);
-      return await shows(await add(spaceOf(change.workspace), change));
+      return await shows(await add(spaceOf(change.workspace), change), spaceOf(change.workspace));
     case "open_worktree": {
       mayChange(seen);
       const found = await open(spaceOf(change.workspace), change.path, seen.workspaces);
-      return "kind" in found ? found.panes[0]! : await shows(found);
+      return "kind" in found ? found.panes[0]! : await shows(found, spaceOf(change.workspace));
     }
     case "delete_worktree": {
       mayChange(seen);

@@ -178,7 +178,7 @@ for (const { name, here, start } of LIVE) it.skipIf(!here || process.getuid?.() 
   const workspace = (await runtime.read()).workspaces.find((one) => one.name === "Shop")!.id;
   chmodSync(shut, 0o000);
   try {
-    expect(await runtime.change({ do: "new_tab", workspace, folder: shut }).then(() => "opened", (error: Error) => error.message)).toBe("This folder cannot be opened");
+    expect(await runtime.change({ do: "new_tab", workspace, folder: shut }).then(() => "opened", (error: Error) => error.message)).toMatch(/^This folder cannot be opened/);
   } finally { chmodSync(shut, 0o700); }
 });
 
@@ -280,6 +280,8 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: makes a wor
     const folder = join(root, ".herdr/worktrees/shop/fix-pay"), pane = (await act({ ...fix, name: "Pay", start: { agent: "claude" } }))!;
     await until(() => runtime.history(pane, 50), (text) => /^42$/m.test(text));
     expect(await of(pane)).toMatchObject({ name: "Pay", folder, branch: "fix/pay", repo: { id: join(shop, ".git"), linked: true }, worktrees: "deletes" });
+    // it stands under the one it was made from
+    expect((await of(main))!.repo).toMatchObject({ linked: false, told: true });
     // one that is there is checked out as it is
     const there = (await act({ do: "new_worktree", workspace, branch: "there", base: "nowhere" }))!, ids = await Promise.all([pane, there].map(async (one) => (await of(one))!.id));
     expect((await runtime.worktrees!(workspace)).map(({ path, branch, open }) => [path, branch, open])).toEqual([[shop, "main", workspace], [folder, "fix/pay", ids[0]], [join(root, ".herdr/worktrees/shop/there"), "there", ids[1]]]);
