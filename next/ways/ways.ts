@@ -1,7 +1,7 @@
 import { deepEqual, doesNotMatch, equal, match, ok } from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { Locator, Page } from "playwright-core";
-import type { Entry, Limit, Pane, Pc, Question, Shape, Start, Step, Tab, Task, Workspace } from "../protocol/v1.ts";
+import type { Answer, Entry, Limit, Pane, Pc, Question, Shape, Start, Step, Tab, Task, Workspace } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
 import type { ScriptedPc } from "./server.ts";
 import { push, talk } from "./shop.ts";
@@ -153,8 +153,14 @@ export const WAYS: Ways = {
     await tap(option(page, 1));
     await until(() => [...pc.asked.values()][0] === 2);
     pc.gone("question:q1");
-    await see(page.locator(".answered"));
+    await see(page.locator(".answered", { hasText: "Yes · git push origin feat/idempotency" }));
     deepEqual(pc.typed, ["pay answers q1: 1"]);
+    // what allows nothing is known by what it asked, and not by the last that was said about it
+    pc.put({ kind: "question", id: "q2", pane: "pay", asked: Date.now(), text: "Auto mode can't check actions", about: "The check isn't getting through.\n\nTo fix this, use a Claude model.", options: [{ id: "1", label: "Stay in auto mode", detail: null }, { id: "2", label: "Leave it and stop", detail: null }], many: false, write: false });
+    await tap(option(page, 2));
+    await until(() => pc.typed.length === 2);
+    pc.gone("question:q2");
+    await see(page.locator(".answered", { hasText: "Leave it and stop · Auto mode can't check actions" }));
   } },
 
   "a late answer says that it was too late": { async walk({ page, pc, open }) {
@@ -359,6 +365,57 @@ export const WAYS: Ways = {
     await Bun.sleep(1_500);
     equal(await box(page).inputValue(), "");
     deepEqual(pc.typed, ["pay answers q2: the small one"]);
+  } },
+
+  "one goes back to the question before, which shows what it was answered with": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.put(inWords({ id: "q2", write: true, back: "left" }));
+    let over: Answer["over"];
+    pc.onAnswer = (question, answer) => {
+      over = answer.over;
+      pc.gone(`question:${question.id}`);
+      if (answer.back) pc.put(inWords({ write: true, given: { options: ["2"], text: null } }));
+    };
+    await open();
+    const own = card(page).getByRole("textbox"), back = card(page).getByRole("button", { name: "Back" });
+    await own.fill("half a thought");
+    await tap(back);
+    await until(async () => await option(page, 2).getAttribute("aria-pressed") === "true");
+    deepEqual(pc.typed, ["pay answers q2: back"]);
+    equal(await back.count(), 0);
+    // that was for the other one
+    equal(await own.inputValue(), "");
+    await until(async () => await box(page).inputValue() === "half a thought");
+    await tap(option(page, 3));
+    await gone(card(page));
+    // an Ovis that has begun anew meanwhile no longer knows that it was answered, and calls it as it did then
+    pc.put(inWords({ write: true, given: { options: ["3"], text: null } }));
+    await ready(option(page, 1));
+    equal(await option(page, 3).getAttribute("aria-pressed"), "true");
+    // the message box answers it too, once it is empty
+    for (const words of ["", "1"]) await box(page).fill(words);
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    await gone(card(page));
+    // own words are there to be changed, also where the way back leads nowhere
+    pc.put(inWords({ id: "q3", write: true, back: "left", given: { options: [], text: "the small one" } }));
+    await see(card(page));
+    await page.context().setOffline(true);
+    await tap(back);
+    await see(card(page).getByText("No connection", { exact: true }));
+    await page.context().setOffline(false);
+    pc.next = (request) => ({ request, result: "unclear" });
+    await tap(back);
+    await see(card(page).getByText("The question before did not come. Look at the terminal."));
+    equal(await own.inputValue(), "the small one");
+    // who took them out does not find them there again
+    await own.fill("");
+    await beside(page);
+    equal(await own.inputValue(), "");
+    await own.fill("the large one");
+    await tap(card(page).getByRole("button", { name: "Send answer" }));
+    await gone(card(page));
+    deepEqual(pc.typed, ["pay answers q2: back", "pay answers q1: 3", "pay answers q1: 1", "pay answers q3: the large one"]);
+    deepEqual(over, { options: [], text: "the small one" });
   } },
 
   "what comes from a card into the box takes no syllable that is being composed there, nor is taken by it": { on: "chromium", async walk({ page, pc, open }) {
@@ -756,6 +813,49 @@ export const WAYS: Ways = {
     equal(await box(page).inputValue(), "hello");
     await gone(page.locator(".mine"));
     deepEqual(pc.typed, []);
+  } },
+
+  "a refused message stays at the end, where it is seen, until somebody says something more from there": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const long = Array.from({ length: 40 }, (_, i) => `Line ${i} of it.`).join("\n\n"), rows = page.locator(".row"), refused = page.getByText("somebody's words stand in the terminal's input line");
+    const order = async (...words: string[]): Promise<boolean> => { const said = await rows.allTextContents(), at = words.map((word) => said.findIndex((text) => text.includes(word))); return at[0]! >= 0 && at.every((i, n) => n === 0 || i > at[n - 1]!); };
+    await open();
+    // one that the agent has not read yet
+    await write(page, "Look at the log");
+    await until(() => pc.typed.length === 1);
+    pc.next = (request) => ({ request, result: "refused", why: "draft" });
+    await write(page, "First the refunds");
+    await see(refused);
+    pc.say("pay", { type: "user", id: "log", at: Date.now(), text: "Look at the log", files: [] }, { type: "text", id: "read", at: Date.now(), text: `${long}\n\nThe log is clean.`, ends: true });
+    await until(() => order("Look at the log", "The log is clean.", "First the refunds"));
+    ok(await refused.evaluate((element) => { const { top, bottom } = element.getBoundingClientRect(); return top >= 0 && bottom <= innerHeight; }));
+    pc.onMessage = (pane, { text }) => pc.say(pane, { type: "user", id: "sent", at: Date.now(), text, files: [] }, { type: "text", id: "answer", at: Date.now(), text: "I do that next.", ends: true });
+    await write(page, "Then the invoices");
+    await until(() => order("The log is clean.", "First the refunds", "Then the invoices", "I do that next."));
+    // there it can still be sent, and what is sent is new
+    pc.onMessage = () => {};
+    await page.getByRole("button", { name: "Clear and send", exact: true }).or(page.getByRole("button", { name: "Try again", exact: true })).tap();
+    await until(() => order("Then the invoices", "I do that next.", "First the refunds"));
+    equal(await page.getByText("First the refunds").count(), 1);
+    await until(() => pc.typed.length === 3);
+    deepEqual(pc.typed, ["pay gets Look at the log", "pay gets Then the invoices", "pay gets First the refunds"]);
+  } },
+
+  "what goes wrong at the end while somebody reads further up is told as new, once": { async walk({ page, pc, open }) {
+    const down = page.getByRole("button", { name: "To the newest" }), news = page.getByRole("button", { name: "New below" }), late = page.getByText("Too late: the question was gone. Nothing was typed.");
+    pc.chats.set("pay", talk(...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(i % 9)}` }))));
+    pc.next = (request) => { pc.gone("question:q1"); return { request, result: "gone", now: null }; };
+    await open();
+    await see(page.getByText("Line 59."));
+    await show(page.getByText("Line 30."));
+    await see(down);
+    await tap(option(page, 1));
+    await see(news);
+    await news.tap();
+    await until(() => inView(late));
+    await show(page.getByText("Line 30."));
+    await see(down);
+    equal(await news.count(), 0);
   } },
 
   "a draft stays with its pane": { async walk({ page, pc, open }) {
@@ -2516,13 +2616,52 @@ export const WAYS: Ways = {
         frames.push({ out: [...log.querySelectorAll(".row")].filter((row) => { const { top, bottom } = row.getBoundingClientRect(); return bottom > edge.top && top < edge.bottom && row.firstElementChild?.checkVisibility({ contentVisibilityAuto: true }) === false; }).length, at: line && Math.round(line.getBoundingClientRect().left) });
         look(); };
       look(); }`);
+    const down = (): Promise<number> => works.evaluate((line) => Math.round(line.getBoundingClientRect().top)), first = await down();
     for (let i = 0; i < 12; i++) {
       pc.say("pay", i % 2 ? { type: "text", id: `said${i}`, at: Date.now(), text: `Step ${i} is done.` } : { type: "tool", id: `step${i}`, name: "Bash", summary: `make step${i}`, ok: null, detail: true, at: Date.now() });
       await page.getByText(i % 2 ? `Step ${i} is done.` : `make step${i}`).waitFor({ state: "attached" });
       await Bun.sleep(80);
+      // the first step takes the line over where it stands, under the name of the agent
+      if (i === 0) equal(await down(), first);
     }
     const frames = await page.evaluate<{ out: number; at?: number }[]>("frames");
     deepEqual({ out: frames.filter(({ out }) => out > 0).length, gone: frames.filter(({ at }) => at === undefined).length, places: new Set(frames.map(({ at }) => at)).size }, { out: 0, gone: 0, places: 1 });
+  } },
+
+  "what is marked stays so while much comes in, and what comes far below somebody who reads further up is not drawn for them": { size: { width: 1100, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", since: Date.now() });
+    pc.chats.set("pay", talk({ type: "user", text: "Go on" }));
+    await open();
+    await see(page.getByRole("log").getByText("Working…"));
+    let come = 0;
+    const row = (n: number): Locator => page.locator(`[data-id="n${n}"]`), say = async (many: number): Promise<void> => {
+      for (let i = 0; i < many; i++) { come++; pc.say("pay", { type: "text", id: `n${come}`, at: Date.now(), text: `Row ${come}. ${"More of its words. ".repeat(1 + come % 9)}` }); await row(come).waitFor({ state: "attached" }); await Bun.sleep(20); }
+    };
+    // of the rows that came so far those the browser looks after again are the older ones, and none is lost to whoever goes up
+    await say(45);
+    const isDrawn = (n: number): Promise<boolean> => row(n).evaluate((one) => one.firstElementChild!.checkVisibility({ contentVisibilityAuto: true }));
+    deepEqual([await isDrawn(1), await isDrawn(45)], [false, true]);
+    const log = (await page.getByRole("log").boundingBox())!, wheel = async (by: number, until: () => Promise<boolean>): Promise<void> => {
+      await page.mouse.move(log.x + log.width / 2, log.y + log.height / 2);
+      for (let i = 0; i < 100 && !await until(); i++) { await page.mouse.wheel(0, by); await Bun.sleep(30); }
+    };
+    const isAbove = async (n: number, y: number): Promise<boolean> => (await row(n).boundingBox())!.y > y;
+    await wheel(-200, () => isAbove(10, 80));
+    const top = (await row(12).boundingBox())!.y;
+    await say(4);
+    deepEqual([await isDrawn(46), await isDrawn(49), Math.abs((await row(12).boundingBox())!.y - top) < 0.05], [false, false, true]);
+    // marked with the mouse, off the screen again, and then more than that comes in
+    const at = async (n: number): Promise<{ x: number; y: number }> => { const { x, y } = (await row(n).locator(".says p").boundingBox())!; return { x: x + 3, y: y + 10 }; }, from = await at(11), to = await at(15);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x + 40, to.y, { steps: 10 });
+    await page.mouse.up();
+    const rows = (): Promise<string> => page.evaluate("(getSelection().toString().match(/Row \\d+/g) ?? []).join()"), marked = "Row 11,Row 12,Row 13,Row 14,Row 15";
+    equal(await rows(), marked);
+    await wheel(300, async () => await page.getByRole("log").evaluate((log) => log.scrollTop) > -1);
+    await say(50);
+    equal(await rows(), marked);
   } },
 
   "an address in code can be pressed, also across its colours, and the code is copied as it is": { async walk({ page, pc, open }) {

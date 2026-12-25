@@ -1,9 +1,9 @@
 import { ArrowDown, TextSearch } from "lucide-react";
-import { type MouseEvent, type PointerEvent, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type ComponentProps, type MouseEvent, type PointerEvent, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Entry, Pane } from "../../protocol/v1.ts";
 import { nameOf as lastOf } from "../box/files.ts";
 import type { Drafts } from "../drafts.ts";
-import { isOpen, type Sent } from "../outbox.ts";
+import { isOpen, isTrouble, type Sent } from "../outbox.ts";
 import { Mark, shortOf } from "../parts.tsx";
 import { useKey, written } from "../keys.ts";
 import { later } from "../later.ts";
@@ -17,7 +17,7 @@ import { Drawing } from "./drawing.tsx";
 import { type Acts, type Live, RowView, Working } from "./entries.tsx";
 import type { ChatReader } from "./reader.ts";
 import type { Place, Revealed } from "./search.tsx";
-import { begunAt, found, freshAfter, GONE_MS, isAbove, isAside, isEnd, isMissing, isPersons, lastTold, MANY, type Row, rowsOf, shown, spent } from "./rows.ts";
+import { aboveOf, begunAt, found, GONE_MS, isAbove, isAside, isEnd, isMissing, isPersons, lastTold, MANY, type Row, rowsOf, shown, spent } from "./rows.ts";
 import { usePassage } from "./comments.ts";
 import { useReading } from "./scroll.ts";
 import { useSteps } from "./steps.ts";
@@ -29,6 +29,8 @@ const EARLY = 400, SOONER = 2_000;
 /** An agent whose answer has stood for longer than this and that is at work was woken since. */
 const WOKEN_MS = 10_000;
 const NONE: readonly Entry[] = [];
+/** So few of the rows that come at once fill a screen, and so many from the end none is on it any more. */
+const SCREEN = 12, OFF = 40;
 /** As high as the line that says that the agent works, with what parts it from the rows. */
 const ROOM = "min-h-11.5 touch:min-h-14";
 /** Stands where something is left out. */
@@ -37,13 +39,20 @@ const GAP = { kind: "gap", id: "gap" } as const;
 const isMine = (row: Row | typeof GAP | undefined): boolean => row?.kind === "sent" ? row.sent.what.kind === "message" : row?.kind === "entry" && isPersons(row.entry);
 /** What nobody of this chat said: after it the agent's name stands anew. */
 const isOutside = (row: Row | typeof GAP | undefined): boolean => row?.kind === "entry" && row.begins === true;
-/** By chat, the newest that was seen of it: what came while somebody was elsewhere is new too. */
-const seen = new Map<string, string>();
+/** By chat, the newest that was seen of it, and what went wrong there, which may go further up: what came while somebody was elsewhere is new too. */
+const seen = new Map<string, { newest: string | undefined; wrong: readonly string[] }>();
+const isWrong = (row: Row | typeof GAP): boolean => row.kind === "sent" && isTrouble(row.sent);
 const touch = matchMedia("(pointer: coarse)");
 /** What has a press of its own. */
 const PRESSED = "a, button, summary, input, textarea, [tabindex], [role=button]";
 
 export interface Shown { toEnd: () => void }
+/** A row. One that `comes` is drawn from its first frame on, for a browser may see only in the next one that it is near; once it `rests` the browser looks after it, as after all others. */
+function Box({ comes, rests, className, ...rest }: ComponentProps<"div"> & { comes: boolean; rests: boolean }) {
+  const drawn = useRef(comes);
+  if (rests) drawn.current = false;
+  return <div className={`row ${drawn.current ? "drawn " : ""}${className}`} {...rest} />;
+}
 /** The conversation of a pane. `carded` is the question that stands below on its card, whose answer the card shows. */
 export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draftKey, front, offer }: Pick<FaceProps, "front" | "offer"> & { ref?: Ref<Shown>; reader: ChatReader; pc: PcView; pane: Pane; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
   // what the PC said of the pane still holds for a moment after a cut
@@ -105,18 +114,21 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
     const isDone = over && !writing, last = lastTold(record), begins = over || !last || (last.type === "text" && last.ends);
     // the first message of a conversation, and the first after a turn that ended, is what it is at; none waits once it rests for good, but where it keeps them itself
     const waits = !known || view?.from !== "record" || (rested && !view.waits) ? null : begins && !(resting && view.waits) ? 1 : 0;
-    return rowsOf(entries, shown(sent, view, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: isDone && view?.from === "record", thinking, begun, waits });
-  }, [entries, record, sent, view, resting, rested, over, writing, begun, carded, thinking, known]);
+    return rowsOf(entries, shown(sent, view, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: isDone && view?.from === "record", thinking, begun, waits, above: view ? aboveOf(sent, view, has!) : undefined });
+  }, [entries, record, sent, view, has, resting, rested, over, writing, begun, carded, thinking, known]);
   const turn = useMemo(() => begunAt(entries, begun, pane.since), [entries, begun, pane.since]);
   // where somebody went to what they had found: its last turn goes on in what is left out
   const apart = view?.apart, rows = useMemo(() => apart ? [...rowsOf(apart.entries, [], { resting: false, thinking, begun: apart.before === null }), GAP, ...own] : own, [apart, own, thinking]);
   const { first: from, drawTo } = useSteps(rows, returns, scroller, settle), isWhole = from === 0;
   // in the same frame: the browser may tell of the new sizes only after it has drawn them
   useLayoutEffect(() => { settle(); }, [view, from, settle]);
-  const nameOf = ({ id }: Pick<Row, "id">): string => reader.names.get(id) ?? id, names = rows.map(nameOf), after = useRef<string | null>(undefined);
-  if (view) after.current = freshAfter(names, after.current);
-  const fresh = after.current == null ? 0 : names.lastIndexOf(after.current) + 1, newest = rows.findLast(({ kind }) => kind !== "foot");
-  if (key !== null && newest && ((atEnd && !held.current) || !seen.has(key))) seen.set(key, newest.id);
+  // whoever reads further up sees nothing of what comes: drawn, it would move their words by a part of a pixel in WebKit
+  const isThere = useRef(false), looksOn = isThere.current && atEnd;
+  useLayoutEffect(() => { isThere.current = view !== null && isWhole; });
+  // they may have older ones on the screen too, and what is marked in a row is lost in WebKit once it is not drawn
+  const rests = atEnd && getSelection()?.isCollapsed !== false;
+  const nameOf = ({ id }: Pick<Row, "id">): string => reader.names.get(id) ?? id, newest = rows.findLast((row) => row.kind !== "foot" && !isWrong(row)), wrong = rows.filter(isWrong).map(({ id }) => id);
+  if (key !== null && rows.length > 0 && ((atEnd && !held.current) || !seen.has(key))) seen.set(key, { newest: newest?.id, wrong });
 
   const read = useCallback((what: "older" | "between", how: Promise<void>): void => { setReading(what); void how.finally(() => setReading(null)); }, []);
   const readOlder = useCallback((): void => read("older", reader.older()), [reader, read]);
@@ -195,7 +207,8 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   const liveAt = live?.status === "blocked" ? rows.findLastIndex((row) => row.kind === "work" || isMine(row)) : rows.length - 1;
   // it waits for the first word of who may say it. A question of its own comes first
   const empty = view && rows.length === 0, begins = empty && status !== "blocked" && drafts ? pane.agent : null;
-  const note = "py-2 text-center text-sm text-dim", last = key === null ? undefined : seen.get(key), news = newest !== undefined && newest.id !== last && nameOf(newest) !== last;
+  const who = pane.agent && <p className="mb-2 flex h-4.5 items-center gap-2 pl-1 text-xs font-medium tracking-tight text-dim"><Mark agent={pane.agent} size={13} tint="text-text" />{shortOf(pane.agent)}</p>;
+  const note = "py-2 text-center text-sm text-dim", last = key === null ? undefined : seen.get(key), news = (newest !== undefined && newest.id !== last?.newest && nameOf(newest) !== last?.newest) || wrong.some((id) => !last?.wrong.includes(id));
   return (
     <div className="chat relative min-h-0 flex-1">
       <div className="scroller flex h-full flex-col-reverse overflow-y-auto overscroll-contain scroll-pb-8 -outline-offset-2" ref={scroller} onScroll={onScroll} tabIndex={0} role="log" aria-live="off" aria-label={t.chat}>
@@ -213,14 +226,15 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
               const mine = isMine(row), first = i === 0 ? view?.before == null : isMine(rows[i - 1]) !== mine;
               if (mine || first || i === 0 || rows[i - 1]!.kind === "gap" || rows[i - 1]!.kind === "foot" || (isOutside(rows[i - 1]) && !isOutside(row))) part = nameOf(row);
               if (i < from) return null;
-              return <div key={`${conversation}|${nameOf(row)}`} data-id={row.id} data-part={part} data-over={near === part || undefined} aria-busy={row.id === writing?.id || undefined} data-found={`${conversation}|${row.id}` === marked || undefined} className={`row ${view && i >= fresh ? "fresh" : ""} ${row.kind === "foot" ? `ends ${inFoot && row === newestRow ? `flow-root ${ROOM}` : ""}` : i === 0 ? "" : mine && first ? "mt-8" : "mt-3"}`}>
-                {!mine && (first || isOutside(rows[i - 1])) && !isOutside(row) && pane.agent && <p className="mb-2 flex h-4.5 items-center gap-2 pl-1 text-xs font-medium tracking-tight text-dim"><Mark agent={pane.agent} size={13} tint="text-text" />{shortOf(pane.agent)}</p>}
+              const behind = rows.length - 1 - i;
+              return <Box key={`${conversation}|${nameOf(row)}`} comes={looksOn && row.kind !== "foot" && behind < SCREEN} rests={rests && behind >= OFF} data-id={row.id} data-part={part} data-over={near === part || undefined} aria-busy={row.id === writing?.id || undefined} data-found={`${conversation}|${row.id}` === marked || undefined} className={`${row.kind === "foot" ? `ends ${inFoot && row === newestRow ? `flow-root ${ROOM}` : ""}` : i === 0 ? "" : mine && first ? "mt-8" : "mt-3"}`}>
+                {!mine && (first || isOutside(rows[i - 1])) && !isOutside(row) && who}
                 {view?.from === "screen" && row.kind === "entry" && row.entry.type === "text" ? <pre className="overflow-x-auto overscroll-x-contain text-xs/normal"><Drawing text={row.entry.text} /></pre>
                   : <Unfinished.Provider value={row.id === writing?.id}><RowView row={row} live={i === liveAt ? live : null} reader={reader} act={act} /></Unfinished.Provider>}
-              </div>;
+              </Box>;
             })}
-            {/* as far in as in a row of work, which may stand here next */}
-            {isTold && <p className="mt-3 flex min-h-8.5 items-center gap-2 pr-1 pl-6.25 text-sm text-dim touch:min-h-11"><Working since={live.since} /></p>}
+            {/* where a row of work has it, which may stand here next */}
+            {isTold && <div className="mt-3">{(isMine(newestRow) || isOutside(newestRow)) && who}<p className="flex min-h-8.5 items-center gap-2 pr-1 pl-[calc(13px+.75rem)] text-sm text-dim touch:min-h-11"><Working since={live.since} /></p></div>}
             {isKept && !inFoot && <div className={ROOM} />}
             {cut && view && !live && <p className="mt-3 flex min-h-8.5 items-center px-1 text-sm text-dim touch:min-h-11" role="status">{cut}</p>}
           </div>

@@ -15,12 +15,14 @@ type SentRow = { kind: "sent"; id: string; sent: Sent; waits?: { n: number; sinc
  * The rows of a conversation, with the answers given from this device at their time and its messages at the end until the
  * record has them. `resting`: the last turn is over too. `begun`: its beginning is here; without it nothing sums up what the
  * oldest turn said and how long it took. Without `thinking` nothing is told of what the model thought.
+ * `above`: by its request, above which entry one stands that went wrong. Where that is not here it stays at the end.
  * `waits`: from which of the messages that went they wait for the agent, as it is at the one before or at something else; null
  * where none does. A command is carried out at once, or nobody can tell.
  */
-export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resting, thinking, begun = true, waits = null }: { resting: boolean; thinking: boolean; begun?: boolean; waits?: number | null }): Row[] {
+export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resting, thinking, begun = true, waits = null, above }: { resting: boolean; thinking: boolean; begun?: boolean; waits?: number | null; above?: ReadonlyMap<string, string> | undefined }): Row[] {
   const answers = sent.filter(({ what }) => what.kind === "answer").sort((a, b) => askedAt(a) - askedAt(b));
   const rows: Row[] = [];
+  let own = sent.filter(({ what }) => what.kind === "message").map(row);
   // what came since somebody last said something, and whether that, and the beginning of the turn it belongs to, is here
   let part: Entry[] = [], whole = begun, since: number | null = null, timed = begun, work: Extract<Row, { kind: "work" }> | undefined;
   const told = (): void => {
@@ -39,6 +41,11 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
     while (answers[0] && entry.at !== null && askedAt(answers[0]) < entry.at) rows.push(row(answers.shift()!));
     if (how === "during") told(); else if (how) { over(); since = entry.at; }
     if (how) { part = []; whole = true; }
+    if (how && above?.size) {
+      const isBelow = ({ id }: SentRow): boolean => above.get(id) === entry.id;
+      rows.push(...own.filter(isBelow));
+      own = own.filter((one) => !isBelow(one));
+    }
     if (!how || how === "woken") part.push(entry);
     const last = rows.at(-1);
     if (entry.type !== "tool" && entry.type !== "thinking") rows.push({ kind: "entry", id: entry.id, entry, begins: how === "begins" && !isPersons(entry), during: how === "during" });
@@ -48,19 +55,10 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   }
   rows.push(...answers.map(row));
   if (resting) over();
-  const own = sent.filter(({ what }) => what.kind === "message").map(row), count = (all: SentRow[], since: (sent: Sent) => number): void => { const last = all.at(-1); if (last) last.waits = { n: all.length, since: since(all[0]!.sent) }; };
+  const count = (all: SentRow[], since: (sent: Sent) => number): void => { const last = all.at(-1); if (last) last.waits = { n: all.length, since: since(all[0]!.sent) }; };
   count(own.filter(({ sent }) => sent.state === "sending"), ({ made }) => made);
   if (waits !== null) count(own.filter(({ sent }) => sent.state === "delivered" && !sent.opened && !isUnwritten(sent)).slice(waits), ({ settled }) => settled!);
   return [...rows, ...own];
-}
-
-/** So many rows that came while somebody looked on are drawn wherever they stand; the older ones are looked after again once there are twice as many. */
-const FRESH = 30;
-/** After which row, by its name, all are drawn at once. `last`: what this said before; undefined before the first rows, which are drawn as they come near. null for all of them. */
-export function freshAfter(names: readonly string[], last: string | null | undefined): string | null {
-  if (last === undefined) return names.at(-1) ?? null;
-  const isHere = last === null || names.includes(last), fresh = names.length - 1 - (last === null ? -1 : names.lastIndexOf(last));
-  return isHere && fresh <= 2 * FRESH ? last : names.at(-1 - FRESH) ?? null;
 }
 
 /**
@@ -214,6 +212,15 @@ export function spent(sent: readonly Sent[], view: ChatView, resting: boolean, n
   const isOver = (item: Sent, at: number): boolean => item.what.kind === "message" && item.state === "delivered" && item.entry === undefined && !has.has(item.request)
     && (((resting || view.from !== "record") && now - item.settled! > GONE_MS && item !== opened && !isAbove(item, view) && !isMissing(item, view, sent, has)) || (at < last && isUnwritten(item)));
   return new Set(sent.filter(isOver).map(({ request }) => request));
+}
+
+/**
+ * By its request, above which entry a message stands that went wrong: the first that was sent from here after that. Who sent
+ * it had seen what went wrong, at the end. What was said elsewhere moves it nowhere, as nobody may have seen it here.
+ */
+export function aboveOf(sent: readonly Sent[], { conversation }: Of, has: ReadonlyMap<string, string>): Map<string, string> {
+  const of = `${conversation} `, said = sent.flatMap(({ request, made, entry = has.get(request) }) => entry?.startsWith(of) ? [{ made, id: entry.slice(of.length) }] : []);
+  return new Map(sent.flatMap((one) => { const next = isTrouble(one) && said.find(({ made }) => made > one.settled!); return next ? [[one.request, next.id]] : []; }));
 }
 
 const sinceOf = (entries: readonly Entry[]): number => entries.find(({ at }) => at !== null)?.at ?? Infinity;
