@@ -8,10 +8,13 @@ import { Helps, troubleAt } from "../away.tsx";
 import { addressOf } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
 import { behind, isCommand, MOST } from "../chat/comments.ts";
+import { GONE_MS } from "../chat/rows.ts";
 import { useShown } from "../chat/task.tsx";
+import { copyTold } from "../copy.ts";
 import { cameAlone, go, overlays } from "../go.ts";
 import { press, useKey, written } from "../keys.ts";
 import { type Attached, openedIn, uuid } from "../outbox.ts";
+import { useNow } from "../parts.tsx";
 import { isOn, linkTo, pcOf, questionIn } from "../pcs.ts";
 import { isHeic } from "../photo.ts";
 import { handOver, leave, typesAhead } from "../typed-ahead.ts";
@@ -56,7 +59,9 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, offer }: Fa
   // the old client keeps what was sent by the PC's id
   const { address } = pc, { id } = pane, keeps = pcOf(pc)?.runtime === "herdr-core", machine = oldName(address), draftKey = `${address}|${id}|line`;
   // a view that a command from here opened: whoever goes away again has seen it
-  const opened = openedIn(useSyncExternalStore(outbox.subscribe, outbox.items).filter((item) => item.address === address && item.pane === id));
+  const sent = useSyncExternalStore(outbox.subscribe, outbox.items).filter((item) => item.address === address && item.pane === id), opened = openedIn(sent);
+  // what a new agent was started with and nobody has seen it take: it may have ended before. Not every PC tells at once that an agent runs there
+  const now = useNow(), unheard = pane.agent === null ? sent.find(({ what, state, entry, settled }) => what.kind === "message" && what.begun && state === "delivered" && entry === undefined && now - settled! > GONE_MS) : undefined;
   const isShown = useShown();
   useViewEnds(`${address}/v1/panes/${encodeURIComponent(id)}`, opened?.request, front && pc.connection === "live" && isShown, (request, written) => {
     // who was brought here for it goes back to what they were at; who came by themselves stays, and who has begun something here
@@ -129,7 +134,10 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, offer }: Fa
       <div ref={room} data-finding={(finding > 0 && !keys) || undefined} className="pane-canvas group/canvas relative min-h-0 flex-1 overflow-hidden"><div className="pane-frame h-full"><div ref={host} className="pane-terminal h-full" /></div>
         {box && <Over box={box} quote={quote} again={() => anew(round + 1)} trouble={troubleAt(pcs, pc)}>{opened?.what.kind === "message" && <Said><span className="min-w-0 flex-1 truncate">{t.viewOf(opened.what.text.trim().split(/\s/)[0]!)}</span>
           <a className={`${SMALL} grid place-items-center bg-hover text-strong`} href={linkTo(pc, id, "")} data-replace>{t.backToChat}</a>
-          <button type="button" className={`${SMALL} text-dim`} onMouseDown={(event) => event.preventDefault()} onClick={() => outbox.forget(opened.request)}>{t.dismiss}</button></Said>}</Over>}{!keys && bar}{box && offer && <Offers box={box} offer={offer} finds={finds} />}</div>
+          <button type="button" className={`${SMALL} text-dim`} onMouseDown={(event) => event.preventDefault()} onClick={() => outbox.forget(opened.request)}>{t.dismiss}</button></Said>}
+          {unheard?.what.kind === "message" && <Said><span className="min-w-0 flex-1 truncate">{t.startedWith(unheard.what.text)}</span>
+            <button type="button" className={`${SMALL} bg-hover text-strong`} onMouseDown={(event) => event.preventDefault()} onClick={() => void copyTold((unheard.what as { text: string }).text, "text")}>{t.copyWords}</button>
+            <button type="button" className={`${SMALL} text-dim`} onMouseDown={(event) => event.preventDefault()} onClick={() => outbox.forget(unheard.request)}>{t.dismiss}</button></Said>}</Over>}{!keys && bar}{box && offer && <Offers box={box} offer={offer} finds={finds} />}</div>
       <div className={`relative flex-none ${keys && bar ? "min-h-13" : ""}`}><Under box={box} at={`${address}/v1/panes/${encodeURIComponent(id)}`} pc={machine} drafts={drafts} draftKey={draftKey} room={room} keys={keys} front={front} finding={finding > 0} quote={quote} tellsPastes={keeps || pane.agent !== null} />{keys && bar}</div>
     </section>
   );

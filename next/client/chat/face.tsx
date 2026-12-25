@@ -71,7 +71,7 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
     again: pc.watch ? null : ({ request, what, draft }) => {
       outbox.forget(request);
       // an answer goes with what it answers: by now the agent may think of something else
-      void send(what.kind === "message" ? { ...what, ...reader.view() && reader.end(), over: draft ?? what.over } : { kind: "message", text: `${[what.question.prose && what.question.about, what.question.text].filter(Boolean).join("\n").replace(/^/gm, "> ")}\n\n${answerOf(what)}`, files: [], ...reader.end() });
+      void send(what.kind === "message" ? { ...what, begun: undefined, ...reader.view() && reader.end(), over: draft ?? what.over } : { kind: "message", text: `${[what.question.prose && what.question.about, what.question.text].filter(Boolean).join("\n").replace(/^/gm, "> ")}\n\n${answerOf(what)}`, files: [], ...reader.end() });
     },
     edit: ({ request, what }) => { outbox.forget(request); if (what.kind === "message") drafts.add(draftKey, { text: what.text, files: what.files.map(({ file }) => file) }); },
   }), [terminal, outbox, send, drafts, reader, draftKey, pc.watch]);

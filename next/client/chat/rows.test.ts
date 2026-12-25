@@ -226,6 +226,19 @@ it("calls a message missing only where the record goes on without it, and keeps 
   expect(shown([gone, { ...gone, request: "3", state: "missing" }], viewOf([one]), true, later).map(({ request }) => request)).toEqual(["1", "3"]);
 });
 
+it("keeps what an agent was started with until its record has it, and calls it missing only where that began without it", () => {
+  const later = 60_000, first = sent("1", "Fix the login", null, { what: { kind: "message", text: "Fix the login", files: [], conversation: null, after: null, begun: true } });
+  const what = (entries: Entry[], more: Partial<ChatView> = {}, item = first) => { const view = viewOf(entries, more); return [isMissing(item, view, [item], found([item], view)), spent([item], view, true, later).size]; };
+  // it asks something first, or has ended
+  expect([what([]), what([entry("s", 90, { type: "text", text: "Do you trust this folder?" })], { from: "screen" })]).toEqual([[false, 0], [false, 0]]);
+  // its text in the terminal has it, broken wherever the line ended
+  expect(what([entry("s", 90, { type: "text", text: "> Fix the lo\n  gin\n\nI look." })], { from: "screen" })).toEqual([false, 1]);
+  expect([what([said("a", "Fix the login", 110)]), what([said("a", "What is this?", 110)]), what([said("a", "Much later", 110 + 3_600_000)]), what([said("a", "Last week", 110 - 604_800_000)])]).toEqual([[false, 0], [true, 0], [false, 1], [false, 1]]);
+  // a command leaves nothing there, but waits as well while the agent asks something first
+  expect(what([entry("s", 90, { type: "text", text: "Do you trust this folder?" })], { from: "screen" }, { ...first, what: { ...first.what, text: "/review it" } } as Sent)).toEqual([false, 0]);
+  expect(what([], {}, { ...first, what: { ...first.what, text: "!ls" } } as Sent)).toEqual([false, 1]);
+});
+
 it("knows from the record that a turn is over which the PC still tells as going on", () => {
   const go = entry("go", 1_000, { type: "user" }), end = entry("end", 5_000, { type: "text", ends: true }), stop = entry("stop", 5_000, { type: "note", of: "stop" }), more = entry("more", 5_100, { type: "user" });
   const over = (entries: Entry[], view: Partial<ChatView> = {}, items: Sent[] = []): boolean => hasEnded(viewOf(entries, view), items), said = { runs: { over: true } };

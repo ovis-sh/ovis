@@ -23,7 +23,11 @@ document.addEventListener("copy", (event) => {
   for (const row of copied.querySelectorAll<HTMLElement>(".row, .part")) row.style.contentVisibility = "visible";
   (inside.closest(".says, article") ?? document.body).append(copied);
   try {
-    for (const one of copied.querySelectorAll("*")) { const { userSelect, webkitUserSelect } = getComputedStyle(one); if ((userSelect || webkitUserSelect) === "none") one.remove(); }
+    for (const one of copied.querySelectorAll("*")) {
+      const { userSelect, webkitUserSelect, position } = getComputedStyle(one);
+      // the small sign of a link or a file has no words, and Chrome writes a line for it
+      if ((userSelect || webkitUserSelect) === "none" || (position === "absolute" && !one.textContent)) one.remove();
+    }
     const text = copied.innerText;
     // the browser's own copy is better than none
     if (!text.trim()) return;

@@ -17,7 +17,7 @@ export interface Sent {
     | { kind: "answer"; question: Question; options: string[]; text: string | null }
     /** `after`: the newest entry of the chat when it was written. Its own entry comes later than that one. */
     /** `over`: the words in the line of the terminal that this one takes the place of. */
-    | { kind: "message"; text: string; files: Attached[]; conversation: string | null; after: string | null; over?: string | undefined };
+    | { kind: "message"; text: string; files: Attached[]; conversation: string | null; after: string | null; over?: string | undefined; /** The agent was started with it: its record says whether it heard it. */ begun?: true | undefined };
   /** `waiting`: for a connection. `expired`: an answer that found none in time. `missing`: a message that was delivered, and that the record goes on without. The others are the PC's words. */
   state: "sending" | "waiting" | "expired" | "missing" | "delivered" | "gone" | "refused" | "unclear";
   /** It may have arrived already, though no answer to it did: a connection can end between the two. */
@@ -93,8 +93,8 @@ export class Outbox {
   };
 
   /** It is over once the message cannot go with this page any more: it is written down, or where it cannot be, settled. */
-  send(address: string, pane: string, what: Sent["what"]): Promise<void> {
-    const sent: Sent = { request: uuid(), address, pane, made: Date.now(), what, state: "sending" };
+  send(address: string, pane: string, what: Sent["what"], /** Of one that its PC has already. */ request = uuid()): Promise<void> {
+    const sent: Sent = { request, address, pane, made: Date.now(), what, state: "sending" };
     this.#items = [...this.#items, sent];
     this.#tell();
     // on its way only once it is written down, or a page that dies now would forget it
