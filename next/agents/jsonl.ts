@@ -467,8 +467,10 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
       for (let first = WINDOW; ; first *= 4) {
         const head = await linesIn(file, 0, Math.min(size, first)), tail = size > first ? await linesIn(file, Math.max(first, size - WINDOW), size) : [];
         const lines = [...head, ...tail].map(({ value }) => value), known = await about(record, lines);
-        const title = known && (known.title || lines.flatMap(tell).flatMap((item) => item.type === "user" ? typedByCore(item.text)?.[0]!.text ?? item.text : [])[0]);
-        if (title) return { ...known, title: titled(title), at: (await file.stat()).mtimeMs };
+        const said = known && !known.title ? lines.flatMap(tell).flatMap((item) => item.type === "user" ? typedByCore(item.text)?.[0]!.text ?? item.text : []) : [];
+        // a command that somebody began with says nothing of what it is about
+        const named = known && (known.title || said.find((text) => !/^[/!]/.test(text))), title = named || said[0];
+        if (known && title && (named || first >= Math.min(size, WIDE))) return { ...known, title: titled(title), at: (await file.stat()).mtimeMs };
         if (first >= Math.min(size, WIDE)) return null;
       }
     }),
