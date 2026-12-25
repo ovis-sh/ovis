@@ -4,6 +4,7 @@ import android.app.Notification;
 import android.app.NotificationManager;
 import android.content.Context;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.service.notification.StatusBarNotification;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
@@ -65,6 +66,49 @@ final class ShownAlerts {
             String id = extras == null ? null : extras.getString(ID);
             if (sentBy(pc, extras) && ids.contains(id) && isLatest(shown.getTag(), id)) NotificationManagerCompat.from(context).cancel(shown.getTag(), shown.getId());
         }
+    }
+
+    /** The alert that is up under `tag`, or null. */
+    static StatusBarNotification under(Context context, String tag) {
+        for (StatusBarNotification shown : context.getSystemService(NotificationManager.class).getActiveNotifications()) {
+            if (tag.equals(shown.getTag()) && isLatest(tag, idOf(shown.getNotification()))) return shown;
+        }
+        return null;
+    }
+
+    static String idOf(Notification alert) {
+        return String.valueOf(alert.extras.getString(ID));
+    }
+
+    /** Says `text` in place of what `alert` says, without its buttons and without a sound. It opens what it did. */
+    static void say(Context context, String tag, Notification alert, int text) {
+        String said = context.getString(text);
+        again(context, tag, alert, new NotificationCompat.Builder(context, alert).setContentText(said).setStyle(new NotificationCompat.BigTextStyle().bigText(said)).setSubText(null).clearActions());
+    }
+
+    /** `say`, until it stands there: Android drops what an app says too often in a second, and nothing else follows. */
+    static void sayLast(Context context, String tag, Notification alert, int text) {
+        for (int tries = 0; tries < 4; tries++) {
+            say(context, tag, alert, text);
+            SystemClock.sleep(250);
+            StatusBarNotification up = under(context, tag);
+            if (up == null || !idOf(up.getNotification()).equals(idOf(alert)) || context.getString(text).contentEquals(up.getNotification().extras.getCharSequence(Notification.EXTRA_TEXT, ""))) return;
+        }
+    }
+
+    /** Says `text` over what `alert` says, and leaves the rest as it is: whoever answers from it has to read the question. */
+    static void hint(Context context, String tag, Notification alert, int text) {
+        again(context, tag, alert, new NotificationCompat.Builder(context, alert).setSubText(context.getString(text)));
+    }
+
+    /** Unless a newer one took its place. */
+    private static synchronized void again(Context context, String tag, Notification alert, NotificationCompat.Builder now) {
+        if (isLatest(tag, idOf(alert))) NotificationManagerCompat.from(context).notify(tag, 0, now.setOnlyAlertOnce(true).setSilent(true).build());
+    }
+
+    /** Closes `alert`, and none that took its place. */
+    static synchronized void close(Context context, String tag, Notification alert) {
+        if (isLatest(tag, idOf(alert))) NotificationManagerCompat.from(context).cancel(tag, 0);
     }
 
     static synchronized boolean isLatest(String tag, String id) {

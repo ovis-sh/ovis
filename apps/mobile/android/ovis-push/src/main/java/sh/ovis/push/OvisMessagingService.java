@@ -144,6 +144,8 @@ public class OvisMessagingService extends FirebaseMessagingService {
                 .setData(Uri.fromParts("ovis-ring", tag, null));
         }
         PendingIntent tap = open == null ? null : PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        ShownAlerts.show(this, tag, alert, builder(title, body).setWhen(at).setShowWhen(true).setContentIntent(tap));
+        NotificationCompat.Builder shown = builder(title, body).setWhen(at).setShowWhen(true).setContentIntent(tap);
+        AlertAnswers.offer(this, alert, tag, shown);
+        ShownAlerts.show(this, tag, alert, shown);
     }
 }
