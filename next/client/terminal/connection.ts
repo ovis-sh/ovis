@@ -82,7 +82,7 @@ export class TerminalConnection {
   #stood = -1;
   /** What waits for the screen of now is not to go out by itself: it is long ago, or came after something that may be typed or not. */
   #late = false;
-  /** Until then it does so unseen. */
+  /** Until then nobody is told that it waits: the screen and the list of the PC mostly come in a moment. */
   #by = 0;
   #deciding: ReturnType<typeof setTimeout> | undefined;
   #asking = setInterval(() => {
