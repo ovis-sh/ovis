@@ -1,4 +1,5 @@
 import { composes, MAC } from "./keys.ts";
+import { touch } from "./settings.ts";
 import { screenAt } from "./way.ts";
 
 /** So long at most a menu that closes hands the keyboard on by itself. */
@@ -59,6 +60,13 @@ export function typeAhead(from: string): void {
     keysEnd = field.value.length;
   });
   field.addEventListener("keyup", () => { pressed = false; });
+  // of a second space soon after the first a Mac makes a full stop and a space, in the place of the first: the shell gets the two that were pressed
+  field.addEventListener("beforeinput", (event) => {
+    const { value, selectionStart, selectionEnd } = field;
+    if (!MAC || touch || event.data !== ". " || !/^\s$/.test(value.slice(selectionStart, selectionEnd))) return;
+    event.preventDefault();
+    field.setRangeText(" ", selectionEnd, selectionEnd, "end");
+  });
   // each line of it would be a command at once, that nobody has seen there
   field.addEventListener("paste", (event) => { if (/[\r\n]/.test(event.clipboardData?.getData("text/plain") ?? "")) event.preventDefault(); });
   field.addEventListener("compositionstart", () => { own.composes = true; });

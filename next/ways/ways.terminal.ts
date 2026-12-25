@@ -1320,6 +1320,25 @@ export const TERMINAL_WAYS: Ways = {
     deepEqual([before, ...[1, 2, 3, 4, 5, 6].map((which) => pc.terminal(`new${which}`))].map(({ typed }) => typed), ["", "ls -la \r\x1b[Amore", "pwd\r", "who\r", "id\r", "a한", ""]);
   } },
 
+  "two quick spaces that are typed ahead stay two on a Mac, which makes a full stop of them": { size: { width: 1200, height: 800 }, device: { platform: "MacIntel", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.onChange = () => {
+      const home = pc.entities.get("workspace:checkout") as Workspace;
+      pc.terminal("new").print("$ ");
+      pc.put({ kind: "pane", id: "new", title: "sh", folder: "/work", agent: null, status: "idle", since: 1, failed: false }, { ...home, panes: [...home.panes, "new"], tabs: [...home.tabs, "new-tab"] }, { kind: "tab", id: "new-tab", name: null, shape: { pane: "new" }, alone: null });
+      return "new";
+    };
+    await open(TERMINAL);
+    pc.delayMs = 700;
+    await page.getByRole("button", { name: "New tab" }).click();
+    await page.keyboard.type("ls ");
+    // as Safari and Chrome tell of it there
+    await page.evaluate(() => { const field = document.activeElement as HTMLTextAreaElement; field.setSelectionRange(2, 3); if (field.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertReplacementText", data: ". ", cancelable: true }))) field.setRangeText(". ", 2, 3, "end"); });
+    await page.keyboard.type("-l");
+    await until(() => pc.terminal("new").typed !== "");
+    equal(pc.terminal("new").typed, "ls  -l");
+  } },
+
   "what is typed ahead finds a pane that the PC told of before it answered, and the one of two that it was meant for": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const home = (): Workspace => pc.entities.get("workspace:checkout") as Workspace, typed = (id: string): string => pc.terminal(id).typed;
