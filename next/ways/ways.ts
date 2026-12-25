@@ -2838,6 +2838,25 @@ export const WAYS: Ways = {
     deepEqual({ out: frames.filter(({ out }) => out > 0).length, gone: frames.filter(({ at }) => at === undefined).length, places: new Set(frames.map(({ at }) => at)).size }, { out: 0, gone: 0, places: 1 });
   } },
 
+  "an agent that is done a moment before its answer is there keeps its name and its place, and nothing drops": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", since: Date.now() });
+    pc.chats.set("pay", talk(...Array.from({ length: 14 }, (_, i) => ({ type: "text" as const, text: `Before ${i}.` })), { type: "user", text: "How much is it?" }));
+    await open();
+    const log = page.getByRole("log"), works = log.getByText("Working…"), names = log.getByText("Claude", { exact: true }), where = async (): Promise<number[]> => [await rest(page.getByText("How much is it?")), await rest(names.last()), await names.count()];
+    await see(works);
+    const before = await where();
+    pc.change("pay", { status: "idle", since: Date.now() });
+    await gone(works);
+    deepEqual(await where(), before);
+    pc.say("pay", { type: "text", id: "answer", at: Date.now(), text: "4,000 won.", ends: true });
+    const answer = log.getByText("4,000 won.");
+    await see(answer);
+    // right under that name
+    const [asked, name, count] = await where();
+    ok(count === before[2] && asked! <= before[0]! && await rest(answer) - name! < 40, `${asked}, ${name}, ${await rest(answer)}`);
+  } },
+
   "what is marked stays so while much comes in, and what comes far below somebody who reads further up is not drawn for them": { size: { width: 1100, height: 800 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "working", since: Date.now() });

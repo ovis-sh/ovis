@@ -233,9 +233,8 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
                   : <Unfinished.Provider value={row.id === writing?.id}><RowView row={row} live={i === liveAt ? live : null} reader={reader} act={act} /></Unfinished.Provider>}
               </Box>;
             })}
-            {/* where a row of work has it, which may stand here next */}
-            {isTold && <div className="mt-3">{(isMine(newestRow) || isOutside(newestRow)) && who}<p className="flex min-h-8.5 items-center gap-2 pr-1 pl-[calc(13px+.75rem)] text-sm text-dim touch:min-h-11"><Working since={live.since} /></p></div>}
-            {isKept && !inFoot && <div className={ROOM} />}
+            {/* where a row of work has it, which may stand here next. An agent can be done a moment before its answer is there: that finds its name and its room */}
+            {(isTold || (isKept && !inFoot)) && <div className="mt-3">{(isMine(newestRow) || isOutside(newestRow)) && who}<p className="flex min-h-8.5 items-center gap-2 pr-1 pl-[calc(13px+.75rem)] text-sm text-dim touch:min-h-11">{isTold && <Working since={live.since} />}</p></div>}
             {cut && view && !live && <p className="mt-3 flex min-h-8.5 items-center px-1 text-sm text-dim touch:min-h-11" role="status">{cut}</p>}
           </div>
         </div>
