@@ -196,19 +196,21 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     if (!row.isConnected) { if (!HANGS) put(box, end - restAt(to - taken, last)); hold(); return false; }
     // and all of it goes with the lower end of the box, as where a keyboard comes, or what is pressed to answer
     const scrolled = to - at - taken, wanted = top - scrolled + footOf(box) - foot, moved = topOf(row) - wanted, grew = HANGS ? -moved : end - last - moved;
+    // the browser tells it later than this saw it where the rows changed in the same moment
+    const went = now.went || Math.abs(scrolled) >= 1;
     if (nameless && !isWritten(row)) {
       now.nameless = false;
       if (key !== null) leave(key, placeOf(row, idOf(row)!, wanted - topOf(box)));
     }
     // what somebody opened there moved the end so little out of sight that no button tells of it: they go on with it
     if (grew >= 2 && fromEnd.current && !pressed.current && !marking.current && Math.abs(scrolled) < 1 && restAt(at, last) < NEAR) { toFoot(); hold(false); return false; }
-    if (Math.abs(moved) < 2 && taken === 0) { now.last = end; setAtEnd(restIn(box) < NEAR); return Math.abs(scrolled) >= 1; }
+    if (Math.abs(moved) < 2 && taken === 0) { now.last = end; setAtEnd(restIn(box) < NEAR); return went; }
     if (Math.abs(moved) >= 2) put(box, to + moved);
     // the wanted place and not the one it got: WebKit scrolls by whole pixels, and what it drops would add up. And what
     // cannot be reached at the very beginning can be once older ones have come in
-    held.current = { ...now, top: wanted, foot: footOf(box), at: box.scrollTop, last: lastOf(box) };
+    held.current = { ...now, top: wanted, foot: footOf(box), at: box.scrollTop, last: lastOf(box), went };
     setAtEnd(restIn(box) < NEAR);
-    return Math.abs(scrolled) >= 1;
+    return went;
   }, [scroller, key, hold, isBack, setAtEnd, put, toFoot, toEnd]);
   const settle = useCallback((): boolean => { const scrolled = keep(); if (scrolled && held.current) pressed.current = fromEnd.current = null; reveal(); return scrolled; }, [keep, reveal]);
   // Safari counts a wheel or a PageUp that is still on its way from the top, and would go on by as much as the rows are high that come in there. Under a finger it goes by itself
@@ -354,9 +356,10 @@ function readFrom(row: Element | undefined): Element | undefined;
 function readFrom(row: Element | undefined): Element | undefined { const next = row?.nextElementSibling; return next && turnOf(next) !== undefined && turnOf(next) === idOf(row!) ? next : row; }
 const placeOf = (row: Element, id: string, below: number): Place => ({ row: id, below, ...(row as HTMLElement).dataset["out"] !== undefined && { out: true } });
 
-interface Holding { row: Element; top: number; foot: number; at: number; last: number; nameless: boolean }
+/** `went`: somebody has scrolled since, and it is not noted yet where to. */
+interface Holding { row: Element; top: number; foot: number; at: number; last: number; nameless: boolean; went: boolean }
 /** A row as it stands there now. */
-const heldIn = (box: HTMLElement, row: Element): Holding => ({ row, top: topOf(row), foot: footOf(box), at: box.scrollTop, last: lastOf(box), nameless: false });
+const heldIn = (box: HTMLElement, row: Element): Holding => ({ row, top: topOf(row), foot: footOf(box), at: box.scrollTop, last: lastOf(box), nameless: false, went: false });
 
 /** Where a row stands in the window, also while its pane is on its way there. Below the name of who speaks, which comes over it once what was before it is here. */
 const topOf = (row: Element): number => { const who = row.firstElementChild; return (who?.hasAttribute("data-who") ? who.nextElementSibling ?? row : row).getBoundingClientRect().top - offBy(row); };
