@@ -17,7 +17,7 @@ it("saves a file, and pastes and copies, through the app, on a page that a PC se
   stand("localStorage", { getItem: () => null, setItem: () => {} });
   stand("location", new URL("http://10.0.0.2:7317/next/pane/p"));
   // as on a plain address: the WebView has no clipboard
-  stand("navigator", { userAgent: "Android", maxTouchPoints: 5, userActivation: { isActive: true } });
+  stand("navigator", { userAgent: "Android", languages: ["en"], maxTouchPoints: 5, userActivation: { isActive: true } });
   stand("Capacitor", { isNativePlatform: () => true, getPlatform: () => "android", PluginHeaders: [plugin("OvisClipboard", "readText", "writeText", "read"), plugin("OvisSave", "saveFile")],
     nativePromise: async (plugin: string, method: string, options: unknown) => { asked.push([`${plugin}.${method}`, options]); return answers[method] ?? {}; } });
   // anew, as another test may have loaded it for a browser
@@ -42,7 +42,7 @@ it("saves a file, and pastes and copies, through the app, on a page that a PC se
   // before iOS 16.4 the app's could not be read: the browser's stays
   const { useAppsClipboard } = await import("./app.ts"), own = {};
   stand("Capacitor", { isNativePlatform: () => true, getPlatform: () => "ios", PluginHeaders: [plugin("OvisClipboard", "readText", "writeText", "read")] });
-  stand("navigator", { userAgent: "iPhone", clipboard: own });
+  stand("navigator", { userAgent: "iPhone", languages: ["en"], clipboard: own });
   useAppsClipboard();
   expect(navigator.clipboard as unknown).toBe(own);
 });

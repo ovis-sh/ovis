@@ -27,7 +27,9 @@ export function useAppsClipboard(): void {
 const warn = (error: unknown): void => { console.warn("Ovis: this device's alerts were not looked after", error); };
 /** How an alert names a PC, and where that stands on a page a PC serves itself. */
 const addressOf = (machine: string): string => machine === "local" || !machine ? "" : machine.startsWith("shell-pc-") ? nextPc("", machine) : `/pc/${encodeURIComponent(machine)}`;
-let latest: Shown = [], settled = false, stayed = false, looking: Promise<void> | undefined, told = "";
+/** So long until it is tried again, and twice as long each time. */
+const AGAIN_MS = 30_000;
+let latest: Shown = [], settled = false, stayed = false, tried = false, waits = AGAIN_MS, looking: Promise<void> | undefined, told = "";
 
 /**
  * As boot.ts does for a PC that the relay reaches: the push relay gives an address up after 60 quiet days, and the phone may
@@ -38,7 +40,8 @@ async function lookAfter(): Promise<void> {
   if (!settled || document.hidden || latest.find(({ address }) => address === "")?.connection !== "live") return;
   const { isAmiss, stayRegistered } = await import("./alerts.ts");
   if (stayed && !await isAmiss()) return;
-  await stayRegistered(null, nativeTransport);
+  // where that fails, the line that says so has to look
+  await stayRegistered(null, nativeTransport).finally(() => { tried = true; });
   stayed = true;
 }
 const look = (): void => { looking ??= lookAfter().catch(warn).finally(() => { looking = undefined; }); };
@@ -54,8 +57,9 @@ export function appHears(now: Shown): void {
 /** From when what somebody came to see is there. */
 export function lookAfterAlerts(): void {
   setTimeout(() => { settled = true; look(); tidy(); }, 5_000);
-  setInterval(() => { if (!stayed) look(); }, 30_000);
+  const again = (): void => { setTimeout(() => { if (stayed) return; look(); waits *= 2; again(); }, waits); };
+  again();
   document.addEventListener("visibilitychange", look);
 }
 /** What today's line tells of them; not before they were looked after at this start. */
-export const troubledHere = async () => stayed ? (await import("./alerts.ts")).troubled(nativeTransport) : undefined;
+export const troubledHere = async () => tried ? (await import("./alerts.ts")).troubled(nativeTransport) : undefined;

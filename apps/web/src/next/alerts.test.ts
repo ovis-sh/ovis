@@ -38,6 +38,22 @@ it("takes the phone app's alerts away once they are over, and leaves those of a 
   expect(lists).toBe(1);
 });
 
+it("knows the pane of an alert also after it went to another workspace", async () => {
+  // herdr gave it the id p9 there, the page goes on with p1
+  let up = [{ id: "moved", pane_id: "p9", machine_id: null, kind: "input" }, { id: "before", pane_id: "p1", machine_id: null, kind: "input" }, { id: "answered", pane_id: "p8", machine_id: null, kind: "input" }];
+  (globalThis as { Capacitor?: unknown }).Capacitor = {
+    isNativePlatform: () => true, PluginHeaders: [{ name: "OvisPush", methods: [{ name: "listAlerts" }, { name: "dismiss" }] }],
+    nativePromise: async (_plugin: string, method: string, { ids = [] }: { ids?: string[] }) => {
+      if (method === "listAlerts") return { alerts: up };
+      up = up.filter(({ id }) => !ids.includes(id));
+      return undefined;
+    },
+  };
+  const own = ([key, entity]: [string, Entity], id: string): [string, Entity] => [key, { ...entity, own: id } as Entity];
+  await tidyAlerts((machine) => nextPc(HERE, machine), () => [pc(`/pc/${HERE}`, "live", own(pane("p1", "blocked"), "p9"), own(pane("p2", "working"), "p8"))]);
+  expect(up.map(({ id }) => id)).toEqual(["moved", "before"]);
+});
+
 it("asks the phone whether it may before it looks after where this device's alerts go", async () => {
   const asked: string[] = [];
   (globalThis as { Capacitor?: unknown }).Capacitor = {

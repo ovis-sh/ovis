@@ -46,10 +46,16 @@ export type Shown = Parameters<NonNullable<Way["shows"]>>[0];
 let known = "";
 /** Its runtime has answered: until then the panes are those of before (next/client/pc.ts). */
 const isRead = (pc: Entity | undefined): boolean => pc?.kind !== "pc" || pc.version !== null;
+/** By the id an alert has it under: herdr's own, which is another one after the pane went to another workspace. That one counts, as an id is given out again. */
+function statusesOf(entities: ReadonlyMap<string, Entity>): Map<string, AgentStatus> {
+  const panes = [...entities.values()].filter((entity) => entity.kind === "pane"), by = (idOf: (pane: (typeof panes)[number]) => string | undefined) =>
+    panes.flatMap((pane): [string, AgentStatus][] => { const id = idOf(pane); return id === undefined ? [] : [[id, pane.failed && pane.status !== "working" ? "failed" : pane.status]]; });
+  return new Map([...by(({ id }) => id), ...by(({ own }) => own)]);
+}
 /** Takes away what is over of this device's alerts, as `latest` shows the PCs: answered elsewhere, or its agent works again, or the pane is gone. A PC that is not reached says nothing of its own. `addressOf`: where a PC stands that an alert names. */
 export async function tidyAlerts(addressOf: (machineId: string) => string, latest: () => Shown): Promise<void> {
   const panes = (): ReadonlyMap<string, ReadonlyMap<string, AgentStatus>> => new Map(latest().filter(({ connection, entities }) => connection === "live" && isRead(entities.get("pc"))).map(({ address, entities }) =>
-    [address, new Map([...entities.values()].flatMap((entity) => entity.kind === "pane" ? [[entity.id, entity.failed && entity.status !== "working" ? "failed" : entity.status]] : []))]));
+    [address, statusesOf(entities)]));
   const now = JSON.stringify([...panes()].map(([address, all]) => [address, ...all]));
   if (now === known) return;
   known = now;
