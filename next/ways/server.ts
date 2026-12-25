@@ -137,6 +137,7 @@ export class ScriptedPc {
   agentUpdatesFail = false;
   readonly agentUpdatesAsked: boolean[] = [];
   readonly agentUpdatesRun: string[] = [];
+  onAgentUpdatesGet: ((fresh: boolean) => void | Promise<void>) | null = null;
   onAgentUpdate: ((agent: string) => void | Promise<void>) | null = null;
   /** Hung: nothing is answered or said, and nothing closes either. */
   hung = false;
@@ -310,7 +311,9 @@ export class ScriptedPc {
     if (this.watch && !/^\/v1\/(?:panes\/[^/]+\/chat|here$|alerts$|notices$)/.test(path)) { this.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
     if (path === "/v1/updates") {
       if (request.method === "GET") {
-        this.agentUpdatesAsked.push(query.get("fresh") === "1");
+        const fresh = query.get("fresh") === "1";
+        this.agentUpdatesAsked.push(fresh);
+        await this.onAgentUpdatesGet?.(fresh);
         if (this.agentUpdatesFail) return new Response(null, { status: 503 });
         return Response.json({ updates: this.agentUpdates, ...this.agentUpdatesStale ? { stale: true as const } : {} } satisfies AgentUpdates);
       }

@@ -10940,6 +10940,41 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.locator("main footer").getByRole("button", { name: "4 updates" }));
   } },
 
+  "agent updates: a fresh look asked while an ordinary one is under way runs afterwards": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    pc.agentUpdates = [{ id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" }];
+    let ordinarySeen = 0, releaseOrdinary!: () => void;
+    const ordinaryGate = new Promise<void>((r) => { releaseOrdinary = r; });
+    pc.onAgentUpdatesGet = async (fresh) => {
+      if (!fresh) {
+        ordinarySeen += 1;
+        if (ordinarySeen === 2) await ordinaryGate;
+      } else {
+        pc.agentUpdates = [
+          { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },
+          { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0" },
+        ];
+      }
+    };
+    await page.addInitScript(() => {
+      const realSetInterval = window.setInterval.bind(window);
+      window.setInterval = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => realSetInterval(handler, typeof timeout === "number" && timeout >= 60_000 ? 150 : timeout, ...args)) as typeof window.setInterval;
+    });
+    await open("/next/pane/pay");
+    const pill = page.locator("main footer").getByRole("button", { name: "1 update" });
+    await see(pill);
+    // wait until the second ordinary GET is held in flight
+    await until(() => ordinarySeen >= 2);
+    // opening the card asks for ?fresh=1 while the ordinary GET is still under way
+    await pill.click();
+    await see(page.getByText("Agent updates"));
+    await Bun.sleep(100);
+    equal(pc.agentUpdatesAsked.includes(true), false);
+    // releasing the ordinary GET triggers the deferred ?fresh=1 look right afterwards
+    releaseOrdinary();
+    await until(() => pc.agentUpdatesAsked.includes(true));
+    await see(page.getByText("0.178.0 → 0.179.0"));
+  } },
+
   "agent updates: on a 390 px phone, one row in the PCs window opens a sheet": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
     pc.agentUpdates = [
       { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },

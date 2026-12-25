@@ -24,7 +24,7 @@ function localizeError(message: string | undefined): string {
 }
 
 const POLL_MS = 1_000, STALE_MS = 3_000, RECHECK_MS = 10 * 60_000;
-const byPc = new Map<string, readonly AgentUpdate[]>(), askedAt = new Map<string, number>(), inFlight = new Set<string>(), staleTimers = new Map<string, ReturnType<typeof setTimeout>>(), staleTries = new Map<string, number>(), listeners = new Set<() => void>();
+const byPc = new Map<string, readonly AgentUpdate[]>(), askedAt = new Map<string, number>(), inFlight = new Map<string, boolean>(), wantFresh = new Set<string>(), staleTimers = new Map<string, ReturnType<typeof setTimeout>>(), staleTries = new Map<string, number>(), listeners = new Set<() => void>();
 const isBusy = (state: AgentUpdate["state"]): boolean => state === "running" || state === "waiting";
 let version = 0;
 const tell = (): void => { version += 1; for (const listener of listeners) listener(); };
@@ -46,8 +46,8 @@ function watchVisible(ask: (beat: boolean) => void, everyMs = RECHECK_MS, onHide
 
 async function loadPc(address: string, fresh: boolean, force = false): Promise<void> {
   if (!fresh && !force && askedAt.has(address) && Date.now() - askedAt.get(address)! < RECHECK_MS) return;
-  if (inFlight.has(address)) return;
-  inFlight.add(address);
+  if (inFlight.has(address)) { if (fresh && !inFlight.get(address)) wantFresh.add(address); return; }
+  inFlight.set(address, fresh);
   try {
     const res = await fetch(`${address}/v1/updates${fresh ? "?fresh=1" : ""}`, { cache: "no-store" });
     if (!res.ok) return;
@@ -56,7 +56,7 @@ async function loadPc(address: string, fresh: boolean, force = false): Promise<v
     byPc.set(address, data.updates);
     clearTimeout(staleTimers.get(address));
     staleTimers.delete(address);
-    if (data.stale) {
+    if (data.stale && !wantFresh.has(address)) {
       const tries = (staleTries.get(address) ?? 0) + 1;
       if (tries <= 2 && !document.hidden) {
         staleTries.set(address, tries);
@@ -64,7 +64,10 @@ async function loadPc(address: string, fresh: boolean, force = false): Promise<v
       } else { staleTries.delete(address); askedAt.set(address, Date.now()); }
     } else { staleTries.delete(address); askedAt.set(address, Date.now()); }
     tell();
-  } catch { /* a failed look leaves askedAt unset so a later look retries */ } finally { inFlight.delete(address); }
+  } catch { /* a failed look leaves askedAt unset so a later look retries */ } finally {
+    inFlight.delete(address);
+    if (wantFresh.delete(address)) void loadPc(address, true);
+  }
 }
 
 async function runUpdate(address: string, agent: string): Promise<void> {
