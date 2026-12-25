@@ -9,13 +9,20 @@ import type { PcView } from "./pc.ts";
 import { pcOf, shownOf } from "./pcs.ts";
 import { recall, remember } from "./remember.ts";
 import { saved } from "./settings.ts";
-import { fetch, leaveFor, PAGE, SERVED, today } from "./way.ts";
+import { fetch, joins, leaveFor, PAGE, SERVED, today } from "./way.ts";
 import { clock, language } from "./words.ts";
 
 const WORDS = {
   en: {
     open: (address: string) => `Anyone who can reach ${address} on your network can type into every pane: no access token is set and no device is paired yet.`,
     joined: (name: string, time: string, by?: string) => by === undefined ? `A new device was paired at ${time}: ${name}. If that was not you, revoke it.` : `A new device joined at ${time}: ${name}, approved on ${by}. If that was not you, revoke it.`,
+    waits: (name: string) => `${name}, a device that was removed here, asks to be let in again.`, answer: "Answer",
+    joins: (name: string) => `${name} waits to be added to your account. If you did not start this, say no.`,
+    relay: {
+      sign_in: "The Ovis relay needs an Ovis account: devices reach this PC only over the same Wi-Fi or Tailscale.", not_listed: "This PC is not in your Ovis account: devices reach it only over the same Wi-Fi or Tailscale.",
+      pcs: "Your account has as many PCs as the Ovis relay takes: devices reach this one only over the same Wi-Fi or Tailscale.", data: "Your account has used up its data on the Ovis relay: new devices reach this PC only over the same Wi-Fi or Tailscale.",
+      soon: (day: string) => `From ${day} on the Ovis relay needs an Ovis account.`,
+    }, signIn: "Sign in", account: "Account",
     lost: (time: string) => `Terminals stopped all at once at ${time}, likely out of memory.`,
     logout: "Agents and terminals stop when the last login to this account ends. To keep them, run on the PC: ",
     refused: "The push service refused the last alert to this device. Turn alerts on again to get another address there.",
@@ -26,6 +33,13 @@ const WORDS = {
   ko: {
     open: (address: string) => `같은 네트워크에서 ${address}에 닿는 사람은 누구나 모든 패널에 입력할 수 있어요. 접속 토큰도, 페어링된 기기도 아직 없어요.`,
     joined: (name: string, time: string, by?: string) => by === undefined ? `${time}에 새 기기가 페어링됐어요: ${name}. 본인이 아니라면 폐기하세요.` : `${time}에 새 기기가 ${by}의 승인으로 들어왔어요: ${name}. 본인이 아니라면 폐기하세요.`,
+    waits: (name: string) => `여기서 지운 기기 ${name}이(가) 다시 들어오게 해 달라고 해요.`, answer: "답하기",
+    joins: (name: string) => `${name}이(가) 내 계정에 추가되기를 기다려요. 직접 시작한 일이 아니라면 거절하세요.`,
+    relay: {
+      sign_in: "Ovis 릴레이를 쓰려면 Ovis 계정이 필요해요. 지금은 같은 Wi-Fi나 Tailscale로만 이 PC에 닿아요.", not_listed: "이 PC가 Ovis 계정에 없어요. 지금은 같은 Wi-Fi나 Tailscale로만 닿아요.",
+      pcs: "계정에서 Ovis 릴레이로 쓸 수 있는 PC 수가 다 찼어요. 이 PC에는 같은 Wi-Fi나 Tailscale로만 닿아요.", data: "계정의 Ovis 릴레이 데이터를 다 썼어요. 새 기기는 같은 Wi-Fi나 Tailscale로만 이 PC에 닿아요.",
+      soon: (day: string) => `${day}부터 Ovis 릴레이를 쓰려면 Ovis 계정이 필요해요.`,
+    }, signIn: "로그인", account: "계정",
     lost: (time: string) => `${time}에 터미널이 한꺼번에 멈췄어요. 메모리가 부족했던 것 같아요.`,
     logout: "이 계정의 마지막 로그인이 끝나면 에이전트와 터미널이 모두 멈춰요. 멈추지 않게 하려면 PC에서 실행하세요: ",
     refused: "푸시 서비스가 이 기기로 보낸 마지막 알림을 거부했어요. 알림을 다시 켜면 새 주소를 받아요.",
@@ -40,7 +54,7 @@ const ASK_MS = 60_000, SEEN_MS = 2_000, LOST_MS = 24 * 3_600_000;
 const AWAY = `ovis:next-put-away${PAGE === null ? "" : `:${PAGE}`}`, NEW = "new", TOLD = "ovis:next-told";
 const putAway = (): string[] => { const kept = saved(AWAY); return Array.isArray(kept) ? kept : []; };
 
-type Found = Notices & { alerts: Awaited<ReturnType<typeof alertTrouble>> };
+type Found = Notices & { alerts: Awaited<ReturnType<typeof alertTrouble>>; joins: Awaited<ReturnType<NonNullable<typeof joins>>> };
 interface Line { name: string; text: ReactNode; does?: ReactNode; /** The device it is about. */ device?: string }
 
 const inShell = (word: string): string => /^[\w.-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
@@ -59,16 +73,16 @@ export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[
     let over = false;
     const look = async (): Promise<void> => {
       if (document.hidden) return;
-      const [answer, alerts] = await Promise.all([fetch(`${address}/v1/notices?age=${Math.round(performance.now())}`), alertTrouble()]);
+      const [answer, alerts, asking] = await Promise.all([fetch(`${address}/v1/notices?age=${Math.round(performance.now())}`), alertTrouble(), joins?.().catch((error: unknown) => { console.warn(error); return []; }) ?? []]);
       // an Ovis from before these has none to tell, or none to who may only watch
       if (!answer.ok && answer.status !== 404 && answer.status !== 403) return;
-      const now: Found = { ...answer.ok ? await answer.json() as Notices : { devices: [] }, alerts };
+      const now: Found = { ...answer.ok ? await answer.json() as Notices : { devices: [] }, alerts, joins: asking };
       if (over) return;
       setFound(now);
       // what is so no longer is told again if it comes back
       const told = new Set(linesOf(now).map(({ name }) => name)), kept = putAway();
       // a device and a version come once. Another window may not be told of that device, and while a newer one is looked for there is none; and a PC may be away
-      const holds = (name: string): boolean => told.has(name) || /^(?:device|version|lost|logout):/.test(name) || (alerts === undefined && name.startsWith("alerts:")), still = kept.filter(holds);
+      const holds = (name: string): boolean => told.has(name) || /^(?:device|version|lost|logout|join):/.test(name) || (alerts === undefined && name.startsWith("alerts:")), still = kept.filter(holds);
       if (still.length < kept.length) remember(AWAY, JSON.stringify(still));
       setAway((put) => [...new Set([...still, ...put.filter((name) => name === NEW || holds(name))])]);
     };
@@ -80,6 +94,8 @@ export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[
 
   const putDown = ({ name, device }: Pick<Line, "name" | "device">): void => {
     if (name === NEW) return remember(TOLD, "1");
+    // today's screens keep it so too
+    if (name.startsWith("join:")) return remember(name.slice("join:".length), "1");
     remember(AWAY, JSON.stringify([...putAway(), name]));
     // looked at here is looked at everywhere; a device that may only watch puts it away for itself
     if (device !== undefined) void fetch(`${address}/api/devices/joins/seen`, { method: "POST", keepalive: true, headers: { "content-type": "application/json", "x-herdr-machine": "1" }, body: JSON.stringify({ event_id: device }) }).catch(() => {});
@@ -103,13 +119,18 @@ export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[
     setTurning(true);
     turn().catch((error: unknown) => { console.warn(error); }).finally(() => { setTurning(false); ask((n) => n + 1); });
   }}>{turning ? WORDS.turning : WORDS.again}</button> : settings(WORDS.alerts, "alerts");
+  const earlier = (words: string): ReactNode => <a className={LINK} href={today()} onClick={(event) => { event.preventDefault(); leaveFor(event.currentTarget.href); }}>{words}</a>;
   const shown = shownOf(pcs), whose = ({ name }: PcView): string => shown.length > 1 ? `${name}: ` : "";
-  function linesOf({ open, devices, version, alerts }: Found): Line[] {
+  function linesOf({ open, devices, waits, relay, version, alerts, joins: asking }: Found): Line[] {
     return [
       ...open !== undefined ? [{ name: `open:${open}`, text: WORDS.open(open), does: settings(WORDS.devices, "environments") }] : [],
+      // both are answered on a card that today's screens have
+      ...waits ? [{ name: `waits:${waits.id}`, text: WORDS.waits(waits.name), does: earlier(WORDS.answer) }] : [],
+      ...asking.map(({ id, name }) => ({ name: `join:${id}`, text: WORDS.joins(name), does: earlier(WORDS.answer) })),
       ...devices.map(({ id, name, at, by }) => { const line = { name: `device:${id}`, device: id }; return { ...line, text: WORDS.joined(name, clock(at), by), does: settings(WORDS.devices, "environments", line) }; }),
       ...shown.flatMap((one) => { const lost = pcOf(one)?.lost; return lost === undefined || Date.now() - lost > LOST_MS ? [] : [{ name: `lost:${one.address}:${lost}`, text: whose(one) + WORDS.lost(clock(lost)) }]; }),
       ...shown.flatMap((one) => { const ends = pcOf(one)?.logout; return ends ? [{ name: `logout:${one.address}`, text: <>{whose(one)}{WORDS.logout}<code className="font-mono select-all">sudo loginctl enable-linger -- {ends.user === null ? "<user>" : inShell(ends.user)}</code></> }] : []; }),
+      ...relay && relay.why !== "other" ? [{ name: `relay:${relay.why}${relay.from === undefined ? "" : ":soon"}`, text: relay.from !== undefined ? WORDS.relay.soon(new Date(relay.from).toLocaleDateString(language, { month: "long", day: "numeric" })) : WORDS.relay[relay.why], does: settings(relay.why === "sign_in" ? WORDS.signIn : WORDS.account, "environments") }] : [],
       ...alerts === "unmade" ? [{ name: "alerts:unmade", text: whyNone(), does: again(turnOn) }] : [],
       ...alerts === "refused" ? [{ name: "alerts:refused", text: WORDS.refused, does: again(turnOnAnew) }] : [],
       // nothing here puts it on: that is asked for where one reads what it brings
@@ -118,7 +139,7 @@ export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[
   }
 
   // that these screens are new waits until it is known that nothing weightier is there. This PC says nothing while it is away, and others may
-  const all: Line[] = found ? [...linesOf(found), { name: NEW, text: <>{WORDS.before}<a className={LINK} href={today()} onClick={(event) => { event.preventDefault(); leaveFor(event.currentTarget.href); }}>{WORDS.back}</a>{WORDS.after}</> }] : live ? [] : linesOf({ devices: [], alerts: null });
+  const all: Line[] = found ? [...linesOf(found), { name: NEW, text: <>{WORDS.before}{earlier(WORDS.back)}{WORDS.after}</> }] : live ? [] : linesOf({ devices: [], alerts: null, joins: [] });
   const line = all.find(({ name }) => !away.includes(name)), { isMeant } = useMeant(line?.name);
   // once it has stood there for a moment it does not come again
   const isNew = line?.name === NEW;

@@ -11,6 +11,7 @@ import { decoded } from "../services/access/next-audit.ts";
 import { cameBy } from "../services/next-counts.ts";
 import { sameOrigin } from "../services/access/machine-security.ts";
 import { passOn, passOnSocket } from "../services/machines/next-pcs.ts";
+import type { RelayStatus } from "../../../packages/protocol/protocol.ts";
 import { waitingJoins } from "./machine-pairing-events.ts";
 import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.ts";
 import { TUNNEL } from "./tunnel.ts";
@@ -62,16 +63,34 @@ export function nextRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnsw
 }
 
 /** What only this host knows and whoever uses this PC ought to: how open it is, which devices are new, and which Ovis. */
-function notices({ request, url, ctx, access, joinViewer, permissions }: RouteRequest): Notices {
-  const { hostname, token, devices, options: { updates } } = ctx.services, offer = permissions.readOnly ? undefined : updates?.status();
+function notices({ request, url, ctx, access, joinViewer, permissions, ownWindow, funnel, requestIngress }: RouteRequest): Notices {
+  const { hostname, token, devices, relay, tailnetNodes, options: { updates } } = ctx.services, waits = ownWindow && !funnel ? tailnetNodes.prompt() : null,
+    // what the relay asks for is for the owner to do, and not for who came in by it or because nothing is locked
+    kept = access.level === "full" && access.role === "drive" && access.via !== "open" && access.via !== "relay" && requestIngress() !== "relay" ? relayKeepsOut(relay.status()) : null, offer = permissions.readOnly ? undefined : updates?.status();
   // one that signed in with the token or a login was added at no time: as in today's, it hears of who came since its page was opened
   const opened = Date.now() - Number(url.searchParams.get("age")), viewer = joinViewer.since === undefined && opened > 0 ? { ...joinViewer, since: new Date(opened).toISOString() } : joinViewer;
   return {
     ...lanExposed({ hostname, tokenConfigured: token !== "", gated: devices.gated }) ? { open: hostname } : {},
     devices: waitingJoins(ctx, access, streamKeys(request), viewer).map(({ event_id, label, enrolled_at, approved_by }) => ({ id: event_id, name: label, at: Date.parse(enrolled_at), ...approved_by ? { by: approved_by.label } : {} })),
+    ...waits ? { waits: { id: waits.id, name: waits.hostname } } : {},
+    ...kept ? { relay: kept } : {},
     // one that is being put on is none to offer. While it looks for another, the one it knows stands
     ...offer?.available && offer.latest_revision && (offer.phase === "idle" || offer.phase === "checking" || offer.phase === "error") ? { version: { id: offer.latest_revision, name: offer.latest_version } } : {},
   };
+}
+
+/** Why Ovis's relay lets this PC's devices in no longer, or will not from a day on; null while all is well or nobody knows yet. As today's screens say it (apps/web/src/lib/relayNotice.ts). */
+export function relayKeepsOut({ phase, blocked, pass, error_code, account_named }: RelayStatus, now = Date.now()): NonNullable<Notices["relay"]> | null {
+  if (phase === "off" || blocked !== null || !pass) return null;
+  const { state, refused, new_sessions, enforced, enforce_at } = pass, day = enforce_at === null ? Number.NaN : Date.parse(enforce_at), from = Number.isNaN(day) ? null : day, early = from !== null && now < from;
+  if (new_sessions === false && !refused && (enforced ?? (from !== null && !early))) return { why: "data" };
+  // it may be refused for something else than its pass, and be on its way in again
+  const isShut = refused && phase === "error" && (error_code == null || error_code.startsWith("pass_"));
+  if (refused && (isShut || !early) && (state === "limit" || state === "not_listed")) return { why: state === "limit" ? "pcs" : "not_listed" };
+  if (state !== "no_account") return null;
+  if (isShut) return { why: "sign_in" };
+  // an account that was named for it and that the relay has nothing against is on its way there
+  return from !== null && !(account_named && (pass.relay === null || pass.relay === "ok")) ? { why: "sign_in", from } : null;
 }
 
 /** The way to this PC from any network, told only to a paired device, which alone can go it. */
