@@ -19,6 +19,7 @@ import { ChatBox, type Shown } from "./chat.tsx";
 import { type Acts, RowView } from "./entries.tsx";
 import { Reaches } from "./reaches.tsx";
 import { ChatReader } from "./reader.ts";
+import { rowsOf } from "./rows.ts";
 
 const useOpened = later(() => import("./opened.tsx"));
 /** So long after they sent a command nobody expects any more to be led anywhere for it. */
@@ -83,9 +84,9 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
   };
   return (
     <Reaches pc={pc} pane={pane}>
-      <Aloud reader={reader} address={address} pane={pane} question={question} here={front} live={connected} />
+      <Aloud reader={reader} address={address} pane={pane} question={question} sent={sent} here={front} live={connected} />
       {/* one can still answer and write, and sees what did not go */}
-      <Held of={conversation} instead={(again, error) => <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-safe-4 pb-2"><Broken again={again} error={error} />{sent.filter((one) => isOpen(one) || isTrouble(one)).map((sent) => <RowView key={sent.request} row={{ kind: "sent", id: sent.request, sent }} reader={reader} act={act} />)}</div>}><ChatBox ref={chat} reader={reader} pc={pc} pane={pane} sent={sent} carded={question?.id} act={act} drafts={pc.watch || !pane.agent ? null : drafts} draftKey={draftKey} front={front} offer={offer} /></Held>
+      <Held of={conversation} instead={(again, error) => <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-safe-4 pb-2"><Broken again={again} error={error} />{rowsOf([], sent.filter((one) => isOpen(one) || isTrouble(one)), { resting: false, thinking: false }).map((row) => <RowView key={row.id} row={row} reader={reader} act={act} />)}</div>}><ChatBox ref={chat} reader={reader} pc={pc} pane={pane} sent={sent} carded={question?.id} act={act} drafts={pc.watch || !pane.agent ? null : drafts} draftKey={draftKey} front={front} offer={offer} /></Held>
       {question && <Card key={question.id} question={question} behind={behind} sent={answered} drafts={drafts} place={cardOf(draftKey)} answer={answer} watch={pc.watch} terminal={terminal} />}
       {pane.page && pane.agent && opened && <opened.Opened key={pane.page.at} pc={pc} pane={pane.id} page={pane.page} />}
       {pc.watch && <p className="flex-none px-safe-4 pt-1 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] text-center text-sm text-dim">{t.onlyWatches}</p>}
