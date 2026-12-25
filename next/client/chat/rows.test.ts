@@ -201,9 +201,10 @@ it("keeps a message in sight until the record has it, and never brings one back 
   expect(left([sent("1", "Fix it", "one")], [one, said("two", "Fix it")])).toEqual([]);
   // the record had it, and it was taken back there or is no longer in sight
   expect(left([sent("1", "Fix it", "one", { entry: "a two" })], [one])).toEqual([]);
-  // where it was written stands further up: what is there tells more, unless all of it is older
+  // where it was written stands further up: what is there tells more, unless all of it is older. Right after it went that may still be on its way
   const above = sent("1", "Fix it", "zero"), more = { before: "9" };
-  expect([left([above], [one], more), isAbove(above, viewOf([one], more)), isAbove(above, viewOf([one])), isAbove({ ...above, made: 3_600_000 }, viewOf([one], more))]).toEqual([[], true, false, false]);
+  expect([left([above], [one], more), isAbove(above, viewOf([one], more), 101)]).toEqual([["1"], false]);
+  expect([left([above], [one], more, 30_000), isAbove(above, viewOf([one], more)), isAbove(above, viewOf([one])), isAbove({ ...above, made: 3_600_000 }, viewOf([one], more))]).toEqual([[], true, false, false]);
   expect(left([{ ...above, state: "unclear" }], [one, said("two", "Fix it")], more)).toEqual(["1"]);
   // the first of all goes by its time
   expect(left([sent("1", "Fix it", null, { made: 80 }), sent("2", "Fix it", null), sent("3", "Fix it", "terminal")], [one])).toEqual(["2", "3"]);

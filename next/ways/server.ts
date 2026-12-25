@@ -512,9 +512,9 @@ export class ScriptedPc {
       this.onAnswer(open, answer);
     } else if (what === "message") {
       if (open) return { request, result: "refused", why: "question" };
-      const message = Message.parse(body), last = this.unread.has(pane) ? undefined : this.chats.get(pane)?.at(-1);
+      const message = Message.parse(body), into = message.conversation === null && !this.unread.has(pane) ? this.chats.get(pane) : undefined;
       if (message.conversation && message.conversation !== this.#conversationOf(pane)) return { request, result: "refused", why: "conversation" };
-      const place = message.conversation === null && last ? { conversation: this.#conversationOf(pane), after: last.id } : undefined;
+      const place = into && { conversation: this.#conversationOf(pane), after: into.at(-1)?.id ?? null };
       if (this.viewing.has(pane)) return { request, result: "refused", why: "no_input" };
       const held = this.lines.get(pane);
       if (held !== undefined && held !== message.over && (message.stop !== this.#put.stop || held !== this.#put.line)) return { request, result: "refused", why: "draft", draft: held };

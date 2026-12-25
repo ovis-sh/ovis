@@ -300,7 +300,7 @@ export class Talk {
       };
       if (held === undefined) await Bun.sleep(PASTE_MS);
       const ready = (now: Look | null): boolean => now !== null && !now.question && !now.early && stands(now);
-      if (!(await this.#see(pane, ready, 1)).seen) return { result: "unclear" };
+      if (!(await this.#see(pane, ready, 1)).seen) return { result: "unclear", place };
       // with words in the line nobody goes to another conversation, so one that came up while they went in shows by now. A dialog may too
       if (conversation && !(await this.#isIn(pane, conversation, words) && ready(await this.questions.look(pane)))) return { result: "unclear" };
       await this.#press(pane, state.status === "working" && agent?.queueKey || "enter", access);
@@ -319,7 +319,7 @@ export class Talk {
         // a command may leave nothing, or open something in place of the line; what the agent asks there is not its doing, unless it was called blocked before
         return command && (left === null ? status !== "blocked" || mark === state.mark : empty >= STAYS_EMPTY);
       });
-      if (!seen) return { result: "unclear" };
+      if (!seen) return { result: "unclear", place };
       if (!command) return { result: "delivered", place };
       // a view has come where the line stays away; not where a turn begins, or the chat has a card for what is asked there
       let gone = 0;
@@ -331,7 +331,7 @@ export class Talk {
       }, 1, VIEW_MS).catch(() => null);
       return { result: "delivered", place, ...gone === STAYS_GONE ? { opened: true } : {} };
     } catch {
-      return typed ? { result: "unclear" } : { result: "refused", why: "failed" };
+      return typed ? { result: "unclear", place } : { result: "refused", why: "failed" };
     }
   }
 
@@ -473,10 +473,10 @@ export class Talk {
     return chat !== null && chat.sure && chat.conversation === conversation;
   }
 
-  /** The conversation that the pane is in and the newest entry there; undefined where its terminal does not show that for certain, or nothing is in it. */
+  /** The conversation that the pane is in and the newest entry there; undefined where its terminal does not show that for certain. */
   async #placeIn(pane: string): Promise<Place> {
-    const { chat } = await this.chats.find(pane), last = chat?.sure ? (await chat.records.read(chat.record))?.entries.at(-1) : undefined;
-    return last && { conversation: chat!.conversation, after: last.id };
+    const { chat } = await this.chats.find(pane);
+    return chat?.sure ? { conversation: chat.conversation, after: (await chat.records.read(chat.record))?.entries.at(-1)?.id ?? null } : undefined;
   }
 
   /**
