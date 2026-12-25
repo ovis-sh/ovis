@@ -3133,15 +3133,13 @@ export const WAYS: Ways = {
     await see(page.getByRole("link", { name: "Download" }));
   } },
 
-  "files: a PDF that asks for more than there is holds up nobody, and goes with its box": { async walk({ page, pc, open }) {
-    const file = (name: string): string => `/next/pane/pay/file/${encodeURIComponent(`/home/me/shop/${name}.pdf`)}`, document = page.getByRole("document", { name: /\.pdf$/ }), stream = (more: string, shows: string): string => `<<${more}/Length ${shows.length}>>stream\n${shows}\nendstream`;
-    // thousands of triangles over one another, each as large as the page
-    const triangles = "00000000ff00ff00000ff0000080ffff00ff".repeat(4_000), shaded = "/ShadingType 4/ColorSpace/DeviceRGB/BitsPerCoordinate 8/BitsPerComponent 8/BitsPerFlag 8/Decode[0 300 0 400 0 1 0 1 0 1]/Filter/ASCIIHexDecode";
-    const sheet = "<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 400]", written = (count: number, kids: string, page: string, ...more: string[]): string => pdfOf(["<</Type/Catalog/Pages 2 0 R>>", `<</Type/Pages/Count ${count}/Kids[3 0 R ${kids}]>>`, `${sheet}${page}>>`, ...more]);
-    pc.files.set("/home/me/shop/slow.pdf", written(1, "", "/Resources<</Shading<</S 5 0 R>>>>/Contents 4 0 R", stream("", "/S sh"), stream(shaded, `${triangles}>`)));
+  "files: a PDF that asks for more than there is says so": { async walk({ page, pc, open }) {
+    const document = page.getByRole("document", { name: /\.pdf$/ }), { file, put, sheet, stream } = pdfsOf(pc);
     // the first page and the last one are there, and none of those that it says are between them
-    pc.files.set("/home/me/shop/endless.pdf", written(1_000_000_000, "4 0 R 5 0 R", "", "<</Type/Pages/Parent 2 0 R/Count 999999998/Kids[]>>", `${sheet}>>`));
-    pc.files.set("/home/me/shop/none.pdf", written(-5, "", ""));
+    put("endless", 1_000_000_000, "4 0 R 5 0 R", "", "<</Type/Pages/Parent 2 0 R/Count 999999998/Kids[]>>", `${sheet}>>`);
+    put("none", -5, "", "");
+    // a picture that no phone could hold
+    put("huge", 1, "", "/Resources<</XObject<</I 5 0 R>>>>/Contents 4 0 R", stream("", "300 0 0 400 0 0 cm /I Do"), stream("/Type/XObject/Subtype/Image/Width 30000/Height 40000/ColorSpace/DeviceGray/BitsPerComponent 1/Filter/ASCIIHexDecode", "00>"));
     // after an update of the PC the page that is open lacks a part: that is no fault of the file, and is asked for again
     pc.lacks = /\/pdf-(?:reads|draws)-/;
     await open(file("endless"));
@@ -3153,17 +3151,33 @@ export const WAYS: Ways = {
     await see(page.getByRole("link", { name: "Download" }));
     equal(await document.getByRole("group").count(), 2_000);
     ok(await document.locator("canvas").count() < 10);
+    await open(file("huge"));
+    await see(page.getByText("A picture on this page is too large to be shown."));
     await open(file("none"));
     await see(page.getByText("Ovis cannot show this file."));
+  } },
+
+  "files: a PDF that is heavy holds up nobody, and all that works on it goes with its box": { async walk({ page, pc, open }) {
+    const document = page.getByRole("document", { name: /\.pdf$/ }), { file, put, stream } = pdfsOf(pc);
+    // a page full of small words, and one with thousands of triangles over one another, each as large as the page
+    const lines = Array.from({ length: 200 }, (_, line) => `1 0 0 1 5 ${395 - 1.9 * line} Tm [${Array.from({ length: 30 }, (_, n) => `(w${line}n${n}) -900`).join(" ")}] TJ`);
+    put("full", 1, "", "/Resources<</Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>>>/Contents 4 0 R", stream("", `BT /F 1.5 Tf ${lines.join(" ")} ET`));
+    const triangles = "00000000ff00ff00000ff0000080ffff00ff".repeat(4_000), shaded = "/ShadingType 4/ColorSpace/DeviceRGB/BitsPerCoordinate 8/BitsPerComponent 8/BitsPerFlag 8/Decode[0 300 0 400 0 1 0 1 0 1]/Filter/ASCIIHexDecode";
+    put("slow", 1, "", "/Resources<</Shading<</S 5 0 R>>>>/Contents 4 0 R", stream("", "/S sh"), stream(shaded, `${triangles}>`));
+    await open("/next/pane/pay/chat");
+    await see(page.getByRole("combobox"));
     await page.evaluate("window.longest = 0; { let last = performance.now(); setInterval(() => { const now = performance.now(); window.longest = Math.max(window.longest, now - last); last = now; }, 10); }");
-    await page.evaluate(`{ const link = Object.assign(document.createElement("a"), { href: ${JSON.stringify(file("slow"))} }); document.body.append(link); link.click(); }`);
-    await see(document.getByRole("group"));
+    const goTo = (name: string): Promise<unknown> => page.evaluate(`{ const link = Object.assign(document.createElement("a"), { href: ${JSON.stringify(file(name))} }); document.body.append(link); link.click(); }`), answers = async (): Promise<void> => { const longest = await page.evaluate<number>("window.longest"); ok(longest < 3_000, `The page stood still for ${Math.round(longest)} ms`); };
+    await goTo("full");
+    await until(async () => await page.locator(".pdf-words span", { hasText: "w199n29" }).count() === 1);
+    await answers();
+    await goTo("slow");
+    await see(page.getByRole("document", { name: "slow.pdf" }).getByRole("group"));
     await Bun.sleep(1_500);
-    const longest = await page.evaluate<number>("window.longest");
-    ok(longest < 3_000, `The page stood still for ${Math.round(longest)} ms`);
-    // it is still being drawn, and all that works on it ends with the box
+    await answers();
+    // it is still being drawn
     equal(page.workers().length, 2);
-    await page.evaluate("history.back()");
+    await page.evaluate("history.go(-2)");
     await gone(document);
     await until(() => page.workers().length === 0);
   } },
@@ -5913,6 +5927,15 @@ function played(): void {
 const heard = async (...pages: Page[]): Promise<number[]> => (await Promise.all(pages.map((each) => each.evaluate<number[]>("heard")))).flat();
 /** A PDF of these objects, the first one its catalog. */
 const pdfOf = (objects: readonly string[]): string => `%PDF-1.4\n${objects.map((object, n) => `${n + 1} 0 obj\n${object}\nendobj\n`).join("")}trailer<</Root 1 0 R>>\n%%EOF`;
+/** Puts PDFs on the PC, that say they have `count` pages: the first one with what `page` adds to it, the others as `kids` says. */
+function pdfsOf(pc: ScriptedPc) {
+  const path = (name: string): string => `/home/me/shop/${name}.pdf`, sheet = "<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 400]";
+  return {
+    sheet, file: (name: string): string => `/next/pane/pay/file/${encodeURIComponent(path(name))}`,
+    stream: (more: string, shows: string): string => `<<${more}/Length ${shows.length}>>stream\n${shows}\nendstream`,
+    put: (name: string, count: number, kids: string, page: string, ...more: string[]): void => { pc.files.set(path(name), pdfOf(["<</Type/Catalog/Pages 2 0 R>>", `<</Type/Pages/Count ${count}/Kids[3 0 R ${kids}]>>`, `${sheet}${page}>>`, ...more])); },
+  };
+}
 const note = (page: Page): Locator => page.getByRole("region", { name: "News from other panes" });
 /** The agent of `pane` asks something, with the id of the pane and a `?`. */
 function asks(pc: ScriptedPc, pane: string, more: Partial<Question> = {}): void {

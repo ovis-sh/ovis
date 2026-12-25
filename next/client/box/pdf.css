@@ -1,6 +1,6 @@
 /* The words of a page, laid over its picture for whoever selects them, copies them or has them read: from pdf.js's own pdf_viewer.css. */
 .pdf-words {
-  position: absolute; inset: 0; overflow: clip; line-height: 1; text-align: initial; letter-spacing: normal; word-spacing: normal; -webkit-text-size-adjust: none; text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; --scale-round-x: 1px; --scale-round-y: 1px;
+  position: absolute; inset: 0; overflow: clip; contain: strict; line-height: 1; text-align: initial; letter-spacing: normal; word-spacing: normal; -webkit-text-size-adjust: none; text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; --scale-round-x: 1px; --scale-round-y: 1px;
   --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size));
 }
 .pdf-words[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
