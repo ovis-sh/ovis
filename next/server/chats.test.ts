@@ -48,11 +48,11 @@ it("stays with a pane's own conversation while words that begin like what was sa
     write("own", ...own);
     write("other", ...other);
     const wide = (text: string): string => text.match(/.{1,38}/g)?.join("\n  ") ?? "", said = (text: string, at: number): string => `${at % 2 ? "●" : "❯"} ${wide(text)}\n`;
-    let line = "", shows = own;
+    let line = "", shows = own, status: "idle" | "working" = "idle";
     const none = (): never => { throw new Error("Only looks"); };
     const chats = new Chats({
       kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, screen: none,
-      state: async () => ({ agent: "claude", status: "idle", background: false, mark: "1", since: 1 }),
+      state: async () => ({ agent: "claude", status, background: false, mark: status, since: 1 }),
       history: async () => [...shows.map(said), "─".repeat(40), `❯ ${wide(line)}`, "─".repeat(40), "  ⏵⏵ auto mode on"].join("\n"),
       running: async () => ({ folder: "/shop", processes: [], session: null }),
     });
@@ -78,6 +78,14 @@ it("stays with a pane's own conversation while words that begin like what was sa
     expect(await look()).toEqual(["own", false]);
     setSystemTime(Date.now() + 5_000);
     expect(await look()).toEqual(["begun", true]);
+    // nor is one in doubt held as the one of this turn, where a long answer leaves nothing else on the screen
+    [shows, status] = [[...own, sent], "working"];
+    expect(await look()).toEqual(["own", true]);
+    chats.sent.set("p", { text: "Go on", at: Date.now() });
+    shows = [...own, sent, "Fine.", "Go on", "It is open."];
+    expect(await look()).toEqual(["own", false]);
+    shows = Array.from({ length: 60 }, (_, at) => `Nobody has written this down yet, ${at}`);
+    expect((await look())[1]).not.toBe(true);
   } finally { setSystemTime(); rmSync(home, { recursive: true, force: true }); delete process.env["CLAUDE_CONFIG_DIR"]; }
 });
 
