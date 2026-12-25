@@ -1,10 +1,8 @@
 import { useEffect, useState } from "react";
-import type { Changes, Failure, Pane } from "../../protocol/v1.ts";
+import type { Changes, Pane } from "../../protocol/v1.ts";
 import type { PcView } from "../pc.ts";
 import { fetch } from "../way.ts";
-
-export const refusalOf = async (answer: Response): Promise<Partial<Failure["error"]>> => ((await answer.json().catch(() => null)) as Failure | null)?.error ?? {};
-export const whyOf = async (answer: Response): Promise<string> => (await refusalOf(answer)).code ?? "failed";
+import { whyOf } from "./refusal.ts";
 
 export async function changesOf(pc: string, pane: string, branch: boolean, signal: AbortSignal): Promise<Changes | { why: string }> {
   const answer = await fetch(`${pc}/v1/panes/${encodeURIComponent(pane)}/changes${branch ? "?of=branch" : ""}`, { signal });
