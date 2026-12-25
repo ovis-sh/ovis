@@ -1,10 +1,11 @@
-import { expect, it, setSystemTime } from "bun:test";
+import { expect, it, setSystemTime, spyOn } from "bun:test";
 import { join } from "node:path";
 import { Event, type Pane } from "../protocol/v1.ts";
 import { arrange, stateOf } from "./core.ts";
 import { appLayout as layoutOf, ownLayout } from "./core-layout.ts";
 import { createNext } from "./index.ts";
 import { List } from "./list.ts";
+import { Pulls } from "./pulls.ts";
 import type { Rests } from "./rests.ts";
 import { type Found, Homes, type Reading, type Runtime, type State } from "./runtime.ts";
 
@@ -38,6 +39,17 @@ it("keeps the list while the runtime does not answer, and says so", async () => 
   await list.refresh();
   expect(events[4]).toMatchObject({ put: [{ kind: "pc", problem: null }, { kind: "workspace", panes: [] }], gone: ["pane:p"] });
   end();
+});
+
+it("asks for no pull requests where somebody turned them off", async () => {
+  using asked = spyOn(Pulls.prototype, "place").mockImplementation((workspaces) => [...workspaces]);
+  let wanted = false;
+  const list = new List(fake({ reading }), "desk", 1_000, undefined, undefined, undefined, null, undefined, undefined, () => wanted);
+  await list.refresh();
+  expect(asked).not.toHaveBeenCalled();
+  wanted = true;
+  await list.refresh();
+  expect(asked).toHaveBeenCalledTimes(1);
 });
 
 it("tells all that is there once a runtime answers that did not when Ovis was started, and never waits for it with what the host says", async () => {

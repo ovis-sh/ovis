@@ -50,6 +50,11 @@ const cases: readonly (readonly [string | undefined, number, number?, boolean?, 
   ["+", 107, 0, false, false, false, "+", "NumpadAdd"],
   ["\r", 13, 0, false, false, false, "Enter", "NumpadEnter"],
   ["\x1bOD", 0, 0, true, false, false, "UIKeyInputLeftArrow"],
+  ["\x1f", 189, 5, false, false, false, "_", "Minus"],
+  // not of that evaluator, which has none for it
+  ["\x1f", 191, 4, false, false, false, "/", "Slash"],
+  ["\x1f", 55, 5, false, false, false, "/", "Digit7"],
+  [undefined, 55, 7, false, true, false, "/", "Digit7"],
 ];
 
 for (const [expected, keyCode, modifiers = 0, applicationCursor = false, mac = false, optionIsMeta = false, key = "", code = ""] of cases) {

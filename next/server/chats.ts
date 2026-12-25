@@ -4,7 +4,7 @@ import { agentOf } from "../agents/index.ts";
 import { typedByCore } from "../agents/jsonl.ts";
 import type { GoesOn } from "../agents/work.ts";
 import { type Chat, type Detail, type Entry, type Finds, isWord, limitIn, type Runs, type Task, type Work } from "../protocol/v1.ts";
-import { belongs, holds } from "./belongs.ts";
+import { belongs, holds, without } from "./belongs.ts";
 import { besideFiles } from "./names.ts";
 import type { Running, Runtime } from "./runtime.ts";
 import { search } from "./search.ts";
@@ -24,6 +24,8 @@ const LINES = 300;
 const END = 40;
 /** For so many panes, those whose chat was read last, the list tells when it has something new. */
 const WATCHED = 8;
+/** So long after it was sent a message may not be in the record yet. */
+const SENT_MS = 5_000;
 /** So long somebody may want to see how something ended. */
 const RECENT_MS = 24 * 3_600_000;
 /** Between two looks this close together hardly anybody ends a turn, goes to another conversation and has it at work. */
@@ -48,6 +50,9 @@ export class Chats {
   readonly writes = new Map<string, string>();
   /** By pane, when its agent is told to go on, and after which entry. */
   later: ReadonlyMap<string, { conversation: string; entry: string; at: number }> = new Map();
+
+  /** By pane, what was sent from here last. It is on the screen before it is in the record. */
+  readonly sent = new Map<string, { text: string; at: number }>();
 
   constructor(private readonly runtime: Runtime) {}
 
@@ -76,18 +81,25 @@ export class Chats {
     const lines = await Promise.all(paths.map(async (path) => [...await this.#linesOf(records, path), ...this.writes.get(path)?.split("\n") ?? []]));
     // where nobody has said anything since it started, what stands further up is of another conversation
     const since = agent.unsaid?.(terminal) ?? null;
-    const { at: shown, ahead, thin } = belongs(since ?? terminal, lines, paths.indexOf(known!), just, said, Boolean(running.session && paths[0]?.includes(running.session)));
+    const fits = (typed: string): ReturnType<typeof belongs> => belongs(without(since ?? terminal, agent.written?.(terminal) ?? "", typed), lines, paths.indexOf(known!), just, typed, Boolean(running.session && paths[0]?.includes(running.session)));
+    const found = fits(said), sent = this.sent.get(pane);
+    // what was sent just now may begin as something in another one. Until the record has it nobody can tell, and nothing is typed into the one it was
+    const awaits = known !== undefined && found.at >= 0 && paths[found.at] !== known && sent !== undefined && at - sent.at < SENT_MS && paths[fits(sent.text).at] === known;
+    const { at: shown, ahead, thin } = awaits ? { at: paths.indexOf(known), ahead: true, thin: true } : found;
     // a long answer fills the terminal before it is in the record, and a dialog may cover all of it: within one turn it stays the same.
     // One that another pane is in is not believed at once: that agent has written the same, unless it wants ours, as we did its own before: then each was taken for the other
-    const stays = busy && agent?.staysAtWork === true, sameStatus = stays && status !== "unknown" && last?.mark === mark, moves = known !== undefined && shown >= 0 && paths[shown] !== known;
+    const stays = busy && agent?.staysAtWork === true, sameStatus = stays && !awaits && status !== "unknown" && last?.mark === mark, moves = known !== undefined && shown >= 0 && paths[shown] !== known;
     const isTaken = moves && (sameStatus || just) && [...this.#known].some(([other, { record, wants }]) => other !== pane && record === paths[shown] && !(wants === known && last?.wants === record));
     const agrees = isTaken ? undefined : paths[shown], held = agrees ?? (sameStatus || isTaken ? known : undefined);
     // such an answer can take minutes, and after a start of ours no look came before it, or the terminal shows next to nothing:
     // then the program itself may tell, and what it says stands first
-    const own = since === null && (held === undefined || isTaken || (moves && sameStatus) || (agrees && thin && shown > 0)) ? await told() : undefined, agreed = agrees !== undefined && !ahead && (own ?? agrees) === agrees;
+    const note = since === null && (held === undefined || isTaken || awaits || (moves && sameStatus) || (agrees && thin && shown > 0)) ? await told() : undefined;
+    // one that names the conversation in doubt may be from before
+    const own = awaits && note === known ? undefined : note, agreed = agrees !== undefined && !ahead && (own ?? agrees) === agrees;
     const record = own ?? held ?? (stays && last?.busy && just ? known : undefined), sure = agreed || sameStatus || own !== undefined;
-    // one that looked later may be done before this one: what it saw stays, as does what was known at rest before one that is not believed yet
-    if (!beside && (own || !isTaken || sameStatus) && (this.#known.get(pane)?.at ?? 0) <= at) this.#known.set(pane, { record, sure, wants: isTaken ? paths[shown] : undefined, pid, mark: agrees || own || !last ? mark : last.mark, busy, at });
+    // one that looked later may be done before this one: what it saw stays, as does what was known at rest before one that is not believed yet.
+    // One in doubt has no mark, or it would be held as the one of this turn
+    if (!beside && (own || !isTaken || sameStatus) && (this.#known.get(pane)?.at ?? 0) <= at) this.#known.set(pane, { record, sure, wants: isTaken ? paths[shown] : undefined, pid, mark: awaits && !own ? "" : agrees || own || !last ? mark : last.mark, busy, at });
     else if (isTaken && last) last.sure = false;
     return { terminal, folder: running.folder, processes: running.processes, agent, program, ...!record && since !== null && { unsaid: true as const }, chat: record ? { conversation: nameOf(record), records, record, agrees: agreed, sure } : null };
   }
