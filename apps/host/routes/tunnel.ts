@@ -13,7 +13,7 @@ import type { ServerContext } from "./dispatch.ts";
 const PASS = "x-ovis-tunnel", KEY = "x-ovis-tunnel-key";
 /** The session of every request that comes this way. */
 export const TUNNEL = "tunnel";
-/** A phone that is there greets every 30 s (next/connection/phone). After so long without a word it comes in anew. */
+/** A phone that is there greets every 10 s (next/connection/phone). After so long without a word it comes in anew. */
 const LEFT_MS = 60_000;
 
 export interface OpenTunnel {
