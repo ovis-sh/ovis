@@ -56,6 +56,17 @@ it("knows it again after a new start, also long after the time, and says it once
   expect([next.said, third.said]).toEqual([["c: Go on"], []]);
 });
 
+it("leaves it to the next Ovis where this one ends just then", async () => {
+  const { keep, later, said } = pane();
+  await keep();
+  const look = later.look(DUE);
+  later.stop();
+  await look;
+  const next = pane();
+  await next.later.look(DUE);
+  expect([said, next.said]).toEqual([[], ["c: Go on"]]);
+});
+
 it("is taken back with one press, which also keeps the program from going on by itself", async () => {
   const { keep, off, later, said, put, chats, at } = pane();
   expect([await keep(), await off(), await off(), put]).toEqual(["delivered", "delivered", "delivered", [true, false]]);

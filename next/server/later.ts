@@ -25,6 +25,7 @@ export class Later {
   /** How many looks it was due at. */
   #looks = new WeakMap<Kept, number>();
   #timer: Timer | undefined;
+  #stopped = false;
 
   /** `may`: whether that owner may type now. One that came in with this PC's token or a login has no name here (null), and cannot be told from this PC itself. */
   constructor(private readonly chats: Pick<Chats, "limit" | "later">, private readonly talk: Pick<Talk, "goOn" | "staysPut">, private readonly receipts: Receipts, private readonly turns: Turns, private readonly file: string | null = null, private readonly may: (owner: string | null) => boolean = () => true) {
@@ -74,7 +75,7 @@ export class Later {
   #tell(): void {
     this.chats.later = this.#kept;
     clearInterval(this.#timer);
-    if (this.#kept.size > 0) this.#timer = setInterval(() => void this.look(), LOOK_MS);
+    if (this.#kept.size > 0 && !this.#stopped) this.#timer = setInterval(() => void this.look(), LOOK_MS);
   }
 
   /** Tells those whose time has come. */
@@ -87,7 +88,8 @@ export class Later {
     if (this.#kept.get(pane) !== kept) return;
     const { conversation, entry, text, at, owner } = kept, limit = await this.chats.limit(pane, entry).catch(() => undefined), looks = (this.#looks.get(kept) ?? 0) + 1;
     this.#looks.set(kept, looks);
-    if (limit === undefined && looks <= LOOKS) return;
+    // the next Ovis says it
+    if (this.#stopped || (limit === undefined && looks <= LOOKS)) return;
     this.#put(pane, null);
     // one that it met since then may last longer. A question, or words in its line, keep this from being typed as they do with every message
     if (limit?.conversation !== conversation || limit.itself || (limit.opens ?? Infinity) >= at || !this.may(owner)) return;
@@ -96,5 +98,5 @@ export class Later {
     if (done.result === "refused" && done.why === "failed" && looks <= LOOKS) this.#put(pane, kept);
   }
 
-  stop(): void { clearInterval(this.#timer); }
+  stop(): void { this.#stopped = true; clearInterval(this.#timer); }
 }
