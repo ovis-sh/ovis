@@ -10033,14 +10033,15 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
   "where the browser refuses the service worker, the page asks only once": { async walk({ page, pc, open }) {
     await page.addInitScript(() => {
-      Object.assign(globalThis, { registered: 0 });
-      Object.defineProperty(navigator.serviceWorker, "register", { value: () => { (globalThis as { registered: number }).registered += 1; return Promise.reject(new DOMException("ServiceWorker refused", "SecurityError")); } });
+      const registered: number[] = [];
+      Object.assign(globalThis, { registered });
+      Object.defineProperty(navigator.serviceWorker, "register", { value: () => { registered.push(Date.now()); return Promise.reject(new DOMException("ServiceWorker refused", "SecurityError")); } });
     });
     await page.clock.install();
     await open("/next/pane/pay");
     await see(page.getByText("결제 중복 막기"));
     for (let i = 0; i < 7; i++) { await page.clock.fastForward(5_000); await Bun.sleep(50); }
-    equal(await page.evaluate<number>("registered"), 1);
+    equal(await page.evaluate<number>("registered.length"), 1);
     equal(pc.parts.filter((part) => part === "page").length, 1);
   } },
 
