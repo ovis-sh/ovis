@@ -18,6 +18,7 @@ import { oldName } from "../remember.ts";
 import type { FaceProps } from "../screens/pane.tsx";
 import { touch } from "../settings.ts";
 import { fitting, uploadTo } from "../upload.ts";
+import { whole } from "../whole.ts";
 import { type Use, used } from "../used.ts";
 import { fetch } from "../way.ts";
 import { t } from "./words.ts";
@@ -290,7 +291,8 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
     const { fit, large } = fitting(files), tell = (trouble = "", same = ""): void => box.note([trouble, large && t.tooLarge(large), same && t.unchanged(same)].filter(Boolean).join(" · ") || null);
     if (fit.length === 0) return tell();
     box.note(t.uploading, true);
-    const all = fit.map((file): Attached => ({ name: file.name, file })), id = uuid();
+    const all = (await Promise.all(fit.map(whole)).catch(() => null))?.map((file): Attached => ({ name: file.name, file })), id = uuid();
+    if (!all) return tell(t.notUploaded);
     let done: boolean | null = null, most = 0;
     // a cut costs only what was on its way then
     for (let last = Date.now(); done === null && Date.now() - last < UPLOADS_MS;) {

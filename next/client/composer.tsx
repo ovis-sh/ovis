@@ -6,6 +6,7 @@ import { askedIn, useMeant } from "./card.tsx";
 import { cardOf } from "./chat/card.tsx";
 import { goWith, MOST, useComments, usePassage, went, withComments } from "./chat/comments.ts";
 import { isPicture } from "./chat/rows.ts";
+import { attach as come, drop, useComing } from "./coming.ts";
 import { type Drafts, useLeft } from "./drafts.ts";
 import { cameAlone } from "./go.ts";
 import { Kind } from "./kind.tsx";
@@ -85,7 +86,9 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
   const empty = !draft.text.trim() && draft.files.length === 0;
   const comments = useComments(draftKey), passage = usePassage(), shots = useShots(draft.files.some((file) => isPicture(file) || isHeic(file))), going = useGoing(pane.agent !== null);
   // none goes before somebody could see that it waits
-  const waiting = (text: string) => asked || !passage ? [] : goWith(draftKey, text), carried = waiting(draft.text), nothing = empty && carried.length === 0;
+  const waiting = (text: string) => asked || !passage ? [] : goWith(draftKey, text), carried = waiting(draft.text);
+  // what is read still goes too: a press waits for it, until somebody writes on
+  const coming = useComing(draftKey), reads = coming.some(({ failed }) => !failed), unread = coming.filter(({ failed }) => failed), [waits, setWaits] = useState(false), nothing = empty && !reads && carried.length === 0;
   const at = `${address}/v1/panes/${encodeURIComponent(pane.id)}`;
   const many = useSyncExternalStore(drafts.subscribe, () => leftIn(draftKey)), old = useLeft(many > 0);
 
@@ -130,12 +133,13 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
     box.current!.style.height = `${box.current!.scrollHeight}px`;
   }, [draft.text, given]);
 
-  const write = (text: string, files = drafts.of(draftKey).files): void => { setMarked(0); setClosed(""); setRefused(null); if (model.trouble) model.look(null); drafts.write(draftKey, { text, files, to: empty ? asked?.question.id : draft.to }); };
+  const write = (text: string, files = drafts.of(draftKey).files): void => { setMarked(0); setClosed(""); setRefused(null); setWaits(false); if (model.trouble) model.look(null); drafts.write(draftKey, { text, files, to: empty ? asked?.question.id : draft.to }); };
   // a question takes no files, and they must not go out with the message after it
-  const attach = (files: Iterable<File>): void => {
+  const attach = (files: Iterable<File>, made = false): void => {
     if (asked) return setRefused(t.why.question);
     const { fit, large } = fitting([...files]);
-    write(box.current!.value, [...drafts.of(draftKey).files, ...fit]);
+    write(box.current!.value, [...drafts.of(draftKey).files, ...made ? fit : []]);
+    if (!made) come(drafts, draftKey, fit);
     if (large) setRefused(t.tooLarge(large));
   };
   const put = (text: string, caret = text.length): void => { box.current!.value = text; write(text); box.current!.focus(); box.current!.setSelectionRange(caret, caret); setCaret(caret); };
@@ -193,6 +197,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
     const field = box.current!;
     if (composing.current) return composed(submit);
     if (asked) return reply(asked);
+    if (reads) return setWaits(true);
     const { files, to } = drafts.of(draftKey);
     if (!field.value.trim() && files.length === 0 && carried.length === 0) return;
     // an answer whose question is gone: said once, and then it is a message for whoever sends it again
@@ -211,6 +216,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
     field.value = "";
     write("", []);
   };
+  useEffect(() => { if (waits && !reads) { setWaits(false); submit(); } }, [waits, reads]);
   // what goes on in the background is no turn, and nothing here ends it
   const working = pane.status === "working" && !pane.background, { suggestion } = pane;
   /** Asks beside the conversation what begins with `/btw`; Oh My Pi does so itself in its terminal. */
@@ -300,7 +306,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
     const file = new File([text], `pasted-text${others.length > 0 ? `-${Math.max(...others) + 1}` : ""}.txt`, { type: "text/plain" });
     // what is marked goes only for something that comes in its place
     if (to > from && !fitting([file]).large) put(value.slice(0, from) + value.slice(to), from);
-    attach([file]);
+    attach([file], true);
     return true;
   };
   // the keyboard of a phone puts in what it kept as if it was typed
@@ -339,7 +345,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
 
   useOffers();
   const numbers = numberedPictures(draft.files.map(({ name }) => name)), replies = unsaid || !settings.showsReplies ? [] : settings.quickReplies ?? t.quickReplies, left = MOST - withComments(carried, draft.text).length;
-  const suggested = settings.suggests && suggestion, offers = empty && !asked && (suggested || replies.length > 0), trouble = refused ?? (stopping ? null : stopped) ?? (model.open ? null : model.trouble);
+  const suggested = settings.suggests && suggestion, offers = empty && !reads && !asked && (suggested || replies.length > 0), trouble = refused ?? (stopping ? null : stopped) ?? (model.open ? null : model.trouble);
   const chips = "flex h-8.5 max-w-[80vw] flex-none items-center gap-1.5 truncate rounded-full border border-line bg-raised px-3 text-sm text-text hover:bg-hover touch:h-9";
   return (
     <div className={`composer relative mx-auto w-full max-w-[calc(var(--chat-width)+1.5rem)] flex-none px-safe-3 pb-safe ${asked || offers || comments.length > 0 || trouble || model.trouble ? "" : OVER}`} onDragOver={onDrag} onDragLeave={onDrag} onDrop={onDrop}
@@ -361,9 +367,12 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
       {trouble && <p className="px-3 pb-2 text-xs text-notice" role="alert">{trouble}</p>}
       {aside && <aside.Sides chat={draftKey} drafts={drafts} />}
       <form className={`mb-4 rounded-2xl border ${dragged ? "border-accent [box-shadow:0_0_0_1px_var(--accent)]" : "border-line-strong"} bg-box shadow-card focus-within:border-accent focus-within:[box-shadow:var(--shadow-card),0_0_0_3px_var(--accent-soft)] ${asked ? "" : GLASS}`} onSubmit={(event) => { event.preventDefault(); submit(); }} onClick={(event) => { if (event.target === event.currentTarget) box.current!.focus(); }}>
-        {draft.files.length > 0 && <ul className="flex flex-wrap gap-1.5 px-3 pt-3">{draft.files.map((file, i) => <li key={i} className="flex max-w-full items-center gap-1.5 rounded-md bg-hover pl-2 text-xs">{shots && isPicture(file) ? <shots.Thumb file={file} /> : <FileIcon size={14} className="flex-none text-dim" />}{numbers[i] && <b className="flex-none font-medium text-strong">{t.image(numbers[i])}</b>}<span className="truncate">{file.name}</span>
+        {draft.files.length + coming.length > 0 && <ul className="flex flex-wrap gap-1.5 px-3 pt-3">{draft.files.map((file, i) => <li key={i} className="flex max-w-full items-center gap-1.5 rounded-md bg-hover pl-2 text-xs">{shots && isPicture(file) ? <shots.Thumb file={file} /> : <FileIcon size={14} className="flex-none text-dim" />}{numbers[i] && <b className="flex-none font-medium text-strong">{t.image(numbers[i])}</b>}<span className="truncate">{file.name}</span>
           {PASTED.test(file.name) && <button type="button" className="min-h-8 flex-none rounded-sm px-1 text-accent touch:min-h-10" aria-label={`${t.asText}: ${file.name}`} onClick={() => void unfold(file)}>{t.asText}</button>}
-          <button type="button" className="grid size-8 flex-none place-items-center text-dim touch:size-10" aria-label={t.removeFile(file.name)} onClick={() => write(box.current!.value, draft.files.filter((other) => other !== file))}><X size={14} /></button></li>)}</ul>}
+          <button type="button" className="grid size-8 flex-none place-items-center text-dim touch:size-10" aria-label={t.removeFile(file.name)} onClick={() => write(box.current!.value, draft.files.filter((other) => other !== file))}><X size={14} /></button></li>)}
+          {coming.map(({ file, failed }, i) => <li key={`coming ${i}`} className="flex max-w-full items-center gap-1.5 rounded-md bg-hover pl-2 text-xs">{failed ? <FileIcon size={14} className="flex-none text-blocked" /> : <LoaderCircle size={14} className="flex-none animate-spin text-dim" />}<span className="truncate">{file.name}</span>
+            <button type="button" className="grid size-8 flex-none place-items-center text-dim touch:size-10" aria-label={t.removeFile(file.name)} onClick={() => drop(draftKey, file)}><X size={14} /></button></li>)}</ul>}
+        <p className="px-3 text-xs text-dim not-empty:pt-2" role="status">{waits ? t.goesOnceRead : unread.length > 0 && t.unread(unread.map(({ file }) => file.name).join(", "))}</p>
         {shots && <shots.Unchanged files={draft.files} />}
         <textarea ref={box} rows={1} maxLength={MOST} placeholder={suggestion && empty && !asked ? suggestion : hint} aria-label={hint} className="block max-h-[40vh] min-h-11 w-full resize-none overflow-x-hidden bg-transparent px-4 pt-4 pb-1 text-[length:max(11px,var(--chat-size))]/normal text-strong outline-none [field-sizing:content] touch:px-3 touch:pt-3 touch:pb-0 touch:text-[length:max(16px,var(--chat-size))]"
           enterKeyHint={settings.enterSends ? "send" : "enter"} autoCapitalize="sentences" role="combobox" aria-expanded={menu.length > 0} aria-controls="commands"

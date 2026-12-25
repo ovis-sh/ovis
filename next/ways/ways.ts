@@ -1,5 +1,6 @@
 import { deepEqual, doesNotMatch, equal, match, ok } from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import type { Locator, Page } from "playwright-core";
 import type { Answer, Entry, Limit, Pane, Pc, Question, Shape, Start, Step, Tab, Task, Workspace } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
@@ -1420,6 +1421,76 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, ["pay gets later"]);
   } },
 
+  "a file is in the page once it is chosen: what becomes of it where it came from changes nothing": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    const folder = mkdtempSync(`${tmpdir()}/ovis-way-`), at = `${folder}/notes.txt`;
+    try {
+      writeFileSync(at, "as it was");
+      await page.locator("input[type=file]").setInputFiles(at);
+      await see(page.getByRole("button", { name: "Remove notes.txt" }));
+      await gone(page.locator(".composer li .animate-spin"));
+      rmSync(at);
+      await write(page, "Read this");
+      await until(() => pc.typed.length === 1);
+      deepEqual([pc.typed, pc.uploads], [["pay gets Read this /shop/.ovis/notes.txt"], [{ name: "notes.txt", size: 9 }]]);
+    } finally { rmSync(folder, { recursive: true }); }
+  } },
+
+  "a message waits for a file that is still read, goes without it once that is taken away, and says which one could not be read": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(`{ const { arrayBuffer } = Blob.prototype; Blob.prototype.arrayBuffer = function () { return this.name === "asleep.txt" ? new Promise(() => {}) : this.name === "gone.txt" ? Promise.reject(new Error("gone")) : arrayBuffer.call(this); }; }`);
+    await open();
+    const picker = page.locator("input[type=file]"), file = (name: string): { name: string; mimeType: string; buffer: Buffer } => ({ name, mimeType: "text/plain", buffer: Buffer.from(name) });
+    await picker.setInputFiles([file("a.txt"), file("asleep.txt"), file("gone.txt"), file("b.txt")]);
+    const without = page.getByText("Left out, as it could not be read: gone.txt"), waits = page.getByText("Goes once its files are read");
+    await see(without);
+    await write(page, "Read these");
+    await see(waits);
+    // whoever writes on has not finished
+    await box(page).fill("Read these two");
+    await gone(waits);
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    await see(waits);
+    equal(pc.typed.length, 0);
+    await page.getByRole("button", { name: "Remove asleep.txt" }).tap();
+    await until(() => pc.typed.length === 1);
+    deepEqual(pc.typed, ["pay gets Read these two /shop/.ovis/a.txt /shop/.ovis/b.txt"]);
+    // that one stayed behind is said until somebody has read it
+    equal(await box(page).inputValue(), "");
+    await see(without);
+    await page.getByRole("button", { name: "Remove gone.txt" }).tap();
+    await gone(without);
+  } },
+
+  "a photo that the browser never finishes drawing is taken back at once, or goes as it is but for the place it was taken at": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript("HTMLCanvasElement.prototype.toBlob = () => {}");
+    await open();
+    const plain = Buffer.from(await page.evaluate<string>(`(() => { const canvas = document.createElement("canvas"); canvas.width = 24; canvas.height = 8; return canvas.toDataURL("image/jpeg").split(",")[1]; })()`), "base64");
+    // held upright, and with its place
+    const told = Buffer.concat([Buffer.from("Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0", "latin1"), Buffer.from("taken at 37.5665 N")]), photo = Buffer.concat([plain.subarray(0, 2), Buffer.from([0xff, 0xe1, 0, told.length + 2]), told, plain.subarray(2)]);
+    const picks = (): Promise<void> => page.locator("input[type=file]").setInputFiles({ name: "photo.jpg", mimeType: "image/jpeg", buffer: photo }), mine = (words: string): Locator => page.locator(".mine", { hasText: words }), cancel = (words: string): Locator => mine(words).getByRole("button", { name: "Cancel" });
+    await picks();
+    await write(page, "Look at this");
+    await write(page, "And tell me");
+    await see(mine("And tell me").getByText("Waits for the one before it"));
+    await see(cancel("And tell me"));
+    await cancel("Look at this").tap();
+    // what came after it goes at once
+    await until(() => pc.typed.length === 1);
+    equal(await box(page).inputValue(), "Look at this");
+    await see(page.getByRole("button", { name: "Remove photo.jpg" }));
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    // so long it may take
+    await Bun.sleep(6_000);
+    await until(() => pc.typed.length === 2);
+    deepEqual([pc.typed, pc.uploads.length], [["pay gets And tell me", "pay gets Look at this /shop/.ovis/photo.jpg"], 1]);
+    ok(!pc.uploaded.includes("taken at"));
+    equal(await page.evaluate<string>(sizeOf(pc.uploaded)), "8 x 24");
+    deepEqual(pc.late, [{ what: "draw", ms: 10_000 }]);
+  } },
+
   "a photo goes as a JPEG of a size to look at, without the place it was taken at, and several pictures have numbers": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();
@@ -1436,7 +1507,12 @@ export const WAYS: Ways = {
     await until(() => pc.typed.length === 1);
     deepEqual(pc.typed, ["pay gets Look Image 1: /shop/.ovis/shot.png /shop/.ovis/notes.txt Image 2: /shop/.ovis/IMG_2034.jpg"]);
     ok(!pc.uploaded.includes("taken at"));
-    equal(await page.evaluate<string>(`createImageBitmap(new Blob([Uint8Array.from(atob("${pc.uploaded.toString("base64")}"), (sign) => sign.charCodeAt(0))], { type: "image/jpeg" })).then(({ width, height }) => width + " x " + height)`), "2048 x 1024");
+    equal(await page.evaluate<string>(sizeOf(pc.uploaded)), "2048 x 1024");
+    // Android may say neither that it is one nor how it is called
+    await picker.setInputFiles({ name: "image:1234", mimeType: "application/octet-stream", buffer: photo });
+    await write(page, "And this");
+    await until(() => pc.typed.length === 2);
+    deepEqual([pc.typed[1], pc.uploaded.includes("taken at")], ["pay gets And this /shop/.ovis/image:1234.jpg", false]);
     // one that this browser cannot draw goes with all that is in it: that is said before it goes
     await picker.setInputFiles({ name: "IMG_2035.HEIC", mimeType: "", buffer: told });
     const same = page.getByText("Goes unchanged, as this browser cannot turn HEIC into JPEG: IMG_2035.HEIC. The place a photo was taken at may still be in it.");
@@ -7049,6 +7125,8 @@ export async function tap(what: Locator): Promise<void> {
 /** What is to be read of each file: its name, without its sign and the folder that is there for a copy. */
 const bare = (files: Locator): Promise<string[]> => files.locator(".name").allTextContents();
 
+/** What asks a page how large it draws a JPEG. */
+const sizeOf = (jpeg: Buffer): string => `createImageBitmap(new Blob([Uint8Array.from(atob("${jpeg.toString("base64")}"), (sign) => sign.charCodeAt(0))], { type: "image/jpeg" })).then(({ width, height }) => width + " x " + height)`;
 async function write(page: Page, text: string): Promise<void> {
   await box(page).fill(text);
   await page.getByRole("button", { name: "Send", exact: true }).tap();
