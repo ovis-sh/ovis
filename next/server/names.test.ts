@@ -48,3 +48,9 @@ it("keeps the conversation's name while the title tells only what its agent does
   const core = (pid: number, title: string): string => all.of(arrange([{ address: "t1", state: "live", cwd: "/shop", title, labels: {}, records: {}, status: { app: "omo", state: "working" }, foreground: { pid } }], null, []).panes, [])[0]!.title;
   expect([core(1, "OmO - Fix the login - shop"), core(1, "OmO - Running bash: ls"), core(2, "OmO - Running bash: ls")]).toEqual(["Fix the login", "Fix the login", "shop"]);
 });
+
+it("tells which agents nobody has named, nor they themselves", () => {
+  const all = new Names();
+  all.of([pane("a", "codex", "Fix the login | web"), pane("b", "codex", "web"), { ...pane("c", "codex", "web"), given: "Mine" }], []);
+  expect([...all.bare]).toEqual([["b", pane("b", "codex", "web").terminal]]);
+});

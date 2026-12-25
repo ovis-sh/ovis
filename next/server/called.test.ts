@@ -1,4 +1,4 @@
-import { expect, it } from "bun:test";
+import { expect, it, setSystemTime } from "bun:test";
 import type { Pane } from "../protocol/v1.ts";
 import { Called } from "./called.ts";
 
@@ -27,4 +27,31 @@ it("calls agents of one folder that have no name by what their conversations are
   titles["a"] = null;
   await now("3", ["a"], "u");
   expect((await now("3", ["a"], "u"))[0]).toBe("shop");
+});
+
+it("asks again for a while after a turn began, for the next conversation is not in its record at once, and never for an agent without one", async () => {
+  const start = Date.now();
+  let title: string | null = "Fix the login", asked = 0;
+  const called = new Called({ called: async () => { asked += 1; return title; } });
+  const at = async (seconds: number, mark: string, agent = "claude"): Promise<string> => {
+    setSystemTime(start + seconds * 1_000);
+    const [given] = called.of([{ ...pane("a"), agent: { id: agent, name: agent } }], new Map([["a", "t"]]), new Map([["a", mark]]));
+    await Bun.sleep(0);
+    return given!.title;
+  };
+  try {
+    await at(0, "1");
+    // the first look still finds the conversation before, the second one nothing
+    expect([await at(10, "2"), asked]).toEqual(["Fix the login", 2]);
+    title = null;
+    expect([await at(11, "2"), await at(13, "2"), asked]).toEqual(["Fix the login", "Fix the login", 3]);
+    title = "Fix the cart";
+    await at(20, "2");
+    expect([await at(21, "2"), await at(60, "2"), asked]).toEqual(["Fix the cart", "Fix the cart", 4]);
+    // the same conversation goes on: that costs a few looks and no more
+    for (let second = 100; second < 160; second++) await at(second, "3");
+    expect(asked).toBe(8);
+    await at(200, "4", "nobody knows it");
+    expect(asked).toBe(8);
+  } finally { setSystemTime(); }
 });

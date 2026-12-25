@@ -133,7 +133,8 @@ export class Chats {
   /** What the conversation there is called in its record, or else what a person said first in it; null where nobody can tell. */
   async called(pane: string): Promise<string | null> {
     const { chat, folder } = await this.find(pane), title = chat && (await chat.records.about(chat.record))?.title;
-    return title ? besideFiles(title, folder) || null : null;
+    const words = title ? besideFiles(title, folder) : "";
+    return words && !/^[/!]/.test(words) ? words : null;
   }
 
   /** The end of its record, with `work` what goes on there too; no entries where no record agrees with its terminal, which leaves that open. */

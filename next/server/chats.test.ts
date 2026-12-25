@@ -167,9 +167,12 @@ it("follows an agent at work into the conversation it began, and into none that 
     write(old, 1, "Fix the login", "The login works again.");
     terminals["p"] = "Fix the login\nThe login works again.\n/clear\nWrite the invoice";
     expect(await of("p")).toBe(old);
+    expect(await chats.called("p")).toBe("Fix the login");
     write("new", 2, "/clear", "", "Write the invoice", "The invoice is in out/invoice.pdf.");
     terminals["p"] += "\nThe invoice is in out/invoice.pdf.";
     expect(await of("p")).toBe("new");
+    // the command it began with says nothing of it
+    expect(await chats.called("p")).toBe("Write the invoice");
     // another agent gives the same answer, and has it in its record first
     write("other", 3, "Write the invoice", "The invoice is in out/invoice.pdf.", "Write the reminder", "The reminder is in out/reminder.pdf.");
     terminals["q"] = "Write the invoice\nThe invoice is in out/invoice.pdf.\nWrite the reminder\nThe reminder is in out/reminder.pdf.";

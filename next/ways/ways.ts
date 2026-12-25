@@ -6431,6 +6431,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const desk = pc.entities.get("pc") as Pc, foot = page.locator("main > footer");
     await open("/next/pane/pay");
     await see(foot.getByText("Connected", { exact: true }));
+    await page.getByRole("button", { name: "Hide workspace list" }).click();
     pc.put({ ...desk, problem: "session.snapshot: Failed to connect", off: true });
     await see(foot.getByText("herdr is not running. Start it on the PC."));
     equal(await foot.getByText("Connected", { exact: true }).count(), 0);
