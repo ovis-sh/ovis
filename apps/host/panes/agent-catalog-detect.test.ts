@@ -48,6 +48,20 @@ describe.skipIf(process.platform === "win32")("AgentDetector", () => {
     expect(runsOf("claude")).toBe(2);
   });
 
+  it("keeps the full prerelease tag on probe() while state.version stays numeric", async () => {
+    const preBin = mkdtempSync(join(tmpdir(), "ovis-catalog-pre-"));
+    try {
+      writeFileSync(join(preBin, "codex"), "#!/bin/sh\necho 'codex-cli 0.181.0-alpha.3'\n");
+      chmodSync(join(preBin, "codex"), 0o755);
+      const detector = new AgentDetector({ home: emptyHome, locate: async (b) => Bun.which(b, { PATH: preBin }) });
+      const probed = await detector.probe(entry("codex"), "linux");
+      expect(probed.state.version).toBe("0.181.0");
+      expect((probed as { reportedVersion?: string | null }).reportedVersion).toBe("0.181.0-alpha.3");
+    } finally {
+      rmSync(preBin, { recursive: true, force: true });
+    }
+  });
+
   it("reads Antigravity auth mode afresh while keeping its version cached", async () => {
     const initialRuns = runsOf("agy");
     const dir = join(emptyHome, ".gemini", "antigravity-cli");

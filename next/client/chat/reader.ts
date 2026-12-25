@@ -56,8 +56,9 @@ export interface Apart {
  */
 const KEPT_ENTRIES = 50, KEPT_ABOVE = 20, KEPT_LEFT = 2_000, KEPT_CHATS = 20;
 type LeftOf = (conversation: string | null) => string | boolean | undefined;
-interface Lately { view: ChatView; names: Map<string, string>; cuts: Map<string, string>; keptFrom: { id: string | null }; isLeft?: LeftOf | undefined; at: number }
-/** The chats as this page showed them last, with the names of their entries, by the key of each, so many entries in all: the device tells what it kept only after an empty frame. */
+/** A chat as this page showed it last, with the names of its entries and what its agent wrote. */
+interface Lately { view: ChatView; names: Map<string, string>; words: Words | undefined; cuts: Map<string, string>; keptFrom: { id: string | null }; isLeft?: LeftOf | undefined; at: number }
+/** Those chats by their keys, so many entries in all: the device tells what it kept only after an empty frame. */
 const lately = new Map<string, Lately>(), LATELY_ENTRIES = 5_000;
 /** How many answers this page saw being written. */
 let parts = 0;
@@ -113,6 +114,10 @@ export class ChatReader {
     if (helper !== undefined) return;
     // all that they had read stands there then, and the PC is asked for what came since. At the end only the newest page counts
     if (here) {
+      // what was written then may still be, until the PC has told what became of it, and is nothing new
+      this.#view = here.view;
+      this.#placed = here.words;
+      this.#unsure = true;
       const keepAll = isLeft?.(here.view.conversation);
       if (!keepAll) {
         for (const { id } of here.view.entries.slice(0, -KEPT_ENTRIES)) this.names.delete(id);
@@ -341,7 +346,7 @@ export class ChatReader {
     }
     const writing = this.#writing(view, same ? this.#view?.writing : undefined), unsure = this.#unsure, compacts = this.#compacts;
     this.#view = writing === view.writing && unsure === view.unsure && compacts === view.compacts ? view : { ...view, writing, unsure, compacts };
-    if (this.helper === undefined) remember(this.#key, { view: this.#view, names: this.names, cuts: this.#cuts, keptFrom: this.#keptFrom, isLeft: this.isLeft, at: this.#at });
+    if (this.helper === undefined) remember(this.#key, { view: this.#view, names: this.names, words: this.#placed, cuts: this.#cuts, keptFrom: this.#keptFrom, isLeft: this.isLeft, at: this.#at });
     this.#tell();
   }
 
