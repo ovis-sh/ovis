@@ -26,6 +26,11 @@ const atOnce = (page: Page, [x, y]: At, ms: number, ...to: number[]): Promise<vo
   for (const x of to) tell("touchmove", x);
   tell("touchend", to.at(-1)!);
 }, { x, y, ms, to });
+/** How tall a sheet is that has come to rest at the lower edge. */
+const settled = async (sheet: Locator): Promise<number> => {
+  let was = "";
+  for (;;) { const now = await sheet.boundingBox(); if (now && JSON.stringify(now) === was) return now.height; was = JSON.stringify(now); await Bun.sleep(60); }
+};
 /** Nothing comes of a stroke: the list is not there a moment later. */
 const nothing = async (page: Page, at: string): Promise<void> => {
   await Bun.sleep(300);
@@ -305,4 +310,19 @@ export const THUMB_WAYS: Ways = {
     await see(head.getByRole("heading", { name: "결제 중복 막기" }));
     await see(head.getByText("맥미니"));
   } },
+
+  "a sheet goes once it is pulled down by a third of its height, and stays for less": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/pane/pay/chat");
+    const sheet = page.getByRole("dialog", { name: "More" });
+    await tap(page.locator("main > header").getByRole("button", { name: "More" }));
+    await see(sheet.getByRole("button", { name: "Copy link" }));
+    const height = await settled(sheet), pull = async (part: number): Promise<void> => { const { x, y } = (await sheet.boundingBox())!; await stroke(page, [x + 180, y + 12], 0, height * part, 20); };
+    await pull(.2);
+    await until(async () => await settled(sheet) === height);
+    ok(await sheet.isVisible());
+    await pull(.4);
+    await gone(sheet);
+  } },
+
 };
