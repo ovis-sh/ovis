@@ -79,8 +79,8 @@ export const Workspace = z.object({
   folder: z.optional(z.string()),
   /** Not a workspace, but the terminals that are in none: it is not closed as one. */
   loose: z.optional(z.literal(true)),
-  /** The git repository of that folder: all workspaces with the same `id` are of one. `linked`: in one of its worktrees, not in its main checkout. */
-  repo: z.optional(z.object({ id, linked: z.boolean() })),
+  /** The git repository of that folder: all workspaces with the same `id` are of one. `linked`: in one of its worktrees, not in its main checkout. `told`: the runtime itself says so, as of the one that worktrees were made from. */
+  repo: z.optional(z.object({ id, linked: z.boolean(), told: z.optional(z.literal(true)) })),
   /** What can be done here with the worktrees of that repository: from its main checkout others are made and opened (`starts`), and one that is a worktree itself can be deleted (`deletes`). */
   worktrees: z.optional(z.enum(["starts", "deletes"])),
   /** The folder that is deleted then: the workspace may work further down in it. */

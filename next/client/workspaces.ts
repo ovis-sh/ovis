@@ -12,7 +12,9 @@ export interface Branch { workspace: Workspace; under: Workspace[] }
 export function treeOf(workspaces: readonly Workspace[]): Branch[] {
   const parents = workspaces.map(({ repo }, at) => {
     if (!repo?.linked) return undefined;
-    const mains = workspaces.flatMap((other, i) => other.repo?.id === repo.id && !other.repo.linked ? [i] : []);
+    const all = workspaces.flatMap((other, i) => other.repo?.id === repo.id && !other.repo.linked ? [i] : []), told = all.filter((i) => workspaces[i]!.repo!.told);
+    // another workspace may merely stand in the same folder
+    const mains = told.length > 0 ? told : all;
     return mains.filter((i) => i < at).pop() ?? mains[0];
   });
   return workspaces.flatMap((workspace, at) => parents[at] === undefined ? [{ workspace, under: workspaces.filter((_, i) => parents[i] === at) }] : []);
