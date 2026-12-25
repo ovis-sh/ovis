@@ -1,3 +1,4 @@
+import { readFile, stat } from "node:fs/promises";
 import type { Agent, Picture, Records } from "../agents/agent.ts";
 import { agentOf } from "../agents/index.ts";
 import type { GoesOn } from "../agents/work.ts";
@@ -218,14 +219,14 @@ export class Chats {
     return new Map(marks.flat());
   }
 
-  /** The whole of what a dialog shows only a part of: the record's call that has no answer yet and holds that part. null where two do. */
-  async whole(pane: string, part: string): Promise<string | null> {
+  /** The whole of what a dialog shows only a part of, or a `plan` as it was written: the record's call that has no answer yet and holds that part. null where two do. */
+  async whole(pane: string, part: string, plan = false): Promise<string | null> {
     const { chat } = await this.find(pane);
     if (!chat) return null;
     const found = new Set<string>();
     for (const entry of (await chat.records.read(chat.record))!.entries) {
       if (entry.type !== "tool" || entry.ok !== null) continue;
-      const all = givenOf((await chat.records.detail(chat.record, entry.id))?.given ?? {});
+      const given = (await chat.records.detail(chat.record, entry.id))?.given ?? {}, all = plan ? await planIn(given) : givenOf(given);
       if (all && holds(all, part)) found.add(all);
     }
     return found.size === 1 ? [...found][0]! : null;
@@ -270,6 +271,13 @@ async function startOf(pids: string): Promise<number> {
     return seconds === undefined ? [] : [((Number(days) * 24 + Number(hours)) * 60 + Number(minutes)) * 60 + Number(seconds) + 1];
   });
   return ages.length > 0 ? Date.now() - Math.max(...ages) * 1_000 : 0;
+}
+
+/** A plan as it stands in its file, which somebody may have changed since the agent asked. */
+async function planIn({ plan, planFilePath: path }: Detail["given"]): Promise<string | null> {
+  if (typeof plan !== "string") return null;
+  const file = typeof path === "string" && path.endsWith(".md") ? await stat(path).catch(() => null) : null;
+  return file?.isFile() && file.size < 1_000_000 ? readFile(path as string, "utf8") : plan;
 }
 
 /** Everything a tool was given, its texts as they are and not as JSON has them. */

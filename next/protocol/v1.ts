@@ -172,6 +172,8 @@ export const Question = z.object({
   about: z.nullable(z.string()),
   /** The part of `about` that is the command itself, where that says more: what for, or why it asks. */
   command: z.optional(z.string()),
+  /** It asks whether to go on with the plan that `about` is, in Markdown. */
+  plan: z.optional(z.literal(true)),
   /** Empty together with `write: false`: this dialog cannot be read, and is answered key by key where `screen` is told, else in the terminal. */
   options: z.array(z.object({ id, label: z.string(), detail: z.nullable(z.string()) })),
   /** More than one option may be chosen. */

@@ -163,7 +163,7 @@ export class Talk {
         if (!still) continue;
         // it is gone, or its like is asked anew: without our words or ticks. One that only is not drawn over yet stands there while the agent works
         const written = (now: Look): boolean => (Boolean(text) || question.many) && "last" in (now.agent?.press?.(now.screen, { options, text }) ?? {});
-        const { seen } = await this.#see(pane, (now) => !now?.question || !alike(now.question, question) || (now.question.id !== still && now.state.status === "blocked" && !written(now)));
+        const { seen } = await this.#see(pane, (now) => !now?.question || (now.question.id !== still && (!alike(now.question, question) || (now.state.status === "blocked" && !written(now)))));
         return { result: seen ? "delivered" : "unclear" };
       }
     } catch {

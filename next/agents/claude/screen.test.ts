@@ -74,9 +74,11 @@ it("tells which of its words are the command, with every sign in it that looks l
   expect(question(recorded("2.1.357-approve-said-twice.ansi"))).toMatchObject({ command: "npm view left-pad", about: "Bash command\nTidy\n\nnpm view left-pad\n\nAuto mode checked this: it only lists files\n\nnpm view left-pad" });
 });
 
-it("offers no yes without the no that a pane of few rows leaves out", () => {
+it("offers no yes without the no, or the row for own words, that a pane of few rows leaves out", () => {
   expect(recorded("2.1.357-approve-few-rows.ansi")).toContain("❯ 2. Yes, and don’t ask again for: npm view *\n ↑ 7 more lines");
   expect(question(recorded("2.1.357-approve-few-rows.ansi"))).toBeNull();
+  const plan = recorded("2.1.356-plan-30.txt"), last = plan.search(/^ +3\. /m);
+  expect(question(`${plan.slice(plan.search(/^ +Would you/m), last)} ↑ 9 more lines\n${plan.slice(plan.indexOf("\n", plan.indexOf("feedback")) + 1)}`)).toBeNull();
   // there the first line may be the agent's, and look like the title of another dialog
   const low = recorded("2.1.357-approve-gaps.ansi").replace(/^[^]*(?=\n─{8,}\n Bash command)/, "\n ↑ 3 more lines").replace(/\n─{8,}(?=\n Bash)/, "");
   for (const title of ["  Ask\n  Shall I list the files?", "   Ready to code?"]) expect(question(`${title}\n${low}`)).toMatchObject({ cut: true, write: false, options: [{ label: "Yes" }, { label: "No" }] });

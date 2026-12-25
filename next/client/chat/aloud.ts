@@ -26,7 +26,7 @@ export function Aloud({ reader, address, pane, question, sent, here, live }: { r
   useEffect(() => {
     if (!hears || !question || asked.has(key!)) return;
     asked.add(key!);
-    say(`${card.question}: ${[question.text || card.unreadable, question.about].filter(Boolean).join(" ")}`);
+    say(`${card.question}: ${[question.text || card.unreadable, question.plan ? plainly(question.about!) : question.about].filter(Boolean).join(" ")}`);
   }, [hears, key]);
 
   // who sees the page sees no word of it
