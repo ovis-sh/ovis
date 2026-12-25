@@ -1093,6 +1093,8 @@ export const TERMINAL_WAYS: Ways = {
     });
     const marked = (): Promise<number> => page.locator("section[data-menu] > [data-on]").count();
     await see(left.getByRole("button", { name: "Zoom pane" }));
+    // the letters of the name may come later than the name
+    await until(() => page.evaluate<boolean>("document.fonts.status === 'loaded'"));
     const before = await parts();
     for (const part of ["결제 중복 막기", "shop", "Switch to", "Split right", "Split down", "Zoom pane", "Close pane"]) ok(before.some((one) => one.startsWith(part)), `${part}: ${before.join(", ")}`);
     equal(await marked(), 1);
