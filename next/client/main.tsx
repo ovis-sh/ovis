@@ -330,11 +330,12 @@ void (opened ? learned : first).then(letters).catch(() => {});
 // a font somebody chose may be on the PC alone; until it is here the words are drawn as on a device without it
 const { uiFont, chatFont } = settings;
 if (uiFont || chatFont) void first.then(() => import("./pc-fonts.ts")).then(({ fontsOfPc }) => fontsOfPc([uiFont, chatFont].filter(Boolean).join())).catch(() => {});
+void first.then(() => import("./lost-press.ts")).catch(() => {});
 // these come one after the other, for whoever opens something meanwhile needs the line too, and at the first visit once what is read has come
 void first.then(async () => {
   await withOld().catch(() => {});
   if (!navigator.serviceWorker?.controller) await new Promise((done) => setTimeout(done, 3_000));
-  await Promise.all([import("./count.tsx"), import("./lost-press.ts")]).catch(() => {});
+  await import("./count.tsx").catch(() => {});
   for (const part of [useNote, useListMenu, useUsage, usePaneMenu, useArrange, useBroken, useBoxes, useNotice]) await part.get().catch(part.want);
 });
 // it keeps this page for a time without a connection, but none that broke

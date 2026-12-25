@@ -1176,18 +1176,46 @@ export const WAYS: Ways = {
     pc.gone("question:q1");
     await open();
     await box(page).fill("한글");
-    const send = page.getByRole("button", { name: "Send", exact: true });
-    // what makes a press of it comes a while after the first picture
+    const send = page.getByRole("button", { name: "Send", exact: true }), attach = page.getByRole("button", { name: "Attach files" });
+    // what makes a press of it comes right after the first picture
     await until(async () => { await box(page).dispatchEvent("compositionend"); await send.dispatchEvent("mouseup"); return pc.typed.length > 0; });
     deepEqual(pc.typed, ["pay gets 한글"]);
+    // a press held past half a second still counts (as a mouse click, detail 1), and one after an unclosed drag does too
+    await page.evaluate("{ details = []; addEventListener('click', (e) => { details.push(e.detail); }, true); }");
+    await box(page).fill("길게");
+    await send.hover();
+    await box(page).dispatchEvent("compositionend");
+    await Bun.sleep(600);
+    await send.dispatchEvent("mouseup");
+    await until(() => pc.typed.length === 2);
+    deepEqual(pc.typed, ["pay gets 한글", "pay gets 길게"]);
+    deepEqual(await page.evaluate("details"), [1]);
+    await send.dispatchEvent("mousedown");
+    await send.dispatchEvent("dragstart");
+    await box(page).fill("다시");
+    await send.hover();
+    await box(page).dispatchEvent("compositionend");
+    await send.dispatchEvent("mouseup");
+    await until(() => pc.typed.length === 3);
+    deepEqual(pc.typed, ["pay gets 한글", "pay gets 길게", "pay gets 다시"]);
     await page.evaluate("{ pressed = 0; addEventListener('click', () => { pressed++; }, true); }");
-    // everywhere else the press is heard of before the syllable ends, or that is long over
+    // dragging off Send onto another control, or onto empty space, clicks nothing
+    await box(page).fill("안 보냄");
+    await send.hover();
+    await box(page).dispatchEvent("compositionend");
+    await attach.dispatchEvent("mouseup");
+    await send.hover();
+    await box(page).dispatchEvent("compositionend");
+    await box(page).dispatchEvent("mouseup");
+    // everywhere else the press is heard of before the syllable ends, or another key came after it
     await send.hover();
     await page.mouse.down();
     await box(page).dispatchEvent("compositionend");
     await page.mouse.up();
     await send.dispatchEvent("mouseup", { button: 2 });
-    await Bun.sleep(600);
+    await send.hover();
+    await box(page).dispatchEvent("compositionend");
+    await box(page).dispatchEvent("keydown", { key: " " });
     await send.dispatchEvent("mouseup");
     equal(await page.evaluate("pressed"), 1);
   } },
