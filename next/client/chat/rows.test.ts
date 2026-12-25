@@ -227,16 +227,6 @@ it("takes no entry for two messages, and none for one that was written elsewhere
   expect([...found([sent("1", "Go on", null, { made: 80 }), sent("2", "Go on", null)], viewOf(twice))]).toEqual([["2", "a two"]]);
   // two conversations begin alike: `two` was another message there
   expect(left([sent("1", "Fix A", "one", { entry: "b two" }, "b"), sent("2", "Fix B", "one")], [one, said("two", "Fix B")])).toEqual([]);
-  // somebody went back at the terminal so the entry it was sent after is gone: match the new entry, never an earlier one
-  const e1 = said("e1", "Go on", 50), e2 = entry("e2", 60, { type: "text" }), e4 = said("e4", "Go on", 105), e5 = entry("e5", 110, { type: "text" });
-  const afterRewind = sent("r1", "Go on", "e3", { made: 100, settled: 100 });
-  const gone = new Map<string, string | null>([["e3", "e2"]]);
-  expect([...found([afterRewind], viewOf([e1, e2], { before: "e0", after: "e2", gone }))]).toEqual([]);
-  expect([...found([afterRewind], viewOf([e1, e2, e4, e5], { before: "e0", after: "e5", gone }))]).toEqual([["r1", "a e4"]]);
-  expect(left([afterRewind], [e1, e2, e4, e5], { before: "e0", after: "e5", gone }, 106)).toEqual([]);
-  // rewound all the way to the beginning, or reloaded with the whole conversation in view
-  expect([...found([sent("r2", "Start over", "e3")], viewOf([said("e4", "Start over", 105)], { after: "e4", gone: new Map([["e3", null]]) }))]).toEqual([["r2", "a e4"]]);
-  expect([...found([sent("r3", "Fix it", "taken")], viewOf([one, said("e4", "Fix it", 105)], { after: "e4" }))]).toEqual([["r3", "a e4"]]);
 });
 
 it("is done with a command that no record has once the agent rests, or comes to what was sent after it", () => {

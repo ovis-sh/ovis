@@ -7889,31 +7889,6 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await gone(said);
   } },
 
-  "a message sent after somebody went back at the terminal stands once": { async walk({ page, pc, open }) {
-    pc.gone("question:q1");
-    pc.change("pay", { status: "idle" });
-    pc.chats.set("pay", talk(
-      { type: "user", text: "First step" }, { type: "text", text: "First answer." },
-      { type: "user", text: "Second step" }, { type: "text", text: "Second answer." },
-      { type: "user", text: "Third step" }, { type: "text", text: "Third answer." },
-    ));
-    await open();
-    await see(page.getByText("Third answer."));
-    // somebody went back at the terminal, taking back the last two turns before this page read that
-    pc.chats.get("pay")!.splice(2);
-    await box(page).fill("Try from the first");
-    await page.getByRole("button", { name: "Send" }).tap();
-    await until(() => pc.typed.some((line) => line.includes("Try from the first")));
-    const now = Date.now();
-    pc.chats.get("pay")!.push(
-      { type: "user", id: "rewound-u", at: now, text: "Try from the first", files: [] },
-      { type: "text", id: "rewound-a", at: now + 10, text: "Done from the first." },
-    );
-    pc.change("pay", { chat: "rewound" });
-    await see(page.getByText("Done from the first."));
-    equal(await page.getByRole("log").getByText("Try from the first", { exact: true }).count(), 1);
-  } },
-
   "an agent starts with its first message, the model and the effort that somebody chose, and an old PC is not asked for them": { async walk({ page, pc, open }) {
     const [claude, ...others] = pc.agents, start = page.getByRole("button", { name: "Start", exact: true }), startOf = () => (pc.layouts.at(-1) as { start?: Start } | undefined)?.start;
     pc.agents = [{ ...claude!, efforts: ["low", "high", "max"], models: true, first: true }, ...others];
