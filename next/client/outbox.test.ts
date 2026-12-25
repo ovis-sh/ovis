@@ -22,7 +22,7 @@ function pc(outbox: Outbox, takes: (at: number) => void = () => {}): { url: stri
       return Response.json({ request: id, result: "delivered" });
     }
     const there = at + (await request.arrayBuffer()).byteLength;
-    takes(at);
+    if (searchParams.has("at")) takes(at);
     return Response.json({ there, ...there === FILE && { path: "/kept" } });
   } });
   return { url: server.url.origin, typed };
@@ -37,7 +37,14 @@ it("sends a file to an Ovis from before the pieces as a whole", async () => {
   } });
   expect(await uploadTo(server.url.origin, [file], "of-one-file", () => true, () => {})).toBe(true);
   expect(file.path).toBe("/kept");
-  expect(asked).toEqual(["/pieces 16384", "/files 100000"]);
+  expect(asked).toEqual(["/pieces 0", "/files 100000"]);
+});
+
+it("gives up a file of which no piece goes through, though the PC answers", async () => {
+  let pieces = 0;
+  server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: ({ url }) => new URL(url).searchParams.has("at") ? (pieces++, new Response("", { status: 503 })) : Response.json({ there: 0 }) });
+  expect(await uploadTo(server.url.origin, [attached()], "of-one-file", () => pieces < 9, () => {})).toBe(null);
+  expect(pieces).toBe(2);
 });
 
 it("says how far the files are until the words go, which nobody can take back", async () => {
@@ -45,7 +52,7 @@ it("says how far the files are until the words go, which nobody can take back", 
   outbox.subscribe(() => { far.push(outbox.items()[0]?.far); });
   await outbox.send(url, "p", message("look", [attached("a.png"), attached("b.png")]));
   expect(typed).toMatchObject([{ state: "sending", far: undefined, went: true }]);
-  expect(far.filter((now) => now !== undefined)).toEqual([8, 40, 50, 58, 90, 100]);
+  expect(far.filter((now) => now !== undefined)).toEqual([0, 8, 40, 50, 50, 58, 90, 100]);
   expect(outbox.items()[0]).toMatchObject({ state: "delivered" });
 });
 

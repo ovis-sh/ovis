@@ -51,7 +51,7 @@ export function nextShell(): Plugin {
       });
       files = ([built].flat() as { output: readonly Built[] }[]).flatMap(({ output }) => output);
     },
-    // both clients have the same faces: a name is made from what is in the file
+    // what both clients have, as the signs of a prompt, goes in once: a name is made from what is in the file
     generateBundle(_options, bundle) {
       for (const { fileName, code, source } of files) if (!(fileName in bundle)) this.emitFile({ type: "asset", fileName: fileName === "index.html" ? NEXT_PAGE : fileName, source: (code ?? source)! });
     },

@@ -1,4 +1,5 @@
 import { deepEqual, doesNotMatch, equal, match, ok } from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import type { Locator, Page } from "playwright-core";
 import type { Entry, Limit, Pane, Pc, Question, Shape, Start, Step, Tab, Task, Workspace } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
@@ -735,10 +736,8 @@ export const WAYS: Ways = {
     // a private window of WebKit, as this one, keeps no file for the next page
     if (page.context().browser()!.browserType().name() !== "webkit") {
       await page.reload();
-      await until(() => from.length === 4);
       // it asks how much is there
-      equal(from.at(-1), 0);
-      await next(true);
+      await until(() => from.length === 4);
       equal(from.at(-1), second);
     }
     pc.takes = async () => true;
@@ -754,6 +753,31 @@ export const WAYS: Ways = {
     goOn.at(-1)!(true);
     equal(await box(page).inputValue(), "read this");
     equal(pc.typed.length, 1);
+  } },
+
+  // a private window of WebKit, as in these ways, keeps no file for another one
+  "with two windows open a file goes over the line once, and where the one that sends it is closed the other goes on": { on: "chromium", async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    await see(box(page));
+    const other = await page.context().newPage(), from: number[] = [], sends: Page[] = [], bytes = 10 * 16 * 1024;
+    await other.goto(page.url());
+    await see(box(other));
+    for (const one of [page, other]) one.on("request", (request) => { if (/\/pieces\?.*\bat=/.test(request.url())) sends.push(one); });
+    pc.takes = async (at) => { from.push(at); return from.length < 3 || new Promise(() => {}); };
+    await page.locator("input[type=file]").setInputFiles({ name: "report.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(bytes) });
+    await write(page, "read this");
+    await until(() => from.length === 3);
+    const [first] = sends, second = first === page ? other : page;
+    deepEqual([new Set(sends).size, new Set(from).size], [1, 3]);
+    // the one that waits says how far it is, too
+    await see(second.locator(".mine", { hasText: "read this" }).getByText(/^Sending… [1-9]\d %/));
+    pc.takes = async (at) => { from.push(at); return true; };
+    await first!.close();
+    await until(() => pc.typed.length === 1);
+    deepEqual([pc.typed, pc.uploads], [["pay gets read this /shop/.ovis/report.pdf"], [{ name: "report.pdf", size: bytes }]]);
+    // nothing went twice but the piece that was on its way
+    equal(new Set(from).size, from.length - 1);
   } },
 
   "a message written for a conversation that is over goes nowhere, until it is sent again": { async walk({ page, pc, open }) {
@@ -2452,6 +2476,29 @@ export const WAYS: Ways = {
     pc.say("pay", { type: "text", id: "said", at: ago(1), text: "It passed." });
     pc.change("pay", { status: "working", since: ago(0) });
     await until(async () => /^· \d+s$/.test(await page.getByText(/^· \d+s$/).innerText().catch(() => "")));
+  } },
+
+  "from when a watch wakes the agent until its first step nothing but that it works is seen": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.chats.set("pay", talk({ type: "user", text: "Watch the build" }, { type: "text", text: "I wait for it.", ends: true }));
+    await open();
+    await see(page.getByText("I wait for it."));
+    // all that stands under what was said, after each frame is drawn
+    await page.evaluate(`{ window.frames = []; const drawn = new MessageChannel(), look = () => requestAnimationFrame(() => drawn.port2.postMessage(0));
+      drawn.port1.onmessage = () => { const now = document.querySelector("[role=log]").innerText.split("I wait for it.").at(-1).replace(/^\\s*MD\\s+TXT\\s+\\d+:\\d+ [AP]M|\\d+s/g, "").replace(/[\\s·]+/g, " ").trim(); if (now !== frames.at(-1)) frames.push(now); look(); };
+      look(); }`);
+    pc.change("pay", { status: "working" });
+    // what the PC reads off the real screen, from the look before it to the one with the step
+    const looks = (JSON.parse(readFileSync(new URL("../agents/claude/recordings/2.1.357-writes-woken.json", import.meta.url), "utf8")) as ({ text: string } | null)[]).slice(0, 3);
+    for (const look of looks) { pc.writes("pay", look?.text ?? ""); await Bun.sleep(300); }
+    await see(page.getByText("Working…"));
+    pc.writes("pay", "");
+    pc.say("pay", { type: "tool", id: "step", at: Date.now(), name: "Bash", summary: "cat log", ok: null, detail: true });
+    const frames = (): Promise<string[]> => page.evaluate("frames");
+    await until(async () => (await frames()).at(-1)!.endsWith("cat log"));
+    // WebKit draws a row that has just come only in the frame after
+    deepEqual([...new Set(await frames())].filter(Boolean), ["Working…", "Working… Running cat log"]);
   } },
 
   "an address in code can be pressed, also across its colours, and the code is copied as it is": { async walk({ page, pc, open }) {
@@ -6082,13 +6129,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next/pane/pay");
     const usual = await measure();
     equal(usual.app, 14);
-    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ uiFontSize: 21, chatFontSize: 28, chatWidth: "wide", chatFontFamily: "Georgia" }))`);
+    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ uiFontSize: 21, chatFontSize: 28, chatWidth: "wide", chatFontFamily: "Georgia, Pretendard Variable, 'Pretendard Variable Own'" }))`);
     await page.reload();
     const chosen = await measure();
     // larger than the largest there is
     equal(chosen.app, 20);
     equal(Math.round(chosen.said * 10), Math.round(usual.said * 240 / 14));
-    ok(chosen.font.startsWith("Georgia, "), chosen.font);
+    // the old client knows our font by the name it came with
+    ok(chosen.font.replaceAll('"', "").startsWith("Georgia, Ovis Sans, Pretendard Variable Own, "), chosen.font);
     ok(chosen.wide !== usual.wide, chosen.wide);
   } },
 
@@ -6181,8 +6229,8 @@ async function written(page: Page): Promise<void> {
 /** Where a line is once it stays: the rows around it are drawn as they come into view, which may take a slow machine a while. */
 async function rest(line: Locator): Promise<number> {
   const top = async (): Promise<number> => Math.round((await line.boundingBox())!.y);
-  // with the font of the screens, which may come seconds after them, a line ends elsewhere
-  await until(() => line.page().evaluate<boolean>(`[...document.fonts].some(({ family, status }) => family.includes("Pretendard") && status === "loaded")`));
+  // with the font of the screens, which comes behind them, a line ends elsewhere
+  await until(() => line.page().evaluate<boolean>(`[...document.fonts].some(({ family, status }) => family.includes("Ovis Sans") && status === "loaded")`));
   let at = NaN;
   await until(async () => { const was = at; at = await top(); await Bun.sleep(300); return was === at && at === await top(); });
   return at;
