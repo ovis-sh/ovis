@@ -71,19 +71,20 @@ const PRESSED = "a, button, summary, input, textarea, [tabindex], [role=button]"
 export interface Shown { toEnd: () => void }
 /**
  * A row. One that `comes` is drawn from its first frame on, for a browser may see only in the next one that it is near; once it
- * `rests` the browser looks after it, as after all others. `lines`: how high it takes the row for until it has drawn it once.
+ * `rests` the browser looks after it, as after all others. `high`: how many pixels high it takes the row for until it has drawn it once.
  */
-function Box({ comes, rests, lines, className, ...rest }: ComponentProps<"div"> & { comes: boolean; rests: boolean; lines: () => number }) {
-  const drawn = useRef(comes), [guess] = useState(lines);
+function Box({ comes, rests, high, className, ...rest }: ComponentProps<"div"> & { comes: boolean; rests: boolean; high: () => number }) {
+  const drawn = useRef(comes), [guess] = useState(high);
   // while it still comes, what stands above it would be moved by what a browser guesses
   if (rests && !comes) drawn.current = false;
-  return <div className={`row ${drawn.current ? "drawn " : ""}${className}`} style={{ containIntrinsicBlockSize: `auto calc(${guess} * 1.65 * var(--chat-size))` }} {...rest} />;
+  return <div className={`row ${drawn.current ? "drawn " : ""}${className}`} style={{ containIntrinsicBlockSize: `auto ${guess}px` }} {...rest} />;
 }
-/** About how many lines of an answer a row is high, in a chat that is so many pixels wide. Hangul, kana and Chinese are twice as wide as a letter. */
-function linesOf(row: AnyRow, width: number): number {
-  if (row.kind !== "entry" || (row.entry.type !== "text" && row.entry.type !== "user")) return 1.6;
+/** About how many pixels high a row is, in a chat that is so many wide: whole pixels, or an off-screen row below moves what is read by a part of one in WebKit. Hangul, kana and Chinese are twice as wide as a letter. */
+function heightOf(row: AnyRow, width: number): number {
+  const line = 1.65 * (touch.matches || innerWidth <= 768 ? 16 : 15) * app.chatScale;
+  if (row.kind !== "entry" || (row.entry.type !== "text" && row.entry.type !== "user")) return Math.round(1.6 * line);
   const signs = width / (touch.matches ? 8 : 7.5) / app.chatScale;
-  return row.entry.text.split("\n").reduce((sum, line) => sum + (line.trim() ? Math.ceil((line.length + (line.match(/[\u1100-\uffff]/g)?.length ?? 0)) / signs) : 0.4), row.entry.type === "user" ? 1 : 0);
+  return Math.round(row.entry.text.split("\n").reduce((sum, part) => sum + (part.trim() ? Math.ceil((part.length + (part.match(/[\u1100-\uffff]/g)?.length ?? 0)) / signs) : 0.4), row.entry.type === "user" ? 1 : 0) * line);
 }
 /** The conversation of a pane. `carded` is the question that stands below on its card, whose answer the card shows. */
 export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draftKey, front, inSight, offer }: Pick<FaceProps, "front" | "offer"> & { ref?: Ref<Shown>; reader: ChatReader; pc: PcView; pane: Pane; /** Nothing on this page covers it. */ inSight: boolean; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
@@ -365,7 +366,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
               const names = !mine && (first || isOutside(before) || unnamed) && !isOutside(row), behind = stand.length - 1 - i;
               unnamed = names && isAcross(row);
               if (i < from) return null;
-              return <Box key={`${conversation}|${nameOf(row)}`} comes={row.kind !== "foot" && (within === undefined ? looksOn && behind < SCREEN : isThere.current && i - turnAt <= screen.height / STEP)} rests={rests && behind >= OFF} lines={() => linesOf(row, content.current?.clientWidth || innerWidth)} data-id={row.id} data-within={within} data-out={out} data-part={part} data-over={near === part || undefined} aria-busy={row.id === writing?.id || undefined} data-found={`${conversation}|${row.id}` === marked || undefined} className={`${row.kind === "foot" ? `ends ${inFoot && row === newestRow ? `flow-root ${ROOM}` : ""}` : within ? "ml-2.5 border-l border-line pt-3 pl-3" : i === 0 ? "" : mine && first ? "mt-8" : row.kind === "unread" ? "" : isUnread(row) ? "mt-1.5" : "mt-3"}`}>
+              return <Box key={`${conversation}|${nameOf(row)}`} comes={row.kind !== "foot" && (within === undefined ? looksOn && behind < SCREEN : isThere.current && i - turnAt <= screen.height / STEP)} rests={rests && behind >= OFF} high={() => heightOf(row, content.current?.clientWidth || innerWidth)} data-id={row.id} data-within={within} data-out={out} data-part={part} data-over={near === part || undefined} aria-busy={row.id === writing?.id || undefined} data-found={`${conversation}|${row.id}` === marked || undefined} className={`${row.kind === "foot" ? `ends ${inFoot && row === newestRow ? `flow-root ${ROOM}` : ""}` : within ? "ml-2.5 border-l border-line pt-3 pl-3" : i === 0 ? "" : mine && first ? "mt-8" : row.kind === "unread" ? "" : isUnread(row) ? "mt-1.5" : "mt-3"}`}>
                 {names && !unnamed && who}
                 {view?.from === "screen" && row.kind === "entry" && row.entry.type === "text" ? <pre className="overflow-x-auto overscroll-x-contain text-xs/normal"><Drawing text={row.entry.text} /></pre>
                   : <Unfolded.Provider value={row.id === writing?.id}><RowView row={row} live={i === liveAt ? live : null} agent={pane.agent ? shortOf(pane.agent) : undefined} reader={reader} act={act} within={within !== undefined} onFold={toggle} /></Unfolded.Provider>}
