@@ -1,4 +1,5 @@
 import { isMacPlatform } from "../../platform.ts";
+import type { LateFaces } from "../../terminalGlyphs.ts";
 import { ShelfPacker, type Slot } from "./packer.ts";
 
 export const ATLAS_SIZE = 2048;
@@ -257,8 +258,7 @@ export class GlyphAtlas {
   /** a glyph this atlas never finds room for, as if it could not fit even an empty page (browser scripts) */
   private refused: string | null = null;
 
-  /** `onFace` is told when a face this atlas asked for has arrived: glyphs drawn before it are drawn again (host.ts) */
-  constructor(private readonly gl: WebGL2RenderingContext, texture: WebGLTexture, private readonly onFace: () => void, size = ATLAS_SIZE, initialHeight = Math.min(size, ATLAS_MIN_HEIGHT)) {
+  constructor(private readonly gl: WebGL2RenderingContext, texture: WebGLTexture, private readonly lateFaces: LateFaces, size = ATLAS_SIZE, initialHeight = Math.min(size, ATLAS_MIN_HEIGHT)) {
     this.size = size;
     this.texture = texture;
     this.initialHeight = initialHeight;
@@ -272,16 +272,15 @@ export class GlyphAtlas {
 
   refuseForTest(text: string): void { this.refused = text; }
 
-  /** the font the glyphs are drawn in; a different one empties the atlas */
+  /** the font the glyphs are drawn in; a different one empties the atlas, and so do faces that the page got since, which no glyph could ask for */
   use(font: AtlasFont): void {
     const weight = font.weight !== undefined ? String(font.weight) : "normal";
     const weightBold = font.weightBold !== undefined ? String(font.weightBold) : "bold";
-    const key = `${font.family}|${font.size}|${weight}|${weightBold}|${font.darkInk}`;
+    const key = `${font.family}|${font.size}|${weight}|${weightBold}|${font.darkInk}|${document.fonts.size}`;
     if (key === this.fontKey) return;
     this.fontKey = key;
     this.font = { ...font, weight, weightBold };
-    this.setFont(atlasFontCss(this.font, false, false));
-    const metrics = this.ctx.measureText("W");
+    const metrics = this.measure(this.font, "W", false, false);
     this.advance = metrics.width;
     this.ascent = Math.ceil(metrics.fontBoundingBoxAscent);
     this.lineBox = Math.ceil(metrics.fontBoundingBoxAscent + metrics.fontBoundingBoxDescent);
@@ -378,17 +377,16 @@ export class GlyphAtlas {
     if (known !== undefined) return known;
     const font = this.font;
     if (!font) return 0;
-    const css = this.css(font, bold, italic);
-    // a canvas draws only faces already loaded, and starts no load: a face kept for a range (the Nerd symbols, Hangul)
-    // is asked for here, and its arrival (loadingdone, host.ts) measures and draws every glyph again
-    const fonts = typeof document === "undefined" ? undefined : document.fonts;
-    if (fonts && !fonts.check(css, text)) {
-      fonts.load(css, text).then((faces) => { if (faces.length > 0) this.onFace(); }, (error: unknown) => console.warn(`WebGL2 text layer: a font for ${JSON.stringify(text)} did not load; the browser's fallback draws it`, error));
-    }
-    this.setFont(css);
-    const natural = this.ctx.measureText(text).width;
+    const natural = this.measure(font, text, bold, italic).width;
     naturals.set(text, natural);
     return natural;
+  }
+
+  /** while its face is on its way, which this starts, `text` has a stand-in's measures; once it is here every glyph is measured and drawn again (host.ts) */
+  private measure(font: AtlasFont, text: string, bold: boolean, italic: boolean): TextMetrics {
+    this.lateFaces.ask(font.family, text);
+    this.setFont(this.css(font, bold, italic));
+    return this.ctx.measureText(text);
   }
 
   /**

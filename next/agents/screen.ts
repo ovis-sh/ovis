@@ -1,5 +1,5 @@
 /** What the agents' folders share for reading a screen. */
-import type { Agent, Screen } from "./agent.ts";
+import type { Agent, Asked, Screen } from "./agent.ts";
 
 /** The screen's lines without colours and without the spaces at their ends. */
 export const linesOf = (screen: Screen): string[] => Bun.stripANSI(screen).split(/\r?\n/).map((line) => line.trimEnd());
@@ -58,6 +58,30 @@ export function joined(lines: readonly string[], columns = Infinity): string {
   return text;
 }
 
+/** The point of a list, a heading or the row of a table, and what opens and closes code. */
+const POINT = /^\s*(?:[-*+•]|\d{1,3}[.)])\s+(?=\S)/, HEADING = /^\s*#{1,6} /, TABLE = /^\s*\|/, FENCE = /^\s*```/;
+/** What the points of one list have in common. */
+const mark = (line: string): string | undefined => POINT.exec(line)?.[0].replace(/\d+/, "1").trim();
+/**
+ * The same for paragraphs an agent wrote as Markdown: each line of code is one still, as is each point of a list, a heading
+ * and the row of a table. A line wrapped before a dash or a number looks like such a point, but there the line above it had
+ * no room for more, and is none itself.
+ */
+export function asProse(paragraphs: readonly (readonly string[])[], columns: number): string {
+  const lines = paragraphs.flatMap((part) => [...part, ""]), edge = Math.min(...lines.filter((line) => line.trim()).map((line) => line.search(/\S/)));
+  const parts: string[][] = [];
+  let code = false, last = "";
+  for (const line of lines.map((line) => line.slice(edge))) {
+    const room = Bun.stringWidth(last) + 1 + Bun.stringWidth(line.trim().split(" ")[0]!) < columns;
+    const begins = room ? POINT.test(line) || TABLE.test(line) || HEADING.test(line) || HEADING.test(last) : mark(line) !== undefined && mark(line) === mark(parts.at(-1)?.[0] ?? "");
+    if (parts.length > 0 && !code && last && line && !FENCE.test(last) && !FENCE.test(line) && !begins) parts.at(-1)!.push(line);
+    else parts.push([line]);
+    if (FENCE.test(line)) code = !code;
+    last = line;
+  }
+  return parts.map((part) => /^\s*/.exec(part[0]!)![0] + joined(part, columns)).join("\n").trimEnd();
+}
+
 /** Lines a terminal wrapped at `columns`, as they were before: a line goes on where the next one's first word had no room. */
 export function unwrapped(lines: readonly string[], columns: number): string[] {
   const whole: string[] = [];
@@ -71,16 +95,21 @@ export function unwrapped(lines: readonly string[], columns: number): string[] {
   return whole;
 }
 
-/** Whether these lines are `text`, wrapped anywhere: within a line every space counts. */
-export function showsText(lines: readonly string[], text: string): boolean {
+/** What of `text` follows these lines of it, wrapped anywhere: within a line every space counts. null where they are not its beginning. */
+function restOf(lines: readonly string[], text: string): string | null {
   let rest = text.replace(/\s+/g, " ").trim();
   for (const line of lines) {
     const words = line.replace(/\s+/g, " ").trim();
-    if (!rest.startsWith(words)) return false;
+    if (!rest.startsWith(words)) return null;
     rest = rest.slice(words.length).trimStart();
   }
-  return rest === "";
+  return rest;
 }
+
+/** Whether these lines are `text`. */
+export const showsText = (lines: readonly string[], text: string): boolean => restOf(lines, text) === "";
+/** Whether they are what is left of `text` while it is taken out from its end. */
+export const beginsText = (lines: readonly string[], text: string): boolean => lines.some((line) => line.trim()) && restOf(lines, text) !== null;
 
 /** Lines parted where one is empty. */
 export function paragraphs(lines: readonly string[]): string[][] {
@@ -115,6 +144,22 @@ export function dedented(lines: readonly string[]): string {
 
 /** `color`, and `back` behind it, as the terminal was told them; empty for its own. */
 export interface Cell { char: string; bold: boolean; dim: boolean; italic: boolean; inverse: boolean; color: string; back: string }
+
+/** How many tabs stand in a row, and how many before the one that is shown, which only its colours tell, or else that it is bold; null where none is. */
+export function tabsIn(row: readonly Cell[]): { before: number; all: number } | null {
+  const own = row.findIndex(({ inverse, back }) => inverse || back !== row[0]!.back), shown = own < 0 ? row.findIndex(({ bold }) => bold) : own;
+  const count = (cells: readonly Cell[]): number => cells.map(({ char }) => char).join("").split(/ {2,}/).filter((name) => name.trim()).length;
+  return shown < 0 ? null : { before: count(row.slice(0, shown)), all: count(row) };
+}
+
+/** Which of `all` questions the one at `at` is, from 1 on. One alone has no place, nor has what stands behind the last. */
+export const placed = (at: number, all: number): { place?: string } => all > 1 && at > 0 && at <= all ? { place: `${at}/${all}` } : {};
+
+/** A dialog that nobody can read: the person is told that there is one, and answers it key by key. */
+export const UNREADABLE: Asked = { text: "", about: null, options: [], many: false, write: false };
+
+/** The look at all answers before several of them go. */
+export const SENDS = { text: "Submit these answers?", sends: true, many: false, write: false } as const;
 
 /** A line's characters with the styles that tell a program's own words from typed ones. */
 export function cells(line: string): Cell[] {

@@ -1,10 +1,11 @@
 import { expect, it } from "bun:test";
+import { chmodSync, copyFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Find, Lines } from "../protocol/old-lines.ts";
 import { ask } from "./ask.ts";
-import { sizeOf } from "./herdr-holds.ts";
-import { LIVE, type Live, until } from "./live.fixture.ts";
-import type { Grid, Terminal } from "./terminal.ts";
+import { attaching, sizeOf } from "./herdr-holds.ts";
+import { HERDR, LIVE, type Live, until } from "./live.fixture.ts";
+import { type Grid, same, type Terminal } from "./terminal.ts";
 
 /** Prints 90 lines and, in these modes, `ready`; then shows every byte it is typed. */
 const program = (modes: string): string[] =>
@@ -95,7 +96,20 @@ for (const { name, here, start } of LIVE) {
   }, 30_000);
 }
 
-const [herdr] = LIVE;
+const [herdr, core] = LIVE;
+it.skipIf(!core.here || process.platform !== "linux" || process.getuid?.() === 0)("herdr-core: what a program is that hides itself, as Codex does, and where it was started", async () => {
+  await using live = await core.start();
+  const { runtime, root } = live, pane = await live.open(root, ["bash", "--norc", "-i"]), shop = join(root, "shop");
+  mkdirSync(shop);
+  copyFileSync(Bun.which("sh")!, join(shop, "hides"));
+  chmodSync(join(shop, "hides"), 0o111);
+  await until(() => runtime.screen(pane), (screen) => screen.trim() !== "");
+  const works = "printf '\\033]7501;state=working:app=codex\\007'; sleep 30; true";
+  await runtime.type(pane, { command: `cd shop && ./hides -c "${works}"` });
+  expect(await until(() => runtime.running(pane), ({ processes }) => processes[0]?.argv[0] === "./hides")).toEqual({ folder: shop, session: null, processes: [{ pid: expect.any(Number), argv: ["./hides", "-c", works] }] });
+  expect((await until(() => runtime.read(), ({ panes }) => panes[0]?.status === "working")).panes[0]).toMatchObject({ agent: { id: "codex" }, folder: shop });
+}, 30_000);
+
 it.skipIf(!herdr.here)("herdr 1 has a pane's own size back, however soon who wanted another one leaves", async () => {
   await using live = await herdr.start();
   const left = new Map<number, Grid>();
@@ -111,6 +125,36 @@ it.skipIf(!herdr.here)("herdr 1 has a pane's own size back, however soon who wan
   await Bun.sleep(700);
   for (const [pid, own] of left) expect(await sizeOf(pid)).toEqual(own);
 }, 30_000);
+
+it.skipIf(!herdr.here)("herdr 1 has the place of a pane filled again that somebody left smaller, and takes nothing from one that has more", async () => {
+  await using live = await herdr.start();
+  const cat = async (pane: string): Promise<number> => (await until(() => live.runtime.running(pane), ({ processes }) => processes[0]?.argv[0] === "cat")).processes[0]!.pid;
+  const alone = await live.open(live.root, ["cat"]), beside = (await live.runtime.change({ do: "split", pane: await live.open(live.root, ["sh"]), to: "right" }))!;
+  await ask(live.socket, "pane.send_text", { pane_id: beside, text: "exec cat\r" });
+  for (const [pane, place] of [[alone, { columns: 119, rows: 40 }], [beside, { columns: 57, rows: 38 }]] as const) {
+    const pid = await cat(pane), { pane: { terminal_id } } = await ask(live.socket, "pane.get", { pane_id: pane }) as { pane: { terminal_id: string } };
+    // gone without a word, as today's screens go, and an Ovis that is ended while somebody looks
+    const other = async (left: Grid): Promise<() => Promise<unknown>> => {
+      const hold = attaching([HERDR!], live.socket, terminal_id, () => sizeOf(pid))(left, false, () => {});
+      await until(() => sizeOf(pid), (size) => same(size, left));
+      return () => { hold.kill(); return hold.over; };
+    };
+    for (const [left, then] of [[{ columns: 45, rows: 13 }, place], [{ columns: 45, rows: 60 }, { ...place, rows: 60 }], [{ columns: 160, rows: 50 }, { columns: 160, rows: 50 }]] as const) for (const wanted of [null, { columns: 50, rows: 20 }]) {
+      await (await other(left))();
+      const one = await live.runtime.open(pane, wanted, false);
+      await until(() => sizeOf(pid), (size) => same(size, wanted ?? then));
+      await one.leave();
+      await until(() => sizeOf(pid), (size) => same(size, then));
+    }
+    // also where that one goes only while somebody looks on here
+    const goes = await other({ columns: 45, rows: 13 }), one = await live.runtime.open(pane, null, false), looksOn = Promise.withResolvers<void>();
+    one.look({ screen: (_, theirs) => { if (theirs) looksOn.resolve(); }, print() {}, shown() {}, end() {} }, 0);
+    await looksOn.promise;
+    await goes();
+    await until(() => sizeOf(pid), (size) => same(size, place));
+    await one.leave();
+  }
+}, 60_000);
 
 /** `prints` runs in a pane, and what is found there is read from the screen herdr then shows. */
 async function finds(live: Live, prints: string, then: string) {

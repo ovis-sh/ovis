@@ -42,12 +42,14 @@ export interface Way {
   shows?: (pcs: readonly { readonly address: string; readonly connection: string; readonly entities: ReadonlyMap<string, Entity> }[]) => void;
   /** Why the alerts somebody wants do not reach this device: it has no address for them, or the last one was refused. undefined: that is not known yet. Without it these screens look after them themselves. */
   troubled?: () => Promise<"unmade" | "refused" | null | undefined>;
+  /** The PCs that wait to be added to the account somebody is signed in to here, or were with a code that anybody may have typed: each by the name under which this device keeps that its notice was put away. Without it nobody asks. */
+  joins?: () => Promise<readonly { readonly id: string; readonly name: string }[]>;
   /** Shows a file in a tab of its own. Without it that is not offered. */
   openAlone?: (url: string) => void;
   /** The address of a pane in today's Ovis; without one, of today's list with that PC in it, and without a PC of today's Ovis as it was left. */
   today: (pc?: string, pane?: string, view?: string) => string;
-  /** The address of the settings, which only today's Ovis has, at one of their pages. Closing them leads to the screen `back`, which is what stands after `home`. Without it these screens do not come before today's in the app. */
-  settings?: (back: string, page: string) => string;
+  /** The address of the settings, which only today's Ovis has, at one of their pages and a `section` of that; without a page, of today's Ovis itself for something that only it does. Closing them leads to the screen `back`, which is what stands after `home`. Without it these screens do not come before today's in the app. */
+  settings?: (back: string, page?: string, section?: string) => string;
 }
 
 /** An app's own way, or what makes one of the browser's, on a page that a PC has served. */
@@ -77,9 +79,14 @@ const browsers: Way = {
 };
 
 const way = typeof handed === "function" ? handed(browsers) : app ?? browsers;
-export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, download, shows, openAlone, today, troubled } = way;
+export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, download, shows, openAlone, today, troubled, joins } = way;
 /** The settings, which only today's Ovis has, at one of their pages. Where these screens come first, closing them leads back to the one that is open now. */
-export const settingsAt = (page = "menu"): string => FIRST_HERE ? way.settings?.(backHere(), page) ?? `/?${new URLSearchParams({ settings: page, [TODAY]: backHere() })}` : page === "menu" ? today() : `${today()}${today().includes("?") ? "&" : "?"}settings=${page}`;
+export const settingsAt = (page = "menu", section?: string): string => {
+  const at = { settings: page, ...section && { section } };
+  return FIRST_HERE ? way.settings?.(backHere(), page, section) ?? `/?${new URLSearchParams({ ...at, [TODAY]: backHere() })}` : page === "menu" ? today() : `${today()}${today().includes("?") ? "&" : "?"}${new URLSearchParams(at)}`;
+};
+/** Today's Ovis for one thing that only it asks, by a card of its own, and not from then on: another window opens as before. */
+export const visitAt = (): string => FIRST_HERE ? way.settings?.(backHere()) ?? `/?${new URLSearchParams({ [TODAY]: backHere() })}` : today();
 const backHere = (): string => (screenAt(location.href).slice(HOME.length) || "/") + location.search;
 const ASKED = "ovis:next-unlock", WHILE_MS = 30_000;
 /** To today's Ovis for something that only it does, which then leads back here. */
@@ -98,6 +105,16 @@ export const leaveFor = (href: string): void => { remember(SCREENS, "today"); lo
 export const fetch: Way["fetch"] = (url, init) => way.fetch(url, init?.method ? { ...init, headers: { "x-ovis-screen": width(), ...init.headers as Record<string, string> } } : init);
 /** Whether whoever handed out this page, a PC or app.ovis.sh, still does. */
 export const pageIsThere = (): Promise<boolean> => globalThis.fetch(location.pathname).then(({ ok }) => ok, () => false);
+/**
+ * What stands in a style file of this client. Where an `import` failed once, Chrome before 156 never asks again; and while a style sheet is on its way Safari draws nothing of the page.
+ * It is asked for as the page's own link for it does (vite.config.ts), or Safari fetches it twice.
+ */
+export async function styleIn(file: string): Promise<string> {
+  const answer = await globalThis.fetch(file, { mode: "no-cors", credentials: "include", headers: { accept: "text/css" } });
+  // an Ovis from before has a page for whatever it does not know
+  if (!answer.ok || !answer.headers.get("content-type")?.includes("text/css")) throw new Error(`${file}: ${answer.status}`);
+  return answer.text();
+}
 /** What is done is counted by how wide the window is (`Told` in next/protocol/v1.ts), and as today's client measures it. */
 export const NARROW = "(max-width: 640px)";
 export const width = (): "narrow" | "wide" => matchMedia(NARROW).matches ? "narrow" : "wide";

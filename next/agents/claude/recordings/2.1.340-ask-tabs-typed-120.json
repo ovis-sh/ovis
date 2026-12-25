@@ -4,6 +4,13 @@
   "about": null,
   "many": true,
   "write": true,
+  "prose": true,
+  "given": {
+   "options": [
+    "1"
+   ],
+   "text": null
+  },
   "options": [
    {
     "id": "1",
@@ -20,7 +27,8 @@
     "label": "Unit",
     "detail": "Run the unit tests"
    }
-  ]
+  ],
+  "place": "1/2"
  },
  "input": null,
  "suggestion": null

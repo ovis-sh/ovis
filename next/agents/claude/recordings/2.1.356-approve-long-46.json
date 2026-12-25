@@ -2,6 +2,7 @@
  "question": {
   "text": "Do you want to proceed?",
   "about": "Bash command\nCreate the parts\n\ntouch part-0-464359 && \\\n  touch part-1-359737 && \\\n  touch part-2-947640 && \\\n  touch part-3-812918 && \\\n  touch part-4-57533 && \\\n  touch part-5-793207",
+  "command": "touch part-0-464359 && \\\n  touch part-1-359737 && \\\n  touch part-2-947640 && \\\n  touch part-3-812918 && \\\n  touch part-4-57533 && \\\n  touch part-5-793207",
   "many": false,
   "write": false,
   "options": [

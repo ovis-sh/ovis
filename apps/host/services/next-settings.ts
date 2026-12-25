@@ -3,7 +3,7 @@ import type { SharedPreferences, SharedSettingKey } from "../../../packages/prot
 
 /** The settings of all devices that the new screens (next/) read. The others are read only by today's. */
 const READ: readonly SharedSettingKey[] = [
-  "theme", "darkTheme", "lightTheme", "language", "showThinking", "quickReplies",
+  "theme", "darkTheme", "lightTheme", "language", "showThinking", "showQuickReplies", "quickReplies",
   "claudeLaunchMode", "claudeLaunchModel", "claudeLaunchEffort", "codexLaunchMode", "codexLaunchModel", "codexLaunchEffort", "agentPermissions", "agentModels",
 ];
 

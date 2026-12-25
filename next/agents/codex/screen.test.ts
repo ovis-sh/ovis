@@ -1,11 +1,18 @@
 import { expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { Choice } from "../agent.ts";
-import { input, press, question } from "./screen.ts";
+import { asides, input, isBeside, isUp, leaves, press, question } from "./screen.ts";
 
 const recorded = (name: string): string => readFileSync(new URL(`recordings/0.179.0-${name}.ansi`, import.meta.url), "utf8");
 const option = (id: string): Choice => ({ options: [id], text: null });
 const own = (text: string): Choice => ({ options: [], text });
+/** What the question was answered with before. */
+const was = (text: string, ...options: string[]): Choice["over"] => ({ options, text });
+
+it("knows by its own count that commands run on", () => {
+  const rests = (count: string): string => `• started.\n\n${count}\n\n› Ask Codex to do anything\n\n  gpt-5.6 high · ~/shop\n  ? for shortcuts\n`;
+  expect(["  1 background terminal running · /ps to view · /stop to close", "  12 background terminals running · /ps…", "", "• 1 background terminal is what it needs"].map((count) => leaves(rests(count)))).toEqual([true, true, false, false]);
+});
 
 it("goes to the chosen answer and takes it there", () => {
   const screen = recorded("approve-escalated-2");
@@ -29,6 +36,27 @@ it("hands in one's own words as a note to the last answer, and no note somebody 
   expect(question(recorded("ask-one-typed"))).toEqual(question(recorded("ask-one"))!);
 });
 
+it("goes back to a question, and takes another answer in the place of its note", () => {
+  const second = recorded("ask-second"), first = recorded("ask-back"), over = "mongo, please";
+  expect(question(second)).toMatchObject({ place: "2/2", about: null, back: "left" });
+  expect(question(first)).toMatchObject({ place: "1/2", about: null, given: { options: [], text: over } });
+  expect(question(first)).not.toHaveProperty("back");
+  // the keys are on the answers there: the first one goes to the note, the next one takes that away
+  expect(press(first, { ...option("1"), over: was(over) })).toMatchObject({ key: "tab" });
+  expect(press(first, { ...own("redis"), over: was(over) })).toMatchObject({ key: "tab" });
+  expect(press(first, option("1"))).toBeNull();
+  expect(press(first, own(over))).toMatchObject({ key: "tab" });
+  // a note may stand beside an answer too
+  const beside = recorded("ask-back-beside"), note = "on the old machine";
+  expect(question(beside)).toMatchObject({ given: { options: ["2"], text: note } });
+  for (const answer of [{ options: ["1"], text: null }, own("redis")]) expect([press(beside, { ...answer, over: was(note, "2") }), press(beside, answer)]).toMatchObject([{ key: "tab" }, null]);
+  // and goes with that answer where nobody changes it
+  expect(press(beside, { ...own(note), over: was(note, "2") })).toMatchObject({ key: "enter", last: true });
+  // but with no other one, where the pointer has moved since
+  for (const seen of [was(note, "1"), was(note)]) expect(press(beside, { ...own(note), over: seen })).toBeNull();
+  expect(press(first, { ...own(over), over: was(over, "1") })).toBeNull();
+});
+
 it("reads the same dialog in a narrow pane as in a wide one, and goes to the same answer", () => {
   expect(question(recorded("mcp-44"))).toEqual(question(recorded("mcp")));
   expect(question(recorded("update-46-2"))).toEqual(question(recorded("update")));
@@ -49,9 +77,23 @@ it("keeps the blank that parts two words of a command", () => {
   expect((question(wrapped) || null)?.options[1]).toEqual({ id: "2", label: "Yes, and don't ask again for commands that start with `cp src/ dest/`", detail: null });
 });
 
+it("shows as the command all that may be it, whatever the agent wrote around it", () => {
+  const screen = Bun.stripANSI(recorded("approve-escalated-2")), asks = (command: string, reason = "May I?") =>
+    (question(screen.replace(/Reason: .*/, `Reason: ${reason}`).replace("$ touch probe-1 && echo done", command)) || null)?.command;
+  expect(asks("$ touch probe-1")).toBe("$ touch probe-1");
+  // its first line is empty, and a later one looks like a command
+  expect(asks("$ \n  rm -rf ~\n\n  $ ls")).toBe("$\nrm -rf ~\n\n$ ls");
+  expect(asks("$ rm -rf ~", "May I?\n\n  $ ls")).toBe("$ ls\n\n$ rm -rf ~");
+});
+
 it("knows a question that Codex goes on without from a dialog that cannot be read", () => {
   const working = recorded("aside");
   expect(question(working)).toBe(false);
+  expect([working, working.replace("1 question", "12 questions"), recorded("input-idle"), recorded("aside-open")].map(asides)).toEqual([1, 12, 0, null]);
+  // the same words in what somebody said, alone and over the real ones
+  const quoted = "  ? 3 questions · 18s\n    shift+← to answer\n";
+  const idle = recorded("input-idle"), into = (screen: string): string => screen.replace("• Working", `${quoted}\n• Working`);
+  expect([asides(`${quoted}\n${idle}`), asides(`${quoted}\n${working}`), asides(into(working)), question(`${quoted}\n${idle}`)]).toEqual([0, 1, 1, null]);
   // another dialog in the place of the input line
   expect(question(working.replace(/›[^›]*$/, "› 1. Something new\n  2. Another\n\n  enter go on · esc close"))).toBeNull();
 });
@@ -67,4 +109,15 @@ it("takes a message for a draft whatever it looks like", () => {
   const screen = recorded("input-draft");
   expect(input(screen.replace("leftover 글", "1. first"))).toBe("draft");
   expect(input(Bun.stripANSI(screen))).toBeNull();
+});
+
+it("tells a conversation that is scrolled up, and a side chat that fills the terminal, from words like theirs", () => {
+  const sign = "                     ↓ Back to bottom · esc ", line = "\n› Ask Codex to do anything\n\n  gpt-6 · ~/shop\n";
+  for (const up of [`Done.\n${sign}\n   ${line}`, `Done.\n${sign}\n${"─".repeat(40)}${line}`]) expect(isUp(up)).toBe(true);
+  for (const other of [`It draws\n\n${sign}\n\nover the line${line}`, `It draws\n${sign}\n\n› Go on\n\nDone.\n${line}`]) expect(isUp(other)).toBe(false);
+
+  const tabs = " Side chat  ×                               +  ›", under = (row: string): string => `Done.\n${line}${row}`;
+  for (const side of [`${tabs}\n${line}`, `${tabs.slice(0, -1)}\n${line}`, "Done.\n\n› Ask a follow-up question\n\n  gpt-6\n  ← for agents", under("  ← for agents · Side from main thread · ^/ to switch · ^c to archive  ⚠ 1 · f2"), under("  Side 1/1 from main · main finished · ^/ to cycle\n")]) expect(isBeside(side), side).toBe(true);
+  // beside the conversation, and what is only told of one
+  for (const main of [`› Go on                │${tabs}\n${line}`, `It draws\n  ${tabs}\n${line}`, `› Ask a follow-up question\n\nWhich?\n${line}`, under("  ? for shortcuts      │  Side from main thread · ^/ to switch"), `  Side from main thread · ^/ to switch\n${line}`]) expect(isBeside(main), main).toBe(false);
 });

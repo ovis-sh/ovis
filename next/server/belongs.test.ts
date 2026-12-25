@@ -83,6 +83,27 @@ it("knows the conversation it is in, or that is named, by the rest of a long lin
   for (const named of [true, false]) expect(where(shown(rest(one), ...exchange), [[one, ...exchange, "Go on", "The next part is written too."], [one, ...exchange]], 0, named)).toBe(1);
 });
 
+it("stays in a conversation in which the same short words are said again and again, also once nothing else is in sight", () => {
+  const before = Array.from({ length: 12 }, (_, at) => [`Now look at place ${at + 1} of the shop, please`, `In place ${at + 1} of the shop the amounts were rounded too early. ${at + 3} tests pass.`]).flat();
+  const drawn = (lines: readonly string[]): string[] => lines.flatMap((line, at) => at % 2 ? [`• ${line}`, "", "  Worked for 3s • 9:00 AM", ""] : [`› ${line}`, ""]);
+  for (const [says, answers] of [["Go on", "Nothing is left to do."], ["?", "How can I help?"], ["ok", "Fine."]] as const) for (const height of [16, 24, 40]) for (let n = 1; n < 10; n++) {
+    const lines = [...before, ...Array.from({ length: n }, () => [says, answers]).flat()], on = (line: string): string => shown(...[...drawn(lines), "", `› ${line}`, "", "  gpt-5 medium · ~/shop"].slice(-height));
+    expect([says, height, n, belongs(on("Ask Codex to do anything"), [lines], 0).at, belongs(on(says), [lines], 0, true, says).at]).toEqual([says, height, n, 0, 0]);
+  }
+  // but not where it went on since, and that is not there: another says the same
+  const same = ["Go on", "Nothing is left to do."], often = shown(...drawn([...same, ...same, ...same]), ...Array.from({ length: 12 }, (_, at) => `Somebody else's line ${at}, as long as these.`));
+  expect(belongs(often, [[...before, ...same, ...same, ...same, "And the door", "It is shut."]], 0).at).toBe(-1);
+});
+
+it("says that it is a guess where two conversations end in the same short words, and takes none where another has gone on below them", () => {
+  const lines = (what: string): string[] => Array.from({ length: 12 }, (_, at) => `Line ${at}, ${what}`), times = (count: number, ...said: string[]): string[] => Array.from({ length: count }, () => said).flat();
+  // left for the other: only the agent itself can tell
+  for (const says of ["Go on", "👍"]) expect(belongs(shown(...times(5, `❯ ${says}`, "● Done.", "  Worked for 3s • 9:00 AM")), [[...lines("blog"), ...times(5, says, "Done.")], [...lines("shop"), ...times(4, says, "Done.")]], 1)).toMatchObject({ thin: true });
+  const on = shown(...times(4, "› 👍", "• Done.", "  Worked for 3s • 9:00 AM"), "› Deploy the blog now", "• Explored", "  └ Read a.ts, b.ts");
+  // it is there with too little of its own, so it is nobody's
+  expect(belongs(on, [[...lines("blog"), ...times(4, "👍", "Done."), "Deploy the blog now", "git status -sb"], [...lines("shop"), ...times(4, "👍", "Done.")]], 1).at).toBe(-1);
+});
+
 it("follows into a fork in which the last words are said again", () => {
   const long = Array.from({ length: 90 }, (_, at) => `rule ${at} of the shop`).join(", "), fork = ["Go on", "Step three is done."];
   for (const before of [["Build the shop", "The door is done."], ["Build the shop", long]]) for (const just of [true, false])
@@ -105,6 +126,42 @@ it("takes the known one where it is named too and another agrees alike, and none
   // nor is it the one where another's words stand below its last
   expect(of([long, "› Write the invoice"], [[...before, long], ["Write the invoice"]], 0, true)).toBe(1);
   expect(of(drawn, [before], -1, true)).toBe(-1);
+});
+
+it("knows a first answer whose links are drawn as nothing but their words, where herdr names that conversation", () => {
+  // as Codex 0.179 draws them
+  const all = [
+    ["I changed [src/app.ts](/home/me/shop/src/app.ts:2) as you asked, and nothing else.", "I changed src/app.ts as you asked, and nothing else."],
+    ["See [the plan](</home/me/shop/docs/my plan.md>) for it.", "See the plan for it."],
+    ["See [the guide](https://example.com/guide \"The Guide\") for it.", "See the guide (https://example.com/guide) for it."],
+    ["**Done**: see [`src/app.ts`](src/app.ts), [app.ts:2](/home/me/shop/src/app.ts:2).", "Done: see src/app.ts, app.ts:2."],
+    // in code it is no link
+    ["Write `[the plan](docs/plan.md)` and see [src/app.ts](/home/me/shop/src/app.ts:2).", "Write [the plan](docs/plan.md) and see src/app.ts."],
+  ] as const;
+  for (const [says, draws] of all) {
+    const terminal = shown("› Fix it", `• ${draws}`, "  Worked for <1s • 2:38 PM", "› Ask Codex to do anything"), own = ["Fix it", says];
+    const at = (known: number, named: boolean, ...others: string[][]): number => belongs(terminal, [own, login, ...others], known, false, "", named).at;
+    expect([draws, at(-1, true), at(0, true), at(-1, true, own)]).toEqual([draws, 0, 0, 0]);
+    // another may have been told the same but for where the link goes, and so has a fork
+    expect([at(-1, false), at(1, true), at(-1, true, [...own, "Do the same for shipping"])]).toEqual([-1, -1, -1]);
+    if (says.includes("/home/me")) expect(at(-1, true, ["Fix it", says.replaceAll("/home/me", "/home/you")])).toBe(-1);
+    const since = ["Do the same for shipping", "I changed [src/shipping.ts](/home/me/shop/src/shipping.ts:7) the same way."], on = shown("› Fix it", `• ${draws}`, "› Do the same for shipping");
+    for (const known of [-1, 0]) for (const [screen, fork] of [[on, since.slice(0, 1)], [`${on}\n• I changed src/shipping.ts the same way.`, since]] as const)
+      expect(belongs(screen, [own, [...own, ...fork]], known, false, "", true).at).not.toBe(0);
+  }
+  // nor is a file's name anywhere on the screen a line that is nothing but a link to it
+  const files = ["Which files?", "- [src/cart.ts](/home/me/workspace/shop/packages/src/cart.ts:12)", "- [src/bill.ts](/home/me/workspace/shop/packages/src/bill.ts:3)"];
+  expect(belongs(shown("• Ran git show --stat --name-only", "  └ src/cart.ts", "    src/bill.ts", "• Both are fine"), [files, login], 0, false, "", true).at).toBe(-1);
+});
+
+it("stays in the conversation that is named where a low terminal has room for nothing but its short last answer", () => {
+  const before = Array.from({ length: 6 }, (_, at) => [`Look at part ${at}`, `Part ${at} is fine.`]).flat(), own = [...before, "And the door", "The door is shut."];
+  const low = shown("• The door", "  is shut.", "  Worked for <1s • 2:38 PM", "› Ask Codex to do anything", "  gpt-5 medium · ~/shop · Look at part 0", "  ← for agents · ? for shortcuts");
+  const at = (terminal: string, known: number, named: boolean, other = login): number => belongs(terminal, [own, other], known, false, "", named).at;
+  expect([at(low, 0, true), at(shown("› And the door", low), 0, true), at(low, 0, false), at(low, -1, true)]).toEqual([0, 0, -1, -1]);
+  // but not once its last answer is another, stands within or below another's words, or is another's too, nor where there is room for more
+  for (const other of [low.replace("is shut", "is open"), low.replace("The door", "I looked. The door"), shown("• The window is fixed.", low), shown(low, "a", "b", "c")]) expect(at(other, 0, true)).toBe(-1);
+  for (const other of [[...own, "And the window"], [...login, "The door is shut."]]) expect(at(low, 0, true, other)).toBe(-1);
 });
 
 it("knows the call that a dialog shows a part of", () => {

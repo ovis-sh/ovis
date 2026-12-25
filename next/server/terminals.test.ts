@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "bun:test";
+import { afterEach, expect, it, spyOn } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,13 +13,13 @@ afterEach(() => { rmSync(folder, { recursive: true, force: true }); });
 
 /** A runtime with the pane "p", which is up from the `up`th opening on, and the sizes it was asked to open that in. */
 function scripted(up = 1) {
-  const opened: (Grid | null)[] = [];
-  const terminal: Terminal = { look(reader) { reader.screen({ columns: 80, rows: 24 }); reader.shown(); return { read() {}, leave() {} }; }, type: async () => {}, size() {}, leave: async () => {} };
+  const opened: (Grid | null)[] = [], left: Terminal[] = [];
+  const terminal: Terminal = { look(reader) { reader.screen({ columns: 80, rows: 24 }); reader.shown(); return { read() {}, leave() {} }; }, type: async () => {}, size() {}, leave: async () => { left.push(terminal); } };
   const runtime = {
     kind: "herdr", watched: async () => false, read: async () => ({ panes: [{ id: "p" }] }),
     async open(pane: string, grid: Grid | null) { if (pane !== "p" || opened.push(grid) < up) throw new Error("not there"); return terminal; },
   } as unknown as Runtime;
-  return { opened, terminals: new Terminals(runtime, new Turns(), undefined, file) };
+  return { opened, left, terminals: new Terminals(runtime, new Turns(), undefined, file) };
 }
 function look(terminals: Terminals, pane: string, viewer: string, columns: number) {
   const seen = { closed: undefined as number | undefined, words: "" };
@@ -61,4 +61,20 @@ it("knows who had the size also when its runtime comes up later, and when all ha
   await until(() => readFileSync(file, "utf8") !== "");
   expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(JSON.parse(kept));
   again.leave();
+});
+
+it("gives a terminal its own size again that nobody has come back to since a server before this one ended", async () => {
+  const kept = { key: "true p phone", wish: 0, grid: { columns: 45, rows: 30 }, alone: false, behind: false, sizing: true };
+  for (const back of [true, false]) {
+    await Bun.write(file, JSON.stringify({ p: [kept] }));
+    const timers = spyOn(globalThis, "setTimeout"), { opened, left, terminals } = scripted(), [late] = timers.mock.calls.find(([, ms]) => ms === 15_000)!;
+    timers.mockRestore();
+    const one = back ? look(terminals, "p", "phone", 45) : null;
+    // also who is only just on their way in has come back
+    late();
+    await until(() => one ? one.words.includes('"shown"') : left.length === 1);
+    expect(opened).toEqual([one ? kept.grid : null]);
+    expect(left).toHaveLength(one ? 0 : 1);
+    one?.leave();
+  }
 });

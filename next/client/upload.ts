@@ -1,5 +1,5 @@
 import { MOST_BYTES, Piece, Uploaded } from "../protocol/v1.ts";
-import { type Attached, PATIENCE_MS, post } from "./outbox.ts";
+import { type Attached, PATIENCE_MS, post, uuid } from "./outbox.ts";
 import { photo } from "./photo.ts";
 
 /** Those of `files` that can be sent, and the others with how large they are, in words; "" where there is none. */
@@ -13,6 +13,8 @@ export function fitting(files: readonly File[]): { fit: File[]; large: string } 
  * and a fast one waits seldom. But no more than so many times as many: a few are through a slow line at once, too.
  */
 const LEAST = 16 * 1024, MOST = 1024 * 1024, PIECE_MS = 2_000, GROWS = 4;
+/** This window, among all that hand the same message over: the PC lets one of them send at a time. The others ask as often. */
+const WINDOW = uuid(), ASKS_MS = 5_000;
 
 /**
  * Sends the files that have no path yet, one after another, and says whether the PC has them all: false where it does not
@@ -26,8 +28,8 @@ export async function uploadTo(at: string, files: readonly Attached[], id: strin
     const body = bodies[i]!;
     if (attached.path === undefined) {
       const isDrawn = body !== attached.file;
-      // drawn once more, in another tab or after a new start, it may have other bytes, which must not mix
-      const path = await inPieces(at, isDrawn ? body.name : attached.name, body, `${id}-${i}-${body.size}${isDrawn ? await sumOf(body) : ""}`, wanted, (there) => far((before + there) / all));
+      // drawn once more, in another window or after a new start, it may have other bytes, which must not mix
+      const path = await inPieces(at, { name: isDrawn ? body.name : attached.name, of: `${id}-${i}`, sum: isDrawn ? await sumOf(body) : "" }, body, wanted, (there) => far((before + there) / all));
       if (!path) return path === null ? null : false;
       attached.path = path;
     }
@@ -37,32 +39,38 @@ export async function uploadTo(at: string, files: readonly Attached[], id: strin
 }
 
 /** The same for the same bytes; `crypto.subtle` is only there with https. */
-const sumOf = async (file: File): Promise<string> => `-${(new Uint8Array(await file.arrayBuffer()).reduce((sum, byte) => Math.imul(sum ^ byte, 16_777_619), 0) >>> 0).toString(36)}`;
+const sumOf = async (file: File): Promise<string> => `${(new Uint8Array(await file.arrayBuffer()).reduce((sum, byte) => Math.imul(sum ^ byte, 16_777_619), 0) >>> 0).toString(36)}`;
 
 /** Where the PC keeps it; "" where it does not take it, null as above. */
-async function inPieces(at: string, name: string, file: File, id: string, wanted: () => boolean, far: (there: number) => void): Promise<string | null> {
-  let there = 0, size = LEAST, missed = false;
+async function inPieces(at: string, its: { name: string; of: string; sum: string }, file: File, wanted: () => boolean, far: (there: number) => void): Promise<string | null> {
+  // without a size it only asks how much is there: before it sends anything, and after a cut
+  let there = 0, size = 0, missed = false;
   while (wanted()) {
     const from = Date.now(), piece = file.slice(there, there + size);
-    let answer = await post(`${at}/pieces?${new URLSearchParams({ name, of: id, at: String(there), size: String(file.size) })}`, piece, PATIENCE_MS).catch(() => null);
+    let answer = await post(`${at}/pieces?${new URLSearchParams({ ...its, by: WINDOW, size: String(file.size), ...size > 0 && { at: String(there) } })}`, piece, PATIENCE_MS).catch(() => null);
     if (!answer) {
       if (missed) return null;
       missed = true;
-      size = LEAST;
+      size = 0;
       continue;
     }
     if (answer.status === 404) {
       if (!wanted()) return null;
       // an Ovis from before the pieces takes it as a whole
-      answer = await post(`${at}/files?name=${encodeURIComponent(name)}`, file, 10 * PATIENCE_MS).catch(() => null);
+      answer = await post(`${at}/files?name=${encodeURIComponent(its.name)}`, file, 10 * PATIENCE_MS).catch(() => null);
       return answer && (Uploaded.safeParse(answer.said).data?.path ?? "");
     }
     const now = Piece.safeParse(answer.said).data;
     if (!now) return "";
     far(there = now.there);
     if (now.path !== undefined) return now.path;
-    missed = false;
-    size = Math.round(Math.min(MOST, size * GROWS, Math.max(LEAST, piece.size / (Date.now() - from || 1) * PIECE_MS)));
+    const { waits } = now;
+    // that it can ask says nothing of whether a piece goes through, as of a file that changed on the disk since
+    if (size > 0 || waits !== undefined) missed = false;
+    if (waits !== undefined) {
+      await new Promise((resolve) => setTimeout(resolve, Math.min(waits, ASKS_MS)));
+      size = 0;
+    } else size = Math.round(Math.max(LEAST, Math.min(MOST, size * GROWS, piece.size / (Date.now() - from || 1) * PIECE_MS)));
   }
   return null;
 }

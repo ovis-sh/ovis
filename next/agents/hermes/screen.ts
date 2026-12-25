@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { type Cell, cells, joined, linesOf, showsText } from "../screen.ts";
+import { asProse, type Cell, cells, joined, linesOf, showsText } from "../screen.ts";
 
 const RULE = /^─{8,}$/, STATUS = " ☤ ";
 /** The line to write on: a sign goes before its `❯`, and stands for it in a narrow pane. */
@@ -98,8 +98,8 @@ function asks(rows: readonly string[], columns: number, own: string[] | null): D
   const block = rows.slice(at, next < 0 ? rows.length : next), state = rows.slice(1, at + 1).join("\n");
   const ROW = /^ {2}[❯ ] (?:\[[x ]\] )?(\d)\. (.*)$/, answers = answersIn(block, ROW, /^ {6}\S/), head = answers?.first ?? block.length;
   // without answers to choose from, only where to write is said under the question
-  const text = joined(block.slice(0, head).map((line) => line.replace(/^[▸ ] /, "")), columns - 2).replace(/ Type your answer in the prompt below, then press Enter\.$/, "");
-  const asked = { text, about: null, options: [] };
+  const text = asProse([block.slice(0, head).map((line) => line.replace(/^[▸ ] /, ""))], columns - 2).replace(/\s+Type your answer in the prompt below, then press Enter\.$/, "");
+  const asked = { text, about: null, prose: true as const, options: [] };
   if (!answers) return own && !block.some((line) => ROW.test(line)) ? { asked: { ...asked, many: false, write: true }, ticks: [], write: -1, own, at: state } : null;
   if (answers.end !== block.length || !block.slice(0, head).every((line) => /^(?:▸| ) \S/.test(line))) return null;
   const ticks = block.filter((line) => ROW.test(line)).map((line) => /^ {2}[❯ ] \[x\]/.test(line)), many = /^ {2}[❯ ] \[/.test(block[head]!), labels = answers.labels.slice(0, -1);

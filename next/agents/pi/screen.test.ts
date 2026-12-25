@@ -21,6 +21,13 @@ it("asks the same while its seconds count down", () => {
   expect(question(screen.replace("(58s)", "(7s)"))).toEqual(question(screen)!);
 });
 
+it("reads its first question on herdr-core as well, whose last line is a sign longer than the screen", () => {
+  const trust = Bun.stripANSI(recorded("1.4.0-trust.ansi")).split("\n"), end = trust.findLastIndex((line) => /^─+$/.test(line)), alone = trust.slice(0, end + 1);
+  expect(question([...alone.slice(0, -1), `${alone.at(-1)}─`].join("\n"))).toEqual(question(recorded("1.4.0-trust.ansi"))!);
+  // a rule in what it asks about is as short as it was
+  expect(question([...alone.slice(0, -1), `${alone.at(-1)}──`].join("\n"))).toBeNull();
+});
+
 it("writes on an empty line only, and hands in what stands there", () => {
   const empty = recorded("1.4.0-input.ansi"), typed = Bun.stripANSI(empty).replace(/^>.*$/m, "> feat/cart of the shop");
   expect(press(empty, own("feat/cart"))).toMatchObject({ text: "feat/cart" });

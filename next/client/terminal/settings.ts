@@ -1,6 +1,6 @@
 import { type Colors, type KeyBarItem, keyBarFloats, recordedKeyBar, storedKeyBar } from "../../../packages/terminal/index.ts";
 import { remember } from "../remember.ts";
-import { all, brought, saved, touch } from "../settings.ts";
+import { all, brought, font, saved, touch } from "../settings.ts";
 
 /** The settings of the terminal a person made in the old client, from where it keeps them, and read as it reads them (its lib/settings.ts). */
 const within = (value: unknown, least: number, most: number): number | null => typeof value === "number" && Number.isFinite(value) ? Math.min(most, Math.max(least, value)) : null;
@@ -26,7 +26,7 @@ const lineHeight = given !== null && (isKept(height) || given !== 1.1) ? Math.ro
 export const smallScreen = matchMedia("(max-width: 768px), (pointer: coarse) and (max-height: 500px)");
 let size = chosenSize();
 
-const font = all["terminalFontFamily"];
+const family = font(all["terminalFontFamily"]);
 /** What somebody could choose to keep of the old lines. */
 const HISTORY_MB = [2, 5, 10, 20, 50];
 const speed = within(all["terminalWheelSpeed"], 1, 10);
@@ -37,7 +37,7 @@ const items: readonly KeyBarItem[] = storedKeyBar(saved, recordedKeyBar(all), Ar
 
 export const terminalSettings = {
   /** What it is drawn with: signs of a prompt first, then the font somebody chose, then ours, which is as wide on every device. */
-  font: ['"Ovis Powerline"', '"Symbols Nerd Font Mono"', ...typeof font === "string" && font.trim() && CSS.supports("font-family", font) ? [font] : [],
+  font: ['"Ovis Powerline"', '"Symbols Nerd Font Mono"', ...family ? [family] : [],
     '"Ovis Mono"', '"Ovis Korean"', "ui-monospace", "Menlo", "Consolas", '"Noto Sans Mono CJK KR"', '"D2Coding"', "monospace", '"Malgun Gothic"'].join(", "),
   get size(): number { return size ?? (smallScreen.matches ? 13 : 14); },
   get lineHeight(): number { return lineHeight ?? (smallScreen.matches ? 1 : 1.1); },

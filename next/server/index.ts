@@ -1,9 +1,10 @@
 import { homedir, hostname, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
-import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, type Load, Look, Message, ModelChange, type Models, MOST_BYTES, Mute, type NamedFiles, type OtherPc, type Pane, type Pc, type Piece, type Pin, PinChange, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written } from "../protocol/v1.ts";
+import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, Later as Wish, type Load, Look, Message, ModelChange, type Models, MOST_BYTES, Mute, type NamedFiles, Now, type OtherPc, type Pane, type Pc, type Piece, type Pin, PinChange, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written, type Viewing } from "../protocol/v1.ts";
 import { carried } from "./carried.ts";
 import { changes, patch } from "./changes.ts";
+import { cutsOf, mayClose } from "./closing.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts, type Source } from "./alerts.ts";
 import { Asides } from "./aside.ts";
@@ -12,10 +13,12 @@ import { Chats } from "./chats.ts";
 import { type Begins, BY_CHANGE, type Counts, delivered, isPressed } from "./counts.ts";
 import { Far } from "./far.ts";
 import { Files, MOST_EDITED, Refused, revoked } from "./files.ts";
+import { Later } from "./later.ts";
 import { Limits } from "./limits.ts";
 import { List } from "./list.ts";
 import { Named } from "./named.ts";
 import { load } from "./load.ts";
+import { intoOf } from "./pulls.ts";
 import { type Access, Push } from "./push.ts";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
@@ -39,7 +42,7 @@ export interface Next {
   /** Has who looks at the terminal of a pane here let go of it, for another program that wants it: `Terminals.giveWay`. */
   giveWay(own: string): Promise<boolean>;
   /** The devices this one tells of what waits. The host has alerts of its own for the earlier screens (`Host.alerts`), which leave to these what they tell (`Alerts.tells`), and take a device back with `drop`. */
-  alerts: { tells(endpoint: string, pc: string | null, pane: string, asks: boolean): boolean; wish(endpoint: string, wishes: AlertDevice["wishes"]): void; drop(endpoint: string): void };
+  alerts: { has(endpoint: string): boolean; tells(endpoint: string, pc: string | null, pane: string, asks: boolean): boolean; wish(endpoint: string, wishes: AlertDevice["wishes"]): void; drop(endpoint: string): void };
   /** Ends what it started beside the terminals; over once nothing of it is left. */
   stop(): Promise<void>;
 }
@@ -119,7 +122,7 @@ const isForeign = (request: Request): boolean => !["same-origin", "none", null].
 const BY_GIT = [["no_commits", /invalid reference: HEAD$/m], ["bad_branch", /is not a valid branch name/], ["dirty", /contains modified or untracked files|^dirty_worktree/]] as const;
 /** What is read or written on this PC's own disk. */
 const DISK = /^\/v1\/(?:worktrees|files|load|limits|panes\/[^/]+\/(?:files|pieces|changes|commands|model))$/;
-const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|files|pieces|seen|terminal|find|lines|commands|changes|model|aside|writing|work)|chat(?:\/([^/]+)(?:\/(\d+))?)?)$/;
+const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|now|later|files|pieces|seen|terminal|find|lines|commands|changes|model|aside|writing|work|view)|chat(?:\/([^/]+)(?:\/(\d+))?)?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
@@ -131,14 +134,19 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   const pieces = new Pieces(join(folder ?? join(tmpdir(), "ovis"), "next-pieces"));
   const asides = new Asides(chats), named = new Named(files.closed);
   const turns = new Turns(), terminals = new Terminals(runtime, turns, (pane) => host?.typed(pane), folder && join(folder, "next-sizes.json"));
-  const talk = new Talk(runtime, questions, chats, new Receipts(folder && join(folder, "next-requests.jsonl")), turns, (pane) => host?.typed(pane));
+  const receipts = new Receipts(folder && join(folder, "next-requests.jsonl")), talk = new Talk(runtime, questions, chats, receipts, turns, (pane) => host?.typed(pane));
+  const later = new Later(chats, talk, receipts, turns, folder && join(folder, "next-later.json"), (owner) => !host || host.access(owner) === "all");
   /** What types: each checks its body, and answers with a receipt. */
-  const acts: Record<string, (pane: string, body: unknown, access: AbortSignal, request: Request) => Promise<Receipt> | null> = {
-    answer: (pane, body, access) => { const given = Answer.safeParse(body); return given.success ? talk.answer(pane, given.data, access, answered(pane)) : null; },
-    message: (pane, body, access, request) => { const given = Message.safeParse(body); return given.success ? talk.message(pane, given.data, access, delivered(counts, request, ["chat_send"])) : null; },
+  const acts: Record<string, (pane: string, body: unknown, access: AbortSignal, request: Request, owner: string | null) => Promise<Receipt> | null> = {
+    answer: (pane, body, access) => { const given = Answer.safeParse(body); return given.success ? talk.answer(pane, given.data, access, given.data.back ? undefined : answered(pane)) : null; },
+    message: (pane, body, access, request) => { const given = Message.safeParse(body); return given.success ? talk.message(pane, given.data, access, spoken(pane, delivered(counts, request, ["chat_send"]))) : null; },
     model: (pane, body, access, request) => { const given = ModelChange.safeParse(body); return given.success ? talk.model(pane, given.data, access, delivered(counts, request, ["model_change"])) : null; },
-    stop: (pane, body, access, request) => { const given = Stop.safeParse(body); return given.success ? talk.stop(pane, given.data, access, delivered(counts, request, ["composer_stop"])) : null; },
+    stop: (pane, body, access, request) => { const given = Stop.safeParse(body); return given.success ? talk.stop(pane, given.data, access, spoken(pane, delivered(counts, request, ["composer_stop"]))) : null; },
+    now: (pane, body, access) => { const given = Now.safeParse(body); return given.success ? talk.now(pane, given.data, access) : null; },
+    later: (pane, body, access, _request, owner) => { const given = Wish.safeParse(body); return given.success ? later.wish(pane, given.data, owner, access) : null; },
   };
+  /** Somebody says something there, or stops it: nothing is to be said there later. */
+  const spoken = (pane: string, counted: Begins): Begins => () => { const ends = counted(); return (result) => { ends(result); if (result.result !== "refused") later.drop(pane); }; };
   const answered = (pane: string): Begins => () => { const ends = counts?.answering(pane); return ({ result }) => ends?.(result === "delivered"); };
 
   /** A picture out of a record, which stays what it is: the browser asks for it once. */
@@ -209,7 +217,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   async function changed(pane: string, asked: URLSearchParams): Promise<Response> {
     try {
       const { folder } = await runtime.running(pane), path = asked.get("path");
-      if (path === null) return Response.json(await changes(folder, asked.get("of") === "branch", files) satisfies Changes, { headers: { "cache-control": "no-store" } });
+      if (path === null) return Response.json(await changes(folder, asked.get("of") === "branch", files, (branch, root) => intoOf(list.all().entities, branch, root)) satisfies Changes, { headers: { "cache-control": "no-store" } });
       return new Response(await patch(folder, asked.get("from") ?? "", path, asked.get("was"), files), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
     } catch (error) { return refusal(error); }
   }
@@ -225,7 +233,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   /** Changes the tabs one after the other: each change finds what the last one left. None waits for an agent that another one starts, nor for git. */
   const inOrder: Runtime = { ...runtime, change(wanted, access) {
     if (wanted.do === "new_worktree" || wanted.do === "delete_worktree") return runtime.change(wanted, access);
-    const done = changing.then(() => { if (access?.aborted) throw revoked(); return runtime.change(wanted, access); });
+    const done = changing.then(async () => { if (access?.aborted) throw revoked(); await mayClose(wanted, runtime, list, chats); return runtime.change(wanted, access); });
     changing = done.catch(() => {});
     return done;
   } };
@@ -242,11 +250,14 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     } catch (error) {
       if (error instanceof Refused) return refusal(error);
       if (error instanceof Refusal && error.kind === "unsure") return failure(504, "unsure", error.message);
+      const cuts = error instanceof Refusal ? cutsOf(error.kind) : undefined;
+      if (cuts) return failure(409, cuts, (error as Refusal).message);
       const why = (error instanceof Error ? error.message : String(error)).replace(/^worktree\.\w+: /, ""), kind = error instanceof Refusal ? error.kind : undefined;
       return failure(409, BY_GIT.find(([, words]) => words.test(why) || (kind && words.test(kind)))?.[0] ?? "not_done", why);
     } finally {
       over?.();
-      void list.refresh();
+      // what is being read since before the change does not have it
+      void list.news();
     }
   }
 
@@ -399,8 +410,8 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   }
 
   return {
-    alerts: { tells: (...asked) => alerts?.tells(...asked) ?? false, wish(endpoint, wishes) { push?.wish(endpoint, wishes); }, drop(endpoint) { push?.drop(endpoint); alerts?.follow(); } },
-    stop() { alerts?.end(); terminals.stop(); return asides.stop(); },
+    alerts: { has: (endpoint) => push?.has(endpoint) ?? false, tells: (...asked) => alerts?.tells(...asked) ?? false, wish(endpoint, wishes) { push?.wish(endpoint, wishes); }, drop(endpoint) { push?.drop(endpoint); alerts?.follow(); } },
+    stop() { alerts?.end(); terminals.stop(); later.stop(); return asides.stop(); },
     giveWay: (own) => terminals.giveWay(own),
     socket({ pathname, searchParams }, types, until, owner = null) {
       if (pathname === "/v1/events") return carried(() => news(searchParams, until, owner, types));
@@ -448,6 +459,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (entry === "search") return use("GET") ?? search(pane, searchParams);
       if (!what) return use("GET") ?? chat(pane, entry, searchParams);
       if (what === "commands") return use("GET") ?? commands(pane);
+      if (what === "view") return use("GET") ?? talk.views(pane).then((views) => views === null ? failure(404, "not_found", `Nobody knows where the agent in ${pane} has its line`) : Response.json(views satisfies Viewing), () => failure(503, "not_told", `What stands in ${pane} cannot be seen just now`));
       if (what === "work") return use("GET") ?? chats.work(pane, { pages: searchParams.has("pages"), steps: searchParams.has("steps") }).then((work) => Response.json(work satisfies Work), () => failure(500, "failed", `What the agent of ${pane} works on cannot be read now`));
       if (what === "writing") return use("GET") ?? streamed(until, ({ tell, atEnd }) => atEnd(follow(writing, pane, undefined, tell)));
       if (what === "model" && request.method === "GET") return models(pane, searchParams.get("program"));
@@ -464,14 +476,16 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
           : path === null ? failure(413, "too_large", "A file may have 32 MB") : failure(500, "failed", "The file could not be kept");
       }
       if (what === "pieces") {
-        const name = searchParams.get("name") ?? "", of = searchParams.get("of") ?? "", [at, size] = [Number(searchParams.get("at")), Number(searchParams.get("size"))] as const;
+        const [name, of, by, sum] = ["name", "of", "by", "sum"].map((key) => searchParams.get(key) ?? "") as [string, string, string, string], at = Number(searchParams.get("at")), size = Number(searchParams.get("size")), wrong = (): Response => failure(400, "invalid", "This is no piece of a file");
         if (size > MOST_BYTES) return failure(413, "too_large", "A file may have 32 MB");
+        if (!/^[\w-]{8,100}$/.test(of) || !/^\w{0,20}$/.test(sum) || !Number.isInteger(size) || !Number.isInteger(at) || at < 0) return wrong();
+        const ends = pieces.begins(of, by), waits = typeof ends === "number" ? { waits: ends } : {};
         try {
-          const piece = new Uint8Array(await request.arrayBuffer());
-          if (!/^[\w-]{8,100}$/.test(of) || !Number.isInteger(at) || at < 0 || !(at + piece.byteLength <= size)) return failure(400, "invalid", "This is no piece of a file");
-          const there = await pieces.add(of, at, size, piece, async (whole) => keep((await runtime.running(pane)).folder, name, whole));
-          if (there !== null) return Response.json((typeof there === "number" ? { there } : { there: size, path: there }) satisfies Piece);
-        } catch { /* as where it is not kept */ }
+          const piece = typeof ends === "number" || !searchParams.has("at") ? null : new Uint8Array(await request.arrayBuffer());
+          if (at + (piece?.byteLength ?? 0) > size) return wrong();
+          const there = await (piece ? pieces.add(of, sum, size, at, piece, async (whole) => keep((await runtime.running(pane)).folder, name, whole)) : pieces.there(of, sum, size));
+          if (there !== null) return Response.json((typeof there === "number" ? { there, ...waits } : { there: size, path: there }) satisfies Piece);
+        } catch { /* as where it is not kept */ } finally { if (typeof ends === "function") ends(); }
         return failure(500, "failed", "The file could not be kept");
       }
       if (what === "seen") {
@@ -491,7 +505,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       // it may answer before the receipt is there
       writing.expect(pane);
       try {
-        const receipt = await acts[what]!(pane, await request.json().catch(() => null), access.signal, request);
+        const receipt = await acts[what]!(pane, await request.json().catch(() => null), access.signal, request, owner);
         if (!receipt) return failure(400, "invalid", `This is no ${what}`);
         if (what === "message" && receipt.result !== "refused") list.expect(pane);
         writing.expect(pane);

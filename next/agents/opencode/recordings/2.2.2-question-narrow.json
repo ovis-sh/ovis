@@ -4,6 +4,9 @@
   "about": null,
   "many": true,
   "write": true,
+  "prose": true,
+  "place": "2/2",
+  "back": "left",
   "options": [
    {
     "id": "1",

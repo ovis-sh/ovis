@@ -114,7 +114,7 @@ export function shop(): Map<string, ScriptedPc> {
   desk.commands = [{ name: "clear", about: "대화를 비우고 새로 시작" }, { name: "compact", about: "대화를 줄여 이어 가기" }, { name: "model", about: "모델 고르기" }, { name: "resume", about: "지난 대화 이어 가기" }];
   for (const [path, text] of Object.entries(FILES)) desk.files.set(`/home/me/shop/${path}`, text);
   desk.changes = { root: "/home/me/shop", branch: "feat/idempotency", main: null, from: "4a1c9e0", cut: false, files: [
-    { path: "src/lib/idempotency.ts", was: null, what: "new", added: null, removed: null }, { path: "src/routes/payments.ts", was: null, what: "changed", added: 3, removed: 1 }, { path: "src/routes/refund-old.ts", was: null, what: "deleted", added: 0, removed: 18 },
+    { path: "src/lib/idempotency.ts", was: null, what: "new", added: null, removed: null, now: "a1" }, { path: "src/routes/payments.ts", was: null, what: "changed", added: 3, removed: 1, now: "b1" }, { path: "src/routes/refund-old.ts", was: null, what: "deleted", added: 0, removed: 18, now: "gone" },
   ] };
   desk.patches.set("src/routes/payments.ts", PATCH);
   desk.chats.set("pay", talk(
@@ -122,7 +122,7 @@ export function shop(): Map<string, ScriptedPc> {
     { type: "tool", name: "Read", summary: "src/routes/payments.ts" }, { type: "tool", name: "Edit", summary: "src/lib/idempotency.ts" }, { type: "tool", name: "Edit", summary: "src/routes/payments.ts" },
     { type: "tool", name: "Bash", summary: "bun test payments" }, { type: "tool", name: "Bash", summary: "bun test payments", ok: false }, { type: "tool", name: "Bash", summary: "bun test" },
     { type: "text", text: "원인은 재시도였습니다. 휴대폰이 답을 못 받으면 같은 요청을 한 번 더 보내는데, 서버가 그것을 새 결제로 처리했습니다.\n\n이제 같은 키로 다시 온 요청은 처음 답을 그대로 돌려줍니다." },
-    { type: "files", changed: ["src/lib/idempotency.ts", "src/routes/payments.ts"], added: ["src/lib/idempotency.ts"] },
+    { type: "files", changed: ["src/lib/idempotency.ts", "src/routes/payments.ts"], added: ["src/lib/idempotency.ts"], lines: [{ added: 24, removed: 0 }, { added: 3, removed: 1 }] },
     { type: "user", text: "테스트 통과하면 올려 줘" },
     { type: "text", text: "테스트 14개가 모두 통과했습니다. 브랜치를 올리겠습니다." },
     { type: "tool", name: "Bash", summary: "git push origin feat/idempotency", ok: null },

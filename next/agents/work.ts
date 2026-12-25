@@ -8,6 +8,8 @@ export interface GoesOn {
   background?: true | "unknown";
   /** When it goes on by itself, as its last turn set; 0 where that was taken back. */
   wakes?: number;
+  /** Its last turn is over as its record says, and nothing was asked since. */
+  over?: true;
 }
 
 /** So many steps of a plan are kept, and so many things that have ended. */
@@ -19,32 +21,49 @@ type Kind = Pick<Call, "apart" | "until">;
 /** Follows what a record tells, one after the other, for what an agent has started, and for the plan it keeps. */
 export class Work {
   /** By its name, with the turn that started it. The one that began or ended last stands last. */
-  readonly #tasks = new Map<string, Task & Kind & { turn: number }>();
+  readonly #tasks = new Map<string, Task & Kind & { turn: number; lives?: number }>();
   /** By a call that has no answer yet, what it is about, and what it says of what it starts. */
-  readonly #calls = new Map<string, { title: string } & Pick<Call, "at"> & Kind>();
+  readonly #calls = new Map<string, { title: string } & Pick<Call, "at" | "name"> & Kind>();
+  /** What a person said that it has not read yet. */
+  #queue: { text: string; began: number | null }[] = [];
+  /** How many wait there in all. */
+  #waiting = 0;
   /** The helpers it made, also those that ended long ago. */
   readonly made = new Set<string>();
   #plan = new Map<string, Step>();
   #turn = 0;
   #wakes: number | undefined;
+  /** The same, whatever was said since: a message takes no wake-up back. */
+  #rings = 0;
+  /** By its name, when each was made that wakes it on its own days and hours. */
+  readonly #schedules = new Map<string, number | null>();
   /** It has stopped for a word of others, since then. */
   #waits: Pick<Task, "began"> | null = null;
   /** The turn is over, and the next message begins one. */
   #over: boolean;
+  /** It has said its last word. */
+  #rests = false;
 
   /** `begins`: what is told goes back to where a turn began, or the record did. `steers`: a message before its turn is over got in on the way, which nothing else says. */
   constructor(private begins: boolean, private readonly steers: boolean) { this.#over = begins; }
 
   take(item: Told): void {
+    if (item.type === "over") this.#rests = true; else if (item.type === "asked" || item.type === "call" || item.type === "text" || item.type === "thinking" || beginsTurn(item)) this.#rests = false;
     if (item.type === "call" || item.type === "over" || item.type === "user" || (item.type === "ended" && item.background === null)) this.#waits = null;
     if (item.type === "call") {
       this.#over = false;
-      this.#calls.set(item.call, { title: summaryOf(item), at: item.at, apart: item.apart, until: item.until });
+      this.#calls.set(item.call, { title: summaryOf(item), at: item.at, name: item.name, apart: item.apart, until: item.until });
     } else if (item.type === "over") this.#over = true;
     else if (item.type === "answer") this.#answered(item);
-    else if (item.type === "began") for (const { id, title } of item.tasks) this.#began(id, title, item.at);
+    else if (item.type === "began") { if (!item.by || this.#calls.get(item.by.call)?.name === item.by.name) for (const { id, title } of item.tasks) this.#began(id, title, item.at); }
     else if (item.type === "ended") for (const id of item.background === null ? [...this.#tasks.keys()] : [item.background]) this.#ended(id, item);
-    else if (item.type === "wakes") this.#wakes = item.at;
+    else if (item.type === "wakes") { this.#wakes = item.at; this.#rings = item.at ?? 0; }
+    else if (item.type === "schedule") { if (item.off) this.#schedules.delete(item.id); else this.#schedules.set(item.id, item.at); }
+    else if (item.type === "queued") {
+      this.#waiting = Math.max(0, this.#waiting + (item.out ? -1 : 1));
+      if (item.text !== null) if (item.out) this.#read(item.text); else this.#queue.push({ text: item.text, began: item.at });
+      if (this.#waiting === 0) this.#queue = [];
+    }
     else if (item.type === "plan") {
       const before = [...this.#plan.values()];
       this.#plan = new Map(item.steps.slice(0, STEPS).map((step, at) => [`${at}`, stepped(before.find(({ title }) => title === step.title) ?? NEW, step, item.at)]));
@@ -56,11 +75,21 @@ export class Work {
       this.begins = true;
       // a call that a message follows was given up
       this.#calls.clear();
-    }
+      // what waited in a program that has ended is lost, or it would have come first
+      if (item.type === "user" && !this.#read(item.text)) { this.#queue = []; this.#waiting = 0; }
+    // a command that waited for the end of a turn begins none
+    } else if (item.type === "user" && /^(?:\/|! )/.test(item.text)) this.#read(item.text);
+  }
+
+  /** Whether that was in its queue, where one for the shell stands without its `!`. */
+  #read(text: string): boolean {
+    const at = this.#queue.findIndex((one) => one.text === text || `! ${one.text}` === text);
+    if (at >= 0) this.#queue.splice(at, 1);
+    return at >= 0;
   }
 
   #answered({ call, background, makes, waits }: Extract<Told, { type: "answer" }>): void {
-    const { title, at = null, ...kind } = this.#calls.get(call) ?? {};
+    const { title, at = null, name: _name, ...kind } = this.#calls.get(call) ?? {};
     this.#calls.delete(call);
     if (waits) this.#waits = { began: at };
     if (background && makes) this.made.add(background);
@@ -80,8 +109,15 @@ export class Work {
     if (task?.state !== "runs" || (rang && task.apart)) return;
     this.#tasks.delete(id);
     this.#tasks.set(id, { ...task, state: how, ended: at });
-    const [oldest, ...others] = [...this.#tasks.values()].filter(({ state }) => state !== "runs");
-    if (oldest && others.length >= ENDED) this.#tasks.delete(oldest.id);
+    const over = [...this.#tasks.values()].filter(({ state }) => state !== "runs");
+    // as `tasks` shows them, for an end may be told long after another one
+    if (over.length > ENDED) this.#tasks.delete(over.reduce((first, other) => (other.ended ?? 0) < (first.ended ?? 0) ? other : first).id);
+  }
+
+  /** It was at work then, as somebody else tells: also where the program it began in is another one by now. */
+  lives(id: string, at: number): void {
+    const task = this.#tasks.get(id);
+    if (task) task.lives = at;
   }
 
   /** One step of a plan that is told step by step. After the last one is done a new one begins another plan. */
@@ -96,7 +132,7 @@ export class Work {
   /** `since`: when the program that runs now began. What the one before it had started ended with that, which no record tells. */
   goesOn(since = 0): GoesOn {
     const background = (this.#waits !== null && !isLost(this.#waits, since)) || [...this.#tasks.values()].some((task) => task.turn === this.#turn && !task.apart && runs(task) && !isLost(task, since)) || (this.begins ? undefined : "unknown");
-    return { ...background && { background }, ...this.#wakes !== undefined && { wakes: this.#wakes } };
+    return { ...background && { background }, ...this.#rests && { over: true as const }, ...this.#wakes !== undefined && { wakes: this.#wakes } };
   }
 
   /** What runs, the newest first, and then what ended last. */
@@ -104,13 +140,19 @@ export class Work {
     const all = [...this.#tasks.values()].reverse();
     const ended = all.flatMap((task) => task.state !== "runs" ? [task] : isLost(task, since) ? [{ ...task, state: "lost" as const, ended: since }] : []);
     return [...all.filter((task) => runs(task) && !isLost(task, since)), ...ended.sort((a, b) => (b.ended ?? 0) - (a.ended ?? 0)).slice(0, ENDED)]
-      .map(({ turn: _turn, apart: _apart, until: _until, ...task }) => task);
+      .map(({ turn: _turn, lives: _lives, apart: _apart, until: _until, ...task }) => task);
   }
+  /** By its name in the record, each tool that was called and has not answered. */
+  get calls(): ReadonlyMap<string, string> { return new Map([...this.#calls].map(([call, { name }]) => [call, name])); }
+  /** What a person said that waits for it, the oldest first. `since`: what waited in the program before this one is gone. */
+  queue(since = 0): string[] { return this.#queue.filter((one) => !isLost(one, since)).map(({ text }) => text); }
+  /** Whether it is to go on by itself, whichever turn set that. A schedule ends with the program that has it. */
+  rings(since = 0): boolean { return this.#rings > Date.now() || [...this.#schedules.values()].some((began) => !isLost({ began }, since)); }
   get plan(): Step[] { return [...this.#plan.values()]; }
 }
 
 const runs = ({ state, until = Infinity }: Pick<Task, "state"> & Kind): boolean => state === "runs" && until > Date.now();
-const isLost = ({ began }: Pick<Task, "began">, since: number): boolean => began !== null && began < since;
+const isLost = ({ began, lives = began }: Pick<Task, "began"> & { lives?: number | null }, since: number): boolean => lives !== null && lives < since;
 
 const NEW: Step = { title: "", state: "open", began: null, ended: null };
 const stepped = ({ began, ended, state: was }: Step, { title, state }: Pick<Step, "title" | "state">, at: number | null): Step =>

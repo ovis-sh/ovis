@@ -115,7 +115,7 @@ export class Drafts {
     import("./earlier.ts").then(async ({ inWords, settle }) => {
       const texts = await Promise.all([...old].map(async ([id, own]) => {
         const pane = id.split(RAN)[0]!, line = pane.endsWith(LINE);
-        return { pane: pane.slice(address.length + 1, line ? -LINE.length : undefined), text: { kind: line ? "line" as const : "message" as const, text: await inWords(own) }, left: () => { old.delete(id); this.#save(id); } };
+        return { pane: pane.slice(address.length + 1).replace(/\|(?:line|card)$/, ""), text: { kind: line ? "line" as const : "message" as const, text: await inWords(own) }, left: () => { old.delete(id); this.#save(id); } };
       }));
       const { left, were, all } = await settle(address, this.#runs.get(address)!.run, texts, title);
       // of those that were there before, this page has said so by the second time
@@ -129,6 +129,15 @@ export class Drafts {
   /** Whether words left the panes at `address`, as its runtime was started anew, and nobody has read so. */
   left(address: string): boolean { return this.#left.has(address); }
   readLeft(address: string): void { this.#left.delete(address); this.#tell(); }
+
+  /** Whether something is written for `pane` that nobody has sent: a message with its files, an answer, a line for its terminal, or what is said on a passage, saved or half written. */
+  holds(pane: string): boolean {
+    if (["", LINE, "|card"].some((what) => { const { text, files } = this.of(pane + what); return text.trim() || files[0]; })) return true;
+    // as chat/comments.ts and chat/passage.tsx keep them. The old client may be sending them just now
+    const said = `ovis:reply-comments:${oldPane(pane)}`;
+    if ((recall(said) ?? "[]") !== "[]" && !isTaken(placeOf(pane))) return true;
+    try { return Object.keys(sessionStorage).some((key) => key.startsWith(`ovis:reply-comment-draft:${said}\n`)); } catch { return false; }
+  }
 
   of(pane: string): Draft {
     let shown = this.#shown.get(pane);

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { Alert, AlertWishes, Entity, Event, OtherPc, Pane, Question } from "../protocol/v1.ts";
-import { keyOf } from "../protocol/v1.ts";
+import { entitiesIn, keyOf } from "../protocol/v1.ts";
 import { asksToAllow, plain } from "../protocol/plain.ts";
 import type { Counts } from "./counts.ts";
 import { writePrivate } from "./private.ts";
@@ -12,6 +12,8 @@ const SHORT_MS = 10_000;
 const LONG_MS = 60_000;
 /** While somebody uses Ovis nothing calls, but no longer than this: they may be busy with something else in it. */
 const HELD_MS = 5 * 60_000;
+/** What ends by itself calls so long before that all the same: whoever is called needs time to answer. */
+const ANSWER_MS = 60_000;
 /** An agent's record tells a little later when its turn really ended. An end this much later is another one. */
 const MENDED_MS = 10_000;
 /** An alert has room for so much. What does not fit gets no buttons: nobody may allow what they have not seen. */
@@ -60,7 +62,8 @@ class Caller {
       this.#panes.clear();
       this.#questions.clear();
     }
-    for (const entity of event.type === "all" ? event.entities : event.put) this.#take(entity);
+    // a newer PC may say what is not known here
+    for (const entity of entitiesIn(event.type === "all" ? event.entities : event.put)) this.#take(entity);
     if (event.type === "change") for (const key of event.gone) { this.#panes.delete(key.slice("pane:".length)); this.#questions.delete(key); }
     const asking = new Map([...this.#questions.values()].map((question) => [question.pane, question]));
     for (const [id, pane] of this.#panes) this.#look(pane, asking.get(id), now);
@@ -127,6 +130,9 @@ export class Alerts {
    */
   constructor(private readonly push: Push, private readonly file: string, private readonly sources: () => Source[], private readonly busy: () => boolean, private readonly counts?: Pick<Counts, "alert" | "now">, private readonly before?: { told(endpoint: string, pane: string, pc: string | null): boolean; tell(endpoint: string, pane: string, pc: string | null): void }) {}
 
+  /** Whether the device subscribed here last. */
+  has(endpoint: string): boolean { return this.push.has(endpoint); }
+
   /** Whether the device is told here of the pane, which today's Ovis asks: it subscribed here, and that PC is heard. Of a question (`asks`) only where it is seen here too. */
   tells(endpoint: string, pc: string | null, pane: string, asks: boolean): boolean {
     const caller = this.#callers.get(pc ?? "")?.caller, known = caller?.named(pane);
@@ -187,7 +193,7 @@ export class Alerts {
     this.follow();
     for (const told of this.#before ?? []) this.#settle(told, now);
     for (const { of, caller } of this.#callers.values()) for (const call of caller.away ? [] : caller.calls.values()) {
-      if (call.pane.quiet || (busy && now < call.due + HELD_MS)) continue;
+      if (call.pane.quiet || (busy && now < Math.min(call.due + HELD_MS, (call.question?.ends ?? Infinity) - ANSWER_MS))) continue;
       // one that says nothing of other PCs is an older client, which would answer on this one
       const wants = ({ finished, questions, permissions = questions, failed, workers, off = of.id === null ? [] : undefined }: AlertWishes): boolean => {
         const { finish } = call.pane;

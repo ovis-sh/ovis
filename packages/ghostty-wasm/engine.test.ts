@@ -978,6 +978,35 @@ describe("the engine's row reading and search", () => {
     }
   });
 
+  it("printed shows the same screen in an empty engine, its cursor and its links too, and no history", () => {
+    const scenes = [
+      `${"an old line\r\n".repeat(40)}$ ls\r\nREADME.md  src\r\n$ `,
+      "\x1b[31mred\x1b[0m \x1b[1;38;5;208morange\x1b[0m \x1b[38;2;10;200;30;48;2;40;40;60mtrue\x1b[0m\r\n\x1b[7minverse \x1b[27m \x1b[4:3;58;2;255;0;0mcurly\x1b[0m \x1b[2;3;9mfaint\x1b[0m",
+      `한글이 있는 줄 🎉👨\u200d👩\u200d👧 끝\r\n\x1b[42m   \x1b[0m 배경\r\n${"가".repeat(50)}`,
+      "\x1b[48;5;236m\x1b[K box \x1b[0m\r\n\x1b[48;5;236m\x1b[K\x1b[0m\x1b[10;20Hfar away\x1b[2;3H",
+      `${"0123456789".repeat(9)}\r\nend`,
+      "before\x1b[?1049h\x1b[2J\x1b[3;5H\x1b[33mTUI\x1b[0m\x1b[12;1H──\x1b[5;9H\x1b[?25l",
+      "\x1b]8;;https://a.example\x1b\\a link\x1b]8;;\x1b\\ and after it",
+      "\x1b[?2004h\x1b[?1h> ",
+    ];
+    for (const scene of scenes) {
+      const { engine } = screenEngine(40, 14, { scrollbackBytes: 1_000_000 }), { engine: other } = screenEngine(40, 14);
+      try {
+        engine.write(bytesOf(scene));
+        other.write(bytesOf(engine.printed()));
+        const shown = (of: GhosttyEngine) => {
+          const links = Array.from({ length: 14 }, (_, y) => [...of.rowText(of.history().scrollback + y)!.hyperlinks]);
+          return { rows: screenRows(of), links, cursor: of.screenCursor(), shown: of.cursorShown(), typed: [of.bracketedPaste(), of.modes().appCursor] };
+        };
+        expect(shown(other)).toEqual(shown(engine));
+        expect(other.history().scrollback).toBe(0);
+      } finally {
+        engine.dispose();
+        other.dispose();
+      }
+    }
+  });
+
   it("search lists matches newest first, and an empty needle ends it", () => {
     const { engine } = screenEngine(20, 3, { scrollbackBytes: 1_000_000 });
     const at = (y: number, x: number) => ({ start: { x, y }, end: { x: x + 2, y } });

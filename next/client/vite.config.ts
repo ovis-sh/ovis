@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, minifySync, type Plugin } from "vite";
@@ -53,8 +56,24 @@ const facesEarly: Plugin = {
     // a file that both faces need stands there once: public/sw.js keeps none of a page that names one twice
     const rels = new Map<string, string>();
     for (const { name, part } of faces) for (const file of [part!.fileName, ...part!.imports]) if (!html.includes(file)) rels.set(file, rels.has(file) ? `${rels.get(file)} ${name}` : name);
-    const links = [[palettes, { rel: "palettes", as: "style", crossorigin: true }] as const, ...languages, ...[...rels].map(([file, rel]) => [file, { rel }] as const)];
+    const links = [[palettes, { rel: "palettes", as: "fetch" }] as const, ...languages, ...[...rels].map(([file, rel]) => [file, { rel }] as const)];
     return [...links.map(([file, attrs]) => ({ tag: "link", attrs: { ...attrs, href: `${base}${file}` } })), { tag: "script", attrs: { src: `${base}${early}` } }].map((tag) => ({ ...tag, injectTo: "head-prepend" as const }));
+  } },
+};
+
+/**
+ * All style but the entry's own comes as text, within the part that needs it. While a file of style is on its way that was asked for
+ * later, Safari draws nothing that is new on the page: a chat somebody opened would wait for the letters of the terminals.
+ */
+const styleWithin: Plugin = {
+  name: "next-style-within", apply: "build", enforce: "pre",
+  resolveId: { filter: { id: { include: /\.css$/, exclude: /^\.\/style\.css$/ } }, async handler(name, importer) {
+    const file = await this.resolve(name, importer, { skipSelf: true });
+    return file && `\0${file.id}.js`;
+  } },
+  load: { filter: { id: /^\0.+\.css\.js$/ }, handler(id) {
+    const [style, settings] = [`${id.slice(1, -3)}?inline`, `${import.meta.dirname}/settings.ts`].map((file) => JSON.stringify(file));
+    return `import css from ${style}; import { addStyle } from ${settings}; addStyle(css);`;
   } },
 };
 
@@ -64,6 +83,24 @@ const keylessSigns: Plugin = {
   transform: { filter: { id: /lucide-react\/dist\/esm\/icons\// }, handler: (code) => ({ code: code.replace(/,\s*key: "[^"]*"/g, ""), map: null }) },
 };
 
+/** What pdf.js asks for by its own names while it reads a document (box/pdf.tsx): what draws scanned pages, and what tells the letters of Korean, Chinese and Japanese fonts. They keep those names, under that of their version: a browser keeps for a year what it has of a name. */
+const pdfFiles = (): Plugin => {
+  const own = createRequire(import.meta.url).resolve("pdfjs-dist/package.json"), library = dirname(own), { version } = JSON.parse(readFileSync(own, "utf8")) as { version: string }, files = new Map<string, string>();
+  for (const [folder, wanted] of [["wasm", /^(?:jbig2|openjpeg)/], ["cmaps", /\.bcmap$/]] as const) for (const name of readdirSync(join(library, folder))) if (wanted.test(name)) files.set(`assets/pdfjs-${version}/${name}`, join(library, folder, name));
+  return {
+    name: "next-pdf-files",
+    generateBundle() { for (const [fileName, path] of files) this.emitFile({ type: "asset", fileName, source: readFileSync(path) }); },
+    configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        const path = files.get(request.url?.split("?")[0]?.replace(/^.*(?=assets\/pdfjs-)/, "") ?? "");
+        if (path === undefined) { next(); return; }
+        response.setHeader("content-type", path.endsWith(".wasm") ? "application/wasm" : path.endsWith(".js") ? "text/javascript" : "application/octet-stream");
+        response.end(readFileSync(path));
+      });
+    },
+  };
+};
+
 /**
  * The new client, built into the old one's folder and served by the same host at /next. `bun --bun vite next/client`
  * shows it while it is written, on the terminals of the Ovis that runs on this PC (OVIS_URL names another).
@@ -71,7 +108,7 @@ const keylessSigns: Plugin = {
 export default defineConfig({
   root: import.meta.dirname,
   base: "/next/",
-  plugins: [tailwindcss(), react(), facesEarly, keylessSigns],
+  plugins: [styleWithin, tailwindcss(), react(), pdfFiles(), facesEarly, keylessSigns],
   // the sign-in to an account again is the old host's
   server: { proxy: Object.fromEntries(["/v1", "/api/usage/login"].map((path) => [path, { target: process.env["OVIS_URL"] ?? "http://localhost:7317", changeOrigin: false, ws: true }])) },
   // the phones the apps run on today

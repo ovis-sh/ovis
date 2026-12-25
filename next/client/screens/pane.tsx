@@ -12,17 +12,19 @@ import { copyTold } from "../copy.ts";
 import { useLeft } from "../drafts.ts";
 import { go } from "../go.ts";
 import { Held } from "../held.tsx";
+import { inFront, isHere, onUse } from "../here.ts";
 import { press, useKey, written } from "../keys.ts";
 import { type Later, later } from "../later.ts";
 import type { ScreenProps } from "../main.tsx";
 import { type Choice, More } from "../more.tsx";
 import { stands } from "../moves.ts";
 import icon from "../icon.png?no-inline";
-import { Mark, TOOL, useNarrow, useRoomy } from "../parts.tsx";
+import { useAwake } from "../awake.ts";
+import { Mark, SMALL, TOOL, useNarrow, useRoomy } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { faceOf, isAway, isOn, lastLooked, linkTo, linkToNew, ownOf, paneOf, tabsOf, waitingAfter, workspacesOf } from "../pcs.ts";
+import { faceOf, isAway, isOn, lastLooked, linkTo, linkToNew, needs, ownOf, paneOf, tabsOf, waitingAfter, workspacesOf } from "../pcs.ts";
 import { pullChoices, PullMark } from "../pull.tsx";
-import { isRead } from "../read.ts";
+import { standOf } from "../read.ts";
 import { remember } from "../remember.ts";
 import { Restarted } from "../restarted.tsx";
 import { settings } from "../settings.ts";
@@ -39,6 +41,10 @@ export const usePaneMenu = later(() => import("./pane-menu.tsx"));
 const useClose = later(() => import("./close.tsx"));
 export const useBoxes = later(() => import("../box/boxes.tsx"));
 const useLoad = later(() => import("../load.tsx"));
+const useSteps = later(() => import("../steps.ts"));
+
+/** It has no room for a head over one pane, also where it is held on its side and is as wide as a tablet. */
+const PHONE = Math.min(screen.width, screen.height) < 500 && matchMedia("(pointer: coarse)").matches;
 
 /** What a face of a pane is given. `front`: it is the one shown of the pane the address names, and so what somebody types into. `behind`: the other face covers it. `offer` puts what else can be done with it into the pane's menu. */
 export interface FaceProps extends ScreenProps { pc: PcView; pane: Pane; front: boolean; behind: boolean; offer: ((choices: readonly Choice[]) => void) | undefined }
@@ -61,6 +67,9 @@ const FACES: readonly { face: string; icon: LucideIcon; label: string; Face: Com
 /** What an address ends with names a face, and any other word the first. */
 const named = (word = "") => FACES.find(({ face }) => face === word) ?? FACES[0]!;
 
+/** A device that was asleep hears only so long after somebody came what they came to. */
+const CAME_MS = 10_000;
+
 /** One pane, as the face its address names. */
 export function PaneScreen(props: ScreenProps) {
   const { pcs, read, at, covered, drafts } = props;
@@ -70,18 +79,32 @@ export function PaneScreen(props: ScreenProps) {
   const narrow = useNarrow(), roomy = useRoomy(), load = useLoad(!narrow && settings.pcLoad), why = useAway(), alerts = useAlerts(), seen = useSyncExternalStore(read.subscribe, read.panes);
   const gone = useSyncExternalStore(drafts.subscribe, () => drafts.left(address)), left = useLeft(gone);
   const [offered, offer] = useState<readonly Choice[]>([]);
+  useAwake(settings.staysLit && pane !== undefined && !covered);
 
-  const done = pane?.status === "done";
+  // read is what somebody comes to, or touches the page at: one that merely stands open says nothing of a person, and the alert is still to come
+  const came = useRef<{ place: string; at: number }>(undefined), done = pane?.status === "done";
   useEffect(() => {
-    const look = (): void => { if (done && !covered && !document.hidden) read.add(`${address}|${pane.id}`, pane); };
+    const place = pane && `${address}|${pane.id}`;
+    const add = (): void => { if (place && done && !covered) read.add(place, pane); };
+    const look = (): void => {
+      if (!place || covered || !inFront()) { came.current = undefined; return; }
+      if (came.current?.place !== place) came.current = { place, at: Date.now() };
+      if (isHere() && Date.now() - came.current.at < CAME_MS) add();
+    };
     look();
+    const leave = onUse(add);
     document.addEventListener("visibilitychange", look);
-    return () => document.removeEventListener("visibilitychange", look);
+    for (const kind of ["focus", "blur"]) window.addEventListener(kind, look);
+    return () => {
+      leave();
+      document.removeEventListener("visibilitychange", look);
+      for (const kind of ["focus", "blur"]) window.removeEventListener(kind, look);
+    };
   });
 
   const last = !pane && isOn(pc ?? ownOf(pcs)) ? lastLooked(pcs) : undefined;
   const away = pc !== undefined && isAway(pcs, pc), elsewhere = waitingAfter(pcs, `${address}|${at["pane"]}`);
-  const waiting = elsewhere.length + (pane?.agent && pane.status === "blocked" && !away ? 1 : 0);
+  const waiting = elsewhere.length + (pane?.agent && needs(pane) && !away ? 1 : 0);
   // the open list and the foot of a wide window say it themselves
   const count = narrow && !covered ? elsewhere.length : 0;
   const workspace = pc && pane && workspacesOf(pc).find(({ panes }) => panes.includes(pane.id)), pulls = workspace?.pulls;
@@ -108,23 +131,38 @@ export function PaneScreen(props: ScreenProps) {
   const changes = useChanges(pc, narrow || pc?.watch ? undefined : pane, false), changed = changes && "files" in changes ? changes.files.length : 0;
   const other = FACES.find(({ face }) => face !== shown)!;
   const boxed = !narrow && open.length > 0 && loaded;
-  const layout = useLayout(pc, workspace, pane);
-  const strip = pc && pane && workspace && <Strip pc={pc} away={away} workspace={workspace} pane={pane} read={read} layout={layout} />;
+  const layout = useLayout(pc, workspace, pane, drafts);
+  const steps = useSteps(), strip = pc && pane && workspace && <Strip pc={pc} away={away} workspace={workspace} pane={pane} read={read} layout={layout} asks={menu !== null} />;
   const toOther = pc && pane && linkTo(pc, pane.id, other.face), kind = (face: string) => face === "terminal" ? "terminal" as const : "chat" as const;
   useKey("face", toOther && !covered ? () => { go(toOther, true); if (isOwn(address)) used(...viewed(kind(other.face), "shortcut", pane.agent)); } : undefined);
   /** For what opens another face: which one, and whose. */
   const views = (face: string, of = pane) => of && use(...viewed(kind(face), "header", of.agent));
-  const tab = pc && workspace && tabsOf(pc, workspace).find(({ shape }) => panesIn(shape).includes(pane!.id)), several = !narrow && tab !== undefined && panesIn(tab.shape).length > 1;
+  const tab = pc && workspace && tabsOf(pc, workspace).find(({ shape }) => panesIn(shape).includes(pane!.id));
   const faceShown = (one: Pane): string => one === pane ? shown : named(faceOf(pc!, one.id)).face;
-  /** From one face of a pane to the other. The bar has it for the pane one is in; where there are several, the head of each has its signs too, and tells what that one shows. Its words give way once the tabs have. */
-  const switchOf = (one: Pane, words: boolean) => (
-    <nav {...shows("view_switch_header")} className={`flex rounded-md bg-key shadow-[inset_0_0_0_1px_var(--hair)] ${words ? "min-w-0 gap-0.5 p-0.5" : "mr-0.5 flex-none rounded-sm"}`}>{FACES.map(({ face, icon: Icon, label }) => { const on = face === faceShown(one); return (
-      <a key={face} href={linkTo(pc!, one.id, face)} data-replace {...!on && views(face, one)} aria-current={on ? "page" : undefined} aria-label={label} title={words ? undefined : label}
-        className={`flex h-6 min-w-0 items-center justify-center gap-1.5 rounded-sm text-xs font-semibold tracking-tight text-dim aria-[current]:bg-tab aria-[current]:text-strong aria-[current]:shadow-[inset_0_0_0_1px_var(--hair-strong)] ${words ? "px-3" : "w-7 touch:h-11 touch:w-11"}`}><Icon size={14} className="flex-none" />{words && <span className="truncate">{label}</span>}</a>
+  /** From one face of the pane one is in to the other. Where the head is narrow `turnOf` stands for it, and the tabs keep their room. */
+  const switchOf = (one: Pane) => (
+    <nav {...shows("view_switch_header")} className="hidden min-w-0 gap-0.5 rounded-md bg-key p-0.5 @min-[38rem]:flex shadow-[inset_0_0_0_1px_var(--hair)]">{FACES.map(({ face, icon: Icon, label }) => { const on = face === faceShown(one); return (
+      <a key={face} href={linkTo(pc!, one.id, face)} data-replace {...!on && views(face, one)} aria-current={on ? "page" : undefined} aria-label={label}
+        className="flex h-6 min-w-0 items-center justify-center gap-1.5 rounded-sm px-3 text-xs font-semibold tracking-tight text-dim aria-[current]:bg-tab aria-[current]:text-strong aria-[current]:shadow-[inset_0_0_0_1px_var(--hair-strong)]"><Icon size={14} className="flex-none" /><span className="truncate">{label}</span></a>
     ); })}</nav>
   );
+  /** The same in the head of each pane: one sign, of where a press leads. It is one link there and back, which keeps its place. */
+  const turnOf = (one: Pane, look = SMALL, size = 14) => {
+    const { face, icon: Icon } = FACES.find(({ face }) => face !== faceShown(one))!, label = face ? t.toFace.terminal : t.toFace.chat, href = linkTo(pc!, one.id, face);
+    const press = (event: MouseEvent): void => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      // who comes by the keyboard stays on it: a second Enter leads back, and does not answer what an agent asks in the terminal
+      if (event.detail === 0) { event.preventDefault(); go(href, true, true); }
+      // what somebody typed into is covered then, and takes no more of it
+      else (document.activeElement as HTMLElement | null)?.blur();
+    };
+    return <a href={href} onClick={press} data-replace {...shows("view_switch_header")} {...views(face, one)} className={look} aria-label={label} title={label}><Icon size={size} /></a>;
+  };
   // a device that may only watch is given no files
   const boxes = pc && pane && !pc.watch ? [{ icon: GitCompare, label: t.changes, href: linkTo(pc, pane.id, "changes") }, { icon: FolderOpen, label: t.files, href: linkToFile(pc, pane.id, pane.folder || "."), uses: isOwn(address) && use(narrow ? "files_by_menu" : "files_by_button") }] : [];
+  const beside = boxes.map(({ icon: Icon, label, href, uses }, i) => i === 0 && changed > 0
+    ? <a key={label} data-toggle className="flex h-7 flex-none items-center gap-1.5 rounded-md border border-hair-strong px-2.5 text-xs font-semibold tracking-tight text-strong hover:bg-hover" href={href} aria-label={t.changedFiles(changed)} title={t.changedFiles(changed)}><Icon size={14} /><span className="@min-[48rem]:hidden">{changed}</span><span className="hidden @min-[48rem]:inline">{t.changedFiles(changed)}</span></a>
+    : <a key={label} data-toggle={i === 0 || undefined} {...uses} className={TOOL} href={href} aria-label={label} title={label}><Icon size={16} /></a>);
   const more = pc && pane && <More label={t.more} head={pane.folder} trigger={<><Ellipsis size={18} />{count > 0 && <b className="absolute top-0.5 right-0.5 min-w-4 rounded-full bg-blocked px-1 text-center text-xs/4 font-semibold text-bg">{count}</b>}</>}
     choices={[
       ...elsewhere[0] ? [{ icon: CircleHelp, label: t.nextWaiting, hint: String(elsewhere.length), keys: written("waiting"), href: elsewhere[0] }] : [],
@@ -145,10 +183,10 @@ export function PaneScreen(props: ScreenProps) {
       ...workspace && !workspace.loose && !pc.watch ? [{ icon: X, label: t.closeWorkspace, ends: true as const, act: () => setClosing(home) }] : [],
     ]} />;
   return (
-    <main data-away={isOwn(address) ? undefined : ""} className="pane flex h-full min-w-0 flex-col bg-panel max-wide:has-[.composer.over]:[--over:2rem]" onClick={openBeside}>
+    <main data-away={isOwn(address) ? undefined : ""} className="pane flex h-full min-w-0 flex-col bg-panel max-wide:has-[.composer.over]:not-has-[.opened]:[--over:2rem]" onClick={openBeside}>
       <header ref={stands} className="relative flex-none border-hair bg-chrome pt-safe max-wide:border-b">
         <p role="status" className="pointer-events-none absolute top-full right-2 z-20 mt-1.5 max-w-85 rounded-md border border-hair-strong bg-pop px-3 py-2 text-xs text-text shadow-menu empty:hidden">{alerts.said}</p>
-        <div className="flex h-12.75 items-center gap-2 px-safe-3 wide:h-10.25">
+        <div className="@container flex h-12.75 items-center gap-2 pr-[calc(.75rem+env(safe-area-inset-right,0px))] pl-[calc(.75rem+var(--beside,env(safe-area-inset-left,0px)))] wide:h-10.25">
           {narrow && !covered && <a className={`back ${TOOL}`} href={`${HOME}/`} aria-label={elsewhere.length ? t.backWaiting(elsewhere.length) : t.back}><Menu size={18} /></a>}
           {narrow && covered && <><span className="grid size-11 flex-none place-items-center"><img className="rounded-sm" width={22} height={22} src={icon} alt="Ovis" /></span>{pc && <span className="min-w-0 flex-1 truncate font-semibold tracking-tight text-strong">{pc.name}{workspace && <small className="ml-2 text-xs font-normal text-dim">{workspace.name}</small>}</span>}</>}
           {narrow && !covered && pane && <Mark agent={pane.agent} />}
@@ -159,16 +197,15 @@ export function PaneScreen(props: ScreenProps) {
           {!narrow && <div className="min-w-0 flex-1">{strip}</div>}
           {pc && pane && (narrow
             ? FACES.map(({ face, icon: Icon, label }) => face !== shown && <a key={face} className={TOOL} href={linkTo(pc, pane.id, face)} data-replace {...shows("view_switch_header")} {...views(face)} aria-label={label} title={label}><Icon size={18} /></a>)
-            : switchOf(pane, true))}
-          {!narrow && boxes.map(({ icon: Icon, label, href, uses }, i) => i === 0 && changed > 0
-            ? <a key={label} data-toggle className="flex h-7 flex-none items-center gap-1.5 rounded-md border border-hair-strong px-2.5 text-xs font-semibold tracking-tight text-strong hover:bg-hover" href={href}><Icon size={14} />{t.changedFiles(changed)}</a>
-            : <a key={label} data-toggle={i === 0 || undefined} {...uses} className={TOOL} href={href} aria-label={label} title={label}><Icon size={16} /></a>)}
+            // the first one grows when the number of files is known: away from the others, which somebody may be about to press
+            : <>{beside[0]}{switchOf(pane)}{turnOf(pane, `${TOOL} @min-[38rem]:hidden`, 16)}{beside[1]}</>)}
           {roomy && <AlertButton {...alerts} />}
           {more}
         </div>
       </header>
-      {closing !== null && close && pc && workspace && <close.CloseWorkspace key={home} {...{ pc, workspace }} onClose={() => setClosing(null)} />}
+      {closing !== null && close && pc && workspace && <close.CloseWorkspace key={home} {...{ pc, workspace, layout }} onClose={() => setClosing(null)} />}
       {menu && pc && pane && workspace && <menu.PaneMenu key={`menu ${home}`} {...{ pc, workspace, layout, offered }} shown={pane} />}
+      {steps && !covered && pc && pane && workspace && <steps.Steps {...{ pcs, pc, workspace, pane, layout }} />}
       <Restarted pcs={pcs} />
       {narrow && strip}
       {narrow && pc && pane && shown !== "terminal" && why && <why.Trouble pcs={pcs} pc={pc} />}
@@ -177,8 +214,8 @@ export function PaneScreen(props: ScreenProps) {
       {gone && left && <left.Gone href={today(address, at["pane"], shown || "chat")} close={() => drafts.readLeft(address)} />}
       {pc && pane ? <div className="flex min-h-0 flex-1">
         <div className={`flex min-w-0 flex-1 flex-col wide:bg-chrome wide:pl-0.75 ${boxed ? "" : "wide:pr-0.75"}`}><Panes key={address} pc={pc} tab={tab} shown={pane} layout={layout}
-          head={several ? (one) => <Head pc={pc} workspace={workspace!} tab={tab} pane={one} on={one === pane} layout={layout} faces={switchOf(one, false)}
-            status={!one.agent || away ? null : isRead(seen, `${address}|${one.id}`, one) ? "idle" : one.status} /> : undefined}
+          head={!narrow && tab && !(PHONE && "pane" in tab.shape) ? (one) => <Head pc={pc} workspace={workspace!} tab={tab} pane={one} on={one === pane} layout={layout} turn={turnOf(one)}
+            status={!one.agent || away ? null : standOf(seen, `${address}|${one.id}`, one)} /> : undefined}
           face={(one) => one.unrestored ? why ? <why.Unrestored pane={one} /> : <Awaited part={useAway} /> : <Faces {...props} pc={pc} pane={one} shown={faceShown(one)} front={one === pane && !covered} offer={one === pane ? offer : undefined} />} /></div>
         {boxed && <loaded.Boxes pc={pc} pane={pane} workspace={home} boxes={open} busy={busy} />}
       </div> : <p className="m-auto p-8 text-center text-dim"><None pcs={pcs} pc={pc} />{pc?.connection === "update" && <> <a className="text-accent" href={today(address, at["pane"], shown || "chat")}>{t.openInOld}</a></>}{last && <> <a className="text-accent" href={last} data-replace>{t.toLast}</a></>}</p>}

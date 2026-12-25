@@ -6,8 +6,8 @@
 /* The names a class can use. The sizes and radii are those of the Ovis before this one, 14px its body; the colours are themes.css's. */
 @theme inline reference {
   --spacing: .25rem;
-  --font-sans: var(--font-ui, "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", "Malgun Gothic", sans-serif);
-  --font-mono: "Ovis Mono", ui-monospace, "SF Mono", Menlo, Consolas, "Pretendard Variable", monospace;
+  --font-sans: var(--font-ui, "Ovis Sans", Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", "Malgun Gothic", sans-serif);
+  --font-mono: "Ovis Mono", ui-monospace, "SF Mono", Menlo, Consolas, "Ovis Sans", monospace;
   --text-2xs: calc(.6875rem * var(--ui)); --text-xs: calc(.75rem * var(--ui)); --text-sm: calc(.8125rem * var(--ui)); --text-base: calc(.875rem * var(--ui)); --text-chat: var(--chat-size); --text-lg: calc(1rem * var(--ui)); --text-field: max(16px, calc(1rem * var(--ui)));
   --leading-tight: 1.25; --leading-normal: 1.5; --tracking-tight: -.01em;
   --font-weight-normal: 400; --font-weight-medium: 500; --font-weight-semibold: 600; --font-weight-bold: 700;
@@ -71,6 +71,8 @@ body {
 /* what opens over the page, a menu or a sheet, stands after it and lies over all that is in it */
 #root { height: 100%; height: var(--height, 100dvh); isolation: isolate; }
 button { touch-action: manipulation; cursor: pointer; }
+/* a finger sees at once that it pressed something: what comes of it may take a second. The keys of a terminal say so themselves */
+@media (pointer: coarse) { :where(a[href], button, summary, label):active:where(:not(:disabled, [aria-disabled="true"], [data-key])) { opacity: .55; } }
 [aria-disabled="true"], :disabled { cursor: default; }
 code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 /* a finger that rests on a row asks for its menu, and marks or drags nothing */
@@ -78,6 +80,8 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 /* weighs nothing, so that a class can take it away */
 :where(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 ::placeholder { color: var(--dim); opacity: 1; }
+/* with no layer of its own Safari draws a hint anew only where the words stood that were sent */
+textarea::placeholder { transform: translateZ(0); }
 [data-theme="light"] .for-dark, [data-theme="dark"] .for-light { display: none; }
 .mark svg, .kind svg { display: block; width: 100%; height: 100%; }
 /* the sign of what kind of file it is, as high as the words it stands before */
@@ -113,11 +117,16 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 .row:not(tspan) { content-visibility: auto; contain-intrinsic-size: auto 7rem; }
 /* with a finger this one has no height at all, and coming near it would take all above it along */
 .row.ends { content-visibility: visible; }
+/* what has just come. All else about it is as if the browser looked after it, where one does */
+@supports (content-visibility: auto) { .row.drawn { content-visibility: visible; contain: layout style paint; } }
 /* with a mouse the time and the copies of what it is on, with a finger those of what was tapped */
 .foot { opacity: 0; pointer-events: none; }
 .row[data-over] .foot, .foot:focus-within { opacity: 1; pointer-events: auto; }
 /* a finger beside a mouse has no other way to see them */
 @media (pointer: fine) and (any-pointer: coarse) { .foot { opacity: 1; pointer-events: auto; } }
+/* what goes on below its edge fades away there, where the browser can tell; `--fades` is higher than the room between two paragraphs */
+@supports (animation-timeline: scroll()) { .goes-on { animation: goes-on linear; animation-timeline: scroll(self); animation-range: 0% calc(100% - 1px); } }
+@keyframes goes-on { from, to { mask-image: linear-gradient(#000 calc(100% - var(--fades, 1.5rem)), transparent); } }
 /* what somebody looked for is seen at once */
 .row[data-found] { border-radius: .5rem; animation: found 3s; }
 @keyframes found { 0%, 60% { background: var(--accent-soft); box-shadow: 0 0 0 .5rem var(--accent-soft); } }
@@ -142,6 +151,12 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 .says ul { list-style: disc; }
 .says ul > li::marker { color: var(--accent); }
 .says .task { margin-left: -1.25rem; list-style: none; }
+/* the browser's own is grey and as good as none in the dark */
+.says .task > input { appearance: none; -webkit-appearance: none; width: 1em; height: 1em; margin: 0 .5em 0 0; border: 1.5px solid var(--dim); border-radius: .25em; vertical-align: -.125em; }
+.says .task > input:checked { border-color: var(--accent); background: var(--accent); -webkit-mask: linear-gradient(#000 0 0), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12 5 5L20 7'/%3E%3C/svg%3E") center / 80% no-repeat; -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12 5 5L20 7'/%3E%3C/svg%3E") center / 80% no-repeat; mask-composite: exclude; }
+/* where the words are a paragraph */
+.says .task > input + p { display: inline; }
+@media (forced-colors: active) { .says .task > input:checked { forced-color-adjust: none; } }
 .says strong { color: var(--strong); font-weight: 600; }
 /* in the room before the first word, so that no line ends between the two */
 .says .web { position: relative; padding-left: 1.18em; }
@@ -149,7 +164,15 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 .chip > [data-name]::before { content: attr(data-name); }
 /* What is copied, found and heard is the whole address, or the whole path. A copy takes the look along, and would paste nothing one can see. Safari gives a ligature its room at any size */
 .whole { font-size: 0; line-height: 0; white-space: nowrap; font-variant-ligatures: none; }
-.copying .whole { font-size: inherit; line-height: inherit; }
+.copying .whole, .plan .whole { font-size: inherit; line-height: inherit; }
+.copying pre > .sr-only { position: static; width: auto; height: auto; margin: 0; overflow: visible; clip-path: none; }
+/* who says yes to a plan has read whole paths, where its links lead, and its code to the end of each line */
+.plan .whole { white-space: normal; overflow-wrap: anywhere; }
+.plan .whole + .name { padding-left: 0; }
+.plan .whole + .name > .kind { display: none; }
+.plan .chip > [data-name]::before { content: none; }
+.plan [data-to]::after { content: " (" attr(data-to) ")"; overflow-wrap: anywhere; }
+.plan pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .chip:hover { background: var(--hover); }
 .says .chip > svg { top: .3em; left: .35em; }
 .web > svg { position: absolute; top: .16em; left: 0; width: .9em; height: .9em; }
@@ -169,26 +192,12 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 :is(.says :not(pre)) > code { padding: 2px 6px; border-radius: 6px; background: var(--code-word); color: var(--strong); font-size: .87em; -webkit-box-decoration-break: slice; }
 .me :not(pre) > code { background: var(--hover); }
 .says table { width: 100%; border-collapse: collapse; font-size: calc(.8125rem * var(--chat)); }
-.says :is(th, td) { min-width: 5rem; padding: .5rem; border-bottom: 1px solid var(--line); overflow-wrap: normal; text-align: left; vertical-align: top; }
+.says :is(th, td) { min-width: 3.5rem; padding: .5rem; border-bottom: 1px solid var(--line); overflow-wrap: normal; text-align: left; vertical-align: top; }
+.says.plan :is(th, td) { min-width: 0; overflow-wrap: anywhere; }
 .says tbody tr:last-child td { border-bottom: 0; }
 .says th { background: var(--well); color: var(--strong); font-weight: 600; }
 .says img { max-width: 100%; max-height: 60vh; }
 .katex-mathml { -webkit-user-select: none; user-select: none; }
-
-/* ── A file ── */
-.part { content-visibility: auto; }
-.lines:not(.wraps) .part { width: max-content; min-width: 100%; }
-.lines .part > div { padding-right: 1rem; padding-left: calc(var(--n) + 2rem); }
-.lines .part > div::before { content: attr(data-n); position: sticky; left: 0; display: inline-block; width: calc(var(--n) + .5rem); margin-left: calc(-2rem - var(--n)); margin-right: 1.5rem; background: var(--panel); color: var(--dim); text-align: right; -webkit-user-select: none; user-select: none; }
-.lines .part > [data-s]::before { content: attr(data-n) " " attr(data-s); width: calc(var(--n) + .5rem + 2ch); margin-right: calc(1.5rem - 2ch); background: none; }
-.lines [data-s="+"] { background: var(--done-soft); }
-.lines [data-s="-"] { background: var(--blocked-soft); }
-/* its number stands before the line and would cover the mark */
-.lines [data-picked], .lines .part > [data-picked]::before { box-shadow: inset 3px 0 0 var(--accent); }
-.wraps .part > div { white-space: pre-wrap; overflow-wrap: anywhere; }
-
-.c-cmnt { color: var(--dim); } .c-kwd, .c-esc { color: var(--s-keyword); } .c-str { color: var(--s-string); } .c-num, .c-bool { color: var(--s-number); } .c-func { color: var(--s-function); } .c-class, .c-type { color: var(--s-type); }
-.c-var { color: var(--s-variable); } .c-section { color: var(--s-meta); } .c-insert { color: var(--done); } .c-deleted, .c-err { color: var(--blocked); }
 
 /* What opens over the page comes out of its button. It is gone at once: a movement would keep the focus until its end. */
 .shadow-menu[data-open] { transform-origin: var(--transform-origin, center); animation: opens .12s ease-out; }

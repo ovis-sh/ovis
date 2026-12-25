@@ -1,4 +1,4 @@
-import { Chat, Detail, Entry, known, type Runs, type Task } from "../../protocol/v1.ts";
+import { Chat, Detail, entriesIn, type Entry, type Runs, type Task } from "../../protocol/v1.ts";
 import { fetch } from "../way.ts";
 import { keep, kept, keptUnder } from "../kept.ts";
 import { within } from "../outbox.ts";
@@ -7,7 +7,7 @@ import type { Words } from "../writing.ts";
 
 /** What is known of a pane's conversation. */
 export interface ChatView {
-  from: "record" | "screen";
+  from: Chat["from"];
   conversation: string | null;
   /** Oldest first. */
   entries: readonly Entry[];
@@ -21,6 +21,8 @@ export interface ChatView {
   program?: string | undefined;
   /** Messages wait in the agent's own queue. */
   waits?: true | undefined;
+  /** When it is told to go on after the limit it ends with; null where it goes on by itself then. */
+  later?: number | null | undefined;
   /** What the agent writes now, as the entry it will be; `unsure`: its PC does not know it any more, and this is the last it told. */
   writing?: Extract<Entry, { type: "text" }> | undefined;
   unsure?: boolean | undefined;
@@ -40,7 +42,7 @@ export interface Apart {
 /** So many entries of so many chats are kept on the device. */
 const KEPT_ENTRIES = 50, KEPT_CHATS = 20;
 /** What entries tell since: those kept before are read anew. */
-const FORM = 5;
+const FORM = 7;
 /** One question to the PC may hold up the next so long. */
 const PATIENCE_MS = 20_000;
 /** And so long what was asked for ahead of all of them (ahead.ts). */
@@ -50,7 +52,9 @@ const AHEAD_MS = 2_000;
 export class ChatReader {
   #view: ChatView | null = null;
   #failed = false;
-  #heard = false;
+  /** How many times it was asked what is new, and which of these the PC answered last. */
+  #asked = 0;
+  #told = 0;
   /** The last thing asked of the PC: one at a time, or an older page and the news could cross. */
   #last: Promise<unknown> = Promise.resolve();
   #changed = new Set<() => void>();
@@ -69,12 +73,12 @@ export class ChatReader {
     this.at = chatAt(address, pane);
     this.#whose = helper === undefined ? {} : { helper };
     if (helper !== undefined) return;
-    const before = kept<{ form?: number; view: ChatView }>(this.#key).then((before) => { if (before && !this.#view) this.#show({ ...before.view, ...before.form !== FORM && { after: null }, entries: known(Entry, before.view.entries) }); }).catch(() => {});
+    const before = kept<{ form?: number; view: ChatView }>(this.#key).then((before) => { if (before && !this.#view) this.#show({ ...before.view, ...before.form !== FORM && { after: null }, entries: entriesIn(before.view.entries) }); }).catch(() => {});
     const ahead = askedAhead(this.at);
     if (!ahead) return;
     let over = false;
     // what the device kept has more, and is only carried on
-    const early = Promise.all([ahead, before]).then(([said]) => { const chat = Chat.safeParse(said).data; if (chat && !over && !this.#view) this.#show(this.#anew({ ...chat, entries: known(Entry, chat.entries) })); });
+    const early = Promise.all([ahead, before]).then(([said]) => { const chat = Chat.safeParse(said).data; if (chat && !over && !this.#view) this.#show(this.#anew({ ...chat, entries: entriesIn(chat.entries) })); });
     // the first reading brings what was said since, and waits for this, but not on a line that was cut meanwhile
     this.#last = Promise.race([early, new Promise((done) => { setTimeout(done, AHEAD_MS); })]).then(() => { over = true; });
   }
@@ -83,7 +87,10 @@ export class ChatReader {
   readonly view = (): ChatView | null => this.#view;
   readonly failed = (): boolean => this.#failed;
   /** Whether the PC has told what is new: until then this is what the device kept. */
-  readonly heard = (): boolean => this.#heard;
+  readonly heard = (): boolean => this.#told > 0;
+  /** Which reading of what is new was asked for last, and which one was answered last; 0 for none. */
+  readonly asked = (): number => this.#asked;
+  readonly told = (): number => this.#told;
   readonly subscribe = (changed: () => void): (() => void) => {
     this.#changed.add(changed);
     return () => { this.#changed.delete(changed); };
@@ -127,16 +134,17 @@ export class ChatReader {
 
   /** Reads what is new. */
   read(): Promise<void> {
+    const which = ++this.#asked;
     return this.#turn(async () => {
       const now = this.#view;
       let chat = await this.#ask(now?.conversation && now.after !== null ? { conversation: now.conversation, after: now.after } : {});
       // another program goes on with the same conversation: what the last one ran says nothing of it
       if (!chat.fresh && chat.program !== now?.program) chat = { ...await this.#ask({}), fresh: true };
-      this.#heard = true;
+      this.#told = which;
       // what stood apart may have been left meanwhile
       const here = this.#view;
       this.#show(chat.fresh || !here ? this.#anew(chat)
-        : { ...here, entries: joined(here.entries, chat.entries), after: chat.after, runs: { ...here.runs, ...chat.runs }, program: chat.program, waits: chat.waits, task: chat.task });
+        : { ...here, entries: joined(here.entries, chat.entries), after: chat.after, runs: { ...here.runs, ...chat.runs }, program: chat.program, waits: chat.waits, later: chat.later, task: chat.task });
       await this.#keep();
     });
   }
@@ -173,6 +181,8 @@ export class ChatReader {
       const from = { conversation: now.conversation, before }, page = await this.#ask(from).catch(() => this.#ask(from));
       // the pane went on to another conversation meanwhile
       if (page.fresh) { this.#show(this.#anew(page)); return this.#keep(); }
+      // it would be asked for without end
+      if (page.before === before) throw new Error("The page before it is the same one");
       // it was read for a part that somebody has left since
       if (this.#view!.apart === now.apart) this.#show(met(into(this.#view!, page)));
     });
@@ -190,10 +200,10 @@ export class ChatReader {
   /** Where the picture `n` of an entry is. */
   readonly picture = (entry: string, n: number): string => `${this.at}/${encodeURIComponent(entry)}/${n}?${this.#here()}`;
 
-  #anew({ from, conversation, entries, before, after, runs, program, waits, task }: Chat): ChatView {
+  #anew({ from, conversation, entries, before, after, runs, program, waits, later, task }: Chat): ChatView {
     // a terminal does not always show what the program runs
     const same = program && this.#view?.program === program && this.#view.conversation === conversation ? this.#view.runs : undefined;
-    return { from, conversation, entries, before, after, runs: { ...same, ...runs }, program, waits, task };
+    return { from, conversation, entries, before, after, runs: { ...same, over: undefined, ...runs }, program, waits, later, task };
   }
 
   get #key(): string { return `chat:${this.address}|${this.pane}`; }
@@ -210,7 +220,7 @@ export class ChatReader {
     const chat = Chat.parse(await answer.json());
     if (chat.helper !== this.helper) throw new Error("This PC knows no helpers yet");
     this.#fail(false);
-    return { ...chat, entries: known(Entry, chat.entries) };
+    return { ...chat, entries: entriesIn(chat.entries) };
   }
 
   #show(view: ChatView): void {

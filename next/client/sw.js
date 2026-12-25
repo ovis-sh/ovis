@@ -93,7 +93,8 @@ const quiet = (alert, body) => self.registration.showNotification(alert.title ??
 const ours = (alert) => typeof alert?.mark === "string";
 
 self.addEventListener("push", (event) => {
-  const alert = event.data?.json();
+  // a newer PC may send a kind of its own, and a push must show something
+  const said = event.data?.json(), alert = said && { ...said, title: said.title ?? "Ovis", text: said.text ?? "" };
   if (ours(alert)) event.waitUntil(alert.kind === "over" ? takeBack(alert) : call(alert));
 });
 self.addEventListener("notificationclick", (event) => {
@@ -183,7 +184,7 @@ const tapped = async ({ since }) => since !== undefined && fetch("/v1/alerts/ope
 let taps = 0;
 async function open(alert) {
   const tap = ++taps;
-  const there = alert.pane ? `/next${behind(alert)}/pane/${encodeURIComponent(alert.pane)}` : PAGE, all = await windows();
+  const there = alert.pane ? `/next${behind(alert)}/pane/${encodeURIComponent(alert.pane)}${alert.ws ? `?ws=${encodeURIComponent(alert.ws)}` : ""}` : PAGE, all = await windows();
   const window = all.find(({ focused }) => focused) ?? all[0];
   if (!window) return self.clients.openWindow(there);
   // before it is in front, for a phone may refuse that; and after, for a page that slept did not hear it

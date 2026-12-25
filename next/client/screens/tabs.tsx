@@ -1,7 +1,9 @@
 import { ChevronDown, Columns2, Ellipsis, Pencil, Plus, Rows2, SquareTerminal, Terminal, X } from "lucide-react";
 import { type ComponentProps, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { panesIn } from "../../protocol/shape.ts";
-import type { Change, Pane, Tab, Workspace } from "../../protocol/v1.ts";
+import type { Change, Cuts, Pane, Pc, Tab, Workspace } from "../../protocol/v1.ts";
+import { tellClosed } from "../closed.ts";
+import type { Drafts } from "../drafts.ts";
 import { go } from "../go.ts";
 import { composes } from "../keys.ts";
 import { later } from "../later.ts";
@@ -13,7 +15,7 @@ import { Mark, SMALL, StatusSign, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { linkTo, orderOf, paneOf, tabsOf } from "../pcs.ts";
 import { place, placings } from "../placing.ts";
-import { isRead } from "../read.ts";
+import { standOf } from "../read.ts";
 import { screenAt } from "../way.ts";
 import { t } from "../words.ts";
 import { lastOf, viewed } from "../workspaces.ts";
@@ -39,6 +41,8 @@ export interface Layout {
   place(tab: string, before: string | null): void;
   /** Closes a tab, or one pane of it. Asked first where an agent ends with it, or the workspace. */
   close(tab: Tab, pane?: string): void;
+  /** What is to be said before these panes are closed, where something for them is not sent. */
+  unsent(panes: readonly string[]): string | false;
   /** The tab or the pane whose name is written now, by its key. */
   naming: string | null;
   name(key: string | null): void;
@@ -46,10 +50,10 @@ export interface Layout {
   said: ReactNode;
 }
 
-export function useLayout(pc: PcView | undefined, workspace: Workspace | undefined, shown: Pane | undefined): Layout {
+export function useLayout(pc: PcView | undefined, workspace: Workspace | undefined, shown: Pane | undefined, drafts: Drafts): Layout {
   const [made, setMade] = useState<{ pane: string; from: string } | null>(null), [naming, name] = useState<string | null>(null);
-  const [failed, setFailed] = useState<string | null>(null), [asked, setAsked] = useState<{ tab: Tab; pane: string | undefined; ending: string } | null>(null);
-  /** What is being closed, tabs and panes, until the PC says that it is gone: it does not count for what is left. */
+  const [failed, setFailed] = useState<string | null>(null), [asked, setAsked] = useState<{ tab: Tab; pane: string | undefined; ending: string; text: string; /** It says what an agent does there: the PC need not look once more. */ told: boolean; /** What was looked at then. */ on: string | undefined } | null>(null);
+  /** What is being closed, tabs and panes, by its PC: it does not count for what is left. */
   const [going, setGoing] = useState<readonly string[]>([]), ahead = useAhead();
   useSyncExternalStore(placings.subscribe, placings.now);
   // the pane it made is opened as soon as the PC tells of it, for somebody who still is where it was asked for
@@ -67,59 +71,81 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
     const timer = setTimeout(() => { setMade(null); ahead?.letGo(made.from); setFailed(t.startedAndGone); }, 10_000);
     return () => clearTimeout(timer);
   }, [made, live, ahead]);
-  useEffect(() => () => setAsked(null), [pc?.address, shown?.id]);
+  const now = useRef(shown?.id), stands = `${pc?.address}|${workspace?.id}`, there = useRef(stands), open = useRef(false);
+  there.current = stands;
+  open.current = asked !== null;
+  useEffect(() => { now.current = shown?.id; setAsked((asked) => asked?.on === shown?.id ? asked : null); }, [pc?.address, shown?.id]);
 
-  const change = async (what: Change): Promise<boolean | null> => {
+  const send = async (what: Change): Promise<Outcome> => {
     setFailed(null);
     const from = screenAt(location.href), makes = what.do === "new_tab" || what.do === "split";
     if (makes) ahead?.typeAhead(from);
     const outcome = await ask(pc!.address, what);
     if (makes && !("pane" in outcome && outcome.pane)) ahead?.letGo(from);
-    say(outcome);
     if ("pane" in outcome && outcome.pane !== null) setMade({ pane: outcome.pane, from });
+    return outcome;
+  };
+  const change = async (what: Change): Promise<boolean | null> => {
+    const outcome = await send(what);
+    say(outcome);
     return "unsure" in outcome ? null : "pane" in outcome;
   };
   const say = (outcome: Outcome): void => { if ("unsure" in outcome) setFailed(t.maybeDone); else if ("failed" in outcome) setFailed(`${t.notDone} ${outcome.failed}`); };
+  const looks = (pc?.entities.get("pc") as Pc | undefined)?.looks === true;
+  const unsent = (panes: readonly string[]): string | false => panes.some((id) => drafts.holds(`${pc?.address}|${id}`)) && t.losesUnsent;
   /** What closing it does as things are now. null: there is no such tab any more. `text`: what is to be asked first. */
   const closing = (id: string, pane?: string) => {
-    const tabs = pc && workspace ? tabsOf(pc, workspace).filter((tab) => tab.id === id || !going.includes(tab.id)) : [], at = tabs.findIndex((tab) => tab.id === id), tab = tabs[at];
+    const isGoing = (id: string): boolean => going.includes(`${pc?.address}|${id}`);
+    const tabs = pc && workspace ? tabsOf(pc, workspace).filter((tab) => tab.id === id || !(isGoing(tab.id) || panesIn(tab.shape).every(isGoing))) : [], at = tabs.findIndex((tab) => tab.id === id), tab = tabs[at];
     if (!pc || !workspace || !tab) return null;
-    const all = panesIn(tab.shape).filter((id) => id === pane || !going.includes(id)), whole = pane === undefined || all.length === 1, ending = whole ? all : [pane], last = whole && tabs.length === 1;
-    const agents = ending.some((id) => paneOf(pc, id)?.agent), beside = whole ? tabs[at + 1] ?? tabs[at - 1] : tab;
+    const all = panesIn(tab.shape).filter((id) => id === pane || !isGoing(id)), whole = pane === undefined || all.length === 1, ending = whole ? all : [pane], last = whole && tabs.length === 1;
+    const agents = ending.flatMap((id) => paneOf(pc, id) ?? []).filter(({ agent }) => agent), are = (status: Pane["status"]): boolean => agents.some((one) => one.status === status && !one.background);
+    // whether one that rests can be closed the PC says, if it is not too old for that
+    const asks = are("working") ? t.cuts.works : are("blocked") ? t.cuts.asks : agents.some(({ background }) => background) ? t.cuts.goes_on
+      : are("unknown") || (agents.length > 0 && !looks) ? t.cuts.unknown : null;
+    const beside = whole ? tabs[at + 1] ?? tabs[at - 1] : tab;
     return {
-      ending, title: t.closeWhat((whole ? tab.name : null) ?? paneOf(pc, ending[0]!)?.title ?? ""), text: last ? t.closesWorkspace(workspace.name) : agents ? t.closesAgent : null,
-      next: beside && lastOf(pc.address, panesIn(beside.shape).filter((id) => !ending.includes(id) && !going.includes(id))), what: (whole ? { do: "close_tab", tab: id } : { do: "close", pane }) satisfies Change,
+      tab, last, told: asks !== null, ending, title: t.closeWhat((whole ? tab.name : null) ?? paneOf(pc, ending[0]!)?.title ?? ""), text: [last && t.closesWorkspace(workspace.name), asks, unsent(ending)].filter(Boolean).join(" ") || null,
+      next: beside && lastOf(pc.address, panesIn(beside.shape).filter((id) => !ending.includes(id) && !isGoing(id))), // one beside it that is on its way out may stay after all, if the PC sees that something goes on there
+      what: (pane === undefined || panesIn(tab.shape).length === 1 ? { do: "close_tab", tab: id } : { do: "close", pane }) satisfies Change,
     };
   };
-  const end = async (id: string, pane?: string): Promise<void> => {
-    const { ending, next, what } = closing(id, pane)!, here = shown !== undefined && ending.includes(shown.id), back = screenAt(location.href), gone = [...ending, ...what.do === "close_tab" ? [id] : []];
+  /** `resting`: nobody was told what an agent does there, so the PC does it only where nothing is cut off. */
+  const end = async (id: string, pane?: string, resting = false): Promise<void> => {
+    const { tab, last, ending, next, what } = closing(id, pane)!, here = shown !== undefined && ending.includes(shown.id), back = screenAt(location.href), gone = [...ending, ...what.do === "close_tab" ? [id] : []].map((id) => `${pc!.address}|${id}`);
     setAsked(null);
     setGoing((all) => [...all, ...gone]);
     // a phone's own back is not to lead to what is closed. Where nothing is left to go to, that waits: here it is said why it was not closed
     const to = next && linkTo(pc!, next);
     if (here && to) go(to, true);
-    const done = await change(what), stays = screenAt(location.href) === (to ? screenAt(to) : back);
-    if (!done) setGoing((all) => all.filter((one) => !gone.includes(one)));
+    const outcome = await send(resting && looks ? { ...what, resting } : what), done = "unsure" in outcome ? null : "pane" in outcome, cuts = "failed" in outcome && outcome.code !== undefined && outcome.code in t.cuts ? t.cuts[outcome.code as Cuts] : undefined, stays = screenAt(location.href) === (to ? screenAt(to) : back);
+    if (done) tellClosed(pc!.address, ending, what.do === "close_tab" ? [id] : []);
+    // from now on what goes by these names is another one
+    setGoing((all) => all.filter((one) => !gone.includes(one)));
     // where nobody can say, the neighbour stays: going back could lead to what is gone
     if (here && stays && done === false && to) go(back, true);
+    if (!cuts) return say(outcome);
+    // whoever has gone elsewhere, or reads another question, is not asked this one in its place
+    if (there.current !== stands || open.current) setFailed(`${t.notDone} ${cuts}`);
+    else setAsked({ tab, pane, ending: ending.join(), text: [last && t.closesWorkspace(workspace!.name), cuts].filter(Boolean).join(" "), told: true, on: here && stays ? shown.id : now.current });
   };
   const close = (tab: Tab, pane?: string): void => {
     // what is shown of a PC that is away may be long gone, and an agent run where a shell was
     if (pc?.connection !== "live") return setFailed(`${t.notDone} ${t.connection.lost}`);
     const it = closing(tab.id, pane);
-    if (it?.text) setAsked({ tab, pane, ending: it.ending.join() }); else if (it) void end(tab.id, pane);
+    if (it?.text) setAsked({ tab, pane, ending: it.ending.join(), text: it.text, told: it.told, on: shown?.id }); else if (it) void end(tab.id, pane, true);
   };
   const sureOf = asked && closing(asked.tab.id, asked.pane);
   // another pane or agent came to it while it was asked: that is another question
-  const stale = asked !== null && (sureOf?.text ?? null) === null || asked !== null && sureOf?.ending.join() !== asked.ending;
+  const stale = asked !== null && sureOf?.ending.join() !== asked.ending;
   useEffect(() => { if (stale) setAsked(null); }, [stale]);
   const move = (tab: string, before: string | null): void => {
     setFailed(null);
     void place(pc!.address, orderOf(pc!, workspace!), tabsOf(pc!, workspace!), tab, before).then((outcome) => { if (outcome) say(outcome); });
   };
-  return { may: pc?.watch === false, change, place: move, close, naming, name, said: <>
+  return { may: pc?.watch === false, change, place: move, close, unsent, naming, name, said: <>
     {failed !== null && <Failed why={failed} onClose={() => setFailed(null)} />}
-    {asked && sureOf?.text && !stale && <Ask title={sureOf.title} text={sureOf.text} yes={t.close} act={() => void end(asked.tab.id, asked.pane)} onClose={() => setAsked(null)} />}
+    {asked && sureOf && !stale && <Ask title={sureOf.title} text={/* one that came to rest meanwhile leaves the question to whoever reads it */ sureOf.told ? sureOf.text! : asked.text} yes={t.close} act={() => void end(asked.tab.id, asked.pane, !asked.told && !sureOf.told)} onClose={() => setAsked(null)} />}
   </> };
 }
 
@@ -149,12 +175,15 @@ const PRESSING = ["blocked", "working", "done"] as const;
 const useOrder = later(() => import("./order.ts"));
 
 /** The tabs of a workspace, one tap apart. A tab shows the pane of it that was looked at last. */
-export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView; away: boolean; workspace: Workspace; pane: Pane; read: ScreenProps["read"]; layout: Layout }) {
+export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: PcView; away: boolean; workspace: Workspace; pane: Pane; read: ScreenProps["read"]; layout: Layout; /** The menu of a tab is here, with all that can be done with it. */ asks: boolean }) {
+  // its first menu is not taken away while it is open
+  const whole = useRef(asks);
+  if (asks && !document.querySelector("[aria-haspopup][aria-expanded=true]")) whole.current = true;
   const seen = useSyncExternalStore(read.subscribe, read.panes), narrow = useNarrow(), row = useRef<HTMLDivElement>(null), were = viewed(), part = useOrder(false);
   const tabs = tabsOf(pc, workspace).flatMap((tab, place) => {
     const ids = panesIn(tab.shape), on = ids.includes(pane.id), panes = ids.flatMap((id) => paneOf(pc, id) ?? []), front = on ? pane : paneOf(pc, lastOf(pc.address, ids, were)!);
     if (!front) return [];
-    const states = panes.filter(({ agent }) => agent).map((one) => isRead(seen, `${pc.address}|${one.id}`, one) ? "idle" : one.status);
+    const states = panes.filter(({ agent }) => agent).map((one) => standOf(seen, `${pc.address}|${one.id}`, one));
     const agent = front.agent ? front : panes.find((one) => one.agent), background = panes.every((one) => one.status !== "working" || one.background);
     return [{ tab, ids, on, panes, front, agent, label: nameOfTab(pc, tab, place, agent), sign: away ? null : <StatusSign status={PRESSING.find((state) => states.includes(state)) ?? "idle"} failed={panes.some((one) => one.failed)} background={background} /> }];
   });
@@ -225,7 +254,7 @@ export function Strip({ pc, away, workspace, pane, read, layout }: { pc: PcView;
                   {panes.length > 1 && <small className="flex-none text-xs font-normal text-dim tabular-nums">{ids.indexOf(front.id) + 1}/{ids.length}</small>}
                   <span className="grid flex-none place-items-center empty:hidden wide:ml-auto">{sign}</span>
                 </a>
-                {choices.length > 0 && (!narrow || on) && <span className="flex-none wide:-mr-1 wide:w-0 wide:overflow-hidden wide:group-hover:w-auto wide:focus-within:w-auto wide:has-aria-expanded:w-auto"><More label={t.tabActions(label)} head={narrow ? label : undefined} choices={choices} trigger={<Ellipsis size={14} />} look={SMALL} /></span>}
+                {narrow && on && whole.current && layout.may ? <button type="button" data-asks className={SMALL} aria-label={t.tabActions(label)} aria-haspopup="menu"><Ellipsis size={14} /></button> : choices.length > 0 && (!narrow || on) && <span className="flex-none wide:-mr-1 wide:w-0 wide:overflow-hidden wide:group-hover:w-auto wide:focus-within:w-auto wide:has-aria-expanded:w-auto"><More label={t.tabActions(label)} head={narrow ? label : undefined} choices={choices} trigger={<Ellipsis size={14} />} look={SMALL} /></span>}
                 {layout.may && !narrow && on && <button type="button" className={SMALL} aria-label={t.closeTab} title={t.closeTab} onClick={() => layout.close(tab)}><X size={14} /></button>}
                 {!(on && layout.may) && <span className="w-2 flex-none" />}
               </>}

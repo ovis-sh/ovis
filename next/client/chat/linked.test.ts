@@ -8,7 +8,7 @@ it("finds the addresses in code and in what a command printed, and where they en
     ["ORIGINS=https://a.kr,https://b.kr", "https://a.kr", "https://b.kr"], ["[https://a.kr/x](https://a.kr/x)", "https://a.kr/x", "https://a.kr/x"], ["http://localhost:3000,http://localhost:5173", "http://localhost:3000", "http://localhost:5173"], ["get(https://a.kr/x);foo()", "https://a.kr/x"],
     ["'one\\nhttps://a.kr/x_'", "https://a.kr/x_"], ["https://a.kr/%ED%95%9C?u=https%3A%2F%2Fb.kr", "https://a.kr/%ED%95%9C?u=https%3A%2F%2Fb.kr"], ["https://web.archive.org/web/2024/https://a.kr/x", "https://web.archive.org/web/2024/https://a.kr/x"],
     ["https://a.kr/$OWNER/x"], ["https://a.kr/$(id)"], ["https://a.kr/%s/x"], ["https://a.kr/users/<id>/posts"], ["https://a.kr/pull/12…"], ["https://a.kr/pull/12..."],
-    ["`https://${host}/x`"], ["https://a.kr/${id}"], ["https://<host>:80/"], ["git@www.a.kr:x"], ["https://"], ["a//b www. x"],
+    ["`https://${host}/x`"], ["https://a.kr/${id}"], ["https://<host>:80/"], ["git@www.a.kr:x"], ["https://"], ["a//b www. x"], ["xhttps://a.kr"], ["/www.a.kr"], ["a\\nwww.a.kr/x, www.b.kr", "www.a.kr/x", "www.b.kr"],
   ] as const) expect(addressesIn(text).map(({ at, address }) => [text.startsWith(address, at), address])).toEqual(addresses.map((address) => [true, address]));
 });
 
