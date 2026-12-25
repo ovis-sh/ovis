@@ -15,6 +15,7 @@ on:
       - 'packages/ghostty-wasm/**'
       - 'packages/mux/**'
       - 'packages/protocol/**'
+      - 'packages/sdk/**'
       - 'packages/terminal/**'
       - 'apps/web/src/next/**'
       - 'apps/web/src/lib/nextKept.ts'
