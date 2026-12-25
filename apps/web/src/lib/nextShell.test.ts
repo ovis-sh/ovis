@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it } from "bun:test";
 import { SCREENS } from "../../../../next/protocol/first.ts";
-import { endVisit, goOn, newFirst, openNew, visiting } from "./newScreens.ts";
+import { endVisit, goOn, guided, leadTo, newFirst, openNew, toGuide, visiting } from "./newScreens.ts";
 import { countBack, goOnToNext, nextAddress, nextPane, nextShows, setReady } from "./nextShell.ts";
 
 const PC = "a".repeat(32), OTHER = "b".repeat(32), at = `https://app.test/s/${PC}/`;
@@ -110,6 +110,22 @@ it("leads back from the settings to the new page they were opened from, also fro
     goOn();
     expect(visiting()).toBe(false);
   }
+});
+
+it("leads whoever came from the new page for the settings to the terminal of a sign-in they began there", async () => {
+  const went = todays(`#${new URLSearchParams({ settings: "menu", today: `/s/${OTHER}/next/#/` }).toString()}`);
+  (await load()).openNext();
+  expect(leadTo("local", "w1:p4")).toBe(true);
+  endVisit();
+  expect(went).toEqual([`/s/${PC}/next/#/pc/${PC}/pane/w1%3Ap4/terminal`]);
+});
+
+it("leads whoever opened the first run's guide from the settings to the pane it made", async () => {
+  const went = todays(`#${new URLSearchParams({ settings: "menu", today: `/s/${OTHER}/next/#/` }).toString()}`);
+  (await load()).openNext();
+  toGuide();
+  guided("w1:p9");
+  expect(went).toEqual([`/s/${PC}/next/#/pc/${PC}/pane/w1%3Ap9`]);
 });
 
 it("opens today's page at each start where somebody chose that on this device, until they want the new one again, also of a PC that did not join the account", async () => {

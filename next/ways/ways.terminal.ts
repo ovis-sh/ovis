@@ -143,20 +143,22 @@ const lettersLate = (measured: (terminal: ScriptedTerminal) => string | undefine
 /** Text with two quick spaces in two places, typed ahead of a new terminal: how it arrives. */
 const quickSpaces = (touch: number, arrives: string): Ways[string] => ({ size: { width: 1200, height: 800 }, device: { platform: "MacIntel", touch }, async walk({ page, pc, open }) {
   pc.gone("question:q1");
-  pc.onChange = () => {
+  const typed = Promise.withResolvers<void>();
+  pc.onChange = async () => {
+    await typed.promise;
     const home = pc.entities.get("workspace:checkout") as Workspace;
     pc.terminal("new").print("$ ");
     pc.put({ kind: "pane", id: "new", title: "sh", folder: "/work", agent: null, status: "idle", since: 1, failed: false }, { ...home, panes: [...home.panes, "new"], tabs: [...home.tabs, "new-tab"] }, { kind: "tab", id: "new-tab", name: null, shape: { pane: "new" }, alone: null });
     return "new";
   };
   await open(TERMINAL);
-  pc.delayMs = 700;
   await page.getByRole("button", { name: "New tab" }).click();
   // no browser of a trial makes the full stop: Safari tells of it as the first, and Chrome as the second
   for (const [words, inputType] of [["ls ", "insertReplacementText"], ["-l ", "insertText"], ["x", undefined]] as const) {
     await page.keyboard.type(words);
     if (inputType) await page.evaluate((inputType) => { const field = document.activeElement as HTMLTextAreaElement, end = field.value.length; field.setSelectionRange(end - 1, end); if (field.dispatchEvent(new InputEvent("beforeinput", { inputType, data: ". ", cancelable: true }))) field.setRangeText(". ", end - 1, end, "end"); }, inputType);
   }
+  typed.resolve();
   await until(() => pc.terminal("new").typed !== "");
   equal(pc.terminal("new").typed, arrives);
 } });
@@ -348,6 +350,8 @@ export const TERMINAL_WAYS: Ways = {
 
   "a program that empties its screen for a new size is shown once it has drawn it": { size: { width: 1400, height: 900 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay"), rows = (words: string, count: number): string => Array.from({ length: count }, (_, row) => `${words} ${row}`).join("\r\n");
+    // drawn by the graphics card, as in WebKit here, its rows are not what one sees but a copy for screen readers, which comes later
+    await chosen(page, { renderer: "dom" });
     terminal.print(rows("agy row", 13));
     await open(TERMINAL);
     await shows(page, "agy row 12");
@@ -1991,13 +1995,15 @@ export const TERMINAL_WAYS: Ways = {
       { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null }, { kind: "tab", id: "retry-tab", name: "Again", shape: { pane: "retry" }, alone: null });
     for (const id of ["pay", "export"]) pc.change(id, { status: "idle", background: undefined });
     pc.onChange = () => null;
-    pc.delayMs = 600;
     pc.cuts = "goes_on";
+    // it answers to neither before both are pressed
+    const answers = pc.hold(/^\/v1\/layout$/);
     await open("/next/pane/pay");
     const part = (name: string) => page.getByRole("region", { name, exact: true });
     await see(part("내보내기 버튼"));
     await part("내보내기 버튼").getByRole("button", { name: "Close pane" }).click();
     await part("결제 중복 막기").getByRole("button", { name: "Close pane" }).click();
+    answers();
     await until(() => pc.layouts.length === 2);
     deepEqual(pc.layouts, [{ do: "close", pane: "export", resting: true }, { do: "close", pane: "pay", resting: true }]);
     await see(page.getByText("Something its agent started still runs").first());
@@ -2519,8 +2525,8 @@ export const TERMINAL_WAYS: Ways = {
     const [x, y] = await wordAt(page, "deploy");
     await page.mouse.dblclick(x, y);
     await page.mouse.dblclick(x, y + 200);
-    // and Ctrl+C on it ends no program
-    await page.keyboard.press("Control+C");
+    // and Ctrl+C on it ends no program; Chrome on a Mac copies with Cmd alone
+    await page.keyboard.press("ControlOrMeta+C");
     await until(async () => await page.evaluate("copies.length") === 1);
     deepEqual(await page.evaluate("copies"), [[true]]);
     ok(!terminal.typed.includes("\x03"));
@@ -2715,6 +2721,7 @@ export const TERMINAL_WAYS: Ways = {
     // before it goes over the edge: the place where it began is found again
     now.behind = 0;
     draw();
+    await shows(page, all.at(-1)!);
     const pressed = all[now.above + 15]!, asked = pc.reached.length;
     await page.mouse.move(x, line(15));
     await page.mouse.down();

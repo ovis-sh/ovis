@@ -18,6 +18,27 @@ const LONG = 12, HEAD = 40;
 /** A terminal with no more rows than these that have words is low: an answer, how long it took, and what stands around the line for messages. */
 const LOW = 8;
 
+/**
+ * The terminal without the rows that show what was `typed`, as into the line for messages. That is no evidence, whoever typed it:
+ * it is the lowest there is, and any conversation may have words that begin like it. Of a long one only the end may be in sight,
+ * and before it may stand what an editor has selected.
+ */
+export function without(terminal: string, ...typed: readonly string[]): string {
+  let rows = terminal.split("\n");
+  for (const own of new Set(typed.map(bare))) {
+    const all = rows.map(bare);
+    let most = 0, begin = 0, end = 0;
+    for (let to = rows.length; to > 0; to--) {
+      let from = to, left = own;
+      while (from > 0 && left.endsWith(all[from - 1]!)) left = left.slice(0, left.length - all[--from]!.length);
+      if (from > 0 && left.length >= LONG && all[from - 1]!.endsWith(left)) [from, left] = [from - 1, ""];
+      if (own.length - left.length > most) [most, begin, end] = [own.length - left.length, from, to];
+    }
+    if (most >= Math.min(own.length, LONG)) rows = rows.toSpliced(begin, end - begin);
+  }
+  return rows.join("\n");
+}
+
 interface Fits { at: number; ahead: boolean; thin: boolean }
 
 /**

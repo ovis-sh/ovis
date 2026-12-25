@@ -1,5 +1,5 @@
 import type { Later } from "./later.ts";
-import { pageIsThere } from "./way.ts";
+import { pageIsThere } from "./page.ts";
 import { t } from "./words.ts";
 
 /** A part did not come. */
