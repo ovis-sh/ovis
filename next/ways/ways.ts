@@ -978,11 +978,16 @@ export const WAYS: Ways = {
     pc.say("pay", { type: "user", id: "look", at: Date.now(), text: `Look at this\n${path}`, files: [] });
     await see(page.getByRole("button", { name: "shot.svg", exact: true }));
     await Bun.sleep(300);
-    deepEqual([await isWhole(), await page.evaluate("blank")], [true, 0]);
-    // large it is the PC's own, as for everybody else
-    come();
+    // large too, though the PC does not give it yet
+    const large = page.getByRole("dialog", { name: "shot.svg" });
     await drawn.tap();
-    await until(() => page.getByRole("dialog", { name: "shot.svg" }).locator("img").evaluate((image) => (image as unknown as { src: string; naturalWidth: number }).src.includes("/v1/files") && (image as unknown as { naturalWidth: number }).naturalWidth === 900));
+    await see(large.locator("img"));
+    await page.keyboard.press("Escape");
+    await gone(large);
+    come();
+    await until(() => drawn.evaluate((image) => (image as unknown as { src: string }).src.includes("/v1/files")));
+    await Bun.sleep(100);
+    deepEqual([await isWhole(), await page.evaluate("blank")], [true, 0]);
   } },
 
   "a command that opens a view of its own leads to the terminal, and back": { async walk({ page, pc, open }) {

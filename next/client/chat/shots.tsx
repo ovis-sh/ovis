@@ -29,18 +29,31 @@ function useSource(url: string, live: boolean): string | null | undefined {
   return address && !isHere(url) ? made?.url === url ? made.src : undefined : url;
 }
 
-/** One picture; a press shows it over the whole window. `children` stand there where it did not come or the browser cannot draw it, and `sign` upon it. `early` is the same one on this device, for the row that is there while it still stands in another: nobody waits for what they have. */
+/** One picture; a press shows it over the whole window. `children` stand there where it did not come or the browser cannot draw it, and `sign` upon it. `early` is the same one on this device, drawn until the PC's is here. */
 export function Shot({ url, label, look, room = "", sign, early, children }: { url: string; label: string; look: string; room?: string; sign?: ReactNode; early?: string | undefined; children?: ReactNode }) {
   const [at, setAt] = useState<Point | null>(null), [broken, setBroken] = useState(""), live = useContext(Live), there = useSource(url, live);
-  const [here, setHere] = useState(early), src = here ?? there;
+  const [first] = useState(early), [isOver, setOver] = useState(false), here = isOver ? undefined : first, src = here ?? there;
+  // not under somebody who looks at it large
+  useEffect(() => {
+    if (!here || !there || at) return;
+    const image = new Image();
+    image.onload = () => setOver(true);
+    image.src = there;
+    return () => { image.onload = null; };
+  }, [here, there, at]);
+  useEffect(() => {
+    if (!here) return;
+    held.add(here);
+    return () => { held.delete(here); drop(here); };
+  }, [here]);
   useEffect(() => { if (live) setBroken(""); }, [live]);
   if (broken === url || src === null) return <>{children}</>;
   return <>
     <button type="button" aria-label={label || more.picture} className={`${room} relative max-w-full min-w-11 cursor-zoom-in overflow-hidden rounded-md border border-hair-strong bg-raised align-top hover:border-line-strong`}
       onClick={({ clientX, clientY, currentTarget }) => { const { left, top, width, height } = currentTarget.getBoundingClientRect(); setAt(clientX ? { x: (clientX - left) / width, y: (clientY - top) / height } : { x: .5, y: 0 }); }}>
-      {src && <img loading={here ? "eager" : "lazy"} decoding={here ? "sync" : "auto"} src={src} alt="" draggable={false} className={look} onError={() => { if (here) setHere(undefined); else setBroken(url); }} />}{sign}
+      {src && <img loading={first ? "eager" : "lazy"} decoding={first ? "sync" : "auto"} src={src} alt="" draggable={false} className={look} onError={() => { if (here) setOver(true); else setBroken(url); }} />}{sign}
     </button>
-    {at && src && <Viewer src={there ?? src} name={label || more.picture} at={at} close={setAt} />}
+    {at && src && <Viewer src={src} name={label || more.picture} at={at} close={setAt} />}
   </>;
 }
 
@@ -50,22 +63,23 @@ export function Shots({ urls, names, paths }: { urls: readonly string[]; names?:
   const several = names !== undefined && urls.length > 1, address = useContext(BoxAddress), room = several ? "size-36" : "";
   return <>{urls.map((url, i) => {
     const label = !names ? more.pictureOf(i + 1, urls.length) : several ? `${t.image(i + 1)}: ${names[i]!}` : names[i]!, file = paths && address(paths[i]!, true);
-    return <Shot key={i} url={url} label={label} room={room} early={paths && [...lately].find(([, { path }]) => path === paths[i])?.[0]} look={several ? "size-full object-cover" : "h-35.5 w-auto min-w-11 max-w-full object-cover object-top"}
+    return <Shot key={i} url={url} label={label} room={room} early={paths && [...lately].findLast(([, { path }]) => path === paths[i])?.[0]} look={several ? "size-full object-cover" : "h-35.5 w-auto min-w-11 max-w-full object-cover object-top"}
       sign={several && <b className="absolute bottom-1 left-1 rounded-sm bg-raised px-1.5 text-xs font-medium text-strong">{t.image(i + 1)}</b>}>
       <span className={`flex max-w-full items-end self-end ${room}`}>{file ? <a className={`${NAME} hover:text-strong hover:underline touch:py-3`} href={file} title={paths![i]}>{label}</a> : <span className={NAME}>{label}</span>}</span>
     </Shot>;
   })}</>;
 }
 
-/** The pictures that went from here a moment ago, by their addresses on this device. */
-const lately = new Map<string, Attached>(), LATELY_MS = 30_000;
+/** The pictures that went from here a moment ago, by their addresses on this device, and which of those a row of the record draws. */
+const lately = new Map<string, Attached>(), held = new Set<string>(), LATELY_MS = 30_000;
+const drop = (url: string): void => { URL.revokeObjectURL(url); lately.delete(url); };
 /** The pictures of a message that is on its way. */
 export function Leaving({ files }: { files: readonly Attached[] }) {
   const [urls, setUrls] = useState<readonly string[]>([]);
   useEffect(() => {
     const made = files.map((one) => { const url = URL.createObjectURL(one.file); lately.set(url, one); return url; });
     setUrls(made);
-    return () => { setTimeout(() => { for (const url of made) { URL.revokeObjectURL(url); lately.delete(url); } }, LATELY_MS); };
+    return () => { setTimeout(() => { for (const url of made) if (!held.has(url)) drop(url); }, LATELY_MS); };
   }, [files]);
   return <Shots urls={urls} names={files.map(({ name }) => name)} />;
 }
