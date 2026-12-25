@@ -1,6 +1,8 @@
 import { type CSSProperties, memo, type ReactNode, useEffect, useRef, useState } from "react";
 import type { Token } from "../chat/code.tsx";
 import type { Mark } from "./marked.ts";
+import "../chat/code.css";
+import "./lines.css";
 
 /** A line as it is drawn: its number, its text or that in its colours, whether it came or went, and which part of it changed. */
 export interface Line { n: number; text: string | readonly Token[]; sign?: "+" | "-"; mark?: Mark | undefined }
