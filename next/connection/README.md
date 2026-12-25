@@ -1,6 +1,7 @@
 # The way to a PC from any network
 
-A phone that is paired with a PC reaches it from any network, with nothing to sign up for and nothing else to install.
+A phone that is paired with a PC reaches it from any network, with nothing to sign up for and nothing else to install;
+so does another PC, added with the code that this one shows (`next/server/pc-code.ts`).
 It is off unless `OVIS_TUNNEL=1` is set for a PC, and always on Windows: the file with the PC's secrets
 (`next-tunnel.json`) is kept from the other people of a PC by its mode alone, by which Windows does not go. Ovis
 takes from others the right to write to its folder, where the program lies too, or leaves this way off and says why.
@@ -12,7 +13,8 @@ takes from others the right to write to its folder, where the program lies too, 
   each relay, lets in the keys that Ovis names and passes their requests on to Ovis with the key of who asks. It keeps
   nothing on the disk and ends when Ovis does.
 - `phone/` is the other end, one for the Android and the iPhone app, which `gomobile` builds into them. It keeps the key
-  and the PC's addresses, makes the line anew when it breaks and gives the app's page a door on `127.0.0.1`.
+  and the PC's addresses, makes the line anew when it breaks and gives the app's page a door on `127.0.0.1`. The
+  program on a PC reaches other PCs with it too (`phone.Held`); there Ovis keeps the keys.
 
 A release carries the program in the server's own file (`scripts/server-artifact.ts`), which unpacks it where it is
 turned on. `./build.sh OUT` builds it, also for another system (`GOOS`, `GOARCH`). `go test -race ./...` tries it over a

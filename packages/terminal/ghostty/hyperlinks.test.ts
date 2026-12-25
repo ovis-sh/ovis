@@ -65,6 +65,22 @@ test("a URL-shaped suffix of a clipped word is not a new link", async () => {
   } finally { vt.dispose(); }
 });
 
+test("web links end before Korean or CJK text that follows without a slash or space", async () => {
+  const text = "see http://localhost:3000에서 and https://a.kr은 and http://[::1]:3000입니다 and https://a.kr/pull/7907에서\r\n"
+    + "https://a.jp/guide。次はhttps://b.jp/x and http://localhost:3000/로그인 and https://ko.wikipedia.org/wiki/한글\r\n";
+  const vt = await terminal(120, 4, text);
+  try {
+    const links = webLinkProvider(() => ghosttyRows(vt), () => {});
+    const row1 = ranges(await provided(links, 1));
+    expect(row1.map(({ text }) => text)).toEqual(["http://localhost:3000", "https://a.kr", "http://[::1]:3000", "https://a.kr/pull/7907"]);
+    // underline stops before 에서 on the host-without-slash address
+    expect(row1[0]!.range).toEqual({ start: { x: 5, y: 1 }, end: { x: 25, y: 1 } });
+    expect(ranges(await provided(links, 2)).map(({ text }) => text)).toEqual([
+      "https://a.jp/guide", "https://b.jp/x", "http://localhost:3000/로그인", "https://ko.wikipedia.org/wiki/한글",
+    ]);
+  } finally { vt.dispose(); }
+});
+
 test("libghostty's OSC 8 hyperlinks are links over their cells that open their targets", async () => {
   const vt = await terminal(40, 8, LINKS);
   try {

@@ -5,7 +5,7 @@ import { commands } from "./commands.ts";
 import { limits } from "./limits.ts";
 import { models, runs } from "./models.ts";
 import { records } from "./records.ts";
-import { asides, input, isBeside, isUp, leaves, press, question, unsaid, written } from "./screen.ts";
+import { asides, covers, input, isBeside, isUp, leaves, press, question, unsaid, written } from "./screen.ts";
 import { tells } from "./tells.ts";
 
 export const codex: Agent = {
@@ -19,7 +19,7 @@ export const codex: Agent = {
   },
   efforts: Object.fromEntries(["low", "medium", "high", "xhigh", "max", "ultra"].map((effort) => [effort, ["-c", `model_reasoning_effort=${effort}`]])),
   signIn: ["codex", "login"],
-  question, press, input, asides, unsaid, isUp, isBeside, leaves, written, compacts: says(/^[•◦] Compacting context \(.* • esc to interrupt\)/), turn: turnOn(/^[•◦] .+ • esc to interrupt\)/, /^(?:■ Conversation|• Model) interrupted /),
+  question, press, input, asides, unsaid, isUp, isBeside, leaves, written, compacts: says(/^[•◦] Compacting context \(.* • esc to interrupt\)/), turn: turnOn(/^[•◦] .+ • esc to interrupt\)/, /^(?:■ Conversation|• Model) interrupted /, covers),
   runs, models, commands, limits, aside, records, tells, staysAtWork: true,
   queueKey: "tab",
   // "<name> | <folder>", or the folder alone; and in turns "[ ! ] Action Required" and "[ . ] Action Required"

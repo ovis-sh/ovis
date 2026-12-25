@@ -5,9 +5,9 @@ import type { Agent, Asked, Screen } from "./agent.ts";
 export const linesOf = (screen: Screen): string[] => Bun.stripANSI(screen).split(/\r?\n/).map((line) => line.trimEnd());
 
 /** `Agent.turn` of one that says in a line like `works` that it works, with `(1m 5s · …)` at its end, and in one like `stopped` that it was stopped. */
-export const turnOn = (works: RegExp, stopped: RegExp): NonNullable<Agent["turn"]> => (screen) => {
+export const turnOn = (works: RegExp, stopped: RegExp, open?: (screen: Screen) => boolean): NonNullable<Agent["turn"]> => (screen) => {
   const lines = linesOf(screen), [, hours = 0, minutes = 0, seconds] = /.*\([^()]*?(?:(\d+)h )?(?:(\d+)m )?(\d+)s\b[^()]*\)(?!…)/.exec(lines.findLast((line) => works.test(line)) ?? "") ?? [];
-  return { seconds: seconds === undefined ? null : (Number(hours) * 60 + Number(minutes)) * 60 + Number(seconds), stops: lines.filter((line) => stopped.test(line)).length };
+  return { seconds: seconds === undefined ? null : (Number(hours) * 60 + Number(minutes)) * 60 + Number(seconds), stops: lines.filter((line) => stopped.test(line)).length, ...open && { open: open(screen) } };
 };
 
 /** Whether a line like `words` stands on it, as `Agent.compacts` of one that says so in a line of its own. */

@@ -11,6 +11,20 @@ const STRICT_URL = /(https?|HTTPS?):[/]{2}[^\s"'!*(){}|\\^<>`]*[^\s"':,.!?{}|\\^
 /** a wrapped line is read up and down this far at most */
 const WINDOW_CHARS = 2048;
 
+const LETTERS = "\\p{Script=Hangul}\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}ー", STOPS = "、。，；", OPENS = "「『（《〈【", SHUTS = "」』）》〉】";
+const SENTENCE = new RegExp(`^([^${OPENS}]*?(?:[!-~](?=[${STOPS}])|[!-.0-~](?=[${OPENS}${SHUTS}](?![^${OPENS}${SHUTS}]*[${SHUTS}]/))))[${STOPS}${OPENS}${SHUTS}].*$`, "su");
+const HOST = new RegExp(`^((?:https?://)?(?:\\[[\\da-f:]+\\]|[a-z\\d.-]*[a-z\\d])(?::\\d+)?)[${LETTERS}][^/.]*\\.?$`, "iu");
+const PARTICLE = "(?:입니다|이에요|예요|이라고|라고|이고|이며|에서는|에서도|에서|에는|에도|에|으로|로|까지|부터|처럼|와|과|의|이|가|은|는|을|를|도|만)[.,:;!?\"')\\]}*~]*$";
+const WORD = new RegExp(`([/=][!-.0-<>-~]*[a-z\\d)\\]}"'*~])${PARTICLE}`, "i"), ROOT = new RegExp(`^(https?://[^/]+/)${PARTICLE}`, "i");
+
+/** Ends an http(s) address before Korean particles or CJK sentence punctuation right behind it, as next/client/address.ts does for the chat. */
+export function addressIn(text: string): string {
+  let own = text.replace(SENTENCE, "$1");
+  const shuts = new RegExp(`[${OPENS}]`, "u").test(own) ? "" : SHUTS;
+  while (`${STOPS}！？：…“”‘’${shuts}`.includes(own.at(-1) ?? "x")) own = own.slice(0, -1);
+  return own.replace(HOST, "$1").replace(ROOT, "$1").replace(WORD, "$1");
+}
+
 function isUrl(text: string): boolean {
   try {
     const url = new URL(text);
@@ -93,7 +107,8 @@ export function webLinksAt(rows: ScreenRows, y: number, activate: (event: MouseE
   const firstGap = rows.getLine(top)?.isWrapped ? text.search(/\s/) : 0;
   const links: ILink[] = [];
   for (let match = search.exec(text); match; match = search.exec(text)) {
-    const uri = match[0];
+    const uri = addressIn(match[0]);
+    if (uri.length < match[0].length && uri.length > 0) search.lastIndex = match.index + uri.length;
     if (firstGap < 0 || match.index < firstGap || !isUrl(uri)) continue;
     const [startY, startX] = mapIndex(rows, top, 0, match.index);
     const [endY, endX] = mapIndex(rows, startY, startX, uri.length);

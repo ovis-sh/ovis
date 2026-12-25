@@ -1,12 +1,19 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { accessSync, chmodSync, constants, lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
-import { type Brought, Tunnel } from "../../../next/server/tunnel.ts";
+import * as z from "zod/mini";
+import { writePcCode } from "../../../next/server/pc-code.ts";
+import { type Brought, newKey, Tunnel } from "../../../next/server/tunnel.ts";
 import type { SocketData } from "../core/index.ts";
+import { jsonResponse } from "../platform/http.ts";
 import { privateStateRefusal } from "../platform/private-state.ts";
 import { RELAY_ORIGIN } from "../relay/clock.ts";
 import { LISTING_WAIT_MS, relayHeaders } from "../relay/session-policy.ts";
-import type { DeviceStore } from "../services/access/devices.ts";
+import { WayKey } from "../../../next/protocol/v1.ts";
+import { CODE_TTL_MS } from "../services/access/device-pairing.ts";
+import { type DeviceStore, normalizeLabel } from "../services/access/devices.ts";
+import type { PcWays } from "../services/machines/way-pc.ts";
 import type { ServerContext } from "./dispatch.ts";
 
 const PASS = "x-ovis-tunnel", KEY = "x-ovis-tunnel-key";
@@ -14,8 +21,16 @@ const PASS = "x-ovis-tunnel", KEY = "x-ovis-tunnel-key";
 export const TUNNEL = "tunnel";
 /** A phone that is there greets every 10 s (next/connection/phone). After so long without a word it comes in anew. */
 const LEFT_MS = 60_000;
+/** So long a PC that brought a code may still hear that it is in, once the code is spent. */
+const PARTS_MS = 3_000;
+/** So long another PC is waited for, through a relay and with two tries; and its answer. The page that added it hears within a minute. */
+const ARRIVES_MS = 20_000, ANSWERS_MS = 10_000;
 
-export interface OpenTunnel {
+const Guest = z.extend(WayKey, { label: z.string() });
+
+export interface OpenTunnel extends PcWays {
+  /** What another PC gets in with, once, as long as this code of six digits stands. Undefined while this PC is not to be found. */
+  invite(code: string): string | undefined;
   /** Where this PC is to be found now. */
   addresses(): string[];
   /** Lets the device `id` in with `key` too. Null where it is none. */
@@ -54,7 +69,8 @@ function carried(stateDir: string): string | null {
  * of the tunnel, not the one its device signs in with: nothing of the account rests on that (`peer.key`).
  */
 export function openTunnel(stateDir: string, devices: DeviceStore, context: Omit<ServerContext, "peer" | "requestIP" | "timeout" | "upgrade">, serverId: () => string | undefined,
-  handle: (request: Request, context: ServerContext) => Promise<Response | undefined>, socket: { websocket: Bun.WebSocketHandler<SocketData>; maxRequestBodySize: number }, env = process.env): OpenTunnel | null {
+  handle: (request: Request, context: ServerContext) => Promise<Response | undefined>, socket: { websocket: Bun.WebSocketHandler<SocketData>; maxRequestBodySize: number }, env = process.env,
+  pcs: { known(id: string): boolean; back(id: string): void } = { known: () => true, back: () => {} }): OpenTunnel | null {
   if (env["OVIS_TUNNEL"] !== "1") return null;
   const { serveOnly, accountMailbox } = context.services, off = (why: string): null => { console.warn(`tunnel: it is off, as ${why}`); return null; };
   if (serveOnly) return off("OVIS_TAILSCALE_SERVE_ONLY=1 leaves no other way in");
@@ -69,7 +85,7 @@ export function openTunnel(stateDir: string, devices: DeviceStore, context: Omit
   if (command === null) return off("this Ovis came without the program ovis-tunnel; OVIS_TUNNEL_BIN names one");
   const relays = (env["OVIS_TUNNEL_RELAYS"] ?? "").split(/[\s,]+/).filter(Boolean), proofOf = (id: string): string => devices.keyOf(id) ?? "";
   let tunnel: Tunnel;
-  try { tunnel = new Tunnel(join(stateDir, "next-tunnel.json"), [command, "serve"], relays, ({ device, proof }) => devices.has(device) && proofOf(device) === proof); }
+  try { tunnel = new Tunnel(join(stateDir, "next-tunnel.json"), [command, "serve"], relays, ({ device, proof }) => devices.has(device) && proofOf(device) === proof, (id) => { pcs.back(id); }); }
   catch (error) { return off(`next-tunnel.json cannot be read, and with another one every phone would have to come by its old way first: ${error instanceof Error ? error.message : String(error)}`); }
 
   const listed = new Map<string, { binding: string; at: number }>();
@@ -84,6 +100,33 @@ export function openTunnel(stateDir: string, devices: DeviceStore, context: Omit
     return true;
   };
 
+  let guest: { key: string; code: string } | undefined, parts: Timer | undefined;
+  const part = (): void => {
+    if (!guest) return;
+    guest = undefined;
+    clearTimeout(parts);
+    parts = setTimeout(() => { tunnel.letIn(); }, PARTS_MS);
+  };
+  /** A PC that holds the code this one shows. It comes with the code's key, which gets it nothing but this: to say its own, once. */
+  const enters = async (request: Request, code: string): Promise<Response> => {
+    const { pathname } = new URL(request.url), no = new Response(null, { status: 403 });
+    if (pathname !== "/v1/way") return no;
+    if (request.method === "GET") return jsonResponse({ addresses: [] });
+    const said = Guest.safeParse(await request.json().catch(() => null));
+    if (request.method !== "POST" || !said.success || guest?.code !== code) return no;
+    let id: string | undefined;
+    try {
+      const paired = devices.pair(code, normalizeLabel(said.data.label, "PC"), "drive", Date.now(), [], false, "computer");
+      if (!paired) return no;
+      // the first device of a PC is one only once it has come back
+      devices.match(paired.token);
+      ({ id } = paired.device);
+      if (open.bind(said.data.key, id) === "bound") return jsonResponse({ addresses: tunnel.addresses });
+    } catch (error) { console.warn(`tunnel: a PC with a code was not let in: ${error instanceof Error ? error.message : String(error)}`); }
+    if (id !== undefined) devices.revoke(id, "pc");
+    return no;
+  };
+
   const pass = Buffer.from(tunnel.pass);
   const listener = Bun.serve<SocketData>({
     hostname: "127.0.0.1", port: 0, ...socket,
@@ -92,6 +135,7 @@ export function openTunnel(stateDir: string, devices: DeviceStore, context: Omit
       // 503: it may be let in later, and is not to take this for the end
       const nobody = (): Response => new Response(null, { status: devices.failsClosed ? 503 : 403 });
       if (shown.length !== pass.length || !timingSafeEqual(shown, pass)) return nobody();
+      if (guest && key === guest.key) return enters(request, guest.code);
       const id = tunnel.whose(key)?.device;
       if (id === undefined) return nobody();
       if (!await isListed(id)) return new Response(null, { status: 503 });
@@ -122,10 +166,12 @@ export function openTunnel(stateDir: string, devices: DeviceStore, context: Omit
     }
     tunnel.recheck();
   };
-  const unheard = devices.onListedChange(() => { queueMicrotask(look); });
+  const unheard = [devices.onListedChange(() => { queueMicrotask(look); }), devices.onPairingEnded(part)];
+  // one that was taken off the list while there was no tunnel
+  for (const pc of tunnel.pcs) if (!pcs.known(pc)) tunnel.leave(pc);
   tunnel.start(`127.0.0.1:${listener.port}`);
   look();
-  return {
+  const open: OpenTunnel = {
     addresses: () => tunnel.addresses,
     bind(key, id) {
       const row = devices.sessionRow(id);
@@ -134,12 +180,42 @@ export function openTunnel(stateDir: string, devices: DeviceStore, context: Omit
       if (became === "bound") look();
       return became;
     },
+    invite(code) {
+      const { addresses } = tunnel, { secret, key } = newKey();
+      if (addresses.length === 0) return undefined;
+      clearTimeout(parts);
+      guest = { key, code };
+      tunnel.letIn(key);
+      parts = setTimeout(part, CODE_TTL_MS);
+      return writePcCode({ secret, addresses, name: hostname(), server: serverId() ?? "" });
+    },
+    door: (id) => tunnel.door(id),
+    at: (addresses) => tunnel.at(addresses),
+    stands: (id) => tunnel.reaches(id),
+    has: (id) => tunnel.pcs.includes(id),
+    async join(id, { secret, addresses }, label) {
+      const mine = newKey(), stranger = `${id} with a code`;
+      tunnel.reach(stranger, { secret, addresses }, true);
+      try {
+        if (!await tunnel.arrives(stranger, ARRIVES_MS)) return "no_answer";
+        const { status } = await fetch(`${tunnel.door(stranger)}/v1/way`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: mine.key, label } satisfies z.infer<typeof Guest>), signal: AbortSignal.timeout(ANSWERS_MS) });
+        if (status !== 200) return status === 403 ? "wrong_code" : "no_answer";
+      } catch { return "no_answer"; }
+      finally { tunnel.leave(stranger); }
+      // it is in there now, and stays so also where the way with its own key takes longer
+      tunnel.reach(id, { secret: mine.secret, addresses });
+      await tunnel.arrives(id, ARRIVES_MS);
+      return null;
+    },
+    leave: (id) => { tunnel.leave(id); },
     knows: (id) => tunnel.knows(id),
     stop() {
-      unheard();
+      clearTimeout(parts);
+      for (const end of unheard) end();
       for (const end of [...watched.values()]) end();
       void listener.stop(true);
       return tunnel.stop();
     },
   };
+  return open;
 }

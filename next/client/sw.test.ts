@@ -194,3 +194,35 @@ it("shows the page that is kept where the PC is off or slow, one that is not all
   there = () => new Promise(() => {});
   expect(await visit()).toContain("a.js");
 });
+
+it("drops old woff2 fonts when a new page is kept, keeps those named by the new page's files, and prefetches none", async () => {
+  const assets: Record<string, string> = {
+    "/next/assets/b.css": '@font-face{src:url(/next/assets/mono-2.woff2)}',
+    "/next/assets/b.js": '"./font-2.css" "./maths-2.js"',
+    "/next/assets/font-2.css": '@font-face{src:url("./sans-2.woff2")}@font-face{src:url(/next/assets/unfetched-2.woff2)}',
+  };
+  answer = () => isPage() ? page("b.css", "b.js") : new Response(assets[asked.at(-1)!.path] ?? "");
+  // previously cached files from an older version plus already-used fonts of the new version
+  for (const path of ["/next/assets/old-mono.woff2", "/next/assets/old-sans.woff2", "/next/assets/old-katex.woff2", "/next/assets/mono-2.woff2", "/next/assets/sans-2.woff2", "/next/assets/katex-2.woff2"]) {
+    files.set(path, new Response("font"));
+  }
+  // a LARGE chunk already cached from an earlier visit whose fonts still belong to this page
+  files.set("/next/assets/maths-2.js", new Response('url(/next/assets/katex-2.woff2)'));
+  files.set("/next/", page("a.js"));
+
+  await happen("message", { data: { keep: "/next/" } });
+
+  // no woff2 file was prefetched
+  expect(asked.some(({ path }) => path.endsWith(".woff2"))).toBe(false);
+  // old woff2 files are gone; current woff2 files (from html css, font css, and cached maths chunk) stay
+  expect([...files.keys()].sort()).toEqual([
+    "/next/",
+    "/next/assets/b.css",
+    "/next/assets/b.js",
+    "/next/assets/font-2.css",
+    "/next/assets/katex-2.woff2",
+    "/next/assets/maths-2.js",
+    "/next/assets/mono-2.woff2",
+    "/next/assets/sans-2.woff2",
+  ]);
+});

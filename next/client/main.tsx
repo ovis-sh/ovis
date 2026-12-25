@@ -69,7 +69,7 @@ let looks: string | undefined;
  * meant for the pane that ended, and would end the next one too.
  */
 let ended: { at: number; box: Element } | undefined, pressed = 0;
-const ENDS_MS = 3_000, SEEN_MS = 500;
+const ENDS_MS = 3_000, SEEN_MS = 500, WAIT_PC_MS = 3_000;
 window.addEventListener("keydown", (event) => {
   const { target, timeStamp, keyCode } = event;
   if (!event.repeat) pressed = timeStamp;
@@ -99,7 +99,16 @@ function App({ all, useNews, outbox, drafts, read }: { all: Pcs; useNews: Later<
   const gone = leads || (pc && missing && (was?.key === key || was?.next === key)) ? was : undefined, pcs = gone && here ? gone.views : views;
   // where nothing stands beside the list of a wide window, what was looked at last does; and what was before that, where its PC now says that it has ended, or does not answer while others do
   const opened = useRef<string>(undefined), came = opened.current === HOME + path;
-  const last = !narrow && (!shown || (came && (missing || isAway(views, pc!)))) ? lastLooked(views) : undefined;
+  const seeks = !narrow && (!shown || (came && (missing || isAway(views, pc!))));
+  const [waited, setWaited] = useState(false);
+  const last = seeks ? lastLooked(views, !waited) : undefined;
+  const waits = seeks && last === undefined && !waited && lastLooked(views, false) !== undefined;
+  useEffect(() => {
+    if (!waits) return;
+    const timer = setTimeout(() => setWaited(true), WAIT_PC_MS);
+    return () => clearTimeout(timer);
+  }, [waits]);
+  useEffect(() => { if (!seeks && waited) setWaited(false); }, [seeks, waited]);
   useLayoutEffect(() => {
     // its keyboard is for who types nowhere else, nor had begun to in the one before it
     if (last !== undefined) return go(opened.current = last, true, came || cameAlone() || document.activeElement !== document.body);

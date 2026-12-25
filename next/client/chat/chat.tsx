@@ -334,8 +334,19 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   const empty = view && rows.length === 0, begins = empty && status !== "blocked" && drafts ? pane.agent : null;
   const who = pane.agent && <p data-who className="mb-2 flex h-4.5 items-center gap-2 pl-1 text-xs font-medium tracking-tight text-dim"><Mark agent={pane.agent} size={13} tint="text-text" />{shortOf(pane.agent)}</p>;
   const note = "py-2 text-center text-sm text-dim", last = key === null ? undefined : seen.get(key), news = (newest !== undefined && newest.id !== last?.newest && nameOf(newest) !== last?.newest) || wrong.some((id) => !last?.wrong.includes(id));
+  const down = useRef<HTMLButtonElement>(null), [fits, setFits] = useState(true);
+  // in a low window a question card can leave less than the button's height: keep it out of the pane's head
+  useLayoutEffect(() => {
+    const box = scroller.current, button = down.current;
+    if (atEnd || !box || !button) return;
+    const check = (): void => setFits(button.getBoundingClientRect().top >= box.getBoundingClientRect().top + 4);
+    check();
+    const watch = new ResizeObserver(check);
+    watch.observe(box);
+    return () => watch.disconnect();
+  }, [atEnd]);
   return (
-    <div className="chat relative min-h-0 flex-1">
+    <div className="chat relative min-h-0 flex-1 overflow-hidden">
       <div className={`scroller flex h-full ${HANGS ? "flex-col-reverse" : "relative flex-col"} overflow-y-auto overscroll-contain scroll-pb-8 -outline-offset-2 touch:outline-none`} ref={scroller} onScroll={({ currentTarget }) => { if (onScroll()) goOn(); if (isNear(currentTarget)) see(); }} tabIndex={0} role="log" aria-live="off" aria-label={t.chat}>
         <div className={`mx-auto w-full ${begins ? "my-auto" : key !== null && hung.current === key ? "mt-auto" : "mb-auto"} max-w-[calc(var(--chat-width)+2rem)] px-safe-4 pt-4 pb-[calc(1.25rem+var(--over,0px))] select-text`}>
           {/* until the first row is there: without either of them there would be less to scroll for a moment, and whoever reads at the beginning would be moved */}
@@ -367,7 +378,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
           </div>
         </div>
       </div>
-      {!atEnd && <button type="button" className={`absolute bottom-[calc(.75rem+var(--over,0px))] left-1/2 flex h-11 min-w-11 -translate-x-1/2 items-center justify-center gap-2 border border-hair-strong bg-pop px-3 text-sm shadow-card ${news ? "rounded-md font-medium text-strong" : "rounded-full"}`} aria-label={news ? t.newBelow : t.toEnd} onClick={toNewest}>{news && t.newBelow}<ArrowDown size={18} /></button>}
+      {!atEnd && <button ref={down} type="button" className={`absolute bottom-[calc(.75rem+var(--over,0px))] left-1/2 flex h-11 min-w-11 -translate-x-1/2 items-center justify-center gap-2 border border-hair-strong bg-pop px-3 text-sm shadow-card ${news ? "rounded-md font-medium text-strong" : "rounded-full"} ${fits ? "" : "invisible"}`} aria-label={news ? t.newBelow : t.toEnd} onClick={toNewest}>{news && t.newBelow}<ArrowDown size={18} /></button>}
       {searching > 0 && search && <search.Search asked={searching} at={reader.at} conversation={conversation} agent={pane.agent} reveal={reveal} onClose={(to) => {
         setSearching(0);
         // whoever only looked goes on where they were

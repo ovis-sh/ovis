@@ -22,6 +22,8 @@ import (
 
 func init() { askEvery = time.Second }
 
+func nobody(func(string)) Reaches { return nil }
+
 // ovis is the program with what Ovis is to it: somebody who tells it things, and a place that gets the requests.
 type ovis struct {
 	t     *testing.T
@@ -71,7 +73,7 @@ func (o *ovis) run() {
 	hear, out := io.Pipe()
 	o.say = say
 	o.t.Cleanup(func() { say.Close() })
-	go func() { o.ended <- Run(in, out); out.Close() }()
+	go func() { o.ended <- Run(in, out, nobody); out.Close() }()
 	go func() {
 		for lines := bufio.NewScanner(hear); lines.Scan(); {
 			var l struct{ Lines []Line }
@@ -496,7 +498,7 @@ func TestPhonesHearAtOnceThatOvisEndsAndFindTheNextOneAtTheSameAddress(t *testin
 
 func TestWhatOvisSaysWrongEndsTheProgram(t *testing.T) {
 	for _, line := range []string{"", "{", `{"secret":"x"}`, `{"secret":"` + strings.Repeat("A", 43) + `","shared":"` + strings.Repeat("A", 43) + `","keys":["x"]}`} {
-		if Run(strings.NewReader(line+"\n"), io.Discard) == nil {
+		if Run(strings.NewReader(line+"\n"), io.Discard, nobody) == nil {
 			t.Errorf("%q was taken", line)
 		}
 	}
