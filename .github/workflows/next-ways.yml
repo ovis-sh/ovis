@@ -50,11 +50,11 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Build the client as a PC serves it
         run: bun --bun vite build next/client --config apps/web/vite.next.config.ts
-      - name: Install what WebKit needs
-        if: matrix.browser == 'webkit'
+      # letters of all languages come with it: without them a page of a PDF in Korean is empty
+      - name: Install what the browser needs
         run: |
           bash scripts/ci-drop-microsoft-apt.sh
-          sudo bash scripts/ci-bounded-retry.sh 120 "$(command -v bun)" node_modules/playwright-core/cli.js install-deps webkit
+          sudo bash scripts/ci-bounded-retry.sh 120 "$(command -v bun)" node_modules/playwright-core/cli.js install-deps ${{ matrix.browser }}
       - name: Install the browser
         run: bun node_modules/playwright-core/cli.js install --only-shell ${{ matrix.browser }}
       - name: Walk them

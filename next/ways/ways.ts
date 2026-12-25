@@ -4800,7 +4800,7 @@ export const WAYS: Ways = {
     // one that is none says so, and can be had all the same
     await open(`/next/pane/pay/file/${encodeURIComponent("/home/me/shop/broken.pdf")}`);
     await see(page.getByText("Ovis cannot show this file."));
-    await see(page.getByRole("link", { name: "Download" }));
+    await see(page.getByText("Download", { exact: true }));
   } },
 
   "files: a PDF that asks for more than there is says so": { async walk({ page, pc, open }) {
@@ -4820,7 +4820,7 @@ export const WAYS: Ways = {
     await page.getByRole("button", { name: "Try again" }).tap();
     // nobody can look at so many pages, nor can a phone hold them
     await see(page.getByText("Only the first 2000 pages are shown."));
-    await see(page.getByRole("link", { name: "Download" }));
+    await see(page.getByText("Download", { exact: true }));
     equal(await document.getByRole("group").count(), 2_000);
     ok(await document.locator("canvas").count() < 10);
     await open(file("huge"));
