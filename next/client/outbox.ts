@@ -123,13 +123,16 @@ export class Outbox {
   /** Takes one back for good, and says whether it is this tab's to go on with: not where another was first, or where it stays kept and is handed over later all the same. */
   async take(request: string): Promise<boolean> {
     let there = false;
-    const done = await write(`sent:${request}`, undefined, (now) => there = now !== undefined && isOpen(now as Sent));
+    // no other tab has one that is not written down: it waits for no store that gives no answer
+    const asked = write(`sent:${request}`, undefined, (now) => there = now !== undefined && isOpen(now as Sent)), done = await (this.#loose.has(request) ? inTime(asked) : asked);
+    // without a look at what is there this lands also once the page is gone
+    if (done === undefined) void write(`sent:${request}`, undefined);
     this.#items = this.#items.filter((sent) => sent.request !== request);
     this.#tell();
     // what another tab knows to have arrived is shown so
     if (done && !there) void this.#read();
     // asked last: it may have turned out only now that there is no room to write it down
-    return done && there || this.#loose.delete(request);
+    return done === undefined || (done && there) || this.#loose.delete(request);
   }
 
   /** The record has it, as this `entry`; without one it goes on without the message. */
@@ -145,8 +148,8 @@ export class Outbox {
     // what this tab knows to be settled stays so, whatever it read meanwhile
     const here = new Map(this.#items.map((sent) => [sent.request, sent]));
     const unwritten = this.#items.filter((sent) => (this.#writing.has(sent.request) || this.#loose.has(sent.request) || !isKept(sent)) && !all.has(sent.request));
-    // unless another has seen it in the record since, or that it is not there
-    const known = (sent: Sent, own = here.get(sent.request)): Sent => own && isOpen(own) ? { ...sent, turn: own.turn } : own && (own.entry !== undefined || (sent.entry === undefined && !(sent.settled! > own.settled!))) ? own : sent;
+    // and of one on its way it knows more than was written, but for that another tab had its words go. Unless another has seen it in the record since, or that it is not there
+    const known = (sent: Sent, own = here.get(sent.request)): Sent => own && isOpen(own) ? isOpen(sent) ? { ...own, ...sent.went && { went: true, what: sent.what } } : sent : own && (own.entry !== undefined || (sent.entry === undefined && !(sent.settled! > own.settled!))) ? own : sent;
     this.#items = [...[...all.values()].map((sent) => known(sent)), ...unwritten].sort((a, b) => a.made - b.made);
     this.#tell();
     this.#work();
@@ -185,7 +188,7 @@ export class Outbox {
       here = true;
       this.#change(request, { state: "sending", far: undefined, went: true, what });
       let there = true;
-      await keep(`sent:${request}`, now(), (kept) => there = kept !== undefined && isOpen(kept as Sent));
+      await keep(`sent:${request}`, { ...now(), turn: undefined }, (kept) => there = kept !== undefined && isOpen(kept as Sent));
       // taken back in another tab, which this one is told of only later
       if (!there) await this.#read();
     };

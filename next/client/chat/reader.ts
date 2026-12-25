@@ -1,4 +1,4 @@
-import { Chat, Detail, Entry, known, type Runs, type Task } from "../../protocol/v1.ts";
+import { Chat, Detail, entriesIn, type Entry, type Runs, type Task } from "../../protocol/v1.ts";
 import { fetch } from "../way.ts";
 import { isLate, keep, kept, keptUnder } from "../kept.ts";
 import { within } from "../outbox.ts";
@@ -7,7 +7,7 @@ import type { Words } from "../writing.ts";
 
 /** What is known of a pane's conversation. */
 export interface ChatView {
-  from: "record" | "screen";
+  from: Chat["from"];
   conversation: string | null;
   /** Oldest first. */
   entries: readonly Entry[];
@@ -74,12 +74,12 @@ export class ChatReader {
     this.at = chatAt(address, pane);
     this.#whose = helper === undefined ? {} : { helper };
     if (helper !== undefined) return;
-    const before = kept<{ form?: number; view: ChatView }>(this.#key).then((before) => { if (before && !this.#view) this.#show({ ...before.view, ...before.form !== FORM && { after: null }, entries: known(Entry, before.view.entries) }); }).catch(() => {});
+    const before = kept<{ form?: number; view: ChatView }>(this.#key).then((before) => { if (before && !this.#view) this.#show({ ...before.view, ...before.form !== FORM && { after: null }, entries: entriesIn(before.view.entries) }); }).catch(() => {});
     const ahead = askedAhead(this.at);
     if (!ahead) return;
     let over = false;
     // what the device kept has more, and is only carried on
-    const early = Promise.all([ahead, before]).then(([said]) => { const chat = Chat.safeParse(said).data; if (chat && !over && !this.#view) this.#show(this.#anew({ ...chat, entries: known(Entry, chat.entries) })); });
+    const early = Promise.all([ahead, before]).then(([said]) => { const chat = Chat.safeParse(said).data; if (chat && !over && !this.#view) this.#show(this.#anew({ ...chat, entries: entriesIn(chat.entries) })); });
     // the first reading brings what was said since, and waits for this, but not on a line that was cut meanwhile
     this.#last = Promise.race([early, new Promise((done) => { setTimeout(done, AHEAD_MS); })]).then(() => { over = true; });
   }
@@ -224,7 +224,7 @@ export class ChatReader {
     const chat = Chat.parse(await answer.json());
     if (chat.helper !== this.helper) throw new Error("This PC knows no helpers yet");
     this.#fail(false);
-    return { ...chat, entries: known(Entry, chat.entries) };
+    return { ...chat, entries: entriesIn(chat.entries) };
   }
 
   #show(view: ChatView): void {

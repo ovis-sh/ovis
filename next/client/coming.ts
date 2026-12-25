@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
-import type { Draft, Drafts } from "./drafts.ts";
+import { type Draft, type Drafts, isSame } from "./drafts.ts";
 import { isHeic, photo } from "./photo.ts";
-import { whole } from "./whole.ts";
+import { afresh, whole } from "./whole.ts";
 
 /** A file that somebody chose for the box of a pane, until it stands there. `failed`: since when it is known that it cannot be read. `plain`: it is a photo that goes with the place it was taken at. */
 export interface Coming { readonly file: File; readonly read?: File; readonly failed?: number; readonly plain?: boolean }
@@ -23,6 +23,7 @@ export const isReading = ({ read, failed }: Coming): boolean => !read && failed 
  */
 export function attach(drafts: Drafts, pane: string, files: readonly File[]): void {
   const put = drafts.late(pane);
+  afresh();
   change(pane, { files: [...of(pane).files, ...files.map((file): One => { let leave = (): void => {}; const left = new Promise<void>((resolve) => { leave = resolve; }); return { file, put, left, leave }; })] });
   if (!busy.has(pane)) void readAll(pane);
 }
@@ -62,6 +63,8 @@ function end(pane: string): void {
 export function sendOnceRead(drafts: Drafts, pane: string, go: () => void): void {
   const before = drafts.of(pane);
   end(pane);
-  wishes.set(pane, { stop: drafts.subscribe(() => { if (drafts.of(pane) !== before) end(pane); }), go });
+  // they came into the box between the press and this
+  if (!busy.has(pane)) return go();
+  wishes.set(pane, { stop: drafts.subscribe(() => { if (!isSame(drafts.of(pane), before)) end(pane); }), go });
   change(pane, { waits: true });
 }

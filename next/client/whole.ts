@@ -1,9 +1,10 @@
 import { PICTURE } from "./chat/attached.ts";
 import { soon } from "./soon.ts";
 
-/** So long a file may take to be read, as one that comes from elsewhere first; and once one took longer, the next. */
+/** So long a file may take to be read, as one that comes from elsewhere first; and once one took longer, the next, until somebody chooses some again. */
 const READS_MS = 60_000, NEXT_MS = 10_000;
 let patience = READS_MS;
+export const afresh = (): void => { patience = READS_MS; };
 export async function bytesOf(file: File): Promise<ArrayBuffer> {
   const bytes = await soon(file.arrayBuffer(), patience, "read");
   patience = bytes ? READS_MS : NEXT_MS;

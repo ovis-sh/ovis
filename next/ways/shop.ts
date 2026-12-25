@@ -114,7 +114,7 @@ export function shop(): Map<string, ScriptedPc> {
   desk.commands = [{ name: "clear", about: "대화를 비우고 새로 시작" }, { name: "compact", about: "대화를 줄여 이어 가기" }, { name: "model", about: "모델 고르기" }, { name: "resume", about: "지난 대화 이어 가기" }];
   for (const [path, text] of Object.entries(FILES)) desk.files.set(`/home/me/shop/${path}`, text);
   desk.changes = { root: "/home/me/shop", branch: "feat/idempotency", main: null, from: "4a1c9e0", cut: false, files: [
-    { path: "src/lib/idempotency.ts", was: null, what: "new", added: null, removed: null }, { path: "src/routes/payments.ts", was: null, what: "changed", added: 3, removed: 1 }, { path: "src/routes/refund-old.ts", was: null, what: "deleted", added: 0, removed: 18 },
+    { path: "src/lib/idempotency.ts", was: null, what: "new", added: null, removed: null, now: "a1" }, { path: "src/routes/payments.ts", was: null, what: "changed", added: 3, removed: 1, now: "b1" }, { path: "src/routes/refund-old.ts", was: null, what: "deleted", added: 0, removed: 18, now: "gone" },
   ] };
   desk.patches.set("src/routes/payments.ts", PATCH);
   desk.chats.set("pay", talk(

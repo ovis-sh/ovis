@@ -9,7 +9,7 @@ import { ChatBox } from "./chat.tsx";
 import type { Acts } from "./entries.tsx";
 import { Reaches } from "./reaches.tsx";
 import { ChatReader } from "./reader.ts";
-import { Stands, useShown } from "./task.tsx";
+import { goesOn, Stands, useShown } from "./task.tsx";
 
 /** So long until its next words are looked for while it works: nothing says that they are there. */
 const PAUSE_MS = 2_000;
@@ -22,7 +22,7 @@ export function HelperBox({ pc, pane, at, covered, ends }: BoxProps & { at: stri
   const reader = useMemo(() => new ChatReader(address, pane.id, at), [address, pane.id, at]);
   const task = useSyncExternalStore(reader.subscribe, () => reader.view()?.task), failed = useSyncExternalStore(reader.subscribe, reader.failed);
   // nobody knows what it does by now where its PC did not say it, as once the pane is in another conversation
-  const runs = task?.state === "runs" && !failed, began = task?.began;
+  const runs = task !== undefined && goesOn(task) && !failed, began = task?.began;
   useEffect(() => { if (asks) void reader.read(); }, [reader, asks, pane.chat, pane.status, pane.background]);
   useEffect(() => {
     if (!asks || !runs) return;
