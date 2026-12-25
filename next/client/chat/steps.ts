@@ -1,14 +1,14 @@
 import { type RefObject, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Row } from "./rows.ts";
+import { isIn, type TurnRow } from "./turns.ts";
 
 /** So much comes onto the screen at once: a row counts for one, and its words for one more by so many signs. */
 const STEP = 48, SIGNS = 150;
 
-type Any = Row | { kind: "gap"; id: string };
+type Any = Row | TurnRow | { kind: "gap"; id: string };
 
-/** Whether it is this row, also where it is a stretch of work that goes on further up since: that has another id then. */
-const is = (row: Any, id: string | null): boolean => row.id === id || (row.kind === "work" && row.entries.some((entry) => entry.id === id));
+const is = (row: Any, id: string | null): boolean => row.id === id || (id !== null && row.kind !== "gap" && isIn(row, id));
 
 /** The first row of the next step, where those from `first` on are there. */
 function stepUp(rows: readonly Any[], first: number): number {

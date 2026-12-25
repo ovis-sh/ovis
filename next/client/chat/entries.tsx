@@ -23,6 +23,7 @@ import { sharedEnds } from "./paths.ts";
 import type { ChatReader } from "./reader.ts";
 import type { Row } from "./rows.ts";
 import { upTo } from "./scroll.ts";
+import { toolsOf, type TurnRow } from "./turns.ts";
 
 type Work = Extract<Row, { kind: "work" }>;
 type Tool = Extract<Entry, { type: "tool" }>;
@@ -33,9 +34,10 @@ export type Live = { status: "working" | "blocked" | "cut"; since: number | unde
 const LINE = "flex min-h-8.5 w-full items-center gap-2 rounded-md px-1 text-left text-sm text-dim touch:min-h-11";
 
 /** One row of the chat. It is drawn again only when something in it changed, however long the chat is. */
-export const RowView = memo((given: RowProps) => <Held of={given.row} instead={(again) => <RowBroke {...given} again={again} />}><RowIn {...given} /></Held>, (a, b) => a.reader === b.reader && a.act === b.act && a.live?.status === b.live?.status && a.live?.since === b.live?.since && a.live?.says === b.live?.says && same(a.row, b.row));
+export const RowView = memo((given: RowProps) => <Held of={given.row} instead={(again) => <RowBroke {...given} again={again} />}><RowIn {...given} /></Held>, (a, b) => a.reader === b.reader && a.act === b.act && a.live?.status === b.live?.status && a.live?.since === b.live?.since && a.live?.says === b.live?.says && a.within === b.within && a.onFold === b.onFold && same(a.row, b.row));
 
-interface RowProps { row: Row; live?: Live; reader: Reader; act: Acts }
+/** `within`: somebody has opened the turn that it belongs to, so its steps are there at once. `onFold` opens the turn that a line stands for, or closes it. */
+interface RowProps { row: Row | TurnRow; live?: Live; reader: Reader; act: Acts; within?: boolean; onFold?: (turn: TurnRow) => void }
 /** One that cannot be drawn takes no other with it, and its words are there as they were written. */
 function RowBroke({ row, act, again }: RowProps & { again: () => void }) {
   const text = row.kind === "entry" && "text" in row.entry ? row.entry.text : row.kind === "sent" && row.sent.what.kind === "message" ? row.sent.what.text : "";
@@ -43,8 +45,9 @@ function RowBroke({ row, act, again }: RowProps & { again: () => void }) {
   const own = row.kind === "sent" && row.sent.what.kind === "message";
   return <><p className="text-sm text-dim">{broken.part} {!own && <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={again}>{t.tryAgain}</button>}</p>{text && <p className="text-chat break-words whitespace-pre-wrap">{text}</p>}{own && <Went sent={row.sent} act={act} said={newsOf(row.sent, row.waits?.n)} />}</>;
 }
-function RowIn({ row, live = null, reader, act }: RowProps) {
-  if (row.kind === "work") return <WorkRow work={row} live={live} reader={reader} />;
+function RowIn({ row, live = null, reader, act, within = false, onFold }: RowProps) {
+  if (row.kind === "turn") return <TurnLine turn={row} onFold={onFold!} />;
+  if (row.kind === "work") return <WorkRow work={row} live={live} reader={reader} within={within} />;
   if (row.kind === "foot") return <Foot text={row.text} at={row.at} />;
   if (row.kind === "sent") return row.sent.what.kind === "answer" ? <AnswerRow sent={row.sent} act={act} /> : <MessageRow sent={row.sent} waits={row.waits} act={act} />;
   const { entry } = row;
@@ -112,7 +115,8 @@ function Said({ text }: { text: string }) {
 }
 
 /** Rows are made anew at each reading, from entries that stay the same objects. */
-function same(a: Row, b: Row): boolean {
+function same(a: Row | TurnRow, b: Row | TurnRow): boolean {
+  if (a.kind === "turn" && b.kind === "turn") return a.open === b.open && a.took === b.took && a.way.length === b.way.length && a.way.every((row, i) => same(row, b.way[i]!));
   if (a.kind === "entry" && b.kind === "entry") return a.entry === b.entry;
   if (a.kind === "sent" && b.kind === "sent") return a.sent === b.sent && a.waits?.n === b.waits?.n && a.waits?.since === b.waits?.since;
   if (a.kind === "foot" && b.kind === "foot") return a.text === b.text && a.at === b.at;
@@ -192,14 +196,33 @@ function counted(tools: readonly Tool[]): string[] {
   ].filter((part) => part !== false);
 }
 
-function WorkRow({ work, live, reader }: { work: Work; live: Live; reader: Reader }) {
+/** Where the browser's own search opens what it finds, words that are folded away can stand in the page for it. */
+const FINDS = "onbeforematch" in document.body;
+/** Only that search shows it. React knows only that something is hidden. */
+const shut = (words: HTMLElement | null): void => words?.setAttribute("hidden", "until-found");
+/** What an agent did and said on its way to its last words, as one line. */
+function TurnLine({ turn: { id, way, took, open }, turn, onFold }: { turn: TurnRow; onFold: (turn: TurnRow) => void }) {
+  const tools = toolsOf(way), failed = tools.filter(({ ok }) => ok === false).length + way.filter((row) => row.kind === "entry" && row.entry.type === "note" && row.entry.failed).length;
+  return (
+    <div className="work" data-turn={id}>
+      <button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => onFold(turn)}>
+        <ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} />
+        <span className="line-clamp-2">{[took !== null && took >= 500 ? t.workedFor(spent(took)) : t.worked, ...counted(tools), ...failed > 0 ? [t.failedOnes(failed)] : []].join(" · ")}</span>
+      </button>
+      {!open && FINDS && way.map((row) => row.kind === "entry" && "text" in row.entry && <p key={row.id} ref={shut} data-said={row.id}>{row.entry.text}</p>)}
+    </div>
+  );
+}
+
+function WorkRow({ work, live, reader, within }: { work: Work; live: Live; reader: Reader; within: boolean }) {
   // of a single step one sees at once what it was given and answered
   const [open, setOpen] = useState<"steps" | "step" | null>(null);
   const tools = work.entries.filter((entry): entry is Tool => entry.type === "tool"), lone = tools.length === 1 && !live ? tools[0] : undefined, step = lone && told(lone, false);
-  const shared = useMemo(() => open ? sharedEnds(tools.flatMap(pathsOf), true) : "", [open, work.entries]), opened = useOpened(lone, open === "step", reader);
+  const shared = useMemo(() => open || within ? sharedEnds(tools.flatMap(pathsOf), true) : "", [open, within, work.entries]), opened = useOpened(lone, open === "step", reader);
   const failed = tools.filter(({ ok }) => ok === false).length, took = [work.took !== null && work.took >= 500 && spent(work.took), work.turn !== undefined && t.inAll(spent(work.turn), work.took === null)].filter(Boolean).join(" ");
   const ends = [failed > 0 && (lone ? t.failedTool : t.failedOnes(failed)), took].filter((part) => part !== false && part !== ""), what = tools.length > 0 ? counted(tools) : [t.thought];
-  return (
+  const steps = (look: string): ReactNode => <ul className={look}>{work.entries.map((entry) => <li key={entry.id}>{entry.type === "tool" ? <ToolRow tool={entry} shared={shared} working={live?.status === "working"} reader={reader} /> : <Thought text={entry.text} />}</li>)}</ul>;
+  return within ? <div className="work">{steps("")}</div> : (
     <div className="work">
       <button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open !== null} onClick={() => setOpen(open ? null : lone?.detail && work.entries.length === 1 ? "step" : "steps")}>
         <ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} />
@@ -209,7 +232,7 @@ function WorkRow({ work, live, reader }: { work: Work; live: Live; reader: Reade
         {/* never cut, as what stands before it may be */}
         {(live || step) && ends.length > 0 && <span className="flex-none">{ends.map((end) => `· ${end}`).join(" ")}</span>}
       </button>
-      {open === "step" && lone ? opened : open && <ul className="mt-1 ml-2.5 border-l border-line pl-3">{work.entries.map((entry) => <li key={entry.id}>{entry.type === "tool" ? <ToolRow tool={entry} shared={shared} working={live?.status === "working"} reader={reader} /> : <Thought text={entry.text} />}</li>)}</ul>}
+      {open === "step" && lone ? opened : open && steps("mt-1 ml-2.5 border-l border-line pl-3")}
     </div>
   );
 }

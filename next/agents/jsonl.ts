@@ -259,7 +259,7 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
         const asked = open.get(item.call);
         if (asked) Object.assign(asked.entry, { ok: item.ok }, item.pictures && { pictures: item.pictures.length });
         if (asked?.opens) opened.push({ at: asked.entry.at, text: item.text });
-        if (asked?.hands && item.ok) entries.push({ type: "text", id: `${id}h`, at: asked.entry.at, text: asked.hands, update: true });
+        if (asked?.hands && item.ok) entries.push({ type: "text", id: `${id}h`, at: asked.entry.at, text: asked.hands, update: true, hands: true });
         open.delete(item.call);
       } else if (item.type === "runs") {
         runs = { ...runs, ...item.runs };

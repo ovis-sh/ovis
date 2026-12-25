@@ -25,6 +25,8 @@ function kept(): [string, Place][] {
 }
 // a phone may end a page that is out of sight without another word
 for (const over of ["pagehide", "visibilitychange"]) window.addEventListener(over, () => { try { sessionStorage.setItem(PLACES, JSON.stringify([...places].slice(-MOST))); } catch { /* until the page is closed */ } }, true);
+/** The row at which somebody left this chat above its end. */
+export const leftAt = (key: string): string | undefined => places.get(key)?.row;
 /** Keeps it as the last one that was left. */
 function leave(key: string, place: Place): void { places.delete(key); places.set(key, place); }
 
@@ -109,10 +111,12 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   const reveal = useCallback((): void => {
     const box = scroller.current, rows = content.current, press = pressed.current;
     if (!box || !rows || !press?.within.isConnected) return;
-    const all = press.within.getBoundingClientRect(), { top } = press.line.isConnected ? press.line.getBoundingClientRect() : all;
+    const all = press.within.getBoundingClientRect(), { top } = press.line.isConnected ? press.line.getBoundingClientRect() : all, turn = (press.within as HTMLElement).dataset["turn"];
+    // what the line of a turn stands for are rows of their own, below it
+    const { bottom } = (turn === undefined ? undefined : Array.from(rows.children).findLast((row) => (row as HTMLElement).dataset["within"] === turn)?.getBoundingClientRect()) ?? all;
     // a line that stands after what came was the end of what is read, and that goes on where it stood
     if (top - all.top > press.below + 1) return;
-    const rest = -box.scrollTop, hidden = all.bottom - rows.getBoundingClientRect().bottom + rest, up = hidden + CLEAR, room = top - box.getBoundingClientRect().top;
+    const rest = -box.scrollTop, hidden = bottom - rows.getBoundingClientRect().bottom + rest, up = hidden + CLEAR, room = top - box.getBoundingClientRect().top;
     if (hidden < 1) return;
     // all the way to the end, which is followed, where little is left below and the line is still seen from there
     const by = rest - up < UPPER && rest <= room ? rest : Math.min(up, room - UPPER);
