@@ -63,71 +63,71 @@ const gap = async (ms: number, ...keys: string[]): Promise<void> => {
   await there();
 };
 /** What is typed there, and what is left to the person. */
-const is = (there: string, here: string | null = null): void => { expect([typed, line.line().held]).toEqual([there, here]); };
+const is = async (there: string, here: string | null = null): Promise<void> => { await Bun.sleep(0); expect([typed, line.line().held]).toEqual([there, here]); };
 
 it("types what was pressed before the first screen as it is, and leaves an Enter of a gap to the person, with all that came after it", async () => {
   line.close();
   opens();
   press(["l", "s", "\r"]);
-  is("", "ls⏎");
+  await is("", "ls⏎");
   await there();
-  is("ls\r");
+  await is("ls\r");
   typed = "";
   await gap(2_000, "rm x", "\r", "ls");
-  is("rm x", "⏎ls");
+  await is("rm x", "⏎ls");
   line.settle(true);
-  is("rm x\rls");
+  await is("rm x\rls");
 });
 
 it("takes an Enter that is pressed again, or what is written on, for the one that waits, once that was seen", async () => {
   await gap(2_000, "ls", "\r");
   press(["\r"]);
-  is("ls", "⏎⏎");
+  await is("ls", "⏎⏎");
   // pressed again and again
   for (let times = 0; times < 3; times += 1) { ahead += 600; press(["\r"]); }
-  is("ls\r\r");
+  await is("ls\r\r");
   await gap(2_000, "cd", "\r");
   ahead += 1_500;
   press([" a"]);
-  is("ls\r\rcd a");
+  await is("ls\r\rcd a");
   // not a line that is sent, nor what goes on after one more line of a message
   await gap(2_000, "make", "\r");
   ahead += 1_500;
   press(["pwd"], { whole: true });
   press(["\r"]);
-  is("ls\r\rcd amake", "⏎pwd⏎");
+  await is("ls\r\rcd amake", "⏎pwd⏎");
   line.settle(false);
   await gap(2_000, "\x1b\r");
   ahead += 1_500;
   press(["two"]);
-  is("ls\r\rcd amake", "⇧⏎two");
+  await is("ls\r\rcd amake", "⇧⏎two");
 });
 
 it("answers no question with a key that was pressed before it was seen, and the one that was there with it", async () => {
   question = "one";
   sockets.at(-1)!.prints("1. Yes 2. No");
   await gap(2_000, "1");
-  is("1");
+  await is("1");
   sockets.at(-1)!.prints("1. Yes 2. No");
   setTimeout(() => { question = "two"; }, 50);
   question = undefined;
   await gap(2_000, "1");
   // the list of the PC may come later than the screen
-  is("1");
+  await is("1");
   while (line.line().held === null) await Bun.sleep(10);
-  is("1", "1");
+  await is("1", "1");
   line.settle(false);
   // nor on a picture that was left a moment ago
   line.close();
   opens(Date.now() - 3_000);
   press(["\r"]);
   await there();
-  is("1", "⏎");
+  await is("1", "⏎");
 });
 
 it("leaves to the person what is long ago, and an answer that no screen shows", async () => {
   await gap(12_000, "ls");
-  is("", "ls");
+  await is("", "ls");
   line.settle(false);
   up = false;
   sockets.at(-1)!.cut();
@@ -135,31 +135,31 @@ it("leaves to the person what is long ago, and an answer that no screen shows", 
   up = true;
   window.dispatchEvent(new Event("online"));
   await there();
-  is("", "••");
+  await is("", "••");
   line.settle(false);
   // and what was meant for the line where a password is asked by now
   hides = true;
   await gap(2_000, "ls");
-  is("", "ls");
+  await is("", "ls");
 });
 
 it("stops a program at once, once, and with it what was typed ahead in a shell, but not what is written to an agent", async () => {
   await gap(12_000, "ls");
   press(["\x03", "\x1b"]);
-  is("\x03\x1b", "ls");
+  await is("\x03\x1b", "ls");
   line.settle(false);
   agent = false;
   await gap(2_000, "rm x", "\r", "\x03", "\x03", "pw");
   // it may be a password that stands behind an Enter
-  is("\x03\x1brm x", "⏎••••");
+  await is("\x03\x1brm x", "⏎••••");
   press(["\x03"]);
-  is("\x03\x1brm x\x03");
+  await is("\x03\x1brm x\x03");
   // pressed again on a line that is dead, though nobody knows it yet, both would come at once
   slow = [];
   press(["\x03", "\x03"]);
   slow = null;
   await gap(2_000);
-  is("\x03\x1brm x\x03\x03");
+  await is("\x03\x1brm x\x03\x03");
 });
 
 it("asks a PC that was quiet for long before anything goes to it: what was typed on the screen of now goes in whole", async () => {
@@ -167,7 +167,7 @@ it("asks a PC that was quiet for long before anything goes to it: what was typed
     slow = [];
     ahead += 11_000;
     press(keys, { secret });
-    is(typed);
+    await is(typed);
     if (meanwhile) sockets.at(-1)!.prints(meanwhile);
     const waited = slow;
     slow = null;
@@ -175,15 +175,15 @@ it("asks a PC that was quiet for long before anything goes to it: what was typed
     await there();
   };
   await quiet(["ls", "\r"]);
-  is("ls\r");
+  await is("ls\r");
   await quiet(["pw"], "", true);
-  is("ls\rpw");
+  await is("ls\rpw");
   await quiet(["y", "\r"], "Overwrite? [Y/n] ");
-  is("ls\rpwy", "⏎");
+  await is("ls\rpwy", "⏎");
   line.settle(false);
   question = "one";
   await quiet(["1"], "1. Yes 2. No");
-  is("ls\rpwy", "1");
+  await is("ls\rpwy", "1");
   // the same where it is said that it is to be typed
   await gap(2_000);
   question = "two";
@@ -195,7 +195,7 @@ it("asks a PC that was quiet for long before anything goes to it: what was typed
   slow = null;
   for (const comes of waited) comes();
   await there();
-  is("ls\rpwy", "1");
+  await is("ls\rpwy", "1");
 });
 
 it("gives what is not typed as a text to write on, in a shell only up to an Enter", async () => {
