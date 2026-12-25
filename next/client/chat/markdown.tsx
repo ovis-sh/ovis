@@ -162,14 +162,14 @@ function Image({ href, label, children }: { href: string; label: string; childre
 
 /** A page of the PC as an agent names it in the target of a link, where a file would stand by itself. */
 const PAGE = /^(?:localhost|127(?:\.\d+){3}|0\.0\.0\.0):\d+(?:[/?#]|$)/i;
-/** `written`: its words, where they are nothing but words. */
+/** `written`: its words, where they are nothing but words. Where they do not tell where it leads, `data-to` does. */
 function Link({ href: named, written, children }: { href: string; written?: string | undefined; children: ReactNode }) {
   const address = useContext(BoxAddress), href = PAGE.test(named) ? `http://${named}` : named;
   if (useContext(Within)) return children;
-  if (!isFar(href)) { const path = pathIn(href), name = nameIn(written, path); return path === null ? <span title={href}>{children}</span> : <OfThePc path={name ?? path}>{name === null && children}</OfThePc>; }
+  if (!isFar(href)) { const path = pathIn(href), name = nameIn(written, path); return path === null ? <span title={href} data-to={href}>{children}</span> : <OfThePc path={name ?? path}>{name === null && children}</OfThePc>; }
   const box = isLocalPage(href) ? address(href) : null;
   const [Sign, tint, name] = placeOf(href), bare = name && href === written;
-  return <a className={`web ${bare ? "chip" : ""}`} title={bare ? href : undefined} aria-label={bare ? name : undefined} href={box ?? href} {...box ? {} : { target: "_blank", rel: "noreferrer" }}><Sign aria-hidden className={tint} />{bare ? <><span data-name={name} /><span className="whole">{href}</span></> : children}</a>;
+  return <a className={`web ${bare ? "chip" : ""}`} title={bare ? href : undefined} data-to={href === written ? undefined : href} aria-label={bare ? name : undefined} href={box ?? href} {...box ? {} : { target: "_blank", rel: "noreferrer" }}><Sign aria-hidden className={tint} />{bare ? <><span data-name={name} /><span className="whole">{href}</span></> : children}</a>;
 }
 
 /** What an address on GitHub or GitLab is of, and the short name that stands for the whole of it. */
@@ -199,7 +199,8 @@ function OfThePc({ path, within = path, children }: { path: string; within?: Rea
   const own = useContext(Own), whole = askedOf(path, own) ?? path, file = useContext(BoxAddress)(whole), shared = useContext(Shared);
   if (useContext(Within) || askedOf(path, own) === null) return within;
   const said = <>{whole !== path && <span className="whole">@</span>}<FileName path={whole} shared={shared} words={children} /></>;
-  return file === null ? <span className="file" title={whole}>{said}</span> : <a className="file" href={file} title={whole} aria-label={children ? undefined : whole}>{said}</a>;
+  const to = children ? whole : undefined;
+  return file === null ? <span className="file" title={whole} data-to={to}>{said}</span> : <a className="file" href={file} title={whole} data-to={to} aria-label={children ? undefined : whole}>{said}</a>;
 }
 /** The file that `@a.ts` means, which only a person says so: elsewhere `@mock.patch` is a word of a program, for which this is null, and `@types/` a folder of that name. */
 const askedOf = (path: string, own: boolean): string | null => own ? path.replace(/^@/, "") : /^@[^\\/]*$/.test(path) ? null : path;

@@ -156,8 +156,12 @@ function tell(line: Json): Told[] {
       if (type === "session_cron_carry") return [{ type: "wakes", at: typeof wakeup?.scheduledFor === "number" ? wakeup.scheduledFor : 0 }];
       return type === "queued_command" ? said(textOf(Array.isArray(prompt) ? prompt.filter(isText) : prompt), origin, picturesOf(prompt)) : [];
     }
-    // a notice that waits: it comes once more where Claude reads it, if it does
-    case "queue-operation": return typeof line["content"] === "string" && line["content"].startsWith("<task-notification>") ? said(line["content"], undefined) : [];
+    case "queue-operation": {
+      // what it takes at the end of a turn is called by no words here, but says them as it is read
+      const waits = typeof line["content"] === "string" ? line["content"] : "", told = NOTICE.test(waits) ? [] : said(waits, undefined);
+      // a notice comes once more where Claude reads it, if it does
+      return [{ type: "queued", at, text: told.find((one) => one.type === "user")?.text ?? null, ...line["operation"] !== "enqueue" && { out: true } }, ...waits.startsWith("<task-notification>") ? told : []];
+    }
     case "assistant": return [...blocks.flatMap((block): Told[] => {
       if (block["type"] === "tool_use") return [{ type: "call", at, call: block["id"], name: block["name"], input: block["input"] ?? {}, hands: block["name"] === "SendUserFile" ? handedOver(block["input"] ?? {}, String(line["cwd"] ?? "")) : undefined }];
       const text: string = block["type"] === "text" ? block["text"] : block["type"] === "thinking" ? block["thinking"] : "";
@@ -173,6 +177,9 @@ function tell(line: Json): Told[] {
     default: return [];
   }
 }
+
+/** What waits in its queue beside a person's words: other agents' and sessions', and its own. */
+const NOTICE = /^<(?:[a-z]+-)+message[ >]|^\[Cross-session delivery notice\]|^(?:\d+ background agents were|Background agent "[^\n]*" was) stopped by the user\b/;
 
 const opensAt = (seconds: unknown): number | null => typeof seconds === "number" ? seconds * 1_000 : null;
 

@@ -177,6 +177,23 @@ export const WAYS: Ways = {
     await see(page.locator(".answered", { hasText: "Yes · cat > notes.txt" }));
   } },
 
+  "a plan is read on its card as it was written, and named in the row of the answer": { async walk({ page, pc, open }) {
+    pc.put({ ...push(), text: "Would you like to proceed?", about: `# Faster **builds**\n\n1. Read \`src/shop/app.ts\`\n2. Take [the usual one](https://example.com/other) and https://example.com/told\n3. Delete [the old rows](~/shop/orders.csv)\n\n| Step | Time | Where | Needs | Then | Undone by |\n| --- | ---: | --- | --- | --- | --- |\n| Install | 12 s | packages/storefront | a-lock-file-that-is-there | drop_the_old_orders_table | restore_the_backup |\n\n\`\`\`sh\n${"echo one\n".repeat(40)}rm -rf ${"a-long-folder/".repeat(12)}\n\`\`\`\n`, plan: true });
+    pc.onAnswer = () => {};
+    await open();
+    const card = page.locator(".card");
+    await Promise.all([card.getByRole("heading", { name: "Faster builds" }), card.getByRole("cell", { name: "12 s" })].map(see));
+    // the whole of what somebody says yes to can be read: folders, where a link leads, each line of code to its end and each table to its right side
+    equal(await card.locator(".file .whole").first().evaluate((part) => part.getBoundingClientRect().width > 40), true);
+    deepEqual(await card.locator("[data-to]").evaluateAll((links) => links.map((link) => getComputedStyle(link, "::after").content.replaceAll('" "', ""))), ['" (https://example.com/other)"', '" (~/shop/orders.csv)"']);
+    equal(await card.locator("table").evaluate((table) => table.parentElement!.scrollWidth <= table.parentElement!.clientWidth), true);
+    deepEqual(await card.locator("pre").evaluate((code) => [code.scrollWidth > code.clientWidth, code.textContent!.split("\n").length > 40]), [false, true]);
+    await tap(option(page, 1));
+    await until(() => pc.typed.length === 1);
+    pc.gone("question:q1");
+    await see(page.locator(".answered", { hasText: /Yes · Faster builds$/ }));
+  } },
+
   "a late answer says that it was too late": { async walk({ page, pc, open }) {
     pc.next = (request) => { pc.gone("question:q1"); return { request, result: "gone", now: null }; };
     await open();

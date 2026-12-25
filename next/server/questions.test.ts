@@ -53,6 +53,45 @@ it("shows the whole command of a dialog higher than its pane from the record, of
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
+it("tells a plan as it was written, and as the terminal draws it until its record has it, also where no key names its file", async () => {
+  const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "questions-"));
+  try {
+    const screen = readFileSync(join(import.meta.dir, "../agents/claude/recordings/2.1.357-plan-table.ansi"), "utf8").replace(/ctrl\+g to edit in .*?\.md · /, ""), none = (): never => { throw new Error("Only looks"); };
+    let typed = (): void => {};
+    const runtime: Runtime = {
+      kind: "herdr", read: none, type: async () => typed(), open: none, change: none, watched: none, seen: none,
+      state: async () => ({ agent: "claude", status: "blocked", mark: "1", since: 1 }), screen: async () => screen, history: async () => `❯ make a plan\n\n${Bun.stripANSI(screen)}`,
+      running: async () => ({ folder: "/shop", processes: [], session: null }),
+    };
+    const chats = new Chats(runtime), questions = new Questions(runtime, chats), drawn = (await questions.look("a"))!.question!;
+    expect(Bun.stripANSI(screen)).not.toContain(".md");
+    expect(drawn.about).toContain("│ 설치 │ 12 s │ the lock file is read once │");
+    expect(drawn).toMatchObject({ options: [{ label: "Yes, and use auto mode" }, { label: "Yes, manually approve edits" }], write: true });
+    expect(drawn.plan).toBeUndefined();
+
+    const plan = "# Faster builds\n\nThe build is **slow** as `cache.ts` is never filled.\n\n1. Read `src/app.ts`\n2. Change **add**\n   - keep the old name\n3. Run the tests\n\n| 단계 | 시간 | 비고 |\n| --- | ---: | --- |\n| 설치 | 12 s | the lock file is read once |\n| 묶기 | 33 s | split by route |\n\n```ts\nexport const add = (a: number, b: number) => a + b;\n```\n";
+    const line = (type: string, content: object[]): string => `${JSON.stringify({ type, uuid: crypto.randomUUID(), message: { content } })}\n`;
+    mkdirSync(join(home, "projects/-shop"), { recursive: true });
+    typed = () => writeFileSync(join(home, "projects/-shop/a.jsonl"), line("user", [{ type: "text", text: "make a plan" }])
+      + line("assistant", [{ type: "text", text: "Here is the plan." }, { type: "tool_use", id: "1", name: "ExitPlanMode", input: { plan, planFilePath: join(home, "a.md") } }]));
+    // the record comes as an answer goes in that the agent does not take: the question reads otherwise then, and still stands there
+    expect(await new Talk(runtime, questions, chats, new Receipts(null), new Turns()).answer("a", { request: "1", question: drawn.id, options: ["1"], text: null })).toEqual({ request: "1", result: "unclear" });
+    // the same one, for whoever has seen it as the terminal drew it
+    const read = (await new Questions(runtime, chats).look("a"))!.question!;
+    expect(read).toEqual({ ...drawn, about: plan, plan: true });
+    // who changes it at the PC changes its file, and not the record
+    const changed = plan.replace("- keep the old name", "- drop the old name");
+    writeFileSync(join(home, "a.md"), changed);
+    const now = (await new Questions(runtime, chats).look("a"))!.question!;
+    expect(now).toEqual({ ...read, id: now.id, about: changed });
+    // a yes to the one before is none to this one
+    expect(now.id).not.toBe(read.id);
+    // the terminal goes on drawing the one before where nobody tells the agent, though a yes goes to what is there now
+    writeFileSync(join(home, "a.md"), "# Another way\n\nDrop the cache for good.\n");
+    expect((await new Questions(runtime, chats).look("a"))!.question!.about).toBe("# Another way\n\nDrop the cache for good.\n");
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
 it("keeps a question the same one while a runtime that does not know the dialog changes its mind about the agent, and only then", async () => {
   const hooks = readFileSync(join(import.meta.dir, "../agents/codex/recordings/0.179.0-hooks.ansi"), "utf8");
   const none = (): never => { throw new Error("Only looks"); };
