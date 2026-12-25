@@ -6946,8 +6946,15 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next/pane/count");
     await see(log.getByText("Working…"));
     const at = async (): Promise<number> => (await log.getByText("Count the files").boundingBox())!.y, before = await at();
+    // also where the chat was being read just then, which comes to nothing
+    const { promise: over, resolve: cut } = Promise.withResolvers<void>(), fetch = pc.fetch.bind(pc);
+    pc.fetch = async (request, path, query, behind) => { if (path.endsWith("/chat")) await over; return fetch(request, path, query, behind); };
+    const asked = page.waitForRequest(/\/panes\/count\/chat/);
+    pc.change("count", { chat: "more" });
+    await asked;
     pc.off = true;
     pc.cut();
+    cut();
     await until(async () => (await log.locator(".work").textContent())!.startsWith("Can't reach the PC. Reconnecting… ·"));
     equal(await at(), before);
     pc.off = false;

@@ -65,7 +65,9 @@ function Box({ comes, rests, className, ...rest }: ComponentProps<"div"> & { com
 export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draftKey, front, inSight, offer }: Pick<FaceProps, "front" | "offer"> & { ref?: Ref<Shown>; reader: ChatReader; pc: PcView; pane: Pane; /** Nothing on this page covers it. */ inSight: boolean; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
   // what the PC said of the pane still holds for a moment after a cut
   const connected = pc.connection === "live", known = isOn(pc);
-  const failed = useSyncExternalStore(reader.subscribe, reader.failed) && !pc.brief, reads = useSyncExternalStore(reader.subscribe, reader.told), heard = reads > 0;
+  // while the PC is gone the line below says so, and what it could not answer meanwhile is asked again once it is back
+  const failed = useSyncExternalStore(reader.subscribe, reader.failed) && connected, reads = useSyncExternalStore(reader.subscribe, reader.told), heard = reads > 0;
+  useLayoutEffect(() => { if (connected) reader.back(); }, [reader, connected]);
   const [reading, setReading] = useState<"older" | "between" | null>(null);
   const scroller = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null);
   // what the browser did to the place is only to be told from a finger before other rows come in

@@ -86,6 +86,8 @@ export class ChatReader {
   /** The conversation; null until something of it is known. */
   readonly view = (): ChatView | null => this.#view;
   readonly failed = (): boolean => this.#failed;
+  /** The PC is there again: what failed without it is no trouble of the chat. */
+  readonly back = (): void => this.#fail(false);
   /** Whether the PC has told what is new: until then this is what the device kept. */
   readonly heard = (): boolean => this.#told > 0;
   /** Which reading of what is new was asked for last, and which one was answered last; 0 for none. */
