@@ -12,6 +12,7 @@ import { cameBy } from "../services/next-counts.ts";
 import { sameOrigin } from "../services/access/machine-security.ts";
 import { passOn, passOnSocket } from "../services/machines/next-pcs.ts";
 import type { RelayStatus } from "../../../packages/protocol/protocol.ts";
+import { relayNoticeFromStatus, type RelayNoticeKind } from "../../../packages/protocol/relay-notice.ts";
 import { waitingJoins } from "./machine-pairing-events.ts";
 import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.ts";
 import { TUNNEL } from "./tunnel.ts";
@@ -79,18 +80,14 @@ function notices({ request, url, ctx, access, joinViewer, permissions, ownWindow
   };
 }
 
-/** Why Ovis's relay lets this PC's devices in no longer, or will not from a day on; null while all is well or nobody knows yet. As today's screens say it (apps/web/src/lib/relayNotice.ts). */
-export function relayKeepsOut({ phase, blocked, pass, error_code, account_named }: RelayStatus, now = Date.now()): NonNullable<Notices["relay"]> | null {
-  if (phase === "off" || blocked !== null || !pass) return null;
-  const { state, refused, new_sessions, enforced, enforce_at } = pass, day = enforce_at === null ? Number.NaN : Date.parse(enforce_at), from = Number.isNaN(day) ? null : day, early = from !== null && now < from;
-  if (new_sessions === false && !refused && (enforced ?? (from !== null && !early))) return { why: "data" };
-  // it may be refused for something else than its pass, and be on its way in again
-  const isShut = refused && phase === "error" && (error_code == null || error_code.startsWith("pass_"));
-  if (refused && (isShut || !early) && (state === "limit" || state === "not_listed")) return { why: state === "limit" ? "pcs" : "not_listed" };
-  if (state !== "no_account") return null;
-  if (isShut) return { why: "sign_in" };
-  // an account that was named for it and that the relay has nothing against is on its way there
-  return from !== null && !(account_named && (pass.relay === null || pass.relay === "ok")) ? { why: "sign_in", from } : null;
+const WHY: Readonly<Record<Exclude<RelayNoticeKind, "sign-in-grace">, NonNullable<Notices["relay"]>["why"]>> = { "sign-in-required": "sign_in", "not-listed": "not_listed", "pc-limit": "pcs", "data-limit": "data" };
+/** Why Ovis's relay lets this PC's devices in no longer, or will not from a day on, as today's screens say it; null while all is well, and "other" while nobody can tell. */
+export function relayKeepsOut(status: RelayStatus, now = Date.now()): NonNullable<Notices["relay"]> | null {
+  const told = relayNoticeFromStatus(status, status.account_named === true, now);
+  if (told === null) return null;
+  if (told?.kind !== "sign-in-grace") return { why: told ? WHY[told.kind] : "other" };
+  const from = Date.parse(told.enforceAt ?? "");
+  return Number.isNaN(from) ? { why: "other" } : { why: "sign_in", from };
 }
 
 /** The way to this PC from any network, told only to a paired device, which alone can go it. */

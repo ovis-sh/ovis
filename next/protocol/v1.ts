@@ -820,7 +820,8 @@ export type Load = z.infer<typeof Load>;
  *   waits     a Tailscale device that was removed here asks to be let in again. Only this PC's own window hears of it,
  *             and answers it in today's Ovis
  *   relay     Ovis's relay lets this PC's devices in no longer, or will not `from` then on: nobody is signed in on this
- *             PC, its account does not have it, or has as many PCs or as much data as it may
+ *             PC, its account does not have it, or has as many PCs or as much data as it may.
+ *             "other": nobody can tell just now, and what was put away of it stays so
  *   version   a newer Ovis can be put on it, by who may type here. Whatever puts it on is asked for elsewhere
  */
 export const Notices = z.object({
