@@ -9,7 +9,7 @@ import { cameAlone, go, isLeaving, led, onNavigate, removed } from "./go.ts";
 import { Broke, Held, useBroken } from "./held.tsx";
 import { arrive, tellHere } from "./here.ts";
 import { keptUnder } from "./kept.ts";
-import { useKey } from "./keys.ts";
+import { onKey, useKey } from "./keys.ts";
 import { later } from "./later.ts";
 import { letters } from "./letters.ts";
 import { News } from "./news.ts";
@@ -66,6 +66,7 @@ window.addEventListener("keydown", (event) => {
   const { target, timeStamp, keyCode } = event;
   if (!event.repeat) pressed = timeStamp;
   if (pressed < led.at + SEEN_MS) { event.preventDefault(); return event.stopImmediatePropagation(); }
+  onKey(event);
   // by its number, as the terminal takes it: with Hangul or Cyrillic that key has another letter
   ended = (keyCode === 13 || (event.ctrlKey && keyCode === 68)) && target instanceof Element && target.matches(".terminal textarea, .composer [role=combobox]") ? { at: timeStamp, box: target } : undefined;
 }, true);
@@ -151,7 +152,7 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   const top = useNote(useSyncExternalStore(news.subscribe, () => news.items().length > 0)), note = top && (here || !narrow) && <top.Note pcs={pcs} news={news} outbox={outbox} />;
   const spoken = useSpoken();
   // the screen stands at the same place in both, so that a phone that is turned loses nothing that was begun on it
-  return <>{spoken && <spoken.Spoken />}<Left all={all} pcs={views} /><Beside {...{ pcs, read, chosen, list: narrow ? null : list }}><div className="relative flex h-full min-w-0 flex-col">
+  return <>{spoken && <spoken.Spoken />}<Left all={all} pcs={views} /><Beside {...{ pcs, read, chosen, list: narrow ? null : list }} toList={() => { if (here) go(`${HOME}/`); else if (shown) go(`${HOME}${shown.path}`); }}><div className="relative flex h-full min-w-0 flex-col">
     {/* the uppermost of both leaves the room for what lies over the top of the page */ !narrow && shown?.Screen !== PaneScreen && <div className="peer bg-chrome pt-safe empty:hidden"><Restarted pcs={pcs} /></div>}
     {shown || !narrow ? <div className="min-h-0 flex-1 peer-[:not(:empty)]:[--top:0px]">{screen}</div> : <header className="flex h-[calc(3.25rem+var(--top))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
     {narrow && (ready || !here) && <Over open={!here} alone={!shown} onClose={() => { if (shown) go(`${HOME}${shown.path}`); }}>{list()}</Over>}{note}
@@ -217,8 +218,15 @@ async function start(): Promise<void> {
   followKeyboard();
   // an iPad, which may have an app in a window
   if ("ongesturestart" in window && navigator.maxTouchPoints > 1) import("./window-buttons.ts").catch(() => {});
+  /** To the pane that an alert or a link names, which may be another one by now: once the PCs are known. */
+  let named: [string, string] | undefined, lead = (...to: [string, string]): void => { named = to; };
   // somebody tapped an alert, which may be while this still starts
-  navigator.serviceWorker?.addEventListener("message", ({ data }: MessageEvent<{ open?: string }>) => { if (data.open?.startsWith(`${HOME}/`)) { arrive(); go(data.open); } });
+  navigator.serviceWorker?.addEventListener("message", ({ data }: MessageEvent<{ open?: string }>) => { if (data.open?.startsWith(`${HOME}/`)) {
+    const { pathname, searchParams } = new URL(data.open, location.href), ws = searchParams.get("ws");
+    arrive();
+    go(pathname);
+    if (ws !== null) lead(pathname, ws);
+  } });
   // and a phone app that shows this page says it so, as it does to today's. Whoever hands in the way hears it themselves
   if (SERVED) window.addEventListener("ovis-select-pane", (event) => {
     const { pane_id: pane, machine_id: pc } = (event as MessageEvent<{ pane_id: string; machine_id?: string }>).data;
@@ -267,8 +275,9 @@ async function start(): Promise<void> {
   tellHere();
   const warn = (error: unknown): void => { console.warn(error); };
 
-  const named = new URLSearchParams(location.search).get("ws");
-  if (named !== null) void withOld().then(({ follow }) => { follow(all, begun, named); }).catch(warn);
+  const ws = new URLSearchParams(location.search).get("ws");
+  lead = (opened, ws) => { void withOld().then(({ follow }) => { follow(all, opened, ws); }).catch(warn); };
+  if (named) lead(...named); else if (ws !== null) lead(begun, ws);
   const news = new News(all, outbox, (item, where) => { useSpoken.get().then(({ tell }) => tell(item, where), () => {}); });
   const look = (): void => { if (alertsNow() === "page") import("./alone.ts").then(({ begin }) => { begin(news, all); }).catch(warn); };
   for (const type of ["storage", TURNED]) window.addEventListener(type, look);

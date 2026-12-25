@@ -66,6 +66,8 @@ export const Pc = z.object({
   /** Whether what is left of the accounts is shown, as somebody said it for all devices; null where each says it for itself. */
   usage: z.optional(z.nullable(z.boolean())),
   stopped: z.optional(Stopped),
+  /** It looks itself whether closing something cuts anything off (`Change.resting`), which an older one does not. */
+  looks: z.optional(z.literal(true)),
   /** What somebody chose there for all their devices, by the names today's settings have. What nobody chose is not among it. */
   settings: z.optional(z.looseObject({})),
   /** What somebody pinned, on whichever device, in the order it stands in: of this PC, and of those behind it. */
@@ -98,6 +100,8 @@ export const Workspace = z.object({
   checkout: z.optional(z.string()),
   /** The branch checked out there; none is told while no branch is. */
   branch: z.optional(z.string()),
+  /** The branch that the open pull request of its own branch is to go into. */
+  base: z.optional(z.string()),
   /** Its branch's pull requests and those its agents spoke of last, the one that most needs somebody first. Of an open one the state tells what it waits for: `failing` checks, `changes` that were asked for, `pending` checks, or nothing. */
   pulls: z.optional(z.array(z.object({ number: z.number(), url: z.string(), title: z.string(), state: word(["failing", "changes", "pending", "open", "draft", "merged", "closed", "other"], "other") }))),
 });
@@ -621,8 +625,9 @@ export const Change = z.discriminatedUnion("do", [
   /** Deletes the checkout at `folder`, which somebody was shown, and closes its workspace; the branch stays. With changes in it that is refused as `dirty`, but for `force`. */
   z.object({ do: z.literal("delete_worktree"), workspace: id, folder: z.string().check(z.minLength(1)), force: z.optional(z.boolean()) }),
   z.object({ do: z.literal("split"), pane: id, to: z.enum(["right", "down"]) }),
-  z.object({ do: z.literal("close"), pane: id }),
-  z.object({ do: z.literal("close_tab"), tab: id }),
+  /** `resting`: nobody was asked. It is done only where nothing is cut off or lost by it; else it is refused, and a `Cuts` is the code. */
+  z.object({ do: z.literal("close"), pane: id, resting: z.optional(z.literal(true)) }),
+  z.object({ do: z.literal("close_tab"), tab: id, resting: z.optional(z.literal(true)) }),
   z.object({ do: z.literal("name"), pane: id, name: z.string().check(z.trim(), z.maxLength(200)) }),
   z.object({ do: z.literal("name_tab"), tab: id, name: z.string().check(z.trim(), z.minLength(1), z.maxLength(200)) }),
   z.object({ do: z.literal("name_workspace"), workspace: id, name: z.string().check(z.trim(), z.minLength(1), z.maxLength(200)) }),
@@ -635,6 +640,9 @@ export const Change = z.discriminatedUnion("do", [
   z.object({ do: z.literal("alone"), pane: id, on: z.boolean() }),
 ]);
 export type Change = z.infer<typeof Change>;
+/** What an agent that would end with a pane does: it works; it waits for an answer; nobody can say; something it started goes on, or it is to go on by itself; its conversation is not among the earlier ones that `GET /v1/conversations` finds. */
+export const Cuts = z.enum(["works", "asks", "unknown", "goes_on", "not_found_again"]);
+export type Cuts = z.infer<typeof Cuts>;
 /** A checkout of a repository, the main one first. `gone`: its folder is not there any more. `open`: the workspace that is on it. */
 export const Worktree = z.object({ path: z.string(), branch: z.nullable(z.string()), detached: z.optional(z.literal(true)), gone: z.optional(z.literal(true)), open: z.optional(id) });
 export type Worktree = z.infer<typeof Worktree>;
@@ -786,8 +794,8 @@ export const Changes = z.object({
   /** What the branch is compared with; null for the last commit. */
   main: z.nullable(z.string()),
   from: z.string(),
-  /** By path. `new`: Git does not know the file yet. The lines `added` and `removed`, null where Git does not count them. */
-  files: z.array(z.object({ path: z.string(), was: z.nullable(z.string()), what: word(["new", "added", "changed", "renamed", "deleted", "conflict"], "changed"), added: z.nullable(z.number()), removed: z.nullable(z.number()) })),
+  /** By path. `new`: Git does not know the file yet. `now` is another one once the file is another one. The lines `added` and `removed`, null where Git does not count them. */
+  files: z.array(z.object({ path: z.string(), was: z.nullable(z.string()), what: word(["new", "added", "changed", "renamed", "deleted", "conflict"], "changed"), added: z.nullable(z.number()), removed: z.nullable(z.number()), now: z.optional(z.string()) })),
   /** There are more. */
   cut: z.boolean(),
 });

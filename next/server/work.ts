@@ -2,7 +2,7 @@ import { readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve, sep } from "node:path";
 import { locate } from "../agents/homes.ts";
-import type { Agent } from "../agents/agent.ts";
+import type { About, Agent } from "../agents/agent.ts";
 import { AGENTS, agentOf } from "../agents/index.ts";
 import { type Agents, type Change, Conversation, type Conversations, type Start } from "../protocol/v1.ts";
 import { Refusal } from "./ask.ts";
@@ -182,11 +182,10 @@ const MOST = 50;
 /** One spelling for one folder. Windows signs in to whatever PC a path leads to, and what a record says is not to be trusted with that: there no link is followed. */
 const real = async (path: string): Promise<string> => process.platform === "win32" ? resolve(path).toLowerCase() : await realpath(path).catch(() => path);
 
-/** What was talked about in a folder before, with every agent that can go on with it. */
-export async function conversations(runtime: Runtime, chats: Chats, folder: string): Promise<Conversations> {
-  if (runtime.elsewhere) return { conversations: [] };
+/** The earlier conversations of a folder, the newest first, each with its record. */
+async function earlier(folder: string): Promise<(Conversations["conversations"][number] & { record: string })[]> {
   const asked = folder.replace(/^~(?=[\\/]|$)/, homedir()), here = await real(asked);
-  const found = (await Promise.all(AGENTS.flatMap(({ id, name, records, ...agent }) => agent.start && records ? [(async () => {
+  return (await Promise.all(AGENTS.flatMap(({ id, name, records, ...agent }) => agent.start && records ? [(async () => {
     const all = await (async () => await records.of({ folder: process.platform === "win32" ? asked : here, processes: [], session: null, past: true }))().catch(() => []);
     return await Promise.all(all.map(async (record) => {
       // one that cannot be read is not offered
@@ -196,6 +195,18 @@ export async function conversations(runtime: Runtime, chats: Chats, folder: stri
       return data ? [{ ...data, record }] : [];
     }));
   })()] : []))).flat(2).sort((a, b) => b.at - a.at).slice(0, MOST);
+}
+
+/** Whether `conversations` has this one among those of its folder. */
+export async function isFoundAgain(agent: Agent | undefined, record: string): Promise<boolean> {
+  const about = agent?.start && await agent.records?.about(record), own = await real(record);
+  return Boolean(about) && (await Promise.all((await earlier((about as About).folder)).map((one) => real(one.record)))).includes(own);
+}
+
+/** What was talked about in a folder before, with every agent that can go on with it. */
+export async function conversations(runtime: Runtime, chats: Chats, folder: string): Promise<Conversations> {
+  if (runtime.elsewhere) return { conversations: [] };
+  const found = await earlier(folder), here = await real(folder.replace(/^~(?=[\\/]|$)/, homedir()));
   const { panes } = await runtime.read(), open = new Map<string, string>();
   await Promise.all(panes.map(async ({ id, agent, folder }) => {
     // a shell names a folder by the link it came through
