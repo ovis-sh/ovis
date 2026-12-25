@@ -360,7 +360,7 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, ["pay answers q2: the small one"]);
   } },
 
-  "one goes back to the question before, which shows what it was answered with": { async walk({ page, pc, open }) {
+  "one goes back to the question before, which shows what it was answered with": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.put(inWords({ id: "q2", write: true, back: "left" }));
     let over: string | undefined;
@@ -385,9 +385,9 @@ export const WAYS: Ways = {
     pc.put(inWords({ write: true, given: { options: ["3"], text: null } }));
     await ready(option(page, 1));
     equal(await option(page, 3).getAttribute("aria-pressed"), "true");
-    // the message box answers it too
-    await box(page).fill("1");
-    await box(page).press("Enter");
+    // the message box answers it too, once it is empty
+    for (const words of ["", "1"]) await box(page).fill(words);
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
     await gone(card(page));
     // own words are there to be changed, also where the way back leads nowhere
     pc.put(inWords({ id: "q3", write: true, back: "left", given: { options: [], text: "the small one" } }));
