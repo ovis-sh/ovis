@@ -4,31 +4,11 @@ import { copy } from "../copy.ts";
 import { Kind, Language } from "../kind.tsx";
 import { SMALL } from "../parts.tsx";
 import { t } from "./words.ts";
+import { coloured, MOST, type Token } from "./colours.ts";
 import { later } from "../later.ts";
 import { isDrawing } from "./drawing.tsx";
 import { Linked } from "./linked.tsx";
 import { upTo } from "./scroll.ts";
-
-/** The highlighter's word for a language that people name otherwise. */
-const NAMES: Record<string, string> = {
-  javascript: "js", jsx: "js", mjs: "js", cjs: "js", typescript: "ts", tsx: "ts", mts: "ts", python: "py", rust: "rs", golang: "go", sh: "bash", shell: "bash", zsh: "bash",
-  console: "bash", yml: "yaml", patch: "diff", cpp: "c", "c++": "c", h: "c", cs: "java", kotlin: "java", kt: "java", swift: "rs", scss: "css", svg: "xml", vue: "html", svelte: "html",
-  jsonc: "json", json5: "json", dockerfile: "docker", makefile: "make", markdown: "md", perl: "pl",
-};
-/** Longer code stays plain: colours are not worth a phone standing still. */
-const MOST = 60_000;
-
-export interface Token { text: string; type: string | undefined }
-
-/** Null for code that is too long for colours. */
-export async function coloured(code: string, language: string): Promise<Token[] | null> {
-  if (code.length > MOST) return null;
-  // comes with the first code on the screen, after the page itself
-  const { tokenize } = await import("@speed-highlight/core");
-  const tokens: Token[] = [];
-  await tokenize(code, NAMES[language] ?? language, (text, type) => { tokens.push({ text, type }); });
-  return tokens;
-}
 
 /** A copy of `text`, by its sign alone. */
 export function CopyButton({ text, look = "" }: { text: string; look?: string }) {

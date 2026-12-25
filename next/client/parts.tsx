@@ -86,7 +86,7 @@ const breathe = (sign: HTMLElement): (() => void) => {
   return () => { breathing.delete(sign); };
 };
 
-const matching = (query: string): (() => boolean) => {
+export const matching = (query: string): (() => boolean) => {
   const media = matchMedia(query), listen = (changed: () => void): (() => void) => { media.addEventListener("change", changed); return () => media.removeEventListener("change", changed); };
   return () => useSyncExternalStore(listen, () => media.matches);
 };

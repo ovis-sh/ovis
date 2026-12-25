@@ -7,6 +7,7 @@ import { input, press, question, stop, suggestion, unsaid } from "./screen.ts";
 export const grok: Agent = {
   id: "grok", name: "Grok",
   start: ({ model, resume }) => ["grok", ...model ? ["--model", model] : [], ...resume ? ["--resume", resume] : []],
+  first: [],
   permissions: option("--permission-mode", "default", "acceptEdits", "auto", "dontAsk", "bypassPermissions", "plan"),
   signIn: ["grok", "login"],
   // Enter keeps a message for after the turn; a second one, on the emptied line, sends it at once

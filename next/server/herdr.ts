@@ -9,6 +9,7 @@ import { Ends } from "./herdr-ends.ts";
 import { PaneIds } from "./herdr-ids.ts";
 import { attaching, controlling, sizeOf, watching } from "./herdr-holds.ts";
 import { herdrTerminal } from "./herdr-terminal.ts";
+import { movesTo } from "./moves.ts";
 import { Homes, pasted, type Runtime } from "./runtime.ts";
 import type { Grid } from "./terminal.ts";
 
@@ -305,13 +306,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
           break;
         }
         case "order_workspaces": {
-          const order = (await snapshot()).workspaces.map(({ workspace_id }) => workspace_id);
-          for (const [at, workspace_id] of [...new Set(change.workspaces)].filter((id) => order.includes(id)).entries()) {
-            const from = order.indexOf(workspace_id);
-            if (from === at) continue;
-            await act("workspace.move", { workspace_id, insert_index: at });
-            order.splice(at, 0, ...order.splice(from, 1));
-          }
+          for (const { id: workspace_id, at } of movesTo((await snapshot()).workspaces.map(({ workspace_id }) => workspace_id), change.workspaces)) await act("workspace.move", { workspace_id, insert_index: at });
           break;
         }
         case "to_workspace": {

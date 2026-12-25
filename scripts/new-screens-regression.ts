@@ -83,7 +83,7 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
       await at(page, "/next/");
       await page.getByRole("link", { name: "Settings" }).waitFor();
     }
-    // a reload in them closes them, and the setup guide is opened from them in today's
+    // a reload in them closes them, and the setup guide is opened from them in today's, whose end leads back
     await page.getByRole("link", { name: "Settings" }).tap();
     await page.getByRole("tab", { name: "Appearance" }).waitFor();
     // they have an entry of their own by then, and the one under it no longer asks for them
@@ -94,7 +94,8 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
     await page.getByRole("tab", { name: "Agents" }).tap();
     await page.getByRole("button", { name: "Setup guide" }).tap();
     await page.getByRole("button", { name: "Close setup" }).tap();
-    assert.equal(new URL(page.url()).pathname, "/", "the guide stands in today's screens");
+    await at(page, "/next/");
+    await page.getByRole("link", { name: "Settings" }).waitFor();
     assert.equal(await page.evaluate(() => localStorage.getItem("ovis:screens")), null, "the settings are no choice of today's screens");
 
     // today's by choice, from then on, and the new ones again

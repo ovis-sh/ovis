@@ -117,6 +117,11 @@ export class Talk {
     return this.#once(pane, given.request, () => this.#message(pane, given, access), begins);
   }
 
+  /** What became of the first message that a new agent was started with: whoever sends the same one hears it, and nothing is typed for it. */
+  begun(request: string, went: boolean): void {
+    this.receipts.tell(request, went ? { result: "delivered" } : { result: "refused", why: "failed" });
+  }
+
   stop(pane: string, { request }: Stop, access?: AbortSignal, begins?: Begins): Promise<Receipt> {
     return this.#once(pane, request, () => this.#stop(pane, request, access), begins);
   }
@@ -274,6 +279,7 @@ export class Talk {
       this.writes(pane);
       this.#said.set(pane, [...rests(state) ? [] : this.#said.get(pane) ?? [], { request, text: words }]);
       this.#put.delete(pane);
+      this.chats.sent.set(pane, { text: words, at: Date.now() });
       await this.runtime.type(pane, { text: words });
       // Enter only where these words stand in the line: in a dialog that came up meanwhile it would be an answer
       const old = shown(before.screen, words, true), [held0, began0] = rows(before.screen, words);

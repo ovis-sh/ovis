@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { Tunnel } from "../../../next/server/tunnel.ts";
+import { type Brought, Tunnel } from "../../../next/server/tunnel.ts";
 import type { SocketData } from "../core/index.ts";
 import { ROOT } from "../platform/entries.ts";
 import { installedBinaryVouched } from "../platform/native-binary.ts";
@@ -19,8 +19,8 @@ const LEFT_MS = 60_000;
 export interface OpenTunnel {
   /** Where this PC is to be found now. */
   addresses(): string[];
-  /** Lets the device `id` in with `key` too. False where it is none, or the key is another one's. */
-  bind(key: string, id: string): boolean;
+  /** Lets the device `id` in with `key` too. Null where it is none. */
+  bind(key: string, id: string): Brought | null;
   stop(): Promise<unknown>;
 }
 
@@ -41,6 +41,8 @@ export function openTunnel(stateDir: string, devices: DeviceStore, context: Omit
   if (env["OVIS_TUNNEL"] !== "1") return null;
   const { serveOnly, accountMailbox } = context.services, off = (why: string): null => { console.warn(`tunnel: it is off, as ${why}`); return null; };
   if (serveOnly) return off("OVIS_TAILSCALE_SERVE_ONLY=1 leaves no other way in");
+  // whoever reads next-tunnel.json there can stand in for this PC, and Windows does not go by the mode of a file
+  if (process.platform === "win32") return off("on Windows other people of this PC could read its secrets");
   const command = program(env);
   if (command === null) return off("this Ovis came without the program ovis-tunnel; OVIS_TUNNEL_BIN names one");
   const relays = (env["OVIS_TUNNEL_RELAYS"] ?? "").split(/[\s,]+/).filter(Boolean), proofOf = (id: string): string => devices.keyOf(id) ?? "";
@@ -105,9 +107,10 @@ export function openTunnel(stateDir: string, devices: DeviceStore, context: Omit
     addresses: () => tunnel.addresses,
     bind(key, id) {
       const row = devices.sessionRow(id);
-      if (!row || row.provisional || !tunnel.bind(key, { device: id, proof: proofOf(id) })) return false;
-      look();
-      return true;
+      if (!row || row.provisional) return null;
+      const became = tunnel.bind(key, { device: id, proof: proofOf(id) });
+      if (became === "bound") look();
+      return became;
     },
     stop() {
       unheard();

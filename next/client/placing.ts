@@ -3,7 +3,7 @@ import { change, type Outcome } from "./layout.ts";
 
 /** The PC tells a new order beside its answer, or a moment after it. */
 const TOLD_MS = 5_000;
-/** The orders somebody has given the tabs of a workspace that its PC may not have told yet, each going on from the one before it. */
+/** The orders somebody has given to what stands in a row or a list, as the tabs of a workspace, that the PC may not have told yet, each going on from the one before it. */
 const given = new Map<string, readonly (readonly string[])[]>(), queues = new Map<string, Promise<unknown>>();
 /** Those of them that the PC has answered. */
 const done = new WeakSet<readonly string[]>();
@@ -16,15 +16,15 @@ function put(where: string, orders: readonly (readonly string[])[]): void {
   for (const reader of readers) reader();
 }
 
-/** The tabs of a workspace as they stand for whoever moved some of them here: over a slow line the next press goes on from there, and so does all else that counts them. */
-export function standing(where: string, told: Tab[]): Tab[] {
+/** The tabs of a workspace, or whatever else stands `where`, as they stand for whoever moved some of them here: over a slow line the next press goes on from there, and so does all else that counts them. */
+export function standing<T extends object>(where: string, told: T[], idOf: (one: T) => string): T[] {
   const order = given.get(where)?.at(-1);
   if (!order) return told;
   // once the PC has told it, the order is the PC's alone, and shows at once what somebody else moves
-  if (done.has(order) && order.join() === told.map(({ id }) => id).join()) { given.delete(where); return told; }
-  const now = order.flatMap((id) => told.find((tab) => tab.id === id) ?? []);
+  if (done.has(order) && order.join() === told.map(idOf).join()) { given.delete(where); return told; }
+  const now = order.flatMap((id) => told.find((one) => idOf(one) === id) ?? []);
   // one that has come since stands behind the same one as on the PC
-  told.forEach((tab, at) => { if (!order.includes(tab.id)) now.splice(at && now.indexOf(told[at - 1]!) + 1, 0, tab); });
+  told.forEach((one, at) => { if (!order.includes(idOf(one))) now.splice(at && now.indexOf(told[at - 1]!) + 1, 0, one); });
   return now;
 }
 
@@ -36,21 +36,25 @@ export function moved(tabs: readonly Tab[], tab: string, before: string | null):
 }
 
 /**
- * Puts a tab of the workspace `where` before another one, or behind them all. It stands there at once, and the PC at
- * `address` hears of one after the other. Where one is not done, or nobody can say, the tabs stand as the PC has them,
- * and those that wait behind it are not asked for: they went on from it. null: it was one of these.
+ * Gives what stands `where` another order. It stands so at once, and the PC hears of one after the other: `ask` tells it.
+ * Where one is not done, or nobody can say, they stand as the PC has them, and those that wait behind it are not asked
+ * for: they went on from it. null: it was one of these.
  */
-export function place(address: string, where: string, tabs: readonly Tab[], tab: string, before: string | null): Promise<Outcome | null> {
-  const order = moved(tabs, tab, before), all = (): readonly (readonly string[])[] => given.get(where) ?? [];
+export function arrange(where: string, order: readonly string[], ask: () => Promise<Outcome>): Promise<Outcome | null> {
+  const all = (): readonly (readonly string[])[] => given.get(where) ?? [];
   put(where, [...all(), order]);
   const asked = (queues.get(where) ?? Promise.resolve()).then(async () => {
     if (!all().includes(order)) return null;
     // whatever goes wrong here must not hold up all that comes after it
-    const outcome = await change(address, { do: "place_tab", tab, before }).catch((): Outcome => ({ unsure: true }));
-    if ("pane" in outcome) { done.add(order); setTimeout(() => put(where, all().filter((one) => one !== order)), TOLD_MS); }
+    const outcome = await ask().catch((): Outcome => ({ unsure: true }));
+    if ("pane" in outcome) { done.add(order); put(where, [...all()]); setTimeout(() => put(where, all().filter((one) => one !== order)), TOLD_MS); }
     else put(where, all().slice(0, Math.max(0, all().indexOf(order))));
     return outcome;
   });
   queues.set(where, asked);
   return asked;
 }
+
+/** Puts a tab of the workspace `where` before another one, or behind them all. */
+export const place = (address: string, where: string, tabs: readonly Tab[], tab: string, before: string | null): Promise<Outcome | null> =>
+  arrange(where, moved(tabs, tab, before), () => change(address, { do: "place_tab", tab, before }));
