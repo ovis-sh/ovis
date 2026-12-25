@@ -347,7 +347,7 @@ void first.then(async () => {
   await withOld().catch(() => {});
   if (!navigator.serviceWorker?.controller) await wait(3_000);
   await import("./count.tsx").catch(() => {});
-  for (const part of [useNote, useListMenu, useUsage, usePaneMenu, useArrange, useBroken, useBoxes, useMarks, useNotice]) await part.get().catch(part.want);
+  for (const part of [useNote, useListMenu, useUsage, usePaneMenu, useArrange, useBroken, useBoxes, useNotice, useMarks]) await part.get().catch(part.want);
 });
 // it keeps this page for a time without a connection, but none that broke; after the fonts, lest they share a slow line
 if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(async ({ active }) => {
