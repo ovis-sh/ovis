@@ -179,7 +179,8 @@ export const WAYS: Ways = {
     pc.onAnswer = () => {};
     await open();
     await see(page.locator(".card pre"));
-    deepEqual([await page.locator(".card pre").innerText(), await page.locator(".card pre ~ p:not([role])").allInnerTexts()], [command, [why, what, "Without an answer it is denied at 11:58 PM."]]);
+    deepEqual([await page.locator(".card pre").innerText(), await page.locator(".card pre ~ p").allInnerTexts(), await page.locator(".card > p").first().innerText()], [command, [what], why]);
+    await see(page.locator(".card").getByText("Without an answer it is denied at 11:58 PM."));
     await tap(option(page, 1));
     await until(() => pc.typed.length === 1);
     pc.gone("question:q1");
@@ -258,14 +259,50 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, []);
   } },
 
-  "a long command is read before yes can be reached": { async walk({ page, pc, open }) {
-    pc.put({ ...push(), about: Array.from({ length: 80 }, (_, i) => `rm -rf build/part-${i}`).join("\n") });
+  "what is asked about scrolls on its card, and all of its answers stay in sight": { size: { width: 360, height: 660 }, async walk({ page, pc, open }) {
+    const four = ["Yes", "Yes, and don't ask again for touch probe-7 * and npm test * commands in /home/mina/work/shop/packages/checkout", "Yes, and switch to auto mode · auto mode handles these prompts for you", "No"].map((label, i) => ({ id: String(i + 1), label, detail: null }));
+    /** All of it is seen, on the screen and in what scrolls around it. */
+    const seen = (what: Locator): Promise<boolean> => what.evaluate((element) => {
+      const { top, bottom } = element.getBoundingClientRect();
+      for (let at = element.parentElement; at; at = at.parentElement) { const { top: from, bottom: to } = at.getBoundingClientRect(); if (getComputedStyle(at).overflowY !== "visible" && (top < from - 1 || bottom > to + 1)) return false; }
+      return top >= 0 && bottom <= innerHeight;
+    });
+    /** What goes on below the edge of a frame fades there. */
+    const fades = (what: Locator): Promise<boolean> => what.evaluate((element) => getComputedStyle(element.closest(".goes-on")!).maskImage !== "none");
+    const answers = async (): Promise<void> => { for (let n = 1; n <= 4; n++) { await rest(option(page, n)); ok(await seen(option(page, n)), `answer ${n}`); } equal(await fades(option(page, 1)), false); };
+    pc.put({ ...push(), text: "Do you want to proceed?", about: "Bash command\nRun the tests\n\ntouch probe-7 && npm test --silent", command: "touch probe-7 && npm test --silent", options: four });
     await open();
-    await see(card(page).getByText("rm -rf build/part-79"));
-    ok(!await inView(option(page, 1)));
-    await tap(option(page, 1));
+    await answers();
+    ok(await seen(card(page).getByText("Run the tests")), "all of a short one");
+    // a long one goes on in its frame, and what the program warns of stands outside of that
+    const command = Array.from({ length: 80 }, (_, i) => `rm -rf build/part-${i}`).join("\n");
+    pc.gone("question:q1");
+    pc.put({ ...push("q2"), text: "Do you want to proceed?", about: `Bash command\nRemove what was built\n\n${command}\n\nThis removes files.`, command, options: four });
+    await see(card(page).getByText("This removes files."));
+    await answers();
+    ok(await seen(card(page).getByText("This removes files.")), "the warning");
+    const words = card(page).locator(".goes-on:has(pre)");
+    const { height, more } = await words.evaluate(({ clientHeight, scrollHeight }) => ({ height: clientHeight, more: scrollHeight - clientHeight }));
+    ok(height >= 50 && more > 1_000, `${height} px of the command, and ${more} below`);
+    await words.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+    ok(await seen(card(page).getByText("Remove what was built")), "to the last word of it");
+    await answers();
+    // the agent's own words from their beginning, however long, and one's own beside the answers
+    pc.gone("question:q2");
+    pc.put({ ...push("q3"), text: Array.from({ length: 14 }, (_, i) => `Sentence ${i + 1} tells why the shop needs an answer now.`).join("\n\n"), about: null, prose: true, write: true, options: Array.from({ length: 12 }, (_, i) => ({ id: String(i + 1), label: `Way ${i + 1}`, detail: "What it means for the shop." })) });
+    const first = card(page).getByText("Sentence 1 tells"), own = card(page).getByRole("textbox");
+    await see(first);
+    await rest(option(page, 1));
+    deepEqual([await seen(first), await seen(option(page, 1)), await seen(option(page, 12)), await seen(own)], [true, true, false, true]);
+    await own.fill("none of them");
+    const send = card(page).getByRole("button", { name: "Send answer" });
+    await see(send);
+    deepEqual([await seen(own), await seen(send)], [true, true]);
+    await option(page, 12).evaluate((element) => element.scrollIntoView());
+    ok(await seen(option(page, 12)));
+    await option(page, 12).tap();
     await gone(card(page));
-    deepEqual(pc.typed, ["pay answers q1: 1"]);
+    deepEqual(pc.typed, ["pay answers q3: 12"]);
   } },
 
   "several answers and one's own words": { async walk({ page, pc, open }) {
@@ -276,7 +313,7 @@ export const WAYS: Ways = {
     await see(card(page).getByText("Recommended", { exact: true }));
     await tap(option(page, 3));
     await option(page, 1).tap();
-    await page.getByRole("button", { name: "Send answer" }).tap();
+    await page.getByRole("button", { name: "Send answer (2)" }).tap();
     await until(() => pc.typed.length === 1);
     await Bun.sleep(1_000);
     await card(page).getByRole("textbox").fill("none of them");

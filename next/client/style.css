@@ -122,6 +122,9 @@ textarea::placeholder { transform: translateZ(0); }
 .row[data-over] .foot, .foot:focus-within { opacity: 1; pointer-events: auto; }
 /* a finger beside a mouse has no other way to see them */
 @media (pointer: fine) and (any-pointer: coarse) { .foot { opacity: 1; pointer-events: auto; } }
+/* what goes on below its edge fades away there, where the browser can tell */
+@supports (animation-timeline: scroll()) { .goes-on { animation: goes-on linear; animation-timeline: scroll(self); animation-range: 0% calc(100% - 1px); } }
+@keyframes goes-on { from, to { mask-image: linear-gradient(#000 calc(100% - 1.5rem), transparent); } }
 /* what somebody looked for is seen at once */
 .row[data-found] { border-radius: .5rem; animation: found 3s; }
 @keyframes found { 0%, 60% { background: var(--accent-soft); box-shadow: 0 0 0 .5rem var(--accent-soft); } }
