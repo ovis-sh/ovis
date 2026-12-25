@@ -43,6 +43,7 @@ type ovis struct {
 	hello atomic.Int32
 	reads atomic.Int32 // streams that are open
 	clock atomic.Int64 // so many ms the PC's clock is ahead
+	looks string       // the key of one that may only watch
 }
 
 func newOvis(t *testing.T) *ovis {
@@ -60,6 +61,10 @@ func newOvis(t *testing.T) *ovis {
 			http.SetCookie(w, &http.Cookie{Name: "of", Value: "the PC"})
 			fmt.Fprint(w, r.URL.RawQuery, r.Header["Cookie"])
 		case "/v1/answer":
+			if r.Header.Get("X-Ovis-Tunnel-Key") == o.looks {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
 			o.sent.Add(1)
 			io.Copy(w, r.Body)
 		case "/v1/gone":
@@ -563,6 +568,44 @@ func TestAnAnswerGoesWithoutThePage(t *testing.T) {
 	}
 	if got := p.Send("pc", "/v1/slow", "{}", 2); got != -1 {
 		t.Errorf("it arrived, and nobody heard what came of it: %d", got)
+	}
+	if n := o.sent.Load(); n != 3 {
+		t.Errorf("what may have arrived was sent again: %d times in all", n)
+	}
+}
+
+func TestAnAnswerGoesOverThePairingThatMayGiveIt(t *testing.T) {
+	t.Parallel()
+	o := newOvis(t)
+	p, err := NewWays(t.TempDir(), origin, nobody{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"pc.1", "pc.2", "pc.gone"} {
+		k, err := p.Key(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id != "pc.gone" { // that one was removed on the PC
+			o.keys = append(o.keys, k)
+		}
+	}
+	o.looks = o.keys[0]
+	o.starts()
+	for _, id := range []string{"pc.1", "pc.2", "pc.gone"} {
+		p.keep(id, *o.at.Load())
+	}
+	for range 3 {
+		if got := p.Send("pc", "/v1/answer", "{}", 10); got != http.StatusOK {
+			t.Error(got)
+		}
+	}
+	if n := o.sent.Load(); n != 3 {
+		t.Errorf("arrived %d times", n)
+	}
+	p.Only(`["pc.1"]`)
+	if got := p.Send("pc", "/v1/answer", "{}", 10); got != http.StatusForbidden {
+		t.Errorf("where none may: %d", got)
 	}
 }
 

@@ -124,15 +124,21 @@ func newLine(p *Ways, id string, k kept) *line {
 func (c *line) touchLocked() {
 	close(c.changed)
 	c.changed = make(chan struct{})
-	if !c.wantedLocked() && c.drop != nil {
+	if !c.wantedLocked() {
+		c.dropLocked()
+	}
+}
+
+// dropLocked ends the line, and from here on nothing is asked over it any more.
+func (c *line) dropLocked() {
+	if c.drop != nil {
 		c.drop()
+		c.way = nil
 	}
 }
 
 func (c *line) anewLocked() {
-	if c.drop != nil {
-		c.drop()
-	}
+	c.dropLocked()
 	c.touchLocked()
 }
 
@@ -556,54 +562,71 @@ func (p *Ways) File(pc, path string) (string, error) {
 }
 
 // Send posts body to the PC with this id without the page, as for an answer from the lock screen, and gives the status
-// that it answers with: 0 where it never heard of it, and -1 where nobody knows. It tries again until there is an answer
-// or the time is over, so what is asked for has to be such that the PC does it only once.
+// that it answers with: 0 where it never heard of it, and -1 where nobody knows. Until the time is over it tries again
+// what the PC never heard of, and nothing else.
 func (p *Ways) Send(server, path, body string, seconds int) int {
-	one := p.of(server)
-	if one == nil {
-		return 0
-	}
-	p.mu.Lock()
-	one.asks++
-	one.touchLocked()
-	p.mu.Unlock()
-	defer func() {
+	all := p.of(server)
+	want := func(n int) {
 		p.mu.Lock()
-		one.asks--
-		one.touchLocked()
-		p.mu.Unlock()
-	}()
+		defer p.mu.Unlock()
+		for _, one := range all {
+			one.asks += n
+			one.touchLocked()
+		}
+	}
+	want(1)
+	defer want(-1)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(seconds)*time.Second)
 	defer cancel()
-	for heard := 0; ; {
-		tried, cancel := context.WithTimeout(ctx, 2*patience)
-		res, _, err := ask(tried, one, http.MethodPost, path, body)
-		cancel()
-		if err == nil && !slices.Contains([]int{http.StatusBadGateway, http.StatusServiceUnavailable}, res.StatusCode) {
-			return res.StatusCode
-		}
-		if left := (unsent{}); !errors.As(err, &left) && (err != nil || res.Header.Get(tunnel.Down) != "unsent") {
-			heard = -1
+	refused := map[*line]bool{}
+	for len(all) > 0 {
+		one := p.standing(all, refused)
+		if one != nil {
+			tried, cancel := context.WithTimeout(ctx, 2*patience)
+			res, _, err := ask(tried, one, http.MethodPost, path, body)
+			cancel()
+			switch left := (unsent{}); {
+			case err == nil && res.StatusCode == http.StatusForbidden && len(refused) < len(all)-1:
+				refused[one] = true // this pairing may only watch, and another one may do it
+				continue
+			case err == nil && !slices.Contains([]int{http.StatusBadGateway, http.StatusServiceUnavailable}, res.StatusCode):
+				return res.StatusCode
+			case !errors.As(err, &left) && (err != nil || res.Header.Get(tunnel.Down) != "unsent"):
+				return -1
+			}
 		}
 		select {
 		case <-ctx.Done():
-			return heard
-		case <-time.After(300 * time.Millisecond):
+			return 0
+		case <-time.After(100 * time.Millisecond):
 		}
 	}
+	return 0
 }
 
-// Has says whether there is a way to the PC with this id.
-func (p *Ways) Has(server string) bool { return p.of(server) != nil }
-
-// of is the line to the PC with this id, of which the page has one for each time that the phone was paired with it.
-func (p *Ways) of(server string) *line {
+// standing is the first of them whose line stands, without those that refused.
+func (p *Ways) standing(all []*line, refused map[*line]bool) *line {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for id, one := range p.lines {
-		if is, _, _ := strings.Cut(id, "."); is == server && len(one.kept.Addresses) > 0 {
+	for _, one := range all {
+		if one.way != nil && !refused[one] {
 			return one
 		}
 	}
 	return nil
+}
+
+// Has says whether there is a way to the PC with this id.
+func (p *Ways) Has(server string) bool { return len(p.of(server)) > 0 }
+
+// of are the lines to the PC with this id: one for each time that the phone was paired with it.
+func (p *Ways) of(server string) (all []*line) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, id := range slices.Sorted(maps.Keys(p.lines)) {
+		if is, _, _ := strings.Cut(id, "."); is == server && len(p.lines[id].kept.Addresses) > 0 {
+			all = append(all, p.lines[id])
+		}
+	}
+	return all
 }
