@@ -109,7 +109,7 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, outb
   const permits = (id: string | null, permission: string): Pick<Start, "permission"> => agents?.find((one) => one.id === id)?.permissions?.includes(permission) ? { permission } : {};
   const allowed = permits(agent, may?.agent === agent ? may!.permission : kept.permission);
   // a conversation that is gone on with keeps its own, unless somebody chose here what it may do
-  const chosen = how.agent === agent ? how : {}, wish = { model: chosen.model ?? kept.model, effort: chosen.effort ?? kept.effort };
+  const chosen: { model?: string; effort?: string } = how.agent === agent ? how : {}, wish = { model: chosen.model ?? kept.model, effort: chosen.effort ?? kept.effort };
   const runs = { ...takes && LaunchModel.safeParse(wish.model).success && { model: wish.model }, ...one?.efforts?.includes(wish.effort) && { effort: wish.effort } };
   const listed = useAnswer<Models>(pc, takes && one?.models ? `/v1/agents/${encodeURIComponent(one.id)}/models` : null)?.models, model = listed?.find(({ id }) => id === runs.model);
   // of a model that nobody lists, as an alias, it is not known which it has

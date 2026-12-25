@@ -119,6 +119,7 @@ export class Talk {
       let there = false;
       for (const end = Date.now() + FIRST_MS;; await Bun.sleep(FIRST_LOOK_MS)) {
         if (access.aborted) return { result: "refused", why: "failed" };
+        there ||= await this.runtime.state(pane).catch(() => null) !== null;
         const result = await this.turns.take(pane, async (): Promise<Result> => {
           if (there && (await this.chats.last(pane, false).catch(() => null))?.entries.some(({ type }) => type === "user")) return { result: "refused", why: "conversation" };
           const ends = begins?.(), done = await this.#message(pane, { ...given, conversation: null, files: [] }, access, true);
@@ -126,7 +127,6 @@ export class Talk {
           return done;
         });
         if (result.result !== "refused" || result.why === "draft" || result.why === "conversation" || (there && result.why === "no_agent") || Date.now() > end) return result;
-        there ||= result.why !== "no_agent" && result.why !== "failed";
       }
     });
   }
