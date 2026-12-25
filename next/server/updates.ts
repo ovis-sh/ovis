@@ -179,13 +179,13 @@ export class AgentUpdatesService {
     const entry = this.#entries.get(id);
     if (!entry) return { status: 404, body: { error: { code: "not_found", message: `${spec.name} has no available update` } } };
     if (!entry.plan.runnable) return { status: 409, body: { error: { code: "not_runnable", message: entry.plan.command ? `Run in terminal: ${entry.plan.command}` : "Update with what installed it." } } };
-    const queued = this.#busy;
+    const { args } = entry.plan, queued = this.#busy;
     this.#busy = true;
     this.#runs.set(id, { state: queued ? "waiting" : "running", installed: entry.update.installed });
     const job = this.#chain.then(() => {
       if (this.#stop.signal.aborted) return;
       this.#runs.set(id, { state: "running", installed: entry.update.installed });
-      return this.#execute(spec, entry.agent, entry.plan.args, entry.update.installed, entry.update.latest);
+      return this.#execute(spec, entry.agent, args, entry.update.installed, entry.update.latest);
     });
     const next = job.finally(() => { if (this.#chain === next) this.#busy = false; });
     this.#chain = next;
