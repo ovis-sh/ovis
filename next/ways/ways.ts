@@ -4205,6 +4205,36 @@ export const WAYS: Ways = {
     await until(() => inView(page.getByText("The very last")));
   } },
 
+  "whoever comes down to the end of a chat has seen all of it, and follows it again, also where something is written as they come": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Line ${i}.` }))));
+    await open();
+    await see(page.getByText("Line 59."));
+    const log = page.getByRole("log"), news = page.getByRole("button", { name: "New below" }), below = page.getByRole("button", { name: "To the newest" });
+    const by = async (y: number): Promise<void> => { await log.evaluate((box, y) => new Promise((done) => { box.scrollBy(0, y); requestAnimationFrame(() => requestAnimationFrame(done)); }), y); };
+    await by(-500);
+    await see(below);
+    pc.say("pay", { type: "text", id: "new1", at: Date.now(), text: "News one." });
+    await see(news);
+    // as a wheel comes down: not in one go
+    await by(await leftBelow(log) - 16);
+    await gone(news);
+    await by(16);
+    equal(await leftBelow(log), 0);
+    await by(-500);
+    await see(below);
+    // the last row grows in the very moment in which they come to the end
+    await log.evaluate((box) => {
+      const row = [...box.querySelectorAll<HTMLElement>("[data-id]")].at(-1)!;
+      box.scrollBy(0, box.scrollHeight);
+      row.style.paddingBottom = "300px";
+    });
+    await gone(below);
+    await until(async () => await leftBelow(log) === 0);
+    pc.say("pay", { type: "text", id: "new2", at: Date.now(), text: "News two." });
+    await until(() => inView(page.getByText("News two.")));
+  } },
+
   "a chat comes onto the screen from its end upwards, some rows at a time, and so does what is further up in it": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.chats.set("pay", talk(...Array.from({ length: 150 }, (_, i) => ({ type: i % 5 ? "text" as const : "user" as const, text: `Line ${i}. ${"More words of it. ".repeat(90)}` }))));

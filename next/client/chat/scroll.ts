@@ -78,6 +78,15 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     ended.current = endOf(box, rest);
   }, [scroller, put]);
 
+  const toEnd = useCallback((): void => {
+    held.current = left.current = pressed.current = fromEnd.current = follows.current = null;
+    marking.current = false;
+    passed.current = true;
+    if (key !== null) places.delete(key);
+    setAtEnd(true);
+    toFoot();
+  }, [key, setAtEnd, toFoot]);
+
   /** `scrolled`: by somebody, who left it here. Where only the window or a line in it became another size they did not. */
   const hold = useCallback((scrolled = true): void => {
     const box = scroller.current, rows = content.current;
@@ -158,6 +167,8 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
       return true;
     }
     const { row, top, foot, at, last, nameless } = now, end = lastOf(box), to = box.scrollTop, side = HANGS ? 1 : -1, off = (from: number): number => side * (to - from);
+    // whoever has come down to where the end was as they set out is at the end, also where something has come below that by now
+    if (to - at >= 1 && restAt(to, last) < AT_END && !marking.current) { toEnd(); return true; }
     // rows are taken for higher than they are until they come near. Where they turn out lower there can be less to scroll
     // than up to here, and the browser goes back to where that ends: nobody scrolled so far, but for a bounce past the end.
     // From the end of a box that stands it may have gone on by now, as for whoever marks words over the upper edge
@@ -179,7 +190,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     held.current = { ...now, top: wanted, foot: footOf(box), at: box.scrollTop, last: lastOf(box) };
     setAtEnd(restIn(box) < NEAR);
     return Math.abs(scrolled) >= 1;
-  }, [scroller, key, hold, isBack, setAtEnd, put, toFoot]);
+  }, [scroller, key, hold, isBack, setAtEnd, put, toFoot, toEnd]);
   const settle = useCallback((): boolean => { const scrolled = keep(); if (scrolled && held.current) pressed.current = fromEnd.current = null; reveal(); return scrolled; }, [keep, reveal]);
 
   // a scroll can be told before the growth of the same moment is: to hold the row where it is now would lose its place
@@ -221,14 +232,6 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     return () => { sizes.disconnect(); changes.disconnect(); heard.abort(); };
   }, [scroller, content, hold, settle, put]);
 
-  const toEnd = useCallback((): void => {
-    held.current = left.current = pressed.current = fromEnd.current = follows.current = null;
-    marking.current = false;
-    passed.current = true;
-    if (key !== null) places.delete(key);
-    setAtEnd(true);
-    toFoot();
-  }, [key, setAtEnd, toFoot]);
   useEffect(() => {
     let down = false;
     const look = (): void => {
