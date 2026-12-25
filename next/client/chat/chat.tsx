@@ -81,9 +81,9 @@ function Box({ comes, rests, high, className, ...rest }: ComponentProps<"div"> &
 }
 /** About how many pixels high a row is, in a chat that is so many wide: whole pixels, or an off-screen row below moves what is read by a part of one in WebKit. Hangul, kana and Chinese are twice as wide as a letter. */
 function heightOf(row: AnyRow, width: number): number {
-  const line = 1.65 * (touch.matches || innerWidth <= 768 ? 16 : 15) * app.chatScale;
+  const size = (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16) * (touch.matches || innerWidth <= 768 ? 1 : 15 / 16) * app.chatScale, line = 1.65 * size;
   if (row.kind !== "entry" || (row.entry.type !== "text" && row.entry.type !== "user")) return Math.round(1.6 * line);
-  const signs = width / (touch.matches ? 8 : 7.5) / app.chatScale;
+  const signs = width / (size / 2);
   return Math.round(row.entry.text.split("\n").reduce((sum, part) => sum + (part.trim() ? Math.ceil((part.length + (part.match(/[\u1100-\uffff]/g)?.length ?? 0)) / signs) : 0.4), row.entry.type === "user" ? 1 : 0) * line);
 }
 /** The conversation of a pane. `carded` is the question that stands below on its card, whose answer the card shows. */
