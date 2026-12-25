@@ -1,7 +1,7 @@
 import { X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import type { Notices } from "../protocol/v1.ts";
-import { alertTrouble, turnOn, turnOnAnew } from "./alerts.ts";
+import { alertTrouble, TURNED, turnOn, turnOnAnew } from "./alerts.ts";
 import { useMeant } from "./card.tsx";
 import { settingsLink, TOOL } from "./parts.tsx";
 import { whyNone } from "./no-alerts.ts";
@@ -111,7 +111,9 @@ export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[
     const looks = (): void => { look().catch((error: unknown) => { console.warn(error); }); }, timer = setInterval(looks, ASK_MS);
     looks();
     document.addEventListener("visibilitychange", looks);
-    return () => { over = true; clearInterval(timer); document.removeEventListener("visibilitychange", looks); };
+    // at the start it is known only a moment after the first look whether this device gets an address for its alerts
+    window.addEventListener(TURNED, looks);
+    return () => { over = true; clearInterval(timer); document.removeEventListener("visibilitychange", looks); window.removeEventListener(TURNED, looks); };
   }, [live, address, asked]);
 
   const putDown = ({ name, device }: Pick<Line, "name" | "device">): void => {
