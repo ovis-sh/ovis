@@ -1,9 +1,11 @@
+import { Database } from "bun:sqlite";
 import { afterAll, expect, it } from "bun:test";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Json } from "../jsonl.ts";
-import { records } from "./records.ts";
+import { darwinLocks, forgetPresenceCache } from "./presence.ts";
+import { BESIDE, records } from "./records.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "agy-"));
 afterAll(() => rmSync(folder, { recursive: true }));
@@ -99,4 +101,177 @@ it("keeps what a turn has started when a message gets in on its way, and not whe
 it("tells its plan", async () => {
   writeFileSync(join(folder, "plan"), `${JSON.stringify(calls(1, "update_steps", { steps: [{ title: "Read", status: "done" }, { title: "Ask", status: "skipped" }, { title: "Mend", status: "in_progress" }, { title: "Sweep", status: "pending" }] }))}\n`);
   expect((await records.work!(join(folder, "plan"))).plan).toMatchObject([{ title: "Read", state: "done" }, { title: "Mend", state: "now" }, { title: "Sweep", state: "open" }]);
+});
+
+const LOCK_HOLDER = `
+import { closeSync, openSync } from "node:fs";
+const held = new Map();
+const clear = () => { for (const fd of held.values()) { try { closeSync(fd); } catch {} } held.clear(); };
+process.stdin.setEncoding("utf8");
+let buf = "";
+process.stdin.on("data", (chunk) => {
+  buf += chunk;
+  for (let nl; (nl = buf.indexOf("\\n")) >= 0;) {
+    const [cmd, path] = buf.slice(0, nl).split("\\t");
+    buf = buf.slice(nl + 1);
+    if (cmd === "switch") { clear(); if (path) held.set(path, openSync(path, "r")); }
+    else if (cmd === "add") held.set(path, openSync(path, "r"));
+    else if (cmd === "release") { const fd = held.get(path); if (fd !== undefined) { closeSync(fd); held.delete(path); } }
+    process.stdout.write("ok\\n");
+  }
+});
+process.stdout.write("ready\\n");
+`;
+
+async function spawnHolder() {
+  const child = Bun.spawn([process.execPath, "-e", LOCK_HOLDER], { stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+  const reader = child.stdout.getReader(), decoder = new TextDecoder();
+  let buf = "";
+  const nextLine = async (): Promise<string> => {
+    for (;;) {
+      const nl = buf.indexOf("\n");
+      if (nl >= 0) { const line = buf.slice(0, nl); buf = buf.slice(nl + 1); return line; }
+      const { value, done } = await reader.read();
+      if (done) throw new Error("holder exited");
+      buf += decoder.decode(value, { stream: true });
+    }
+  };
+  expect(await nextLine()).toBe("ready");
+  const send = async (line: string): Promise<void> => {
+    await child.stdin.write(`${line}\n`);
+    await child.stdin.flush();
+    expect(await nextLine()).toBe("ok");
+  };
+  return {
+    pid: child.pid,
+    switchTo: (path: string) => send(`switch\t${path}`),
+    add: (path: string) => send(`add\t${path}`),
+    release: (path: string) => send(`release\t${path}`),
+    stop: async () => { child.kill(); await child.exited; },
+  };
+}
+
+function makeConversation(root: string, n: number, lines?: Json[]) {
+  const id = `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const lock = join(root, "presence", `${id}.lock`);
+  const path = join(root, "brain", id, ".system_generated", "logs", "transcript_full.jsonl");
+  mkdirSync(dirname(lock), { recursive: true });
+  writeFileSync(lock, "");
+  if (lines !== undefined) {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
+  }
+  return { id, lock, path };
+}
+
+it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("names the pane's own record from its open lock, follows switches, and leaves out non-agy processes, foreign homes, two locks, helpers and side questions", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "agy-own-")));
+  const foreignRoot = realpathSync(mkdtempSync(join(tmpdir(), "agy-foreign-")));
+  const before = process.env["ANTIGRAVITY_APP_DATA_DIR"];
+  process.env["ANTIGRAVITY_APP_DATA_DIR"] = root;
+  forgetPresenceCache();
+  const user = (text: string): Json => ({ step_index: 0, source: "USER_EXPLICIT", type: "USER_INPUT", status: "DONE", content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>` });
+  const a = makeConversation(root, 1);
+  const b = makeConversation(root, 2, [user("Second conversation")]);
+  const side = makeConversation(root, 3, [user(`${BESIDE}\nQuick question`)]);
+  const helperLine = makeConversation(root, 4, [{ step_index: 0, source: "SYSTEM", type: "SYSTEM_MESSAGE", status: "DONE", content: "[Message] sender=parent content=do work" }]);
+  const helperDb = makeConversation(root, 5, [user("Marked helper in sqlite")]);
+  const foreign = makeConversation(foreignRoot, 6, [user("Conversation under another home")]);
+  const db = new Database(join(root, "conversation_summaries.db"));
+  db.exec("CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, parent_conversation_id TEXT NOT NULL DEFAULT '', nesting_depth INTEGER NOT NULL DEFAULT 0, workspace_uris TEXT NOT NULL DEFAULT '[]', title TEXT NOT NULL DEFAULT '')");
+  db.run("INSERT INTO conversation_summaries (conversation_id, parent_conversation_id, nesting_depth) VALUES (?, ?, 1)", [helperDb.id, b.id]);
+  db.close();
+
+  const holder = await spawnHolder();
+  const other = await spawnHolder();
+  const running = (processes = [{ pid: holder.pid, argv: ["agy"] }]) => ({ folder: "/shop", processes, session: null });
+  // asked anew, as before typing: on macOS an answer is kept for five seconds else
+  const own = (now: ReturnType<typeof running>) => records.own!(now, [], true);
+  try {
+    // before the first message: no open lock yet -> undefined (falls back to screen); unwritten lock -> ""
+    expect(await own(running())).toBeUndefined();
+    await holder.switchTo(a.lock);
+    expect(await own(running())).toBe("");
+    // first message creates transcript -> immediately named
+    mkdirSync(dirname(a.path), { recursive: true });
+    writeFileSync(a.path, `${JSON.stringify(user("First message"))}\n`);
+    expect(await own(running())).toBe(a.path);
+
+    // non-agy processes and locks outside homeDir() are ignored
+    expect(await own(running([{ pid: holder.pid, argv: ["bash"] }]))).toBeUndefined();
+    await other.switchTo(b.lock);
+    expect(await own(running([{ pid: holder.pid, argv: ["agy"] }, { pid: other.pid, argv: ["bash"] }]))).toBe(a.path);
+    await other.switchTo("");
+    await holder.switchTo(foreign.lock);
+    expect(await own(running())).toBeUndefined();
+    await holder.add(a.lock);
+    expect(await own(running())).toBe(a.path);
+    await holder.release(foreign.lock);
+    expect(await own(running())).toBe(a.path);
+
+    // switching conversation inside the same process (/resume, /clear)
+    await holder.switchTo(b.lock);
+    expect(await own(running())).toBe(b.path);
+    // two locks -> undefined (falls back to screen)
+    await holder.add(a.lock);
+    expect(await own(running())).toBeUndefined();
+
+    // side question (BESIDE) and helpers -> never taken by own() or of()
+    for (const skip of [side, helperLine, helperDb]) {
+      await holder.switchTo(skip.lock);
+      expect(await own(running())).toBeUndefined();
+    }
+    const listed = await records.of(running([]));
+    for (const skip of [side, helperLine, helperDb]) expect(listed).not.toContain(skip.path);
+    expect(listed).toContain(a.path);
+    expect(listed).toContain(b.path);
+
+    // process gone -> undefined
+    await holder.switchTo(b.lock);
+    expect(await own(running())).toBe(b.path);
+    await holder.stop();
+    expect(await own(running())).toBeUndefined();
+    expect(await own(running([]))).toBeUndefined();
+  } finally {
+    await Promise.all([holder.stop().catch(() => {}), other.stop().catch(() => {})]);
+    forgetPresenceCache();
+    if (before === undefined) delete process.env["ANTIGRAVITY_APP_DATA_DIR"]; else process.env["ANTIGRAVITY_APP_DATA_DIR"] = before;
+    rmSync(root, { recursive: true, force: true });
+    rmSync(foreignRoot, { recursive: true, force: true });
+  }
+});
+
+it("reads macOS presence locks from lsof -Fn, shares in-flight calls, keeps answers for 5 seconds, and asks anew with fresh", async () => {
+  forgetPresenceCache();
+  try {
+    const a = "/Users/me/.gemini/antigravity-cli/presence/00000000-0000-4000-8000-000000000001.lock";
+    const b = "/Users/me/.gemini/antigravity-cli/presence/00000000-0000-4000-8000-000000000002.lock";
+    let calls = 0, now = 1_000, current: string[] | null = ["/dev/null", a, a];
+    const list = async () => { calls++; return current; };
+    // Concurrent callers share one in-flight lsof call
+    let release!: (value: string[] | null) => void;
+    const slow = () => { calls++; return new Promise<string[] | null>((r) => { release = r; }); };
+    const [p1, p2] = [darwinLocks(42, false, slow, () => now), darwinLocks(42, false, slow, () => now)];
+    expect(calls).toBe(1);
+    release(["/dev/null", a, a]);
+    expect(await Promise.all([p1, p2])).toEqual([[a], [a]]);
+    // Within 5 s: drawn call reuses cached answer, fresh call asks anew
+    now = 3_000;
+    current = [b];
+    expect(await darwinLocks(42, false, list, () => now)).toEqual([a]);
+    expect(calls).toBe(1);
+    expect(await darwinLocks(42, true, list, () => now)).toEqual([b]);
+    expect(calls).toBe(2);
+    // Cache is refreshed with the new answer for the next 5 s
+    now = 7_999;
+    current = [a, b];
+    expect(await darwinLocks(42, false, list, () => now)).toEqual([b]);
+    expect(calls).toBe(2);
+    now = 8_000;
+    expect(await darwinLocks(42, false, list, () => now)).toEqual([a, b]);
+    expect(calls).toBe(3);
+    now = 14_000;
+    current = null;
+    expect(await darwinLocks(42, false, list, () => now)).toBeNull();
+  } finally { forgetPresenceCache(); }
 });
