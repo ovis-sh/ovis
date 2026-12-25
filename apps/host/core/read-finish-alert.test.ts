@@ -131,6 +131,28 @@ it("waits while a page of the new Ovis is in use, which has no socket here", asy
   await close();
 }, 5_000);
 
+it("waits no longer than half a minute once the last page of the new Ovis was left", async () => {
+  const { finish, bodies, inUse, close } = await openWindow();
+  await inUse(false);
+  const base = `http://127.0.0.1:${app.port}`;
+  jest.useFakeTimers();
+  const say = async (method: string, page: string): Promise<void> => { expect((await fetch(`${base}/v1/here?page=${page}`, { method, headers: { origin: base } })).status).toBe(204); };
+  await finish();
+  for (let half = 0; half < 6; half += 1) { await say("POST", "phone"); await say("POST", "desk"); jest.advanceTimersByTime(MINUTE / 2); }
+  // the other one is in use still, and one that was never here says nothing of these
+  await say("POST", "desk");
+  await say("DELETE", "phone");
+  await say("DELETE", "nobody");
+  jest.advanceTimersByTime(MINUTE / 3);
+  expect(phone.received).toEqual([]);
+  await say("DELETE", "desk");
+  // ten seconds until nobody is here, and as many as an alert always waits
+  for (let step = 0; step < 6; step += 1) { jest.advanceTimersByTime(MINUTE / 12); await say("DELETE", "nobody"); }
+  await phone.waitFor(() => true, "the finish", MINUTE);
+  expect(await bodies()).toEqual(["work finished"]);
+  await close();
+}, 5_000);
+
 it("pushes one the page reports by itself, for a pane left in front of nobody", async () => {
   const { ws, inUse, read, finish, bodies } = await openWindow();
   jest.useFakeTimers();

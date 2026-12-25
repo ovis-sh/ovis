@@ -285,3 +285,14 @@ it("lets a message that went wrong stay at the end, where it is seen, until some
   expect(ids(after, [no, other, yes("next", 19_000), yes("last", 49_000)])).toEqual(["go", "t1", "done", "no", "too", "next", "answer", "last"]);
   expect(ids(after.slice(5), [no, yes("next", 19_000), yes("last", 49_000)])).toEqual(["answer", "last", "no"]);
 });
+
+it("makes one row of requests that failed and were tried again, and keeps the last that nothing came after", () => {
+  const failed = (id: string): Entry => entry(id, 1, { type: "note", failed: true }), rows = (entries: Entry[]): unknown[] =>
+    rowsOf(entries, [], { resting: true, thinking: true }).flatMap((row) => row.kind === "entry" ? [row.tries ? row.tries.map(({ id }) => id) : row.id] : row.kind === "work" ? ["work"] : []);
+  expect(rows([failed("a"), failed("b"), entry("c", 2, { type: "tool" }), failed("d"), entry("e", 3, { type: "text" })])).toEqual([["a", "b"], "work", ["d"], "e"]);
+  expect(rows([failed("a"), failed("b")])).toEqual([["a"], "b"]);
+  expect(rows([failed("a"), entry("b", 2, { type: "user" })])).toEqual(["a", "b"]);
+  // it went on, whatever its record tells beside that; a person who stopped it did not
+  expect(rows([failed("a"), entry("n", 2, { type: "note", of: "task" }), failed("b"), entry("f", 2, { type: "files" }), entry("c", 3, { type: "tool" })])).toEqual([["a", "b"], "n", "f", "work"]);
+  expect(rows([failed("a"), entry("n", 2, { type: "note", of: "stop" }), entry("c", 3, { type: "text" })])).toEqual(["a", "n", "c"]);
+});
