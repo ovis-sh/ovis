@@ -2,7 +2,7 @@ import { expect, it } from "bun:test";
 import type { Entry } from "../../protocol/v1.ts";
 import type { Sent } from "../outbox.ts";
 import type { ChatView } from "./reader.ts";
-import { begunAt, found, hasEnded, isAbove, isMissing, MANY, rowsOf, shown, spent } from "./rows.ts";
+import { begunAt, found, hasEnded, isAbove, isMissing, laterThan, MANY, rowsOf, shown, spent } from "./rows.ts";
 
 const entry = (id: string, at: number, more: object): Entry => ({ id, at, files: [], name: "Bash", summary: "", ok: true, detail: true, text: id, ...more }) as unknown as Entry;
 
@@ -195,4 +195,35 @@ it("knows from the record that a turn is over which the PC still tells as going 
   // something waits that it goes on with, or is being written; what a terminal shows says nothing of it
   expect([over([go, end], said, [sent("1", "And this", "go")]), over([go, end], { ...said, waits: true }), over([go, end], { ...said, writing: entry("new", Infinity, { type: "text" }) as never }), over([go, end], { ...said, from: "screen" })]).toEqual([false, false, false, false]);
   expect(over([go, end], said, [sent("1", "And this", "go", { state: "refused" }), sent("2", "And that", "go", { entry: "a that" })])).toBe(true);
+});
+
+it("lets a message that went wrong stay at the end while its turn goes on, and puts it above what is said after it", () => {
+  const MIN = 60_000, say = (id: string, at: number): Entry => entry(id, at, { type: "user" }), work = (id: string, at: number): Entry => entry(id, at, { type: "tool" }), text = (id: string, at: number): Entry => entry(id, at, { type: "text", ends: true });
+  const all = [say("go", 1), work("t1", 1_000)], on = [...all, work("t2", 9_000), text("done", 10_000)], next = [...on, say("next", 20_000), text("answer", 30_000)];
+  const ids = (items: Sent[], entries: Entry[], more: Partial<ChatView> = {}): string[] => {
+    const view = viewOf(entries, more);
+    return rowsOf(entries, items, { resting: true, thinking: false, later: laterThan(items, view, found(items, view)) }).filter(({ kind }) => kind !== "foot").map(({ id }) => id);
+  };
+  const refused = sent("no", "Do this", "t1", { state: "refused", made: 2_000 });
+  expect([ids([refused], all), ids([refused], on), ids([refused], next)]).toEqual([["go", "t1", "no"], ["go", "t1", "done", "no"], ["go", "t1", "done", "no", "next", "answer"]]);
+  // the line with the copies stays with the answer, and nothing of it is counted among those that wait
+  const view = viewOf(next), waits = sent("w", "And that", "answer", { state: "delivered", made: 40_000 });
+  const rows = rowsOf(next, [refused, waits], { resting: true, thinking: false, waits: 0, later: laterThan([refused, waits], view, new Map()) });
+  expect(rows.map(({ kind }) => kind)).toEqual(["entry", "work", "entry", "foot", "sent", "entry", "entry", "foot", "sent"]);
+  expect(rows.flatMap((row) => row.kind === "sent" ? [row.waits?.n] : [])).toEqual([undefined, 1]);
+  // of all that went wrong it holds, and of nothing that is still on its way
+  for (const state of ["unclear", "missing", "gone"] as const) expect(ids([{ ...refused, state }], next).indexOf("no")).toBe(3);
+  for (const state of ["waiting", "sending"] as const) expect(ids([{ ...refused, state }], next).at(-1)).toBe("no");
+  // said to the agent at work: the next word stands below it too
+  expect(ids([refused], [...all, work("t2", 9_000), say("also", 20_000), work("t3", 21_000)])).toEqual(["go", "t1", "no", "also", "t3"]);
+  // the first of a conversation, of which nothing tells the place: what was sent from here after it does
+  const first = sent("no", "Do this", null, { state: "refused", made: 2_000 }, null), then = sent("yes", "next", null, { made: 19_000, entry: "a next" }, null);
+  const fresh = [say("next", 20_000), text("answer", 30_000)];
+  expect(ids([first, { ...then, entry: "a next" }], fresh).slice(0, 3)).toEqual(["no", "next", "answer"]);
+  // else its time, as far as two clocks can be trusted; and so in another conversation, whose entries have the same ids
+  expect(ids([first], fresh)).toEqual(["next", "answer", "no"]);
+  expect(ids([first], [...fresh, say("late", 20 * MIN)])).toEqual(["next", "answer", "no", "late"]);
+  expect(ids([sent("no", "Do this", "next", { state: "refused", made: 30 * MIN }, "b")], [...fresh, say("late", 20 * MIN)]).at(-1)).toBe("no");
+  // written further up than what is here
+  expect(ids([sent("no", "Do this", "above", { state: "refused", made: 2_000 })], [say("late", 20 * MIN), text("answer", 21 * MIN)], { before: "x" })).toEqual(["no", "late", "answer"]);
 });

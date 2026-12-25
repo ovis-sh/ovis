@@ -616,6 +616,27 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, []);
   } },
 
+  "a refused message stays at the end while its turn goes on, and above what is said after it": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.next = (request) => ({ request, result: "refused", why: "draft" });
+    pc.onMessage = (pane, { text }) => pc.say(pane, { type: "user", id: "sent", at: Date.now(), text, files: [] }, { type: "text", id: "answer", at: Date.now(), text: "I do that next.", ends: true });
+    const rows = page.locator(".row"), order = async (...words: string[]): Promise<boolean> => { const said = await rows.allTextContents(), at = words.map((word) => said.findIndex((text) => text.includes(word))); return at[0]! >= 0 && at.every((i, n) => n === 0 || i > at[n - 1]!); };
+    await open();
+    await write(page, "First the refunds");
+    await see(page.getByText("somebody's words stand in the terminal's input line"));
+    pc.say("pay", { type: "text", id: "same turn", at: Date.now(), text: "The payments are done.", ends: true });
+    await until(() => order("The payments are done.", "First the refunds"));
+    await write(page, "Then the invoices");
+    await until(() => order("The payments are done.", "First the refunds", "Then the invoices", "I do that next."));
+    // there it can still be sent, and what is sent is new
+    pc.onMessage = () => {};
+    await page.getByRole("button", { name: "Clear and send", exact: true }).or(page.getByRole("button", { name: "Try again", exact: true })).tap();
+    await until(() => order("Then the invoices", "I do that next.", "First the refunds"));
+    equal(await page.getByText("First the refunds").count(), 1);
+    await until(() => pc.typed.length === 2);
+    deepEqual(pc.typed, ["pay gets Then the invoices", "pay gets First the refunds"]);
+  } },
+
   "a draft stays with its pane": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();
