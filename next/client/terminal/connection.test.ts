@@ -6,6 +6,8 @@ import { TerminalConnection } from "./connection.ts";
 let typed: string, agent: boolean, question: string | null | undefined, hides: boolean;
 /** The line to the PC: whether one gets through, and what waits on a slow one. */
 let up: boolean, slow: (() => void)[] | null, sockets: Socket[], line: TerminalConnection;
+/** How much was typed before this viewer came. */
+let from: number;
 
 /** The connection of the browser, with the PC behind it. */
 class Socket {
@@ -17,7 +19,9 @@ class Socket {
     sockets.push(this);
     setTimeout(() => {
       if (!up) return this.cut();
-      this.#says({ type: "here", mark: "one", typed: new URL(url).searchParams.has("mark") ? typed.length : null, goes_on: false, types: true });
+      const known = new URL(url).searchParams.has("mark");
+      if (!known) from = typed.length;
+      this.#says({ type: "here", mark: "one", typed: known ? typed.length - from : null, goes_on: false, types: true });
       this.#says({ type: "screen", columns: 80, rows: 24, yours: false });
       this.prints("$ ");
       this.#says({ type: "shown" });
@@ -28,7 +32,7 @@ class Socket {
   send(said: string | Uint8Array): void {
     const comes = (): void => {
       if (typeof said !== "string") typed += new TextDecoder().decode(said);
-      if (typeof said !== "string" || said.includes("there")) this.#says({ type: "typed", bytes: typed.length });
+      if (typeof said !== "string" || said.includes("there")) this.#says({ type: "typed", bytes: typed.length - from });
     };
     if (slow) slow.push(comes); else queueMicrotask(comes);
   }
@@ -69,14 +73,13 @@ it("types what was pressed before the first screen as it is, and leaves an Enter
   line.close();
   opens();
   press(["l", "s", "\r"]);
-  await is("", "ls⏎");
+  expect(line.line().held).toBe("ls⏎");
   await there();
   await is("ls\r");
-  typed = "";
   await gap(2_000, "rm x", "\r", "ls");
-  await is("rm x", "⏎ls");
+  await is("ls\rrm x", "⏎ls");
   line.settle(true);
-  await is("rm x\rls");
+  await is("ls\rrm x\rls");
 });
 
 it("takes an Enter that is pressed again, or what is written on, for the one that waits, once that was seen", async () => {
