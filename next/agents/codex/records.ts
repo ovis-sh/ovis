@@ -21,6 +21,17 @@ async function shownBy(processes: Running["processes"]): Promise<string | undefi
 }
 
 interface Row { path: string; named: number; here: number; at: number }
+/**
+ * The named ones, the newest of a folder, and the newest of all; of one second the one made later goes first. There may be tens
+ * of thousands, many of them long, and a look every second: so the last are chosen by what stands in Codex's indexes, and no
+ * other row is read. The pluses keep SQLite in the one by time, which it leaves once there are enough.
+ */
+const NEWEST = `WITH near AS (SELECT id FROM threads WHERE id IN (?1, ?2)
+    UNION SELECT * FROM (SELECT id FROM threads WHERE cwd IN (?3, '\\\\?\\' || ?3) AND source IN ('cli', 'vscode') AND archived = 0 ORDER BY updated_at DESC, id DESC LIMIT 40)
+    UNION SELECT * FROM (SELECT id FROM threads WHERE +rowid IN (SELECT rowid FROM threads WHERE source IN ('cli', 'vscode')) AND +rowid NOT IN (SELECT rowid FROM threads WHERE archived > 0)
+      ORDER BY updated_at DESC, id DESC LIMIT 40))
+  SELECT rollout_path AS path, id = ?1 AS named, id = ?2 OR cwd IN (?3, '\\\\?\\' || ?3) AS here, updated_at AS at FROM threads WHERE id IN near
+  ORDER BY id IN (?1, ?2) DESC, here DESC, at DESC, id DESC LIMIT 40`;
 /** The conversation that is noted or that herdr names, then this folder's, the one its command names among them as `/new` leaves that, and all others by Codex's own list: one goes on in any folder. An old one is compressed. */
 async function newest({ folder, processes, session, past }: Running): Promise<string[]> {
   const words = processes.flatMap(({ argv }) => argv);
@@ -29,9 +40,7 @@ async function newest({ folder, processes, session, past }: Running): Promise<st
     try {
       using list = threads(at);
       // the rest is what programs and Codex's own helpers said to it
-      return list?.query<Row, string[]>(`SELECT rollout_path AS path, id = ?1 AS named, id = ?2 OR cwd IN (?3, '\\\\?\\' || ?3) AS here, updated_at AS at FROM threads
-        WHERE id IN (?1, ?2) OR (source IN ('cli', 'vscode') AND archived = 0)
-        ORDER BY id IN (?1, ?2) DESC, here DESC, at DESC LIMIT 40`).all(...named as [string, string], folder) ?? [];
+      return list?.query<Row, string[]>(NEWEST).all(...named as [string, string], folder) ?? [];
     } catch { return []; /* a copy, or an older Codex's */ }
   });
   return found.sort((a, b) => b.named - a.named || b.here - a.here || b.at - a.at).map(({ path }) => path).filter((path) => existsSync(path) || (past && existsSync(`${path}.zst`)));

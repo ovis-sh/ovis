@@ -12,6 +12,7 @@ export const words = {
   minutes: (n: number) => `${n}m`, hours: (n: number) => `${n}h`, days: (n: number) => `${n}d`,
   working: "Working", background: "Background", pinned: "Pinned", groups: { blocked: "Needs you", done: "Done", working: "Working", unknown: "Status unknown", idle: "Ready" }, helpersOf: (name: string) => `Helpers of ${name}`,
   pcs: "PCs", pcsNow: (name: string) => `PCs: ${name}`, addPc: "Add a PC", managePcs: "Manage PCs", otherPcs: "Other PCs in the app", sortAgents: "Sort agents",
+  muted: "Alerts muted", detached: "Detached HEAD",
   orders: { state: "Priority", workspace: "Grouped by workspace", waiting: "Waiting first", activity: "Activity", name: "Name" },
   gone: "This terminal is not open any more.", pick: "Pick an agent on the left.", noneOpen: "Nothing is open on this PC.", toLast: "Open the last one",
   more: "More", chosen: "Chosen", nextWaiting: "Open the next one that waits", toFace: { terminal: "Switch to the terminal", chat: "Switch to the chat" }, copyLink: "Copy link", openInOld: "Open in the old Ovis", toEarlier: "Back to the earlier screens",
@@ -28,7 +29,7 @@ export const words = {
   attach: "Attach files", send: "Send",
   showMore: "Show more",
   edit: "Edit", cancel: "Cancel",
-  alerts: "Alerts on this device", alertsNow: (now: "on" | "page" | "off"): string => ({ on: "On", page: "While Ovis is open", off: "Off" })[now], alertsOn: "Alerts are on.", alertsOff: "Alerts are off.", alertsBlocked: "This browser does not allow alerts from Ovis.", alertsFailed: "The alerts could not be turned on.",
+  alerts: "Alerts on this device", alertsNow: (now: "on" | "page" | "here" | "off"): string => ({ on: "On", page: "While Ovis is open", here: "On in the app", off: "Off" })[now], alertsOn: "Alerts are on.", alertsOff: "Alerts are off.", alertsAgain: "Press again to turn off those in the app too.", alertsBlocked: "This browser does not allow alerts from Ovis.", alertsFailed: "The alerts could not be turned on.",
   // files and what changed
   files: "Files", changes: "Changed files", opening: "Opening…", notLoaded: "This part of Ovis did not load.",
   what: { new: "New", added: "Added", changed: "Changed", renamed: "Renamed", deleted: "Deleted", conflict: "In conflict" },
