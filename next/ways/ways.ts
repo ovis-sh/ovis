@@ -5661,7 +5661,7 @@ export const WAYS: Ways = {
       await page.keyboard.press("PageUp");
       await until(() => page.evaluate<boolean>("went.some((by) => by > 0) && went.length > 12 && went.slice(-12).every((by) => by === 0)"));
       const went = await page.evaluate<number[]>("went"), far = went.reduce((all, by) => all + by, 0);
-      ok(went.every((by) => by > -4) && far < high, `${i}: ${far} of ${high}: ${went.filter((by) => by !== 0).map(Math.round).join(" ")}`);
+      ok(went.every((by) => by > -4) && far > high / (i === 0 ? 8 : 2) && far < high, `${i}: ${far} of ${high}: ${went.filter((by) => by !== 0).map(Math.round).join(" ")}`);
     }
   } },
 
