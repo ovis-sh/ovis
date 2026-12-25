@@ -6760,10 +6760,11 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     deepEqual(told, [`POST ${name}`, `DELETE ${name}`, `POST ${name}`]);
     // where that word does not reach the PC it is told soon again, and not only after half a minute
     pc.hereFails = 1;
+    let posts = 0;
+    const again = page.waitForRequest((request) => request.method() === "POST" && new URL(request.url()).pathname === "/v1/here" && ++posts === 2);
     await hide(true);
     await hide(false);
-    await until(async () => told.length === 5);
-    await page.waitForRequest((request) => request.method() === "POST" && new URL(request.url()).pathname === "/v1/here");
+    await again;
     await until(async () => told.length === 6);
     deepEqual(told.slice(3), [`DELETE ${name}`, `POST ${name}`, `POST ${name}`]);
   } },
