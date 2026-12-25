@@ -8012,6 +8012,60 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     for (let i = 0; i < 18; i += 1) ok(stored.keys.includes(`chat:|used-${i}`), `missing chat:|used-${i} in ${stored.keys.join(", ")}`);
     equal(stored.keys.includes("chat:|export"), false);
   } },
+
+  "reading an already kept chat does not load every kept chat to trim the store": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.chats.set("pay", talk({ type: "text", text: "Start." }));
+    pc.chats.set("export", talk({ type: "text", text: "Export ready." }));
+    await page.addInitScript(() => {
+      const store = window as unknown as { __chatScans?: number };
+      store.__chatScans = 0;
+      const getAll = IDBObjectStore.prototype.getAll;
+      IDBObjectStore.prototype.getAll = function (query?: IDBValidKey | IDBKeyRange | null, count?: number) {
+        if (query instanceof IDBKeyRange && query.lower === "chat:") store.__chatScans = (store.__chatScans ?? 0) + 1;
+        return getAll.call(this, query, count);
+      };
+    });
+    const hasEntry = (pane: string, id: string): Promise<boolean> => page.evaluate(([p, entryId]) => new Promise<boolean>((done) => {
+      indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+        const db = (target as IDBOpenDBRequest).result, got = db.transaction("kept").objectStore("kept").get(`chat:|${p}`);
+        got.onsuccess = () => { db.close(); done(got.result?.view?.entries?.some((entry: { id: string }) => entry.id === entryId) === true); };
+      };
+    }), [pane, id] as const);
+    await open();
+    await see(page.getByText("Start."));
+    await until(() => page.evaluate(() => (window as unknown as { __chatScans: number }).__chatScans >= 1));
+    const afterFirst = await page.evaluate(() => (window as unknown as { __chatScans: number }).__chatScans);
+    equal(afterFirst, 1);
+    // three more reads of the same kept chat update it without scanning every kept chat again
+    for (let i = 1; i <= 3; i += 1) {
+      pc.chats.get("pay")!.push({ type: "text", id: `step-${i}`, at: Date.now() + i, text: `Step ${i}.` });
+      pc.change("pay", { chat: `v${i}` });
+      await see(page.getByText(`Step ${i}.`));
+      await until(() => hasEntry("pay", `step-${i}`));
+    }
+    await Bun.sleep(100);
+    equal(await page.evaluate(() => (window as unknown as { __chatScans: number }).__chatScans), 1);
+    // adding a 21st key still trims the oldest kept chat
+    await page.evaluate(() => new Promise<void>((done) => {
+      indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+        const db = (target as IDBOpenDBRequest).result, tx = db.transaction("kept", "readwrite").objectStore("kept");
+        for (let i = 0; i < 19; i += 1) tx.put({ at: i + 1, form: 8, view: { from: "record", conversation: `old-${i}`, entries: [], before: null, after: null } }, `chat:|old-${i}`);
+        tx.transaction.oncomplete = () => { db.close(); done(); };
+      };
+    }));
+    await page.evaluate(() => navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { open: "/next/pane/export" } })));
+    await see(page.getByText("Export ready."));
+    await until(() => page.evaluate(() => new Promise<boolean>((done) => {
+      indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+        const db = (target as IDBOpenDBRequest).result, range = IDBKeyRange.bound("chat:", "chat:\uffff");
+        const keys = db.transaction("kept").objectStore("kept").getAllKeys(range);
+        keys.onsuccess = () => { db.close(); done(keys.result.includes("chat:|export") && !keys.result.includes("chat:|old-0") && keys.result.length === 20); };
+      };
+    })));
+    equal(await page.evaluate(() => (window as unknown as { __chatScans: number }).__chatScans), 2);
+  } },
   "an agent starts with its first message, the model and the effort that somebody chose, and an old PC is not asked for them": { async walk({ page, pc, open }) {
     const [claude, ...others] = pc.agents, start = page.getByRole("button", { name: "Start", exact: true }), startOf = () => (pc.layouts.at(-1) as { start?: Start } | undefined)?.start;
     pc.agents = [{ ...claude!, efforts: ["low", "high", "max"], models: true, first: true }, ...others];

@@ -307,16 +307,23 @@ export class ChatReader {
 
   /** Nothing waits for it. While the store is late the next reading is early enough. */
   async #keep(): Promise<void> {
-    if (this.helper !== undefined || isLate()) return;
-    const at = this.#at, most = this.isLeft?.(this.#view!.conversation) ? KEPT_LEFT : KEPT_ENTRIES;
-    await keep(this.#key, { at, form: FORM, view: endOf(this.#view!, most) }, notNewer(at));
-    const all = await keptUnder<{ at: number }>("chat:").catch(() => []);
-    for (const [key] of [...all].sort(([, a], [, b]) => b.at - a.at).slice(KEPT_CHATS)) void keep(`chat:${key}`, undefined);
+    if (this.helper === undefined) await keepChat(this.#key, this.#view!, this.#at, this.isLeft?.(this.#view!.conversation) ? KEPT_LEFT : KEPT_ENTRIES);
   }
 }
 
-/** True when nothing newer than `at` stands in the store. */
-const notNewer = (at: number) => (now: unknown): boolean => ((now as { at?: number } | undefined)?.at ?? 0) <= at;
+/** Keeps the view at `at` when nothing newer stands there, and trims kept chats only when adding a new key. */
+async function keepChat(key: string, view: ChatView, at: number, most: number): Promise<void> {
+  if (isLate()) return;
+  let added = false;
+  const saved = await keep(key, { at, form: FORM, view: endOf(view, most) }, (now) => {
+    if (now !== undefined && ((now as { at?: number }).at ?? 0) > at) return false;
+    added = now === undefined;
+    return true;
+  });
+  if (!saved || !added) return;
+  const all = await keptUnder<{ at: number }>("chat:").catch(() => []);
+  for (const [one, { at: old }] of [...all].sort(([, a], [, b]) => b.at - a.at).slice(KEPT_CHATS)) void keep(`chat:${one}`, undefined, (now) => ((now as { at?: number } | undefined)?.at ?? 0) <= old);
+}
 
 /** The end of it, as the device keeps it. Cut short, it does not tell what came before: without `after` the next visit reads the newest page. */
 const endOf = (view: ChatView, most = KEPT_ENTRIES): ChatView =>
@@ -324,8 +331,7 @@ const endOf = (view: ChatView, most = KEPT_ENTRIES): ChatView =>
 
 /** Keeps up to `KEPT_LEFT` entries for every chat left further up when the page goes out of sight. */
 function keepLeft(): void {
-  if (isLate()) return;
-  for (const [key, { view, isLeft, at }] of lately) if (isLeft?.(view.conversation)) void keep(key, { at, form: FORM, view: endOf(view, KEPT_LEFT) }, notNewer(at));
+  for (const [key, { view, isLeft, at }] of lately) if (isLeft?.(view.conversation)) void keepChat(key, view, at, KEPT_LEFT);
 }
 if (typeof window !== "undefined" && typeof document !== "undefined") {
   window.addEventListener("pagehide", keepLeft);
