@@ -33,8 +33,8 @@ it("hands in one's own words as a note to the last answer, and no note somebody 
 
 it("goes back to a question, and takes another answer in the place of its note", () => {
   const second = recorded("ask-second"), first = recorded("ask-back"), over = "mongo, please";
-  expect(question(second)).toMatchObject({ about: "Question 2/2", back: "left" });
-  expect(question(first)).toMatchObject({ about: "Question 1/2", given: { options: [], text: over } });
+  expect(question(second)).toMatchObject({ place: "2/2", about: null, back: "left" });
+  expect(question(first)).toMatchObject({ place: "1/2", about: null, given: { options: [], text: over } });
   expect(question(first)).not.toHaveProperty("back");
   // the keys are on the answers there: the first one goes to the note, the next one takes that away
   expect(press(first, { ...option("1"), over: was(over) })).toMatchObject({ key: "tab" });

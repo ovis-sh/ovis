@@ -1,6 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { Pane, Question } from "../../protocol/v1.ts";
 import { isOpen, type Sent } from "../outbox.ts";
+import { wordsOf } from "../card.tsx";
 import { say } from "../spoken.tsx";
 import { t as card } from "../card-words.ts";
 import { plainly } from "./foot.tsx";
@@ -26,7 +27,7 @@ export function Aloud({ reader, address, pane, question, sent, here, live }: { r
   useEffect(() => {
     if (!hears || !question || asked.has(key!)) return;
     asked.add(key!);
-    say(`${card.question}: ${[question.text || card.unreadable, question.about].filter(Boolean).join(" ")}`);
+    say(`${[card.question, question.place].filter(Boolean).join(" ")}: ${[wordsOf(question) || card.unreadable, question.plan ? plainly(question.about!) : question.about].filter(Boolean).join(" ")}`);
   }, [hears, key]);
 
   // who sees the page sees no word of it

@@ -1,9 +1,10 @@
 {
  "question": {
   "text": "Submit these answers?",
-  "about": "Route: Local\nChecks: Lint",
+  "sends": true,
   "many": false,
   "write": false,
+  "about": "Route: Local\nChecks: Lint",
   "options": [
    {
     "id": "1",

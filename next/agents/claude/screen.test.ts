@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import type { Choice } from "../agent.ts";
-import { input, press, question, staysPut, suggestion } from "./screen.ts";
+import { input, press, question, readsNow, staysPut, suggestion } from "./screen.ts";
 
 const FOLDER = new URL("recordings/", import.meta.url);
 const recorded = (name: string): string => Bun.stripANSI(readFileSync(new URL(name, FOLDER), "utf8")).replaceAll("\r", "");
@@ -74,12 +74,15 @@ it("tells which of its words are the command, with every sign in it that looks l
   expect(question(recorded("2.1.357-approve-said-twice.ansi"))).toMatchObject({ command: "npm view left-pad", about: "Bash command\nTidy\n\nnpm view left-pad\n\nAuto mode checked this: it only lists files\n\nnpm view left-pad" });
 });
 
-it("offers no yes without the no that a pane of few rows leaves out", () => {
+it("offers no yes without the no, or the row for own words, that a pane of few rows leaves out", () => {
   expect(recorded("2.1.357-approve-few-rows.ansi")).toContain("❯ 2. Yes, and don’t ask again for: npm view *\n ↑ 7 more lines");
   expect(question(recorded("2.1.357-approve-few-rows.ansi"))).toBeNull();
+  const whole = recorded("2.1.356-plan-30.txt"), plan = whole.slice(whole.search(/^ +Would you/m)), low = plan.replace(/^ +3\. [^]*?feedback$/m, " ↑ 9 more lines");
+  expect(low).toMatch(/1\. Yes[^]*2\. Yes[^]*approve edits\n ↑ 9 more lines\n/);
+  expect(question(low)).toBeNull();
   // there the first line may be the agent's, and look like the title of another dialog
-  const low = recorded("2.1.357-approve-gaps.ansi").replace(/^[^]*(?=\n─{8,}\n Bash command)/, "\n ↑ 3 more lines").replace(/\n─{8,}(?=\n Bash)/, "");
-  for (const title of ["  Ask\n  Shall I list the files?", "   Ready to code?"]) expect(question(`${title}\n${low}`)).toMatchObject({ cut: true, write: false, options: [{ label: "Yes" }, { label: "No" }] });
+  const gaps = recorded("2.1.357-approve-gaps.ansi").replace(/^[^]*(?=\n─{8,}\n Bash command)/, "\n ↑ 3 more lines").replace(/\n─{8,}(?=\n Bash)/, "");
+  for (const title of ["  Ask\n  Shall I list the files?", "   Ready to code?"]) expect(question(`${title}\n${gaps}`)).toMatchObject({ cut: true, write: false, options: [{ label: "Yes" }, { label: "No" }] });
 });
 
 it("hands in one's own words, alone and beside ticks", () => {
@@ -101,7 +104,17 @@ it("offers what its keys do where the safety check of auto mode does not get thr
 });
 
 /** Which tab is the open one, only its colour tells. */
-const colored = (name: string): string => readFileSync(new URL(`2.1.357-ask-back-${name}.ansi`, FOLDER), "utf8");
+const inColor = (name: string): string => readFileSync(new URL(name, FOLDER), "utf8"), colored = (name: string): string => inColor(`2.1.357-ask-back-${name}.ansi`);
+
+it("says which one of several questions it is, also where their tabs take more than one row, and sends all answers with one", () => {
+  const names = ["2.1.340-ask-tabs-first-50.ansi", "2.1.357-ask-second-34.ansi", "2.1.357-ask-second-24.ansi", "2.1.340-ask-tabs-review-120.ansi", "2.1.340-ask-multi-120.ansi"];
+  expect(names.map((name) => { const { place, back, sends } = question(inColor(name))!; return [place, back, sends]; })).toEqual([["1/2", undefined, undefined], ["2/2", "left", undefined], ["2/2", "left", undefined], [undefined, "left", true], [undefined, undefined, undefined]]);
+  // what stands beside Claude has no part in it
+  const beside = inColor(names[1]!).split(/\r?\n/).map((line) => `${line}\x1b[0m${" ".repeat(Math.max(0, 36 - Bun.stringWidth(Bun.stripANSI(line))))}│  Files   \x1b[7m Notes \x1b[0m   Mail`).join("\n");
+  expect(question(beside)).toEqual(question(inColor(names[1]!)));
+  // Cancel stands under it, and would throw all of them away
+  expect(question(inColor(names[3]!))!.options).toEqual([{ id: "1", label: "Submit answers", detail: null }]);
+});
 
 it("goes back, says what a question was answered with, and takes another answer in its place", () => {
   const own = colored("own"), many = colored("many");
@@ -172,4 +185,9 @@ it("tells Claude's own words from typed ones by their colour and by the cursor",
 it("knows from under its box alone that Claude goes on by itself once a limit is over", () => {
   const plain = (name: string): string => recorded(`2.1.357-limit-${name}.ansi`), waits = plain("waits"), own = "Continuing automatically at 12am · esc to cancel";
   expect([waits, plain("waits-draft"), waits.replace(own, "Continuing shortly"), waits.replace(own, ""), waits.replace(own, "").replace("\n\n", `\n${own}\n`), own].map(staysPut)).toEqual(["esc", "esc", "esc", null, null, null]);
+});
+
+it("offers to read what waits only while nothing but commands runs, for as long as its record has them", () => {
+  const [runs, soon] = ["runs", "soon"].map((name) => recorded(`2.1.357-queued-${name}.ansi`)), keys = "ctrl+x ctrl+s";
+  for (const [screen, calls, reads] of [[runs, ["Bash"], keys], [runs, ["Bash", "Bash"], keys], [runs, [], null], [runs, ["Bash", "Agent"], null], [soon, ["Bash"], null], [runs!.replace("Queued · ", ""), ["Bash"], null]] as const) expect([calls, readsNow(screen!, calls)]).toEqual([calls, reads]);
 });

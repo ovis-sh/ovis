@@ -1,7 +1,8 @@
 {
  "question": {
   "text": "Would you like to proceed?",
-  "about": "Ready to code?\nHere is Claude's plan:\n\nDiscounts\n\n1. Add src/discount.ts\n2. Call it from total()\n3. Test both",
+  "about": "Discounts\n\n1. Add src/discount.ts\n2. Call it from total()\n3. Test both",
+  "plan": true,
   "many": false,
   "write": true,
   "options": [

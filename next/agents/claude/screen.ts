@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { asProse, beginsText, type Cell, cells, colorsUnder, dedented, joined, linesOf, numbered, paragraphs, type Row as Numbered, showsText, tabsBefore, unsaidUnder, upTo } from "../screen.ts";
+import { asProse, beginsText, type Cell, cells, colorsUnder, dedented, joined, linesOf, numbered, paragraphs, placed, type Row as Numbered, SENDS, showsText, tabsIn, unsaidUnder, upTo } from "../screen.ts";
 
 /**
  * Claude Code draws all its dialogs alike since 2.1.340, and this reads that one form: a rule across the pane, what it is
@@ -36,8 +36,8 @@ function openingRule(line: string): number | null {
 
 /** What may stand under an open dialog: a named session's rule, and the list of tasks. */
 const UNDER = /^(?:─{2,} .*─|\s*(?:\d+ tasks? \(.*|[◻◼✔] .*|… \+.*|.*…))?$/;
-/** `tab to amend`, `s to use this session only`; or a plan's file, which its keys stand around. */
-const KEY_HINT = /^\S+(?: \S+)? (?:to|for) \S|\.md$/;
+/** `tab to amend`, `s to use this session only`; or a plan's file, which its keys stand around, and for a moment that it is saved. */
+const KEY_HINT = /^\S+(?: \S+)? (?:to|for) \S|\.md$|^✔ plan saved$/;
 /** Dashes stand over and under a command, a change or a plan. */
 const DASHES = /^\s*╌{8,}$/;
 /** An answer; `❯` is a space by then. */
@@ -77,9 +77,9 @@ function dialogOn(screen: Screen): Dialog | null {
   const list = one >= 0 ? numbered(block) : null, indent = list?.[0]?.indent ?? 0;
   const rows = one >= 0 ? list?.map(ticked) ?? null : bare(block, width, keys);
   const under = body.slice(start + block.length).some(Boolean);
-  // a bar stands before what it quotes, of which nothing is its own sign, but in a plan, which its keys name the file of, before a row of a table
-  const isPlan = keys.some((key) => key.endsWith(".md")), above = plain.slice(0, start);
-  const said = above.map((line) => !isPlan && /^\s*│/.test(line) ? line.replace(/│ ?/, "") : /^\s*[╌─]{8,}$/.test(line) ? "" : line.replace(/ {2,}[↑↓]$/, "")), head = paragraphs(said);
+  // its keys name the file of a plan only where there is an editor. A bar stands before what it quotes, of which nothing is its own sign, but in a plan before a row of a table
+  const plan = !low && /^\s*Ready to code\?/.test(body.find(Boolean) ?? "") || keys.some((key) => key.endsWith(".md")), above = plain.slice(0, start);
+  const said = above.map((line) => !plan && /^\s*│/.test(line) ? line.replace(/│ ?/, "") : /^\s*[╌─]{8,}$/.test(line) ? "" : line.replace(/ {2,}[↑↓]$/, "")), head = paragraphs(said);
   if (!rows || marked.length !== 1 || marked[0]! < start || head.length === 0) return null;
 
   const row = (at: number) => body.slice(start, at + 1).filter((line) => NUMBERED.test(line.replace("❯", " ")) || one < 0).length - 1;
@@ -88,10 +88,11 @@ function dialogOn(screen: Screen): Dialog | null {
   const title = joined(head[0]!);
 
   if (asks) {
-    // one tab for each question; on the row for own words the key moves in those
-    const tabs = tabsBefore(cells(screen.split(/\r?\n/)[top + 1 + body.findIndex(Boolean)]!));
-    const dialog = asked(on, head.slice(1), width - 6, /^\s*❯ +(?:Submit|Next)$/.test(body[cursorAt]!), Boolean(tabs));
-    return dialog && tabs && tabs !== "Ask" && dialog.cursor !== dialog.write ? { ...dialog, asked: { ...dialog.asked, back: "left" } } : dialog;
+    // behind "Ask", one tab for each question and one to hand them in, in as many rows as they need
+    const from = top + 1 + body.findIndex(Boolean), tabs = /\bSubmit$/.test(title) ? tabsIn(screen.split(/\r?\n/).slice(from, from + head[0]!.length).flatMap((line) => within(line, width))) : null;
+    const dialog = asked(on, head.slice(1), width - 6, /^\s*❯ +(?:Submit|Next)$/.test(body[cursorAt]!), tabs !== null);
+    // on the row for own words the key moves in those
+    return dialog && tabs ? { ...dialog, asked: { ...dialog.asked, ...placed(tabs.before, tabs.all - 2), ...tabs.before > 1 && dialog.cursor !== dialog.write ? { back: "left" } : {} } } : dialog;
   }
   if (keys.some((key) => /^s (?:to use|for) this session/.test(key))) return columns(on, title);
   if (under || rows.some(({ ticked }) => ticked !== null)) return null;
@@ -101,14 +102,15 @@ function dialogOn(screen: Screen): Dialog | null {
   const about = [...head];
   const question = joined(about.at(-1)!).endsWith("?") ? about.pop()! : about.shift()!;
   const command = !cut && dashes.length === 2 && about[0]?.[0]?.trim() === "Bash command" ? inWhole(paragraphs(said.slice(dashes[0]! + 1, dashes[1]))) : null;
-  const plan = !low && /^Ready to code\?/.test(title);
+  // that is no word of the plan
+  if (plan && /^Ready to code\?/.test(title)) about.shift();
   // where a dialog is higher than the pane, "↑ 4 more lines" may stand in the place of the last answer
-  if (plan ? !rows.at(-1)!.more.length : /^Yes\b/.test(rows[0]!.label) && !/^No\b/.test(rows.at(-1)!.label)) return null;
+  if (plan ? !joined(rows.at(-1)!.more).endsWith(PLAN_HINT) : /^Yes\b/.test(rows[0]!.label) && !/^No\b/.test(rows.at(-1)!.label)) return null;
   const options = plan ? rows.slice(0, -1) : rows;
   return {
     ...on, write: plan ? rows.length - 1 : null,
     asked: {
-      text: joined(question), about: inWhole(about) || null, ...command ? { command } : {}, ...cut ? { cut } : {}, many: false, write: plan,
+      text: joined(question), about: inWhole(about) || null, ...command ? { command } : {}, ...plan ? { plan } : {}, ...cut ? { cut } : {}, many: false, write: plan,
       options: options.map(({ label, more }, at) => ({ id: String(at + 1), label: joined([label, ...more], width - 1 - indent), detail: null })),
     },
   };
@@ -137,7 +139,7 @@ function bare(block: readonly string[], width: number, keys: readonly string[]):
 function asked(on: Omit<Dialog, "asked">, head: readonly string[][], columns: number, onSubmit: boolean, several: boolean): Dialog | null {
   const { rows } = on;
   if (rows.map(({ label }) => label).join() === "Submit answers,Cancel") {
-    return { ...on, asked: { text: "Submit these answers?", about: head.map(dedented).join("\n\n"), many: false, write: false, options: rows.map(({ label }, at) => ({ id: String(at + 1), label, detail: null })) } };
+    return { ...on, asked: { ...SENDS, about: head.map(dedented).join("\n\n"), options: [{ id: "1", label: "Submit answers", detail: null }] } };
   }
   const many = rows.every(({ ticked }) => ticked !== null);
   const last = rows.at(-1)!;
@@ -206,10 +208,13 @@ function box(screen: Screen): Cell[][] | null {
   const top = plain.findLastIndex((line, at) => at < end && isRule(line));
   if (top < 0 || !/^[❯!]/.test(plain[top + 1]!)) return null;
   const width = openingRule(plain[end]!) ?? Infinity;
-  return raw.slice(top + 1, end).map((line) => {
-    let column = 0;
-    return cells(line).filter(({ char }) => (column += Bun.stringWidth(char)) <= width);
-  });
+  return raw.slice(top + 1, end).map((line) => within(line, width));
+}
+
+/** Beside it may stand a panel. */
+function within(line: string, width: number): Cell[] {
+  let column = 0;
+  return cells(line).filter(({ char }) => (column += Bun.stringWidth(char)) <= width);
 }
 
 /** What an editor beside Claude has selected is told in the box, and is nothing typed. */
@@ -264,6 +269,15 @@ export const background = {
 
 /** "Continuing automatically at 12am · esc to cancel" or "Continuing shortly" under its box: Esc takes that back, but only while nothing is typed there. */
 export const staysPut = (screen: Screen): string | null => box(screen) && underBox(screen).some((line) => /^\s*Continuing (?:automatically|shortly)\b/.test(line)) ? "esc" : null;
+
+/** "(ctrl+b to run in background)" it says of a command after two seconds, and "Queued · ctrl+enter to send now" under what waits. Those keys no terminal had before kitty's; the older ones for the same are these. */
+const NOW = [/^\s*\(ctrl\+b to run in background\)$/, /^\s*⎿\s+Queued · .+ to send now$/];
+/**
+ * A command may run while the answer that called it is still being written, and nothing on the screen tells: its record has
+ * the calls of an answer only once that is whole. Only commands: what else it does then nobody has tried.
+ */
+export const readsNow = (screen: Screen, calls: readonly string[]): string | null =>
+  calls.length > 0 && calls.every((name) => name === "Bash") && NOW.every((hint) => linesOf(screen).some((line) => hint.test(line))) ? "ctrl+x ctrl+s" : null;
 
 export function suggestion(screen: Screen): string | null {
   const grey = greyIn(screen);

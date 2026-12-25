@@ -77,8 +77,8 @@ const useFoot = later(() => import("./foot.tsx")), useShots = later(() => import
 const SHOTS = "mb-2 flex min-h-36 flex-wrap gap-2", NO_FILES: readonly Attached[] = [];
 /** The pictures in what somebody said or a tool answered, and those that the agent drew. Their room is there before them. */
 function Pictures({ of: { id, pictures = 0 }, reader, look = "" }: { of: Tool | Extract<Entry, { type: "user" | "text" }>; reader: Reader; look?: string }) {
-  const part = useShots(pictures > 0);
-  return pictures > 0 && <div className={`${SHOTS} ${look}`}>{part && <part.Shots urls={Array.from({ length: pictures }, (_, n) => reader.picture(id, n))} />}</div>;
+  const part = useShots(pictures > 0), late = useShots.useFailed();
+  return pictures > 0 && <div className={`${SHOTS} ${look}`} aria-busy={!part && !late}>{part && <part.Shots urls={Array.from({ length: pictures }, (_, n) => reader.picture(id, n))} />}</div>;
 }
 /** When it was said, and copies of it. With a mouse its room is there before it. */
 function Foot(what: { text: string; at: number | null; own?: boolean }) {
@@ -216,22 +216,25 @@ const Thought = ({ text }: { text: string }) => <Folded look="" words={text} ope
 </Folded>;
 
 function ToolRow({ tool, shared, working, reader }: { tool: Tool; shared: string; working: boolean; reader: Reader }) {
-  const [more, setMore] = useState<Detail | string | null>(null), part = useStep(more !== null && typeof more !== "string");
-  const [open, setOpen] = useState(false);
+  const [more, setMore] = useState<Detail | string | null>(null), part = useStep(more !== null && typeof more !== "string"), late = useStep.useFailed();
+  /** `asked`: since it was opened its answer has not come. What it had before is shown until then. */
+  const [open, setOpen] = useState(false), [asked, setAsked] = useState(false);
   // a call that goes on has more to tell once it has ended
   useEffect(() => {
     if (!open) return;
     let over = false;
-    const show = (more: Detail | string): void => { if (!over) setMore(more); };
+    const show = (more: Detail | string): void => { if (!over) { setMore(more); setAsked(false); } };
     reader.detail(tool.id).then((all) => show(all.answer?.trim() || Object.keys(all.given).length > 0 ? all : t.nothingMore), () => show(t.chatFailed));
     return () => { over = true; };
   }, [open, reader, tool.id, tool.summary, tool.ok]);
   const { icon: Icon, tint, words } = told(tool, working);
   const line = <>{working && tool.ok === null ? <Turning /> : <Icon size={13} className={`flex-none ${tint}`} />}<Given words={words} tool={tool} shared={shared} />{tool.ok === false && <b className="flex-none text-xs font-medium text-blocked">{t.failedTool}</b>}{tool.pictures && <Images size={13} className="flex-none" />}</>;
   return tool.detail
-    ? <><button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => setOpen(!open)}>{line}<ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} /></button>
-      {open && (part && more !== null && typeof more !== "string" ? <part.Step detail={more} ok={tool.ok} summary={tool.summary} command={kindOf(tool.name) === "command"} /> : <p className="px-3 pb-2 text-xs text-dim">{typeof more === "string" ? more : "…"}</p>)}
-      {open && <Pictures of={tool} reader={reader} />}</>
+    ? <><button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => { setOpen(!open); setAsked(!open); }}>{line}<ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} /></button>
+      {open && <div aria-busy={asked || (typeof more !== "string" && !part && !late)}>
+        {part && more !== null && typeof more !== "string" ? <part.Step detail={more} ok={tool.ok} summary={tool.summary} command={kindOf(tool.name) === "command"} /> : <p className="px-3 pb-2 text-xs text-dim">{typeof more === "string" ? more : "…"}</p>}
+        <Pictures of={tool} reader={reader} />
+      </div>}</>
     : <div className={LINE}>{line}</div>;
 }
 
@@ -242,12 +245,14 @@ export interface Acts { forget(sent: Sent): void; /** The record has it as this 
 /** Where it was only asked whether it may, or whether to go on, the last that was said about it tells more. */
 function AnswerRow({ sent, act }: { sent: Sent; act: Acts }) {
   if (sent.what.kind !== "answer") return null;
-  const { about, command, text, prose, screen } = sent.what.question;
+  const { about, command, plan, sends, text, prose, screen } = sent.what.question;
+  // the last line of what is to be written into a file says nothing: its name stands before that, or in the question
+  const said = about?.trim().split("\n") ?? [], tells = /^(?:[~/]|[A-Z]:\\)/.test(said[0] ?? "") ? said[0] : said.some((line) => /^ *\d+ /.test(line)) ? null : said.at(-1);
   // a yes to something that is over allows nothing any more, and must not be taken for one to something else
-  const bad = isTrouble(sent), Sign = bad ? X : Check, answer = answerOf(sent.what), late = bad && !screen && (prose || sent.what.text), asks = prose ? text.split("\n")[0]! : command ?? ((text.includes("?") || asksToAllow(sent.what.question)) && about?.trim().split("\n").at(-1) || text);
+  const bad = isTrouble(sent), Sign = bad ? X : Check, answer = answerOf(sent.what), late = bad && !screen && (prose || sent.what.text), asks = sends ? "" : prose ? text.split("\n")[0]! : plan ? about!.trim().split("\n")[0]!.replace(/^#+ /, "") : command ?? (tells && (text.includes("?") || asksToAllow(sent.what.question)) ? tells : text);
   return (
     <div className="answered px-1 text-sm text-dim">
-      <p className="flex min-h-8.5 items-center gap-2"><Sign size={13} className={`flex-none ${bad ? "text-blocked" : "text-done"}`} /><span className="line-clamp-2">{answer}{answer && asks && " · "}{prose ? <Words text={asks} /> : asks}</span></p>
+      <p className="flex min-h-8.5 items-center gap-2"><Sign size={13} className={`flex-none ${bad ? "text-blocked" : "text-done"}`} /><span className="line-clamp-2">{answer}{answer && asks && " · "}{prose || plan ? <Words text={asks} /> : asks}</span></p>
       {sent.state !== "delivered" && <p className={bad ? "text-blocked" : ""} role="status">{saidOf(sent)}{late && act.again && sent.state !== "unclear" && !(sent.state === "expired" && sent.unsure) && <button type="button" className={DO} onClick={() => act.again!(sent)}>{t.asMessage}</button>}{late && <button type="button" className={DO} onClick={() => void copyTold(answer, "text")}>{t.copy}</button>}{bad && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}</p>}
     </div>
   );

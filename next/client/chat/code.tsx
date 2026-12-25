@@ -44,8 +44,8 @@ export function CopyButton({ text, look = "" }: { text: string; look?: string })
 const usePicture = later(() => import("./picture.tsx"));
 const isPicture = (code: string, language: string): boolean => code.length <= MOST && /^(?:svg|xml|html)?$/.test(language) && /^\s*(?:<\?xml\s[^?]*\?>\s*)?<svg[\s>][^]*<\/svg>\s*$/.test(code);
 
-/** What stands here is still being written. */
-export const Unfinished = createContext(false);
+/** What stands here is still being written, or is to be read to its end: long code is not folded. */
+export const Unfolded = createContext(false);
 
 /** `title`: the file it is of, where the agent says so. */
 interface Written { code: string; language: string; title?: string | undefined }
@@ -61,7 +61,7 @@ export const Code = memo(function Code(written: Written) {
 function Listing({ code: whole, language, title }: Written) {
   const lines = whole.replace(/\n$/, "").split("\n"), long = lines.length > (/[┌╭╔][─━═]/.test(whole) ? WHOLE : LONG);
   // what somebody sees being written is not folded under their eyes
-  const [open, setOpen] = useState(useContext(Unfinished)), code = long && !open ? lines.slice(0, HEAD).join("\n") : whole, box = useRef<HTMLElement>(null);
+  const [open, setOpen] = useState(useContext(Unfolded)), code = long && !open ? lines.slice(0, HEAD).join("\n") : whole, box = useRef<HTMLElement>(null);
   const fold = (): void => { setOpen(!open); if (open) upTo(box.current!); };
   const [done, setDone] = useState<{ code: string; tokens: Token[] } | null>(null);
   const drawn = isDrawing(code);
