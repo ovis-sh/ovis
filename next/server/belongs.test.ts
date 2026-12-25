@@ -128,7 +128,7 @@ it("takes the known one where it is named too and another agrees alike, and none
   expect(of(drawn, [before], -1, true)).toBe(-1);
 });
 
-it("knows a first answer whose links are drawn as nothing but their words, where that conversation is named or known", () => {
+it("knows a first answer whose links are drawn as nothing but their words, where herdr names that conversation", () => {
   // as Codex 0.179 draws them
   const all = [
     ["I changed [src/app.ts](/home/me/shop/src/app.ts:2) as you asked, and nothing else.", "I changed src/app.ts as you asked, and nothing else."],
@@ -137,30 +137,28 @@ it("knows a first answer whose links are drawn as nothing but their words, where
     ["**Done**: see [`src/app.ts`](src/app.ts), [app.ts:2](/home/me/shop/src/app.ts:2).", "Done: see src/app.ts, app.ts:2."],
   ] as const;
   for (const [says, draws] of all) {
-    const terminal = shown("› Fix it", `• ${draws}`, "  Worked for <1s • 2:38 PM", "› Ask Codex to do anything"), at = (known: number, named: boolean): number => belongs(terminal, [["Fix it", says], login], known, false, "", named).at;
-    expect([draws, at(-1, true), at(0, false)]).toEqual([draws, 0, 0]);
-    // another may have been told the same but for where the link goes
-    expect(at(-1, false)).toBe(-1);
-    // a fork has that answer too, and what was said since
-    for (const [known, named, just] of [[0, true, true], [0, true, false], [0, false, false], [-1, true, false]] as const) for (const since of [["Do the same for shipping"], ["Do the same for shipping", "I changed [src/shipping.ts](/home/me/shop/src/shipping.ts:7) the same way."]])
-      expect(belongs(shown("› Fix it", `• ${draws}`, "› Do the same for shipping", ...since.length > 1 ? ["• I changed src/shipping.ts the same way."] : []), [["Fix it", says], ["Fix it", says, ...since]], known, just, "", named).at).not.toBe(0);
+    const terminal = shown("› Fix it", `• ${draws}`, "  Worked for <1s • 2:38 PM", "› Ask Codex to do anything"), own = ["Fix it", says];
+    const at = (known: number, named: boolean, ...others: string[][]): number => belongs(terminal, [own, login, ...others], known, false, "", named).at;
+    expect([draws, at(-1, true), at(0, true), at(-1, true, own)]).toEqual([draws, 0, 0, 0]);
+    // another may have been told the same but for where the link goes, and so has a fork
+    expect([at(-1, false), at(1, true), at(-1, true, [...own, "Do the same for shipping"])]).toEqual([-1, -1, -1]);
+    const since = ["Do the same for shipping", "I changed [src/shipping.ts](/home/me/shop/src/shipping.ts:7) the same way."], on = shown("› Fix it", `• ${draws}`, "› Do the same for shipping");
+    for (const known of [-1, 0]) for (const [screen, fork] of [[on, since.slice(0, 1)], [`${on}\n• I changed src/shipping.ts the same way.`, since]] as const)
+      expect(belongs(screen, [own, [...own, ...fork]], known, false, "", true).at).not.toBe(0);
   }
-  // nor is a file's name anywhere on the screen the long last line of a known one
-  const file = "[src/cart.ts](/home/me/workspace/shop/packages/src/cart.ts:12)";
-  expect(belongs(shown("• Ran git show --stat --name-only", "  └ src/cart.ts", "    src/bill.ts", "• Both are fine"), [login, [...invoice, "Go on", "Which file?", "The first", file]], 1, false, "", true).at).toBe(-1);
+  // nor is a file's name anywhere on the screen a line that is nothing but a link to it
+  const files = ["Which files?", "- [src/cart.ts](/home/me/workspace/shop/packages/src/cart.ts:12)", "- [src/bill.ts](/home/me/workspace/shop/packages/src/bill.ts:3)"];
+  expect(belongs(shown("• Ran git show --stat --name-only", "  └ src/cart.ts", "    src/bill.ts", "• Both are fine"), [files, login], 0, false, "", true).at).toBe(-1);
 });
 
 it("stays in the conversation that is named where a low terminal has room for nothing but its short last answer", () => {
   const before = Array.from({ length: 6 }, (_, at) => [`Look at part ${at}`, `Part ${at} is fine.`]).flat(), own = [...before, "And the door", "The door is shut."];
-  const low = shown("• The door is shut.", "  Worked for <1s • 2:38 PM", "› Ask Codex to do anything", "  gpt-5 medium · ~/shop · Look at part 0", "  ← for agents · ? for shortcuts");
-  const at = (terminal: string, known: number, named: boolean): number => belongs(terminal, [own, login], known, false, "", named).at;
-  expect([at(low, 0, true), at(low, 0, false), at(low, -1, true)]).toEqual([0, -1, -1]);
-  // but not once its last answer is another
-  expect(at(low.replace("The door is shut", "The window is shut"), 0, true)).toBe(-1);
-  // nor where it stands within another's words, where another ends so too, or where more is there that is not its own
-  expect(at(low.replace("The door is shut.", "I looked again. The door is shut."), 0, true)).toBe(-1);
-  expect(belongs(low, [own, [...login, "The door is shut."]], 0, false, "", true).at).toBe(-1);
-  expect(at(shown(low, "a", "b", "c", "d"), 0, true)).toBe(-1);
+  const low = shown("• The door", "  is shut.", "  Worked for <1s • 2:38 PM", "› Ask Codex to do anything", "  gpt-5 medium · ~/shop · Look at part 0", "  ← for agents · ? for shortcuts");
+  const at = (terminal: string, known: number, named: boolean, other = login): number => belongs(terminal, [own, other], known, false, "", named).at;
+  expect([at(low, 0, true), at(shown("› And the door", low), 0, true), at(low, 0, false), at(low, -1, true)]).toEqual([0, 0, -1, -1]);
+  // but not once its last answer is another, stands within or below another's words, or is another's too, nor where there is room for more
+  for (const other of [low.replace("is shut", "is open"), low.replace("The door", "I looked. The door"), shown("• The window is fixed.", low), shown(low, "a", "b", "c")]) expect(at(other, 0, true)).toBe(-1);
+  expect(at(low, 0, true, [...own, "And the window"])).toBe(-1);
 });
 
 it("knows the call that a dialog shows a part of", () => {
