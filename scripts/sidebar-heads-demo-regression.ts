@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Page } from "playwright-core";
 import { appContext } from "./app-context.ts";
+import { gotoFirstLoad } from "./browser-page.ts";
 import { withDemoBrowser } from "./demo-browser.ts";
 import { drawsNoDroplet } from "./draws-no-droplet.ts";
 import { chromePath } from "./chrome-path.ts";
@@ -176,8 +177,10 @@ await withDemoBrowser({ tempPrefix: "ovis-sidebar-heads-", prefix: "/", afterTra
         page.setDefaultTimeout(10_000);
         const errors: string[] = [];
         page.on("pageerror", (error) => errors.push(error.message));
-        await page.goto(`${baseUrl}`);
-        await page.locator(".agents-sidebar .agent-item").first().waitFor({ state: "attached" });
+        await gotoFirstLoad(page, `${baseUrl}`, {
+          waitFor: page.locator(".agents-sidebar .agent-item").first(),
+          state: "attached",
+        });
         if (phone) {
           await page.getByRole("button", { name: "Open workspace list", exact: true }).click();
           // CDP touch dispatch has no actionability wait: wait for the drawer's slide to reach the screen

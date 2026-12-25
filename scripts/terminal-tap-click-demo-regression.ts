@@ -5,6 +5,7 @@
  */
 import assert from "node:assert/strict";
 import panes from "../apps/web/site/demo/fixtures/panes.json";
+import { gotoFirstLoad } from "./browser-page.ts";
 import { withDemoBrowser } from "./demo-browser.ts";
 
 interface Frame { type: string; pane_id?: string; text?: string }
@@ -56,8 +57,9 @@ await withDemoBrowser({ tempPrefix: "terminal-tap-click-demo-", afterTransport: 
       });
       const page = await context.newPage();
       page.setDefaultTimeout(10000);
-      await page.goto(`${baseUrl}?pane=${encodeURIComponent(panes.shell)}&view=terminal&modes=${encodeURIComponent(modes)}`);
-      await page.locator(".pane-frame.is-current .xterm.enable-mouse-events").waitFor();
+      await gotoFirstLoad(page, `${baseUrl}?pane=${encodeURIComponent(panes.shell)}&view=terminal&modes=${encodeURIComponent(modes)}`, {
+        waitFor: ".pane-frame.is-current .xterm.enable-mouse-events",
+      });
       const target = page.locator(".pane-frame.is-current .ghostty-row", { hasText: "TAP-ROW-5" }).first();
       await target.waitFor();
       const screen = await page.locator(".pane-frame.is-current .xterm-screen").boundingBox();
