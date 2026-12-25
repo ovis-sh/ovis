@@ -5839,13 +5839,13 @@ export const WAYS: Ways = {
 
   "a line that stood low on the screen is there again once there is room above it, but not under a finger or who marks words, nor long after; and who finds it gone has seen what stands at the end": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     const tab = (pane: string): Locator => page.locator(`.pane nav a[href$="/pane/${pane}"]`), log = page.getByRole("log"), line = page.getByText("Line 110."), fetch = pc.fetch.bind(pc);
-    let older = Promise.withResolvers<void>();
+    let older = Promise.withResolvers<void>(), isAway = false;
     pc.gone("question:q1");
     pc.chats.set("pay", talk(...Array.from({ length: 160 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(60)}` }))));
     pc.chats.set("export", talk({ type: "text", text: "All of export." }));
     // the first of those that come at once: there is nothing above it until the PC has told what was before
     await page.addInitScript(() => { sessionStorage.setItem("ovis:next-places", '[["|pay|c0",{"row":"e110","below":380}]]'); });
-    pc.fetch = async (request, path, query, behind) => { if (query.has("before")) await older.promise; return fetch(request, path, query, behind); };
+    pc.fetch = async (request, path, query, behind) => { if (path.endsWith("/chat") && (isAway || query.has("before"))) await older.promise; return fetch(request, path, query, behind); };
     const below = async (): Promise<number> => await rest(line) - (await log.boundingBox())!.y;
     await open();
     await see(line);
@@ -5855,6 +5855,7 @@ export const WAYS: Ways = {
 
     for (const does of ["touches", "marks", "waits"] as const) {
       older = Promise.withResolvers();
+      isAway = does === "waits";
       await page.reload();
       await see(line);
       const at = await rest(line), { x, y } = (await line.boundingBox())!;
