@@ -1,17 +1,18 @@
 const view = window.visualViewport;
 /** So far a finger goes down before it reads back, and so much of the window a keyboard takes at least. */
 const PULL = 32, LEAST_PX = 120;
+const field = (): HTMLElement | null => { const { activeElement: at } = document; return at instanceof HTMLElement && at.matches("input, textarea, [contenteditable]") ? at : null; };
 /** How tall the window is without a keyboard, by its width. */
 const whole = new Map<number, number>();
-const see = (): void => { if (view && view.scale <= 1.01) whole.set(innerWidth, Math.max(whole.get(innerWidth) ?? 0, view.height)); };
+const see = (): void => {
+  // of one that was turned with the keyboard up nobody knows it yet
+  if (view && view.scale <= 1.01 && (whole.has(innerWidth) || !field())) whole.set(innerWidth, Math.max(whole.get(innerWidth) ?? 0, view.height));
+};
 view?.addEventListener("resize", see);
 see();
 
 /** The field a phone's keyboard is up for. One that is written in with a keyboard of its own keeps the focus. */
-const typed = (): HTMLElement | null => {
-  const { activeElement: at } = document;
-  return at instanceof HTMLElement && at.matches("input, textarea, [contenteditable]") && view && (whole.get(innerWidth) ?? 0) - view.height > LEAST_PX ? at : null;
-};
+const typed = (): HTMLElement | null => { see(); return view && (whole.get(innerWidth) ?? Infinity) - view.height > LEAST_PX ? field() : null; };
 const marks = (): boolean => getSelection()?.isCollapsed === false;
 
 /** A finger that reads back in `chat`, or taps on its words, puts the phone's keyboard away, as an iPhone's has no key for that. What was written stays. */
