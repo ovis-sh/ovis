@@ -14,8 +14,7 @@ function editor(useTerminal = false) {
   const { host, term, sent } = e;
   const textarea = useTerminal ? term.textarea : host.screen.ownerDocument.createElement("textarea");
   const view = host.screen.ownerDocument.createElement("div");
-  const echo = host.screen.ownerDocument.createElement("div");
-  const helper = new CompositionHelper(textarea, view, echo, host, e.platform, (text) => sent.push(text), () => false);
+  const helper = new CompositionHelper(textarea, view, host, e.platform, (text) => sent.push(text), () => false);
   if (!useTerminal) {
     textarea.addEventListener("compositionstart", () => helper.compositionstart());
     textarea.addEventListener("compositionupdate", (ev) => helper.compositionupdate(ev));
@@ -682,7 +681,7 @@ it("clears the pending mark once the queue is empty, though the send throws, def
   const doc = e.host.screen.ownerDocument;
   const textarea = doc.createElement("textarea");
   const view = doc.createElement("div");
-  const helper = new CompositionHelper(textarea, view, doc.createElement("div"), e.host, e.platform, () => { throw new Error("subscriber failed"); }, () => false);
+  const helper = new CompositionHelper(textarea, view, e.host, e.platform, () => { throw new Error("subscriber failed"); }, () => false);
   const commit = (text: string) => {
     helper.compositionstart();
     textarea.value += text;
@@ -1293,6 +1292,34 @@ describe("a commit waiting for its echo", () => {
     expect([held(), column()]).toEqual(["\u3134", 6]);
   });
 
+  it("lets go at once of what the program has put into another row, as one does that breaks its line before the word", () => {
+    const { e, compose, commit, frame, held, patch } = korean();
+    commit("\uc548");
+    // the cursor went there first, the row comes with the next frame
+    e.host.cursor = () => ({ x: 4, y: 3 });
+    frame();
+    expect(held()).toBe("\uc548");
+    e.host.cellText = (x, y) => x === 2 && y === 3 ? "\uc548" : "";
+    frame();
+    expect(patch().rows.size).toBe(0);
+    compose("\ub155");
+    expect([...patch().rows]).toEqual([[3, [{ x: 4, text: "\ub155", wide: true, held: true }]]]);
+  });
+
+  it("lets go at once also where the lines above went up for the new one, so that the word is in the same row again", () => {
+    const { e, compose, commit, frame, held, patch } = korean();
+    commit("\uc548");
+    e.host.cellText = (x, y) => x === 0 && y === 2 ? "\uc548" : "";
+    // the same syllable further left is not what was typed as long as the cursor stands where it stood
+    frame();
+    expect(held()).toBe("\uc548");
+    e.host.cursor = () => ({ x: 2, y: 2 });
+    frame();
+    expect(patch().rows.size).toBe(0);
+    compose("\ub155");
+    expect([...patch().rows]).toEqual([[2, [{ x: 2, text: "\ub155", wide: true, held: true }]]]);
+  });
+
   it("draws the preedit in the rows, where its commit will be drawn, and leaves it to the view where the rows cannot", () => {
     const { e, compose, parsed, scrollBack, patch, held, column } = korean();
     const drawn = () => e.view.hasAttribute("data-drawn");
@@ -1302,15 +1329,21 @@ describe("a commit waiting for its echo", () => {
     compose("\ud55c");
     expect([asked.length > 0, asked.some(Boolean)]).toEqual([true, false]);
     expect([held(), column(), patch().cursor, drawn()]).toEqual(["\ud55c", 4, { x: 6, y: 2 }, true]);
-    // rows folded to the view's width, a masked prompt, no room left in the row, a view scrolled back
-    e.host.rowsShown = () => false;
-    expect([held(), drawn()]).toEqual(["", false]);
-    e.host.rowsShown = () => true;
+    // a masked prompt
     e.host.secretUp = () => true;
     expect([held(), drawn()]).toEqual(["", false]);
     e.host.secretUp = () => false;
+    // no room left in the row: it stands in the next one, as the terminal breaks it, and in the view where there is none
     parsed(79);
-    expect([held(), drawn()]).toEqual(["", false]);
+    expect([held(), patch().rows.get(3)?.map(({ x, text }) => [x, text]), patch().cursor, drawn()]).toEqual(["", [[0, "\ud55c"]], { x: 2, y: 3 }, true]);
+    e.host.rows = () => 3;
+    expect([patch().rows.size, drawn()]).toEqual([0, false]);
+    e.host.rows = () => 24;
+    // nor may that row lie under a keyboard, or its beginning beside the part of the grid that shows. Folded rows show all of theirs
+    const whole = { left: 0, top: 0, right: 800, bottom: 336 };
+    const shows = (bounds: Partial<typeof whole>, folded = false): boolean => { e.term.setTextAreaViewportBounds({ ...whole, ...bounds }); e.host.folded = () => folded; patch(); return drawn(); };
+    expect([shows({}), shows({ bottom: 42 }), shows({ left: 400 }), shows({ left: 400 }, true), shows({ left: 400, bottom: 42 }, true), shows({})]).toEqual([true, false, false, true, false, true]);
+    // room for it, and a view scrolled back
     parsed(78);
     expect([held(), column(), drawn()]).toEqual(["\ud55c", 78, true]);
     scrollBack();
