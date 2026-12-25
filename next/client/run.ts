@@ -7,7 +7,7 @@ import { oldName, recall } from "./remember.ts";
  * something only for the run it was kept in, and the old client writes down of which run all of that is
  * (apps/web/src/lib/paneLifetime.ts). Both clients go by it, for what one of them keeps the other shows.
  */
-export const RUN = "ovis:pane-lifetime:";
+export const RUN = "ovis:pane-lifetime:", RUNTIME = "ovis:next-runtime:";
 export const runOf = ({ entities }: PcView): string | undefined => (entities.get("pc") as Pc | undefined)?.run;
 /** The one that what is kept of the panes at `address` is of. */
 export const keptRun = (address: string): string | undefined => recall(RUN + oldName(address)) ?? undefined;

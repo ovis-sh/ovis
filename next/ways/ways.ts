@@ -8576,6 +8576,29 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.put({ ...pc.entities.get("pc") as Pc, run: "fourth" });
     await until(async () => (await kept() as { text: string }[]).some(({ text }) => text === "a long paste"));
     await gone(page.getByText("pasted-text.txt"));
+    // switching from herdr to herdr-core and back to the same running herdr clears retired runs so words written in between leave their panes
+    pc.put({ ...pc.entities.get("pc") as Pc, runtime: "herdr-core", run: "core-1" });
+    await until(() => page.evaluate<boolean>("localStorage['ovis:pane-lifetime:local'] === 'core-1'"));
+    await box(page).fill("written on core");
+    equal(await page.evaluate("localStorage['ovis:composer-draft:export']"), "written on core");
+    pc.put({ ...pc.entities.get("pc") as Pc, runtime: "herdr", run: "fourth" });
+    await until(async () => (await kept() as { text: string }[]).some(({ text }) => text === "written on core"));
+    equal(await box(page).inputValue(), "");
+    deepEqual(await page.evaluate("['ovis:pane-lifetime:local', 'ovis:pane-lifetimes-retired:local', 'ovis:composer-draft:export'].map((key) => localStorage[key] ?? null)"), ["fourth", '["core-1"]', null]);
+    // also where the switch back happened while this page was closed
+    pc.put({ ...pc.entities.get("pc") as Pc, runtime: "herdr-core", run: "core-2" });
+    await until(() => page.evaluate<boolean>("localStorage['ovis:pane-lifetime:local'] === 'core-2'"));
+    await box(page).fill("written on core while away");
+    await page.evaluate(() => { window.dispatchEvent(new Event("pagehide")); });
+    await until(() => page.evaluate<boolean>(`new Promise((done) => { const asked = indexedDB.open("ovis-next"); asked.onsuccess = () => { const got = asked.result.transaction("kept").objectStore("kept").get("pc:"); got.onsuccess = () => { asked.result.close(); done(JSON.stringify(got.result).includes('"core-2"')); }; }; })`));
+    pc.off = true;
+    pc.cut();
+    pc.put({ ...pc.entities.get("pc") as Pc, runtime: "herdr", run: "fourth" });
+    pc.off = false;
+    await page.reload();
+    await until(async () => (await kept() as { text: string }[]).some(({ text }) => text === "written on core while away"));
+    equal(await box(page).inputValue(), "");
+    deepEqual(await page.evaluate("['ovis:pane-lifetime:local', 'ovis:pane-lifetimes-retired:local', 'ovis:composer-draft:export'].map((key) => localStorage[key] ?? null)"), ["fourth", '["core-2"]', null]);
   } },
 
   "with one PC as well, the title and the icon of the app say how many agents need somebody: that ask, or whose turn failed": { async walk({ page, pc, open }) {
