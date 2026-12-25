@@ -3942,9 +3942,9 @@ export const WAYS: Ways = {
     }
     await Bun.sleep(300);
     const went = await goes(), all = went.reduce((sum, one) => sum + one, 0), came = await rows() - before;
-    ok(came >= 50 && all > 5_000, `${came} rows came, and it went ${all} px`);
+    ok(came >= 50, `${came} rows came`);
     // the browser rounds each time something comes
-    ok(all <= turned + 100 && Math.min(...went) >= -2, `turned by ${turned} px, and it went ${all}: ${went.filter((one) => one).join()}`);
+    ok(Math.abs(all - turned) <= 100 && Math.min(...went) >= -2, `turned by ${turned} px, and it went ${all}: ${went.filter((one) => one).join()}`);
   } },
 
   "a chat goes up evenly for whoever marks words over its upper edge, though all rows above that get their own height at once": { on: "chromium", size: { width: 1100, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {

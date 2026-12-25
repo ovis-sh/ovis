@@ -51,7 +51,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
    * as `last`. `nameless`: it was still written, and the place could not be noted by it.
    */
   const held = useRef<Holding | null>(null);
-  /** Where the box stood when it was at its end last, where it stands. */
+  /** Where a box that stands was at its end last. While a row is held nobody asks for it. */
   const ended = useRef<End>({ at: 0, last: 0, rest: 0, width: 0, height: 0 });
 
   /** The line that somebody pressed to open something, until that is there: `within` what it opens in, and so far below its beginning. */
@@ -105,7 +105,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     if (!box || !row) return false;
     const gap = gapIn(content.current!);
     under.current = !gap || (gap.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
-    const highest = (): number => NEAR - row.getBoundingClientRect().height;
+    const highest = (): number => NEAR - row.getBoundingClientRect().bottom + offBy(row) + topOf(row);
     // of what was never on the screen the browser only guesses how high it is
     if (below < highest()) row.style.contentVisibility = "visible";
     // what was open in it when it was left may not be any more
@@ -146,7 +146,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     hold();
   }, [scroller, content, hold]);
 
-  /** Whatever the held row moved beyond what was scrolled, something below it grew or shrank. Says whether anybody scrolled. */
+  /** Whatever the held row moved beyond what was scrolled, something grew or shrank: below it where the box hangs, above it where it stands. Says whether anybody scrolled. */
   const keep = useCallback((): boolean => {
     const box = scroller.current, now = held.current;
     if (!box) return true;
