@@ -2578,6 +2578,24 @@ export const WAYS: Ways = {
     ok(await answer.isVisible());
   } },
 
+  "no word of a table is dropped, an address in brackets ends with them, a task has a box, and three clicks take a last paragraph": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.another("count", talk({ type: "user", text: "How?" }, { type: "text", text: "| Step | Command |\n| --- | --- |\n| one | git log | head |\n| two | `cat a | wc -l` |\n| three | a \\| b | |\n\nSee (https://ko.wikipedia.org/wiki/대한민국)에서.\n\n- [x] done\n- [ ] open\n\nThis is the end." }));
+    await open("/next/pane/count");
+    const says = page.locator(".says").last();
+    await see(says.getByRole("cell", { name: "git log | head", exact: true }));
+    deepEqual(await says.getByRole("cell").allInnerTexts(), ["one", "git log | head", "two", "cat a | wc -l", "three", "a | b"]);
+    equal(await says.locator("td code").innerText(), "cat a | wc -l");
+    equal(decodeURI((await says.getByRole("link").getAttribute("href"))!), "https://ko.wikipedia.org/wiki/대한민국");
+    ok((await says.locator("p", { hasText: "wikipedia" }).innerText()).endsWith(")에서."));
+    const boxes = await says.getByRole("checkbox").all();
+    deepEqual(await Promise.all(boxes.map((one) => one.isChecked())), [true, false]);
+    for (const one of boxes) ok((await one.boundingBox())!.width >= 13);
+    await says.getByText("This is the end.").click({ clickCount: 3 });
+    await see(page.getByRole("button", { name: "Quote" }));
+    await page.getByRole("button", { name: "Quote" }).click();
+    ok((await box(page).inputValue()).startsWith("> This is the end.\n"), await box(page).inputValue());
+  } },
+
   "how a command ended and why a tool failed is seen at once, however long the rest is, and a file from its beginning": { async walk({ page, pc, open }) {
     const said = (what: string, n = 130): string => Array.from({ length: n }, (_, i) => `${what} ${i + 1};`).join("\n");
     pc.another("pay", talk({ type: "tool", name: "Bash", summary: "Run the tests", ok: false }, { type: "tool", name: "mcp__shop__orders", summary: "orders", ok: false }, { type: "tool", name: "Read", summary: "src/a.ts" }, { type: "tool", name: "Bash", summary: "Build it" }));

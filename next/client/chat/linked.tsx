@@ -16,7 +16,7 @@ const FILLED = /\$[\w(]|%(?![\da-f]{2})/i;
 const MOST = 2_000;
 
 /** So far the address goes: another one right behind it, but for one in its path or its query, or a bracket that closes what stands around it, is none of it. */
-function endOf(run: string): number {
+export function endOf(run: string): number {
   const next = /[^/=](?=https?:\/\/)/iu.exec(run.slice(1)), end = next ? next.index + 2 : run.length, open: string[] = [];
   for (let i = 0; i < end; i += 1) {
     const sign = run[i]!;

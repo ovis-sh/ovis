@@ -1,5 +1,5 @@
 import { CircleDot, GitBranch, GitCommitHorizontal, GitPullRequest, Globe, Info, Lightbulb, type LucideIcon, MessageSquareWarning, OctagonAlert, TriangleAlert } from "lucide-react";
-import { Marked, type Token, type Tokens } from "marked";
+import { Marked, type Token, Tokenizer, type Tokens } from "marked";
 import cjkFriendly from "marked-cjk-friendly";
 import { createContext, Fragment, memo, type ReactNode, useContext } from "react";
 import { addressIn } from "../address.ts";
@@ -10,13 +10,30 @@ import { Code } from "./code.tsx";
 import { isDrawing } from "./drawing.tsx";
 import { fence } from "./fence.ts";
 import { FileName } from "./file-name.tsx";
-import { BoxAddress, Linked } from "./linked.tsx";
+import { BoxAddress, endOf, Linked } from "./linked.tsx";
 import { t } from "./words.ts";
 import { formulas } from "./formula.ts";
 import { isFolder, isPath, pathsIn, sharedEnds } from "./paths.ts";
 
 /** Reads the text only; what is shown is made here from what it read, so nothing an agent writes becomes HTML. */
-const reader = new Marked(cjkFriendly(), { breaks: true, extensions: formulas });
+const reader = new Marked(cjkFriendly(), { breaks: true, extensions: formulas, tokenizer: { table(src) {
+  const table = Tokenizer.prototype.table.call(this as Tokenizer, src);
+  return table && whole(table, (text) => this.lexer.inline(text));
+} } });
+/** What a row has beyond its head, as `git log | head` that nobody escaped, stands in its last cell: the reader drops it, and half a command looks like a whole one. */
+function whole(table: Tokens.Table, tokensOf: (text: string) => Token[]): Tokens.Table {
+  const count = table.header.length;
+  table.raw.split("\n").slice(2, 2 + table.rows.length).forEach((line, at) => {
+    // as the reader takes a line apart
+    const cells = line.replace(/\\*\|/g, (all) => all.length % 2 ? `${all.slice(0, -1)} |` : all).split(" |");
+    if (!cells[0]!.trim()) cells.shift();
+    while (cells.length > count && !cells.at(-1)!.trim()) cells.pop();
+    if (cells.length <= count) return;
+    const text = cells.slice(count - 1).map((cell) => cell.trim().replaceAll("\\|", "|")).join(" | ");
+    Object.assign(table.rows[at]![count - 1]!, { text, tokens: tokensOf(text) });
+  });
+  return table;
+}
 const read = (text: string): ReactNode => inline(reader.Lexer.lexInline(text, reader.defaults));
 /** A few words on something that is pressed itself: no link is in them. */
 export const Words = ({ text }: { text: string }) => <Within.Provider value>{read(text)}</Within.Provider>;
@@ -143,7 +160,7 @@ function words(token: Token, before?: Token): ReactNode {
     case "image": return pictured(token["href"], token["text"]);
     case "link": {
       // an address that stands there as it is takes along what a sentence goes on with right behind it
-      const own = token.raw === token["text"] ? addressIn(token.raw) : token.raw;
+      const own = token.raw === token["text"] ? addressIn(token.raw.slice(0, endOf(token.raw))) : token.raw;
       if (own !== token.raw) return <>{read(own)}{read(token.raw.slice(own.length))}</>;
       return linked(token["href"], inline(token.tokens), token["text"]);
     }
