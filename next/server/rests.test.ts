@@ -51,6 +51,38 @@ it("tells the new last words of an agent that worked while nobody was there, and
   expect(await now("idle", "2")).toBe("Two");
 });
 
+it("tells an agent whose turn is over as at rest while its runtime says that it works, as long as its helpers do", async () => {
+  for (const tellsBackground of [undefined, true] as const) {
+    const start = Date.now();
+    let record: { entries: Entry[]; background?: boolean | "unknown"; over?: true } = { entries: [asked] };
+    const rests = new Rests({ screen: async () => "", tellsBackground } as unknown as Runtime, { last: async (_: string, work: boolean) => work ? record : { entries: record.entries } } as unknown as Chats);
+    const at = async (second: number): Promise<Pane> => {
+      setSystemTime(start + second * 1_000);
+      await rests.of([pane], new Map([["p", "1"]]));
+      await Bun.sleep(1);
+      const now = (await rests.of([pane], new Map([["p", "1"]])))[0]!;
+      // that looked again, and is through before the record changes
+      await Bun.sleep(1);
+      expect(now.status).toBe("working");
+      return now;
+    };
+    expect(await at(0)).toEqual({ ...pane, since: 1_000 });
+    // said on the way, and somebody said something too: its turn began when it did
+    record = { entries: [asked, said, { ...asked, id: "3", at: 5_000 }, said], background: true };
+    expect(await at(6)).toEqual({ ...pane, since: 1_000 });
+    record = { entries: [asked, said], background: true, over: true };
+    for (const second of [12, 100]) expect((await at(second)).background).toBe(true);
+    // what a helper came to begins its next turn, under the same word of the runtime
+    record = { entries: [asked, said], background: true };
+    expect((await at(103)).background).toBeUndefined();
+    // nobody is at it: its runtime tells its end in a moment
+    for (const background of [undefined, "unknown"] as const) {
+      record = { entries: [asked, said], over: true, ...background && { background } };
+      expect((await at(background ? 120 : 110)).background).toBeUndefined();
+    }
+  }
+});
+
 describe("an agent that ends its turn while a command it started goes on", () => {
   const start = Date.now(), running = "2.1.357-background-119.ansi", over = "2.1.311-suggestion-119.ansi", dialog = "2.1.354-model.ansi", typing = "2.1.354-input-bash.ansi";
   /** What the list tells `seconds` after the turn's end, with this on the screen; the record is as it says. */

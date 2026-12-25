@@ -39,7 +39,7 @@ export const words = {
   closeWorkspace: "Close workspace", closeWhat: (name: string) => `Close ${name}?`,
   close: "Close",
   webPage: "Web page",
-  quickReplies: ["continue", "commit and push", "retry"],
+  quickReplies: ["continue", "yes", "no", "commit and push", "retry"],
   // tabs and splits
   tab: (n: number) => `Tab ${n}`, newTab: "New tab", moreTabs: (n: number) => `${n} more tabs`, renameTab: "Rename tab", closeTab: "Close tab", closePane: "Close pane", renamePane: "Rename pane", splitRight: "Split right", splitDown: "Split down", zoomPane: "Zoom pane", unzoomPane: "Unzoom pane", resizeSplit: "Resize split",
   tabActions: (name: string) => `Actions for ${name}`, paneActions: (name: string) => `Pane actions for ${name}`, notDone: "Not done.", maybeDone: "No answer from the PC. It may have been done all the same.",

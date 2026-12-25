@@ -44,6 +44,11 @@ it("takes the words in a line for messages of its own only where they are nothin
   expect(performance.now() - start).toBeLessThan(500);
 });
 
+it("tells a view that a command opened from the line of its agent, and whether words stand in that", async () => {
+  const views = async (name: string) => { const screen = await recorded(`claude/recordings/${name}`); return await pane("claude", () => screen).talk.views("p"); };
+  expect(await Promise.all(["2.1.356-rewind.txt", "2.1.356-rewind-confirm.txt", "2.1.354-input-draft.ansi"].map(views))).toEqual([{ view: true }, { view: true }, { view: false, draft: true }]);
+});
+
 it("stops an agent also where the runtime does not know what it does, and does not call it stopped", async () => {
   const { stop, typed } = pane("claude", () => "", () => ({ status: "unknown" }));
   expect(await stop()).toBe("unclear");

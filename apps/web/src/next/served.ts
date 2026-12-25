@@ -77,6 +77,8 @@ document.addEventListener("visibilitychange", () => { seek().catch(warn); });
     Object.assign(document.createElement("a"), { href: url, download: "" }).click();
     return null;
   },
+  // where nobody is signed in and no pairing is kept, nothing is loaded to ask
+  joins: async () => await (await import("./reaches.ts")).reachesAny() ? await (await import("./joins.ts")).joins() : [],
   // today's Ovis keeps such a PC under a name of its own (shown.ts)
   today: (pc = "", ...pane) => near.today(isItself(`${pc}/`) ? pc.replace("/pc/", "/pc/shell-pc-") : pc, ...pane),
 });

@@ -6,6 +6,7 @@
  * or hidden repaints come; only the user's own scroll (wheel, swipe, page keys, a find) moves it off the bottom, and
  * output that arrives meanwhile keeps the rows in view where they are.
  */
+import type { HeldCells } from "../terminalInput/composition.ts";
 import { TerminalInput, type TerminalWheelHandler, type TextAreaViewportBounds } from "../terminalInput/input.ts";
 import { NO_PREDICTION, type PredictiveEcho, type PredictLease, type PredictStatus } from "../terminalInput/predict.ts";
 import { createLinkifier, createSelection, type ILinkProvider, type Linkifier, type LinkUnderline, type Selection } from "../terminalSelection/index.ts";
@@ -258,6 +259,9 @@ export class GhosttyTerminal {
   /** A program's synchronized update (CSI ?2026h) is open: what it draws is not a finished frame. */
   get synchronizedOutput(): boolean { return this.syncOutputMode(); }
 
+  /** What was typed and is not echoed yet, as the frame drawn last has it. */
+  get heldCells(): HeldCells | undefined { return this.inputLayer?.heldCells; }
+
   /** The program shows its cursor (CSI ?25h). */
   get cursorShown(): boolean {
     try { return this.vt?.cursorShown() ?? true; } catch { return true; }
@@ -419,8 +423,7 @@ export class GhosttyTerminal {
       scrollLines: (lines) => this.scrollLines(lines),
       scrollOnUserInput: () => this.scrollToBottom(),
       secretUp: () => this.options.secretUp?.() ?? false,
-      // folded rows (terminalFold.ts) mark a container of the screen and hide these rows (terminal.css)
-      rowsShown: () => screen.closest("[data-folded]") === null,
+      folded: () => screen.closest("[data-folded]") !== null,
       predictionOpen: () => this.predictionOpen(),
       predictiveEcho: () => this.options.predictiveEcho?.() ?? "off",
       requestFrame: () => this.schedule(),
@@ -439,9 +442,8 @@ export class GhosttyTerminal {
     });
     this.inputLayer = input;
     this.textarea = input.textarea;
-    for (const view of screen.querySelectorAll<HTMLElement>(".composition-view, .composition-echo")) {
-      this.cleanups.push(fitCompositionView(view, () => this.dims?.cell.width ?? 0, () => ({ family: this.options.fontFamily, size: this.options.fontSize, weight: this.options.fontWeight })));
-    }
+    const view = screen.querySelector<HTMLElement>(".composition-view");
+    if (view) this.cleanups.push(fitCompositionView(view, () => this.dims?.cell.width ?? 0, () => ({ family: this.options.fontFamily, size: this.options.fontSize, weight: this.options.fontWeight })));
     input.disableStdin = this.options.disableStdin;
     this.cleanups.push(
       input.onData((data) => this.onDataEmitter.fire(data)).dispose,
