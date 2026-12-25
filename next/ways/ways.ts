@@ -8397,6 +8397,49 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await gone(note(page));
   } },
 
+  "the list says of an agent that its alerts are muted, and of a checkout that it is on no branch": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const workspace = pc.entities.get("workspace:checkout") as Workspace, { branch: _, ...without } = workspace;
+    await open("/next/");
+    await see(page.locator(".list"));
+    equal(await page.locator(".list").getByRole("img", { name: "Alerts muted" }).count(), 0);
+    pc.change("refund", { quiet: true });
+    pc.put({ ...without, detached: true });
+    await see(page.locator(".list").getByRole("img", { name: "Alerts muted" }));
+    await see(page.locator(".list").getByText("Detached HEAD"));
+  } },
+
+  "the letters of a file have the size somebody chose for files, and its long lines go on below where they asked for that": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.files.set("/home/me/shop/long.ts", `const one = "${"word ".repeat(80)}";\n`);
+    // as today's settings keep them: the size for files by itself
+    const kept = ({ fileFontSize = null, ...others }: { fileFontSize?: number | null }): Promise<unknown> => page.addInitScript(([settings, size]) => { localStorage.setItem("ovis:settings", settings!); localStorage.setItem("ovis:file-font-size", size!); }, [JSON.stringify(others), JSON.stringify(fileFontSize)]);
+    const measure = async (settings: object): Promise<{ letters: number; lead: number; wraps: boolean }> => {
+      await kept(settings);
+      await open(`/next/pane/pay/file/${encodeURIComponent("/home/me/shop/long.ts")}`);
+      const lines = page.locator("pre.lines");
+      await see(lines);
+      return await lines.evaluate((box) => ({ letters: parseFloat(getComputedStyle(box).fontSize), lead: parseFloat(getComputedStyle(box).lineHeight), wraps: box.classList.contains("wraps") }));
+    };
+    const usual = await measure({}), larger = await measure({ uiFontSize: 16 }), chosen = await measure({ fileFontSize: 21, wrapCode: true });
+    equal(usual.wraps, false);
+    // the lines stand as far apart as before where nobody chose a size for files
+    deepEqual([usual.lead, larger.lead], [20, 20]);
+    deepEqual({ ...chosen, letters: Math.round(chosen.letters / usual.letters * 100) }, { letters: 150, lead: 30, wraps: true });
+    // a text as it is read, with its headings; and the name of a file keeps its colour
+    pc.files.set("/home/me/shop/read.md", "# Shop\n\nIt sells `src/app.ts`.\n");
+    const read = async (settings: object): Promise<{ sizes: number[]; colour: boolean }> => {
+      await kept(settings);
+      await open(`/next/pane/pay/file/${encodeURIComponent("/home/me/shop/read.md")}`);
+      await see(page.getByText("It sells"));
+      return await page.locator("article.says").evaluate((text) => ({
+        sizes: [...text.querySelectorAll("p, h3")].map((one) => parseFloat(getComputedStyle(one).fontSize)), colour: CSS.supports("color", getComputedStyle(text).getPropertyValue("--file").trim()),
+      }));
+    };
+    const plain = await read({}), large = await read({ fileFontSize: 21 });
+    deepEqual([plain.sizes.length, plain.colour, large.colour, ...large.sizes.map((size, i) => Math.round(size / plain.sizes[i]! * 10))], [2, true, true, 15, 15]);
+  } },
+
   "an answer from a note that came too late says so": { async walk({ page, pc, open }) {
     await elsewhere(page, open);
     asks(pc, "refund");
@@ -8598,12 +8641,12 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const said = page.locator(".pane header").getByText("This browser does not allow alerts from Ovis.");
     await open();
     await page.getByRole("button", { name: "More", exact: true }).tap();
-    await tap(page.getByRole("button", { name: "Alerts on this device Off" }));
+    await tap(page.getByRole("button", { name: "Alerts on this device On in the app" }));
     await see(said);
     // on an iPad held upright it would leave the tabs no room
     await page.setViewportSize({ width: 820, height: 1180 });
     await page.getByRole("button", { name: "More", exact: true }).tap();
-    await see(page.getByRole("menuitem", { name: "Alerts on this device Off" }));
+    await see(page.getByRole("menuitem", { name: "Alerts on this device On in the app" }));
     await page.keyboard.press("Escape");
     await page.setViewportSize({ width: 1280, height: 800 });
     await gone(said);
@@ -8907,7 +8950,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // the bell does not say that they come, wherever the page was opened
     await open("/next/pane/count");
     await page.getByRole("button", { name: "More", exact: true }).tap();
-    await see(page.getByRole("button", { name: "Alerts on this device Off" }));
+    await see(page.getByRole("button", { name: "Alerts on this device On in the app" }));
     told.length = 0;
     await open("/next/");
     const line = page.getByRole("status").getByText("The push service refused the last alert to this device.");
@@ -9021,7 +9064,15 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next/pane/count");
     await bell.tap();
     await see(said.getByText("only to the app on the Home Screen: Share > Add to Home Screen"));
+    equal(await bell.getAttribute("aria-pressed"), "mixed");
+    // the open page has its own, which are turned off by one press more, and on again
+    await see(said.getByText("Press again to turn off those in the app too."));
+    await bell.tap();
+    await see(said.getByText("Alerts are off."));
     equal(await bell.getAttribute("aria-pressed"), "false");
+    await bell.tap();
+    await see(said.getByText("Press again to turn off those in the app too."));
+    equal(await bell.getAttribute("aria-pressed"), "mixed");
     await page.evaluate("sessionStorage.setItem('http', '1')");
     await page.reload();
     await bell.tap();
@@ -9129,7 +9180,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.alertsFail = true;
     await bell.click();
     await see(said.getByText("The alerts could not be turned on."));
-    equal(await bell.getAttribute("aria-pressed"), "false");
+    equal(await bell.getAttribute("aria-pressed"), "mixed");
   } },
 
   "what somebody turned off is not told": { async walk({ page, pc, open }) {

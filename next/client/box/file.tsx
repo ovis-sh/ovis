@@ -8,6 +8,7 @@ import { keep, kept, STORE_MS } from "../kept.ts";
 import { later } from "../later.ts";
 import { type Choice, More, usePressed } from "../more.tsx";
 import { useNarrow } from "../parts.tsx";
+import { settings } from "../settings.ts";
 import { soon } from "../soon.ts";
 import { address, download, openAlone } from "../way.ts";
 import { t } from "./words.ts";
@@ -132,7 +133,7 @@ const useHtml = later(() => import("./html.tsx")), usePage = later(() => import(
 function TextFile({ opened, line, onEdit, ...given }: Given & { opened: Text; line: number | null; onEdit: () => void }) {
   const { pc, pane, path, ends, again } = given, narrow = useNarrow(), { said, whole } = useDownload(pc.address, pane.id, path);
   const isPage = /\.html?$/i.test(path) && (opened.of?.[1] ?? 0) <= MOST_PAGE, reads = isPage || (/\.(?:md|markdown)$/i.test(path) && opened.text.length < MOST_READ);
-  const [read, setRead] = useState(reads && line === null), [wrap, setWrap] = useState(narrow && /\.(?:md|markdown|txt|log)$/i.test(path));
+  const [read, setRead] = useState(reads && line === null), [wrap, setWrap] = useState(settings.wraps || narrow && /\.(?:md|markdown|txt|log)$/i.test(path));
   const tagged = read && !isPage && /<[a-z!]/i.test(opened.text), html = useHtml(tagged), failed = useHtml.useFailed(), page = usePage(read && isPage), [tries, setTries] = useState(0);
   // a link in it is from where the file stands
   const from = useCallback((named: string): string => addressOf(pc, pane.id, named, folderOf(path)), [pc.address, pane.id, path]);
@@ -144,7 +145,7 @@ function TextFile({ opened, line, onEdit, ...given }: Given & { opened: Text; li
   </>}>
     {opened.of && !(read && isPage) && <p className="flex-none border-b border-hair px-4 py-2 text-sm text-dim">{t.onlyBeginning(...opened.of)}</p>}
     {read && isPage ? page ? <page.Page key={`${pc.address} ${pane.id} ${path} ${tries}`} {...{ pc, pane, path }} text={opened.text} cut={!!opened.of} /> : <Awaited part={usePage} />
-      : read ? <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain"><article className="says mx-auto max-w-184 px-safe-4 py-4"><BoxAddress.Provider value={from}><PictureAddress.Provider value={picture}><Html.Provider value={html?.withHtml ?? asWritten}>{!tagged || html || failed ? <Markdown text={opened.text} /> : <Awaited part={useHtml} />}</Html.Provider></PictureAddress.Provider></BoxAddress.Provider></article></div>
+      : read ? <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain"><article className="says of-file mx-auto max-w-184 px-safe-4 py-4"><BoxAddress.Provider value={from}><PictureAddress.Provider value={picture}><Html.Provider value={html?.withHtml ?? asWritten}>{!tagged || html || failed ? <Markdown text={opened.text} /> : <Awaited part={useHtml} />}</Html.Provider></PictureAddress.Provider></BoxAddress.Provider></article></div>
       : <Source path={path} text={opened.text} wrap={wrap} line={line} />}
   </Frame>;
 }
@@ -194,7 +195,7 @@ function Editor({ opened, gone, edit, write, settle, setEdit, onSaved, ...given 
     {state && state !== "saving" ? <p role="alert" className="flex-none border-b border-hair bg-blocked-soft px-4 py-2 text-sm">{t.notSaved} {t.noFile[state.why as keyof typeof t.noFile] ?? ""}</p>
       : gone !== undefined && <p role="status" className="flex-none border-b border-hair px-4 py-2 text-sm text-dim">{t.noFile[gone as keyof typeof t.noFile] ?? t.noFile.failed}</p>}
     {theirs && <Both mine={edit.text} theirs={theirs.text} onMine={() => void store(theirs.tag)} onTheirs={() => { drop(); onSaved(theirs); }} onBack={() => setTheirs(null)} />}
-    <textarea className={`min-h-0 w-full flex-1 resize-none bg-panel px-4 py-2 font-mono text-sm/5 outline-none touch:text-field/6 ${narrow ? "" : "whitespace-pre"} ${theirs ? "hidden" : ""}`} aria-label={nameOf(path)} autoFocus={!narrow} spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off"
+    <textarea className={`of-file min-h-0 w-full flex-1 resize-none bg-panel px-4 py-2 font-mono text-sm leading-[calc(1.25rem*var(--file-lead))] outline-none touch:text-field touch:leading-[max(1.5rem,calc(1.5rem*var(--file-lead)))] ${narrow ? "" : "whitespace-pre"} ${theirs ? "hidden" : ""}`} aria-label={nameOf(path)} autoFocus={!narrow} spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off"
       value={edit.text} onChange={({ target }) => write({ tag: edit.tag, text: target.value })}
       onKeyDown={(event) => { if (event.key === "s" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); if (changed && (gone === undefined || opened.editable)) void store(edit.tag); } }} />
   </Frame>;

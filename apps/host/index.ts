@@ -720,6 +720,7 @@ export function createServer(
         const { showUsage } = preferences.get().settings;
         return typeof showUsage === "boolean" ? showUsage : null;
       },
+      pulls: () => preferences.get().settings.showPullRequests !== false,
       settings: () => nextSettings(preferences.get().settings),
       hidden() {
         const skipped = skippedAccounts();
