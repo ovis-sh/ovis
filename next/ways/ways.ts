@@ -2514,6 +2514,54 @@ export const WAYS: Ways = {
     deepEqual(asked, []);
   } },
 
+  "what a tool saw stands below its folded line, requests that were tried again are one line, and a chart of Codex is a card": { /* all of it is on the screen, so nobody leaves it in the middle of a turn, which then stays open */ size: { width: 390, height: 1600 }, async walk({ page, pc, open }) {
+    const dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    pc.files.set("/home/me/shop/chart.html", "<h1>Sales</h1>");
+    const failed = { type: "note" as const, text: "API Error: 529 Overloaded", failed: true };
+    const said = talk({ type: "user", text: "look at the shop" }, { type: "tool", name: "browser_take_screenshot", summary: "home", pictures: 1 }, { type: "tool", name: "Bash", summary: "ls" }, { type: "tool", name: "browser_take_screenshot", summary: "cart", pictures: 1 },
+      failed, failed, failed, { type: "text", text: 'Here it is.\n\uE200visualize\uE202{"path": "/home/me/shop/chart.html", "title": "Sales by month"}\uE201\nMore soon.' });
+    for (const n of [1, 3]) pc.pictures.set(`${said[n]!.id}/0`, dot);
+    await open("/next/pane/count");
+    pc.another("count", said);
+    const chat = page.getByRole("log"), pictures = chat.getByRole("button", { name: /^Picture \d of 2$/ });
+    await until(async () => await pictures.count() === 2);
+    await until(async () => await pictures.last().locator("img").evaluate((one) => (one as unknown as { naturalWidth: number }).naturalWidth) === 1);
+    // open they stand at their own steps, and nobody has to press again
+    const own = chat.getByRole("button", { name: /^Picture/ });
+    await chat.getByRole("button", { name: /command/ }).first().tap();
+    await until(async () => await pictures.count() === 0 && await own.count() === 2);
+    const tries = chat.getByText("3 requests failed, then it was tried again");
+    await see(tries);
+    equal(await chat.getByText("API Error: 529 Overloaded").first().isVisible(), false);
+    await tries.tap();
+    await until(async () => await chat.locator("li").getByText("API Error: 529 Overloaded").count() === 3);
+    const chart = chat.getByRole("link", { name: /Sales by month/ });
+    await see(chart);
+    await see(chat.getByText("More soon."));
+    equal(await chat.getByText("visualize").count(), 0);
+    // the same under the one line of a turn that was over before somebody came
+    await page.reload();
+    await until(async () => await pictures.count() === 2);
+    equal(await tries.count(), 0);
+    await chat.getByRole("button", { name: /3 failed/ }).tap();
+    await until(async () => await pictures.count() === 0 && await own.count() === 2);
+    await see(tries);
+    equal(await chart.evaluate((one) => getComputedStyle(one as unknown as Element).textDecorationLine), "none");
+    await chart.tap();
+    await until(() => decodeURIComponent(page.url()).includes("chart.html"));
+    await open("/next/pane/count");
+    // the last one says itself what went wrong
+    pc.another("count", talk({ type: "user", text: "again" }, failed, failed));
+    await see(chat.getByText("Request failed"));
+    await see(chat.getByText("A request failed, then it was tried again"));
+    // of many the last ones, and how many more there are
+    const many = talk({ type: "user", text: "all of them" }, { type: "tool", name: "browser_take_screenshot", summary: "all", pictures: 10 }, { type: "text", text: "Seen." });
+    for (let n = 0; n < 10; n++) pc.pictures.set(`${many[1]!.id}/${n}`, dot);
+    pc.another("count", many);
+    await see(chat.getByText("+4", { exact: true }));
+    equal(await own.count(), 6);
+  } },
+
   "a diagram, a formula and a drawing are drawn, and nothing in them reaches the page or another server": { async walk({ page, pc, open }) {
     const away: string[] = [], evil = "<img src='https://away.example/a.png' onerror='document.title=1'>";
     page.on("request", (request) => { if (request.url().includes("away.example")) away.push(request.url()); });
@@ -2605,6 +2653,33 @@ export const WAYS: Ways = {
     await see(whole);
     await page.touchscreen.tap(4, room.height / 2);
     await until(async () => await whole.count() === 0);
+  } },
+
+  "of pictures that stand together one leads to the next, and each can be copied": { async walk({ page, pc, open }) {
+    const paths = ["one", "two", "three"].map((name) => `/home/me/shop/.ovis/2a1b2c3d-${name}.svg`);
+    for (const [i, path] of paths.entries()) if (i !== 1) pc.files.set(path, `<svg xmlns="http://www.w3.org/2000/svg" width="${200 + i}" height="100"><rect width="300" height="100" fill="teal"/></svg>`);
+    pc.another("count", talk({ type: "user", text: `Which one?\n${paths.join("\n")}` }, { type: "text", text: "The first." }));
+    await open("/next/pane/count");
+    // the second one is not on the PC any more, and is passed over
+    await see(page.getByRole("log").getByText("two.svg"));
+    await page.getByRole("log").getByRole("button", { name: /one\.svg/ }).tap();
+    const large = page.getByRole("dialog"), wide = (): Promise<number> => large.getByRole("img").evaluate((image) => (image as unknown as { naturalWidth: number }).naturalWidth);
+    await see(large.getByText("1 / 2"));
+    await large.getByRole("button", { name: "Next image" }).tap();
+    await see(large.getByText("2 / 2"));
+    await until(async () => await wide() === 202);
+    await page.keyboard.press("ArrowRight");
+    await until(async () => await wide() === 200);
+    if (page.context().browser()!.browserType().name() === "chromium") {
+      await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+      await large.getByRole("button", { name: "Copy image" }).tap();
+      await see(large.getByText("Image copied."));
+      equal(await page.evaluate(`navigator.clipboard.read().then((all) => all[0].getType("image/png")).then(createImageBitmap).then(({ width }) => width)`), 200);
+    }
+    // back closes it once, however many were seen
+    await page.goBack();
+    await until(async () => await large.count() === 0);
+    ok(page.url().endsWith("/pane/count"));
   } },
 
   "on a phone the page an agent opened is in reach, and an address written as code is a link": { async walk({ page, pc, open }) {
@@ -2793,7 +2868,7 @@ export const WAYS: Ways = {
     await copies("It is done.");
     await line.tap();
     await until(async () => (await ids()).join() === ["e0", "turn:e9", "e1", "e2", "e4", "e5", "e6", "e7", "e8", "e10", ...folded.slice(3)].join());
-    for (const words of ["I look first.", "Two remarks", "Overloaded", "Found it."]) await see(log.getByText(words));
+    for (const words of ["I look first.", "Two remarks", "A request failed, then it was tried again", "Found it."]) await see(log.getByText(words));
     deepEqual([await steps.count(), (await steps.last().textContent())!], [4, "Ran bun run fix"]);
     await copies("I look first.\n\nFound it.\n\nIt is done.");
     await line.tap();
@@ -4619,6 +4694,26 @@ export const WAYS: Ways = {
     await see(row("checkout-api").getByRole("img", { name: "Question" }));
   } },
 
+  "an agent that asks and goes on working says so in the list, at its tab and in the count, and its chat goes on": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    await open("/next/pane/pay");
+    const foot = page.locator("main > footer"), tab = page.locator(".pane").getByRole("img", { name: "Question" });
+    await see(page.locator(".list").getByRole("img", { name: "Working" }).first());
+    const before = await foot.getByText(/needs? you/).count();
+    equal(await tab.count(), 0);
+    pc.change("pay", { status: "working", asks: 1 });
+    await see(page.locator(".list").getByRole("img", { name: "Question" }).first());
+    await see(foot.getByText(/needs? you/));
+    await see(tab.first());
+    equal(before, 0);
+    // it still works, and takes a message, which is the answer
+    await see(page.getByRole("button", { name: "Stop" }).first());
+    await see(box(page));
+    pc.change("pay", { status: "working", asks: undefined });
+    await gone(foot.getByText(/needs? you/));
+  } },
+
   "however many agents work, the browser has no more layers to put together for each frame": { on: "chromium", size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open("/next/pane/pay");
@@ -5782,6 +5877,87 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.getByRole("button", { name: "Close", exact: true }).tap();
     await see(page.getByRole("link", { name: /cli-tools/ }));
     equal(await page.getByRole("link", { name: /checkout-api/ }).count(), 0);
+  } },
+
+  "new work: a half typed path shows the folders it may become, and what was written waits for who looks something up": { async walk({ page, pc, open }) {
+    await open("/next/");
+    await page.getByRole("link", { name: "New work · 쓰래드리퍼" }).tap();
+    const folder = page.getByRole("textbox", { name: "Folder", exact: true }), name = page.getByRole("textbox", { name: /^Workspace name/ });
+    await page.getByRole("button", { name: "Browse" }).tap();
+    await see(page.getByRole("button", { name: "src", exact: true }));
+    await folder.fill("/home/me/SHO");
+    await see(page.getByRole("button", { name: "shop", exact: true }));
+    equal(await page.getByText("There is no such file.").count(), 0);
+    await folder.fill("/home/me/xyz");
+    await see(page.getByText("No folder here has “xyz” in its name."));
+    // the way back to all of them
+    await page.getByRole("button", { name: "Folder above" }).tap();
+    equal(await folder.inputValue(), "/home/me");
+    await page.getByRole("button", { name: "shop", exact: true }).tap();
+    equal(await folder.inputValue(), "/home/me/shop");
+    await folder.fill("/home/me/shop/src");
+    await name.fill("refunds");
+    await page.goBack();
+    await see(page.getByRole("link", { name: /checkout-api/ }));
+    await page.getByRole("link", { name: "New work · 쓰래드리퍼" }).tap();
+    await until(async () => await name.inputValue() === "refunds");
+    await page.reload();
+    await until(async () => await name.inputValue() === "refunds" && await folder.inputValue() === "/home/me/shop/src");
+    // what was begun does not wait any more
+    await page.getByRole("button", { name: "Start", exact: true }).tap();
+    await until(() => pc.typed.at(-1)?.includes('"refunds"') === true);
+    await open("/next/new");
+    await see(name);
+    equal(await name.inputValue(), "");
+    // what was refused is there to be mended, and what may have begun is not begun twice by who comes back
+    await name.fill("returns");
+    pc.refuses = "No";
+    await page.getByRole("button", { name: "Start", exact: true }).tap();
+    await see(page.getByText("No", { exact: true }));
+    await open("/next/new");
+    await until(async () => await name.inputValue() === "returns");
+    pc.refuses = null;
+    pc.loseNext = 1;
+    await page.getByRole("button", { name: "Start", exact: true }).tap();
+    await see(page.getByRole("button", { name: "Start all the same" }));
+    await open("/next/new");
+    await see(name);
+    equal(await name.inputValue(), "");
+  } },
+
+  "a link to a terminal that was closed says that it shows another one, and what a finger holds is paler": { async walk({ page, pc, open }) {
+    await open("/next/pane/w9:p9?ws=checkout-checkout-api");
+    const said = page.getByRole("button", { name: /^The terminal of this link is closed\./ });
+    await see(said);
+    ok(new URL(page.url()).pathname !== "/next/pane/w9:p9");
+    // it goes with the screen it is about
+    await page.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: '/next/pane/count' } }))");
+    await gone(said);
+    // an alert of one that has ended leads there too, in a window that is open
+    await page.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: '/next/pane/w9:p9?ws=checkout-checkout-api' } }))");
+    await see(said);
+    await said.tap();
+    await gone(said);
+    // one that went to another workspace is found by the id it had and by the one it has now
+    const count = pc.entities.get("pane:count") as Pane;
+    pc.put({ ...count, own: "w7:p2" });
+    for (const link of ["count", "w7:p2"]) {
+      await open(`/next/pane/${link}?ws=checkout-checkout-api`);
+      await until(() => page.url().endsWith("/next/pane/count"));
+      equal(await said.count(), 0);
+    }
+    // one that is there is just shown
+    await open("/next/pane/pay?ws=checkout-checkout-api");
+    await see(page.getByRole("button", { name: "More" }));
+    await until(() => new URL(page.url()).search === "");
+    equal(await said.count(), 0);
+    const more = page.getByRole("button", { name: "More" }), pale = (): Promise<string> => more.evaluate((one) => getComputedStyle(one).opacity);
+    // the button may be drawn anew while the rest of the page comes
+    await until(async () => await pale() === "1");
+    await more.hover();
+    await page.mouse.down();
+    await until(async () => await pale() === "0.55");
+    await page.mouse.up();
   } },
 
   "an agent starts as the settings of today's client say, unless somebody chooses otherwise this once": { async walk({ page, pc, open }) {
