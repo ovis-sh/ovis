@@ -20,7 +20,7 @@ export interface Line {
   state: "opening" | "live" | "lost" | "exited" | "gone" | "taken" | /** For a reason that only a newer PC knows. */ "ended";
   /** Since when there is no connection. */
   since: number;
-  /** Typed here, and not there: the connection was away too long to type it unasked. */
+  /** Typed here, and not there: there is no connection, or whether it goes in now is left to the person. */
   held: string | null;
   /** Among it is an answer that the screen does not show: that is for a question only, and what has none in it for no question. */
   secret: boolean;
@@ -59,7 +59,8 @@ const TELL_BYTES = 64 * 1024, TELL_MS = 100;
 
 /**
  * One terminal of a PC, over every connection it takes to show it. A lost one goes on where it was: the PC counts the
- * bytes it typed and the frames shown here, so nothing is typed twice, nothing is dropped unsaid and nothing flickers.
+ * bytes it typed and the frames shown here, so nothing is typed twice and nothing flickers. What was typed without one is
+ * typed once the screen of now is here, or left to the person.
  */
 export class TerminalConnection {
   readonly #viewer = uuid();
@@ -74,7 +75,7 @@ export class TerminalConnection {
   #spoke = 0;
   /** When what stands here was last known to be what the terminal shows, and what was asked there then: whoever types has seen no other question. */
   fresh: number;
-  #question: string | null | undefined = null;
+  #question: string | null = null;
   /** What waits is for whatever the terminal shows now: it was typed before the first screen of all. */
   #meant: boolean;
   /** How many frames had come as a quiet PC was asked. With none since, what waits was typed on what the terminal shows. */
@@ -421,7 +422,7 @@ export class TerminalConnection {
   #see(): void {
     this.fresh = Date.now();
     if (!this.#goes()) return;
-    this.#question = this.pane.question();
+    this.#question = this.pane.question() ?? this.#question;
     this.#meant = false;
     this.#stood = -1;
   }
