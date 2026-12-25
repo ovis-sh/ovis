@@ -4269,7 +4269,7 @@ export const WAYS: Ways = {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
     const long = Array.from({ length: 30 }, (_, i) => `${i + 1}. order ${i + 1}`).join("\n");
-    pc.another("pay", talk({ type: "user", text: long }, { type: "text", text: "I look first.", update: true }, { type: "tool", name: "Bash", summary: "bun test", ok: false }, { type: "text", text: "**Two** orders\n\n```sh\n# __init__\n```" }, { type: "user", text: "1. yes\n3. no" }));
+    pc.another("pay", talk({ type: "user", text: long }, { type: "text", text: "I look first.", update: true }, { type: "tool", name: "Bash", summary: "bun test", ok: false }, { type: "text", text: "**Two** orders, __all__ of src/__tests__/a.ts\n\n```sh\n# __init__\n```" }, { type: "user", text: "1. yes\n3. no" }));
     await page.addInitScript("Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { globalThis.taken = text; } } })");
     await open();
     await page.getByRole("button", { name: "Worked 3m · 1 command · 1 failed" }).tap();
@@ -4279,9 +4279,9 @@ export const WAYS: Ways = {
     await page.getByText("I look first.").tap();
     await until(async () => await shown(1) === "1" && await shown(2) === "0");
     await page.getByRole("button", { name: "Copy as markdown" }).click();
-    await until(async () => await taken() === "**Two** orders\n\n```sh\n# __init__\n```");
+    await until(async () => await taken() === "**Two** orders, __all__ of src/__tests__/a.ts\n\n```sh\n# __init__\n```");
     await page.getByRole("button", { name: "Copy as plain text" }).click();
-    await until(async () => await taken() === "Two orders\n\n# __init__");
+    await until(async () => await taken() === "Two orders, all of src/__tests__/a.ts\n\n# __init__");
     equal(await page.locator(".me li[value='3']").last().textContent(), "no");
     // a long message of one's own is folded, and copied whole
     await show(page.getByRole("button", { name: "Show full message" }));
@@ -4362,27 +4362,28 @@ export const WAYS: Ways = {
 
   "a file named in an answer is the sign of its kind and its bare name, and a copy has the whole path": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    pc.another("pay", talk({ type: "text", text: "Look at `src/api/index.ts:12`, src/web/index.ts and docs/plan.md로, also `next/client/`.\n\nThen src/__tests__/cart.test.ts와 pkg/__init__.py, web/__init__.py.\n\n[plan.md](/work/docs/plan.md:3) and [what comes next](docs/plan.md), [`cart.ts`](https://example.com/cart.ts)" },
+    pc.another("pay", talk({ type: "text", text: "Look at `src/api/index.ts:12`, src/web/index.ts and docs/plan.md로, also `next/client/`.\n\nThen src/__tests__/cart.test.ts:42와 pkg/__init__.py, web/__init__.py, app/(auth)/__tests__/page.tsx in https://example.com/__tests__/b.html now.\n\n[plan.md](/work/docs/plan.md:3) and [what comes next](docs/plan.md), [`cart.ts`](https://example.com/cart.ts)" },
       // what only begins as a file keeps all its words, and so does the middle that Markdown takes for strong ones
-      { type: "text", text: "Run `vendor/bin/phpunit tests/a.php` on **src**/pay/a.ts, a `res.json` of TypeScript/Node.js, __all__ of it. __Then__.so" },
+      { type: "text", text: "Run `vendor/bin/phpunit tests/a.php` on **src**/pay/a.ts, a `res.json` of TypeScript/Node.js, __all__ of it in src/__mocks__. __Then__.so" },
       { type: "text", text: Array.from({ length: 24 }, (_, n) => `${"x".repeat(n % 9)} src/some-folder/a${n}.ts`).join(" ") }));
     await open();
     const files = page.locator(".says").first().locator(".file");
-    await until(async () => await files.count() === 9);
+    await until(async () => await files.count() === 10);
     // two that are called the same are told apart, also by what stands between lines
-    deepEqual(await bare(files), ["api/index.ts:12", "web/index.ts", "plan.md", "client/", "cart.test.ts", "pkg/__init__.py", "web/__init__.py", "plan.md:3", "what comes next"]);
-    equal(await page.locator(".says").nth(1).innerText(), "Run vendor/bin/phpunit tests/a.php on src/pay/a.ts, a res.json of TypeScript/Node.js, all of it. Then.so");
+    deepEqual(await bare(files), ["api/index.ts:12", "web/index.ts", "plan.md", "client/", "cart.test.ts:42", "pkg/__init__.py", "web/__init__.py", "page.tsx", "plan.md:3", "what comes next"]);
+    equal(await page.locator(".says").nth(1).innerText(), "Run vendor/bin/phpunit tests/a.php on src/pay/a.ts, a res.json of TypeScript/Node.js, all of it in src/__mocks__. Then.so");
     // wherever a line ends, the sign stands on the one its name begins on
     const rows = page.locator(".says").nth(2).locator(".name");
     equal(await rows.count(), 24);
     deepEqual(await rows.evaluateAll((names) => names.filter((name) => { const range = name.ownerDocument.createRange(); range.setStart(name.firstChild!, 0); range.setEnd(name.firstChild!, 1); const letter = range.getBoundingClientRect(), sign = name.lastElementChild!.getBoundingClientRect(); return sign.right > letter.left || Math.abs(sign.top - letter.top) > 8; }).length), 0);
-    deepEqual(await Promise.all((await files.all()).map((one) => one.getAttribute("title"))), ["src/api/index.ts:12", "src/web/index.ts", "docs/plan.md", "next/client/", "src/__tests__/cart.test.ts", "pkg/__init__.py", "web/__init__.py", "/work/docs/plan.md:3", "docs/plan.md"]);
+    deepEqual(await Promise.all((await files.all()).map((one) => one.getAttribute("title"))), ["src/api/index.ts:12", "src/web/index.ts", "docs/plan.md", "next/client/", "src/__tests__/cart.test.ts:42", "pkg/__init__.py", "web/__init__.py", "app/(auth)/__tests__/page.tsx", "/work/docs/plan.md:3", "docs/plan.md"]);
     // nothing of the folder has any room, and each has its sign
     for (const whole of await page.locator(".says .file .whole").all()) equal(await whole.evaluate((folder) => folder.getBoundingClientRect().width), 0);
-    await until(async () => await files.locator(".kind svg").count() === 9);
+    await until(async () => await files.locator(".kind svg").count() === 10);
     // who hears it hears the whole path, and a link says its own words
     for (const [name, to] of [["src/api/index.ts:12", "src%2Fapi%2Findex.ts%3A12"], ["what comes next", "docs%2Fplan.md"]] as const) ok((await page.getByRole("link", { name, exact: true }).getAttribute("href"))!.startsWith(`/next/pane/pay/file/${to}`));
     equal(await page.getByRole("link", { name: "cart.ts", exact: true }).getAttribute("href"), "https://example.com/cart.ts");
+    equal(await page.getByRole("link", { name: "https://example.com/__tests__/b.html" }).getAttribute("href"), "https://example.com/__tests__/b.html");
     equal(await page.evaluate(`{ const all = getSelection(); all.selectAllChildren(document.querySelector(".says p")); const said = all.toString(); all.removeAllRanges(); said; }`), "Look at src/api/index.ts:12, src/web/index.ts and docs/plan.md로, also next/client/.");
     await page.getByRole("link", { name: "src/web/index.ts" }).tap();
     await until(() => /\/file\/.*src%2Fweb%2Findex\.ts$/.test(page.url()));
