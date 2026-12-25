@@ -151,10 +151,12 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     const late = current.since !== null && Date.now() - current.since > LEFT_MS, stands = late ? null : stand(current);
     // older ones are read also for the room above it
     if (stands === "there" || late || over) { left.current = null; setNow((now) => ({ ...now })); }
+    // where it stands by now is where they read it
+    if (late && held.current) hold();
     // whoever has come so far without it is at the end now
     if (!stands && !left.current && !held.current && key !== null) leave(key);
     return stands !== null;
-  }, [key, stand]);
+  }, [key, stand, hold]);
 
   /** What a press opened further down than the chat is seen comes up, as far as its line has room. */
   const reveal = useCallback((): void => {
@@ -196,7 +198,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     if (!row.isConnected) { if (!HANGS) put(box, end - restAt(to - taken, last)); hold(); return false; }
     // and all of it goes with the lower end of the box, as where a keyboard comes, or what is pressed to answer
     const scrolled = to - at - taken, wanted = top - scrolled + footOf(box) - foot, moved = topOf(row) - wanted, grew = HANGS ? -moved : end - last - moved;
-    // the browser tells it later than this saw it where the rows changed in the same moment
+    // where the rows changed in the same moment, the browser tells of a scroll only after this saw it
     const went = now.went || Math.abs(scrolled) >= 1;
     if (nameless && !isWritten(row)) {
       now.nameless = false;
@@ -266,7 +268,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
       const from = follows.current;
       if (now) {
         // above the end a row is held anyway, and nobody is led back but who belongs there
-        if (held.current && restIn(box) >= (fromEnd.current ? NEAR : AT_END)) { if (left.current) hold(); return; }
+        if (held.current && restIn(box) >= (fromEnd.current ? NEAR : AT_END)) return;
         follows.current = restIn(box);
         hold();
       } else if (from !== null) {
@@ -276,7 +278,12 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
       }
     };
     const anew = (): void => { passed.current = false; look(); };
-    const press = ({ target, pointerType, button }: PointerEvent): void => { if (pointerType !== "mouse" || button !== 0 || !content.current?.contains(target as Node)) return; down = true; anew(); };
+    const press = ({ target, pointerType, button }: PointerEvent): void => {
+      if (!content.current?.contains(target as Node)) return;
+      // whoever is at something here is led nowhere else, and it stays under their finger
+      if (left.current) { settle(); hold(); }
+      if (pointerType === "mouse" && button === 0) { down = true; anew(); }
+    };
     const release = (): void => { down = false; look(); };
     const heard = new AbortController(), { signal } = heard;
     document.addEventListener("selectionchange", anew, { signal });
@@ -310,12 +317,9 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   const isAbove = useCallback((row: Element): boolean => topOf(row) < topOf(scroller.current!) + UPPER - OFF, [scroller]);
   const onPress = useCallback((target: Element): void => {
     const line = target.closest("[aria-expanded], details > summary"), within = line?.closest("figure, li, .work, .me, .row"), box = scroller.current;
-    if (!box) return;
+    if (!line || !within || !box) return;
     // what grew since the last look moves nothing
     settle();
-    // and whoever is at something here is led nowhere else
-    if (left.current) hold();
-    if (!line || !within) return;
     if (line.matches("[aria-expanded=true], [open] > summary")) {
       const own = line.closest("[data-id]"), turn = (within as HTMLElement).dataset["turn"], last = turn === undefined ? undefined : Array.from(content.current!.children).findLast((row) => turnOf(row) === turn);
       if (last) { drawFrom(last.nextElementSibling, box.clientHeight); settle(); }

@@ -5837,7 +5837,7 @@ export const WAYS: Ways = {
     ok(Math.abs(await rest(next) - stood) <= 2);
   } },
 
-  "a line that stood low on the screen is there again once there is room above it, but not under who taps it or marks words; and who finds it gone has seen what stands at the end": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+  "a line that stood low on the screen is there again once there is room above it, but not under a finger or who marks words, nor long after; and who finds it gone has seen what stands at the end": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     const tab = (pane: string): Locator => page.locator(`.pane nav a[href$="/pane/${pane}"]`), log = page.getByRole("log"), line = page.getByText("Line 110."), fetch = pc.fetch.bind(pc);
     let older = Promise.withResolvers<void>();
     pc.gone("question:q1");
@@ -5853,19 +5853,25 @@ export const WAYS: Ways = {
     older.resolve();
     await until(async () => Math.abs(await below() - 380) < 24);
 
-    for (const does of ["taps", "marks"] as const) {
+    for (const does of ["touches", "marks", "waits"] as const) {
       older = Promise.withResolvers();
       await page.reload();
       await see(line);
       const at = await rest(line), { x, y } = (await line.boundingBox())!;
-      if (does === "taps") await page.touchscreen.tap(x + 10, y + 10);
-      else { await page.mouse.move(x + 10, y + 10); await page.mouse.down(); await page.mouse.move(x + 200, y + 12, { steps: 5 }); }
+      if (does === "touches") await line.dispatchEvent("pointerdown", { pointerType: "touch", bubbles: true });
+      else if (does === "marks") { await page.mouse.move(x + 10, y + 10); await page.mouse.down(); await page.mouse.move(x + 200, y + 12, { steps: 5 }); }
+      else await page.evaluate("{ const now = Date.now.bind(Date); Date.now = () => now() + 6_000; }");
       older.resolve();
       await page.getByText("Line 100.").waitFor({ state: "attached" });
       await Bun.sleep(300);
       ok(Math.abs(await rest(line) - at) <= 2, does);
+      await page.mouse.up();
+      // there it is from now on
+      await tab("export").click();
+      await see(page.getByText("All of export."));
+      await tab("pay").click();
+      await until(async () => Math.abs(await rest(line) - at) <= 2);
     }
-    await page.mouse.up();
 
     // somebody took all of that back and went on from further up
     await tab("export").click();
@@ -5901,6 +5907,43 @@ export const WAYS: Ways = {
     await see(page.getByText("All of export."));
     await tab("pay").click();
     await until(async () => await line.count() === 1 && Math.abs(await rest(line) - at) <= 2);
+  } },
+
+  "whoever goes to another tab in the middle of an answer that is written finds their line where it was, also once that is finished, and nothing of one that was stopped": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    const tab = (pane: string): Locator => page.locator(`.pane nav a[href$="/pane/${pane}"]`), line = page.getByText("Step 10.", { exact: true }), steps = (many: number): string => Array.from({ length: many }, (_, i) => `Step ${i}.`).join("\n\n");
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    pc.chats.set("export", talk({ type: "text", text: "All of export." }));
+    const goes = async (meanwhile: () => void): Promise<void> => {
+      await tab("export").click();
+      await see(page.getByText("All of export."));
+      meanwhile();
+      pc.delayMs = 400;
+      await tab("pay").click();
+      await line.waitFor({ timeout: 300 });
+    };
+    await open();
+    await see(page.getByText("원인은 재시도였습니다."));
+    pc.writes("pay", steps(60));
+    await line.waitFor({ state: "attached" });
+    await line.evaluate((line) => line.scrollIntoView());
+    const at = await rest(line);
+    for (const [last, meanwhile] of [
+      ["Step 69.", () => { pc.writes("pay", steps(70)); }],
+      ["Step 79.", () => { pc.say("pay", { type: "text", id: "whole", at: Date.now(), text: steps(80) }); pc.writes("pay", ""); pc.change("pay", { status: "idle" }); }],
+    ] as const) {
+      await goes(meanwhile);
+      ok(Math.abs((await line.boundingBox())!.y - at) <= 2);
+      await page.getByText(last, { exact: true }).waitFor({ state: "attached" });
+      ok(Math.abs(await rest(line) - at) <= 2);
+      pc.delayMs = 0;
+    }
+    pc.change("pay", { status: "working" });
+    pc.writes("pay", "Never said.");
+    await page.getByText("Never said.").waitFor({ state: "attached" });
+    await goes(() => { pc.forgets("pay"); pc.change("pay", { status: "idle" }); });
+    equal(await page.getByText("Never said.").count(), 1);
+    await until(async () => await page.getByText("Never said.").count() === 0);
   } },
 
   "a chat read deep in a long answer beside a box keeps its place and width over a reload while the box comes late": { size: { width: 1000, height: 800 }, async walk({ page, pc, open }) {

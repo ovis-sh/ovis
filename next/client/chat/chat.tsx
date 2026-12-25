@@ -107,7 +107,8 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
 
   // what goes on in the background is no turn any more
   const status = pane.agent && (pane.status === "blocked" || (pane.status === "working" && !pane.background)) ? pane.status : null, resting = !status;
-  useLayoutEffect(() => { if (resting) reader.rest(); }, [reader, resting, view?.unsure, view?.writing]);
+  // what it wrote before may be in what the PC tells next
+  useLayoutEffect(() => { if (resting && heard) reader.rest(); }, [reader, resting, heard, view?.unsure, view?.writing]);
   const { thinking } = settings, writing = view?.writing, record = view?.entries ?? NONE, entries = useMemo(() => writing ? [...record, writing] : record, [record, writing]);
   // between two messages that wait for it an agent rests for a moment too
   const [rested, setRested] = useState(false);
