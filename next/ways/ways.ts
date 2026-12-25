@@ -1434,6 +1434,30 @@ export const WAYS: Ways = {
     await gone(same);
   } },
 
+  "one ~ is written and two strike out, wherever an answer has them, also while it comes in": { async walk({ page, pc, open }) {
+    const said = [
+      "## 3~6개를 300~800줄", "PR은 3~6개를 300~800줄로 묶고 ~~하나씩~~ 올려요.", "- 1~2일, **3~4일**, 5~6일", "| 언제 | 얼마 |\n| --- | --- |\n| 3~6시 | 10~20줄, ~~30줄~~ |", "> 平日は 9~18時、土曜は 10~15時です。", "It took ~5 s and then ~3 s, in ~/shop~ or so.",
+    ];
+    const chat = page.getByRole("log"), struck = (): Promise<string[]> => chat.locator("del, s").allTextContents();
+    await page.addInitScript(() => { Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { (globalThis as { took?: string }).took = text; } } }); });
+    pc.another("count", talk({ type: "user", text: "How much is in one?" }, { type: "text", text: said.join("\n\n") }));
+    await open("/next/pane/count");
+    await see(chat.getByRole("heading", { name: "3~6개를 300~800줄", exact: true }));
+    for (const words of ["PR은 3~6개를 300~800줄로 묶고 하나씩 올려요.", "1~2일, 3~4일, 5~6일", "平日は 9~18時、土曜は 10~15時です。", "It took ~5 s and then ~3 s, in ~/shop~ or so."]) await see(chat.getByText(words, { exact: true }).first());
+    await see(chat.getByRole("cell", { name: "3~6시", exact: true }));
+    deepEqual(await struck(), ["하나씩", "30줄"]);
+    await chat.getByRole("button", { name: "Copy as plain text" }).last().press("Enter");
+    await until(() => page.evaluate(() => (globalThis as { took?: string }).took?.includes("PR은 3~6개를 300~800줄로") ?? false));
+    // and so while it is written
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    await open("/next/pane/pay");
+    await see(page.getByText("원인은 재시도였습니다."));
+    pc.writes("pay", "모두 3~6개를 300~800줄");
+    await see(chat.getByText("모두 3~6개를 300~800줄"));
+    deepEqual(await struck(), []);
+  } },
+
   "what a newer PC tells in words of its own stands in the list and the chat, and its question is answered in the terminal": { async walk({ page, pc, open }) {
     const newer = (what: object): never => what as never;
     pc.change("count", newer({ status: "dancing", finish: "danced" }));

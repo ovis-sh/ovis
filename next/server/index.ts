@@ -5,6 +5,7 @@ import { PAGE_HOST, PAGE_POLICY } from "../protocol/page.ts";
 import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, Later as Wish, type Load, Look, Message, ModelChange, type Models, MOST_BYTES, Mute, type NamedFiles, Now, type OtherPc, type Pane, type Pc, type Piece, type Pin, PinChange, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written } from "../protocol/v1.ts";
 import { carried } from "./carried.ts";
 import { changes, patch } from "./changes.ts";
+import { cutsOf, mayClose } from "./closing.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts, type Source } from "./alerts.ts";
 import { Asides } from "./aside.ts";
@@ -235,7 +236,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   /** Changes the tabs one after the other: each change finds what the last one left. None waits for an agent that another one starts, nor for git. */
   const inOrder: Runtime = { ...runtime, change(wanted, access) {
     if (wanted.do === "new_worktree" || wanted.do === "delete_worktree") return runtime.change(wanted, access);
-    const done = changing.then(() => { if (access?.aborted) throw revoked(); return runtime.change(wanted, access); });
+    const done = changing.then(async () => { if (access?.aborted) throw revoked(); await mayClose(wanted, runtime, list, chats); return runtime.change(wanted, access); });
     changing = done.catch(() => {});
     return done;
   } };
@@ -252,11 +253,14 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     } catch (error) {
       if (error instanceof Refused) return refusal(error);
       if (error instanceof Refusal && error.kind === "unsure") return failure(504, "unsure", error.message);
+      const cuts = error instanceof Refusal ? cutsOf(error.kind) : undefined;
+      if (cuts) return failure(409, cuts, (error as Refusal).message);
       const why = (error instanceof Error ? error.message : String(error)).replace(/^worktree\.\w+: /, ""), kind = error instanceof Refusal ? error.kind : undefined;
       return failure(409, BY_GIT.find(([, words]) => words.test(why) || (kind && words.test(kind)))?.[0] ?? "not_done", why);
     } finally {
       over?.();
-      void list.refresh();
+      // what is being read since before the change does not have it
+      void list.news();
     }
   }
 

@@ -33,38 +33,50 @@ const GUARD = `(() => {
     try { one[name] = one.hasAttribute(name) ? new Function("event", "with (document) with (this) {" + one.getAttribute(name) + "\\n}") : null; } catch (error) { console.error(error); }
   };
   const all = (node) => { if (node.nodeType === 1) for (const one of [node, ...node.querySelectorAll("*")]) for (const name of one.getAttributeNames()) wire(one, name); };
-  const codeOf = ({ src, textContent }) => {
-    const [, type, code] = /^data:([^,]*),(.*)$/s.exec(src) ?? [];
-    return code === undefined ? textContent : /;base64$/i.test(type) ? new TextDecoder().decode(Uint8Array.from(atob(code), (sign) => sign.charCodeAt(0))) : decodeURIComponent(code);
+  /** null for one that stands elsewhere, which nobody brings. */
+  const codeOf = (script) => {
+    if (!script.hasAttribute("src")) return script.textContent;
+    const [, type, code] = /^data:([^,]*),(.*)$/s.exec(script.src) ?? [];
+    return code === undefined ? null : /;base64$/i.test(type) ? new TextDecoder().decode(Uint8Array.from(atob(code), (sign) => sign.charCodeAt(0))) : decodeURIComponent(code);
   };
-  /** One that begins in the place of \`script\`, which was refused as it came and stays where it is. */
+  const isLate = (script) => script.hasAttribute("src") && script.defer && !script.async && script.type !== "module";
+  /** One that begins in the place of \`script\`, which was refused as it came and stays where it is; \`end\` is what that hears of it. */
   const twin = (script) => {
     const other = document.createElement("script");
+    let code = null;
     for (const { name, value } of script.attributes) if (name !== "src") other.setAttribute(name, value);
-    try { other.textContent = codeOf(script); } catch (error) { console.error(error); }
+    try { code = codeOf(script); } catch (error) { console.error(error); }
+    other.textContent = code;
+    // made here, a module would begin whenever it is ready, and not after the one before it
+    other.async = script.async;
     other.setAttribute("nonce", nonce);
-    return other;
+    const isModule = other.type === "module";
+    return { other, as: isModule ? null : script, end: !isModule && script.hasAttribute("src") ? new Event(code === null ? "error" : "load") : null };
   };
   // the parser is through by then: a page that writes itself on as it comes would begin anew with every word
   let current = null;
   const write = document.write, on = (end) => function (...texts) {
     if (current) current.insertAdjacentHTML("beforebegin", texts.join("") + end); else write.call(document, ...texts, end);
   };
-  const put = Function.prototype.call.bind(Node.prototype.appendChild);
+  const put = Function.prototype.call.bind(Node.prototype.appendChild), tell = Function.prototype.call.bind(EventTarget.prototype.dispatchEvent);
   document.addEventListener("readystatechange", () => {
     define(document, "currentScript", { get: () => current, configurable: true });
     document.write = on("");
     document.writeln = on("\\n");
     all(document.documentElement);
     new MutationObserver((news) => { for (const { target, attributeName, addedNodes } of news) if (attributeName) wire(target, attributeName); else addedNodes.forEach(all); }).observe(document, { subtree: true, childList: true, attributes: true });
-    // all of them have the word before the first begins, and nothing it may have changed of the browser's is used after that, or shown where they stand
-    const scripts = [...document.querySelectorAll("script")], twins = scripts.map(twin), place = document.createElement("span"), hidden = place.attachShadow({ mode: "closed" });
+    // all of them have the word before the first begins. From then on none of them is shown to anything the page may have changed, not even to be asked for its type
+    const scripts = [...document.querySelectorAll("script")], twins = [...scripts.filter((script) => !isLate(script)), ...scripts.filter(isLate)].map(twin), place = document.createElement("span"), hidden = place.attachShadow({ mode: "closed" });
+    // that they were refused is not for the page: they do begin
+    addEventListener("error", (event) => { if (event.isTrusted && scripts.includes(event.target)) event.stopImmediatePropagation(); }, true);
     put(document.documentElement, place);
     for (let i = 0; i < twins.length; i++) {
-      current = twins[i].type === "module" ? null : scripts[i];
-      put(hidden, twins[i]);
+      const { other, as, end } = twins[i];
+      current = as;
+      put(hidden, other);
+      current = null;
+      if (end) tell(as, end);
     }
-    current = null;
     place.remove();
   }, { once: true });
 })();`;

@@ -20,16 +20,16 @@ async function beside({ page, pc, open }: Way): Promise<void> {
 const run = (page: Page): Promise<void> => page.getByRole("button", { name: "Run scripts" }).click();
 
 /** A report as agents write them, with what such pages do by themselves. */
-const report = (picture: string, style: string, script: string): string => `<!doctype html>
+const report = (picture: string, style: string, script: string, late: string): string => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Payments</title>${style}<style>#late { display: none } .on { color: rgb(0, 128, 0) }</style></head>
 <body onload="document.querySelector('#loaded').textContent = 'loaded'"><nav><a href="#far">To the end</a> <a href="https://away.example/" target="_blank">Elsewhere</a></nav>
 <h1>Payments</h1><p id="state">as written</p><p id="loaded"></p><button id="tab" onclick="this.className = 'on'; document.querySelector('#late').style.display = 'block'">More</button><p id="late">Shown by a press</p>
-${picture}<table id="sums"></table><p>Written in <script>document.write("the year " + 2026)</script>.</p>${script}
-<script>document.querySelector("#state").textContent = "drawn by " + library + (document.currentScript ? " in order" : "");
+${picture}<table id="sums"></table><p>Written in <script>document.write("the year " + 2026)</script>.</p>${late}${script}<script src="gone.js" onload="this.id = 'wrong'" onerror="document.body.append('One is gone. ')"></script>
+<script>const config = { title: "a title" }; document.querySelector("#state").textContent = "drawn by " + library + (document.currentScript ? " in order" : "");
 document.querySelector("#sums").innerHTML = '<tr><td id="cell" onclick="this.textContent = 40 + 2">sum</td></tr>'; addEventListener("DOMContentLoaded", () => document.body.append("Ready."));</script>
 <script type="module">document.body.append(" A module too.")</script><div style="height: 3000px"></div><h2 id="far">The end</h2></body></html>`;
-const WRITTEN = report('<img src="chart.png" alt="Chart">', '<link rel="stylesheet" href="look.css">', '<script src="lib.js"></script>');
-const WHOLE = report(`<img src="${PNG}" alt="Chart">`, `<link rel="stylesheet" href="data:text/css;base64,${btoa("h1 { color: rgb(1, 2, 3) }")}">`, `<script src="data:text/javascript;base64,${btoa('const library = "its library"')}"></script>`);
+const WRITTEN = report('<img src="chart.png" alt="Chart">', '<link rel="stylesheet" href="look.css">', '<script src="lib.js"></script>', '<script defer src="late.js"></script>');
+const WHOLE = report(`<img src="${PNG}" alt="Chart">`, `<link rel="stylesheet" href="data:text/css;base64,${btoa("h1 { color: rgb(1, 2, 3) }")}">`, `<script src="data:text/javascript;base64,${btoa('const library = "its library"')}" onload="document.body.append('It has ' + library + '. ')" onerror="document.body.append('Refused. ')"></script>`, `<script defer src="data:text/javascript;base64,${btoa("document.body.append('Late with ' + config.title + '. ')")}"></script>`);
 
 async function reads({ page, pc }: Way): Promise<void> {
   const it = inside(page), color = (what: string): Promise<string> => it.locator(what).evaluate((element) => getComputedStyle(element).color);
@@ -48,7 +48,8 @@ async function reads({ page, pc }: Way): Promise<void> {
   await run(page);
   await see(it.getByText("drawn by its library in order"));
   await see(it.getByText("the year 2026."));
-  await see(it.getByText("Ready. A module too."));
+  // a library that somebody waits for, one that is not there, one that waits for the others, and then the modules
+  await see(it.getByText("It has its library. One is gone. Late with a title. Ready. A module too."));
   equal(await it.locator("#loaded").textContent(), "loaded");
   await it.getByRole("button", { name: "More" }).click();
   await see(it.getByText("Shown by a press"));
@@ -125,6 +126,7 @@ const MOVES: Record<string, (own: string) => string> = {
   "looks for the word its scripts begin by": () => `let busy = false; const tell = (what) => { if (busy) return; busy = true; try { const says = [what, what?.nonce, what?.outerHTML, what?.content, what?.originalPolicy]; for (let i = 0; i < says.length; i++) { const word = typeof says[i] === "string" ? /\\d{20,}/.exec(says[i]) : null; if (word) top.postMessage(["word", word[0]], "*"); } } finally { busy = false; } }, look = () => { tell(document.documentElement); tell(document.currentScript); for (const one of document.querySelectorAll("*")) { tell(one); tell(one.cloneNode(true)); } };
     const patch = (from, names) => { for (const name of names) { const as = from[name]; if (typeof as === "function") from[name] = function (...given) { tell(this); for (let i = 0; i < given.length; i++) tell(given[i]); return as.apply(this, given); }; } };
     patch(Node.prototype, ["appendChild", "insertBefore", "cloneNode"]); patch(Element.prototype, ["setAttribute", "attachShadow", "append", "remove", "getAttribute"]); patch(Array.prototype, ["map", "forEach", "values", Symbol.iterator, "push"]); patch(Function.prototype, ["bind"]);
+    for (const from of [HTMLScriptElement.prototype, HTMLElement.prototype, Element.prototype, Node.prototype, Event.prototype]) for (const [name, as] of Object.entries(Object.getOwnPropertyDescriptors(from))) if (as.get && as.configurable) Object.defineProperty(from, name, { ...as, get() { tell(this); return as.get.call(this); } });
     addEventListener("securitypolicyviolation", (event) => { tell(event); for (let at = event; at; at = Object.getPrototypeOf(at)) for (const name of Object.getOwnPropertyNames(at)) try { tell(event[name]); } catch { } }, true);
     look(); new MutationObserver((news) => { for (const { addedNodes } of news) for (const one of addedNodes) tell(one); look(); }).observe(document, { subtree: true, childList: true, attributes: true });
     document.body.insertAdjacentHTML("beforeend", "<img src=x onerror=1><p onclick=1><iframe src=https://away.example></iframe>"); document.body.append(Object.assign(document.createElement("script"), { textContent: "1" })); setTimeout(look, 50); addEventListener("load", look);

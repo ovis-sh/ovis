@@ -57,6 +57,8 @@ export async function whole(html: string, page: string, read: (path: string, mos
     // a sharper one for this screen would be asked for in its place
     if (element === "img") one.removeAttribute("srcset");
   } });
+  // the browser takes what one of these names, though it is not there, and not the picture after it
+  put.on("picture source[srcset]", { element: (one) => { if (!/^\s*data:/i.test(one.getAttribute("srcset")!)) one.removeAttribute("srcset"); } });
   put.on("a[href], area[href]", { element: (one) => { if (!one.getAttribute("href")!.trim().startsWith("#")) one.setAttribute("target", "_blank"); } });
   return put.transform(html);
 }

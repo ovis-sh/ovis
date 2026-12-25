@@ -67,6 +67,11 @@ it("has a link that leads out of the page open nothing in its place, and one to 
     .toBe('<a href="#two">2</a><a href="https://away.example" target="_blank">out</a><a href="other.html" target="_blank">other</a><a name="x">x</a>');
 });
 
+it("shows the picture itself where a sharper or darker one is named beside it", async () => {
+  expect(await drawn('<picture><source srcset="dark.png" media="(prefers-color-scheme: dark)"><source srcset="data:image/gif;base64,AA"><img src="chart.png"></picture>'))
+    .toBe(`<picture><source media="(prefers-color-scheme: dark)"><source srcset="data:image/gif;base64,AA"><img src="${data("image/png", "png")}"></picture>`);
+});
+
 it("reads an old Korean page by its letters, and refuses what a person may not open", async () => {
   expect(await (await files.page(put(join(out, "old.html"), new Uint8Array([0x3c, 0x70, 0x3e, 0xb0, 0xa1, 0xb3, 0xaa])), shop)).text()).toBe("<p>가나");
   symlinkSync(join(home, ".ssh/id"), join(out, "key.html"));
