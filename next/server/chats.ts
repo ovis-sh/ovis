@@ -60,15 +60,15 @@ export class Chats {
     const { mark, status, background } = state, busy = (status === "working" && !background) || status === "blocked" || (status === "unknown" && last?.pid === pid && last?.busy === true);
     const paths = [...new Set([...await records.of(running), ...known ? [known] : []])];
     const just = last !== undefined && at - last.at < CLOSE_MS;
-    const lines = await Promise.all(paths.map(async (path) => [...await this.#linesOf(records, path), ...this.writes.get(path)?.split("\n") ?? []]));
     // where nobody has said anything since it started, what stands further up is of another conversation
-    const since = agent.unsaid?.(terminal) ?? null;
-    const { at: shown, ahead, thin } = belongs(since ?? terminal, lines, paths.indexOf(known!), just, said, Boolean(running.session && paths[0]?.includes(running.session)));
+    const since = agent.unsaid?.(terminal) ?? null, up = agent.isUp?.(terminal) === true;
+    const lines = await Promise.all(paths.map(async (path) => [...(await this.#linesOf(records, path)).slice(up ? 0 : -50), ...this.writes.get(path)?.split("\n") ?? []]));
+    const { at: shown, ahead, thin } = belongs(since ?? terminal, lines, paths.indexOf(known!), just, said, Boolean(running.session && paths[0]?.includes(running.session)), up);
     // a long answer fills the terminal before it is in the record, and a dialog may cover all of it: within one turn it stays the same.
     // One that another pane is in is not believed at once: that agent has written the same, unless it wants ours, as we did its own before: then each was taken for the other
     const stays = busy && agent?.staysAtWork === true, sameStatus = stays && status !== "unknown" && last?.mark === mark, moves = known !== undefined && shown >= 0 && paths[shown] !== known;
     const isTaken = moves && (sameStatus || just) && [...this.#known].some(([other, { record, wants }]) => other !== pane && record === paths[shown] && !(wants === known && last?.wants === record));
-    const agrees = isTaken ? undefined : paths[shown], held = agrees ?? (sameStatus || isTaken ? known : undefined);
+    const agrees = isTaken ? undefined : paths[shown], held = agrees ?? (sameStatus || isTaken || (up && last?.mark === mark) ? known : undefined);
     // such an answer can take minutes, and after a start of ours no look came before it, or the terminal shows next to nothing:
     // then the program itself may tell, and what it says stands first
     const own = since === null && (held === undefined || isTaken || (moves && sameStatus) || (agrees && thin && shown > 0)) ? await records.own?.(running, paths) : undefined, shows = agrees !== undefined && !ahead && (own ?? agrees) === agrees;
@@ -210,7 +210,7 @@ export class Chats {
     try {
       const mark = await records.mark(path), kept = this.#lines.get(path);
       if (kept?.mark === mark) return kept.lines;
-      const lines = (await records.read(path))?.shown.slice(-50) ?? [];
+      const lines = (await records.read(path))?.shown ?? [];
       if (this.#lines.size > 1_000) this.#lines.clear();
       this.#lines.set(path, { mark, lines });
       return lines;

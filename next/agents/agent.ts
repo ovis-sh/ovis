@@ -60,6 +60,8 @@ export interface Agent {
    * where nobody seems to have said anything there yet; null where somebody has, or that is not certain.
    */
   unsaid?(terminal: string): string | null;
+  /** Whether somebody looks further up in it, where it scrolls by itself: its last lines without colours are not there then. */
+  isUp?(terminal: string): boolean;
   /**
    * What tells that its turn has ended while something it started in it goes on, and wakes it when it ends: `told`, its
    * words to the runtime beside its status; or, where the runtime does not hand those on, the `work` of its record, and

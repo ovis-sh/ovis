@@ -1,3 +1,4 @@
+import { readFile, readlink } from "node:fs/promises";
 import * as z from "zod/mini";
 import { agentNamed, agentOf, isAgent } from "../agents/index.ts";
 import { panesIn } from "../protocol/shape.ts";
@@ -7,7 +8,7 @@ import { changeCore, type Seen } from "./core-change.ts";
 import { appLayout, checkoutOf, type Kept, OTHER, ownLayout, tabId, withPanes } from "./core-layout.ts";
 import { type Line, lineTo, type Machine, ownLine } from "./core-line.ts";
 import { coreTerminal } from "./core-terminal.ts";
-import { type Found, folderName, Homes, pasted, type Reading, type Runtime, type State } from "./runtime.ts";
+import { type Found, folderName, Homes, pasted, type Reading, type Running, type Runtime, type State } from "./runtime.ts";
 import { worktreesOf } from "./worktrees.ts";
 
 const text = z.nullish(z.string());
@@ -163,6 +164,18 @@ const Single = z.extend(Terminal, {
   foreground: z.nullish(z.object({ name: text, pid: z.nullish(z.number()), argv: z.nullish(z.array(z.string())), cwd: text })),
 });
 
+/**
+ * What stands in front in the terminal of this shell where that hides itself, as Codex does on Linux: herdr-core says
+ * nothing of it then, as of a script. Its command is to be read all the same, and it was started in the folder the shell is in.
+ */
+async function hiddenIn(shell: number | null | undefined): Promise<{ folder?: string; front?: Running["processes"][number] }> {
+  if (!shell || process.platform !== "linux") return {};
+  const pid = await readFile(`/proc/${shell}/stat`, "utf8").then((line) => Number(line.slice(line.lastIndexOf(")")).split(" ")[6]), () => 0);
+  if (!await readlink(`/proc/${pid}/exe`).then(() => false, ({ code }) => code === "EACCES")) return {};
+  const [argv, folder] = await Promise.all([readFile(`/proc/${pid}/cmdline`, "utf8").catch(() => ""), readlink(`/proc/${shell}/cwd`).catch(() => "")]);
+  return { folder, front: { pid, argv: argv.split("\0").slice(0, -1) } };
+}
+
 /** The size of a terminal nobody looks at, where herdr-core's own configuration names no other. */
 const UNWATCHED = { cols: 200, rows: 120 };
 
@@ -226,8 +239,8 @@ export function core(socket: string, env: () => Promise<Record<string, string>> 
       });
     },
     async running(pane) {
-      const { cwd, foreground } = await single(pane);
-      return { folder: foreground?.cwd || cwd, session: null, processes: foreground?.pid ? [{ pid: foreground.pid, argv: foreground.argv ?? [] }] : [] };
+      const { cwd, foreground, pid } = await single(pane), { folder, front } = foreground?.pid ? { folder: foreground.cwd, front: { pid: foreground.pid, argv: foreground.argv ?? [] } } : await hiddenIn(machine ? null : pid);
+      return { folder: folder || cwd, session: null, processes: front ? [front] : [] };
     },
     async open(pane, wanted) {
       const [{ cols: columns, rows, pid }, status] = await Promise.all([single(pane), ask("server.status")]);

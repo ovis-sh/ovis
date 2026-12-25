@@ -149,3 +149,5 @@ function composer(lines: readonly string[]): [from: number, to: number] | null {
 
 /** What went wrong at its start is to be read, but not how much of the allowance is left, nor that there is something to look at. */
 export const unsaid = (terminal: string): string | null => written(terminal) === null ? null : unsaidUnder(terminal, /^ *>_ OpenAI Codex \(v\d[^)]*\)$/, /^ *(?:[›»!](?! *\/)(?: |$)|■|⚠(?! \d|.*\b(?:limit|left)\b))/);
+
+export const isUp = (terminal: string): boolean => /^ +↓ Back to bottom · esc *$/m.test(terminal);
