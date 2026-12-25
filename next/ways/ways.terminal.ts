@@ -203,16 +203,25 @@ export const TERMINAL_WAYS: Ways = {
   } },
 
   "who comes back to a terminal is shown no question, which may be answered by now, and nothing of another run": { async walk({ page, pc, open }) {
-    const terminal = pc.terminal("pay"), goes = (name: string): Promise<void> => tap(page.getByRole("link", { name }));
+    const terminal = pc.terminal("pay"), goes = (name: string): Promise<void> => tap(page.getByRole("link", { name })), field = page.getByLabel("Password or PIN");
+    const works = (): void => pc.change("pay", { status: "working" });
+    const asks = async (): Promise<void> => { pc.change("pay", { status: "blocked" }); await until(async () => /^\(1\)/.test(await page.title())); };
     pc.gone("question:q1");
-    pc.change("pay", { status: "idle" });
+    works();
     terminal.print("$ here it is");
     await open(TERMINAL);
-    for (const comes of [() => pc.put({ ...pc.entities.get("pc") as Pc, run: "second" }), () => pc.change("pay", { status: "blocked" })]) {
+    for (const [before, meanwhile] of [
+      [works, () => pc.put({ ...pc.entities.get("pc") as Pc, run: "second" })],
+      [asks, works],
+      // the list tells of a question a moment after it stands on the terminal
+      [works, async () => { await asks(); works(); }],
+      [async () => { terminal.print("\r\nPassword: "); await field.fill("hidden"); await field.press("Enter"); await until(() => terminal.typed === "hidden\r"); terminal.print("\r\n"); await gone(field); }, works],
+    ] as const) {
       await shows(page, "$ here it is");
+      await before();
       await goes("Chat");
       await gone(face(page));
-      comes();
+      await meanwhile();
       terminal.misses = true;
       await goes("Terminal");
       await see(page.getByText("Opening the terminal…"));

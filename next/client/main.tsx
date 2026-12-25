@@ -149,11 +149,18 @@ function App({ all, news, outbox, drafts, read }: { all: Pcs; news: News } & Pic
   const top = useNote(useSyncExternalStore(news.subscribe, () => news.items().length > 0)), note = top && (here || !narrow) && <top.Note pcs={pcs} news={news} outbox={outbox} />;
   const spoken = useSpoken();
   // the screen stands at the same place in both, so that a phone that is turned loses nothing that was begun on it
-  return <>{spoken && <spoken.Spoken />}<Beside {...{ pcs, read, chosen, list: narrow ? null : list }}><div className="relative flex h-full min-w-0 flex-col">
+  return <>{spoken && <spoken.Spoken />}<Left pcs={views} /><Beside {...{ pcs, read, chosen, list: narrow ? null : list }}><div className="relative flex h-full min-w-0 flex-col">
     {/* the uppermost of both leaves the room for what lies over the top of the page */ !narrow && shown?.Screen !== PaneScreen && <div className="peer bg-chrome pt-safe empty:hidden"><Restarted pcs={pcs} /></div>}
     {shown || !narrow ? <div className="min-h-0 flex-1 peer-[:not(:empty)]:[--top:0px]">{screen}</div> : <header className="flex h-[calc(3.25rem+var(--top))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
     {narrow && (ready || !here) && <Over open={!here} alone={!shown} onClose={() => { if (shown) go(`${HOME}${shown.path}`); }}>{list()}</Over>}{note}
   </div></Beside></>;
+}
+
+/** What a terminal showed last is kept by what the list says. A part of its own, as the page is not to be drawn anew when the first terminal comes. */
+function Left({ pcs }: { pcs: readonly PcView[] }) {
+  const terminals = useTerminal(false);
+  useEffect(() => terminals?.forget(pcs));
+  return null;
 }
 
 /** What a wide window says beside its list while there is nothing to show there. */

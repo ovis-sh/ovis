@@ -382,9 +382,12 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
       });
     }),
     write: (bytes: Uint8Array): Promise<void> => new Promise((done) => term.write(bytes, done)),
-    /** the screen it has now, without its old lines and its pictures, for another one to show; null with none */
+    /**
+     * The screen it has now, without its old lines and its pictures, for another one to show. null with none, and where it ends with
+     * the prompt of a password: another one could not know that it is answered.
+     */
     screen: (): Omit<Screen, "history"> | null => {
-      const printed = term.printed();
+      const printed = asking.peek() === null ? term.printed() : null;
       return printed ? { columns: term.cols, rows: term.rows, bytes: new TextEncoder().encode(printed) } : null;
     },
     /** the grid shown now */

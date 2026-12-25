@@ -1,6 +1,9 @@
 import { type Handles, HERDR_MOUSE_SCROLL_LINES, type Link, type ModifierLatch, NO_MODIFIER_LATCH, openTerminal, releaseLatched, type StickyModifiers, stepModifier, type Taken, type TerminalView } from "../../../packages/terminal/index.ts";
 import { copy } from "../copy.ts";
 import { within } from "../outbox.ts";
+import type { PcView } from "../pc.ts";
+import { paneOf, pcAt } from "../pcs.ts";
+import { runOf } from "../run.ts";
 import { touch } from "../settings.ts";
 import { t } from "./words.ts";
 import { type Grid, isHere, type Screen, TerminalConnection } from "./connection.ts";
@@ -55,11 +58,11 @@ export interface Opened {
   keeps: boolean;
   pc: string;
   pane: string;
+  /** `address|pane`, by which what it showed is found again. */
+  place: string;
   /** What its runtime runs as, where that is known: it gives the ids of its panes out again when it is started anew (run.ts). */
   run: string | undefined;
   agent: () => string | null;
-  /** Its agent waits for an answer, or nobody knows whether it does. */
-  asks: () => boolean;
   /** Nothing is above what its agent shows (`Pane.whole`). */
   whole: () => boolean;
   link: (target: Link) => void;
@@ -117,12 +120,20 @@ const fonts = (): Promise<void> => Promise.all([addKorean(), ...["400", "700"].m
 /** A slow line must not hold the terminal back for long: one that is there before them is measured again. */
 export const fontsReady = (): Promise<unknown> => Promise.race([fonts(), new Promise((done) => setTimeout(done, 1_500))]);
 
+/** What each terminal showed when somebody left it last, by its place: who comes back sees that until the PC has said what it shows now. */
+const left = new Map<string, { run: string | undefined; grid: Grid; whose: "yours" | "theirs" | null; bytes: Uint8Array }>();
+const LEFT_MOST = 20;
 /**
- * What each terminal showed when somebody left it last: who comes back sees that until the PC has said what it shows now. Never a
- * question: it may be answered by now, and what is pressed on it would go to the next one.
+ * Never a question: it may be answered by now, and what is pressed on it would go to the next one. The page hears of one up to a
+ * second after it stands there, so this is called at each change of the list and each time somebody has left. Where nobody can say
+ * whether one was asked meanwhile, or the PC runs anew, nothing is kept either.
  */
-const left = new Map<string, { grid: Grid; whose: "yours" | "theirs" | null; bytes: Uint8Array }>();
-const LEFT_MOST = 20, leftAs = ({ url, run }: Opened): string => `${url} ${run}`;
+export function forget(pcs: readonly PcView[]): void {
+  for (const [place, { run }] of left) {
+    const pc = pcAt(pcs, place), pane = pc && paneOf(pc, place.slice(pc.address.length + 1));
+    if (pc?.connection !== "live" || !run || run !== runOf(pc) || !pane || pane.status === "blocked") left.delete(place);
+  }
+}
 
 /** One terminal on the page: the engine that draws it, its connection, the fingers on it, and how it fits the room there is. */
 export class TerminalBox {
@@ -256,7 +267,7 @@ export class TerminalBox {
       twice: settings.tapsPaste ? () => this.pastes() : null,
     });
     else if (shares) this.#shares();
-    const before = opened.asks() ? undefined : left.get(leftAs(opened));
+    const before = left.get(opened.place);
     if (before) void this.#put(before.grid, before.whose, before.bytes);
   }
 
@@ -289,12 +300,12 @@ export class TerminalBox {
   }
 
   #leave(): void {
-    const { opened } = this, { ready, question, theirs } = this.#shown, place = leftAs(opened);
+    const { place, run } = this.opened, { ready, theirs } = this.#shown;
     // nothing newer than what was left before
     if (!ready) return;
-    const screen = question === null && opened.run !== undefined && !opened.asks() ? this.view.screen() : null;
+    const screen = this.view.screen();
     left.delete(place);
-    if (screen) left.set(place, { grid: { columns: screen.columns, rows: screen.rows }, whose: this.#mine ? "yours" : theirs ? "theirs" : null, bytes: screen.bytes });
+    if (screen) left.set(place, { run, grid: { columns: screen.columns, rows: screen.rows }, whose: this.#mine ? "yours" : theirs ? "theirs" : null, bytes: screen.bytes });
     if (left.size > LEFT_MOST) left.delete(left.keys().next().value!);
   }
 
