@@ -6,6 +6,7 @@ import * as z from "zod/mini";
 import { writePcCode } from "../../../next/server/pc-code.ts";
 import { type Brought, newKey, Tunnel } from "../../../next/server/tunnel.ts";
 import type { SocketData } from "../core/index.ts";
+import { jsonResponse } from "../platform/http.ts";
 import { privateStateRefusal } from "../platform/private-state.ts";
 import { RELAY_ORIGIN } from "../relay/clock.ts";
 import { LISTING_WAIT_MS, relayHeaders } from "../relay/session-policy.ts";
@@ -110,7 +111,7 @@ export function openTunnel(stateDir: string, devices: DeviceStore, context: Omit
   const enters = async (request: Request, code: string): Promise<Response> => {
     const { pathname } = new URL(request.url), no = new Response(null, { status: 403 });
     if (pathname !== "/v1/way") return no;
-    if (request.method === "GET") return Response.json({ addresses: [] });
+    if (request.method === "GET") return jsonResponse({ addresses: [] });
     const said = Guest.safeParse(await request.json().catch(() => null));
     if (request.method !== "POST" || !said.success || guest?.code !== code) return no;
     let id: string | undefined;
@@ -120,7 +121,7 @@ export function openTunnel(stateDir: string, devices: DeviceStore, context: Omit
       // the first device of a PC is one only once it has come back
       devices.match(paired.token);
       ({ id } = paired.device);
-      if (open.bind(said.data.key, id) === "bound") return Response.json({ addresses: tunnel.addresses });
+      if (open.bind(said.data.key, id) === "bound") return jsonResponse({ addresses: tunnel.addresses });
     } catch (error) { console.warn(`tunnel: a PC with a code was not let in: ${error instanceof Error ? error.message : String(error)}`); }
     if (id !== undefined) devices.revoke(id, "pc");
     return no;
