@@ -2452,14 +2452,14 @@ export const WAYS: Ways = {
     // what it is at stands in the line, and one press opens that
     await line.tap();
     await see(answer);
-    equal(await work.locator("li button").count(), 0);
+    equal(await work.locator("li button[aria-expanded]").count(), 0);
     asks(pc, "pay");
     await until(async () => await line.textContent() === "Needs you ·Bash bun test");
     ok(await answer.isVisible());
     // it runs, ends, and the next one waits for a yes: now each has a line of its own
     pc.say("pay", { ...test!, ok: true } as Entry, { type: "tool", id: "next", at: Date.now(), name: "Edit", summary: "/home/me/shop/src/a.ts", ok: null, detail: true });
     await until(async () => await line.textContent() === "Needs you · 1 command");
-    deepEqual([await answer.isVisible(), await work.locator("li button").allTextContents()], [true, ["Ran bun test", "Edit a.ts"]]);
+    deepEqual([await answer.isVisible(), await work.locator("li button[aria-expanded]").allTextContents()], [true, ["Ran bun test", "Edit /home/me/shop/src/a.ts"]]);
     pc.say("pay", { type: "tool", id: "next", at: Date.now(), name: "Edit", summary: "/home/me/shop/src/a.ts", ok: true, detail: true });
     await until(async () => await line.textContent() === "Needs you · 1 file edited · 1 command");
     ok(await answer.isVisible());
