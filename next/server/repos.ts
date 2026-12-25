@@ -12,7 +12,8 @@ const LIMIT_MS = 500;
 export class Repos {
   /** By workspace, its folder when it was first seen, and the checkout that is in: a shell that goes elsewhere moves no row of anybody's list. */
   #checkouts = new Map<string, { folder: string; checkout: Checkout | null }>();
-  #branches = new Map<string, string | undefined>();
+  /** null: on none. */
+  #branches = new Map<string, string | null | undefined>();
   /** The repositories that are known by now. */
   #repos = new Map<string, Workspace["repo"]>();
   /** What is being read: nothing is asked again before it has answered. */
@@ -29,10 +30,11 @@ export class Repos {
     clearTimeout(timer);
     // git's word comes before the runtime's, so that one repository has one id
     return workspaces.map(({ worktrees, ...workspace }) => {
-      const repo = this.#repos.get(workspace.id) ?? workspace.repo, checkout = workspace.checkout ?? this.#checkouts.get(workspace.id)?.checkout?.top;
+      const found = this.#repos.get(workspace.id), repo = found && workspace.repo ? { ...found, told: true as const } : found ?? workspace.repo, checkout = workspace.checkout ?? this.#checkouts.get(workspace.id)?.checkout?.top;
       // the runtime said the most it does there
       const can = !worktrees || !repo ? {} : !repo.linked ? { worktrees: "starts" as const } : worktrees === "deletes" && checkout ? { worktrees, checkout } : {};
-      return { ...workspace, repo, branch: this.#branches.get(workspace.id), ...can };
+      const branch = this.#branches.get(workspace.id);
+      return { ...workspace, repo, branch: branch ?? undefined, ...branch === null && { detached: true as const }, ...can };
     });
   }
 
@@ -68,8 +70,11 @@ async function named(top: string): Promise<string | null> {
   return path && !/^[\\/]{2}/.test(path) ? resolve(top, path) : null;
 }
 
-/** None while HEAD is at a commit of its own, nor where the repository keeps its branches in another way (reftable), which only git reads. */
-const branchOf = async (git: string): Promise<string | undefined> => /^ref: *refs\/heads\/(?!\.invalid$)(.+)$/.exec(await firstLine(join(git, "HEAD")) ?? "")?.[1];
+/** null while HEAD is at a commit of its own; undefined where the repository keeps its branches in another way (reftable), which only git reads. */
+async function branchOf(git: string): Promise<string | null | undefined> {
+  const head = await firstLine(join(git, "HEAD")) ?? "";
+  return /^[0-9a-f]{40,64}$/.test(head) ? null : /^ref: *refs\/heads\/(?!\.invalid$)(.+)$/.exec(head)?.[1];
+}
 
 /** The first line of a small file, or null where there is none. */
 async function firstLine(path: string): Promise<string | null> {

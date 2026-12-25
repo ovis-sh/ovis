@@ -1,7 +1,8 @@
 import { homedir, hostname, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { NO_CONNECTION, PAGE_HOST, PAGE_POLICY } from "../protocol/page.ts";
 import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
-import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, Later as Wish, type Load, Look, Message, ModelChange, type Models, MOST_BYTES, Mute, type NamedFiles, Now, type OtherPc, type Pane, type Pc, type Piece, type Pin, PinChange, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written, type Viewing } from "../protocol/v1.ts";
+import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, Late, Later as Wish, type Load, Look, Message, ModelChange, type Models, MOST_BYTES, Mute, type NamedFiles, Now, type OtherPc, type Pane, type Pc, type Piece, type Pin, PinChange, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written, type Viewing } from "../protocol/v1.ts";
 import { carried } from "./carried.ts";
 import { changes, patch } from "./changes.ts";
 import { cutsOf, mayClose } from "./closing.ts";
@@ -28,7 +29,7 @@ import { Talk } from "./talk.ts";
 import { Terminals, type Wired } from "./terminals.ts";
 import { Turns } from "./turns.ts";
 import { keep, Pieces } from "./upload.ts";
-import { asking, change as begin, conversations, installed } from "./work.ts";
+import { asking, change as begin, conversations, installed, sweepFirsts } from "./work.ts";
 import { FarWriting, type Source as Writes, telling, Writing } from "./writing.ts";
 
 /** Ends a stream, or what is about to be typed, when the right to it ends: takes what ends it, answers how to stop waiting for that. */
@@ -51,6 +52,8 @@ export interface Next {
 export interface Host {
   /** Whether the accounts' allowance is to be read and shown; null while nobody said so for all devices: each says it for itself then. */
   usage(): boolean | null;
+  /** Whether the pull requests of the workspaces are asked for; false where somebody turned them off for this PC. */
+  pulls?(): boolean;
   /** What somebody chose for all their devices of what the new screens know. */
   settings?(): Pc["settings"];
   /** The ids of accounts whose allowance is not to be read, null for all. */
@@ -66,14 +69,14 @@ export interface Host {
   /** Keeps whether that is so, by the id today's Ovis has for the pane. When it cannot, the error says why. */
   mute(pane: string, on: boolean, pc?: string): void;
   /** What today's list has pinned, and a change to that, with which those go that are `gone`. When it cannot be made, the error says why. */
-  pins?: { all(): Pin[]; pin(pin: Pin, on: boolean, gone: (pin: Pin) => boolean): void };
+  pins?: { all(): Pin[]; pin(pin: Pin, on: boolean, gone: (pin: Pin) => boolean, before?: Pin | null): void };
   /** Somebody uses Ovis on a device, `until` then at least: the host's own alerts wait as well. */
   here?(until: number): void;
   /** Whose the finish of a pane of this PC is, and that a person typed into one or read it, which may change that. */
   finish(pane: string): Pane["finish"];
   /** The pane whose agent had this one opened for a task, which the runtime does not know. */
   starter?(pane: string): string | undefined;
-  /** The page that the pane's agent opened last, while it is open. */
+  /** The page that the pane's agent drives, or else the one it opened last, while it is open. */
   page?(pane: string): Pane["page"];
   typed(pane: string): void;
   seen(pane: string): void;
@@ -100,6 +103,8 @@ const failure = (status: number, code: string, message: string): Response =>
 
 /** So long after a device said that somebody uses Ovis there, nothing calls. It says so again every 30 seconds. */
 const HERE_MS = 45_000;
+/** And so long after it said that they left: who only looks at something else for a moment is still there. */
+const LEFT_MS = 10_000;
 
 const MISSING = "There is no such file", isMissing = (error: unknown): boolean => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
 /** Why a file was not given, not written or not compared. */
@@ -120,6 +125,8 @@ const isForeign = (request: Request): boolean => !["same-origin", "none", null].
 
 /** Why git makes or deletes no worktree, by its own words in English, for what a person is told in theirs. */
 const BY_GIT = [["no_commits", /invalid reference: HEAD$/m], ["bad_branch", /is not a valid branch name/], ["dirty", /contains modified or untracked files|^dirty_worktree/]] as const;
+/** Of the document that an HTML file is drawn in. */
+const HOSTS = { "content-type": "text/html; charset=utf-8", "content-security-policy": PAGE_POLICY, [NO_CONNECTION[0]]: NO_CONNECTION[1], "cache-control": "no-cache", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin" };
 /** What is read or written on this PC's own disk. */
 const DISK = /^\/v1\/(?:worktrees|files|load|limits|panes\/[^/]+\/(?:files|pieces|changes|commands|model))$/;
 const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|now|later|files|pieces|seen|terminal|find|lines|commands|changes|model|aside|writing|work|view)|chat(?:\/([^/]+)(?:\/(\d+))?)?)$/;
@@ -128,12 +135,14 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|now|later|files|pie
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
  * `folder` is where it keeps what must outlive it; without one nothing does. Alerts need it and the `host`.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane), parent: host.starter?.(pane), page: host.page?.(pane) }) : undefined, host ? () => ({ run: host.run(), server: host.server(), others: host.others(), usage: host.usage(), stopped: host.stopped?.offers(), settings: host.settings?.(), pins: host.pins?.all() }) : undefined)): Next {
+export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane), parent: host.starter?.(pane), page: host.page?.(pane) }) : undefined, host ? () => ({ run: host.run(), server: host.server(), others: host.others(), usage: host.usage(), stopped: host.stopped?.offers(), settings: host.settings?.(), pins: host.pins?.all() }) : undefined, () => host?.pulls?.() ?? true)): Next {
   const counts = host?.counts, files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
   const writing = new Writing(runtime, chats, list);
   const pieces = new Pieces(join(folder ?? join(tmpdir(), "ovis"), "next-pieces"));
   const asides = new Asides(chats), named = new Named(files.closed);
   const turns = new Turns(), terminals = new Terminals(runtime, turns, (pane) => host?.typed(pane), folder && join(folder, "next-sizes.json"));
+  const firstsIn = folder && join(folder, "next-first");
+  if (firstsIn) sweepFirsts(firstsIn);
   const receipts = new Receipts(folder && join(folder, "next-requests.jsonl")), talk = new Talk(runtime, questions, chats, receipts, turns, (pane) => host?.typed(pane));
   const later = new Later(chats, talk, receipts, turns, folder && join(folder, "next-later.json"), (owner) => !host || host.access(owner) === "all");
   /** What types: each checks its body, and answers with a receipt. */
@@ -179,7 +188,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     try {
       const folder = pane === null ? null : (await runtime.running(pane)).folder;
       if (request.method === "GET") {
-        const read = (path: string): Promise<Response> => files.read(path, folder, { range: request.headers.get("range"), known: request.headers.get("if-none-match"), download: asked.has("download"), anyLetters: asked.has("letters"), until });
+        const read = (path: string): Promise<Response> => asked.has("page") ? files.page(path, folder, request.headers.get("if-none-match")) : files.read(path, folder, { range: request.headers.get("range"), known: request.headers.get("if-none-match"), download: asked.has("download"), anyLetters: asked.has("letters"), until });
         const answer = await read(path).catch(async (error: unknown) => {
           if (folder === null || !isMissing(error)) throw error;
           const meant = await files.meant(path, folder, asked.get("named"), (below, end) => named.ending(below, end)), [one] = meant.files;
@@ -244,7 +253,12 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     try {
       const wanted = Change.safeParse(await request.json().catch(() => null));
       if (!wanted.success) return failure(400, "invalid", "This is no change of a layout");
-      const pane = await begin(counted, wanted.data, turns, access.signal, asking(folder, (agent) => host?.asks?.(agent) ?? true));
+      const tells = { place: firstsIn, went: (request: string, went: boolean) => { firsts.push({ request, went }); } }, firsts: { request: string; went: boolean }[] = [];
+      const pane = await begin(counted, wanted.data, turns, access.signal, asking(folder, (agent) => host?.asks?.(agent) ?? true), tells);
+      for (const { request: id, went } of pane ? firsts : []) {
+        talk.begun(id, went);
+        if (went) { counts?.used(request, ["chat_send"]); list.expect(pane!); writing.expect(pane!); void list.refresh(); }
+      }
       if ("start" in wanted.data && wanted.data.start?.resume) counts?.used(request, ["session_resume"]);
       return Response.json({ pane } satisfies Changed);
     } catch (error) {
@@ -302,6 +316,12 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       : failure(known ? 502 : 404, known ? "not_told" : "not_found", known ? "The program did not say which models it has" : `The model of ${pane} is chosen in its terminal`);
   }
 
+  /** What a program offers that is not started yet. */
+  async function modelsOf(id: string): Promise<Response> {
+    const known = runtime.elsewhere ? undefined : agentOf(id)?.models, listed = await known?.list();
+    return known && listed?.length ? Response.json({ models: listed, ...known.keeps && { keeps: true } } satisfies Models) : failure(known ? 502 : 404, known ? "not_told" : "not_found", `Nobody knows the models of ${id}`);
+  }
+
   /** The lists of the other PCs, with the accounts and without. */
   const lists = new Map<string, Far>();
   const far = (id: string, usage: string): Far => {
@@ -333,8 +353,9 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     const { entities } = list.all(), here = entities.find((entity) => entity.kind === "pc"), there = new Set(entities.flatMap((entity) => entity.kind === "pane" ? `pane ${entity.own ?? entity.id}` : entity.kind === "workspace" ? `workspace ${entity.id}` : []));
     // herdr gives an id out again, whose pin would then be another one's. Of the panes of another PC nobody here knows that they are closed
     const gone = ({ pc, kind, id }: Pin): boolean => pc === undefined && here?.problem === null && !there.has(`${kind} ${id}`);
-    try { host.pins.pin(given.data.pin, given.data.on, gone); } catch (error) { return failure(500, "failed", error instanceof Error ? error.message : String(error)); } finally { void list.news(); }
-    return new Response(null, { status: 204 });
+    try { host.pins.pin(given.data.pin, given.data.on, gone, given.data.before); } catch (error) { return failure(500, "failed", error instanceof Error ? error.message : String(error)); } finally { void list.news(); }
+    // an Ovis from before does not know `before`, and says nothing of it
+    return given.data.before === undefined ? new Response(null, { status: 204 }) : Response.json({ placed: true });
   }
 
   /** What the agents of the other PCs write. */
@@ -356,11 +377,12 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     return new Response(null, { status: 204 });
   }
 
-  let here = -Infinity;
+  /** By the page that says so, until when somebody uses Ovis on it. */
+  const using = new Map<string, number>(), here = (): number => Math.max(-Infinity, ...using.values());
   const push = folder !== null && host ? new Push(folder, (owner) => host.access(owner)) : null;
   const calling = (): Source[] => [{ id: null, name: hostname(), server: host!.server(), listen: (listener) => list.listen(listener) },
     ...host!.others().map((pc): Source => ({ ...pc, listen: (listener) => far(pc.id, "").listen(listener) }))];
-  const alerts = push && new Alerts(push, join(folder!, "next-called.json"), calling, () => Date.now() - here < HERE_MS || host!.alerts?.busy() === true, counts, host!.alerts);
+  const alerts = push && new Alerts(push, join(folder!, "next-called.json"), calling, () => Date.now() < here() || host!.alerts?.busy() === true, counts, host!.alerts);
   alerts?.follow();
 
   async function alert(request: Request, endpoint: string | null, owner: string | null): Promise<Response> {
@@ -374,6 +396,15 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       host!.alerts?.subscribed(given.data!, owner);
     } else return failure(405, "method_not_allowed", "Use GET, PUT or DELETE");
     alerts.follow();
+    return new Response(null, { status: 204 });
+  }
+
+  /** What a page went on without, for who looks into the log. */
+  async function late(request: Request, drives: boolean): Promise<Response> {
+    const given = Late.safeParse(await request.json().catch(() => null)).data;
+    if (!given) return failure(400, "invalid", "Nothing was late");
+    if (!drives) return failure(403, "read_only", "This device can only watch");
+    console.warn(`late: a page went on without "${given.what}" after ${given.ms} ms (${request.headers.get("user-agent")?.slice(0, 200)})`);
     return new Response(null, { status: 204 });
   }
 
@@ -432,13 +463,17 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (pathname === "/v1/limits") return use("GET") ?? list.readLimits().then(() => new Response(null, { status: 204 }));
       if (pathname === "/v1/load") return use("GET") ?? Response.json(await load() satisfies Load, { headers: { "cache-control": "no-store" } });
       if (pathname === "/v1/agents") return use("GET") ?? Response.json(await installed(runtime) satisfies Agents);
+      const program = /^\/v1\/agents\/([^/]+)\/models$/.exec(pathname)?.[1];
+      if (program) return use("GET") ?? modelsOf(decodeURIComponent(program));
       if (pathname === "/v1/conversations") {
         const of = searchParams.get("folder");
         return use("GET") ?? (of ? Response.json(await conversations(runtime, chats, of) satisfies Conversations) : failure(400, "invalid", "Say of which folder"));
       }
       if (pathname === "/v1/worktrees") return use("GET") ?? worktrees(searchParams.get("workspace"));
       if (pathname === "/v1/files") return (request.method === "PUT" ? null : use("GET")) ?? file(request, searchParams, until);
+      if (pathname === "/v1/page") return use("GET") ?? new Response(PAGE_HOST, { headers: HOSTS });
       if (pathname === "/v1/counts") return use("POST") ?? count(request, types);
+      if (pathname === "/v1/late") return use("POST") ?? late(request, types);
       if (pathname === "/v1/alerts/opened") {
         const refused = use("POST"), tapped = refused ? null : Tapped.safeParse(await request.json().catch(() => null));
         if (tapped?.success) counts?.alert("opened", tapped.data.since);
@@ -446,9 +481,13 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       }
       if (pathname === "/v1/alerts") return alert(request, searchParams.get("endpoint"), owner);
       if (pathname === "/v1/here") {
-        const refused = use("POST");
-        if (!refused) { here = Date.now(); host?.here?.(here + HERE_MS); }
-        return refused ?? new Response(null, { status: 204 });
+        const left = request.method === "DELETE", refused = left ? null : use("POST"), page = `${owner} ${searchParams.get("page")?.slice(0, 64)}`, now = Date.now();
+        if (refused) return refused;
+        for (const [one, until] of using) if (until <= now) using.delete(one);
+        if (!left) using.set(page, now + HERE_MS);
+        else if (using.has(page)) using.set(page, Math.min(using.get(page)!, now + LEFT_MS));
+        host?.here?.(here());
+        return new Response(null, { status: 204 });
       }
       const [found, id, what, entry, n] = PANE.exec(pathname) ?? [];
       if (!found) return failure(404, "not_found", `There is no ${pathname}`);

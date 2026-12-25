@@ -89,6 +89,31 @@ function places(pc: ScriptedPc): void {
   };
 }
 
+/** The list of a PC with two workspaces more, and what moves a row of it. */
+async function toOrder({ page, pc, open }: Parameters<Ways[string]["walk"]>[0]) {
+  for (const id of ["blog", "tools"]) pc.put({ kind: "workspace", id, name: id, panes: [`${id}-p`], tabs: [`${id}-tab`], folder: `/home/me/${id}` }, { ...pc.entities.get("pane:log") as Pane, id: `${id}-p`, title: id }, { kind: "tab", id: `${id}-tab`, name: null, shape: { pane: `${id}-p` }, alone: null });
+  const now = (): Pc => pc.entities.get("pc") as Pc;
+  pc.put({ ...now(), workspaces: [...now().workspaces, "blog", "tools"], pins: [] });
+  const told = { answers: true };
+  pc.onChange = (change) => { if (change.do === "order_workspaces" && told.answers) pc.put({ ...now(), workspaces: change.workspaces }); return null; };
+  await open("/next/pane/pay");
+  const line = (id: string): Locator => row(page, "workspace", `|${id}`), shows = async (wanted: string): Promise<void> => {
+    await until(async () => (await page.locator(".pc").first().locator("a[data-menu^='workspace:']").evaluateAll((rows) => rows.map((row) => (row as HTMLElement).dataset["menu"]!.split("|")[1]))).join(" ") === wanted);
+  };
+  const orders = (): string[] => (pc.layouts as Extract<Change, { do: "order_workspaces" }>[]).map(({ workspaces }) => workspaces.join(" "));
+  await shows("checkout stock refund blog tools");
+  await come(page);
+  await until(() => listens(line("tools")));
+  /** The mouse goes with it to `part` of the height of another row, and holds it there. */
+  const draw = async (from: string, onto: string, part: number): Promise<void> => {
+    const box = (await line(onto).boundingBox())!;
+    await page.mouse.move(...await middle(line(from)));
+    await page.mouse.down();
+    await page.mouse.move(box.x + 60, box.y + box.height * part, { steps: 5 });
+  };
+  return { now, line, shows, orders, draw, told };
+}
+
 export const MENU_WAYS: Ways = {
   "a right click on a workspace has what can be done with it, and a group closes with its worktrees first": { ...PC, async walk({ page, pc, open }) {
     await open("/next/pane/pay");
@@ -117,7 +142,7 @@ export const MENU_WAYS: Ways = {
     await gone(row(page, "workspace", "|refund"));
     deepEqual((await menuOf(page, checkout)).at(-1), "Expand");
     await entry(page, "Expand").click();
-    deepEqual(await menuOf(page, row(page, "workspace", "|refund")), ["New tab with agent…", "Rename workspace", "Earlier sessions…", "Close workspace"]);
+    deepEqual(await menuOf(page, row(page, "workspace", "|refund")), ["Move up", "New tab with agent…", "Rename workspace", "Earlier sessions…", "Close workspace"]);
     await page.keyboard.press("Escape");
     equal(pc.layouts.length, 0);
     await menuOf(page, checkout);
@@ -221,7 +246,7 @@ export const MENU_WAYS: Ways = {
     withTrees(pc);
     await open("/next/pane/refund");
     pc.dirty.add("refund");
-    deepEqual(await menuOf(page, row(page, "workspace", "|refund")), ["New tab with agent…", "Rename workspace", "Earlier sessions…", "Close workspace", "Delete worktree checkout…"]);
+    deepEqual(await menuOf(page, row(page, "workspace", "|refund")), ["Move up", "New tab with agent…", "Rename workspace", "Earlier sessions…", "Close workspace", "Delete worktree checkout…"]);
     await entry(page, "Delete worktree checkout…").click();
     await see(asks(page).getByText(`The folder at ${FOLDER} is deleted`));
     await asks(page).getByRole("button", { name: "Delete", exact: true }).dblclick();
@@ -320,10 +345,10 @@ export const MENU_WAYS: Ways = {
       { ...SHOP, panes: ids, tabs: ids.map((id) => `${id}-tab`) });
     await open("/next/pane/pay/terminal");
     const strip = page.getByRole("navigation", { name: "checkout-api" }), rest = strip.getByRole("button", { name: /more tabs$/ });
-    /** The tabs that stand in the row with the whole of their width. */
+    /** The tabs that stand in the row with the whole of their width, as the row itself counts them: it may be scrolled to 2 px of one. */
     const whole = (): Promise<string[]> => strip.evaluate((strip) => {
       const box = strip.firstElementChild!.getBoundingClientRect();
-      return [...strip.querySelectorAll<HTMLElement>("[data-tab]")].filter((tab) => { const { left, right } = tab.getBoundingClientRect(); return left >= box.left - 1 && right <= box.right + 1; }).map((tab) => tab.dataset["tab"]!);
+      return [...strip.querySelectorAll<HTMLElement>("[data-tab]")].filter((tab) => { const { left, right } = tab.getBoundingClientRect(); return left >= box.left - 2 && right <= box.right + 2; }).map((tab) => tab.dataset["tab"]!);
     });
     const counted = (): Promise<boolean> => whole().then(async (tabs) => tabs.length > 0 && await rest.innerText() === String(ids.length - tabs.length));
     const inWindow = async (on: Locator): Promise<boolean> => { const { x, width } = (await on.boundingBox())!; return x > 0 && x + width < 1200; };
@@ -502,7 +527,7 @@ export const MENU_WAYS: Ways = {
     await page.mouse.up();
   } },
 
-  "a tab goes to another workspace, with who looks at it and what they wrote, and a pane comes in beside another one": { ...PC, async walk({ page, pc, first, open }) {
+  "a tab goes to another workspace, with who looks at it and what they wrote, and a pane comes in beside another one": { both: true, ...PC, async walk({ page, pc, first, open }) {
     pc.gone("question:q1");
     pc.onChange = (change) => {
       if (change.do !== "to_workspace") return null;
@@ -742,6 +767,91 @@ export const MENU_WAYS: Ways = {
       await remembers(page, null);
       equal(await page.getByText("This terminal is not open any more.").count(), 0);
     }
+  } },
+
+  "a workspace is drawn to another place in the list, with its worktrees": { ...PC, async walk(walk) {
+    const { page, pc } = walk, { line, shows, orders, draw } = await toOrder(walk);
+    await draw("tools", "checkout", .1);
+    await see(page.locator("li[data-line=before]").filter({ has: line("checkout") }));
+    // Escape leaves it where it was, and so does letting go of it over the chat
+    await page.keyboard.press("Escape");
+    await until(async () => await page.locator("[data-line], [data-drawn]").count() === 0);
+    await page.mouse.up();
+    await draw("tools", "checkout", .1);
+    await page.mouse.move(700, 400);
+    await page.mouse.up();
+    deepEqual(pc.layouts, []);
+    await draw("tools", "checkout", .1);
+    await page.mouse.up();
+    await shows("tools checkout stock refund blog");
+    // its worktrees go along, and they go only among themselves
+    await draw("checkout", "blog", .9);
+    await see(page.locator("li[data-line=after]").filter({ has: line("blog") }));
+    await page.mouse.up();
+    await shows("tools blog checkout stock refund");
+    await draw("stock", "tools", .1);
+    equal(await page.locator("[data-line]").count(), 0);
+    await page.mouse.up();
+    await draw("refund", "stock", .1);
+    await page.mouse.up();
+    await shows("tools blog checkout refund stock");
+    // it was not opened with that
+    ok(page.url().endsWith("/next/pane/pay"));
+    deepEqual(orders(), ["tools checkout stock refund blog", "tools blog checkout stock refund", "tools blog checkout refund stock"]);
+  } },
+
+  "a workspace goes to another place by the keys and by its menu, and says why where it was not done": { ...PC, async walk(walk) {
+    const { page, pc } = walk, { now, line, shows, orders, told } = await toOrder(walk);
+    pc.put({ ...now(), workspaces: ["tools", "blog", "checkout", "refund", "stock"] });
+    await shows("tools blog checkout refund stock");
+    // by the keys it stands there at once, also where the PC takes its time to tell it, and has the keys still
+    told.answers = false;
+    await line("blog").focus();
+    await page.keyboard.press("Alt+ArrowUp");
+    await shows("blog tools checkout refund stock");
+    await page.keyboard.press("Alt+ArrowDown");
+    await page.keyboard.press("Alt+ArrowDown");
+    await shows("tools checkout refund stock blog");
+    ok(await line("blog").evaluate((row) => row === document.activeElement));
+    await until(() => pc.layouts.length === 3);
+    deepEqual(orders(), ["blog tools checkout refund stock", "tools blog checkout refund stock", "tools checkout refund stock blog"]);
+    // the menu has it for a finger, and says why where it was not done
+    told.answers = true;
+    pc.put({ ...now(), workspaces: ["tools", "checkout", "refund", "stock", "blog"] });
+    deepEqual((await menuOf(page, line("tools"))).slice(0, 2), ["Pin workspace", "Move down"]);
+    await page.keyboard.press("Escape");
+    pc.refuses = "herdr is gone";
+    await menuOf(page, line("blog"));
+    await entry(page, "Move up").click();
+    await see(page.getByRole("alert").getByText(/herdr is gone/));
+    await shows("tools checkout refund stock blog");
+    pc.refuses = null;
+  } },
+
+  "the pinned workspaces go among each other, and the PC that has their pins is told": { ...PC, async walk(walk) {
+    const { page, pc } = walk, { now, line, shows, draw } = await toOrder(walk);
+    pc.put({ ...now(), workspaces: ["tools", "blog", "checkout", "refund", "stock"] });
+    await shows("tools blog checkout refund stock");
+    const pin = (id: string) => ({ kind: "workspace" as const, id }), keeps = pc.layouts.length;
+    pc.put({ ...now(), pins: [pin("blog"), { kind: "pane", id: "flag", pc: "mini" }, pin("stock"), pin("tools")] });
+    await shows("blog stock tools checkout refund");
+    await draw("tools", "blog", .1);
+    await page.mouse.up();
+    await shows("tools blog stock checkout refund");
+    await line("tools").focus();
+    await page.keyboard.press("Alt+ArrowDown");
+    await shows("blog tools stock checkout refund");
+    await until(() => (now().pins ?? []).map(({ id }) => id).join(" ") === "blog flag tools stock");
+    equal(pc.layouts.length, keeps);
+    // what is looked for stands as it was found
+    await page.getByRole("searchbox").fill("o");
+    await shows("blog tools stock checkout refund");
+    await line("tools").focus();
+    await page.keyboard.press("Alt+ArrowDown");
+    await draw("tools", "blog", .1);
+    equal(await page.locator("[data-line], [data-drawn]").count(), 0);
+    await page.mouse.up();
+    deepEqual((now().pins ?? []).map(({ id }) => id), ["blog", "flag", "tools", "stock"]);
   } },
 
   "a workspace and an agent are pinned from their row and stand first, one of another PC too, until they are not": { ...PC, async walk({ page, pc, open }) {

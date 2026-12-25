@@ -1,7 +1,7 @@
 import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { addressIn } from "../address.ts";
 import { isLocalPage } from "../box/pages.ts";
-import type { Token } from "./code.tsx";
+import type { Token } from "./colours.ts";
 import { Drawing, isDrawing } from "./drawing.tsx";
 import "./code.css";
 

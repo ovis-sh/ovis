@@ -13,6 +13,7 @@
    "at": 1798063691000,
    "name": "run_command",
    "summary": "Create flag file",
+   "says": true,
    "ok": true,
    "detail": true
   },
@@ -36,6 +37,7 @@
    "at": 1798063717000,
    "name": "run_command",
    "summary": "Copy file",
+   "says": true,
    "ok": false,
    "detail": true
   },
@@ -102,6 +104,7 @@
    "at": 1798063850000,
    "name": "run_command",
    "summary": "Run printf and copy",
+   "says": true,
    "ok": false,
    "detail": true
   },
@@ -118,6 +121,7 @@
    "at": 1798063885000,
    "name": "run_command",
    "summary": "Write many.txt heredoc",
+   "says": true,
    "ok": false,
    "detail": true
   },
@@ -203,6 +207,7 @@
    "at": 1798063993000,
    "name": "run_command",
    "summary": "Sleep 12 seconds",
+   "says": true,
    "ok": null,
    "detail": true
   },

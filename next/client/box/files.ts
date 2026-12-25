@@ -28,7 +28,7 @@ export function withoutPart(link: string): string {
   const at = link.lastIndexOf("#");
   return at >= 0 && /\.[a-z\d]{1,8}$/i.test(link.slice(0, at)) && !/[\\/]|^L\d+(?:-L?\d+)?$/.test(link.slice(at + 1)) ? link.slice(0, at) : link;
 }
-export const folderOf = (path: string): string => bare(path.slice(0, -nameOf(path).length));
+export const folderOf = (path: string): string => bare(bare(path).slice(0, -nameOf(path).length));
 
 /** New files that wait to be written, by where their edits are kept: each is opened to be written, once. */
 export const madeNow = new Set<string>();

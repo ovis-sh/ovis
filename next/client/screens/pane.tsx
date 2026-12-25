@@ -32,6 +32,7 @@ import { shows, use, used, viewed } from "../used.ts";
 import { FIRST_HERE, HOME, isOwn, screenAt, today } from "../way.ts";
 import { None, useAway } from "../why.tsx";
 import { t } from "../words.ts";
+import { onOf } from "../workspaces.ts";
 import { Head } from "./head.tsx";
 import { Panes } from "./split.tsx";
 import { Strip, useLayout } from "./tabs.tsx";
@@ -105,6 +106,8 @@ export function PaneScreen(props: ScreenProps) {
   const last = !pane && isOn(pc ?? ownOf(pcs)) ? lastLooked(pcs) : undefined;
   const away = pc !== undefined && isAway(pcs, pc), elsewhere = waitingAfter(pcs, `${address}|${at["pane"]}`);
   const waiting = elsewhere.length + (pane?.agent && needs(pane) && !away ? 1 : 0);
+  /** The PC answers, but not what runs the terminals there: with the list folded away nothing else tells that. */
+  const stuck = pc && isOn(pc) && why ? why.troubleOf(pc) : "";
   // the open list and the foot of a wide window say it themselves
   const count = narrow && !covered ? elsewhere.length : 0;
   const workspace = pc && pane && workspacesOf(pc).find(({ panes }) => panes.includes(pane.id)), pulls = workspace?.pulls;
@@ -221,12 +224,12 @@ export function PaneScreen(props: ScreenProps) {
       </div> : <p className="m-auto p-8 text-center text-dim"><None pcs={pcs} pc={pc} />{pc?.connection === "update" && <> <a className="text-accent" href={today(address, at["pane"], shown || "chat")}>{t.openInOld}</a></>}{last && <> <a className="text-accent" href={last} data-replace>{t.toLast}</a></>}</p>}
       {!narrow && pc && <footer ref={stands} {...shows("status_bar")} className="flex h-7 flex-none items-center gap-3 bg-chrome px-3 text-xs text-text">
         <span className="flex min-w-0 items-center gap-1"><Monitor size={14} className="flex-none text-dim" /><b className="truncate font-medium">{pc.name}</b>{workspace && <span className="truncate">› {workspace.name}</span>}</span>
-        {workspace?.branch && <span className="flex min-w-0 items-center gap-1"><GitBranch size={12} className="flex-none text-dim" /><span className="truncate" title={workspace.branch}>{workspace.branch}</span></span>}
+        {workspace && onOf(workspace) && <span className="flex min-w-0 items-center gap-1"><GitBranch size={12} className="flex-none text-dim" /><span className="truncate" title={onOf(workspace)}>{onOf(workspace)}</span></span>}
         {pulls?.[0] && (pulls.length > 1 ? <More label={t.pulls(pulls.length, t.pullState[pulls[0].state])} look="relative flex-none rounded-sm hover:opacity-85 touch:before:absolute touch:before:-inset-x-2 touch:before:-top-3 touch:before:bottom-0" trigger={<PullMark pulls={pulls} />} choices={pullChoices(pulls)} />
           : <a href={pulls[0].url} target="_blank" rel="noreferrer" className="relative flex-none rounded-sm hover:opacity-85 touch:before:absolute touch:before:-inset-x-2 touch:before:-top-3 touch:before:bottom-0"><PullMark pulls={pulls} title={pulls[0].title} /></a>)}
         {settings.pcLoad && load && <load.PcLoad pc={pc} />}
         {waiting > 0 && <a className="ml-auto flex h-6 flex-none items-center gap-1 rounded-full bg-blocked-soft px-2 font-medium text-strong" href={elsewhere[0]} {...elsewhere[0] && use("status_bar_waiting")} title={elsewhere[0] && t.nextWaiting}><CircleHelp size={12} className="text-blocked" />{t.needYou(waiting)}</a>}
-        <span className={`flex flex-none items-center gap-1 text-dim ${waiting ? "before:mr-2 before:h-3 before:w-px before:bg-hair" : "ml-auto"}`}><i className={`size-1.5 rounded-full ${isOn(pc) ? "bg-done" : "bg-notice"}`} />{t.connection[isOn(pc) ? "live" : pc.connection]}</span>
+        <span className={`flex min-w-0 items-center gap-1 text-dim ${stuck ? "" : "flex-none"} ${waiting ? "before:mr-2 before:h-3 before:w-px before:bg-hair" : "ml-auto"}`}><i className={`size-1.5 flex-none rounded-full ${isOn(pc) && !stuck ? "bg-done" : "bg-notice"}`} />{stuck ? <span className="truncate text-notice" title={stuck}>{stuck}</span> : t.connection[isOn(pc) ? "live" : pc.connection]}</span>
       </footer>}
     </main>
   );

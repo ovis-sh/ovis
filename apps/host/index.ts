@@ -560,7 +560,7 @@ export function createServer(
   const shownSnapshot = <S extends SessionSnapshot>(snapshot: S): S => options.bridgeOnly ? snapshot : snapshotWithoutHiddenTokens(herdrSidebar.get(), snapshot);
   const browserSnapshot = options.profile === "machine" ? <S extends SessionSnapshot>(snapshot: S): S => machineSnapshot(shownSnapshot(snapshot)) : shownSnapshot;
   const carry = (pc: string, from: string, to: string): void => { try { carryPin(preferences, pc, from, to); } catch (error) { console.warn(`preferences: could not carry the pin of ${from} to ${to}:`, error); } };
-  const core = createCore({ shellAgents, options: { ...options, codexServers, stateDir, openCodeState, orderSequence, ...(options.profile === "machine" ? { herdrFailure: machineFailure } : {}), serverId: () => ovisRelay.serverId(), seenMoved: (from, to, renumber) => { carry(LOCAL_MACHINE, from, to); void seen.moved(LOCAL_MACHINE, from, to, renumber).catch((error) => console.warn("seen: could not carry local reads:", error)); },
+  const core = createCore({ shellAgents, options: { ...options, codexServers, stateDir, openCodeState, orderSequence, ...(options.profile === "machine" ? { herdrFailure: machineFailure } : {}), serverId: () => ovisRelay.serverId(), answersAlone: (id) => tunnel?.knows(id) === true, seenMoved: (from, to, renumber) => { carry(LOCAL_MACHINE, from, to); void seen.moved(LOCAL_MACHINE, from, to, renumber).catch((error) => console.warn("seen: could not carry local reads:", error)); },
     hookContextOf: (paneId, kind) => approvals.contextOf(paneId, kind),
     observeHookAgent: (paneId, kind) => approvals.observeContextAgent(paneId, kind),
     resetLocalPaneBindings: () => { approvals.forgetPanes(); codexServers.forgetPanes(); },
@@ -720,6 +720,7 @@ export function createServer(
         const { showUsage } = preferences.get().settings;
         return typeof showUsage === "boolean" ? showUsage : null;
       },
+      pulls: () => preferences.get().settings.showPullRequests !== false,
       settings: () => nextSettings(preferences.get().settings),
       hidden() {
         const skipped = skippedAccounts();
@@ -745,7 +746,7 @@ export function createServer(
       ...options.telemetry ? { counts: nextCounts(options.telemetry, (visit) => core.countVisit(undefined, visit)) } : {},
       finish: (pane) => core.workers.alertOf(pane),
       starter: (pane) => core.started.starterOf(pane),
-      page: (pane) => browserPanels?.openedByAgent(pane),
+      page: (pane) => browserControls?.drivenBy(pane) ?? browserPanels?.openedByAgent(pane),
       typed: core.personTyped,
       seen: (pane) => { core.workers.seen(pane); },
       asks,

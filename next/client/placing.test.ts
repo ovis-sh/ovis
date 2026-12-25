@@ -9,7 +9,8 @@ const { moved, place, standing } = await import("./placing.ts");
 const asked = spyOn(globalThis, "fetch");
 afterEach(() => { asked.mockReset(); jest.useRealTimers(); });
 const tabs = (ids: string): Tab[] => ids.split(" ").map((id) => ({ kind: "tab", id: id.replace("+", ""), name: null, shape: { pane: id }, alone: null, ...id.endsWith("+") && { fixed: true } }));
-const stand = (where: string, told: string): string => standing(where, tabs(told)).map(({ id }) => id).join(" ");
+const idOf = ({ id }: { id: string }): string => id;
+const stand = (where: string, told: string): string => standing(where, tabs(told), idOf).map(({ id }) => id).join(" ");
 const answer = (body: unknown, status = 200): (() => Promise<Response>) => async () => Response.json(body, { status });
 const heard = (): unknown[] => asked.mock.calls.map(([, init]) => { const { tab, before } = JSON.parse(init!.body as string) as { tab: string; before: string | null }; return `${tab} ${before}`; });
 
@@ -21,7 +22,7 @@ it("puts a tab before another one, with those that stand where it does", () => {
 it("lets the tabs stand as somebody has put them until the PC tells it, and the PC hears of one after the other", async () => {
   const first = Promise.withResolvers<Response>();
   asked.mockReturnValueOnce(first.promise as never).mockImplementation(answer({ pane: null }) as never);
-  const one = place("", "w1", tabs("a b c d"), "a", "c"), two = place("", "w1", standing("w1", tabs("a b c d")), "a", "d");
+  const one = place("", "w1", tabs("a b c d"), "a", "c"), two = place("", "w1", standing("w1", tabs("a b c d"), idOf), "a", "d");
   expect(stand("w1", "a b c d")).toBe("b c a d");
   // the workspace beside it is another one
   expect(stand("w2", "a b c d")).toBe("a b c d");
@@ -50,7 +51,7 @@ it("lets the PC's order stand after a while, also where that never told the one 
 
 it("asks for none of those that went on from one that was not done, and says why that was not", async () => {
   asked.mockImplementationOnce(answer({ pane: null }) as never).mockImplementationOnce(answer({ error: { code: "failed", message: "There is no such tab any more" } }, 409) as never).mockImplementation(answer({ pane: null }) as never);
-  const step = (tab: string, before: string | null) => place("", "w3", standing("w3", tabs("a b c d")), tab, before);
+  const step = (tab: string, before: string | null) => place("", "w3", standing("w3", tabs("a b c d"), idOf), tab, before);
   const all = [step("d", "a"), step("b", null), step("c", null)];
   expect(stand("w3", "a b c d")).toBe("d a b c");
   expect(await Promise.all(all)).toEqual([{ pane: null }, { failed: "There is no such tab any more", code: "failed" }, null]);

@@ -25,6 +25,7 @@ const SENTENCES: readonly (readonly [RegExp, string])[] = [
   [/^Git did not answer in time$/, "Git이 제때 대답하지 않았어요."],
   [/^The checkout is at (.+), but no terminal opened in it: (.+)$/s, "체크아웃은 $1에 있지만 터미널을 열지 못했어요. …"],
   // tabs and panes
+  [/^(?:[\w.]+: )?This folder cannot be opened\. Check its permissions on the PC$/, "열 수 없는 폴더예요. PC에서 그 폴더의 권한을 확인하세요."],
   [/^The terminals it started would close with it\. Close those first$/, "여기서 시작한 터미널도 함께 닫혀요. 그것부터 닫으세요."],
   [/^The workspaces of its worktrees would close with it\. Close those first$/, "딸린 워크트리의 워크스페이스도 함께 닫혀요. 그것부터 닫으세요."],
   [/^The program in (.+) did not end$/, "그 안의 프로그램이 끝나지 않았어요."],
@@ -45,6 +46,7 @@ const SENTENCES: readonly (readonly [RegExp, string])[] = [
   [/^There is no such split in this tab$/, "그사이 탭의 배치가 바뀌었어요."],
   [/^(\S+) has no place$/, "패널의 자리를 알 수 없어요."],
   [/^herdr left it where it was: (.+)$/s, "herdr가 옮기지 않았어요: $1"],
+  [/^This is not pinned any more$/, "이제 고정되어 있지 않아요."],
   // herdr and herdr-core
   [/^(?:[\w.]+: )?Failed to connect$/, "herdr에 연결하지 못했어요."],
   [/^[\w.]+: (?:no answer in \d+ ms|closed without an answer|the answer is no JSON)$/, "herdr가 대답하지 않았어요."],

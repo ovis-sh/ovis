@@ -1,10 +1,11 @@
-import { expect, it, setSystemTime } from "bun:test";
+import { expect, it, setSystemTime, spyOn } from "bun:test";
 import { join } from "node:path";
 import { Event, type Pane } from "../protocol/v1.ts";
 import { arrange, stateOf } from "./core.ts";
 import { appLayout as layoutOf, ownLayout } from "./core-layout.ts";
 import { createNext } from "./index.ts";
 import { List } from "./list.ts";
+import { Pulls } from "./pulls.ts";
 import type { Rests } from "./rests.ts";
 import { type Found, Homes, type Reading, type Runtime, type State } from "./runtime.ts";
 
@@ -40,6 +41,17 @@ it("keeps the list while the runtime does not answer, and says so", async () => 
   end();
 });
 
+it("asks for no pull requests where somebody turned them off", async () => {
+  using asked = spyOn(Pulls.prototype, "place").mockImplementation((workspaces) => [...workspaces]);
+  let wanted = false;
+  const list = new List(fake({ reading }), "desk", 1_000, undefined, undefined, undefined, null, undefined, undefined, () => wanted);
+  await list.refresh();
+  expect(asked).not.toHaveBeenCalled();
+  wanted = true;
+  await list.refresh();
+  expect(asked).toHaveBeenCalledTimes(1);
+});
+
 it("tells all that is there once a runtime answers that did not when Ovis was started, and never waits for it with what the host says", async () => {
   const now: { reading: Reading | null } = { reading: null };
   let usage = true;
@@ -52,6 +64,23 @@ it("tells all that is there once a runtime answers that did not when Ovis was st
   await list.refresh();
   expect(events).toMatchObject([{ type: "all", entities: [{ version: null, usage: true, settings }] }, { type: "all", entities: [{ version: "1" }, { kind: "workspace" }, { kind: "tab" }, { kind: "pane" }] }]);
   end();
+});
+
+it("says of a first reading that takes its time that it is read, and that there is no answer only once one failed", async () => {
+  let answer = Promise.withResolvers<Reading>();
+  const list = new List({ ...fake({ reading }), read: () => answer.promise }, "desk"), pc = () => list.late().type === "all" && (list.late() as Event & { type: "all" }).entities[0];
+  const first = list.refresh();
+  expect(Event.parse(list.late())).toMatchObject({ entities: [{ kind: "pc", version: null, problem: "no answer yet", reads: true }] });
+  answer.reject(new Error("no answer in 10000 ms"));
+  await first;
+  expect(pc()).toMatchObject({ problem: "no answer in 10000 ms" });
+  expect(pc()).not.toHaveProperty("reads");
+  // it is there again, and what was known stays while somebody new waits
+  answer = Promise.withResolvers();
+  answer.resolve(reading);
+  await list.refresh();
+  expect(list.late()).toMatchObject({ entities: [{ problem: "no answer yet", reads: true, workspaces: ["w"] }, { kind: "workspace" }, { kind: "tab" }, { kind: "pane" }] });
+  expect(list.all().entities[0]).not.toHaveProperty("reads");
 });
 
 it("tells who started a pane, by the runtime's word before the host's", async () => {

@@ -3,13 +3,20 @@ import { readFileSync } from "node:fs";
 import * as z from "zod/mini";
 import { writePrivate } from "./private.ts";
 
-/** Who comes with a key: the device that brought it, and what that device was known by then. */
+/** Who comes with a key: the device that brought it, and what that device was known by then. A key stays its device's also once that is gone or has another key: whoever held it then may hold it still. */
 const Bound = z.object({ device: z.string(), proof: z.string() });
 type Bound = z.infer<typeof Bound>;
 /** What outlives a restart. `secret` and `shared` make the PC's address, so with others no phone finds it. `relays`: what the program chose, where nobody named one. */
 const Kept = z.object({ secret: z.string(), shared: z.string(), relays: z.array(z.string()), keys: z.record(z.string(), Bound) });
 
 const Said = z.object({ lines: z.array(z.object({ relay: z.string(), address: z.string(), up: z.boolean() })) });
+
+/** Of a key whose device has another one now: no device is known by that. */
+const REPLACED = "replaced";
+/** So many keys one device may bring: a phone brings one, and another where it was signed out meanwhile or lost what it kept. */
+const MOST_KEYS = 200;
+/** What became of a key that a device brought: it is that device now, it is another one that still is, was another one, or this device has brought too many. */
+export type Brought = "bound" | "taken" | "gone" | "many";
 
 /** So long the program has to run until its next end counts as the first one. */
 const WELL_MS = 60_000;
@@ -66,19 +73,23 @@ export class Tunnel {
 
   get devices(): string[] { return Object.values(this.#kept.keys).map(({ device }) => device); }
 
-  /** From now on `key` is this device, and no other key is. False where another device has it. */
-  bind(key: string, bound: Bound): boolean {
-    const has = this.#kept.keys[key];
-    if (has && has.device !== bound.device && this.stands(has)) return false;
-    this.#keep({ keys: { ...Object.fromEntries(Object.entries(this.#kept.keys).filter(([, { device }]) => device !== bound.device)), [key]: bound } });
+  /** From now on `key` is this device, and no other key is, unless it is or ever was another device's. */
+  bind(key: string, bound: Bound): Brought {
+    const { keys } = this.#kept, has = keys[key], own = Object.keys(keys).filter((old) => keys[old]!.device === bound.device);
+    if (has && has.device !== bound.device) return this.stands(has) ? "taken" : "gone";
+    if (!has && own.length >= MOST_KEYS) return "many";
+    this.#keep({ keys: { ...keys, ...Object.fromEntries(own.map((old) => [old, { ...bound, proof: REPLACED }])), [key]: bound } });
     this.recheck();
-    return true;
+    return "bound";
   }
 
   whose(key: string): Bound | undefined {
     const bound = Object.hasOwn(this.#kept.keys, key) ? this.#kept.keys[key] : undefined;
     return bound && this.stands(bound) ? bound : undefined;
   }
+
+  /** Whether a key is this device now. */
+  knows(device: string): boolean { return Object.keys(this.#kept.keys).some((key) => this.whose(key)?.device === device); }
 
   /** The devices are others now: who is none any more is out at once. */
   recheck(): void { this.#tell({}); }

@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { isFolder, isPath, isSure, nameFrom, pathsIn, sharedEnds } from "./paths.ts";
+import { isFolder, isLined, isPath, isSure, nameFrom, pathsIn, sharedEnds } from "./paths.ts";
 
 const paths = (text: string): string[] => pathsIn(text).flatMap((part) => typeof part === "string" ? [] : [part.path]);
 const each = (is: (code: string) => boolean, right: string[], wrong: string[]): void => {
@@ -33,8 +33,17 @@ it("takes the part of a path that the address of a page fills in, and no rest of
   for (const code of all) expect([code, isPath(code)]).toEqual([code, true]);
   expect(paths("$HOME/x/a.json ${DIR}/x/a.json %DIR%/x/a.json $(pwd)/x/a.ts src/{a,b}/x/a.ts packages/*/src/a.ts <name>/src/a.ts \"src\"/x/a.ts f(x)/g.h -Isrc/a.h")).toEqual([]);
   expect(paths("(/tmp/x/a.ts) \"/tmp/x/b.ts\" 2>/tmp/x/c.log origin/main:docs/d.md")).toEqual(["/tmp/x/a.ts", "/tmp/x/b.ts", "/tmp/x/c.log", "docs/d.md"]);
-  // of `src/__tests__/a.ts` the middle may stand there as strong words
+  // of `**src**/a.ts` the beginning is strong words
   expect(pathsIn("/a.ts and docs/b.md", true)).toEqual(["/a.ts and ", { path: "docs/b.md" }]);
+});
+
+it("knows the lines of a name in a path from those that make a word strong", () => {
+  /** What is left of a text where the lines that it does not know are taken away. */
+  const kept = (text: string): string => text.replace(/__(\w+?)__(?!\w)/g, (all, word: string, at: number) => isLined(text.slice(0, at), text.slice(at)) ? all : word);
+  for (const text of ["src/__tests__/cart.test.ts:42", "src/__tests__", "(src/__tests__), web/__mocks__.", "src/__tests__를", "pkg/__init__.py", "__init__.py.", "__tests__/", "__tests__/helpers", "src/__tests__/__snapshots__", "__tests__/__snapshots__/a.snap", "app/(auth)/__tests__/page.tsx", "문서/__tests__", "./__tests__", "C:\\src\\__tests__\\a.ts", "https://docs.python.org/3/library/__main__.html"]) expect(kept(text)).toBe(text);
+  for (const [text, is] of [["__Yes__/__No__", "Yes/No"], ["__all__ of it", "all of it"], ["__Then__.so", "Then.so"], ["**src**/a.ts, __all__", "**src**/a.ts, all"], ["obj.__class__", "obj.class"], ["/ __all__", "/ all"], ["__one__, __two__.", "one, two."]] as const) expect(kept(text)).toBe(is);
+  // where the first line is read already the rest still belongs to it
+  expect([isLined("src/_", "_tests__/a.ts"), isLined("pkg/_", "_init__.py"), isLined("_", "_all__ of it")]).toEqual([true, true, false]);
 });
 
 it("knows a file in code by its look", () => {

@@ -341,6 +341,8 @@ export function evaluateKeyboardEvent(
           result.key = C0.FS;
         } else if (ev.keyCode === 221) {
           result.key = C0.GS;
+        } else if (ev.key === '/') { // ^_, as terminals send it
+          result.key = C0.US;
         }
       } else if ((!isMac || macOptionIsMeta) && ev.altKey && !ev.metaKey) {
         // On macOS this is a third level shift when !macOptionIsMeta. Use <Esc> instead.
@@ -379,7 +381,7 @@ export function evaluateKeyboardEvent(
         // volume up, etc.
         result.key = ev.key;
       } else if (ev.key && ev.ctrlKey) {
-        if (ev.key === '_') { // ^_
+        if (ev.key === '_' || (ev.key === '/' && ev.shiftKey && !ev.altKey && !ev.metaKey)) { // ^_, and ^/ on a keyboard whose / needs Shift
           result.key = C0.US;
         }
         if (ev.key === '@') { // ^ + shift + 2 = ^ + @

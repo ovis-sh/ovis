@@ -3,12 +3,13 @@ import { dirname, join } from "node:path";
 import * as z from "zod/mini";
 import { AGENTS, agentNamed } from "../agents/index.ts";
 import { type Shape, Status } from "../protocol/v1.ts";
-import { ask as askOne, Refusal } from "./ask.ts";
+import { ask as askOne, closedFolder, Refusal } from "./ask.ts";
 import { find, lines } from "./herdr-find.ts";
 import { Ends } from "./herdr-ends.ts";
 import { PaneIds } from "./herdr-ids.ts";
 import { attaching, controlling, sizeOf, watching } from "./herdr-holds.ts";
 import { herdrTerminal } from "./herdr-terminal.ts";
+import { movesTo } from "./moves.ts";
 import { Homes, pasted, type Runtime } from "./runtime.ts";
 import type { Grid } from "./terminal.ts";
 
@@ -271,9 +272,9 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
         done(z.object({ move_result: Done }).parse(await act("pane.move", { pane_id: panes[0], destination: to(...tabs), focus: false })).move_result);
       });
       switch (change.do) {
-        case "new_workspace": return made(z.object({ root_pane: Made }).parse(await act("workspace.create", { cwd: change.folder, label: change.name })).root_pane);
+        case "new_workspace": return made(z.object({ root_pane: Made }).parse(await act("workspace.create", { cwd: change.folder, label: change.name }).catch(closedFolder)).root_pane);
         case "close_workspace": await keepsWorktrees(({ workspace_id }) => workspace_id === change.workspace); await act("workspace.close", { workspace_id: change.workspace }); break;
-        case "new_tab": return made(z.object({ root_pane: Made }).parse(await act("tab.create", { workspace_id: change.workspace, cwd: change.folder ?? null, label: change.name })).root_pane);
+        case "new_tab": return made(z.object({ root_pane: Made }).parse(await act("tab.create", { workspace_id: change.workspace, cwd: change.folder ?? null, label: change.name }).catch(closedFolder)).root_pane);
         case "new_worktree": {
           // herdr calls the folder by the plain letters and digits of the branch: 로그인 and 결제 both go to `worktree`
           const create = (path?: string, left = 5): Promise<unknown> => byGit("worktree.create", { branch: change.branch, base: change.base, label: change.name, focus: false, ...path && { path } }).catch((error: Error) => {
@@ -290,7 +291,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
           await byGit("worktree.remove", { force: change.force ?? false });
           break;
         }
-        case "split": return made(z.object({ pane: Made }).parse(await act("pane.split", { target_pane_id: change.pane, direction: change.to })).pane);
+        case "split": return made(z.object({ pane: Made }).parse(await act("pane.split", { target_pane_id: change.pane, direction: change.to }).catch(closedFolder)).pane);
         case "close": await keepsWorktrees(({ pane_id }) => pane_id === change.pane); await act("pane.close", { pane_id: change.pane }); break;
         case "close_tab": await keepsWorktrees(({ tab_id }) => tab_id === change.tab); await act("tab.close", { tab_id: change.tab }); break;
         case "name": await act("pane.rename", { pane_id: change.pane, label: change.name || null }); break;
@@ -305,13 +306,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
           break;
         }
         case "order_workspaces": {
-          const order = (await snapshot()).workspaces.map(({ workspace_id }) => workspace_id);
-          for (const [at, workspace_id] of [...new Set(change.workspaces)].filter((id) => order.includes(id)).entries()) {
-            const from = order.indexOf(workspace_id);
-            if (from === at) continue;
-            await act("workspace.move", { workspace_id, insert_index: at });
-            order.splice(at, 0, ...order.splice(from, 1));
-          }
+          for (const { id: workspace_id, at } of movesTo((await snapshot()).workspaces.map(({ workspace_id }) => workspace_id), change.workspaces)) await act("workspace.move", { workspace_id, insert_index: at });
           break;
         }
         case "to_workspace": {

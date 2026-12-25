@@ -1,6 +1,6 @@
 import { FIRST, SCREENS, TODAY } from "../protocol/first.ts";
 import type { Entity } from "../protocol/v1.ts";
-import { overSocket } from "./over-socket.ts";
+import { inItsPlace, overSocket } from "./over-socket.ts";
 import { remember } from "./remember.ts";
 
 /**
@@ -36,14 +36,20 @@ export interface Way {
   pcs?: { list: () => readonly Reached[]; follow: (changed: () => void) => void };
   /** Where the browser finds a file of a PC, for a picture, a player or a frame, until `signal`. Without it, at its `url`. */
   address?: (url: string, signal: AbortSignal) => Promise<string>;
+  /** The address of the document in which an HTML file is drawn as a page (next/protocol/page.ts), by whoever hands out this client. */
+  readonly drawsIn: string;
   /** Puts a file among the downloads of this device and tells what became of it: `again`, where another press hands it on, null where the device shows that itself. Without it a link to its `url` does. */
   download?: (url: string) => Promise<"saved" | "again" | "too_large" | "update" | "failed" | null>;
   /** Is told what the PCs show, whenever that is something else: alerts of them that stand on this device may be over. */
   shows?: (pcs: readonly { readonly address: string; readonly connection: string; readonly entities: ReadonlyMap<string, Entity> }[]) => void;
   /** Why the alerts somebody wants do not reach this device: it has no address for them, or the last one was refused. undefined: that is not known yet. Without it these screens look after them themselves. */
   troubled?: () => Promise<"unmade" | "refused" | null | undefined>;
+  /** Leads to the PCs that the app keeps, of which this page shows only its own and those it reaches: there somebody opens another one. */
+  choosePc?: () => void;
   /** The PCs that wait to be added to the account somebody is signed in to here, or were with a code that anybody may have typed: each by the name under which this device keeps that its notice was put away. Without it nobody asks. */
   joins?: () => Promise<readonly { readonly id: string; readonly name: string }[]>;
+  /** The sign-in to an account that is over here though nobody signed out, or because the account `removed` this device: by the name under which this device keeps that its notice was put away. */
+  ended?: () => Promise<{ readonly id: string; readonly removed: boolean } | null>;
   /** Shows a file in a tab of its own. Without it that is not offered. */
   openAlone?: (url: string) => void;
   /** The address of a pane in today's Ovis; without one, of today's list with that PC in it, and without a PC of today's Ovis as it was left. */
@@ -70,16 +76,21 @@ const browsers: Way = {
   home: "/next",
   served: true,
   page: null,
-  fetch: async (url, init) => init?.signal && url.startsWith("/v1/events?") && areFew()
-    && await overSocket(() => browsers.openSocket(url), () => globalThis.fetch("/api/health", init), init.signal) || globalThis.fetch(url, init),
+  fetch: async (url, init) => {
+    if (!init?.signal || !url.startsWith("/v1/events?") || !areFew()) return globalThis.fetch(url, init);
+    // where the PC is off, what stands before it answers in its place
+    const isThere = async (): Promise<void> => { const { status } = await globalThis.fetch("/api/health?scope=bridge", init); if (status >= 500) throw new Error(`No PC is there: ${status}`); };
+    return await overSocket(() => browsers.openSocket(url), isThere, init.signal) ?? globalThis.fetch(url, { ...init, signal: inItsPlace(init.signal) });
+  },
   openSocket: (url) => new WebSocket(location.origin.replace("http", "ws") + url),
   openAlone: (url) => { window.open(url, "_blank", "noopener"); },
   // with the workspace of the pane, today's Ovis has somewhere to go if the pane is closed; without it, it shows nothing
   today: (pc = "", pane, view = "") => pc === "" && pane === undefined ? FIRST_HERE ? `/?${TODAY}=1` : "/" : `/?${new URLSearchParams({ machine: decodeURIComponent(pc.slice("/pc/".length)) || "local", ...pane === undefined ? { sidebar: "shown" } : { ws: pane.split(":")[0]!, pane, view }, ...stay })}`,
+  drawsIn: "/v1/page",
 };
 
 const way = typeof handed === "function" ? handed(browsers) : app ?? browsers;
-export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, download, shows, openAlone, today, troubled, joins } = way;
+export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, choosePc, download, shows, openAlone, today, troubled, joins, ended } = way;
 /** The settings, which only today's Ovis has, at one of their pages. Where these screens come first, closing them leads back to the one that is open now. */
 export const settingsAt = (page = "menu", section?: string): string => {
   const at = { settings: page, ...section && { section } };
@@ -99,12 +110,13 @@ export function unlock(): void {
   } catch { /* then it is asked for each time */ }
   visit();
 }
+export const { drawsIn } = way;
 /** Somebody wants today's screens on this device from now on, and this one of them first. */
 export const leaveFor = (href: string): void => { remember(SCREENS, "today"); location.assign(href); };
 /** Every request of the client, whichever way it goes: what all of them say belongs here. */
 export const fetch: Way["fetch"] = (url, init) => way.fetch(url, init?.method ? { ...init, headers: { "x-ovis-screen": width(), ...init.headers as Record<string, string> } } : init);
-/** Whether whoever handed out this page, a PC or app.ovis.sh, still does. */
-export const pageIsThere = (): Promise<boolean> => globalThis.fetch(location.pathname).then(({ ok }) => ok, () => false);
+/** A page as whoever handed out this one, a PC or app.ovis.sh, has it now (page.ts). */
+export const askPage = (path: string, signal: AbortSignal): Promise<Response> => globalThis.fetch(path, { signal });
 /**
  * What stands in a style file of this client. Where an `import` failed once, Chrome before 156 never asks again; and while a style sheet is on its way Safari draws nothing of the page.
  * It is asked for as the page's own link for it does (vite.config.ts), or Safari fetches it twice.

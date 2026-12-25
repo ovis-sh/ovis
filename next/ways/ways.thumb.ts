@@ -321,6 +321,22 @@ export const THUMB_WAYS: Ways = {
     await gone(search);
     equal(path(page), pane);
     await see(page.getByRole("log"));
+    // what stays of it once the chat has gone to one goes in the same way, and all of them before that
+    const bar = page.getByRole("search", { name: "Search conversation" });
+    await tap(page.locator("main > header").getByRole("button", { name: "More", exact: true }));
+    await tap(page.getByRole("dialog", { name: "More" }).getByRole("button", { name: "Search conversation" }));
+    await page.getByRole("combobox", { name: "Search conversation" }).fill("결제");
+    await tap(page.getByRole("option").first());
+    await gone(search);
+    await tap(bar.getByRole("button", { name: "All matches" }));
+    await see(search);
+    await page.goBack();
+    await gone(search);
+    await see(bar);
+    await page.goBack();
+    await gone(bar);
+    equal(path(page), pane);
+    await see(page.getByRole("log"));
   } },
 
   "a tablet's back closes what runs beside the answer and stays in the chat": { size: { width: 1024, height: 768 }, async walk({ page, pc, open }) {
@@ -335,7 +351,7 @@ export const THUMB_WAYS: Ways = {
     equal(path(page), "/next/pane/pay/chat");
   } },
 
-  "what a phone's menu has of other pages leads there, and back from there is the screen": { async walk({ page, pc, first, open }) {
+  "what a phone's menu has of other pages leads there, and back from there is the screen": { both: true, async walk({ page, pc, first, open }) {
     pc.gone("question:q1");
     const pane = "/next/pane/pay/chat", more = page.locator("main > header").getByRole("button", { name: "More", exact: true }), sheet = page.getByRole("dialog", { name: "More" });
     await page.context().route(({ pathname }) => pathname === "/", (route) => route.fulfill({ contentType: "text/html", body: "<title>another page</title>" }));

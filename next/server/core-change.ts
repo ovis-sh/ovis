@@ -1,6 +1,9 @@
+import { stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { dirname } from "node:path";
 import { panesIn, shareAt } from "../protocol/shape.ts";
 import type { Change, Tab, Workspace } from "../protocol/v1.ts";
-import { Refusal } from "./ask.ts";
+import { closedFolder, Refusal } from "./ask.ts";
 import { checkoutOf, isOwn, OTHER, ownDocument, ownId, splitAt, swapped, withPanes } from "./core-layout.ts";
 import { folderName, type Reading } from "./runtime.ts";
 import { add, open, type Opens, remove } from "./worktrees.ts";
@@ -14,12 +17,14 @@ export interface Seen extends Omit<Reading, "version"> {
   document: { value?: unknown; version: number };
 }
 
+const isFolder = (path: string): Promise<boolean> => stat(path).then((it) => it.isDirectory(), () => false);
+
 /**
  * A change of the tabs on herdr-core, which has none: which one a terminal is in are labels on it, and how a tab is
  * divided is in a document (docs/herdr-core-layout.md).
  */
 export async function changeCore(
-  ask: (method: string, params: object) => Promise<unknown>, look: () => Promise<Seen>, env: () => Promise<Record<string, string>>, change: Change,
+  ask: (method: string, params: object) => Promise<unknown>, look: () => Promise<Seen>, env: () => Promise<Record<string, string>>, change: Change, /** Its folders are on this PC. */ isHere = true,
 ): Promise<string | null> {
   const seen = await look();
   /** Each of them, also where one refuses, which is said once all are done. */
@@ -58,6 +63,13 @@ export async function changeCore(
     const colours: Record<string, string> = process.platform === "win32" ? {} : { TERM: "xterm-256color", COLORTERM: "truecolor" };
     // `keep`: where its program is lost with the core, a shell comes back in its place. `seen`: nothing has finished in it yet
     return (await ask("terminal.run", { keep: true, cwd, env: { ...await env(), ...colours }, labels: { "herdr.seen": "0", ...labels } }) as { address: string }).address;
+  };
+  /** `folder`, or where that is gone, as a worktree somebody has deleted, the nearest folder above it that is there. Home where only the root of the disk is left. */
+  const nearest = async (folder: string): Promise<string> => {
+    // Windows signs in to a PC that a path names
+    if (!isHere || /^[\\/]{2}/.test(folder) || await isFolder(folder)) return folder;
+    for (let up = dirname(folder); up !== dirname(up); up = dirname(up)) if (await isFolder(up)) return up;
+    return homedir();
   };
   /** What a terminal of the same workspace is labeled with too, so that neither its name nor its worktree goes with the first one that is closed. */
   const shared = ({ name, panes }: Workspace): Record<string, string> => {
@@ -120,30 +132,35 @@ export async function changeCore(
   const why = (error: unknown): string => error instanceof Error ? error.message : String(error);
   /** Opens a workspace of its own. */
   const space = (folder: string, name: string, more: Record<string, string> = {}): Promise<string> => run(folder, { "ovis.workspace": name, "herdr.space": `ovis-${crypto.randomUUID()}`, "herdr.tab": `ovis-${crypto.randomUUID()}`, ...more });
-  const shows = ({ folder, name, label }: Opens): Promise<string> => space(folder, name, { "ovis.worktree": label }).catch((error: unknown) => { throw error instanceof Refusal && error.kind === "unsure" ? error : new Error(`The checkout is at ${folder}, but no terminal opened in it: ${why(error)}`, { cause: error }); });
+  const shows = async ({ folder, name, label: tree, main }: Opens, from: Workspace): Promise<string> => {
+    const made = await space(folder, name, { "ovis.worktree": tree }).catch((error: unknown) => { throw error instanceof Refusal && error.kind === "unsure" ? error : new Error(`The checkout is at ${folder}, but no terminal opened in it: ${why(error)}`, { cause: error }); });
+    // it is there, wherever the list shows it
+    if (main && !shared(from)["ovis.worktree"]) await label(from.panes, { "ovis.worktree": main }).catch((error: unknown) => { console.warn(`Ovis: ${from.name} is not known as where ${name} came from: ${why(error)}`); });
+    return made;
+  };
 
   switch (change.do) {
     case "new_workspace":
       mayChange(seen);
-      return await space(change.folder, change.name ?? folderName(change.folder));
+      return await space(change.folder, change.name ?? folderName(change.folder)).catch(closedFolder);
     case "close_workspace":
       if (change.workspace === OTHER) throw new Error("These terminals belong to no workspace, and may have nothing to do with each other: close them one by one");
       await end(spaceOf(change.workspace).panes);
       break;
     case "new_tab": {
       mayChange(seen);
-      const workspace = spaceOf(change.workspace), [beside] = workspace.panes, folder = change.folder ?? workspace.folder ?? seen.panes.find(({ id }) => id === beside)!.folder;
+      const workspace = spaceOf(change.workspace), [beside] = workspace.panes, folder = change.folder ?? await nearest(workspace.folder ?? seen.panes.find(({ id }) => id === beside)!.folder);
       return await run(folder, {
         ...change.name ? { "ovis.tab": change.name } : {}, ...workspace.id === OTHER ? {} : { ...shared(workspace), "herdr.space": workspace.id, "herdr.tab": `ovis-${crypto.randomUUID()}` },
-      });
+      }).catch(closedFolder);
     }
     case "new_worktree":
       mayChange(seen);
-      return await shows(await add(spaceOf(change.workspace), change));
+      return await shows(await add(spaceOf(change.workspace), change), spaceOf(change.workspace));
     case "open_worktree": {
       mayChange(seen);
       const found = await open(spaceOf(change.workspace), change.path, seen.workspaces);
-      return "kind" in found ? found.panes[0]! : await shows(found);
+      return "kind" in found ? found.panes[0]! : await shows(found, spaceOf(change.workspace));
     }
     case "delete_worktree": {
       mayChange(seen);
@@ -158,7 +175,7 @@ export async function changeCore(
     case "split": {
       const tab = tabOf(seen, change);
       mayArrange(seen, tab.id);
-      const made = await run(seen.panes.find(({ id }) => id === change.pane)!.folder, into(tab));
+      const made = await run(await nearest(seen.panes.find(({ id }) => id === change.pane)!.folder), into(tab)).catch(closedFolder);
       try { await beside(tab, made, change.pane, change.to); } catch (error) {
         throw new Error(`The new terminal runs, but not where it was wanted: ${why(error)}`, { cause: error });
       }

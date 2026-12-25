@@ -32,18 +32,23 @@ async function isOf(pid: number, start: string): Promise<boolean> {
 
 /** The conversation Claude says this process is in, or herdr, then the newest of its folder: among them the one its command names, which `/clear` leaves. */
 const of: Records["of"] = async ({ folder, processes, session, past }) => {
-  const named: string[] = [], begun: string[] = [], homes = await homesOf({ processes, past });
+  const named: string[] = [], begun: string[] = [], noted: { pid: number; cwd: string; parked: boolean }[] = [], homes = await homesOf({ processes, past });
   for (const { pid, argv } of processes) {
     const own = await noteOf(homes, pid);
+    if (typeof own?.["cwd"] === "string") noted.push({ pid, cwd: own["cwd"], parked: Boolean(own["parkedJobId"]) });
     // one that went on in the background and was opened again here is another by now, and the note stays on the old one
     if (own && !own["parkedJobId"]) named.unshift(own["sessionId"]);
     begun.push(argv[argv.findIndex((word) => /^(?:--resume|-r|--session-id)$/.test(word)) + 1] ?? "");
   }
   if (session) named.push(basename(session, ".jsonl"));
-  const ids = [...named, ...begun].filter((name) => /^[\da-f-]{36}$/.test(name));
+  const ids = [...new Set([...named, ...begun])].filter((name) => /^[\da-f-]{36}$/.test(name));
   const found = (await Promise.all(homes.map(async ({ at }) => {
-    const all = join(at, "projects"), projects = await readdir(all).catch(() => []);
-    const files = new Set([...ids.flatMap((id) => projects.map((project) => join(all, project, `${id}.jsonl`))), ...await inFolder(all, folder)]);
+    const all = join(at, "projects");
+    // where its pane is, and where Claude says that it is
+    const here = [...await inFolder(all, folder), ...await existing(noted.filter(({ cwd }) => cwd !== folder).flatMap(({ cwd }) => ids.map((id) => join(all, projectOf(cwd), `${id}.jsonl`))))];
+    // a parked note does not follow what is open here now
+    const near = noted.length > 0 && !noted.some(({ parked }) => parked) ? JSON.stringify([folder, noted]) : null;
+    const files = new Set([...await placesOf(all, ids, near, here), ...here]);
     const there = (await Promise.all([...files].map((path) => stat(path).then(({ mtimeMs }) => [{ path, at: mtimeMs, id: basename(path, ".jsonl") }], () => [])))).flat().sort((a, b) => b.at - a.at);
     let room = past ? 100 : 20;
     return there.filter(({ id }) => ids.includes(id) || room-- > 0);
@@ -55,7 +60,37 @@ const of: Records["of"] = async ({ folder, processes, session, past }) => {
   return [...named.flatMap((name) => found.filter(({ id }) => id === name)), ...newest].map(({ path }) => path);
 };
 
-async function inFolder(projects: string, at: string): Promise<string[]> {
+/** Those of these files that are there. */
+const existing = async (paths: readonly string[]): Promise<string[]> => (await Promise.all(paths.map((path) => stat(path).then(() => [path], () => [])))).flat();
+/** By home and conversation, the files it was found in last, when, and what stood beside it then. */
+const placed = new Map<string, { at: number; beside: string; paths: string[] }>(), PLACED_MS = 15_000;
+/**
+ * The files of these conversations, in whichever folder. There may be hundreds of folders and a look every second, so where one
+ * was found is remembered. Claude takes its file along when it goes to another folder, and a second one may come to be: so that
+ * is forgotten as soon as what Claude notes, its pane or the folders are not as they were (`near`, null where nothing tells
+ * of it and nothing is remembered), a file is gone, or one stands `here` that was not known, and after a while anyway.
+ */
+async function placesOf(all: string, ids: readonly string[], near: string | null, here: readonly string[]): Promise<string[]> {
+  const beside = near && `${near}\0${await stat(all).then(({ mtimeMs }) => mtimeMs, () => 0)}`;
+  let folders: Promise<string[]> | undefined;
+  return (await Promise.all(ids.map(async (id) => {
+    const key = `${all}\0${id}`, before = placed.get(key), at = performance.now(), name = `${id}.jsonl`;
+    const holds = before !== undefined && before.beside === beside && at - before.at < PLACED_MS && here.every((path) => basename(path) !== name || before.paths.includes(path));
+    if (holds && (await existing(before.paths)).length === before.paths.length) return before.paths;
+    folders ??= readdir(all).catch(() => []);
+    const paths = await existing((await folders).map((project) => join(all, project, name)));
+    // another look may have been done meanwhile, and either may have passed a folder before a file came into it
+    const other = placed.get(key), both = other !== before && other?.beside === beside ? other : { at, paths };
+    if (placed.size > 1_000) placed.clear();
+    // one that has no file yet is looked for each time
+    if (beside && paths.length > 0) placed.set(key, { at: Math.min(at, both.at), beside, paths: [...new Set([...paths, ...both.paths])] });
+    else placed.delete(key);
+    return paths;
+  }))).flat();
+}
+
+/** The name of the folder that Claude keeps what is said in this one in. */
+function projectOf(at: string): string {
   // macOS may name a folder with its letters taken apart, and Claude puts them together first
   const folder = at.normalize("NFC");
   let project = folder.replace(/[^A-Za-z0-9]/g, "-"), hash = 0;
@@ -64,7 +99,10 @@ async function inFolder(projects: string, at: string): Promise<string[]> {
     for (let i = 0; i < folder.length; i++) hash = (hash * 31 + folder.charCodeAt(i)) | 0;
     project = `${project.slice(0, 200)}-${Math.abs(hash).toString(36)}`;
   }
-  const names = await readdir(join(projects, project)).catch(() => []);
+  return project;
+}
+async function inFolder(projects: string, at: string): Promise<string[]> {
+  const project = projectOf(at), names = await readdir(join(projects, project)).catch(() => []);
   return names.filter((name) => name.endsWith(".jsonl")).map((name) => join(projects, project, name));
 }
 
@@ -174,7 +212,7 @@ function tell(line: Json): Told[] {
     }), ...ranOn(line)];
     // where a conversation is shortened its summary follows
     // whether it goes on by itself then its screen tells, as long as that is so
-    case "system": return /^(?:Usage limit reached(?: again)? · set to continue automatically|Automatic continue cancelled)\b/.test(line["content"]) ? [] : line["subtype"] === "local_command" ? answered(line["content"]) : line["subtype"] === "compact_boundary" ? [{ type: "runs", runs: { context: null } }] : note(line["content"]);
+    case "system": return /^(?:Usage limit reached(?: again)? · set to continue automatically|Automatic continue cancelled)\b/.test(line["content"]) ? [] : line["subtype"] === "local_command" ? answered(line["content"]) : line["subtype"] === "compact_boundary" ? [{ type: "runs", runs: { context: null } }] : note(line["content"], /^Unknown command: /.test(line["content"]) ? { of: "output" } : {});
     default: return [];
   }
 }
@@ -201,7 +239,7 @@ const ranOn = (line: Json): Told[] => {
 /** Whether its model is asked with this line, or answers: also a command that ended, an event it watches for and thinking without a word set it to work, of which nothing else is told. Not what somebody does in its line without it, as `/model`. */
 const asked = (line: Json, told: readonly Told[]): Told[] => {
   const { type, attachment } = line, content = line["message"]?.content, first = typeof content === "string" ? content : content?.[0]?.text;
-  const asks = type === "assistant" ? !told.some((item) => item.type === "over") : type === "user" ? !/^\s*<(?:local-command|command-name|command-message|bash-)/.test(first ?? "") : type === "attachment" && attachment?.type === "queued_command";
+  const asks = told.some((item) => item.type === "over") ? false : type === "assistant" ? true : type === "user" ? !/^\s*<(?:local-command|command-name|command-message|bash-)/.test(first ?? "") : type === "attachment" && attachment?.type === "queued_command";
   return asks ? [{ type: "asked" }] : [];
 };
 const planning = ({ permissionMode: mode }: Json): Told[] => typeof mode === "string" ? [{ type: "runs", runs: { plans: mode === "plan" } }] : [];
@@ -222,8 +260,8 @@ const startedBy = (result: Json | undefined): string | undefined =>
   result?.["backgroundTaskId"] ?? result?.["resumedAgentId"] ?? (result?.["persistent"] !== undefined || result?.["status"] === "async_launched" ? result["taskId"] ?? result["agentId"] : undefined);
 /** What it says that it changed. An edit that is `staged` waits until somebody has looked at it, and the file is as it was. */
 function editedBy(result: Json | undefined): unknown[] | undefined {
-  const { staged, type, filePath: path, originalFile: before, structuredPatch: patch, content: all, notebook_path: notebook, original_file, updated_file }: Json = Object(result);
-  return staged ? [] : patch ? [{ [type === "create" ? "added" : "changed"]: path, before, patch, all }] : updated_file ? [{ changed: notebook, before: original_file, all: updated_file }] : undefined;
+  const { staged, type, filePath: path, originalFile: before, structuredPatch: patch, content: all, oldString: took, newString: put, replaceAll: each, notebook_path: notebook, original_file, updated_file }: Json = Object(result);
+  return staged ? [] : patch ? [{ [type === "create" ? "added" : "changed"]: path, before, patch, all, took, put, each }] : updated_file ? [{ changed: notebook, before: original_file, all: updated_file }] : undefined;
 }
 const over = (background: unknown, at: number | null, how: "failed" | "cancelled" | undefined): Told[] => typeof background === "string" ? [{ type: "ended", background, at, how }] : [];
 /** What a tool stopped, what it changed of the plan, or when it lets Claude go on by itself: 0 where no more. */

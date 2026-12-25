@@ -58,6 +58,8 @@ export const Pc = z.object({
   run: z.optional(z.string()),
   /** Why the runtime does not answer now; what it said last stays in the list. */
   problem: z.nullable(z.string()),
+  /** Told with `problem`: it is being asked, and has not failed to answer so far. */
+  reads: z.optional(z.boolean()),
   /** Told with `problem`: it does not run, and somebody has to start it. */
   off: z.optional(z.boolean()),
   /** The workspaces in the order to show them. */
@@ -92,14 +94,16 @@ export const Workspace = z.object({
   folder: z.optional(z.string()),
   /** Not a workspace, but the terminals that are in none: it is not closed as one. */
   loose: z.optional(z.literal(true)),
-  /** The git repository of that folder: all workspaces with the same `id` are of one. `linked`: in one of its worktrees, not in its main checkout. */
-  repo: z.optional(z.object({ id, linked: z.boolean() })),
+  /** The git repository of that folder: all workspaces with the same `id` are of one. `linked`: in one of its worktrees, not in its main checkout. `told`: the runtime knows it too, as it does of a workspace that worktrees were made from, and not only from looking at the folder. */
+  repo: z.optional(z.object({ id, linked: z.boolean(), told: z.optional(z.literal(true)) })),
   /** What can be done here with the worktrees of that repository: from its main checkout others are made and opened (`starts`), and one that is a worktree itself can be deleted (`deletes`). */
   worktrees: z.optional(word(["starts", "deletes"], undefined)),
   /** The folder that is deleted then: the workspace may work further down in it. */
   checkout: z.optional(z.string()),
   /** The branch checked out there; none is told while no branch is. */
   branch: z.optional(z.string()),
+  /** HEAD is at a commit of its own there: what is committed is on no branch. */
+  detached: z.optional(z.literal(true)),
   /** The branch that the open pull request of its own branch is to go into. */
   base: z.optional(z.string()),
   /** Its branch's pull requests and those its agents spoke of last, the one that most needs somebody first. Of an open one the state tells what it waits for: `failing` checks, `changes` that were asked for, `pending` checks, or nothing. */
@@ -168,8 +172,8 @@ export const Pane = z.object({
   finish: z.optional(word(["held", "told", "long"], undefined)),
   /** The pane that started this one, or whose agent had it opened for a task, where that is known and still there. */
   parent: z.optional(id),
-  /** The page that its agent opened last and that is still open, and when it did that. */
-  page: z.optional(z.object({ url: z.string(), at: time })),
+  /** The page that its agent opened last and that is still open, and when it did that. `driven`: one that it presses and types in now, since then, in a browser of its own, which only today's Ovis shows, beside the pane with this id there. */
+  page: z.optional(z.object({ url: z.string(), at: time, driven: z.optional(id) })),
   /** herdr 1: nothing is above what its agent shows. The wheel goes to the agent then, and does not move old lines of herdr's. */
   whole: z.optional(z.boolean()),
   /** herdr 1 could not bring it back when it was started anew, and says so why: there is no terminal in it, and nobody can type there. */
@@ -311,6 +315,8 @@ export const Writing = z.object({
   /** The chat's `conversation` it belongs to, and the newest entry there when this was told: once there is a text after that, these words are in it. No conversation: it is not known yet, or not any more, what it writes. */
   conversation: z.nullable(id), after: z.nullable(id),
   keep: z.number(), text: z.string(),
+  /** It makes its conversation shorter now, and does nothing else meanwhile. */
+  compacts: z.optional(z.boolean()),
 });
 export type Writing = z.infer<typeof Writing>;
 
@@ -388,27 +394,31 @@ export type Seen = z.infer<typeof Seen>;
 /** POST /v1/mute, of a PC this device reaches by itself, which calls for its own panes and for those of the PCs behind it: whether nobody wants to hear of `pane`, by the id today's Ovis has for it, of the PC `pc` where it is not its own. The pane is `quiet` then. */
 export const Mute = z.object({ pane: id, pc: z.optional(id), on: z.boolean() });
 export type Mute = z.infer<typeof Mute>;
-/** POST /v1/pin, of the PC whose `Pc.pins` that is: pins it behind the others, or no more. */
-export const PinChange = z.object({ pin: Pin, on: z.boolean() });
+/** POST /v1/pin, of the PC whose `Pc.pins` that is: pins it behind the others, or no more. With `before`, one that is pinned goes before that other one, or behind them all (null): 200, and 204 of an Ovis that does not know this yet. */
+export const PinChange = z.object({ pin: Pin, on: z.boolean(), before: z.optional(z.nullable(Pin)) });
 export type PinChange = z.infer<typeof PinChange>;
+
+/** Where a message went: into this conversation, after this entry, or before there was any. */
+const Place = z.object({ conversation: id, after: z.nullable(id) });
 
 /**
  * What became of an answer, a message or a change of the model, only as far as the PC could see it on the screen:
  *   delivered  the program took it. `back`, of a stop: the messages that the agent then put back into its line, unread, each
  *              with its files as lines. `opened`, of a command: a view of the program's own has come in place of
- *              that line, which only the terminal shows
+ *              that line, which only the terminal shows. `place`, of a message whose `conversation` was null: the one
+ *              that it went into, where that is certain, and the newest entry there before it
  *   gone       the question is not on the screen any more; `now` is the one that is, if any. Nothing was typed
  *   refused    nothing of it was typed, and why: a question waits; somebody's own words stand in the line for messages; that
  *              line is not on the screen, as another view is open in the terminal; no agent runs there; the pane has gone
  *              on with another conversation; the agent works, and takes a change only at rest. `draft` are those words,
  *              where a message can take their place
- *   unclear    it was typed and nothing shows that it was taken: look at the terminal
+ *   unclear    it was typed and nothing shows that it was taken: look at the terminal. `place` as above
  */
 export const Receipt = z.discriminatedUnion("result", [
-  z.object({ request, result: z.literal("delivered"), back: z.optional(z.array(z.object({ request, text: z.string() }))), opened: z.optional(z.literal(true)) }),
+  z.object({ request, result: z.literal("delivered"), back: z.optional(z.array(z.object({ request, text: z.string() }))), opened: z.optional(z.literal(true)), place: z.optional(Place) }),
   z.object({ request, result: z.literal("gone"), now: z.catch(z.nullable(Question), null) }),
   z.object({ request, result: z.literal("refused"), why: word(["question", "draft", "no_input", "no_agent", "conversation", "working", "failed"], "failed"), draft: z.optional(z.string()) }),
-  z.object({ request, result: z.literal("unclear") }),
+  z.object({ request, result: z.literal("unclear"), place: z.optional(Place) }),
 ]);
 export type Receipt = z.infer<typeof Receipt>;
 
@@ -421,7 +431,8 @@ export const Entry = z.discriminatedUnion("type", [
   // `update`: said on the way, as far as the record tells it from the answer. `ends`: the turn was over with it, where the record says so there: what comes after it is another turn, also where nothing tells what woke the agent. One of its own `pictures` it drew. `hands`: files that it gave to the person, with a link to each. `asks`: a question that it goes on without; a message answers it
   z.object({ type: z.literal("text"), id, at: z.nullable(time), text: z.string(), update: z.optional(z.literal(true)), ends: z.optional(z.literal(true)), hands: z.optional(z.literal(true)), asks: z.optional(z.literal(true)), pictures: z.optional(z.number()) }),
   z.object({ type: z.literal("thinking"), id, at: z.nullable(time), text: z.string() }),
-  z.object({ type: z.literal("tool"), id, at: z.nullable(time), name: z.string(), summary: z.string(), ok: z.nullable(z.boolean()), detail: z.boolean(), pictures: z.optional(z.number()) }),
+  // `says`: its `summary` is what the agent says it is for, and not what it was given
+  z.object({ type: z.literal("tool"), id, at: z.nullable(time), name: z.string(), summary: z.string(), says: z.optional(z.literal(true)), ok: z.nullable(z.boolean()), detail: z.boolean(), pictures: z.optional(z.number()) }),
   // at the end of a turn, the files its tools changed, each by its whole path, and which of them are new or gone now, as far as the record tells. What a command changed no record tells. `lines`: of each of `changed`, in its order, how many lines are new since the turn began and how many gone, null where the record does not tell
   z.object({ type: z.literal("files"), id, at: z.nullable(time), changed: z.array(z.string()), added: z.optional(z.array(z.string())), deleted: z.optional(z.array(z.string())), lines: z.optional(z.array(z.nullable(z.object({ added: z.number(), removed: z.number() })))) }),
   /**
@@ -612,8 +623,11 @@ export type Detail = z.infer<typeof Detail>;
 const Resume = z.string().check(z.regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/));
 /** One word that is no option; of what a shell reads only `[…]`, which is typed so that it does not. */
 export const LaunchModel = z.string().check(z.regex(/^[A-Za-z0-9][\w.:/-]{0,199}(?:\[[A-Za-z0-9]+\])?$/));
-/** An agent to start in the new terminal, with a `permission` and an `effort` that `Agents` has for it, or to go on with an earlier conversation: `resume` of one of `Conversations`. */
-export const Start = z.object({ agent: id, resume: z.optional(Resume), permission: z.optional(id), model: z.optional(LaunchModel), effort: z.optional(id) });
+/**
+ * An agent to start in the new terminal, with a `permission` and an `effort` that `Agents` has for it, or to go on with an earlier conversation: `resume` of one of `Conversations`.
+ * `first`: what it is told as it starts, only to an agent that `Agents` says takes it, and to no earlier conversation. What became of it answers a `Message` with the same `request`.
+ */
+export const Start = z.object({ agent: id, resume: z.optional(Resume), permission: z.optional(id), model: z.optional(LaunchModel), effort: z.optional(id), first: z.optional(z.object({ request, text: z.string().check(z.regex(/\S/), z.maxLength(20_000), /* no command line has room for one */ z.refine((text) => !text.includes("\0"))) })) });
 export type Start = z.infer<typeof Start>;
 /** Of the new workspace or tab, where somebody gave it one. */
 const GivenName = z.optional(z.string().check(z.trim(), z.minLength(1), z.maxLength(80)));
@@ -656,8 +670,8 @@ export type Worktrees = z.infer<typeof Worktrees>;
 export const Changed = z.object({ pane: z.nullable(id) });
 export type Changed = z.infer<typeof Changed>;
 
-/** `GET /v1/agents`: the agents a shell on this PC finds, and what each can be started with. `takes`: also a `name` and a `model`, which an older PC leaves out without a word. */
-export const Agents = z.object({ takes: z.optional(z.literal(true)), agents: z.array(z.object({ id, name: z.string(), permissions: z.optional(z.array(id)), efforts: z.optional(z.array(id)) })) });
+/** `GET /v1/agents`: the agents a shell on this PC finds, and what each can be started with. `takes`: also a `name` and a `model`, which an older PC leaves out without a word, and so `first`, which it takes as it starts. `models`: `GET /v1/agents/:id/models` answers its `Models`. */
+export const Agents = z.object({ takes: z.optional(z.literal(true)), agents: z.array(z.object({ id, name: z.string(), permissions: z.optional(z.array(id)), efforts: z.optional(z.array(id)), models: z.optional(z.literal(true)), first: z.optional(z.literal(true)) })) });
 export type Agents = z.infer<typeof Agents>;
 
 /** `GET /v1/conversations?folder=`: the earlier conversations of a folder, the newest first. `pane`: where it is open now. */
@@ -845,8 +859,9 @@ export type Notices = z.infer<typeof Notices>;
  * next answer, so the app asks again at every greeting. POST a WayKey, base64url of 32 bytes: from now on this device
  * comes in with that key too, with the rights it has, and the one it had before is out. That goes over any other way than
  * this one, and the app does it whenever it comes by another: a device that was linked to an account since is let in
- * only after that. A key belongs to one pairing. An app that is paired anew makes a new one and drops the old: it would
- * come in as the device it was. 409: another device has this key.
+ * only after that. A key belongs to one pairing and never to another one. An app that is paired anew makes a new one and
+ * drops the old. 409: another device has this key, which the app keeps, as it may come in as that one again. 410: it was
+ * that of a device that is gone, so the app drops it and brings a new one, once. 429: this device has brought too many.
  */
 export const Way = z.object({ addresses: z.array(z.string()) });
 export type Way = z.infer<typeof Way>;
@@ -862,7 +877,8 @@ export type AlertWishes = z.infer<typeof AlertWishes>;
 
 /**
  * POST /v1/here, without a body: somebody uses Ovis on this device now. Said again every 30 seconds while that is so, as
- * alerts wait meanwhile.
+ * alerts wait meanwhile. `?page=` tells the pages apart, by any word of their own: DELETE of the same address says that this
+ * one is out of sight.
  *
  * GET /v1/alerts: the key to subscribe with (`applicationServerKey`). With `?endpoint=` of a device, `refused` tells that its
  * push service did not take the last alert to it, and would not take it later.
@@ -906,6 +922,14 @@ export type Told = z.infer<typeof Told>;
 export const Tapped = z.object({ since: z.number() });
 export const Counting = z.object({ untold: z.boolean(), since: z.nullable(z.number()) });
 export type Counting = z.infer<typeof Counting>;
+
+/**
+ * POST /v1/late: a page got no answer from its own browser for `ms` milliseconds, and goes on without it, as with a
+ * message that it cannot write down. The PC writes it into its log, since nobody sees the one of a phone. What it waited
+ * for: the `store` of the device, to `read` a file, to `draw` a photo smaller, or the `parts` of these screens that send files.
+ */
+export const Late = z.object({ what: z.enum(["store", "read", "draw", "parts"]), ms: z.int() });
+export type Late = z.infer<typeof Late>;
 
 /** Every refusal of a request, with an HTTP status that fits. `message` is for a person, in English. */
 export const Failure = z.object({ error: z.object({ code: z.string(), message: z.string(), files: z.optional(z.array(z.string())), more: z.optional(z.boolean()) }) });

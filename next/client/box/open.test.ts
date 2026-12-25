@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type Open, placeOf, withBack, withMeant, withOpen } from "./open.ts";
+import { type Open, placeOf, withBack, withNext, withOpen } from "./open.ts";
 
 const at = (name: string) => ({ pane: "p", at: `file/${name}` });
 const shown = (all: readonly Open[]) => all.map((box) => box.at);
@@ -24,19 +24,22 @@ test("a box shows the next file in its place and leads back, and one that is pin
 });
 
 test("a box that was opened by a short name goes on to the file, and one that was there already stays the only one", () => {
-  const short = at("x%2Fb;b"), real = "file/x%2Fsrc%2Fb", first = withMeant(withOpen([], short), 1, real);
+  const short = at("x%2Fb;b"), real = "file/x%2Fsrc%2Fb", found = (all: readonly Open[], box = all.at(-1)!) => withNext(all, box, real, true), first = found(withOpen([], short));
   expect(shown(first)).toEqual([real]);
   // it hears that a short name was pressed again, and what it goes back to stays
   const again = withOpen(first, at("x%2Fsrc%2Fb;src%2Fb"));
   expect([again, withOpen(again, at("x%2Fsrc%2Fb;src%2Fb")) === again]).toEqual([[{ ...first[0]!, at: `${real};src%2Fb` }], true]);
   expect(withOpen(first, at("x%2Fsrc%2Fb"))).toBe(first);
   // pressed once more: no step back to the same file
-  expect(withMeant(withOpen(first, short), 1, real)).toEqual(first);
+  expect(found(withOpen(first, short))).toEqual(first);
   // in another box, which keeps what it shows
   const pinned = first.map((box) => ({ ...box, pinned: true }));
-  expect(withMeant(withOpen(pinned, short), 2, real)).toEqual(pinned);
+  expect(found(withOpen(pinned, short))).toEqual(pinned);
   const two = withOpen(pinned, at("c"));
-  expect(withMeant(withOpen(two, short), 2, real)).toEqual(two);
+  expect(found(withOpen(two, short))).toEqual(two);
+  // what it finds once something else was opened in its place changes nothing there
+  const opened = withOpen(first, short), other = withOpen(opened, { pane: "p", at: "changes" });
+  expect([found(other, opened[0]), withNext(other, opened[0]!, real)]).toEqual([other, other]);
 });
 
 test("only the address of a box is one", () => {

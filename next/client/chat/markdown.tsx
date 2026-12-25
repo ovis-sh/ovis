@@ -13,10 +13,15 @@ import { FileName } from "./file-name.tsx";
 import { addressesIn, BoxAddress, Linked } from "./linked.tsx";
 import { t } from "./words.ts";
 import { formulas } from "./formula.ts";
-import { isFolder, isPath, pathsIn, sharedEnds } from "./paths.ts";
+import { isFolder, isLined, isPath, pathsIn, sharedEnds } from "./paths.ts";
+import "../written.css";
 
 /** Reads the text only; what is shown is made here from what it read, so nothing an agent writes becomes HTML. */
 const reader = new Marked(cjkFriendly(), { breaks: true, extensions: formulas, tokenizer: {
+  // `src/__tests__/a.ts` keeps its lines: `all` has what stood before the rest of it too
+  emStrong: (rest, all) => rest.startsWith("_") && isLined(all.slice(0, all.length - rest.length), rest) ? undefined : false,
+  // and with Windows the sign before them, `src\__tests__\a.ts`
+  escape: (rest) => /^\\__\w{1,40}?__\\/.test(rest) ? undefined : false,
   // only two strike out: with one, Korean and Japanese write from where to where ("3~6개를 300~800줄")
   del: (from) => from.startsWith("~~") ? false : undefined,
   table(src) {
@@ -238,7 +243,7 @@ const Within = createContext(false);
 const Shared = createContext("");
 /** Whether a person wrote it, who names a file with an `@` before it. */
 export const Own = createContext(false);
-/** Whether the text behind this may go on with its last word, as in `src/__tests__/a.ts`, whose middle is strong. */
+/** Whether the text behind this may go on with its last word, as where a folder is strong and the rest of its path is not. */
 const goesOn = (before: Token | undefined): boolean => before !== undefined && !/^(?:br|checkbox)$/.test(before.type) && !isBreak(before);
 /** For the moment in which the browser takes it, a copy shows the whole of what is shortened. */
 document.addEventListener("copy", () => { const { classList } = document.documentElement; classList.add("copying"); setTimeout(() => classList.remove("copying")); }, true);

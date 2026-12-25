@@ -27,7 +27,7 @@ export const NOT: readonly string[] = [
   "apps/host/catalog.conventions.test.ts", "apps/host/conventions.test.ts", "apps/host/route-paths.conventions.test.ts",
   "apps/host/services/access/devices.test.ts", "apps/host/services/files/files.test.ts", "apps/host/services/updates/rust-host-install.test.ts",
   "apps/host/socket-handlers.conventions.test.ts", "apps/web/src/conventions.test.ts", "apps/web/src/lib/i18n.test.ts",
-  "packages/mux/relay-e2ee.spike.test.ts", "scripts/app-shell.test.ts", "scripts/bench/bench.test.ts", "scripts/build-cache.test.ts",
+  "packages/mux/relay-e2ee.spike.test.ts", "scripts/bench/bench.test.ts", "scripts/build-cache.test.ts",
   "scripts/check-report.test.ts", "scripts/check.test.ts", "scripts/guards/lint-declarations.test.ts", "scripts/image-text-scan.test.ts",
   "scripts/native-matrix.test.ts", "scripts/ovis-site.test.ts", "scripts/pty-sidecar.test.ts",
   "scripts/ratchets/growth.test.ts", "scripts/ratchets/moves.test.ts", "scripts/ratchets/tighten.test.ts", "scripts/release-guards.test.ts",

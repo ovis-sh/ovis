@@ -76,6 +76,8 @@ export interface AppDialogsProps {
   settingsSection: ReturnType<typeof useSettingsDialog>["settingsSection"];
   closeSettings: ReturnType<typeof useSettingsDialog>["closeSettings"];
   leaveSettings: ReturnType<typeof useSettingsDialog>["leaveSettings"];
+  openGuide: ReturnType<typeof useSettingsDialog>["openGuide"];
+  leaveFor: ReturnType<typeof useSettingsDialog>["leaveFor"];
   onSettingsPage: ReturnType<typeof useSettingsDialog>["onSettingsPage"];
   newSessionOpen: ReturnType<typeof useNewSessionState>["newSessionOpen"];
   newPrefill: ReturnType<typeof useNewSessionState>["newPrefill"];
@@ -124,12 +126,18 @@ export function AppDialogs({
   newSessionMachineId, viewOnly, health, shownHealth, readLocalHealth, updates, selectedPaneId, terminalPeek,
   paletteOpen, paletteQuery, setPaletteOpen, setFilesOpen, viewing, openFromPopup, openFilePopup, closeFile, diffViewing, closeDiff,
   webPage, reportFileKind, showFileBeside, diffPaneObserving, settingsOpen, settingsLinkPage, settingsLinkSection,
-  settingsSection, closeSettings, leaveSettings, onSettingsPage, newSessionOpen, newPrefill, setNewFields, newSessionPending, newTab, sessionHistory, worktreeFor, setWorktreeFor,
+  settingsSection, closeSettings, leaveSettings, openGuide, leaveFor, onSettingsPage, newSessionOpen, newPrefill, setNewFields, newSessionPending, newTab, sessionHistory, worktreeFor, setWorktreeFor,
   settingsSaveError, settingsSavePaused, settingsSaveRetrying, retrySettingsSave, fileEditable, load, afterTabCreate, enableNotifications, selectTarget, selectTargetRef, selectedPane,
   picturesByDefault, view, pickView, unsentFor, closeUnsent, recover, actions, sidebarMachines, closeNewSession, closeSessionHistory, recentResumes, rememberResume,
   sessionHistoryWorkspace, filesDialog, prOverviewOpen, onClosePrOverview, workspacePrDialog, onCloseWorkspacePr, onOpenGitUrl, onOpenNewWorkspace
 }: AppDialogsProps) {
   const t = useT();
+  const openFromSettings = (machineId: string, paneId: string): void => {
+    if (leaveFor(machineId, paneId)) return;
+    closeSettings();
+    selectTarget(machineId, paneId, "terminal");
+    void load();
+  };
   const paletteCanCloseRef = useRef<() => boolean>(() => true);
   useEffect(() => { if (!paletteOpen) paletteCanCloseRef.current = () => true; }, [paletteOpen]);
   usePhoneSheetBack(() => (paletteCanCloseRef.current() ? (setPaletteOpen(false), undefined) : false), paletteOpen);
@@ -210,7 +218,7 @@ export function AppDialogs({
         selectTargetRef.current(machineId, paneId);
         return true;
       }} />
-      {settingsOpen && <LazySurface mode="modal" onClose={leaveSettings} resetKey={settingsOpen}><SettingsDialog opensAll={() => ownWindowHere(health?.auth) && machineSessions.peek("local")?.socket?.accountOpensAll() === true} withdrawn={() => machineSessions.peek("local")?.socket?.accountReleaseWithdrawn() === true} machines={machines} auth={auth} picturesByDefault={picturesByDefault} herdrVersion={shownHealth?.herdr?.version ?? null} herdrRuntime={shownHealth?.herdr ? shownHealth.herdr.runtime ?? "herdr" : null} herdrCore={shownHealth?.herdr_core ?? null} herdrRuntimeFacts={shownHealth?.herdr_runtime ?? null} herdrRestoreScreen={shownHealth?.herdr?.restore_screen === true} bootId={shownHealth?.web_ui?.boot_id ?? null} onServerRestarted={() => { void readLocalHealth(); void readBridgeHealth(); void load(); }} security={security} open={settingsOpen} section={settingsSection} linkPage={settingsLinkPage} linkSection={settingsLinkSection} onPage={onSettingsPage} onClose={leaveSettings} onOpenGuide={closeSettings} onUsageLogin={(paneId) => { closeSettings(); selectTarget("local", paneId, "terminal"); void load(); }} onOpenPane={(machineId, paneId) => { closeSettings(); selectTarget(machineId, paneId, "terminal"); void load(); }} actions={actions} updates={updates} onEnableNotifications={enableNotifications} saveError={settingsSaveError} savePaused={settingsSavePaused} saveRetrying={settingsSaveRetrying} onRetrySave={retrySettingsSave} overPreview={viewing !== null || diffViewing !== null || webPage !== null} /></LazySurface>}
+      {settingsOpen && <LazySurface mode="modal" onClose={leaveSettings} resetKey={settingsOpen}><SettingsDialog opensAll={() => ownWindowHere(health?.auth) && machineSessions.peek("local")?.socket?.accountOpensAll() === true} withdrawn={() => machineSessions.peek("local")?.socket?.accountReleaseWithdrawn() === true} machines={machines} auth={auth} picturesByDefault={picturesByDefault} herdrVersion={shownHealth?.herdr?.version ?? null} herdrRuntime={shownHealth?.herdr ? shownHealth.herdr.runtime ?? "herdr" : null} herdrCore={shownHealth?.herdr_core ?? null} herdrRuntimeFacts={shownHealth?.herdr_runtime ?? null} herdrRestoreScreen={shownHealth?.herdr?.restore_screen === true} bootId={shownHealth?.web_ui?.boot_id ?? null} onServerRestarted={() => { void readLocalHealth(); void readBridgeHealth(); void load(); }} security={security} open={settingsOpen} section={settingsSection} linkPage={settingsLinkPage} linkSection={settingsLinkSection} onPage={onSettingsPage} onClose={leaveSettings} onOpenGuide={openGuide} onUsageLogin={(paneId) => { openFromSettings("local", paneId); }} onOpenPane={openFromSettings} actions={actions} updates={updates} onEnableNotifications={enableNotifications} saveError={settingsSaveError} savePaused={settingsSavePaused} saveRetrying={settingsSaveRetrying} onRetrySave={retrySettingsSave} overPreview={viewing !== null || diffViewing !== null || webPage !== null} /></LazySurface>}
       {filesDialog}
       {diffViewing !== null && <MachineContext.Provider value={diffViewing.machineId}><LazySurface mode="modal" onClose={closeDiff} resetKey={`${diffViewing.scope}:${diffViewing.path}`}>
         <RepoDiffViewer key={`${diffViewing.scope}:${diffViewing.path}`} target={diffViewing} onClose={closeDiff} onOpenFile={(path) => openFilePopup({ path, paneId: diffViewing.paneId, machineId: diffViewing.machineId })} keyboardActive={!settingsOpen && viewing === null} note={(() => {

@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 
 const read = (file: string): Promise<string> => Bun.file(new URL(file, import.meta.url)).text(), HEX = "#[0-9a-f]{6}(?:[0-9a-f]{2})?";
-const [codex, others, styles, brought, kinds] = await Promise.all(["./themes.css", "./palettes.css", "./style.css", "./own-theme.css", "./kinds.ts"].map(read)) as [string, string, string, string, string], blocks = [...(codex + others).matchAll(/^(:root|\[data-theme.*\]) \{([^}]*--code:[^}]*)\}/gm)];
+const [codex, others, styles, brought, kinds] = await Promise.all(["./themes.css", "./palettes.css", "./written.css", "./own-theme.css", "./kinds.ts"].map(read)) as [string, string, string, string, string], blocks = [...(codex + others).matchAll(/^(:root|\[data-theme.*\]) \{([^}]*--code:[^}]*)\}/gm)];
 const themes = blocks.map(([, of, names]) => ({ of: of!, isLight: of!.includes("light"), colours: new Map([...names!.matchAll(new RegExp(`--([\\w-]+): (${HEX});`, "g"))].map(([, name, colour]) => [name!, colour!])) }));
 
 type Colour = readonly number[];
@@ -11,7 +11,7 @@ const over = (colour: string, ground: Colour): Colour => { const [r, g, b, a] = 
 const light = (colour: Colour): number => [.2126, .7152, .0722].reduce((sum, share, i) => { const part = colour[i]! / 255; return sum + share * (part <= .04045 ? part / 12.92 : ((part + .055) / 1.055) ** 2.4); }, .05);
 const apart = (one: Colour, other: Colour): number => { const [a, b] = [light(one), light(other)]; return Math.max(a, b) / Math.min(a, b); };
 
-/** Where code stands, with the ground it has there: the page, and what has a ground of its own (style.css). */
+/** Where code stands, with the ground it has there: the page, and what has a ground of its own (written.css). */
 const [dark, bright] = [/\n\.me, \.side, .* \{ --code: (\S+);/, /\n\[data-theme="light"\] :is\(\.me, \.side, .* \{ --code: (\S+);/].map((rule) => rule.exec(styles)![1]!);
 function places(colours: Map<string, string>, isLight: boolean): [place: string, ground: Colour, code: Colour][] {
   const page = parts(colours.get("panel")!), own = isLight ? bright! : dark!;
@@ -44,6 +44,11 @@ it("shows the sign of every kind of file on the page, on code and in a message, 
   const faint = themes.flatMap(({ of, isLight, colours }) => places(colours, isLight).filter(([place]) => place === "page" || place === "bubble").flatMap(([place, ground, code]) =>
     tints.filter(([, , onLight, onDark]) => [ground, code].some((under) => apart(parts(isLight ? onLight! : onDark!), under) < 3)).map(([, name]) => `${of} ${place}: ${name}`)));
   expect(faint).toEqual([]);
+});
+
+it("reads the words that were found on their mark, in every theme", () => {
+  const [, ground, words] = /\n::highlight\(found\) \{ background-color: var\(--([\w-]+)\); color: var\(--([\w-]+)\); \}/.exec(styles)!;
+  expect(themes.filter(({ colours }) => apart(parts(colours.get(ground!)!), parts(colours.get(words!)!)) < 4.5).map(({ of }) => of)).toEqual([]);
 });
 
 it("has a colour for the names of files that is read wherever an answer or a message names one, in every theme", () => {

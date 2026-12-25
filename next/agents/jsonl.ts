@@ -4,8 +4,9 @@ import { type FileHandle, open, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import type { Entry, Runs, Step, Task } from "../protocol/v1.ts";
 import type { About, Picture, Records, Stretch } from "./agent.ts";
-import { linesOf } from "./lines.ts";
-import { shownOf, summaryOf } from "./summary.ts";
+import { breathe } from "./breathe.ts";
+import { isUndone, linesOf } from "./lines.ts";
+import { isSaid, shownOf, summaryOf } from "./summary.ts";
 import { beginsTurn, begunIn, Work } from "./work.ts";
 
 export type Json = Record<string, any>;
@@ -112,6 +113,8 @@ async function linesIn(file: FileHandle, from: number, to: number): Promise<Line
   let at = from === 0 ? 0 : buffer.indexOf(10) + 1;
   if (from > 0 && at === 0) return lines;
   for (let end; (end = buffer.indexOf(10, at)) >= 0; at = end + 1) {
+    const turn = breathe();
+    if (turn) await turn;
     let value: unknown;
     try { value = JSON.parse(buffer.toString("utf8", at, end)); } catch { /* a line cut by a crash */ }
     if (value && typeof value === "object") lines.push({ at: start + at, end: start + end + 1, value });
@@ -213,12 +216,12 @@ class Edits {
       if (typeof path === "string" && isAbsolute(path)) this.#files.set(path, { was: last?.was ?? !added, is: !deleted, edits: [...last?.edits ?? [], Object(edit)] });
     }
     if (!isEnd(item)) return null;
-    const files = [...this.#files].filter(([, { was, is }]) => was || is), added = files.filter(([, { was }]) => !was).map(([path]) => path), deleted = files.filter(([, { is }]) => !is).map(([path]) => path);
-    const lines = files.map(([, { edits }]) => this.whole ? linesOf(edits) : null);
+    const files = [...this.#files].filter(([, { was, is }]) => was || is).map(([path, file]) => ({ path, ...file, lines: this.whole ? linesOf(file.edits) : null })).filter(({ was, is, edits, lines }) => !(this.whole && was && is && isUndone(edits, lines)));
+    const added = files.filter(({ was }) => !was).map(({ path }) => path), deleted = files.filter(({ is }) => !is).map(({ path }) => path), lines = files.map(({ lines }) => lines);
     this.whole = true;
     this.#files.clear();
     this.#calls.clear();
-    return files.length > 0 ? { changed: files.map(([path]) => path), ...added.length > 0 && { added }, ...deleted.length > 0 && { deleted }, ...lines.some(Boolean) && { lines } } : null;
+    return files.length > 0 ? { changed: files.map(({ path }) => path), ...added.length > 0 && { added }, ...deleted.length > 0 && { deleted }, ...lines.some(Boolean) && { lines } } : null;
   }
 }
 const isEnd = (item: Told): boolean => item.type === "over" || beginsTurn(item);
@@ -271,7 +274,7 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
       } else if (item.type === "runs") {
         runs = { ...runs, ...item.runs };
       } else if (item.type === "call") {
-        const entry: Tool = { type: "tool", id, at: item.at, name: item.name, summary: summaryOf(item), ok: null, detail: true };
+        const summary = summaryOf(item), entry: Tool = { type: "tool", id, at: item.at, name: item.name, summary, ...isSaid(item, summary) && { says: true }, ok: null, detail: true };
         entries.push(entry);
         words = null;
         open.set(item.call, { entry, line: line.at, opens: opens(item.input), hands: item.hands });
@@ -464,8 +467,10 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
       for (let first = WINDOW; ; first *= 4) {
         const head = await linesIn(file, 0, Math.min(size, first)), tail = size > first ? await linesIn(file, Math.max(first, size - WINDOW), size) : [];
         const lines = [...head, ...tail].map(({ value }) => value), known = await about(record, lines);
-        const title = known && (known.title || lines.flatMap(tell).flatMap((item) => item.type === "user" ? typedByCore(item.text)?.[0]!.text ?? item.text : [])[0]);
-        if (title) return { ...known, title: titled(title), at: (await file.stat()).mtimeMs };
+        const said = known && !known.title ? lines.flatMap(tell).flatMap((item) => item.type === "user" ? typedByCore(item.text)?.[0]!.text ?? item.text : []) : [];
+        // a command that somebody began with says nothing of what it is about
+        const named = known && (known.title || said.find((text) => !/^[/!]/.test(text))), title = named || said[0];
+        if (known && title && (named || first >= Math.min(size, WIDE))) return { ...known, title: titled(title), at: (await file.stat()).mtimeMs };
         if (first >= Math.min(size, WIDE)) return null;
       }
     }),

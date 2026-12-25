@@ -1,4 +1,5 @@
 import { deepEqual, equal, notEqual, ok } from "node:assert/strict";
+import { join } from "node:path";
 import type { Locator, Page } from "playwright-core";
 import { panesIn } from "../protocol/shape.ts";
 import type { Pane, Pc, Shape, Tab, Workspace } from "../protocol/v1.ts";
@@ -6,7 +7,7 @@ import type { Way } from "./run.ts";
 import { talk } from "./shop.ts";
 import type { ScriptedPc } from "./server.ts";
 import type { ScriptedTerminal } from "./terminal.ts";
-import { box, gone, see, show, tap, until, type Ways } from "./ways.ts";
+import { box, gone, see, show, sleepy, tap, until, type Ways } from "./ways.ts";
 
 /** The program under it wants the mouse, as herdr always does. */
 const MOUSE = "\x1b[?1000h\x1b[?1006h";
@@ -121,7 +122,7 @@ const chosen = (page: Page, all: Record<string, unknown>): Promise<unknown> => p
 const hold = async (page: Page, word: string): Promise<void> => fingers(page, [{ 1: await wordAt(page, word) }], 700);
 
 /** What was measured before the letters were here is in the end as with a page that has them from its start. `before`: the font that stands in for them, where some machines have one as wide as they are. */
-const lettersLate = (measured: (terminal: ScriptedTerminal) => string | undefined, before?: string): Ways[string]["walk"] => async ({ page, pc, open }) => {
+const lettersLate = (measured: (terminal: ScriptedTerminal) => string | undefined, before?: string) => async ({ page, pc, open }: Way): Promise<void> => {
   if (before) await chosen(page, { settings: { terminalFontFamily: `"Ovis Mono", ${before}` } });
   const terminal = pc.terminal("pay"), letters = pc.hold(/\/JetBrainsMono-/), opened = open(TERMINAL);
   await until(() => !!measured(terminal));
@@ -142,20 +143,25 @@ const lettersLate = (measured: (terminal: ScriptedTerminal) => string | undefine
 /** Text with two quick spaces in two places, typed ahead of a new terminal: how it arrives. */
 const quickSpaces = (touch: number, arrives: string): Ways[string] => ({ size: { width: 1200, height: 800 }, device: { platform: "MacIntel", touch }, async walk({ page, pc, open }) {
   pc.gone("question:q1");
-  pc.onChange = () => {
+  const typed = Promise.withResolvers<void>();
+  pc.onChange = async () => {
+    await typed.promise;
     const home = pc.entities.get("workspace:checkout") as Workspace;
     pc.terminal("new").print("$ ");
     pc.put({ kind: "pane", id: "new", title: "sh", folder: "/work", agent: null, status: "idle", since: 1, failed: false }, { ...home, panes: [...home.panes, "new"], tabs: [...home.tabs, "new-tab"] }, { kind: "tab", id: "new-tab", name: null, shape: { pane: "new" }, alone: null });
     return "new";
   };
   await open(TERMINAL);
-  pc.delayMs = 700;
+  // what takes the keys comes behind the first picture
+  await until(() => page.evaluate<boolean>("performance.getEntriesByType('resource').some(({ name, responseEnd }) => name.includes('/typed-ahead-') && responseEnd > 0)"));
+  await Bun.sleep(200);
   await page.getByRole("button", { name: "New tab" }).click();
   // no browser of a trial makes the full stop: Safari tells of it as the first, and Chrome as the second
   for (const [words, inputType] of [["ls ", "insertReplacementText"], ["-l ", "insertText"], ["x", undefined]] as const) {
     await page.keyboard.type(words);
     if (inputType) await page.evaluate((inputType) => { const field = document.activeElement as HTMLTextAreaElement, end = field.value.length; field.setSelectionRange(end - 1, end); if (field.dispatchEvent(new InputEvent("beforeinput", { inputType, data: ". ", cancelable: true }))) field.setRangeText(". ", end - 1, end, "end"); }, inputType);
   }
+  typed.resolve();
   await until(() => pc.terminal("new").typed !== "");
   equal(pc.terminal("new").typed, arrives);
 } });
@@ -216,6 +222,19 @@ export const TERMINAL_WAYS: Ways = {
     equal(asked(face).size, 1);
     engine();
     await until(() => asked(rest).size > 0);
+  } },
+
+  "a terminal whose engine did not come is drawn as soon as there is a connection again": { async walk({ page, pc, open }) {
+    pc.lacks = /\.wasm$/;
+    pc.terminal("pay").print("$ here it is");
+    await open(TERMINAL);
+    await see(page.getByText("This terminal could not be drawn."));
+    pc.lacks = null;
+    pc.off = true;
+    pc.cut();
+    await Bun.sleep(500);
+    pc.off = false;
+    await shows(page, "$ here it is");
   } },
 
   "letters that come late to a phone get the room they need": { walk: lettersLate(({ cell }) => cell) },
@@ -334,6 +353,8 @@ export const TERMINAL_WAYS: Ways = {
 
   "a program that empties its screen for a new size is shown once it has drawn it": { size: { width: 1400, height: 900 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay"), rows = (words: string, count: number): string => Array.from({ length: count }, (_, row) => `${words} ${row}`).join("\r\n");
+    // drawn by the graphics card, as in WebKit here, its rows are not what one sees but a copy for screen readers, which comes later
+    await chosen(page, { renderer: "dom" });
     terminal.print(rows("agy row", 13));
     await open(TERMINAL);
     await shows(page, "agy row 12");
@@ -698,6 +719,11 @@ export const TERMINAL_WAYS: Ways = {
     await page.locator("section.terminal input[type=file]").setInputFiles({ name: "IMG_2035.HEIC", mimeType: "image/heic", buffer: Buffer.from("x") });
     await see(page.getByText("Goes unchanged, as this browser cannot turn HEIC into JPEG: IMG_2035.HEIC. The place a photo was taken at may still be in it."));
     await until(() => terminal.typed.endsWith("'/shop/.ovis/IMG_2035.HEIC' "));
+    // one that cannot be read keeps none of the others
+    await page.evaluate(sleepy);
+    await page.locator("section.terminal input[type=file]").setInputFiles(["gone.txt", "b.txt"].map((name) => ({ name, mimeType: "text/plain", buffer: Buffer.from(name) })));
+    await see(page.getByText("Left out, as it could not be read: gone.txt"));
+    await until(() => terminal.typed.endsWith("HEIC' '/shop/.ovis/b.txt' "));
   } },
 
   "several lines from a finger are looked over first where herdr cannot tell whether each would run": { async walk({ page, pc, open }) {
@@ -1002,6 +1028,41 @@ export const TERMINAL_WAYS: Ways = {
     const own = await turned();
     // herdr goes three rows for each, and Codex one
     ok(old > 0 && own > 2 * old, `${old} and then ${own} turns`);
+  } },
+
+  "a font that somebody chose and only the PC has draws the chat and the terminal of this device, also where it comes late, and is fetched once": { async walk({ page, pc, open }) {
+    const at = join(import.meta.dir, "../client/fonts"), mono = Bun.file(join(at, "JetBrainsMono-Regular.woff2")), terminal = pc.terminal("pay");
+    await open(TERMINAL);
+    await until(() => terminal.cell !== "");
+    const ours = terminal.cell;
+    deepEqual(pc.fontsAsked, []);
+    // its letters are not as wide as ours. D2Coding stands behind the chosen one for whoever has it, and nobody chose it
+    pc.fonts.set("Lab Mono", Bun.file(join(at, "sans/latin.woff2"))).set("Lab Chat", mono).set("D2Coding", mono).set("lab mono", mono);
+    await chosen(page, { settings: { terminalFontFamily: "'lab mono', monospace", chatFontFamily: "Lab Chat" } });
+    const comes = pc.hold(/\/Lab%20Mono/);
+    // another file of the same family never comes, and holds up nothing
+    pc.hold(/\/lab%20mono/);
+    [terminal.cell, terminal.sizes.length] = ["", 0];
+    await page.reload();
+    await until(() => pc.fontsAsked.includes("Lab Mono"));
+    // the terminal is there without it
+    await until(() => terminal.cell !== "");
+    const without = terminal.cell;
+    comes();
+    await until(() => terminal.cell !== without);
+    const theirs = terminal.cell;
+    const keeps = (): Promise<string[]> => page.evaluate(async () => { const all = await caches.open("ovis-files-v1"); return (await all.keys()).map(({ url }) => decodeURIComponent(new URL(url).pathname.split("/").at(-1)!)).sort(); });
+    await until(async () => (await keeps()).join() === "Lab Chat.woff2,Lab Mono.woff2");
+    await until(async () => await page.evaluate<number>("[...document.fonts].filter(({ family, status }) => family.includes('Lab') && status === 'loaded').length") === 2);
+    [terminal.cell, terminal.sizes.length] = ["", 0];
+    await page.reload();
+    await until(() => terminal.cell === theirs);
+    ok(theirs !== ours);
+    await open("/next/pane/pay");
+    // its letters are all of one width, which no other font of a chat has
+    await until(() => page.locator(".says").first().evaluate((says) => { const [i, m] = ["iiiiii", "mmmmmm"].map((word) => { const line = document.createElement("span"); line.textContent = word; says.append(line); const { width } = line.getBoundingClientRect(); line.remove(); return width; }); return i === m; }));
+    // Playwright's WebKit keeps no entry of a cache beyond a reload, whoever put it there
+    if (page.context().browser()!.browserType().name() !== "webkit") deepEqual(pc.fontsAsked.filter((name) => name !== "" && name !== "lab mono").sort((a, b) => a < b ? -1 : 1), ["Lab Chat", "Lab Mono"]);
   } },
 
   "two fingers change the letters, which stay so once they are lifted, and one on the keys ends what another does": { async walk({ page, pc, open }) {
@@ -1707,6 +1768,7 @@ export const TERMINAL_WAYS: Ways = {
       { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null }, { kind: "tab", id: "retry-tab", name: "Again", shape: { pane: "retry" }, alone: null });
     for (const id of ["pay", "export"]) { const { said: _, since: __, failed: ___, background: ____, ...pane } = pc.entities.get(`pane:${id}`) as Pane; pc.put({ ...pane, status: "idle", agent: { id: "claude", name: "Claude Code" } } as Pane); }
     pc.onChange = () => null;
+    await page.addInitScript(sleepy);
     await open("/next/pane/pay");
     const part = page.getByRole("region", { name: "결제 중복 막기", exact: true }), box = part.getByRole("combobox"), asked = page.getByRole("alertdialog");
     await box.fill("not sent yet");
@@ -1725,8 +1787,16 @@ export const TERMINAL_WAYS: Ways = {
     deepEqual(pc.layouts, []);
     await page.locator("[data-tab='pay-tab']").getByRole("link").first().click();
     await see(box);
-    // nothing written, nothing asked
     await box.fill("");
+    // a file that is still read is not in the box yet
+    await part.locator("input[type=file]").setInputFiles({ name: "asleep.txt", mimeType: "text/plain", buffer: Buffer.from("asleep") });
+    await see(part.getByRole("button", { name: "Remove asleep.txt" }));
+    await part.getByRole("button", { name: "Close pane" }).click();
+    await see(asked.getByText("Something there is not sent yet"));
+    await asked.getByRole("button", { name: "Cancel" }).click();
+    await gone(asked);
+    await part.getByRole("button", { name: "Remove asleep.txt" }).click();
+    // nothing written, nothing asked
     await part.getByRole("button", { name: "Close pane" }).click();
     await until(() => pc.layouts.length === 1);
     deepEqual(pc.layouts, [{ do: "close", pane: "pay", resting: true }]);
@@ -1739,13 +1809,15 @@ export const TERMINAL_WAYS: Ways = {
       { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null }, { kind: "tab", id: "retry-tab", name: "Again", shape: { pane: "retry" }, alone: null });
     for (const id of ["pay", "export"]) pc.change(id, { status: "idle", background: undefined });
     pc.onChange = () => null;
-    pc.delayMs = 600;
     pc.cuts = "goes_on";
+    // it answers to neither before both are pressed
+    const answers = pc.hold(/^\/v1\/layout$/);
     await open("/next/pane/pay");
     const part = (name: string) => page.getByRole("region", { name, exact: true });
     await see(part("내보내기 버튼"));
     await part("내보내기 버튼").getByRole("button", { name: "Close pane" }).click();
     await part("결제 중복 막기").getByRole("button", { name: "Close pane" }).click();
+    answers();
     await until(() => pc.layouts.length === 2);
     deepEqual(pc.layouts, [{ do: "close", pane: "export", resting: true }, { do: "close", pane: "pay", resting: true }]);
     await see(page.getByText("Something its agent started still runs").first());
@@ -2267,8 +2339,8 @@ export const TERMINAL_WAYS: Ways = {
     const [x, y] = await wordAt(page, "deploy");
     await page.mouse.dblclick(x, y);
     await page.mouse.dblclick(x, y + 200);
-    // and Ctrl+C on it ends no program
-    await page.keyboard.press("Control+C");
+    // and Ctrl+C on it ends no program; Chrome on a Mac copies with Cmd alone
+    await page.keyboard.press("ControlOrMeta+C");
     await until(async () => await page.evaluate("copies.length") === 1);
     deepEqual(await page.evaluate("copies"), [[true]]);
     ok(!terminal.typed.includes("\x03"));
@@ -2463,6 +2535,7 @@ export const TERMINAL_WAYS: Ways = {
     // before it goes over the edge: the place where it began is found again
     now.behind = 0;
     draw();
+    await shows(page, all.at(-1)!);
     const pressed = all[now.above + 15]!, asked = pc.reached.length;
     await page.mouse.move(x, line(15));
     await page.mouse.down();

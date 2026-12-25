@@ -39,6 +39,56 @@ it("knows a conversation that nobody has begun, also under what is left of anoth
   } finally { rmSync(home, { recursive: true, force: true }); delete process.env["CLAUDE_CONFIG_DIR"]; }
 });
 
+it("stays with a pane's own conversation while words that begin like what was said in another one stand in its line, and once they are sent", async () => {
+  const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-"));
+  try {
+    mkdirSync(join(home, "projects/-shop"), { recursive: true });
+    const path = "/home/sam/shop/.ovis/worktrees/quiet-river/uploads/", write = (name: string, ...said: string[]): void => writeFileSync(join(home, `projects/-shop/${name}.jsonl`), said.map((text, at) => `${JSON.stringify({ type: at % 2 ? "assistant" : "user", uuid: `${at}`, message: { content: [{ type: "text", text }] } })}\n`).join(""));
+    const own = ["Look at the door", "Done."], other = [`${path}a1.png`, "Done."], sent = `${path}b2.png`;
+    write("own", ...own);
+    write("other", ...other);
+    const wide = (text: string): string => text.match(/.{1,38}/g)?.join("\n  ") ?? "", said = (text: string, at: number): string => `${at % 2 ? "●" : "❯"} ${wide(text)}\n`;
+    let line = "", shows = own, status: "idle" | "working" = "idle";
+    const none = (): never => { throw new Error("Only looks"); };
+    const chats = new Chats({
+      kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, screen: none,
+      state: async () => ({ agent: "claude", status, background: false, mark: status, since: 1 }),
+      history: async () => [...shows.map(said), "─".repeat(40), `❯ ${wide(line)}`, "─".repeat(40), "  ⏵⏵ auto mode on"].join("\n"),
+      running: async () => ({ folder: "/shop", processes: [], session: null }),
+    });
+    const look = async (): Promise<unknown[]> => { const { chat } = await chats.find("p"); return [/[a-z]+(?=\.jsonl$)/.exec(chat?.record ?? "")?.[0], chat?.sure]; };
+    expect(await look()).toEqual(["own", true]);
+    // typed by a person, who has no more than the beginning yet, and from here
+    line = path;
+    expect(await look()).toEqual(["own", true]);
+    line = sent;
+    chats.sent.set("p", { text: sent, at: Date.now() });
+    expect(await look()).toEqual(["own", true]);
+    // sent: it is on the screen, and then in the record. Until then nobody knows for sure, and not for long
+    [line, shows] = ["", [...own, sent]];
+    expect(await look()).toEqual(["own", false]);
+    setSystemTime(Date.now() + 5_000);
+    expect(await look()).toEqual(["other", true]);
+    write("own", ...own, sent);
+    expect(await look()).toEqual(["own", true]);
+    // it went into another one that somebody had begun there: nothing is typed for the one before, and soon that is known
+    chats.sent.set("p", { text: "Go on", at: Date.now() });
+    write("begun", "Go on", "It is open.");
+    shows = [...own, sent, "Fine.", "Go on", "It is open."];
+    expect(await look()).toEqual(["own", false]);
+    setSystemTime(Date.now() + 5_000);
+    expect(await look()).toEqual(["begun", true]);
+    // nor is one in doubt held as the one of this turn, where a long answer leaves nothing else on the screen
+    [shows, status] = [[...own, sent], "working"];
+    expect(await look()).toEqual(["own", true]);
+    chats.sent.set("p", { text: "Go on", at: Date.now() });
+    shows = [...own, sent, "Fine.", "Go on", "It is open."];
+    expect(await look()).toEqual(["own", false]);
+    shows = Array.from({ length: 60 }, (_, at) => `Nobody has written this down yet, ${at}`);
+    expect((await look())[1]).not.toBe(true);
+  } finally { setSystemTime(); rmSync(home, { recursive: true, force: true }); delete process.env["CLAUDE_CONFIG_DIR"]; }
+});
+
 it("says that messages wait in the agent's queue, and not that some did further up", async () => {
   let terminal = "";
   const none = (): never => { throw new Error("Only looks"); };
@@ -153,7 +203,7 @@ it("follows an agent at work into the conversation it began, and into none that 
     mkdirSync(join(home, "projects/-shop"), { recursive: true });
     const write = (name: string, at: number, ...words: string[]): void => {
       const path = join(home, `projects/-shop/${name}.jsonl`);
-      writeFileSync(path, words.map((text, n) => `${JSON.stringify({ type: n % 2 ? "assistant" : "user", uuid: `${n}`, message: { content: [{ type: "text", text }] } })}\n`).join(""));
+      writeFileSync(path, words.map((text, n) => `${JSON.stringify({ type: n % 2 ? "assistant" : "user", uuid: `${n}`, cwd: "/shop", message: { content: [{ type: "text", text }] } })}\n`).join(""));
       utimesSync(path, at, at);
     };
     const none = (): never => { throw new Error("Only looks"); }, terminals: Record<string, string> = {};
@@ -167,9 +217,16 @@ it("follows an agent at work into the conversation it began, and into none that 
     write(old, 1, "Fix the login", "The login works again.");
     terminals["p"] = "Fix the login\nThe login works again.\n/clear\nWrite the invoice";
     expect(await of("p")).toBe(old);
+    expect(await chats.called("p")).toEqual({ record: expect.stringContaining(old), title: "Fix the login" });
     write("new", 2, "/clear", "", "Write the invoice", "The invoice is in out/invoice.pdf.");
     terminals["p"] += "\nThe invoice is in out/invoice.pdf.";
     expect(await of("p")).toBe("new");
+    // the command it began with says nothing of it
+    expect(await chats.called("p")).toEqual({ record: expect.stringContaining("new"), title: "Write the invoice" });
+    // nor where the first words are long and stand behind it
+    write("long", 1, "/clear", "", `Look at this: ${"x".repeat(300_000)}`, "y".repeat(300_000));
+    expect((await agentOf("claude")!.records!.about(join(home, "projects/-shop/long.jsonl")))?.title).toStartWith("Look at this:");
+    rmSync(join(home, "projects/-shop/long.jsonl"));
     // another agent gives the same answer, and has it in its record first
     write("other", 3, "Write the invoice", "The invoice is in out/invoice.pdf.", "Write the reminder", "The reminder is in out/reminder.pdf.");
     terminals["q"] = "Write the invoice\nThe invoice is in out/invoice.pdf.\nWrite the reminder\nThe reminder is in out/reminder.pdf.";

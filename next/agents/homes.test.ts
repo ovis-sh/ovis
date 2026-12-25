@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
-import { afterAll, beforeAll, expect, it } from "bun:test";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { afterAll, beforeAll, expect, it, spyOn } from "bun:test";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import * as fsp from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { aside } from "./claude/aside.ts";
@@ -116,6 +117,48 @@ posix("finds the conversations, the commands and the sign-in of a second account
   } finally { delete process.env["ANTHROPIC_API_KEY"]; delete process.env["ANTHROPIC_BASE_URL"]; delete process.env["CLAUDE_CONFIG_DIR"]; }
 });
 
+posix("remembers the folder of a conversation, and never tells only the file it left", async () => {
+  const id = "01a2a8d5-814c-7e90-9128-e86b1ea337f8", home = join(root, "many"), one = await program({ CLAUDE_CONFIG_DIR: home }), file = (folder: string) => join(home, `projects/${folder}/${id}.jsonl`);
+  const note = (cwd: string, more = {}): string => put(join(home, `sessions/${one.pid}.json`), JSON.stringify({ sessionId: id, cwd, ...more }));
+  for (let n = 0; n < 300; n++) mkdirSync(join(home, `projects/-other-${n}`), { recursive: true });
+  let later = 0;
+  const now = performance.now.bind(performance), looks = spyOn(fsp, "stat"), clock = spyOn(performance, "now").mockImplementation(() => now() + later);
+  // the files, and whether the disk was asked for all of the folders
+  const of = async (folder = "/other/7", session: string | null = null): Promise<[string[], boolean]> => { looks.mockClear(); const found = await claude.of({ folder, session, processes: [one] }); return [found, looks.mock.calls.length > 300]; };
+  try {
+    note("/shop");
+    // not there yet, and then in a folder that was
+    expect(await of()).toEqual([[], true]);
+    const first = put(file("-other-1"), "{}\n", 1);
+    expect([await of("/shop"), await of("/shop")]).toEqual([[[first], true], [[first], false]]);
+    // a second one, where its pane goes, where only Claude says that it is, also some time after it said so, and in a new folder
+    const second = put(file("-other-7"), "{}\n", 2);
+    expect([await of(), await of()]).toEqual([[[second, first], true], [[second, first], false]]);
+    note("/other/8");
+    expect([await of(), await of()]).toEqual([[[second, first], true], [[second, first], false]]);
+    const third = put(file("-other-8"), "{}\n", 3);
+    expect([await of(), await of()]).toEqual([[[third, second, first], true], [[third, second, first], false]]);
+    const fourth = put(file("-new"), "{}\n", 4), moved = file("-other-9");
+    expect(await of()).toEqual([[fourth, third, second, first], true]);
+    // moved by somebody to a folder that was there
+    renameSync(fourth, moved);
+    expect([await of(), await of()]).toEqual([[[moved, third, second, first], true], [[moved, third, second, first], false]]);
+    // what nobody could tell is found after a while
+    const last = put(file("-other-10"), "{}\n", 5);
+    later = 15_001;
+    expect(await of()).toEqual([[last, moved, third, second, first], true]);
+    // and at once where Claude notes nothing, or only what went on in the background
+    rmSync(join(home, `sessions/${one.pid}.json`));
+    await of("/shop", id);
+    const next = put(file("-other-11"), "{}\n", 6);
+    expect(await of("/shop", id)).toEqual([[next, last, moved, third, second, first], true]);
+    note("/shop", { sessionId: crypto.randomUUID(), parkedJobId: "a" });
+    await of("/shop", id);
+    const newest = put(file("-other-12"), "{}\n", 7);
+    expect(await of("/shop", id)).toEqual([[newest, next, last, moved, third, second, first], true]);
+  } finally { clock.mockRestore(); looks.mockRestore(); }
+});
+
 it("finds what was said in a folder whose letters a Mac takes apart", async () => {
   const said = put(join(root, ".claude/projects/-home-u---/a.jsonl"), "{}\n");
   expect(await claude.of({ folder: "/home/u/작업".normalize("NFD"), session: null, processes: [], past: true })).toEqual([said]);
@@ -154,4 +197,31 @@ posix("finds the conversations of a second Codex, also in a full folder and in o
   put(join(root, ".codex-broken/state_9.sqlite"), "no list");
   expect(await codex.of({ folder: "/shop", session: null, processes: [] })).toContain(old);
   expect([await homeOf([], old), await homeOf([], "/nowhere")]).toEqual([at(join(root, ".codex-work")), { at: join(root, ".codex"), given: undefined }]);
+});
+
+posix("finds among many of Codex's conversations the named one, those of its folder, and the newest of all others", async () => {
+  const home = join(root, "long"), one = await program({ CODEX_HOME: home }), path = (id: string) => join(home, `sessions/${id}.jsonl`);
+  mkdirSync(home, { recursive: true });
+  const all = new Database(join(home, "state_5.sqlite"));
+  all.run("CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT, cwd TEXT, title TEXT, source TEXT, archived INTEGER, updated_at INTEGER)");
+  // as Codex has them
+  for (const by of ["updated_at DESC, id DESC", "archived", "source", "archived, cwd, updated_at DESC, id DESC"]) all.run(`CREATE INDEX "by ${by}" ON threads(${by})`);
+  const add = (id: string, at: number, { cwd = "/shop", source = "cli", archived = 0 } = {}): void => void all.run("INSERT INTO threads VALUES (?, ?, ?, '', ?, ?, ?)", [id, put(path(id)), cwd, source, archived, at]);
+  const named = "01a2a8d5-814c-7e90-9128-e86b1ea337f9";
+  add(named, 0, { cwd: "/else", archived: 1 });
+  // two in each second
+  for (let n = 10; n < 70; n++) add(`else-${n}`, 100 + Math.floor(n / 2), { cwd: "/else", source: n % 2 ? "cli" : "vscode" });
+  for (let n = 0; n < 3; n++) add(`here-${n}`, 10 + n);
+  add("here-3", 9, { cwd: "\\\\?\\/shop" });
+  // a program's, and one that was put away
+  add("run", 900, { source: "exec" });
+  add("away", 901, { archived: 1 });
+  const others = Array.from({ length: 40 }, (_, n) => path(`else-${69 - n}`)), here = [2, 1, 0, 3].map((n) => path(`here-${n}`)), asked = spyOn(Database.prototype, "query");
+  try {
+    expect(await codex.of({ folder: "/shop", session: named, processes: [one] })).toEqual([path(named), ...here, ...others.slice(0, 35)]);
+    expect(await codex.of({ folder: "/none", session: null, processes: [one] })).toEqual(others);
+    // and no row is read but those that are told, or that one folder has
+    const steps = all.query<{ detail: string }, string[]>(`EXPLAIN QUERY PLAN ${asked.mock.calls[0]![0]}`).all(named, "", "/shop").map(({ detail }) => detail);
+    expect(steps.filter((step) => / threads /.test(`${step} `) && !/ COVERING INDEX |\(id=\?\)|cwd=\?/.test(step))).toEqual([]);
+  } finally { asked.mockRestore(); all.close(); }
 });
