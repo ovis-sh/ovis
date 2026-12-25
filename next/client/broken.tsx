@@ -1,5 +1,7 @@
 import { Menu } from "lucide-react";
+import { useState } from "react";
 import { broken } from "./broken-words.ts";
+import { copy } from "./copy.ts";
 import { TOOL } from "./parts.tsx";
 import { HOME, today } from "./way.ts";
 import { t } from "./words.ts";
@@ -12,13 +14,19 @@ export interface BrokenProps {
   error: unknown;
 }
 
+/** What somebody who reports it can send along, without the address of their PC and what it is called there. */
+const detailsOf = (error: unknown): string => [
+  String(error), error instanceof Error ? error.stack?.replace(`${String(error)}\n`, "") : "", `Path: ${location.pathname}`, `Browser: ${navigator.userAgent}`,
+].filter(Boolean).join("\n").replaceAll(location.origin, "").replace(/\/(pc|s)\/[^/\s:?]+/g, "/$1/…");
+
 /** Says that a part could not be drawn. Who writes to us about it can say what the mistake was, also from a phone. */
 export function Broken({ as, again, error }: BrokenProps) {
-  const page = as === "page";
+  const page = as === "page", [copied, setCopied] = useState<boolean | null>(null);
   const body = <div className="m-auto min-h-0 max-w-full overflow-y-auto p-8 text-center text-sm text-dim">
-    <p role="alert" className={page ? "font-semibold text-strong" : ""}>{page ? broken.page : broken.part}</p>
+    <p role="alert" className={page ? "font-semibold text-strong" : ""}>{page ? `${broken.page} ${broken.runs}` : broken.part}</p>
     <p className="mt-1 font-mono text-xs break-words">{String(error)}</p>
     <button type="button" className="mt-2 min-h-11 px-3 font-medium text-accent" onClick={page ? () => location.reload() : again}>{page ? broken.reload : t.tryAgain}</button>
+    {page && <button type="button" className="mt-2 min-h-11 px-3 font-medium text-accent" onClick={() => void copy(detailsOf(error)).catch(() => false).then(setCopied)}>{copied === null ? broken.details : copied ? broken.copied : broken.not}</button>}
   </div>;
   if (as === "list") return <div className="flex h-full bg-chrome">{body}</div>;
   // on a phone the way back went with it

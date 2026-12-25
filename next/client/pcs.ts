@@ -85,9 +85,12 @@ export class Pcs {
     const views = this.#reached.flatMap(({ address }) => this.#connections.get(address)!.views());
     // on a page that a PC serves two may say the same of themselves, as a copied machine does, and both are shown
     const itself = new Set(reached ? views.flatMap(({ address, server }) => server && isReached(address) ? [server] : []) : []);
-    return views.map((pc) => pc.server && itself.has(pc.server) && !isReached(pc.address) ? { ...pc, twin: true } : pc);
+    return views.map((pc) => pc.server && itself.has(pc.server) && !isReached(pc.address) ? shownAs(pc, { twin: true }) : pc);
   }
 }
+
+/** The same PC, shown otherwise. When it was `seen` last goes on without a new view each time, and so it does here. */
+const shownAs = (pc: PcView, as: Partial<PcView>): PcView => Object.defineProperty({ ...pc, ...as }, "seen", { get: () => pc.seen, enumerable: true });
 
 /** By the old client's name for each; one that was added since stands after those. Of two that go by one name each says the first signs of what it is by itself, four or as many as tell them apart. */
 function arranged(pcs: readonly PcView[]): PcView[] {
@@ -98,7 +101,7 @@ function arranged(pcs: readonly PcView[]): PcView[] {
     if (!pc.server || others.length === 0) return pc;
     let signs = 4;
     while (signs < 12 && others.some(({ server }) => server!.slice(0, signs) === pc.server!.slice(0, signs))) signs += 1;
-    return { ...pc, name: `${pc.name} · ${pc.server.slice(0, signs)}` };
+    return shownAs(pc, { name: `${pc.name} · ${pc.server.slice(0, signs)}` });
   });
 }
 
@@ -180,11 +183,13 @@ export const linkTo = (pc: PcView, pane: string, face = faceOf(pc, pane)): strin
 /** Whether new work can be begun on a PC from this device. */
 export const canBegin = (pcs: readonly PcView[], pc: PcView): boolean => !ownOf(pcs).watch && !pc.watch && !isSaid(pc);
 export const linkToNew = (pc: PcView, workspace: string): string => `${HOME}${pc.address}/new/${encodeURIComponent(workspace)}`;
+/** Its agent waits for an answer, though it may go on meanwhile. */
+export const needs = ({ status, asks }: Pane): boolean => status === "blocked" || !!asks;
 /** How many agents go no further until somebody looks, as the title and the icon of the app say it: one that asks, and one whose turn failed. */
-export const inNeed = (pcs: readonly PcView[]): number => shownOf(pcs).filter((pc) => isOn(pc) || pc.connection !== "connecting" && !isAway(pcs, pc)).flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace))).filter(({ agent, status, failed }) => agent && (status === "blocked" || failed)).length;
+export const inNeed = (pcs: readonly PcView[]): number => shownOf(pcs).filter((pc) => isOn(pc) || pc.connection !== "connecting" && !isAway(pcs, pc)).flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace))).filter((pane) => pane.agent && (needs(pane) || pane.failed)).length;
 /** Where agents wait for an answer, from `place` (`address|pane`) on and round again, so that one after the other has its turn. On a PC that is hidden they do while somebody is there. */
 export function waitingAfter(pcs: readonly PcView[], place: string | undefined): string[] {
   const there = pcs.find(({ address }) => place?.startsWith(`${address}|`)), other = there?.twin && !isAway(pcs, there) ? there.server : undefined, shown = shownOf(pcs).filter(({ server }) => !other || server !== other);
   const all = pcs.filter((pc) => (pc === there || shown.includes(pc)) && !isAway(pcs, pc)).flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace)).map((pane) => ({ pc, pane }))), here = all.findIndex(({ pc, pane }) => `${pc.address}|${pane.id}` === place);
-  return [...all.slice(here + 1), ...all.slice(0, Math.max(0, here))].filter(({ pane }) => pane.agent && pane.status === "blocked").map(({ pc, pane }) => linkTo(pc, pane.id));
+  return [...all.slice(here + 1), ...all.slice(0, Math.max(0, here))].filter(({ pane }) => pane.agent && needs(pane)).map(({ pc, pane }) => linkTo(pc, pane.id));
 }

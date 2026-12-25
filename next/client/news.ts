@@ -1,15 +1,12 @@
 import { asksToAllow } from "../protocol/plain.ts";
 import type { Pane, Question } from "../protocol/v1.ts";
-import type { Outbox, Sent } from "./outbox.ts";
+import { answerTo, type Outbox } from "./outbox.ts";
 import type { PcView } from "./pc.ts";
 import { isAway, isOn, type Pcs, paneOf, pcOf, questionIn, workspacesOf } from "./pcs.ts";
 import { alertsOf, settings } from "./settings.ts";
 
 /** Something somebody is told of a pane they do not look at: its question, or else that it finished or stopped on an error. */
 export interface Item { key: string; address: string; pane: Pane; question: Question | undefined }
-
-/** Loaded only where somebody wants it. */
-const sounds = settings.sound ? import("./sound.ts").catch(() => null) : null;
 
 /** Finished work is told of where it took this long, for somebody who wants to hear only of that. */
 const LONG_MS = 60_000;
@@ -19,10 +16,6 @@ const SILENT_MS = 4_000;
 const placeOf = ({ address, pane }: Item): string => `${address}|${pane.id}`;
 /** What a pane came to rest on. Its `since` is no part of that: the PC may mend it later. */
 const restOf = ({ status, failed }: Pane): "failed" | "done" | null => failed ? "failed" : status === "done" ? "done" : null;
-
-/** The last answer given to `question` from this device. */
-export const answerTo = (sent: readonly Sent[], address: string, question: Question): Sent | undefined =>
-  sent.filter((sent) => sent.address === address && sent.what.kind === "answer" && sent.what.question.id === question.id).pop();
 
 /** What was known of a pane before: since when it works, over the questions asked meanwhile, or worked until its rest, null where nobody saw it begin; and what of its rest is told: `failed` leaves nothing to tell, after `done` an error is still news. */
 interface Known { busy: boolean; working: number | null; told: ReturnType<typeof restOf>; /** The same for what a screen reader said of it. */ said: ReturnType<typeof restOf> }
@@ -49,8 +42,13 @@ export class News {
   /** Hears of what comes while nobody sees the page. */
   unseen: ((item: Item) => void) | undefined;
 
-  /** `say` has a screen reader tell of each once, with where that is: also of short work, and while the alerts are off. */
-  constructor(private readonly pcs: Pcs, private readonly outbox: Outbox, private readonly say?: (item: Item, where: string) => void) {
+  /**
+   * `say` has a screen reader tell of each once, with where that is: also of short work, and while the alerts are off.
+   * `before` is what the PCs told while this was on its way, one after the other: whatever came after the first is news, but for the pane that somebody `looks` at. `sounds` is there where somebody wants them.
+   */
+  constructor(private readonly pcs: Pcs, private readonly outbox: Outbox, private readonly say: (item: Item, where: string) => void, private readonly sounds: Promise<typeof import("./sound.ts") | null> | null, before: readonly PcView[], looks: string | undefined) {
+    this.#looked = looks;
+    const came = before.flatMap((view) => view.twin ? [] : this.#hear(view));
     pcs.subscribe(this.#follow);
     outbox.subscribe(this.#follow);
     document.addEventListener("visibilitychange", () => {
@@ -58,7 +56,7 @@ export class News {
       this.#back = Date.now();
       for (const view of pcs.views()) if (view.connection !== "live" || pcOf(view)?.problem || this.#back - (view.seen ?? 0) > SILENT_MS) this.#missed.add(view.address);
     });
-    this.#follow();
+    this.#add(came);
   }
 
   /** The first of them is the one to show. It stays the first until it goes. */
@@ -83,18 +81,19 @@ export class News {
   }
   drop(key: string): void { this.#set(this.#items.filter((item) => item.key !== key)); }
 
-  #follow = (): void => {
+  #follow = (): void => this.#add([]);
+  #add(came: readonly Item[]): void {
     const views = this.pcs.views();
     const now = (item: Item): Item | null => { const view = views.find(({ address }) => address === item.address); return this.#now(item, view, view !== undefined && isAway(views, view)); };
     const items = this.#items.flatMap((item) => now(item) ?? []);
-    for (const item of views.flatMap((view) => view.twin ? [] : this.#hear(view))) {
+    for (const item of [...came, ...views.flatMap((view) => view.twin ? [] : this.#hear(view))]) {
       if (this.#sees(item) || !now(item)) continue;
       // who waits for an answer comes before what is done, but never in the place of what somebody reads
       const done = item.question ? items.findIndex(({ question }, i) => i > 0 && !question) : -1;
       items.splice(done < 0 ? items.length : done, 0, item);
     }
     this.#set(items);
-  };
+  }
 
   /** What `view` tells that was not known. */
   #hear(view: PcView): Item[] {
@@ -120,9 +119,9 @@ export class News {
       known.set(pane.id, { busy, working, told: tells(news, before?.told), said: tells(aloud, before?.said) });
       if ((!news && !aloud) || first || pane.quiet || silent) continue;
       const key = asked ?? `${address}|${pane.id} ${rest} ${pane.since}`, shown = !document.hidden && `${address}|${pane.id}` === this.#looked;
-      if (aloud && !old && !this.#sees({ key, address, pane, question })) this.say?.({ key, address, pane, question }, [workspacesOf(view).find(({ panes }) => panes.includes(pane.id))?.name, this.pcs.views().length > 1 && view.name].filter(Boolean).join(" · "));
+      if (aloud && !old && !this.#sees({ key, address, pane, question })) this.say({ key, address, pane, question }, [workspacesOf(view).find(({ panes }) => panes.includes(pane.id))?.name, this.pcs.views().length > 1 && view.name].filter(Boolean).join(" · "));
       if (!news) continue;
-      if (!shown || document.hasFocus()) void sounds?.then((loaded) => { loaded?.sound(question || pane.failed ? "question" : "done", key, shown, question !== undefined || pane.since !== undefined); });
+      if (!shown || document.hasFocus()) void this.sounds?.then((loaded) => { loaded?.sound(question || pane.failed ? "question" : "done", key, shown, question !== undefined || pane.since !== undefined); });
       if (!old) found.push({ key, address, pane, question });
       else this.unseen?.({ key, address, pane, question });
     }

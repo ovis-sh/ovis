@@ -39,5 +39,6 @@
   },
   "context": null
  },
- "background": true
+ "background": true,
+ "over": true
 }

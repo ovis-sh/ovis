@@ -97,7 +97,8 @@ export class Stream {
       const reader = answer.body.getReader(), decoder = new TextDecoder();
       for (let text = ""; ;) {
         const { done, value } = await reader.read();
-        if (done || !lines.has(line)) return null;
+        // so long after the last word it would have been given up by now: the machine slept, and this was on its way before that
+        if (done || !lines.has(line) || Date.now() - this.#heard > 2 * SILENT_MS) return null;
         this.#heard = Date.now();
         if (line === first) spoke(line);
         const parts = (text + decoder.decode(value, { stream: true })).split("\n\n");

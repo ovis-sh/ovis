@@ -2,7 +2,7 @@ import { expect, it } from "bun:test";
 import type { Entry } from "../../protocol/v1.ts";
 import type { Sent } from "../outbox.ts";
 import type { ChatView } from "./reader.ts";
-import { aboveOf, begunAt, found, hasEnded, isAbove, isMissing, MANY, type Row, rowsOf, shown, spent } from "./rows.ts";
+import { aboveOf, begunAt, found, hasEnded, isAbove, isMissing, MANY, printedBy, type Row, rowsOf, shown, spent } from "./rows.ts";
 
 const entry = (id: string, at: number, more: object): Entry => ({ id, at, files: [], name: "Bash", summary: "", ok: true, detail: true, text: id, ...more }) as unknown as Entry;
 type Time = number | null | [number | null, number];
@@ -233,6 +233,23 @@ it("knows from the record that a turn is over which the PC still tells as going 
   expect(over([go, end], said, [sent("1", "And this", "go", { state: "refused" }), sent("2", "And that", "go", { entry: "a that" })])).toBe(true);
 });
 
+it("puts a command above what it printed, says where its answer is while the record has none, and lets go of one the record goes on after", () => {
+  const output = (id: string, at = 5): Entry => entry(id, at, { type: "note", of: "output", text: "Context usage" }), cost = sent("1", "/cost", "one"), next = sent("2", "/context", "p1");
+  const by = (items: Sent[], entries: Entry[], more: Partial<ChatView> = {}): [string, string | null][] => [...printedBy(items, viewOf(entries, more))];
+  expect([by([cost], [one]), by([cost], [one, output("p1")]), by([cost, next], [one, output("p1"), output("p2")])]).toEqual([[["1", null]], [["1", "p1"]], [["1", "p1"], ["2", "p2"]]]);
+  // it began a turn, somebody said something else, it is a view that stands there, it is no command, or nobody can tell
+  expect([by([cost], [one, entry("t", 5, { type: "text" })]), by([cost], [one, said("two", "Go on"), output("p1")]), by([{ ...cost, opened: true }], [one]), by([sent("1", "/home/me", "one")], [one]), by([cost], [one], { from: "screen" }), by([cost], [output("p1")])]).toEqual([[], [], [], [], [], []]);
+  // the first thing said in a conversation, and one of which the chat shows by itself what came of it
+  const first = sent("1", "/cost", null), late = sent("1", "/cost", null, { settled: 3_600_000 });
+  expect([by([first], []), by([first], [output("p1")]), by([late], [output("p1")]), by([sent("1", "/compact", "one")], [one])]).toEqual([[["1", null]], [["1", "p1"]], [["1", null]], []]);
+  // two that were sent at one place, of which only the second one printed something, by when that came
+  const both = [sent("1", "/cost", "one", { made: 100 }), sent("2", "/context", "one", { made: 5_000, settled: 5_100 })];
+  expect([by(both, [one, output("p1", 5_050)]), by(both, [one, output("p1", 200)]), by(both, [one, output("p1", 5_050), output("p2", 5_060)])]).toEqual([[["1", null], ["2", "p1"]], [["1", "p1"], ["2", null]], [["1", "p1"], ["2", "p2"]]]);
+  const view = viewOf([one, output("p1")]), rows = rowsOf(view.entries, shown([cost], view, true, 60_000), { resting: true, thinking: false, above: new Map([["1", "p1"]]) });
+  expect(rows.map(({ id }) => id).filter((id) => !id.startsWith("foot"))).toEqual(["one", "1", "p1"]);
+  expect([spent([cost], viewOf([one]), true, 60_000).size, spent([cost], viewOf([one]), true, 900_000).size, spent([cost], view, true, 900_000).size]).toEqual([0, 1, 0]);
+});
+
 it("lets a message that went wrong stay at the end, where it is seen, until somebody says something more from here", () => {
   const say = (id: string, at: number): Entry => entry(id, at, { type: "user" }), work = (id: string, at: number): Entry => entry(id, at, { type: "tool" }), text = (id: string, at: number): Entry => entry(id, at, { type: "text", ends: true });
   const all = [say("go", 1), work("t1", 1_000)], on = [...all, work("t2", 9_000), text("done", 10_000)], next = [...on, say("next", 20_000), text("answer", 30_000)];
@@ -259,4 +276,15 @@ it("lets a message that went wrong stay at the end, where it is seen, until some
   const other = { ...no, request: "too" }, after = [...next, say("last", 50_000)];
   expect(ids(after, [no, other, yes("next", 19_000), yes("last", 49_000)])).toEqual(["go", "t1", "done", "no", "too", "next", "answer", "last"]);
   expect(ids(after.slice(5), [no, yes("next", 19_000), yes("last", 49_000)])).toEqual(["answer", "last", "no"]);
+});
+
+it("makes one row of requests that failed and were tried again, and keeps the last that nothing came after", () => {
+  const failed = (id: string): Entry => entry(id, 1, { type: "note", failed: true }), rows = (entries: Entry[]): unknown[] =>
+    rowsOf(entries, [], { resting: true, thinking: true }).flatMap((row) => row.kind === "entry" ? [row.tries ? row.tries.map(({ id }) => id) : row.id] : row.kind === "work" ? ["work"] : []);
+  expect(rows([failed("a"), failed("b"), entry("c", 2, { type: "tool" }), failed("d"), entry("e", 3, { type: "text" })])).toEqual([["a", "b"], "work", ["d"], "e"]);
+  expect(rows([failed("a"), failed("b")])).toEqual([["a"], "b"]);
+  expect(rows([failed("a"), entry("b", 2, { type: "user" })])).toEqual(["a", "b"]);
+  // it went on, whatever its record tells beside that; a person who stopped it did not
+  expect(rows([failed("a"), entry("n", 2, { type: "note", of: "task" }), failed("b"), entry("f", 2, { type: "files" }), entry("c", 3, { type: "tool" })])).toEqual([["a", "b"], "n", "f", "work"]);
+  expect(rows([failed("a"), entry("n", 2, { type: "note", of: "stop" }), entry("c", 3, { type: "text" })])).toEqual(["a", "n", "c"]);
 });

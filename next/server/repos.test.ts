@@ -27,6 +27,8 @@ it("knows a repository's worktrees, their branches as they change, and what is i
   const all = [workspace("main", join(root, "shop/src")), workspace("retry", join(root, "retry")), workspace("plain", join(root, "plain"))];
   expect(told(await repos.place(all))).toEqual([["main", { id, linked: false }, "main"], ["retry", { id, linked: true }, "feat/retry"], ["plain", undefined, undefined]]);
 
+  // the runtime knows from which one of several a worktree was made
+  expect((await repos.place([{ ...all[0]!, repo: { id: "its own", linked: false } }, all[1]!])).map(({ repo }) => repo)).toEqual([{ id, linked: false, told: true }, { id, linked: true }]);
   // herdr deletes only a checkout that it opened itself, and says so
   const can = async (worktrees?: Workspace["worktrees"]) => (await repos.place(all.map((one) => ({ ...one, ...worktrees && { worktrees } })))).map(({ worktrees }) => worktrees);
   expect([await can("deletes"), await can("starts"), await can()]).toEqual([["starts", "deletes", undefined], ["starts", undefined, undefined], [undefined, undefined, undefined]]);

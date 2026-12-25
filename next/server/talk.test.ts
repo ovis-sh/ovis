@@ -44,6 +44,11 @@ it("takes the words in a line for messages of its own only where they are nothin
   expect(performance.now() - start).toBeLessThan(500);
 });
 
+it("tells a view that a command opened from the line of its agent, and whether words stand in that", async () => {
+  const views = async (name: string) => { const screen = await recorded(`claude/recordings/${name}`); return await pane("claude", () => screen).talk.views("p"); };
+  expect(await Promise.all(["2.1.356-rewind.txt", "2.1.356-rewind-confirm.txt", "2.1.354-input-draft.ansi"].map(views))).toEqual([{ view: true }, { view: true }, { view: false, draft: true }]);
+});
+
 it("stops an agent also where the runtime does not know what it does, and does not call it stopped", async () => {
   const { stop, typed } = pane("claude", () => "", () => ({ status: "unknown" }));
   expect(await stop()).toBe("unclear");
@@ -342,6 +347,23 @@ it("takes a command to one that is to be signed in, which the runtime calls bloc
   const { message, typed } = pane("claude", (after) => after === 0 ? line("") : after === 1 ? line("/login") : dialog, () => ({ status: "blocked", otherwise: "done" }));
   expect(await message("/login")).toBe("delivered");
   expect(typed).toEqual([{ text: "/login" }, { key: "enter" }]);
+});
+
+it("names a file as its agent takes it in by itself, or tells the path alone", async () => {
+  const claude = await recorded("claude/recordings/2.1.354-input-draft.ansi"), codex = await recorded("codex/recordings/0.179.0-input-idle.ansi"), files = ["Image 1: /srv/shop/.ovis/0a1b2c3d-a.png", "Image 2: /srv/My Shop/.ovis/1a1b2c3d-b.png"];
+  const typedInto = async (agent: string, line: (words: string) => string, files: string[]): Promise<Input[]> => {
+    const { talk, typed } = pane(agent, (after) => { const [first] = typed; return line(after === 1 && first && "text" in first ? first.text! : ""); }, (after) => ({ status: after > 1 ? "working" : "idle", mark: `${after}` }));
+    expect((await talk.message("p", { request: crypto.randomUUID(), text: "Look", files, conversation: null })).result).toBe("delivered");
+    return typed;
+  };
+  const inClaude = (words: string): string => claude.replace("leftover 글", words), inCodex = (words: string): string => words ? codex.replace("Ask Codex to do anything", `\x1b[0m${words}`) : codex;
+  // behind the quotes its list of files would stay open, and take the Enter
+  expect(await typedInto("claude", inClaude, files)).toEqual([{ text: 'Look\nImage 1: @/srv/shop/.ovis/0a1b2c3d-a.png\nImage 2: @"/srv/My Shop/.ovis/1a1b2c3d-b.png" ' }, { key: "enter" }]);
+  expect(await typedInto("claude", inClaude, ["/srv/shop/.ovis/0a1b2c3d-메모"])).toEqual([{ text: 'Look\n@"/srv/shop/.ovis/0a1b2c3d-메모" ' }, { key: "enter" }]);
+  // another `@` ends a path for Oh My Pi, which then lists the folder before it, and what looks like the number of a line ends it in quotes too
+  expect(await typedInto("claude", inClaude, ["/srv/packages/@acme/.ovis/0a1b2c3d-a.png"])).toEqual([{ text: 'Look\n@"/srv/packages/@acme/.ovis/0a1b2c3d-a.png" ' }, { key: "enter" }]);
+  expect(await typedInto("claude", inClaude, ["/srv/C#L10/.ovis/0a1b2c3d-a.png"])).toEqual([{ text: "Look\n/srv/C#L10/.ovis/0a1b2c3d-a.png" }, { key: "enter" }]);
+  expect(await typedInto("codex", inCodex, files)).toEqual([{ text: `Look\n${files.join("\n")}` }, { key: "enter" }]);
 });
 
 it("types nothing into an agent called blocked whose dialog is not drawn yet, and a message once that word is taken back", async () => {

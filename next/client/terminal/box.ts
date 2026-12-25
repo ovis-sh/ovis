@@ -6,7 +6,7 @@ import { paneOf, pcAt } from "../pcs.ts";
 import { runOf } from "../run.ts";
 import { touch } from "../settings.ts";
 import { t } from "./words.ts";
-import { type Grid, isHere, type Screen, TerminalConnection } from "./connection.ts";
+import { type Grid, isHere, same, type Screen, TerminalConnection } from "./connection.ts";
 import { type Count, Finder } from "./finder.ts";
 import { keyboardIsUp, keyboardTakes } from "./keyboard.ts";
 import { addKorean } from "./korean.ts";
@@ -63,8 +63,8 @@ export interface Opened {
   /** What its runtime runs as, where that is known: it gives the ids of its panes out again when it is started anew (run.ts). */
   run: string | undefined;
   agent: () => string | null;
-  /** Whether its agent waits for an answer; null while the list of its PC is not here. */
-  asks: () => boolean | null;
+  /** What its agent waits for an answer to, by a name that no other question has; null: nothing, undefined: nobody can say, as the list of its PC is not here. */
+  question: () => string | null | undefined;
   /** Nothing is above what its agent shows (`Pane.whole`). */
   whole: () => boolean;
   link: (target: Link) => void;
@@ -89,7 +89,6 @@ const WHEEL = /^\p{Cc}\[(?:<6([45]);|([56])~)/u;
 const SETTLED_MS = 100, NOTE_MS = 2_000, SIGN_MS = 60;
 /** What was marked can be quoted for so long after a move of the mouse has taken the mark away. */
 const MOVED_MS = 10_000;
-const same = (a: Grid | null, b: Grid | null): boolean => a?.columns === b?.columns && a?.rows === b?.rows;
 
 /**
  * The browser takes a copy only at once: it holds the place for `late`, what is to be there in place of `text` a moment
@@ -122,8 +121,13 @@ let newest: { readonly all: string | Promise<string> } = { all: "" };
  */
 let here = false;
 const fonts = (): Promise<void> => Promise.all([addKorean(), document.fonts.load('16px "Ovis Powerline"', "\ue0b0").catch(() => {}), ...["400", "700"].map((weight) => document.fonts.load(`${weight} 16px "Ovis Mono"`))]).then(() => { here = true; }, () => {});
-/** A slow line must not hold the terminal back for long: one that is there before them is measured again. */
-export const fontsReady = (): Promise<unknown> => Promise.race([fonts(), new Promise((done) => setTimeout(done, 1_500))]);
+/** The font somebody chose, where the PC has it for this device. It may come long after ours, and every terminal that is there is measured again. */
+const measured = new Set<() => void>();
+let chosen: Promise<void> | undefined, patience: Promise<unknown> | undefined;
+const chosenFont = (): Promise<void> => chosen ??= import("../pc-fonts.ts").then(({ fontsOfPc }) => fontsOfPc(settings.ownFont!, () => { for (const again of measured) again(); })).catch(() => { chosen = undefined; });
+const soon = (): Promise<unknown> => new Promise((done) => setTimeout(done, 1_500));
+/** A slow line must not hold the terminal back for long: one that is there before them is measured again. The PC's own is waited for once. */
+export const fontsReady = (): Promise<unknown> => Promise.all([Promise.race([fonts(), soon()]), settings.ownFont && Promise.race([chosenFont(), patience ??= soon()])]);
 
 /** What each terminal showed when somebody left it last, by its place: who comes back sees that until the PC has said what it shows now. */
 const left = new Map<string, { run: string | undefined; at: number; grid: Grid; whose: "yours" | "theirs" | null; bytes: Uint8Array }>();
@@ -190,7 +194,7 @@ export class TerminalBox {
       held: () => this.#shown.latch.held,
       used: () => this.pressed(),
       noKey: () => this.note(t.noKey),
-      typed: (bytes, mouse) => this.#typed(bytes, mouse),
+      typed: (bytes, mouse, whole) => this.#typed(bytes, mouse, whole),
       link: opened.link,
       said: () => this.#said,
       longer: () => this.#long ? this.#long.text : "",
@@ -198,6 +202,7 @@ export class TerminalBox {
       // the other way to copy takes the focus, in the middle of what somebody types: that is for a tap
       copies: (text) => { if (settings.copies) void (async () => navigator.clipboard.writeText(text))().catch(() => this.#show({ copy: { text } })); },
       secret: (question) => this.#show({ question }),
+      roundTrip: () => this.line.roundTrip(),
       drawn: () => {
         // before a key can come: without the mark Ctrl+C is the program's
         queueMicrotask(() => this.#long?.drawn());
@@ -214,7 +219,7 @@ export class TerminalBox {
     this.#room = this.#fits() ?? { columns: 80, rows: 24 };
     // herdr-core has no window of its own
     const shares = settings.shares && !touch && !opened.keeps, before = left.get(opened.place);
-    this.line = new TerminalConnection(opened.url, { show: this.#screen, print: (bytes) => this.view.write(bytes) }, this.#room, opened.keeps ? HISTORY_LINES : 0, settings.wide === "fit" && !(shares && !isHere()) ? "always" : "alone", { hasAgent: () => opened.agent() !== null, asks: () => this.view.asks() || opened.asks() }, before?.at);
+    this.line = new TerminalConnection(opened.url, { show: this.#screen, print: (bytes) => this.view.write(bytes), resized: () => this.view.resized() }, this.#room, opened.keeps ? HISTORY_LINES : 0, settings.wide === "fit" && !(shares && !isHere()) ? "always" : "alone", { hasAgent: () => opened.agent() !== null, hides: () => this.view.asks(), question: opened.question }, before?.at);
 
     const behind = (lines: number): void => {
       this.#up = Math.ceil(lines / HERDR_MOUSE_SCROLL_LINES);
@@ -240,12 +245,13 @@ export class TerminalBox {
     // turned, or in a window made narrow, it has other letters where nobody chose them
     const turned = (): void => { this.#wanted = settings.size; this.view.look({ lineHeight: settings.lineHeight }); this.#fit(); };
     smallScreen.addEventListener("change", turned);
-    if (!here) void fonts().then(() => {
-      if (!here || this.#closed) return;
+    const again = (): void => {
       // the same font once more changes nothing
       for (const font of ["monospace", settings.font]) this.view.look({ font });
       this.#fit();
-    });
+    };
+    measured.add(again);
+    if (!here) void fonts().then(() => { if (here && !this.#closed) again(); });
     // another mark may stand in the place of this one before anything is drawn
     const pressed = ({ target }: MouseEvent): void => {
       if (!host.contains(target as Node)) return;
@@ -253,7 +259,7 @@ export class TerminalBox {
       this.#forget();
     };
     box.addEventListener("mousedown", pressed, true);
-    this.#off.push(() => boxes.disconnect(), () => themes.disconnect(), () => document.removeEventListener("visibilitychange", away), () => smallScreen.removeEventListener("change", turned), () => box.removeEventListener("mousedown", pressed, true));
+    this.#off.push(() => measured.delete(again), () => boxes.disconnect(), () => themes.disconnect(), () => document.removeEventListener("visibilitychange", away), () => smallScreen.removeEventListener("change", turned), () => box.removeEventListener("mousedown", pressed, true));
     if (touch) this.#touch = attachTouch(box, this.view, {
       size: () => this.#wanted,
       resize: (size, done) => { this.#wanted = size; this.#fit(); if (done) keepSize(size); },
@@ -479,7 +485,7 @@ export class TerminalBox {
   }
 
   // ── What becomes of it ──
-  #typed(bytes: Uint8Array<ArrayBuffer>, mouse: boolean): void {
+  #typed(bytes: Uint8Array<ArrayBuffer>, mouse: boolean, whole: boolean): void {
     if (this.#closed) return void this.line.type(bytes, false);
     // who types looks at the newest line, and what still glides would leave it
     if (!mouse) { this.#touch?.stop(); this.#finder.drop(); }
@@ -488,7 +494,7 @@ export class TerminalBox {
     if (!mouse || WHEEL.test(said)) this.#forget();
     // where the program hears of each move of the mouse, as herdr 1 does, that takes the mark away: on the way to the button too
     else if (this.#shown.marked) this.#moved ??= setTimeout(() => this.#forget(), MOVED_MS);
-    if (!this.line.type(bytes, this.#shown.question !== null)) return;
+    if (!this.line.type(bytes, this.#shown.question !== null, whole)) return;
     const [, turned, page] = this.opened.keeps ? [] : WHEEL.exec(said) ?? [];
     if (turned || page) this.#up = Math.max(0, this.#up + (turned === "4" || page === "5" ? 1 : -1) * (page ? Math.ceil(this.view.rows / (this.view.oneRow ? 1 : HERDR_MOUSE_SCROLL_LINES)) : 1));
     // who types is taken to the newest line by the runtime too
