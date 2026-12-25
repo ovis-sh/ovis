@@ -20,3 +20,9 @@ The server channel and the first Collie client are implemented in this worktree.
 Checked on the remote test box. The focused server suite passed 32 tests and 108 assertions. A client build passed type checking for all `next` files. The built normal first load is 162,475 gzip bytes out of 164,000. `next/ways/run.ts collie` has no Collie way yet, so it walked 0 ways. The Collie route was kept lazy to preserve the first-load limit.
 
 The production host does not yet create a Collie binding. Until the host wake-up lifecycle and sign-in are added, the Collie entity is available only to callers that pass a channel binding to `createNext`. This keeps the feature off by default. The next work is to create the persisted Collie shell pane on the first call, add the real `OVIS_COLLIE=1` host switch, and then wire hand-over and permissions.
+
+## Lazy host lifecycle
+
+`OVIS_COLLIE=1` now enables a persisted binding in the herdr host. No Collie pane or Claude process is created at Ovis startup. The first `POST /v1/collie` creates a hidden shell workspace under `Collie/collie`, starts the Claude FIFO command in that shell, and delivers the same first message. The channel then exposes its pane in the Collie entity while filtering the pane and workspace out of Work. A normal host with no switch remains unchanged.
+
+The lazy lifecycle integration passed 2/2 tests. The focused channel, list and Collie suite passed 33/33. The first load after the lifecycle change was 162,491 / 164,000 gzip. The Collie way still has no browser way and was not walked.
