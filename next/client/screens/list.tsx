@@ -124,7 +124,7 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: 
   if (own.connection === "signed_out") return <section className="list h-full bg-chrome p-2">{folds && <div className="flex justify-end">{folds}</div>}<p className="p-6">{t.signIn} <a className="text-accent" href={today()}>{t.openOvis}</a></p></section>;
   return (
     <section ref={list} tabIndex={-1} className="list flex h-full min-h-0 flex-col border-hair bg-chrome pl-safe text-sm outline-none max-wide:border-r touch:text-base" aria-label={t.workspaces}>
-      {narrow && <Restarted pcs={all} />}
+      {narrow && <Restarted pcs={all} inList />}
       {menu && <menu.ListMenu {...{ pcs: all, list, drafts, fold }} chosen={covered ? undefined : chosen} isOpen={word ? undefined : isUnfolded} />}
       <div className="flex flex-none items-center gap-1 px-2 py-2 touch:pt-2.5">
         <label className="flex h-7.5 min-w-0 flex-1 cursor-text items-center gap-2 rounded-md bg-row-hover px-2 text-faint outline-accent has-[input:focus]:outline-1 touch:h-11">

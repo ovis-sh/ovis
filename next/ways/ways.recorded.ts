@@ -54,7 +54,8 @@ export const RECORDED_WAYS: Ways = Object.fromEntries(readdirSync(FOLDER).map((f
     for (const part of output) terminal.print(part);
     const pictures = file.startsWith("pictures"), said = linesOf(herdr1 ? screen.replace("हिन्दी", "हि  ") : screen, pictures);
     const look = async () => {
-      const shown = await page.locator("section.terminal .ghostty-text .ghostty-row").allTextContents();
+      // Claude's record and pause signs are asked for as text where they are drawn, which is a sign more in the row
+      const shown = (await page.locator("section.terminal .ghostty-text .ghostty-row").allTextContents()).map((row) => row.replaceAll(/([\u23f8\u23fa])\ufe0e/g, "$1"));
       // it has another size until the first word of the PC
       return shown.length !== rows ? [{ shown: `${shown.length} rows`, said: `${rows} rows` }] : differ(linesOf(shown.join("\n"), pictures), said, cols, !herdr1, shown.at(-1)!.trim() !== "");
     };
