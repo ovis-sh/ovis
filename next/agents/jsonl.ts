@@ -44,8 +44,8 @@ export type Told =
   | { type: "step"; at: number | null; step: string; title?: string | undefined; state?: Step["state"] | null | undefined }
   /** It goes on by itself at this time. */
   | { type: "wakes"; at: number }
-  /** A person's words wait in its own queue, or are `out` of it again. */
-  | { type: "queued"; at: number | null; text: string; out?: true }
+  /** A person's words wait in its own queue, or are `out` of it again; null: something else, or it does not say what. */
+  | { type: "queued"; at: number | null; text: string | null; out?: true }
   /** What it runs from here on. */
   | { type: "runs"; runs: Runs };
 
@@ -250,6 +250,11 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
       const id = `${line.at}.${index}`, changed = edits.take(item);
       if (earlier && changed) entries.push({ type: "files", id: `${line.at}.${index}f`, at: entries.at(-1)?.at ?? null, ...changed });
       if (item.type === "over" && words) words.ends = true;
+      if (item.type === "queued" && item.text) {
+        // what waits stands on the screen before it is said here
+        const lines = item.text.split("\n"), at = shown.lastIndexOf(lines[0]!);
+        if (!item.out) shown.push(...lines); else if (at >= 0) shown.splice(at, lines.length);
+      }
       if (item.type === "over" || item.type === "edited" || item.type === "ended" || item.type === "wakes" || item.type === "queued" || item.type === "began" || item.type === "plan" || item.type === "step") continue;
       // its place is there before its words are
       if (item.type === "text" && !item.text.trim() && !item.pictures) continue;

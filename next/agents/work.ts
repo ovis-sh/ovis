@@ -24,6 +24,8 @@ export class Work {
   readonly #calls = new Map<string, { title: string } & Pick<Call, "at" | "name"> & Kind>();
   /** What a person said that it has not read yet. */
   #queue: { text: string; began: number | null }[] = [];
+  /** How many wait there in all. */
+  #waiting = 0;
   /** The helpers it made, also those that ended long ago. */
   readonly made = new Set<string>();
   #plan = new Map<string, Step>();
@@ -47,7 +49,11 @@ export class Work {
     else if (item.type === "began") { if (!item.by || this.#calls.get(item.by.call)?.name === item.by.name) for (const { id, title } of item.tasks) this.#began(id, title, item.at); }
     else if (item.type === "ended") for (const id of item.background === null ? [...this.#tasks.keys()] : [item.background]) this.#ended(id, item);
     else if (item.type === "wakes") this.#wakes = item.at;
-    else if (item.type === "queued") { if (item.out) this.#read(item.text); else this.#queue.push({ text: item.text, began: item.at }); }
+    else if (item.type === "queued") {
+      this.#waiting = Math.max(0, this.#waiting + (item.out ? -1 : 1));
+      if (item.text !== null) if (item.out) this.#read(item.text); else this.#queue.push({ text: item.text, began: item.at });
+      if (this.#waiting === 0) this.#queue = [];
+    }
     else if (item.type === "plan") {
       const before = [...this.#plan.values()];
       this.#plan = new Map(item.steps.slice(0, STEPS).map((step, at) => [`${at}`, stepped(before.find(({ title }) => title === step.title) ?? NEW, step, item.at)]));
@@ -60,12 +66,13 @@ export class Work {
       // a call that a message follows was given up
       this.#calls.clear();
       if (item.type === "user" && !this.#read(item.text)) this.#queue = [];
-    }
+    // a command that waited for the end of a turn begins none
+    } else if (item.type === "user" && /^(?:\/|! )/.test(item.text)) this.#read(item.text);
   }
 
-  /** Whether that was in its queue. */
+  /** Whether that was in its queue, where one for the shell stands without its `!`. */
   #read(text: string): boolean {
-    const at = this.#queue.findIndex((one) => one.text === text);
+    const at = this.#queue.findIndex((one) => one.text === text || `! ${one.text}` === text);
     if (at >= 0) this.#queue.splice(at, 1);
     return at >= 0;
   }

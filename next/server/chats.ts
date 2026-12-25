@@ -1,5 +1,6 @@
 import type { Agent, Picture, Records } from "../agents/agent.ts";
 import { agentOf } from "../agents/index.ts";
+import { typedByCore } from "../agents/jsonl.ts";
 import type { GoesOn } from "../agents/work.ts";
 import { type Chat, type Detail, type Entry, type Finds, isWord, limitIn, type Runs, type Task, type Work } from "../protocol/v1.ts";
 import { belongs, holds } from "./belongs.ts";
@@ -138,16 +139,16 @@ export class Chats {
     return limit && { conversation: chat.conversation, ...limit, itself: Boolean(agent?.staysPut?.(endOf(terminal))) };
   }
 
-  /** The tools its agent has called that have not answered yet, by the name of each call; none where it is not certain which record is its own. */
-  async calls(pane: string): Promise<ReadonlyMap<string, string>> {
-    const { chat } = await this.find(pane);
-    return (chat?.sure && (await chat.records.work?.(chat.record))?.calls) || new Map();
+  /** The tools its agent has called that have not answered yet, and whether anything waits for it; null where it is not certain which record is its own. */
+  async calls(pane: string): Promise<{ calls: string[]; waits: boolean } | null> {
+    const { chat } = await this.find(pane), work = chat?.sure && await chat.records.work?.(chat.record);
+    return work ? { calls: [...work.calls.values()], waits: work.queue().length > 0 } : null;
   }
 
   /** What waits for the agent, and whether it can read that at once. */
-  async #queueOf(pane: string, end: string, agent: Agent | undefined, processes: Running["processes"], { records, record }: Shown): Promise<Pick<Chat, "queue" | "now">> {
-    const told = agent?.readsNow && await records.work?.(record), queue = told?.queue().length ? told.queue(await this.#startOf(pane, processes)) : [];
-    return queue.length === 0 ? {} : { queue, ...agent!.readsNow!(end, [...told!.calls.values()]) && { now: true as const } };
+  async #queueOf(pane: string, end: string, agent: Agent | undefined, processes: Running["processes"], { records, record, sure }: NonNullable<Found["chat"]>): Promise<Pick<Chat, "queue" | "now">> {
+    const told = agent?.readsNow && await records.work?.(record), queue = told?.queue().length ? told.queue(await this.#startOf(pane, processes)).filter((text) => !typedByCore(text)) : [];
+    return queue.length === 0 ? {} : { queue, ...sure && agent!.readsNow!(end, [...told!.calls.values()]) && { now: true as const } };
   }
 
   /** What its agent has beside its answer, by its record; with `pages` also those it put on the web, and with `steps` what its helpers do now. What ended a day ago nobody asks for. */

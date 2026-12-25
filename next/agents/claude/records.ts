@@ -157,10 +157,11 @@ function tell(line: Json): Told[] {
       return type === "queued_command" ? said(textOf(Array.isArray(prompt) ? prompt.filter(isText) : prompt), origin, picturesOf(prompt)) : [];
     }
     case "queue-operation": {
-      const waits: unknown = line["content"];
-      // a notice comes once more where Claude reads it, if it does. What it takes at the end of a turn it calls by no words here, but says them as it reads them
-      if (typeof waits !== "string" || /^<[a-z]+-message[ >]/.test(waits)) return [];
-      return waits.startsWith("<task-notification>") ? said(waits, undefined) : said(waits, undefined).flatMap((told) => told.type === "user" ? [{ type: "queued", at, text: told.text, ...line["operation"] !== "enqueue" && { out: true } }] : []);
+      const waits: unknown = line["content"], out = line["operation"] !== "enqueue" && { out: true as const }, queued = (text: string | null): Told => ({ type: "queued", at, text, ...out });
+      // what it takes at the end of a turn is called by no words here, but says them as it is read
+      if (typeof waits !== "string" || NOTICE.test(waits)) return [queued(null)];
+      // a notice comes once more where Claude reads it, if it does
+      return waits.startsWith("<task-notification>") ? [queued(null), ...said(waits, undefined)] : said(waits, undefined).map((told) => told.type === "user" ? queued(told.text) : told);
     }
     case "assistant": return [...blocks.flatMap((block): Told[] => {
       if (block["type"] === "tool_use") return [{ type: "call", at, call: block["id"], name: block["name"], input: block["input"] ?? {}, hands: block["name"] === "SendUserFile" ? handedOver(block["input"] ?? {}, String(line["cwd"] ?? "")) : undefined }];
@@ -177,6 +178,9 @@ function tell(line: Json): Told[] {
     default: return [];
   }
 }
+
+/** What waits in its queue beside a person's words: other agents' and sessions', and its own. */
+const NOTICE = /^<(?:[a-z]+-)+message[ >]|^\[Cross-session delivery notice\]|^(?:\d+ background agents were|Background agent "[^\n]*" was) stopped by the user\b/;
 
 const opensAt = (seconds: unknown): number | null => typeof seconds === "number" ? seconds * 1_000 : null;
 

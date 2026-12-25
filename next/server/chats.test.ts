@@ -331,7 +331,7 @@ it("tells what waits for Claude, and whether it can read that now", async () => 
     const runtime: Runtime = {
       kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, screen: none, state: async () => ({ agent: "claude", status: "working", background: false, mark: "1", since: 1 }),
       history: async () => screen, running: async () => ({ folder: "/shop", processes: [], session: null }),
-    }, chats = new Chats(runtime), marked = async (): Promise<string | undefined> => (await chats.marks(["p"])).get("p"), told = async (): Promise<unknown[]> => { const { queue, now } = await chats.read("p"); return [queue, now]; };
+    }, chats = new Chats(runtime), marked = async (): Promise<string | undefined> => (await chats.marks(["p"])).get("p"), told = async (by = chats): Promise<unknown[]> => { const { queue, now } = await by.read("p"); return [queue, now]; };
     expect(await told()).toEqual([undefined, undefined]);
     put({ type: "queue-operation", operation: "enqueue", content: "and the tests too" });
     expect(await told()).toEqual([["and the tests too"], undefined]);
@@ -340,6 +340,13 @@ it("tells what waits for Claude, and whether it can read that now", async () => 
     const before = await marked();
     screen = screen.replace("(ctrl+b to run in background)", "");
     expect([await told(), await marked() === before]).toEqual([[["and the tests too"], undefined], false]);
+    // what another agent of herdr-core typed there is told as its own once it is read
+    put({ type: "queue-operation", operation: "enqueue", content: '<hc from="t2">Done</hc>' });
+    expect(await told()).toEqual([["and the tests too"], undefined]);
+    put({ type: "queue-operation", operation: "remove", content: '<hc from="t2">Done</hc>' });
+    // an older conversation there went on with the same words, for who looks only now too
+    writeFileSync(join(home, "projects/-shop/b.jsonl"), [["user", "busy sleepy 9"], ["assistant", "I run it."], ["user", "and the tests too"]].map(([type, text], at) => `${JSON.stringify({ uuid: `${at}`, type, message: { content: [{ type: "text", text }] } })}\n`).join(""));
+    for (const by of [chats, new Chats(runtime)]) expect(await told(by)).toEqual([["and the tests too"], undefined]);
   } finally { rmSync(home, { recursive: true }); delete process.env["CLAUDE_CONFIG_DIR"]; }
 });
 
