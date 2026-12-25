@@ -48,7 +48,7 @@ const Large = ({ of: { src, url, label }, nearby, lost, close }: { of: Shown; ne
   <Viewer src={src} name={label || more.picture} {...!(download ? isHere(url) : url.startsWith("blob:")) && { file: url }} {...nearby && { nearby }} {...lost && { lost }} close={close} />;
 
 type Size = readonly [width: number, height: number];
-/** How large the pictures in answers were that have been here, by their addresses. */
+/** How large the pictures in answers were that have been here, by their addresses. One that stands in its own address is here at once, and too long to be kept. */
 const sizes = new Map<string, Size>();
 /** The room of such a one, as `.says img` limits it: the words under it stay where they are until it is there again. One that has only a shape is as large as the browser takes it for. */
 const roomOf = ([width, height]: Size): CSSProperties | undefined => width && height ? { width: `min(${width}px, ${60 * width / height}vh)`, aspectRatio: `${width} / ${height}` } : undefined;
@@ -82,7 +82,7 @@ export function Shot({ url, label, look, room = "", sign, early, among, whole = 
     <button ref={place} type="button" aria-label={label || more.picture} aria-busy={!src} className={`${room} relative max-w-full min-w-11 cursor-zoom-in overflow-hidden rounded-md border border-hair-strong bg-raised align-top hover:border-line-strong`}
       onClick={() => { if (among) among.open(); else setAlone(true); }}>
       {(src || style) && <img loading={first ? "eager" : "lazy"} decoding={first ? "sync" : "auto"} src={src ?? NOTHING} alt="" draggable={false} className={look} style={style} onError={() => { if (here) setOver(true); else setBroken(url); }}
-        onLoad={({ currentTarget: { naturalWidth, naturalHeight } }) => { if (!whole || !src) return; const size = [naturalWidth, naturalHeight] as const; sizes.set(url, size); setDrawn({ url, size }); }} />}{sign}
+        onLoad={({ currentTarget: { naturalWidth, naturalHeight } }) => { if (!whole || !src) return; const size = [naturalWidth, naturalHeight] as const; if (!isHere(url)) sizes.set(url, size); setDrawn({ url, size }); }} />}{sign}
     </button>
     {alone && src && <Large of={{ src, url, label }} close={() => setAlone(false)} />}
   </>;
