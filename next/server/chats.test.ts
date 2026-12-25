@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentOf } from "../agents/index.ts";
 import { Chats } from "./chats.ts";
-import { createNext } from "./index.ts";
+import { createNext, type Host } from "./index.ts";
 import type { Runtime } from "./runtime.ts";
 
 /** A program that was given this folder, once it stands there. */
@@ -320,35 +320,56 @@ it("tells the end of a pane's record and what goes on after it, both anew once i
   } finally { rmSync(home, { recursive: true }); }
 });
 
-it("tells until when it waits to go on after a limit, as long as nobody has said anything there since", async () => {
-  const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-")), none = (): never => { throw new Error("Only looks"); };
+it("tells until when it waits to go on after a limit, as long as nobody has said anything there since and it will", async () => {
+  const kept = mkdtempSync(join(tmpdir(), "later-")), home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-")), none = (): never => { throw new Error("Only looks"); };
   try {
     mkdirSync(join(home, "projects/-shop"), { recursive: true });
     const opens = Math.ceil(Date.now() / 1_000) * 1_000 + 3_600_000, reached = "You've hit your weekly limit", file = join(home, "projects/-shop/a.jsonl");
     const put = (uuid: string, type: string, text: string, more = {}): void => appendFileSync(file, `${JSON.stringify({ type, uuid, message: { content: [{ type: "text", text }] }, ...more })}\n`);
-    const limit = (uuid: string): void => put(uuid, "assistant", reached, { isApiErrorMessage: true, apiError: "usage_limit_reached", apiErrorParams: { rate_limit_info: { resetsAt: opens / 1_000 } } });
+    const limit = (uuid: string, at = opens): void => put(uuid, "assistant", reached, { isApiErrorMessage: true, apiError: "usage_limit_reached", apiErrorParams: { rate_limit_info: { resetsAt: at / 1_000 } } });
     put("1", "user", "Fix the login");
     limit("2");
     let under = "";
-    const next = createNext({
+    const runtime: Runtime = {
       kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, screen: none, state: async () => ({ agent: "claude", status: "idle", background: false, mark: "1", since: 1 }),
       history: async () => `❯ Fix the login\n\n● ${reached}\n\n──────────\n❯ \n──────────${under}`, running: async () => ({ folder: "/shop", processes: [], session: null }),
-    });
-    const ask = async (what: string, body?: object): Promise<{ conversation: string; entries: { id: string; limit?: object }[]; later?: number | null; result: string; error: { code: string } }> => (await next.fetch(new Request(`http://ovis/v1/panes/p/${what}`, body && { method: "POST", body: JSON.stringify({ request: crypto.randomUUID(), ...body }) })))!.json() as never;
+    }, chats = new Chats(runtime), marked = async (): Promise<string | undefined> => (await chats.marks(["p"])).get("p");
+    const next = createNext(runtime, kept, { usage: () => false, hidden: () => null, order: () => [], run: () => undefined, access: () => "all", finish: () => undefined, muted: () => false, server: () => undefined, others: () => [] } as unknown as Host, chats);
+    const ask = async (what: string, body?: object): Promise<{ conversation: string; entries: { id: string; limit?: object }[]; later?: number | null; result: string; error: { code: string } }> => (await next.fetch(new Request(`http://ovis/v1/panes/p/${what}`, body && { method: "POST", body: JSON.stringify({ request: crypto.randomUUID(), ...body }) }), undefined, "phone"))!.json() as never;
     const { conversation, entries, ...first } = await ask("chat"), last = entries.at(-1)!, entry = last.id;
     expect([first.later, last.limit]).toEqual([undefined, { opens }]);
     expect((await ask("later", { conversation, entry, text: " " })).error.code).toBe("invalid");
     expect((await ask("later", { conversation, entry: entries[0]!.id, text: "Go on" })).result).toBe("refused");
+    const before = await marked();
     expect((await ask("later", { conversation, entry, text: "Go on" })).result).toBe("delivered");
+    expect((await ask("chat")).later).toBe(opens + 120_000);
+    expect(await marked()).not.toBe(before);
+    expect(JSON.parse(readFileSync(join(kept, "next-later.json"), "utf8"))).toEqual({ p: { conversation, entry, text: "Go on", at: opens + 120_000, owner: "phone" } });
+    // what its program notes by itself is nobody's word
+    put("n", "system", "", { subtype: "away_summary", content: "While you were away" });
     expect((await ask("chat")).later).toBe(opens + 120_000);
     // woken by what ended in the background it met the limit again
     limit("3");
     expect((await ask("chat")).later).toBe(opens + 120_000);
+    limit("w", opens + 86_400_000);
+    expect((await ask("chat")).later).toBeUndefined();
+    limit("3b");
+    expect((await ask("chat")).later).toBe(opens + 120_000);
     put("4", "user", "Are you there?");
     limit("5");
     expect((await ask("chat")).later).toBeUndefined();
+    // nor after a word of another session
+    const again = await ask("chat");
+    expect((await ask("later", { conversation, entry: again.entries.at(-1)!.id, text: "Go on" })).result).toBe("delivered");
+    limit("6");
+    expect((await ask("chat")).later).toBe(opens + 120_000);
+    put("7", "user", "Another Claude session sent a message:\nI took it over", { isMeta: true, origin: { kind: "peer", from: "a1", name: "helper", body: "I took it over" } });
+    limit("8");
+    expect((await ask("chat")).later).toBeUndefined();
+    const still = await marked();
     under = "\n  Continuing automatically at 7pm · esc to cancel";
     expect((await ask("chat")).later).toBeNull();
+    expect(await marked()).not.toBe(still);
     await next.stop();
-  } finally { rmSync(home, { recursive: true, force: true }); delete process.env["CLAUDE_CONFIG_DIR"]; }
+  } finally { for (const folder of [home, kept]) rmSync(folder, { recursive: true, force: true }); delete process.env["CLAUDE_CONFIG_DIR"]; }
 });

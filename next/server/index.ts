@@ -132,7 +132,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   const asides = new Asides(chats), named = new Named(files.closed);
   const turns = new Turns(), terminals = new Terminals(runtime, turns, (pane) => host?.typed(pane), folder && join(folder, "next-sizes.json"));
   const receipts = new Receipts(folder && join(folder, "next-requests.jsonl")), talk = new Talk(runtime, questions, chats, receipts, turns, (pane) => host?.typed(pane));
-  const later = new Later(chats, talk, receipts, folder && join(folder, "next-later.json"), (owner) => !host || host.access(owner) === "all");
+  const later = new Later(chats, talk, receipts, turns, folder && join(folder, "next-later.json"), (owner) => !host || host.access(owner) === "all");
   /** What types: each checks its body, and answers with a receipt. */
   const acts: Record<string, (pane: string, body: unknown, access: AbortSignal, request: Request, owner: string | null) => Promise<Receipt> | null> = {
     answer: (pane, body, access) => { const given = Answer.safeParse(body); return given.success ? talk.answer(pane, given.data, access, answered(pane)) : null; },

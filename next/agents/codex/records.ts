@@ -100,7 +100,7 @@ const withoutMemories = (text: string): string => text.includes("<oai-mem-citati
 
 /** "try again at 10:58 PM.", or "at Dec 29th, 2026 1:54 PM." where that is on another day, as the clock of this PC has it. */
 function opensAt(words: string, at: number | null): number | null {
-  const [, day, year, clock] = /\btry again at (?:(\w+ \d+)(?:st|nd|rd|th), (\d{4}) )?(\d+:\d\d [AP]M)\b/.exec(words) ?? [];
+  const [, day, year, clock] = /\btry again at (?:(\w+ \d+)(?:st|nd|rd|th), (\d{4}) )?(\d+:\d\d [AP]M)\b/i.exec(words) ?? [];
   return clock && at !== null ? Date.parse(`${day ? `${day}, ${year}` : new Date(at).toDateString()} ${clock}`) || null : null;
 }
 

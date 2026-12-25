@@ -3,13 +3,14 @@ import type { Later as Wish, Receipt } from "../protocol/v1.ts";
 import type { Chats } from "./chats.ts";
 import type { Receipts, Result } from "./receipts.ts";
 import type { Talk } from "./talk.ts";
+import type { Turns } from "./turns.ts";
 
 /** So long after a limit is over an agent is told: Codex knows the time to the minute only, and a Claude Code that goes on by itself does so after 90 s. */
 const AFTER_MS = 120_000;
 /** So often the clock is looked at: a timer stands still while the PC sleeps. */
 const LOOK_MS = 15_000;
-/** So long it then waits for a runtime that does not answer, as after a start of the PC, before it lets that be. */
-const AWAY_MS = 10 * 60_000;
+/** For so many looks, ten minutes, it waits for a runtime that does not answer, as after a start or a sleep of the PC, before it lets that be. */
+const LOOKS = 40;
 
 /** `owner`: whose device asked for it. */
 interface Kept { conversation: string; entry: string; text: string; at: number; owner: string | null }
@@ -21,37 +22,47 @@ interface Kept { conversation: string; entry: string; text: string; at: number; 
  */
 export class Later {
   #kept = new Map<string, Kept>();
+  /** How many looks found no runtime for it. */
+  #missed = new WeakMap<Kept, number>();
   #timer: Timer | undefined;
 
-  /** `may`: whether a device of that owner may type now. */
-  constructor(private readonly chats: Pick<Chats, "limit" | "later">, private readonly talk: Pick<Talk, "message" | "staysPut">, private readonly receipts: Receipts, private readonly file: string | null = null, private readonly may: (owner: string | null) => boolean = () => true) {
+  /** `may`: whether that owner may type now. One that came in with this PC's token or a login has no name here (null), and cannot be told from this PC itself. */
+  constructor(private readonly chats: Pick<Chats, "limit" | "later">, private readonly talk: Pick<Talk, "goOn" | "staysPut">, private readonly receipts: Receipts, private readonly turns: Turns, private readonly file: string | null = null, private readonly may: (owner: string | null) => boolean = () => true) {
     if (file) try { this.#kept = new Map(Object.entries(JSON.parse(readFileSync(file, "utf8")) as Record<string, Kept>)); } catch { /* none yet */ }
     this.#tell();
   }
 
-  /** Keeps that wish, or takes it back; with none kept, the program is kept from going on by itself. */
+  /** Keeps that wish, or takes it back and keeps the program from going on by itself. */
   wish(pane: string, wish: Wish, owner: string | null, access?: AbortSignal): Promise<Receipt> {
-    if ("off" in wish && !this.#kept.has(pane)) return this.talk.staysPut(pane, wish.request, access);
-    return this.receipts.once(wish.request, async () => "off" in wish ? this.#put(pane, null) : await this.#keep(pane, wish, owner));
+    return this.receipts.once(wish.request, () => this.turns.take(pane, async () => {
+      try {
+        if (!("off" in wish)) return await this.#keep(pane, wish, owner);
+        const kept = this.#kept.has(pane);
+        if (kept) this.#put(pane, null);
+        return await this.talk.staysPut(pane, kept, access);
+      } catch { return { result: "refused", why: "failed" }; }
+    }));
   }
 
   async #keep(pane: string, { conversation, entry, text }: Exclude<Wish, { off: true }>, owner: string | null): Promise<Result> {
-    const limit = await this.chats.limit(pane).catch(() => undefined);
-    if (!limit || limit.conversation !== conversation || limit.entry !== entry || limit.opens === null || limit.itself) return { result: "refused", why: limit === undefined ? "failed" : "conversation" };
-    return this.#put(pane, { conversation, entry, text, at: limit.opens + AFTER_MS, owner });
+    const limit = await this.chats.limit(pane);
+    if (limit?.conversation !== conversation || limit.entry !== entry) return { result: "refused", why: "conversation" };
+    // it goes on by itself, or nobody knows when it could
+    if (limit.itself || limit.opens === null) return { result: "refused", why: limit.itself ? "working" : "failed" };
+    this.#put(pane, { conversation, entry, text, at: limit.opens + AFTER_MS, owner });
+    return { result: "delivered" };
   }
 
-  /** As it was where it cannot be written down. */
-  #put(pane: string, kept: Kept | null): Result {
+  /** What cannot be written down stays as it was, and throws. */
+  #put(pane: string, kept: Kept | null): void {
     const all = new Map(this.#kept);
     if (kept) all.set(pane, kept); else all.delete(pane);
-    if (this.file) try {
+    if (this.file) {
       writeFileSync(`${this.file}.new`, JSON.stringify(Object.fromEntries(all)), { mode: 0o600 });
       renameSync(`${this.file}.new`, this.file);
-    } catch { return { result: "refused", why: "failed" }; }
+    }
     this.#kept = all;
     this.#tell();
-    return { result: "delivered" };
   }
 
   /** The chats say of which it is so, and the clock is looked at while there is one. */
@@ -63,12 +74,18 @@ export class Later {
 
   /** Tells those whose time has come. */
   async look(now = Date.now()): Promise<void> {
-    await Promise.all([...this.#kept].filter(([, { at }]) => at <= now).map(async ([pane, kept]) => {
-      const { conversation, entry, text, at, owner } = kept, limit = await this.chats.limit(pane, entry).catch(() => undefined);
-      if (this.#kept.get(pane) !== kept || (limit === undefined && now < at + AWAY_MS) || this.#put(pane, null).result !== "delivered") return;
-      // one that it met since then may last longer. A question, or words in its line, keep this from being typed as they do with every message
-      if (limit?.conversation === conversation && !limit.itself && (limit.opens ?? Infinity) < now && this.may(owner)) await this.talk.message(pane, { request: crypto.randomUUID(), conversation, text, files: [] });
-    }));
+    // a message that goes in just now comes first, and is something that somebody said
+    await Promise.all([...this.#kept].filter(([, { at }]) => at <= now).map(([pane, kept]) => this.turns.take(pane, () => this.#say(pane, kept, now)).catch(() => { /* the next look */ })));
+  }
+
+  async #say(pane: string, kept: Kept, now: number): Promise<void> {
+    if (this.#kept.get(pane) !== kept) return;
+    const { conversation, entry, text, owner } = kept, limit = await this.chats.limit(pane, entry).catch(() => undefined), missed = this.#missed.get(kept) ?? 0;
+    this.#missed.set(kept, missed + 1);
+    if (limit === undefined && missed < LOOKS) return;
+    this.#put(pane, null);
+    // one that it met since then may last longer. A question, or words in its line, keep this from being typed as they do with every message
+    if (limit?.conversation === conversation && !limit.itself && (limit.opens ?? Infinity) < now && this.may(owner)) await this.talk.goOn(pane, { request: crypto.randomUUID(), conversation, text, files: [] });
   }
 
   stop(): void { clearInterval(this.#timer); }

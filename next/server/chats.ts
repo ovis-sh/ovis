@@ -83,9 +83,11 @@ export class Chats {
   async read(pane: string, { conversation, before, after, once }: From = {}): Promise<Chat> {
     if (!once) this.#watch(pane);
     const { terminal, agent, unsaid, chat, ...found } = await this.find(pane), end = endOf(terminal), later = this.later.get(pane);
+    // nothing is said where a limit that it met since then lasts longer
+    const waits = later && chat && ((await limitOf(chat, later.entry))?.opens ?? Infinity) < later.at;
     const beside = {
       ...agent?.models && found.program && { program: found.program }, ...agent?.queued?.(end) && { waits: true as const },
-      ...agent?.staysPut?.(end) ? { later: null } : later && chat && await limitOf(chat, later.entry) && { later: later.at },
+      ...agent?.staysPut?.(end) ? { later: null } : waits && { later: later.at },
     };
     if (unsaid) return { from: "record", conversation: null, fresh: true, entries: [], before: null, after: null, ...ran(agent, terminal), ...beside };
     if (!chat) return { from: "screen", conversation: null, fresh: true, entries: [{ type: "text", id: "terminal", at: null, text: words(terminal) }], before: null, after: null, ...ran(agent, terminal), ...beside };
@@ -232,9 +234,9 @@ export class Chats {
   }
 }
 
-/** The limit that a record ends with; null where something came after it, or somebody has said something since the entry `since`. */
+/** The limit that a record ends with, whatever its program has noted since; null where something came after it, or somebody has said something since the entry `since`. */
 async function limitOf({ records, record }: Shown, since?: string): Promise<{ entry: string; opens: number | null } | null> {
-  const entries = (await records.read(record))?.entries ?? [], last = entries.at(-1), from = entries.findIndex(({ id }) => id === since);
+  const entries = (await records.read(record))?.entries ?? [], last = entries.findLast((entry) => entry.type !== "note" || entry.limit || entry.of === "session"), from = entries.findIndex(({ id }) => id === since);
   if (last?.type !== "note" || !last.limit || (since !== undefined && (from < 0 || entries.slice(from).some((entry) => entry.type === "user" || (entry.type === "note" && entry.of === "session"))))) return null;
   return { entry: last.id, opens: last.limit.opens };
 }

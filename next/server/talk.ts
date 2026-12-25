@@ -108,18 +108,22 @@ export class Talk {
     return this.#once(pane, request, () => this.#stop(pane, request, access), begins);
   }
 
-  /** Keeps the program from going on by itself once its limit is over. */
-  staysPut(pane: string, request: string, access?: AbortSignal): Promise<Receipt> {
-    return this.#once(pane, request, () => this.#staysPut(pane, access));
+  /** For ./later.ts, that has the pane's turn already: the same message, but to nobody who is at work by now. */
+  async goOn(pane: string, given: Message): Promise<Result> {
+    const look = await this.#look(pane);
+    return look?.state.status === "working" && !look.state.background ? { result: "refused", why: "working" } : this.#message(pane, given);
   }
-  async #staysPut(pane: string, access?: AbortSignal): Promise<Result> {
+
+  /** For the same: keeps the program from going on by itself once its limit is over. `enough`: it need not be about to. */
+  async staysPut(pane: string, enough: boolean, access?: AbortSignal): Promise<Result> {
     let typed = false;
     try {
-      const look = await this.#look(pane), key = look?.agent?.staysPut?.(look.screen);
-      if (!look) return { result: "refused", why: "no_agent" };
-      if (look.question) return { result: "refused", why: "question" };
+      const look = await this.#look(pane);
+      if (!look) return enough ? { result: "delivered" } : { result: "refused", why: "no_agent" };
+      const key = look.agent?.staysPut?.(look.screen);
       // it has gone on, or somebody kept it from that
-      if (!key) return rests(look.state) ? { result: "delivered" } : { result: "refused", why: "working" };
+      if (!key) return enough || rests(look.state) ? { result: "delivered" } : { result: "refused", why: "working" };
+      if (look.question) return { result: "refused", why: "question" };
       if (line(look) !== "empty") return { result: "refused", why: line(look) === "draft" ? "draft" : "no_input" };
       typed = true;
       await this.#press(pane, key, access);

@@ -156,9 +156,17 @@ it("presses no Enter where somebody typed into the line just before the words we
 
 it("keeps Claude from going on by itself after a limit with one key, and only from an empty line", async () => {
   const [waits, draft] = await Promise.all(["waits", "waits-draft"].map((name) => recorded(`claude/recordings/2.1.357-limit-${name}.ansi`))), over = waits!.replace(/.*Continuing automatically.*\n/, "");
-  for (const [screens, status, result, keys] of [[[waits, over], "idle", "delivered", 1], [[draft], "idle", "refused", 0], [[waits], "idle", "unclear", 1], [[over], "idle", "delivered", 0], [[over], "working", "refused", 0]] as const) {
+  for (const [screens, status, enough, result, keys] of [[[waits, over], "idle", false, "delivered", 1], [[waits, over], "idle", true, "delivered", 1], [[draft], "idle", true, "refused", 0], [[waits], "idle", false, "unclear", 1], [[over], "idle", false, "delivered", 0], [[over], "working", false, "refused", 0], [[over], "working", true, "delivered", 0]] as const) {
     const { talk, typed } = pane("claude", (after) => screens[after] ?? screens.at(-1)!, () => ({ status }));
-    expect([(await talk.staysPut("p", crypto.randomUUID())).result, typed]).toEqual([result, Array(keys).fill({ key: "esc" })]);
+    expect([(await talk.staysPut("p", enough)).result, typed]).toEqual([result, Array(keys).fill({ key: "esc" })]);
+  }
+}, 10_000);
+
+it("tells an agent to go on only where it is not at work, whatever goes on in the background", async () => {
+  const draft = await recorded("claude/recordings/2.1.354-input-draft.ansi"), line = (words: string): string => draft.replace("leftover 글", words);
+  for (const [background, result, keys] of [[false, "refused", 0], [true, "delivered", 2]] as const) {
+    const { talk, typed } = pane("claude", (after) => line(after === 1 ? "Go on" : ""), (after) => ({ status: "working", background, mark: after > 1 ? "3" : "1" }));
+    expect([(await talk.goOn("p", { request: crypto.randomUUID(), text: "Go on", files: [] })).result, typed.length]).toEqual([result, keys]);
   }
 }, 10_000);
 
