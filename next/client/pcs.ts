@@ -6,7 +6,7 @@ import { standing } from "./placing.ts";
 import { oldName, oldPane, recall, remember } from "./remember.ts";
 import { fits, runOf } from "./run.ts";
 import { onHidden, saved, settings, touch } from "./settings.ts";
-import { HOME, isElsewhere, isReached, type Reached, reached } from "./way.ts";
+import { HOME, isElsewhere, isReached, type Reached, reached, SERVED } from "./way.ts";
 import { lastOf, viewed } from "./workspaces.ts";
 
 const KEEP_EVERY_MS = 1_000;
@@ -147,7 +147,7 @@ export function lastLooked(pcs: readonly PcView[]): string | undefined {
   // the page's own PC comes back first, and says a moment later how the others do
   const page = ownOf(pcs), shown = shownOf(pcs), on = shown.filter((pc) => !isAway(pcs, pc) || (pc.connection === "lost" && page.connection === "live"));
   // on app.ovis.sh somebody chose this PC: a pane of another one is not to stand in its place
-  const all = (reached ? [page] : on.length > 0 ? on : shown).flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace)).map((pane) => ({ pc, pane }))), own = all.filter(({ pc }) => pc === page);
+  const all = (!SERVED ? [page] : on.length > 0 ? on : shown).flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace)).map((pane) => ({ pc, pane }))), own = all.filter(({ pc }) => pc === page);
   const seen = viewed().map((key) => all.find(({ pc, pane }) => key === `${pc.address}|${pane.id}`)).find(Boolean);
   if (seen) return linkTo(seen.pc, seen.pane.id);
   // with a `page` it was kept on app.ovis.sh, where each page calls another PC its own

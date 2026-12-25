@@ -97,7 +97,7 @@ export class ScriptedPc {
   off = false;
   /** The files of its page that it has no more, as after an update. */
   lacks: RegExp | null = null;
-  /** Those that were asked for, and those that come late, as also what changes the layout can: `hold` says until when. */
+  /** Those that were asked for, and those that come late, as also what changes the layout and the changed files can: `hold` says until when. */
   readonly parts: string[] = [];
   readonly #late: [file: RegExp, until: Promise<void>][] = [];
   hold(file: RegExp): () => void {
@@ -321,6 +321,7 @@ export class ScriptedPc {
       if (helper !== null && !this.chats.has(`${pane}/${helper}`)) return new Response(null, { status: 404 });
       return entry ? Response.json(this.details.get(decodeURIComponent(entry)) ?? { given: {}, answer: null }) : this.#chat(helper === null ? pane : `${pane}/${helper}`, query, helper, task);
     }
+    if (what === "changes") await this.part(path);
     if (what === "changes") return query.has("path") ? new Response(this.patches.get(query.get("path")!)) : Response.json(this.changes);
     if (what === "aside") {
       const asked = await request.json() as AsideQuestion;

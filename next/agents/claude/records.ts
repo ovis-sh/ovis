@@ -163,15 +163,18 @@ function tell(line: Json): Told[] {
       const text: string = block["type"] === "text" ? block["text"] : block["type"] === "thinking" ? block["thinking"] : "";
       if (!text.trim()) return [];
       // what the API refused, and what Claude Code says in the model's place
-      if (line["isApiErrorMessage"]) return note(text).map((told) => ({ ...told, failed: true }));
+      if (line["isApiErrorMessage"]) return note(text, { failed: true, ...line["apiError"] === "usage_limit_reached" && { limit: { opens: opensAt(line["apiErrorParams"]?.rate_limit_info?.resetsAt) } } });
       const isLast = block["type"] === "text" && /^(?:end_turn|stop_sequence)$/.test(line["message"].stop_reason);
       return [{ type: block["type"] === "text" || line["thinkingDisplay"] === "updates" ? "text" : "thinking", at, text }, ...isLast ? [{ type: "over" as const }] : []];
     }), ...ranOn(line)];
     // where a conversation is shortened its summary follows
-    case "system": return line["subtype"] === "local_command" ? answered(line["content"]) : line["subtype"] === "compact_boundary" ? [{ type: "runs", runs: { context: null } }] : note(line["content"]);
+    // whether it goes on by itself then its screen tells, as long as that is so
+    case "system": return /^(?:Usage limit reached(?: again)? · set to continue automatically|Automatic continue cancelled)\b/.test(line["content"]) ? [] : line["subtype"] === "local_command" ? answered(line["content"]) : line["subtype"] === "compact_boundary" ? [{ type: "runs", runs: { context: null } }] : note(line["content"]);
     default: return [];
   }
 }
+
+const opensAt = (seconds: unknown): number | null => typeof seconds === "number" ? seconds * 1_000 : null;
 
 /** Files that Claude hands to the person, as its words with a link to each, or with the picture itself. */
 function handedOver({ files, caption }: Json, folder: string): string {

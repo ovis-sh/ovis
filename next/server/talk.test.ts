@@ -189,6 +189,32 @@ it("presses no Enter where somebody typed into the line just before the words we
   }
 }, 20_000);
 
+it("keeps Claude from going on by itself after a limit with one key, and only from an empty line", async () => {
+  const [waits, draft] = await Promise.all(["waits", "waits-draft"].map((name) => recorded(`claude/recordings/2.1.357-limit-${name}.ansi`))), over = waits!.replace(/.*Continuing automatically.*\n/, "");
+  for (const [screens, status, enough, result, keys] of [[[waits, over], "idle", false, "delivered", 1], [[waits, over], "idle", true, "delivered", 1], [[draft], "idle", true, "refused", 0], [[waits], "idle", false, "unclear", 1], [[over], "idle", false, "delivered", 0], [[over], "working", false, "refused", 0], [[over], "working", true, "delivered", 0]] as const) {
+    const { talk, typed } = pane("claude", (after) => screens[after] ?? screens.at(-1)!, () => ({ status }));
+    expect([(await talk.staysPut("p", enough)).result, typed]).toEqual([result, Array(keys).fill({ key: "esc" })]);
+  }
+  // a dialog covers whether it will
+  const asks = await recorded("claude/recordings/2.1.356-trust.txt");
+  for (const [enough, result] of [[false, { result: "refused", why: "question" }], [true, { result: "delivered" }]] as const) expect(await pane("claude", () => asks).talk.staysPut("p", enough)).toEqual(result);
+}, 10_000);
+
+it("tells an agent to go on only where it is not at work, whatever goes on in the background, and says what stands there meanwhile", async () => {
+  const draft = await recorded("claude/recordings/2.1.354-input-draft.ansi"), line = (words: string): string => draft.replace("leftover 글", words);
+  // its first line counts no seconds yet
+  let turns = 0;
+  const works = (words: string): string => line(words).replace("\n\x1b", `\n${"✢✳✶✻"[turns++ % 4]} Baking…\n\x1b`);
+  for (const [status, background, draw, result, keys] of [["working", false, line, "refused", 0], ["working", true, line, "delivered", 2], ["unknown", false, line, "delivered", 2], ["unknown", false, works, "refused", 0]] as const) {
+    const { talk, typed } = pane("claude", (after) => draw(after === 1 ? "Go on" : ""), (after) => ({ status: after > 1 ? "working" : status, background, mark: after > 1 ? "3" : "1" }));
+    expect([status, (await talk.goOn("p", { request: crypto.randomUUID(), text: "Go on", files: [] })).result, typed.length]).toEqual([status, result, keys]);
+  }
+  // it set to work while its line was drawn, after the first look
+  let looks = 0, drawn = 0;
+  const { talk, typed } = pane("claude", () => drawn++ ? line("") : "", () => ({ status: looks++ ? "working" : "idle" }));
+  expect([await talk.goOn("p", { request: crypto.randomUUID(), text: "Go on", files: [] }), typed]).toEqual([{ result: "refused", why: "working" }, []]);
+}, 10_000);
+
 it("sends what ends in the name of a skill or a file with the agent's list of those closed, and words that its screen showed before", async () => {
   const [idle, draft] = await Promise.all(["idle", "draft"].map((name) => recorded(`codex/recordings/0.179.0-input-${name}.ansi`)));
   for (const [words, goes] of [["Look with $review", "Look with $review "], ["$", "$ "], ["see @", "see @ "], ["It is $5 now", "It is $5 now"], ["?", "?"], ["do anything", "do anything"]] as const) {
