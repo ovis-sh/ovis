@@ -1311,7 +1311,7 @@ export const WAYS: Ways = {
   "nothing is said of what waits for an agent while nobody knows what became of it": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "working", since: Date.now() });
-    const all = ["From the PC", "Run the tests too"], press = page.getByRole("button", { name: "Read now", exact: true }), line = page.getByRole("status").filter({ hasText: "has not read" }), bubble = page.getByRole("log").getByText("From the PC", { exact: true });
+    const all = ["From the PC", "Run the tests too"], line = page.getByRole("status").filter({ hasText: "has not read" }), bubble = page.getByRole("log").getByText("From the PC", { exact: true });
     const says = (words: string): Promise<void> => until(async () => (await line.allTextContents()).join() === words);
     pc.queue("pay", all, true);
     await open();
@@ -1329,7 +1329,17 @@ export const WAYS: Ways = {
     pc.delayMs = 0;
     pc.queue("pay", all, true);
     await says("Claude has not read 2 messages yet");
-    // nor is it said of what the device kept, before the PC has told
+  } },
+
+  "nothing is said of what the device kept of the messages that wait, before the PC has told": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", since: Date.now() });
+    const press = page.getByRole("button", { name: "Read now", exact: true }), line = page.getByRole("status").filter({ hasText: "has not read" }), bubble = page.getByRole("log").getByText("From the PC", { exact: true });
+    const says = (words: string): Promise<void> => until(async () => (await line.allTextContents()).join() === words);
+    pc.queue("pay", ["From the PC", "Run the tests too"], true);
+    await open();
+    await says("Claude has not read 2 messages yet");
+    await written(page);
     pc.off = true;
     pc.cut();
     await page.reload();
