@@ -1,0 +1,79 @@
+import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { Pane } from "../../protocol/v1.ts";
+import type { PcView } from "../pc.ts";
+import { drawsIn, fetch } from "../way.ts";
+import { nameOf, urlOf } from "./files.ts";
+import { Note } from "./frame.tsx";
+import { t } from "./words.ts";
+
+/** The page with what stands beside it put into it by the PC, which `text` is without; null until it is here. `n` is another number for each. As a picture beside it may be another too, it is asked for again when an agent has done its work. */
+function useWhole(pc: PcView, pane: Pane, path: string, text: string): { html: string; n: number } | null {
+  const [whole, setWhole] = useState<{ html: string; tag: string; n: number } | null>(null), now = useRef(whole), url = urlOf(pc.address, pane.id, path, { page: "" });
+  now.current = whole;
+  useEffect(() => {
+    const over = new AbortController(), before = now.current, show = (html: string, tag: string): void => { if (!over.signal.aborted) setWhole({ html, tag, n: (before?.n ?? 0) + 1 }); };
+    fetch(url, { signal: over.signal, headers: before?.tag ? { "if-none-match": before.tag } : {} }).then(async (answer) => {
+      if (answer.ok) show(await answer.text(), answer.headers.get("etag") ?? ""); else if (answer.status !== 304) throw new Error(`${url}: ${answer.status}`);
+    // what was read of it is better than nothing
+    }).catch(() => { if (!before) show(text, ""); });
+    return () => over.abort();
+  }, [url, text, pane.status === "working", pc.connection === "live"]);
+  return whole;
+}
+
+/** So long after Tab the keyboard may have gone into the page by that. */
+const TAB_MS = 150;
+/** Where somebody types. */
+const TYPED = "textarea, input, [contenteditable]";
+/**
+ * A page whose scripts run can take the keyboard, and again as often as it is taken back: what somebody types to an agent
+ * then goes to the page, which can send it nowhere, but it is lost. Whether somebody has pressed something in the page
+ * only the document around it knows. If nobody has, `took` is called, which has to take the scripts away; then the
+ * keyboard goes back to where it was.
+ */
+function useKeyboard(frame: RefObject<HTMLIFrameElement | null>, scripts: boolean, took: () => void): void {
+  const back = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!scripts) {
+      // the page that took it has just gone
+      if (back.current?.isConnected) { window.focus(); back.current.focus({ preventScroll: true }); }
+      back.current = null;
+      return;
+    }
+    let last = document.activeElement, tabbed = -Infinity;
+    const over = new AbortController(), { signal } = over;
+    document.addEventListener("focusin", ({ target }) => { if (target !== frame.current) last = target as Element; }, { signal });
+    window.addEventListener("keydown", ({ key }) => { if (key === "Tab") tabbed = performance.now(); }, { signal, capture: true });
+    window.addEventListener("blur", () => {
+      const field = last, isIn = (): boolean => !signal.aborted && document.activeElement === frame.current;
+      if (!isIn() || !(field instanceof HTMLElement) || !field.matches(TYPED) || performance.now() - tabbed < TAB_MS) return;
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = ({ data: pressed }) => {
+        port1.close();
+        if (pressed !== false || !isIn()) return;
+        back.current = field;
+        took();
+      };
+      frame.current!.contentWindow!.postMessage({ type: "ovis-pressed" }, "*", [port2]);
+    }, { signal });
+    return () => over.abort();
+  }, [scripts]);
+}
+
+/**
+ * An HTML file as the page it is, in a frame that reaches nothing of Ovis (next/protocol/page.ts). It opens without its
+ * scripts, and with them once somebody asks, until this part begins anew: a page that runs wild is put right by that.
+ */
+export function Page({ pc, pane, path, text }: { pc: PcView; pane: Pane; path: string; text: string }) {
+  const whole = useWhole(pc, pane, path, text), [scripts, setScripts] = useState<"off" | "on" | "took">("off"), frame = useRef<HTMLIFrameElement>(null), sent = useRef("");
+  const runs = useMemo(() => /<script|[\s"'/]on[a-z]+\s*=/i.test(text), [text]), on = scripts === "on", key = `${on} ${whole?.n}`;
+  useKeyboard(frame, on, () => setScripts("took"));
+  return <>
+    {runs && !on && <div className="flex flex-none items-center gap-3 border-b border-hair px-safe-3 py-1 text-sm text-dim">
+      <p role="status" className="min-w-0 flex-1">{scripts === "took" ? t.tookKeyboard : t.scriptsOff}</p>
+      <button type="button" className="min-h-8.5 flex-none rounded-md px-2 font-semibold text-accent hover:bg-hover touch:min-h-11" onClick={() => setScripts("on")}>{t.runScripts}</button>
+    </div>}
+    {whole ? <iframe key={key} ref={frame} className="min-h-0 w-full flex-1 bg-[#fff]" src={drawsIn} sandbox="allow-scripts" referrerPolicy="no-referrer" title={nameOf(path)}
+      onLoad={({ currentTarget }) => { if (sent.current !== key) currentTarget.contentWindow!.postMessage({ type: "ovis-render", html: whole.html, scripts: on }, "*"); sent.current = key; }} /> : <Note>{t.opening}</Note>}
+  </>;
+}

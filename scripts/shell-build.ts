@@ -13,8 +13,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Plugin } from "vite";
-import { RENDER_HOST_HTML, RENDER_PATH } from "../packages/protocol/render-host.ts";
-import { accountServiceOrigin, DEFAULT_ACCOUNT_SERVICE, IMMUTABLE_CACHE, KEPT_PATH, KEPT_SET_COOKIE, pagePolicy, REVALIDATE, shellContentSecurityPolicy } from "../packages/protocol/web-policy.ts";
+import { PAGE_HOST, PAGE_POLICY } from "../next/protocol/page.ts";
+import { RENDER_PATH } from "../packages/protocol/render-host.ts";
+import { accountServiceOrigin, DEFAULT_ACCOUNT_SERVICE, IMMUTABLE_CACHE, KEPT_PATH, KEPT_SET_COOKIE, REVALIDATE, shellContentSecurityPolicy } from "../packages/protocol/web-policy.ts";
 
 export const SHELL_MODE = "shell";
 export const SHELL_OUT_DIR = "dist-shell";
@@ -131,7 +132,7 @@ export function shellRedirects(next = false): string {
  * `page` on every path, `render` alone on a PC's render host.
  */
 export function shellPolicies(): { page: string; render: string } {
-  return { page: shellContentSecurityPolicy(), render: pagePolicy(null) };
+  return { page: shellContentSecurityPolicy(), render: PAGE_POLICY };
 }
 
 /**
@@ -189,7 +190,7 @@ export const SHELL_FILE_NAMES = {
 
 export function shellFiles(manifest: string, next = false): Record<string, string> {
   return {
-    "render.html": RENDER_HOST_HTML,
+    "render.html": PAGE_HOST,
     "manifest.webmanifest": shellManifest(manifest),
     [MISSING_ASSET_PAGE]: "<!doctype html><title>Not found</title><p>Not found</p>\n",
     [KEPT_PATH.slice(1)]: "1\n",

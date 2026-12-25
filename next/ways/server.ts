@@ -2,6 +2,7 @@ import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
 import { panesIn } from "../protocol/shape.ts";
 import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
+import { PAGE_HOST, PAGE_POLICY } from "../protocol/page.ts";
 import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, keyOf, Later, limitIn, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, type Piece, PinChange, type Question, type Receipt, type Runs, type Shape, type Tab, type Task, Told, type Work, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
@@ -43,6 +44,10 @@ export class ScriptedPc {
   changing: Promise<void> = Promise.resolve();
   /** By whole path, the texts on its disk. A path that begins nowhere is from the folder of its pane. */
   readonly files = new Map<string, string>();
+  /** By whole path, a page with what stands beside it put into it. */
+  readonly drawn = new Map<string, string>();
+  /** The addresses it was asked for, whoever did. */
+  readonly came: string[] = [];
   /** By their path, how often it sent a file or a folder, and how often it said of one that it is the same. */
   readonly sent = new Map<string, number>();
   same = 0;
@@ -303,6 +308,7 @@ export class ScriptedPc {
       return this.loseNext > 0 ? (this.loseNext -= 1, Response.json({ error: { code: "machine_unavailable", message: "The connection to the PC was interrupted" } }, { status: 502 })) : made;
     }
     if (path === "/v1/files") return this.#file(request, query);
+    if (path === "/v1/page") return this.pageHost();
     const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|pieces|chat|commands|aside|seen|changes|model|later|find|work|lines)(?:\/(.+))?$/.exec(path) ?? [];
     if (!what) return new Response(null, { status: 404 });
     const pane = decodeURIComponent(id!);
@@ -392,9 +398,12 @@ export class ScriptedPc {
     return path || !asked["follow"] ? path ? new Response(null, { status: 204 }) : Response.json({ pane_id: "pay" }) : Response.json({ login_id: "one" });
   }
 
+  /** The document that a page is drawn in, as a PC sends it. */
+  pageHost(): Response { return new Response(PAGE_HOST, { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": PAGE_POLICY } }); }
+
   async #file(request: Request, query: URLSearchParams): Promise<Response> {
     if (this.unanswered?.(query)) return Response.json({ error: { code: "machine_unavailable", message: "The connection to the PC was interrupted" } }, { status: 503 });
-    const folder = (this.entities.get(`pane:${query.get("pane")}`) as Pane | undefined)?.folder ?? "/", path = resolve(folder, query.get("path")!), text = this.files.get(path);
+    const folder = (this.entities.get(`pane:${query.get("pane")}`) as Pane | undefined)?.folder ?? "/", path = resolve(folder, query.get("path")!), text = (query.has("page") ? this.drawn.get(path) : undefined) ?? this.files.get(path);
     const none = (status: number, code: string): Response => Response.json({ error: { code, message: code } }, { status });
     // as a PC: no browser keeps it, and what was packed on its way has a weak tag
     const strong = (tag: string | null | undefined): string | undefined => tag?.replace(/^W\//, "");
@@ -587,7 +596,8 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
   return Bun.serve<Viewing | Telling>({
     port, hostname: "127.0.0.1", idleTimeout: 0,
     async fetch(request, server) {
-      const { pathname, searchParams } = new URL(request.url);
+      const { pathname, search, searchParams } = new URL(request.url);
+      pcs().get("")!.came.push(pathname + search);
       const [, other, path] = /^(?:\/pc\/([^/]+))?(\/v1\/.*)$/.exec(pathname) ?? [];
       const looksAt = /^\/v1\/panes\/([^/]+)\/terminal$/.exec(path ?? "")?.[1], pc = looksAt && pcs().get(other ?? "");
       if (pc) return !pc.off && server.upgrade(request, { data: { terminal: pc.terminal(decodeURIComponent(looksAt)), query: searchParams } }) ? undefined : new Response(null, { status: 502 });
@@ -614,6 +624,8 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
         await pc.part(pathname);
         return await file.exists() && !pc.lacks?.test(pathname) ? new Response(file) : new Response(null, { status: 404 });
       }
+      // as app.ovis.sh has it, for the way of a phone app
+      if (/^\/s\/[^/]+\/~render$/.test(pathname)) return pcs().get("")!.pageHost();
       if (pathname === "/sw.js") return new Response(Bun.file(join(import.meta.dir, "..", "client", "sw.js")));
       return pathname.startsWith("/next") ? await page() : new Response(null, { status: 404 });
     },

@@ -36,6 +36,8 @@ export interface Way {
   pcs?: { list: () => readonly Reached[]; follow: (changed: () => void) => void };
   /** Where the browser finds a file of a PC, for a picture, a player or a frame, until `signal`. Without it, at its `url`. */
   address?: (url: string, signal: AbortSignal) => Promise<string>;
+  /** The address of the document in which an HTML file is drawn as a page (next/protocol/page.ts), by whoever hands out this client. */
+  readonly drawsIn: string;
   /** Puts a file among the downloads of this device and tells what became of it: `again`, where another press hands it on, null where the device shows that itself. Without it a link to its `url` does. */
   download?: (url: string) => Promise<"saved" | "again" | "too_large" | "update" | "failed" | null>;
   /** Is told what the PCs show, whenever that is something else: alerts of them that stand on this device may be over. */
@@ -68,6 +70,7 @@ const browsers: Way = {
   home: "/next",
   served: true,
   page: null,
+  drawsIn: "/v1/page",
   fetch: async (url, init) => init?.signal && url.startsWith("/v1/events?") && areFew()
     && await overSocket(() => browsers.openSocket(url), () => globalThis.fetch("/api/health", init), init.signal) || globalThis.fetch(url, init),
   openSocket: (url) => new WebSocket(location.origin.replace("http", "ws") + url),
@@ -77,7 +80,7 @@ const browsers: Way = {
 };
 
 const way = typeof handed === "function" ? handed(browsers) : app ?? browsers;
-export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, download, shows, openAlone, today, troubled } = way;
+export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, drawsIn, download, shows, openAlone, today, troubled } = way;
 /** The settings, which only today's Ovis has, at one of their pages. Where these screens come first, closing them leads back to the one that is open now. */
 export const settingsAt = (page = "menu"): string => FIRST_HERE ? way.settings?.(backHere(), page) ?? `/?${new URLSearchParams({ settings: page, [TODAY]: backHere() })}` : page === "menu" ? today() : `${today()}${today().includes("?") ? "&" : "?"}settings=${page}`;
 const backHere = (): string => (screenAt(location.href).slice(HOME.length) || "/") + location.search;

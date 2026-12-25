@@ -16,7 +16,7 @@ it("sends what is of the page's PC, and of those it passes on to, the browser's 
   await import("./served.ts");
   const near: string[] = [], opened: string[] = [];
   const way = (given.ovisWay as (browsers: Way) => Way)({
-    home: "/next", served: true, page: null, openAlone: (url) => { opened.push(url); }, openSocket: () => { throw new Error("no socket"); },
+    home: "/next", served: true, page: null, drawsIn: "/v1/page", openAlone: (url) => { opened.push(url); }, openSocket: () => { throw new Error("no socket"); },
     fetch: async (url) => { near.push(url); return new Response(); }, today: (pc = "", pane) => `${pc} ${pane}`,
   });
   expect(way.pcs!.list()).toMatchObject([{ address: "", id: null, name: "" }, { address: `/pc/${STUDIO}`, id: `shell-pc-${STUDIO}`, name: "Studio", server: STUDIO }]);

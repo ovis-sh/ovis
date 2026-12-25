@@ -5,6 +5,7 @@ import { type Browser, chromium, type Page, webkit } from "playwright-core";
 import { type ScriptedPc, serve } from "./server.ts";
 import { shop } from "./shop.ts";
 import { MENU_WAYS } from "./ways.menus.ts";
+import { PAGE_WAYS } from "./ways.pages.ts";
 import { RECORDED_WAYS } from "./ways.recorded.ts";
 import { TERMINAL_WAYS } from "./ways.terminal.ts";
 import { THUMB_WAYS } from "./ways.thumb.ts";
@@ -45,7 +46,7 @@ async function firstLoad(): Promise<number> {
   return [...files, words].reduce((sum, size) => sum + size, gzipSync(page).length);
 }
 const words = process.argv.slice(2);
-const ways = Object.entries({ ...WAYS, ...TERMINAL_WAYS, ...TYPING_WAYS, ...MENU_WAYS, ...THUMB_WAYS, ...RECORDED_WAYS }).flatMap(([name, way]) => [{ name, way, first: false }, { name: `${name}, these screens first`, way, first: true }])
+const ways = Object.entries({ ...WAYS, ...TERMINAL_WAYS, ...TYPING_WAYS, ...MENU_WAYS, ...THUMB_WAYS, ...PAGE_WAYS, ...RECORDED_WAYS }).flatMap(([name, way]) => [{ name, way, first: false }, { name: `${name}, these screens first`, way, first: true }])
   .filter(({ name }) => words.every((word) => name.includes(word)));
 const browsers = [["chromium", chromium], ["webkit", webkit]] as const;
 
@@ -62,7 +63,7 @@ async function walk(browser: Browser, way: Ways[string], first: boolean): Promis
     const page = await context.newPage();
     // a CI runner opens a dozen pages at once, and then a tap alone can take five seconds
     page.setDefaultTimeout(10_000);
-    page.on("pageerror", (error) => { if (!NOISE.test(error.message)) faults.push(String(error)); });
+    page.on("pageerror", (error) => { if (!NOISE.test(error.message) && !way.noise?.test(error.message)) faults.push(String(error)); });
     const walked = way.walk({ page, first, pc: pcs.get("")!, pcs, open: async (path = "/next/pane/pay") => { await page.goto(server.url.origin + path); } });
     await Promise.race([walked, Bun.sleep(LIMIT_MS).then(() => { throw new Error(`Took more than ${LIMIT_MS / 1000} s`); })]);
     if (faults.length > 0) throw new Error(faults.join("\n"));

@@ -5,6 +5,7 @@ import { basename, dirname, isAbsolute, join, normalize, parse, relative, resolv
 import type { Folder } from "../protocol/v1.ts";
 import type { Until } from "./index.ts";
 import type { Named } from "./named.ts";
+import { whole, within } from "./page.ts";
 
 /** Why a file is not given or not written; `message` names no path. */
 export class Refused extends Error {
@@ -16,6 +17,8 @@ export const MOST_EDITED = 1024 * 1024;
 const MOST_TEXT = 8 * 1024 * 1024;
 const MOST_ENTRIES = 2_000;
 const PART = 256 * 1024;
+/** Opened by its own address a file would be a page of this origin, which could do all that the person can: it gets none, and no script. */
+const ONLY_READ = { "cache-control": "no-store", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin", "content-security-policy": "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'" };
 /** So many ways one path may be written, and so many files are told that a name may mean. */
 const MOST_WAYS = 10, MOST_MEANT = 10;
 
@@ -74,11 +77,10 @@ export class Files {
         "content-disposition": `${download || type === "application/octet-stream" ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(basename(real)).replace(/['()*]/g, (sign) => `%${sign.charCodeAt(0).toString(16)}`)}`,
         etag: text && whole ? tagOf(start) : `"${info.mtimeNs}-${size}"`,
         allow: whole && isText(start) && await this.#editable(real, folder ?? "") ? "GET, PUT" : "GET",
-        "accept-ranges": "bytes", "cache-control": "no-store", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin",
+        "accept-ranges": "bytes", ...ONLY_READ,
       });
-      // opened by its own address it is a page of this origin, which could do all that the person can: it gets none, and no
-      // script. A browser's own PDF viewer does not start under this, and runs no script of the PDF on this origin
-      if (type !== "application/pdf") headers.set("content-security-policy", "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'");
+      // a browser's own PDF viewer does not start under this, and runs no script of the PDF on this origin
+      if (type === "application/pdf") headers.delete("content-security-policy");
       if (isKnown(headers.get("etag")!)) return new Response(null, { status: 304, headers });
       if (wanted === "none") return new Response(null, { status: 416, headers: { "content-range": `bytes */${size}` } });
       const [from, to] = wanted ?? [0, size];
@@ -89,6 +91,30 @@ export class Files {
       streams = true;
       return new Response(stream(file, from, to, until), init);
     } finally { if (!streams) await file.close(); }
+  }
+
+  /** The page at `path`, as `read` gives a file and as a text too, with what it shows from its own folder put into it: nothing that `read` would not give, and nothing that only a link leads to. */
+  async page(path: string, folder: string | null, known: string | null = null): Promise<Response> {
+    const page = await this.reach(path, folder ?? ""), bytes = await this.#whole(page, MOST_TEXT);
+    if (!bytes) throw new Refused(413, "too_large", "This page is too long to show");
+    const letters = lettersOf(bytes, false);
+    if (letters === null) throw new Refused(415, "no_text", "This is no page");
+    const html = await whole(new TextDecoder(letters).decode(bytes), page, async (path, most) => {
+      try {
+        const real = await this.reach(path, "");
+        return within(page, real) === null ? null : await this.#whole(real, most);
+      } catch { return null; }
+    });
+    const headers = { ...ONLY_READ, "content-type": "text/plain; charset=utf-8", etag: tagOf(Buffer.from(html)) };
+    return known !== null && strong(known) === headers.etag ? new Response(null, { status: 304, headers }) : new Response(html, { headers });
+  }
+  /** All of the file that stands at `real`, null for one of more than `most` bytes. */
+  async #whole(real: string, most: number): Promise<Buffer<ArrayBuffer> | null> {
+    const file = await this.#open(real, constants.O_RDONLY);
+    try {
+      const { size } = await file.stat();
+      return size > most ? null : await part(file, 0, size);
+    } finally { await file.close(); }
   }
 
   /**

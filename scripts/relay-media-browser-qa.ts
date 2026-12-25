@@ -5,7 +5,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFile
 import { join } from "node:path";
 import type { BrowserContext, Page } from "playwright-core";
 import { startBunRelay } from "../apps/relay/bun.ts";
-import { fileInfo, fileResponse, pagePolicy } from "../apps/host/services/files/file-view.ts";
+import { fileInfo, fileResponse } from "../apps/host/services/files/file-view.ts";
 import { herdrRpc, sessionSnapshot, workspaceClose } from "../apps/host/herdr/client.ts";
 import { opencodeImage } from "../apps/host/agents/opencode/opencode.ts";
 import { decodeOffer, encodeOffer } from "../packages/mux/relay-offer.ts";
@@ -19,6 +19,7 @@ import { loadPagesSite, pagesResponse } from "./pages-static.ts";
 import { relayBrowserSocket, relayServerTree } from "./relay-browser-bridge.ts";
 import type { RelayServerTree } from "./relay-browser-bridge.ts";
 import { startRelayMediaOpenCode } from "./relay-media-opencode.ts";
+import { shellPolicies } from "./shell-build.ts";
 
 export async function relayMediaQa(tree: RelayServerTree): Promise<void> {
   const { createServer, RelayService } = tree;
@@ -96,7 +97,7 @@ export async function relayMediaQa(tree: RelayServerTree): Promise<void> {
       try { void parent.document.body; result.parent = "allowed"; } catch (e) { result.parent = e.name; }
       try { top.location.hash = "untrusted-navigation"; result.top = "allowed"; } catch (e) { result.top = e.name; }
       try { await fetch(${JSON.stringify(`/s/${id}/~/api/fs/file?path=/etc/hostname`)}); result.fetch = "allowed"; } catch (e) { result.fetch = e.name; }
-      parent.postMessage({ type: "isolation", result }, "*");
+      top.postMessage({ type: "isolation", result }, "*");
     })();`;
 
     async function pc(name: string) {
@@ -254,7 +255,7 @@ export async function relayMediaQa(tree: RelayServerTree): Promise<void> {
     }
     /**
      * A page over the relay is drawn without its scripts first: the render host puts it in a frame of its own that
-     * runs none, and nothing in it has run. The press runs it in the render host itself.
+     * runs none, and nothing in it has run. The press draws it in another that does.
      */
     async function runPageScripts(page: Page, heading: string): Promise<void> {
       const host = page.locator("iframe.file-viewer-page");
@@ -438,13 +439,14 @@ export async function relayMediaQa(tree: RelayServerTree): Promise<void> {
         await read(page, p, "page.html");
         await runPageScripts(page, `${p.name} rendered`);
         isolated(await isolation(page));
-        assert.equal(await page.frameLocator("iframe.file-viewer-page").locator("body").getAttribute("data-ran"), "1");
-        assert.equal(await page.frameLocator("iframe.file-viewer-page").locator("h1").textContent(), `${p.name} rendered`);
-        await page.frameLocator("iframe.file-viewer-page").locator("body").evaluate(() => {
+        const drawn = page.frameLocator("iframe.file-viewer-page").frameLocator("iframe");
+        assert.equal(await drawn.locator("body").getAttribute("data-ran"), "1");
+        assert.equal(await drawn.locator("h1").textContent(), `${p.name} rendered`);
+        await drawn.locator("body").evaluate(() => {
           Object.defineProperty(window, "painted", { value: new Promise<void>((resolve) => requestAnimationFrame(() => resolve())) });
         });
         await page.clock.runFor(17);
-        await page.frameLocator("iframe.file-viewer-page").locator("body").evaluate(() => (window as Window & { painted: Promise<void> }).painted);
+        await drawn.locator("body").evaluate(() => (window as Window & { painted: Promise<void> }).painted);
         await shot(page, `${p.name}-render`);
         await seek(page, p);
         note(`${p.name}: image decoded, real transcript attachment decoded, PDF iframe navigated, rendered inline script ran`);
@@ -683,7 +685,7 @@ export async function relayMediaQa(tree: RelayServerTree): Promise<void> {
       }
       workerMode = "current";
       const policy = await fetch(`${origin}/s/${first.id}/~render`);
-      assert.equal(policy.headers.get("content-security-policy"), pagePolicy(null));
+      assert.equal(policy.headers.get("content-security-policy"), shellPolicies().render);
       keep("video", log.filter((line) => line.startsWith("video")).join("\n"));
       keep("isolation", log.filter((line) => /isolation|mutation/.test(line)).join("\n"));
       keep("two-PC", JSON.stringify({ log, requests }, null, 2));

@@ -177,10 +177,9 @@ export function parseFrameAncestors(value: string | undefined): FrameAncestorsRe
  * The one exception is a video or sound too large to put into it, which plays from
  * `mediaSource` (`PAGE_MEDIA_PATH`): that path answers only the addresses this render gave out,
  * and only to the client that rendered it.
- * The hosted shell's render host (`/s/<id>/~render`, scripts/shell-build.ts) carries this same
- * policy with no media source, as its Pages `_headers`; no hash or nonce is ever added to it,
- * since a hash in `script-src` would make browsers ignore `'unsafe-inline'` and block the page's
- * own inline scripts.
+ * No hash or nonce is ever added to it, since a hash in `script-src` would make browsers ignore
+ * `'unsafe-inline'` and block the page's own inline scripts. The hosted shell's render host
+ * (`/s/<id>/~render`, scripts/shell-build.ts) has a policy of its own, next/protocol/page.ts.
  */
 export const pagePolicy = (mediaSource: string | null): string => [
   "sandbox allow-scripts",
