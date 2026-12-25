@@ -68,6 +68,15 @@ it("takes own words that are let go out of their line, or the next ones would st
   expect(press(without, option("2", "3"))).toMatchObject({ key: "tab", last: true });
 });
 
+it("reads own words of several lines, one of them empty, and leaves those that were there before", () => {
+  const over = "the bills and the letters", writing = recorded("2.2.2-question-back-parted.ansi"), given = recorded("2.2.2-question-back-parted-given.ansi");
+  expect(press(writing, own("the bills\n\nand the letters"))).toMatchObject({ key: "enter", last: true });
+  expect(question(given)).toMatchObject({ options: [{ label: "Postgres (Recommended)" }, { label: "SQLite" }], given: { options: [], text: over } });
+  // the key takes out one line only, and half of them would stay
+  for (const screen of [writing, given]) expect(press(screen, { ...own("short"), over })).toBeNull();
+  expect(press(given, { ...option("1"), over })).toMatchObject({ key: "up" });
+});
+
 it("hands in no reason that somebody has only begun in the terminal", () => {
   expect(press(recorded("2.2.2-reject.ansi"), option("1"))).toMatchObject({ key: "enter", last: true });
   // in a narrow terminal, where the words and the keys have rows of their own

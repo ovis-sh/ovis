@@ -2,7 +2,7 @@ import type { Asked, Choice, Press, Screen } from "../agent.ts";
 import { asProse, beginsText, type Cell, cells, joined, linesOf, numbered, paragraphs, showsText, tabsBefore, unwrapped } from "../screen.ts";
 
 /** A question, and how it stands. `null` in the place of a key: this answer cannot be given with keys. `had`: own words that it was answered with before, and whether they still count. */
-interface Dialog { asked: Asked; ticks: boolean[]; own: string[] | null; had?: { words: string; taken: boolean } | null; page: string; keys: (string | null)[] }
+interface Dialog { asked: Asked; ticks: boolean[]; own: string[] | null; had?: { words: string; taken: boolean } | null; /** The words there have several lines, of which no key takes out more than one. */ lines?: boolean; page: string; keys: (string | null)[] }
 
 const options = (labels: readonly string[], details: readonly (string | null)[] = []): Asked["options"] =>
   labels.map((label, at) => ({ id: String(at + 1), label, detail: details[at] ?? null }));
@@ -71,24 +71,28 @@ function form(box: readonly Cell[][], parts: string[][]): Dialog | null {
   if (several && does === "submit" && !writing) {
     return { asked: { text: "Submit these answers?", about: head.flat().map((line) => line.trim()).join("\n") || null, many: false, write: false, options: options(["Submit"]), ...back }, ticks: [], own: null, page: "submit", keys: ["enter"] };
   }
-  const answers = numbered(head.pop() ?? []);
+  // own words may have an empty line
+  const first = head.findLastIndex(([line]) => /^1\. /.test(line!)), answers = first < 0 ? null : numbered(head.splice(first).flatMap((part) => ["", ...part]).slice(1));
   if (!answers || head.length === 0) return null;
   const many = /^\[[ ✓]\] /.test(answers[0]!.label), rows = answers.map(({ label, more }) => [many ? label.slice(4) : label, ...more]);
   const texts = rows.map((lines) => unwrapped(lines, columns - (many ? 13 : 9)));
   // what it was answered with has a sign: before it where there may be several, else at the end of its first line. Words that are being written may end so too
   const taken = answers.map(({ label }, at) => many ? label.startsWith("[✓]") : several && label.endsWith("✓") && !(writing && at === answers.length - 1));
-  const bare = (text: string, at: number): string => !many && taken[at] ? text.replace(/ ?✓(?= |$)/, "") : text;
+  const bare = (text: string, at: number): string => !many && taken[at] ? text.replace(/ *✓(?= |$)/, "") : text;
   const labels = texts.map(([label], at) => bare(label!, at)), details = texts.map(([, ...detail]) => joined(detail) || null);
-  // the last line is for own words. Those of before have nothing under them, which the answers do
-  const empty = rows.at(-1)!.join() === OWN, before = several && !empty && !writing && details.every((detail, at) => (detail === null) === (at === rows.length - 1));
-  const write = empty || writing || before, line = box.findLast((row) => /^ *\d+\. /.test(words(row)))!.filter(({ char }) => char !== " ");
+  // the last line is for own words. Those of before are told from an answer by what stands under that, in a colour of its own
+  const starts = box.flatMap((row, at) => /^ {0,2}\d+\. /.test(words(row)) ? [at] : []).slice(-rows.length), last = starts.at(-1)!, ink = (row: readonly Cell[]): string | undefined => row.find(({ char }) => char !== " ")?.color;
+  if (starts.length < rows.length) return null;
+  const told = ink(box[starts[0]! + 1]!), plain = box.slice(last + 1, last + rows.at(-1)!.length).every((row) => told && ink(row) !== told);
+  const empty = rows.at(-1)!.join() === OWN, before = several && !empty && !writing && plain && details.length > 1 && !details.slice(0, -1).includes(null);
+  const write = empty || writing || before, line = box[last]!.filter(({ char }) => char !== " ");
   const typed = write ? rows.pop()! : [], had = before ? { words: bare(joined(typed), rows.length), taken: taken.pop()! } : null;
   // the pointer colours the whole of its line
   const under = write && !writing && line[0]!.color !== "" && line[0]!.color === line.at(-1)!.color;
   const given = { options: rows.flatMap((_, at) => taken[at] ? String(at + 1) : []), text: had && (had.taken || !many) ? had.words : null }, text = asProse(head, columns - 6);
   return {
     asked: { text, about: null, many, write, prose: true, ...back, ...several && (given.options.length > 0 || given.text !== null) ? { given } : {}, options: options(labels.slice(0, rows.length), details) },
-    ticks: taken.slice(0, rows.length), own: !writing ? null : empty ? [] : typed, had,
+    ticks: taken.slice(0, rows.length), own: !writing ? null : empty ? [] : typed, had, lines: write && !empty && details.at(-1) !== null,
     page: [...pages, text].join("\n"), keys: rows.map((_, at) => under ? "up" : at < 9 ? String(at + 1) : null),
   };
 }
@@ -98,7 +102,7 @@ export const question = (screen: Screen): Asked | null => dialogOn(screen)?.aske
 export function press(screen: Screen, { options: ids, text, over }: Choice): Press | null {
   const dialog = dialogOn(screen);
   if (!dialog) return null;
-  const { asked, ticks, own, had, page, keys } = dialog, at = JSON.stringify([page, ticks, own, had, keys]);
+  const { asked, ticks, own, had, lines, page, keys } = dialog, at = JSON.stringify([page, ticks, own, had, keys]);
   const chosen = ids.map((id) => asked.options.findIndex((option) => option.id === id));
   if (chosen.includes(-1) || (text && !asked.write) || (asked.many ? chosen.length === 0 && !text : chosen.length !== (text ? 0 : 1))) return null;
   const to = (key: string | null | undefined, last: boolean): Press | null => key ? { at, key, ...last ? { last: true } : {} } : null;
@@ -110,10 +114,10 @@ export function press(screen: Screen, { options: ids, text, over }: Choice): Pre
     if (own.length === 0 && text) return { at, text };
     if (text ? showsText(own, text) : page === "why" && own.length === 0) return to(last, true);
     // emptied, their line is closed again
-    return over && own.length === 0 ? to("enter", false) : over && beginsText(own, over) ? to("ctrl+u", false) : null;
+    return over && own.length === 0 ? to("enter", false) : over && !lines && beginsText(own, over) ? to("ctrl+u", false) : null;
   }
   // of several answers own words are one: the first press on them lets them go, the next one opens their line. Those that somebody else left there stay
-  if (had && had.words !== text && (text || (asked.many && (had.taken || had.words === over)))) return had.words === over ? to(line, false) : null;
+  if (had && had.words !== text && (text || (asked.many && (had.taken || (had.words === over && !lines))))) return had.words === over && !(text && lines) ? to(line, false) : null;
   if (text && !(asked.many && had?.taken)) return to(line, false);
   return asked.many ? to(last, true) : to(keys[chosen[0]!], !/^(?:left|right|up)$/.test(keys[chosen[0]!] ?? ""));
 }

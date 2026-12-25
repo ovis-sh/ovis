@@ -66,7 +66,9 @@ function dialogOn(screen: Screen): Dialog | null {
   const column = (line: string): number => line.search(/\S/);
   // rows without numbers begin in one column, and what they answer may stand right over them in another
   const start = one >= 0 ? one : plain.findLastIndex((line, at) => at < marked[0]! && column(line) !== column(plain[marked[0]!]!)) + 1;
-  const stop = body.findIndex((line, at) => at > start && !line);
+  // own words may have an empty line, as the last of several is while they are taken out: under a question of its own there is nothing but the list
+  const asks = /^\s*Ask(?: · |\s{2}|$)/.test(body.find(Boolean) ?? "");
+  const stop = asks ? body.findLastIndex(Boolean) + 1 : body.findIndex((line, at) => at > start && !line);
   const block = plain.slice(start, stop < 0 ? undefined : stop);
   const list = one >= 0 ? numbered(block) : null, indent = list?.[0]?.indent ?? 0;
   const rows = one >= 0 ? list?.map(ticked) ?? null : bare(block, width, keys);
@@ -81,10 +83,10 @@ function dialogOn(screen: Screen): Dialog | null {
   const on = { rows, cursor: row(cursorAt), write: null, submit: null, take: "enter" };
   const title = joined(head[0]!);
 
-  if (/^\s*Ask(?: · |\s{2}|$)/.test(head[0]![0]!)) {
+  if (asks) {
     // one tab for each question; on the row for own words the key moves in those
     const tabs = tabsBefore(cells(screen.split(/\r?\n/)[top + 1 + body.findIndex(Boolean)]!));
-    const dialog = under ? null : asked(on, head.slice(1), width - 6, /^\s*❯ +(?:Submit|Next)$/.test(body[cursorAt]!), Boolean(tabs));
+    const dialog = asked(on, head.slice(1), width - 6, /^\s*❯ +(?:Submit|Next)$/.test(body[cursorAt]!), Boolean(tabs));
     return dialog && tabs && tabs !== "Ask" && dialog.cursor !== dialog.write ? { ...dialog, asked: { ...dialog.asked, back: "left" } } : dialog;
   }
   if (keys.some((key) => /^s (?:to use|for) this session/.test(key))) return columns(on, title);

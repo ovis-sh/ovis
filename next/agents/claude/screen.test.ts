@@ -104,6 +104,13 @@ it("changes own words that take several rows, and no others", () => {
   // the key takes one row at a time
   for (const left of [writing, writing.replace(/\n +write down what they say.*/, ""), writing.replace(/\n +and then there[^]*?they say.*/, "")]) expect(press(left, redis)).toMatchObject({ key: "ctrl+u" });
   expect(press(writing.replace("they say", "they say, please"), redis)).toBeNull();
+  // one of them may be empty
+  const parted = "the bills\n\nand the letters";
+  expect(press(recorded("2.1.357-ask-back-own-parted.ansi"), { options: [], text: parted })).toMatchObject({ key: "enter", last: true });
+  // as the last one is before it goes
+  const many = recorded("2.1.340-ask-tabs-typed-120.ansi"), line = many.replace("] docs", "] docs\n");
+  expect(question(line)!.options).toEqual(question(many)!.options);
+  expect(press(line, { options: ["1"], text: "others", over: "docs\nand more" })).toMatchObject({ key: "ctrl+u" });
   // the sign is not theirs, but words may end so
   for (const label of ["mongo ✔", "mongo ✔ ✔"]) {
     const checked = recorded("2.1.357-ask-back-own.ansi").replace("❯ 1.", "  1.").replace("  3. mongo, please ✔", `❯ 3. ${label}`);
