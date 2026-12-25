@@ -6670,6 +6670,30 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     }
   } },
 
+  "a folded line longer than its view opens at its beginning": { size: { width: 360, height: 420 }, async walk({ page, pc, open }) {
+    const notes = "/home/me/shop/notes.txt", long = `START_HERE ${"longword ".repeat(300)}END_HERE`;
+    const lines = [...Array.from({ length: 39 }, (_, i) => `row ${i + 1}`), long, ...Array.from({ length: 210 }, (_, i) => `row ${i + 41}`), long];
+    pc.files.set(notes, `${lines.join("\n")}\n`);
+    const at = (line: number): string => `/next/pane/pay/file/${encodeURIComponent(`${notes}#L${line}`)}`;
+    const place = (line: number) => page.locator("pre.lines").evaluate((box, n) => {
+      const row = box.querySelector<HTMLElement>(`[data-n="${n}"]`)!, b = box.getBoundingClientRect(), r = row.getBoundingClientRect();
+      return { top: r.top - b.top, height: r.height, box: box.clientHeight };
+    }, line);
+    // both on the first part and on a later part behind content-visibility: auto
+    for (const line of [40, 251]) {
+      await open(at(line));
+      await see(page.locator(`[data-n="${line}"]`));
+      await until(async () => { const p = await place(line); return p.height > p.box && p.top >= -2 && p.top <= 24; }).catch(async () => {
+        const p = await place(line);
+        ok(false, `line ${line}: top=${p.top} height=${p.height} box=${p.box}`);
+      });
+    }
+    // a short line still opens near the middle of the box
+    await open(at(100));
+    await see(page.locator('[data-n="100"]'));
+    await until(async () => { const p = await place(100); return p.top > p.box / 4 && p.top < p.box * 3 / 4; });
+  } },
+
   "code in C#, PHP, Ruby, Scala, Dart, Groovy and PowerShell has its colours in the chat, in a file and in what changed": { size: { width: 360, height: 780 }, walk: colours },
   "code in C#, PHP, Ruby, Scala, Dart, Groovy and PowerShell has its colours in the chat, in a file and in what changed, also on a PC": { size: { width: 1280, height: 780 }, walk: colours },
 
