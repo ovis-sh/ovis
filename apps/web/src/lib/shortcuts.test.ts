@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { SHORTCUTS, bindingDisplayKeys, closePaneKeyStep, isAppShortcut, shortcutEventKey, isMacPlatform, matchShortcut, type ShortcutEventLike, keepsArrowsForText, keepsKeyForText, settingsCommaHere, shortcutConflict, shortcutDisplayKeys, shortcutKeys } from "./shortcuts.ts";
+import { SHORTCUTS, bindingDisplayKeys, closePaneKeyStep, defaultShortcutTaken, isAppShortcut, shortcutEventKey, isMacPlatform, matchShortcut, type ShortcutEventLike, keepsArrowsForText, keepsKeyForText, settingsCommaHere, shortcutConflict, shortcutDisplayKeys, shortcutKeys } from "./shortcuts.ts";
 import { isReservedShortcutKey, sanitizeShortcutOverrides } from "./shortcutBindings.ts";
 import { sanitizeSettings } from "./settings-sanitize.ts";
 
@@ -402,11 +402,28 @@ describe("previous and next tab and workspace", () => {
     expect(matchShortcut(bracket("{", "BracketLeft", { metaKey: true }), true)).toBe("previous-tab");
     expect(matchShortcut(bracket("}", "BracketRight", { metaKey: true }), true)).toBe("next-tab");
     expect(matchShortcut(bracket("}", "BracketRight", { ctrlKey: true }), false)).toBe("next-tab");
-    expect(matchShortcut(bracket("}", "BracketRight", { ctrlKey: true }), true)).toBeNull();
     expect(matchShortcut(keyEvent("[", { code: "BracketLeft", metaKey: true }), true)).toBe("previous-tab");
     expect(matchShortcut(keyEvent("ArrowLeft", { ctrlKey: true }), false)).toBeNull();
     expect(shortcutConflict("previous-tab", shortcutKeys("previous-tab", {}), {})).toBe(false);
     expect(matchShortcut(bracket("{", "BracketLeft", { metaKey: true }), true, { "previous-tab": null })).toBeNull();
+  });
+
+  it("switches tabs in a browser on a Mac with Control, as that takes ⇧⌘[ and ⇧⌘] for its own tabs", () => {
+    const pressed = bracket("}", "BracketRight", { ctrlKey: true }), inApp = [true, {}, true, false] as const;
+    expect(matchShortcut(pressed, true)).toBe("next-tab");
+    expect(matchShortcut(bracket("{", "BracketLeft", { ctrlKey: true }), true)).toBe("previous-tab");
+    expect(shortcutKeys("next-tab", {}, false, true)).toEqual(["]", "ctrl+shift+]"]);
+    // the Mac app gets the usual ones, and a program in a terminal has the others
+    expect(matchShortcut(pressed, ...inApp)).toBeNull();
+    // somebody chose another key, none, or this one for something else
+    expect(matchShortcut(pressed, true, { "next-tab": "ArrowRight" })).toBeNull();
+    expect(matchShortcut(pressed, true, { "next-tab": null })).toBeNull();
+    expect(matchShortcut(pressed, true, { "next-workspace": "ctrl+shift+]" })).toBe("next-workspace");
+    expect(shortcutConflict("next-workspace", ["ctrl+shift+]"], {}, true)).toBe(true);
+    // whoever gave the usual one to something else before has this one all the same
+    expect(defaultShortcutTaken("next-tab", { "next-workspace": "]" }, true)).toBe(false);
+    expect(defaultShortcutTaken("next-tab", { "next-workspace": "ctrl+shift+]" }, true)).toBe(true);
+    expect(matchShortcut(bracket("}", "BracketRight", { ctrlKey: true, altKey: true }), true)).toBeNull();
   });
 
   it("keep a key already recorded on them, and flag it as the new default's conflict", () => {
