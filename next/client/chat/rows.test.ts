@@ -2,7 +2,7 @@ import { expect, it } from "bun:test";
 import type { Entry } from "../../protocol/v1.ts";
 import type { Sent } from "../outbox.ts";
 import type { ChatView } from "./reader.ts";
-import { aboveOf, begunAt, found, hasEnded, isAbove, isMissing, MANY, type Row, rowsOf, shown, spent } from "./rows.ts";
+import { aboveOf, begunAt, found, hasEnded, isAbove, isMissing, MANY, printedBy, type Row, rowsOf, shown, spent } from "./rows.ts";
 
 const entry = (id: string, at: number, more: object): Entry => ({ id, at, files: [], name: "Bash", summary: "", ok: true, detail: true, text: id, ...more }) as unknown as Entry;
 type Time = number | null | [number | null, number];
@@ -222,6 +222,18 @@ it("calls a message missing only where the record goes on without it, and keeps 
   expect(shown([gone, { ...gone, request: "3", state: "missing" }], viewOf([one]), true, later).map(({ request }) => request)).toEqual(["1", "3"]);
 });
 
+it("keeps what an agent was started with until its record has it, and calls it missing only where that began without it", () => {
+  const later = 60_000, first = sent("1", "Fix the login", null, { what: { kind: "message", text: "Fix the login", files: [], conversation: null, after: null, begun: true } });
+  const what = (entries: Entry[], more: Partial<ChatView> = {}, item = first) => { const view = viewOf(entries, more); return [isMissing(item, view, [item], found([item], view)), spent([item], view, true, later).size]; };
+  // it asks something first, or has ended
+  expect([what([]), what([entry("s", 90, { type: "text", text: "Do you trust this folder?" })], { from: "screen" })]).toEqual([[false, 0], [false, 0]]);
+  // its text in the terminal has it, broken wherever the line ended
+  expect(what([entry("s", 90, { type: "text", text: "> Fix the lo\n  gin\n\nI look." })], { from: "screen" })).toEqual([false, 1]);
+  expect([what([said("a", "Fix the login", 110)]), what([said("a", "What is this?", 110)]), what([said("a", "Much later", 110 + 3_600_000)])]).toEqual([[false, 0], [true, 0], [false, 1]]);
+  // a command leaves nothing there
+  expect(what([], {}, { ...first, what: { ...first.what, text: "/init" } } as Sent)).toEqual([false, 1]);
+});
+
 it("knows from the record that a turn is over which the PC still tells as going on", () => {
   const go = entry("go", 1_000, { type: "user" }), end = entry("end", 5_000, { type: "text", ends: true }), stop = entry("stop", 5_000, { type: "note", of: "stop" }), more = entry("more", 5_100, { type: "user" });
   const over = (entries: Entry[], view: Partial<ChatView> = {}, items: Sent[] = []): boolean => hasEnded(viewOf(entries, view), items), said = { runs: { over: true } };
@@ -231,6 +243,23 @@ it("knows from the record that a turn is over which the PC still tells as going 
   // something waits that it goes on with, or is being written; what a terminal shows says nothing of it
   expect([over([go, end], said, [sent("1", "And this", "go")]), over([go, end], { ...said, waits: true }), over([go, end], { ...said, writing: entry("new", Infinity, { type: "text" }) as never }), over([go, end], { ...said, from: "screen" })]).toEqual([false, false, false, false]);
   expect(over([go, end], said, [sent("1", "And this", "go", { state: "refused" }), sent("2", "And that", "go", { entry: "a that" })])).toBe(true);
+});
+
+it("puts a command above what it printed, says where its answer is while the record has none, and lets go of one the record goes on after", () => {
+  const output = (id: string, at = 5): Entry => entry(id, at, { type: "note", of: "output", text: "Context usage" }), cost = sent("1", "/cost", "one"), next = sent("2", "/context", "p1");
+  const by = (items: Sent[], entries: Entry[], more: Partial<ChatView> = {}): [string, string | null][] => [...printedBy(items, viewOf(entries, more))];
+  expect([by([cost], [one]), by([cost], [one, output("p1")]), by([cost, next], [one, output("p1"), output("p2")])]).toEqual([[["1", null]], [["1", "p1"]], [["1", "p1"], ["2", "p2"]]]);
+  // it began a turn, somebody said something else, it is a view that stands there, it is no command, or nobody can tell
+  expect([by([cost], [one, entry("t", 5, { type: "text" })]), by([cost], [one, said("two", "Go on"), output("p1")]), by([{ ...cost, opened: true }], [one]), by([sent("1", "/home/me", "one")], [one]), by([cost], [one], { from: "screen" }), by([cost], [output("p1")])]).toEqual([[], [], [], [], [], []]);
+  // the first thing said in a conversation, and one of which the chat shows by itself what came of it
+  const first = sent("1", "/cost", null), late = sent("1", "/cost", null, { settled: 3_600_000 });
+  expect([by([first], []), by([first], [output("p1")]), by([late], [output("p1")]), by([sent("1", "/compact", "one")], [one])]).toEqual([[["1", null]], [["1", "p1"]], [["1", null]], []]);
+  // two that were sent at one place, of which only the second one printed something, by when that came
+  const both = [sent("1", "/cost", "one", { made: 100 }), sent("2", "/context", "one", { made: 5_000, settled: 5_100 })];
+  expect([by(both, [one, output("p1", 5_050)]), by(both, [one, output("p1", 200)]), by(both, [one, output("p1", 5_050), output("p2", 5_060)])]).toEqual([[["1", null], ["2", "p1"]], [["1", "p1"], ["2", null]], [["1", "p1"], ["2", "p2"]]]);
+  const view = viewOf([one, output("p1")]), rows = rowsOf(view.entries, shown([cost], view, true, 60_000), { resting: true, thinking: false, above: new Map([["1", "p1"]]) });
+  expect(rows.map(({ id }) => id).filter((id) => !id.startsWith("foot"))).toEqual(["one", "1", "p1"]);
+  expect([spent([cost], viewOf([one]), true, 60_000).size, spent([cost], viewOf([one]), true, 900_000).size, spent([cost], view, true, 900_000).size]).toEqual([0, 1, 0]);
 });
 
 it("lets a message that went wrong stay at the end, where it is seen, until somebody says something more from here", () => {

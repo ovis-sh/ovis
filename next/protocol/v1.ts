@@ -545,6 +545,10 @@ export type AsideQuestion = z.infer<typeof AsideQuestion>;
 export const AsideAnswer = z.union([z.object({ answer: z.string(), retold: z.optional(z.literal(true)) }), z.object({ failed: word(["unsupported", "no_conversation", "conversation", "unsure", "busy", "too_slow", "failed"], "failed") })]);
 export type AsideAnswer = z.infer<typeof AsideAnswer>;
 
+/** GET /v1/panes/:pane/view: whether something else stands in its terminal where the agent has its line for messages, as `/config` opens it, and whether that line has words of somebody (`draft`); 404 where nobody can tell. */
+export const Viewing = z.object({ view: z.boolean(), draft: z.optional(z.literal(true)) });
+export type Viewing = z.infer<typeof Viewing>;
+
 /** GET /v1/panes/:pane/commands: what the agent does for a message that starts with `/`, or this `sign`, and one of these names; or has it anywhere, where it counts `inside`. */
 const Command = z.object({ name: z.string(), about: z.string(), sign: z.optional(z.literal("$")), inside: z.optional(z.literal(true)) });
 export const Commands = z.object({ commands: z.pipe(z.array(z.unknown()), z.transform((commands) => known(Command, commands))) });
@@ -610,7 +614,7 @@ export const LaunchModel = z.string().check(z.regex(/^[A-Za-z0-9][\w.:/-]{0,199}
  * An agent to start in the new terminal, with a `permission` and an `effort` that `Agents` has for it, or to go on with an earlier conversation: `resume` of one of `Conversations`.
  * `first`: what it is told as it starts, only to an agent that `Agents` says takes it, and to no earlier conversation. What became of it answers a `Message` with the same `request`.
  */
-export const Start = z.object({ agent: id, resume: z.optional(Resume), permission: z.optional(id), model: z.optional(LaunchModel), effort: z.optional(id), first: z.optional(z.object({ request, text: z.string().check(z.regex(/\S/), z.maxLength(20_000)) })) });
+export const Start = z.object({ agent: id, resume: z.optional(Resume), permission: z.optional(id), model: z.optional(LaunchModel), effort: z.optional(id), first: z.optional(z.object({ request, text: z.string().check(z.regex(/\S/), z.maxLength(20_000), /* no command line has room for one */ z.refine((text) => !text.includes("\0"))) })) });
 export type Start = z.infer<typeof Start>;
 /** Of the new workspace or tab, where somebody gave it one. */
 const GivenName = z.optional(z.string().check(z.trim(), z.minLength(1), z.maxLength(80)));
@@ -820,11 +824,18 @@ export type Load = z.infer<typeof Load>;
  *   open      whoever reaches this address of it on its network can type into every pane: no device is paired and no token set
  *   devices   those that were let in and nobody has looked at yet. Somebody did, for every device, once their id went to today's
  *             POST /api/devices/joins/seen. `by`: the device it was allowed on
+ *   waits     a Tailscale device that was removed here asks to be let in again. Only this PC's own window hears of it,
+ *             and answers it in today's Ovis
+ *   relay     Ovis's relay lets this PC's devices in no longer, or will not `from` then on: nobody is signed in on this
+ *             PC, its account does not have it, or has as many PCs or as much data as it may.
+ *             "other": nobody can tell just now, and what was put away of it stays so
  *   version   a newer Ovis can be put on it, by who may type here. Whatever puts it on is asked for elsewhere
  */
 export const Notices = z.object({
   open: z.optional(z.string()),
   devices: z.array(z.object({ id, name: z.string(), at: time, by: z.optional(z.string()) })),
+  waits: z.optional(z.object({ id, name: z.string() })),
+  relay: z.optional(z.object({ why: word(["sign_in", "not_listed", "pcs", "data", "other"], "other"), from: z.optional(time) })),
   version: z.optional(z.object({ id, name: z.nullable(z.string()) })),
 });
 export type Notices = z.infer<typeof Notices>;

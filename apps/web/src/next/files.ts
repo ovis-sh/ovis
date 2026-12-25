@@ -15,7 +15,7 @@ type From = Pick<PhonePc, "fetch" | "address"> & { readonly candidate: Pick<Phon
 
 /** Puts the file at `target` of `pc` where today's Ovis puts one on this device: among the downloads, or in the hands of the phone's sheet. */
 export async function download(pc: From, target: string): Promise<Saved> {
-  const route = fileSaveRoute(), name = new URL(target, location.href).searchParams.get("path")?.split(/[\\/]/).at(-1) || "file";
+  const route = fileSaveRoute(), name = new URL(target, location.href).searchParams.get("path")?.split(/[\\/]/).at(-1) || PICTURE;
   if (route === "update") return "update";
   // an iPhone's app on a plain address: it has no sheet there, and a link would put the file in the page's place
   if (route === "link" && downloadLeavesApp()) return "failed";
@@ -28,7 +28,7 @@ export async function download(pc: From, target: string): Promise<Saved> {
     setTimeout(() => { over.abort(); }, HELD_MS);
     return null;
   }
-  const url = pc.candidate.server_id + target, file = held?.url === url && Date.now() < held.until ? held.file : await fileFromResponse(await pc.fetch(target), name, "").catch(tooLarge);
+  const url = pc.candidate.server_id + target, file = held?.url === url && Date.now() < held.until ? held.file : await fileFromResponse(await pc.fetch(target), name, "").then(named).catch(tooLarge);
   held = undefined;
   if (!file) return "too_large";
   // another press would not help
@@ -39,6 +39,10 @@ export async function download(pc: From, target: string): Promise<Saved> {
   held = { url, file, until: Date.now() + HELD_MS };
   return "again";
 }
+
+/** What has no path is a picture out of a conversation. Android and iOS know it by its ending. */
+const PICTURE = "picture", ENDINGS: Readonly<Record<string, string>> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" };
+const named = (file: File): File => file.name === PICTURE && ENDINGS[file.type] ? new File([file], `${PICTURE}.${ENDINGS[file.type]}`, { type: file.type }) : file;
 
 function tooLarge(error: unknown): null {
   if (error instanceof FileSaveTooLargeError || error instanceof RelayResourceTooLargeError) return null;

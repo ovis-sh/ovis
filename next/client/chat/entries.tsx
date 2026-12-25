@@ -49,7 +49,7 @@ function RowIn({ row, live = null, reader, act, within = false, onFold }: RowPro
   if (row.kind === "turn") return <TurnLine turn={row} onFold={onFold!} />;
   if (row.kind === "work") return <WorkRow work={row} live={live} reader={reader} within={within} />;
   if (row.kind === "foot") return <Foot text={row.text} at={row.at} />;
-  if (row.kind === "sent") return row.sent.what.kind === "answer" ? <AnswerRow sent={row.sent} act={act} /> : <MessageRow sent={row.sent} waits={row.waits} act={act} />;
+  if (row.kind === "sent") return row.sent.what.kind === "answer" ? <AnswerRow sent={row.sent} act={act} /> : <MessageRow sent={row.sent} waits={row.waits} silent={row.silent ?? false} act={act} />;
   const { entry } = row;
   switch (entry.type) {
     case "user": return <Mine entry={entry} reader={reader} />;
@@ -118,7 +118,7 @@ function Said({ text }: { text: string }) {
 function same(a: Row | TurnRow, b: Row | TurnRow): boolean {
   if (a.kind === "turn" && b.kind === "turn") return a.open === b.open && a.took === b.took && a.way.length === b.way.length && a.way.every((row, i) => same(row, b.way[i]!));
   if (a.kind === "entry" && b.kind === "entry") return a.entry === b.entry;
-  if (a.kind === "sent" && b.kind === "sent") return a.sent === b.sent && a.waits?.n === b.waits?.n && a.waits?.since === b.waits?.since;
+  if (a.kind === "sent" && b.kind === "sent") return a.sent === b.sent && a.waits?.n === b.waits?.n && a.waits?.since === b.waits?.since && a.silent === b.silent;
   if (a.kind === "foot" && b.kind === "foot") return a.text === b.text && a.at === b.at;
   return a.kind === "work" && b.kind === "work" && a.took === b.took && a.turn === b.turn && a.entries.length === b.entries.length && a.entries.every((entry, i) => entry === b.entries[i]);
 }
@@ -305,27 +305,27 @@ function newsOf(sent: Sent, n = 0): string | null {
   return n === 0 ? null : sent.state === "sending" ? t.sendingMany(n) : t.waitsTurn(n);
 }
 /** What became of it, and what can still be done with it. It is there before there is anything to say, or nobody hears it. `far`: so much of its files has gone. */
-function Went({ sent, act, said, far }: { sent: Sent; act: Acts; said: string | null; far?: number | undefined }) {
+function Went({ sent, act, said, far, silent = false }: { sent: Sent; act: Acts; said: string | null; far?: number | undefined; silent?: boolean }) {
   const missing = sent.state === "missing";
   return <p className={`text-right text-xs not-empty:mt-1 ${isTrouble(sent) ? "text-blocked" : "text-dim"}`} role="status">{said}{far !== undefined && <span aria-hidden="true"> {far} %</span>}{sent.draft?.trim() && <q className="block max-h-24 overflow-y-auto break-words text-text">{sent.draft}</q>}
     {sent.state === "refused" && act.again && <><button type="button" className={DO} onClick={() => act.again!(sent)}>{sent.draft === undefined ? t.tryAgain : t.clearAndSend}</button><button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button></>}
     {missing && act.again && <button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button>}
-    {(sent.opened || missing || (sent.state === "refused" && (sent.why === "draft" || sent.why === "no_input"))) && <span className="[&>a]:inline-flex [&>a]:min-h-8.5 [&>a]:items-center [&>a]:px-2 [&>a]:font-medium touch:[&>a]:min-h-11">{act.terminal}</span>}
+    {(sent.opened || silent || missing || (sent.state === "refused" && (sent.why === "draft" || sent.why === "no_input"))) && <span className="[&>a]:inline-flex [&>a]:min-h-8.5 [&>a]:items-center [&>a]:px-2 [&>a]:font-medium touch:[&>a]:min-h-11">{act.terminal}</span>}
     {(sent.state === "waiting" || far !== undefined) && <button type="button" className={DO} onClick={() => act.edit(sent)}>{t.cancel}</button>}
     {(missing || sent.state === "unclear" || (sent.state === "refused" && !act.again)) && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}
   </p>;
 }
-function MessageRow({ sent, waits, act }: { sent: Sent; waits: Extract<Row, { kind: "sent" }>["waits"]; act: Acts }) {
-  const late = useWhile(waits?.since ?? sent.made), slow = useWhile(sent.made), look = sent.state === "waiting" || (slow && sent.state === "sending") ? "opacity-65" : "";
+function MessageRow({ sent, waits, silent, act }: { sent: Sent; waits: Extract<Row, { kind: "sent" }>["waits"]; silent: boolean; act: Acts }) {
+  const late = useWhile(waits?.since ?? sent.made), slow = useWhile(sent.made), isSilent = useWhile(sent.settled ?? sent.made) && silent, look = sent.state === "waiting" || (slow && sent.state === "sending") ? "opacity-65" : "";
   // the one whose files are on their way says so itself, whichever goes last
-  const far = slow && sent.state === "sending" ? sent.far : undefined, said = newsOf(sent, (late && waits?.n) || (far === undefined ? 0 : 1));
+  const far = slow && sent.state === "sending" ? sent.far : undefined, said = isSilent ? t.answersThere : newsOf(sent, (late && waits?.n) || (far === undefined ? 0 : 1));
   const files = sent.what.kind === "message" ? sent.what.files : NO_FILES, others = files.filter(({ name }) => !PICTURE.test(name)), pictures = useMemo(() => files.filter(({ name }) => PICTURE.test(name)), [files]), shots = useShots(pictures.length > 0);
   if (sent.what.kind !== "message") return null;
   return (
     <div className="mine">
       {pictures.length > 0 && <div className={`${SHOTS} justify-end ${look}`}>{shots && <shots.Leaving files={pictures} />}</div>}
       {(sent.what.text !== "" || others.length > 0) && <Bubble text={sent.what.text} files={others.map(({ name }) => name)} at={sent.made} look={look} />}
-      <Went sent={sent} act={act} said={said} far={far} />
+      <Went sent={sent} act={act} said={said} far={far} silent={isSilent} />
     </div>
   );
 }

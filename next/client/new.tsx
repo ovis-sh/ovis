@@ -1,8 +1,10 @@
 import { Check, ChevronLeft, ExternalLink, Eye, EyeOff, Folder as FolderIcon, FolderOpen, FolderPlus, GitBranchPlus, History, X } from "lucide-react";
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
-import { type Agents, type Change, type Conversations, type Folder, LaunchModel, type Models, type Start, type Workspace } from "../protocol/v1.ts";
+import { type Agents, type Change, type Conversations, type Folder, LaunchModel, type Models, type Pane, type Start, type Workspace } from "../protocol/v1.ts";
 import { make, nameOf } from "./box/files.ts";
 import { read } from "./box/read.ts";
+import { MOST } from "./chat/comments.ts";
+import { t as chat } from "./chat/words.ts";
 import { ROW } from "./box/frame.tsx";
 import { t as files } from "./box/words.ts";
 import { cameFrom, go } from "./go.ts";
@@ -35,18 +37,21 @@ const WORDS = {
 }[language];
 type Earlier = Conversations["conversations"][number];
 /** What somebody wrote into the form of a workspace, or of new work, and has not begun: it stays in this tab, for whoever looks something up in between. */
-interface Written { folder?: string | undefined; name?: string; first?: string }
+interface Written { folder?: string | undefined; name?: string; first?: string; /** The page went away while it was being begun, and nobody knows what came of it. */ began?: boolean }
 const WRITTEN = "ovis:next-new-work";
 const written = new Map<string, Written>((() => { try { return JSON.parse(sessionStorage.getItem(WRITTEN) ?? "[]"); } catch { return []; } })());
+/** What is being begun waits under this name for the PC's answer: a phone may throw the page away before it comes. */
+const GOING = "|going";
+for (const [form, was] of [...written]) if (form.endsWith(GOING)) { const own = form.slice(0, -GOING.length); written.delete(form); if (!written.has(own)) written.set(own, { ...was, began: true }); }
 function write(form: string, now: Written | null): void {
-  const all = { ...now && written.get(form), ...now };
+  const all = { ...now && written.get(form), began: false, ...now };
   if (Object.values(all).some(Boolean)) written.set(form, all); else written.delete(form);
   try { sessionStorage.setItem(WRITTEN, JSON.stringify([...written])); } catch { /* until the page is closed */ }
 }
 /** How long something is waited for that a PC knows. */
 const PATIENCE_MS = 20_000;
 
-const FIELD = "h-10 w-full rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-11 touch:text-lg";
+const FIELD = "h-10 w-full rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-11 touch:text-field";
 
 /** Whether somebody makes a worktree of the repository there, or opens one that is there. */
 type Making = "make" | "open" | null;
@@ -101,7 +106,7 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, outb
   // the one that was started last may not be on this PC; null until that is known
   const agent = picked === "" ? "" : agents === null ? null : agents.some(({ id }) => id === picked) ? picked : agents[0]?.id ?? "";
   // `maybe`: what nobody answered for. It is begun once more only as it was, and by somebody who was told
-  const [state, setState] = useState<{ sending?: true; pane?: string; /** Not every PC tells at once that an agent runs there. */ agent?: boolean; failed?: string; maybe?: Change }>({});
+  const [state, setState] = useState<{ sending?: true; pane?: string; /** Not every PC tells at once that an agent runs there. */ agent?: boolean; failed?: string; maybe?: Change }>(() => written.get(begun)?.began ? { failed: WORDS.maybeStarted } : {});
   const { pane: made = null, failed } = state, starting = state.sending || (made !== null && isOn(pc)), stands = made !== null && paneOf(pc, made) !== undefined;
   const live = pc.connection === "live", choose = <T,>(before: T, pick: (value: T) => void) => (value: T): void => { pick(value); if (value !== before) setState({}); }, setFolder = choose(folder, (one: string) => { pickFolder(one); write(begun, { folder: one === usual ? undefined : one }); setPressed(false); setMeant(null); }), setPicked = choose(agent, (agent: string | null) => { pickAgent(agent); plan({ ...planned, agent: agent ?? undefined }); });
   /** What an agent is started with: as in the settings, but for what was chosen here, and only what this PC knows of it. */
@@ -113,13 +118,13 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, outb
   const named = takes && LaunchModel.safeParse(wish.model).success ? wish.model : undefined, listed = useAnswer<Models>(pc, takes && one?.models ? `/v1/agents/${encodeURIComponent(one.id)}/models` : null)?.models, model = listed?.find(({ id }) => id === named);
   // of a model that nobody lists, as an alias, it is not known which it has
   const efforts = one?.efforts?.filter((effort) => !model || model.efforts.includes(effort)) ?? [];
-  const runs = { ...named !== undefined && { model: named }, ...efforts.includes(wish.effort) && { effort: wish.effort } }, hears = one?.first === true;
+  const runs = { ...named !== undefined && { model: named }, ...efforts.includes(wish.effort) && { effort: wish.effort } }, hears = one?.first === true, long = hears && first.trimEnd().length > MOST;
   const setRuns = (now: { model?: string; effort?: string }): void => { setHow({ agent: agent!, ...chosen, ...now }); setState({}); };
   // nor is it begun as the settings said before, where somebody chose otherwise in them since
   const asked = state.maybe && "start" in state.maybe ? state.maybe.start : undefined, now: Partial<Start> = { ...allowed, ...runs };
   const maybe = !asked || asked.resume !== undefined || (["permission", "model", "effort"] as const).every((name) => asked[name] === now[name]) ? state.maybe : undefined;
   // the terminal is shown as soon as the PC tells of it, but not to somebody who has left: they find it in the list
-  useEffect(() => { if (made !== null && covered) { setState({}); setMay(null); setName(""); setFirst(""); setPlanned(newTree()); } else if (stands) go(linkTo(pc, made!, state.agent ? agentsFace() : undefined), true); });
+  useEffect(() => { if (made !== null && covered) { setState({}); setMay(null); setName(""); setFirst(written.get(begun)?.first ?? ""); setPlanned(newTree()); } else if (stands) go(linkTo(pc, made!, state.agent ? agentsFace() : undefined), true); });
   // one that ended at once is never told of
   useEffect(() => {
     if (made === null || stands || !live) return;
@@ -149,8 +154,9 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, outb
     const open = talks.conversations.find((one) => one.pane !== null && keyOf(one) === wanted);
     // what may have begun is no draft any more, for whoever comes back meanwhile either
     const wrote = written.get(begun);
-    write(begun, null);
+    write(begun, open && wrote?.first?.trim() ? { first: wrote.first } : null);
     if (open) return setState({ pane: open.pane! });
+    if (wrote) write(begun + GOING, wrote);
     const outcome = await ask(pc.address, change);
     // the words of a message are not lost where nobody can say what became of it
     if (!("pane" in outcome) && wrote && !written.has(begun)) write(begun, "failed" in outcome ? wrote : { first: wrote.first ?? "" });
@@ -159,7 +165,8 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, outb
     const told = "start" in change ? change.start?.first : undefined;
     // words that nobody was told wait here, where another beginning took the place of theirs
     if ("pane" in outcome && !told && wrote?.first?.trim() && !written.has(begun)) write(begun, { first: wrote.first });
-    if ("pane" in outcome && outcome.pane && told) void outbox.send(pc.address, outcome.pane, { kind: "message", text: told.text, files: [], conversation: null, after: null }, told.request);
+    const sent = "pane" in outcome && outcome.pane && told ? outbox.send(pc.address, outcome.pane, { kind: "message", text: told.text, files: [], conversation: null, after: null, begun: true }, told.request) : Promise.resolve();
+    void sent.finally(() => write(begun + GOING, null));
     // but for what was written since, by somebody who came back meanwhile
     const kept = "pane" in outcome && drafts.get(draft);
     if (kept) { if (change.do !== "new_worktree") drafts.set(draft, { ...kept, agent: undefined }); else if (kept.branch.trim() === change.branch) drafts.delete(draft); }
@@ -203,7 +210,7 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, outb
             </div>
             {one && !one.models && Object.keys(runs).length > 0 && <p className="text-sm text-dim">{WORDS.startsWith([runs.model, runs.effort].filter(Boolean).join(" · "))}</p>}
           </Field>
-          {hears && <Field label={WORDS.firstMessage}><textarea className={`${FIELD} field-sizing-content h-auto min-h-20 max-h-60 resize-none py-2 touch:h-auto`} rows={3} value={first} maxLength={20_000} placeholder={WORDS.tellFirst} aria-label={WORDS.firstMessage} onChange={({ target }) => { setFirst(target.value); write(begun, { first: target.value }); setState({}); }} /></Field>}
+          {hears && <Field label={WORDS.firstMessage}><textarea className={`${FIELD} field-sizing-content h-auto min-h-20 max-h-60 resize-none py-2 touch:h-auto`} rows={3} value={first} placeholder={WORDS.tellFirst} aria-label={WORDS.firstMessage} onChange={({ target }) => { setFirst(target.value); write(begun, { first: target.value }); setState({}); }} />{long && <p className="text-sm text-blocked" role="status">{chat.tooMuch(MOST)}</p>}</Field>}
           {one?.models && <div className="grid grid-cols-2 gap-3">
             <Field label={WORDS.model}><select className={FIELD} aria-label={WORDS.model} value={runs.model ?? ""} onChange={({ target }) => {
               const to = listed?.find(({ id }) => id === target.value);
@@ -228,7 +235,7 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, outb
       <footer className="flex-none border-t border-hair bg-chrome pb-safe">
         <div className="mx-auto flex max-w-176 items-center gap-3 px-safe-4 py-2.5">
           <p className="min-w-0 flex-1 text-sm text-dim" role="status">{starting ? tree ? treeWords[tree === "make" ? "creating" : "opening"] : WORDS.starting : failed ? <span className="text-blocked">{failed}</span> : !isOn(pc) ? t.connection[pc.connection] : unmade ? WORDS.nameFirst : tree && !from && treeWords.notNow}</p>
-          {tree !== "open" && <button type="submit" className="h-9 flex-none rounded-md bg-primary px-5 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-11" disabled={starting || !live || /* its settings are not known yet */ own.connection === "connecting" || unmade || (!folder && asks) || agent === null || (tree === "make" && !(from && planned.branch.trim()))}>{maybe ? WORDS.startAnyway : tree ? treeWords.create : WORDS.start}</button>}
+          {tree !== "open" && <button type="submit" className="h-9 flex-none rounded-md bg-primary px-5 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-11" disabled={starting || !live || long || /* its settings are not known yet */ own.connection === "connecting" || unmade || (!folder && asks) || agent === null || (tree === "make" && !(from && planned.branch.trim()))}>{maybe ? WORDS.startAnyway : tree ? treeWords.create : WORDS.start}</button>}
         </div>
       </footer>
     </form>
@@ -282,6 +289,12 @@ const keyOf = ({ agent, resume }: Earlier): string => `${agent.id} ${resume}`;
 /** The earlier conversation a change goes on with. */
 const resumed = (change: Change): string | null => "start" in change && change.start?.resume !== undefined ? `${change.start.agent} ${change.start.resume}` : null;
 const talksIn = (folder: string): string | null => folder ? `/v1/conversations?${new URLSearchParams({ folder })}` : null;
+
+/** Where the earlier conversations of the pane's agent are listed; null where the list has none of it, as it is that of the workspace and the pane may be in another folder, or its PC does not know any. */
+export async function earlierOf(pc: PcView, workspace: Workspace, { agent, folder }: Pane): Promise<string | null> {
+  const path = folder === workFolder(pc, workspace) && talksIn(folder), talks = path && await get<Conversations>(pc, path).catch(() => null);
+  return talks && talks.conversations.some((one) => one.agent.id === agent?.id) ? `${linkToNew(pc, workspace.id)}/earlier` : null;
+}
 
 /** What was talked about in this folder before: a tap goes on with it, or to where it is open. */
 function Talks({ pc, folder, maybe, sought, onPick }: { pc: PcView; folder: string; sought: boolean; /** What may have been started already. */ maybe: Change | undefined; onPick: (earlier: Earlier) => void }) {
@@ -353,7 +366,7 @@ function Browse({ pc, at, naming, setNaming, making, unname, onPick }: { pc: PcV
     </div>}
     {naming && <div className="flex flex-none items-center gap-2 pl-2 text-dim"><FolderPlus size={16} className="flex-none" />
       <input autoFocus value={naming.name} readOnly={naming.making} aria-label={files.newFolder} placeholder={files.nameOfNew} maxLength={1000} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} enterKeyHint="done"
-        className="h-7 min-w-0 flex-1 rounded-sm border border-line-strong bg-input px-1.5 text-sm text-strong outline-none focus:border-accent touch:h-11 touch:text-lg"
+        className="h-7 min-w-0 flex-1 rounded-sm border border-line-strong bg-input px-1.5 text-sm text-strong outline-none focus:border-accent touch:h-11 touch:text-field"
         onChange={({ target }) => setNaming({ name: target.value })} onKeyDown={(event) => {
           if (composes(event.nativeEvent)) return;
           // Enter begins no work here

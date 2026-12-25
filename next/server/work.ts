@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve, sep } from "node:path";
@@ -19,10 +19,10 @@ const SHELL_MS = 10_000;
 const STILL_MS = 700;
 
 const SHELL = /^-?(?:(?:ba|z|fi|da|a|k|mk|c|tc|pw|xon|elvi)?sh|powershell|nu|cmd)(?:\.exe)?$/i;
-/** The shell a program is, by its name; one of them is written in Python. */
+/** The shell a program is, by its name, which has a hyphen before it where somebody logged in to it, as on a Mac; one of them is written in Python. */
 function shellOf(argv: readonly string[]): string | undefined {
   const [first = "", second = ""] = argv.map((word) => word.split(/[\\/]/).at(-1)!);
-  return [/^python/.test(first) ? second : first].find((name) => SHELL.test(name));
+  return [/^python/.test(first) ? second : first].find((name) => SHELL.test(name))?.replace(/^-/, "");
 }
 
 /** Makes a change, and starts the agent it names in the new terminal: typed there as a person would, so that it has all their shell gives it. */
@@ -58,6 +58,17 @@ const READ_MS = 60_000;
 /** So much one word of a command line has room for on every system. */
 const MOST_BYTES = 100_000;
 
+/** Takes away what waits there no more. */
+function sweep(place: string): void {
+  for (const name of readdirSync(place)) if (Date.now() - statSync(join(place, name)).mtimeMs > READ_MS) rmSync(join(place, name), { force: true });
+}
+/** What an Ovis left there that ended within that moment is taken away by the next one. */
+export function sweepFirsts(place: string): void {
+  if (!existsSync(place)) return;
+  sweep(place);
+  setTimeout(() => sweep(place), READ_MS + 1_000).unref();
+}
+
 /**
  * The first message as the last words of the command. It is not typed itself: a shell would read some of its signs, and each
  * of its lines as a command. It is read from a file, by the shells that are known to hand it on as it is.
@@ -65,11 +76,11 @@ const MOST_BYTES = 100_000;
 function told(shell: string, { agent, resume, first }: Start, tells: Tells | undefined): string {
   const before = resume === undefined ? agentOf(agent)?.first : undefined;
   if (!first || !tells) return "";
-  // what begins with a hyphen would be an option
-  const text = first.text.trimEnd().replace(/^-/, " -"), path = tells.place && join(tells.place, first.request), fish = /^fish\b/i.test(shell);
+  // an agent would take what begins with a hyphen for an option, with an @ for a file, and a single word, as "logout", for a command of its own
+  const text = first.text.trimEnd().replace(/^(?=[-@]|[^\s/]\S*$)/, " "), path = tells.place && join(tells.place, first.request), fish = /^fish\b/i.test(shell);
   if (!before || !path || Buffer.byteLength(text) > MOST_BYTES || !(fish || /^(?:ba|z|da|a|k|mk)?sh$/i.test(shell))) { tells.went(first.request, false); return ""; }
   mkdirSync(tells.place!, { recursive: true, mode: 0o700 });
-  for (const name of readdirSync(tells.place!)) if (Date.now() - statSync(join(tells.place!, name)).mtimeMs > READ_MS) rmSync(join(tells.place!, name), { force: true });
+  sweep(tells.place!);
   writePrivate(path, text);
   setTimeout(() => rmSync(path, { force: true }), READ_MS).unref();
   tells.went(first.request, true);
