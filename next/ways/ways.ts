@@ -7262,6 +7262,21 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.waitForURL(({ pathname }) => !pathname.startsWith("/next"));
   } },
 
+  "a browser on a Mac keeps the usual keys of tabs for its own, and there Control does it": { size: { width: 1200, height: 800 }, device: { platform: "MacIntel", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    await see(page.getByRole("button", { name: "More", exact: true }).last());
+    const path = (): string => new URL(page.url()).pathname;
+    // what the key does comes a moment after the pane
+    await until(async () => { if (path() === "/next/pane/pay") await page.keyboard.press("Control+Shift+BracketRight"); return path() !== "/next/pane/pay"; });
+    const next = path();
+    await page.keyboard.press("Control+Shift+BracketLeft");
+    await until(async () => path() === "/next/pane/pay");
+    // where it does reach the page, as in an app of its own, it goes on doing it
+    await page.keyboard.press("Meta+Shift+BracketRight");
+    await until(async () => path() === next);
+  } },
+
   "a key somebody gave to splitting, closing, agents or workspaces does that, and none while a menu is open": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ shortcutOverrides: { "split-right": "ctrl+alt+d", "zoom-pane": "u", "new-tab": "y", "close-tab": "ctrl+alt+w", "next-workspace": "ctrl+alt+j", "next-agent": "ctrl+alt+l", "next-tab": null } }))`);
