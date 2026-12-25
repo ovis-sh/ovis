@@ -5,7 +5,7 @@ import { panesIn } from "../../protocol/shape.ts";
 import type { Pane } from "../../protocol/v1.ts";
 import { AlertButton, useAlerts } from "../alert-switch.tsx";
 import { fixed, linkToFile } from "../box/first.ts";
-import { BOX_SIZE, change, NO_PAGE, type Place, placeOf, useOpen, withOpen } from "../box/open.ts";
+import { BOX_SIZE, change, NO_PAGE, placeOf, useOpen, withOpen } from "../box/open.ts";
 import { useChanges } from "../box/use-changes.ts";
 import { Awaited } from "../awaited.tsx";
 import { copyTold } from "../copy.ts";
@@ -121,8 +121,6 @@ export function PaneScreen(props: ScreenProps) {
     if (narrow || !place || place.pc !== pc?.address || !workspace?.panes.includes(place.pane) || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     const { at } = place, of = paneOf(pc, place.pane);
-    const stands = (box: Place): boolean => box.at === at && box.pane === place.pane;
-    if (link.dataset["toggle"] !== undefined && open.some(stands)) return change(home, (all) => all.filter((box) => !stands(box)));
     const from = link.closest<HTMLElement>("[data-box]")?.dataset["box"];
     change(home, (all) => withOpen(all, { pane: place.pane, at: of ? fixed(of, at) : at }, { from: from === undefined ? undefined : Number(from), busy: [...busy.current], instead: link.dataset["replace"] !== undefined }));
   }
@@ -132,7 +130,7 @@ export function PaneScreen(props: ScreenProps) {
   // it asks about the workspace that is shown, and of nobody who may only watch
   if (closing !== null && (closing !== home || pc?.watch)) setClosing(null);
 
-  const changes = useChanges(pc, narrow || pc?.watch ? undefined : pane, false), changed = changes && "files" in changes ? changes.files.length : 0;
+  const changes = useChanges(pc, pc?.watch || covered ? undefined : pane, false), changed = changes && "files" in changes ? changes.files.length : 0;
   const other = FACES.find(({ face }) => face !== shown)!;
   const boxed = !narrow && open.length > 0 && (loaded !== null || !noBoxes.current), waitBox = boxed && !loaded, boxAt = waitBox ? Number(recall(BOX_SIZE)) : 0;
   const layout = useLayout(pc, workspace, pane, drafts);
@@ -163,15 +161,13 @@ export function PaneScreen(props: ScreenProps) {
     return <a href={href} onClick={press} data-replace {...shows("view_switch_header")} {...views(face, one)} className={look} aria-label={label} title={look === SMALL ? label : written("face", label)}><Icon size={size} /></a>;
   };
   // a device that may only watch is given no files
-  const boxes = pc && pane && !pc.watch ? [{ icon: GitCompare, label: t.changes, href: linkTo(pc, pane.id, "changes") }, { icon: FolderOpen, label: t.files, href: linkToFile(pc, pane.id, pane.folder || "."), uses: isOwn(address) && use(narrow ? "files_by_menu" : "files_by_button") }] : [];
-  const beside = boxes.map(({ icon: Icon, label, href, uses }, i) => i === 0 && changed > 0
-    ? <a key={label} data-toggle className="flex h-7 flex-none items-center gap-1.5 rounded-md border border-hair-strong px-2.5 text-xs font-semibold tracking-tight text-strong hover:bg-hover" href={href} aria-label={t.changedFiles(changed)} title={t.changedFiles(changed)}><Icon size={14} /><span className="@min-[48rem]:hidden">{changed}</span><span className="hidden @min-[48rem]:inline">{t.changedFiles(changed)}</span></a>
-    : <a key={label} data-toggle={i === 0 || undefined} {...uses} className={TOOL} href={href} aria-label={label} title={label}><Icon size={16} /></a>);
+  const files = pc && pane && !pc.watch ? { icon: FolderOpen, label: t.files, href: linkToFile(pc, pane.id, pane.folder || "."), uses: isOwn(address) && use(narrow ? "files_by_menu" : "files_by_button") } : null;
   const more = pc && pane && <More label={t.more} head={pane.folder} trigger={<><Ellipsis size={18} />{count > 0 && <b className="absolute top-0.5 right-0.5 min-w-4 rounded-full bg-blocked px-1 text-center text-xs/4 font-semibold text-bg">{count}</b>}</>}
     choices={[
+      ...changed > 0 ? [{ icon: GitCompare, label: t.changedFiles(changed), href: linkTo(pc, pane.id, "changes") }] : [],
       ...elsewhere[0] ? [{ icon: CircleHelp, label: t.nextWaiting, hint: String(elsewhere.length), keys: written("waiting"), href: elsewhere[0] }] : [],
       ...offered,
-      ...narrow ? boxes : [],
+      ...narrow && files ? [files] : [],
       ...!roomy && alerts.can ? [{ icon: alerts.icon, label: t.alerts, hint: t.alertsNow(alerts.is), act: alerts.turn }] : [],
       // the list's search field is gone while folded
       ...!narrow && folded ? [{ icon: Search, label: t.search, keys: written("search"), act: () => press("search") }] : [],
@@ -197,8 +193,7 @@ export function PaneScreen(props: ScreenProps) {
           {!narrow && <div className="min-w-0 flex-1">{strip}</div>}
           {pc && pane && (narrow
             ? FACES.map(({ face, icon: Icon, label }) => face !== shown && <a key={face} className={TOOL} href={linkTo(pc, pane.id, face)} data-replace {...shows("view_switch_header")} {...views(face)} aria-label={label} title={label}><Icon size={18} /></a>)
-            // the first one grows when the number of files is known: away from the others, which somebody may be about to press
-            : <>{beside[0]}{switchOf(pane)}{turnOf(pane, `${TOOL} @min-[38rem]:hidden`, 16)}{beside[1]}</>)}
+            : <>{switchOf(pane)}{turnOf(pane, `${TOOL} @min-[38rem]:hidden`, 16)}{files && <a {...files.uses} className={TOOL} href={files.href} aria-label={files.label} title={files.label}><FolderOpen size={16} /></a>}</>)}
           {roomy && <AlertButton {...alerts} />}
           {more}
         </div>

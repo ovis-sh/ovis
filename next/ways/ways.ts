@@ -710,7 +710,8 @@ export const WAYS: Ways = {
     pc.watch = false;
     pc.cut();
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.locator("main > header").getByRole("link", { name: /^Changed files/ }).click();
+    await page.locator("main > header").getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("menuitem", { name: /^Changed files/ }).click();
     await see(page.locator("[data-box]"));
     pc.watch = true;
     pc.cut();
@@ -7473,6 +7474,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   } },
   "boxes beside a pane on a PC: the next file takes the place of the last, never that of a pinned one, and all stand there after a reload": { size: { width: 1280, height: 800 }, async walk({ page, open }) {
     const boxes = page.locator("[data-box]"), names = () => page.locator("[data-box] h2 > span").allTextContents(), stand = (...wanted: string[]) => until(async () => String(await names()) === String(wanted));
+    const openChanges = async (): Promise<void> => { await page.locator("main > header").getByRole("button", { name: "More", exact: true }).click(); await page.getByRole("menuitem", { name: /^Changed files/ }).click(); };
     using served = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("<h1>Payments</h1><input aria-label=note>", { headers: { "content-type": "text/html" } }) });
     await open("/next/pane/pay");
     await page.getByRole("link", { name: "Files", exact: true }).click();
@@ -7483,13 +7485,13 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await boxes.getByRole("link", { name: "처음 답" }).click();
     await stand("README.md", "idempotency.ts");
     // the next one takes the place of the one that is not pinned, and the arrow brings that back
-    await page.locator("main > header").getByRole("link", { name: /^Changed files/ }).click();
+    await openChanges();
     await stand("README.md", "Changed files 3");
     await boxes.nth(1).getByRole("button", { name: "Back" }).click();
     await stand("README.md", "idempotency.ts");
     // one that is being written in stays too
     await boxes.nth(1).getByRole("button", { name: "Edit" }).click();
-    await page.locator("main > header").getByRole("link", { name: /^Changed files/ }).click();
+    await openChanges();
     await stand("README.md", "idempotency.ts", "Changed files 3");
     await boxes.nth(2).getByRole("button", { name: "Close" }).click();
     // a page the PC serves, which is not loaded anew because another box closes
@@ -7514,13 +7516,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(frame.getByRole("heading", { name: "Payments" }));
     await stand("README.md", `localhost:${served.port}`);
     equal(await width(), before - 90);
-    // the button is each pane's own: it does not close what is open of another one
-    const changes = page.locator("main > header").getByRole("link", { name: /^Changed files/ });
-    await changes.click();
+    // each pane opens its own changes box from More, pressing it again leaves it open, and its Close button closes it
+    await openChanges();
     await page.locator("main > header").getByRole("link", { name: "내보내기 버튼" }).click();
-    await changes.click();
+    await openChanges();
     await stand("README.md", `localhost:${served.port}`, "Changed files 3");
-    await changes.click();
+    await openChanges();
+    await stand("README.md", `localhost:${served.port}`, "Changed files 3");
+    await boxes.nth(2).getByRole("button", { name: "Close" }).click();
     await stand("README.md", `localhost:${served.port}`);
   } },
 
@@ -10543,37 +10546,47 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(search(page));
   } },
 
-  "More leaves out controls already in sight on a PC, brings Search back while the list is folded, and buttons carry their shortcuts": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+  "More leaves out controls already in sight on a PC, brings Search back while the list is folded, puts changed files first, and buttons carry their shortcuts": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open("/next/pane/pay");
-    const more = page.locator(".pane > header").getByRole("button", { name: "More", exact: true });
+    const head = page.locator(".pane > header"), more = head.getByRole("button", { name: "More", exact: true });
     await see(more);
-    // list open: switch, Search and New tab here are in sight elsewhere, while chat actions stay
+    // Changed files is out of the head, and stands first in More with its count; list open leaves out switch, Search and New tab here
+    equal(await head.getByRole("link", { name: /^Changed files/ }).count(), 0);
     await more.click();
+    const changed = page.getByRole("menuitem", { name: "Changed files 3", exact: true });
+    await see(changed);
+    equal((await page.getByRole("menuitem").first().textContent())?.trim(), "Changed files 3");
     await see(page.getByRole("menuitem", { name: /^Search conversation/ }));
     await see(page.getByRole("menuitem", { name: /^To my message above/ }));
     for (const goneItem of [/^Switch to /, /^Search (?!conversation)/, /^New tab here$/]) equal(await page.getByRole("menuitem", { name: goneItem }).count(), 0);
-    await page.keyboard.press("Escape");
+    // pressing it opens the changes box beside the pane, which closes with its own Close button
+    await changed.click();
+    const box = page.locator("[data-box]");
+    await see(box.getByRole("heading", { name: "Changed files 3" }));
+    await box.getByRole("button", { name: "Close", exact: true }).click();
+    await gone(box);
     // hints carry the shortcuts while accessible names stay plain
-    const toTerminal = page.locator(".pane > header nav").getByRole("link", { name: "Terminal", exact: true });
+    const toTerminal = head.locator("nav").getByRole("link", { name: "Terminal", exact: true });
     equal(await toTerminal.getAttribute("aria-label"), "Terminal");
     equal(await toTerminal.getAttribute("title"), "Switch to the terminal Ctrl+Shift+J");
     const searchBox = page.getByRole("searchbox", { name: "Search", exact: true });
     equal(await searchBox.getAttribute("aria-label"), "Search");
     equal(await searchBox.getAttribute("title"), "Search Ctrl+Shift+K");
-    const plus = page.locator(".pane > header").getByRole("button", { name: "New tab", exact: true });
+    const plus = head.getByRole("button", { name: "New tab", exact: true });
     equal(await plus.getAttribute("aria-label"), "New tab");
     equal(await plus.getAttribute("title"), "New tab");
     await toTerminal.click();
     await page.waitForURL("**/pane/pay/terminal");
-    const toChat = page.locator(".pane > header nav").getByRole("link", { name: "Chat", exact: true });
+    const toChat = head.locator("nav").getByRole("link", { name: "Chat", exact: true });
     equal(await toChat.getAttribute("aria-label"), "Chat");
     equal(await toChat.getAttribute("title"), "Switch to the chat Ctrl+Shift+J");
-    // compact header (< 38rem) replaces the segmented switch with one icon link carrying the same shortcut hint
+    // compact header (< 38rem) replaces the segmented switch with one icon link carrying the same shortcut hint, and still has no Changed files button
     await page.setViewportSize({ width: 820, height: 800 });
-    const compact = page.locator(".pane > header").getByRole("link", { name: "Switch to the chat", exact: true });
+    const compact = head.getByRole("link", { name: "Switch to the chat", exact: true });
     await see(compact);
     equal(await compact.getAttribute("title"), "Switch to the chat Ctrl+Shift+J");
+    equal(await head.getByRole("link", { name: /^Changed files/ }).count(), 0);
     await page.setViewportSize({ width: 1280, height: 800 });
     // list folded: Search comes back to More and unfolds the list on click; switch and New tab here stay out
     await page.getByRole("button", { name: "Hide workspace list" }).click();
@@ -10590,25 +10603,51 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(plus);
     equal(await plus.getAttribute("aria-label"), "New tab");
     equal(await plus.getAttribute("title"), "New tab Ctrl+Shift+Y");
-    // watch-only has neither + nor New tab here
+    // nothing changed: Changed files leaves More as well
+    const had = pc.changes!;
+    pc.changes = { ...had, files: [] };
+    await page.reload();
+    await more.click();
+    await see(page.getByRole("menuitem", { name: "Copy link" }));
+    equal(await page.getByRole("menuitem", { name: /^Changed files/ }).count(), 0);
+    await page.keyboard.press("Escape");
+    // watch-only has neither + nor New tab here nor Changed files
+    pc.changes = had;
     pc.watch = true;
     pc.cut();
     await gone(plus);
     await more.click();
     await see(page.getByRole("menuitem", { name: "Copy link" }));
-    equal(await page.getByRole("menuitem", { name: /^New tab here$/ }).count(), 0);
+    for (const goneItem of [/^New tab here$/, /^Changed files/]) equal(await page.getByRole("menuitem", { name: goneItem }).count(), 0);
   } },
 
-  "on a phone More leaves out New tab here while the tab bar shows plus, and keeps rows without a button": { async walk({ page, pc, open }) {
+  "on a phone More leaves out New tab here while the tab bar shows plus, puts changed files first with its count, and keeps rows without a button": { async walk({ page, pc, open }) {
     pc.gone("question:q1", "tab:export-tab", "tab:retry-tab");
     pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay"], tabs: ["pay-tab"] });
     await open("/next/pane/pay");
     await see(page.getByRole("button", { name: "New tab", exact: true }));
+    equal(await page.locator(".pane > header").getByRole("link", { name: /^Changed files/ }).count(), 0);
     await page.getByRole("button", { name: "More", exact: true }).tap();
     const sheet = page.getByRole("dialog", { name: "More" });
     await see(sheet);
-    for (const kept of ["Search conversation", "To my message above", "Changed files", "Files", "Web page", "Copy link", "Close workspace"]) await see(sheet.getByText(kept, { exact: true }));
+    await see(sheet.getByText("Changed files 3", { exact: true }));
+    // one Changed files row, first in the sheet, with its count
+    equal((await sheet.getByRole("button").first().textContent())?.trim(), "Changed files 3");
+    equal(await sheet.getByText(/^Changed files/).count(), 1);
+    for (const kept of ["Search conversation", "To my message above", "Files", "Web page", "Copy link", "Close workspace"]) await see(sheet.getByText(kept, { exact: true }));
     equal(await sheet.getByText("New tab here", { exact: true }).count(), 0);
+    // tapping it opens the changes screen, whose Back button returns to the pane
+    await tap(sheet.getByRole("button", { name: "Changed files 3", exact: true }));
+    await see(page.getByRole("heading", { name: "Changed files 3" }));
+    await tap(page.getByRole("link", { name: "Back", exact: true }));
+    await see(page.getByRole("button", { name: "More", exact: true }));
+    // nothing changed: the row is gone on a phone too
+    pc.changes = { ...pc.changes!, files: [] };
+    await page.reload();
+    await tap(page.getByRole("button", { name: "More", exact: true }));
+    await see(sheet);
+    await see(sheet.getByText("Files", { exact: true }));
+    equal(await sheet.getByText(/^Changed files/).count(), 0);
   } },
 
   "the keys of today's Ovis lead to the next tab and pane, turn a page, fold the list, and go to the message box, to new work and to the settings": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
