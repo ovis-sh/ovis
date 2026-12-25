@@ -262,11 +262,21 @@ arguments. On a new tab, check `agent_started` and `error`. Resume leaves the or
 beside a new pane split off that pane (`"split"`), in a new tab of its workspace (`"tab"`), or beside a pane or the
 focused pane of a tab it names (`{ "paneId" }`, `{ "tabId" }`). The answer names the panel and the tab and pane it
 stands beside, in that pane's own panel. A page on a PC's `localhost` is framed by each window that shows it; any
-other site opens on this PC and is drawn by the agent browser while an agent drives it.
+other site opens on this PC and is drawn by the agent browser while an agent drives it. A site whose origin the PC
+lists in [`OVIS_FRAME_SITES`](guide.md#configuration) is framed by the window too, with the person's own sign-ins.
+The answer's `panel.runs_in` says which: `viewer` for the person's window, `pc` for the agent browser.
+
+`profile` opens the page only if it is drawn in that profile: `"viewer"`, the person's own browser, or `"agent"`,
+the agent browser. Otherwise nothing opens and the call fails with `browser_profile_not_shared`, so
+`"profile":"viewer"` opens a site only where the PC lists its origin. That is the PC's setting, not word that a
+window drew the page: the limits on framing under [`OVIS_FRAME_SITES`](guide.md#configuration) still apply to each
+window, and one that cannot frame the site shows it as any other.
 
 `browser.control` starts driving the page for an agent in a pane of this PC, from this PC itself; the panel shows
 what the agent does, and the person's input there pauses it. The agent browser keeps one profile in Ovis's state
-folder, so sign-ins last from one control to the next; `fresh` gives a control an empty profile of its own.
+folder, so sign-ins last from one control to the next; `fresh` gives a control an empty profile of its own. A page
+the window frames is driven the same way: the agent browser's copy takes the frame's place until the control ends,
+and never uses the person's sign-ins.
 
 ```sh
 ovis sdk call browser.open --input '{"paneId":"w1:p1","url":"https://example.com/","place":"split"}'

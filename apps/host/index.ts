@@ -9,6 +9,7 @@ import { fleetPreview } from "./platform/preview.ts";
 import { createCore, serverPorts, StoppedSessions, type SocketData } from "./core/index.ts";
 import { ClientConnectionLog } from "./routes/client-connection-log.ts";
 import { RequestLog } from "./routes/request-log.ts";
+import { framedSites } from "./routes/static.ts";
 import { AuditLog } from "./services/access/audit-log.ts";
 import { RelayReceiptIds } from "./services/machines/machine-relay.ts";
 import { nextHost } from "./services/machines/next-pcs.ts";
@@ -693,7 +694,7 @@ export function createServer(
   });
   // a panel goes with its tab: each roster this server reads says which tabs are left (BrowserPanels.observe)
   const browserPanels = machines ? new BrowserPanels({
-    stateDir, machines: () => machines.list(), localSnapshot: core.passiveSnapshot,
+    stateDir, machines: () => machines.list(), localSnapshot: core.passiveSnapshot, framedSites,
   }) : null;
   // an agent's control of a panel's page goes with its pane and the panel (BrowserControls.observe); its page is a tab
   // of the agent's browser, on the agent profile kept in this server's state folder, which the agent may also reach by

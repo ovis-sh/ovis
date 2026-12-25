@@ -6,6 +6,10 @@
  *   frames itself;
  * - any other http(s) address, a site, which only the agent's browser on this PC draws (browser-control.ts): the panel
  *   shows that browser's frames while an agent drives the page, whether or not the site lets itself be framed.
+ *   A site whose origin the PC lists (`OVIS_FRAME_SITES`, web-policy.ts `parseFramedSites`) is drawn as a localhost
+ *   page is instead: the window frames it itself at its own address, in its own profile (`runs_in: viewer`), where
+ *   its page policy frames that origin (a window of the PC's own server, apps/host/routes/static.ts). An agent may
+ *   still drive it: the agent browser's frames take the frame's place meanwhile, in the agent's profile as ever.
  *
  * What a panel is, stated on every record:
  * - `machine_id`: the PC the page is opened on. A localhost page is that PC's own; a site is opened on this PC alone.
@@ -74,6 +78,9 @@ export interface BrowserPanelList { panels: BrowserPanel[] }
 /**
  * POST /api/browser-panels: `url` opened for the tab of `pane_id`, a pane of the PC `machine_id` (this PC when left
  * out), standing beside that pane; `placement: "pane"` puts it in that pane's own panel whatever the window's settings.
+ * `profile` asks for the page only as that profile's (`viewer` or `agent`): where the page is drawn in another, nothing
+ * is opened and the answer is `browser_profile_not_shared`. So `viewer` opens a site only where the PC lists its
+ * origin, and the person's own browser shows it.
  */
 export interface OpenBrowserPanelRequest {
   machine_id?: string;

@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { accountServiceUrl } from "../account/mailbox.ts";
-import { accountServiceOrigin, accountShell, appName, CONTENT_SECURITY_POLICY, contentSecurityPolicy, manifestBody, parseFrameAncestors, renameManifest, renameShell, requestOrigin, shellContentSecurityPolicy, staticSite } from "./static.ts";
+import { accountServiceOrigin, accountShell, appName, CONTENT_SECURITY_POLICY, contentSecurityPolicy, framedSites, manifestBody, parseFrameAncestors, parseFramedSites, renameManifest, renameShell, requestOrigin, shellContentSecurityPolicy, staticSite } from "./static.ts";
 
 // The sources Vite builds from: apps/web/public/ is copied into dist/ as it is, and the meta survives the build.
 const root = join(import.meta.dir, "../../..");
@@ -235,6 +235,68 @@ describe("OVIS_FRAME_ANCESTORS", () => {
   it("keeps /callback out of OVIS_FRAME_ANCESTORS", () => {
     process.env["OVIS_FRAME_ANCESTORS"] = "https://dashboard.example.ts.net";
     expect(frameAncestors(undefined, { allowFrameAncestors: false })).toBe("frame-ancestors 'none'");
+  });
+});
+
+describe("OVIS_FRAME_SITES", () => {
+  const frame = (origin?: string) => contentSecurityPolicy(origin).split("; ").find((directive) => directive.startsWith("frame-src "));
+  const saved = process.env["OVIS_FRAME_SITES"];
+  afterEach(() => {
+    if (saved === undefined) delete process.env["OVIS_FRAME_SITES"];
+    else process.env["OVIS_FRAME_SITES"] = saved;
+  });
+
+  it("frames no site when unset or blank", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      delete process.env["OVIS_FRAME_SITES"];
+      expect(framedSites()).toEqual([]);
+      expect(frame("https://pc.example.test")).toBe("frame-src 'self' http://pc.example.test:* https://pc.example.test:* blob:");
+      process.env["OVIS_FRAME_SITES"] = "   \t ";
+      expect(framedSites()).toEqual([]);
+      expect(frame()).toBe("frame-src 'self' blob:");
+      expect(warn).not.toHaveBeenCalled();
+    } finally { warn.mockRestore(); }
+  });
+
+  it("lets the page frame the listed http and https origins, normalized and deduplicated, beside this PC's own pages", () => {
+    process.env["OVIS_FRAME_SITES"] = "https://docs.example.test http://wiki.example.test:8080 https://DOCS.example.test:443 http://192.168.1.10";
+    const listed = ["https://docs.example.test", "http://wiki.example.test:8080", "http://192.168.1.10"];
+    expect(framedSites()).toEqual(listed);
+    expect(frame()).toBe(`frame-src 'self' ${listed.join(" ")} blob:`);
+    expect(frame("https://pc.example.test")).toBe(`frame-src 'self' http://pc.example.test:* https://pc.example.test:* ${listed.join(" ")} blob:`);
+    // nothing else of the policy opens for them, and the hosted shell's static policy is unaffected by a PC's env var
+    expect(contentSecurityPolicy().split("; ").filter((directive) => directive.includes("example.test"))).toHaveLength(1);
+    expect(shellContentSecurityPolicy()).toContain("frame-src 'self' blob:;");
+  });
+
+  it("rejects invalid values and fails closed to no site, warning once per invalid value", () => {
+    const invalid = [
+      "*",
+      "https://*.example.test",
+      "ftp://docs.example.test",
+      "docs.example.test",
+      "'self'",
+      "https://docs.example.test/doc",
+      "https://docs.example.test/",
+      "https://docs.example.test?a=1",
+      "https://docs.example.test#hash",
+      "https://user:pass@docs.example.test",
+      "https://docs.example.test:0",
+      "https://docs.example.test:",
+      "https://docs.example.test; script-src 'unsafe-inline'",
+      "https://good.example.test ftp://bad.example.test",
+      Array.from({ length: 33 }, (_, i) => `https://h${i}.example.test`).join(" "),
+    ];
+    for (const value of invalid) expect(parseFramedSites(value)).toEqual({ origins: [], invalid: true });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      process.env["OVIS_FRAME_SITES"] = "https://good.example.test https://bad.example.test/path";
+      expect(framedSites()).toEqual([]);
+      expect(frame()).toBe("frame-src 'self' blob:");
+      expect(frame("https://pc.example.test")).not.toContain("good.example.test");
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally { warn.mockRestore(); }
   });
 });
 

@@ -582,6 +582,7 @@ export async function invokeSurface(
       return target.browser.list({ signal });
     case "browser.open":
       return target.browser.open(args.paneId, args.url, {
+        profile: args.profile,
         place: args.place,
         signal,
       });

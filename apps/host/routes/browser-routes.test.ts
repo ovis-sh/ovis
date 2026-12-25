@@ -165,6 +165,25 @@ it("opens a site beside the agent's pane, in a split and in a new tab, each in t
     await expect(sdk.browser.open("t1", site, { place: { tabId: "no-such-tab" } })).rejects.toMatchObject({ code: "tab_not_found" });
   }));
 
+it("has the window draw a site whose origin this PC lists, and refuses any other site asked for as the window's own, keeping nothing of it", () =>
+  withEnv({ OVIS_FRAME_SITES: "https://docs.example.test" }, () => served(async ({ sdk, app, ask }) => {
+    const listed = "https://docs.example.test/doc/plan";
+    const { panel } = await sdk.browser.open("t1", listed);
+    expect(panel).toMatchObject({ machine_id: "local", url: listed, runs_in: "viewer", profile: "viewer", owners: [{ tab_id: "original", pane_id: "t1", placement: "pane" }] });
+    expect((await sdk.browser.open("t1", listed, { profile: "viewer" })).panel).toEqual(panel);
+    expect(await invokeSurface(sdk as never, "browser.open", { paneId: "t1", url: listed, profile: "viewer" })).toMatchObject({ panel: { id: panel.id, runs_in: "viewer" } });
+    expect(await sdk.browser.display(panel.id)).toEqual({ url: listed });
+    const unlisted = { pane_id: "t1", url: "https://example.com/", profile: "viewer", placement: "pane" };
+    expect(await ask(BROWSER_PANELS_PATH, post(unlisted))).toEqual({ status: 403, code: "browser_profile_not_shared" });
+    expect(await ask(BROWSER_PANELS_PATH, post({ ...unlisted, url: "http://docs.example.test/doc/plan" }))).toEqual({ status: 403, code: "browser_profile_not_shared" });
+    expect(await ask(BROWSER_PANELS_PATH, post({ pane_id: "t1", url: listed, profile: "agent" }))).toEqual({ status: 403, code: "browser_profile_not_shared" });
+    await expect(sdk.browser.open("t1", "https://example.com/", { profile: "viewer" })).rejects.toMatchObject({ kind: "forbidden", code: "browser_profile_not_shared" });
+    await expect(invokeSurface(sdk as never, "browser.open", { paneId: "t1", url: "https://example.com/", profile: "viewer" })).rejects.toMatchObject({ code: "browser_profile_not_shared" });
+    expect(await app.browser.list()).toEqual([panel]);
+    // asked for with no profile, that site is the agent browser's, as it is on a PC that lists none
+    expect((await sdk.browser.open("t1", "https://example.com/")).panel).toMatchObject({ runs_in: "pc", profile: "agent" });
+  })));
+
 /** Who asks where a page is framed. What a case leaves out is the owner's own app, in a window on this PC. */
 interface Asker {
   /** where the request comes from; null for one that came through the relay */

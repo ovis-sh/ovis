@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { keptPage, localPageAddress, ownAddress, pageAddress, pageLabel, panelUrl, pcPage, pcPageOf, shouldOpenWebPage, shownAddress, siteOf, sitePage, wantsPanel, webPage } from "./webPanel.ts";
+import { framesSite, keptPage, localPageAddress, ownAddress, pageAddress, pageLabel, panelUrl, pcPage, pcPageOf, shouldOpenWebPage, shownAddress, siteOf, sitePage, wantsPanel, webPage } from "./webPanel.ts";
 
 const lan = { protocol: "http:", hostname: "100.123.228.51", origin: "http://100.123.228.51:7317" };
 const local = { protocol: "http:", hostname: "localhost", origin: "http://localhost:7317" };
@@ -89,6 +89,14 @@ describe("a site", () => {
     expect(sitePage("http://localhost:5173/")).toBeNull();
     expect(sitePage("javascript:alert(1)")).toBeNull();
     for (const page of ["https://example.com/", "site:http://localhost:5173/", "site:file:///etc/passwd", "pc:desk:http://localhost:5173/"]) expect(siteOf(page)).toBeNull();
+  });
+
+  it("is one a window can frame, where the server says a window draws it, only under the policy of the PC's own server and no mixed content", () => {
+    expect(framesSite("https://docs.example.test/", { protocol: "https:" }, null)).toBe(true);
+    expect(framesSite("https://docs.example.test/", { protocol: "http:" }, null)).toBe(true);
+    expect(framesSite("http://wiki.example.test:8080/", { protocol: "http:" }, null)).toBe(true);
+    expect(framesSite("http://wiki.example.test:8080/", { protocol: "https:" }, null)).toBe(false);
+    expect(framesSite("https://docs.example.test/", { protocol: "https:" }, "relay")).toBe(false);
   });
 });
 

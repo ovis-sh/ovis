@@ -57,7 +57,8 @@ export const KEPT_SET_COOKIE = `${KEPT_COOKIE}=1; Path=/; Max-Age=34560000; Secu
  * - `frame-src 'self'`: the PDF viewer frames /api/fs/file, same-origin. With the request's
  *   origin known, also any port of the host the browser used for the app: the web panel
  *   (apps/web/src/lib/webPanel.ts) frames a page served by this PC, a dev server's localhost:5173 named
- *   under that host. No other host is framed.
+ *   under that host. No other host is framed, unless `OVIS_FRAME_SITES` lists its origin on the PC's
+ *   own server: a site the PC's owner has the window frame itself (packages/protocol/browser-panel.ts).
  * - `worker-src 'self'`: the service worker is /sw.js, same-origin.
  * - `object-src 'none'`: no <object>/<embed> in the app, and none may appear.
  * - `base-uri 'self'`: no <base>, and a tag that adds one changes what every relative URL
@@ -124,13 +125,47 @@ export function accountServiceOrigin(value: string): string | null {
   } catch { return null; }
 }
 
-const MAX_FRAME_ANCESTORS = 32;
-const ANCESTOR_HOST = /^(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])$/i;
-const STRICT_HTTPS_ORIGIN = /^https:\/\/[^/?#@]+$/i;
+const MAX_ORIGINS = 32;
+const ORIGIN_HOST = /^(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])$/i;
+const STRICT_ORIGIN = /^https?:\/\/[^/?#@]+$/i;
 
-export interface FrameAncestorsResult {
+export interface TrustedOrigins {
   readonly origins: readonly string[];
   readonly invalid: boolean;
+}
+export type FrameAncestorsResult = TrustedOrigins;
+
+/**
+ * A whitespace-separated list of exact origins of the schemes in `protocols`, each as the browser names it (lower
+ * case, no default port). Any invalid entry (another scheme, wildcard, path, query, fragment, credentials, bad
+ * host/port, or more than 32 entries) rejects the whole value, so whoever reads it fails closed.
+ */
+function parseOrigins(value: string | undefined, protocols: readonly string[]): TrustedOrigins {
+  const trimmed = value?.trim() ?? "";
+  if (trimmed === "") return { origins: [], invalid: false };
+  const tokens = trimmed.split(/\s+/);
+  if (tokens.length > MAX_ORIGINS) return { origins: [], invalid: true };
+  const origins: string[] = [];
+  const seen = new Set<string>();
+  for (const token of tokens) {
+    if (!STRICT_ORIGIN.test(token) || token.includes("*") || token.endsWith(":")) {
+      return { origins: [], invalid: true };
+    }
+    let url: URL;
+    try { url = new URL(token); } catch { return { origins: [], invalid: true }; }
+    if (!protocols.includes(url.protocol) || url.username !== "" || url.password !== "" || url.pathname !== "/" || url.search !== "" || url.hash !== "") {
+      return { origins: [], invalid: true };
+    }
+    if (url.port !== "" && (!/^[1-9][0-9]*$/.test(url.port) || Number(url.port) > 65535)) {
+      return { origins: [], invalid: true };
+    }
+    if (!ORIGIN_HOST.test(url.hostname)) return { origins: [], invalid: true };
+    if (!seen.has(url.origin)) {
+      seen.add(url.origin);
+      origins.push(url.origin);
+    }
+  }
+  return { origins, invalid: false };
 }
 
 /**
@@ -140,31 +175,18 @@ export interface FrameAncestorsResult {
  * more than 32 entries) rejects the whole value so the server fails closed to `'none'`.
  */
 export function parseFrameAncestors(value: string | undefined): FrameAncestorsResult {
-  const trimmed = value?.trim() ?? "";
-  if (trimmed === "") return { origins: [], invalid: false };
-  const tokens = trimmed.split(/\s+/);
-  if (tokens.length > MAX_FRAME_ANCESTORS) return { origins: [], invalid: true };
-  const origins: string[] = [];
-  const seen = new Set<string>();
-  for (const token of tokens) {
-    if (!STRICT_HTTPS_ORIGIN.test(token) || token.includes("*") || token.endsWith(":")) {
-      return { origins: [], invalid: true };
-    }
-    let url: URL;
-    try { url = new URL(token); } catch { return { origins: [], invalid: true }; }
-    if (url.protocol !== "https:" || url.username !== "" || url.password !== "" || url.pathname !== "/" || url.search !== "" || url.hash !== "") {
-      return { origins: [], invalid: true };
-    }
-    if (url.port !== "" && (!/^[1-9][0-9]*$/.test(url.port) || Number(url.port) > 65535)) {
-      return { origins: [], invalid: true };
-    }
-    if (!ANCESTOR_HOST.test(url.hostname)) return { origins: [], invalid: true };
-    if (!seen.has(url.origin)) {
-      seen.add(url.origin);
-      origins.push(url.origin);
-    }
-  }
-  return { origins, invalid: false };
+  return parseOrigins(value, ["https:"]);
+}
+
+/**
+ * Parses `OVIS_FRAME_SITES`, a whitespace-separated list of trusted `https://` or `http://` origins whose pages a
+ * window of this PC's own server frames itself, in that browser's own profile (packages/protocol/browser-panel.ts).
+ * Unset or blank lists none: every site is then drawn by the agent's browser alone. Any invalid entry (another
+ * scheme, wildcard, path, query, fragment, credentials, bad host/port, or more than 32 entries) rejects the whole
+ * value, so the server fails closed to no site.
+ */
+export function parseFramedSites(value: string | undefined): TrustedOrigins {
+  return parseOrigins(value, ["https:", "http:"]);
 }
 
 /**

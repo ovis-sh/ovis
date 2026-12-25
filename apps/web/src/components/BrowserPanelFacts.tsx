@@ -2,7 +2,7 @@
  * What a browser panel says about itself (packages/protocol/browser-panel.ts): the PC that serves the page, the
  * window and profile it is drawn in, the tab that holds it and what closing it ends. And the one sentence drawn in
  * the page's place while there is no page to frame: it is being opened, the server said why it cannot be shown, or it
- * is a site, which only the agent's browser draws.
+ * is a site this window does not frame, which only the agent's browser draws.
  */
 import { Globe, Info, Lock, TriangleAlert, WifiOff } from "lucide-react";
 
@@ -19,8 +19,10 @@ export interface PanelFacts {
   tab: { name: string; workspace: string | null } | null;
   /** an agent drives it: the panel shows the agent's own browser on that PC, not this window's page */
   agent?: boolean;
-  /** a site, not a page the PC serves: only the agent's browser on that PC draws it */
+  /** a site, not a page the PC serves: only the agent's browser on that PC draws it, unless this window does (`framed`) */
   site?: boolean;
+  /** a site this window frames itself, in its own profile: its PC lists the site's origin (packages/protocol/browser-panel.ts) */
+  framed?: boolean;
 }
 
 function closing(t: Translate, { tab }: PanelFacts): string {
@@ -30,7 +32,7 @@ function closing(t: Translate, { tab }: PanelFacts): string {
 
 export function BrowserPanelDetails({ facts, className, modal }: { facts: PanelFacts; className: string; modal: boolean }) {
   const t = useT();
-  const { address, pc, tab, agent = false, site = false } = facts;
+  const { address, pc, tab, agent = false, site = false, framed = false } = facts;
   const label = t("About this page");
   return (
     <UiPopover>
@@ -46,7 +48,7 @@ export function BrowserPanelDetails({ facts, className, modal }: { facts: PanelF
             </div>
           )}
           <div className="grid grid-cols-[auto_1fr] gap-x-[var(--space-3)] py-[var(--space-1-5)] first:pt-0 last:pb-0">
-            <dt>{t("Shown in")}</dt><dd>{agent || site ? t("The agent's browser on {pc}, with a profile of its own: not this browser's cookies or sign-ins", { pc }) : t("This window, with this browser's own cookies and sign-ins")}</dd>
+            <dt>{t("Shown in")}</dt><dd>{agent || (site && !framed) ? t("The agent's browser on {pc}, with a profile of its own: not this browser's cookies or sign-ins", { pc }) : t("This window, with this browser's own cookies and sign-ins")}</dd>
           </div>
           <div className="grid grid-cols-[auto_1fr] gap-x-[var(--space-3)] py-[var(--space-1-5)] first:pt-0 last:pb-0">
             <dt>{t("Held by tab")}</dt>
@@ -91,7 +93,7 @@ function refusal(t: Translate, failure: PanelFailure, pc: string): string {
 
 const NOTICE_ICON_CLASS = "flex-none w-[var(--avatar-size)] h-[var(--avatar-size)] text-text-dim";
 
-/** In a site's place while no agent drives it: no window frames a site, the agent's browser on `pc` draws it. */
+/** In a site's place while no agent drives it and this window does not frame it: the agent's browser on `pc` draws it. */
 export function BrowserSiteNotice({ url, pc }: { url: string; pc: string }) {
   const t = useT();
   return (

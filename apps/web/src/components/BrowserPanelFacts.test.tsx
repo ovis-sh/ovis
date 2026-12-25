@@ -44,6 +44,22 @@ describe("BrowserPanelDetails", () => {
     expect(told[2]).toContain("ovis");
   });
 
+  it("says a site is shown in the agent's browser, and in this window where this window frames it, and names no PC that serves it", async () => {
+    const shownIn = async (given: PanelFacts): Promise<string[]> => {
+      const told = [...(await card(given)).querySelectorAll("dd")].map((row) => row.textContent ?? "");
+      await page.render(null);
+      return told;
+    };
+    const site = { ...facts, address: "docs.example.test/doc/plan", site: true };
+    const [agents, own, local] = [await shownIn(site), await shownIn({ ...site, framed: true }), await shownIn(facts)];
+    expect(agents).toHaveLength(3);
+    expect(agents[0]).toContain("agent's browser on Desk");
+    expect(own).toHaveLength(3);
+    expect(own[0]).toBe(local[1]!);
+    // an agent that drives it does so in its own browser, whoever frames the site otherwise
+    expect((await shownIn({ ...site, framed: true, agent: true }))[0]).toBe(agents[0]!);
+  });
+
   it("says something else of closing for a page the server keeps and one it does not", async () => {
     const closing = async (given: PanelFacts): Promise<string> => {
       const told = (await card(given)).querySelectorAll("dd")[3]!.textContent ?? "";

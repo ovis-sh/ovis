@@ -11,9 +11,10 @@ import { pane, roster } from "./roster.test-helpers.ts";
 const pc = (id: string, kind: Machine["kind"], snapshot: SessionSnapshot | null, state: Machine["state"] = "connected"): Machine =>
   ({ id, name: id, kind, enabled: true, state, error: null, snapshot });
 
-function registry(stateDir: string, machines: Machine[]): BrowserPanels {
+/** `framedSites`: the origins this PC lists for its windows to frame (`OVIS_FRAME_SITES`) */
+function registry(stateDir: string, machines: Machine[], framedSites: readonly string[] = []): BrowserPanels {
   let ids = 0;
-  return new BrowserPanels({ stateDir, machines: () => machines, now: () => 1_000, newId: () => `panel-${String(++ids).padStart(4, "0")}` });
+  return new BrowserPanels({ stateDir, machines: () => machines, now: () => 1_000, newId: () => `panel-${String(++ids).padStart(4, "0")}`, framedSites: () => framedSites });
 }
 
 async function refused(run: Promise<unknown> | (() => unknown), code: PanelRefusal): Promise<void> {
@@ -57,6 +58,22 @@ describe("opening a panel", () => {
     await refused(panels.open({ machineId: "local", paneId: "w1:p1", url: "https://example.com/", profile: "viewer" }), "browser_profile_not_shared");
     await refused(panels.open({ machineId: "local", paneId: "w1:p1", url: "http://localhost:5173/", profile: "agent" }), "browser_profile_not_shared");
     expect(panels.list()).toHaveLength(3);
+  }));
+
+  it("has the window draw a site whose origin this PC lists, in the window's own profile, and that exact origin alone", () => withTempDir("ovis-panels-", async (dir) => {
+    const panels = registry(dir, here(), ["https://docs.example.test", "http://wiki.example.test:8080"]);
+    const open = (url: string, profile?: string) => panels.open({ machineId: "local", paneId: "w1:p1", url, profile });
+    for (const url of ["https://docs.example.test/doc/plan?x=1", "http://wiki.example.test:8080/"]) {
+      expect(await open(url)).toMatchObject({ machine_id: "local", url, runs_in: "viewer", profile: "viewer" });
+    }
+    // asked for as the window's own it is that panel; the agent browser's profile is not the one it is drawn in
+    expect(await open("https://docs.example.test/doc/plan?x=1", "viewer")).toMatchObject({ id: "panel-0001", runs_in: "viewer", profile: "viewer" });
+    await refused(open("https://docs.example.test/doc/plan?x=1", "agent"), "browser_profile_not_shared");
+    // another scheme, port or host is a site as any other: refused as the window's own with nothing opened, and the agent browser's without
+    const others = ["http://docs.example.test/", "https://docs.example.test:8443/", "https://sub.docs.example.test/", "https://docs.example.test.other.test/", "http://wiki.example.test/"];
+    for (const url of others) await refused(open(url, "viewer"), "browser_profile_not_shared");
+    expect(panels.list()).toHaveLength(2);
+    for (const url of others) expect(await open(url)).toMatchObject({ url, runs_in: "pc", profile: "agent" });
   }));
 
   it("knows the page an agent opened last, as long as the tab it was put into holds it and that agent is there", () => withTempDir("ovis-panels-", async (dir) => {
@@ -304,6 +321,33 @@ describe("browser-panels.json", () => {
     await panels.open({ machineId: "local", paneId: "w1:p2", url: "http://localhost:5173/", placement: "pane" });
     expect(JSON.parse(readFileSync(path, "utf8")).v).toBe(2);
     expect(registry(dir, here()).list()[0]!.owners.map((owner) => owner.placement)).toEqual([undefined, "pane"]);
+  }));
+
+  it("writes a listed site as any site, and has whoever reads it say who draws it: the list of that start, or a release without one", () => withTempDir("ovis-panels-", async (dir) => {
+    const path = join(dir, BROWSER_PANELS_FILE);
+    const listed = ["https://docs.example.test"];
+    const site = await registry(dir, here(), listed).open({ machineId: "local", paneId: "w1:p1", url: "https://docs.example.test/doc/plan" });
+    expect(site).toMatchObject({ runs_in: "viewer", profile: "viewer" });
+    // the shape every release since version 2 reads: one before the list drops no row and takes the file for no damaged one
+    const written = readFileSync(path, "utf8");
+    expect(JSON.parse(written)).toMatchObject({ v: 2, panels: [{ id: site.id, url: site.url, runs_in: "pc", profile: "agent" }] });
+    // a restart with the list still has the window draw it, and writes the file no other way
+    const again = registry(dir, here(), listed);
+    expect(again.list()).toEqual([site]);
+    await again.open({ machineId: "local", paneId: "w1:p2", url: "https://docs.example.test/doc/plan" });
+    expect(JSON.parse(readFileSync(path, "utf8")).panels).toMatchObject([{ id: site.id, runs_in: "pc", profile: "agent", owners: [{ tab_id: "w1:t1" }, { tab_id: "w1:t2" }] }]);
+    // one without it keeps the panel, as the agent browser's, and one with it again has the window draw it again
+    writeFileSync(path, written);
+    expect(registry(dir, here()).list()).toEqual([{ ...site, runs_in: "pc", profile: "agent" }]);
+    expect(registry(dir, here(), listed).list()).toEqual([site]);
+    expect(existsSync(`${path}.bad`)).toBe(false);
+  }));
+
+  it("takes a row that says a window draws a site for no panel, as every release has", () => withTempDir("ovis-panels-", async (dir) => {
+    silenced = spyOn(console, "error").mockImplementation(() => {});
+    const row = { id: "panel-0001", machine_id: "local", url: "https://docs.example.test/", runs_in: "viewer", profile: "viewer", owners: [{ tab_id: "w1:t1", pane_id: "w1:p1" }], opened_at: 1_000 };
+    writeFileSync(join(dir, BROWSER_PANELS_FILE), JSON.stringify({ v: 2, panels: [row] }));
+    expect(registry(dir, here(), ["https://docs.example.test"]).list()).toEqual([]);
   }));
 
   it("starts empty over a damaged file and keeps it beside the next one written", () => withTempDir("ovis-panels-", async (dir) => {

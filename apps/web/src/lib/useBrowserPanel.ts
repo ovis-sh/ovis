@@ -9,7 +9,9 @@
  * display nothing.
  *
  * A page of another PC is not an address this window can frame, and the panel says so in the page's place. A device that
- * only watches has the server keep nothing: its pages are this window's alone, as every page was before.
+ * only watches has the server keep nothing: its pages are this window's alone, as every page was before. A site is
+ * the agent's browser's to draw, unless the server's panel says a window draws it (`windowDrawn`): its PC lists the
+ * site's origin, and the window frames it at its own address (components/BrowserPanelSlot.tsx).
  *
  * A page beside a pane is a tab of that pane's own panel (lib/docPanels.ts), and each such page is a panel of its own
  * here (`placed`). The layout says where the page stands: it is with its tab whichever tab is in front, closing its
@@ -70,6 +72,11 @@ export interface BrowserPanelState {
   address: string;
   /** the server's panel the page is, once it keeps it */
   held: ShownPanel | null;
+  /**
+   * That panel says the window that shows the page draws it (`runs_in: viewer`), as it says of a localhost page and of
+   * a site whose origin its PC lists. False until this window has read the panel.
+   */
+  windowDrawn: boolean;
   /**
    * For a page of another PC: why this window does not show it, null while the server is asked. Null for a page of
    * this PC, which is framed as it stands.
@@ -251,7 +258,7 @@ export function useBrowserPanel({ page, drawn, watching, live, machines, machine
     // a placed page the layout brought is kept already, or not at all: the server is asked for none of them from here
     if (placed && (!asked || keeper !== null)) return;
     // this PC's page is framed as it stands: the server hears of it after the page is there, not before. A site is
-    // framed by no window, and is the server's to keep at once
+    // the server's to keep at once: its panel says who draws it, the agent's browser or this window
     if (servedBy === LOCAL_MACHINE && !drawn && siteOf(page) === null) return;
     // a placed page is wanted for as long as its pane's panel, or another of that tab, holds it; the layout then knows
     // it as that panel, and it is asked for no longer
@@ -275,7 +282,8 @@ export function useBrowserPanel({ page, drawn, watching, live, machines, machine
   if (page === null || address === null) return null;
   const reload = (): void => setTries((count) => count + 1);
   const keeperLive = keeper !== null && machines.find((machine) => machine.id === keeper)?.state === "connected";
-  if (pc === null || keeper !== null) return { servedBy, address, held, remote: null, keeper, keeperLive, reload };
+  const windowDrawn = held !== null && panels.list(servedBy).some((panel) => panel.id === held.panelId && panel.runs_in === "viewer");
+  if (pc === null || keeper !== null) return { servedBy, address, held, windowDrawn, remote: null, keeper, keeperLive, reload };
   const said = answer !== null && answer.page === page && answer.tries === tries ? answer : null;
   // nothing the server could keep it for: this device only watches, the server keeps no panels, or the pane it was
   // opened from is another PC's. And a placed page no panel is known of, which nobody here asked for: it was closed
@@ -286,5 +294,5 @@ export function useBrowserPanel({ page, drawn, watching, live, machines, machine
     : openedFrom !== null && openedFrom.machineId !== servedBy ? "pane_not_found"
     : placed && !asked ? "browser_panel_closed"
     : null;
-  return { servedBy, address, held, remote: { failure }, keeper, keeperLive, reload };
+  return { servedBy, address, held, windowDrawn, remote: { failure }, keeper, keeperLive, reload };
 }

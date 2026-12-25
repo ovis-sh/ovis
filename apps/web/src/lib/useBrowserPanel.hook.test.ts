@@ -146,6 +146,16 @@ it("has the server keep a site shown again in the popup at once, with no frame t
   expect(mounted.panel?.held).toMatchObject({ panelId: "panel-1", tabId: "t1" });
 });
 
+it("says a window draws a site only where the server's panel does, as for one whose origin its PC lists; any other is the agent browser's", async () => {
+  for (const [runs_in, windowDrawn] of [["viewer", true], ["pc", false]] as const) {
+    const backend = server([{ ...own("bp_site", "t1", "https://docs.example.test/"), runs_in, profile: runs_in === "viewer" ? "viewer" : "agent" }]);
+    const mounted = await mount(backend, { page: "site:https://docs.example.test/", drawn: false });
+    expect(mounted.panel).toMatchObject({ servedBy: "local", address: "https://docs.example.test/", held: { panelId: "bp_site", tabId: "t1" }, windowDrawn, remote: null });
+    await page!.close();
+    page = undefined;
+  }
+});
+
 it("places each page the tab in front holds, those of a tab as it comes in front, and never the one the popup shows", async () => {
   const backend = server([own("first", "t1", "http://localhost:3000/"), { ...own("second", "t1", "http://localhost:4000/"), opened_at: 2 }, own("other", "t2", "http://localhost:6000/"), own("popup", "t1", "http://localhost:5173/app")]);
   const placed = new Set<string>();

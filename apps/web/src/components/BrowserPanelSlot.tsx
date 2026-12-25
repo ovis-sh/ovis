@@ -2,7 +2,9 @@
  * A page as the app shows it, the popup's (lib/useWebPanel.ts) or one beside a pane: drawn by WebPanel, as the browser
  * panel lib/useBrowserPanel.ts makes of it. It names the PC beside a page that is not this one's, says in the page's
  * place why another PC's page is not shown, and holds the page's details in the header. While an agent drives the
- * page, the agent browser's frames take the page's place; a site is drawn by nothing else, and says so meanwhile. A
+ * page, the agent browser's frames take the page's place; a site is drawn by nothing else, and says so meanwhile,
+ * unless the server's panel says a window draws it (its PC lists the site's origin): this window then frames it at
+ * its own address, as it frames a page of this PC, where its page policy does (lib/webPanel.ts `framesSite`). A
  * paired PC's own panel (lib/browserPanels.ts) is drawn by the agent's browser on that PC alone, a page of its
  * localhost too: its frames, the control row and the person's input all go through that PC's own Ovis.
  */
@@ -11,8 +13,9 @@ import { useState, type ReactNode } from "react";
 import { isLocalhostPage } from "../../../../packages/protocol/browser-panel.ts";
 import { LOCAL_MACHINE, type Machine } from "../../../../packages/protocol/machines.ts";
 import { browserPanels } from "../lib/browserPanels.ts";
-import { pageLabel, siteOf } from "../lib/webPanel.ts";
+import { framesSite, pageLabel, siteOf } from "../lib/webPanel.ts";
 import { useT } from "../lib/i18n.ts";
+import { shellMode } from "../lib/shellMode.ts";
 import { useShownCount } from "../lib/usageCounters.ts";
 import { tabLabel } from "../lib/tabName.ts";
 import { useBrowserControl } from "../lib/useBrowserControl.ts";
@@ -21,7 +24,7 @@ import { BrowserControlView } from "./BrowserControlView.tsx";
 import { BrowserPanelDetails, BrowserPanelNotice, BrowserSiteNotice, type PanelFacts } from "./BrowserPanelFacts.tsx";
 import { WebPanel } from "./WebPanel.tsx";
 
-export interface BrowserPanelSlotProps extends Omit<BrowserPanelOptions, "machines" | "panels" | "drawn"> {
+export interface BrowserPanelSlotProps extends Omit<BrowserPanelOptions, "machines" | "drawn"> {
   machines: readonly Machine[];
   /** a dialog stands over the popup */
   covered?: boolean;
@@ -34,7 +37,7 @@ export interface BrowserPanelSlotProps extends Omit<BrowserPanelOptions, "machin
 
 export function BrowserPanelSlot({ covered = false, inView = true, ...options }: BrowserPanelSlotProps) {
   const t = useT();
-  const { page, machines, close } = options;
+  const { page, machines, close, panels = browserPanels } = options;
   // the page whose frame has loaded, forgotten with the frame: the same page opened again loads again
   const [loaded, setLoaded] = useState<string | null>(null);
   if (loaded !== null && loaded !== page) setLoaded(null);
@@ -43,7 +46,7 @@ export function BrowserPanelSlot({ covered = false, inView = true, ...options }:
   // place. So may a paired PC's own panel, whose control is asked of that PC (lib/browserPanels.ts) while it is in view,
   // that PC is connected and this window shows, once this window reads that PC's own panels
   const keeper = panel?.keeper ?? null;
-  const pcAsks = keeper === null ? null : browserPanels.pcRequestsOf(keeper);
+  const pcAsks = keeper === null ? null : panels.pcRequestsOf(keeper);
   const reachable = keeper === null || (inView && pcAsks !== null && panel?.keeperLive === true);
   const read = page !== null && panel !== null && panel.remote === null && reachable;
   const driven = useBrowserControl(read ? panel.held?.panelId ?? null : null, pcAsks ?? undefined, keeper !== null);
@@ -53,6 +56,8 @@ export function BrowserPanelSlot({ covered = false, inView = true, ...options }:
   // a paired PC's page is drawn by the agent's browser there alone, a site as a localhost page of that PC
   const pcPage = keeper !== null;
   const site = siteOf(page) !== null || (pcPage && !isLocalhostPage(panel.address));
+  // a site whose origin this PC lists is this window's own to frame, as the server's panel says, in this browser's profile
+  const framed = site && !pcPage && panel.windowDrawn && framesSite(panel.address, window.location, shellMode());
   const machine = machines.find((candidate) => candidate.id === servedBy);
   const tab = held === null ? undefined : machine?.snapshot?.tabs.find((candidate) => candidate.tab_id === held.tabId);
   const facts: PanelFacts = {
@@ -61,7 +66,7 @@ export function BrowserPanelSlot({ covered = false, inView = true, ...options }:
       name: tab === undefined ? held.tabId : tabLabel(tab, t),
       workspace: tab === undefined ? null : machine?.snapshot?.workspaces.find((workspace) => workspace.workspace_id === tab.workspace_id)?.label ?? null,
     },
-    ...(pcPage ? { agent: true } : {}),
+    ...(framed ? { framed: true } : {}), ...(pcPage ? { agent: true } : {}),
   };
   const details = (className: string, modal: boolean): ReactNode => <BrowserPanelDetails facts={facts} className={className} modal={modal} />;
   const named = pcPage ? { source: facts.pc } : {};
@@ -70,6 +75,7 @@ export function BrowserPanelSlot({ covered = false, inView = true, ...options }:
     return <WebPanel key={page} url={site || pcPage ? panel.address : page} {...named} details={agentDetails} covered={covered} onClose={() => close()}
       notice={<BrowserControlView state={driven.state} onInput={driven.input} onHandBack={driven.handBack} />} />;
   }
+  if (framed) return <WebPanel key={page} url={panel.address} details={details} covered={covered} onClose={() => close()} />;
   if (site) {
     return <WebPanel key={page} url={panel.address} {...named} details={details} covered={covered} onClose={() => close()}
       notice={<BrowserSiteNotice url={panel.address} pc={facts.pc} />} />;

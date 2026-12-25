@@ -2,6 +2,7 @@ import { createContext } from "react";
 
 import { browserPanelUrl, isLocalhostPage, isLoopbackHost } from "../../../../packages/protocol/browser-panel.ts";
 import { LOCAL_MACHINE } from "../../../../packages/protocol/machines.ts";
+import type { ShellMode } from "./shellMode.ts";
 
 export const WEB_LINK_TARGETS = ["tab", "panel"] as const;
 export type WebLinkTarget = (typeof WEB_LINK_TARGETS)[number];
@@ -61,8 +62,9 @@ const SITE_PAGE = "site:";
 
 /**
  * A site a panel the server keeps shows (packages/protocol/browser-panel.ts), as the web panel keeps it: any web
- * address but a PC's localhost. No window frames it; the agent's browser draws it (components/BrowserPanelSlot.tsx),
- * so it never has the form of an address this window frames.
+ * address but a PC's localhost. The agent's browser draws it (components/BrowserPanelSlot.tsx), and a window only
+ * where the server's panel says so (`framesSite`), so it never has the form of an address this window frames as it
+ * stands.
  */
 export function sitePage(uri: string): string | null {
   const address = browserPanelUrl(uri);
@@ -75,6 +77,15 @@ export function siteOf(page: string): string | null {
   const address = browserPanelUrl(page.slice(SITE_PAGE.length));
   return address === null || isLocalhostPage(address) ? null : address;
 }
+
+/**
+ * Whether this window can frame a site the server's panel says a window draws (`runs_in: viewer`: its PC lists the
+ * site's origin, `OVIS_FRAME_SITES`). Only a page the PC's own server sent carries the policy that frames that origin:
+ * the hosted shell's frames no site (packages/protocol/web-policy.ts), and an https app frames no http page (mixed
+ * content). Where it cannot, the site is shown as any other.
+ */
+export const framesSite = (address: string, app: Pick<AppLocation, "protocol">, shell: ShellMode): boolean =>
+  shell !== "relay" && !(app.protocol === "https:" && /^http:/i.test(address));
 
 /** A page's address without its scheme, as its panel and its tab name it: `localhost:5173/app`. */
 export function pageLabel(address: string): string {

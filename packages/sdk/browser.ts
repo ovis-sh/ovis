@@ -18,7 +18,12 @@ export interface BrowserPanelOptions {
 export type BrowserPlace = "beside" | "split" | "tab" | { readonly paneId: string } | { readonly tabId: string };
 
 export interface OpenBrowserPanelOptions extends BrowserPanelOptions {
-  /** The page's own profile, as the panel says it (`viewer` for a localhost page, `agent` for a site); another is refused. */
+  /**
+   * The page's own profile, as the panel says it: `viewer` for a localhost page and for a site whose origin the PC
+   * lists (`OVIS_FRAME_SITES`), `agent` for any other site. Another is refused (`browser_profile_not_shared`) and
+   * nothing opens: `viewer` opens a site only where the PC lists its origin. That is the PC's setting, not word
+   * that a window drew the page: a window that cannot frame the site shows it as any other.
+   */
   readonly profile?: string | undefined;
   readonly place?: BrowserPlace | undefined;
 }
@@ -85,11 +90,12 @@ export interface CloseBrowserPanelOptions extends BrowserPanelOptions {
 
 /**
  * A PC's browser panels (packages/protocol/browser-panel.ts): web pages shown as panels of its tabs. A page that PC
- * serves on its own localhost is drawn by the app's own window, in that browser's profile; any other site is drawn by
- * the agent's browser on this PC while an agent drives it. `list`, `open`, `get`, `display` and `close` open, read and
- * close what the server keeps and start no browser. `control` is the one that does: a tab of the agent's browser on
- * this PC for an agent here to drive (BrowserDriver). A refusal rejects with an OvisError under the protocol's own
- * code (`BrowserRefusal`), as `browser_not_web` for an address that is no web page.
+ * serves on its own localhost is drawn by the app's own window, in that browser's profile, as is a site whose origin
+ * the PC lists (`OVIS_FRAME_SITES`); any other site is drawn by the agent's browser on this PC while an agent drives
+ * it. `list`, `open`, `get`, `display` and `close` open, read and close what the server keeps and start no browser.
+ * `control` is the one that does: a tab of the agent's browser on this PC for an agent here to drive (BrowserDriver),
+ * whoever draws the page otherwise. A refusal rejects with an OvisError under the protocol's own code
+ * (`BrowserRefusal`), as `browser_not_web` for an address that is no web page.
  */
 export interface BrowserApi {
   list(options?: BrowserPanelOptions): Promise<BrowserPanel[]>;
@@ -170,8 +176,9 @@ export function createBrowserApi(transport: OvisTransport, machineId = "local"):
   const refusal = (url: string, profile: string | undefined): BrowserRefusal | null => {
     const address = browserPanelUrl(url);
     if (address === null) return "browser_not_web";
-    const local = isLocalhostPage(address);
-    if (profile !== undefined && profile !== (local ? "viewer" : "agent")) return "browser_profile_not_shared";
+    // a site is the window's own (`viewer`) where its PC lists the origin, which only the server knows: it answers that one
+    const own = isLocalhostPage(address) ? ["viewer"] : ["agent", "viewer"];
+    if (profile !== undefined && !own.includes(profile)) return "browser_profile_not_shared";
     return pc === "local" ? null : "browser_pc_unsupported";
   };
   const driver = (panelId: string, key: string, cdpUrl: string | null = null): BrowserDriver => {

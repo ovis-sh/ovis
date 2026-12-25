@@ -821,11 +821,12 @@ const SURFACE_SPECS = [
     name: "browser.open",
     category: "browser",
     access: "write",
-    description: "Open any web page (http or https) as a browser panel standing beside a pane: beside paneId (place beside, the default), beside a new pane split off it (split), in a new tab of its workspace (tab), or beside { paneId } or the focused pane of { tabId }. Returns the panel, its tabId and paneId.",
+    description: "Open any web page (http or https) as a browser panel standing beside a pane: beside paneId (place beside, the default), beside a new pane split off it (split), in a new tab of its workspace (tab), or beside { paneId } or the focused pane of { tabId }. Returns the panel, its tabId and paneId. The panel's runs_in says who draws the page: viewer, the person's own window and browser profile (a localhost page, or a site whose origin the PC lists in OVIS_FRAME_SITES), or pc, the agent's browser while an agent drives it (any other site).",
     schema: z.strictObject({
       ...MACHINE_ID_PROP,
       paneId: NON_EMPTY,
       url: NON_EMPTY,
+      profile: z.enum(["viewer", "agent"]).optional().meta({ description: "Open the page only if it is drawn in this profile: viewer, the person's own browser; agent, the agent's browser. Otherwise nothing opens and the call is refused (browser_profile_not_shared). viewer for a site means the PC lists its origin (OVIS_FRAME_SITES), not that a window drew the page." }),
       place: z.union([
         z.enum(["beside", "split", "tab"]),
         z.strictObject({ paneId: NON_EMPTY }),

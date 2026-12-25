@@ -4,7 +4,8 @@
  * its tab, and is written to `browser-panels.json`, so a reconnect, a reload and a restart of this server find it.
  *
  * Nothing runs for a panel on this PC: the window frames a localhost page itself, and a site is drawn only by the
- * agent's browser while an agent drives it (browser-control.ts).
+ * agent's browser while an agent drives it (browser-control.ts), unless this PC lists its origin (`framedSites`):
+ * the window frames such a site itself too.
  *
  * Every change of what is kept is told to whoever listens (`subscribe`): the windows hear it as a `browser-panels`
  * machine event, so a page an agent opens with no window asking shows in every window.
@@ -22,8 +23,12 @@ import { damagedCopy, readStateDocument, writeStateDocument } from "../../platfo
 
 export const BROWSER_PANELS_FILE = "browser-panels.json";
 /**
- * The file's version: 2 once it holds a site (`runs_in: pc`) or an owner's `placement`, which a reader of version 1
- * would drop; 1 otherwise, which every release reads. A file of a newer version is kept as it is and never written.
+ * The file's version: 2 once it holds a site or an owner's `placement`, which a reader of version 1 would drop; 1
+ * otherwise, which every release reads. A file of a newer version is kept as it is and never written.
+ *
+ * A site is written as the agent browser's (`runs_in: pc`, `profile: agent`) whoever draws it: which sites a window
+ * frames is this PC's setting, read anew at each start (`drawnBy`), never the file's to say. So the file has one
+ * shape for a site with the list or without, and a release from before the list reads a listed site as any other.
  */
 const FILE_VERSION = 2;
 const PLAIN_VERSION = 1;
@@ -63,6 +68,11 @@ export interface BrowserPanelsOptions {
   machines(): readonly Machine[];
   /** this PC's roster read now, for a pane the kept one does not show yet */
   localSnapshot?: (() => Promise<SessionSnapshot>) | undefined;
+  /**
+   * The origins of the sites a window frames itself (`OVIS_FRAME_SITES`, apps/host/routes/static.ts), each as a
+   * URL's `origin` reads; none where left out.
+   */
+  framedSites?: (() => readonly string[]) | undefined;
   now?: (() => number) | undefined;
   newId?: (() => string) | undefined;
 }
@@ -82,20 +92,24 @@ function ownerOf(value: unknown): KeptOwner | null {
   };
 }
 
-/** Where a page is drawn and in whose profile: a localhost page by the window that shows it, a site by the agent's browser. */
-const drawnBy = (url: string): Pick<BrowserPanel, "runs_in" | "profile"> =>
-  isLocalhostPage(url) ? { runs_in: "viewer", profile: VIEWER_PROFILE } : { runs_in: "pc", profile: AGENT_PROFILE };
+type Drawn = Pick<BrowserPanel, "runs_in" | "profile">;
+const BY_WINDOW: Drawn = { runs_in: "viewer", profile: VIEWER_PROFILE };
+const BY_AGENT_BROWSER: Drawn = { runs_in: "pc", profile: AGENT_PROFILE };
 
-function keptPanel(value: unknown): KeptPanel | null {
+/** A page as the file holds it: by the window for a localhost page, by the agent's browser for every site (FILE_VERSION). */
+const writtenAs = (url: string): Drawn => isLocalhostPage(url) ? BY_WINDOW : BY_AGENT_BROWSER;
+
+/** A panel as the file holds it, drawn as `drawnBy` says now, or null for a row that is no panel. */
+function keptPanel(value: unknown, drawnBy: (url: string) => Drawn): KeptPanel | null {
   if (!isJsonObject(value) || typeof value["id"] !== "string" || !BROWSER_PANEL_ID.test(value["id"]) || !text(value["machine_id"])) return null;
   if (typeof value["opened_at"] !== "number" || !Number.isFinite(value["opened_at"])) return null;
   const url = typeof value["url"] === "string" ? browserPanelUrl(value["url"]) : null;
   if (url === null) return null;
-  const drawn = drawnBy(url);
-  if (value["runs_in"] !== drawn.runs_in || value["profile"] !== drawn.profile) return null;
+  const written = writtenAs(url);
+  if (value["runs_in"] !== written.runs_in || value["profile"] !== written.profile) return null;
   const owners = Array.isArray(value["owners"]) ? value["owners"].map(ownerOf) : [];
   if (owners.length === 0 || owners.includes(null)) return null;
-  return { id: value["id"], machine_id: value["machine_id"], url, ...drawn, owners: owners as KeptOwner[], opened_at: value["opened_at"] };
+  return { id: value["id"], machine_id: value["machine_id"], url, ...drawnBy(url), owners: owners as KeptOwner[], opened_at: value["opened_at"] };
 }
 
 const shown = (panel: KeptPanel): BrowserPanel => ({ ...panel, owners: panel.owners.map(({ herdr_lifetime: _lifetime, ...owner }) => owner) });
@@ -150,11 +164,20 @@ export class BrowserPanels {
     const rows = (version === FILE_VERSION || version === PLAIN_VERSION) && Array.isArray(document?.["panels"]) ? document["panels"] as unknown[] : null;
     this.damaged = rows === null;
     for (const row of rows ?? []) {
-      const panel = keptPanel(row);
+      const panel = keptPanel(row, (url) => this.drawnBy(url));
       if (panel === null || this.panels.has(panel.id)) this.damaged = true;
       else this.panels.set(panel.id, panel);
     }
     if (this.damaged) console.error(`${this.path} is not a list of browser panels; the next change keeps it as ${damagedCopy(this.path)}`);
+  }
+
+  /**
+   * Where a page is drawn and in whose profile: a localhost page by the window that shows it, as is a site whose
+   * origin this PC lists (`framedSites`); any other site by the agent's browser.
+   */
+  private drawnBy(url: string): Drawn {
+    if (isLocalhostPage(url)) return BY_WINDOW;
+    return this.options.framedSites?.().includes(new URL(url).origin) === true ? BY_WINDOW : BY_AGENT_BROWSER;
   }
 
   /** What is kept changed: whoever listens hears it, and the file is written. */
@@ -166,7 +189,7 @@ export class BrowserPanels {
   private save(): void {
     if (this.readOnly) return;
     try {
-      const panels = [...this.panels.values()];
+      const panels = [...this.panels.values()].map((panel) => ({ ...panel, ...writtenAs(panel.url) }));
       const newer = panels.some((panel) => panel.runs_in === "pc" || panel.owners.some((owner) => owner.placement !== undefined));
       writeStateDocument(this.path, JSON.stringify({ v: newer ? FILE_VERSION : PLAIN_VERSION, panels }), this.damaged);
       this.damaged = false;
@@ -248,13 +271,14 @@ export class BrowserPanels {
 
   /**
    * The panel showing `url` for the pane's tab: the one already open for that page with this tab among its owners, or
-   * a new one. A localhost page is the pane's own PC's; a site opens on this PC alone, whose agent browser draws it.
-   * Every refusal leaves what is kept as it was.
+   * a new one. A localhost page is the pane's own PC's; a site opens on this PC alone, whose agent browser draws it,
+   * or the window where this PC lists its origin. `profile` asks for the page only as that profile's: another is
+   * refused, as `viewer` is for a site this PC does not list. Every refusal leaves what is kept as it was.
    */
   async open({ machineId, paneId, url: given, profile, placement, agentPane }: OpenPanel): Promise<BrowserPanel> {
     const url = browserPanelUrl(given);
     if (url === null) throw new BrowserPanelRefused("browser_not_web");
-    const drawn = drawnBy(url);
+    const drawn = this.drawnBy(url);
     if (profile !== undefined && profile !== drawn.profile) throw new BrowserPanelRefused("browser_profile_not_shared");
     const machine = this.options.machines().find((candidate) => candidate.id === machineId);
     if (machine === undefined) throw new BrowserPanelRefused("machine_not_found");

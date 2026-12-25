@@ -88,13 +88,33 @@ describe("client.browser", () => {
     );
     const browser = sdk();
     await expect(browser.open("w1:p1", "file:///etc/passwd", { place: "split" })).rejects.toMatchObject({ kind: "usage", code: "browser_not_web" });
-    await expect(browser.open("w1:p1", "https://example.com/", { place: "tab", profile: "viewer" })).rejects.toMatchObject({ kind: "forbidden", code: "browser_profile_not_shared" });
+    await expect(browser.open("w1:p1", "http://localhost:5173/", { place: "tab", profile: "agent" })).rejects.toMatchObject({ kind: "forbidden", code: "browser_profile_not_shared" });
+    await expect(browser.open("w1:p1", "https://example.com/", { place: "tab", profile: "default" })).rejects.toMatchObject({ kind: "forbidden", code: "browser_profile_not_shared" });
     await expect(sdk("desk").open("w1:p1", "https://example.com/", { place: "split" })).rejects.toMatchObject({ kind: "usage", code: "browser_pc_unsupported" });
     expect(calls).toEqual([]);
     await expect(browser.open("w1:p1", "https://example.com/", { place: "split" })).rejects.toMatchObject({ code: "browser_panels_full" });
     expect(calls.map((call) => `${call.method} ${call.path} ${JSON.stringify(call.body ?? null)}`)).toEqual([
       'POST /api/pane/split {"pane_id":"w1:p1","direction":"right"}',
       'POST /api/browser-panels {"machine_id":"local","pane_id":"w1:p2","url":"https://example.com/","placement":"pane"}',
+      'POST /api/pane/close {"pane_id":"w1:p2"}',
+    ]);
+  });
+
+  it("asks the server for a site as the window's own, which alone knows the sites its PC lists, and closes the split it made for one refused", async () => {
+    const LISTED = "https://docs.example.test/doc/plan";
+    const { calls, sdk } = fixture(
+      Response.json({ panel: { ...PANEL, machine_id: "local", url: LISTED, owners: [{ tab_id: "w1:t1", pane_id: "w1:p1", placement: "pane" }] } }),
+      Response.json({ ok: true, pane: { pane_id: "w1:p2" } }),
+      Response.json({ error: { code: "browser_profile_not_shared", message: "not shared" } }, { status: 403 }),
+      Response.json({ ok: true }),
+    );
+    const browser = sdk();
+    expect(await browser.open("w1:p1", LISTED, { profile: "viewer" })).toMatchObject({ tabId: "w1:t1", paneId: "w1:p1", panel: { url: LISTED, runs_in: "viewer", profile: "viewer" } });
+    await expect(browser.open("w1:p1", "https://example.com/", { place: "split", profile: "viewer" })).rejects.toMatchObject({ kind: "forbidden", code: "browser_profile_not_shared" });
+    expect(calls.map((call) => `${call.method} ${call.path} ${JSON.stringify(call.body ?? null)}`)).toEqual([
+      `POST /api/browser-panels {"machine_id":"local","pane_id":"w1:p1","url":"${LISTED}","placement":"pane","profile":"viewer"}`,
+      'POST /api/pane/split {"pane_id":"w1:p1","direction":"right"}',
+      'POST /api/browser-panels {"machine_id":"local","pane_id":"w1:p2","url":"https://example.com/","placement":"pane","profile":"viewer"}',
       'POST /api/pane/close {"pane_id":"w1:p2"}',
     ]);
   });
