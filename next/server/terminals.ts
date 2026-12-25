@@ -97,17 +97,24 @@ export class Terminals {
   /** By pane, who was there when the server before this one ended. */
   #before = new Map<string, z.output<typeof Kept>[string]>();
   #keeping: ReturnType<typeof setTimeout> | undefined;
+  /** Until those are given up who have not come back. */
+  readonly #waiting: ReturnType<typeof setTimeout>;
   #written = "";
 
   /** `typed`: a person typed into this pane. `file` keeps who has the size of which one: null only while this runs. */
   constructor(private readonly runtime: Runtime, private readonly turns: Turns, private readonly typed: (pane: string) => void = () => {}, private file: string | null = null) {
     if (file) try { this.#before = new Map(Object.entries(Kept.parse(JSON.parse(readFileSync(file, "utf8"))))); } catch { /* none yet */ }
-    setTimeout(() => { this.#before.clear(); }, LOST_MS).unref();
+    this.#waiting = setTimeout(() => {
+      // nobody has come back to these, and herdr 1 leaves each the size they gave it
+      if (runtime.kind === "herdr") for (const pane of this.#before.keys()) if (!this.#rooms.has(pane)) this.#letGo(pane, runtime.open(pane, null, false));
+      this.#before.clear();
+    }, LOST_MS).unref();
   }
 
   /** This server ends: that all leave now is not written down, as they are to be there when it has begun anew. */
   stop(): void {
     clearTimeout(this.#keeping);
+    clearTimeout(this.#waiting);
     this.file = null;
   }
 
@@ -470,9 +477,14 @@ export class Terminals {
       this.#size(place, false);
       if (room.places.size) return;
       if (this.#rooms.get(room.pane) === room) this.#rooms.delete(room.pane);
-      const gone = room.terminal.then((terminal) => terminal.leave()).catch(() => {}).then(() => { if (this.#leaving.get(room.pane) === gone) this.#leaving.delete(room.pane); });
-      this.#leaving.set(room.pane, gone);
+      this.#letGo(room.pane, room.terminal);
     });
+  }
+
+  /** With that it has its own size again. */
+  #letGo(pane: string, terminal: Promise<Terminal>): void {
+    const gone = terminal.then((terminal) => terminal.leave()).catch(() => {}).then(() => { if (this.#leaving.get(pane) === gone) this.#leaving.delete(pane); });
+    this.#leaving.set(pane, gone);
   }
 }
 

@@ -1,6 +1,6 @@
 import type { Agent, Asked, Screen } from "../agents/agent.ts";
 import { agentOf, sameQuestion } from "../agents/index.ts";
-import { type Cell, cells } from "../agents/screen.ts";
+import { type Cell, cells, UNREADABLE } from "../agents/screen.ts";
 import type { Question, Status } from "../protocol/v1.ts";
 import type { Chats } from "./chats.ts";
 import type { Runtime, State } from "./runtime.ts";
@@ -16,8 +16,7 @@ export interface Look {
   question: Question | null;
 }
 
-/** For a dialog that nobody can read: the person is told that there is one. */
-const UNREADABLE: Asked = { text: "", about: null, options: [], many: false, write: false };
+const isUnread = ({ options, write }: Asked): boolean => options.length === 0 && !write;
 
 /** herdr does not know every dialog, and calls an agent now one and now the other of these while it waits in one. */
 const OVERLOOKED: ReadonlySet<Status> = new Set(["idle", "unknown"]);
@@ -38,7 +37,7 @@ const goesOn = (was: Pick<State, "status" | "mark">, now: State, any: boolean): 
   : OVERLOOKED.has(was.status) && OVERLOOKED.has(now.status) && placeOf(was.mark) === placeOf(now.mark);
 
 /** Whether two questions read the same: one asked again, or still the same one. */
-export const alike = (one: Question, other: Question): boolean =>
+export const alike = (one: Question, other: Question): boolean => (one.place ?? other.place) === (other.place ?? one.place) &&
   JSON.stringify([one.text, one.about, one.command, one.options]) === JSON.stringify([other.text, other.about, other.command, other.options]);
 
 /** What stands around a dialog and is no word of it: the sides of a box, and a row that is only a line. */
@@ -117,14 +116,15 @@ export class Questions {
       if (!state) return null;
       let screen = await this.runtime.screen(pane);
       const agent = agentOf(state.agent), shown = agent?.question?.(screen), last = this.#last.get(pane);
-      // no answer to a question in the agent's own words allows anything: for herdr one that reads the same may have it, unless it had one
-      const any = this.writing.has(pane) || (this.runtime.kind === "herdr" && last?.id !== undefined && last.asked.prose === true && state.status !== "working");
+      // no answer to a question in the agent's own words allows anything: for herdr one that reads the same may have it, unless it had one. One that nobody can read may be to allow
+      // something, and the next one look the same: herdr calls its agent blocked at both
+      const any = this.writing.has(pane) || (this.runtime.kind === "herdr" && last?.id !== undefined && state.status !== "working" && (last.asked.prose === true || (isUnread(last.asked) && !(last.status === "blocked" && state.status === "blocked"))));
       const stands = last && (last.mark === state.mark || (Date.now() < last.until && goesOn(last, state, any)));
       // what its pointer has left a program may cut short: that is still the question of the last look, whole as it was
       const same = shown && stands && (shown.cut || !last.asked.cut) && sameQuestion(last.asked, shown), told = same ? { ...last.asked, back: shown.back, given: shown.given } : shown;
-      let whole: string | null = null;
-      if (told && told.cut) {
-        whole = await this.chats.whole(pane, told.about ?? "").catch(() => null);
+      let whole: { text: string; changed: boolean } | null = null;
+      if (told && (told.cut || told.plan)) {
+        whole = await this.chats.whole(pane, told.about ?? "", told.plan).catch(() => null);
         // that takes long enough for another question to come up, or for somebody to move in this one
         screen = await this.runtime.screen(pane);
         if (JSON.stringify(agent?.question?.(screen)) !== JSON.stringify(shown)) continue;
@@ -141,10 +141,10 @@ export class Questions {
       // it is called blocked also for a question that it goes on without
       if (!read) return { state: blocked ? { ...state, status: state.otherwise ?? "working" } : state, agent, screen, early, question: null };
       // where the line for messages is there all the same, a key would go into that: no `screen`
-      // nobody may answer the whole who saw only a part of it, or another whole
-      const { cut, ...asked } = read, question = this.#question(pane, { ...state, ...first }, cut && whole !== null ? { ...asked, about: whole } : asked), shows = this.#last.get(pane);
+      // nobody may answer the whole who saw only a part of it, or another whole. A plan is the same one as the terminal draws it, until somebody changes its file
+      const { cut, plan, ...asked } = read, question = this.#question(pane, { ...state, ...first }, whole && (cut || whole.changed) ? { ...asked, about: whole.text } : asked), shows = this.#last.get(pane);
       if (told && shows) shows.id = question.id;
-      return { state, agent, screen, question: read === UNREADABLE || (cut && whole === null) ? { ...question, ...UNREADABLE, ...line ? {} : { screen: this.#screen(pane, question.id, screen) } } : question };
+      return { state, agent, screen, question: isUnread(read) || (cut && !whole) ? { ...question, ...UNREADABLE, ...line ? {} : { screen: this.#screen(pane, question.id, screen) } } : plan && whole ? { ...question, about: whole.text, plan } : question };
     }
     throw new Error(`The status of ${pane} does not rest`);
   }

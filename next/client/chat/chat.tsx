@@ -12,12 +12,12 @@ import { isOn } from "../pcs.ts";
 import type { FaceProps } from "../screens/pane.tsx";
 import { chatSettings as settings } from "./settings.ts";
 import { t } from "./words.ts";
-import { Unfinished } from "./code.tsx";
+import { Unfolded } from "./code.tsx";
 import { Drawing } from "./drawing.tsx";
 import { type Acts, type Live, RowView, Working } from "./entries.tsx";
 import type { ChatReader } from "./reader.ts";
 import type { Place, Revealed } from "./search.tsx";
-import { aboveOf, begunAt, found, GONE_MS, isAbove, isAside, isEnd, isMissing, isPersons, lastTold, MANY, type Row, rowsOf, shown, spent } from "./rows.ts";
+import { aboveOf, begunAt, found, GONE_MS, isAbove, isAside, isEnd, isMissing, isPersons, isUnwritten, lastTold, MANY, type Row, rowsOf, shown, spent } from "./rows.ts";
 import { usePassage } from "./comments.ts";
 import { useReading } from "./scroll.ts";
 import { useSteps } from "./steps.ts";
@@ -31,14 +31,16 @@ const WOKEN_MS = 10_000;
 const NONE: readonly Entry[] = [];
 /** So few of the rows that come at once fill a screen, and so many from the end none is on it any more. */
 const SCREEN = 12, OFF = 40;
-/** As high as the line that says that the agent works, with what parts it from the rows. */
-const ROOM = "min-h-11.5 touch:min-h-14";
+/** The line below the rows that says how the agent stands; and as high as that is, with what parts it from the rows. */
+const SAYS = "flex min-h-8.5 items-center gap-2 text-sm text-dim touch:min-h-11", ROOM = "min-h-11.5 touch:min-h-14";
 /** Stands where something is left out. */
 const GAP = { kind: "gap", id: "gap" } as const;
 /** Whether a person said it, or ran it. */
 const isMine = (row: Row | typeof GAP | undefined): boolean => row?.kind === "sent" ? row.sent.what.kind === "message" : row?.kind === "entry" && isPersons(row.entry);
 /** What nobody of this chat said: after it the agent's name stands anew. */
 const isOutside = (row: Row | typeof GAP | undefined): boolean => row?.kind === "entry" && row.begins === true;
+/** Whether the agent has it and will say something to it: not to a command, which is carried out, nor to what never got there. */
+const isAsked = (row: Row | typeof GAP | undefined): boolean => isOutside(row) || (row?.kind === "sent" ? isMine(row) && row.sent.state === "delivered" && !isUnwritten(row.sent) : row?.kind === "entry" && row.entry.type === "user");
 /** By chat, the newest that was seen of it, and what went wrong there, which may go further up: what came while somebody was elsewhere is new too. */
 const seen = new Map<string, { newest: string | undefined; wrong: readonly string[] }>();
 const isWrong = (row: Row | typeof GAP): boolean => row.kind === "sent" && isTrouble(row.sent);
@@ -202,7 +204,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   const newestRow = rows.at(-1), isTold = live?.status === "working" && newestRow !== undefined && newestRow.kind !== "work", line = isTold ? `${key}|${newestRow.kind}` : null, [told, setTold] = useState<string | null>(null);
   if (live && told !== line) setTold(line);
   // the line with the copies that came for it takes of that room
-  const isKept = !live && !cut && told !== null && told.startsWith(`${key}|`), inFoot = isKept && newestRow?.kind === "foot" && told !== `${key}|foot`;
+  const isKept = !live && told !== null && told.startsWith(`${key}|`), inFoot = isKept && !cut && newestRow?.kind === "foot" && told !== `${key}|foot`;
   // the line that says so: the work it does now, or what led to its question
   const liveAt = live?.status === "blocked" ? rows.findLastIndex((row) => row.kind === "work" || isMine(row)) : rows.length - 1;
   // it waits for the first word of who may say it. A question of its own comes first
@@ -230,13 +232,12 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
               return <Box key={`${conversation}|${nameOf(row)}`} comes={looksOn && row.kind !== "foot" && behind < SCREEN} rests={rests && behind >= OFF} data-id={row.id} data-part={part} data-over={near === part || undefined} aria-busy={row.id === writing?.id || undefined} data-found={`${conversation}|${row.id}` === marked || undefined} className={`${row.kind === "foot" ? `ends ${inFoot && row === newestRow ? `flow-root ${ROOM}` : ""}` : i === 0 ? "" : mine && first ? "mt-8" : "mt-3"}`}>
                 {!mine && (first || isOutside(rows[i - 1])) && !isOutside(row) && who}
                 {view?.from === "screen" && row.kind === "entry" && row.entry.type === "text" ? <pre className="overflow-x-auto overscroll-x-contain text-xs/normal"><Drawing text={row.entry.text} /></pre>
-                  : <Unfinished.Provider value={row.id === writing?.id}><RowView row={row} live={i === liveAt ? live : null} reader={reader} act={act} /></Unfinished.Provider>}
+                  : <Unfolded.Provider value={row.id === writing?.id}><RowView row={row} live={i === liveAt ? live : null} reader={reader} act={act} /></Unfolded.Provider>}
               </Box>;
             })}
-            {/* where a row of work has it, which may stand here next */}
-            {isTold && <div className="mt-3">{(isMine(newestRow) || isOutside(newestRow)) && who}<p className="flex min-h-8.5 items-center gap-2 pr-1 pl-[calc(13px+.75rem)] text-sm text-dim touch:min-h-11"><Working since={live.since} /></p></div>}
-            {isKept && !inFoot && <div className={ROOM} />}
-            {cut && view && !live && <p className="mt-3 flex min-h-8.5 items-center px-1 text-sm text-dim touch:min-h-11" role="status">{cut}</p>}
+            {/* where a row of work has it, which may stand here next. An agent can be done a moment before its answer is there: that finds its name and its room, until nobody waits for one any more */}
+            {isTold ? <div className="mt-3">{(isMine(newestRow) || isOutside(newestRow)) && who}<p className={`${SAYS} pr-1 pl-[calc(13px+.75rem)]`}><Working since={live.since} /></p></div>
+              : ((isKept && !inFoot) || (cut && view && !live)) && <div className="mt-3">{isKept && isAsked(newestRow) && <div className={rested ? "invisible" : ""}>{who}</div>}<p className={`${SAYS} px-1`} role="status">{cut}</p></div>}
           </div>
         </div>
       </div>

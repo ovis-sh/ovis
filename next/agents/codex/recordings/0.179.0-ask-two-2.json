@@ -1,7 +1,8 @@
 {
  "question": {
   "text": "Which branch should this go to?",
-  "about": "Question 2/2",
+  "about": null,
+  "place": "2/2",
   "many": false,
   "write": true,
   "prose": true,

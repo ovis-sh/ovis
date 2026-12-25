@@ -2,7 +2,7 @@ import { expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { Choice } from "../agent.ts";
 import { omo } from "./agent.ts";
-import { input, press } from "./screen.ts";
+import { input, press, question } from "./screen.ts";
 
 const recorded = (name: string): string => readFileSync(new URL(`recordings/5.1.188-${name}.ansi`, import.meta.url), "utf8");
 const option = (...ids: string[]): Choice => ({ options: ids, text: null });
@@ -14,6 +14,11 @@ it("answers a question with its number, and hands several in together", () => {
   expect(press(recorded("several-ticked"), option("1", "3"))).toMatchObject({ key: "tab", last: true });
   expect(press(recorded("several-ticked"), option("1"))).toMatchObject({ key: "3" });
   expect(press(recorded("review-56"), option("1"))).toMatchObject({ key: "enter", last: true });
+});
+
+it("says which one of several questions it is, also where the open one's tab begins a row", () => {
+  const several = recorded("several-ticked"), row = several.split(/\r?\n/).find((line) => /→ .* Submit/.test(Bun.stripANSI(line)))!;
+  expect([several, several.replace(row, " Checks ✓\n → Route    Submit"), recorded("one-56"), recorded("review-56")].map((screen) => question(screen)?.place)).toEqual(["1/2", "2/2", undefined, undefined]);
 });
 
 it("writes own words in their line only, and hands in what stands there", () => {

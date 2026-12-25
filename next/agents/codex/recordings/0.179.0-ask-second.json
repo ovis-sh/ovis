@@ -1,7 +1,8 @@
 {
  "question": {
   "text": "Which part first?",
-  "about": "Question 2/2",
+  "about": null,
+  "place": "2/2",
   "many": false,
   "write": true,
   "prose": true,

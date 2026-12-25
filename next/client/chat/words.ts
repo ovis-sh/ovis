@@ -1,4 +1,4 @@
-import { language, lasted, t as all } from "../words.ts";
+import { language, t as all } from "../words.ts";
 
 /** The words of the chat and its composer, fetched with it. */
 const en = {
@@ -6,9 +6,9 @@ const en = {
   answerAbove: "Answer on the card above", allowsNothing: "Not sent: nothing typed here allows anything. Answer on the card above.", asMessage: "Send as a message",
   chooseFirst: (range: string) => `Choose one of the options above: type ${range}.`, seeTerminal: "See the terminal", findInChat: "Search conversation", empty: "Nothing said yet.", begins: (agent: string, folder: string) => `What should ${agent} do in ${folder}?`, older: "Show earlier messages", between: "Messages in between are left out. Show more",
   chatFailed: "The conversation could not be read.", fromScreen: "No record of this conversation was found. This is the terminal's text.", newBelow: "New below", workingNow: "Working…", noPc: "Can't reach the PC. Reconnecting…",
-  did: { edit: "Edited", write: "Wrote", read: "Read", command: "Ran" }, does: { edit: "Editing", write: "Writing", read: "Reading", command: "Running" }, worked: "Worked", workedFor: (time: string) => `Worked ${time}`,
-  edits: (n: number) => n === 1 ? "1 edit" : `${n} edits`, commands: (n: number) => n === 1 ? "1 command" : `${n} commands`, reads: (n: number) => n === 1 ? "1 read" : `${n} reads`,
-  tools: (n: number) => n === 1 ? "1 other tool" : `${n} other tools`, thought: "Thought", filesChanged: (n: number) => n === 1 ? "1 file changed" : `${n} files changed`, failedTool: "failed",
+  did: { edit: "Edited", write: "Wrote", read: "Read", search: "Searched", command: "Ran", plan: "Updated the plan", ask: "Asked you" }, does: { edit: "Editing", write: "Writing", read: "Reading", search: "Searching", command: "Running", plan: "Updating the plan", ask: "Asking you" },
+  files: (edited: number, read: number) => { const n = edited || read; return `${n} ${n === 1 ? "file" : "files"} ${edited ? "edited" : "read"}${edited && read ? `, ${read} read` : ""}`; }, searches: (n: number) => n === 1 ? "1 search" : `${n} searches`, lookups: (n: number) => n === 1 ? "1 web lookup" : `${n} web lookups`,
+  commands: (n: number) => n === 1 ? "1 command" : `${n} commands`, times: (name: string, n: number) => `${name} ×${n}`, tools: (n: number, beside: boolean) => beside ? `${n} other tools` : `${n} tools`, inAll: (time: string, alone: boolean) => alone ? `${time} in all` : `(${time} in all)`, thought: "Thought", filesChanged: (n: number) => n === 1 ? "1 file changed" : `${n} files changed`, failedTool: "failed",
   nothingMore: "There is nothing more.", fromSession: (name?: string) => name ? `Message from another session: ${name}` : "Message from another session", taskEnded: "Background task ended",
   noReport: "The task reported no result.", endedAs: { failed: "failed", cancelled: "cancelled" }, stoppedHere: "Stopped", compacted: "Conversation compacted", showSummary: "Show summary", hideSummary: "Hide summary",
   requestFailed: "Request failed", limit: "Usage limit reached", messageTo: (name: string) => `Message ${name}…`, removeFile: (name: string) => `Remove ${name}`, image: (n: number) => `Image ${n}`, tooLarge: (files: string) => `Too large to attach: ${files}. A file can have 32 MB.`, asText: "Paste as text",
@@ -37,8 +37,8 @@ const ko: Words = {
   typeNumber: (range) => `${range} 중 하나를 입력…`, typeNumberOrWords: (range) => `${range} 또는 직접 답변 입력…`, typeNumbers: "고른 번호를 입력하세요. 예: 1 3", typeAnswer: "답변 입력…",
   answerAbove: "위 카드에서 답하세요", allowsNothing: "보내지 않았어요. 여기에 쓴 글로는 아무것도 허락되지 않아요. 위 카드에서 답하세요.", asMessage: "메시지로 보내기",
   chooseFirst: (range) => `위 선택지 중 하나를 고르세요. ${range}를 입력하세요.`, seeTerminal: "터미널에서 보기", findInChat: "대화 검색", empty: "아직 나눈 말이 없어요.", begins: (agent, folder) => `${folder}에서 ${agent}에게 무엇을 맡길까요?`, older: "이전 대화 보기", between: "사이의 대화는 건너뛰었어요. 이어서 보기", chatFailed: "대화를 읽지 못했어요.", fromScreen: "이 대화의 기록을 찾지 못해 터미널의 글을 보여 줘요.",
-  newBelow: "새 메시지", workingNow: "작업 중…", did: { edit: "편집함", write: "작성함", read: "읽음", command: "실행함" }, does: { edit: "편집 중", write: "작성 중", read: "읽는 중", command: "실행 중" }, worked: "작업함", noPc: "PC에 닿지 않아요. 다시 연결하는 중…",
-  workedFor: (time) => `${time} 작업`, edits: (n) => `편집 ${n}개`, commands: (n) => `명령 ${n}개`, reads: (n) => `파일 읽기 ${n}개`, tools: (n) => `다른 도구 ${n}개`, thought: "생각함", filesChanged: (n) => `파일 ${n}개 변경됨`, failedTool: "실패",
+  newBelow: "새 메시지", workingNow: "작업 중…", did: { edit: "편집함", write: "작성함", read: "읽음", search: "검색함", command: "실행함", plan: "계획 업데이트함", ask: "질문함" }, does: { edit: "편집 중", write: "작성 중", read: "읽는 중", search: "검색 중", command: "실행 중", plan: "계획 업데이트 중", ask: "질문 중" }, noPc: "PC에 닿지 않아요. 다시 연결하는 중…",
+  files: (edited, read) => edited ? `파일 ${edited}개 편집${read ? `, ${read}개 읽음` : ""}` : `파일 ${read}개 읽음`, searches: (n) => `검색 ${n}회`, lookups: (n) => `웹 조회 ${n}회`, commands: (n) => `명령 ${n}개`, times: (name, n) => `${name} ${n}회`, tools: (n, beside) => `${beside ? "다른 " : ""}도구 ${n}개`, inAll: (time, alone) => alone ? `전체 ${time}` : `(전체 ${time})`, thought: "생각함", filesChanged: (n) => `파일 ${n}개 변경됨`, failedTool: "실패",
   nothingMore: "더 볼 것이 없어요.", fromSession: (name) => name ? `다른 세션에서 온 메시지: ${name}` : "다른 세션에서 온 메시지", taskEnded: "백그라운드 작업 끝남", noReport: "작업이 결과를 남기지 않았어요.", endedAs: { failed: "실패", cancelled: "취소됨" },
   stoppedHere: "중지됨", compacted: "대화가 압축됨", showSummary: "요약 펼치기", hideSummary: "요약 접기", requestFailed: "요청 실패", limit: "사용 한도에 닿았어요", messageTo: (name) => `${name}에게 메시지…`, removeFile: (name) => `${name} 빼기`, image: (n) => `이미지 ${n}`, tooLarge: (files) => `너무 커서 붙이지 못했어요: ${files}. 파일 하나는 32MB까지예요.`, asText: "텍스트로 붙여넣기",
   cutOff: (n) => `붙여넣은 내용 중 ${n.toLocaleString()}자가 들어가지 않았습니다. 메시지는 20,000자까지 담을 수 있습니다.`, closeList: "목록 닫기", noCommand: "일치하는 명령이 없습니다. 계속 입력하거나 단어를 바꿔 보세요.", signsLeft: (n) => `${n}자 남음`, noneLeft: (most) => `${most.toLocaleString()}자 한도`, tooMuch: (most) => `다 들어가지 않아요. 메시지는 ${most.toLocaleString()}자까지 쓸 수 있어요.`,
@@ -61,8 +61,8 @@ const ko: Words = {
 /** Every word this part says: its own, and those all of Ovis has. */
 export const t = { ...all, ...language === "ko" ? ko : en };
 
-/** How long something took, with its seconds: `2m 36s`. */
+/** How long something took, with its seconds, or its minutes where it took hours: `2m 36s`, `1h 10m`. */
 export function spent(ms: number): string {
-  const seconds = Math.max(0, Math.round(ms / 1000)), rest = seconds % 60, whole = lasted((seconds - rest) * 1000);
-  return [...whole ? [whole] : [], ...!whole || (rest > 0 && seconds < 3600) ? [t.seconds(rest)] : []].join(" ");
+  const seconds = Math.max(0, Math.round(ms / 1000)), minutes = Math.floor(seconds / 60), hours = Math.floor(minutes / 60);
+  return [hours && t.hours(hours), minutes % 60 && t.minutes(minutes % 60), !hours && (seconds % 60 || !minutes) && t.seconds(seconds % 60)].filter((part) => typeof part === "string").join(" ");
 }
