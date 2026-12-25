@@ -34,15 +34,6 @@ export function until(at: number, now: number): string {
 }
 /** Under one percent the first place after the point counts: it is not nothing. */
 export const percent = (value: number): string => `${value > 0 && value < 1 ? value.toFixed(1) : Math.round(value)}%`;
-/** Money, or credits of a service's own. */
-export function amount(sum: number, currency: string | null): string {
-  try { return new Intl.NumberFormat(language, currency ? { style: "currency", currency } : { maximumFractionDigits: 0 }).format(sum); } catch { return `${sum} ${currency}`; }
-}
 /** The clock's time today, with the day before that. */
 export const clock = (at: number): string => new Intl.DateTimeFormat(language,
   Date.now() - at < DAY / 2 ? { hour: "numeric", minute: "2-digit" } : { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(at);
-/** How long something took, with its seconds: `2m 36s`. */
-export function spent(ms: number): string {
-  const seconds = Math.max(0, Math.round(ms / 1000)), rest = seconds % 60, whole = lasted((seconds - rest) * 1000);
-  return [...whole ? [whole] : [], ...!whole || (rest > 0 && seconds < 3600) ? [t.seconds(rest)] : []].join(" ");
-}

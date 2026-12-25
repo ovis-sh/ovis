@@ -13,7 +13,7 @@ import { workspacesOf } from "./pcs.ts";
 import { say } from "./spoken.tsx";
 import { shows, used, wasShown } from "./used.ts";
 import { HOME, isOwn } from "./way.ts";
-import { t } from "./words.ts";
+import { t } from "./card-words.ts";
 
 /** So long the line of something that needs no answer stays, once there is room for it. */
 const HOLD_MS = 3_600;
