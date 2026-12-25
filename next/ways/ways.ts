@@ -2150,10 +2150,41 @@ export const WAYS: Ways = {
     await see(page.getByText("rm -rf build"));
     await see(page.getByText("cwd: /home/me/shop"));
     equal(await page.getByText("description").count(), 0);
-    equal(await page.getByText("test 40").count(), 0);
+    equal(await page.getByText("test 20").count(), 0);
     await page.getByRole("button", { name: "Show all 40 lines" }).tap();
-    await see(page.getByText("test 40"));
+    await see(page.getByText("test 20"));
     await see(page.getByRole("listitem").filter({ hasText: "Write" }).last());
+  } },
+
+  "how a command ended and why a tool failed is seen at once, however long the rest is, and a file from its beginning": { async walk({ page, pc, open }) {
+    const said = (what: string, n = 130): string => Array.from({ length: n }, (_, i) => `${what} ${i + 1};`).join("\n");
+    pc.another("pay", talk({ type: "tool", name: "Bash", summary: "Run the tests", ok: false }, { type: "tool", name: "mcp__shop__orders", summary: "orders", ok: false }, { type: "tool", name: "Read", summary: "src/a.ts" }, { type: "tool", name: "Bash", summary: "Build it" }));
+    pc.details.set("e0", { given: { command: "bun test" }, answer: `${said("test")}\nwrong at src/cart.ts\n\n` });
+    pc.details.set("e1", { given: { store: "a" }, answer: said("order") });
+    pc.details.set("e2", { given: { file_path: "src/a.ts" }, answer: said("line") });
+    // one line, and in it an address that begins in what is left out
+    pc.details.set("e3", { given: { command: "bun run build" }, answer: `begins ${"b".repeat(4_000)} https://example.com/${"c".repeat(2_700)}/last see https://example.com/log` });
+    await open();
+    await page.getByRole("button", { name: /1 read · 2 commands/ }).tap();
+    const step = (name: string): Locator => page.getByRole("listitem").filter({ has: page.getByRole("button", { name }) });
+    const shown = async (name: string, ...which: string[]): Promise<boolean[]> => { const text = (await step(name).locator("pre").allTextContents()).join("\n"); return which.map((part) => text.includes(part)); };
+    const press = async (name: string): Promise<void> => { await step(name).getByRole("button", { name }).tap(); await step(name).locator("pre").last().waitFor(); };
+    await press("Run the tests");
+    deepEqual(await shown("Run the tests", "test 1;", "test 6;", "test 7;", "test 117;", "test 118;", "wrong at src/cart.ts"), [true, true, false, false, true, true]);
+    // the part between them stands where one asks for it, and whoever copies over it is told
+    const copied = await step("Run the tests").evaluate((row) => { const all = [...row.querySelectorAll("pre")].slice(-2), chosen = getSelection()!; chosen.setBaseAndExtent(all[0]!, 0, all[1]!, all[1]!.childNodes.length); const text = chosen.toString(); chosen.removeAllRanges(); return text; });
+    deepEqual(copied.split("\n").map((line) => line.trim()).filter(Boolean).slice(5, 8), ["test 6;", "…", "test 118;"]);
+    await step("Run the tests").getByRole("button", { name: "Show all 131 lines" }).tap();
+    deepEqual(await shown("Run the tests", "test 6;\ntest 7;", "test 117;\ntest 118;", "…"), [true, true, false]);
+    await step("Run the tests").getByRole("button", { name: "Show less" }).tap();
+    deepEqual(await shown("Run the tests", "test 6;", "test 7;", "test 130;"), [true, false, true]);
+    await press("orders");
+    deepEqual(await shown("orders", "order 6;", "order 7;", "order 130;"), [true, false, true]);
+    await press("src/a.ts");
+    deepEqual(await shown("src/a.ts", "line 20;", "line 21;", "line 130;"), [true, false, false]);
+    await press("Build it");
+    deepEqual(await shown("Build it", "begins", "see https://example.com/log"), [true, true]);
+    deepEqual(await step("Build it").getByRole("link").evaluateAll((all) => all.map((one) => one.getAttribute("href"))), ["https://example.com/log"]);
   } },
 
   "a question and its answer, opened again, are words and choices": { async walk({ page, pc, open }) {
