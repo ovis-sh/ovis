@@ -6762,7 +6762,7 @@ export const WAYS: Ways = {
     page.on("request", (request) => { if (request.url().includes(".example")) away.push(request.url()); });
     pc.files.set("/home/me/shop/docs/logo.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="60"/>');
     file(`<h1 align="center">
-  <img src="docs/logo.svg" width="120" alt="Logo"><br>checkout-api
+  <img src="docs/logo.svg" width="120" alt="Logo"><br>checkout-api <img src="docs/logo.svg" height="20" alt="Small">
 </h1>
 
 <!-- nobody reads this -->
@@ -6803,6 +6803,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     doesNotMatch(await box.innerText(), /[<>]|nobody|ran/);
     deepEqual([await box.locator("script, style, iframe, #root, .fixed, [onclick], [href^=javascript]").count(), away], [0, []]);
     doesNotMatch(await page.title(), /ran/);
+    const small = (await box.getByRole("button", { name: "Small" }).locator("img").boundingBox())!;
+    deepEqual([small.width, small.height], [80, 20]);
 
     // a tag that would take what follows it for its own, or all of the page
     file("A page has a <title> of its own.\n\n<b>Bold</b> it is.\n");
