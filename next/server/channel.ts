@@ -30,9 +30,13 @@ export class Channel {
   #at = 0;
   #said = "";
   #asked: Json = {};
+  #pending: Json[] = [];
+  #writes: { line: object; start: boolean; resolve: (result: Result) => void }[] = [];
+  #draining = false;
   #answers: Record<string, string> = {};
   #watcher: FSWatcher;
   #closed = false;
+  problem: "missing" | "signed_out" | null = null;
 
   #start: (() => Promise<string | boolean>) | undefined;
   #starting: Promise<string | boolean> | undefined;
@@ -83,7 +87,7 @@ export class Channel {
   }
 
   async stop(): Promise<Result> {
-    return this.#tell({ type: "control_request", request_id: crypto.randomUUID(), request: { subtype: "interrupt" } }, false);
+    return this.#tell({ type: "control_request", request_id: crypto.randomUUID(), request: { subtype: "interrupt" } }, false, true);
   }
 
   async answer({ question: id, options, text }: Answer): Promise<Result> {
@@ -97,23 +101,41 @@ export class Channel {
     } else if (options[0] === "yes") {
       response = { behavior: "allow", updatedInput: request.input };
     }
-    return this.#tell({ type: "control_response", response: { subtype: "success", request_id, response } });
+    const result = await this.#tell({ type: "control_response", response: { subtype: "success", request_id, response } });
+    if (result.result === "delivered") {
+      const next = this.#pending.shift();
+      this.#asked = next ?? {};
+      this.#answers = {};
+      if (next) this.#ask(); else this.#now("working", null);
+    }
+    return result;
   }
 
   /** Writes one complete JSON request to the FIFO. */
-  async #tell(line: object, start = true): Promise<Result> {
+  #tell(line: object, start = true, priority = false): Promise<Result> {
+    return new Promise((resolve) => { const item = { line, start, resolve }; if (priority) this.#writes.unshift(item); else this.#writes.push(item); void this.#drainWrites(); });
+  }
+
+  async #drainWrites(): Promise<void> {
+    if (this.#draining) return;
+    this.#draining = true;
+    try { while (this.#writes.length > 0) { const item = this.#writes.shift()!; item.resolve(await this.#write(item.line, item.start)); } }
+    finally { this.#draining = false; }
+  }
+
+  async #write(line: object, start = true): Promise<Result> {
     let pipe: number | undefined;
     for (let attempt = 0; attempt < (start ? 200 : 1); attempt++) {
       try {
         pipe = openSync(join(this.folder, "in"), constants.O_WRONLY | constants.O_NONBLOCK);
         break;
       } catch {
-        if (!start || !this.#start) return { result: "refused", why: "no_agent" };
-        if (attempt === 0 && !await this.#begin()) return { result: "refused", why: "no_agent" };
+        if (!start || !this.#start) return { result: "refused", why: "no_agent", message: this.problem === "missing" ? "Claude is not installed on this PC." : this.problem === "signed_out" ? "Claude is not signed in on this PC." : "Claude is not running." };
+        if (attempt === 0 && !await this.#begin()) return { result: "refused", why: "no_agent", message: this.problem === "missing" ? "Claude is not installed on this PC." : this.problem === "signed_out" ? "Claude is not signed in on this PC." : "Claude is not running." };
         await Bun.sleep(50);
       }
     }
-    if (pipe === undefined) return { result: "refused", why: "no_agent" };
+    if (pipe === undefined) return { result: "refused", why: "no_agent", message: this.problem === "missing" ? "Claude is not installed on this PC." : this.problem === "signed_out" ? "Claude is not signed in on this PC." : "Claude is not running." };
     try {
       for (let rest = Buffer.from(`${JSON.stringify(line)}\n`); rest.length > 0;) {
         try {
@@ -209,14 +231,20 @@ export class Channel {
       this.news(this.#said += delta["text"]);
       this.status = "working";
     } else if (line["type"] === "control_request") {
-      if (this.question) return;
+      if (this.question) { this.#pending.push(line); return; }
       this.#asked = line;
       this.#answers = {};
       this.#ask();
     } else if (line["type"] === "result") {
-      this.#now("idle");
+      if (line["is_error"] && /auth|login|sign.?in/i.test(String(line["result"] ?? line["error"] ?? ""))) this.problem = "signed_out";
+      this.status = "idle";
+      this.question = null;
+      this.news(this.#said);
     } else if (line["type"] === "user" && this.question) {
-      this.#now("working");
+      const next = this.#pending.shift();
+      this.#asked = next ?? {};
+      this.#answers = {};
+      if (next) this.#ask(); else this.#now("working", null);
     }
   }
 }

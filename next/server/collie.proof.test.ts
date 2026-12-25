@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "bun:test";
@@ -28,7 +28,8 @@ for (;;) { const bytes = Buffer.alloc(4096), count = readSync(input, bytes, 0, b
 `;
 
 function proof(): { next: ReturnType<typeof createNext>; root: string; output: string; runtime: Runtime; close: () => void } {
-  const root = mkdtempSync(join(tmpdir(), "ovis-collie-proof-")), files = collieFiles(root), processes = new Map<string, ReturnType<typeof Bun.spawn>>(), state = { pane: null as string | null };
+  const root = mkdtempSync(join(tmpdir(), "ovis-collie-proof-")), files = collieFiles(root), bin = join(root, "bin"), processes = new Map<string, ReturnType<typeof Bun.spawn>>(), state = { pane: null as string | null };
+  mkdirSync(bin, { recursive: true }); writeFileSync(join(bin, "claude"), "#!/bin/sh\n[ \"$1\" = auth ] && exit 0\nexit 0\n"); chmodSync(join(bin, "claude"), 0o755);
   const reading = (): Reading => ({ version: "proof", workspaces: state.pane ? [{ kind: "workspace", id: "collie-home", name: "콜리", panes: [state.pane], tabs: ["collie-tab"], folder: files.dot }] : [], tabs: state.pane ? [{ kind: "tab", id: "collie-tab", name: "콜리", shape: { pane: state.pane }, alone: null }] : [], panes: state.pane ? [{ kind: "pane", id: state.pane, agent: { id: "claude", name: "Claude Code" }, status: "idle", given: "콜리", titled: "콜리", terminal: state.pane, folder: files.dot }] : [], marks: new Map([[state.pane ?? "", "proof"]]) });
   const runtime: Runtime = {
     kind: "herdr",
@@ -36,12 +37,13 @@ function proof(): { next: ReturnType<typeof createNext>; root: string; output: s
     state: async (pane) => pane === state.pane ? { agent: "claude", status: "idle", mark: "proof", since: null } : null,
     screen: async () => "",
     history: async () => "",
-    type: async (pane, input) => { if (!("command" in input)) return; state.pane ??= "collie-pane"; mkdirSync(files.dot, { recursive: true }); if (!existsSync(files.input)) Bun.spawnSync(["mkfifo", files.input]); const child = Bun.spawn([process.execPath, "-e", STANDIN], { env: { ...process.env, COLLIE_IN: files.input, COLLIE_OUT: files.output }, stdout: "ignore", stderr: "pipe" }); processes.set(pane, child); },
+    type: async (pane, input) => { if (!("command" in input)) return; state.pane ??= "collie-pane"; mkdirSync(files.dot, { recursive: true }); if (!existsSync(files.input)) Bun.spawnSync(["mkfifo", files.input]); const child = Bun.spawn([process.execPath, "-e", STANDIN], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, COLLIE_IN: files.input, COLLIE_OUT: files.output }, stdout: "ignore", stderr: "pipe" }); processes.set(pane, child); },
     running: async (pane) => ({ folder: files.dot, processes: processes.has(pane) ? [{ pid: processes.get(pane)!.pid, argv: ["claude"] }] : [], session: "standin-session" }),
     open: async () => { throw new Error("not used"); }, change: async () => { state.pane = "collie-pane"; return state.pane; }, worktrees: async () => [], watched: async () => false, seen: async () => true,
   };
+  const path = process.env.PATH; process.env.PATH = `${bin}:${path ?? ""}`;
   const next = createNext(runtime, root, null, undefined, undefined, undefined, { pane: null, folder: root });
-  return { next, root, output: files.output, runtime, close: () => { for (const process of processes.values()) process.kill(); void next.stop(); rmSync(root, { recursive: true, force: true }); } };
+  return { next, root, output: files.output, runtime, close: () => { process.env.PATH = path; for (const process of processes.values()) process.kill(); void next.stop(); rmSync(root, { recursive: true, force: true }); } };
 }
 
 it("proves the real createNext Collie path with a stream-json stand-in", async () => {
@@ -53,6 +55,8 @@ it("proves the real createNext Collie path with a stream-json stand-in", async (
     expect((first as Extract<Event, { type: "all" }>).entities.some((entity: Entity) => entity.kind === "collie")).toBe(true);
     const request = crypto.randomUUID();
     expect(await (await next.fetch(new Request("http://pc/v1/collie", { method: "POST", body: JSON.stringify({ request, act: "wake", text: "첫 메시지" }) })))!.json()).toMatchObject({ request, result: "delivered" });
+    const started = await waitFor(readEvent, (event) => event.type === "change" && event.put.some((entity) => entity.kind === "pane" && entity.id === "collie-pane"));
+    expect(started.type === "change" && started.put.some((entity) => entity.kind === "pane" && entity.id === "collie-pane")).toBe(true);
     await waitFor(() => readFileSync(output, "utf8"), (value) => value.includes("permission-1"), 5_000);
     const isQuestion = (entity: unknown, prefix: string): entity is Extract<Entity, { kind: "question" }> => { const item = entity as Entity; return item.kind === "question" && item.id.startsWith(prefix); };
     const cardEvent = await waitFor(readEvent, (event) => event.type === "change" && event.put.some((entity) => isQuestion(entity, "permission-1")), 5_000);

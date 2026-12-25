@@ -44,7 +44,7 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: 
   const [kind, setKind] = useState<"work" | "collie">("work");
   const collies = pcs.flatMap((pc) => { const collie = collieOf(pc); return collie ? [{ pc, collie }] : []; });
   // nobody knows what an agent does on a PC that is off
-  const panesOf = (pc: PcView, workspace: Workspace): Pane[] => panesNow(pc, workspace).map((pane) => isAway(all, pc) ? { ...pane, status: "idle", failed: false, background: false, since: undefined } : pane);
+  const panesOf = (pc: PcView, workspace: Workspace): Pane[] => panesNow(pc, workspace).filter((pane) => !pane.collie).map((pane) => isAway(all, pc) ? { ...pane, status: "idle", failed: false, background: false, since: undefined } : pane);
   const sent = useSyncExternalStore(outbox.subscribe, outbox.items);
   const seen = useSyncExternalStore(read.subscribe, read.panes);
   useSyncExternalStore(placings.subscribe, placings.now);

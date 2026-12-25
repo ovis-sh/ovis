@@ -125,7 +125,8 @@ export class List {
   colliePane(pane: string): void {
     if (!this.#collie || this.#collie.pane === pane) return;
     this.#collie = { ...this.#collie, pane };
-    this.#take([...this.#entities.values()].map(({ entity }) => entity.kind === "collie" ? this.#collie! : entity));
+    const current = [...this.#entities.values()].map(({ entity }) => entity.kind === "collie" ? this.#collie! : entity), known = this.#entities.get(`pane:${pane}`)?.entity;
+    this.#take(known ? current : [...current, { kind: "pane", id: pane, agent: { id: "claude", name: "Claude Code" }, collie: true, status: "working", title: "콜리", folder: "", since: Date.now() }]);
   }
 
 
@@ -164,8 +165,9 @@ export class List {
         const { parent: opened, ...all } = this.known(id);
         return { ...all, ...!parent && opened && here.has(opened) ? { parent: opened } : {} };
       };
-      const colliePane = this.#collie?.pane ?? "", hidden = new Set(workspaces.filter(({ panes }) => panes.includes(colliePane)).map(({ id }) => id)), shown = rested.filter(({ id }) => id !== colliePane), visible = placed.filter(({ id }) => !hidden.has(id));
-      this.#take([this.#pc, ...(this.#collie ? [this.#collie] : []), ...this.runtime.elsewhere || !this.asksPulls() ? visible : this.#pulls.place(visible, new Map(found.flatMap(({ id, agent, terminal }) => agent && id !== colliePane ? [[id, `${marks.get(id)} ${terminal}`]] : []))), ...tabs.filter(({ shape }) => !panesIn(shape).includes(colliePane)), ...shown.map((pane) => ({ ...pane, ...chats.has(pane.id) ? { chat: chats.get(pane.id)! } : {}, ...known(pane) })), ...this.#asking.values(), ...this.limits?.now() ?? []], first);
+      const colliePane = this.#collie?.pane ?? "", hidden = new Set(workspaces.filter(({ panes }) => panes.includes(colliePane)).map(({ id }) => id)), shown = rested.filter(({ id }) => id !== colliePane), visible = placed.filter(({ id }) => !hidden.has(id)), collie = found.find(({ id }) => id === colliePane);
+      const work = this.runtime.elsewhere || !this.asksPulls() ? visible : this.#pulls.place(visible, new Map(found.flatMap(({ id, agent, terminal }) => agent && id !== colliePane ? [[id, `${marks.get(id)} ${terminal}`] as const] : []))), tabsShown = tabs.filter(({ shape }) => !panesIn(shape).includes(colliePane)), collieShown: Entity[] = collie ? [{ ...collie, collie: true } as unknown as Pane] : [], panesShown: Entity[] = shown.map((pane) => ({ ...pane, ...chats.has(pane.id) ? { chat: chats.get(pane.id)! } : {}, ...known(pane) }));
+      this.#take([this.#pc, ...(this.#collie ? [this.#collie] : []), ...work, ...tabsShown, ...collieShown, ...panesShown, ...this.#asking.values(), ...this.limits?.now() ?? []], first);
     } catch (error) {
       // what was known stays: a runtime that restarts must not empty anybody's list
       this.#pc = { ...this.#pc, problem: error instanceof Error ? error.message : String(error), off: this.#isOff(error) || undefined, ...this.told() };

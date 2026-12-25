@@ -145,6 +145,8 @@ export const Pane = z.object({
   own: z.optional(id),
   /** The agent that runs in it; null for a plain terminal. */
   agent: z.nullable(z.object({ id, name: z.string() })),
+  /** This pane belongs to the Collie and is omitted from Work rows. */
+  collie: z.optional(z.literal(true)),
   /** The runtime's display name, when one was assigned independently of its title. */
   name: z.optional(z.string()),
   status: Status,
@@ -347,7 +349,7 @@ const Place = z.object({ conversation: id, after: z.nullable(id) });
 export const Receipt = z.discriminatedUnion("result", [
   z.object({ request, result: z.literal("delivered"), back: z.optional(z.array(z.object({ request, text: z.string() }))), opened: z.optional(z.literal(true)), place: z.optional(Place) }),
   z.object({ request, result: z.literal("gone"), now: z.catch(z.nullable(Question), null) }),
-  z.object({ request, result: z.literal("refused"), why: word(["question", "draft", "no_input", "no_agent", "conversation", "working", "failed"], "failed"), draft: z.optional(z.string()) }),
+  z.object({ request, result: z.literal("refused"), why: word(["question", "draft", "no_input", "no_agent", "conversation", "working", "failed"], "failed"), draft: z.optional(z.string()), message: z.optional(z.string()) }),
   z.object({ request, result: z.literal("unclear"), place: z.optional(Place) }),
 ]);
 export type Receipt = z.infer<typeof Receipt>;

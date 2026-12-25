@@ -44,7 +44,7 @@ export function CollieScreen({ pcs, at, outbox, drafts, read }: ScreenProps) {
       if (!response.ok) throw new Error("message");
       const receipt = Receipt.parse(await response.json());
       if (receipt.result === "delivered") setDraft("");
-      else setError(receipt.result === "refused" && receipt.why === "no_agent" ? t.collieSignIn : receipt.result === "refused" && receipt.why === "question" ? t.collieQuestion : receipt.result === "unclear" ? t.collieUnclear : t.collieSendFailed);
+      else setError(receipt.result === "refused" && receipt.why === "no_agent" ? receipt.message ?? t.collieSignIn : receipt.result === "refused" && receipt.why === "question" ? t.collieQuestion : receipt.result === "unclear" ? t.collieUnclear : t.collieSendFailed);
     } catch { setError(t.collieSendFailed); }
     finally { setBusy(false); }
   };
@@ -56,13 +56,13 @@ export function CollieScreen({ pcs, at, outbox, drafts, read }: ScreenProps) {
     if (!endpoint) return;
     await fetch(`${endpoint}/stop`, { method: "POST", body: JSON.stringify({ request: crypto.randomUUID() }) });
   };
-  if (pane !== null && pane !== undefined) return <PaneScreen {...({ pcs, at: { ...at, pane }, path: "/collie", outbox, drafts, read, covered: false } as ScreenProps)} />;
+  if (pane !== null && pane !== undefined) return <PaneScreen {...({ pcs, at: { ...at, pane }, path: "/collie", outbox, drafts, read, covered: false } as unknown as ScreenProps)} />;
   if (!pc || !collie) return <main className="flex h-full items-center justify-center p-8 text-dim">{t.collieUnavailable}</main>;
   return <main className="flex h-full min-h-0 flex-col bg-panel" aria-label={t.collieName}>
     <header className="flex flex-none items-center border-b border-hair px-safe-4 py-3"><div><h1 className="font-semibold text-strong">{t.collieName}</h1><p className="text-xs text-dim">{collie.away ? t.collieAway : t.collieGreeting}</p></div></header>
     <div className="min-h-0 flex-1 overflow-auto px-safe-4 py-4">
       {!chat?.entries.length && <p className="mx-auto max-w-prose py-12 text-center text-dim">{isOn(pc) ? t.collieWelcome : t.connection[pc.connection]}</p>}
-      <div className="mx-auto flex max-w-prose flex-col gap-3">{chat?.entries.map((entry) => { const text = wordsOf(entry); return text ? <article key={entry.id} className={`rounded-lg px-3 py-2 ${entry.type === "user" ? "ml-8 bg-row" : "mr-8 bg-chrome"}`}><p className="whitespace-pre-wrap">{text}</p></article> : null; })}</div>
+      <div className="mx-auto flex max-w-prose flex-col gap-3">{chat?.entries.map((entry) => { const text = wordsOf(entry); return text ? <article key={entry.id} className={`rounded-lg px-3 py-2 ${entry.type === "user" ? "ml-8 bg-row" : "mr-8 bg-chrome"}`}><p className="whitespace-pre-wrap">{text}</p></article> : null; })}{pc.live && pc.live.pane === String(pane) && pc.live.text && <article className="mr-8 rounded-lg bg-chrome px-3 py-2"><p className="whitespace-pre-wrap">{pc.live.text}</p></article>}</div>
       {question && <div className="mx-auto mt-4 max-w-prose rounded-lg border border-accent p-3"><p className="mb-2 font-medium">{question.text}</p><div className="flex flex-wrap gap-2">{question.options.map((option) => <button key={option.id} type="button" className="rounded-md bg-row px-3 py-2 hover:bg-row-hover" onClick={() => void answer(option.id)}>{option.label}</button>)}</div></div>}
       {error && <p className="mx-auto max-w-prose py-2 text-sm text-bad">{error}</p>}
     </div>
