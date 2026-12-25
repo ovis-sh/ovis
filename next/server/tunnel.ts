@@ -150,6 +150,10 @@ export class Tunnel {
     return this.reaches(pc);
   }
 
+
+  /** Whether a key is this device now. */
+  knows(device: string): boolean { return Object.keys(this.#kept.keys).some((key) => this.whose(key)?.device === device); }
+
   /** The devices are others now: who is none any more is out at once. */
   recheck(): void { this.#tell({}); }
 

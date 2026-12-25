@@ -37,6 +37,14 @@ it("takes several words that were said to an agent at work for one turn, and wha
   expect(begunAt([entry("/model", 1_000, { type: "note", of: "output" }), entry("task", 9_000, { type: "note", of: "task" }), entry("t1", 9_500, { type: "tool" })], false)).toEqual({ at: 9_000 });
 });
 
+it("has the command that made a conversation shorter before the line that says so, and not what its program prints for its terminal", () => {
+  const all = [entry("go", 1_000, { type: "user" }), entry("t1", 2_000, { type: "tool" }), entry("done", 3_000, { type: "text", ends: true }), entry("gist", 90_000, { type: "note", of: "summary" }), entry("short", 80_000, { type: "user", text: "/compact keep the names" }), entry("said", 90_001, { type: "note", of: "output", text: "Compacted (ctrl+o to see full summary)" })];
+  const rows = (entries: Entry[]): string[][] => rowsOf(entries, [], { resting: true, thinking: false }).flatMap((row) => "of" in row ? [[row.id, row.of]] : []);
+  expect(rows(all)).toEqual([["go", "go"], ["t1", "go"], ["done", "go"], ["foot:t1", "go"], ["short", "short"], ["gist", "short"]]);
+  // what is said after it stays there, also the same command once more, and any other answer of a command is told
+  for (const text of ["/compact", "/compactor"]) expect(rows([...all, entry("on", 91_000, { type: "user", text }), entry("no", 92_000, { type: "note", of: "output", text: "Not enough messages to compact." })]).map(([id]) => id).slice(-4)).toEqual(["short", "gist", "on", "no"]);
+});
+
 it("counts a turn from its beginning, also over what somebody said while the agent worked, and an answer has the time it came", () => {
   const rows = rowsOf([
     entry("go", 1, { type: "user" }), entry("t1", 1_000, { type: "tool" }), entry("also", 60_000, { type: "user" }), entry("t2", 61_000, { type: "tool" }), entry("half", 70_000, { type: "text", update: true }), entry("and", 71_000, { type: "user" }), entry("t3", 90_000, { type: "tool" }), entry("done", 100_000, { type: "text" }),
@@ -323,6 +331,19 @@ it("puts a command above what it printed, says where its answer is while the rec
   const view = viewOf([one, output("p1")]), rows = rowsOf(view.entries, shown([cost], view, true, 60_000), { resting: true, thinking: false, above: new Map([["1", "p1"]]) });
   expect(rows.map(({ id }) => id).filter((id) => !id.startsWith("foot"))).toEqual(["one", "1", "p1"]);
   expect([spent([cost], viewOf([one]), true, 60_000).size, spent([cost], viewOf([one]), true, 900_000).size, spent([cost], view, true, 900_000).size]).toEqual([0, 1, 0]);
+});
+
+it("puts what somebody said to make the conversation shorter above the line that says that it is, also where the record has no word of it", () => {
+  const all = [entry("gist", 500, { type: "note", of: "summary" }), entry("go", 1_000, { type: "user" }), entry("done", 2_000, { type: "text", ends: true })], shorter = entry("shorter", 60_000, { type: "note", of: "summary" }), itself = entry("itself", 2_500, { type: "note", of: "summary" });
+  const ids = (entries: Entry[], text = "/compact"): string[] => {
+    const items = [sent("said", text, "done", { made: 3_000, settled: 4_000 })], view = viewOf(entries);
+    return rowsOf(entries, shown(items, view, false, 5_000), { resting: true, thinking: false, above: aboveOf(items, view, found(items, view)) }).map(({ id }) => id);
+  };
+  // the line with the copies stays with the answer
+  expect([ids(all), ids([...all, shorter]), ids([...all, shorter], "/compress it"), ids([...all, shorter], "/compactor")])
+    .toEqual([["gist", "go", "done", "foot:done", "said"], ...Array(2).fill(["gist", "go", "done", "foot:done", "said", "shorter"]), ["gist", "go", "done", "foot:done", "shorter", "said"]]);
+  // one that the program made by itself just before that, and that nobody had seen here yet
+  expect([ids([...all, itself]), ids([...all, itself, shorter])]).toEqual([["gist", "go", "done", "foot:done", "itself", "said"], ["gist", "go", "done", "foot:done", "itself", "said", "shorter"]]);
 });
 
 it("lets a message that went wrong stay at the end, where it is seen, until somebody says something more from here", () => {

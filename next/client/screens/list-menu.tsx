@@ -12,7 +12,7 @@ import { Rename } from "../rename.tsx";
 import { used } from "../used.ts";
 import { isOwn, isReached } from "../way.ts";
 import { t } from "../words.ts";
-import { nameOf, treeOf } from "../workspaces.ts";
+import { nameOf, onOf, treeOf } from "../workspaces.ts";
 import { CloseWorkspace } from "./close.tsx";
 import { DeleteWorktree } from "./delete-worktree.tsx";
 import { words } from "./menu-words.ts";
@@ -58,7 +58,7 @@ export function ListMenu({ pcs, list, drafts, chosen, isOpen, fold }: { pcs: rea
     const begin = { icon: Bot, label: words.newAgentTab, href: linkToNew(pc, workspace.id) };
     const peers = kind === "workspace" && !searching ? peersOf(pcs, pc, workspace.id) : [], at = peers.indexOf(workspace.id);
     const goes = (icon: Choice["icon"], label: string, to: number): Choice[] => at < 0 || !peers[to] ? [] : [{ icon, label, act: () => place(pc, workspace.id, peers[to > at ? to + 1 : to] ?? null) }];
-    if (kind === "workspace") return { title: nameOf(workspace), place: <span className="font-mono">{[workspace.branch, workspace.folder].filter(Boolean).join(" · ")}</span>, choices: [
+    if (kind === "workspace") return { title: nameOf(workspace), place: <span className="font-mono">{[onOf(workspace), workspace.folder].filter(Boolean).join(" · ")}</span>, choices: [
       ...pinned("workspace", workspace.id, words.pinWorkspace, words.unpinWorkspace),
       ...goes(ArrowUp, words.moveUp, at - 1), ...goes(ArrowDown, words.moveDown, at + 1),
       begin,

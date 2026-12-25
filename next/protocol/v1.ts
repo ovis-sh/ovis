@@ -102,6 +102,8 @@ export const Workspace = z.object({
   checkout: z.optional(z.string()),
   /** The branch checked out there; none is told while no branch is. */
   branch: z.optional(z.string()),
+  /** HEAD is at a commit of its own there: what is committed is on no branch. */
+  detached: z.optional(z.literal(true)),
   /** The branch that the open pull request of its own branch is to go into. */
   base: z.optional(z.string()),
   /** Its branch's pull requests and those its agents spoke of last, the one that most needs somebody first. Of an open one the state tells what it waits for: `failing` checks, `changes` that were asked for, `pending` checks, or nothing. */
@@ -313,6 +315,8 @@ export const Writing = z.object({
   /** The chat's `conversation` it belongs to, and the newest entry there when this was told: once there is a text after that, these words are in it. No conversation: it is not known yet, or not any more, what it writes. */
   conversation: z.nullable(id), after: z.nullable(id),
   keep: z.number(), text: z.string(),
+  /** It makes its conversation shorter now, and does nothing else meanwhile. */
+  compacts: z.optional(z.boolean()),
 });
 export type Writing = z.infer<typeof Writing>;
 

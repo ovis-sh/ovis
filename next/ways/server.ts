@@ -2,7 +2,7 @@ import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
 import { panesIn } from "../protocol/shape.ts";
 import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
-import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Cuts, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, keyOf, Late, Later, limitIn, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, type Pin, type Piece, PinChange, type Question, type Receipt, type Runs, type Shape, type Tab, type Task, Told, type Work, type Workspace, type Worktrees, type Writing, type Viewing as OfView } from "../protocol/v1.ts";
+import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Cuts, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, isSaid, keyOf, Late, Later, limitIn, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, type Pin, type Piece, PinChange, type Question, type Receipt, type Runs, type Shape, type Tab, type Task, Told, type Work, type Workspace, type Worktrees, type Writing, type Viewing as OfView } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
 const without = (shape: Shape, pane: string): Shape | null => {
@@ -182,7 +182,7 @@ export class ScriptedPc {
   #readers = new Set<{ tell(event: Event): void; end(): void }>();
   #conversation = new Map<string, number>();
   /** By pane, what its agent writes, and who hears that; by the name of its stream, what each page looks at. */
-  readonly #words = new Map<string, Pick<Writing, "conversation" | "after" | "text">>();
+  readonly #words = new Map<string, Pick<Writing, "conversation" | "after" | "text" | "compacts">>();
   readonly #hearers = new Map<string, Set<() => void>>();
   readonly #pages = new Map<string, (panes: Look["panes"]) => void>();
   /** The chats that the last page to say so had on its screen. */
@@ -226,6 +226,11 @@ export class ScriptedPc {
   /** Its agent writes this now, and the record does not have it yet; nothing where that has it. */
   writes(pane: string, text: string): void {
     this.#words.set(pane, { conversation: this.#conversationOf(pane), after: this.chats.get(pane)?.at(-1)?.id ?? null, text });
+    for (const changed of this.#hearers.get(pane) ?? []) changed();
+  }
+  /** Its agent makes the conversation shorter now, or has done so. */
+  compacts(pane: string, compacts: boolean): void {
+    this.#words.set(pane, { conversation: null, after: null, text: "", compacts });
     for (const changed of this.#hearers.get(pane) ?? []) changed();
   }
   /** It does not know any more what its agent writes, as after a while in which nobody looked. */
@@ -340,8 +345,9 @@ export class ScriptedPc {
     if (what === "chat" && entry === "search") {
       const all = this.chats.get(pane) ?? [], words = query.get("words")!, end = Number(query.get("before") ?? all.length), start = Math.max(0, end - this.page);
       const finds = all.slice(start, end).toReversed().flatMap((entry): Finds["finds"] => {
-        const at = entry.type === "user" || entry.type === "text" ? entry.text.toLowerCase().indexOf(words.toLowerCase()) : -1;
-        return at < 0 || !("text" in entry) ? [] : [{ entry: entry.id, end: query.get("before"), mine: entry.type === "user", at: entry.at, lead: entry.text.slice(0, at), words: entry.text.slice(at, at + words.length), rest: entry.text.slice(at + words.length) }];
+        // as a PC does: also over the end of a line and where a word is bold, but not in what an agent said on its way
+        const text = isSaid(entry) && !(entry.type === "text" && entry.update) ? entry.text.replaceAll("**", "").replace(/\s+/g, " ") : "", at = text.toLowerCase().indexOf(words.toLowerCase());
+        return at < 0 ? [] : [{ entry: entry.id, end: query.get("before"), mine: entry.type === "user", at: entry.at, lead: text.slice(0, at), words: text.slice(at, at + words.length), rest: text.slice(at + words.length) }];
       });
       return Response.json({ conversation: this.#conversationOf(pane), before: start > 0 ? String(start) : null, ends: query.has("before") ? [query.get("before")!] : [], finds } satisfies Finds);
     }

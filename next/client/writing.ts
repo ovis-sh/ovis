@@ -2,8 +2,8 @@ import { MOST_LOOKS, Writing } from "../protocol/v1.ts";
 import { within } from "./outbox.ts";
 import { fetch, isReached } from "./way.ts";
 
-/** What the agent of a pane writes now, and after which entry of its conversation. */
-export type Words = Pick<Writing, "conversation" | "after" | "text">;
+/** What the agent of a pane writes now, and after which entry of its conversation; or that it makes that shorter. */
+export type Words = Pick<Writing, "conversation" | "after" | "text" | "compacts">;
 /** Nobody tells what it writes. */
 const UNTOLD: Words = { conversation: null, after: null, text: "" };
 
@@ -104,7 +104,7 @@ export class Writings {
     if (!data || !stream) return;
     const key = `${data.pc === undefined ? this.at : this.#behind(data.pc)}|${data.pane}`, text = (stream.texts.get(key) ?? "").slice(0, data.keep) + data.text;
     stream.texts.set(key, text);
-    stream.hears.get(key)?.({ conversation: data.conversation, after: data.after, text });
+    stream.hears.get(key)?.({ conversation: data.conversation, after: data.after, compacts: data.compacts, text });
   }
 
   #behind(pc: string): string { return `${this.at}/pc/${encodeURIComponent(pc)}`; }

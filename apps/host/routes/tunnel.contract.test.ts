@@ -303,7 +303,9 @@ describe.skipIf(process.platform === "win32")("the way to this PC from any netwo
     const dir = folder();
     env("OVIS_TUNNEL_BIN", program(dir));
     const { fixture, device, service } = await createListedPc((close) => cleanups.push(close)), ovis = asked(fixture.app, dir);
+    expect(ovis.tunnel!.knows(device.id)).toBe(false);
     expect(ovis.tunnel!.bind(key("a"), device.id)).toBe("bound");
+    expect(ovis.tunnel!.knows(device.id)).toBe(true);
     await until(() => ovis.told().at(-1)?.keys[0] === key("a"));
     const { accountMailbox } = fixture.app.context.services;
     // once the account names it no more it is out, and in again with the same key once it does
@@ -313,6 +315,7 @@ describe.skipIf(process.platform === "win32")("the way to this PC from any netwo
       list.version++;
       await accountMailbox.readSnapshot();
       await until(() => ovis.told().at(-1)?.keys.length === Number(eligible));
+      expect(ovis.tunnel!.knows(device.id)).toBe(eligible);
     }
     using asks = spyOn(accountMailbox, "confirmsListing").mockImplementation(async () => "unreachable");
     expect((await ovis.through(key("a"), "/v1/way")).status).toBe(503);

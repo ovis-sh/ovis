@@ -25,7 +25,7 @@ export type UnreadRow = { kind: "unread"; id: "unread"; now: boolean } & Waits;
  * The rows of a conversation, with the answers given from this device at their time and its messages at the end until the
  * record has them. `resting`: the last turn is over too. `begun`: its beginning is here; without it nothing sums up what the
  * oldest turn said and how long it took. Without `thinking` nothing is told of what the model thought.
- * `above`: by its request, above which entry one stands that went wrong. Where that is not here it stays at the end.
+ * `above`: by its request, above which entry one stands (`aboveOf`). Where that is not here it stays at the end.
  * `waits`: from which of the messages that went they wait for the agent, as it is at the one before or at something else; null
  * where none does. A command is carried out at once, or nobody can tell. Where its record tells what waits, that is the `queue`,
  * with what was not sent from here; `has` tells which of it was (`found`), `back` of what waits no more though nobody read it,
@@ -51,7 +51,7 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   const told = (): void => {
     const said = part.flatMap((entry) => entry.type === "text" && !entry.update ? [entry] : []), last = said.at(-1);
     // what its program noted since stands below that
-    if (whole && last) rows.splice(rows.findLastIndex((row) => row.kind !== "entry" || !isAside(row.entry)) + 1, 0, { kind: "foot", id: `foot:${part[0]!.id}`, of, text: said.map(({ text }) => text).join("\n\n"), at: last.at });
+    if (whole && last) rows.splice(rows.findLastIndex((row) => row.kind === "entry" ? !isAside(row.entry) : row.kind !== "sent" || row.sent.what.kind !== "message") + 1, 0, { kind: "foot", id: `foot:${part[0]!.id}`, of, text: said.map(({ text }) => text).join("\n\n"), at: last.at });
   };
   const over = (): void => {
     // of a call it is told when it began, and of the last one nothing when it was over; but with a question its work was
@@ -74,7 +74,7 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
     if (how) spoken = entry.at;
     if (open) open.asked += waited;
     if (how) { part = []; whole = true; }
-    if (how && above?.size) {
+    if (above?.size) {
       const isBelow = ({ id }: SentRow): boolean => above.get(id) === entry.id;
       rows.push(...own.filter(isBelow));
       own = own.filter((one) => !isBelow(one));
@@ -85,7 +85,11 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
       // what is told beside the work may come long after it, and with what changed no time is told
       if (!open || !(entry.type === "files" || isAside(entry))) close(entry.at); else if (entry.type !== "files") open.beside ??= entry.at;
       from = entry.at;
+      // with a key of the terminal, and the line across the chat says it
+      if (entry.type === "note" && entry.of === "output" && /^Compacted \([^()\n]+\)$/.test(entry.text)) continue;
       rows.push({ kind: "entry", id: entry.id, of, entry, after, begins: how === "begins" && !isPersons(entry), during: how === "during" });
+      // its record has the command that made the conversation shorter only after that
+      if (last?.kind === "entry" && last.entry.type === "note" && last.entry.of === "summary" && entry.type === "user" && /^\/compact(?!\S)/.test(entry.text) && (entry.at ?? Infinity) < (last.entry.at ?? 0)) rows.push(...rows.splice(-2, 1).map((summary) => ({ ...summary, of }) as Row));
     } else if (entry.type === "thinking" && !thinking) continue;
     else if (last?.kind === "work") last.entries.push(entry);
     else {
@@ -393,13 +397,20 @@ export function spent(sent: readonly Sent[], view: ChatView, resting: boolean, n
   return new Set(sent.filter(isOver).map(({ request }) => request));
 }
 
+/** The command that makes a conversation shorter. */
+const SHORTENS = /^\s*\/(?:compact|compress)(?!\S)/i;
 /**
- * By its request, above which entry a message stands that went wrong: the first that was sent from here after that. Who sent
- * it had seen what went wrong, at the end. What was said elsewhere moves it nowhere, as nobody may have seen it here.
+ * By its request, above which entry a message stands. One that went wrong: above the first that was sent from here after that. Who
+ * sent it had seen what went wrong, at the end; what was said elsewhere moves it nowhere, as nobody may have seen it here. And a
+ * command that made the conversation shorter, of which many a record has no word: above the line that says so, unless that is of before.
  */
-export function aboveOf(sent: readonly Sent[], { conversation }: Of, has: Places): Map<string, string> {
-  const of = `${conversation} `, said = sent.flatMap(({ request, made, entry = has.get(request) }) => typeof entry === "string" && entry.startsWith(of) ? [{ made, id: entry.slice(of.length) }] : []);
-  return new Map(sent.flatMap((one) => { const next = isTrouble(one) && !has.has(one.request) && said.find(({ made }) => made > one.settled!); return next ? [[one.request, next.id]] : []; }));
+export function aboveOf(sent: readonly Sent[], view: Of, has: Places): Map<string, string> {
+  const of = `${view.conversation} `, said = sent.flatMap(({ request, made, entry = has.get(request) }) => typeof entry === "string" && entry.startsWith(of) ? [{ made, id: entry.slice(of.length) }] : []);
+  const nextOf = (one: Sent): { id: string } | undefined => {
+    const { what, state } = one, place = what.kind === "message" && state === "delivered" && SHORTENS.test(what.text) && !isElsewhere(what, view) && placeOf(what, view);
+    return isTrouble(one) ? said.find(({ made }) => made > one.settled!) : typeof place === "number" ? view.entries.slice(place).find((entry) => entry.type === "note" && entry.of === "summary" && (entry.at ?? Infinity) > one.made) : undefined;
+  };
+  return new Map(sent.flatMap((one) => { const next = has.has(one.request) ? undefined : nextOf(one); return next ? [[one.request, next.id]] : []; }));
 }
 
 const sinceOf = (entries: readonly Entry[]): number => entries.find(({ at }) => at !== null)?.at ?? Infinity;

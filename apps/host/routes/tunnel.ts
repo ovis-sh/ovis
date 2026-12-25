@@ -33,6 +33,8 @@ export interface OpenTunnel extends PcWays {
   addresses(): string[];
   /** Lets the device `id` in with `key` too. Null where it is none. */
   bind(key: string, id: string): Brought | null;
+  /** Whether the device `id` has a key that opens this PC now. */
+  knows(id: string): boolean;
   stop(): Promise<unknown>;
 }
 
@@ -194,6 +196,7 @@ export function openTunnel(stateDir: string, devices: DeviceStore, context: Omit
       return null;
     },
     leave: (id) => { tunnel.leave(id); },
+    knows: (id) => tunnel.knows(id),
     stop() {
       clearTimeout(parts);
       for (const end of unheard) end();

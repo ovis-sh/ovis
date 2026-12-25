@@ -1,6 +1,7 @@
 import { afterEach, expect, it } from "bun:test";
 import type { Entity, Pane } from "../../../../next/protocol/v1.ts";
 import type { Transport } from "../lib/transport.ts";
+import { nextPc } from "../lib/nextShell.ts";
 import { type Shown, stayRegistered, tidyAlerts } from "./alerts.ts";
 
 const HERE = "a".repeat(32), THERE = "b".repeat(32);
@@ -31,10 +32,26 @@ it("takes the phone app's alerts away once they are over, and leaves those of a 
     // it has not heard from its runtime yet: these panes are those of before
     pc(`/pc/${HERE}/pc/tower`, "live", ["pc", { kind: "pc", version: null } as Entity], pane("p1", "working")), pc(`/pc/${THERE}`, "lost", pane("p1", "working")),
   ];
-  await tidyAlerts(HERE, () => shown);
+  await tidyAlerts((machine) => nextPc(HERE, machine), () => shown);
   expect(up.map(({ id }) => id)).toEqual(["asks", "read", "stopped", "older", "unreached"]);
-  await tidyAlerts(HERE, () => [...shown]);
+  await tidyAlerts((machine) => nextPc(HERE, machine), () => [...shown]);
   expect(lists).toBe(1);
+});
+
+it("knows the pane of an alert also after it went to another workspace", async () => {
+  // herdr gave it the id p9 there, the page goes on with p1
+  let up = [{ id: "moved", pane_id: "p9", machine_id: null, kind: "input" }, { id: "before", pane_id: "p1", machine_id: null, kind: "input" }, { id: "answered", pane_id: "p8", machine_id: null, kind: "input" }];
+  (globalThis as { Capacitor?: unknown }).Capacitor = {
+    isNativePlatform: () => true, PluginHeaders: [{ name: "OvisPush", methods: [{ name: "listAlerts" }, { name: "dismiss" }] }],
+    nativePromise: async (_plugin: string, method: string, { ids = [] }: { ids?: string[] }) => {
+      if (method === "listAlerts") return { alerts: up };
+      up = up.filter(({ id }) => !ids.includes(id));
+      return undefined;
+    },
+  };
+  const own = ([key, entity]: [string, Entity], id: string): [string, Entity] => [key, { ...entity, own: id } as Entity];
+  await tidyAlerts((machine) => nextPc(HERE, machine), () => [pc(`/pc/${HERE}`, "live", own(pane("p1", "blocked"), "p9"), own(pane("p2", "working"), "p8"))]);
+  expect(up.map(({ id }) => id)).toEqual(["moved", "before"]);
 });
 
 it("asks the phone whether it may before it looks after where this device's alerts go", async () => {
