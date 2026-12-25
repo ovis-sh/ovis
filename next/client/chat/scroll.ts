@@ -1,6 +1,12 @@
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { offBy } from "../moves.ts";
 
+/**
+ * Whether the box hangs on its lower end (`flex-direction: column-reverse`), so that the browser holds that, and what is read where
+ * something comes in above. In Chrome it stands, and this script holds both: a wheel moves a box by an animation there, and what
+ * changes the height of one that hangs throws it by as much. In Safari one that stands is thrown where a script scrolls it.
+ */
+export const HANGS = !navigator.userAgent.includes("Chrome/");
 /** So near the end, a reader has seen what stands there. */
 const NEAR = 32;
 /** What comes in is followed only from the very end: whoever has gone up a little reads there. The browser rounds. */
@@ -29,10 +35,9 @@ for (const over of ["pagehide", "visibilitychange"]) window.addEventListener(ove
 function leave(key: string, place: Place): void { places.delete(key); places.set(key, place); }
 
 /**
- * Keeps what is read where it is, and by `key` where it was, until the window is closed. The chat hangs on its lower end (`flex-direction: column-reverse`), so its newest
- * line is in place without a script, and older ones that come in above move nothing. Only what grows below a reader has
- * to be made up for: the first row on the screen is remembered, and put back where it was. `settle` does so at once, for
- * whoever is about to change the rows.
+ * Keeps what is read where it is, and by `key` where it was, until the window is closed. The first row on the screen is
+ * remembered, and put back where it was; at the end that is held. Where the chat hangs on it (`HANGS`), only what grows below
+ * a reader has to be made up for. `settle` does so at once, for whoever is about to change the rows.
  */
 export function useReading(scroller: RefObject<HTMLElement | null>, content: RefObject<HTMLElement | null>, key: string | null): { atEnd: boolean; onScroll: () => void; toEnd: () => void; settle: () => boolean; /** What was pressed may open: its line stays where it is, and what it opens comes into sight. */ onPress: (target: Element) => void; /** Brings a row to the reader; false where it is not here. */ toRow: (id: string) => boolean; /** Asked once the PC has told what is new: whether older rows are to be read, where there are `more`, for the place that was left. */ seeks: (more: boolean) => boolean; /** Somebody is on the way back to where they left it: all that is here is drawn at once, or their row is not there. */ returns: boolean; under: RefObject<boolean>; /** What is held: with something, what comes now is not read yet, also near the end. */ held: RefObject<object | null> } {
   const [now, setNow] = useState({ key, end: true });
@@ -44,6 +49,8 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
    * as `last`. `nameless`: it was still written, and the place could not be noted by it.
    */
   const held = useRef<{ row: Element; top: number; foot: number; at: number; last: number; nameless: boolean } | null>(null);
+  /** Where the box stood when it was at its end last. */
+  const ended = useRef(0);
 
   /** The line that somebody pressed to open something, until that is there: `within` what it opens in, and so far below its beginning. */
   const pressed = useRef<{ line: Element; within: Element; below: number } | null>(null);
@@ -55,8 +62,15 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   /** Whether somebody reads after what is left out, and comes to it from there. While it is on the screen that stays as it was. */
   const under = useRef(true);
 
-  /** Words are being marked: also at the end they stay under the finger. `follows`: where the end stood then, until somebody scrolls away from it. `passed`: whoever has gone on to the end is done with those words. */
+  /** Words are being marked: also at the end they stay under the finger. `follows`: how much was left below then, until somebody scrolls away from the end. `passed`: whoever has gone on to the end is done with those words. */
   const marking = useRef(false), follows = useRef<number | null>(null), passed = useRef(false);
+
+  const toFoot = useCallback((): void => {
+    const box = scroller.current;
+    if (!box) return;
+    box.scrollTop = HANGS ? 0 : lastOf(box);
+    ended.current = box.scrollTop;
+  }, [scroller]);
 
   /** `scrolled`: by somebody, who left it here. Where only the window or a line in it became another size they did not. */
   const hold = useCallback((scrolled = true): void => {
@@ -64,9 +78,9 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     if (!box || !rows) return;
     const edge = box.getBoundingClientRect().top, gap = gapIn(rows), at = gap?.getBoundingClientRect();
     if (at && at.top <= edge) under.current = true; else if (at && at.top >= edge + box.clientHeight) under.current = false;
-    const near = box.scrollTop > -NEAR, end = box.scrollTop > -AT_END && !marking.current && !pressed.current;
+    const near = restIn(box) < NEAR, end = restIn(box) < AT_END && !marking.current && !pressed.current;
     left.current = null;
-    if (end) fromEnd.current = null;
+    if (end) { fromEnd.current = null; ended.current = box.scrollTop; }
     setAtEnd(near);
     // more comes in between it and the rows after it, where those are read
     const row = end ? undefined : at && at.bottom > edge && under.current ? gap!.nextElementSibling ?? undefined : drawnFrom(firstBelow(rows.children, edge), box), top = row ? topOf(row) : 0;
@@ -90,8 +104,9 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     const top = topOf(box) + Math.max(below, highest());
     box.scrollTop += topOf(row) - top;
     // at the beginning of the chat it does not get so far down
-    held.current = box.scrollTop > -AT_END ? null : { row, top: topOf(row), foot: footOf(box), at: box.scrollTop, last: lastOf(box), nameless: false };
-    setAtEnd(box.scrollTop > -NEAR);
+    held.current = restIn(box) < AT_END ? null : { row, top: topOf(row), foot: footOf(box), at: box.scrollTop, last: lastOf(box), nameless: false };
+    ended.current = box.scrollTop;
+    setAtEnd(restIn(box) < NEAR);
     return true;
   }, [scroller, content, setAtEnd]);
   /** Goes to the place that was left once its row is here. `over`: it is waited for no longer. */
@@ -112,7 +127,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     const all = press.within.getBoundingClientRect(), { top } = press.line.isConnected ? press.line.getBoundingClientRect() : all;
     // a line that stands after what came was the end of what is read, and that goes on where it stood
     if (top - all.top > press.below + 1) return;
-    const rest = -box.scrollTop, hidden = all.bottom - rows.getBoundingClientRect().bottom + rest, up = hidden + CLEAR, room = top - box.getBoundingClientRect().top;
+    const rest = restIn(box), hidden = all.bottom - rows.getBoundingClientRect().bottom + rest, up = hidden + CLEAR, room = top - box.getBoundingClientRect().top;
     if (hidden < 1) return;
     // all the way to the end, which is followed, where little is left below and the line is still seen from there
     const by = rest - up < UPPER && rest <= room ? rest : Math.min(up, room - UPPER);
@@ -125,39 +140,44 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   const keep = useCallback((): boolean => {
     const box = scroller.current, now = held.current;
     if (!box) return true;
-    if (!now) { isBack(); return true; }
+    if (!now) {
+      // whoever has gone up in this very moment reads there
+      if (!isBack() && !HANGS) if (box.scrollTop < Math.min(ended.current, lastOf(box)) - 1) hold(); else toFoot();
+      return true;
+    }
     const { row, top, foot, at, last, nameless } = now;
     // it became another one, as a stretch of work that goes on further up
     if (!row.isConnected) { hold(); return false; }
     // rows are taken for higher than they are until they come near. Where they turn out lower there can be less to scroll
     // than up to here, and the browser goes back to where that ends: nobody scrolled so far, but for a bounce past the end
-    const end = lastOf(box), to = box.scrollTop, taken = to <= end + 1 ? Math.max(0, to - Math.max(at, last)) : 0;
+    const end = lastOf(box), to = box.scrollTop, side = HANGS ? 1 : -1, off = (from: number): number => side * (to - from);
+    const taken = off(end) <= 1 ? side * Math.max(0, Math.min(off(at), off(last))) : 0;
     // and all of it goes with the lower end of the box, as where a keyboard comes, or what is pressed to answer
-    const scrolled = to - at - taken, wanted = top - scrolled + footOf(box) - foot, moved = topOf(row) - wanted;
+    const scrolled = to - at - taken, wanted = top - scrolled + footOf(box) - foot, moved = topOf(row) - wanted, grew = HANGS ? -moved : end - last - moved;
     if (nameless && !isWritten(row)) {
       now.nameless = false;
       if (key !== null) leave(key, { row: idOf(row)!, below: wanted - topOf(box) });
     }
-    if (Math.abs(moved) < 2 && taken === 0) return Math.abs(scrolled) >= 1;
     // what somebody opened there moved the end so little out of sight that no button tells of it: they go on with it
-    if (moved < 0 && fromEnd.current && !pressed.current && !marking.current && Math.abs(scrolled) < 1 && at > -NEAR) { box.scrollTop = 0; hold(false); return false; }
+    if (grew >= 2 && fromEnd.current && !pressed.current && !marking.current && Math.abs(scrolled) < 1 && restAt(at, last) < NEAR) { toFoot(); hold(false); return false; }
+    if (Math.abs(moved) < 2 && taken === 0) { now.last = end; setAtEnd(restIn(box) < NEAR); return Math.abs(scrolled) >= 1; }
     if (Math.abs(moved) >= 2) box.scrollTop += moved;
     // the wanted place and not the one it got: WebKit scrolls by whole pixels, and what it drops would add up. And what
     // cannot be reached at the very beginning can be once older ones have come in
     held.current = { ...now, top: wanted, foot: footOf(box), at: box.scrollTop, last: lastOf(box) };
-    setAtEnd(box.scrollTop > -NEAR);
+    setAtEnd(restIn(box) < NEAR);
     return Math.abs(scrolled) >= 1;
-  }, [scroller, key, hold, isBack, setAtEnd]);
+  }, [scroller, key, hold, isBack, setAtEnd, toFoot]);
   const settle = useCallback((): boolean => { const scrolled = keep(); if (scrolled && held.current) pressed.current = fromEnd.current = null; reveal(); return scrolled; }, [keep, reveal]);
 
   // a scroll can be told before the growth of the same moment is: to hold the row where it is now would lose its place
   const onScroll = useCallback((): void => {
     // where only `settle` or the browser scrolled, the place that is wanted stays the same, also one out of reach for now.
     // The rows that this brought near have their own height only by now
-    const scrolled = settle(), to = scroller.current?.scrollTop ?? 0;
-    if (scrolled && marking.current) follows.current = to > -AT_END ? to : null;
+    const scrolled = settle(), rest = scroller.current ? restIn(scroller.current) : 0;
+    if (scrolled && marking.current) follows.current = rest < AT_END ? rest : null;
     // the end is only where the place that was left is waited for
-    if (left.current ? to <= -AT_END : scrolled || to > -AT_END) hold();
+    if (left.current ? rest >= AT_END : scrolled || rest < AT_END) hold();
   }, [scroller, settle, hold]);
 
   useLayoutEffect(() => {
@@ -168,7 +188,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     const sizes = new ResizeObserver((changed) => {
       // the box itself: a keyboard came or went, and what is on the screen then is the new place. At first it tells of both, and nothing came
       const isNew = told && changed.some(({ target }) => target === box);
-      if (!isNew || held.current) settle();
+      if (!isNew || held.current || !HANGS) settle();
       if (isNew && !left.current) hold(false);
       told = true;
     });
@@ -183,8 +203,8 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     passed.current = true;
     if (key !== null) places.delete(key);
     setAtEnd(true);
-    scroller.current?.scrollTo({ top: 0 });
-  }, [scroller, key, setAtEnd]);
+    toFoot();
+  }, [key, setAtEnd, toFoot]);
   useEffect(() => {
     let down = false;
     const look = (): void => {
@@ -196,13 +216,13 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
       const from = follows.current;
       if (now) {
         // above the end a row is held anyway, and nobody is led back but who belongs there
-        if (held.current && box.scrollTop <= (fromEnd.current ? -NEAR : -AT_END)) return;
-        follows.current = box.scrollTop;
+        if (held.current && restIn(box) >= (fromEnd.current ? NEAR : AT_END)) return;
+        follows.current = restIn(box);
         hold();
       } else if (from !== null) {
         follows.current = null;
         // what came meanwhile is followed again
-        if (box.scrollTop < from - 1) toEnd(); else hold();
+        if (restIn(box) > from + 1) toEnd(); else hold();
       }
     };
     const anew = (): void => { passed.current = false; look(); };
@@ -237,7 +257,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     settle();
     if (line.matches("[aria-expanded=true], [open] > summary")) {
       // whoever closes again what they opened at the end is there again, also where more has come since, as long as the line is still seen from there
-      if (line === fromEnd.current) requestAnimationFrame(() => { settle(); if (line === fromEnd.current && -box.scrollTop <= topOf(line) - topOf(box)) toEnd(); });
+      if (line === fromEnd.current) requestAnimationFrame(() => { settle(); if (line === fromEnd.current && restIn(box) <= topOf(line) - topOf(box)) toEnd(); });
       return;
     }
     const press = pressed.current = { line, within, below: line.getBoundingClientRect().top - within.getBoundingClientRect().top };
@@ -251,7 +271,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
       settle();
       pressed.current = null;
       // where nothing had to go down for it, the end is followed again
-      if (box.scrollTop > -AT_END) hold(false);
+      if (restIn(box) < AT_END) hold(false);
     };
     requestAnimationFrame(look);
   }, [scroller, hold, settle, toEnd]);
@@ -271,8 +291,12 @@ const topOf = (row: Element): number => row.getBoundingClientRect().top - offBy(
 
 const footOf = (box: Element): number => box.getBoundingClientRect().bottom - offBy(box);
 
-/** How far back the box can be scrolled now. */
-const lastOf = (box: HTMLElement): number => box.clientHeight - box.scrollHeight;
+/** How far the box can be scrolled now: one that hangs back to the beginning, one that stands on to its end. */
+const lastOf = (box: HTMLElement): number => HANGS ? box.clientHeight - box.scrollHeight : box.scrollHeight - box.clientHeight;
+
+/** How much is left below what is seen of a box that is scrolled to `at`, and could be as far as `last`. */
+const restAt = (at: number, last: number): number => HANGS ? -at : last - at;
+const restIn = (box: HTMLElement): number => restAt(box.scrollTop, lastOf(box));
 
 /** Where something is left out. Each scroll asks for it, and a selector goes through all that stands in the rows. */
 const gapIn = (rows: Element): Element | undefined => Array.from(rows.children).find((row) => row.hasAttribute("data-gap"));
@@ -294,7 +318,7 @@ function firstBelow(rows: HTMLCollection, top: number): Element | undefined {
  */
 function drawnFrom(first: Element | undefined, box: HTMLElement): Element | undefined {
   const foot = box.getBoundingClientRect().bottom;
-  if (box.scrollTop > lastOf(box) + 1) for (let row = first; row && row.getBoundingClientRect().top < foot; row = row.nextElementSibling ?? undefined) if (row.firstElementChild?.checkVisibility?.({ contentVisibilityAuto: true }) !== false) return row;
+  if ((HANGS ? box.scrollTop - lastOf(box) : box.scrollTop) > 1) for (let row = first; row && row.getBoundingClientRect().top < foot; row = row.nextElementSibling ?? undefined) if (row.firstElementChild?.checkVisibility?.({ contentVisibilityAuto: true }) !== false) return row;
   return first;
 }
 
