@@ -329,6 +329,17 @@ export const records: Records = {
    * The conversation names its helpers, and the own record of each says how it stands: of one that fails, or that somebody
    * stops or writes to in its own terminal, nothing is told here. And all terminals share one program, which goes on after theirs.
    */
+  async leaves(record, since) {
+    const calls = new Map<unknown, unknown>(), open = new Set<string>();
+    for (const { value } of await newestOf(record, undefined, () => false)) {
+      const { type, call_id: call, arguments: given, output } = (value["payload"] ?? {}) as Json;
+      if (type === "function_call") try { calls.set(call, (JSON.parse(given) as Json)["session_id"]); } catch { /* another kind of tool */ }
+      if (type !== "function_call_output" || Date.parse(value["timestamp"]) < since) continue;
+      const said = typeof output === "string" ? output : JSON.stringify(output), [, running] = /Process running with session ID (\d+)/.exec(said) ?? [];
+      if (running) open.add(running); else if (/Process exited with code/.test(said)) open.delete(String(calls.get(call)));
+    }
+    return open.size > 0;
+  },
   async work(record, far = false) {
     const work = await kept.work(record, far);
     if (far) await Promise.all(work.tasks().map(async ({ id, title }) => {

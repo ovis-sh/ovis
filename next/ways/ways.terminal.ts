@@ -1398,6 +1398,24 @@ export const TERMINAL_WAYS: Ways = {
     equal(pc.layouts.length, 3);
   } },
 
+  "two panes of a tab that are closed at once are two closes: one that the PC refuses is not ended with the other": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab");
+    pc.put({ ...pc.entities.get("pc") as Pc, looks: true }, { kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
+      { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null }, { kind: "tab", id: "retry-tab", name: "Again", shape: { pane: "retry" }, alone: null });
+    for (const id of ["pay", "export"]) pc.change(id, { status: "idle", background: undefined });
+    pc.onChange = () => null;
+    pc.delayMs = 600;
+    pc.cuts = "goes_on";
+    await open("/next/pane/pay");
+    const part = (name: string) => page.getByRole("region", { name, exact: true });
+    await see(part("내보내기 버튼"));
+    await part("내보내기 버튼").getByRole("button", { name: "Close pane" }).click();
+    await part("결제 중복 막기").getByRole("button", { name: "Close pane" }).click();
+    await until(() => pc.layouts.length === 2);
+    deepEqual(pc.layouts, [{ do: "close", pane: "export", resting: true }, { do: "close", pane: "pay", resting: true }]);
+    await see(page.getByText("Something its agent started still runs").first());
+  } },
+
   "what is typed while a new tab or a split is made goes into that, and nowhere else": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     let made = 0;

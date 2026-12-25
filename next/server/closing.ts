@@ -28,7 +28,7 @@ async function cutOff({ id, agent, status, background }: Pane, runtime: Runtime,
   if (background) return "goes_on";
   if (status !== "idle" && status !== "done") return status === "working" ? "works" : status === "blocked" ? "asks" : "unknown";
   const { goesOn, record, unsaid } = await chats.closes(id);
-  if (goesOn) return "goes_on";
+  if (goesOn) return goesOn === true ? "goes_on" : "unknown";
   // where nobody has said anything there is nothing to go on with
   if (unsaid) return null;
   return !runtime.elsewhere && record !== undefined && await isFoundAgain(agentOf(agent!.id), record) ? null : "not_found_again";

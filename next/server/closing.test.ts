@@ -45,8 +45,8 @@ it("does not end what an agent at rest has started, however long ago, nor a conv
     write(user("1", "Fix the login", 60), says("2", "The login works again.", 59));
     terminal = "❯ Fix the login\n\n● The login works again.\n";
     expect(await close()).toBeUndefined();
-    // it has been building for an hour, and another turn has gone by since
-    write(...started, user("5", "What is a login?", 2), says("6", "A name and a password.", 1));
+    // it has been building for an hour, and other turns have gone by since, longer than what is read of a record at first
+    write(...started, ...Array.from({ length: 3 }, (_, i) => [user(`u${i}`, `And ${i}?`, 40), says(`s${i}`, "word ".repeat(40_000), 39)]).flat(), user("5", "What is a login?", 2), says("6", "A name and a password.", 1));
     terminal = "❯ Build it\n\n● It builds now.\n\n❯ What is a login?\n\n● A name and a password.\n";
     expect(await close()).toBe("goes_on");
     // its record cannot be told

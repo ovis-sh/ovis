@@ -201,3 +201,12 @@ it("finds what a helper of the conversation says, without what it was given of t
   // all that was said stands in the conversation itself
   expect((await records.read(at("a")))!.entries).toHaveLength(61);
 });
+
+it("knows whether a command was left running whose end it does not tell", async () => {
+  const file = join(folder, "left.jsonl"), at = "2026-12-25T06:00:00.000Z", since = Date.parse(at);
+  const call = (id: string, name: string, given: object, how: string) => [{ type: "function_call", call_id: id, name, arguments: JSON.stringify(given) }, { type: "function_call_output", call_id: id, output: `Chunk ID: 1\nWall time: 1 seconds\n${how}\nOutput:\n` }].map((payload) => `${JSON.stringify({ timestamp: at, type: "response_item", payload })}\n`).join("");
+  writeFileSync(file, call("a", "exec_command", { cmd: "make" }, "Process running with session ID 7"));
+  expect([await records.leaves!(file, 0), await records.leaves!(file, since + 1)]).toEqual([true, false]);
+  writeFileSync(file, call("a", "exec_command", { cmd: "make" }, "Process running with session ID 7") + call("b", "write_stdin", { session_id: 7, chars: "" }, "Process exited with code 0"));
+  expect(await records.leaves!(file, 0)).toBe(false);
+});
