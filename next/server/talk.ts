@@ -96,6 +96,17 @@ export class Talk {
   /** `writes` is told of each pane that somebody writes into or stops, in the moment they do. An answer is none: with it the agent goes on with the work it has. */
   constructor(private readonly runtime: Runtime, private readonly questions: Questions, private readonly chats: Chats, private readonly receipts: Receipts, private readonly turns: Turns, private readonly writes: (pane: string) => void = () => {}) {}
 
+  /**
+   * Whether something else stands where the agent has its line for messages, as a view does or a question of one; and whether
+   * somebody has written into that line. null of an agent of which nobody knows the line. It throws where that cannot be seen just now.
+   */
+  async views(pane: string): Promise<{ view: boolean; draft?: true } | null> {
+    const look = await this.questions.look(pane);
+    if (!look) throw new Error(`No agent is seen in ${pane}`);
+    const holds = line(look);
+    return look.agent?.input === undefined ? null : { view: holds === null, ...holds === "draft" && { draft: true as const } };
+  }
+
   /** `access` ends when the one who asks may type no more: from then on no key goes in for them. */
   answer(pane: string, given: Answer, access?: AbortSignal, begins?: Begins): Promise<Receipt> {
     return this.#once(pane, given.request, () => given.screen === undefined && !given.back ? this.#answer(pane, given, access) : this.#key(pane, given, access), begins);
@@ -104,6 +115,11 @@ export class Talk {
   /** Into the terminal at once: what works on something else puts it into its own queue. */
   message(pane: string, given: Message, access?: AbortSignal, begins?: Begins): Promise<Receipt> {
     return this.#once(pane, given.request, () => this.#message(pane, given, access), begins);
+  }
+
+  /** What became of the first message that a new agent was started with: whoever sends the same one hears it, and nothing is typed for it. */
+  begun(request: string, went: boolean): void {
+    this.receipts.tell(request, went ? { result: "delivered" } : { result: "refused", why: "failed" });
   }
 
   stop(pane: string, { request }: Stop, access?: AbortSignal, begins?: Begins): Promise<Receipt> {
@@ -233,13 +249,13 @@ export class Talk {
   /** `atRest`: only there. */
   async #message(pane: string, given: Message, access?: AbortSignal, atRest = false): Promise<Result> {
     const { request, conversation, text, files } = given;
-    // each file as its path on a line of its own: that every agent reads
-    const said = [text.trimEnd(), ...files].filter(Boolean).join("\n");
-    // "@src/a" last leaves the agent's list of files open, "$review" that of its skills, and Enter would take one of those; behind "\" it is a new line
-    const words = /(?:^|\s)[@$]\S*$|\\$/.test(said) ? `${said} ` : said;
     let typed = false;
     try {
       let before = await this.#look(pane);
+      // each file on a line of its own: its path, which every agent reads, as this one takes it in by itself
+      const said = [text.trimEnd(), ...files.map((line) => line.replace(/^(Image \d+: )?(.*)$/s, (_, number = "", path) => number + (before?.agent?.names?.(path) ?? path)))].filter(Boolean).join("\n");
+      // "@src/a" last leaves the agent's list of files open, "$review" that of its skills, and Enter would take one of those; behind "\" it is a new line
+      const words = /(?:^|\s)(?:[@$]\S*|@"[^"\n]*")$|\\$/.test(said) ? `${said} ` : said;
       // an agent that draws itself anew has no line for a moment
       if (before && !before.question && line(before) === null) before = (await this.#see(pane, (now) => !now || now.question !== null || line(now) !== null, 1)).look;
       if (before && !before.question && conversation) {

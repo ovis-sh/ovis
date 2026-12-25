@@ -62,6 +62,12 @@ it("shows the files that Claude handed over among its words, and none that did n
   ]);
 });
 
+it("takes a thought that Claude shows in words of its own for said on the way, and not for its answer", async () => {
+  const file = join(folder, `${crypto.randomUUID()}.jsonl`), says = (block: Json, more: Json = {}): Json => line({ type: "assistant", message: { stop_reason: "end_turn", content: [block] }, ...more }), thinks = (thinking: string): Json => ({ type: "thinking", thinking });
+  writeFileSync(file, [says(thinks("Both files hold it."), { thinkingDisplay: "updates" }), says(thinks("I sum it up.")), says({ type: "text", text: "Both hold it." })].map((value) => `${JSON.stringify(value)}\n`).join(""));
+  expect((await records.read(file))!.entries.map(({ id: _id, at: _at, ...entry }) => entry)).toEqual([{ type: "text", text: "Both files hold it.", update: true }, { type: "thinking", text: "I sum it up." }, { type: "text", text: "Both hold it.", ends: true }]);
+});
+
 it("lists the pages that Claude put on the web, each once with its last name and time, however far up", async () => {
   const file = join(folder, `${crypto.randomUUID()}.jsonl`), at = "https://claude.ai/code/artifact/a-1", second = (id: string): string => `2026-12-24T03:00:0${id}.000Z`;
   const asks = (id: string, input: Json): Json => line({ type: "assistant", timestamp: second("0"), message: { content: [{ type: "tool_use", id: `toolu_${id}`, name: "Artifact", input }] } });
@@ -221,4 +227,27 @@ it("knows which of a person's words Claude has not read yet, and which tools hav
   // what waited in a program that has ended counts no more; and what is nobody's words counts too
   expect(await left(queued("lost"), typed("hello"), queued("<local-command-stdout>ok</local-command-stdout>"), queued("/unknown"), queued("two"), taken)).toEqual(["/unknown", "two"]);
   expect(await left(out("two"), taken)).toEqual([]);
+});
+
+it("takes the word that there is no such command for what the command printed", async () => {
+  expect((await shown(line({ type: "system", subtype: "informational", content: "Unknown command: /cmpt. Did you mean /copy?" }))).notes).toMatchObject([{ of: "output" }]);
+});
+
+it("knows that a turn is over, and that another one began of which nothing is told", async () => {
+  const file = join(folder, `${crypto.randomUUID()}.jsonl`), over = async (...lines: Json[]): Promise<unknown> => {
+    appendFileSync(file, lines.map((value) => `${JSON.stringify(value)}\n`).join(""));
+    return (await records.work!(file)).goesOn().over;
+  };
+  const says = (type: string, words: object, stop_reason: string | null = null): Json => line({ type: "assistant", message: { stop_reason, content: [{ type, ...words }] } }), last = (): Json => says("text", { text: "It goes on." }, "end_turn");
+  expect(await over(user("go", { permissionMode: "default" }), says("text", { text: "I start it." }))).toBeUndefined();
+  expect(await over(last(), line({ type: "system", subtype: "turn_duration" }))).toBe(true);
+  // somebody looks at the models meanwhile
+  expect(await over(user("<command-name>/model</command-name>"), user("<local-command-stdout>Kept</local-command-stdout>"))).toBe(true);
+  expect(await over(user("A hook says", { isMeta: true }))).toBeUndefined();
+  expect(await over(last())).toBe(true);
+  expect(await over(line({ type: "attachment", attachment: { type: "queued_command", prompt: "<task-notification>\n<task-id>m1</task-id>\n<event>seen</event>\n</task-notification>" } }))).toBeUndefined();
+  expect(await over(last())).toBe(true);
+  expect(await over(says("thinking", { thinking: "" }))).toBeUndefined();
+  // somebody stopped it
+  expect(await over(user("[Request interrupted by user]"))).toBe(true);
 });

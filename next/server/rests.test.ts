@@ -51,6 +51,62 @@ it("tells the new last words of an agent that worked while nobody was there, and
   expect(await now("idle", "2")).toBe("Two");
 });
 
+it("does not tell of a turn that it began with the one before, while its record has no more", async () => {
+  let entries: Entry[] = [asked, said];
+  const rests = new Rests({ screen: async () => "" } as unknown as Runtime, { last: async () => ({ entries }) } as unknown as Chats);
+  const since = async (status: Pane["status"]): Promise<number | undefined> => { const of = () => rests.of([{ ...pane, status }], new Map([["p", status]])); await of(); await Bun.sleep(1); return (await of())[0]!.since; };
+  try {
+    setSystemTime(5_100);
+    expect(await since("idle")).toBe(2_000);
+    // that it works was seen before the message was, or nobody said one
+    expect(await since("working")).toBe(5_100);
+    // it asks something in between, and somebody says more on the way: that begins none
+    setSystemTime(9_000);
+    await since("blocked");
+    expect(await since("working")).toBe(5_100);
+    await since("idle");
+    // the message was there before anybody saw that it works
+    entries = [asked, said, { ...asked, id: "3", at: 12_000 }];
+    setSystemTime(12_500);
+    await since("idle");
+    expect(await since("working")).toBe(12_000);
+    entries = [...entries, { ...asked, id: "4", at: 16_000 }];
+    expect(await since("working")).toBe(12_000);
+  } finally { setSystemTime(); }
+});
+
+it("tells an agent whose turn is over as at rest while its runtime says that it works, as long as its helpers do", async () => {
+  for (const tellsBackground of [undefined, true] as const) {
+    const start = Date.now();
+    let record: { entries: Entry[]; background?: boolean | "unknown"; over?: true } = { entries: [asked] };
+    const rests = new Rests({ screen: async () => "", tellsBackground } as unknown as Runtime, { last: async (_: string, work: boolean) => work ? record : { entries: record.entries } } as unknown as Chats);
+    const at = async (second: number): Promise<Pane> => {
+      setSystemTime(start + second * 1_000);
+      await rests.of([pane], new Map([["p", "1"]]));
+      await Bun.sleep(1);
+      const now = (await rests.of([pane], new Map([["p", "1"]])))[0]!;
+      // that looked again, and is through before the record changes
+      await Bun.sleep(1);
+      expect(now.status).toBe("working");
+      return now;
+    };
+    expect(await at(0)).toEqual({ ...pane, since: 1_000 });
+    // said on the way, and somebody said something too: its turn began when it did
+    record = { entries: [asked, said, { ...asked, id: "3", at: 5_000 }, said], background: true };
+    expect(await at(6)).toEqual({ ...pane, since: 1_000 });
+    record = { entries: [asked, said], background: true, over: true };
+    for (const second of [12, 100]) expect((await at(second)).background).toBe(true);
+    // what a helper came to begins its next turn, under the same word of the runtime
+    record = { entries: [asked, said], background: true };
+    expect((await at(103)).background).toBeUndefined();
+    // nobody is at it: its runtime tells its end in a moment
+    for (const background of [undefined, "unknown"] as const) {
+      record = { entries: [asked, said], over: true, ...background && { background } };
+      expect((await at(background ? 120 : 110)).background).toBeUndefined();
+    }
+  }
+});
+
 describe("an agent that ends its turn while a command it started goes on", () => {
   const start = Date.now(), running = "2.1.357-background-119.ansi", over = "2.1.311-suggestion-119.ansi", dialog = "2.1.354-model.ansi", typing = "2.1.354-input-bash.ansi";
   /** What the list tells `seconds` after the turn's end, with this on the screen; the record is as it says. */
@@ -196,4 +252,39 @@ it("keeps what somebody looked at, also after a restart, until the agent worked 
     rests = start();
     expect(await status("done")).toBe("idle");
   } finally { rmSync(folder, { recursive: true }); }
+});
+
+it("tells how many questions an agent asks and goes on without, for as long as its screen shows them", async () => {
+  const [asking, open, none] = await Promise.all(["aside", "aside-open", "input-idle"].map((name) => Bun.file(join(import.meta.dir, `../agents/codex/recordings/0.179.0-${name}.ansi`)).text()));
+  const start = Date.now(), codex = { ...pane, agent: { id: "codex", name: "Codex" }, since: 5 };
+  let screen = none!, reads = 0, records = 0;
+  const rests = new Rests({ screen: async () => { reads++; return screen; } } as unknown as Runtime, { last: async () => { records++; return { entries: [asked] }; } } as unknown as Chats);
+  const at = async (seconds: number, status: Pane["status"] = "working", mark = "1"): Promise<number | undefined> => {
+    setSystemTime(start + seconds * 1_000);
+    const now = async (): Promise<Pane[]> => await rests.of([{ ...codex, status }], new Map([["p", mark]]));
+    await now();
+    await Bun.sleep(1);
+    const [given] = await now();
+    await Bun.sleep(1);
+    return given!.asks;
+  };
+  expect(await at(0)).toBeUndefined();
+  screen = asking!;
+  // it is looked at every few seconds and no more, and its record not at all
+  expect([await at(2), await at(6), reads, records]).toEqual([undefined, 1, 2, 0]);
+  // whoever has it open at the PC covers the count: it still waits
+  screen = open!;
+  expect(await at(12)).toBe(1);
+  screen = asking!.replace("1 question", "2 questions");
+  expect(await at(18)).toBe(2);
+  // another turn is there before its screen could be read, or while somebody has them open there
+  screen = open!;
+  expect(await at(24, "working", "2")).toBe(2);
+  screen = none!;
+  expect(await at(30, "working", "2")).toBeUndefined();
+  // they are over with its turn
+  screen = asking!;
+  expect([await at(36, "working", "2"), await at(42, "idle", "3")]).toEqual([1, undefined]);
+  // nobody asks a screen for them where the program has none
+  expect((await told([asked], "working")).asks).toBeUndefined();
 });

@@ -1,18 +1,19 @@
 import type { Entry } from "../../protocol/v1.ts";
-import { isTrouble, openedIn, type Sent } from "../outbox.ts";
+import { isOpen, isTrouble, openedIn, type Sent } from "../outbox.ts";
 import { kindOf } from "./did.ts";
 import type { ChatView } from "./reader.ts";
 
-/** What stands in the chat, from top to bottom: an entry, a stretch of work folded to one line, what can be done with an answer, or something sent from here. */
+export type Failed = Extract<Entry, { type: "note" }>;
+/** What stands in the chat, from top to bottom: an entry, a stretch of work folded to one line, what can be done with an answer, or something sent from here. `of`: the turn it belongs to, by the entry that one began with; "" where that is not here. */
 export type Row =
-  | { kind: "entry"; id: string; entry: Exclude<Entry, { type: "tool" | "thinking" }>; /** A word from outside, by another session or a task, with which a turn begins. */ begins?: boolean; /** Said while the agent worked: its turn goes on. */ during?: boolean }
+  | { kind: "entry"; id: string; of: string; entry: Exclude<Entry, { type: "tool" | "thinking" }>; /** For how long the agent had been at it by then, since somebody last said something; null where nobody can tell. */ after: number | null; /** A word from outside, by another session or a task, with which a turn begins. */ begins?: boolean; /** Said while the agent worked: its turn goes on. */ during?: boolean; /** Requests that failed and were tried again: this one, which is the first of them, and those right after it. */ tries?: readonly Failed[] }
   | WorkRow
-  | { kind: "foot"; id: string; text: string; at: number | null }
+  | { kind: "foot"; id: string; of: string; text: string; at: number | null }
   | SentRow;
 /** `took`: how long it was from what stands before it until what stands after it; null while it goes on, and where nobody can tell. `turn`, with the last of a turn that took much longer: how long all of that did. */
-type WorkRow = { kind: "work"; id: string; entries: Extract<Entry, { type: "tool" | "thinking" }>[]; took: number | null; turn?: number };
-/** `waits`, at the last of the messages that are on their way, and of those that wait for the agent, which is at something else: how many they are, and since when. */
-type SentRow = { kind: "sent"; id: string; sent: Sent; waits?: { n: number; since: number } };
+export type WorkRow = { kind: "work"; id: string; of: string; entries: Extract<Entry, { type: "tool" | "thinking" }>[]; took: number | null; turn?: number };
+/** `waits`, at the last of the messages that wait for the agent, which is at something else: how many they are, and since when. `behind`: it goes only after another one that is on its way. */
+type SentRow = { kind: "sent"; id: string; sent: Sent; waits?: { n: number; since: number }; behind?: true; /** A command of which only the terminal has an answer. */ silent?: boolean };
 
 /**
  * The rows of a conversation, with the answers given from this device at their time and its messages at the end until the
@@ -33,6 +34,8 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   // for how long a person was asked in this turn, and when what stands before the next stretch was told, undefined where that is not here
   let asked = 0, from: number | null | undefined = begun ? null : undefined;
   const askedFor = asking();
+  // the turn that this belongs to; and since when the agent is at what somebody last said, or later by as long as a person was asked since
+  let of = "", spoken: number | null = null;
   const close = (at: number | null | undefined): void => {
     if (work && open?.since && at && at < Infinity && at - open.asked > open.since) work.took = at - open.asked - open.since;
     open = null;
@@ -40,7 +43,7 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   const told = (): void => {
     const said = part.flatMap((entry) => entry.type === "text" && !entry.update ? [entry] : []), last = said.at(-1);
     // what its program noted since stands below that
-    if (whole && last) rows.splice(rows.findLastIndex((row) => row.kind !== "entry" || !isAside(row.entry)) + 1, 0, { kind: "foot", id: `foot:${part[0]!.id}`, text: said.map(({ text }) => text).join("\n\n"), at: last.at });
+    if (whole && last) rows.splice(rows.findLastIndex((row) => row.kind !== "entry" || !isAside(row.entry)) + 1, 0, { kind: "foot", id: `foot:${part[0]!.id}`, of, text: said.map(({ text }) => text).join("\n\n"), at: last.at });
   };
   const over = (): void => {
     // of a call it is told when it began, and of the last one nothing when it was over; but with a question its work was
@@ -55,9 +58,12 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   for (const [entry, how] of heard(entries, begun)) {
     // what a yes allowed runs from then on, and nobody knows for how long the person was asked for it
     for (; answers[0] && entry.at !== null && askedAt(answers[0]) < entry.at; from = null) { close(isProse(answers[0]) ? askedAt(answers[0]) : null); rows.push(row(answers.shift()!)); }
-    if (how === "during") told(); else if (how) { over(); since = entry.at; from = null; }
+    if (how === "during") told(); else if (how) { over(); since = entry.at; from = null; of = entry.id; }
     const waited = askedFor(entry, how);
     asked += waited;
+    if (spoken) spoken += waited;
+    const after = spoken && how !== "begins" && entry.at && entry.at < Infinity ? entry.at - spoken : null;
+    if (how) spoken = entry.at;
     if (open) open.asked += waited;
     if (how) { part = []; whole = true; }
     if (how && above?.size) {
@@ -71,21 +77,40 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
       // what is told beside the work may come long after it, and with what changed no time is told
       if (!open || !(entry.type === "files" || isAside(entry))) close(entry.at); else if (entry.type !== "files") open.beside ??= entry.at;
       from = entry.at;
-      rows.push({ kind: "entry", id: entry.id, entry, begins: how === "begins" && !isPersons(entry), during: how === "during" });
+      rows.push({ kind: "entry", id: entry.id, of, entry, after, begins: how === "begins" && !isPersons(entry), during: how === "during" });
     } else if (entry.type === "thinking" && !thinking) continue;
     else if (last?.kind === "work") last.entries.push(entry);
     else {
       close(open?.beside);
-      rows.push(work = { kind: "work", id: entry.id, entries: [entry], took: null });
+      rows.push(work = { kind: "work", id: entry.id, of, entries: [entry], took: null });
       open = { since: from === null ? entry.at : from ?? null, asked: 0 };
     }
   }
   rows.push(...answers.map(row));
   if (resting) over();
   const count = (all: SentRow[], since: (sent: Sent) => number): void => { const last = all.at(-1); if (last) last.waits = { n: all.length, since: since(all[0]!.sent) }; };
-  count(own.filter(({ sent }) => sent.state === "sending"), ({ made }) => made);
+  const here = own.filter(({ sent }) => isOpen(sent)), first = here.find(({ sent }) => sent.turn) ?? here[0];
+  for (const one of here) if (one !== first) one.behind = true;
   if (waits !== null) count(own.filter(({ sent }) => sent.state === "delivered" && !sent.opened && !isUnwritten(sent)).slice(waits), ({ settled }) => settled!);
-  return [...rows, ...own];
+  return [...retried(rows), ...own];
+}
+
+/** What may stand between a request that failed and what the agent did next, without being that. */
+const isBetween = (row: Row | undefined): boolean => row?.kind === "entry" && (row.entry.type === "files" || (row.entry.type === "note" && !row.entry.failed && !row.entry.limit && row.entry.of !== "stop"));
+/** The rows with one for all requests in a row that failed and were tried again. The last one says what went wrong as long as nothing came after it. */
+function retried(rows: readonly Row[]): Row[] {
+  const failedIn = (row: Row | undefined): Failed | null => row?.kind === "entry" && row.entry.type === "note" && row.entry.failed && !row.entry.limit ? row.entry : null;
+  const all: Row[] = [];
+  let run: { id: string; tries: Failed[] } | null = null;
+  rows.forEach((row, i) => {
+    const failed = failedIn(row);
+    if (!failed && run && isBetween(row)) { all.push(row); return; }
+    const next = failed && rows.slice(i + 1).find((next) => !isBetween(next));
+    if (!failed || !next || !(failedIn(next) || next?.kind === "work" || (next?.kind === "entry" && next.entry.type === "text"))) { run = null; all.push(row); return; }
+    if (run) { run.tries.push(failed); return; }
+    all.push({ ...row as Extract<Row, { kind: "entry" }>, ...run = { id: row.id, tries: [failed] } });
+  });
+  return all;
 }
 
 /**
@@ -143,7 +168,7 @@ function asking(since?: number): (entry: Entry | null, how: How) => number {
     return waited;
   };
 }
-const isAsk = (entry: Entry): boolean => entry.type === "tool" && kindOf(entry.name) === "ask";
+export const isAsk = (entry: Entry): boolean => entry.type === "tool" && kindOf(entry.name) === "ask";
 
 /** The last of them that tells how the agent stands: not what its program notes beside it, nor what changed, which is told after its last words. */
 export const lastTold = (entries: readonly Entry[]): Entry | undefined => entries.findLast((entry) => entry.type !== "files" && !isAside(entry));
@@ -156,10 +181,11 @@ export const isEnd = (last: Entry | undefined): boolean => last !== undefined &&
  */
 export function hasEnded(view: ChatView | null, sent: readonly Sent[]): boolean {
   if (view?.from !== "record" || view.writing || view.waits) return false;
+  const carried = printedBy(sent, view);
   const last = lastTold(view.entries);
   if (!view.runs?.over && !(last?.type === "note" && last.of === "stop")) return false;
   const has = found(sent, view);
-  return !sent.some(({ request, what, state, entry, opened }) => what.kind === "message" && state === "delivered" && !opened && entry === undefined && !has.has(request));
+  return !sent.some(({ request, what, state, entry, opened }) => what.kind === "message" && state === "delivered" && !opened && entry === undefined && !has.has(request) && !carried.get(request));
 }
 
 /** What its program notes beside a turn, as what was done while nobody looked. */
@@ -237,31 +263,66 @@ export function found(sent: readonly Sent[], view: Of): Map<string, string> {
 const UNWRITTEN = /^\s*(?:\/[^\s/]*(?:\s|$)|[!<]|\$\$?\s|[.c]\s*$)/;
 export const isUnwritten = ({ what }: Sent): boolean => what.kind === "message" && UNWRITTEN.test(what.text);
 
+/** Whether somebody has said something in the conversation of an agent that was started at that time. One that began long before or after is another one. */
+const isBegun = (entries: readonly Entry[], started: number): boolean => { const first = entries.find(({ type }) => type === "user"); return first !== undefined && (first.at === null || Math.abs(first.at - started) < CLOCKS_MS); };
+/** Whether nobody has seen yet that a new agent heard what it was started with: it may ask something first, or have ended. */
+function isUnheard(item: Sent, view: ChatView): boolean {
+  if (item.what.kind !== "message" || !item.what.begun || (view.from === "record" && isUnwritten(item))) return false;
+  const bare = (text: string): string => text.replace(/\s+/g, ""), begins = bare(item.what.text).slice(0, 40);
+  return !view.entries.some((entry) => view.from === "record" ? entry.type === "user" : "text" in entry && bare(entry.text).includes(begins));
+}
+
 /**
  * Whether the agent took a message and its record goes on without it: from where that was written, all that somebody said
  * is another message from here. Where that place is not here, or this one may have been joined to another, nobody can tell,
  * nor in a conversation without a word: it may be the one after that.
  */
-export function isMissing({ request, what, state, entry }: Sent, view: ChatView, sent: readonly Sent[], has: ReadonlyMap<string, string>): boolean {
-  if (what.kind !== "message" || state !== "delivered" || entry !== undefined || has.has(request) || UNWRITTEN.test(what.text) || view.from !== "record" || what.conversation !== view.conversation) return false;
-  const place = placeOf(what, view) ?? null, mine = words(what.text), nameOf = nameIn(view);
+export function isMissing({ request, what, state, entry, settled }: Sent, view: ChatView, sent: readonly Sent[], has: ReadonlyMap<string, string>): boolean {
+  if (what.kind !== "message" || state !== "delivered" || entry !== undefined || has.has(request) || UNWRITTEN.test(what.text) || view.from !== "record" || (what.begun ? view.before !== null || !isBegun(view.entries, settled!) : what.conversation !== view.conversation)) return false;
+  const place = what.begun ? 0 : placeOf(what, view) ?? null, mine = words(what.text), nameOf = nameIn(view);
   const others = new Map(sent.flatMap((one) => one.what.kind === "message" ? [[one.entry ?? has.get(one.request), words(one.what.text)] as const] : []));
   const holds = (said: string): boolean => mine ? ` ${said} `.includes(` ${mine} `) : what.files.some(({ name, path }) => said.includes(words(path ?? name)));
   return place !== null && view.entries.slice(place).every((said) => {
     const other = others.get(nameOf(said));
-    return said.type !== "user" || (other !== undefined && (words(said.text) === other || !holds(words(said.text))));
+    return said.type !== "user" || (what.begun ? !holds(words(said.text)) : other !== undefined && (words(said.text) === other || !holds(words(said.text))));
   });
 }
 
 /**
+ * Of commands that were carried out and that the record does not have, by their requests: the entry that is what one
+ * printed, which says itself nothing of who asked; null where the record has nothing at all since.
+ */
+export function printedBy(sent: readonly Sent[], view: ChatView, has: ReadonlyMap<string, string> = found(sent, view)): Map<string, string | null> {
+  const all = new Map<string, string | null>(), taken = new Set<string>();
+  const commands = view.from !== "record" ? [] : sent.flatMap(({ request, what, state, entry, opened, settled, made }) =>
+    what.kind === "message" && state === "delivered" && !opened && entry === undefined && !has.has(request) && /^\s*\/[^\s/]*(?:\s|$)/.test(what.text) && !isElsewhere(what, view) ? [{ request, what, settled, made }] : []);
+  for (const [i, { request, what, settled }] of commands.entries()) {
+    // the first thing said has no place to count from: then the times tell
+    const place = placeOf(what, view), near = ({ at }: Entry): boolean => at === null || Math.abs(at - settled!) < CLOCKS_MS;
+    if (place === null) continue;
+    const since = (place === undefined ? view.entries.filter(near) : view.entries.slice(place)).filter((one) => !isAside(one) && !taken.has(one.id)), next = since.find(isPersons);
+    // where fewer printed something than were sent, what came only after the next one was sent is not of this one
+    const later = commands[i + 1], rest = commands.length - i, printed = since.filter((one) => isPersons(one) && one.type === "note").length;
+    if (later && later.what.after === what.after && printed > 0 && printed < rest && next?.type === "note" && next.at !== null && next.at >= later.made) { if (!TOLD_ELSEWHERE.test(what.text)) all.set(request, null); }
+    else if (next?.type === "note" && near(next)) { taken.add(next.id); all.set(request, next.id); } else if (since.length === 0 && !TOLD_ELSEWHERE.test(what.text)) all.set(request, null);
+  }
+  return all;
+}
+
+/** Of these the chat shows by itself what came of them, or there is nothing left that could. */
+const TOLD_ELSEWHERE = /^\s*\/(?:compact|compress|clear|new)\b/i;
+/** So long it is said of a command that its answer is in the terminal. */
+const SILENT_FOR_MS = 10 * 60_000;
+/**
  * What was delivered and is over, though the record never had it, as `/model`: the agent has rested since, or has no
- * record; not one that `isMissing`, or may stand further up, or opened a view that may be there still. A command also
+ * record; not one that `isMissing`, or may stand further up, or opened a view that may be there still, or whose output is here. A command also
  * where the agent came to something that was sent after it.
  */
 export function spent(sent: readonly Sent[], view: ChatView, resting: boolean, now = Date.now()): Set<string> {
-  const has = found(sent, view), opened = openedIn(sent, now), last = sent.findLastIndex(({ request, entry }) => entry !== undefined || has.has(request));
+  const has = found(sent, view), opened = openedIn(sent, now), carried = printedBy(sent, view, has), last = sent.findLastIndex(({ request, entry }) => entry !== undefined || has.has(request));
   const isOver = (item: Sent, at: number): boolean => item.what.kind === "message" && item.state === "delivered" && item.entry === undefined && !has.has(item.request)
-    && (((resting || view.from !== "record") && now - item.settled! > GONE_MS && item !== opened && !isAbove(item, view) && !isMissing(item, view, sent, has)) || (at < last && isUnwritten(item)));
+    && !carried.get(item.request) && !(carried.has(item.request) && now - item.settled! < SILENT_FOR_MS)
+    && (((resting || view.from !== "record") && now - item.settled! > GONE_MS && item !== opened && !isAbove(item, view) && !isMissing(item, view, sent, has) && !isUnheard(item, view)) || (at < last && isUnwritten(item)));
   return new Set(sent.filter(isOver).map(({ request }) => request));
 }
 
@@ -291,7 +352,7 @@ export const isAbove = (item: Sent, view: ChatView): boolean => item.what.kind =
  * A key that went into a dialog only where that went wrong: the dialog showed itself what came of it.
  */
 export const shown = (sent: readonly Sent[], view: ChatView | null, resting: boolean, now = Date.now()): Sent[] => {
-  const entries = view?.entries ?? [], since = sinceOf(entries), has = view && found(sent, view), done = view && spent(sent, view, resting, now);
+  const entries = view?.entries ?? [], since = sinceOf(entries), has = view && found(sent, view), done = view && spent(sent, view, resting, now), carried = view && printedBy(sent, view, has!);
   const cleared = entries.length > 0 ? -1 : sent.findLastIndex(({ state, what }) => state === "delivered" && what.kind === "message" && what.after !== null && what.after !== SCREEN);
   const isEarlier = (item: Sent, what: Message): boolean => view?.from === "record" && entries.length > 0
     && (isElsewhere(what, view) || placeOf(what, view) === null || (placeOf(what, view) === undefined && item.made < since));
@@ -299,6 +360,8 @@ export const shown = (sent: readonly Sent[], view: ChatView | null, resting: boo
     const { what, state } = item;
     if (what.kind === "answer") return what.question.screen ? isTrouble(item) : state !== "delivered" || askedAt(item) >= since;
     if (item.entry !== undefined || has?.has(item.request)) return false;
+    // it stands above what it printed
+    if (carried?.get(item.request)) return true;
     return state !== "delivered" || !(isEarlier(item, what) || done?.has(item.request) || (i <= cleared && (resting || (view !== null && isElsewhere(what, view)))));
   });
 };

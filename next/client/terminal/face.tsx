@@ -1,16 +1,20 @@
 import { ArrowDown, Maximize2, Minimize2, MoveHorizontal, Quote, Search, WrapText } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { addressIn } from "../address.ts";
 import { fetchEngine, looksLikeKey, NO_MODIFIER_LATCH, setSentHistoryRecording } from "../../../packages/terminal/index.ts";
-import { Chat, Entry, known } from "../../protocol/v1.ts";
+import { Chat, entriesIn } from "../../protocol/v1.ts";
 import { Helps, troubleAt } from "../away.tsx";
 import { addressOf } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
 import { behind, isCommand, MOST } from "../chat/comments.ts";
-import { cameAlone } from "../go.ts";
+import { GONE_MS } from "../chat/rows.ts";
+import { useShown } from "../chat/task.tsx";
+import { copyTold } from "../copy.ts";
+import { cameAlone, go, overlays } from "../go.ts";
 import { press, useKey, written } from "../keys.ts";
 import { type Attached, openedIn, uuid } from "../outbox.ts";
+import { useNow } from "../parts.tsx";
 import { isOn, linkTo, pcOf } from "../pcs.ts";
 import { isHeic } from "../photo.ts";
 import { handOver, leave, typesAhead } from "../typed-ahead.ts";
@@ -19,7 +23,9 @@ import { runOf } from "../run.ts";
 import type { FaceProps } from "../screens/pane.tsx";
 import { touch } from "../settings.ts";
 import { fitting, uploadTo } from "../upload.ts";
+import { afresh, whole } from "../whole.ts";
 import { type Use, used } from "../used.ts";
+import { brought, useViewEnds } from "../view.ts";
 import { fetch } from "../way.ts";
 import { t } from "./words.ts";
 import { KeyBar, NoKeys } from "./bar.tsx";
@@ -51,7 +57,15 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, offer }: Fa
   // the old client keeps what was sent by the PC's id
   const { address } = pc, { id } = pane, keeps = pcOf(pc)?.runtime === "herdr-core", machine = oldName(address), draftKey = `${address}|${id}|line`;
   // a view that a command from here opened: whoever goes away again has seen it
-  const opened = openedIn(useSyncExternalStore(outbox.subscribe, outbox.items).filter((item) => item.address === address && item.pane === id));
+  const sent = useSyncExternalStore(outbox.subscribe, outbox.items).filter((item) => item.address === address && item.pane === id), opened = openedIn(sent);
+  // what a new agent was started with and nobody has seen it take: it may have ended before. Not every PC tells at once that an agent runs there
+  const now = useNow(), unheard = pane.agent === null ? sent.find(({ what, state, entry, settled }) => what.kind === "message" && what.begun && state === "delivered" && entry === undefined && now - settled! > GONE_MS) : undefined;
+  const isShown = useShown();
+  useViewEnds(`${address}/v1/panes/${encodeURIComponent(id)}`, opened?.request, front && pc.connection === "live" && isShown, (request, written) => {
+    // who was brought here for it goes back to what they were at; who came by themselves stays, and who has begun something here
+    const field = document.activeElement, writes = written || (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) && field.value.trim() !== "";
+    if (brought.by === request && !writes && overlays() === 0) go(linkTo(pc, id, ""), true); else outbox.forget(request);
+  });
   useEffect(() => front && opened ? () => outbox.forget(opened.request) : undefined, [front, opened?.request, outbox]);
   const agent = useRef(pane.agent?.id ?? null), whole = useRef(pane.whole ?? false), watch = useRef(pc.watch);
   agent.current = pane.agent?.id ?? null;
@@ -59,8 +73,10 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, offer }: Fa
   watch.current = pc.watch;
   const [box, setBox] = useState<TerminalBox | null>(null), [finding, find] = useState(0), [round, anew] = useState(0);
   // herdr 1 finds it for all who look, and does nothing for who may only look
-  const [, { types }] = useBox(box), finds = keeps || types;
+  const [{ broken }, { types }] = useBox(box), finds = keeps || types;
   useKey("find", box && offer && finds ? () => find((asked) => asked + 1) : undefined);
+  useKey("up", box && front ? () => box.turnPage(-1) : undefined);
+  useKey("down", box && front ? () => box.turnPage(1) : undefined);
   const keys = useSyncExternalStore(onKeysShown, () => keysShown.matches), bar = box && finding > 0 && <FindBar box={box} over={keys} asked={finding} close={() => find(0)} />;
   useEffect(() => {
     let open: TerminalBox | null = null, left = false;
@@ -71,7 +87,7 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, offer }: Fa
         url: `${address}/v1/panes/${encodeURIComponent(id)}/terminal`, finds: `${address}/v1/panes/${encodeURIComponent(id)}/find`, lines: `${address}/v1/panes/${encodeURIComponent(id)}/lines`, keeps, pc: machine, pane: id, place: `${address}|${id}`, run: runOf(pc), agent: () => agent.current, whole: () => whole.current,
         said: async (over) => {
           const answer = await fetch(`${address}/v1/panes/${encodeURIComponent(id)}/chat?once`, { signal: over });
-          return known(Entry, Chat.parse(await answer.json()).entries).flatMap((one) => one.type === "text" ? [one.text] : []);
+          return entriesIn(Chat.parse(await answer.json()).entries).flatMap((one) => one.type === "text" ? [one.text] : []);
         },
         link: (target) => {
           const named = "url" in target ? addressIn(target.url) : target.file;
@@ -95,6 +111,9 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, offer }: Fa
       setBox(null);
     };
   }, [address, id, keeps, round]);
+  // without a connection what draws it did not come either, which may be known only once there is one again: with one it is opened once more
+  const live = pc.connection === "live", cut = useRef(false);
+  useEffect(() => { if (!live) cut.current = true; else if (broken && cut.current) { cut.current = false; anew((before) => before + 1); } }, [broken, live]);
   const quote = pane.agent && types ? (text: string): void => {
     const to = `${address}|${id}`, draft = drafts.of(to), words = quoted(pane.title, text), all = behind(draft.text, words);
     if (!words) return box!.unmark();
@@ -110,7 +129,10 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, offer }: Fa
       <div ref={room} data-finding={(finding > 0 && !keys) || undefined} className="pane-canvas group/canvas relative min-h-0 flex-1 overflow-hidden"><div className="pane-frame h-full"><div ref={host} className="pane-terminal h-full" /></div>
         {box && <Over box={box} quote={quote} again={() => anew(round + 1)} trouble={troubleAt(pcs, pc)}>{opened?.what.kind === "message" && <Said><span className="min-w-0 flex-1 truncate">{t.viewOf(opened.what.text.trim().split(/\s/)[0]!)}</span>
           <a className={`${SMALL} grid place-items-center bg-hover text-strong`} href={linkTo(pc, id, "")} data-replace>{t.backToChat}</a>
-          <button type="button" className={`${SMALL} text-dim`} onMouseDown={(event) => event.preventDefault()} onClick={() => outbox.forget(opened.request)}>{t.dismiss}</button></Said>}</Over>}{!keys && bar}{box && offer && <Offers box={box} offer={offer} finds={finds} />}</div>
+          <button type="button" className={`${SMALL} text-dim`} onMouseDown={(event) => event.preventDefault()} onClick={() => outbox.forget(opened.request)}>{t.dismiss}</button></Said>}
+          {unheard?.what.kind === "message" && <Said><span className="min-w-0 flex-1 truncate">{t.startedWith(unheard.what.text)}</span>
+            <button type="button" className={`${SMALL} bg-hover text-strong`} onMouseDown={(event) => event.preventDefault()} onClick={() => void copyTold((unheard.what as { text: string }).text, "text")}>{t.copyWords}</button>
+            <button type="button" className={`${SMALL} text-dim`} onMouseDown={(event) => event.preventDefault()} onClick={() => outbox.forget(unheard.request)}>{t.dismiss}</button></Said>}</Over>}{!keys && bar}{box && offer && <Offers box={box} offer={offer} finds={finds} />}</div>
       <div className={`relative flex-none ${keys && bar ? "min-h-13" : ""}`}><Under box={box} at={`${address}/v1/panes/${encodeURIComponent(id)}`} pc={machine} drafts={drafts} draftKey={draftKey} room={room} keys={keys} front={front} finding={finding > 0} quote={quote} tellsPastes={keeps || pane.agent !== null} />{keys && bar}</div>
     </section>
   );
@@ -191,7 +213,7 @@ function said({ box, line: { state, since, held, unsure }, shown: { ready, broke
     {held !== null && <><span className="basis-full">{t.heldTyped}</span>{words(held)}{state === "live" && <>{button(t.typeNow, () => box.line.settle(true), true)}{button(t.drop, () => box.line.settle(false))}</>}</>}
   </>;
   if (state === "live") return held === null && unsure === null ? null : <Said>{left}</Said>;
-  return <Said><span className="min-w-0 flex-1">{{ exited: t.exited, gone: t.gone, taken: t.taken }[state]}</span>{state === "taken" && button(t.openHere, () => box.line.reopen(), true)}{left}</Said>;
+  return <Said><span className="min-w-0 flex-1">{{ exited: t.exited, gone: t.gone, taken: t.taken, ended: t.ended }[state]}</span>{state === "taken" && button(t.openHere, () => box.line.reopen(), true)}{state === "ended" && button(t.openAgain, () => box.line.reopen(), true)}{left}</Said>;
 }
 
 const CONTROL = /\p{Cc}/u;
@@ -225,7 +247,7 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
   const hidden = settings.hiddenField || line ? shown.question : null, open = line && hidden === null;
   const folds = touch && settings.foldBar && open, bar = keys && (!folds || unfolded);
   /** Nobody would get what is typed now. */
-  const over = !box || !types || shown.broken || state === "exited" || state === "gone" || state === "taken";
+  const over = !box || !types || shown.broken || state === "exited" || state === "gone" || state === "taken" || state === "ended";
   // no key is held that nobody sees
   useEffect(() => () => { if (bar) box?.unhold(); }, [box, bar]);
 
@@ -233,6 +255,7 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
   const where = hidden !== null ? "answer" : open ? "line" : "screen", stood = useRef(where);
   const field = (is = where): HTMLElement | null | undefined => ({ answer: answer.current, line: typed.current?.field, screen: box?.view.field })[is];
   const enter = (): void => { if (where === "screen") box?.view.focus(); else field()?.focus({ preventScroll: true }); };
+  useKey("write", box && front ? enter : undefined);
   // who typed in one of the three goes on in the one that takes its place, and the keyboard stays as it is
   const typing = where !== stood.current && field(stood.current) === document.activeElement;
   useLayoutEffect(() => {
@@ -275,20 +298,22 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
   /** Where it goes. What was asked for in another place, or before there was a question for a password or after it, goes nowhere. */
   const place = `${where} ${shown.question}`, asked = useRef({ place, turn: 0 }), to = asked.current.place === place ? asked.current.turn : asked.current.turn + 1;
   asked.current = { place, turn: to };
-  const put = useRef<(text: string, there: number) => void>(() => {});
+  const put = useRef<(text: string, there: number, dropped?: boolean) => void>(() => {});
   /**
    * Each line of it would be a command at once, from a finger that saw none of it. An answer to a question is no such thing, and stands nowhere to be looked at.
    * herdr 1 says of every program that it takes several lines as one paste (`tellsPastes`): only of an agent is that known to be so.
    */
   const takesLines = (): boolean => tellsPastes && box?.view.brackets === true;
-  const runs = (text: string): boolean => touch && types && where === "screen" && shown.question === null && box !== null && !takesLines() && /[\r\n]/.test(text);
-  put.current = (text, there) => {
+  const runs = (text: string, loose = touch): boolean => loose && types && where === "screen" && shown.question === null && box !== null && !takesLines() && /[\r\n]/.test(text);
+  put.current = (text, there, dropped) => {
     if (!box || over) return;
     if (there !== to) box.note(shown.question === null ? t.notPut : t.asksSecret);
+    // no hand let go of it over a question knowing that it would be the answer
+    else if (dropped && hidden === null && (shown.question !== null || box.view.asks())) box.note(t.asksSecret);
     else if (hidden !== null) answer.current!.setRangeText(text, answer.current!.selectionStart!, answer.current!.selectionEnd!, "end");
     else if (open) typed.current!.put(text);
     // whoever sends it ends its last line
-    else if (runs(text)) { toWrite(text.replace(/\r?\n$|\r$/, "")); box.note(t.lookFirst); }
+    else if (runs(text, dropped)) { toWrite(text.replace(/\r?\n$|\r$/, "")); box.note(t.lookFirst); }
     else box.view.paste(text);
   };
   const upload = async (files: readonly File[], there = to): Promise<void> => {
@@ -297,7 +322,11 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
     const { fit, large } = fitting(files), tell = (trouble = "", same = ""): void => box.note([trouble, large && t.tooLarge(large), same && t.unchanged(same)].filter(Boolean).join(" · ") || null);
     if (fit.length === 0) return tell();
     box.note(t.uploading, true);
-    const all = fit.map((file): Attached => ({ name: file.name, file })), id = uuid();
+    const all: Attached[] = [], unread: string[] = [], id = uuid();
+    afresh();
+    for (const file of fit) await whole(file).then((file) => { all.push({ name: file.name, file }); }, () => { unread.push(file.name); });
+    const left = unread.length > 0 ? t.unread(unread.join(", ")) : "";
+    if (all.length === 0) return tell(left);
     let done: boolean | null = null, most = 0;
     // a cut costs only what was on its way then
     for (let last = Date.now(); done === null && Date.now() - last < UPLOADS_MS;) {
@@ -311,7 +340,7 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
     }
     // a line break in it would be an Enter
     if (!done || all.some(({ path }) => CONTROL.test(path!))) return tell(t.notUploaded);
-    tell("", all.filter(({ file, path }) => isHeic(file) && !path!.endsWith(".jpg")).map(({ name }) => name).join(", "));
+    tell(left, all.filter(({ file, path }) => isHeic(file) && !path!.endsWith(".jpg")).map(({ name }) => name).join(", "));
     put.current(`${all.map(({ path }) => `'${path!.replaceAll("'", "'\\''")}'`).join(" ")} `, there);
   };
   const paste = async (): Promise<void> => {
@@ -349,8 +378,12 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
   };
 
   // files that are pasted or dropped on the screen, and what the browser's own menu pastes there
-  const files = useRef(upload), looked = useRef(runs);
+  const files = useRef(upload), looked = useRef(runs), ready = useRef(enter);
   files.current = upload;
+  // whoever dropped something goes on typing behind it
+  ready.current = enter;
+  const refuses = useRef(over);
+  refuses.current = over;
   looked.current = runs;
   useEffect(() => {
     const on = room.current!;
@@ -365,12 +398,32 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
       if (text) put.current(text, asked.current.turn);
       else void files.current(all);
     };
-    const over = (event: DragEvent): void => event.preventDefault();
-    const dropped = (event: DragEvent): void => { event.preventDefault(); if (!elsewhere(event)) void files.current([...event.dataTransfer?.files ?? []]); };
+    // a press that slips drags what the terminal shows, or a link of the app: neither is meant to be typed
+    let slips = false;
+    const drags = ({ target }: DragEvent): void => { const from = target instanceof Element ? target : (target as Node).parentElement; slips = on.contains(from) || from?.closest("a, button") != null; }, ends = (): void => { slips = false; };
+    // what is dropped stays where it came from
+    const over = (event: DragEvent): void => {
+      if (elsewhere(event)) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = slips || refuses.current ? "none" : "copy";
+    };
+    const dropped = (event: DragEvent): void => {
+      if (elsewhere(event)) return;
+      event.preventDefault();
+      const all = [...event.dataTransfer?.files ?? []], text = event.dataTransfer?.getData("text/plain");
+      if (slips) return ends();
+      if (all.length > 0) return void files.current(all);
+      if (!text) return;
+      // several lines that would run at once go to the line one types in, which is drawn first
+      flushSync(() => put.current(text, asked.current.turn, true));
+      ready.current();
+    };
     on.addEventListener("paste", pasted, true);
+    document.addEventListener("dragstart", drags, true);
+    document.addEventListener("dragend", ends, true);
     on.addEventListener("dragover", over);
     on.addEventListener("drop", dropped);
-    return () => { on.removeEventListener("paste", pasted, true); on.removeEventListener("dragover", over); on.removeEventListener("drop", dropped); };
+    return () => { document.removeEventListener("dragstart", drags, true); document.removeEventListener("dragend", ends, true); on.removeEventListener("paste", pasted, true); on.removeEventListener("dragover", over); on.removeEventListener("drop", dropped); };
   }, []);
 
   return <>

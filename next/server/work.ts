@@ -1,11 +1,12 @@
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve, sep } from "node:path";
 import { locate } from "../agents/homes.ts";
-import type { Agent } from "../agents/agent.ts";
+import type { About, Agent } from "../agents/agent.ts";
 import { AGENTS, agentOf } from "../agents/index.ts";
 import { type Agents, type Change, Conversation, type Conversations, type Start } from "../protocol/v1.ts";
-import { Refusal } from "./ask.ts";
+import { closedFolder, Refusal } from "./ask.ts";
 import type { Chats } from "./chats.ts";
 import { besideFiles } from "./names.ts";
 import { writePrivate } from "./private.ts";
@@ -18,14 +19,14 @@ const SHELL_MS = 10_000;
 const STILL_MS = 700;
 
 const SHELL = /^-?(?:(?:ba|z|fi|da|a|k|mk|c|tc|pw|xon|elvi)?sh|powershell|nu|cmd)(?:\.exe)?$/i;
-/** The shell a program is, by its name; one of them is written in Python. */
+/** The shell a program is, by its name, which has a hyphen before it where somebody logged in to it, as on a Mac; one of them is written in Python. */
 function shellOf(argv: readonly string[]): string | undefined {
   const [first = "", second = ""] = argv.map((word) => word.split(/[\\/]/).at(-1)!);
-  return [/^python/.test(first) ? second : first].find((name) => SHELL.test(name));
+  return [/^python/.test(first) ? second : first].find((name) => SHELL.test(name))?.replace(/^-/, "");
 }
 
 /** Makes a change, and starts the agent it names in the new terminal: typed there as a person would, so that it has all their shell gives it. */
-export async function change(runtime: Runtime, wanted: Change, turns: Turns, access: AbortSignal, asks: Asking = () => []): Promise<string | null> {
+export async function change(runtime: Runtime, wanted: Change, turns: Turns, access: AbortSignal, asks: Asking = () => [], tells?: Tells): Promise<string | null> {
   const start = "start" in wanted ? wanted.start : undefined;
   if (start && runtime.elsewhere) throw new Error(`Nobody here knows the agents of ${runtime.elsewhere}`);
   if (runtime.elsewhere && wanted.do.endsWith("_worktree")) throw new Error("Worktrees are made only on the PC that runs Ovis");
@@ -37,7 +38,7 @@ export async function change(runtime: Runtime, wanted: Change, turns: Turns, acc
   }
   if ("folder" in wanted && wanted.folder && !runtime.elsewhere) {
     const folder = wanted.folder.replace(/^~(?=[\\/]|$)/, homedir());
-    if (!isAbsolute(folder) || !(await stat(folder).catch(() => null))?.isDirectory()) throw new Error(`There is no folder ${wanted.folder}`);
+    if (!isAbsolute(folder) || !(await stat(folder).catch((error: NodeJS.ErrnoException) => error.code === "EACCES" ? closedFolder(error) : null))?.isDirectory()) throw new Error(`There is no folder ${wanted.folder}`);
     wanted = { ...wanted, folder };
   }
   const [program, ...rest] = argv ?? [], path = program && (await places()).get(program);
@@ -46,8 +47,48 @@ export async function change(runtime: Runtime, wanted: Change, turns: Turns, acc
   // a worktree's folder is known only by now
   const folder = async (): Promise<string | undefined> => "folder" in wanted ? wanted.folder : (await runtime.read()).workspaces.find(({ panes }) => panes.includes(pane!))?.folder;
   // what somebody else types there already comes after it, and not into the same line
-  if (pane && path) await turns.take(pane, () => begin(runtime, pane, (shell) => typed(shell, path, rest), folder, access));
+  if (pane && path) await turns.take(pane, () => begin(runtime, pane, (shell) => `${typed(shell, path, rest)}${start ? told(shell, start, tells) : ""}`, folder, access));
   return pane;
+}
+
+/** For the first message of a new agent: `place` is a folder of this Ovis alone, where it waits for the shell, and `went` is told whether it stands on the agent's command line. */
+interface Tells { place: string | null; went: (request: string, went: boolean) => void }
+/** Its shell reads it within a moment. What is older was read, or never will be. */
+const READ_MS = 60_000;
+/** So much one word of a command line has room for on every system. */
+const MOST_BYTES = 100_000;
+
+/** Takes away what waits there no more. Nothing else fails where that cannot be done. */
+function sweep(place: string): void {
+  try {
+    for (const name of readdirSync(place)) if (Date.now() - statSync(join(place, name)).mtimeMs > READ_MS) rmSync(join(place, name), { force: true });
+  } catch (error) { console.warn(`What new agents were told is still in ${place}:`, error); }
+}
+/** What an Ovis left there that ended within that moment is taken away by the next one. */
+export function sweepFirsts(place: string): void {
+  const look = (): void => { if (existsSync(place)) sweep(place); };
+  look();
+  setTimeout(look, READ_MS + 1_000).unref();
+}
+
+/**
+ * The first message as the last words of the command. It is not typed itself: a shell would read some of its signs, and each
+ * of its lines as a command. It is read from a file, by the shells that are known to hand it on as it is.
+ */
+function told(shell: string, { agent, resume, first }: Start, tells: Tells | undefined): string {
+  const before = resume === undefined ? agentOf(agent)?.first : undefined;
+  if (!first || !tells) return "";
+  // an agent would take what begins with a hyphen for an option, with an @ for a file, and a single word, as "logout", for a command of its own
+  const text = first.text.trimEnd().replace(/^(?=[-@]|[^\s/]\S*$)/, " "), path = tells.place && join(tells.place, first.request), fish = /^fish\b/i.test(shell);
+  if (!before || !path || Buffer.byteLength(text) > MOST_BYTES || !(fish || /^(?:ba|z|da|a|k|mk)?sh$/i.test(shell))) { tells.went(first.request, false); return ""; }
+  mkdirSync(tells.place!, { recursive: true, mode: 0o700 });
+  sweep(tells.place!);
+  writePrivate(path, text);
+  setTimeout(() => rmSync(path, { force: true }), READ_MS).unref();
+  tells.went(first.request, true);
+  // `command`: many have another program under the name of cat
+  const read = `command cat '${path.replaceAll("'", fish ? "\\'" : "'\\''")}'`;
+  return ` ${[...before, fish ? `(${read} | string collect)` : `"$(${read})"`].join(" ")}`;
 }
 
 async function begin(runtime: Runtime, pane: string, command: (shell: string) => string, goes: () => Promise<string | undefined>, access: AbortSignal): Promise<void> {
@@ -139,7 +180,7 @@ function places(): Promise<Map<string, string>> {
 export async function installed(runtime: Runtime): Promise<Agents> {
   if (runtime.elsewhere) return { agents: [] };
   const here = await places();
-  return { takes: true, agents: AGENTS.filter((agent) => agent.start && here.has(agent.start({})[0]!)).map(({ id, name, permissions, efforts }) => ({ id, name, ...permissions && { permissions: Object.keys(permissions) }, ...efforts && { efforts: Object.keys(efforts) } })) };
+  return { takes: true, agents: AGENTS.filter((agent) => agent.start && here.has(agent.start({})[0]!)).map(({ id, name, permissions, efforts, models, first }) => ({ id, name, ...permissions && { permissions: Object.keys(permissions) }, ...efforts && { efforts: Object.keys(efforts) }, ...models && { models: true as const }, ...first && { first: true as const } })) };
 }
 
 async function find(): Promise<Map<string, string>> {
@@ -182,11 +223,10 @@ const MOST = 50;
 /** One spelling for one folder. Windows signs in to whatever PC a path leads to, and what a record says is not to be trusted with that: there no link is followed. */
 const real = async (path: string): Promise<string> => process.platform === "win32" ? resolve(path).toLowerCase() : await realpath(path).catch(() => path);
 
-/** What was talked about in a folder before, with every agent that can go on with it. */
-export async function conversations(runtime: Runtime, chats: Chats, folder: string): Promise<Conversations> {
-  if (runtime.elsewhere) return { conversations: [] };
+/** The earlier conversations of a folder, the newest first, each with its record. */
+async function earlier(folder: string): Promise<(Conversations["conversations"][number] & { record: string })[]> {
   const asked = folder.replace(/^~(?=[\\/]|$)/, homedir()), here = await real(asked);
-  const found = (await Promise.all(AGENTS.flatMap(({ id, name, records, ...agent }) => agent.start && records ? [(async () => {
+  return (await Promise.all(AGENTS.flatMap(({ id, name, records, ...agent }) => agent.start && records ? [(async () => {
     const all = await (async () => await records.of({ folder: process.platform === "win32" ? asked : here, processes: [], session: null, past: true }))().catch(() => []);
     return await Promise.all(all.map(async (record) => {
       // one that cannot be read is not offered
@@ -196,6 +236,18 @@ export async function conversations(runtime: Runtime, chats: Chats, folder: stri
       return data ? [{ ...data, record }] : [];
     }));
   })()] : []))).flat(2).sort((a, b) => b.at - a.at).slice(0, MOST);
+}
+
+/** Whether `conversations` has this one among those of its folder. */
+export async function isFoundAgain(agent: Agent | undefined, record: string): Promise<boolean> {
+  const about = agent?.start && await agent.records?.about(record), own = await real(record);
+  return Boolean(about) && (await Promise.all((await earlier((about as About).folder)).map((one) => real(one.record)))).includes(own);
+}
+
+/** What was talked about in a folder before, with every agent that can go on with it. */
+export async function conversations(runtime: Runtime, chats: Chats, folder: string): Promise<Conversations> {
+  if (runtime.elsewhere) return { conversations: [] };
+  const found = await earlier(folder), here = await real(folder.replace(/^~(?=[\\/]|$)/, homedir()));
   const { panes } = await runtime.read(), open = new Map<string, string>();
   await Promise.all(panes.map(async ({ id, agent, folder }) => {
     // a shell names a folder by the link it came through

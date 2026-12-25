@@ -2,6 +2,9 @@ import type { Answer, Commands, Detail, Entry, Limit, Page, Question, Runs } fro
 import type { ModelChoice } from "./models.ts";
 import type { Work } from "./work.ts";
 
+/** `Agent.names` of one that takes in what stands behind an `@`: in quotes where the path would seem to end earlier, and without it where it would so in quotes too, or be taken for one with the number of a line. */
+export const behindAt = (path: string): string => /"|#L\d/.test(path) ? path : /[\s@]|\W$/.test(path) ? `@"${path}"` : `@${path}`;
+
 /** What one option of a command takes, each with its words. */
 export const option = (name: string, ...values: string[]): Readonly<Record<string, readonly string[]>> => Object.fromEntries(values.map((value) => [value, [name, value]]));
 
@@ -22,6 +25,8 @@ export interface Agent {
 
   /** The command that starts it, or goes on with the conversation `resume` names. */
   start?(how: { model?: string; resume?: string }): string[];
+  /** What stands on its command line right before the first message of a new conversation, which goes in once it has asked what it asks first. Without this it takes none there. */
+  first?: readonly string[];
   /**
    * What it may do without asking, and how hard it thinks, each by the name its own command has for it (or today's
    * Settings, which keep the choice), with the words that say so on its command. Read from its `--help`.
@@ -58,6 +63,11 @@ export interface Agent {
    */
   readsNow?(screen: Screen, calls: readonly string[]): string | null;
   /**
+   * How a message names a file that goes along, so that the agent has it before it begins: a model that is told the path
+   * alone has to read it first, and may not. Without this that is all it gets.
+   */
+  names?(path: string): string;
+  /**
    * All that stands in that line, without the sign before it; null where it is not on the screen, or takes an answer.
    * Ctrl+U takes out what stands before its cursor and Ctrl+K what stands behind it, a row for one or two of either.
    */
@@ -78,6 +88,10 @@ export interface Agent {
    * too, which nobody waits for: the record leaves that out.
    */
   background?: { told?(words: string): boolean; shown?(screen: Screen): boolean | null };
+  /** How many questions it says on its screen, while it works, that it goes on without, and that a message answers; null where what covers that, or cuts it off, leaves it open. */
+  asides?(screen: Screen): number | null;
+  /** Whether its terminal counts commands that it left running, by its last lines without colours: they end with it, and nobody waits for them. */
+  leaves?(terminal: string): boolean;
   /**
    * What it calls the conversation, by the title it gives its terminal: null while that has no name, undefined where the
    * title only tells what it does now. Without this function all of the title is the name.
@@ -216,7 +230,9 @@ export interface Records {
    */
   read(record: string, from?: ({ before?: string } | { after: string }) & { files?: boolean }): Promise<Stretch | null>;
   /** What goes on beside its answers, since its last turn began, or with `far` as far back as somebody looks. It may be asked every few seconds: who is asked again reads only what is new. */
-  work?(record: string, far?: boolean): Promise<Pick<Work, "goesOn" | "tasks" | "plan" | "made" | "calls" | "queue">>;
+  work?(record: string, far?: boolean): Promise<Pick<Work, "goesOn" | "tasks" | "plan" | "made" | "calls" | "queue" | "rings">>;
+  /** Whether it left commands running, since then, whose end it does not tell: only that nobody knows. */
+  leaves?(record: string, since: number): Promise<boolean>;
   /** The pages it has put on the web, the last one first. All of a record is read for them, once. */
   pages?(record: string): Promise<Page[]>;
   /** The record of the helper that one of these tasks is: `read`, and all that reads a record, takes it too. null for a task that is none, or has none yet. */

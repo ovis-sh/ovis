@@ -6,7 +6,7 @@ import { paneOf, pcAt } from "../pcs.ts";
 import { runOf } from "../run.ts";
 import { touch } from "../settings.ts";
 import { t } from "./words.ts";
-import { type Grid, isHere, type Screen, TerminalConnection } from "./connection.ts";
+import { type Grid, isHere, same, type Screen, TerminalConnection } from "./connection.ts";
 import { type Count, Finder } from "./finder.ts";
 import { keyboardIsUp, keyboardTakes } from "./keyboard.ts";
 import { addKorean } from "./korean.ts";
@@ -87,7 +87,6 @@ const WHEEL = /^\p{Cc}\[(?:<6([45]);|([56])~)/u;
 const SETTLED_MS = 100, NOTE_MS = 2_000, SIGN_MS = 60;
 /** What was marked can be quoted for so long after a move of the mouse has taken the mark away. */
 const MOVED_MS = 10_000;
-const same = (a: Grid | null, b: Grid | null): boolean => a?.columns === b?.columns && a?.rows === b?.rows;
 
 /**
  * The browser takes a copy only at once: it holds the place for `late`, what is to be there in place of `text` a moment
@@ -120,8 +119,13 @@ let newest: { readonly all: string | Promise<string> } = { all: "" };
  */
 let here = false;
 const fonts = (): Promise<void> => Promise.all([addKorean(), document.fonts.load('16px "Ovis Powerline"', "\ue0b0").catch(() => {}), ...["400", "700"].map((weight) => document.fonts.load(`${weight} 16px "Ovis Mono"`))]).then(() => { here = true; }, () => {});
-/** A slow line must not hold the terminal back for long: one that is there before them is measured again. */
-export const fontsReady = (): Promise<unknown> => Promise.race([fonts(), new Promise((done) => setTimeout(done, 1_500))]);
+/** The font somebody chose, where the PC has it for this device. It may come long after ours, and every terminal that is there is measured again. */
+const measured = new Set<() => void>();
+let chosen: Promise<void> | undefined, patience: Promise<unknown> | undefined;
+const chosenFont = (): Promise<void> => chosen ??= import("../pc-fonts.ts").then(({ fontsOfPc }) => fontsOfPc(settings.ownFont!, () => { for (const again of measured) again(); })).catch(() => { chosen = undefined; });
+const soon = (): Promise<unknown> => new Promise((done) => setTimeout(done, 1_500));
+/** A slow line must not hold the terminal back for long: one that is there before them is measured again. The PC's own is waited for once. */
+export const fontsReady = (): Promise<unknown> => Promise.all([Promise.race([fonts(), soon()]), settings.ownFont && Promise.race([chosenFont(), patience ??= soon()])]);
 
 /** What each terminal showed when somebody left it last, by its place: who comes back sees that until the PC has said what it shows now. */
 const left = new Map<string, { run: string | undefined; grid: Grid; whose: "yours" | "theirs" | null; bytes: Uint8Array }>();
@@ -196,6 +200,7 @@ export class TerminalBox {
       // the other way to copy takes the focus, in the middle of what somebody types: that is for a tap
       copies: (text) => { if (settings.copies) void (async () => navigator.clipboard.writeText(text))().catch(() => this.#show({ copy: { text } })); },
       secret: (question) => this.#show({ question }),
+      roundTrip: () => this.line.roundTrip(),
       drawn: () => {
         // before a key can come: without the mark Ctrl+C is the program's
         queueMicrotask(() => this.#long?.drawn());
@@ -212,7 +217,7 @@ export class TerminalBox {
     this.#room = this.#fits() ?? { columns: 80, rows: 24 };
     // herdr-core has no window of its own
     const shares = settings.shares && !touch && !opened.keeps;
-    this.line = new TerminalConnection(opened.url, { show: this.#screen, print: (bytes) => this.view.write(bytes) }, this.#room, opened.keeps ? HISTORY_LINES : 0, settings.wide === "fit" && !(shares && !isHere()) ? "always" : "alone");
+    this.line = new TerminalConnection(opened.url, { show: this.#screen, print: (bytes) => this.view.write(bytes), resized: () => this.view.resized() }, this.#room, opened.keeps ? HISTORY_LINES : 0, settings.wide === "fit" && !(shares && !isHere()) ? "always" : "alone");
 
     const behind = (lines: number): void => {
       this.#up = Math.ceil(lines / HERDR_MOUSE_SCROLL_LINES);
@@ -238,12 +243,13 @@ export class TerminalBox {
     // turned, or in a window made narrow, it has other letters where nobody chose them
     const turned = (): void => { this.#wanted = settings.size; this.view.look({ lineHeight: settings.lineHeight }); this.#fit(); };
     smallScreen.addEventListener("change", turned);
-    if (!here) void fonts().then(() => {
-      if (!here || this.#closed) return;
+    const again = (): void => {
       // the same font once more changes nothing
       for (const font of ["monospace", settings.font]) this.view.look({ font });
       this.#fit();
-    });
+    };
+    measured.add(again);
+    if (!here) void fonts().then(() => { if (here && !this.#closed) again(); });
     // another mark may stand in the place of this one before anything is drawn
     const pressed = ({ target }: MouseEvent): void => {
       if (!host.contains(target as Node)) return;
@@ -251,7 +257,7 @@ export class TerminalBox {
       this.#forget();
     };
     box.addEventListener("mousedown", pressed, true);
-    this.#off.push(() => boxes.disconnect(), () => themes.disconnect(), () => document.removeEventListener("visibilitychange", away), () => smallScreen.removeEventListener("change", turned), () => box.removeEventListener("mousedown", pressed, true));
+    this.#off.push(() => measured.delete(again), () => boxes.disconnect(), () => themes.disconnect(), () => document.removeEventListener("visibilitychange", away), () => smallScreen.removeEventListener("change", turned), () => box.removeEventListener("mousedown", pressed, true));
     if (touch) this.#touch = attachTouch(box, this.view, {
       size: () => this.#wanted,
       resize: (size, done) => { this.#wanted = size; this.#fit(); if (done) keepSize(size); },
@@ -337,6 +343,16 @@ export class TerminalBox {
     for (let left = this.#up; left > 0; left--) this.view.wheel(1, at);
     this.#up = 0;
     this.#look();
+  }
+  /** Shows the page before or after this one, two lines of which stay in sight. Where no old lines are kept, that is the program's to do. */
+  turnPage(by: -1 | 1): void {
+    this.#touch?.stop();
+    const { view } = this, { left, top, width, height } = this.box.getBoundingClientRect(), page = height * Math.max(0.5, 1 - 2 / view.rows);
+    // to a shell it would be text, and part of a password
+    if (view.swipes === "nothing" && (this.opened.keeps && !view.whole || this.#shown.question || this.line.line().state !== "live")) return;
+    if (view.swipes === "nothing") return view.press(by < 0 ? "PageUp" : "PageDown", NO_MODIFIER_LATCH.held);
+    if (view.swipes !== "wheel") return void view.scroll(by * page);
+    for (let steps = Math.max(1, Math.floor(page / view.wheelStep)); steps > 0; steps--) view.wheel(by, { clientX: left + width / 2, clientY: top + height / 2 });
   }
   /** Goes to the next place of `text`, up from what shows or from the last one, or down. */
   find(text: string, to: "up" | "down"): void { void this.#finder.go(text, to); }

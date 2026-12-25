@@ -56,6 +56,12 @@ it("says of its last answer that the turn ends with it, and of no word on the wa
   expect((await records.read(file))!.entries[0]).not.toHaveProperty("ends");
 });
 
+it("says of a question that Codex goes on without that it is one", async () => {
+  const file = join(folder, "aside.jsonl");
+  writeFileSync(file, `${JSON.stringify({ type: "response_item", payload: { type: "function_call", call_id: "c1", name: "request_user_input_async", arguments: JSON.stringify({ questions: [{ title: "Which colour?", options: ["Red", "Blue"] }] }) } })}\n`);
+  expect((await records.read(file))!.entries).toMatchObject([{ type: "text", text: "Which colour?\n- Red\n- Blue", asks: true }]);
+});
+
 it("tells where a turn ends, and that one began since, though nobody has said a word", async () => {
   const file = join(folder, "turns.jsonl"), event = (type: string, more = {}): string => `${JSON.stringify({ type: "event_msg", payload: { type, ...more } })}\n`;
   const over = async (more: string): Promise<unknown> => { appendFileSync(file, more); const { runs, entries } = (await records.read(file))!; return [runs?.over, entries.length]; };
@@ -220,4 +226,22 @@ it("finds what a helper of the conversation says, without what it was given of t
   expect(await records.read(file, { files: true })).toMatchObject({ entries: [{ text: "The tax adds up." }], before: null });
   // all that was said stands in the conversation itself
   expect((await records.read(at("a")))!.entries).toHaveLength(61);
+});
+
+it("knows whether a command was left running whose end it does not tell", async () => {
+  const file = join(folder, "left.jsonl"), at = "2026-12-25T06:00:00.000Z", since = Date.parse(at);
+  const call = (id: string, name: string, given: object, how: string) => [{ type: "function_call", call_id: id, name, arguments: JSON.stringify(given) }, { type: "function_call_output", call_id: id, output: `Chunk ID: 1\nWall time: 1 seconds\n${how}\nOutput:\n` }].map((payload) => `${JSON.stringify({ timestamp: at, type: "response_item", payload })}\n`).join("");
+  writeFileSync(file, call("a", "exec_command", { cmd: "make" }, "Process running with session ID 7"));
+  expect([await records.leaves!(file, 0), await records.leaves!(file, since + 1)]).toEqual([true, false]);
+  writeFileSync(file, call("a", "exec_command", { cmd: "make" }, "Process running with session ID 7") + call("b", "write_stdin", { session_id: 7, chars: "" }, "Process exited with code 0"));
+  expect(await records.leaves!(file, 0)).toBe(false);
+  // as Codex 0.179 has its commands run by a script
+  const script = (id: string, input: string, ...said: string[]) => [{ type: "custom_tool_call", call_id: id, name: "exec", input }, { type: "custom_tool_call_output", call_id: id, output: said.map((text) => ({ type: "input_text", text })) }].map((payload) => `${JSON.stringify({ timestamp: at, type: "response_item", payload })}\n`).join("");
+  const began = script("a", 'const r = await tools.exec_command({cmd:"sleep 200",yield_time_ms:1000});\ntext(r);\n', "Script completed\nWall time 1.4 seconds\nOutput:\n", '{"chunk_id":"009f75","wall_time_seconds":1.001768724,"session_id":83314,"original_token_count":0,"output":""}');
+  const after = async (text: string) => { writeFileSync(file, text); return records.leaves!(file, 0); };
+  expect(await after(began)).toBe(true);
+  expect(await after(began + script("b", "text(await tools.write_stdin({session_id: 83314, chars: ''}))", "Script completed\nOutput:\n", '{"wall_time_seconds":1,"exit_code":0,"output":""}'))).toBe(false);
+  expect(await after(script("a", "text(await tools.exec_command({cmd:'cat a.json'}))", "Script completed\nOutput:\n", '{"wall_time_seconds":1,"exit_code":0,"output":"{\\"session_id\\": 5}"}'))).toBe(false);
+  const waits = script("a", "await tools.exec_command({cmd:'make'})", "Script running with cell ID 3\nWall time 10 seconds\nOutput:\n");
+  expect([await after(waits), await after(waits + call("b", "wait", { cell_id: "3" }, "").replace(/Chunk ID: 1/, "Script completed"))]).toEqual([true, false]);
 });

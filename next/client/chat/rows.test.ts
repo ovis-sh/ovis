@@ -2,7 +2,7 @@ import { expect, it } from "bun:test";
 import type { Entry } from "../../protocol/v1.ts";
 import type { Sent } from "../outbox.ts";
 import type { ChatView } from "./reader.ts";
-import { aboveOf, begunAt, found, hasEnded, isAbove, isMissing, MANY, type Row, rowsOf, shown, spent } from "./rows.ts";
+import { aboveOf, begunAt, found, hasEnded, isAbove, isMissing, MANY, printedBy, type Row, rowsOf, shown, spent } from "./rows.ts";
 
 const entry = (id: string, at: number, more: object): Entry => ({ id, at, files: [], name: "Bash", summary: "", ok: true, detail: true, text: id, ...more }) as unknown as Entry;
 type Time = number | null | [number | null, number];
@@ -138,7 +138,7 @@ const said = (id: string, text: string, at = 90): Entry => entry(id, at, { type:
 /** Which of them the chat still shows, while the agent works. */
 const left = (items: Sent[], entries: Entry[], more: Partial<ChatView> = {}, now = 101): string[] => shown(items, viewOf(entries, more), false, now).map(({ request }) => request);
 
-it("says at the last of the messages on their way how many they are, and so of those that wait for the agent", () => {
+it("says at the last of the messages that wait for the agent how many they are, and of those on their way which goes after another", () => {
   // what an agent carries out at once does not wait
   const all = [sent("0", "/status", "one"), sent("1", "Fix it", "one"), sent("2", "And this", "one", { settled: 200 }), sent("3", "/config", "one", { opened: true }), sent("4", "And that", "one", { state: "refused" })];
   const told = (waits: number | null, items = all): object[] => rowsOf([one], items, { thinking: false, resting: false, waits }).flatMap((row) => row.kind === "sent" && row.waits ? [{ [row.id]: row.waits }] : []);
@@ -148,7 +148,11 @@ it("says at the last of the messages on their way how many they are, and so of t
   expect(told(1, all.slice(0, 2))).toEqual([]);
   expect(told(null)).toEqual([]);
   const going = [sent("5", "One", "one", { state: "sending", made: 300 }), sent("6", "Two", "one", { state: "sending", made: 400 })];
-  expect(told(0, [...all, ...going])).toEqual([{ 2: { n: 2, since: 100 } }, { 6: { n: 2, since: 300 } }]);
+  // each of these can be taken back by itself, and all but the first wait for the one before
+  expect(told(0, [...all, ...going])).toEqual([{ 2: { n: 2, since: 100 } }]);
+  expect(rowsOf([one], [...all, ...going], { thinking: false, resting: false }).flatMap((row) => row.kind === "sent" && row.behind ? [row.id] : [])).toEqual(["6"]);
+  // an older one that the store told of late
+  expect(rowsOf([one], [going[0]!, { ...going[1]!, turn: true }], { thinking: false, resting: false }).flatMap((row) => row.kind === "sent" && row.behind ? [row.id] : [])).toEqual(["5"]);
 });
 
 it("keeps a message in sight until the record has it, and never brings one back from before what is here", () => {
@@ -222,6 +226,19 @@ it("calls a message missing only where the record goes on without it, and keeps 
   expect(shown([gone, { ...gone, request: "3", state: "missing" }], viewOf([one]), true, later).map(({ request }) => request)).toEqual(["1", "3"]);
 });
 
+it("keeps what an agent was started with until its record has it, and calls it missing only where that began without it", () => {
+  const later = 60_000, first = sent("1", "Fix the login", null, { what: { kind: "message", text: "Fix the login", files: [], conversation: null, after: null, begun: true } });
+  const what = (entries: Entry[], more: Partial<ChatView> = {}, item = first) => { const view = viewOf(entries, more); return [isMissing(item, view, [item], found([item], view)), spent([item], view, true, later).size]; };
+  // it asks something first, or has ended
+  expect([what([]), what([entry("s", 90, { type: "text", text: "Do you trust this folder?" })], { from: "screen" })]).toEqual([[false, 0], [false, 0]]);
+  // its text in the terminal has it, broken wherever the line ended
+  expect(what([entry("s", 90, { type: "text", text: "> Fix the lo\n  gin\n\nI look." })], { from: "screen" })).toEqual([false, 1]);
+  expect([what([said("a", "Fix the login", 110)]), what([said("a", "What is this?", 110)]), what([said("a", "Much later", 110 + 3_600_000)]), what([said("a", "Last week", 110 - 604_800_000)])]).toEqual([[false, 0], [true, 0], [false, 1], [false, 1]]);
+  // a command leaves nothing there, but waits as well while the agent asks something first
+  expect(what([entry("s", 90, { type: "text", text: "Do you trust this folder?" })], { from: "screen" }, { ...first, what: { ...first.what, text: "/review it" } } as Sent)).toEqual([false, 0]);
+  expect(what([], {}, { ...first, what: { ...first.what, text: "!ls" } } as Sent)).toEqual([false, 1]);
+});
+
 it("knows from the record that a turn is over which the PC still tells as going on", () => {
   const go = entry("go", 1_000, { type: "user" }), end = entry("end", 5_000, { type: "text", ends: true }), stop = entry("stop", 5_000, { type: "note", of: "stop" }), more = entry("more", 5_100, { type: "user" });
   const over = (entries: Entry[], view: Partial<ChatView> = {}, items: Sent[] = []): boolean => hasEnded(viewOf(entries, view), items), said = { runs: { over: true } };
@@ -231,6 +248,23 @@ it("knows from the record that a turn is over which the PC still tells as going 
   // something waits that it goes on with, or is being written; what a terminal shows says nothing of it
   expect([over([go, end], said, [sent("1", "And this", "go")]), over([go, end], { ...said, waits: true }), over([go, end], { ...said, writing: entry("new", Infinity, { type: "text" }) as never }), over([go, end], { ...said, from: "screen" })]).toEqual([false, false, false, false]);
   expect(over([go, end], said, [sent("1", "And this", "go", { state: "refused" }), sent("2", "And that", "go", { entry: "a that" })])).toBe(true);
+});
+
+it("puts a command above what it printed, says where its answer is while the record has none, and lets go of one the record goes on after", () => {
+  const output = (id: string, at = 5): Entry => entry(id, at, { type: "note", of: "output", text: "Context usage" }), cost = sent("1", "/cost", "one"), next = sent("2", "/context", "p1");
+  const by = (items: Sent[], entries: Entry[], more: Partial<ChatView> = {}): [string, string | null][] => [...printedBy(items, viewOf(entries, more))];
+  expect([by([cost], [one]), by([cost], [one, output("p1")]), by([cost, next], [one, output("p1"), output("p2")])]).toEqual([[["1", null]], [["1", "p1"]], [["1", "p1"], ["2", "p2"]]]);
+  // it began a turn, somebody said something else, it is a view that stands there, it is no command, or nobody can tell
+  expect([by([cost], [one, entry("t", 5, { type: "text" })]), by([cost], [one, said("two", "Go on"), output("p1")]), by([{ ...cost, opened: true }], [one]), by([sent("1", "/home/me", "one")], [one]), by([cost], [one], { from: "screen" }), by([cost], [output("p1")])]).toEqual([[], [], [], [], [], []]);
+  // the first thing said in a conversation, and one of which the chat shows by itself what came of it
+  const first = sent("1", "/cost", null), late = sent("1", "/cost", null, { settled: 3_600_000 });
+  expect([by([first], []), by([first], [output("p1")]), by([late], [output("p1")]), by([sent("1", "/compact", "one")], [one])]).toEqual([[["1", null]], [["1", "p1"]], [["1", null]], []]);
+  // two that were sent at one place, of which only the second one printed something, by when that came
+  const both = [sent("1", "/cost", "one", { made: 100 }), sent("2", "/context", "one", { made: 5_000, settled: 5_100 })];
+  expect([by(both, [one, output("p1", 5_050)]), by(both, [one, output("p1", 200)]), by(both, [one, output("p1", 5_050), output("p2", 5_060)])]).toEqual([[["1", null], ["2", "p1"]], [["1", "p1"], ["2", null]], [["1", "p1"], ["2", "p2"]]]);
+  const view = viewOf([one, output("p1")]), rows = rowsOf(view.entries, shown([cost], view, true, 60_000), { resting: true, thinking: false, above: new Map([["1", "p1"]]) });
+  expect(rows.map(({ id }) => id).filter((id) => !id.startsWith("foot"))).toEqual(["one", "1", "p1"]);
+  expect([spent([cost], viewOf([one]), true, 60_000).size, spent([cost], viewOf([one]), true, 900_000).size, spent([cost], view, true, 900_000).size]).toEqual([0, 1, 0]);
 });
 
 it("lets a message that went wrong stay at the end, where it is seen, until somebody says something more from here", () => {
@@ -259,4 +293,15 @@ it("lets a message that went wrong stay at the end, where it is seen, until some
   const other = { ...no, request: "too" }, after = [...next, say("last", 50_000)];
   expect(ids(after, [no, other, yes("next", 19_000), yes("last", 49_000)])).toEqual(["go", "t1", "done", "no", "too", "next", "answer", "last"]);
   expect(ids(after.slice(5), [no, yes("next", 19_000), yes("last", 49_000)])).toEqual(["answer", "last", "no"]);
+});
+
+it("makes one row of requests that failed and were tried again, and keeps the last that nothing came after", () => {
+  const failed = (id: string): Entry => entry(id, 1, { type: "note", failed: true }), rows = (entries: Entry[]): unknown[] =>
+    rowsOf(entries, [], { resting: true, thinking: true }).flatMap((row) => row.kind === "entry" ? [row.tries ? row.tries.map(({ id }) => id) : row.id] : row.kind === "work" ? ["work"] : []);
+  expect(rows([failed("a"), failed("b"), entry("c", 2, { type: "tool" }), failed("d"), entry("e", 3, { type: "text" })])).toEqual([["a", "b"], "work", ["d"], "e"]);
+  expect(rows([failed("a"), failed("b")])).toEqual([["a"], "b"]);
+  expect(rows([failed("a"), entry("b", 2, { type: "user" })])).toEqual(["a", "b"]);
+  // it went on, whatever its record tells beside that; a person who stopped it did not
+  expect(rows([failed("a"), entry("n", 2, { type: "note", of: "task" }), failed("b"), entry("f", 2, { type: "files" }), entry("c", 3, { type: "tool" })])).toEqual([["a", "b"], "n", "f", "work"]);
+  expect(rows([failed("a"), entry("n", 2, { type: "note", of: "stop" }), entry("c", 3, { type: "text" })])).toEqual(["a", "n", "c"]);
 });

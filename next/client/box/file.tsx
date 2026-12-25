@@ -1,13 +1,14 @@
 import { Copy, Download, Ellipsis, ExternalLink, FileText, Link, Pencil, RotateCw, WrapText } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { copyTold } from "../copy.ts";
 import { BoxAddress } from "../chat/linked.tsx";
 import { asWritten, Html, Markdown, PictureAddress } from "../chat/markdown.tsx";
 import { Awaited } from "../awaited.tsx";
-import { keep, kept } from "../kept.ts";
+import { keep, kept, STORE_MS } from "../kept.ts";
 import { later } from "../later.ts";
 import { type Choice, More } from "../more.tsx";
 import { useNarrow } from "../parts.tsx";
+import { soon } from "../soon.ts";
 import { address, download, openAlone } from "../way.ts";
 import { t } from "./words.ts";
 import { addressOf, atFile, editOf, folderOf, madeNow, nameOf, pictureOf, placed, placeIn, save, shortOf, urlOf, wholePath } from "./files.ts";
@@ -34,6 +35,14 @@ function useAddress(url: string, read: Opened): string | null | undefined {
   return address ? made : url;
 }
 
+const usePdf = later(() => import("./pdf.tsx"));
+/** In a frame Android's browsers show nothing of a PDF, and an iPhone or iPad its first page alone. */
+const showsPdf = (): boolean => navigator.pdfViewerEnabled !== false && !matchMedia("(pointer: coarse)").matches;
+function Pages(given: { url: string; read: Opened; name: string; otherwise: ReactNode }) {
+  const part = usePdf();
+  return part ? <part.Pdf {...given} /> : <div className="m-auto"><Awaited part={usePdf} /></div>;
+}
+
 /** A file that the browser shows by itself. */
 function Media({ opened, kind, url, name }: { opened: Opened; kind: "image" | "video" | "audio" | "pdf"; url: string; name: string }) {
   const src = useAddress(url, opened);
@@ -55,7 +64,7 @@ function useDownload(pc: string, pane: string, path: string): { said: string | n
 export function FileBox({ pc, pane, at, named, ends }: BoxProps & { at: string; named?: string | undefined }) {
   const { path, line } = placed(at), key = editOf(pc, pane, path);
   /** Undefined until the device has told what it kept: nothing is written over that unseen. */
-  const [edit, setEdit] = useState<Edit | null>(), [reads, setReads] = useState(0), again = (): void => setReads(reads + 1);
+  const [edit, setEdit] = useState<Edit | null>(), [late, setLate] = useState(false), [reads, setReads] = useState(0), again = (): void => setReads(reads + 1);
   const [opened, setOpened] = useOpened(pc, pane, path, reads, named), { said, whole } = useDownload(pc.address, pane.id, path);
   // what else its name may mean, but for a file that somebody has written over here
   const none = opened?.kind === "none" ? opened : null, among = none && edit === null ? none.files?.filter((one) => one !== wholePath(pane, path)) ?? [] : [];
@@ -65,7 +74,7 @@ export function FileBox({ pc, pane, at, named, ends }: BoxProps & { at: string; 
   // the same name was pressed again
   useEffect(() => { if (named !== undefined && none) setReads(reads + 1); }, [named]);
   // Safari closes a database under a page that slept: the file is there to read all the same
-  useEffect(() => { void kept<Edit>(key).catch(() => undefined).then((edit) => setEdit(edit ?? null)); }, [key]);
+  useEffect(() => { void soon(kept<Edit>(key).catch(() => undefined).then((edit) => setEdit(edit ?? null)), STORE_MS, "store").then(() => setLate(true)); }, [key]);
   const write = useCallback((edit: Edit): void => { setEdit(edit); void keep(key, edit); }, [key]);
   /** Puts `edit` in the place of the kept one, or nothing, while that is still `text`: another box on this file may have kept its own since. */
   const settle = useCallback((text: string, edit?: Edit | null): void => { void keep(key, edit ?? undefined, (now) => (now as Edit | undefined)?.text === text); }, [key]);
@@ -87,6 +96,8 @@ export function FileBox({ pc, pane, at, named, ends }: BoxProps & { at: string; 
   // a file that is gone, or is none that can be read here any more, takes nothing from whoever writes in it: behind that stands what was read last. Without it nobody knows how its lines end, and it is not saved
   if (edit && opened && opened.kind !== "text" && edit.text !== last.current?.text) return <Editor {...given} opened={last.current ?? { kind: "text", text: "", tag: edit.tag, ends: "\n", editable: false }} gone={none?.why ?? "failed"} edit={edit} write={write} settle={settle} setEdit={setEdit} onSaved={setOpened} />;
   if (opened?.kind === "folder") return <FolderBox key={opened.folder.path} pc={pc} pane={pane} ends={ends} folder={opened.folder} takes={opened.takes} reads={reads} again={again} />;
+  // until it is known whether somebody has written over it, it can be read alone
+  if (opened?.kind === "text" && edit === undefined && late) return <TextFile {...given} opened={{ ...opened, editable: false }} line={line} onEdit={() => {}} />;
   if (opened?.kind === "text" && edit !== undefined) return edit ? <Editor {...given} opened={opened} edit={edit} write={write} settle={settle} setEdit={setEdit} onSaved={setOpened} /> : <TextFile {...given} opened={opened} line={line} onEdit={() => setEdit({ tag: opened.tag, text: opened.text })} />;
   const url = (more?: Record<string, string>): string => urlOf(pc.address, pane.id, path, more);
   const name = nameOf(path), shown = opened && "tag" in opened && opened.kind !== "text" ? url({ v: opened.tag }) : null;
@@ -101,6 +112,7 @@ export function FileBox({ pc, pane, at, named, ends }: BoxProps & { at: string; 
         <span role="alert">{t.noFile[opened.why as keyof typeof t.noFile] ?? t.noFile.failed}<span className="block pt-2 font-mono text-xs wrap-anywhere">{pane.folder ? wholePath(pane, path) : path}</span></span>
         <button type="button" className="mt-2 min-h-11 px-3 font-medium text-accent" onClick={() => { setOpened(null); again(); }}>{t.tryAgain}</button></Note>
       : opened.kind === "other" ? <Note>{t.notShown}<br />{fetched}</Note>
+      : opened.kind === "pdf" && !showsPdf() ? <Pages url={shown!} read={opened} name={name} otherwise={fetched} />
       : <Media opened={opened} kind={opened.kind} url={shown!} name={name} />}
   </Frame>;
 }
@@ -200,7 +212,7 @@ function apart(one: string, other: string): { from: number; lines: string[] }[] 
 function Both({ mine, theirs, onMine, onTheirs, onBack }: { mine: string; theirs: string; onMine: () => void; onTheirs: () => void; onBack: () => void }) {
   const [own, other] = apart(mine, theirs) as [ReturnType<typeof apart>[number], ReturnType<typeof apart>[number]];
   const button = "min-h-8.5 rounded-md border border-hair-strong px-3 text-sm hover:bg-hover touch:min-h-11";
-  return <div role="alertdialog" aria-label={t.changedMeanwhile} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
+  return <div role="alertdialog" aria-modal={false} aria-label={t.changedMeanwhile} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
     <p className="font-semibold text-strong">{t.changedMeanwhile}</p>
     {([[t.yours, own, "bg-done-soft"], [t.onThePc, other, "bg-blocked-soft"]] as const).map(([label, { from, lines }, tint]) => <figure key={label} className="flex-none overflow-hidden rounded-lg border border-hair-strong bg-code">
       <figcaption className="border-b border-hair px-3 py-1.5 text-xs text-dim">{label} · {t.fromLine(from + 1)}</figcaption>

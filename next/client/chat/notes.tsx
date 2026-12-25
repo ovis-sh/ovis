@@ -8,6 +8,7 @@ import { isDrawing } from "./drawing.tsx";
 import { Linked } from "./linked.tsx";
 import { Markdown } from "./markdown.tsx";
 import type { ChatReader } from "./reader.ts";
+import type { Failed } from "./rows.ts";
 
 type Note = Extract<Entry, { type: "note" }>;
 
@@ -26,6 +27,14 @@ export function Folded({ line, look, words, open = false, children }: { line: Re
   return <details className={`group ${look}`} open={open} onClick={draw} onToggle={({ currentTarget }) => { if (currentTarget.open) draw(); }}>{line}{opened ? children : <span>{words}</span>}</details>;
 }
 
+/** Requests that failed and were tried again: one line, for the agent went on. */
+export const Tries = ({ of }: { of: readonly Failed[] }) => (
+  <Folded look="my-1" words={of.map(({ text }) => text).join("\n")} line={
+    <summary className="flex min-h-8.5 cursor-pointer list-none items-center gap-2 rounded-md px-1 text-xs text-dim hover:bg-row-hover touch:min-h-11"><CircleAlert size={14} className="flex-none" /><span className="min-w-0 flex-1">{t.triedAgain(of.length)}</span><ChevronRight size={13} className="flex-none opacity-50 group-open:rotate-90" /></summary>}>
+    <ul className="mt-1 mb-2 ml-3 flex flex-col gap-2 border-l border-line pl-3">{of.map(({ id, text }) => <li key={id}><pre className={`${WORDS} ${wraps(text)}`}>{text}</pre></li>)}</ul>
+  </Folded>
+);
+
 /** What no person and no model said: a line across the chat where it is short, else one that opens to all of it. */
 export function NoteRow({ note }: { note: Note }) {
   const { of, text, title, ended, failed, at } = note, time = at !== null && <span className="flex-none tabular-nums">{clock(at)}</span>;
@@ -43,9 +52,11 @@ export function NoteRow({ note }: { note: Note }) {
       <div className="says py-1 text-dim [--chat-size:calc(.8125rem*var(--chat))]"><Markdown text={text} /></div>
     </Folded>
   );
-  if (of === "stop" || of === "summary" || (!of && !text.includes("\n") && text.length <= 160))
+  if (of === "stop" || of === "summary" || (!of && text && !text.includes("\n") && text.length <= 160))
     return <p className={RULED}><span className="min-w-0 text-center">{of === "stop" ? t.stoppedHere : of ? t.compacted : text}{time && <> · {time}</>}</span></p>;
 
+  // of a newer PC, which has more kinds of entries
+  if (!of && !text) return <p className={RULED}><span className="min-w-0 text-center">{t.newerEntry}{time && <> · {time}</>}</span></p>;
   const lines = text.split("\n").map((line) => line.replace(/^\s*(?:#+|[-*+>])\s+|\*\*|`/g, "").trim()).filter((line) => /[\p{L}\p{N}]/u.test(line));
   const [name, icon, about]: [string, LucideIcon, string | undefined] = of === "task" ? [title ?? t.taskEnded, GitBranch, lines[0]]
     : of === "session" ? [t.fromSession(title), Bell, lines[0]] : [lines[0] ?? text, Bell, lines[1]];

@@ -19,11 +19,12 @@ import type { ScreenProps } from "../main.tsx";
 import { type Choice, More } from "../more.tsx";
 import { stands } from "../moves.ts";
 import icon from "../icon.png?no-inline";
+import { useAwake } from "../awake.ts";
 import { Mark, SMALL, TOOL, useNarrow, useRoomy } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { faceOf, isAway, isOn, lastLooked, linkTo, linkToNew, ownOf, paneOf, tabsOf, waitingAfter, workspacesOf } from "../pcs.ts";
+import { faceOf, isAway, isOn, lastLooked, linkTo, linkToNew, needs, ownOf, paneOf, tabsOf, waitingAfter, workspacesOf } from "../pcs.ts";
 import { pullChoices, PullMark } from "../pull.tsx";
-import { isRead } from "../read.ts";
+import { standOf } from "../read.ts";
 import { remember } from "../remember.ts";
 import { Restarted } from "../restarted.tsx";
 import { settings } from "../settings.ts";
@@ -40,6 +41,7 @@ export const usePaneMenu = later(() => import("./pane-menu.tsx"));
 const useClose = later(() => import("./close.tsx"));
 export const useBoxes = later(() => import("../box/boxes.tsx"));
 const useLoad = later(() => import("../load.tsx"));
+const useSteps = later(() => import("../steps.ts"));
 
 /** It has no room for a head over one pane, also where it is held on its side and is as wide as a tablet. */
 const PHONE = Math.min(screen.width, screen.height) < 500 && matchMedia("(pointer: coarse)").matches;
@@ -77,6 +79,7 @@ export function PaneScreen(props: ScreenProps) {
   const narrow = useNarrow(), roomy = useRoomy(), load = useLoad(!narrow && settings.pcLoad), why = useAway(), alerts = useAlerts(), seen = useSyncExternalStore(read.subscribe, read.panes);
   const gone = useSyncExternalStore(drafts.subscribe, () => drafts.left(address)), left = useLeft(gone);
   const [offered, offer] = useState<readonly Choice[]>([]);
+  useAwake(settings.staysLit && pane !== undefined && !covered);
 
   // read is what somebody comes to, or touches the page at: one that merely stands open says nothing of a person, and the alert is still to come
   const came = useRef<{ place: string; at: number }>(undefined), done = pane?.status === "done";
@@ -101,7 +104,9 @@ export function PaneScreen(props: ScreenProps) {
 
   const last = !pane && isOn(pc ?? ownOf(pcs)) ? lastLooked(pcs) : undefined;
   const away = pc !== undefined && isAway(pcs, pc), elsewhere = waitingAfter(pcs, `${address}|${at["pane"]}`);
-  const waiting = elsewhere.length + (pane?.agent && pane.status === "blocked" && !away ? 1 : 0);
+  const waiting = elsewhere.length + (pane?.agent && needs(pane) && !away ? 1 : 0);
+  /** The PC answers, but not what runs the terminals there: with the list folded away nothing else tells that. */
+  const stuck = pc && isOn(pc) && why ? why.troubleOf(pc) : "";
   // the open list and the foot of a wide window say it themselves
   const count = narrow && !covered ? elsewhere.length : 0;
   const workspace = pc && pane && workspacesOf(pc).find(({ panes }) => panes.includes(pane.id)), pulls = workspace?.pulls;
@@ -128,8 +133,8 @@ export function PaneScreen(props: ScreenProps) {
   const changes = useChanges(pc, narrow || pc?.watch ? undefined : pane, false), changed = changes && "files" in changes ? changes.files.length : 0;
   const other = FACES.find(({ face }) => face !== shown)!;
   const boxed = !narrow && open.length > 0 && loaded;
-  const layout = useLayout(pc, workspace, pane);
-  const strip = pc && pane && workspace && <Strip pc={pc} away={away} workspace={workspace} pane={pane} read={read} layout={layout} />;
+  const layout = useLayout(pc, workspace, pane, drafts);
+  const steps = useSteps(), strip = pc && pane && workspace && <Strip pc={pc} away={away} workspace={workspace} pane={pane} read={read} layout={layout} asks={menu !== null} />;
   const toOther = pc && pane && linkTo(pc, pane.id, other.face), kind = (face: string) => face === "terminal" ? "terminal" as const : "chat" as const;
   useKey("face", toOther && !covered ? () => { go(toOther, true); if (isOwn(address)) used(...viewed(kind(other.face), "shortcut", pane.agent)); } : undefined);
   /** For what opens another face: which one, and whose. */
@@ -180,7 +185,7 @@ export function PaneScreen(props: ScreenProps) {
       ...workspace && !workspace.loose && !pc.watch ? [{ icon: X, label: t.closeWorkspace, ends: true as const, act: () => setClosing(home) }] : [],
     ]} />;
   return (
-    <main data-away={isOwn(address) ? undefined : ""} className="pane flex h-full min-w-0 flex-col bg-panel max-wide:has-[.composer.over]:[--over:2rem]" onClick={openBeside}>
+    <main data-away={isOwn(address) ? undefined : ""} className="pane flex h-full min-w-0 flex-col bg-panel max-wide:has-[.composer.over]:not-has-[.opened]:[--over:2rem]" onClick={openBeside}>
       <header ref={stands} className="relative flex-none border-hair bg-chrome pt-safe max-wide:border-b">
         <p role="status" className="pointer-events-none absolute top-full right-2 z-20 mt-1.5 max-w-85 rounded-md border border-hair-strong bg-pop px-3 py-2 text-xs text-text shadow-menu empty:hidden">{alerts.said}</p>
         <div className="@container flex h-12.75 items-center gap-2 pr-[calc(.75rem+env(safe-area-inset-right,0px))] pl-[calc(.75rem+var(--beside,env(safe-area-inset-left,0px)))] wide:h-10.25">
@@ -200,8 +205,9 @@ export function PaneScreen(props: ScreenProps) {
           {more}
         </div>
       </header>
-      {closing !== null && close && pc && workspace && <close.CloseWorkspace key={home} {...{ pc, workspace }} onClose={() => setClosing(null)} />}
+      {closing !== null && close && pc && workspace && <close.CloseWorkspace key={home} {...{ pc, workspace, layout }} onClose={() => setClosing(null)} />}
       {menu && pc && pane && workspace && <menu.PaneMenu key={`menu ${home}`} {...{ pc, workspace, layout, offered }} shown={pane} />}
+      {steps && !covered && pc && pane && workspace && <steps.Steps {...{ pcs, pc, workspace, pane, layout }} />}
       <Restarted pcs={pcs} />
       {narrow && strip}
       {narrow && pc && pane && shown !== "terminal" && why && <why.Trouble pcs={pcs} pc={pc} />}
@@ -211,7 +217,7 @@ export function PaneScreen(props: ScreenProps) {
       {pc && pane ? <div className="flex min-h-0 flex-1">
         <div className={`flex min-w-0 flex-1 flex-col wide:bg-chrome wide:pl-0.75 ${boxed ? "" : "wide:pr-0.75"}`}><Panes key={address} pc={pc} tab={tab} shown={pane} layout={layout}
           head={!narrow && tab && !(PHONE && "pane" in tab.shape) ? (one) => <Head pc={pc} workspace={workspace!} tab={tab} pane={one} on={one === pane} layout={layout} turn={turnOf(one)}
-            status={!one.agent || away ? null : isRead(seen, `${address}|${one.id}`, one) ? "idle" : one.status} /> : undefined}
+            status={!one.agent || away ? null : standOf(seen, `${address}|${one.id}`, one)} /> : undefined}
           face={(one) => one.unrestored ? why ? <why.Unrestored pane={one} /> : <Awaited part={useAway} /> : <Faces {...props} pc={pc} pane={one} shown={faceShown(one)} front={one === pane && !covered} offer={one === pane ? offer : undefined} />} /></div>
         {boxed && <loaded.Boxes pc={pc} pane={pane} workspace={home} boxes={open} busy={busy} />}
       </div> : <p className="m-auto p-8 text-center text-dim"><None pcs={pcs} pc={pc} />{pc?.connection === "update" && <> <a className="text-accent" href={today(address, at["pane"], shown || "chat")}>{t.openInOld}</a></>}{last && <> <a className="text-accent" href={last} data-replace>{t.toLast}</a></>}</p>}
@@ -222,7 +228,7 @@ export function PaneScreen(props: ScreenProps) {
           : <a href={pulls[0].url} target="_blank" rel="noreferrer" className="relative flex-none rounded-sm hover:opacity-85 touch:before:absolute touch:before:-inset-x-2 touch:before:-top-3 touch:before:bottom-0"><PullMark pulls={pulls} title={pulls[0].title} /></a>)}
         {settings.pcLoad && load && <load.PcLoad pc={pc} />}
         {waiting > 0 && <a className="ml-auto flex h-6 flex-none items-center gap-1 rounded-full bg-blocked-soft px-2 font-medium text-strong" href={elsewhere[0]} {...elsewhere[0] && use("status_bar_waiting")} title={elsewhere[0] && t.nextWaiting}><CircleHelp size={12} className="text-blocked" />{t.needYou(waiting)}</a>}
-        <span className={`flex flex-none items-center gap-1 text-dim ${waiting ? "before:mr-2 before:h-3 before:w-px before:bg-hair" : "ml-auto"}`}><i className={`size-1.5 rounded-full ${isOn(pc) ? "bg-done" : "bg-notice"}`} />{t.connection[isOn(pc) ? "live" : pc.connection]}</span>
+        <span className={`flex min-w-0 items-center gap-1 text-dim ${stuck ? "" : "flex-none"} ${waiting ? "before:mr-2 before:h-3 before:w-px before:bg-hair" : "ml-auto"}`}><i className={`size-1.5 flex-none rounded-full ${isOn(pc) && !stuck ? "bg-done" : "bg-notice"}`} />{stuck ? <span className="truncate text-notice" title={stuck}>{stuck}</span> : t.connection[isOn(pc) ? "live" : pc.connection]}</span>
       </footer>}
     </main>
   );

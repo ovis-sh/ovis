@@ -11,6 +11,8 @@ import { decoded } from "../services/access/next-audit.ts";
 import { cameBy } from "../services/next-counts.ts";
 import { sameOrigin } from "../services/access/machine-security.ts";
 import { passOn, passOnSocket } from "../services/machines/next-pcs.ts";
+import type { RelayStatus } from "../../../packages/protocol/protocol.ts";
+import { relayNoticeFromStatus, type RelayNoticeKind } from "../../../packages/protocol/relay-notice.ts";
 import { waitingJoins } from "./machine-pairing-events.ts";
 import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.ts";
 import { TUNNEL } from "./tunnel.ts";
@@ -62,16 +64,30 @@ export function nextRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnsw
 }
 
 /** What only this host knows and whoever uses this PC ought to: how open it is, which devices are new, and which Ovis. */
-function notices({ request, url, ctx, access, joinViewer, permissions }: RouteRequest): Notices {
-  const { hostname, token, devices, options: { updates } } = ctx.services, offer = permissions.readOnly ? undefined : updates?.status();
+function notices({ request, url, ctx, access, joinViewer, permissions, ownWindow, funnel, requestIngress }: RouteRequest): Notices {
+  const { hostname, token, devices, relay, tailnetNodes, options: { updates } } = ctx.services, waits = ownWindow && !funnel ? tailnetNodes.prompt() : null,
+    // what the relay asks for is for the owner to do, and not for who came in by it or because nothing is locked
+    kept = access.level === "full" && access.role === "drive" && access.via !== "open" && access.via !== "relay" && requestIngress() !== "relay" ? relayKeepsOut(relay.status()) : null, offer = permissions.readOnly ? undefined : updates?.status();
   // one that signed in with the token or a login was added at no time: as in today's, it hears of who came since its page was opened
   const opened = Date.now() - Number(url.searchParams.get("age")), viewer = joinViewer.since === undefined && opened > 0 ? { ...joinViewer, since: new Date(opened).toISOString() } : joinViewer;
   return {
     ...lanExposed({ hostname, tokenConfigured: token !== "", gated: devices.gated }) ? { open: hostname } : {},
     devices: waitingJoins(ctx, access, streamKeys(request), viewer).map(({ event_id, label, enrolled_at, approved_by }) => ({ id: event_id, name: label, at: Date.parse(enrolled_at), ...approved_by ? { by: approved_by.label } : {} })),
+    ...waits ? { waits: { id: waits.id, name: waits.hostname } } : {},
+    ...kept ? { relay: kept } : {},
     // one that is being put on is none to offer. While it looks for another, the one it knows stands
     ...offer?.available && offer.latest_revision && (offer.phase === "idle" || offer.phase === "checking" || offer.phase === "error") ? { version: { id: offer.latest_revision, name: offer.latest_version } } : {},
   };
+}
+
+const WHY: Readonly<Record<Exclude<RelayNoticeKind, "sign-in-grace">, NonNullable<Notices["relay"]>["why"]>> = { "sign-in-required": "sign_in", "not-listed": "not_listed", "pc-limit": "pcs", "data-limit": "data" };
+/** Why Ovis's relay lets this PC's devices in no longer, or will not from a day on, as today's screens say it; null while all is well, and "other" while nobody can tell. */
+export function relayKeepsOut(status: RelayStatus, now = Date.now()): NonNullable<Notices["relay"]> | null {
+  const told = relayNoticeFromStatus(status, status.account_named === true, now);
+  if (told === null) return null;
+  if (told?.kind !== "sign-in-grace") return { why: told ? WHY[told.kind] : "other" };
+  const from = Date.parse(told.enforceAt ?? "");
+  return Number.isNaN(from) ? { why: "other" } : { why: "sign_in", from };
 }
 
 /** The way to this PC from any network, told only to a paired device, which alone can go it. */
@@ -83,7 +99,13 @@ async function way({ request, ctx: { services: { tunnel }, peer }, access }: Rou
     if (peer.kind === "relay" && (peer.key === "" || peer.sessionId === TUNNEL)) return failure(403, "sign_in", "Come with this device's own key first");
     const given = WayKey.safeParse(await request.json().catch(() => null));
     if (!given.success) return failure(400, "bad_request", "This is no key");
-    if (!tunnel.bind(given.data.key, device.id)) return failure(409, "taken", "Another device has this key");
+    switch (tunnel.bind(given.data.key, device.id)) {
+      case null: return failure(403, "sign_in", "This device is not let in just now");
+      case "taken": return failure(409, "taken", "Another device has this key");
+      case "gone": return failure(410, "gone", "This key was another device's: bring a new one");
+      case "many": return failure(429, "too_many", "This device has brought too many keys: pair it anew");
+      case "bound":
+    }
   }
   return jsonResponse({ addresses: tunnel.addresses() } satisfies Way, 200, { "cache-control": "no-store" });
 }

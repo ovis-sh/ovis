@@ -20,6 +20,11 @@ it("says why a PC is away as far as that is known, and nothing while it tells al
   const says = (...of: Parameters<typeof view>): string => troubleOf(view(...of));
   expect([says(), says({ connection: "lost", brief: true })]).toEqual(["", ""]);
   expect([says({}, { problem: "no answer" }), says({}, { problem: "Failed to connect", off: true }), says({}, { runtime: "herdr-core", problem: "Failed to connect", off: true })]).toEqual([words.silent("herdr"), words.runtime.herdr, words.runtime["herdr-core"]]);
+  expect(says({}, { runtime: "toString", problem: "Failed to connect", off: true })).toBe(words.silent("toString"));
+  // after a start of Ovis the first answer may only take its time: what was shown stays, and without any this says why there is none
+  const reads = view({}, { version: null, problem: "no answer yet", reads: true });
+  expect(troubleOf(reads)).toBe(t.connection.connecting);
+  expect(troubleOf({ ...reads, entities: new Map([...reads.entities, ["workspace:w", { kind: "workspace", id: "w", name: "shop", panes: [], tabs: [] }]]) })).toBe("");
   expect([undefined, "pc", "relay", "places", "other"].map((cause) => says({ connection: "lost", cause: cause as PcView["cause"] }))).toEqual([words.pc, words.pc, words.relay, words.places, words.other]);
   expect([says({ connection: "off", id: "b" }), says({ connection: "off", id: "b", cut: true }), says({ connection: "off", id: "b", update: "runs" }), says({ connection: "refused", id: "b" })]).toEqual([words.pc, words.cut, t.updatesOvis, words.refused]);
   expect([says({ connection: "signed_out" }), says({ connection: "signed_out", id: "b" })]).toEqual([t.signIn, words.shut]);

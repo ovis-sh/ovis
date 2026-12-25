@@ -5,6 +5,7 @@ import { typedByCore } from "../agents/jsonl.ts";
 import type { GoesOn } from "../agents/work.ts";
 import { type Chat, type Detail, type Entry, type Finds, isWord, limitIn, type Runs, type Task, type Work } from "../protocol/v1.ts";
 import { belongs, holds } from "./belongs.ts";
+import { besideFiles } from "./names.ts";
 import type { Running, Runtime } from "./runtime.ts";
 import { search } from "./search.ts";
 
@@ -129,6 +130,13 @@ export class Chats {
     return ran(agent, terminal, chat ? (await chat.records.read(chat.record))!.runs : undefined).runs ?? {};
   }
 
+  /** The record of the conversation there, and what it is called in that, or else what a person said first in it; `title` is null where nothing says so, and all of it where no record is found. */
+  async called(pane: string): Promise<{ record: string; title: string | null } | null> {
+    const { chat, folder } = await this.find(pane), title = chat && (await chat.records.about(chat.record))?.title;
+    const words = title ? besideFiles(title, folder) : "";
+    return chat && { record: chat.record, title: words && !/^[/!]/.test(words) ? words : null };
+  }
+
   /** The end of its record, with `work` what goes on there too; no entries where no record agrees with its terminal, which leaves that open. */
   async last(pane: string, work: boolean): Promise<{ entries: readonly Entry[] } & GoesOn> {
     const { processes, chat } = await this.find(pane);
@@ -138,6 +146,19 @@ export class Chats {
     this.#ends.set(pane, { mark, entries });
     const told = work ? await records.work?.(record) : undefined;
     return { entries, ...told?.goesOn(told.goesOn().background === true ? await this.#startOf(pane, processes) : 0) };
+  }
+
+  /**
+   * What ends with it when its pane is closed: whether something goes on there, however long and whichever turn began it, or it
+   * is to go on by itself; and its record, where that is certain. `unsaid`: nobody has said anything there yet.
+   */
+  async closes(pane: string): Promise<{ goesOn: boolean | "unknown"; record: string | undefined; unsaid: boolean }> {
+    const { terminal, agent, processes, unsaid, chat } = await this.find(pane), end = endOf(terminal), told = chat && await chat.records.work?.(chat.record, true), since = chat ? await this.#startOf(pane, processes) : 0;
+    const { background } = told?.goesOn(since) ?? {}, runs = told?.tasks(since).some(({ state }) => state === "runs");
+    const goesOn = runs || background === true || told?.rings(since) || this.later.has(pane) || agent?.staysPut?.(end) || agent?.leaves?.(end) || agent?.background?.shown?.(terminal);
+    // of an agent whose record says nothing of such work nobody can say that there is none
+    const unknown = background === "unknown" || (chat && !chat.records.work) || chat?.records.leaves && await chat.records.leaves(chat.record, since);
+    return { goesOn: goesOn ? true : unknown ? "unknown" : false, record: chat?.sure ? chat.record : undefined, unsaid: unsaid === true };
   }
 
   /**

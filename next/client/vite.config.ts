@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, minifySync, type Plugin } from "vite";
@@ -74,10 +77,35 @@ const styleWithin: Plugin = {
   } },
 };
 
-/** A sign of lucide's gives each of its lines a `key`, which React asks for only while one develops: half a kilobyte before the first picture. */
-const keylessSigns: Plugin = {
-  name: "next-keyless-signs", apply: "build",
-  transform: { filter: { id: /lucide-react\/dist\/esm\/icons\// }, handler: (code) => ({ code: code.replace(/,\s*key: "[^"]*"/g, ""), map: null }) },
+/** A sign of lucide's has a name, and each of its lines a `key`, which React asks for only while one develops; and what draws them can do much that none here asks for. All that would be two and a half kilobytes before the first picture. */
+const plainSigns: Plugin = {
+  name: "next-plain-signs", apply: "build", enforce: "pre",
+  resolveId: { filter: { id: /\/createLucideIcon\.mjs$/ }, handler: () => `${import.meta.dirname}/sign.ts` },
+  transform: { filter: { id: /lucide-react\/dist\/esm\/icons\// }, handler: (code) => ({ code: code.replace(/,\s*key: "[^"]*"|\bname: "[^"]*",\s*size: 24,/g, ""), map: null }) },
+};
+
+/** To make a shape does nothing else, which the bundler cannot know: those that only a PC reads would all come before the first picture. */
+const shapesAlone: Plugin = {
+  name: "next-shapes-alone", apply: "build", enforce: "pre",
+  transform: { filter: { id: /\/next\/protocol\/\w+\.ts$/ }, handler: (code) => ({ code: code.replace(/\bz(?:\.\w+)+\(/g, "/* @__PURE__ */ $&"), map: null }) },
+};
+
+/** What pdf.js asks for by its own names while it reads a document (box/pdf.tsx): what draws scanned pages, and what tells the letters of Korean, Chinese and Japanese fonts. They keep those names, under that of their version: a browser keeps for a year what it has of a name. */
+const pdfFiles = (): Plugin => {
+  const own = createRequire(import.meta.url).resolve("pdfjs-dist/package.json"), library = dirname(own), { version } = JSON.parse(readFileSync(own, "utf8")) as { version: string }, files = new Map<string, string>();
+  for (const [folder, wanted] of [["wasm", /^(?:jbig2|openjpeg)/], ["cmaps", /\.bcmap$/]] as const) for (const name of readdirSync(join(library, folder))) if (wanted.test(name)) files.set(`assets/pdfjs-${version}/${name}`, join(library, folder, name));
+  return {
+    name: "next-pdf-files",
+    generateBundle() { for (const [fileName, path] of files) this.emitFile({ type: "asset", fileName, source: readFileSync(path) }); },
+    configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        const path = files.get(request.url?.split("?")[0]?.replace(/^.*(?=assets\/pdfjs-)/, "") ?? "");
+        if (path === undefined) { next(); return; }
+        response.setHeader("content-type", path.endsWith(".wasm") ? "application/wasm" : path.endsWith(".js") ? "text/javascript" : "application/octet-stream");
+        response.end(readFileSync(path));
+      });
+    },
+  };
 };
 
 /**
@@ -87,9 +115,9 @@ const keylessSigns: Plugin = {
 export default defineConfig({
   root: import.meta.dirname,
   base: "/next/",
-  plugins: [styleWithin, tailwindcss(), react(), facesEarly, keylessSigns],
+  plugins: [styleWithin, tailwindcss(), react(), pdfFiles(), facesEarly, plainSigns, shapesAlone],
   // the sign-in to an account again is the old host's
   server: { proxy: Object.fromEntries(["/v1", "/api/usage/login"].map((path) => [path, { target: process.env["OVIS_URL"] ?? "http://localhost:7317", changeOrigin: false, ws: true }])) },
-  // the phones the apps run on today
-  build: { outDir: "../../dist/next", emptyOutDir: true, modulePreload: { polyfill: false }, target: ["es2020", "edge88", "firefox78", "chrome87", "safari14"] },
+  // the phones the apps can be put on today, from iOS 15 on, and the other browsers of that year
+  build: { outDir: "../../dist/next", emptyOutDir: true, modulePreload: { polyfill: false }, target: ["es2021", "edge91", "firefox90", "chrome91", "safari15"] },
 });

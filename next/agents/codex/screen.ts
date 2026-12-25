@@ -23,8 +23,8 @@ const TITLE = /^ {2}(?:Would you like to |Do you want to approve |Implement this
 const KEYS = /^(?:press enter to confirm or esc to cancel|enter to submit [|]? ?esc to cancel|enter (?:select|continue|default|confirm|session|apply) · .*|tab to add notes [|]? ?enter to submit .*|tab or esc to clear notes [|]? ?enter to submit (?:answer|all)(?: [|]? ?←\/→ to navigate questions)?)$/i;
 /** `[… 76 lines] ^a view all` under the part of a long command that is shown. */
 const CUT = /^\s*\[… \d+ lines\]/;
-/** Over its input line, while it goes on with its work: a question that waits for no answer. */
-const ASIDE = /^ {2}\? \d+ questions?(?: · \d+s)?\n {4}\S+ to answer$/m;
+/** Right over its input line, while it goes on with its work: questions that wait for no answer. It takes them away after half a minute, with the end of the turn and with the next message. */
+const ASIDE = /^ {2}\? (\d+) questions?(?: · \S+)?$/;
 
 function dialogOn(screen: Screen): Dialog | null {
   const lines = linesOf(screen);
@@ -103,7 +103,16 @@ function columns(rows: readonly Row[], pane: number): Asked["options"] | null {
 }
 
 export const question = (screen: Screen): Asked | null | false =>
-  dialogOn(screen)?.asked ?? (ASIDE.test(linesOf(screen).join("\n")) && input(screen) !== null ? false : null);
+  dialogOn(screen)?.asked ?? (asides(screen) ? false : null);
+
+/** Those that wait beside its work: the same words further up are somebody's. */
+export function asides(screen: Screen): number | null {
+  const lines = linesOf(screen), at = dialogOn(screen) || input(screen) === null ? undefined : composer(lines)?.[0];
+  if (at === undefined) return null;
+  const over = lines.slice(0, at).filter((line, row) => line && !(row === at - 1 && /^─+$/.test(line)));
+  // its key stands under them, where there is one
+  return Number(ASIDE.exec(over.at(/^ {4}\S.* to answer$/.test(over.at(-1) ?? "") ? -2 : -1) ?? "")?.[1] ?? 0);
+}
 
 export function press(screen: Screen, { options, text, over }: Choice): Press | null {
   const dialog = dialogOn(screen);
@@ -159,6 +168,9 @@ function composer(lines: readonly string[]): [from: number, to: number] | null {
 
 /** What went wrong at its start is to be read, but not how much of the allowance is left, nor that there is something to look at. */
 export const unsaid = (terminal: string): string | null => written(terminal) === null ? null : unsaidUnder(terminal, /^ *>_ OpenAI Codex \(v\d[^)]*\)$/, /^ *(?:[›»!](?! *\/)(?: |$)|■|⚠(?! \d|.*\b(?:limit|left)\b))/);
+
+/** "1 background terminal running · /ps to view · /stop to close" stands over the line for messages. */
+export const leaves = (terminal: string): boolean => /^ {2}[1-9]\d* background terminals?\b/m.test(terminal);
 
 /** The sign stands right over the line for messages. */
 export const isUp = (terminal: string): boolean => /^ +↓ Back to bottom · esc *\n(?:[ ─]*\n)*[›»!] (?![\s\S]*\n[›»!] )/m.test(terminal);

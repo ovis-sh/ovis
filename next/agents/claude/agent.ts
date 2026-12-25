@@ -1,4 +1,4 @@
-import { type Agent, option } from "../agent.ts";
+import { type Agent, behindAt, option } from "../agent.ts";
 import { turnOn } from "../screen.ts";
 import { aside } from "./aside.ts";
 import { commands } from "./commands.ts";
@@ -11,8 +11,9 @@ import { WORKS, writes } from "./writes.ts";
 export const claude: Agent = {
   id: "claude", name: "Claude Code", reportedAs: ["claude-code"],
   start: ({ model, resume }) => ["claude", ...model ? ["--model", model] : [], ...resume ? ["--resume", resume] : []],
+  first: [],
   permissions: option("--permission-mode", "acceptEdits", "auto", "plan", "dontAsk", "bypassPermissions"),
   efforts: option("--effort", "low", "medium", "high", "xhigh", "max"),
   signIn: ["claude", "auth", "login"],
-  question, press, input, staysPut, readsNow, unsaid, written, suggestion, background, writes, turn: turnOn(WORKS, /^[∷⎿\s]*Interrupted · /), runs, models, commands, limits, aside, records, staysAtWork: true,
+  names: behindAt, question, press, input, staysPut, readsNow, unsaid, written, suggestion, background, writes, turn: turnOn(WORKS, /^[∷⎿\s]*Interrupted · /), runs, models, commands, limits, aside, records, staysAtWork: true,
 };

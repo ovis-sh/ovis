@@ -3,28 +3,48 @@ import { settings } from "./settings.ts";
 import { used } from "./used.ts";
 
 /** Everything a key does, wherever one types, with the old client's name for it. The one for who waits is new; no browser takes it for itself. */
-const KEYS = { waiting: ["1", null], search: ["k", "palette"], face: ["j", "toggle-view"], quote: ["9", "quote-chat"], find: ["f", "find"] } as const;
+const KEYS = {
+  waiting: ["1", null], search: ["k", "palette"], face: ["j", "toggle-view"], quote: ["9", "quote-chat"], find: ["f", "find"],
+  write: ["e", "focus-input"], up: ["PageUp", "scroll-up"], down: ["PageDown", "scroll-down"], list: ["b", "toggle-sidebar"], begin: ["o", "new-session"], settings: [",", "settings"],
+  tabBefore: ["[", "previous-tab"], tabAfter: ["]", "next-tab"], paneBefore: ["ArrowUp", "previous-pane"], paneAfter: ["ArrowDown", "next-pane"],
+  // these have a key once somebody gives them one
+  workspaceBefore: [null, "previous-workspace"], workspaceAfter: [null, "next-workspace"], agentBefore: [null, "previous-agent"], agentAfter: [null, "next-agent"],
+  newTab: [null, "new-tab"], renameTab: [null, "rename-tab"], splitRight: [null, "split-right"], splitDown: [null, "split-down"], zoom: [null, "zoom-pane"], closePane: [null, "close-pane"], closeTab: [null, "close-tab"],
+  // nothing here does this yet: it is known so that the key somebody gave it is not typed into a program
+  reopen: [null, "reopen-panel"],
+} as const satisfies Record<string, readonly [string | null, string | null]>;
 export type Key = keyof typeof KEYS;
+/** They act also over what lies above the screen. The others are left to that. */
+const OVER_ALL: ReadonlySet<Key> = new Set(["waiting", "search", "face", "quote", "find"]);
+/** The list over the screen of a small window is no question: from there they lead on too. */
+const OVER_LIST: ReadonlySet<Key> = new Set(["begin", "settings", "list"]);
+/** They go on for as long as they are held. */
+const HELD: ReadonlySet<Key> = new Set(["up", "down", "tabBefore", "tabAfter", "paneBefore", "paneAfter", "workspaceBefore", "workspaceAfter", "agentBefore", "agentAfter"]);
 
 export const MAC = /Mac|iP/.test(navigator.platform);
 /** The button that asks for a menu. On a Mac Ctrl and the left one are it too; elsewhere those are for a program in a terminal. */
 export const asksMenu = ({ button, ctrlKey }: { button: number; ctrlKey: boolean }): boolean => button === 2 || (MAC && ctrlKey && button === 0);
 const NAMES: Readonly<Record<string, string>> = MAC ? { ctrl: "⌃", alt: "⌥", shift: "⇧", meta: "⌘" } : { ctrl: "Ctrl", alt: "Alt", shift: "Shift", meta: "Meta" };
 
+/** On a Mac a browser takes ⇧⌘[ and ⇧⌘] for its own tabs before the page hears of them; its own app has none. */
+const APP = /\bOvisMac\//.test(navigator.userAgent), TABS = MAC && !APP;
 /** As the old client keeps a key somebody chose instead: `k` goes with Ctrl or ⌘ and Shift, `ctrl+alt+k` is all of it, null is none. */
 function chordOf(key: Key): string | null {
   const [usual, name] = KEYS[key], own = name === null ? undefined : settings.keys[name], wanted = own === undefined ? usual : own;
-  return wanted === null || wanted.includes("+") ? wanted : MAC ? `shift+meta+${wanted}` : `ctrl+shift+${wanted}`;
+  return wanted === null || wanted.includes("+") ? wanted : MAC && !(TABS && own === undefined && /[[\]]/.test(wanted)) ? `shift+meta+${wanted}` : `ctrl+shift+${wanted}`;
 }
 const isOwn = (key: Key): boolean => { const [, name] = KEYS[key]; return name !== null && settings.keys[name] !== undefined; };
 // what somebody chose comes before the usual one of another
 const chords = new Map((Object.keys(KEYS) as Key[]).sort((a, b) => Number(isOwn(a)) - Number(isOwn(b))).map((key) => [chordOf(key), key]));
+chords.delete(null);
+/** The app on a Mac has its settings there, as every app has. Chrome keeps Ctrl+Shift+N for itself; where it is let through, it begins new work as it did before O. */
+for (const [chord, key] of [[MAC ? "shift+meta+n" : "ctrl+shift+n", "begin"], ...MAC && APP ? [["meta+,", "settings"] as const] : [], ...TABS ? [["shift+meta+[", "tabBefore"], ["shift+meta+]", "tabAfter"]] as const : []] as const) if (!isOwn(key) && !chords.has(chord)) chords.set(chord, key);
 
 const SIGNS: Readonly<Record<string, string>> = { Comma: ",", Period: ".", Slash: "/", Semicolon: ";", Quote: "'", BracketLeft: "[", BracketRight: "]", Backslash: "\\", IntlBackslash: "§", Minus: "-", Equal: "=", Backquote: "`" };
-/** A Latin letter is the one that was typed. Any other key is known by its place: so are Hangul, a shifted 1 or comma, and the signs a Mac types with ⌥. */
+/** A Latin letter is the one that was typed, and so is a sign that lies on the key of one, as the comma of a French keyboard. Any other key is known by its place: so are Hangul, a shifted 1 or comma, and the signs a Mac types with ⌥. */
 function nameOf({ key, code, altKey }: KeyboardEvent): string {
   const place = /^(?:Key|Digit)(.)$/.exec(code)?.[1]!.toLowerCase() ?? SIGNS[code], typed = key.length === 1 ? key.toLowerCase() : key, letter = code.startsWith("Key");
-  const latin = letter ? !altKey && /^\p{Script=Latin}$/u.test(typed) : /^[a-z]$/.test(typed);
+  const latin = letter ? !altKey && /^(?:\p{Script=Latin}|[!-/:-@[-`{-~])$/u.test(typed) : /^[a-z]$/.test(typed);
   return latin ? typed : place ?? typed;
 }
 const pressed = (event: KeyboardEvent): string =>
@@ -33,20 +53,36 @@ const pressed = (event: KeyboardEvent): string =>
 /** The key ends a syllable or picks a Chinese character. Safari says so only by the number. */
 export const composes = ({ isComposing, keyCode }: KeyboardEvent): boolean => isComposing || keyCode === 229;
 
+/** With such a key somebody marks what they wrote, up to where there is nothing more to mark. A terminal's own field has nothing to mark. */
+function marks({ key, target }: KeyboardEvent): boolean {
+  if (!/^(?:Arrow|Home$|End$)/.test(key) || !(target instanceof HTMLElement) || target.matches(".terminal .pane-canvas textarea")) return false;
+  if (target.isContentEditable) return true;
+  if (!(target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) || !target.value) return false;
+  const { selectionStart: from, selectionEnd: to, selectionDirection } = target, moving = selectionDirection === "backward" ? from : to;
+  return moving === null || (/Up|Left|Home/.test(key) ? moving > 0 : moving < target.value.length);
+}
+// Safari leaves the focus on the page when a menu opens under a mouse
+const MODAL = "[aria-modal=true], [role=alertdialog]:not([aria-modal=false]), [role=menu]", OVER = `dialog, [role=dialog], [role=listbox], ${MODAL}`;
+function isUnder({ target }: KeyboardEvent, key: Key): boolean {
+  const lists = OVER_LIST.has(key), isList = (over: Element | null): boolean => lists && over?.querySelector(".list") != null;
+  return [...document.querySelectorAll(MODAL)].some((over) => !isList(over)) || target instanceof Element && target.closest(OVER) !== null && !isList(target.closest(OVER));
+}
+
 const acts = new Map<Key, () => void>();
-// before the terminal and the message box: what is a key here is none there
-window.addEventListener("keydown", (event) => {
+/** Comes before the terminal and the message box: what is a key here is none there. */
+export function onKey(event: KeyboardEvent): void {
   const key = composes(event) ? undefined : chords.get(pressed(event)), act = key && acts.get(key);
-  if (!act) return;
+  // what somebody chose is not typed into a program either while there is nothing for it to do
+  if (!key || !act && !isOwn(key) || marks(event) || !OVER_ALL.has(key) && isUnder(event, key)) return;
   event.preventDefault();
   event.stopPropagation();
-  if (event.repeat) return;
+  if (!act || event.repeat && !HELD.has(key)) return;
   act();
   // one somebody chose for themselves
   if (isOwn(key)) used("own_shortcut");
-}, true);
+}
 
-/** What `key` does while this is on the page, from the moment it is drawn; without `act` it is nobody's, and goes where one types. */
+/** What `key` does while this is on the page, from the moment it is drawn; without `act` it does nothing. */
 export function useKey(key: Key, act: (() => void) | undefined): void {
   useLayoutEffect(() => {
     if (!act) return;

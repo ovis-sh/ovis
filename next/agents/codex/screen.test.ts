@@ -1,13 +1,18 @@
 import { expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { Choice } from "../agent.ts";
-import { input, isBeside, isUp, press, question } from "./screen.ts";
+import { asides, input, isBeside, isUp, leaves, press, question } from "./screen.ts";
 
 const recorded = (name: string): string => readFileSync(new URL(`recordings/0.179.0-${name}.ansi`, import.meta.url), "utf8");
 const option = (id: string): Choice => ({ options: [id], text: null });
 const own = (text: string): Choice => ({ options: [], text });
 /** What the question was answered with before. */
 const was = (text: string, ...options: string[]): Choice["over"] => ({ options, text });
+
+it("knows by its own count that commands run on", () => {
+  const rests = (count: string): string => `• started.\n\n${count}\n\n› Ask Codex to do anything\n\n  gpt-5.6 high · ~/shop\n  ? for shortcuts\n`;
+  expect(["  1 background terminal running · /ps to view · /stop to close", "  12 background terminals running · /ps…", "", "• 1 background terminal is what it needs"].map((count) => leaves(rests(count)))).toEqual([true, true, false, false]);
+});
 
 it("goes to the chosen answer and takes it there", () => {
   const screen = recorded("approve-escalated-2");
@@ -84,6 +89,11 @@ it("shows as the command all that may be it, whatever the agent wrote around it"
 it("knows a question that Codex goes on without from a dialog that cannot be read", () => {
   const working = recorded("aside");
   expect(question(working)).toBe(false);
+  expect([working, working.replace("1 question", "12 questions"), recorded("input-idle"), recorded("aside-open")].map(asides)).toEqual([1, 12, 0, null]);
+  // the same words in what somebody said, alone and over the real ones
+  const quoted = "  ? 3 questions · 18s\n    shift+← to answer\n";
+  const idle = recorded("input-idle"), into = (screen: string): string => screen.replace("• Working", `${quoted}\n• Working`);
+  expect([asides(`${quoted}\n${idle}`), asides(`${quoted}\n${working}`), asides(into(working)), question(`${quoted}\n${idle}`)]).toEqual([0, 1, 1, null]);
   // another dialog in the place of the input line
   expect(question(working.replace(/›[^›]*$/, "› 1. Something new\n  2. Another\n\n  enter go on · esc close"))).toBeNull();
 });

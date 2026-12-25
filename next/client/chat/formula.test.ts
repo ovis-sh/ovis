@@ -18,8 +18,14 @@ it("reads one that stands by itself, and what only begins like one stays text", 
   expect(blocks("$$E=mc^2$$ where E is energy")).toEqual(["paragraph"]);
 });
 
+it("reads a line that names a page that Codex made, and leaves what only begins like one", () => {
+  const line = '\uE200visualize\uE202{"path": "/shop/chart.html"}\uE201';
+  expect(blocks(`Here.\n${line}\nMore.`)).toEqual(["paragraph", "chart", "paragraph"]);
+  expect(blocks("Here.\n\uE200visualize\uE202{\nMore.")).toEqual(["paragraph"]);
+});
+
 it("takes no time for a long word or many beginnings", () => {
-  for (const text of ["a".repeat(100_000), "\\(".repeat(20_000), "$x ".repeat(20_000), "$$\nx\n".repeat(1_000)]) {
+  for (const text of ["a".repeat(100_000), "\\(".repeat(20_000), "$x ".repeat(20_000), "$$\nx\n".repeat(1_000), "\uE200visualize\uE202{\n".repeat(2_000)]) {
     const from = performance.now();
     reader.lexer(text);
     expect(performance.now() - from).toBeLessThan(1_000);

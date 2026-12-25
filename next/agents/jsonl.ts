@@ -4,6 +4,7 @@ import { type FileHandle, open, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import type { Entry, Runs, Step, Task } from "../protocol/v1.ts";
 import type { About, Picture, Records, Stretch } from "./agent.ts";
+import { breathe } from "./breathe.ts";
 import { linesOf } from "./lines.ts";
 import { shownOf, summaryOf } from "./summary.ts";
 import { beginsTurn, begunIn, Work } from "./work.ts";
@@ -38,6 +39,8 @@ export type Told =
   | { type: "failed"; what: string }
   /** The turn ends here. One that does not say so ends with the next message. */
   | { type: "over" }
+  /** Its model is asked something, which may stand nowhere else in what is told: where the turn was over one begins. */
+  | { type: "asked" }
   /** That, or all of it, and how, where not well. */
   | { type: "ended"; background: string | null; at?: number | null; how?: Exclude<Task["state"], "runs"> | undefined; /** Only a timer that rang: one that comes back goes on. */ rang?: true }
   /** All of its plan. */
@@ -46,6 +49,8 @@ export type Told =
   | { type: "step"; at: number | null; step: string; title?: string | undefined; state?: Step["state"] | null | undefined }
   /** It goes on by itself at this time. */
   | { type: "wakes"; at: number }
+  /** It goes on by itself again and again, or once at some time, until it is told `off`. */
+  | { type: "schedule"; id: string; at: number | null; off?: true }
   /** A person's words wait in its own queue, or are `out` of it again; null: something else, or it does not say what. */
   | { type: "queued"; at: number | null; text: string | null; out?: true }
   /** What it runs from here on. */
@@ -108,6 +113,8 @@ async function linesIn(file: FileHandle, from: number, to: number): Promise<Line
   let at = from === 0 ? 0 : buffer.indexOf(10) + 1;
   if (from > 0 && at === 0) return lines;
   for (let end; (end = buffer.indexOf(10, at)) >= 0; at = end + 1) {
+    const turn = breathe();
+    if (turn) await turn;
     let value: unknown;
     try { value = JSON.parse(buffer.toString("utf8", at, end)); } catch { /* a line cut by a crash */ }
     if (value && typeof value === "object") lines.push({ at: start + at, end: start + end + 1, value });
@@ -255,14 +262,14 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
       if (item.type === "over" && words) words.ends = true;
       if (item.type === "queued" && item.text) if (item.out) leaves(item.text); else waits.push(item.text);
       if (item.type === "failed") { const asked = open.get(item.what) ?? [...open.values()].at(-1); if (asked) asked.failed = true; continue; }
-      if (item.type === "over" || item.type === "edited" || item.type === "ended" || item.type === "wakes" || item.type === "queued" || item.type === "began" || item.type === "plan" || item.type === "step") continue;
+      if (item.type === "over" || item.type === "asked" || item.type === "edited" || item.type === "ended" || item.type === "wakes" || item.type === "schedule" || item.type === "queued" || item.type === "began" || item.type === "plan" || item.type === "step") continue;
       // its place is there before its words are
       if (item.type === "text" && !item.text.trim() && !item.pictures) continue;
       if (item.type === "answer") {
         const asked = open.get(item.call);
         if (asked) Object.assign(asked.entry, { ok: asked.failed ? false : item.ok }, item.pictures && { pictures: item.pictures.length });
         if (asked?.opens) opened.push({ at: asked.entry.at, text: item.text });
-        if (asked?.hands && item.ok) entries.push({ type: "text", id: `${id}h`, at: asked.entry.at, text: asked.hands, update: true });
+        if (asked?.hands && item.ok) entries.push({ type: "text", id: `${id}h`, at: asked.entry.at, text: asked.hands, update: true, hands: true });
         open.delete(item.call);
       } else if (item.type === "runs") {
         runs = { ...runs, ...item.runs };
@@ -460,8 +467,10 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
       for (let first = WINDOW; ; first *= 4) {
         const head = await linesIn(file, 0, Math.min(size, first)), tail = size > first ? await linesIn(file, Math.max(first, size - WINDOW), size) : [];
         const lines = [...head, ...tail].map(({ value }) => value), known = await about(record, lines);
-        const title = known && (known.title || lines.flatMap(tell).flatMap((item) => item.type === "user" ? typedByCore(item.text)?.[0]!.text ?? item.text : [])[0]);
-        if (title) return { ...known, title: titled(title), at: (await file.stat()).mtimeMs };
+        const said = known && !known.title ? lines.flatMap(tell).flatMap((item) => item.type === "user" ? typedByCore(item.text)?.[0]!.text ?? item.text : []) : [];
+        // a command that somebody began with says nothing of what it is about
+        const named = known && (known.title || said.find((text) => !/^[/!]/.test(text))), title = named || said[0];
+        if (known && title && (named || first >= Math.min(size, WIDE))) return { ...known, title: titled(title), at: (await file.stat()).mtimeMs };
         if (first >= Math.min(size, WIDE)) return null;
       }
     }),

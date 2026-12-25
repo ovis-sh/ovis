@@ -1,6 +1,8 @@
-import { expect, it } from "bun:test";
+import { expect, it, spyOn } from "bun:test";
 import { relayConnection, relayDevice, relayFixture } from "../relay/test-helpers.ts";
+import type { RelayStatus } from "../../../packages/protocol/protocol.ts";
 import { withTestServer } from "../server-test-helpers.ts";
+import { relayKeepsOut } from "./next-routes.ts";
 
 it("lets nobody into /v1 without signing in, nor from another page, and answers a path it does not have in JSON", () => withTestServer({ token: "secret", machines: false }, async ({ port }) => {
   const ask = (path: string, init: RequestInit = {}) => fetch(`http://127.0.0.1:${port}${path}`, init);
@@ -24,6 +26,29 @@ it("tells who is let in which devices are new here, and nobody else, nor of anot
   // on this PC alone nobody else reaches it, and nothing puts another Ovis on it here
   expect(await (await ask("/v1/notices", signedIn)).json()).toEqual({ devices: [] });
   expect((await ask("/pc/other/v1/notices", signedIn)).status).toBe(404);
+}));
+
+it("tells why the relay lets nobody in by it, and from which day on it will not", () => {
+  const now = Date.parse("2026-12-25T00:00:00Z"), later = "2027-01-05T00:00:00Z", before = "2026-12-01T00:00:00Z";
+  const why = (pass: Partial<NonNullable<RelayStatus["pass"]>> | undefined, more: Partial<RelayStatus> = {}) => relayKeepsOut({ phase: "online", relay: "", app: "", sessions: 0, blocked: null, error: null, ...pass && { pass: { state: "ok", relay: "ok", enforce_at: null, refused: false, ...pass } }, ...more } as RelayStatus, now);
+  const shut = { phase: "error", error_code: "pass_required" } as unknown as Partial<RelayStatus>;
+  expect([why(undefined), why({}), why({ state: "no_account" }), why({ state: "limit" }), why({ state: "no_account", refused: true }, { ...shut, phase: "off" }), why({ state: "no_account", refused: true }, { ...shut, blocked: "serve_only" })]).toEqual([null, null, null, null, null, null]);
+  expect([why({ state: "no_account", refused: true }, shut), why({ state: "not_listed", refused: true }, shut), why({ state: "limit", refused: true }, shut)]).toEqual([{ why: "sign_in" }, { why: "not_listed" }, { why: "pcs" }]);
+  // until that day it goes on, unless the relay refused it already; not for one whose account is named
+  expect([why({ state: "no_account", enforce_at: later }), why({ state: "no_account", enforce_at: later, refused: true }, shut), why({ state: "no_account", enforce_at: later }, { account_named: true }), why({ state: "no_account", enforce_at: later, relay: "missing" }, { account_named: true }), why({ state: "limit", enforce_at: later, refused: true })])
+    .toEqual([{ why: "sign_in", from: Date.parse(later) }, { why: "sign_in" }, null, { why: "sign_in", from: Date.parse(later) }, null]);
+  // while it is tried again before that day nobody can tell, and what was put away stays so
+  expect(why({ state: "limit", enforce_at: later, refused: true }, { phase: "connecting" })).toEqual({ why: "other" });
+  expect([why({ new_sessions: false, enforced: true }), why({ new_sessions: false, enforced: false, enforce_at: before }), why({ new_sessions: false, enforce_at: before }), why({ new_sessions: false, enforce_at: later })]).toEqual([{ why: "data" }, null, { why: "data" }, null]);
+});
+
+it("tells what the relay asks for to who may see to it, and to no device that only watches", () => withTestServer({ token: "secret", machines: false }, async ({ port, context: { services: { devices, relay } } }) => {
+  const status = spyOn(relay, "status").mockImplementation(() => ({ phase: "error", relay: "", app: "", sessions: 0, blocked: null, error: null, error_code: "pass_required", pass: { state: "no_account", relay: "missing", enforce_at: null, refused: true } } as unknown as RelayStatus));
+  try {
+    const told = async (authorization: string): Promise<unknown> => ((await (await fetch(`http://127.0.0.1:${port}/v1/notices`, { headers: { authorization, "x-forwarded-for": "203.0.113.9" } })).json()) as { relay?: unknown }).relay;
+    const device = (role: "drive" | "watch"): string => `Device ${devices.pair(devices.startPairing().code, role, role)!.token}`;
+    expect([await told("Bearer secret"), await told(device("drive")), await told(device("watch"))]).toEqual([{ why: "sign_in" }, { why: "sign_in" }, undefined]);
+  } finally { status.mockRestore(); }
 }));
 
 it("tells who signed in with the token of the devices that were let in since their page was opened", () => withTestServer({ token: "secret", machines: false }, async ({ port, context: { services: { devices } } }) => {
