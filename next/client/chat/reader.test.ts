@@ -216,3 +216,66 @@ it("keeps a scrolled-up chat from a little above the reading place with its afte
   const bigTrimmed = keptView(big, "e1000", bigCuts);
   expect([bigTrimmed.entries.length, bigTrimmed.entries[0]!.id, bigTrimmed.before, bigTrimmed.after]).toEqual([1_550, "e950", "950", "2500"]);
 });
+
+it("drops note cuts and conflicting page cursors so kept slices never skip earlier pages", async () => {
+  const fetched = globalThis.fetch;
+  const text = (from: number, to: number): Entry[] => Array.from({ length: to - from }, (_, i) => ({ type: "text", id: `e${from + i}`, at: from + i, text: `Line ${from + i}` }));
+  const note: Entry = { type: "note", id: "task.a.1", at: 1, text: "Done" };
+  const answers: object[] = [];
+  const saved: ChatView[] = [];
+  globalThis.fetch = (async () => Response.json(answers.shift())) as unknown as typeof fetch;
+  try {
+    // Case 1: newer page and older page both start with the same repeated task note id
+    let left: string | undefined;
+    const reader = new ChatReader("", "p-dup-note", undefined, () => left, async (_k, view) => { saved.push(view); return true; });
+    answers.push(
+      { from: "record", conversation: "c-dup1", fresh: true, entries: [note, ...text(201, 250)], before: "200", after: "250" },
+      { from: "record", conversation: "c-dup1", fresh: false, entries: [note, ...text(101, 200)], before: "100", after: "200" },
+    );
+    await reader.read();
+    left = "e225";
+    await reader.older();
+    saved.length = 0;
+    reader.keep();
+    await Promise.resolve();
+    expect(saved.length).toBe(1);
+    // must not slice at `task.a.1` with before "100" (which would skip e101..e199)
+    expect([saved[0]!.entries[0]!.id, saved[0]!.before]).toEqual(["e101", "100"]);
+
+    // Case 2: older page starts with a note that already stood in the middle of the newer page
+    left = undefined;
+    const reader2 = new ChatReader("", "p-mid-note", undefined, () => left, async (_k, view) => { saved.push(view); return true; });
+    answers.push(
+      { from: "record", conversation: "c-dup2", fresh: true, entries: [...text(200, 225), note, ...text(226, 250)], before: "200", after: "250" },
+      { from: "record", conversation: "c-dup2", fresh: false, entries: [note, ...text(101, 200)], before: "100", after: "200" },
+    );
+    await reader2.read();
+    left = "e248";
+    await reader2.older();
+    saved.length = 0;
+    reader2.keep();
+    await Promise.resolve();
+    expect(saved.length).toBe(1);
+    // snaps to the valid non-note page start e200 ("200"), not the note cut ("100")
+    expect([saved[0]!.entries[0]!.id, saved[0]!.before]).toEqual(["e200", "200"]);
+
+    // Case 3: non-note id seen with two different before cursors is permanently poisoned
+    left = undefined;
+    const reader3 = new ChatReader("", "p-conflict-cut", undefined, () => left, async (_k, view) => { saved.push(view); return true; });
+    answers.push(
+      { from: "record", conversation: "c-dup3", fresh: true, entries: text(200, 250), before: "200", after: "250" },
+      { from: "record", conversation: "c-dup3", fresh: false, entries: [text(200, 201)[0]!, ...text(101, 200)], before: "100", after: "200" },
+      // a third page with the same conflicting id must not re-introduce a cut
+      { from: "record", conversation: "c-dup3", fresh: false, entries: [text(200, 201)[0]!, ...text(50, 101)], before: "50", after: "101" },
+    );
+    await reader3.read();
+    left = "e225";
+    await reader3.older();
+    await reader3.older();
+    saved.length = 0;
+    reader3.keep();
+    await Promise.resolve();
+    expect(saved.length).toBe(1);
+    expect([saved[0]!.entries[0]!.id, saved[0]!.before]).toEqual(["e50", "50"]);
+  } finally { globalThis.fetch = fetched; }
+});

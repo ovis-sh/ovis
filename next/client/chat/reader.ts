@@ -57,7 +57,7 @@ export interface Apart {
 const KEPT_ENTRIES = 50, KEPT_ABOVE = 20, KEPT_LEFT = 2_000, KEPT_CHATS = 20;
 type LeftOf = (conversation: string | null) => string | boolean | undefined;
 /** A chat as this page showed it last, with the names of its entries and what its agent wrote. */
-interface Lately { view: ChatView; names: Map<string, string>; words: Words | undefined; cuts: Map<string, string>; keptFrom: { id: string | null }; isLeft?: LeftOf | undefined; at: number }
+interface Lately { view: ChatView; names: Map<string, string>; words: Words | undefined; cuts: Map<string, string | null>; keptFrom: { id: string | null }; isLeft?: LeftOf | undefined; at: number }
 /** Those chats by their keys, so many entries in all: the device tells what it kept only after an empty frame. */
 const lately = new Map<string, Lately>(), LATELY_ENTRIES = 5_000;
 /** How many answers this page saw being written. */
@@ -95,15 +95,15 @@ export class ChatReader {
   #compacts: boolean | undefined;
   /** By its id, the name under which an entry was seen while it was written, or work that began with it when less of that was here: on the screen it stays the same one. */
   readonly names: Map<string, string>;
-  /** By its first entry id, the server's `before` cursor for each page seen in this conversation. */
-  readonly #cuts: Map<string, string>;
+  /** By its first entry id, the server's `before` cursor for each page seen in this conversation (null once seen with two different cursors). */
+  readonly #cuts: Map<string, string | null>;
   /** The first entry id of the scrolled-up slice last kept on the device (shared with `lately` for `keepLeft`). */
   readonly #keptFrom: { id: string | null };
   #keptRow: string | boolean | undefined;
   #keptEntries: readonly Entry[] | undefined;
 
   /** `isLeft`: the row id (or truthy) where somebody left that conversation further up than at its end. */
-  constructor(private readonly address: string, private readonly pane: string, private readonly helper?: string, private readonly isLeft?: LeftOf) {
+  constructor(private readonly address: string, private readonly pane: string, private readonly helper?: string, private readonly isLeft?: LeftOf, private readonly save: (key: string, view: ChatView, at: number) => Promise<unknown> = keepChat) {
     this.at = chatAt(address, pane);
     this.#whose = helper === undefined ? {} : { helper };
     const here = helper === undefined ? lately.get(this.#key) : undefined;
@@ -331,7 +331,11 @@ export class ChatReader {
   }
 
   #mark(entries: readonly Entry[], before: string | null): void {
-    if (before !== null && entries[0]) this.#cuts.set(entries[0].id, before);
+    const first = entries[0];
+    if (before === null || !first || first.type === "note") return;
+    const known = this.#cuts.get(first.id);
+    if (known === undefined) this.#cuts.set(first.id, before);
+    else if (known !== before) this.#cuts.set(first.id, null);
   }
 
   #show(view: ChatView): void {
@@ -382,7 +386,7 @@ export class ChatReader {
     this.#keptRow = left;
     this.#keptEntries = view.entries;
     this.#keptFrom.id = left ? view.entries[start]?.id ?? null : null;
-    await keepChat(this.#key, kept, this.#at);
+    await this.save(this.#key, kept, this.#at);
   }
 }
 
@@ -404,7 +408,7 @@ async function keepChat(key: string, view: ChatView, at: number): Promise<void> 
 const endOf = (view: ChatView): ChatView =>
   ({ ...view, entries: view.entries.slice(-KEPT_ENTRIES), ...view.entries.length > KEPT_ENTRIES && { before: null, after: null }, writing: undefined, unsure: undefined, apart: undefined, compacts: undefined, round: undefined });
 
-function keptSlice(view: ChatView, left: string | boolean | undefined, cuts?: ReadonlyMap<string, string>): { start: number; view: ChatView } {
+function keptSlice(view: ChatView, left: string | boolean | undefined, cuts?: ReadonlyMap<string, string | null>): { start: number; view: ChatView } {
   if (!left) return { start: Math.max(0, view.entries.length - KEPT_ENTRIES), view: endOf(view) };
   let start = 0, before = view.before;
   if (typeof left === "string" && cuts && cuts.size > 0) {
@@ -412,7 +416,7 @@ function keptSlice(view: ChatView, left: string | boolean | undefined, cuts?: Re
     if (at >= 0) {
       for (let i = Math.max(0, at - KEPT_ABOVE); i > 0; i -= 1) {
         const cursor = cuts.get(view.entries[i]!.id);
-        if (cursor !== undefined) { start = i; before = cursor; break; }
+        if (typeof cursor === "string") { start = i; before = cursor; break; }
       }
     }
   }
@@ -422,7 +426,7 @@ function keptSlice(view: ChatView, left: string | boolean | undefined, cuts?: Re
 }
 
 /** What the device keeps of a chat: the newest tail at the end, or from a little above the reading place to the end when left further up. */
-export const keptView = (view: ChatView, left: string | boolean | undefined, cuts?: ReadonlyMap<string, string>): ChatView => keptSlice(view, left, cuts).view;
+export const keptView = (view: ChatView, left: string | boolean | undefined, cuts?: ReadonlyMap<string, string | null>): ChatView => keptSlice(view, left, cuts).view;
 
 /** Keeps from a little above the reading place to the end for every chat left further up when the page goes out of sight. */
 function keepLeft(): void {
