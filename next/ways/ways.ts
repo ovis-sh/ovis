@@ -1,7 +1,6 @@
 import { deepEqual, doesNotMatch, equal, match, ok } from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { Locator, Page } from "playwright-core";
-import { claude } from "../agents/claude/agent.ts";
 import type { Entry, Limit, Pane, Pc, Question, Shape, Start, Step, Tab, Task, Workspace } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
 import type { ScriptedPc } from "./server.ts";
@@ -2178,8 +2177,9 @@ export const WAYS: Ways = {
       drawn.port1.onmessage = () => { const now = document.querySelector("[role=log]").innerText.split("I wait for it.").at(-1).replace(/^\\s*MD\\s+TXT\\s+\\d+:\\d+ [AP]M|\\d+s/g, "").replace(/[\\s·]+/g, " ").trim(); if (now !== frames.at(-1)) frames.push(now); look(); };
       look(); }`);
     pc.change("pay", { status: "working" });
-    const read = claude.writes!(), looks = readFileSync(new URL("../agents/claude/recordings/2.1.357-writes-woken.screens", import.meta.url), "utf8").split("\n\f\n").slice(0, 3);
-    for (const look of looks) { pc.writes("pay", read(look)?.text ?? ""); await Bun.sleep(300); }
+    // what the PC reads off the real screen, from the look before it to the one with the step
+    const looks = (JSON.parse(readFileSync(new URL("../agents/claude/recordings/2.1.357-writes-woken.json", import.meta.url), "utf8")) as ({ text: string } | null)[]).slice(0, 3);
+    for (const look of looks) { pc.writes("pay", look?.text ?? ""); await Bun.sleep(300); }
     await see(page.getByText("Working…"));
     pc.writes("pay", "");
     pc.say("pay", { type: "tool", id: "step", at: Date.now(), name: "Bash", summary: "cat log", ok: null, detail: true });
