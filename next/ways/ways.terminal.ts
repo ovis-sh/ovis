@@ -1073,6 +1073,25 @@ export const TERMINAL_WAYS: Ways = {
     ok(last.x + last.width <= 770, `${last.x} ${last.width}`);
   } },
 
+  "the open tab and the next one stay in the bar of a small window and of a phone on its side, with a list and changed files beside them": { size: { width: 820, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab");
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
+      { kind: "tab", id: "pay-tab", name: "Payments", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null }, { kind: "tab", id: "retry-tab", name: "Again", shape: { pane: "retry" }, alone: null });
+    await open("/next/pane/pay");
+    const bar = page.locator(".pane > header"), strip = bar.getByRole("navigation", { name: "checkout-api" }), row = strip.locator("div").first();
+    for (const [width, height] of [[820, 800], [844, 390], [1024, 800]] as const) {
+      await page.setViewportSize({ width, height });
+      await see(bar.getByRole("link", { name: "Changed files 3" }));
+      const within = (await row.boundingBox())!;
+      const shown = await row.locator("[data-tab]").evaluateAll((tabs) => tabs.map((tab) => { const { left, right } = (tab as unknown as { getBoundingClientRect(): { left: number; right: number } }).getBoundingClientRect(); return [left, right] as const; }));
+      equal(shown.length, 2);
+      // the open one whole, and of the other enough to see that it is there
+      ok(shown[0]![0] >= within.x - 1 && shown[0]![1] <= within.x + within.width + 1 && within.x + within.width - shown[1]![0] >= 40, `${width}: ${JSON.stringify([within, shown])}`);
+      const more = (await bar.getByRole("button", { name: "More" }).last().boundingBox())!;
+      ok(more.x + more.width <= width, `${more.x} ${more.width}`);
+    }
+  } },
+
   "each pane of a tab goes between chat and terminal in its own head, and one alone has the same head": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1", "tab:export-tab");
     pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },

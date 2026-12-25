@@ -136,11 +136,11 @@ export function PaneScreen(props: ScreenProps) {
   const views = (face: string, of = pane) => of && use(...viewed(kind(face), "header", of.agent));
   const tab = pc && workspace && tabsOf(pc, workspace).find(({ shape }) => panesIn(shape).includes(pane!.id));
   const faceShown = (one: Pane): string => one === pane ? shown : named(faceOf(pc!, one.id)).face;
-  /** From one face of the pane one is in to the other. Its words give way once the tabs have. */
+  /** From one face of the pane one is in to the other. Its words go before the tabs do. */
   const switchOf = (one: Pane) => (
     <nav {...shows("view_switch_header")} className="flex min-w-0 gap-0.5 rounded-md bg-key p-0.5 shadow-[inset_0_0_0_1px_var(--hair)]">{FACES.map(({ face, icon: Icon, label }) => { const on = face === faceShown(one); return (
       <a key={face} href={linkTo(pc!, one.id, face)} data-replace {...!on && views(face, one)} aria-current={on ? "page" : undefined} aria-label={label}
-        className="flex h-6 min-w-0 items-center justify-center gap-1.5 rounded-sm px-3 text-xs font-semibold tracking-tight text-dim aria-[current]:bg-tab aria-[current]:text-strong aria-[current]:shadow-[inset_0_0_0_1px_var(--hair-strong)]"><Icon size={14} className="flex-none" /><span className="truncate">{label}</span></a>
+        className="flex h-6 min-w-0 items-center justify-center gap-1.5 rounded-sm px-2 text-xs font-semibold tracking-tight text-dim aria-[current]:bg-tab aria-[current]:text-strong aria-[current]:shadow-[inset_0_0_0_1px_var(--hair-strong)] @min-[38rem]:px-3"><Icon size={14} className="flex-none" /><span className="hidden truncate @min-[38rem]:inline">{label}</span></a>
     ); })}</nav>
   );
   /** The same in the head of each pane: one sign, of where a press leads. It is one link there and back, which keeps its place. */
@@ -158,7 +158,7 @@ export function PaneScreen(props: ScreenProps) {
   // a device that may only watch is given no files
   const boxes = pc && pane && !pc.watch ? [{ icon: GitCompare, label: t.changes, href: linkTo(pc, pane.id, "changes") }, { icon: FolderOpen, label: t.files, href: linkToFile(pc, pane.id, pane.folder || "."), uses: isOwn(address) && use(narrow ? "files_by_menu" : "files_by_button") }] : [];
   const beside = boxes.map(({ icon: Icon, label, href, uses }, i) => i === 0 && changed > 0
-    ? <a key={label} data-toggle className="flex h-7 flex-none items-center gap-1.5 rounded-md border border-hair-strong px-2.5 text-xs font-semibold tracking-tight text-strong hover:bg-hover" href={href}><Icon size={14} />{t.changedFiles(changed)}</a>
+    ? <a key={label} data-toggle className="flex h-7 flex-none items-center gap-1.5 rounded-md border border-hair-strong px-2.5 text-xs font-semibold tracking-tight text-strong hover:bg-hover" href={href} aria-label={t.changedFiles(changed)} title={t.changedFiles(changed)}><Icon size={14} /><span className="@min-[48rem]:hidden">{changed}</span><span className="hidden @min-[48rem]:inline">{t.changedFiles(changed)}</span></a>
     : <a key={label} data-toggle={i === 0 || undefined} {...uses} className={TOOL} href={href} aria-label={label} title={label}><Icon size={16} /></a>);
   const more = pc && pane && <More label={t.more} head={pane.folder} trigger={<><Ellipsis size={18} />{count > 0 && <b className="absolute top-0.5 right-0.5 min-w-4 rounded-full bg-blocked px-1 text-center text-xs/4 font-semibold text-bg">{count}</b>}</>}
     choices={[
@@ -183,7 +183,7 @@ export function PaneScreen(props: ScreenProps) {
     <main data-away={isOwn(address) ? undefined : ""} className="pane flex h-full min-w-0 flex-col bg-panel max-wide:has-[.composer.over]:[--over:2rem]" onClick={openBeside}>
       <header ref={stands} className="relative flex-none border-hair bg-chrome pt-safe max-wide:border-b">
         <p role="status" className="pointer-events-none absolute top-full right-2 z-20 mt-1.5 max-w-85 rounded-md border border-hair-strong bg-pop px-3 py-2 text-xs text-text shadow-menu empty:hidden">{alerts.said}</p>
-        <div className="flex h-12.75 items-center gap-2 px-safe-3 wide:h-10.25">
+        <div className="@container flex h-12.75 items-center gap-2 px-safe-3 wide:h-10.25">
           {narrow && !covered && <a className={`back ${TOOL}`} href={`${HOME}/`} aria-label={elsewhere.length ? t.backWaiting(elsewhere.length) : t.back}><Menu size={18} /></a>}
           {narrow && covered && <><span className="grid size-11 flex-none place-items-center"><img className="rounded-sm" width={22} height={22} src={icon} alt="Ovis" /></span>{pc && <span className="min-w-0 flex-1 truncate font-semibold tracking-tight text-strong">{pc.name}{workspace && <small className="ml-2 text-xs font-normal text-dim">{workspace.name}</small>}</span>}</>}
           {narrow && !covered && pane && <Mark agent={pane.agent} />}
