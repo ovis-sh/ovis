@@ -1,6 +1,8 @@
 import type { OtherPcCandidate, OtherPcsDeps, OtherPcTransport } from "../lib/relay/otherPcs.ts";
 import type { Way } from "../../../../next/protocol/v1.ts";
+import { appShell } from "../lib/appShell.ts";
 import { callNative, hasNativePlugin } from "../lib/nativeApp.ts";
+import { directPageAllowed } from "../lib/relay/directSocket.ts";
 import { isEventStream, RelayEventSource } from "../lib/relay/relayStreams.ts";
 import { compareVersions, parseVersion } from "../lib/relay/skew.ts";
 import type { RelayTransport } from "../lib/relay/transport.ts";
@@ -28,6 +30,8 @@ const LATER_MS = 10_000, ASKS = 6;
 /** What the phone's end says of a line (next/connection/phone/line.go). `door`: where the page asks the PC. */
 interface State { readonly phase: "off" | "connecting" | "connected"; readonly door: string; readonly path?: "relay" | "lan" | "tailscale" | "internet"; readonly ms?: number; readonly problem?: string }
 
+/** Whether the phone's end answers this page: the app names it to a page that a PC serves too, and on an iPhone leaves that one without any answer. */
+const answers = (): boolean => hasNativePlugin(PLUGIN) && directPageAllowed(globalThis.location.origin, appShell());
 async function native<T = null>(method: string, options: object): Promise<T> { return (await callNative<{ is: T }>(PLUGIN, method, { ...options })).is; }
 
 /** The PC is reached by another way from now on, which is not waited for. */
@@ -91,7 +95,9 @@ class Tunnel implements OtherPcTransport {
     const headers = new Headers(init?.headers);
     // what somebody asked for is not done much later
     if (init && !looks(init)) headers.set("x-ovis-way-asked", String(Date.now()));
-    const answer = await fetch(this.state.door + target, { ...init, headers }), down = answer.headers.get("x-ovis-way-down");
+    // the news waits at this door for the line, and no longer than this way is the one it comes by
+    const signal = isEventStream(init) ? AbortSignal.any([this.#gone.signal, ...init?.signal ? [init.signal] : []]) : init?.signal;
+    const answer = await fetch(this.state.door + target, { ...init, headers, ...signal && { signal } }), down = answer.headers.get("x-ovis-way-down");
     if (down === "unsent") throw new CarrierDownError();
     if (down !== null) throw new TypeError("The line broke before the PC had answered");
     return answer;
@@ -125,7 +131,7 @@ const idOf = ({ server_id, browser, saved }: OtherPcCandidate): string => `${ser
 
 /** Drops the keys to all other PCs than these. */
 export function onlyTunnels(pcs: readonly OtherPcCandidate[]): void {
-  if (hasNativePlugin(PLUGIN)) void native("only", { pcs: JSON.stringify(pcs.map(idOf)) }).catch((error: unknown) => { console.warn("Ovis: the keys of PCs that are gone were not dropped", error); });
+  if (answers()) void native("only", { pcs: JSON.stringify(pcs.map(idOf)) }).catch((error: unknown) => { console.warn("Ovis: the keys of PCs that are gone were not dropped", error); });
 }
 
 /** Tells the PC, over the way it was reached by, the key it is to know this phone by in the tunnel, and keeps where it is to be found then: nowhere where it has no such way, or none any more. */
@@ -205,7 +211,7 @@ async function goOver(pc: OtherPcTransport, id: string, signal: AbortSignal, lea
 
 /** `opens`, and in an app that has it the tunnel: a PC that this phone was told the way to is opened by that, and as before only where it takes long. One that was not told of this phone yet hears of it on the way it is opened by. */
 export function withTunnel(opens: Opens): Opens {
-  if (!hasNativePlugin(PLUGIN)) return opens;
+  if (!answers()) return opens;
   return (away) => {
     const open = opens(away);
     return async (serverId, signal, fatal, candidate) => {

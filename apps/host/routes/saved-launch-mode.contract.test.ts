@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { IsolatedCore, coreFolder, stoppedCleanly } from "../../../scripts/test-hc.ts";
+import { quietPort } from "../../../scripts/quiet-port.ts";
 import type { Entity } from "../../../next/protocol/v1.ts";
 import type { Machine } from "../../../packages/protocol/machines.ts";
 import type { SessionSnapshot } from "../../../packages/protocol/protocol.ts";
@@ -61,7 +62,7 @@ function pc(root: string, env: Record<string, string>) {
 }
 
 async function serve(root: string, env: Record<string, string>): Promise<{ url: string; client: OvisClient; stop: () => Promise<void> }> {
-  const port = 20_000 + Math.floor(Math.random() * 40_000);
+  const port = quietPort();
   const server = Bun.spawn([process.execPath, join(import.meta.dir, "../index.ts")], {
     env: { ...env, HOST: "127.0.0.1", PORT: String(port), OVIS_STATE_DIR: join(root, "ovis-state") }, stdin: "ignore", stdout: "ignore", stderr: "pipe",
   });

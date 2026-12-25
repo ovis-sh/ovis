@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { checkWithActionlintFixture } from "./check-actionlint-fixture.ts";
 import { tlaSinceArgs, withBuiltClient, CI_NODE_MAJOR, TEMP_FREE_FILES_MIN, tempFolders, tempShortage, DESK_WAIT_MS, HOST_LIMITS, MAX_LOCK_PORT, MAX_RUNS_LIMIT, acquire, acquireWaiting, takeTicket, ticketDesk, ticketPorts, applyHostLimits, checkoutIdentity, describeGroup, describeHolders, endGroup, holdFile, isolate, isolateParent, lock, lockPort, maxRuns, needsLock, plan, processStart, slotPort, slotsDir, takeoverLock, stopSessions, teardown, waitSeconds, warnNodeVersionMismatch } from "./check.ts";
 import { sanitizeCommand } from "./check-command.ts";
+import { quietPort } from "./quiet-port.ts";
 
 const made: string[] = [];
 afterEach(() => { for (const path of made.splice(0)) rmSync(path, { recursive: true, force: true }); });
@@ -274,15 +275,8 @@ describe("isolate", () => {
 });
 
 describe("lock", () => {
-  const freePort = async (): Promise<number> => {
-    const probe = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
-    const port = probe.port;
-    probe.stop(true);
-    return port;
-  };
-
   it("lets one run in, names the run that holds it, and is free again once released", async () => {
-    const port = await freePort();
+    const port = quietPort();
     const first = await lock(port, 111);
     expect("release" in first).toBe(true);
     expect(await lock(port, 222)).toEqual({ heldBy: 111 });
@@ -302,7 +296,7 @@ describe("lock", () => {
   });
 
   it("is free again once the run that held it is killed", async () => {
-    const port = await freePort();
+    const port = quietPort();
     const holder = Bun.spawn([process.execPath, "-e", `const { lock } = await import(${JSON.stringify(fileURLToPath(new URL("./check.ts", import.meta.url)))}); await lock(${port}, 111, "/a"); console.log("HELD"); setInterval(() => {}, 1000);`], { stdout: "pipe" });
     try {
       const reader = holder.stdout.getReader();

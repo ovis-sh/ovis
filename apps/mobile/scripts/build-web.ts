@@ -54,7 +54,7 @@ if (shell === "bundled") {
   try {
     if (source.kind === "release") unpackRelease(source.archive, source.sha256, from);
     else if (source.kind === "checkout") buildShell(from);
-    const packed = packShell(from, shellAssets, provenanceOf(source), { door: existsSync(join(app, "android/app/libs/ovis-way.aar")) });
+    const packed = packShell(from, shellAssets, provenanceOf(source), { door: ["android/app/libs/ovis-way.aar", "ios/OvisWay/Phone.xcframework"].some((core) => existsSync(join(app, core))) });
     const named = source.kind === "release" ? `release ${source.tag}` : source.kind === "folder" ? source.dir : "this checkout";
     console.log(`The apps carry the shell of ${named}: ${packed.files} files, ${(packed.bytes / 1048576).toFixed(1)} MB`);
   } finally {

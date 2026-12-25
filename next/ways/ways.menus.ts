@@ -969,8 +969,15 @@ export const MENU_WAYS: Ways = {
     await leaves();
     await several.hover();
     await see(merged);
+    await page.evaluate(() => {
+      const state = { max: 0 };
+      const watch = new MutationObserver(() => { state.max = Math.max(state.max, document.querySelectorAll('a[href="https://github.com/me/shop/pull/484"]').length); });
+      watch.observe(document.body, { childList: true, subtree: true });
+      Object.assign(globalThis, { pullOverlap: () => { watch.disconnect(); return state.max; } });
+    });
     await several.press("Enter");
     await has(running);
+    equal(await page.evaluate<number>("pullOverlap()"), 1);
     await page.keyboard.press("Escape");
     await gone(merged);
     await has(several);
