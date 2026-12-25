@@ -1,7 +1,5 @@
 /** `localhost` as this PC's own servers are named, on whatever port. */
 const LOOPBACK = /^(?:localhost|.+\.localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1?\])$/i;
-/** What stands for a page in an address while somebody is about to name one. */
-export const NO_PAGE = "-";
 type App = Pick<Location, "protocol" | "hostname" | "origin">;
 
 const read = (text: string): URL | null => { try { return new URL(text); } catch { return null; } };

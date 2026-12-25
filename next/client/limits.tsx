@@ -9,7 +9,7 @@ import { SignIn } from "./signin.tsx";
 import { Mark } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { fetch } from "./way.ts";
-import { amount, clock, percent, since, until } from "./words.ts";
+import { clock, language, percent, since, until } from "./words.ts";
 import { t } from "./limits-words.ts";
 
 /** What a finger presses is larger than what it sees. */
@@ -20,6 +20,11 @@ interface Shown { chosen: Choice; change: (some: Partial<Choice>) => void; now: 
 
 /** So long the server leaves an account alone after it was read, also where somebody signed in to it since. */
 const QUIET_MS = 31_000;
+
+/** Money, or credits of a service's own. */
+function amount(sum: number, currency: string | null): string {
+  try { return new Intl.NumberFormat(language, currency ? { style: "currency", currency } : { maximumFractionDigits: 0 }).format(sum); } catch { return `${sum} ${currency}`; }
+}
 
 /** Every account with all its limits and when they come back, over the button that has the short of it. */
 export function Limits({ pcs, services, chosen, change, now, children }: Shown & { pcs: readonly PcView[]; services: readonly [agent: string, accounts: Account[]][]; children: ReactElement }) {
