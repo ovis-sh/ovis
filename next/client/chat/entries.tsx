@@ -7,7 +7,7 @@ import { answerOf, saidOf } from "../card.tsx";
 import { Held } from "../held.tsx";
 import { later } from "../later.ts";
 import { isTrouble, type Sent } from "../outbox.ts";
-import { useNow } from "../parts.tsx";
+import { Counts, useNow } from "../parts.tsx";
 import { chatSettings as settings } from "./settings.ts";
 import { spent, t } from "./words.ts";
 import { FileName } from "./file-name.tsx";
@@ -50,7 +50,7 @@ function RowIn({ row, live = null, reader, act }: RowProps) {
     </>;
     case "text": return <>{entry.text !== "" && <div className="says"><Markdown text={entry.text} /></div>}<Pictures of={entry} reader={reader} /></>;
     case "note": return <NoteRow note={entry} />;
-    case "files": return <div className={`${LINE} text-xs`}><FileDiff size={13} className="flex-none" /><b className="flex-none font-semibold text-strong">{t.filesChanged(entry.changed.length)}</b><Files names={entry.changed} of={entry} open /></div>;
+    case "files": return <div className={`${LINE} text-xs`}><FileDiff size={13} className="flex-none" /><b className="flex-none font-semibold text-strong">{t.filesChanged(entry.changed.length)}</b>{entry.changed.length > 1 && <Sum of={entry.lines} />}<Files names={entry.changed} of={entry} open /></div>;
   }
 }
 
@@ -108,14 +108,19 @@ function same(a: Row, b: Row): boolean {
 
 /** So many files stand on their line; a press shows the others. */
 const FEW = 3;
-/** Files by their names, or their whole paths; with `open` a press on one shows it. What each is, new or gone, stands before it. */
-function Files({ names, of = {}, open = false }: { names: readonly string[]; of?: { added?: string[] | undefined; deleted?: string[] | undefined }; open?: boolean }) {
+/** The lines of several files together; nothing where one of them is not known, as less than all of them would be wrong. */
+function Sum({ of = [] }: { of: Extract<Entry, { type: "files" }>["lines"] }) {
+  const all = of.filter((lines) => lines !== null), sum = (which: "added" | "removed"): number => all.reduce((n, lines) => n + lines[which], 0);
+  return all.length > 0 && all.length === of.length && <Counts added={sum("added")} removed={sum("removed")} />;
+}
+/** Files by their names, or their whole paths; with `open` a press on one shows it. What each is, new or gone, stands before it, and behind it how many lines came and went. */
+function Files({ names, of = {}, open = false }: { names: readonly string[]; of?: Partial<Pick<Extract<Entry, { type: "files" }>, "added" | "deleted" | "lines">>; open?: boolean }) {
   const [all, setAll] = useState(false), more = open && !all ? names.length - FEW : 0;
   const address = useContext(BoxAddress), shared = useMemo(() => sharedEnds(names, true), [names]), look = "max-w-64 truncate text-xs/4.5 touch:py-3";
   return names.length === 0 ? null : <span className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 touch:gap-y-0">{(more > 0 ? names.slice(0, FEW) : names).map((name, i) => {
-    const what = of.added?.includes(name) ? "added" : of.deleted?.includes(name) ? "deleted" : null, file = open && what !== "deleted" ? address(name, true) : null, [letter, tint] = what && SIGNS[what] || [], said = <span className="file"><FileName path={name} shared={shared} sure /></span>;
+    const what = of.added?.includes(name) ? "added" : of.deleted?.includes(name) ? "deleted" : null, lines = of.lines?.[i], file = open && what !== "deleted" ? address(name, true) : null, [letter, tint] = what && SIGNS[what] || [], said = <span className="file"><FileName path={name} shared={shared} sure /></span>;
     return <span key={i} className="flex min-w-0 items-center gap-1">{letter && <b className={`text-xs font-semibold ${tint}`} title={t.what[what!]}>{letter}</b>}
-      {file !== null ? <a className={`text-file hover:underline ${look}`} href={file} title={name} aria-label={name}>{said}</a> : <span className={look} title={open ? name : undefined}>{said}</span>}</span>;
+      {file !== null ? <a className={`text-file hover:underline ${look}`} href={file} title={name} aria-label={name}>{said}</a> : <span className={look} title={open ? name : undefined}>{said}</span>}{lines && <Counts {...lines} />}</span>;
   })}{more > 0 && <button type="button" className={`rounded-sm px-1 text-dim hover:bg-hover hover:text-strong ${look}`} aria-label={`${t.showMore} +${more}`} aria-expanded={false} onClick={() => setAll(true)}>+{more}</button>}</span>;
 }
 

@@ -1,7 +1,5 @@
-import type { Line } from "./lines.tsx";
-
 /** A part of a file that changed, with what stands around it. `after`: the first line behind it, in the file as it is now. */
-export interface Hunk { from: number; after: number; lines: (Line & { text: string })[] }
+export interface Hunk { from: number; after: number; lines: { n: number; text: string; sign?: "+" | "-" }[] }
 
 /** What Git writes of one file, without the lines that only name it. */
 export function hunksOf(patch: string): Hunk[] {

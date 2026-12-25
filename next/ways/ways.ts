@@ -1976,7 +1976,8 @@ export const WAYS: Ways = {
     const at = Date.now(), step = (name: string, summary: string): Entry => ({ type: "tool", id: summary, at, name, summary, ok: true, detail: true });
     pc.another("pay", [
       { type: "user", id: "go", at, text: "Look at @src/web/index.ts", files: [] }, step("Read", "/work/src/api/index.ts"), step("Edit", "/work/src/web/index.ts"), step("Read", "/work/docs/a plan.md"), step("Edit", "/work/app/(auth)/[id]/page.tsx"), step("Bash", "cat docs/plan.md"), step("Grep", "/api/users"),
-      { type: "text", id: "done", at, text: "Done" }, { type: "files", id: "changed", at, changed: ["src/web/index.ts", "docs/a plan.md", "old.py"], added: ["docs/a plan.md"], deleted: ["old.py"] },
+      { type: "text", id: "done", at, text: "Done" }, { type: "files", id: "changed", at, changed: ["src/web/index.ts", "docs/a plan.md", "old.py"], added: ["docs/a plan.md"], deleted: ["old.py"], lines: [{ added: 4, removed: 1 }, { added: 7, removed: 0 }, { added: 0, removed: 12 }] },
+      { type: "user", id: "more", at, text: "And the rest", files: [] }, { type: "text", id: "rest", at, text: "Done too" }, { type: "files", id: "too", at, changed: ["src/web/index.ts", "src/way.ts"], lines: [{ added: 1, removed: 1 }, null] },
     ]);
     await open();
     await see(page.locator(".me .file"));
@@ -1993,6 +1994,9 @@ export const WAYS: Ways = {
     const changed = page.getByText("3 files changed").locator("xpath=..");
     deepEqual(await bare(changed.locator(".file")), ["index.ts", "a plan.md", "old.py"]);
     deepEqual(await changed.locator("b[title]").allTextContents(), ["A", "D"]);
+    // how many lines came and went, of all and of each; of all only where that is known of each
+    equal(await changed.textContent(), "3 files changed+11 −13src/web/index.ts+4 −1Adocs/a plan.md+7 −0Dold.py+0 −12");
+    equal(await page.getByText("2 files changed").locator("xpath=..").textContent(), "2 files changedsrc/web/index.ts+1 −1src/way.ts");
     deepEqual(await changed.getByRole("link").evaluateAll((all) => all.map((link) => link.getAttribute("aria-label"))), ["src/web/index.ts", "docs/a plan.md"]);
     await box(page).fill("see @pay");
     const offered = page.getByRole("option").filter({ hasText: "payments.ts" });

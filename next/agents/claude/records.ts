@@ -203,7 +203,7 @@ async function windowOf(record: string, model: string | undefined): Promise<numb
 /** What a tool started that goes on: a command, a watch, a subagent or a workflow; or a subagent that had ended and goes on by a message. */
 const startedBy = (result: Json | undefined): string | undefined =>
   result?.["backgroundTaskId"] ?? result?.["resumedAgentId"] ?? (result?.["persistent"] !== undefined || result?.["status"] === "async_launched" ? result["taskId"] ?? result["agentId"] : undefined);
-const editedBy = (result: Json | undefined): unknown[] | undefined => result?.["structuredPatch"] ? [result["type"] === "create" ? { added: result["filePath"] } : result["filePath"]] : result?.["updated_file"] ? [result["notebook_path"]] : undefined;
+const editedBy = (result: Json | undefined): unknown[] | undefined => result?.["structuredPatch"] ? [result["type"] === "create" ? { added: result["filePath"], all: result["content"] } : { changed: result["filePath"], patch: result["structuredPatch"] }] : result?.["updated_file"] ? [result["notebook_path"]] : undefined;
 const over = (background: unknown, at: number | null, how: "failed" | "cancelled" | undefined): Told[] => typeof background === "string" ? [{ type: "ended", background, at, how }] : [];
 /** What a tool stopped, what it changed of the plan, or when it lets Claude go on by itself: 0 where no more. */
 const changedBy = (result: Json | undefined, at: number | null): Told[] =>

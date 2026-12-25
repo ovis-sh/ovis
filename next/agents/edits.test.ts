@@ -18,13 +18,13 @@ const grok = (update: Json): Json => ({ params: { update } });
 const RECORDS: Record<string, Json[]> = {
   claude: [
     claude({ role: "assistant", stop_reason: "tool_use", content: [{ type: "tool_use", id: "1", name: "Write", input: { file_path: "/shop/a.ts" } }] }),
-    claude({ role: "user", content: [{ type: "tool_result", tool_use_id: "1", content: "" }] }, { toolUseResult: { type: "create", filePath: "/shop/a.ts", structuredPatch: [] } }),
+    claude({ role: "user", content: [{ type: "tool_result", tool_use_id: "1", content: "" }] }, { toolUseResult: { type: "create", filePath: "/shop/a.ts", content: "a\nnew\nfile\n", structuredPatch: [] } }),
     claude({ role: "user", content: [{ type: "tool_result", tool_use_id: "2", content: "", is_error: true }] }, { toolUseResult: "Error: no" }),
-    claude({ role: "user", content: [{ type: "tool_result", tool_use_id: "3", content: "" }] }, { toolUseResult: { filePath: "/shop/b.ts", oldString: "a", newString: "b", structuredPatch: [{}] } }),
+    claude({ role: "user", content: [{ type: "tool_result", tool_use_id: "3", content: "" }] }, { toolUseResult: { filePath: "/shop/b.ts", oldString: "a", newString: "b", structuredPatch: [{ oldStart: 2, oldLines: 2, newStart: 2, newLines: 3, lines: [" above", "-a", "+b", "+c", "\\ No newline at end of file"] }] } }),
     claude({ role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "Done" }] }),
   ],
   codex: [
-    codex({ type: "item_completed", item: { type: "FileChange", id: "1", status: "completed", changes: { "/shop/a.ts": { type: "add", content: "" }, "/shop/b.ts": { type: "update", move_path: null }, "/shop/old.ts": { type: "update", move_path: "/shop/c.ts" }, "/shop/gone.ts": { type: "delete", content: "" } } } }),
+    codex({ type: "item_completed", item: { type: "FileChange", id: "1", status: "completed", changes: { "/shop/a.ts": { type: "add", content: "a\nnew\nfile\n" }, "/shop/b.ts": { type: "update", unified_diff: "@@ -2,2 +2,3 @@\n above\n-a\n+b\n+c\n\\ No newline at end of file\n", move_path: null }, "/shop/old.ts": { type: "update", move_path: "/shop/c.ts" }, "/shop/gone.ts": { type: "delete", content: "one\ntwo" } } } }),
     codex({ type: "item_completed", item: { type: "FileChange", id: "2", status: "failed", changes: { "/shop/not.ts": { type: "add", content: "" } } } }),
     codex({ type: "task_complete" }),
   ],
@@ -57,10 +57,13 @@ const RECORDS: Record<string, Json[]> = {
   ],
 };
 
-it.each(Object.entries(RECORDS))("tells which files a turn of %s changed", async (id, lines) => {
+it.each(Object.entries(RECORDS))("tells which files a turn of %s changed", async (id, told) => {
   const file = join(folder, `${id}.jsonl`);
-  writeFileSync(file, lines.map((line) => `${JSON.stringify({ timestamp: "2026-12-24T10:00:00Z", ...line })}\n`).join(""));
-  const moves = JSON.stringify(lines).includes("old.ts"), { changed, added, deleted } = (await agentOf(id)!.records!.read(file, { files: true }))!.entries.at(-1) as Extract<Entry, { type: "files" }>;
+  writeFileSync(file, told.map((line) => `${JSON.stringify({ timestamp: "2026-12-24T10:00:00Z", ...line })}\n`).join(""));
+  const moves = JSON.stringify(told).includes("old.ts"), { changed, added, deleted, lines } = (await agentOf(id)!.records!.read(file, { files: true }))!.entries.at(-1) as Extract<Entry, { type: "files" }>;
+  // of a file that moved no record tells how much of it is the same
+  const [a, b] = [{ added: 3, removed: 0 }, { added: 2, removed: 1 }];
+  expect<unknown>(lines && Object.fromEntries(changed.map((path, i) => [path, lines[i]]))).toEqual(({ claude: { "/shop/a.ts": a, "/shop/b.ts": b }, codex: { "/shop/a.ts": a, "/shop/b.ts": b, "/shop/old.ts": null, "/shop/c.ts": null, "/shop/gone.ts": { added: 0, removed: 2 } } } as Record<string, unknown>)[id]);
   expect({ changed: changed.sort(), added, deleted: deleted?.sort() }).toEqual(moves ? { changed: ["/shop/a.ts", "/shop/b.ts", "/shop/c.ts", "/shop/gone.ts", "/shop/old.ts"], added: ["/shop/a.ts", "/shop/c.ts"], deleted: ["/shop/gone.ts", "/shop/old.ts"] }
     : { changed: ["/shop/a.ts", "/shop/b.ts"], added: ["/shop/a.ts"], deleted: undefined });
 });

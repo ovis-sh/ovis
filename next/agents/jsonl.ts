@@ -4,6 +4,7 @@ import { type FileHandle, open, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import type { Entry, Runs, Step, Task } from "../protocol/v1.ts";
 import type { About, Picture, Records, Stretch } from "./agent.ts";
+import { type Lines, linesAfter, newIn } from "./lines.ts";
 import { shownOf, summaryOf } from "./summary.ts";
 import { beginsTurn, begunIn, Work } from "./work.ts";
 
@@ -17,8 +18,9 @@ export type Told =
   // `same`: the id of a note that several lines tell, each time the whole of it as known by then: it is one entry
   | Without<Exclude<Entry, Tool | { type: "files" }>, "id" | "pictures"> & { during?: true; call?: string; same?: string; pictures?: Picture[] }
   /**
-   * `edits`: the files it changes if it goes well: the path of each, or `{ added: path }` or `{ deleted: path }` where that
-   * is told. Only whole paths among them count, as nobody knows the folder of the others. `apart`: nobody
+   * `edits`: the files it changes if it goes well: the path of each, or `{ added: path }`, `{ deleted: path }` or
+   * `{ changed: path }` where that is told, with what became of its lines as linesAfter takes it. Only whole paths among
+   * them count, as nobody knows the folder of the others. `apart`: nobody
    * waits for what it starts, as a server. `until`: that is over by then, also where nothing says so. `hands`: what the person
    * gets to read if it goes well.
    */
@@ -173,9 +175,9 @@ export function typedByCore(text: string): Pick<Extract<Told, { type: "note" }>,
   return notes.map((note) => ({ of: "session", title: note.from || "herdr-core", text: note.text }));
 }
 
-/** A file of a patch, as `edits` has it. One that moved is gone from where it was. */
-export const patched = (what: unknown, path: unknown, moved?: unknown): unknown[] =>
-  /^(?:add|added|create)$/.test(String(what)) ? [{ added: path }] : /^deleted?$/.test(String(what)) ? [{ deleted: path }] : moved && moved !== path ? [{ deleted: path }, { added: moved }] : [path];
+/** A file of a patch, as `edits` has it, with what is told of its `lines`. One that moved is gone from where it was. */
+export const patched = (what: unknown, path: unknown, moved?: unknown, lines?: { patch?: unknown; all?: unknown }): unknown[] =>
+  /^(?:add|added|create)$/.test(String(what)) ? [{ added: path, ...lines }] : /^deleted?$/.test(String(what)) ? [{ deleted: path, ...lines }] : moved && moved !== path ? [{ deleted: path }, { added: moved }] : [{ changed: path, ...lines }];
 
 /** A command that opens a pull request, and not one that only looks for such words. */
 const OPENS = /(?:^!?|[\n;&|(])[ \t]*(?:\w+=\S*[ \t]+)*gh(?:[ \t]+(?:-R|--repo)[ \t=]\S+)?[ \t]+pr[ \t]+create\b/;
@@ -185,26 +187,27 @@ const opens = ({ command }: Json): boolean => { const line: unknown = Array.isAr
 
 /** The files a turn changes, taken together over what its lines tell one after the other. */
 class Edits {
-  /** By path, whether there was such a file before the turn, and whether there is one now. */
-  #files = new Map<string, { was: boolean; is: boolean }>();
+  /** By path, whether there was such a file before the turn, whether there is one now, and its lines, null where nothing tells them. */
+  #files = new Map<string, { was: boolean; is: boolean; lines: Lines | null }>();
   #calls = new Map<string, unknown[]>();
 
   /** Where a turn ends, what it changed; null before that, and where it changed nothing. */
-  take(item: Told): Pick<Extract<Entry, { type: "files" }>, "changed" | "added" | "deleted"> | null {
+  take(item: Told): Pick<Extract<Entry, { type: "files" }>, "changed" | "added" | "deleted" | "lines"> | null {
     if (item.type === "call" && item.edits) this.#calls.set(item.call, item.edits);
     const asked = item.type === "answer" && this.#calls.get(item.call) || [];
     const edits = item.type === "edited" ? item.edits : item.type !== "answer" || item.ok === false ? [] : item.edits === "added" ? asked.map((added) => ({ added })) : item.edits ?? asked;
     // a program may give the same id to a later call
     if (item.type === "answer") this.#calls.delete(item.call);
     for (const edit of edits as (Json | string | undefined)[]) {
-      const { added, deleted }: Json = Object(edit), path: unknown = added ?? deleted ?? edit;
-      if (typeof path === "string" && isAbsolute(path)) this.#files.set(path, { was: this.#files.get(path)?.was ?? !added, is: !deleted });
+      const { added, deleted, changed }: Json = Object(edit), path: unknown = added ?? deleted ?? changed ?? edit, last = this.#files.get(path as string);
+      if (typeof path === "string" && isAbsolute(path)) this.#files.set(path, { was: last?.was ?? !added, is: !deleted, lines: linesAfter(last?.lines, Object(edit)) });
     }
     if (!isEnd(item)) return null;
     const files = [...this.#files].filter(([, { was, is }]) => was || is), added = files.filter(([, { was }]) => !was).map(([path]) => path), deleted = files.filter(([, { is }]) => !is).map(([path]) => path);
+    const lines = files.map(([, { lines }]) => lines && { added: newIn(lines), removed: lines.gone });
     this.#files.clear();
     this.#calls.clear();
-    return files.length > 0 ? { changed: files.map(([path]) => path), ...added.length > 0 && { added }, ...deleted.length > 0 && { deleted } } : null;
+    return files.length > 0 ? { changed: files.map(([path]) => path), ...added.length > 0 && { added }, ...deleted.length > 0 && { deleted }, ...lines.some(Boolean) && { lines } } : null;
   }
 }
 const isEnd = (item: Told): boolean => item.type === "over" || beginsTurn(item);

@@ -90,7 +90,7 @@ const review = (at: number | null, { type, instructions }: Json, about: unknown)
   [{ type: "user", at, text: type === "custom" ? `/review ${instructions}` : "/review", files: [] }, ...type !== "custom" && typeof about === "string" ? [{ type: "note" as const, at, text: about }] : []];
 
 const ASIDE = "request_user_input_async";
-const editedBy = (changes: Record<string, Json>): Told[] => [{ type: "edited", edits: Object.entries(changes).flatMap(([path, { type, move_path }]) => patched(type, path, move_path)) }];
+const editedBy = (changes: Record<string, Json>): Told[] => [{ type: "edited", edits: Object.entries(changes).flatMap(([path, { type, move_path, unified_diff: patch, content: all }]) => patched(type, path, move_path, { patch, all })) }];
 
 const planning = (mode: unknown): Told[] => typeof mode === "string" ? [{ type: "runs", runs: { plans: mode === "plan" } }] : [];
 
