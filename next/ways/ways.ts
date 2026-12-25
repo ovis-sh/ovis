@@ -7929,6 +7929,15 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
     pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => ({ type: "text" as const, text: `Turn ${i}. ${"Details for reading. ".repeat(5)}` }))));
+    await page.addInitScript(() => {
+      const store = window as unknown as { __chatPuts?: number };
+      store.__chatPuts = 0;
+      const put = Object.getOwnPropertyDescriptor(IDBObjectStore.prototype, "put")!.value as (this: IDBObjectStore, value: unknown, key?: IDBValidKey) => IDBRequest<IDBValidKey>;
+      IDBObjectStore.prototype.put = function (value: unknown, key?: IDBValidKey) {
+        if (key === "chat:|pay") store.__chatPuts = (store.__chatPuts ?? 0) + 1;
+        return put.call(this, value, key);
+      };
+    });
     await open();
     const log = page.getByRole("log"), mark = log.getByText(/^Turn 20\./);
     await see(log.getByText(/^Turn 119\./));
@@ -7940,6 +7949,12 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await mark.evaluate((el) => el.scrollIntoView());
     await until(() => inView(mark));
     await until(() => page.evaluate(() => (sessionStorage.getItem("ovis:next-places") ?? "").includes("pay|")));
+    await until(() => page.evaluate(() => new Promise<boolean>((done) => {
+      indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+        const db = (target as IDBOpenDBRequest).result, got = db.transaction("kept").objectStore("kept").get("chat:|pay");
+        got.onsuccess = () => { db.close(); done((got.result?.view?.entries?.length ?? 0) >= 120); };
+      };
+    })));
     // hundreds of new entries arrive before a reload (past both the old 50-entry cache and the 400-entry backfill)
     const extra = talk(...Array.from({ length: 420 }, (_, i) => ({ type: "text" as const, text: `Turn ${120 + i}. ${"Details for reading. ".repeat(5)}` }))).map((entry, i) => ({ ...entry, id: `extra-${i}` }));
     pc.chats.get("pay")!.push(...extra);
@@ -7948,6 +7963,31 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(async () => await log.getByText(/^Turn 539\./).count() > 0);
     await until(() => inView(mark));
     equal(await inView(mark), true);
+    // live incremental reads while scrolled up do not rewrite IndexedDB
+    for (let i = 0; i < 5; i += 1) {
+      pc.say("pay", { type: "text", id: `live-${i}`, at: Date.now() + i, text: `Turn ${540 + i}. ${"Details for reading. ".repeat(5)}` });
+      await until(async () => await log.getByText(new RegExp(`^Turn ${540 + i}\\.`)).count() > 0);
+    }
+    await Bun.sleep(100);
+    equal(await page.evaluate(() => (window as unknown as { __chatPuts: number }).__chatPuts), 0);
+    // going out of sight keeps all 545 entries with `after`, so a second reload still stays at Turn 20
+    await page.evaluate(() => { window.dispatchEvent(new Event("pagehide")); });
+    await until(() => page.evaluate(() => new Promise<boolean>((done) => {
+      indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+        const db = (target as IDBOpenDBRequest).result, got = db.transaction("kept").objectStore("kept").get("chat:|pay");
+        got.onsuccess = () => { db.close(); done((got.result?.view?.entries?.length ?? 0) >= 545 && got.result?.view?.after != null); };
+      };
+    })));
+    equal(await page.evaluate(() => (window as unknown as { __chatPuts: number }).__chatPuts), 1);
+    const more = talk(...Array.from({ length: 10 }, (_, i) => ({ type: "text" as const, text: `Turn ${545 + i}. ${"Details for reading. ".repeat(5)}` }))).map((entry, i) => ({ ...entry, id: `more-${i}` }));
+    pc.chats.get("pay")!.push(...more);
+    await page.reload();
+    await see(mark);
+    await until(async () => await log.getByText(/^Turn 554\./).count() > 0);
+    await until(() => inView(mark));
+    equal(await inView(mark), true);
+    await Bun.sleep(100);
+    equal(await page.evaluate(() => (window as unknown as { __chatPuts: number }).__chatPuts), 0);
   } },
 
   "an old tab with a scrolled-up chat does not overwrite a newer one or push used chats out of the store": { async walk({ page, pc, open }) {

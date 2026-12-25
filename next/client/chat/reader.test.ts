@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
 import type { Entry } from "../../protocol/v1.ts";
-import { ChatReader, type ChatView, met } from "./reader.ts";
+import { ChatReader, type ChatView, keptView, met } from "./reader.ts";
 import { rowsOf, steady } from "./rows.ts";
 
 it("joins the part that stood apart to the rest only where nothing is left out in between", () => {
@@ -190,4 +190,29 @@ it("records taken-back entries when a fresh page starts before the current view 
     // 40..49 stand before the first shared entry (50), so they were not taken back
     expect(cutReader.view()!.gone?.has("40")).toBe(false);
   } finally { globalThis.fetch = fetched; }
+});
+
+it("keeps a scrolled-up chat from a little above the reading place with its after cursor up to 2,000 entries", () => {
+  const said = (n: number): Entry[] => Array.from({ length: n }, (_, i) => ({ type: "text", id: `e${i}`, at: i, text: `Line ${i}` }));
+  const cuts = new Map<string, string>([["e50", "50"], ["e100", "100"], ["e150", "150"], ["e200", "200"]]);
+  const view: ChatView = { from: "record", conversation: "c", entries: said(250), before: null, after: "250" };
+  // reading at e180 -> a little above (160) snaps to page cut e150, keeping before: "150" and after: "250"
+  const trimmed = keptView(view, "e180", cuts);
+  expect([trimmed.entries.length, trimmed.entries[0]!.id, trimmed.entries.at(-1)!.id, trimmed.before, trimmed.after]).toEqual([100, "e150", "e249", "150", "250"]);
+  // foot: and turn: row prefixes map to the same underlying entry
+  expect(keptView(view, "foot:e180", cuts).entries[0]!.id).toBe("e150");
+  expect(keptView(view, "turn:e180", cuts).entries[0]!.id).toBe("e150");
+  // up to 2,000 entries from a little above the place to the end are kept with after intact
+  const twoK: ChatView = { from: "record", conversation: "c", entries: said(2_000), before: null, after: "2000" };
+  const keptTwoK = keptView(twoK, "e10", new Map());
+  expect([keptTwoK.entries.length, keptTwoK.before, keptTwoK.after]).toEqual([2_000, null, "2000"]);
+  // above 2,000 entries below the reading place falls back to the newest 50 with after: null
+  const overTwoK: ChatView = { from: "record", conversation: "c", entries: said(2_001), before: null, after: "2001" };
+  const fallback = keptView(overTwoK, "e10", new Map());
+  expect([fallback.entries.length, fallback.entries[0]!.id, fallback.before, fallback.after]).toEqual([50, "e1951", null, null]);
+  // even in a 2,500-entry view, reading closer to the end trims above the place and stays under 2,000 with valid cursors
+  const bigCuts = new Map<string, string>([["e950", "950"]]);
+  const big: ChatView = { from: "record", conversation: "c", entries: said(2_500), before: null, after: "2500" };
+  const bigTrimmed = keptView(big, "e1000", bigCuts);
+  expect([bigTrimmed.entries.length, bigTrimmed.entries[0]!.id, bigTrimmed.before, bigTrimmed.after]).toEqual([1_550, "e950", "950", "2500"]);
 });

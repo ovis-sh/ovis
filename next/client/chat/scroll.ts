@@ -40,8 +40,8 @@ function save(): void {
 for (const over of ["pagehide", "visibilitychange"]) window.addEventListener(over, save, true);
 /** The row at which somebody left this chat above its end, unless its turn was closed there. */
 export const leftAt = (key: string): string | undefined => { const place = places.get(key); return place?.out ? undefined : place?.row; };
-/** Whether somebody left this chat above its end. */
-export const isLeft = (key: string): boolean => places.has(key);
+/** The row at which somebody left this chat above its end, also where its turn was closed there; undefined at the end. */
+export const isLeft = (key: string): string | undefined => places.get(key)?.row;
 /** Keeps it as the last one that was left, or forgets it: whoever is at the end left none. */
 function leave(key: string, place?: Place): void {
   places.delete(key);

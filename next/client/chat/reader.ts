@@ -48,10 +48,17 @@ export interface Apart {
   newer: readonly string[];
 }
 
-/** So many entries of so many chats are kept on the device, and more of one that somebody left further up. */
-const KEPT_ENTRIES = 50, KEPT_LEFT = 400, KEPT_CHATS = 20;
+/**
+ * So many entries of so many chats are kept on the device. For one left further up, everything from a little above the reading
+ * place (`KEPT_ABOVE`, snapped to a known server `before` cursor) to the end is kept with its `after`, up to `KEPT_LEFT` entries;
+ * beyond `KEPT_LEFT` entries below that point, it falls back to `KEPT_ENTRIES` (`after: null`) so a reload returns to the end
+ * rather than writing an unbounded chat.
+ */
+const KEPT_ENTRIES = 50, KEPT_ABOVE = 20, KEPT_LEFT = 2_000, KEPT_CHATS = 20;
+type LeftOf = (conversation: string | null) => string | boolean | undefined;
+interface Lately { view: ChatView; names: Map<string, string>; cuts: Map<string, string>; keptFrom: { id: string | null }; isLeft?: LeftOf | undefined; at: number }
 /** The chats as this page showed them last, with the names of their entries, by the key of each, so many entries in all: the device tells what it kept only after an empty frame. */
-const lately = new Map<string, { view: ChatView; names: Map<string, string>; isLeft?: ((conversation: string | null) => boolean) | undefined; at: number }>(), LATELY_ENTRIES = 5_000;
+const lately = new Map<string, Lately>(), LATELY_ENTRIES = 5_000;
 /** How many answers this page saw being written. */
 let parts = 0;
 /** What entries tell since: those kept before are read anew. */
@@ -87,13 +94,21 @@ export class ChatReader {
   #compacts: boolean | undefined;
   /** By its id, the name under which an entry was seen while it was written, or work that began with it when less of that was here: on the screen it stays the same one. */
   readonly names: Map<string, string>;
+  /** By its first entry id, the server's `before` cursor for each page seen in this conversation. */
+  readonly #cuts: Map<string, string>;
+  /** The first entry id of the scrolled-up slice last kept on the device (shared with `lately` for `keepLeft`). */
+  readonly #keptFrom: { id: string | null };
+  #keptRow: string | boolean | undefined;
+  #keptEntries: readonly Entry[] | undefined;
 
-  /** `isLeft`: whether somebody left that conversation further up than at its end. */
-  constructor(private readonly address: string, private readonly pane: string, private readonly helper?: string, private readonly isLeft?: (conversation: string | null) => boolean) {
+  /** `isLeft`: the row id (or truthy) where somebody left that conversation further up than at its end. */
+  constructor(private readonly address: string, private readonly pane: string, private readonly helper?: string, private readonly isLeft?: LeftOf) {
     this.at = chatAt(address, pane);
     this.#whose = helper === undefined ? {} : { helper };
     const here = helper === undefined ? lately.get(this.#key) : undefined;
     this.names = here?.names ?? new Map();
+    this.#cuts = here?.cuts ?? new Map();
+    this.#keptFrom = here?.keptFrom ?? { id: null };
     this.#at = here?.at ?? 0;
     if (helper !== undefined) return;
     // all that they had read stands there then, and the PC is asked for what came since. At the end only the newest page counts
@@ -109,13 +124,24 @@ export class ChatReader {
       if (!before || this.#view) return;
       this.#at = before.at ?? 0;
       const view = { ...before.view, ...before.form !== FORM && { after: null }, entries: entriesIn(before.view.entries) };
-      this.#show(isLeft?.(view.conversation) ? view : endOf(view));
+      const keepAll = isLeft?.(view.conversation);
+      this.#show(keepAll ? view : endOf(view));
+      this.#mark(view.entries, view.before);
+      if (keepAll && view.after !== null) this.#keptFrom.id = view.entries[0]?.id ?? null;
     }).catch(() => {});
     const ahead = askedAhead(this.at);
     if (!ahead) return;
     let over = false;
     // what the device kept has more, and is only carried on
-    const early = Promise.all([ahead, before]).then(([said]) => { const chat = Chat.safeParse(said).data; if (chat && !over && !this.#view) { this.#at = Date.now(); this.#show(this.#anew({ ...chat, entries: entriesIn(chat.entries) })); } });
+    const early = Promise.all([ahead, before]).then(([said]) => {
+      const chat = Chat.safeParse(said).data;
+      if (chat && !over && !this.#view) {
+        this.#at = Date.now();
+        const entries = entriesIn(chat.entries);
+        this.#show(this.#anew({ ...chat, entries }));
+        this.#mark(entries, chat.before);
+      }
+    });
     // the first reading brings what was said since, and waits for this, but not on a line that was cut meanwhile
     this.#last = Promise.race([early, new Promise((done) => { setTimeout(done, AHEAD_MS); })]).then(() => { over = true; });
   }
@@ -206,7 +232,12 @@ export class ChatReader {
       const here = this.#view;
       this.#show(!here ? this.#anew(chat) : chat.fresh ? onto(here, since, this.#anew(chat))
         : { ...here, entries: joined(here.entries, chat.entries), after: chat.after, runs: { ...here.runs, ...chat.runs }, program: chat.program, waits: chat.waits, queue: chat.queue, now: chat.now, later: chat.later, task: chat.task });
-      void this.#keep();
+      if (chat.fresh) {
+        if (this.#view!.round !== here?.round) this.#cuts.clear();
+        this.#mark(chat.entries, chat.before);
+      }
+      // at the end only the small tail is kept; a scrolled-up chat is written only when leaving the end, going further up, or hiding the page
+      if (!this.isLeft?.(this.#view!.conversation)) void this.#keep();
     });
   }
 
@@ -241,11 +272,22 @@ export class ChatReader {
       // a line that was cut for a moment ends no way back
       const from = { conversation: now.conversation, before }, page = await this.#ask(from).catch(() => this.#ask(from));
       // the pane went on to another conversation meanwhile
-      if (page.fresh) { this.#at = Date.now(); this.#show(this.#anew(page)); void this.#keep(); return; }
+      if (page.fresh) {
+        this.#at = Date.now();
+        this.#show(this.#anew(page));
+        this.#cuts.clear();
+        this.#mark(page.entries, page.before);
+        if (!this.isLeft?.(this.#view!.conversation)) void this.#keep();
+        return;
+      }
       // it would be asked for without end
       if (page.before === before) throw new Error("The page before it is the same one");
       // it was read for a part that somebody has left since
-      if (this.#view!.apart === now.apart) { this.#show(met(into(this.#view!, page))); if (this.isLeft?.(this.#view!.conversation)) void this.#keep(); }
+      if (this.#view!.apart === now.apart) {
+        this.#show(met(into(this.#view!, page)));
+        this.#mark(page.entries, page.before);
+        if (this.isLeft?.(this.#view!.conversation)) this.keep(true);
+      }
     });
   }
 
@@ -283,18 +325,41 @@ export class ChatReader {
     return { ...chat, entries: entriesIn(chat.entries) };
   }
 
+  #mark(entries: readonly Entry[], before: string | null): void {
+    if (before !== null && entries[0]) this.#cuts.set(entries[0].id, before);
+  }
+
   #show(view: ChatView): void {
     const same = this.#view?.conversation === view.conversation;
     // the ids of another one may be the same
-    if (this.#view && !same) this.names.clear();
+    if (this.#view && !same) {
+      this.names.clear();
+      this.#cuts.clear();
+      this.#keptFrom.id = null;
+      this.#keptRow = undefined;
+      this.#keptEntries = undefined;
+    }
     const writing = this.#writing(view, same ? this.#view?.writing : undefined), unsure = this.#unsure, compacts = this.#compacts;
     this.#view = writing === view.writing && unsure === view.unsure && compacts === view.compacts ? view : { ...view, writing, unsure, compacts };
-    if (this.helper === undefined) remember(this.#key, { view: this.#view, names: this.names, isLeft: this.isLeft, at: this.#at });
+    if (this.helper === undefined) remember(this.#key, { view: this.#view, names: this.names, cuts: this.#cuts, keptFrom: this.#keptFrom, isLeft: this.isLeft, at: this.#at });
     this.#tell();
   }
 
-  /** Keeps this view on the device now, as when somebody leaves the end to read further up. */
-  keep(): void { if (this.#view) void this.#keep(); }
+  /** Keeps this view on the device now, as when somebody leaves the end or goes further up (`onlyHigher`). */
+  keep(onlyHigher = false): void {
+    const view = this.#view;
+    if (!view || this.helper !== undefined) return;
+    if (onlyHigher) {
+      const left = this.isLeft?.(view.conversation);
+      if (!left || (left === this.#keptRow && view.entries === this.#keptEntries)) return;
+      this.#keptRow = left;
+      this.#keptEntries = view.entries;
+      const { start } = keptSlice(view, left, this.#cuts), id = view.entries[start]?.id ?? null;
+      const had = this.#keptFrom.id === null ? -1 : view.entries.findIndex((entry) => entry.id === this.#keptFrom.id);
+      if ((had >= 0 && start >= had) || id === this.#keptFrom.id) return;
+    }
+    void this.#keep();
+  }
 
   #fail(failed: boolean): void {
     if (failed === this.#failed && !this.#isBack) return;
@@ -307,15 +372,20 @@ export class ChatReader {
 
   /** Nothing waits for it. While the store is late the next reading is early enough. */
   async #keep(): Promise<void> {
-    if (this.helper === undefined) await keepChat(this.#key, this.#view!, this.#at, this.isLeft?.(this.#view!.conversation) ? KEPT_LEFT : KEPT_ENTRIES);
+    if (this.helper !== undefined) return;
+    const view = this.#view!, left = this.isLeft?.(view.conversation), { start, view: kept } = keptSlice(view, left, this.#cuts);
+    this.#keptRow = left;
+    this.#keptEntries = view.entries;
+    this.#keptFrom.id = left ? view.entries[start]?.id ?? null : null;
+    await keepChat(this.#key, kept, this.#at);
   }
 }
 
 /** Keeps the view at `at` when nothing newer stands there, and trims kept chats only when adding a new key. */
-async function keepChat(key: string, view: ChatView, at: number, most: number): Promise<void> {
+async function keepChat(key: string, view: ChatView, at: number): Promise<void> {
   if (isLate()) return;
   let added = false;
-  const saved = await keep(key, { at, form: FORM, view: endOf(view, most) }, (now) => {
+  const saved = await keep(key, { at, form: FORM, view }, (now) => {
     if (now !== undefined && ((now as { at?: number }).at ?? 0) > at) return false;
     added = now === undefined;
     return true;
@@ -326,12 +396,38 @@ async function keepChat(key: string, view: ChatView, at: number, most: number): 
 }
 
 /** The end of it, as the device keeps it. Cut short, it does not tell what came before: without `after` the next visit reads the newest page. */
-const endOf = (view: ChatView, most = KEPT_ENTRIES): ChatView =>
-  ({ ...view, entries: view.entries.slice(-most), ...view.entries.length > most && { before: null, after: null }, writing: undefined, unsure: undefined, apart: undefined, compacts: undefined, round: undefined });
+const endOf = (view: ChatView): ChatView =>
+  ({ ...view, entries: view.entries.slice(-KEPT_ENTRIES), ...view.entries.length > KEPT_ENTRIES && { before: null, after: null }, writing: undefined, unsure: undefined, apart: undefined, compacts: undefined, round: undefined });
 
-/** Keeps up to `KEPT_LEFT` entries for every chat left further up when the page goes out of sight. */
+function keptSlice(view: ChatView, left: string | boolean | undefined, cuts?: ReadonlyMap<string, string>): { start: number; view: ChatView } {
+  if (!left) return { start: Math.max(0, view.entries.length - KEPT_ENTRIES), view: endOf(view) };
+  let start = 0, before = view.before;
+  if (typeof left === "string" && cuts && cuts.size > 0) {
+    const id = left.replace(/^(?:foot|turn):/, ""), at = view.entries.findIndex((entry) => entry.id === id);
+    if (at >= 0) {
+      for (let i = Math.max(0, at - KEPT_ABOVE); i > 0; i -= 1) {
+        const cursor = cuts.get(view.entries[i]!.id);
+        if (cursor !== undefined) { start = i; before = cursor; break; }
+      }
+    }
+  }
+  // beyond KEPT_LEFT entries from a little above the reading place to the end, fall back to KEPT_ENTRIES (after: null) so a reload returns to the end instead of writing an unbounded chat
+  if (view.entries.length - start > KEPT_LEFT) return { start, view: endOf(view) };
+  return { start, view: { ...view, entries: start > 0 ? view.entries.slice(start) : view.entries, before, writing: undefined, unsure: undefined, apart: undefined, compacts: undefined, round: undefined } };
+}
+
+/** What the device keeps of a chat: the newest tail at the end, or from a little above the reading place to the end when left further up. */
+export const keptView = (view: ChatView, left: string | boolean | undefined, cuts?: ReadonlyMap<string, string>): ChatView => keptSlice(view, left, cuts).view;
+
+/** Keeps from a little above the reading place to the end for every chat left further up when the page goes out of sight. */
 function keepLeft(): void {
-  for (const [key, { view, isLeft, at }] of lately) if (isLeft?.(view.conversation)) void keepChat(key, view, at, KEPT_LEFT);
+  for (const [key, { view, isLeft, at, cuts, keptFrom }] of lately) {
+    const left = isLeft?.(view.conversation);
+    if (!left) continue;
+    const { start, view: kept } = keptSlice(view, left, cuts);
+    keptFrom.id = view.entries[start]?.id ?? null;
+    void keepChat(key, kept, at);
+  }
 }
 if (typeof window !== "undefined" && typeof document !== "undefined") {
   window.addEventListener("pagehide", keepLeft);
@@ -339,7 +435,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
 }
 
 /** Remembers it as the one that was seen last, and forgets those that there is no room for, first those from longest ago. */
-function remember(key: string, one: { view: ChatView; names: Map<string, string>; isLeft?: ((conversation: string | null) => boolean) | undefined; at: number }): void {
+function remember(key: string, one: Lately): void {
   lately.delete(key);
   lately.set(key, one);
   let room = LATELY_ENTRIES;
