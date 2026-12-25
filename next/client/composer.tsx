@@ -60,10 +60,10 @@ function matching(commands: readonly Command[], { typed, from }: { typed: string
     const own = command.name.toLowerCase(), at = (command.sign ?? "/") === sign ? own.indexOf(name) : -2;
     if (at === 0) return from === 0 || command.inside ? 0 : 4;
     if (at === -2 || from !== 0) return 4;
-    return at > 0 ? 1 : few ? 4 : fits(own, name) ? 2 : command.about.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((word) => word.startsWith(name)) ? 3 : 4;
+    return at > 0 ? 1 : few ? 4 : fits(own, name) ? own[0] === name[0] ? 2 : 2.5 : command.about.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((word) => word.startsWith(name)) ? 3 : 4;
   };
   const ranks = commands.map((command) => [command, rank(command)] as const);
-  return [0, 1, 2, 3].flatMap((wanted) => ranks.flatMap(([command, rank]) => rank === wanted ? [[command, rank] as const] : []));
+  return [0, 1, 2, 2.5, 3].flatMap((wanted) => ranks.flatMap(([command, rank]) => rank === wanted ? [[command, rank] as const] : []));
 }
 
 /** What an agent that was stopped had not begun on. */
@@ -125,7 +125,8 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
   }, [at, meant]);
   const menu: readonly Offer[] = !word ? [] : meant !== null ? files.map((path) => ({ words: `@${path}`, name: nameOf(path), about: path.slice(0, -nameOf(path).length), file: path }))
     : matching(commands, word).map(([command, rank]) => ({ words: written(command), name: written(command), about: command.about, ...rank > 1 && { guess: true as const } }));
-  const chosen = Math.min(marked, menu.length - 1);
+  // of mere guesses none is chosen until somebody moves to it, for Enter sends what was typed
+  const chosen = menu[0]?.guess && !moved ? -1 : Math.min(marked, menu.length - 1);
   // a path is no command, and `/btw` is Ovis's own
   const unknown = word?.from === 0 && menu.length === 0 && commands.length > 0 && /^\/[\p{L}\p{N}_:-]+$/u.test(word.typed) && !"/btw".startsWith(word.typed);
 
@@ -138,8 +139,12 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
   // grows with its words where the browser does not do so by itself
   useLayoutEffect(() => {
     if (CSS.supports("field-sizing", "content")) return;
-    box.current!.style.height = "auto";
-    box.current!.style.height = `${box.current!.scrollHeight}px`;
+    const field = box.current!, form = field.form!;
+    // what stands around it keeps its room meanwhile: a chat that is higher for a moment is taken off its end
+    form.style.height = `${form.offsetHeight}px`;
+    field.style.height = "auto";
+    field.style.height = `${field.scrollHeight}px`;
+    form.style.height = "";
   }, [draft.text, given]);
 
   const write = (text: string, files = drafts.of(draftKey).files): void => { setMarked(0); setMoved(false); setClosed(""); setRefused(null); if (model.trouble) model.look(null); drafts.write(draftKey, { text, files, to: !text.trim() ? undefined : draft.text.trim() ? draft.to : asked?.question.id }); };
@@ -308,10 +313,10 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     // held, a key does no more than its first press did: Enter that took a command from the list, or Escape that closed it
     if (event.repeat && (sends || event.key === "Escape")) return event.preventDefault();
     if (menu.length > 0) {
-      const picks = (event.key === "Tab" && !event.shiftKey) || (event.key === "Enter" && !event.shiftKey && /* a command that no list has is sent as it is, unless somebody chose another one */ (!menu[chosen]!.guess || moved) && menu[chosen]!.words !== draft.text.slice(word!.from, word!.to));
+      const picks = (event.key === "Tab" && !event.shiftKey) || (event.key === "Enter" && !event.shiftKey && chosen >= 0 && menu[chosen]!.words !== draft.text.slice(word!.from, word!.to));
       const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
-      if (step) { setMarked((chosen + step + menu.length) % menu.length); setMoved(true); }
-      else if (picks) choose(menu[chosen]!);
+      if (step) { setMarked((Math.max(chosen, step < 0 ? 0 : -1) + step + menu.length) % menu.length); setMoved(true); }
+      else if (picks) choose(menu[Math.max(chosen, 0)]!);
       else if (event.key === "Tab") setClosed(draft.text);
       if (step || picks) return event.preventDefault();
     }
@@ -387,7 +392,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
       // held on a button, Enter would press it again and again
       onKeyDown={(event) => { if (event.repeat && event.key === "Enter" && event.target instanceof HTMLButtonElement) event.preventDefault(); }}>
       {menu.length > 0 && <div className="absolute inset-x-3 bottom-full z-10 mb-1 overflow-hidden rounded-xl border border-hair-strong bg-pop shadow-menu"><ul className="max-h-[40vh] overflow-y-auto overscroll-contain p-1" role="listbox" id="commands">{menu.map((offer, i) => (
-        <li key={offer.words} role="option" aria-selected={i === chosen} ref={i === chosen ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined}
+        <li key={offer.words} role="option" aria-selected={i === chosen} ref={i === Math.max(chosen, 0) ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined}
           className="flex min-h-8.5 cursor-pointer items-center gap-x-3 rounded-lg pr-10 pl-3 aria-selected:bg-hover touch:min-h-11 touch:pr-13 max-wide:flex-wrap max-wide:content-center max-wide:py-1.5"
           onMouseDown={(event) => event.preventDefault()} onClick={() => choose(offer)}><b className="max-w-full flex-none truncate text-sm font-medium text-strong touch:text-lg wide:min-w-[min(12em,38%)]">{offer.file && <><Kind of={offer.file} /> </>}{offer.name}</b><span className="truncate text-xs text-dim max-wide:basis-full touch:text-base">{offer.about}</span></li>
       ))}</ul><button type="button" className={`${TOOL} absolute! top-1 right-1 bg-pop text-dim`} aria-label={t.closeList} title={t.closeList} onMouseDown={(event) => event.preventDefault()} onClick={() => setClosed(draft.text)}><X size={14} /></button></div>}

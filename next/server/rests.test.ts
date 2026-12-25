@@ -51,6 +51,30 @@ it("tells the new last words of an agent that worked while nobody was there, and
   expect(await now("idle", "2")).toBe("Two");
 });
 
+it("does not tell of a turn that it began with the one before, while its record has no more", async () => {
+  let entries: Entry[] = [asked, said];
+  const rests = new Rests({ screen: async () => "" } as unknown as Runtime, { last: async () => ({ entries }) } as unknown as Chats);
+  const since = async (status: Pane["status"]): Promise<number | undefined> => { const of = () => rests.of([{ ...pane, status }], new Map([["p", status]])); await of(); await Bun.sleep(1); return (await of())[0]!.since; };
+  try {
+    setSystemTime(5_100);
+    expect(await since("idle")).toBe(2_000);
+    // that it works was seen before the message was, or nobody said one
+    expect(await since("working")).toBe(5_100);
+    // it asks something in between, and somebody says more on the way: that begins none
+    setSystemTime(9_000);
+    await since("blocked");
+    expect(await since("working")).toBe(5_100);
+    await since("idle");
+    // the message was there before anybody saw that it works
+    entries = [asked, said, { ...asked, id: "3", at: 12_000 }];
+    setSystemTime(12_500);
+    await since("idle");
+    expect(await since("working")).toBe(12_000);
+    entries = [...entries, { ...asked, id: "4", at: 16_000 }];
+    expect(await since("working")).toBe(12_000);
+  } finally { setSystemTime(); }
+});
+
 it("tells an agent whose turn is over as at rest while its runtime says that it works, as long as its helpers do", async () => {
   for (const tellsBackground of [undefined, true] as const) {
     const start = Date.now();
