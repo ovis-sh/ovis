@@ -6875,7 +6875,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await hide(false);
     await bell.click();
     await see(said.getByText("Alerts are off."));
-    equal(await bell.getAttribute("aria-pressed"), "mixed");
+    equal(await bell.getAttribute("aria-pressed"), "false");
     await bell.click();
     await see(said.getByText("Check that push messaging is allowed"));
     equal(await bell.getAttribute("aria-pressed"), "mixed");
