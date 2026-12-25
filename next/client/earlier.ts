@@ -35,9 +35,20 @@ export const inWords = async ({ text = "", files }: { text?: string; files: read
  * `left` now, how many `were` written down already, as by another tab, and whether that is `all`: one that cannot be
  * written down stays where it is, and what is kept of the panes is still of the run before.
  */
-export const settle = async (...of: Parameters<typeof leavePanes>): Promise<ReturnType<typeof leavePanes>> =>
+export const settle = async (
+  address: string,
+  run: string | (() => { run: string; runtime?: string | undefined }),
+  own: readonly { pane: string; text: Text; left: () => void }[],
+  title: (pane: string) => string | undefined,
+  runtime?: string,
+): Promise<ReturnType<typeof leavePanes>> => {
+  const act = (): ReturnType<typeof leavePanes> => {
+    const now = typeof run === "function" ? run() : { run, runtime };
+    return leavePanes(address, now.run, own, title, now.runtime);
+  };
   // the tabs of this client hear of it at once, and what one has written another is to see
-  "locks" in navigator ? navigator.locks.request("ovis-earlier", () => leavePanes(...of)) : leavePanes(...of);
+  return "locks" in navigator ? navigator.locks.request("ovis-earlier", act) : act();
+};
 function leavePanes(address: string, run: string, own: readonly { pane: string; text: Text; left: () => void }[], title: (pane: string) => string | undefined, runtime?: string): { left: number; were: number; all: boolean } {
   const pc = oldName(address), record = recall(RUN + pc), earlier = list(json(recall(EARLIER + pc) ?? "[]"));
   const same = ({ machine_id, pane_id, kind, text, message_id, agent_only }: Record<string, unknown>): string => JSON.stringify([machine_id, pane_id, kind, text, message_id, agent_only === true]);

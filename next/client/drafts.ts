@@ -137,8 +137,10 @@ export class Drafts {
         const pane = id.split(RAN)[0]!, line = pane.endsWith(LINE);
         return { pane: pane.slice(address.length + 1).replace(/\|(?:line|card)$/, ""), text: { kind: line ? "line" as const : "message" as const, text: await inWords(own) }, left: () => { old.delete(id); this.#save(id); } };
       }));
-      const current = this.#runs.get(address)!;
-      const { left, were, all } = await settle(address, current.run, texts, title, pcOf(current.pc)?.runtime);
+      const { left, were, all } = await settle(address, () => {
+        const current = this.#runs.get(address)!;
+        return { run: current.run, runtime: pcOf(current.pc)?.runtime };
+      }, texts, title);
       // of those that were there before, this page has said so by the second time
       if (left > 0 || (were > 0 && !again)) this.#left.add(address);
       this.#tell();
