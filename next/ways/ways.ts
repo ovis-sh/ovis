@@ -9270,6 +9270,15 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.change("retry", { status: "done", since: Date.now() });
     await see(note(page).getByText("재시도 테스트"));
     await gone(note(page));
+    // a slow first frame must not burn the note's time before it is drawn and tappable
+    await page.evaluate(() => {
+      const own = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (cb) => {
+        if (!document.querySelector("[aria-label='News from other panes']")) return own(cb);
+        window.requestAnimationFrame = own;
+        return window.setTimeout(() => own(cb), 3_100);
+      };
+    });
     pc.change("refund", { status: "done", since: Date.now() });
     await tap(note(page).getByRole("link"));
     await see(page.getByRole("heading", { name: "환불 단추 만들기" }));

@@ -2,7 +2,7 @@ import { Check, CircleHelp, LoaderCircle, TriangleAlert, X } from "lucide-react"
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { plain } from "../protocol/plain.ts";
-import { askedIn, saidOf, useRead, wordsOf } from "./card.tsx";
+import { askedIn, FRESH_MS, saidOf, useRead, wordsOf } from "./card.tsx";
 import { Drawing } from "./chat/drawing.tsx";
 import { Held } from "./held.tsx";
 import type { Item, News } from "./news.ts";
@@ -46,11 +46,18 @@ function One({ item: { key, address, pane, question }, sent, news, outbox, place
   const box = useRef<HTMLElement>(null), words = useRef<HTMLDivElement>(null);
   const { form, whole } = useFit(place, box, words, question ? askedIn(question) : null, said);
   const { fresh, begins, isMeant } = useRead(JSON.stringify([question && askedIn(question), form, whole, trouble?.request]));
+  const [held, setHeld] = useState(false);
   useEffect(() => {
-    if (question || form === null) return;
-    const timer = setTimeout(() => news.drop(key), HOLD_MS);
+    if (!held) return;
+    const end = (): void => setHeld(false);
+    for (const type of ["pointerup", "pointercancel", "blur"] as const) window.addEventListener(type, end);
+    return () => { for (const type of ["pointerup", "pointercancel", "blur"] as const) window.removeEventListener(type, end); };
+  }, [held]);
+  useEffect(() => {
+    if (question || form === null || fresh || held) return;
+    const timer = setTimeout(() => news.drop(key), HOLD_MS - FRESH_MS);
     return () => clearTimeout(timer);
-  }, [news, key, question === undefined, form === null]);
+  }, [news, key, question === undefined, form === null, fresh, held]);
   useEffect(() => { if (said) say(said); }, [said]);
   // also where it goes before somebody looks what stands here
   useEffect(() => { if (isOwn(address) && form !== null) wasShown("in_app_alert"); }, [address, form === null]);
@@ -69,13 +76,13 @@ function One({ item: { key, address, pane, question }, sent, news, outbox, place
   return (
     // a press takes the focus from nobody: who types goes on, and a word that is being composed stays whole
     <section ref={box} aria-label={t.news} className={`note touch-none bg-bg text-text rounded-2xl ${form === "all" ? "p-3" : "px-3 py-1"}`} onMouseDown={(event) => event.preventDefault()}
-      {...isOwn(address) && shows("in_app_alert")} {...begins} onPointerDownCapture={(event) => { from.current = event.clientY; swiped.current = false; begins.onPointerDownCapture(event); }}
+      {...isOwn(address) && shows("in_app_alert")} {...begins} onPointerDownCapture={(event) => { from.current = event.clientY; swiped.current = false; setHeld(true); begins.onPointerDownCapture(event); }}
       onPointerMove={(event) => { if (event.buttons > 0 && event.clientY - from.current < -SWIPE_PX) swiped.current = true; }}
       onPointerUp={() => { if (swiped.current && isMeant()) news.drop(key); }}
       // a key's click has no `detail`, and no swipe before it
       onClickCapture={(event) => { if (!isMeant() || (swiped.current && event.detail > 0)) { event.preventDefault(); event.stopPropagation(); } else if (isOwn(address) && (event.target as Element).closest("a")) used("in_app_alert"); }}>
       <header className="flex items-center gap-2.5">
-        <a href={href} draggable={false} className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 pl-1">
+        <a href={href} draggable={false} aria-disabled={fresh || undefined} className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 pl-1">
           <Mark agent={pane.agent} size={22} />
           <span className="min-w-0 flex-1"><b className="block truncate text-sm font-semibold text-strong">{pane.title}</b>
             <small className="flex items-center gap-1 text-xs text-dim"><Sign size={12} className={`flex-none ${tone}`} /><span className={`flex-none ${tone}`}>{what}</span><span className="truncate">{where}</span></small></span>
