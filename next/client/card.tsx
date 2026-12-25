@@ -14,6 +14,8 @@ export const wordsOf = ({ text, sends }: Question): string => sends ? t.sendsAll
 
 /** When the press that is under way began, on the clock of the events: on a slow device its handler runs much later. A held Enter presses again and again, and none of those is one. */
 let pressed: number | undefined;
+/** A lost press had no `pointerdown`: give it the time it began (`lost-press.ts`). */
+export const beganAt = (time: number): void => { pressed = time; };
 const presses = ({ key }: KeyboardEvent): boolean => key === "Enter" || key === " ";
 document.addEventListener("pointerdown", ({ timeStamp }) => { pressed = timeStamp; }, true);
 document.addEventListener("keydown", (event) => { if (presses(event)) pressed = !event.repeat ? event.timeStamp : event.key === "Enter" ? -Infinity : pressed; }, true);
