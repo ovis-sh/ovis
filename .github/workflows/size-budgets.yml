@@ -9,6 +9,8 @@ on:
       - 'packages/**'
       # vite.config.ts builds with plugins from scripts/, and the check and its budgets live there
       - 'scripts/**'
+      # one of those takes the document from there in which the new screens draw an HTML file
+      - 'next/protocol/**'
       - 'package.json'
       - 'bun.lock'
       - 'bunfig.toml'
