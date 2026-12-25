@@ -107,9 +107,12 @@ async function copyLate(text: string, late: Promise<string>, isLast: () => boole
 /** What was copied last out of any terminal of this page. */
 let newest: { readonly all: string | Promise<string> } = { all: "" };
 
-/** The fonts it is measured with are here. `document.fonts.check` says so in Safari while they are still on their way. */
+/**
+ * The fonts it is measured with are here; `document.fonts.check` says so in Safari while the letters are still on their way. The
+ * one with the signs of a prompt is among them, as it stands first in the list: Safari 26 takes the height of a row from it.
+ */
 let here = false;
-const fonts = (): Promise<void> => Promise.all([addKorean(), ...["400", "700"].map((weight) => document.fonts.load(`${weight} 16px "Ovis Mono"`))]).then(() => { here = true; }, () => {});
+const fonts = (): Promise<void> => Promise.all([addKorean(), document.fonts.load('16px "Ovis Powerline"', "\ue0b0").catch(() => {}), ...["400", "700"].map((weight) => document.fonts.load(`${weight} 16px "Ovis Mono"`))]).then(() => { here = true; }, () => {});
 /** A slow line must not hold the terminal back for long: one that is there before them is measured again. */
 export const fontsReady = (): Promise<unknown> => Promise.race([fonts(), new Promise((done) => setTimeout(done, 1_500))]);
 
