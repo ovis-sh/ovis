@@ -3708,6 +3708,12 @@ export const WAYS: Ways = {
     pc.change("pay", { status: "working" });
     await see(page.getByText("Ovis stopped on a mistake of its own."));
     await see(page.getByRole("link", { name: "Open in the old Ovis" }));
+    // whoever reports it has something to send along, and nobody fears for the agents
+    await see(page.getByText("Your agents and terminals go on."));
+    await page.evaluate("Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text) => { globalThis.taken = text; } } })");
+    await page.getByRole("button", { name: "Copy details" }).tap();
+    await see(page.getByRole("button", { name: "Copied" }));
+    match(await page.evaluate<string>("taken"), /^Error: no address\n[\s\S]+\nPath: \/next\/[^\n]*\nBrowser: Mozilla/);
     await page.getByRole("button", { name: "Load again" }).tap();
     await see(page.getByRole("log", { name: "Chat" }));
     // or before anything of it is drawn. The small script before it, which is a `currentScript`, may ask
