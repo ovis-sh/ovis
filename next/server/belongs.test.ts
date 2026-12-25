@@ -141,7 +141,13 @@ it("knows a first answer whose links are drawn as nothing but their words, where
     expect([draws, at(-1, true), at(0, false)]).toEqual([draws, 0, 0]);
     // another may have been told the same but for where the link goes
     expect(at(-1, false)).toBe(-1);
+    // a fork has that answer too, and what was said since
+    for (const [known, named, just] of [[0, true, true], [0, true, false], [0, false, false], [-1, true, false]] as const) for (const since of [["Do the same for shipping"], ["Do the same for shipping", "I changed [src/shipping.ts](/home/me/shop/src/shipping.ts:7) the same way."]])
+      expect(belongs(shown("› Fix it", `• ${draws}`, "› Do the same for shipping", ...since.length > 1 ? ["• I changed src/shipping.ts the same way."] : []), [["Fix it", says], ["Fix it", says, ...since]], known, just, "", named).at).not.toBe(0);
   }
+  // nor is a file's name anywhere on the screen the long last line of a known one
+  const file = "[src/cart.ts](/home/me/workspace/shop/packages/src/cart.ts:12)";
+  expect(belongs(shown("• Ran git show --stat --name-only", "  └ src/cart.ts", "    src/bill.ts", "• Both are fine"), [login, [...invoice, "Go on", "Which file?", "The first", file]], 1, false, "", true).at).toBe(-1);
 });
 
 it("stays in the conversation that is named where a low terminal has room for nothing but its short last answer", () => {
@@ -151,6 +157,10 @@ it("stays in the conversation that is named where a low terminal has room for no
   expect([at(low, 0, true), at(low, 0, false), at(low, -1, true)]).toEqual([0, -1, -1]);
   // but not once its last answer is another
   expect(at(low.replace("The door is shut", "The window is shut"), 0, true)).toBe(-1);
+  // nor where it stands within another's words, where another ends so too, or where more is there that is not its own
+  expect(at(low.replace("The door is shut.", "I looked again. The door is shut."), 0, true)).toBe(-1);
+  expect(belongs(low, [own, [...login, "The door is shut."]], 0, false, "", true).at).toBe(-1);
+  expect(at(shown(low, "a", "b", "c", "d"), 0, true)).toBe(-1);
 });
 
 it("knows the call that a dialog shows a part of", () => {

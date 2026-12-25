@@ -14,6 +14,8 @@ const NEWEST = 12, LOWEST = 3;
  * as a row of its own.
  */
 const LONG = 12, HEAD = 40;
+/** A terminal with no more rows than these that have words is low: an answer, how long it took, and what stands around the line for messages. */
+const LOW = 8;
 
 /**
  * Which of these records a terminal shows, by the lines each says it would show, oldest first; `at` -1 for none. The lowest
@@ -53,14 +55,16 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
   const top = new Map<number, number>(), unsent = said.split("\n").map(bare);
   const found = records.map((lines, index) => {
     const all = lines.map(bare).filter(Boolean).reverse(), newest = [...new Set(all)].slice(0, NEWEST).filter((line) => !unsent.includes(line)), isNamed = named && index === 0, places = new Map<number, number>();
-    // two may differ in nothing but where a link goes, so that counts only for one that something else speaks for
-    const drawn = new Map(index === likely || isNamed ? lines.map((line) => [bare(line), bare(linked(line))]) : []);
-    const stand = newest.map((line) => { const as = place(line), other = as[0] < 0 && drawn.get(line); return other && other !== line ? place(other) : as; });
+    // each has its lines as they are drawn too, or one that a fork went on from would have more of them than the fork
+    const drawn = new Map(lines.map((line) => [bare(line), bare(linked(line))])), alike = new Set<string>();
+    const stand = newest.map((line) => { const as = place(line), other = drawn.get(line); if (as[0] >= 0 || !other || other === line) return as; alike.add(line); return place(other); });
     // other lines may end like it, so that counts only for the likely one, and only where all that came later is there
     const above = index === likely ? stand.findIndex(([at]) => at < 0) : -1;
     if (above >= 0) stand[above] = rest(newest[above]!);
-    for (const [at, much] of stand) {
+    const written = new Set<number>(), last = newest[0] ?? "";
+    for (const [nth, [at, much]] of stand.entries()) {
       if (at < 0) continue;
+      if (!alike.has(newest[nth]!)) written.add(at);
       places.set(at, Math.max(much, places.get(at) ?? 0));
       top.set(at, Math.max(much, top.get(at) ?? 0));
     }
@@ -71,19 +75,22 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
     // they stand there counts: they leave no room for the others
     const there = new Set([...unsent, ...newest.filter((_, at) => stand[at]![0] >= 0)]), end = index === likely ? all.slice(0, [...all, ""].findIndex((line) => !line || !there.has(line))) : [];
     const more = end.length === 0 ? 0 : newest.reduce((sum, line) => sum + Math.max(1, Math.min(times(end, line), line.length < LONG ? times(rows, line) : text.split(line).length - 1)) - 1, 0);
-    return { all: newest.length, fit, more, places, ends: stand[0] !== undefined && stand[0][0] >= 0, last: newest[0]?.length ?? 0, named: isNamed };
+    return { all: newest.length, fit, more, places, written, at: stand[0]?.[0] ?? -1, last: (alike.has(last) ? drawn.get(last)! : last).length, isAlike: alike.has(last), isNamed };
   });
   const lowest = [...top.keys()].sort((a, b) => b - a).slice(0, LOWEST), alone = found.filter(({ places }) => places.has(lowest[0]!)).length === 1;
   /** Where the newest lines are the same, as of two agents that gave the same long answer: in how many places they stand with those before them. */
   const older = (index: number, least = 1): number => new Set([...new Set(records[index]!.map(bare))].flatMap((line) => line.length >= least && !unsent.includes(line) ? place(line)[0] : []).filter((at) => at >= 0)).size;
-  let best = -1, most = [0, 0, 0, 0, 0], agrees = false;
-  for (const [index, { all, fit, ends, last, places, more: again, named: isNamed }] of found.entries()) {
+  /** On a low terminal nothing else has room: the short last answer of the one that is known and named, in rows of its own, that no other has. */
+  const lastOnly = ({ at, last }: (typeof found)[number]): boolean => rows.length <= LOW && last >= LONG && starts.includes(at) && [...starts, text.length].includes(at + last) && found.filter(({ places }) => places.has(at)).length === 1;
+  let best = -1, most = [0, 0, 0, 0, 0], agrees = false, proven = false;
+  for (const [index, one] of found.entries()) {
+    const { all, fit, at, isAlike, last, places, written, more: again, isNamed } = one, ends = at >= 0;
     const more = places.has(lowest[0]!) ? again : 0;
     // a third of those that have room, or of all where that is one. Or the very last one with another, or alone where it is
-    // a long one of the known record: a diagram is drawn as no record has it, and may push the rest away, as a low terminal does.
-    // One that is named as well needs no long one
-    const some = places.size >= (index === known ? 1 : Math.min(all, 2));
-    if (!(some && (places.size + more) * 3 >= (fit + more > 1 ? fit : all)) && !(ends && ((index === known && last >= (isNamed ? LONG : HEAD)) || places.size > 1 || older(index, LONG) > (last < LONG ? 0 : 1)))) continue;
+    // a long one of the known record: a diagram is drawn as no record has it, and may push the rest away
+    const enough = (count: number, ends: boolean): boolean => (count >= (index === known ? 1 : Math.min(all, 2)) && (count + more) * 3 >= (fit + more > 1 ? fit : all))
+      || (ends && ((index === known && last >= HEAD) || count > 1 || older(index, LONG) > (last < LONG ? 0 : 1)));
+    if (!enough(places.size, ends) && !(isNamed && index === known && lastOnly(one))) continue;
     const own = [...places].flatMap(([at, much]) => much === top.get(at) ? [at] : []);
     if (own.length === 0) continue;
     if (index === known) agrees = true;
@@ -92,14 +99,17 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
     // known one, then the likelier, which comes first
     const here = [lowest.filter((at) => own.includes(at)).length, Number(alone && places.size === all && own.includes(lowest[0]!)), own.length, Number(ends && isNamed && index === known), own.length / all];
     const differs = here.findIndex((value, at) => value !== most[at]);
-    if (differs < 0 ? older(index) + (index === known ? 0.5 : 0) > older(best) : here[differs]! > most[differs]!) { best = index; most = here; }
+    if (differs < 0 ? older(index) + (index === known ? 0.5 : 0) > older(best) : here[differs]! > most[differs]!) {
+      // two may differ in nothing but where a link goes: what is only drawn alike is proof for none but the known one and the named one
+      best = index; most = here; proven = index === likely || isNamed || enough(written.size, ends && !isAlike);
+    }
   }
   const told = (at: number, ahead = false) => ({ at, ahead, thin: at >= 0 && found[at]!.places.size * 3 < found[at]!.all });
   // what was said just now is on the screen before it is in the pane's own record. One that began as that did, a fork say,
   // may have the same words ("go on") and be ahead by them: the pane is in that one only if its newest line is there too
-  if (best === known || !just || !agrees || found[best]!.ends) return told(best);
+  if (best === known || !just || !agrees || found[best]!.at >= 0) return told(proven ? best : -1);
   const shown = [...found[best]!.places.keys()], shared = shown.filter((at) => found[known]!.places.has(at)).length;
-  return shared * 2 >= shown.length ? { at: known, ahead: shared < shown.length, thin: true } : told(best);
+  return shared * 2 >= shown.length ? { at: known, ahead: shared < shown.length, thin: true } : told(proven ? best : -1);
 }
 
 /** Whether `part`, a dialog's own shortened view with its headings and line numbers, is one of `whole`. */
