@@ -1,4 +1,5 @@
 import { deepEqual, equal, notEqual, ok } from "node:assert/strict";
+import { join } from "node:path";
 import type { Locator, Page } from "playwright-core";
 import { panesIn } from "../protocol/shape.ts";
 import type { Pane, Pc, Shape, Tab, Workspace } from "../protocol/v1.ts";
@@ -330,6 +331,36 @@ export const TERMINAL_WAYS: Ways = {
       await until(async () => new URL(page.url()).pathname === await row.getAttribute("href"));
     }
     equal(new URL(page.url()).pathname, TERMINAL);
+  } },
+
+  "a program that empties its screen for a new size is shown once it has drawn it": { size: { width: 1400, height: 900 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), rows = (words: string, count: number): string => Array.from({ length: count }, (_, row) => `${words} ${row}`).join("\r\n");
+    terminal.print(rows("agy row", 13));
+    await open(TERMINAL);
+    await shows(page, "agy row 12");
+    await page.evaluate(() => {
+      const seen: number[] = Object.assign(globalThis, { rows: [] }).rows;
+      const look = (): void => { seen.push([...document.querySelectorAll(".ghostty-text .ghostty-row")].filter((row) => row.textContent!.trim()).length); requestAnimationFrame(look); };
+      look();
+    });
+    // an empty screen is held for 200 ms at most, and a busy machine may take longer than that now and then, but not each time
+    const least: number[] = [];
+    for (let time = 1; time < 6 && !least.some((rows) => rows >= 9); time += 1) {
+      const asked = terminal.sizes.length;
+      await page.evaluate("rows.length = 0");
+      await page.setViewportSize({ width: 1400 - 40 * time, height: 900 - 20 * time });
+      await until(() => terminal.sizes.length > asked);
+      await Bun.sleep(80);
+      // the bytes of agy 1.5.25, which takes about 140 ms from here to its rows
+      terminal.print(`\x1b[?2026h\x1b[?25l\x1b[0 q\r\x1b[${time === 1 ? 12 : 8}A\x1b[J\x1b[A\x1b[115C\x1b[38;2;95;99;104mGemini 4 Neon · xhigh\r\x1b[m\x1b[?2026l`);
+      await Bun.sleep(60);
+      terminal.print("\x1b[2J\x1b[3J\x1b[H");
+      await Bun.sleep(10);
+      terminal.print(rows(`agy drawn ${time}`, 9));
+      await shows(page, `agy drawn ${time} 8`);
+      least.push(Math.min(...await page.evaluate<number[]>("rows")));
+    }
+    ok(least.some((rows) => rows >= 9), `It was empty meanwhile: ${least.join()}`);
   } },
 
   "a phone that looks and types changes the size for nobody, until it is asked to": { async walk({ page, pc, open }) {
@@ -778,6 +809,52 @@ export const TERMINAL_WAYS: Ways = {
     deepEqual([pc.uploads.length - sent, terminal.typed], [1, ""]);
   } },
 
+  "text that is dropped on a terminal is typed there as one piece, and the keyboard goes on behind it": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay");
+    pc.gone("question:q1");
+    terminal.print("\x1b[?2004h$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    // somebody was in another field before
+    const drop = (text: string): Promise<string> => page.evaluate(`{ document.activeElement.blur(); const data = new DataTransfer(), at = document.querySelector(".terminal .pane-canvas"), tell = (type) => at.dispatchEvent(new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true })); data.setData("text/plain", ${JSON.stringify(text)}); [tell("dragover"), tell("drop")].join(); }`);
+    equal(await drop("/home/me/a b.txt"), "false,false");
+    await until(() => terminal.typed === "\x1b[200~/home/me/a b.txt\x1b[201~");
+    await page.keyboard.type("!");
+    await until(() => terminal.typed.endsWith("\x1b[201~!"));
+    await drop("one\ntwo");
+    await until(() => terminal.typed.endsWith("!\x1b[200~one\rtwo\x1b[201~"));
+    // a press that slipped on what the terminal shows is not meant to be typed
+    await page.evaluate(`document.querySelector(".terminal .pane-canvas").dispatchEvent(new DragEvent("dragstart", { bubbles: true }))`);
+    const { typed } = terminal;
+    await drop("rm -rf build");
+    await drop("ls");
+    await until(() => terminal.typed !== typed);
+    equal(terminal.typed, `${typed}\x1b[200~ls\x1b[201~`);
+    // over a question for a password nobody sees what it would answer
+    terminal.print("\r\n[sudo] password for one: ");
+    await shows(page, "password for one");
+    await drop("hunter2\nmake");
+    await see(page.getByText("Not typed: the terminal asks for a password"));
+    equal(terminal.typed, `${typed}\x1b[200~ls\x1b[201~`);
+    terminal.print("\r\n");
+    // a program that does not take several lines as one would run each of them
+    terminal.print("\x1b[?2004l\r\n# ");
+    await shows(page, "#");
+    await drop("make clean\nmake");
+    await until(async () => /make clean\s+make/.test(await page.getByRole("textbox", { name: "Input line" }).inputValue()));
+    equal(terminal.typed, `${typed}\x1b[200~ls\x1b[201~`);
+  } },
+
+  "the line of a terminal is left as it was typed: a phone's keyboard mends no flag and no path in it": { async walk({ page, pc, open }) {
+    await chosen(page, { settings: { terminalInputMode: "line" } });
+    pc.gone("question:q1");
+    pc.terminal("pay").print("$ ");
+    await open(TERMINAL);
+    const line = page.getByRole("textbox", { name: "Input line" });
+    await see(line);
+    deepEqual(await Promise.all(["autocomplete", "autocapitalize", "autocorrect", "spellcheck"].map((name) => line.getAttribute(name))), ["off", "none", "off", "false"]);
+  } },
+
   "a line waits for who comes back to it, and none that looks like a key": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     await chosen(page, { settings: { terminalInputMode: "line" } });
     const terminal = pc.terminal("pay"), line = page.getByRole("textbox", { name: "Input line" });
@@ -926,6 +1003,41 @@ export const TERMINAL_WAYS: Ways = {
     const own = await turned();
     // herdr goes three rows for each, and Codex one
     ok(old > 0 && own > 2 * old, `${old} and then ${own} turns`);
+  } },
+
+  "a font that somebody chose and only the PC has draws the chat and the terminal of this device, also where it comes late, and is fetched once": { async walk({ page, pc, open }) {
+    const at = join(import.meta.dir, "../client/fonts"), mono = Bun.file(join(at, "JetBrainsMono-Regular.woff2")), terminal = pc.terminal("pay");
+    await open(TERMINAL);
+    await until(() => terminal.cell !== "");
+    const ours = terminal.cell;
+    deepEqual(pc.fontsAsked, []);
+    // its letters are not as wide as ours. D2Coding stands behind the chosen one for whoever has it, and nobody chose it
+    pc.fonts.set("Lab Mono", Bun.file(join(at, "sans/latin.woff2"))).set("Lab Chat", mono).set("D2Coding", mono).set("lab mono", mono);
+    await chosen(page, { settings: { terminalFontFamily: "'lab mono', monospace", chatFontFamily: "Lab Chat" } });
+    const comes = pc.hold(/\/Lab%20Mono/);
+    // another file of the same family never comes, and holds up nothing
+    pc.hold(/\/lab%20mono/);
+    [terminal.cell, terminal.sizes.length] = ["", 0];
+    await page.reload();
+    await until(() => pc.fontsAsked.includes("Lab Mono"));
+    // the terminal is there without it
+    await until(() => terminal.cell !== "");
+    const without = terminal.cell;
+    comes();
+    await until(() => terminal.cell !== without);
+    const theirs = terminal.cell;
+    const keeps = (): Promise<string[]> => page.evaluate(async () => { const all = await caches.open("ovis-files-v1"); return (await all.keys()).map(({ url }) => decodeURIComponent(new URL(url).pathname.split("/").at(-1)!)).sort(); });
+    await until(async () => (await keeps()).join() === "Lab Chat.woff2,Lab Mono.woff2");
+    await until(async () => await page.evaluate<number>("[...document.fonts].filter(({ family, status }) => family.includes('Lab') && status === 'loaded').length") === 2);
+    [terminal.cell, terminal.sizes.length] = ["", 0];
+    await page.reload();
+    await until(() => terminal.cell === theirs);
+    ok(theirs !== ours);
+    await open("/next/pane/pay");
+    // its letters are all of one width, which no other font of a chat has
+    await until(() => page.locator(".says").first().evaluate((says) => { const [i, m] = ["iiiiii", "mmmmmm"].map((word) => { const line = document.createElement("span"); line.textContent = word; says.append(line); const { width } = line.getBoundingClientRect(); line.remove(); return width; }); return i === m; }));
+    // Playwright's WebKit keeps no entry of a cache beyond a reload, whoever put it there
+    if (page.context().browser()!.browserType().name() !== "webkit") deepEqual(pc.fontsAsked.filter((name) => name !== "" && name !== "lab mono").sort((a, b) => a < b ? -1 : 1), ["Lab Chat", "Lab Mono"]);
   } },
 
   "two fingers change the letters, which stay so once they are lifted, and one on the keys ends what another does": { async walk({ page, pc, open }) {
@@ -1625,6 +1737,38 @@ export const TERMINAL_WAYS: Ways = {
     equal(pc.layouts.length, 3);
   } },
 
+  "what somebody wrote and did not send is not closed with its pane unasked, nor with the tab": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab");
+    pc.put({ ...pc.entities.get("pc") as Pc, looks: true }, { kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
+      { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null }, { kind: "tab", id: "retry-tab", name: "Again", shape: { pane: "retry" }, alone: null });
+    for (const id of ["pay", "export"]) { const { said: _, since: __, failed: ___, background: ____, ...pane } = pc.entities.get(`pane:${id}`) as Pane; pc.put({ ...pane, status: "idle", agent: { id: "claude", name: "Claude Code" } } as Pane); }
+    pc.onChange = () => null;
+    await open("/next/pane/pay");
+    const part = page.getByRole("region", { name: "결제 중복 막기", exact: true }), box = part.getByRole("combobox"), asked = page.getByRole("alertdialog");
+    await box.fill("not sent yet");
+    await part.getByRole("button", { name: "Close pane" }).click();
+    await see(asked.getByText("Something there is not sent yet"));
+    await asked.getByRole("button", { name: "Cancel" }).click();
+    await gone(asked);
+    equal(await box.inputValue(), "not sent yet");
+    // the same from another tab, where that box is not to be seen
+    await page.locator("[data-tab='retry-tab']").getByRole("link").first().click();
+    await page.waitForURL(/\/next\/pane\/retry/);
+    await page.locator("[data-tab='pay-tab']").getByRole("link").first().click({ button: "middle" });
+    await see(asked.getByText("Something there is not sent yet"));
+    await asked.getByRole("button", { name: "Cancel" }).click();
+    await gone(asked);
+    deepEqual(pc.layouts, []);
+    await page.locator("[data-tab='pay-tab']").getByRole("link").first().click();
+    await see(box);
+    // nothing written, nothing asked
+    await box.fill("");
+    await part.getByRole("button", { name: "Close pane" }).click();
+    await until(() => pc.layouts.length === 1);
+    deepEqual(pc.layouts, [{ do: "close", pane: "pay", resting: true }]);
+    equal(await asked.count(), 0);
+  } },
+
   "two panes of a tab that are closed at once are two closes: one that the PC refuses is not ended with the other": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1", "tab:export-tab");
     pc.put({ ...pc.entities.get("pc") as Pc, looks: true }, { kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
@@ -1880,7 +2024,7 @@ export const TERMINAL_WAYS: Ways = {
     await back();
     await tap(row);
     await tap(page.locator("[data-on] [aria-haspopup]"));
-    await tap(page.getByRole("button", { name: "Close tab" }));
+    await tap(page.getByRole("button", { name: "Close tab", exact: true }));
     await tap(page.getByRole("alertdialog").getByRole("button", { name: "Close" }));
     await until(() => page.url().includes("/pane/retry"));
     await back();

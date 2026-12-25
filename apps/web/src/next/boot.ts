@@ -13,6 +13,8 @@ const page = serverIdOfPath(location.pathname)!;
 nobodyChanged();
 const shown = new Shown(page), root = document.getElementById("root")!;
 new MutationObserver((_, shows) => { if (root.querySelector(":scope > :not([data-broke])")) { shows.disconnect(); nextShows(); } }).observe(root, { childList: true });
+// asked before the part is brought, which nobody else needs
+if ((navigator as { standalone?: boolean }).standalone === true) import("./safari.ts").then(({ linksToSafari }) => { linksToSafari(); }).catch((error: unknown) => { console.warn("Ovis: links open in the app's own view", error); });
 // WebKit shows a page that somebody comes back to as it was left: another may be signed in by now, and in the app nothing that it waits for comes any more
 window.addEventListener("pageshow", ({ persisted }) => { if (persisted) location.reload(); });
 
@@ -34,13 +36,13 @@ let latest: Parameters<NonNullable<Way["shows"]>>[0] = [], settled = false;
 const tidy = async (): Promise<void> => { if (settled) await (await import("./alerts.ts")).tidyAlerts(page, () => latest); };
 /** Today's page has settings only of a PC that is on. */
 const isOn = (id: string): boolean => latest.some(({ address, connection }) => address === `/pc/${id}` && connection === "live");
-const settings = (back: string, at: string): string => {
+const settings: NonNullable<Way["settings"]> = (back, at, section) => {
   const on = isOn(page) ? page : shown.list().map(({ address }) => address.slice("/pc/".length)).find(isOn) ?? page;
-  return `/s/${on}/#${new URLSearchParams({ settings: at, today: nextHome(page) + back }).toString()}`;
+  return `/s/${on}/#${new URLSearchParams({ ...at && { settings: at }, ...section && { section }, today: nextHome(page) + back }).toString()}`;
 };
 // before they were looked after at this start, the PC may not know this device yet
 const troubled = async () => { const pc = tried ? await (await (await pcs).find(page))?.connected() : undefined; return pc && (await import("./alerts.ts")).troubled(pc); };
-Object.assign(globalThis, { ovisWay: { ...nextWay(shown, pcs), settings, troubled, shows: (now) => { latest = now; tidy().catch(warn); } } } satisfies { ovisWay: Way });
+Object.assign(globalThis, { ovisWay: { ...nextWay(shown, pcs), settings, troubled, joins: async () => (await import("./joins.ts")).joins(), shows: (now) => { latest = now; tidy().catch(warn); } } } satisfies { ovisWay: Way });
 stillReady(page);
 
 // an alert was tapped: the worker, and in the Android app the app itself, tells the page that is open
