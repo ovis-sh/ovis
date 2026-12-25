@@ -56,8 +56,8 @@ function bottomOf(screen: Screen) {
   const rule = low ? -1 : drawn.findLastIndex((line) => openingRule(line) !== null);
   if (rule < 0 && !low) return null;
   const width = rule < 0 ? Math.max(...drawn.map((line) => Bun.stringWidth(line))) : openingRule(drawn[rule]!)!;
-  // over what it asks in plan mode stands the file of the plan
-  const top = /^\s*Planning: \//.test(drawn[rule + 1] ?? "") ? drawn.indexOf("", rule + 1) : rule;
+  // over what it asks in plan mode stands the file of the plan, on the next line where that has more room for it
+  const top = /^\s*Planning:(?: \/| [A-Z]:\\|$)/.test(drawn[rule + 1] ?? "") ? drawn.indexOf("", rule + 1) : rule;
   const lines = drawn.slice(top + 1).map((line) => upTo(line, width));
 
   const end = lines.findLastIndex((line) => !UNDER.test(line));
