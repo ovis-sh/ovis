@@ -88,12 +88,12 @@ export class Rests {
     for (const pane of panes) {
       if (!pane.agent) { all.delete(pane.id); continue; }
       const mark = marks.get(pane.id) ?? pane.status, before = all.get(pane.id), same = before?.mark === mark && before?.agent === pane.agent.id;
-      const known: Known = same ? before! : { mark, agent: pane.agent.id, looks: 0, looking: false, looked: false, more: {}, at: 0, from: now, busy: 0, old: old && pane.status !== "working", told: new Set(), seen: false };
+      const known: Known = same ? before! : { mark, agent: pane.agent.id, looks: 0, looking: false, looked: false, more: before?.agent === pane.agent.id && before.more.asks && pane.status === "working" ? { asks: before.more.asks } : {}, at: 0, from: now, busy: 0, old: old && pane.status !== "working", told: new Set(), seen: false };
       all.set(pane.id, known);
       const resting = pane.status === "idle" || pane.status === "done";
       const wanted = known.looks < LOOKS ? resting || (pane.status === "working" && !pane.since && !pane.background) : goesOn(known) && now - known.at >= AGAIN_MS;
-      // it may ask at any time while it works, and somebody may answer at its PC
-      const only = !wanted && (pane.status === "working" || known.more.asks !== undefined) && now - known.at >= AGAIN_MS && agentOf(pane.agent.id)?.asides !== undefined;
+      // it may ask at any time while it works
+      const only = !wanted && pane.status === "working" && now - known.at >= AGAIN_MS && agentOf(pane.agent.id)?.asides !== undefined;
       if (known.looking || !(wanted || only)) continue;
       const { promise, resolve } = Promise.withResolvers<void>();
       due.push({ pane, known, only, looked: resolve });
@@ -107,7 +107,7 @@ export class Rests {
       const known = pane.agent ? all.get(pane.id) : undefined;
       // one that asks waits, whatever goes on beside that
       if (!known || pane.status === "blocked") return pane;
-      if (goesOn(known)) return { ...pane, status: "working", background: true, ...known.more.asks && { asks: known.more.asks } };
+      if (goesOn(known)) return { ...pane, status: "working", background: true };
       // that it has finished is told only once somebody looked, unless that takes too long
       if (pane.status === "done" && !known.looked && !known.old && agentOf(pane.agent!.id)?.background && Date.now() - known.from < WAKES_MS) return { ...pane, status: "working" };
       const told = { ...known.more, ...pane };
@@ -139,15 +139,15 @@ export class Rests {
 
   async #read(pane: Pane, known: Known): Promise<void> {
     const { id, agent, status } = pane, resting = status !== "working", program = agentOf(agent!.id), background = resting && !(this.runtime.tellsBackground && program?.background?.told) ? program?.background : undefined;
-    const [{ entries, background: started, wakes }, screen] = await Promise.all([this.chats.last(id, background !== undefined), (resting && (program?.suggestion || background?.shown)) || program?.asides ? this.runtime.screen(id) : null]);
+    const [{ entries, background: started, wakes }, screen] = await Promise.all([this.chats.last(id, background !== undefined), (resting && (program?.suggestion || background?.shown)) || (!resting && program?.asides) ? this.runtime.screen(id) : null]);
     const last = entries.findLast(({ type }) => type !== "files"), failed = resting && last?.type === "note" && last.failed === true;
     // for a runtime that does not know since when: an agent works since it was written to, and rests since its last line
     const since = (resting ? last : entries.findLast(({ type }) => type === "user"))?.at;
     const said = resting ? lineOf(failed ? last : entries.findLast((entry) => entry.type === "text" && entry.text !== "")) : undefined;
     const suggestion = screen === null || !resting ? null : program?.suggestion?.(screen);
     // where its record is not found for a moment, what is known stays
-    known.more = { ...entries.length === 0 && known.more, ...since ? { since } : {}, ...said ? { said } : {}, ...failed ? { failed } : {}, ...suggestion ? { suggestion } : {}, ...known.more.asks ? { asks: known.more.asks } : {} };
-    if (program?.asides) await this.#asks(pane, known, screen);
+    known.more = { ...entries.length === 0 && known.more, ...since ? { since } : {}, ...said ? { said } : {}, ...failed ? { failed } : {}, ...suggestion ? { suggestion } : {}, ...!resting && known.more.asks ? { asks: known.more.asks } : {} };
+    if (!resting && program?.asides) await this.#asks(pane, known, screen);
     const now = Date.now(), shown = background ? background.shown?.(screen ?? "") ?? null : false;
     if (resting && wakes !== undefined && wakes > now) known.busy = wakes + WAKES_MS;
     // the screen counts what an earlier turn started too, and at times tells nothing: then its record alone does

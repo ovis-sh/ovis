@@ -4477,6 +4477,7 @@ export const WAYS: Ways = {
     pc.change("pay", { status: "working", asks: 1 });
     await see(page.locator(".list").getByRole("img", { name: "Question" }).first());
     await see(foot.getByText(/needs? you/));
+    await see(tab.first());
     equal(before, 0);
     // it still works, and takes a message, which is the answer
     await see(page.getByRole("button", { name: "Stop" }).first());

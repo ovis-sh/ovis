@@ -221,10 +221,14 @@ it("tells how many questions an agent asks and goes on without, for as long as i
   expect(await at(12)).toBe(1);
   screen = asking!.replace("1 question", "2 questions");
   expect(await at(18)).toBe(2);
-  // its turn is over, and they wait on
-  expect(await at(24, "idle", "2")).toBe(2);
+  // another turn is there before its screen could be read, or while somebody has them open there
+  screen = open!;
+  expect(await at(24, "working", "2")).toBe(2);
   screen = none!;
-  expect(await at(120, "idle", "2")).toBeUndefined();
+  expect(await at(30, "working", "2")).toBeUndefined();
+  // they are over with its turn
+  screen = asking!;
+  expect([await at(36, "working", "2"), await at(42, "idle", "3")]).toEqual([1, undefined]);
   // nobody asks a screen for them where the program has none
   expect((await told([asked], "working")).asks).toBeUndefined();
 });

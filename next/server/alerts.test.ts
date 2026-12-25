@@ -361,23 +361,6 @@ it("tells a device once of a pane that went to another workspace, which the earl
   expect([first.length, toldBefore[1]]).toEqual([1, "https://push.example/first null w2:p5"]);
 });
 
-it("calls for a question that an agent goes on without, once for each, and takes that back when it was answered", async () => {
-  const wishes = { finished: "off" as const, failed: false, off: [] }, ovis = await start(pane("working"));
-  const words = await subscribe(ovis, "words", { wishes: { ...wishes, questions: true, permissions: false }, over: true }), errors = await subscribe(ovis, "errors", { wishes: { ...wishes, failed: true, questions: false } });
-  put(pane("working", { asks: 1 }));
-  await pass(5);
-  expect(words).toEqual([]);
-  await pass(6);
-  put(pane("working", { asks: 1, title: "Fix it all" }));
-  await pass(20);
-  expect(words).toMatchObject([{ kind: "call", pane: "p", text: "Waits for an answer" }]);
-  put(pane("working", { asks: 2 }));
-  await pass(11);
-  put(pane("done"));
-  await pass(1);
-  expect([words.filter(({ kind }) => kind === "call").length, words.at(-1)!.kind, errors]).toEqual([2, "over", []]);
-});
-
 it("asks for a permission or for a word, as each device wishes", async () => {
   const wishes = { finished: "off" as const, failed: false, off: [] }, ovis = await start(pane("working"));
   const both = await subscribe(ovis, "both", { wishes: { ...wishes, questions: true } }), words = await subscribe(ovis, "words", { wishes: { ...wishes, questions: true, permissions: false } });

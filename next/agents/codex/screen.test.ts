@@ -90,6 +90,10 @@ it("knows a question that Codex goes on without from a dialog that cannot be rea
   const working = recorded("aside");
   expect(question(working)).toBe(false);
   expect([working, working.replace("1 question", "12 questions"), recorded("input-idle"), recorded("aside-open")].map(asides)).toEqual([1, 12, 0, null]);
+  // the same words in what somebody said, alone and over the real ones
+  const quoted = "  ? 3 questions · 18s\n    shift+← to answer\n";
+  const idle = recorded("input-idle"), into = (screen: string): string => screen.replace("• Working", `${quoted}\n• Working`);
+  expect([asides(`${quoted}\n${idle}`), asides(`${quoted}\n${working}`), asides(into(working)), question(`${quoted}\n${idle}`)]).toEqual([0, 1, 1, null]);
   // another dialog in the place of the input line
   expect(question(working.replace(/›[^›]*$/, "› 1. Something new\n  2. Another\n\n  enter go on · esc close"))).toBeNull();
 });
