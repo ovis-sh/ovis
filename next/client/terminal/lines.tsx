@@ -18,7 +18,7 @@ export interface Line { field: HTMLTextAreaElement; put(text: string): void }
 /** A keyboard that is asked for the word it composes has given it by then. */
 const WORD_MS = 300;
 
-/** Where a line is written before it goes to the terminal: a phone's keyboard then completes and corrects as everywhere. `send`: null while nobody would get it. */
+/** Where a line is written before it goes to the terminal, with all a phone's keyboard can compose. It mends nothing there: a flag or a path would become another word. `send`: null while nobody would get it. */
 export function InputLine({ line, drafts, draftKey, send, folded }: { line: Ref<Line>; drafts: Drafts; draftKey: string; send: ((line: string) => void) | null; folded: Folded | null }) {
   const given = useSyncExternalStore(drafts.subscribe, drafts.given), held = useKeyboardHeld(), up = useKeyboardUp();
   const field = useRef<HTMLTextAreaElement>(null), composing = useRef(false), waits = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -74,7 +74,7 @@ export function InputLine({ line, drafts, draftKey, send, folded }: { line: Ref<
   return (
     <form className={`flex flex-none items-end gap-1 border-t border-hair bg-panel px-safe-2 pt-1.5 ${folded && !folded.open && !up ? "pb-[max(.375rem,env(safe-area-inset-bottom,0px))]" : "pb-1.5"}`} onSubmit={(event) => { event.preventDefault(); submit(); }}>
       {folded && <button type="button" className={SEND} aria-label={t.terminalKeys} title={t.terminalKeys} aria-pressed={folded.open} onPointerDown={(event) => { event.preventDefault(); keepKeyboard(event.pointerId); }} onMouseDown={(event) => event.preventDefault()} onClick={folded.turn}><i className={`grid size-8 place-items-center rounded-full ${folded.open ? "bg-accent-soft text-strong" : "text-dim"}`}><Ellipsis size={18} /></i></button>}
-      <textarea ref={field} rows={1} inputMode={held ? "none" : undefined} className={`${FIELD} max-h-28 resize-none [field-sizing:content]`} placeholder={t.typeLine} aria-label={t.inputLine} enterKeyHint="send" autoCapitalize="none"
+      <textarea ref={field} rows={1} inputMode={held ? "none" : undefined} className={`${FIELD} max-h-28 resize-none [field-sizing:content]`} placeholder={t.typeLine} aria-label={t.inputLine} enterKeyHint="send" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
         onInput={({ currentTarget }) => keep(currentTarget.value)} onCompositionStart={() => { composing.current = true; }}
         onCompositionEnd={() => {
           composing.current = false;

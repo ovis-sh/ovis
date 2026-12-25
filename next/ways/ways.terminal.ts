@@ -693,6 +693,16 @@ export const TERMINAL_WAYS: Ways = {
     deepEqual([pc.uploads.length - sent, terminal.typed], [1, ""]);
   } },
 
+  "the line of a terminal is left as it was typed: a phone's keyboard mends no flag and no path in it": { async walk({ page, pc, open }) {
+    await chosen(page, { settings: { terminalInputMode: "line" } });
+    pc.gone("question:q1");
+    pc.terminal("pay").print("$ ");
+    await open(TERMINAL);
+    const line = page.getByRole("textbox", { name: "Input line" });
+    await see(line);
+    deepEqual(await Promise.all(["autocomplete", "autocapitalize", "autocorrect", "spellcheck"].map((name) => line.getAttribute(name))), ["off", "none", "off", "false"]);
+  } },
+
   "a line waits for who comes back to it, and none that looks like a key": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     await chosen(page, { settings: { terminalInputMode: "line" } });
     const terminal = pc.terminal("pay"), line = page.getByRole("textbox", { name: "Input line" });
