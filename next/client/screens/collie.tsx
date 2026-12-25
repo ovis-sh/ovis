@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Chat, entriesIn, type Entry, type Question } from "../../protocol/v1.ts";
 import type { ScreenProps } from "../main.tsx";
 import { collieOf, isOn } from "../pcs.ts";
+import { fetch } from "../way.ts";
 import { t } from "../words.ts";
 
 const wordsOf = (entry: Entry): string | null => entry.type === "user" || entry.type === "text" || entry.type === "thinking" ? entry.text : entry.type === "note" ? entry.text : null;
