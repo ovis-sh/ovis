@@ -98,6 +98,15 @@ it("stops Claude even when closing an open list reveals an older Interrupted lin
   const next = plain.replace(/^.*Understood: hello.*$/m, `${interrupted}\n❯ second prompt\n${interrupted}\n❯ queued\n${spin(0)}`);
   const queued = pane("claude", (typed) => typed === 0 ? open : typed === 1 ? closed.replace(spin(0), spin(++tick)) : next.replace(spin(0), spin(++tick)), () => ({ status: "working" }));
   expect([await queued.stop(), queued.typed]).toEqual(["unclear", [{ key: "esc" }, { key: "esc" }]]);
+  // a frame drawn without a recognised message box is not an open list: one Esc stops the turn and leaves a queued turn alone
+  tick = 0;
+  const boxless = pane("claude", (typed) => typed === 0 ? `${spin(0)}\n` : closed.replace(spin(0), spin(++tick)), () => ({ status: "working" }));
+  expect([await boxless.stop(), boxless.typed]).toEqual(["unclear", [{ key: "esc" }]]);
+  const codexIdle = await recorded("codex/recordings/0.179.0-input-idle.ansi");
+  const codexQueued = codexIdle.replace("  >_ OpenAI Codex", "■ Conversation interrupted - use /feedback if something went wrong\n◦ Working");
+  tick = 0;
+  const codexBoxless = pane("codex", (typed) => typed === 0 ? "◦ Working\n" : codexQueued.replace("◦ Working", `◦ Working ${++tick}`), () => ({ status: "working" }));
+  expect([await codexBoxless.stop(), codexBoxless.typed]).toEqual(["unclear", [{ key: "esc" }]]);
 }, 20_000);
 
 it("presses no second key at rest where the PC was slow to press the first, or to look", async () => {

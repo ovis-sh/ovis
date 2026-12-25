@@ -240,10 +240,10 @@ function box(screen: Screen): Cell[][] | null {
   return raw.slice(top + 1, end).map((line) => within(line, width));
 }
 
-/** Whether a list or view covers part of the screen and takes the first Esc. */
+/** Whether a recognised list or view covers part of the screen and takes the first Esc. */
 export function covers(screen: Screen): boolean {
   const plain = linesOf(screen), found = rules(plain);
-  if (!found) return true;
+  if (!found) return bottomOf(screen) !== null || /\besc to (?:close|cancel|exit|back|dismiss|decline)\b/i.test(joined(plain.filter(Boolean).slice(-3)));
   const [top, end] = found, from = plain.slice(0, top).findLastIndex((line) => !line) + 1;
   return plain.slice(from, top).some((line) => /^ +❯ /.test(line)) || plain.slice(end + 1).some((line) => /^ +❯ /.test(line));
 }

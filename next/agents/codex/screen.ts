@@ -154,10 +154,10 @@ export function written(screen: Screen): string | null {
   return at && lines.slice(...at).join("\n").replace(/^[^!]/, "").trim();
 }
 
-/** Whether a list or view covers part of the screen and takes the first Esc. */
+/** Whether a recognised list or view covers part of the screen and takes the first Esc. */
 export function covers(screen: Screen): boolean {
   const raw = screen.split(/\r?\n/), lines = linesOf(screen), at = composer(lines);
-  if (!at) return true;
+  if (!at) return /\b(?:esc|q) (?:to )?(?:back|cancel|close|exit|dismiss|skip)\b/i.test(joined(lines.filter(Boolean).slice(-3)));
   const rule = at[0] - 1;
   if (!/^─+$/.test(lines[rule] ?? "")) return false;
   const from = lines.slice(0, rule).findLastIndex((line) => !line) + 1, styled = screen.includes("\x1b[");
