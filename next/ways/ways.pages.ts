@@ -50,7 +50,7 @@ async function reads({ page, pc }: Way): Promise<void> {
   await see(it.getByText("the year 2026."));
   // a library that somebody waits for, one that is not there, one that waits for the others, then the modules, and whoever waited for all of it
   await see(it.getByText("It has its library. One is gone. Late with a title. A module too. Early with a title. Ready. It waited."));
-  await see(it.getByAltText("No picture"));
+  await until(async () => await it.getByAltText("No picture").count() === 1);
   await it.getByRole("button", { name: "In a shadow" }).click();
   await see(it.getByRole("button", { name: "43" }));
   await it.locator("#amount").fill("12");
