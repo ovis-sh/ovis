@@ -36,7 +36,8 @@ const bring = async (): Promise<NonNullable<typeof far>> => {
 };
 
 /** In a phone app, and on an iPhone as an app from the home screen, a link saves no file, or leads out of the page with no way back. */
-const inApp = inNativeApp(), linksSave = !inApp && (navigator as { standalone?: boolean }).standalone !== true;
+const inApp = inNativeApp(), onHome = (navigator as { standalone?: boolean }).standalone === true, linksSave = !inApp && !onHome;
+if (onHome) import("./safari.ts").then(({ linksToSafari }) => { linksToSafari(); }).catch(failed);
 const app = inApp ? import("./app.ts") : undefined;
 app?.then(({ lookAfterAlerts, useAppsClipboard }) => { useAppsClipboard(); lookAfterAlerts(); }).catch(failed);
 

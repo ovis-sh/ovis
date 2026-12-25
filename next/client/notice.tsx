@@ -9,7 +9,7 @@ import type { PcView } from "./pc.ts";
 import { pcOf, shownOf } from "./pcs.ts";
 import { recall, remember } from "./remember.ts";
 import { saved } from "./settings.ts";
-import { fetch, joins, leaveFor, PAGE, SERVED, today, troubled, visitAt } from "./way.ts";
+import { APP, fetch, joins, leaveFor, PAGE, SERVED, today, troubled, visitAt } from "./way.ts";
 import { clock, language } from "./words.ts";
 
 const WORDS = {
@@ -27,6 +27,7 @@ const WORDS = {
     logout: "Agents and terminals stop when the last login to this account ends. To keep them, run on the PC: ",
     refused: "The push service refused the last alert to this device. Turn alerts on again to get another address there.",
     version: (name: string | null) => name === null ? "An Ovis update is available." : `Ovis v${name} is available.`,
+    install: { ios: "To get alerts on this device, add Ovis to its Home Screen: Share > Add to Home Screen.", android: "Install Ovis as an app, with alerts and a window of its own: browser menu > Install app." },
     devices: "Connect devices", again: "Turn alerts on again", turning: "Turning alerts on…", alerts: "Alerts", news: "What's new",
     before: "New screens. ", back: "The earlier ones", after: " are in the ⋯ menu of a pane, too.", dismiss: "Dismiss",
   },
@@ -44,6 +45,7 @@ const WORDS = {
     logout: "이 계정의 마지막 로그인이 끝나면 에이전트와 터미널이 모두 멈춰요. 멈추지 않게 하려면 PC에서 실행하세요: ",
     refused: "푸시 서비스가 이 기기로 보낸 마지막 알림을 거부했어요. 알림을 다시 켜면 새 주소를 받아요.",
     version: (name: string | null) => name === null ? "Ovis 업데이트가 있어요." : `Ovis v${name}이 나왔어요.`,
+    install: { ios: "이 기기에서 알림을 받으려면 Ovis를 홈 화면에 추가하세요: 공유 > 홈 화면에 추가.", android: "Ovis를 앱으로 설치하면 알림을 받고 따로 열어 쓸 수 있어요: 브라우저 메뉴 > 앱 설치." },
     devices: "기기 연결", again: "알림 다시 켜기", turning: "알림을 켜는 중…", alerts: "알림", news: "업데이트 내용",
     before: "새 화면이에요. ", back: "이전 화면", after: "은 패널 위 ⋯ 메뉴에도 있어요.", dismiss: "닫기",
   },
@@ -76,14 +78,23 @@ function useJoins(): Awaited<ReturnType<NonNullable<typeof joins>>> {
   }, []);
   return waiting;
 }
-interface Line { name: string; text: ReactNode; does?: ReactNode; /** The device it is about. */ device?: string }
+interface Line { name: string; text: ReactNode; does?: ReactNode; /** The device it is about. */ device?: string; /** Nobody puts it away: it goes once it is so no longer. */ stays?: true }
+
+/** Under today's name: a phone was told how Ovis comes to its home screen, and is not told again, there or here. */
+const INSTALL = "install", HINTED = "ovis:install-hint-dismissed";
+/** Which phone it is whose browser shows this, over https, which alerts need; null for an app, one from the home screen too. */
+function phone(): "ios" | "android" | null {
+  const { userAgent, maxTouchPoints } = navigator;
+  if (APP || "Capacitor" in window || !isSecureContext || matchMedia("(display-mode: standalone), (display-mode: minimal-ui)").matches || recall(HINTED) !== null) return null;
+  return /iPhone|iPad|iPod/.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1) ? "ios" : /Android/.test(userAgent) ? "android" : null;
+}
 
 const inShell = (word: string): string => /^[\w.-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
 const LINK = "relative font-medium text-accent touch:before:absolute touch:before:-inset-x-1 touch:before:-inset-y-3.5";
 
 /**
  * What whoever uses this PC or this device ought to know and no row of the list tells: one line at its foot, the
- * weightiest first, and the next one once that is put away. `newHere`: they know the earlier screens, and not yet that these are new.
+ * weightiest first, and the next one once that is put away. That this PC is open to its network stays above it. `newHere`: they know the earlier screens, and not yet that these are new.
  */
 export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[]; newHere: boolean }) {
   const { address } = pc, live = pc.connection === "live", asking = useJoins();
@@ -106,7 +117,7 @@ export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[
       // A device and a version come once. Another window may not be told of that device, and while a newer one is looked for there is none; and a PC may be away
       const holds = (name: string): boolean => told.has(name) || /^(?:device|version|lost|logout|join):/.test(name) || (alerts === undefined && name.startsWith("alerts:")) || (now.relay?.why === "other" && name.startsWith("relay:")), still = kept.filter(holds);
       if (still.length < kept.length) remember(AWAY, JSON.stringify(still));
-      setAway((put) => [...new Set([...still, ...put.filter((name) => name === NEW || holds(name))])]);
+      setAway((put) => [...new Set([...still, ...put.filter((name) => name === NEW || name === INSTALL || holds(name))])]);
     };
     const looks = (): void => { look().catch((error: unknown) => { console.warn(error); }); }, timer = setInterval(looks, ASK_MS);
     looks();
@@ -116,6 +127,7 @@ export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[
 
   const putDown = ({ name, device }: Pick<Line, "name" | "device">): void => {
     if (name === NEW) return remember(TOLD, "1");
+    if (name === INSTALL) return remember(HINTED, "1");
     // today's screens keep it so too
     if (name.startsWith("join:")) return remember(name.slice("join:".length), "1");
     remember(AWAY, JSON.stringify([...putAway(), name]));
@@ -147,7 +159,7 @@ export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[
   const shown = shownOf(pcs), whose = ({ name }: PcView): string => shown.length > 1 ? `${name}: ` : "";
   function linesOf({ open, devices, waits, relay, version, alerts }: Found): Line[] {
     return [
-      ...open !== undefined ? [{ name: `open:${open}`, text: WORDS.open(open), does: settings(WORDS.devices, "environments") }] : [],
+      ...open !== undefined ? [{ name: "open", stays: true as const, text: WORDS.open(open), does: settings(WORDS.devices, "environments") }] : [],
       ...waits ? [{ name: `waits:${waits.id}`, text: WORDS.waits(waits.name), does: answer }] : [],
       ...asking.map(({ id, name }) => ({ name: `join:${id}`, text: WORDS.joins(name), does: answer })),
       ...devices.map(({ id, name, at, by }) => { const line = { name: `device:${id}`, device: id }; return { ...line, text: WORDS.joined(name, clock(at), by), does: settings(WORDS.devices, "environments", line) }; }),
@@ -161,9 +173,10 @@ export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[
     ];
   }
 
+  const [kind] = useState(phone);
   // that these screens are new waits until it is known that nothing weightier is there. This PC says nothing while it is away, and others may
-  const all: Line[] = found ? [...linesOf(found), { name: NEW, text: <>{WORDS.before}{earlier(WORDS.back)}{WORDS.after}</> }] : live ? [] : linesOf({ devices: [], alerts: null });
-  const line = all.find(({ name }) => !away.includes(name)), { isMeant } = useMeant(line?.name);
+  const all: Line[] = found ? [...linesOf(found), { name: NEW, text: <>{WORDS.before}{earlier(WORDS.back)}{WORDS.after}</> }, ...kind ? [{ name: INSTALL, text: WORDS.install[kind] }] : []] : live ? [] : linesOf({ devices: [], alerts: null });
+  const open = all.find(({ stays }) => stays), line = all.find(({ name, stays }) => !stays && !away.includes(name)), { isMeant } = useMeant(line?.name);
   // once it has stood there for a moment it does not come again
   const isNew = line?.name === NEW;
   useEffect(() => {
@@ -172,8 +185,8 @@ export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[
     return () => clearInterval(timer);
   }, [isNew]);
   // a press meant for the line before it does not put this one away unread; the button is at the foot, where it stays though the next line is shorter
-  return line && <p role="status" className="flex flex-none items-end gap-2 border-t border-hair px-safe-3 py-1 text-xs/normal text-dim" onClickCapture={(event) => { if (!isMeant()) { event.preventDefault(); event.stopPropagation(); } }}>
+  return <>{open && <p role="status" className="flex-none border-t border-hair px-safe-3 py-2 text-xs/normal text-dim wrap-anywhere">{open.text} {open.does}</p>}{line && <p role="status" className="flex flex-none items-end gap-2 border-t border-hair px-safe-3 py-1 text-xs/normal text-dim" onClickCapture={(event) => { if (!isMeant()) { event.preventDefault(); event.stopPropagation(); } }}>
     <span className="min-w-0 flex-1 self-center py-1 wrap-anywhere">{line.text}{line.does && <> {line.does}</>}</span>
     <button type="button" className={`${TOOL} text-dim`} aria-label={WORDS.dismiss} title={WORDS.dismiss} onClick={() => close(line)}><X size={14} /></button>
-  </p>;
+  </p>}</>;
 }

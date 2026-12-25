@@ -784,6 +784,7 @@ export function createServer(
   };
   const { alerts: newAlerts } = services.next;
   push.besideNew({
+    has: (endpoint) => newAlerts.has(endpoint),
     tells: (endpoint, machine, pane, asks) => newAlerts.tells(endpoint, machine === LOCAL_MACHINE ? null : machine, pane, asks),
     wish: (endpoint, alerts) => { newAlerts.wish(endpoint, wishesOf(alerts)); },
     drop: (endpoint) => { newAlerts.drop(endpoint); },
