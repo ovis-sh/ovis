@@ -279,33 +279,42 @@ export const PAGE_WAYS: Ways = {
   "a page that takes the keyboard while somebody types loses its scripts, and the words go on where they were": { size: { width: 1400, height: 860 }, device: { platform: "MacIntel", touch: 0 }, async walk(way) {
     const { page, pc } = way, it = inside(page), off = page.getByRole("button", { name: "Run scripts" }), field = box(page);
     // it says itself that it runs: to look into the page from here would count as a press in it
-    has(pc, `<!doctype html><h1>Grabs</h1><input id="own"><script>setInterval(() => { window.focus(); own.focus(); }, 30); top.postMessage("runs", "*")</script>`);
+    has(pc, `<!doctype html><h1>Grabs</h1><input id="own"><script>setInterval(() => { window.focus(); own.focus(); }, 300); top.postMessage("runs", "*")</script>`);
     await page.addInitScript("if (window === top) addEventListener('message', ({ data }) => { if (data === 'runs') globalThis.itRuns = true; });");
     const runs = async (): Promise<void> => { await page.evaluate("globalThis.itRuns = false"); await run(page); await until(() => page.evaluate<boolean>("globalThis.itRuns")); };
     await beside(way);
     await see(it.getByRole("heading", { name: "Grabs" }));
+    await field.fill("First ");
     await runs();
     // Google Chrome lets a page do so; the engines that walk here do not, and to them it is done from outside
     const grabs = (): Promise<void> => page.evaluate("document.querySelector('.box iframe').focus()"), took = page.locator(".box").getByText("This page took the keyboard, so its scripts are off again.");
     // nobody types, and nothing is lost
     await grabs();
-    await Bun.sleep(300);
+    await Bun.sleep(500);
     equal(await off.count(), 0);
-    await field.fill("First ");
-    await Bun.sleep(200);
-    if (await took.count() === 0) await grabs();
-    await see(took);
-    await until(() => field.evaluate((field) => field === document.activeElement));
+    const loses = async (): Promise<void> => {
+      await Bun.sleep(500);
+      if (await took.count() === 0) await grabs();
+      await see(took);
+      await until(() => field.evaluate((field) => field === document.activeElement));
+    };
+    await field.focus();
+    await loses();
     await page.keyboard.press("End");
     await page.keyboard.type("and then");
     equal(await field.inputValue(), "First and then");
     // somebody who presses in it wants to type there
     await runs();
-    await field.click();
     await it.locator("#own").click();
     await page.keyboard.type("mine");
-    await Bun.sleep(300);
+    await Bun.sleep(500);
     deepEqual([await it.locator("#own").inputValue(), await off.count()], ["mine", 0]);
+    // and is not taken for it once the words go to the agent again, though that press was only just now
+    await field.click();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" on");
+    await loses();
+    equal(await field.inputValue(), "First and then on");
   } },
 
   "a device that may only look is given no page, and no link to one": { async walk({ page, pc, open }) {

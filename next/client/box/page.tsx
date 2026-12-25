@@ -33,12 +33,15 @@ function useWhole(pc: PcView, pane: Pane, path: string, text: string): { html: s
 
 /** So long after Tab the keyboard may have gone into the page by that. */
 const TAB_MS = 150;
+/** Whose last key was so long ago is in the middle of a word. */
+const TYPING_MS = 1_000;
 /** Where somebody types. */
 const TYPED = "textarea, input, [contenteditable]";
 /**
  * A page whose scripts run can take the keyboard, and again as often as it is taken back: what somebody types to an agent
  * then goes to the page, which can send it nowhere, but it is lost. Whether somebody has pressed something in the page
- * only the document around it knows. If nobody has, `took` is called, which has to take the scripts away; then the
+ * only the document around it knows, and it says so of the last seconds, and of a key too that came after the page took the
+ * keyboard: whoever is typing, with the mouse elsewhere, has pressed nothing in it. If nobody has, `took` is called, which has to take the scripts away; then the
  * keyboard goes back to where it was.
  */
 function useKeyboard(frame: RefObject<HTMLIFrameElement | null>, scripts: boolean, took: () => void): void {
@@ -50,24 +53,25 @@ function useKeyboard(frame: RefObject<HTMLIFrameElement | null>, scripts: boolea
       back.current = null;
       return;
     }
-    let last = document.activeElement, tabbed = -Infinity;
-    const over = new AbortController(), { signal } = over;
+    let last = document.activeElement, tabbed = -Infinity, typed = -Infinity, over = false;
+    const gone = new AbortController(), { signal } = gone;
+    document.addEventListener("pointerover", ({ target }) => { over = target === frame.current; }, { signal });
     document.addEventListener("focusin", ({ target }) => { if (target !== frame.current) last = target as Element; }, { signal });
-    window.addEventListener("keydown", ({ key }) => { if (key === "Tab") tabbed = performance.now(); }, { signal, capture: true });
+    window.addEventListener("keydown", ({ key }) => { typed = performance.now(); if (key === "Tab") tabbed = typed; }, { signal, capture: true });
     window.addEventListener("blur", () => {
       const field = last, isIn = (): boolean => !signal.aborted && document.activeElement === frame.current;
       if (!isIn() || !(field instanceof HTMLElement) || !field.matches(TYPED) || performance.now() - tabbed < TAB_MS) return;
-      const { port1, port2 } = new MessageChannel();
+      const { port1, port2 } = new MessageChannel(), types = !over && performance.now() - typed < TYPING_MS;
       port1.onmessage = ({ data: pressed }) => {
         port1.close();
-        if (pressed !== false || !isIn()) return;
+        if ((pressed !== false && !types) || !isIn()) return;
         back.current = field;
         say(t.tookKeyboard);
         took();
       };
       frame.current!.contentWindow!.postMessage({ type: "ovis-pressed" }, "*", [port2]);
     }, { signal });
-    return () => over.abort();
+    return () => gone.abort();
   }, [scripts]);
 }
 
