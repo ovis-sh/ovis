@@ -11,12 +11,13 @@ const rows = (all: Entry[], { sent = [], ...more }: { sent?: Sent[]; resting?: b
 /** What stands there: the line of a turn by what is in it, and what belongs to an open one behind a `>`. */
 const told = (lines: readonly Line[]): string[] => lines.map(({ row, within }) => `${within === undefined ? "" : "> "}${row.kind === "turn" ? `(${idsOf(row).join(" ")})` : row.kind === "foot" ? `= ${row.text}` : row.id}`);
 const folded = (all: Entry[], more?: Parameters<typeof rows>[1], isOpen: (id: string) => boolean = NONE, isWhole: (id: string) => boolean = NONE): string[] => told(fold(rows(all, more), isOpen, isWhole));
+const took = (all: Entry[]): (number | null)[] => fold(rows(all), NONE, NONE).flatMap(({ row }) => row.kind === "turn" ? [row.took] : []);
 
 const ONE = [user("go", 1_000), text("I look.", 2_000, { update: true }), tool("t1", 3_000), tool("t2", 4_000), text("Found it.", 9_000, { update: true }), tool("t3", 10_000, { ok: false }), text("It is done.", 61_000)];
 
 it("puts what led to the last words of a turn into one line, with how long all of it took", () => {
   expect(folded(ONE)).toEqual(["go", "(I look. t1 t2 Found it. t3)", "It is done.", "= It is done."]);
-  expect(fold(rows(ONE), NONE, NONE).flatMap(({ row }) => row.kind === "turn" ? [row.took, toolsOf(row.way).length] : [])).toEqual([60_000, 3]);
+  expect([took(ONE), fold(rows(ONE), NONE, NONE).flatMap(({ row }) => row.kind === "turn" ? [toolsOf(row.way).length] : [])]).toEqual([[60_000], [3]]);
   // opened by any entry in it, all of it is there in its order
   for (const id of ["I look.", "t2", "t3"]) expect(folded(ONE, {}, (one) => one === id)).toEqual(["go", "(I look. t1 t2 Found it. t3)", "> I look.", "> t1", "> Found it.", "> t3", "It is done.", "= It is done."]);
   expect(folded(ONE, {}, NONE, (one) => one === "t2")).toEqual(["go", "I look.", "t1", "Found it.", "t3", "It is done.", "= It is done."]);
@@ -29,13 +30,18 @@ it("leaves a single step, thoughts and an answer alone, and what an agent still 
   expect(folded([user("go", 1), tool("t1", 2), text("Done.", 3)])).toEqual(["go", "t1", "Done.", "= Done."]);
   expect(folded([user("go", 1), tool("t1", 2), tool("t2", 3), text("Done.", 4)])).toEqual(["go", "(t1 t2)", "Done.", "= Done."]);
   expect(folded([user("go", 1), entry("I think.", 2, "thinking"), text("Yes.", 3), text("And no.", 4)], { thinking: true })).toEqual(["go", "I think.", "Yes.", "And no.", "= Yes.\n\nAnd no."]);
-  // it was stopped, or closed: what came after its last words stands below them
-  expect(folded([user("go", 1), tool("t1", 2), text("Half.", 3), tool("t2", 4), text("More.", 5), tool("t3", 6), tool("t4", 7), note("stop", 8, { of: "stop" })])).toEqual(["go", "(t1 Half. t2)", "More.", "t3", "stop", "= More."]);
+  // it was stopped, or closed: the line stands for what came after its last words too, and opened that is below them again
+  const stopped = [user("go", 1_000), tool("t1", 2_000), text("Half.", 3_000), tool("t2", 4_000), text("More.", 5_000), tool("t3", 6_000), tool("t4", 7_000), note("stop", 9_000, { of: "stop" })];
+  expect([folded(stopped), took(stopped)]).toEqual([["go", "(t1 Half. t2 t3 t4)", "More.", "stop", "= More."], [8_000]]);
+  expect(folded(stopped, {}, (one) => one === "t4")).toEqual(["go", "(t1 Half. t2 t3 t4)", "> t1", "> Half.", "> t2", "> More.", "> t3", "stop", "= Half.\n\nMore."]);
+  expect([folded(stopped.slice(0, -1)), took(stopped.slice(0, -1))]).toEqual([["go", "(t1 Half. t2 t3 t4)", "More.", "= More."], [null]]);
+  // nothing led to those words
+  expect(folded([user("go", 1), text("I look.", 2), tool("t1", 3), tool("t2", 4), note("stop", 5, { of: "stop" })])).toEqual(["go", "I look.", "t1", "stop", "= I look."]);
 });
 
 it("keeps what somebody said or decided in sight, and what the turn ended with", () => {
   const during = [user("go", 1), tool("t1", 2), tool("t2", 3), text("Half.", 4, { update: true }), tool("t3", 5), user("Also this.", 6), tool("t4", 7), text("Both, then.", 8, { update: true }), tool("t5", 9), text("Done.", 10)];
-  expect(folded(during)).toEqual(["go", "(t1 t2)", "Half.", "t3", "Also this.", "(t4 Both, then. t5)", "Done.", "= Done."]);
+  expect([folded(during), took(during)]).toEqual([["go", "(t1 t2 t3)", "Half.", "Also this.", "(t4 Both, then. t5)", "Done.", "= Done."], [5, 4]]);
   // a card that somebody answered
   const answer = { request: "yes", made: 3, state: "delivered", what: { kind: "answer", question: { id: "q", asked: 3 } } } as unknown as Sent;
   expect(folded([user("go", 1), tool("t1", 2), tool("t2", 4), text("Done.", 5)], { sent: [answer] })).toEqual(["go", "(t1 t2)", "yes", "Done.", "= Done."]);
@@ -51,7 +57,7 @@ it("keeps what somebody said or decided in sight, and what the turn ended with",
   const failed = { failed: true }, limit = { failed: true, limit: { opens: null } };
   expect(folded([user("go", 1), tool("t1", 2), note("lost", 3, failed), tool("t2", 4), text("Done.", 5), entry("changed", 6, "files")])).toEqual(["go", "(t1 lost t2)", "Done.", "changed", "= Done."]);
   // a file that it handed over, and a picture that it drew, also after its last words
-  expect(folded([user("go", 1), tool("t1", 2), text("the plan", 3, { update: true, hands: true }), text("", 4, { update: true, pictures: 1 }), tool("t2", 5), text("Done.", 6), tool("t3", 7), text("the rest", 8, { update: true, hands: true })])).toEqual(["go", "(t1 t2)", "the plan", "", "Done.", "t3", "the rest", "= Done."]);
+  expect(folded([user("go", 1), tool("t1", 2), text("the plan", 3, { update: true, hands: true }), text("", 4, { update: true, pictures: 1 }), tool("t2", 5), text("Done.", 6), tool("t3", 7), text("the rest", 8, { update: true, hands: true })])).toEqual(["go", "(t1 t2 t3)", "the plan", "", "Done.", "the rest", "= Done."]);
   expect(folded([user("go", 1), tool("t1", 2), tool("t2", 3), text("Half.", 4), note("lost", 5, failed)])).toEqual(["go", "(t1 t2)", "Half.", "lost", "= Half."]);
   expect(folded([user("go", 1), tool("t1", 2), note("used up", 3, limit), tool("t2", 4), text("Done.", 5)])).toEqual(["go", "(t1 t2)", "used up", "Done.", "= Done."]);
 });

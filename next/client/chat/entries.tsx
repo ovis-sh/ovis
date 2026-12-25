@@ -203,11 +203,13 @@ const shut = (words: HTMLElement | null): void => words?.setAttribute("hidden", 
 /** What an agent did and said on its way to its last words, as one line. */
 function TurnLine({ turn: { id, way, took, open }, turn, onFold }: { turn: TurnRow; onFold: (turn: TurnRow) => void }) {
   const tools = toolsOf(way), failed = tools.filter(({ ok }) => ok === false).length + way.filter((row) => row.kind === "entry" && row.entry.type === "note" && row.entry.failed).length;
+  const what = [took !== null && took >= 500 ? t.workedFor(spent(took)) : t.worked, ...counted(tools), ...failed > 0 ? [t.failedOnes(failed)] : []];
   return (
     <div className="work" data-turn={id}>
       <button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => onFold(turn)}>
         <ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} />
-        <span className="min-w-0">{[took !== null && took >= 500 ? t.workedFor(spent(took)) : t.worked, ...counted(tools), ...failed > 0 ? [t.failedOnes(failed)] : []].join(" · ")}</span>
+        {/* where it takes two lines, no number is parted from its word */}
+        <span className="min-w-0">{what.map((one, i) => <Fragment key={i}>{i > 0 && " "}<span className="inline-block">{one}{i < what.length - 1 && " ·"}</span></Fragment>)}</span>
       </button>
       {!open && FINDS && way.map((row) => row.kind === "entry" && "text" in row.entry && <p key={row.id} ref={shut} data-said={row.id}>{row.entry.text}</p>)}
     </div>

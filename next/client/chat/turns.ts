@@ -1,10 +1,10 @@
 import type { Entry } from "../../protocol/v1.ts";
 import { isTrouble } from "../outbox.ts";
-import { isAsk, isPersons, type Row, type WorkRow } from "./rows.ts";
+import { isAsk, isAside, isPersons, type Row, type WorkRow } from "./rows.ts";
 
 type Tool = Extract<Entry, { type: "tool" }>;
 
-/** The one line in the place of what an agent did and said on its `way` to its last words. `took`: how long all of that was, null where nobody can tell. */
+/** The one line in the place of what an agent did and said on its `way`, all but its last words. `took`: how long all of that was, null where nobody can tell. */
 export interface TurnRow { kind: "turn"; id: string; way: readonly Row[]; took: number | null; open: boolean }
 /** A row as it stands in the chat. `within`: the line of the turn that it belongs to, which is open. */
 export interface Line { row: Row | TurnRow; within?: string }
@@ -27,20 +27,20 @@ function asksOf(row: Row, next: Row | undefined): Row[] {
 const isWord = (row: Row): boolean => row.kind === "sent" ? row.sent.what.kind === "message" : row.kind === "entry" && (row.begins === true || isPersons(row.entry));
 /** Words of the agent. A file that it handed to the person, or a picture that it drew, is none: that is what they asked for, and stays in sight. */
 const isText = (row: Row): boolean => row.kind === "entry" && row.entry.type === "text" && !row.entry.hands && !row.entry.pictures;
-/** Whether it was only on the way, where words of the agent come after it: also a request that failed and that it got over. Not where somebody stopped it, a usage limit, nor what changed. */
-const isPassed = (row: Row): boolean => row.kind === "work" || isText(row) || (row.kind === "entry" && row.entry.type === "note" && !row.entry.limit && row.entry.of !== "stop");
+/** What its program told on the way, where the agent did or said more after it: also a request that failed and that it got over. Not where somebody stopped it, nor a usage limit. */
+const isPassed = (row: Row): boolean => row.kind === "entry" && row.entry.type === "note" && !row.entry.limit && row.entry.of !== "stop";
 
 /**
- * The rows, with what was done and said on the way to the last words of each turn as one line before those. `isOpen` says by
- * the id of an entry whether somebody has opened what it is in, `isWhole` whether that is not folded at all.
+ * The rows, with what was done and said beside the last words of each turn as one line before those. `isOpen` says by the id
+ * of an entry whether somebody has opened what it is in, `isWhole` whether that is not folded at all.
  */
 export function fold(rows: readonly Row[], isOpen: (entry: string) => boolean, isWhole: (entry: string) => boolean): Line[] {
   const lines: Line[] = [];
   let part: Row[] = [], of: string | undefined;
-  const over = (): void => { lines.push(...folded(part, isOpen, isWhole)); part = []; };
+  const over = (next?: Row): void => { lines.push(...folded(part, next, isOpen, isWhole)); part = []; };
   for (const row of rows) {
     const next = row.kind === "sent" ? of : row.of;
-    if (isWord(row) || next !== of) over();
+    if (isWord(row) || next !== of) over(row);
     of = next;
     if (isWord(row)) lines.push({ row }); else part.push(row);
   }
@@ -48,18 +48,21 @@ export function fold(rows: readonly Row[], isOpen: (entry: string) => boolean, i
   return lines;
 }
 
-/** What an agent did and said at one word of somebody. */
-function folded(part: readonly Row[], isOpen: (entry: string) => boolean, isWhole: (entry: string) => boolean): Line[] {
-  const last = part.findLastIndex(isText), said = part[last], way = part.slice(0, Math.max(last, 0)).filter(isPassed), tools = toolsOf(way).length;
+/** What an agent did and said at one word of somebody, until the `next`. */
+function folded(part: readonly Row[], next: Row | undefined, isOpen: (entry: string) => boolean, isWhole: (entry: string) => boolean): Line[] {
+  const last = part.findLastIndex(isText), end = part.findLastIndex((row) => row.kind === "work" || isText(row)), said = part[last];
+  const way = part.filter((row, i) => row.kind === "work" || (i !== last && isText(row)) || (i < end && isPassed(row))), from = part.indexOf(way[0]!), to = part.indexOf(way.at(-1)!), tools = toolsOf(way).length;
   // a single step stands there itself
-  if (said?.kind !== "entry" || said.entry.type !== "text" || tools === 0 || (tools === 1 && way.length === 1)) return part.map((row) => ({ row }));
+  if (said?.kind !== "entry" || said.entry.type !== "text" || from > last || tools === 0 || (tools === 1 && way.length === 1)) return part.map((row) => ({ row }));
   const ids = idsOf({ way });
   if (ids.some(isWhole)) return part.map((row) => ({ row }));
-  const id = `turn:${ids.at(-1)!}`, open = ids.some(isOpen), turn: TurnRow = { kind: "turn", id, way, took: said.after, open }, on = new Set(way), { text } = said.entry;
+  // it was at it until somebody said more, or until the last that is told; of a call nobody knows when it was over
+  const until = next?.kind === "entry" && next.during ? next : part.findLast((row) => row.kind === "work" || (row.kind === "entry" && row.entry.type !== "files" && !isAside(row.entry)));
+  const id = `turn:${ids.at(-1)!}`, open = ids.some(isOpen), turn: TurnRow = { kind: "turn", id, way, took: until?.kind === "entry" ? until.after : null, open }, on = new Set(way), { text } = said.entry;
   return part.flatMap((row, i): Line[] => {
     // what is copied is what one sees
-    const own: Line[] = !on.has(row) ? [{ row: row.kind === "foot" && !open ? { ...row, text } : row }] : open ? [{ row, within: id }] : asksOf(row, part[i + 1]).map((row) => ({ row }));
-    return row === way[0] ? [{ row: turn }, ...own] : own;
+    const own: Line[] = open ? [i >= from && i <= to ? { row, within: id } : { row }] : on.has(row) ? asksOf(row, part[i + 1]).map((row) => ({ row })) : [{ row: row.kind === "foot" ? { ...row, text } : row }];
+    return i === from ? [{ row: turn }, ...own] : own;
   });
 }
 

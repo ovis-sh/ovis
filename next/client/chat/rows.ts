@@ -5,7 +5,7 @@ import type { ChatView } from "./reader.ts";
 
 /** What stands in the chat, from top to bottom: an entry, a stretch of work folded to one line, what can be done with an answer, or something sent from here. `of`: the turn it belongs to, by the entry that one began with; "" where that is not here. */
 export type Row =
-  | { kind: "entry"; id: string; of: string; entry: Exclude<Entry, { type: "tool" | "thinking" }>; /** For how long the agent had been at it since somebody last said something; null where nobody can tell. */ after: number | null; /** A word from outside, by another session or a task, with which a turn begins. */ begins?: boolean; /** Said while the agent worked: its turn goes on. */ during?: boolean }
+  | { kind: "entry"; id: string; of: string; entry: Exclude<Entry, { type: "tool" | "thinking" }>; /** For how long the agent had been at it by then, since somebody last said something; null where nobody can tell. */ after: number | null; /** A word from outside, by another session or a task, with which a turn begins. */ begins?: boolean; /** Said while the agent worked: its turn goes on. */ during?: boolean }
   | WorkRow
   | { kind: "foot"; id: string; of: string; text: string; at: number | null }
   | SentRow;
@@ -60,7 +60,9 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
     if (how === "during") told(); else if (how) { over(); since = entry.at; from = null; of = entry.id; }
     const waited = askedFor(entry, how);
     asked += waited;
-    if (how) spoken = entry.at; else if (spoken) spoken += waited;
+    if (spoken) spoken += waited;
+    const after = spoken && how !== "begins" && entry.at && entry.at < Infinity ? entry.at - spoken : null;
+    if (how) spoken = entry.at;
     if (open) open.asked += waited;
     if (how) { part = []; whole = true; }
     if (how && above?.size) {
@@ -74,7 +76,7 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
       // what is told beside the work may come long after it, and with what changed no time is told
       if (!open || !(entry.type === "files" || isAside(entry))) close(entry.at); else if (entry.type !== "files") open.beside ??= entry.at;
       from = entry.at;
-      rows.push({ kind: "entry", id: entry.id, of, entry, after: spoken && entry.at && entry.at < Infinity ? entry.at - spoken : null, begins: how === "begins" && !isPersons(entry), during: how === "during" });
+      rows.push({ kind: "entry", id: entry.id, of, entry, after, begins: how === "begins" && !isPersons(entry), during: how === "during" });
     } else if (entry.type === "thinking" && !thinking) continue;
     else if (last?.kind === "work") last.entries.push(entry);
     else {
