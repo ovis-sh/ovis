@@ -1019,6 +1019,9 @@ export const TERMINAL_WAYS: Ways = {
     const left = page.getByRole("region", { name: "결제 중복 막기", exact: true }), right = page.getByRole("region", { name: "내보내기 버튼", exact: true });
     const switches = page.getByRole("link", { name: "Terminal", exact: true });
     await see(right.locator("section.terminal"));
+    // how many files have changed comes a moment later, and moves what stands left of it: no press before that
+    const counted = page.getByRole("link", { name: /^Changed files \d/ });
+    await see(counted);
     // the one in the bar stands where it stands over one pane alone, and says and changes what the pane shows that somebody is in
     const bar = page.locator(".pane > header nav").filter({ has: switches }), faces = async (): Promise<(string | null)[]> => [await bar.locator("[aria-current]").getAttribute("aria-label"), ...await Promise.all([left, right].map((pane) => pane.getByRole("link", { name: /^Switch to/ }).getAttribute("aria-label")))];
     const [toChat, toTerminal] = ["Switch to the chat", "Switch to the terminal"];
@@ -1028,6 +1031,7 @@ export const TERMINAL_WAYS: Ways = {
     deepEqual(await faces(), ["Chat", toChat, toTerminal]);
     await left.locator("section.terminal").click();
     await until(async () => page.url().includes("/pane/pay") && (await faces())[0] === "Terminal");
+    await see(counted);
     await bar.getByRole("link", { name: "Chat", exact: true }).click();
     await see(left.getByRole("combobox"));
     deepEqual(await faces(), ["Chat", toTerminal, toTerminal]);
@@ -1092,6 +1096,8 @@ export const TERMINAL_WAYS: Ways = {
     const before = await parts();
     for (const part of ["결제 중복 막기", "shop", "Switch to", "Split right", "Split down", "Zoom pane", "Close pane"]) ok(before.some((one) => one.startsWith(part)), `${part}: ${before.join(", ")}`);
     equal(await marked(), 1);
+    // the sign has a place of its own, and not one of the letters around it, which may come late and be higher
+    deepEqual(await left.getByRole("img", { name: "Question" }).evaluate((sign) => { const { width, height } = sign.getBoundingClientRect(); return [width, height]; }), [10, 13]);
     await right.getByRole("button", { name: "Close pane" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Close" }).click();
     await gone(right);
@@ -1220,6 +1226,8 @@ export const TERMINAL_WAYS: Ways = {
     /** Where the PC was last told that the line is, of a hundred. */
     const told = (): number => { const last = pc.layouts.at(-1)!; return last.do === "share" ? Math.round(last.share * 100) : NaN; };
     ok(told() < 33, `${told()}`);
+    // the PC has answered with the tab as it was, without that pane
+    await until(async () => await handle.count() === 1);
     // who goes to another tab before the key has come to rest finds the line where the PC has it
     const strip = page.getByRole("navigation", { name: "checkout-api" }).getByRole("link");
     await handle.press("ArrowRight");
