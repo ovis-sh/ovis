@@ -157,7 +157,7 @@ export const PAGE_WAYS: Ways = {
     has(pc, WRITTEN, WHOLE);
     await beside(way);
     await see(box(page));
-    await reads(way);
+    await see(it.getByText("as written"));
     await run(page);
     await see(it.getByText("drawn by its library"));
     pc.change("pay", { status: "working", since: Date.now() });
