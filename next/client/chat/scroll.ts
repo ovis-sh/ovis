@@ -127,7 +127,8 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   /** Brings a row to its place. "short": what is read so far begins before it gets so far down; null: it is not here. */
   const stand = useCallback(({ row: id, below, next }: Place): "there" | "short" | null => {
     const box = scroller.current, named = rowOf(id), row = next ? named?.nextElementSibling as HTMLElement | null : named;
-    if (!box || !row) return null;
+    // below the last row stands only the line that says how the agent stands
+    if (!box || !row || !idOf(row)) return null;
     const gap = gapIn(content.current!);
     under.current = !gap || (gap.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
     // before it is drawn: a row that was as high as the browser guessed may have been left where all of it is out of sight by now

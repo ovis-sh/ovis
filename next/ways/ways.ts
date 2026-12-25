@@ -5930,6 +5930,16 @@ export const WAYS: Ways = {
       ok(Math.abs((await line.boundingBox())!.y - at) <= 2, by);
       pc.delayMs = 0;
     };
+    /** The page is loaded anew, and told what is written only after the rest. */
+    const reloads = async (many: number): Promise<void> => {
+      pc.forgets("pay");
+      await page.reload();
+      await see(page.getByText("Go on."));
+      await Bun.sleep(300);
+      pc.writes("pay", lines("Step", many));
+      await until(async () => await line.count() === 1 && Math.abs((await line.boundingBox())!.y - at) <= 2);
+      await stays(`Step ${many - 1}.`);
+    };
     pc.gone("question:q1");
     pc.change("pay", { status: "working" });
     pc.chats.set("export", talk({ type: "text", text: "All of export." }));
@@ -5942,6 +5952,7 @@ export const WAYS: Ways = {
     await stays("Step 59.");
     // and nothing is new
     await see(toNewest);
+    await reloads(60);
     const many = await row.count();
     pc.say("pay", ...talk(...["first", "second", "third"].map((id) => ({ type: "tool" as const, id, name: "Bash", summary: `bun test ${id}` }))));
     await until(async () => await row.count() > many);
@@ -5951,25 +5962,24 @@ export const WAYS: Ways = {
     await reads();
     await goes("tab", () => { pc.writes("pay", lines("Step", 70)); });
     await stays("Step 69.");
-    // and a page that is loaded anew is told of it only after the rest
-    pc.forgets("pay");
-    await page.reload();
-    await see(page.getByText("Go on."));
-    await Bun.sleep(300);
-    pc.writes("pay", lines("Step", 70));
-    await until(async () => await line.count() === 1 && Math.abs((await line.boundingBox())!.y - at) <= 2);
-    await stays("Step 69.");
+    await reloads(70);
     await goes("terminal", () => { pc.say("pay", ...talk({ type: "text", id: "whole", text: lines("Step", 80) })); pc.writes("pay", ""); pc.change("pay", { status: "idle" }); });
     await stays("Step 79.");
 
-    pc.change("pay", { status: "working" });
     line = page.getByText("Never 10.", { exact: true });
-    pc.writes("pay", lines("Never", 60));
-    await reads();
+    const begins = async (): Promise<void> => { pc.change("pay", { status: "working" }); pc.writes("pay", lines("Never", 60)); await reads(); };
+    const ends = async (): Promise<void> => {
+      await until(async () => await line.count() === 0 && await inView(page.getByText("Step 79.", { exact: true })));
+      equal(await page.locator(".chat > button").count(), 0);
+    };
+    await begins();
     await goes("terminal", () => { pc.forgets("pay"); pc.change("pay", { status: "idle" }); });
-    await until(async () => await line.count() === 0);
-    await see(page.getByText("Step 79.", { exact: true }));
-    equal(await toNewest.count(), 0);
+    await ends();
+    // also for whoever stays there
+    await begins();
+    pc.writes("pay", "");
+    pc.change("pay", { status: "idle" });
+    await ends();
   } },
 
   "a chat read deep in a long answer beside a box keeps its place and width over a reload while the box comes late": { size: { width: 1000, height: 800 }, async walk({ page, pc, open }) {
