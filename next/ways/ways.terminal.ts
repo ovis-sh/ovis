@@ -343,6 +343,21 @@ export const TERMINAL_WAYS: Ways = {
     equal(await page.locator("[data-box]").count(), 1);
   } },
 
+  "a terminal beside a box takes its final width from the start, without resizing twice": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay");
+    terminal.print("ready\r\n");
+    await page.addInitScript(() => { localStorage.setItem("ovis:next-boxes", JSON.stringify([["|checkout", [{ id: 1, pane: "pay", at: "file/README.md", was: [] }]]])); });
+    const release = pc.hold(/\/boxes-/), opened = open(TERMINAL);
+    await see(face(page));
+    await until(() => terminal.sizes.length >= 1 && pc.parts.some((p) => /\/boxes-/.test(p)));
+    await Bun.sleep(200);
+    release();
+    await opened;
+    await see(page.locator("[data-box]").getByText("checkout-api"));
+    await Bun.sleep(300);
+    equal(terminal.sizes.length, 1, `resized twice: ${terminal.sizes.join(" -> ")}`);
+  } },
+
   "a pane opens with the face it was left with": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();
@@ -2835,7 +2850,8 @@ export const TERMINAL_WAYS: Ways = {
     const first = now.above - now.behind + 5;
     equal(await taken(1), [all[first]!.slice(4), ...all.slice(first + 1, 195), "row"].join("\n"));
 
-    // the word of a second press belongs to it, also where only the wheel moves
+    // the word of a second press belongs to it, also where only the wheel moves and a late timer would miss the browser's grace
+    await page.evaluate("{ const own = setTimeout; window.setTimeout = (act, ms, ...given) => own(act, ms === 1_500 ? 2_100 : ms, ...given); }");
     await press(2);
     await page.mouse.wheel(0, -400);
     await until(() => now.behind > 0);
