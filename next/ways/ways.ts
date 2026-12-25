@@ -6390,11 +6390,14 @@ export const WAYS: Ways = {
     equal(await page.locator(".workspace").getByText(/재고 세기|로그|환불 단추/).count(), 0);
     // it opens what stands in front there, or where one was last on this device
     equal(await row("brave-valley").getAttribute("href"), "/next/pane/count");
+    // and has the mark of the agent there
+    equal(await row("brave-valley").locator(".mark").count(), 1);
     await open("/next/pane/log");
     await see(page.getByRole("heading", { name: "로그" }));
     await open("/next/");
     await see(row("brave-valley"));
     equal(await row("brave-valley").getAttribute("href"), "/next/pane/log");
+    equal(await row("brave-valley").locator(".mark").count(), 0);
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
     pc.change("export", { status: "idle" });
