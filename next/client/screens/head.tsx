@@ -38,7 +38,7 @@ export function Head({ pc, workspace, tab, pane, on, status, turn, layout }: { p
           <span className="touch:w-auto @min-[26rem]:w-0 @min-[26rem]:overflow-hidden @min-[26rem]:focus-within:w-auto @min-[26rem]:has-aria-expanded:w-auto"><More label={t.paneActions(pane.title)} look={SMALL} trigger={<Ellipsis size={14} />} choices={[
             { icon: Pencil, label: t.renamePane, act: () => layout.name(key) }, ...only ? shapes.slice(0, 2) : shapes, { icon: X, label: t.closePane, ends: true, act: () => layout.close(tab, pane.id) },
           ]} /></span>
-          {shapes.map(({ icon: Icon, label, act }, i) => <button key={i} type="button" className={`${SMALL} ${i < 2 ? "@max-[26rem]:hidden" : LAST} ${only && i === 2 ? "invisible" : ""}`} aria-label={label} title={label} onClick={act}><Icon size={14} /></button>)}
+          {shapes.map(({ icon: Icon, label, act }, i) => <button key={i} type="button" className={`${SMALL} ${i < 2 ? "@max-[26rem]:hidden" : LAST} ${only && i === 2 ? "invisible" : ""}`} aria-label={label} title={label} onClick={(event) => { if (event.detail < 2) act(); }}><Icon size={14} /></button>)}
           <button type="button" className={`${SMALL} ${LAST}`} aria-label={t.closePane} title={t.closePane} onClick={(event) => { if (event.detail < 2) layout.close(tab, pane.id); }}><X size={14} /></button>
         </span>}
       </>}

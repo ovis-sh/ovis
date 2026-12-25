@@ -40,6 +40,9 @@ const useClose = later(() => import("./close.tsx"));
 export const useBoxes = later(() => import("../box/boxes.tsx"));
 const useLoad = later(() => import("../load.tsx"));
 
+/** It has no room for a head over one pane, also where it is held on its side and is as wide as a tablet. */
+const PHONE = Math.min(screen.width, screen.height) < 500 && matchMedia("(pointer: coarse)").matches;
+
 /** What a face of a pane is given. `front`: it is the one shown of the pane the address names, and so what somebody types into. `behind`: the other face covers it. `offer` puts what else can be done with it into the pane's menu. */
 export interface FaceProps extends ScreenProps { pc: PcView; pane: Pane; front: boolean; behind: boolean; offer: ((choices: readonly Choice[]) => void) | undefined }
 
@@ -123,10 +126,17 @@ export function PaneScreen(props: ScreenProps) {
         className="flex h-6 min-w-0 items-center justify-center gap-1.5 rounded-sm px-3 text-xs font-semibold tracking-tight text-dim aria-[current]:bg-tab aria-[current]:text-strong aria-[current]:shadow-[inset_0_0_0_1px_var(--hair-strong)]"><Icon size={14} className="flex-none" /><span className="truncate">{label}</span></a>
     ); })}</nav>
   );
-  /** The same in the head of each pane: one sign, of where a press leads. It is one link there and back, which keeps its place and the focus. */
+  /** The same in the head of each pane: one sign, of where a press leads. It is one link there and back, which keeps its place. */
   const turnOf = (one: Pane) => {
-    const { face, icon: Icon } = FACES.find(({ face }) => face !== faceShown(one))!, label = face ? t.toFace.terminal : t.toFace.chat;
-    return <a href={linkTo(pc!, one.id, face)} data-replace {...shows("view_switch_header")} {...views(face, one)} className={SMALL} aria-label={label} title={label}><Icon size={14} /></a>;
+    const { face, icon: Icon } = FACES.find(({ face }) => face !== faceShown(one))!, label = face ? t.toFace.terminal : t.toFace.chat, href = linkTo(pc!, one.id, face);
+    const press = (event: MouseEvent): void => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      // who comes by the keyboard stays on it: a second Enter leads back, and does not answer what an agent asks in the terminal
+      if (event.detail === 0) { event.preventDefault(); go(href, true, true); }
+      // what somebody typed into is covered then, and takes no more of it
+      else (document.activeElement as HTMLElement | null)?.blur();
+    };
+    return <a href={href} onClick={press} data-replace {...shows("view_switch_header")} {...views(face, one)} className={SMALL} aria-label={label} title={label}><Icon size={14} /></a>;
   };
   // a device that may only watch is given no files
   const boxes = pc && pane && !pc.watch ? [{ icon: GitCompare, label: t.changes, href: linkTo(pc, pane.id, "changes") }, { icon: FolderOpen, label: t.files, href: linkToFile(pc, pane.id, pane.folder || "."), uses: isOwn(address) && use(narrow ? "files_by_menu" : "files_by_button") }] : [];
@@ -182,7 +192,7 @@ export function PaneScreen(props: ScreenProps) {
       {gone && left && <left.Gone href={today(address, at["pane"], shown || "chat")} close={() => drafts.readLeft(address)} />}
       {pc && pane ? <div className="flex min-h-0 flex-1">
         <div className={`flex min-w-0 flex-1 flex-col wide:bg-chrome wide:pl-0.75 ${boxed ? "" : "wide:pr-0.75"}`}><Panes key={address} pc={pc} tab={tab} shown={pane} layout={layout}
-          head={!narrow && tab ? (one) => <Head pc={pc} workspace={workspace!} tab={tab} pane={one} on={one === pane} layout={layout} turn={turnOf(one)}
+          head={!narrow && tab && !(PHONE && "pane" in tab.shape) ? (one) => <Head pc={pc} workspace={workspace!} tab={tab} pane={one} on={one === pane} layout={layout} turn={turnOf(one)}
             status={!one.agent || away ? null : isRead(seen, `${address}|${one.id}`, one) ? "idle" : one.status} /> : undefined}
           face={(one) => one.unrestored ? why ? <why.Unrestored pane={one} /> : <Awaited part={useAway} /> : <Faces {...props} pc={pc} pane={one} shown={faceShown(one)} front={one === pane && !covered} offer={one === pane ? offer : undefined} />} /></div>
         {boxed && <loaded.Boxes pc={pc} pane={pane} workspace={home} boxes={open} busy={busy} />}

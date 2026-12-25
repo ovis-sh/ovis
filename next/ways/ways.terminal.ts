@@ -1057,7 +1057,19 @@ export const TERMINAL_WAYS: Ways = {
     await see(right.locator("section.terminal"));
     ok(page.url().endsWith("/pane/export/terminal"), page.url());
     deepEqual(await turn.boundingBox(), at);
-    for (const there of [right.getByRole("combobox"), right.locator("section.terminal")]) { await turn.press("Enter"); await see(there); }
+    // by the keyboard one stays on it, and the next Enter leads back and types nothing into the terminal
+    await turn.focus();
+    for (const there of [right.getByRole("combobox"), right.locator("section.terminal"), right.getByRole("combobox")]) { await page.keyboard.press("Enter"); await see(there); await Bun.sleep(200); }
+    equal(pc.terminal("export").typed, "");
+    // a message that is begun gets nothing of what is typed once its chat is covered
+    await right.getByRole("combobox").fill("half");
+    await press();
+    await page.keyboard.type("ls -la");
+    await see(right.locator("section.terminal"));
+    await press();
+    equal(await right.getByRole("combobox").inputValue(), "half");
+    await press();
+    await see(right.locator("section.terminal"));
     await see(left.getByRole("combobox"));
     // the buttons ask the PC for the pane they stand over
     await left.getByRole("button", { name: "Split down" }).click();
@@ -1074,18 +1086,30 @@ export const TERMINAL_WAYS: Ways = {
     // an agent's pane is closed: one is at the pane beside it, and can type there. That keeps its head as it was, but for what does nothing with one pane, whose place stays empty, and nothing marks it as the one in use
     pc.onChange = ({ do: what }) => { if (what === "close") { pc.put({ kind: "tab", id: "pay-tab", name: "Both", shape: { pane: "pay" }, alone: null }); pc.gone("pane:export"); } return null; };
     await open("/next/pane/export/terminal");
-    const parts = (): Promise<string[]> => left.evaluate((pane) => { const { right, top } = pane.firstElementChild!.getBoundingClientRect(); return [...pane.querySelectorAll("header button, header a[aria-label]")].filter((one) => getComputedStyle(one).visibility === "visible").map((one) => { const at = one.getBoundingClientRect(); return `${one.getAttribute("aria-label")} ${Math.round(right - at.right)} ${Math.round(at.top - top)}`; }); });
+    /** All that is seen of the head: what, and how far from the end of the pane that is nearer to it. */
+    const parts = (): Promise<string[]> => left.evaluate((pane) => {
+      const head = pane.querySelector("header")!, { left, right, top } = head.getBoundingClientRect(), name = head.querySelector("b")!.parentElement!;
+      return [...head.querySelectorAll("button, a[aria-label], b, small, [role=img]"), head.firstElementChild!].filter((one) => getComputedStyle(one).visibility === "visible").map((one) => { const at = one.getBoundingClientRect(); return `${one.getAttribute("aria-label") ?? one.textContent} ${Math.round(name.contains(one) || one === head.firstElementChild ? at.left - left : right - at.right)} ${Math.round(at.top - top)}`; });
+    });
     const marked = (): Promise<number> => page.locator("section[data-menu] > [data-on]").count();
     await see(left.getByRole("button", { name: "Zoom pane" }));
     const before = await parts();
-    ok(before.length >= 6, before.join());
+    for (const part of ["결제 중복 막기", "shop", "Switch to", "Split right", "Split down", "Zoom pane", "Close pane"]) ok(before.some((one) => one.startsWith(part)), `${part}: ${before.join(", ")}`);
     equal(await marked(), 1);
     await right.getByRole("button", { name: "Close pane" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Close" }).click();
     await gone(right);
     ok(page.url().includes("/pane/pay"), page.url());
-    await until(async () => (await parts()).join() === before.filter((one) => !one.startsWith("Zoom")).join());
+    const alone = before.filter((one) => !one.startsWith("Zoom"));
+    await until(async () => (await parts()).join() === alone.join());
     equal(await marked(), 0);
+    // one whose tab has its place from somebody else is not split either
+    const own = pc.entities.get("tab:pay-tab") as Tab;
+    pc.put({ ...own, fixed: true });
+    await until(async () => (await parts()).length === alone.length - 2);
+    for (const part of ["결제 중복 막기", "shop", "Switch to", "Close pane"]) ok((await parts()).some((one) => one.startsWith(part)), part);
+    pc.put(own);
+    await until(async () => (await parts()).join() === alone.join());
     await until(() => left.evaluate((pane) => pane.contains(document.activeElement) && document.activeElement!.matches("textarea, input, [contenteditable]")));
     // its menu has no more than its head, and closing it closes its tab
     await left.getByRole("button", { name: /^Pane actions/ }).press("Enter");
@@ -1095,6 +1119,16 @@ export const TERMINAL_WAYS: Ways = {
     await page.getByRole("alertdialog").getByRole("button", { name: "Close" }).click();
     await until(() => pc.layouts.at(-1)?.do === "close_tab");
     deepEqual(pc.layouts.at(-1), { do: "close_tab", tab: "pay-tab" });
+  } },
+
+  "a phone has no head over one pane, also held on its side": { size: { width: 844, height: 390 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.terminal("pay").print("$ pay");
+    await open(TERMINAL);
+    const pane = page.getByRole("region", { name: "결제 중복 막기", exact: true });
+    await see(pane.locator("section.terminal"));
+    await see(page.getByRole("link", { name: "Chat", exact: true }));
+    equal(await pane.locator("header").count(), 0);
   } },
 
   "a pane that comes or goes moves the others, tells each terminal one size, and holds up nobody who types": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
