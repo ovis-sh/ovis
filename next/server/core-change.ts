@@ -1,3 +1,6 @@
+import { stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { dirname } from "node:path";
 import { panesIn, shareAt } from "../protocol/shape.ts";
 import type { Change, Tab, Workspace } from "../protocol/v1.ts";
 import { closedFolder, Refusal } from "./ask.ts";
@@ -14,12 +17,14 @@ export interface Seen extends Omit<Reading, "version"> {
   document: { value?: unknown; version: number };
 }
 
+const isFolder = (path: string): Promise<boolean> => stat(path).then((it) => it.isDirectory(), () => false);
+
 /**
  * A change of the tabs on herdr-core, which has none: which one a terminal is in are labels on it, and how a tab is
  * divided is in a document (docs/herdr-core-layout.md).
  */
 export async function changeCore(
-  ask: (method: string, params: object) => Promise<unknown>, look: () => Promise<Seen>, env: () => Promise<Record<string, string>>, change: Change,
+  ask: (method: string, params: object) => Promise<unknown>, look: () => Promise<Seen>, env: () => Promise<Record<string, string>>, change: Change, /** Its folders are on this PC. */ isHere = true,
 ): Promise<string | null> {
   const seen = await look();
   /** Each of them, also where one refuses, which is said once all are done. */
@@ -58,6 +63,13 @@ export async function changeCore(
     const colours: Record<string, string> = process.platform === "win32" ? {} : { TERM: "xterm-256color", COLORTERM: "truecolor" };
     // `keep`: where its program is lost with the core, a shell comes back in its place. `seen`: nothing has finished in it yet
     return (await ask("terminal.run", { keep: true, cwd, env: { ...await env(), ...colours }, labels: { "herdr.seen": "0", ...labels } }) as { address: string }).address;
+  };
+  /** `folder`, or where that is gone, as a worktree somebody has deleted, the nearest above it that is there; home where none is but the topmost. */
+  const nearest = async (folder: string): Promise<string> => {
+    // Windows signs in to a PC that a path names
+    if (!isHere || /^[\\/]{2}/.test(folder) || await isFolder(folder)) return folder;
+    for (let up = dirname(folder); up !== dirname(up); up = dirname(up)) if (await isFolder(up)) return up;
+    return homedir();
   };
   /** What a terminal of the same workspace is labeled with too, so that neither its name nor its worktree goes with the first one that is closed. */
   const shared = ({ name, panes }: Workspace): Record<string, string> => {
@@ -132,7 +144,7 @@ export async function changeCore(
       break;
     case "new_tab": {
       mayChange(seen);
-      const workspace = spaceOf(change.workspace), [beside] = workspace.panes, folder = change.folder ?? workspace.folder ?? seen.panes.find(({ id }) => id === beside)!.folder;
+      const workspace = spaceOf(change.workspace), [beside] = workspace.panes, folder = change.folder ?? await nearest(workspace.folder ?? seen.panes.find(({ id }) => id === beside)!.folder);
       return await run(folder, {
         ...change.name ? { "ovis.tab": change.name } : {}, ...workspace.id === OTHER ? {} : { ...shared(workspace), "herdr.space": workspace.id, "herdr.tab": `ovis-${crypto.randomUUID()}` },
       }).catch(closedFolder);
