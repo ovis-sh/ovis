@@ -61,7 +61,7 @@ export function GitHubSettings({ pcs }: { pcs: readonly PcView[] }) {
       </Row>
       {prError && <AlertBox message={prError.message} retryLabel={dw.github.retry} disabled={prLoading || prSaving} onRetry={() => void (prError.pendingValue !== undefined ? savePrSetting(prError.pendingValue) : loadPrSetting())} />}
     </Card>
-    {!watchOnly && allPcs.length > 0 && <Card title={dw.github.cliTitle}>{allPcs.map((pc) => <GitHubPcRow key={pc.address} pc={pc} many={allPcs.length > 1} />)}</Card>}
+    {!watchOnly && allPcs.length > 0 && <Card title={dw.github.cliTitle} note={dw.github.cliDesc}>{allPcs.map((pc) => <GitHubPcRow key={pc.address} pc={pc} many={allPcs.length > 1} />)}</Card>}
   </>;
 }
 
@@ -98,11 +98,11 @@ function GitHubPcRow({ pc, many }: { pc: PcView; many: boolean }) {
   };
 
   const label = <>{pc.name || t.host}{many && pc.id === null && <> <Badge tone="accent">{dw.devices.thisPc}</Badge></>}</>;
-  if (!live) return <Row icon={Monitor} label={label} note={t.connection[pc.connection] || dw.github.awayPc} />;
+  if (!live) return <Row icon={Monitor} label={label} note={pc.cut ? dw.devices.disconnected : (t.connection[pc.connection] || dw.github.awayPc)} />;
   const status = read.kind === "read" ? read.status : null, accounts = status?.gh === "found" ? activeAccounts(status.accounts) : [];
   const line = startError ?? (read.kind === "loading" ? dw.github.checking : read.kind === "failed" ? read.message : status?.gh === "missing" ? dw.github.missing : accounts.length === 0 ? dw.github.notSignedIn : accounts.map((a) => a.host === "github.com" ? `@${a.login}` : `@${a.login} (${a.host})`).join(", "));
   return (
-    <Row icon={Monitor} label={label} note={<>{dw.github.cliDesc}<span role={startError || read.kind === "failed" ? "alert" : "status"} className={`mt-1 block ${startError || read.kind === "failed" ? "text-blocked" : "text-text"}`}>{line}</span></>}>
+    <Row icon={Monitor} label={label} note={<span role={startError || read.kind === "failed" ? "alert" : "status"} className={startError || read.kind === "failed" ? "text-blocked" : "text-text"}>{line}</span>}>
       {read.kind === "failed" ? <button type="button" className={BTN} onClick={() => void loadStatus()}>{dw.github.retry}</button>
         : status?.gh === "missing" ? <a className={BTN} href={GH_INSTALL_URL} target="_blank" rel="noreferrer">{dw.github.installGh}<ExternalLink size={13} aria-hidden="true" /></a>
         : status?.gh === "found" && <button type="button" className={BTN} disabled={starting} aria-busy={starting} onClick={() => void signIn()}>{accounts.length === 0 ? dw.github.signIn : dw.github.signInAgain}</button>}

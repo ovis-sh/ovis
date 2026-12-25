@@ -265,7 +265,7 @@ export function DevicesSettings({ pcs, on }: { pcs: readonly PcView[]; on: boole
       {pairedNote && <p role="status" className="px-4 py-2 text-xs text-done">{pairedNote}</p>}
       {devices === null ? <p role="status" className="px-4 py-3 text-xs text-dim">{dw.devices.loading}</p>
         : devices.length === 0 ? (!openGate && <p className="px-4 py-3 text-xs text-dim">{dw.devices.none}</p>)
-        : [...devices].sort((a, b) => Number(b.current) - Number(a.current)).map((d) => {
+        : <div className="px-3 py-2"><div className="overflow-hidden rounded-md border border-hair bg-bg/50 divide-y divide-hair">{[...devices].sort((a, b) => Number(b.current) - Number(a.current)).map((d) => {
           const kind = kindOf(d.label), blocked = watchOnly || (d.remote_revoke !== undefined && d.remote_revoke !== "allowed");
           return renamingDev?.id === d.id ? (
             <form key={d.id} className="flex flex-col gap-1.5 px-4 py-2.5" onSubmit={(e) => { e.preventDefault(); void saveDeviceName(); }}>
@@ -279,14 +279,14 @@ export function DevicesSettings({ pcs, on }: { pcs: readonly PcView[]; on: boole
           ) : (
             <Row key={d.id} icon={kind === dw.devices.kinds.phone || kind === dw.devices.kinds.tablet ? Smartphone : Laptop}
               label={<>{d.label}{kind && <> <Badge>{kind}</Badge></>}{d.through_account && <> <Badge>{dw.devices.throughAccount}</Badge></>}{d.current && <> <Badge tone="accent">{dw.devices.current}</Badge></>}</>}
-              note={<>{deviceLine(d, watchOnly, now)}{d.not_me_waiting && <span className="block text-blocked">{dw.devices.notMe}</span>}</>}>
+              note={<>{d.connection && !watchOnly && <span className="mr-1.5 inline-block size-1.75 rounded-full bg-done align-middle" aria-hidden="true" />}{deviceLine(d, watchOnly, now)}{d.not_me_waiting && <span className="block text-blocked">{dw.devices.notMe}</span>}</>}>
               {!watchOnly && ownLive && <>
                 <button type="button" className={`${SMALL} text-dim`} aria-label={dw.devices.renameDevice(d.label)} onClick={() => setRenamingDev({ id: d.id, label: d.label, busy: false, error: null })}><Pencil size={14} aria-hidden="true" /></button>
                 <button type="button" className={`${SMALL} text-dim`} aria-label={dw.devices.removeDevice(d.label)} onClick={() => setConfirm({ kind: "device", device: d, blocked, busy: false, error: blocked ? (d.remote_revoke === "older" ? dw.devices.cannotRemoveOlder : d.remote_revoke === "unorderable" ? dw.devices.cannotRemoveLocal : dw.devices.cannotRemoveWatch) : null })}><Trash2 size={14} aria-hidden="true" /></button>
               </>}
             </Row>
           );
-        })}
+        })}</div></div>}
 
       {openGate && !watchOnly && ownLive && <Row icon={Shield} label={dw.devices.thisDeviceUnpaired} note={dw.devices.openGateNote}><button type="button" className={BTN_PRIMARY} disabled={pairingSelf} onClick={() => void pairThisBrowser()}>{pairingSelf ? dw.devices.pairingSelf : dw.devices.pairSelf}</button></Row>}
 
@@ -296,9 +296,9 @@ export function DevicesSettings({ pcs, on }: { pcs: readonly PcView[]; on: boole
           const live = isOn(pc), away = isAway(pcs, pc), kept = !isReached(pc.address) && pc.way !== "hc" && !watchOnly && ownLive;
           const rt = live && pcOf(pc)?.runtime ? [pcOf(pc)?.runtime === "herdr-core" ? "herdr-core" : "herdr TUI", pcOf(pc)?.version].filter(Boolean).join(" ") : null;
           return (
-            <Row key={pc.address} icon={Monitor}
-              label={<><span className={away ? "text-dim" : ""}>{pc.name}</span> <Badge>{pc.way === "address" ? t.ways["address"] ?? "Address" : pc.way === "hc" ? "herdr-core" : "PC"}</Badge>{hidden.includes(pc.id!) && <> <Badge tone="warn">{dw.devices.hiddenInSidebar}</Badge></>}</>}
-              note={[pc.cut ? dw.devices.disconnect : t.connection[live ? "live" : pc.connection], rt, pc.way === "hc" ? dw.devices.hcNote : null].filter(Boolean).join(" · ")}>
+            <Row key={pc.address}
+              label={<><span className={`mr-2 inline-block size-2 rounded-full align-middle ${live ? "bg-done" : "border border-dim"}`} aria-hidden="true" /><span className={away ? "text-dim" : ""}>{pc.name}</span> <Badge>{pc.way === "address" ? t.ways["address"] ?? "Address" : pc.way === "hc" ? "herdr-core" : "PC"}</Badge>{hidden.includes(pc.id!) && <> <Badge tone="warn">{dw.devices.hiddenInSidebar}</Badge></>}</>}
+              note={[pc.cut ? dw.devices.disconnected : t.connection[live ? "live" : pc.connection], rt, pc.way === "hc" ? dw.devices.hcNote : null].filter(Boolean).join(" · ")}>
               {kept && <>
                 <button type="button" className={`${SMALL} text-dim`} disabled={pcBusy === pc.id} aria-label={`${dw.devices.renamePc} ${pc.name}`} title={dw.devices.renamePc} onClick={() => setRenamingPc(pc)}><Pencil size={14} aria-hidden="true" /></button>
                 <button type="button" className={`${SMALL} text-dim`} disabled={pcBusy === pc.id} aria-label={`${pc.cut ? dw.devices.connect : dw.devices.disconnect} ${pc.name}`} title={pc.cut ? dw.devices.connect : dw.devices.disconnect} onClick={() => void mutatePc(pc, "PATCH", { enabled: pc.cut === true }, true)}>{pc.cut ? <Plug size={14} aria-hidden="true" /> : <Unplug size={14} aria-hidden="true" />}</button>
@@ -309,7 +309,7 @@ export function DevicesSettings({ pcs, on }: { pcs: readonly PcView[]; on: boole
         })}
       </>}
 
-      {!watchOnly && <div className="px-4 py-3"><button type="button" className={BTN_PRIMARY} disabled={!ownLive} onClick={() => setConnectOpen(true)}><Plus size={15} aria-hidden="true" />{dw.devices.addConnection}</button></div>}
+      {!watchOnly && <div className="px-4 py-3"><button type="button" className={`${BTN_PRIMARY} w-full`} disabled={!ownLive} onClick={() => setConnectOpen(true)}><Plus size={15} aria-hidden="true" />{dw.devices.addConnection}</button></div>}
     </Card>
 
     <details className="group flex flex-col gap-3">

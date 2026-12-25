@@ -32,7 +32,7 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     // Devices list + Check now + Rename + Confirm-before-remove
     await see(page.getByText("Chrome (Mac)"));
     await see(page.getByText("Ovis app (iPhone)"));
-    await see(page.getByText("Connected · Same network (7 ms)"));
+    await see(page.getByText("Connected to this PC now · Same network · 7 ms"));
     await page.getByRole("button", { name: "Check now" }).click();
     await until(() => pc.dev.deviceChecks === 1);
 

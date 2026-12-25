@@ -22,7 +22,7 @@ export const Card = ({ title, note, children }: { title?: string | undefined; no
 export const Row = ({ icon: Icon, label, note, wide, children }: { icon?: LucideIcon | undefined; label: ReactNode; note?: ReactNode; wide?: boolean | undefined; children?: ReactNode }) => (
   <div className="flex min-w-0 flex-wrap items-center justify-between px-4 py-2.5 touch:py-3" style={{ columnGap: "1rem", rowGap: "0.5rem" }}>
     <div className={`flex min-w-0 flex-col gap-0.5 ${wide ? "flex-none" : "flex-1"}`}>
-      <span className="flex flex-wrap items-center gap-1.5 text-sm font-medium text-strong">{Icon && <Icon size={16} className="flex-none text-dim" aria-hidden="true" />}<span className="min-w-0 wrap-anywhere">{label}</span></span>
+      <span className="flex min-w-0 items-center gap-2 text-sm font-medium text-strong">{Icon && <Icon size={16} className="flex-none text-dim" aria-hidden="true" />}<span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 wrap-anywhere">{label}</span></span>
       {note && <span className={`text-xs text-dim wrap-anywhere ${Icon ? "pl-6" : ""}`}>{note}</span>}
     </div>
     {children !== undefined && children !== null && <div className={`flex flex-wrap items-center gap-2 ${wide ? "min-w-0 flex-1 justify-end max-wide:basis-full" : "flex-none"}`}>{children}</div>}
