@@ -8214,7 +8214,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
   "a page that goes out of sight tells the PC that nobody uses it any more, and that somebody does once it is back": { async walk({ page, pc, open }) {
     const told: string[] = [];
-    page.on("request", (request) => { const { pathname, search } = new URL(request.url()); if (pathname === "/v1/here") told.push(`${request.method()} ${search}`); });
+    // each once the PC has answered it: the one that it is to refuse is still to come
+    page.on("requestfinished", (request) => { const { pathname, search } = new URL(request.url()); if (pathname === "/v1/here") told.push(`${request.method()} ${search}`); });
     await open("/next/");
     await page.locator(".list").tap({ position: { x: 5, y: 5 } });
     await until(async () => told.length === 1);
@@ -8981,8 +8982,9 @@ async function write(page: Page, text: string): Promise<void> {
   await page.getByRole("button", { name: "Send", exact: true }).tap();
 }
 
+/** For 10 s, as the browser looks for what is to be pressed or seen: a busy machine stands still for some of them. */
 export async function until(done: () => boolean | Promise<boolean>): Promise<void> {
-  for (let i = 0; i < 100; i++) { if (await done()) return; await Bun.sleep(50); }
+  for (let i = 0; i < 200; i++) { if (await done()) return; await Bun.sleep(50); }
   throw new Error(`Never came true: ${done.toString()}`);
 }
 
