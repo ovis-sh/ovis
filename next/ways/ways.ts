@@ -1523,18 +1523,25 @@ export const WAYS: Ways = {
     await written(page);
     await page.reload();
     await until(async () => (await chips.allTextContents()).join() === "first.pdf,second.pdf");
-    // nor does one that goes before the store said so take them along
+  } },
+
+  "a file that was chosen before the start stays kept where another one goes before the store said so": { on: "chromium", async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    const other = await page.context().newPage(), picks = (name: string): Promise<void> => page.locator("input[type=file]").setInputFiles({ name, mimeType: "application/pdf", buffer: Buffer.from(name) }), chips = page.locator(".composer form li");
+    await picks("first.pdf");
+    await written(page);
     await blocks(other);
     await page.reload();
-    await picks("third.pdf");
+    await picks("second.pdf");
     await write(page, "Read it");
     await until(() => pc.typed.length === 1);
     await letsGo(other);
-    await until(async () => (await chips.allTextContents()).join() === "first.pdf,second.pdf");
+    await until(async () => (await chips.allTextContents()).join() === "first.pdf");
     await written(page);
     await page.reload();
-    await until(async () => (await chips.allTextContents()).join() === "first.pdf,second.pdf");
-    deepEqual(pc.typed, ["pay gets Read it /shop/.ovis/third.pdf"]);
+    await until(async () => (await chips.allTextContents()).join() === "first.pdf");
+    deepEqual(pc.typed, ["pay gets Read it /shop/.ovis/second.pdf"]);
   } },
 
   "words that are typed before the store said so stand in the box with an answer that was begun before the start": { async walk({ page, pc, open }) {
