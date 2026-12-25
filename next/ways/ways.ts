@@ -723,9 +723,10 @@ export const WAYS: Ways = {
     await see(page.locator("form").getByText("shot.png"));
     equal(await page.locator(".mine", { hasText: "The first one" }).count(), 0);
     // a second one, that gives nothing back, leaves them theirs, also for what is sent before that is known
-    pc.delayMs = 500;
     pc.change("pay", { status: "working" });
     await page.getByRole("button", { name: "Stop" }).tap();
+    await Bun.sleep(100);
+    pc.delayMs = 0;
     await page.getByRole("button", { name: "Send", exact: true }).tap();
     await until(() => pc.typed.length === 6);
     deepEqual(pc.typed.slice(2), ["pay stops", "pay stops", "pay clears The first one And this\n/shop/.ovis/shot.png Theirs", "pay gets The first one\nAnd this\nTheirs\nOr 한글 /shop/.ovis/shot.png"]);
@@ -1152,10 +1153,18 @@ export const WAYS: Ways = {
     const places = () => Promise.all(all.map((one) => one.boundingBox()));
     await rest(all[2]!);
     ok(await page.getByText("medium", { exact: true }).evaluate((effort) => { const { bottom } = effort.getBoundingClientRect(); return bottom <= effort.parentElement!.getBoundingClientRect().bottom; }), "how hard it thinks has its place too");
-    const before = await places();
-    pc.change("pay", { status: "working" });
-    await see(stop);
-    deepEqual(await places(), before);
+    // nor on the narrowest, where that has none
+    let before: Awaited<ReturnType<typeof places>> = [];
+    for (const width of [320, 360]) {
+      await page.setViewportSize({ width, height: 740 });
+      pc.change("pay", { status: "idle" });
+      await gone(stop);
+      await rest(all[2]!);
+      before = await places();
+      pc.change("pay", { status: "working" });
+      await see(stop);
+      deepEqual(await places(), before);
+    }
     await box(page).fill("wait");
     deepEqual(await places(), before);
     const { x, width, height } = (await stop.boundingBox())!;
