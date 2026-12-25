@@ -105,7 +105,7 @@ it("says that messages wait in the agent's queue, and not that some did further 
 });
 
 it("keeps the conversation of an agent at work whose screen shows nothing of it only where the agent is known to stay in it, and its turn is not over", async () => {
-  const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-")), claude = agentOf("claude")!, stays = claude.staysAtWork;
+  const before = process.env["CLAUDE_CONFIG_DIR"], home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-")), claude = agentOf("claude")!, stays = claude.staysAtWork;
   let agent: Bun.Subprocess | undefined;
   try {
     const words = ["Fix the login", "The login works again."];
@@ -194,11 +194,12 @@ it("keeps the conversation of an agent at work whose screen shows nothing of it 
     agent?.kill();
     Object.assign(claude, { staysAtWork: stays });
     rmSync(home, { recursive: true, force: true });
+    if (before === undefined) delete process.env["CLAUDE_CONFIG_DIR"]; else process.env["CLAUDE_CONFIG_DIR"] = before;
   }
 });
 
 it("follows an agent at work into the conversation it began, and into none that another pane is in", async () => {
-  const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-")), old = "11111111-2222-4333-8444-555555555555";
+  const before = process.env["CLAUDE_CONFIG_DIR"], home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-")), old = "11111111-2222-4333-8444-555555555555";
   try {
     mkdirSync(join(home, "projects/-shop"), { recursive: true });
     const write = (name: string, at: number, ...words: string[]): void => {
@@ -256,7 +257,7 @@ it("follows an agent at work into the conversation it began, and into none that 
     terminals["s"] += "\nThe window comes first.";
     for (const pane of ["r", "s", "r"]) await of(pane);
     expect([await of("r"), await of("s")]).toEqual(["x", "y"]);
-  } finally { setSystemTime(); rmSync(home, { recursive: true, force: true }); }
+  } finally { setSystemTime(); rmSync(home, { recursive: true, force: true }); if (before === undefined) delete process.env["CLAUDE_CONFIG_DIR"]; else process.env["CLAUDE_CONFIG_DIR"] = before; }
 });
 
 it("shows each of two agents its own conversation where the last message is longer than the screen", async () => {
@@ -339,7 +340,7 @@ it("shows each of two agents its own conversation where the last message is long
 });
 
 it("tells the end of a pane's record and what goes on after it, both anew once it has more", async () => {
-  const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-")), file = join(home, "projects/-shop/a.jsonl");
+  const before = process.env["CLAUDE_CONFIG_DIR"], home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-")), file = join(home, "projects/-shop/a.jsonl");
   try {
     const line = (type: string, content: unknown, more: object = {}): string => `${JSON.stringify({ type, uuid: crypto.randomUUID(), timestamp: new Date(Date.now() - 5_000).toISOString(), message: { content }, ...more })}\n`;
     mkdirSync(join(home, "projects/-shop"), { recursive: true });
@@ -391,7 +392,7 @@ it("tells the end of a pane's record and what goes on after it, both anew once i
     terminal = "Another program";
     expect(await told()).toEqual([undefined, "unknown"]);
     expect(await chats.helper("p", "a1", {})).toBeNull();
-  } finally { rmSync(home, { recursive: true }); }
+  } finally { rmSync(home, { recursive: true }); if (before === undefined) delete process.env["CLAUDE_CONFIG_DIR"]; else process.env["CLAUDE_CONFIG_DIR"] = before; }
 });
 
 it("tells what waits for Claude, and whether it can read that now", async () => {

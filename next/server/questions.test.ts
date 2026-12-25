@@ -11,7 +11,7 @@ import { Talk } from "./talk.ts";
 import { Turns } from "./turns.ts";
 
 it("shows the whole command of a dialog higher than its pane from the record, offers no answer without it, and sees another that comes up meanwhile", async () => {
-  const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "questions-"));
+  const before = process.env["CLAUDE_CONFIG_DIR"], home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "questions-"));
   try {
     const recorded = (name: string): string => readFileSync(join(import.meta.dir, `../agents/claude/recordings/2.1.356-approve-${name}.txt`), "utf8");
     const dialog = recorded("huge");
@@ -51,11 +51,11 @@ it("shows the whole command of a dialog higher than its pane from the record, of
 
     meanwhile = () => { screen = recorded("fetch"); };
     expect((await question()).text).toBe("Do you want to allow Claude to fetch this content?");
-  } finally { rmSync(home, { recursive: true, force: true }); }
+  } finally { rmSync(home, { recursive: true, force: true }); if (before === undefined) delete process.env["CLAUDE_CONFIG_DIR"]; else process.env["CLAUDE_CONFIG_DIR"] = before; }
 });
 
 it("tells a plan as it was written, and as the terminal draws it until its record has it, also where no key names its file", async () => {
-  const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "questions-"));
+  const before = process.env["CLAUDE_CONFIG_DIR"], home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "questions-"));
   try {
     const screen = readFileSync(join(import.meta.dir, "../agents/claude/recordings/2.1.357-plan-table.ansi"), "utf8").replace(/ctrl\+g to edit in .*?\.md · /, ""), none = (): never => { throw new Error("Only looks"); };
     let typed = (): void => {};
@@ -90,7 +90,7 @@ it("tells a plan as it was written, and as the terminal draws it until its recor
     // the terminal goes on drawing the one before where nobody tells the agent, though a yes goes to what is there now
     writeFileSync(join(home, "a.md"), "# Another way\n\nDrop the cache for good.\n");
     expect((await new Questions(runtime, chats).look("a"))!.question!.about).toBe("# Another way\n\nDrop the cache for good.\n");
-  } finally { rmSync(home, { recursive: true, force: true }); }
+  } finally { rmSync(home, { recursive: true, force: true }); if (before === undefined) delete process.env["CLAUDE_CONFIG_DIR"]; else process.env["CLAUDE_CONFIG_DIR"] = before; }
 });
 
 it("keeps a question the same one while a runtime that does not know the dialog changes its mind about the agent, and only then", async () => {
