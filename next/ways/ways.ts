@@ -65,6 +65,19 @@ export const WAYS: Ways = {
     ok((await words.boundingBox())!.y > (await yes.boundingBox())!.y);
   } },
 
+  "opened at a chat, a page asks for the menus once what draws it is here": { async walk({ page, pc, open }) {
+    const asked = (file: RegExp): boolean => pc.parts.some((path) => file.test(path));
+    // from the second visit on they come at once after that
+    await page.addInitScript("Object.defineProperty(navigator.serviceWorker, 'controller', { value: {} })");
+    const chat = pc.hold(/\/markdown-.*\.js$/), opened = open();
+    await until(() => asked(/\/markdown-/));
+    await Bun.sleep(500);
+    equal(asked(/\/(?:count|note|pane-menu)-/), false);
+    chat();
+    await opened;
+    await until(() => asked(/\/pane-menu-/));
+  } },
+
   "a tap on a card nobody can have read yet does nothing": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();
@@ -6765,6 +6778,18 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     for (const name of ["맥미니", "호스트해치"]) await see(page.getByRole("region", { name }).getByText(/^No answer\..* · Last seen/));
   } },
 
+  "that herdr has stopped stands at the foot of a wide window too, where the list is folded away": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    const desk = pc.entities.get("pc") as Pc, foot = page.locator("main > footer");
+    await open("/next/pane/pay");
+    await see(foot.getByText("Connected", { exact: true }));
+    await page.getByRole("button", { name: "Hide workspace list" }).click();
+    pc.put({ ...desk, problem: "session.snapshot: Failed to connect", off: true });
+    await see(foot.getByText("herdr is not running. Start it on the PC."));
+    equal(await foot.getByText("Connected", { exact: true }).count(), 0);
+    pc.put(desk);
+    await see(foot.getByText("Connected", { exact: true }));
+  } },
+
   "why a PC is not reached stands over a pane on a phone and in the list, with what helps": { async walk({ page, pc, open }) {
     const desk = pc.entities.get("pc") as Pc, says = page.locator("main p[role=status]"), foot = page.locator(".connection");
     // as in the apps, whose way to a PC goes by a relay and waits longer after each try
@@ -6776,6 +6801,11 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next/pane/pay");
     await see(page.getByRole("log", { name: "Chat" }));
     equal(await says.filter({ hasText: /\S/ }).count(), 0);
+    // an Ovis that was started anew asks for all that is open, which takes a while where that is much
+    pc.put({ ...desk, version: null, problem: "no answer yet", reads: true });
+    await page.waitForTimeout(300);
+    equal(await says.filter({ hasText: /\S/ }).count(), 0);
+    await see(page.getByRole("log", { name: "Chat" }));
     pc.put({ ...desk, problem: "session.snapshot: Failed to connect", off: true });
     await see(says.filter({ hasText: "herdr is not running. Start it on the PC." }));
     pc.put({ ...desk, runtime: "herdr-core", problem: "server.status: no answer in 10000 ms" });
@@ -7605,6 +7635,23 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await page.locator(".list").getByRole("button", { name: "Alerts" }).count(), 0);
   } },
 
+  "that the sign-in to the account is over is told until somebody puts it away": { async walk({ page, open }) {
+    await page.addInitScript(`globalThis.ovisWay = (near) => ({ ...near, ended: async () => localStorage.getItem("ovis:desktop-sign-in-again:a:1") ? null : { id: "ovis:desktop-sign-in-again:a:1", removed: localStorage.getItem("removed") !== null } })`);
+    await open("/next");
+    const line = page.getByRole("status").filter({ has: page.getByRole("button", { name: "Dismiss" }) });
+    await see(line.getByText("Your sign-in ended. Sign in again to see every PC of your account."));
+    match((await line.getByRole("link", { name: "Sign in" }).getAttribute("href"))!, /settings=environments&section=account/);
+    await page.evaluate(() => { localStorage.setItem("removed", "1"); });
+    await page.reload();
+    await see(line.getByText("This device was removed from your account."));
+    // a press right as a line comes is not meant for it
+    await Bun.sleep(600);
+    await line.getByRole("button", { name: "Dismiss" }).tap();
+    await gone(line.getByText("This device was removed from your account."));
+    // today's screens do not tell of it again either
+    equal(await page.evaluate(`localStorage.getItem("ovis:desktop-sign-in-again:a:1")`), "1");
+  } },
+
   "a phone's browser is told once how alerts come to it": { device: { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 Version/26.1 Safari/604.1", platform: "iPhone", touch: 5 }, async walk({ page, pc, open }) {
     pc.notices = { devices: [] };
     await open("/next/");
@@ -7627,20 +7674,17 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(line.getByText("old-pixel, a device that was removed here, asks to be let in again."));
     // for this once: today's Ovis keeps the screen to come back to, and is not what this device opens from then on
     equal(await line.getByRole("link", { name: "Answer" }).getAttribute("href"), first ? "/?today=%2F" : "/");
-    // a press right as a line comes is not meant for it
-    await Bun.sleep(600);
-    await away.tap();
+    // a press right as a line comes is not meant for it, and a busy browser is long at drawing one
+    const putAway = async (words: string): Promise<void> => { await until(async () => { await Bun.sleep(600); if (await line.getByText(words).count() > 0) await away.tap(); return await line.getByText(words).count() === 0; }); };
+    await putAway("old-pixel");
     await see(line.getByText("A PC that calls itself “attic” waits to be added to your account."));
-    await Bun.sleep(600);
-    await away.tap();
+    await putAway("attic");
     await see(line.getByText("The Ovis relay needs an Ovis account"));
     // today's screens do not tell of that PC again either
     equal(await page.evaluate(`localStorage.getItem("ovis:unconfirmed-pc:a")`), "1");
     match((await line.getByRole("link", { name: "Sign in" }).getAttribute("href"))!, /settings=environments&section=account/);
     // that it will be so is another thing, and one this version does not know says nothing
-    await Bun.sleep(600);
-    await away.tap();
-    await gone(line.getByText("Ovis relay"));
+    await putAway("Ovis relay");
     pc.notices = { devices: [], relay: { why: "sign_in", from: Date.parse("2027-01-05T12:00:00Z") } };
     await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); });
     await see(line.getByText("From January 5 on the Ovis relay needs an Ovis account."));

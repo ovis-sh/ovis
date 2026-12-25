@@ -30,6 +30,8 @@ export const words = { en, ko }[language];
 /** Why what is shown of `pc` may be old, or nothing of it is, and what to do; empty while it tells all. */
 export function troubleOf(pc: PcView): string {
   const { id, connection, cause, update, cut } = pc, now = pcOf(pc);
+  // what was shown stays while it is read anew; where nothing is shown yet, that is said
+  if (isOn(pc) && now?.reads) return pc.entities.size > 1 ? "" : t.connection.connecting;
   if (isOn(pc)) return !now?.problem ? "" : /* one this version does not know only does not answer */ now.off && Object.hasOwn(words.runtime, now.runtime) ? (words.runtime as Readonly<Record<string, string>>)[now.runtime]! : words.silent(now.runtime);
   if (cut) return words.cut;
   if (update === "runs") return t.updatesOvis;
@@ -81,7 +83,7 @@ export function Trouble({ pcs, pc }: { pcs: readonly PcView[]; pc: PcView }) {
 /** In place of a pane of `pc` that is not to be seen. A runtime that does not answer has not said that it is closed. */
 export function None({ pcs, pc }: { pcs: readonly PcView[]; pc: PcView }) {
   const { why, at } = troubleAt(pcs, pc);
-  return <>{why || (pc.connection === "live" ? t.gone : t.connection.connecting)} <Helps pc={at} /></>;
+  return <>{why || (pc.connection === "live" && !pcOf(pc)?.reads ? t.gone : t.connection.connecting)} <Helps pc={at} /></>;
 }
 
 /** In place of the terminal of a pane that herdr could not bring back. */

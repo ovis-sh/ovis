@@ -1,6 +1,5 @@
 import type { Handed, Way } from "../../../../next/client/way.ts";
 import type { Pc } from "../../../../next/protocol/v1.ts";
-import { inNativeApp } from "../lib/nativeApp.ts";
 import type { PhonePcs } from "./pcs.ts";
 import { ITSELF, looks, says, Shown, until } from "./shown.ts";
 import type { reach } from "./way.ts";
@@ -35,8 +34,11 @@ const bring = async (): Promise<NonNullable<typeof far>> => {
   return far ??= code.reach(pcs);
 };
 
-/** In a phone app, and on an iPhone as an app from the home screen, a link saves no file, or leads out of the page with no way back. */
-const inApp = inNativeApp(), onHome = (navigator as { standalone?: boolean }).standalone === true, linksSave = !inApp && !onHome;
+/**
+ * In a phone app, and on an iPhone as an app from the home screen, a link saves no file, or leads out of the page with no way back.
+ * Asked for here as `inNativeApp` does: all else of ../lib/nativeApp.ts would come before the first picture with it.
+ */
+const inApp = (globalThis as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.() === true, onHome = (navigator as { standalone?: boolean }).standalone === true, linksSave = !inApp && !onHome;
 if (onHome) import("./safari.ts").then(({ linksToSafari }) => { linksToSafari(); }).catch(failed);
 if (inApp) import("./app.ts").then(({ useAppsClipboard }) => { useAppsClipboard(); }).catch(failed);
 
@@ -79,6 +81,7 @@ document.addEventListener("visibilitychange", () => { seek().catch(warn); });
   },
   // where nobody is signed in and no pairing is kept, nothing is loaded to ask
   joins: async () => await (await import("./reaches.ts")).reachesAny() ? await (await import("./joins.ts")).joins() : [],
+  ended: async () => await (await import("./reaches.ts")).ended(),
   // today's Ovis keeps such a PC under a name of its own (shown.ts)
   today: (pc = "", ...pane) => near.today(isItself(`${pc}/`) ? pc.replace("/pc/", "/pc/shell-pc-") : pc, ...pane),
 });
