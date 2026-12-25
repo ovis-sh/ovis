@@ -25,6 +25,8 @@ export interface Agent {
 
   /** The command that starts it, or goes on with the conversation `resume` names. */
   start?(how: { model?: string; resume?: string }): string[];
+  /** What stands on its command line right before the first message of a new conversation, which goes in once it has asked what it asks first. Without this it takes none there. */
+  first?: readonly string[];
   /**
    * What it may do without asking, and how hard it thinks, each by the name its own command has for it (or today's
    * Settings, which keep the choice), with the words that say so on its command. Read from its `--help`.

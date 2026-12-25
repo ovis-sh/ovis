@@ -229,6 +229,10 @@ it("knows which of a person's words Claude has not read yet, and which tools hav
   expect(await left(out("two"), taken)).toEqual([]);
 });
 
+it("takes the word that there is no such command for what the command printed", async () => {
+  expect((await shown(line({ type: "system", subtype: "informational", content: "Unknown command: /cmpt. Did you mean /copy?" }))).notes).toMatchObject([{ of: "output" }]);
+});
+
 it("knows that a turn is over, and that another one began of which nothing is told", async () => {
   const file = join(folder, `${crypto.randomUUID()}.jsonl`), over = async (...lines: Json[]): Promise<unknown> => {
     appendFileSync(file, lines.map((value) => `${JSON.stringify(value)}\n`).join(""));
@@ -244,4 +248,6 @@ it("knows that a turn is over, and that another one began of which nothing is to
   expect(await over(line({ type: "attachment", attachment: { type: "queued_command", prompt: "<task-notification>\n<task-id>m1</task-id>\n<event>seen</event>\n</task-notification>" } }))).toBeUndefined();
   expect(await over(last())).toBe(true);
   expect(await over(says("thinking", { thinking: "" }))).toBeUndefined();
+  // somebody stopped it
+  expect(await over(user("[Request interrupted by user]"))).toBe(true);
 });

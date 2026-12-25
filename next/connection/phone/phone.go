@@ -65,7 +65,7 @@ func (p *Ways) Key(pc string) (string, error) {
 	defer p.mu.Unlock()
 	if p.lines[pc] == nil {
 		var s tunnel.Secret
-		rand.Read(s[:])
+		rand.Read(s[:]) // ends the program where it cannot
 		p.lines[pc] = newLine(p, pc, kept{Secret: s.String()})
 		if err := p.saveLocked(); err != nil {
 			p.lines[pc].endLocked()
@@ -75,6 +75,19 @@ func (p *Ways) Key(pc string) (string, error) {
 	}
 	s, err := tunnel.ParseSecret(p.lines[pc].kept.Secret)
 	return s.Key().String(), err
+}
+
+// Drop forgets the key to a PC, which has one like it from another device: the next one is new.
+func (p *Ways) Drop(pc string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	one := p.lines[pc]
+	if one == nil {
+		return nil
+	}
+	delete(p.lines, pc)
+	one.endLocked()
+	return p.saveLocked()
 }
 
 // Keep takes the addresses that a PC told this phone, a JSON list, best first, or none where it has no such way any more.

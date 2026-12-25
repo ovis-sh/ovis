@@ -11,6 +11,7 @@ import { WORKS, writes } from "./writes.ts";
 export const claude: Agent = {
   id: "claude", name: "Claude Code", reportedAs: ["claude-code"],
   start: ({ model, resume }) => ["claude", ...model ? ["--model", model] : [], ...resume ? ["--resume", resume] : []],
+  first: [],
   permissions: option("--permission-mode", "acceptEdits", "auto", "plan", "dontAsk", "bypassPermissions"),
   efforts: option("--effort", "low", "medium", "high", "xhigh", "max"),
   signIn: ["claude", "auth", "login"],

@@ -14,6 +14,7 @@ const en = {
   arrowPad: "Arrow pad", replies: "Quick replies", noReplies: "No quick replies yet.", sentBefore: "Sent before", nothingSent: "Nothing sent to this PC's terminals from here yet.", clearSent: "Clear", paste: "Paste",
   enterKey: "Enter", clearLine: "Clear the line", pressKey: (key: string) => `Press ${key}`, keyLocked: (key: string) => `${key}, locked`, sendText: (text: string) => `Send ${text}`,
   typeText: (text: string) => `Type ${text}`,
+  startedWith: (words: string) => `The agent has ended. It was started with: ${words}`, copyWords: "Copy message",
   keys: { ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right", Backspace: "Backspace", BackTab: "Shift+Tab", "ctrl-c": "Ctrl+C", "ctrl-d": "Ctrl+D", "ctrl-z": "Ctrl+Z" } as Readonly<Record<string, string>>,
 };
 type Words = typeof en;
@@ -27,6 +28,7 @@ const ko: Words = {
   selectText: "텍스트 선택", quote: "메시지에 인용", isQuoted: "메시지 초안에 추가했어요", noQuote: "인용하지 않았어요. 초안이 명령이에요.", tooLong: "인용하기에 너무 길어요. 메시지나 선택을 줄이세요.", selectHere: "브라우저처럼 길게 눌러 선택하세요", findInTerminal: "터미널에서 찾기", previousPlace: "이전 결과", nextPlace: "다음 결과", notFoundNow: "지금은 못 찾아요", inputLine: "입력 줄", typeLine: "한 줄 입력…", password: "비밀번호 또는 PIN",
   neverKept: "저장하지 않아요", terminalKeys: "터미널 키", showKeyboard: "키보드 보이기", hideKeyboard: "키보드 숨기기", arrowPad: "방향 패드", replies: "빠른 답장", noReplies: "아직 빠른 답장이 없어요.", sentBefore: "보낸 줄",
   nothingSent: "여기서 이 PC의 터미널로 보낸 줄이 아직 없어요.", clearSent: "지우기", paste: "붙여넣기", enterKey: "Enter", clearLine: "줄 지우기", pressKey: (key) => `${key} 누르기`, keyLocked: (key) => `${key}, 고정됨`,
+  startedWith: (words) => `에이전트가 끝났어요. 시작할 때 준 메시지: ${words}`, copyWords: "메시지 복사",
   sendText: (text) => `${text} 보내기`, typeText: (text) => `${text} 입력`,
   keys: { ArrowUp: "위", ArrowDown: "아래", ArrowLeft: "왼쪽", ArrowRight: "오른쪽", Backspace: "지우기", BackTab: "Shift+Tab", "ctrl-c": "Ctrl+C", "ctrl-d": "Ctrl+D", "ctrl-z": "Ctrl+Z" },
 };

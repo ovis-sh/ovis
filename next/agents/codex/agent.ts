@@ -11,6 +11,7 @@ import { tells } from "./tells.ts";
 export const codex: Agent = {
   id: "codex", name: "Codex",
   start: ({ model, resume }) => ["codex", ...model ? ["--model", model] : [], ...resume ? ["resume", resume] : []],
+  first: [],
   permissions: {
     readOnly: ["--sandbox", "read-only", "--ask-for-approval", "on-request"],
     auto: ["--sandbox", "workspace-write", "--ask-for-approval", "on-request"],

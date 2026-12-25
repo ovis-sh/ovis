@@ -9,11 +9,17 @@ export type Row =
   | { kind: "entry"; id: string; of: string; entry: Exclude<Entry, { type: "tool" | "thinking" }>; /** For how long the agent had been at it by then, since somebody last said something; null where nobody can tell. */ after: number | null; /** A word from outside, by another session or a task, with which a turn begins. */ begins?: boolean; /** Said while the agent worked: its turn goes on. */ during?: boolean; /** Requests that failed and were tried again: this one, which is the first of them, and those right after it. */ tries?: readonly Failed[] }
   | WorkRow
   | { kind: "foot"; id: string; of: string; text: string; at: number | null }
-  | SentRow;
+  | SentRow
+  | { kind: "queued"; id: string; entry: Extract<Entry, { type: "user" }> }
+  | UnreadRow;
 /** `took`: how long it was from what stands before it until what stands after it; null while it goes on, and where nobody can tell. `turn`, with the last of a turn that took much longer: how long all of that did. */
 export type WorkRow = { kind: "work"; id: string; of: string; entries: Extract<Entry, { type: "tool" | "thinking" }>[]; took: number | null; turn?: number };
-/** `waits`, at the last of the messages that wait for the agent, which is at something else: how many they are, and since when. `behind`: it goes only after another one that is on its way. */
-type SentRow = { kind: "sent"; id: string; sent: Sent; waits?: { n: number; since: number }; behind?: true; /** A command of which only the terminal has an answer. */ silent?: boolean };
+/** `waits`: at the last of the messages that wait for the agent. `unread`: it is one of those that by its record it has not read. `behind`: it goes only after another one that is on its way. */
+type SentRow = { kind: "sent"; id: string; sent: Sent; unread?: true; waits?: Waits; behind?: true; /** A command of which only the terminal has an answer. */ silent?: boolean };
+/** How many they are, and since when. */
+interface Waits { n: number; since: number }
+/** Below those that are `unread`, what is said of all of them. `now`: they can be read at once. */
+export type UnreadRow = { kind: "unread"; id: "unread"; now: boolean } & Waits;
 
 /**
  * The rows of a conversation, with the answers given from this device at their time and its messages at the end until the
@@ -21,9 +27,11 @@ type SentRow = { kind: "sent"; id: string; sent: Sent; waits?: { n: number; sinc
  * oldest turn said and how long it took. Without `thinking` nothing is told of what the model thought.
  * `above`: by its request, above which entry one stands (`aboveOf`). Where that is not here it stays at the end.
  * `waits`: from which of the messages that went they wait for the agent, as it is at the one before or at something else; null
- * where none does. A command is carried out at once, or nobody can tell.
+ * where none does. A command is carried out at once, or nobody can tell. Where its record tells what waits, that is the `queue`,
+ * with what was not sent from here; `has` tells which of it was (`found`), `back` of what waits no more though nobody read it,
+ * and `now` whether it can be read at once, null while nobody knows what became of it.
  */
-export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resting, thinking, begun = true, waits = null, above }: { resting: boolean; thinking: boolean; begun?: boolean; waits?: number | null; above?: ReadonlyMap<string, string> | undefined }): Row[] {
+export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resting, thinking, begun = true, waits = null, above, queue = [], has, back, now = null }: { resting: boolean; thinking: boolean; begun?: boolean; waits?: number | null; above?: ReadonlyMap<string, string> | undefined; queue?: readonly string[] | undefined; has?: Places | null; back?: ReadonlySet<string>; now?: boolean | null }): Row[] {
   const answers = sent.filter(({ what }) => what.kind === "answer").sort((a, b) => askedAt(a) - askedAt(b));
   const rows: Row[] = [];
   let own = sent.filter(({ what }) => what.kind === "message").map(row);
@@ -92,11 +100,35 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   }
   rows.push(...answers.map(row));
   if (resting) over();
+  const news = queue.length > 0 ? queued(own, queue, has, now) : own;
   const count = (all: SentRow[], since: (sent: Sent) => number): void => { const last = all.at(-1); if (last) last.waits = { n: all.length, since: since(all[0]!.sent) }; };
   const here = own.filter(({ sent }) => isOpen(sent)), first = here.find(({ sent }) => sent.turn) ?? here[0];
   for (const one of here) if (one !== first) one.behind = true;
-  if (waits !== null) count(own.filter(({ sent }) => sent.state === "delivered" && !sent.opened && !isUnwritten(sent)).slice(waits), ({ settled }) => settled!);
-  return [...retried(rows), ...own];
+  if (waits !== null && queue.length === 0) count(own.filter(({ sent }) => sent.state === "delivered" && !sent.opened && !isUnwritten(sent) && !back?.has(sent.request)).slice(waits), ({ settled }) => settled!);
+  return [...retried(rows), ...news];
+}
+
+/** What was sent from here, those marked that wait in the agent's own queue, with what waits there from elsewhere in its place among them. */
+function queued(own: SentRow[], queue: readonly string[], has: Places | null | undefined, now: boolean | null): Row[] {
+  const rows: Row[] = [], times = new Map<string, number>();
+  let done = 0, since: number | undefined;
+  for (const [i, text] of queue.entries()) {
+    const at = own.findIndex(({ id }) => has?.get(id) === i), one = own[at];
+    if (one) {
+      const { sent } = one;
+      since ??= sent.settled ?? sent.made;
+      // whatever its own request came to, it is there
+      Object.assign(one, { unread: true, ...sent.state !== "delivered" && { sent: { ...sent, state: "delivered", settled: sent.made } } });
+      if (at >= done) { rows.push(...own.slice(done, at + 1)); done = at + 1; }
+    } else {
+      since ??= 0;
+      const name = `queued:${text.slice(0, 80)}`, nth = times.get(name) ?? 0, id = `${name}:${nth}`;
+      times.set(name, nth + 1);
+      rows.push({ kind: "queued", id, entry: { type: "user", id, at: null, text, files: [] } });
+    }
+  }
+  if (now !== null) rows.splice(rows.findLastIndex((row) => row.kind === "queued" || (row.kind === "sent" && row.unread)) + 1, 0, { kind: "unread", id: "unread", n: queue.length, since: since!, now });
+  return [...rows, ...own.slice(done)];
 }
 
 /** What may stand between a request that failed and what the agent did next, without being that. */
@@ -184,7 +216,7 @@ export const isEnd = (last: Entry | undefined): boolean => last !== undefined &&
  * not, as an agent may go on by itself after it. Nor is it over where a message waits that it takes up at once.
  */
 export function hasEnded(view: ChatView | null, sent: readonly Sent[]): boolean {
-  if (view?.from !== "record" || view.writing || view.waits) return false;
+  if (view?.from !== "record" || view.writing || view.waits || view.queue) return false;
   const carried = printedBy(sent, view);
   const last = lastTold(view.entries);
   if (!view.runs?.over && !(last?.type === "note" && last.of === "stop")) return false;
@@ -220,7 +252,9 @@ const words = (text: string): string => text.replace(/\s+/g, " ").trim().replace
 
 /** What stands in a chat for an agent of which no record is found: it is no conversation yet. */
 const SCREEN = "terminal";
-type Of = Pick<ChatView, "conversation" | "entries">;
+type Of = Pick<ChatView, "conversation" | "entries" | "queue">;
+/** By its request, what a message sent from here is now: the entry it is, or which one of those that wait in the agent's own queue. */
+export type Places = ReadonlyMap<string, string | number>;
 
 /** Whether it was written in another conversation. There it stands, and its ids may be the same as here. */
 const isElsewhere = ({ conversation }: Message, view: Of): boolean => conversation !== null && view.conversation !== null && conversation !== view.conversation;
@@ -228,6 +262,12 @@ const isElsewhere = ({ conversation }: Message, view: Of): boolean => conversati
 /** Where the entries begin that came after it was written; null where that place is not here, and undefined where nothing tells it, as before the chat was there. */
 function placeOf({ after }: Message, { entries }: Of): number | null | undefined {
   return after === null || after === SCREEN ? undefined : entries.findIndex(({ id }) => id === after) + 1 || null;
+}
+
+/** What came after it was written; nothing where that place is not here. */
+function sinceIn({ made }: Sent, what: Message, view: Of): readonly Entry[] {
+  const place = placeOf(what, view);
+  return place === undefined ? view.entries.filter(({ at }) => (at ?? Infinity) > made - CLOCKS_MS) : place === null ? [] : view.entries.slice(place);
 }
 
 /** What `Sent.entry` calls an entry. */
@@ -240,25 +280,33 @@ function isSaid(entry: Entry, { text, files }: Message): boolean {
   return files.length === 0 ? said === mine : mine ? said.startsWith(mine) : (pictures > 0 && entry.pictures === pictures) || files.some(({ name, path }) => said.includes(words(path ?? name)));
 }
 
+/** Whether this one that waits in the agent's queue is the message: Claude has one for the shell there without its sign, and pictures by their number. */
+function isQueued(said: string, { text, files }: Message): boolean {
+  const mine = words(text), pictures = files.filter(({ file }) => isPicture(file)).length;
+  return files.length === 0 ? words(said) === mine || words(`!${said}`) === mine
+    : words(said).startsWith(mine) && ((pictures > 0 && said.match(/\[Image #\d+\]/g)?.length === pictures) || files.some(({ name, path }) => said.includes(path ?? name)));
+}
+
 /**
- * By its request, the entry that each message of `sent` is, of those of which that was not known yet. No entry is two of them.
- * One whose place is here goes before one that may be anywhere, and one that was delivered, or is on its way, before one of
- * which nobody knows whether it arrived. Of one whose place is not here nothing is said: the same words may be another's.
+ * By its request, the entry that each message of `sent` is, or its place among those that wait in the agent's queue, of those
+ * of which that was not known yet. No entry is two of them, nor is one that waits. One whose place is here goes before one that
+ * may be anywhere, and one that was delivered, or is on its way, before one of which nobody knows whether it arrived. Of one
+ * whose place is not here no entry is said to be it: the same words may be another's. What waits now is all here.
  */
-export function found(sent: readonly Sent[], view: Of): Map<string, string> {
-  const all = new Map<string, string>(), taken = new Set(sent.map(({ entry }) => entry)), nameOf = nameIn(view);
+export function found(sent: readonly Sent[], view: Of): Map<string, string | number> {
+  const all = new Map<string, string | number>(), taken = new Set<string | number | undefined>(sent.map(({ entry }) => entry)), nameOf = nameIn(view);
   const open = sent.flatMap((item) => {
     const { what, state, unsure, entry } = item;
-    // what never left is not there, though somebody may have written the same elsewhere
-    if (what.kind !== "message" || entry !== undefined || isElsewhere(what, view) || state === "refused" || (state === "waiting" && !unsure)) return [];
+    // what never left is not there, though somebody may have written the same elsewhere, nor one whose files are still on their way
+    if (what.kind !== "message" || entry !== undefined || isElsewhere(what, view) || state === "refused" || (state === "waiting" && !unsure) || (state === "sending" && what.files.some(({ path }) => path === undefined))) return [];
     const place = placeOf(what, view);
-    return place === null ? [] : [{ item, what, place, rank: place === undefined ? 3 : state === "delivered" ? 0 : state === "unclear" || state === "missing" ? 2 : 1 }];
+    return [{ item, what, rank: place === null ? 4 : place === undefined ? 3 : state === "delivered" ? 0 : state === "unclear" || state === "missing" ? 2 : 1 }];
   });
-  for (const { item, what, place } of open.sort((a, b) => a.rank - b.rank || (a.rank === 3 ? b.item.made - a.item.made : 0))) {
-    const entry = view.entries.slice(place).find((entry) => isSaid(entry, what) && !taken.has(nameOf(entry)) && (place !== undefined || (entry.at ?? Infinity) > item.made - CLOCKS_MS));
-    if (!entry) continue;
-    taken.add(nameOf(entry));
-    all.set(item.request, nameOf(entry));
+  for (const { item, what } of open.sort((a, b) => a.rank - b.rank || (a.rank === 3 ? b.item.made - a.item.made : 0))) {
+    const entry = sinceIn(item, what, view).find((entry) => isSaid(entry, what) && !taken.has(nameOf(entry))), place = entry ? nameOf(entry) : view.queue?.findIndex((text, i) => isQueued(text, what) && !taken.has(i)) ?? -1;
+    if (place === -1) continue;
+    taken.add(place);
+    all.set(item.request, place);
   }
   return all;
 }
@@ -267,27 +315,55 @@ export function found(sent: readonly Sent[], view: Of): Map<string, string> {
 const UNWRITTEN = /^\s*(?:\/[^\s/]*(?:\s|$)|[!<]|\$\$?\s|[.c]\s*$)/;
 export const isUnwritten = ({ what }: Sent): boolean => what.kind === "message" && UNWRITTEN.test(what.text);
 
+/** By what they are here, the words of the messages from here. */
+const ownIn = (sent: readonly Sent[], has: Places): Map<string | number | undefined, string> => new Map(sent.flatMap(({ request, what, entry = has.get(request) }) => what.kind === "message" ? [[entry, words(what.text)] as const] : []));
+
+/** Whether somebody has said something in the conversation of an agent that was started at that time. One that began long before or after is another one. */
+const isBegun = (entries: readonly Entry[], started: number): boolean => { const first = entries.find(({ type }) => type === "user"); return first !== undefined && (first.at === null || Math.abs(first.at - started) < CLOCKS_MS); };
+/** Whether nobody has seen yet that a new agent heard what it was started with: it may ask something first, or have ended. */
+function isUnheard(item: Sent, view: ChatView): boolean {
+  if (item.what.kind !== "message" || !item.what.begun || (view.from === "record" && isUnwritten(item))) return false;
+  const bare = (text: string): string => text.replace(/\s+/g, ""), begins = bare(item.what.text).slice(0, 40);
+  return !view.entries.some((entry) => view.from === "record" ? entry.type === "user" : "text" in entry && bare(entry.text).includes(begins));
+}
+
 /**
  * Whether the agent took a message and its record goes on without it: from where that was written, all that somebody said
  * is another message from here. Where that place is not here, or this one may have been joined to another, nobody can tell,
  * nor in a conversation without a word: it may be the one after that.
  */
-export function isMissing({ request, what, state, entry }: Sent, view: ChatView, sent: readonly Sent[], has: ReadonlyMap<string, string>): boolean {
-  if (what.kind !== "message" || state !== "delivered" || entry !== undefined || has.has(request) || UNWRITTEN.test(what.text) || view.from !== "record" || what.conversation !== view.conversation) return false;
-  const place = placeOf(what, view) ?? null, mine = words(what.text), nameOf = nameIn(view);
-  const others = new Map(sent.flatMap((one) => one.what.kind === "message" ? [[one.entry ?? has.get(one.request), words(one.what.text)] as const] : []));
+export function isMissing({ request, what, state, entry, settled }: Sent, view: ChatView, sent: readonly Sent[], has: Places): boolean {
+  if (what.kind !== "message" || state !== "delivered" || entry !== undefined || has.has(request) || UNWRITTEN.test(what.text) || view.from !== "record" || (what.begun ? view.before !== null || !isBegun(view.entries, settled!) : what.conversation !== view.conversation)) return false;
+  const place = what.begun ? 0 : placeOf(what, view) ?? null, mine = words(what.text), nameOf = nameIn(view), others = ownIn(sent, has);
   const holds = (said: string): boolean => mine ? ` ${said} `.includes(` ${mine} `) : what.files.some(({ name, path }) => said.includes(words(path ?? name)));
   return place !== null && view.entries.slice(place).every((said) => {
     const other = others.get(nameOf(said));
-    return said.type !== "user" || (other !== undefined && (words(said.text) === other || !holds(words(said.text))));
+    return said.type !== "user" || (what.begun ? !holds(words(said.text)) : other !== undefined && (words(said.text) === other || !holds(words(said.text))));
   });
+}
+
+/** Whether it stands further up than what is here, or in another conversation: nothing here tells what became of it. */
+const isEarlier = (item: Sent, what: Message, view: ChatView): boolean => view.from === "record" && view.entries.length > 0
+  && (isElsewhere(what, view) || placeOf(what, view) === null || (placeOf(what, view) === undefined && item.made < sinceOf(view.entries)));
+
+/** Whether one that waited in the agent's own queue does so no more, though its record does not have it: somebody took it back at the terminal, or the program ended. Not one that a long chat may have further up, nor a command, which the record has late or never. */
+export const isBack = (item: Sent, view: ChatView, has: Places): boolean => item.what.kind === "message" && item.state === "delivered" && item.entry === undefined && !has.has(item.request)
+  && view.from === "record" && !isUnwritten(item) && !isElsewhere(item.what, view) && !isEarlier(item, item.what, view);
+
+const linesOf = (text: string): string => `\n${text.split("\n").map(words).filter(Boolean).join("\n")}\n`;
+/** Whether all its lines stand in something that was said since, or that waits, as of one that somebody took back and sent anew with more. What was sent from here as it stands there is none of that, and files are more than their words. */
+export function isJoined(item: Sent, view: ChatView, sent: readonly Sent[], has: Places): boolean {
+  const { what } = item;
+  if (what.kind !== "message" || what.files.length > 0) return false;
+  const mine = linesOf(what.text), others = ownIn(sent, has), nameOf = nameIn(view), holds = (text: string, at: string | number): boolean => others.get(at) !== words(text) && linesOf(text).includes(mine);
+  return sinceIn(item, what, view).some((entry) => entry.type === "user" && holds(entry.text, nameOf(entry))) || view.queue?.some(holds) === true;
 }
 
 /**
  * Of commands that were carried out and that the record does not have, by their requests: the entry that is what one
  * printed, which says itself nothing of who asked; null where the record has nothing at all since.
  */
-export function printedBy(sent: readonly Sent[], view: ChatView, has: ReadonlyMap<string, string> = found(sent, view)): Map<string, string | null> {
+export function printedBy(sent: readonly Sent[], view: ChatView, has: Places = found(sent, view)): Map<string, string | null> {
   const all = new Map<string, string | null>(), taken = new Set<string>();
   const commands = view.from !== "record" ? [] : sent.flatMap(({ request, what, state, entry, opened, settled, made }) =>
     what.kind === "message" && state === "delivered" && !opened && entry === undefined && !has.has(request) && /^\s*\/[^\s/]*(?:\s|$)/.test(what.text) && !isElsewhere(what, view) ? [{ request, what, settled, made }] : []);
@@ -311,13 +387,13 @@ const SILENT_FOR_MS = 10 * 60_000;
 /**
  * What was delivered and is over, though the record never had it, as `/model`: the agent has rested since, or has no
  * record; not one that `isMissing`, or may stand further up, or opened a view that may be there still, or whose output is here. A command also
- * where the agent came to something that was sent after it.
+ * where the agent came to something that was sent after it. And what was missing, once it `isJoined` to something else.
  */
 export function spent(sent: readonly Sent[], view: ChatView, resting: boolean, now = Date.now()): Set<string> {
-  const has = found(sent, view), opened = openedIn(sent, now), carried = printedBy(sent, view, has), last = sent.findLastIndex(({ request, entry }) => entry !== undefined || has.has(request));
-  const isOver = (item: Sent, at: number): boolean => item.what.kind === "message" && item.state === "delivered" && item.entry === undefined && !has.has(item.request)
-    && !carried.get(item.request) && !(carried.has(item.request) && now - item.settled! < SILENT_FOR_MS)
-    && (((resting || view.from !== "record") && now - item.settled! > GONE_MS && item !== opened && !isAbove(item, view) && !isMissing(item, view, sent, has)) || (at < last && isUnwritten(item)));
+  const has = found(sent, view), opened = openedIn(sent, now), carried = printedBy(sent, view, has), last = sent.findLastIndex(({ request, entry }) => entry !== undefined || typeof has.get(request) === "string");
+  const isOver = (item: Sent, at: number): boolean => item.what.kind === "message" && item.entry === undefined && !has.has(item.request)
+    && !carried.get(item.request) && !(carried.has(item.request) && now - item.settled! < SILENT_FOR_MS) && (item.state === "missing" ? isJoined(item, view, sent, has) : item.state === "delivered"
+    && (((resting || view.from !== "record") && now - item.settled! > GONE_MS && item !== opened && !isAbove(item, view) && !isMissing(item, view, sent, has) && !isUnheard(item, view)) || (at < last && isUnwritten(item))));
   return new Set(sent.filter(isOver).map(({ request }) => request));
 }
 
@@ -328,13 +404,13 @@ const SHORTENS = /^\s*\/(?:compact|compress)(?!\S)/i;
  * sent it had seen what went wrong, at the end; what was said elsewhere moves it nowhere, as nobody may have seen it here. And a
  * command that made the conversation shorter, of which many a record has no word: above the line that says so.
  */
-export function aboveOf(sent: readonly Sent[], view: Of, has: ReadonlyMap<string, string>): Map<string, string> {
-  const of = `${view.conversation} `, said = sent.flatMap(({ request, made, entry = has.get(request) }) => entry?.startsWith(of) ? [{ made, id: entry.slice(of.length) }] : []);
+export function aboveOf(sent: readonly Sent[], view: Of, has: Places): Map<string, string> {
+  const of = `${view.conversation} `, said = sent.flatMap(({ request, made, entry = has.get(request) }) => typeof entry === "string" && entry.startsWith(of) ? [{ made, id: entry.slice(of.length) }] : []);
   const nextOf = (one: Sent): { id: string } | undefined => {
     const { what, state } = one, place = what.kind === "message" && state === "delivered" && SHORTENS.test(what.text) && !isElsewhere(what, view) && placeOf(what, view);
     return isTrouble(one) ? said.find(({ made }) => made > one.settled!) : typeof place === "number" ? view.entries.slice(place).find((entry) => entry.type === "note" && entry.of === "summary") : undefined;
   };
-  return new Map(sent.flatMap((one) => { const next = nextOf(one); return next ? [[one.request, next.id]] : []; }));
+  return new Map(sent.flatMap((one) => { const next = has.has(one.request) ? undefined : nextOf(one); return next ? [[one.request, next.id]] : []; }));
 }
 
 const sinceOf = (entries: readonly Entry[]): number => entries.find(({ at }) => at !== null)?.at ?? Infinity;
@@ -356,15 +432,14 @@ export const isAbove = (item: Sent, view: ChatView): boolean => item.what.kind =
 export const shown = (sent: readonly Sent[], view: ChatView | null, resting: boolean, now = Date.now()): Sent[] => {
   const entries = view?.entries ?? [], since = sinceOf(entries), has = view && found(sent, view), done = view && spent(sent, view, resting, now), carried = view && printedBy(sent, view, has!);
   const cleared = entries.length > 0 ? -1 : sent.findLastIndex(({ state, what }) => state === "delivered" && what.kind === "message" && what.after !== null && what.after !== SCREEN);
-  const isEarlier = (item: Sent, what: Message): boolean => view?.from === "record" && entries.length > 0
-    && (isElsewhere(what, view) || placeOf(what, view) === null || (placeOf(what, view) === undefined && item.made < since));
   return sent.filter((item, i) => {
     const { what, state } = item;
     if (what.kind === "answer") return what.question.screen ? isTrouble(item) : state !== "delivered" || askedAt(item) >= since;
-    if (item.entry !== undefined || has?.has(item.request)) return false;
+    const place = item.entry ?? has?.get(item.request);
+    if (place !== undefined) return typeof place === "number";
     // it stands above what it printed
     if (carried?.get(item.request)) return true;
-    return state !== "delivered" || !(isEarlier(item, what) || done?.has(item.request) || (i <= cleared && (resting || (view !== null && isElsewhere(what, view)))));
+    return state !== "delivered" || !((view !== null && isEarlier(item, what, view)) || done?.has(item.request) || (i <= cleared && (resting || (view !== null && isElsewhere(what, view)))));
   });
 };
 /** So long after it was delivered, and in a rest of the agent, the record has a message or never will. */
