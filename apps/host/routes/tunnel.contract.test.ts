@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ACCOUNT, createListedPc } from "../account/listed-pc.test-helpers.ts";
@@ -344,5 +344,23 @@ describe.skipIf(process.platform === "win32")("the way to this PC from any netwo
     const ovis = start(stateDir), phone = await ovis.pair("phone", "drive");
     expect((await phone.ask("/v1/way")).status).toBe(404);
     expect(readFileSync(file, "utf8")).toBe('{"secret":');
+  });
+
+  it("lets no other person of this PC write where its keys and its program are", async () => {
+    env("OVIS_TUNNEL", "1");
+    const stateDir = folder(), file = join(stateDir, "next-tunnel.json"), first = start(stateDir);
+    await until(() => first.told()[0]);
+    await first.stop();
+    for (const one of [stateDir, file]) chmodSync(one, 0o707);
+    const ovis = start(stateDir);
+    await until(() => ovis.told()[0]);
+    expect([stateDir, file].map((one) => statSync(one).mode & 0o002)).toEqual([0, 0]);
+    await ovis.stop();
+    // what is no file of this person is not read, and nothing is started
+    renameSync(file, `${file}.old`); symlinkSync(join(stateDir, "nowhere"), file);
+    using warns = spyOn(console, "warn").mockImplementation(() => {});
+    const off = start(stateDir);
+    expect(warns.mock.calls.flat()).toContain(`tunnel: it is off, as ${file} could not be followed (ENOENT)`);
+    expect(off.told()).toEqual([]);
   });
 });
