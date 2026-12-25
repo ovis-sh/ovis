@@ -158,7 +158,8 @@ async function drain(base: string): Promise<void> {
             if (key === "customThemes") { for (const s of sides) clearedCustom.delete(s); if (clearedCustom.size === 0) pending.delete("customThemes"); }
             else if (JSON.stringify(unsent[key]) === JSON.stringify(batch[key])) { delete unsent[key]; pending.delete(key); rollback.delete(key); }
           }
-          if (!("quickReplies" in unsent)) listBase = undefined;
+          // what was typed while this was on its way starts from what the PC has now
+          if (!("quickReplies" in unsent)) listBase = undefined; else if ("quickReplies" in batch) listBase = stringList(doc.settings.quickReplies) ?? listBase;
           if (Object.keys(unsent).length === 0 && clearedCustom.size === 0 && !alertsDirty) update({ failed: null, retrying: false, blocked: false });
           savedDoc = true; break;
         }

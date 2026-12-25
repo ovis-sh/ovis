@@ -368,6 +368,35 @@ it("60e B: removing or editing a quick reply added by another device after an ol
   expect(settingsMod.all["quickReplies"]).toEqual(["a", "cd"]);
 });
 
+it("goes on from what the PC has just kept when somebody types on during a save and another device adds a reply", async () => {
+  let rev = 1, serverReplies = ["a"], puts = 0;
+  const answer = (status = 200): Response => new Response(JSON.stringify(status === 200 ? { revision: rev, settings: { quickReplies: serverReplies } } : preferencesConflict({ revision: rev, settings: { quickReplies: serverReplies } })), { status });
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!reqUrl(input).endsWith("/api/preferences")) return new Response("{}", { status: 200 });
+    if ((init?.method ?? "GET") === "GET") return answer();
+    const body = JSON.parse(typeof init!.body === "string" ? init!.body : "") as { settings: Record<string, unknown>; expected_revision?: number };
+    if (body.expected_revision !== rev) return answer(409);
+    rev++;
+    serverReplies = body.settings["quickReplies"] as string[];
+    const kept = answer();
+    if (++puts === 1) {
+      await Bun.sleep(100);
+      // the other device is quicker than the next save from here
+      rev++;
+      serverReplies = [...serverReplies, "c"];
+    }
+    return kept;
+  }) as unknown as typeof fetch;
+  syncMod.loadPreferences({ address: "", watch: false });
+  await Bun.sleep(20);
+  takenMod.take({ quickReplies: ["a"] });
+  settingsMod.set("quickReplies", ["a", "b"]);
+  await Bun.sleep(650);
+  settingsMod.set("quickReplies", ["a", "bb"]);
+  await Bun.sleep(900);
+  expect([...serverReplies].sort()).toEqual(["a", "bb", "c"]);
+});
+
 it("60e C & G: storage events preserve pending keys across two windows and ignore non-settings keys", () => {
   settingsMod.set("quickReplies", ["a", "ab"]);
   const beforeVer = settingsMod.settingsVersion();

@@ -32,6 +32,14 @@ export const glanceAt = (): "session" | "week" => oneOf(["session", "week"], (sa
 /** It has started anew since it was read: nobody knows yet what is used of it. */
 export const isOver = ({ resets }: Window, now: number): boolean => resets !== null && resets <= now;
 
+const RECENT_MS = 3_600_000;
+/** Numbers are young enough that asking too often is nothing to complain of. */
+export const isFreshSlow = ({ problem, read, windows, extra, spare }: Pick<Limit, "problem" | "read" | "windows" | "extra" | "spare">, now: number): boolean =>
+  problem === "slow_down" && read !== null && (windows.length > 0 || extra !== null || !!spare?.count) && now - read < RECENT_MS;
+/** Its numbers stand in full colour and rank beside the rest. */
+export const isCurrent = (account: Pick<Limit, "problem" | "read" | "windows" | "extra" | "spare">, now: number): boolean =>
+  account.problem === null || account.problem === "resting" || isFreshSlow(account, now);
+
 /** What is `used`, from 0 to 1, as the percentage somebody wants to see. */
 export const percentOf = (used: number, count: Choice["count"]): number => Math.min(100, Math.max(0, Math.round((count === "left" ? 1 - used : used) * 1000) / 10));
 
@@ -61,7 +69,7 @@ export function sourcesOf(pcs: readonly PcView[], source: string): readonly PcVi
 export function accountsOf(pcs: readonly PcView[], sort: Choice["sort"], glance: "session" | "week", now: number): [agent: string, accounts: Account[]][] {
   const read = new Map<string, Account[]>();
   // a newer reading is better, and one that went wrong or has no numbers is worse than any other
-  const worth = ({ problem, read, off, windows, extra, spare }: Account): number => (read ?? 0) + (problem ? 0 : 2e15) + (windows.length > 0 || extra || spare?.count ? 1e15 : 0) + (off ? 0 : 1);
+  const worth = (account: Account): number => (account.read ?? 0) + (account.problem === null || account.problem === "resting" ? 2e15 : isFreshSlow(account, now) ? 1.5e15 : 0) + (account.windows.length > 0 || account.extra || account.spare?.count ? 1e15 : 0) + (account.off ? 0 : 1);
   // a change of the order comes as a change of each account: they stay where they were in what is known of the PC
   for (const pc of pcs) for (const entity of [...pc.entities.values()].filter((entity) => entity.kind === "limit").sort((a, b) => (a.place ?? 0) - (b.place ?? 0))) {
     read.set(entity.id, [...read.get(entity.id) ?? [], { ...entity, pc: pc.id === null ? null : pc.name, off: pc.connection !== "live" && !pc.brief }]);
@@ -86,7 +94,7 @@ export function accountsOf(pcs: readonly PcView[], sort: Choice["sort"], glance:
   if (sort === "manual") return [...services];
   const usedOf = (window: Window | undefined): number => !window || isOver(window, now) ? 0 : window.used;
   // by the window that is shown at a glance, then by the fullest; what cannot be read now comes last
-  const rank = (account: Account): number[] | null => account.problem || account.windows.length === 0 ? null : [usedOf(glanceOf(account, glance)), Math.max(...account.windows.map(usedOf))];
+  const rank = (account: Account): number[] | null => !isCurrent(account, now) || account.windows.length === 0 ? null : [usedOf(glanceOf(account, glance)), Math.max(...account.windows.map(usedOf))];
   return [...services].map(([agent, accounts]) => [agent, accounts.map((account) => ({ account, by: rank(account) })).sort((a, b) =>
     !a.by || !b.by ? Number(!a.by) - Number(!b.by) : (a.by[0]! - b.by[0]! || a.by[1]! - b.by[1]!) * (sort === "remaining" ? 1 : -1)).map(({ account }) => account)]);
 }

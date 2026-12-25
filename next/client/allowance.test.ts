@@ -5,7 +5,7 @@ import type { PcView } from "./pc.ts";
 // it belongs to a browser: what it reads of one while it loads
 Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })) });
 Object.defineProperty(navigator, "language", { value: "en", configurable: true });
-const { accountsOf, foldable, sourcesOf } = await import("./allowance.ts");
+const { accountsOf, foldable, isCurrent, isFreshSlow, sourcesOf } = await import("./allowance.ts");
 
 const NOW = 1_800_000_000_000;
 const limit = (account: string, used: number, more: Partial<Limit> = {}): Limit =>
@@ -72,4 +72,20 @@ it("folds a model's own limit away until it is nearly used up", () => {
   expect(foldable(windows, NOW).map((some) => some.map(({ of }) => of))).toEqual([[null, "Opus", "Fable"], ["Sonnet"]]);
   // a plan that counts only by model has nothing else to show
   expect(foldable(windows.slice(1), NOW)[1]).toEqual([]);
+});
+
+it("treats resting accounts and recent slow-down numbers as live, and ranks hub faults last while keeping their numbers", () => {
+  const rest = limit("rest", 1, { problem: "resting", until: NOW + 60_000 });
+  const freshSlow = limit("fresh-slow", .3, { problem: "slow_down", read: NOW - 15 * 60_000, until: NOW + 60_000 });
+  const oldSlow = limit("old-slow", .2, { problem: "slow_down", read: NOW - 2 * 3_600_000, until: NOW + 60_000 });
+  const hubDown = limit("hub-down", .4, { problem: "hub_down" });
+  const hubAuth = limit("hub-auth", .5, { problem: "hub_signed_out" });
+  expect([isFreshSlow(freshSlow, NOW), isFreshSlow(oldSlow, NOW)]).toEqual([true, false]);
+  expect([rest, freshSlow, oldSlow, hubDown, hubAuth].map((one) => isCurrent(one, NOW))).toEqual([true, true, false, false, false]);
+  const all = pc("", oldSlow, rest, hubDown, freshSlow, hubAuth);
+  expect(shown([all], "remaining").map((account) => (account as unknown[])[0])).toEqual(["fresh-slow", "rest", "old-slow", "hub-down", "hub-auth"]);
+  expect(shown([all], "used").map((account) => (account as unknown[])[0])).toEqual(["rest", "fresh-slow", "old-slow", "hub-down", "hub-auth"]);
+  // resting preserves its retry time and wins over an older reading
+  const merged = accountsOf([pc("", limit("rest", .8, { read: NOW - 60_000 })), pc("mini", rest)], "manual", "session", NOW)[0]![1][0]!;
+  expect(merged).toMatchObject({ problem: "resting", until: NOW + 60_000, windows: [{ used: 1 }] });
 });
