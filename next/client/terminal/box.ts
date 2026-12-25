@@ -203,6 +203,8 @@ export class TerminalBox {
     const themes = new MutationObserver(() => {
       this.view.look({ colors: colorsNow() });
       this.#looks();
+      // the ground around it takes them too
+      this.#show({});
     });
     themes.observe(document.documentElement, { attributeFilter: ["data-theme", "data-palette"] });
     // a phone that is put away needs the size no more that it asked for

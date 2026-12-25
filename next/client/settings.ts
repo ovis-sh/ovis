@@ -1,6 +1,7 @@
 import { ONE_SIDED } from "./one-sided.ts";
+import palettesAt from "./palettes.css?url";
 import { recall, remember } from "./remember.ts";
-import { PAGE } from "./way.ts";
+import { PAGE, styleIn } from "./way.ts";
 
 /**
  * The settings a person made in the old client, read where it keeps them. Nothing is written but whether alerts are on,
@@ -117,9 +118,25 @@ function noto(): string {
 /** The terminal's colours of a theme somebody brought along, once the page is drawn in it (own-theme.ts). */
 export const brought: { terminal?: Readonly<Record<string, string>> } = {};
 
-/** Both halves of a pair have one name in palettes.css. */
+/** Safari counts a `<style>` only once no style sheet is on its way any more, and a phone's bars would keep the colours from before. */
+export function addColors(css: string): void {
+  try {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(css);
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  } catch {
+    // Safari before 16.4
+    document.head.append(Object.assign(document.createElement("style"), { textContent: css }));
+  }
+}
+let added: Promise<void> | undefined;
+/** The themes beside Codex. */
+const palettes = (): Promise<void> => added ??= styleIn(palettesAt).then(addColors).catch((error: unknown) => { added = undefined; throw error; });
+/** Both halves of a pair have one name there. */
 const paletteOf = (theme: string): string => theme.replace(/-(?:latte|day)$/, "");
 
+/** A phone's own bars, or that of the installed app's window, take the colour of the header beside them, and their signs what stands out on it. */
+const bars = (): void => { document.querySelector('meta[name="theme-color"]')?.setAttribute("content", getComputedStyle(document.documentElement).getPropertyValue("--chrome").trim()); };
 let dark: MediaQueryList;
 /** Which picture of the page is the last: one that comes late does not take the place of a later one. */
 let picture = 0;
@@ -127,13 +144,11 @@ let picture = 0;
 export async function paint(): Promise<void> {
   const mine = ++picture, mode = settings.theme ?? (dark.matches ? "dark" : "light"), name = chosen(mode), palette = paletteOf(name);
   const own = (saved("ovis:custom-themes") as Record<string, unknown> | null)?.[mode], theme = ONE_SIDED[name] ?? mode, { dataset } = document.documentElement;
-  // a phone's own bars, or that of the installed app's window, take the colour of the header beside them, and their signs what stands out on it
-  const bars = (): void => { document.querySelector('meta[name="theme-color"]')?.setAttribute("content", getComputedStyle(document.documentElement).getPropertyValue("--chrome").trim()); };
   // the style that every page has knows Codex alone: a page that opens has at least its right side, and an open one turns once it has all of the other
   const plain = (): void => { Object.assign(dataset, { theme, palette: "codex" }); bars(); };
   if (mine === 1) plain();
   try {
-    if (palette !== "codex") await import("./palettes.css");
+    if (palette !== "codex") await palettes();
     // a theme file somebody brought along
     const brings = typeof own === "string" ? await import("./own-theme.ts") : null;
     if (mine !== picture) return;
@@ -152,8 +167,10 @@ export async function paint(): Promise<void> {
 export function followTheme(): Promise<void> {
   // no sooner, as only from here on somebody says it where it goes wrong
   dark = matchMedia("(prefers-color-scheme: dark)");
+  // before 16.4 Safari has only the `<style>`, which counts once the last sheet on its way is here
+  if (!("adoptedStyleSheets" in Document.prototype)) document.head.addEventListener("load", bars, true);
   // the colours of the other side are here before the device turns to it
-  if (!settings.theme && (["dark", "light"] as const).some((mode) => paletteOf(chosen(mode)) !== "codex")) import("./palettes.css").catch(() => {});
+  if (!settings.theme && (["dark", "light"] as const).some((mode) => paletteOf(chosen(mode)) !== "codex")) palettes().catch(() => {});
   dark.addEventListener?.("change", () => void paint());
   const drawn = paint(), { uiFont, chatFont } = settings, { style, dataset } = document.documentElement;
   // ours draw the letters that a chosen font has not
