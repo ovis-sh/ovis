@@ -1,5 +1,5 @@
 import type { Way } from "../../../../next/client/way.ts";
-import { fileFromResponse, FileSaveTooLargeError, fileSaveRoute, saveInApp, shareFile } from "../lib/saveImage.ts";
+import { downloadLeavesApp, fileFromResponse, FileSaveTooLargeError, fileSaveRoute, saveInApp, shareFile } from "../lib/saveImage.ts";
 import { RelayResourceTooLargeError } from "../lib/relay/resources.ts";
 import type { PhonePc } from "./pcs.ts";
 
@@ -17,6 +17,8 @@ type From = Pick<PhonePc, "fetch" | "address"> & { readonly candidate: Pick<Phon
 export async function download(pc: From, target: string): Promise<Saved> {
   const route = fileSaveRoute(), name = new URL(target, location.href).searchParams.get("path")?.split(/[\\/]/).at(-1) || "file";
   if (route === "update") return "update";
+  // an iPhone's app on a plain address: it has no sheet there, and a link would put the file in the page's place
+  if (route === "link" && downloadLeavesApp()) return "failed";
   if (route === "link") {
     const over = new AbortController(), link = document.createElement("a"), address = await pc.address(target, over.signal).catch(tooLarge);
     if (address === null) return "too_large";

@@ -1,5 +1,7 @@
 import { afterAll, expect, it } from "bun:test";
 import type { Way } from "../../../../next/client/way.ts";
+// before there is a location here: with one it is of a page
+import "../lib/newScreens.ts";
 
 const given = globalThis as unknown as Record<string, unknown>, names = ["Capacitor", "document", "localStorage", "navigator", "location", "ovisWay"], before = names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
 afterAll(() => { for (const [name, was] of before) { delete given[name]; if (was) Object.defineProperty(globalThis, name, was); } });
@@ -28,4 +30,15 @@ it("saves a file, and pastes and copies, through the app, on a page that a PC se
   expect(await navigator.clipboard.readText()).toBe("ls -la");
   const [item] = await navigator.clipboard.read();
   expect([item!.types, await (await item!.getType("image/png")).text()]).toEqual([["image/png"], "a picture"]);
+  // an iPhone has no sheet on a plain address, and a link would leave the page
+  let links = 0;
+  stand("document", { hidden: true, addEventListener: () => {}, createElement: () => { links++; return { click: () => {} }; } });
+  stand("Capacitor", { isNativePlatform: () => true, getPlatform: () => "ios", PluginHeaders: [] });
+  expect([await way.download!("/v1/panes/p/files?path=%2Fshop%2Fa.txt&download="), links]).toEqual(["failed", 0]);
+  // before iOS 16.4 the app's could not be read: the browser's stays
+  const { useAppsClipboard } = await import("./app.ts"), own = {};
+  stand("Capacitor", { isNativePlatform: () => true, getPlatform: () => "ios", PluginHeaders: [plugin("OvisClipboard", "readText", "writeText", "read")] });
+  stand("navigator", { userAgent: "iPhone", clipboard: own });
+  useAppsClipboard();
+  expect(navigator.clipboard as unknown).toBe(own);
 });

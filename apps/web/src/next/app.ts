@@ -9,6 +9,8 @@ import { callNative, CLIPBOARD_PLUGIN, hasNativeMethod } from "../lib/nativeApp.
 export function useAppsClipboard(): void {
   const has = (method: string): boolean => hasNativeMethod(CLIPBOARD_PLUGIN, method);
   if (!has("readText") || !has("writeText")) return;
+  // the app's is read for a press alone, which WebKit tells of only since iOS 16.4: before, the browser's own can still be asked
+  if (!("userActivation" in navigator) && "clipboard" in navigator) return;
   const writeText = async (text: string): Promise<void> => { await callNative(CLIPBOARD_PLUGIN, "writeText", { text }); };
   const read = async (): Promise<Pick<ClipboardItem, "types" | "getType">[]> => {
     const found = await readClipboardContent(true), blob = "image" in found ? found.image : new Blob([found.text], { type: "text/plain" });
