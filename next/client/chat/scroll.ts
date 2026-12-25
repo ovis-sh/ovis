@@ -151,11 +151,12 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
       return true;
     }
     const { row, top, foot, at, last, nameless } = now, end = lastOf(box), to = box.scrollTop, side = HANGS ? 1 : -1, off = (from: number): number => side * (to - from);
-    // it became another one, as a stretch of work that goes on further up. That is above what is read, which stays as far from the end as it was
-    if (!row.isConnected) { if (!HANGS) box.scrollTop = end - restAt(off(end) <= 1 ? at : to, last); hold(); return false; }
     // rows are taken for higher than they are until they come near. Where they turn out lower there can be less to scroll
-    // than up to here, and the browser goes back to where that ends: nobody scrolled so far, but for a bounce past the end
-    const taken = off(end) <= 1 ? side * Math.max(0, Math.min(off(at), off(last))) : 0;
+    // than up to here, and the browser goes back to where that ends: nobody scrolled so far, but for a bounce past the end.
+    // From the end of a box that stands it may have gone on by now, as for whoever marks words over the upper edge
+    const ends = HANGS ? to : end, taken = HANGS && off(end) > 1 ? 0 : side * Math.max(0, Math.min(side * (ends - at), side * (ends - last)));
+    // it became another one, as a stretch of work that goes on further up. That is above what is read, which stays as far from the end as it was
+    if (!row.isConnected) { if (!HANGS) box.scrollTop = end - restAt(to - taken, last); hold(); return false; }
     // and all of it goes with the lower end of the box, as where a keyboard comes, or what is pressed to answer
     const scrolled = to - at - taken, wanted = top - scrolled + footOf(box) - foot, moved = topOf(row) - wanted, grew = HANGS ? -moved : end - last - moved;
     if (nameless && !isWritten(row)) {

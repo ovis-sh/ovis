@@ -3422,18 +3422,7 @@ export const WAYS: Ways = {
     pc.chats.set("pay", talk(...Array.from({ length: 300 }, (_, i) => ({ type: i % 5 ? "text" as const : "user" as const, text: `Line ${i}. ${"More words of it. ".repeat(i * 7 % 60)}` }))));
     await open();
     await see(page.getByText("Line 299."));
-    // by how much what stands in the middle of the screen goes down from frame to frame
-    await page.evaluate(() => {
-      const box = document.querySelector(".scroller")!, went: number[] = (window as unknown as { went: number[] }).went = [], middle = box.getBoundingClientRect().top + box.clientHeight / 2;
-      let row: Element | undefined, top = 0;
-      const look = (): void => {
-        if (row?.isConnected) went.push(row.getBoundingClientRect().top - top);
-        row = Array.from(box.querySelectorAll(".row")).find((row) => row.getBoundingClientRect().bottom > middle);
-        top = row?.getBoundingClientRect().top ?? 0;
-        requestAnimationFrame(look);
-      };
-      requestAnimationFrame(look);
-    });
+    const goes = await watched(page);
     const rows = (): Promise<number> => page.locator(".row").count(), before = await rows();
     await page.mouse.move(550, 400);
     let turned = 0;
@@ -3443,10 +3432,27 @@ export const WAYS: Ways = {
       await Bun.sleep(10);
     }
     await Bun.sleep(300);
-    const went = await page.evaluate(() => (window as unknown as { went: number[] }).went.map(Math.round)), all = went.reduce((sum, one) => sum + one, 0), came = await rows() - before;
+    const went = await goes(), all = went.reduce((sum, one) => sum + one, 0), came = await rows() - before;
     ok(came >= 50 && all > 5_000, `${came} rows came, and it went ${all} px`);
     // the browser rounds each time something comes
     ok(all <= turned + 100 && Math.min(...went) >= -2, `turned by ${turned} px, and it went ${all}: ${went.filter((one) => one).join()}`);
+  } },
+
+  "a chat goes up evenly for whoever marks words over its upper edge, though all rows above that get their own height at once": { on: "chromium", size: { width: 1100, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 300 }, (_, i) => ({ type: i % 5 ? "text" as const : "user" as const, text: `Line ${i}. ${"More words of it. ".repeat(i * 7 % 60)}` }))));
+    await open();
+    const last = page.getByText("Line 299.");
+    await see(last);
+    await rest(last);
+    const { x, y } = (await last.boundingBox())!, goes = await watched(page);
+    await page.mouse.move(x + 60, y + 10);
+    await page.mouse.down();
+    for (const up of [y - 100, y - 300, 5]) { await page.mouse.move(x + 100, up); await Bun.sleep(50); }
+    await Bun.sleep(600);
+    await page.mouse.up();
+    const went = await goes();
+    ok(went.some((one) => one > 0) && Math.max(...went.map(Math.abs)) <= 100, went.filter((one) => one).join());
   } },
 
   "whoever is at the end of a chat stays there whatever becomes of its box and of what stands in it, and leaves it as slowly as they like": { async walk({ page, pc, open }) {
@@ -7202,6 +7208,22 @@ const holds = (page: Page, key: string, words: string): Promise<void> => until((
   const asked = indexedDB.open("ovis-next");
   asked.onsuccess = () => { const got = asked.result.transaction("kept").objectStore("kept").get(${JSON.stringify(key)}); got.onsuccess = () => { asked.result.close(); done(got.result?.text === ${JSON.stringify(words)}); }; };
 })`));
+
+/** Asked later, by how much what stood in the middle of a chat went down from each frame to the next since. */
+async function watched(page: Page): Promise<() => Promise<number[]>> {
+  await page.evaluate(() => {
+    const box = document.querySelector(".scroller")!, went: number[] = (window as unknown as { went: number[] }).went = [], middle = box.getBoundingClientRect().top + box.clientHeight / 2;
+    let row: Element | undefined, top = 0;
+    const look = (): void => {
+      if (row?.isConnected) went.push(row.getBoundingClientRect().top - top);
+      row = Array.from(box.querySelectorAll(".row")).find((row) => row.getBoundingClientRect().bottom > middle);
+      top = row?.getBoundingClientRect().top ?? 0;
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  return () => page.evaluate(() => (window as unknown as { went: number[] }).went.map(Math.round));
+}
 
 /** How much of a chat is left below what is seen: its box hangs on its end, but in Chrome. */
 const leftBelow = (log: Locator): Promise<number> => log.evaluate((box) => Math.round(getComputedStyle(box).flexDirection === "column-reverse" ? Math.abs(box.scrollTop) : box.scrollHeight - box.clientHeight - box.scrollTop));
