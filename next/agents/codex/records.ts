@@ -171,7 +171,7 @@ function tell(line: Json): Told[] {
     case "function_call": case "custom_tool_call": {
       const input = inputOf(payload["arguments"] ?? payload["input"]);
       // a question it goes on without: a message answers it
-      if (payload["name"] === ASIDE) return text("text", ((input["questions"] ?? []) as Json[]).map(({ title, options }) => [title, ...(options ?? []).map((option: string) => `- ${option}`)].join("\n")).join("\n\n")).map((told) => ({ ...told, call: payload["call_id"] }));
+      if (payload["name"] === ASIDE) return text("text", ((input["questions"] ?? []) as Json[]).map(({ title, options }) => [title, ...(options ?? []).map((option: string) => `- ${option}`)].join("\n")).join("\n\n")).map((told) => ({ ...told, asks: true, call: payload["call_id"] }));
       // a patch is one, also where the shell or a script is given it. What else such a script does is a call of its own
       const { path, patch, ...rest }: Json = input, call = { type: "call" as const, at, call: payload["call_id"], name: payload["name"], input }, isPatch = patch && /^(?:exec|shell)/.test(call.name);
       if (isPatch && input["script"]) return [{ ...call, call: `${call.call}${IN_SCRIPT}`, name: "apply_patch", input: { path, patch } }, { ...call, input: rest }];
