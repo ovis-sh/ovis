@@ -1,13 +1,13 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { accountsOf, choice, choose, type Choice, glanceAt, glanceOf, isOver, percentOf, serviceOf, sourcesOf, toneOf, type Window } from "./allowance.ts";
-import { t } from "./limits-words.ts";
+import { accountsOf, choice, choose, type Choice, glanceAt, glanceOf, isCurrent, isOver, percentOf, serviceOf, sourcesOf, toneOf, type Window } from "./allowance.ts";
+import { ageOf, hubProblemsOf, noteOf, t } from "./limits-words.ts";
 import { Limits } from "./limits.tsx";
 import { Mark, useNow } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { ownOf, pcOf } from "./pcs.ts";
 import { settings } from "./settings.ts";
 import { use } from "./used.ts";
-import { percent } from "./words.ts";
+import { percent, since } from "./words.ts";
 
 const TEXT = { high: "text-blocked", warn: "text-notice", ok: "text-text" }, BAR = { high: "bg-blocked", warn: "bg-notice", ok: "bg-dim" };
 
@@ -36,15 +36,17 @@ export function Usage({ pcs }: { pcs: readonly PcView[] }) {
 
   // a PC that is off cannot take back what it told before they were turned off. One that was chosen has its choice, though it tells of no account
   if (!(pcOf(ownOf(pcs))?.usage ?? settings.usage) || (services.length === 0 && !pcs.some(({ entities }) => [...entities.values()].some(({ kind }) => kind === "limit")))) return null;
-  const said = services.flatMap(([agent, accounts]) => accounts.map((account) => {
+  const said = [...hubProblemsOf(services).map((kind) => t.usageProblem[kind]()), ...services.flatMap(([agent, accounts]) => accounts.map((account) => {
     const window = glanceOf(account, glance), short = account.windows.find((other) => other !== window && !isOver(other, now) && toneOf(other.used) === "high");
-    const say = ({ used }: Window): string => t.counted(percent(percentOf(used, chosen.count)), chosen.count);
-    return `${serviceOf(agent)} · ${account.account} ${window && !isOver(window, now) ? say(window) : "—"}${short ? ` (${[t.spans[short.span], short.of].filter(Boolean).join(" · ")} ${say(short)})` : ""}`;
-  })).join(", ");
+    const say = ({ used }: Window): string => t.counted(percent(percentOf(used, chosen.count)), chosen.count), note = noteOf(account, now), age = ageOf(account, now);
+    const offAge = account.off && account.pc !== null && account.read !== null && account.problem !== "slow_down" ? t.readOn(account.pc, since(account.read, now)) : null;
+    const value = !window ? "—" : isOver(window, now) ? `— (${t.resetSince})` : say(window), tail = [note?.text, age ?? offAge].filter(Boolean).join(" · ");
+    return `${serviceOf(agent)} · ${account.account || t.hubAccount} ${value}${short ? ` (${[t.spans[short.span], short.of].filter(Boolean).join(" · ")} ${say(short)})` : ""}${tail ? ` — ${tail}` : ""}`;
+  }))].join(", ");
   return <Limits {...{ pcs, services, chosen, change, now }}><button type="button" {...use("usage_open")} aria-label={said ? `${t.usage}: ${said}` : t.usage} title={said || t.usage}
     className="usage flex h-7.5 min-w-0 items-center gap-1 overflow-hidden rounded-md px-1 hover:bg-row-hover aria-expanded:bg-hover touch:h-11">
     {services.length === 0 ? <span className="truncate px-1 text-xs text-dim">{t.usage}</span> : <span ref={strip} className="flex h-5.5 min-w-0 flex-wrap justify-end gap-1 overflow-hidden pt-0.5">{services.map(([agent, [first, ...more]]) => {
-      const window = glanceOf(first!, glance), over = !window || isOver(window, now), part = over ? 0 : percentOf(window.used, chosen.count), tone = over ? "ok" : toneOf(window.used), old = first!.problem !== null || first!.off;
+      const window = glanceOf(first!, glance), over = !window || isOver(window, now), part = over ? 0 : percentOf(window.used, chosen.count), tone = over ? "ok" : toneOf(window.used), old = first!.off || !isCurrent(first!, now);
       return <span key={agent} className={`relative flex h-5 flex-none items-center px-0.75 pb-0.5 ${more.length > 0 ? "gap-1.5" : "gap-0.75"} ${old ? "opacity-55" : ""}`}>
         <span className="relative"><Mark agent={{ id: agent, name: serviceOf(agent) }} size={14} />
           {more.length > 0 && <small className="absolute -top-1 -right-1.25 grid h-3.25 min-w-3.25 place-items-center rounded-full border border-line-strong bg-panel px-0.5 font-mono text-2xs/none font-semibold text-strong tabular-nums">{more.length + 1}</small>}</span>

@@ -155,8 +155,8 @@ it("Codex: how often its limit may be started anew, also where it does not say u
     .toMatchObject({ spare: { count: 2, ends: RESETS }, extra: { unlimited: true } });
   expect(await codex.read(ask(() => { throw refused; }), account)).toMatchObject({ spare: { count: 2, ends: null } });
   expect(await codex.read(ask(() => ({ credits: null })), account)).toMatchObject({ spare: { count: 2, ends: null } });
-  const none = { plan_type: "pro", rate_limit_reset_credits: { available_count: 0 } };
-  expect(await codex.read(async () => await Promise.resolve(none), account)).toMatchObject({ spare: { count: 0, ends: null } });
+  const none = { plan_type: "pro", rate_limit: { primary_window: { used_percent: 50, limit_window_seconds: 0 }, secondary_window: { used_percent: 20, limit_window_seconds: 604_800 } }, rate_limit_reset_credits: { available_count: 0 } };
+  expect(await codex.read(async () => await Promise.resolve(none), account)).toMatchObject({ windows: [{ span: "week", used: .2 }], spare: { count: 0, ends: null } });
 });
 
 it("reads a key from the next place that has it where the first is locked", async () => {
