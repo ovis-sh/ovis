@@ -35,6 +35,7 @@ enum OvisSsh {
     @MainActor
     static func loopbackRules() async -> WKContentRuleList? {
         let now = doors, ports = await tunnels.listenAll().union(now)
+        guard now == doors else { return await loopbackRules() }
         if let made = rules, made.ports == ports {
             rules = (ports, now, made.list)
             return made.list
@@ -68,19 +69,18 @@ enum OvisSsh {
     }
 
     /// Where the way to PCs from any network listens on this phone (OvisWayPlugin). It asks for a secret in the path and
-    /// passes no cookie on.
-    private static var doors: Set<Int> = []
+    /// passes no cookie on. Written on the main thread, in the order that the core says it, whichever web view hears.
+    static var doors: Set<Int> = []
 
     /// The rule made last, for a web view that is built now.
     static var latest: WKContentRuleList? { rules?.list }
 
-    /// The rule with which a page may ask at these doors too, and at no others: `has`, which its web view was given last,
+    /// The rule with which a page may ask at the doors of now too, and at no others: `has`, which its web view was given last,
     /// where that is still the one. Nil where none is needed. Throws where it cannot be made: the next word of a door tries again.
     @MainActor
-    static func rule(_ now: Set<Int>, _ has: WKContentRuleList?) async throws -> WKContentRuleList? {
-        doors = now
+    static func rule(_ has: WKContentRuleList?) async throws -> WKContentRuleList? {
         guard let rules else { return nil }
-        if let has, has === rules.list, rules.doors == now { return has }
+        if let has, has === rules.list, rules.doors == doors { return has }
         guard let list = await loopbackRules() else { throw CocoaError(.featureUnsupported) }
         return list
     }

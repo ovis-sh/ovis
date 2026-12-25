@@ -23,7 +23,8 @@ public class OvisWayPlugin: CAPPlugin, CAPBridgedPlugin {
 
     public override func load() {
         tunnels?.hears { [weak self] pc, state, doors in
-            self?.tell(doors) { if $0 { self?.notifyListeners("changed", data: ["pc": pc, "state": state]) } }
+            // a way that the page may not ask at is down for it, and it takes another one
+            self?.tell(doors) { self?.notifyListeners("changed", data: ["pc": pc, "state": $0 ? state : #"{"phase":"off","door":"http://127.0.0.1:0"}"#]) }
         }
         // whatever the page before it held open, in the web view before this one or in this
         tunnels?.left()
@@ -38,12 +39,13 @@ public class OvisWayPlugin: CAPPlugin, CAPBridgedPlugin {
     /// came instead: it may be a PC's own.
     private func tell(_ doors: Set<Int>, _ how: @escaping (_ may: Bool) -> Void) {
         DispatchQueue.main.async {
+            OvisSsh.doors = doors
             let before = self.last
             self.last = Task { @MainActor in
                 await before?.value
                 var may = true
                 do {
-                    let now = try await OvisSsh.rule(doors, self.rule)
+                    let now = try await OvisSsh.rule(self.rule)
                     if let now, now !== self.rule, let controller = self.webView?.configuration.userContentController {
                         controller.removeAllContentRuleLists()
                         controller.add(now)
