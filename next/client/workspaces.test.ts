@@ -3,6 +3,7 @@ import type { Workspace } from "../protocol/v1.ts";
 
 // it belongs to a browser: what it reads of one while it loads
 Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })) });
+Object.defineProperty(navigator, "language", { value: "en", configurable: true });
 const { branchNote, nameOf, pinnedFirst, treeOf } = await import("./workspaces.ts");
 
 const on = (name: string, repo?: string, linked = false, branch?: string): Workspace => ({ kind: "workspace", id: name, name, panes: [], tabs: [], branch, ...repo ? { repo: { id: repo, linked } } : {} });
