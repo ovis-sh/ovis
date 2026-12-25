@@ -431,6 +431,8 @@ export const TERMINAL_WAYS: Ways = {
     await open(TERMINAL);
     const rows = page.locator(".terminal-fold-row"), row = (text: string): Locator => rows.filter({ hasText: text }).first();
     await see(row("Payments now"));
+    // ligatures stay off on folded rows too, as on the other rows
+    equal(await page.locator(".terminal-fold").evaluate((el) => getComputedStyle(el).fontVariantLigatures), "none");
     const edges = async (which: Locator) => { const { x, width, height } = (await which.boundingBox())!; return { left: Math.round(x), right: Math.round(x + width), height: Math.round(height) }; };
     /** Where the last letter of a row stands. */
     const end = (which: Locator): Promise<number> => which.evaluate((row) => { const range = row.ownerDocument.createRange(), last = [...row.querySelectorAll("span")].at(-1)!; range.selectNodeContents(last); return Math.round(range.getBoundingClientRect().right); });
