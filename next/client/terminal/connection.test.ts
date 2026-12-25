@@ -159,7 +159,7 @@ it("stops a program at once, and once, and with it what was typed ahead in a she
   agent = false;
   await gap(2_000, "rm x", "\r", "\x03", "\x03", "pw");
   // it may be a password that stands behind an Enter
-  await is("\x03\x1bpwrm x", "⏎•••");
+  await is("\x03\x1bpwrm x", "⏎••••");
   press(["\x03"]);
   await is("\x03\x1bpwrm x\x03");
   // pressed again on a line that is dead, though nobody knows it yet, both would come at once
