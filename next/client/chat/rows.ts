@@ -1,18 +1,19 @@
 import type { Entry } from "../../protocol/v1.ts";
-import { isTrouble, openedIn, type Sent } from "../outbox.ts";
+import { isOpen, isTrouble, openedIn, type Sent } from "../outbox.ts";
 import { kindOf } from "./did.ts";
 import type { ChatView } from "./reader.ts";
 
+export type Failed = Extract<Entry, { type: "note" }>;
 /** What stands in the chat, from top to bottom: an entry, a stretch of work folded to one line, what can be done with an answer, or something sent from here. `of`: the turn it belongs to, by the entry that one began with; "" where that is not here. */
 export type Row =
-  | { kind: "entry"; id: string; of: string; entry: Exclude<Entry, { type: "tool" | "thinking" }>; /** For how long the agent had been at it by then, since somebody last said something; null where nobody can tell. */ after: number | null; /** A word from outside, by another session or a task, with which a turn begins. */ begins?: boolean; /** Said while the agent worked: its turn goes on. */ during?: boolean }
+  | { kind: "entry"; id: string; of: string; entry: Exclude<Entry, { type: "tool" | "thinking" }>; /** For how long the agent had been at it by then, since somebody last said something; null where nobody can tell. */ after: number | null; /** A word from outside, by another session or a task, with which a turn begins. */ begins?: boolean; /** Said while the agent worked: its turn goes on. */ during?: boolean; /** Requests that failed and were tried again: this one, which is the first of them, and those right after it. */ tries?: readonly Failed[] }
   | WorkRow
   | { kind: "foot"; id: string; of: string; text: string; at: number | null }
   | SentRow;
 /** `took`: how long it was from what stands before it until what stands after it; null while it goes on, and where nobody can tell. `turn`, with the last of a turn that took much longer: how long all of that did. */
 export type WorkRow = { kind: "work"; id: string; of: string; entries: Extract<Entry, { type: "tool" | "thinking" }>[]; took: number | null; turn?: number };
-/** `waits`, at the last of the messages that are on their way, and of those that wait for the agent, which is at something else: how many they are, and since when. */
-type SentRow = { kind: "sent"; id: string; sent: Sent; waits?: { n: number; since: number }; /** A command of which only the terminal has an answer. */ silent?: boolean };
+/** `waits`, at the last of the messages that wait for the agent, which is at something else: how many they are, and since when. `behind`: it goes only after another one that is on its way. */
+type SentRow = { kind: "sent"; id: string; sent: Sent; waits?: { n: number; since: number }; behind?: true; /** A command of which only the terminal has an answer. */ silent?: boolean };
 
 /**
  * The rows of a conversation, with the answers given from this device at their time and its messages at the end until the
@@ -88,9 +89,28 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   rows.push(...answers.map(row));
   if (resting) over();
   const count = (all: SentRow[], since: (sent: Sent) => number): void => { const last = all.at(-1); if (last) last.waits = { n: all.length, since: since(all[0]!.sent) }; };
-  count(own.filter(({ sent }) => sent.state === "sending"), ({ made }) => made);
+  const here = own.filter(({ sent }) => isOpen(sent)), first = here.find(({ sent }) => sent.turn) ?? here[0];
+  for (const one of here) if (one !== first) one.behind = true;
   if (waits !== null) count(own.filter(({ sent }) => sent.state === "delivered" && !sent.opened && !isUnwritten(sent)).slice(waits), ({ settled }) => settled!);
-  return [...rows, ...own];
+  return [...retried(rows), ...own];
+}
+
+/** What may stand between a request that failed and what the agent did next, without being that. */
+const isBetween = (row: Row | undefined): boolean => row?.kind === "entry" && (row.entry.type === "files" || (row.entry.type === "note" && !row.entry.failed && !row.entry.limit && row.entry.of !== "stop"));
+/** The rows with one for all requests in a row that failed and were tried again. The last one says what went wrong as long as nothing came after it. */
+function retried(rows: readonly Row[]): Row[] {
+  const failedIn = (row: Row | undefined): Failed | null => row?.kind === "entry" && row.entry.type === "note" && row.entry.failed && !row.entry.limit ? row.entry : null;
+  const all: Row[] = [];
+  let run: { id: string; tries: Failed[] } | null = null;
+  rows.forEach((row, i) => {
+    const failed = failedIn(row);
+    if (!failed && run && isBetween(row)) { all.push(row); return; }
+    const next = failed && rows.slice(i + 1).find((next) => !isBetween(next));
+    if (!failed || !next || !(failedIn(next) || next?.kind === "work" || (next?.kind === "entry" && next.entry.type === "text"))) { run = null; all.push(row); return; }
+    if (run) { run.tries.push(failed); return; }
+    all.push({ ...row as Extract<Row, { kind: "entry" }>, ...run = { id: row.id, tries: [failed] } });
+  });
+  return all;
 }
 
 /**

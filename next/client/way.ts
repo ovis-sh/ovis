@@ -44,6 +44,8 @@ export interface Way {
   troubled?: () => Promise<"unmade" | "refused" | null | undefined>;
   /** The PCs that wait to be added to the account somebody is signed in to here, or were with a code that anybody may have typed: each by the name under which this device keeps that its notice was put away. Without it nobody asks. */
   joins?: () => Promise<readonly { readonly id: string; readonly name: string }[]>;
+  /** The sign-in to an account that is over here though nobody signed out, or because the account `removed` this device: by the name under which this device keeps that its notice was put away. */
+  ended?: () => Promise<{ readonly id: string; readonly removed: boolean } | null>;
   /** Shows a file in a tab of its own. Without it that is not offered. */
   openAlone?: (url: string) => void;
   /** The address of a pane in today's Ovis; without one, of today's list with that PC in it, and without a PC of today's Ovis as it was left. */
@@ -79,7 +81,7 @@ const browsers: Way = {
 };
 
 const way = typeof handed === "function" ? handed(browsers) : app ?? browsers;
-export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, download, shows, openAlone, today, troubled, joins } = way;
+export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, download, shows, openAlone, today, troubled, joins, ended } = way;
 /** The settings, which only today's Ovis has, at one of their pages. Where these screens come first, closing them leads back to the one that is open now. */
 export const settingsAt = (page = "menu", section?: string): string => {
   const at = { settings: page, ...section && { section } };

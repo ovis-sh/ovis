@@ -4,10 +4,11 @@ import { copyTold } from "../copy.ts";
 import { BoxAddress } from "../chat/linked.tsx";
 import { asWritten, Html, Markdown, PictureAddress } from "../chat/markdown.tsx";
 import { Awaited } from "../awaited.tsx";
-import { keep, kept } from "../kept.ts";
+import { keep, kept, STORE_MS } from "../kept.ts";
 import { later } from "../later.ts";
 import { type Choice, More, usePressed } from "../more.tsx";
 import { useNarrow } from "../parts.tsx";
+import { soon } from "../soon.ts";
 import { address, download, openAlone } from "../way.ts";
 import { t } from "./words.ts";
 import { addressOf, atFile, editOf, folderOf, madeNow, nameOf, pictureOf, placed, placeIn, save, shortOf, urlOf, wholePath } from "./files.ts";
@@ -63,7 +64,7 @@ function useDownload(pc: string, pane: string, path: string): { said: string | n
 export function FileBox({ pc, pane, at, named, ends }: BoxProps & { at: string; named?: string | undefined }) {
   const { path, line } = placed(at), key = editOf(pc, pane, path);
   /** Undefined until the device has told what it kept: nothing is written over that unseen. */
-  const [edit, setEdit] = useState<Edit | null>(), [reads, setReads] = useState(0), again = (): void => setReads(reads + 1);
+  const [edit, setEdit] = useState<Edit | null>(), [late, setLate] = useState(false), [reads, setReads] = useState(0), again = (): void => setReads(reads + 1);
   const [found, setOpened] = useOpened(pc, pane, path, reads, named), { said, whole } = useDownload(pc.address, pane.id, path);
   // its head is drawn anew with what comes, and a press on it in that moment would be lost: that comes first
   const [pressed, press] = usePressed(), opened = pressed ? null : found;
@@ -75,7 +76,7 @@ export function FileBox({ pc, pane, at, named, ends }: BoxProps & { at: string; 
   // the same name was pressed again
   useEffect(() => { if (named !== undefined && none) setReads(reads + 1); }, [named]);
   // Safari closes a database under a page that slept: the file is there to read all the same
-  useEffect(() => { void kept<Edit>(key).catch(() => undefined).then((edit) => setEdit(edit ?? null)); }, [key]);
+  useEffect(() => { void soon(kept<Edit>(key).catch(() => undefined).then((edit) => setEdit(edit ?? null)), STORE_MS, "store").then(() => setLate(true)); }, [key]);
   const write = useCallback((edit: Edit): void => { setEdit(edit); void keep(key, edit); }, [key]);
   /** Puts `edit` in the place of the kept one, or nothing, while that is still `text`: another box on this file may have kept its own since. */
   const settle = useCallback((text: string, edit?: Edit | null): void => { void keep(key, edit ?? undefined, (now) => (now as Edit | undefined)?.text === text); }, [key]);
@@ -97,6 +98,8 @@ export function FileBox({ pc, pane, at, named, ends }: BoxProps & { at: string; 
   // a file that is gone, or is none that can be read here any more, takes nothing from whoever writes in it: behind that stands what was read last. Without it nobody knows how its lines end, and it is not saved
   if (edit && opened && opened.kind !== "text" && edit.text !== last.current?.text) return <Editor {...given} opened={last.current ?? { kind: "text", text: "", tag: edit.tag, ends: "\n", editable: false }} gone={none?.why ?? "failed"} edit={edit} write={write} settle={settle} setEdit={setEdit} onSaved={setOpened} />;
   if (opened?.kind === "folder") return <FolderBox key={opened.folder.path} pc={pc} pane={pane} ends={ends} folder={opened.folder} takes={opened.takes} reads={reads} again={again} />;
+  // until it is known whether somebody has written over it, it can be read alone
+  if (opened?.kind === "text" && edit === undefined && late) return <TextFile {...given} opened={{ ...opened, editable: false }} line={line} onEdit={() => {}} />;
   if (opened?.kind === "text" && edit !== undefined) return edit ? <Editor {...given} opened={opened} edit={edit} write={write} settle={settle} setEdit={setEdit} onSaved={setOpened} /> : <TextFile {...given} opened={opened} line={line} onEdit={() => setEdit({ tag: opened.tag, text: opened.text })} />;
   const url = (more?: Record<string, string>): string => urlOf(pc.address, pane.id, path, more);
   const name = nameOf(path), shown = opened && "tag" in opened && opened.kind !== "text" ? url({ v: opened.tag }) : null;

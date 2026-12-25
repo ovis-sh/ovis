@@ -1,8 +1,9 @@
 import type { Pane } from "../protocol/v1.ts";
-import { keep, keptUnder, onKept } from "./kept.ts";
+import { keep, keptUnder, onKept, STORE_MS } from "./kept.ts";
 import { within } from "./outbox.ts";
 import type { PcView } from "./pc.ts";
-import { ownOf, paneOf } from "./pcs.ts";
+import { needs, ownOf, paneOf } from "./pcs.ts";
+import { soon } from "./soon.ts";
 import { fetch, isElsewhere } from "./way.ts";
 
 /** A PC that took a mark says so at once; one that did not is told again after a while. */
@@ -18,7 +19,11 @@ export class ReadMarks {
     // one key for each mark, so that two tabs do not undo each other's
     onKept((key) => { if (key.startsWith("read:")) void this.#refresh(); });
   }
-  static async open(): Promise<ReadMarks> { return new ReadMarks(await marks()); }
+  static async open(): Promise<ReadMarks> {
+    const all = marks(), here = await soon(all, STORE_MS, "store"), read = new ReadMarks(here ?? new Map());
+    if (!here) void all.then(() => read.#refresh());
+    return read;
+  }
 
   readonly panes = (): ReadonlyMap<string, number | null> => this.all;
   readonly subscribe = (changed: () => void): (() => void) => {
@@ -78,3 +83,5 @@ export class ReadMarks {
 const marks = (): Promise<Map<string, number | null>> => keptUnder("read:");
 /** Whether `pane` is finished, and was looked at since. */
 export const isRead = (marks: ReadonlyMap<string, number | null>, key: string, pane: Pane | undefined): boolean => pane?.status === "done" && marks.get(key) === (pane.since ?? null);
+/** How it stands for whoever looks here: finished and looked at is as good as at rest, and one that asks needs somebody though it goes on. */
+export const standOf = (marks: ReadonlyMap<string, number | null>, key: string, pane: Pane): Pane["status"] => needs(pane) ? "blocked" : isRead(marks, key, pane) ? "idle" : pane.status;

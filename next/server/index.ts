@@ -1,7 +1,7 @@
 import { homedir, hostname, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
-import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, Later as Wish, type Load, Look, Message, ModelChange, type Models, MOST_BYTES, Mute, type NamedFiles, Now, type OtherPc, type Pane, type Pc, type Piece, type Pin, PinChange, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written, type Viewing } from "../protocol/v1.ts";
+import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, Late, Later as Wish, type Load, Look, Message, ModelChange, type Models, MOST_BYTES, Mute, type NamedFiles, Now, type OtherPc, type Pane, type Pc, type Piece, type Pin, PinChange, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written, type Viewing } from "../protocol/v1.ts";
 import { carried } from "./carried.ts";
 import { changes, patch } from "./changes.ts";
 import { cutsOf, mayClose } from "./closing.ts";
@@ -100,6 +100,8 @@ const failure = (status: number, code: string, message: string): Response =>
 
 /** So long after a device said that somebody uses Ovis there, nothing calls. It says so again every 30 seconds. */
 const HERE_MS = 45_000;
+/** And so long after it said that they left: who only looks at something else for a moment is still there. */
+const LEFT_MS = 10_000;
 
 const MISSING = "There is no such file", isMissing = (error: unknown): boolean => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
 /** Why a file was not given, not written or not compared. */
@@ -356,11 +358,12 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     return new Response(null, { status: 204 });
   }
 
-  let here = -Infinity;
+  /** By the page that says so, until when somebody uses Ovis on it. */
+  const using = new Map<string, number>(), here = (): number => Math.max(-Infinity, ...using.values());
   const push = folder !== null && host ? new Push(folder, (owner) => host.access(owner)) : null;
   const calling = (): Source[] => [{ id: null, name: hostname(), server: host!.server(), listen: (listener) => list.listen(listener) },
     ...host!.others().map((pc): Source => ({ ...pc, listen: (listener) => far(pc.id, "").listen(listener) }))];
-  const alerts = push && new Alerts(push, join(folder!, "next-called.json"), calling, () => Date.now() - here < HERE_MS || host!.alerts?.busy() === true, counts, host!.alerts);
+  const alerts = push && new Alerts(push, join(folder!, "next-called.json"), calling, () => Date.now() < here() || host!.alerts?.busy() === true, counts, host!.alerts);
   alerts?.follow();
 
   async function alert(request: Request, endpoint: string | null, owner: string | null): Promise<Response> {
@@ -374,6 +377,15 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       host!.alerts?.subscribed(given.data!, owner);
     } else return failure(405, "method_not_allowed", "Use GET, PUT or DELETE");
     alerts.follow();
+    return new Response(null, { status: 204 });
+  }
+
+  /** What a page went on without, for who looks into the log. */
+  async function late(request: Request, drives: boolean): Promise<Response> {
+    const given = Late.safeParse(await request.json().catch(() => null)).data;
+    if (!given) return failure(400, "invalid", "Nothing was late");
+    if (!drives) return failure(403, "read_only", "This device can only watch");
+    console.warn(`late: a page went on without "${given.what}" after ${given.ms} ms (${request.headers.get("user-agent")?.slice(0, 200)})`);
     return new Response(null, { status: 204 });
   }
 
@@ -439,6 +451,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (pathname === "/v1/worktrees") return use("GET") ?? worktrees(searchParams.get("workspace"));
       if (pathname === "/v1/files") return (request.method === "PUT" ? null : use("GET")) ?? file(request, searchParams, until);
       if (pathname === "/v1/counts") return use("POST") ?? count(request, types);
+      if (pathname === "/v1/late") return use("POST") ?? late(request, types);
       if (pathname === "/v1/alerts/opened") {
         const refused = use("POST"), tapped = refused ? null : Tapped.safeParse(await request.json().catch(() => null));
         if (tapped?.success) counts?.alert("opened", tapped.data.since);
@@ -446,9 +459,13 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       }
       if (pathname === "/v1/alerts") return alert(request, searchParams.get("endpoint"), owner);
       if (pathname === "/v1/here") {
-        const refused = use("POST");
-        if (!refused) { here = Date.now(); host?.here?.(here + HERE_MS); }
-        return refused ?? new Response(null, { status: 204 });
+        const left = request.method === "DELETE", refused = left ? null : use("POST"), page = `${owner} ${searchParams.get("page")?.slice(0, 64)}`, now = Date.now();
+        if (refused) return refused;
+        for (const [one, until] of using) if (until <= now) using.delete(one);
+        if (!left) using.set(page, now + HERE_MS);
+        else if (using.has(page)) using.set(page, Math.min(using.get(page)!, now + LEFT_MS));
+        host?.here?.(here());
+        return new Response(null, { status: 204 });
       }
       const [found, id, what, entry, n] = PANE.exec(pathname) ?? [];
       if (!found) return failure(404, "not_found", `There is no ${pathname}`);

@@ -138,7 +138,7 @@ const said = (id: string, text: string, at = 90): Entry => entry(id, at, { type:
 /** Which of them the chat still shows, while the agent works. */
 const left = (items: Sent[], entries: Entry[], more: Partial<ChatView> = {}, now = 101): string[] => shown(items, viewOf(entries, more), false, now).map(({ request }) => request);
 
-it("says at the last of the messages on their way how many they are, and so of those that wait for the agent", () => {
+it("says at the last of the messages that wait for the agent how many they are, and of those on their way which goes after another", () => {
   // what an agent carries out at once does not wait
   const all = [sent("0", "/status", "one"), sent("1", "Fix it", "one"), sent("2", "And this", "one", { settled: 200 }), sent("3", "/config", "one", { opened: true }), sent("4", "And that", "one", { state: "refused" })];
   const told = (waits: number | null, items = all): object[] => rowsOf([one], items, { thinking: false, resting: false, waits }).flatMap((row) => row.kind === "sent" && row.waits ? [{ [row.id]: row.waits }] : []);
@@ -148,7 +148,11 @@ it("says at the last of the messages on their way how many they are, and so of t
   expect(told(1, all.slice(0, 2))).toEqual([]);
   expect(told(null)).toEqual([]);
   const going = [sent("5", "One", "one", { state: "sending", made: 300 }), sent("6", "Two", "one", { state: "sending", made: 400 })];
-  expect(told(0, [...all, ...going])).toEqual([{ 2: { n: 2, since: 100 } }, { 6: { n: 2, since: 300 } }]);
+  // each of these can be taken back by itself, and all but the first wait for the one before
+  expect(told(0, [...all, ...going])).toEqual([{ 2: { n: 2, since: 100 } }]);
+  expect(rowsOf([one], [...all, ...going], { thinking: false, resting: false }).flatMap((row) => row.kind === "sent" && row.behind ? [row.id] : [])).toEqual(["6"]);
+  // an older one that the store told of late
+  expect(rowsOf([one], [going[0]!, { ...going[1]!, turn: true }], { thinking: false, resting: false }).flatMap((row) => row.kind === "sent" && row.behind ? [row.id] : [])).toEqual(["5"]);
 });
 
 it("keeps a message in sight until the record has it, and never brings one back from before what is here", () => {
@@ -276,4 +280,15 @@ it("lets a message that went wrong stay at the end, where it is seen, until some
   const other = { ...no, request: "too" }, after = [...next, say("last", 50_000)];
   expect(ids(after, [no, other, yes("next", 19_000), yes("last", 49_000)])).toEqual(["go", "t1", "done", "no", "too", "next", "answer", "last"]);
   expect(ids(after.slice(5), [no, yes("next", 19_000), yes("last", 49_000)])).toEqual(["answer", "last", "no"]);
+});
+
+it("makes one row of requests that failed and were tried again, and keeps the last that nothing came after", () => {
+  const failed = (id: string): Entry => entry(id, 1, { type: "note", failed: true }), rows = (entries: Entry[]): unknown[] =>
+    rowsOf(entries, [], { resting: true, thinking: true }).flatMap((row) => row.kind === "entry" ? [row.tries ? row.tries.map(({ id }) => id) : row.id] : row.kind === "work" ? ["work"] : []);
+  expect(rows([failed("a"), failed("b"), entry("c", 2, { type: "tool" }), failed("d"), entry("e", 3, { type: "text" })])).toEqual([["a", "b"], "work", ["d"], "e"]);
+  expect(rows([failed("a"), failed("b")])).toEqual([["a"], "b"]);
+  expect(rows([failed("a"), entry("b", 2, { type: "user" })])).toEqual(["a", "b"]);
+  // it went on, whatever its record tells beside that; a person who stopped it did not
+  expect(rows([failed("a"), entry("n", 2, { type: "note", of: "task" }), failed("b"), entry("f", 2, { type: "files" }), entry("c", 3, { type: "tool" })])).toEqual([["a", "b"], "n", "f", "work"]);
+  expect(rows([failed("a"), entry("n", 2, { type: "note", of: "stop" }), entry("c", 3, { type: "text" })])).toEqual(["a", "n", "c"]);
 });

@@ -58,6 +58,8 @@ export const Pc = z.object({
   run: z.optional(z.string()),
   /** Why the runtime does not answer now; what it said last stays in the list. */
   problem: z.nullable(z.string()),
+  /** Told with `problem`: it is being asked, and has not failed to answer so far. */
+  reads: z.optional(z.boolean()),
   /** Told with `problem`: it does not run, and somebody has to start it. */
   off: z.optional(z.boolean()),
   /** The workspaces in the order to show them. */
@@ -92,8 +94,8 @@ export const Workspace = z.object({
   folder: z.optional(z.string()),
   /** Not a workspace, but the terminals that are in none: it is not closed as one. */
   loose: z.optional(z.literal(true)),
-  /** The git repository of that folder: all workspaces with the same `id` are of one. `linked`: in one of its worktrees, not in its main checkout. */
-  repo: z.optional(z.object({ id, linked: z.boolean() })),
+  /** The git repository of that folder: all workspaces with the same `id` are of one. `linked`: in one of its worktrees, not in its main checkout. `told`: the runtime knows it too, as it does of a workspace that worktrees were made from, and not only from looking at the folder. */
+  repo: z.optional(z.object({ id, linked: z.boolean(), told: z.optional(z.literal(true)) })),
   /** What can be done here with the worktrees of that repository: from its main checkout others are made and opened (`starts`), and one that is a worktree itself can be deleted (`deletes`). */
   worktrees: z.optional(word(["starts", "deletes"], undefined)),
   /** The folder that is deleted then: the workspace may work further down in it. */
@@ -150,6 +152,8 @@ export const Pane = z.object({
   chat: z.optional(z.string()),
   /** When its status became what it is, where that is known. */
   since: z.optional(time),
+  /** So many questions it asks in words of its own while it is `working`, and goes on without: somebody may want to look. A message answers them. */
+  asks: z.optional(z.number()),
   /** The last words of an agent at rest, one line. */
   said: z.optional(z.string()),
   /** Its last turn ended with an error, which `said` tells: it is not finished, and goes on only when somebody writes. */
@@ -860,7 +864,8 @@ export type AlertWishes = z.infer<typeof AlertWishes>;
 
 /**
  * POST /v1/here, without a body: somebody uses Ovis on this device now. Said again every 30 seconds while that is so, as
- * alerts wait meanwhile.
+ * alerts wait meanwhile. `?page=` tells the pages apart, by any word of their own: DELETE of the same address says that this
+ * one is out of sight.
  *
  * GET /v1/alerts: the key to subscribe with (`applicationServerKey`). With `?endpoint=` of a device, `refused` tells that its
  * push service did not take the last alert to it, and would not take it later.
@@ -904,6 +909,14 @@ export type Told = z.infer<typeof Told>;
 export const Tapped = z.object({ since: z.number() });
 export const Counting = z.object({ untold: z.boolean(), since: z.nullable(z.number()) });
 export type Counting = z.infer<typeof Counting>;
+
+/**
+ * POST /v1/late: a page got no answer from its own browser for `ms` milliseconds, and goes on without it, as with a
+ * message that it cannot write down. The PC writes it into its log, since nobody sees the one of a phone. What it waited
+ * for: the `store` of the device, to `read` a file, to `draw` a photo smaller, or the `parts` of these screens that send files.
+ */
+export const Late = z.object({ what: z.enum(["store", "read", "draw", "parts"]), ms: z.int() });
+export type Late = z.infer<typeof Late>;
 
 /** Every refusal of a request, with an HTTP status that fits. `message` is for a person, in English. */
 export const Failure = z.object({ error: z.object({ code: z.string(), message: z.string(), files: z.optional(z.array(z.string())), more: z.optional(z.boolean()) }) });

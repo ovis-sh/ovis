@@ -9,6 +9,9 @@ export const PICTURE = /\.(?:png|jpe?g|jfif|gif|webp|avif|bmp|tiff?|hei[cf]|ico|
  */
 const LINE = /^(?:Image \d+: )?(?!.*[\s"'][\\/])((?:[A-Za-z]:|[\\/]{1,2}[^\s\\/]+)[\\/](?:.*[\\/])?\.ovis[\\/][\da-f]{8}-[\p{L}\p{N}._-]+)$/u;
 
+/** The sign before that path, by which an agent takes the file in itself, and the quotes around one with a blank (`behindAt` in next/agents/agent.ts). */
+const BEHIND = /^(Image \d+: )?@(?:"([^"]*)"|(?!")(\S*))$/;
+
 /**
  * A picture that was sent from today's screens stands among the words, `@` before its path (apps/host/services/files/paste.ts).
  * A blank in the path is one of a folder only on the way to a `.ovis`: elsewhere `@/etc/hosts` and a file named later are two.
@@ -21,7 +24,7 @@ const AMONG = /(^|\s)@((?:[A-Za-z]:)?[\\/](?:(?:(?!\s(?:@\S|~?[\\/]|[A-Za-z]:[\\
  */
 export function attachedIn(text: string, called: (n: number, path: string) => string | null): { words: string; own: string; files: string[] } {
   const lines = text.trimEnd().split("\n"), behind: string[] = [], files: string[] = [];
-  for (let file; (file = LINE.exec(lines.at(-1)?.trimEnd() ?? "")); lines.pop()) behind.unshift(file[1]!);
+  for (let file; (file = LINE.exec(lines.at(-1)?.trimEnd().replace(BEHIND, "$1$2$3") ?? "")); lines.pop()) behind.unshift(file[1]!);
   const own = behind.length > 0 ? lines.join("\n").trimEnd() : text;
   const words = own.replace(AMONG, (whole: string, gap: string, path: string) => {
     const n = files.includes(path) ? files.indexOf(path) : files.length, name = called(n + 1, path);
