@@ -9,8 +9,11 @@ let uncovering = false;
 /** Another page is on its way in place of these screens. */
 let ending = false;
 let changed = (): void => {};
+/** Ends the wait for a step that goes nowhere here. */
+let late: ReturnType<typeof setTimeout> | undefined;
 // whoever draws the screens may come later than the first of these
 addEventListener("popstate", () => {
+  clearTimeout(late);
   if (!leaving) alone = false;
   leaving = uncovering = false;
   changed();
@@ -19,11 +22,29 @@ addEventListener("popstate", () => {
 /** How many things lie over the screen that a phone's back closes first (`useBack`). */
 export const overlays = (): number => (history.state as { over?: number } | null)?.over ?? 0;
 
+/** So long a browser takes at most for a step to another screen, as in the old client. */
+const STEP_MS = 1_000;
+/**
+ * So many of these screens' own places back. The pages that somebody followed in the box of a web page have places in the same
+ * history: where the browser can, it passes them by, and else the first step goes back in that box and nobody here hears of it.
+ * Then `other` leads there, and all go on as after a step.
+ */
+function back(places: number, other: () => void): void {
+  leaving = true;
+  const { navigation } = window as { navigation?: { currentEntry: { index: number } | null; entries(): { key: string }[]; traverseTo(key: string): Record<"committed" | "finished", Promise<unknown>> } };
+  const to = navigation?.currentEntry && navigation.entries()[navigation.currentEntry.index - places];
+  // what calls one off is told by no step
+  if (to) for (const end of Object.values(navigation!.traverseTo(to.key))) end.catch(() => {});
+  else history.go(-places);
+  clearTimeout(late);
+  late = setTimeout(() => { other(); dispatchEvent(new PopStateEvent("popstate", { state: history.state })); }, STEP_MS);
+}
+
 export const isLeaving = (): boolean => leaving || ending;
 /** Takes so many of them out of the history. */
 export function uncover(places: number): void {
-  leaving = uncovering = true;
-  history.go(-places);
+  uncovering = true;
+  back(places, () => { history.replaceState({ ...history.state, over: overlays() - places }, ""); });
 }
 
 /** Leaves these screens for another page. That takes the place of what lies over the screen: to give it back first would call the page off. */
@@ -47,7 +68,7 @@ export function go(href: string, replace = false, byItself = false): void {
   if (!leaving && overlays()) uncover(overlays());
   if (uncovering) return addEventListener("popstate", () => go(href, replace, byItself), { once: true });
   alone = byItself;
-  if (screen === cameFrom()) { leaving = true; return history.back(); }
+  if (screen === cameFrom()) return back(1, () => { history.pushState({ from: here }, "", href); });
   if (replace) history.replaceState(history.state, "", href); else history.pushState({ from: here }, "", href);
   changed();
 }

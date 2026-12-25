@@ -4759,6 +4759,28 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await stand("README.md", `localhost:${served.port}`);
   } },
 
+  "who followed links in the box of a web page gets out of it at once, and everything still leads somewhere": { async walk({ page, open }) {
+    using served = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: ({ url }) => new Response(`<h1>${new URL(url).pathname}</h1><a href=/two>On</a><a href=/three>Further</a>`, { headers: { "content-type": "text/html" } }) });
+    const frame = page.frameLocator("iframe"), chat = card(page), head = page.locator("main > header");
+    await open("/next/pane/pay");
+    await see(chat);
+    for (const steps of [["On"], ["On", "Further"], ["Further", "On"]]) {
+      // an older browser does not say which of the places are these screens' own
+      if (steps[0] === "Further") await page.evaluate("Object.defineProperty(window, 'navigation', { value: undefined, configurable: true })");
+      await tap(page.getByRole("button", { name: "More" }).first());
+      await tap(page.getByText("Web page"));
+      await page.getByRole("textbox", { name: "Address on this PC" }).fill(String(served.port));
+      await page.keyboard.press("Enter");
+      await see(frame.getByRole("heading", { name: "/", exact: true }));
+      for (const step of steps) { await frame.getByRole("link", { name: step }).tap(); await see(frame.getByRole("heading", { name: step === "On" ? "/two" : "/three" })); }
+      await tap(page.getByRole("link", { name: "Back", exact: true }));
+      await see(chat);
+    }
+    await tap(head.getByRole("link", { name: /^Back/ }));
+    await see(page.getByRole("heading", { name: "Agents" }).or(page.locator(".list")).first());
+    ok(page.url().endsWith("/next/"));
+  } },
+
   "a page the agent opened is told in one line over the message, which a press opens, and not again once somebody knows of it": { size: { width: 1400, height: 800 }, async walk({ page, pc, open }) {
     using served = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("<h1>Payments</h1>", { headers: { "content-type": "text/html" } }) });
     const url = `http://localhost:${served.port}/shop`, line = page.getByText("Opened a page"), link = page.getByRole("link", { name: `localhost:${served.port}/shop`, exact: true }), opens = (page: string): void => pc.change("export", { page: { url: page, at: Date.now() } });
