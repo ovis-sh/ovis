@@ -120,7 +120,8 @@ export const onHidden = (changed: () => void): void => { told.add(changed); };
 const hidden = (now: readonly string[]): void => { settings.hiddenPcs = now; for (const tell of told) tell(); };
 // another tab did it or the old client, where a PC is shown again: a page that was put away meanwhile hears of that only as it comes back
 for (const event of ["storage", "pageshow"]) addEventListener(event, () => { const now = ids("ovis:hidden-pcs"); if (now.join() !== settings.hiddenPcs.join()) hidden(now); });
-window.addEventListener("storage", ({ key }) => {
+addEventListener("storage", (ev) => {
+  const key = (ev as StorageEvent).key;
   if (key !== null && !key.startsWith("ovis:")) return;
   refresh(); apply();
   if (key === null || key === "ovis:settings" || key === "ovis:themes" || key === "ovis:custom-themes") void paint();
