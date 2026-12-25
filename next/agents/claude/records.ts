@@ -169,7 +169,8 @@ function tell(line: Json): Told[] {
       // what the API refused, and what Claude Code says in the model's place
       if (line["isApiErrorMessage"]) return note(text, { failed: true, ...line["apiError"] === "usage_limit_reached" && { limit: { opens: opensAt(line["apiErrorParams"]?.rate_limit_info?.resetsAt) } } });
       const isLast = block["type"] === "text" && /^(?:end_turn|stop_sequence)$/.test(line["message"].stop_reason);
-      return [{ type: block["type"] === "text" || line["thinkingDisplay"] === "updates" ? "text" : "thinking", at, text }, ...isLast ? [{ type: "over" as const }] : []];
+      // a thought that it shows as words of its own is said on the way
+      return [block["type"] === "text" ? { type: "text", at, text } : line["thinkingDisplay"] === "updates" ? { type: "text", at, text, update: true } : { type: "thinking", at, text }, ...isLast ? [{ type: "over" as const }] : []];
     }), ...ranOn(line)];
     // where a conversation is shortened its summary follows
     // whether it goes on by itself then its screen tells, as long as that is so

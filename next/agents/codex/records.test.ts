@@ -36,6 +36,12 @@ it("says of its last answer that the turn ends with it, and of no word on the wa
   expect((await records.read(file))!.entries[0]).not.toHaveProperty("ends");
 });
 
+it("says of a question that Codex goes on without that it is one", async () => {
+  const file = join(folder, "aside.jsonl");
+  writeFileSync(file, `${JSON.stringify({ type: "response_item", payload: { type: "function_call", call_id: "c1", name: "request_user_input_async", arguments: JSON.stringify({ questions: [{ title: "Which colour?", options: ["Red", "Blue"] }] }) } })}\n`);
+  expect((await records.read(file))!.entries).toMatchObject([{ type: "text", text: "Which colour?\n- Red\n- Blue", asks: true }]);
+});
+
 it("tells where a turn ends, and that one began since, though nobody has said a word", async () => {
   const file = join(folder, "turns.jsonl"), event = (type: string, more = {}): string => `${JSON.stringify({ type: "event_msg", payload: { type, ...more } })}\n`;
   const over = async (more: string): Promise<unknown> => { appendFileSync(file, more); const { runs, entries } = (await records.read(file))!; return [runs?.over, entries.length]; };

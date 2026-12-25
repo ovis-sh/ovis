@@ -202,8 +202,9 @@ const FINDS = "onbeforematch" in document.body;
 const shut = (words: HTMLElement | null): void => words?.setAttribute("hidden", "until-found");
 /** What an agent did and said on its way to its last words, as one line. */
 function TurnLine({ turn: { id, way, took, open }, turn, onFold }: { turn: TurnRow; onFold: (turn: TurnRow) => void }) {
-  const tools = toolsOf(way), failed = tools.filter(({ ok }) => ok === false).length + way.filter((row) => row.kind === "entry" && row.entry.type === "note" && row.entry.failed).length;
-  const what = [took !== null && took >= 500 ? t.workedFor(spent(took)) : t.worked, ...counted(tools), ...failed > 0 ? [t.failedOnes(failed)] : []];
+  const tools = toolsOf(way), notes = way.flatMap((row) => row.kind === "entry" && row.entry.type === "note" ? [row.entry] : []), many = (of: "session" | "task"): number => notes.filter((note) => note.of === of).length;
+  const failed = tools.filter(({ ok }) => ok === false).length + notes.filter((note) => note.failed || note.ended === "failed").length, got = many("session"), ended = many("task");
+  const what = [took !== null && took >= 500 ? t.workedFor(spent(took)) : t.worked, ...counted(tools), ...got > 0 ? [t.messagesGot(got)] : [], ...ended > 0 ? [t.tasksEnded(ended)] : [], ...failed > 0 ? [t.failedOnes(failed)] : []];
   return (
     <div className="work" data-turn={id}>
       <button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => onFold(turn)}>

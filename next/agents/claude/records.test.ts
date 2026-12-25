@@ -62,6 +62,12 @@ it("shows the files that Claude handed over among its words, and none that did n
   ]);
 });
 
+it("takes a thought that Claude shows in words of its own for said on the way, and not for its answer", async () => {
+  const file = join(folder, `${crypto.randomUUID()}.jsonl`), says = (block: Json, more: Json = {}): Json => line({ type: "assistant", message: { stop_reason: "end_turn", content: [block] }, ...more }), thinks = (thinking: string): Json => ({ type: "thinking", thinking });
+  writeFileSync(file, [says(thinks("Both files hold it."), { thinkingDisplay: "updates" }), says(thinks("I sum it up.")), says({ type: "text", text: "Both hold it." })].map((value) => `${JSON.stringify(value)}\n`).join(""));
+  expect((await records.read(file))!.entries.map(({ id: _, at: __, ...entry }) => entry)).toEqual([{ type: "text", text: "Both files hold it.", update: true }, { type: "thinking", text: "I sum it up." }, { type: "text", text: "Both hold it.", ends: true }]);
+});
+
 it("lists the pages that Claude put on the web, each once with its last name and time, however far up", async () => {
   const file = join(folder, `${crypto.randomUUID()}.jsonl`), at = "https://claude.ai/code/artifact/a-1", second = (id: string): string => `2026-12-24T03:00:0${id}.000Z`;
   const asks = (id: string, input: Json): Json => line({ type: "assistant", timestamp: second("0"), message: { content: [{ type: "tool_use", id: `toolu_${id}`, name: "Artifact", input }] } });
