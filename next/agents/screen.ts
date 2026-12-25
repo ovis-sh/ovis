@@ -58,11 +58,14 @@ export function joined(lines: readonly string[], columns = Infinity): string {
   return text;
 }
 
-/** The point of a list, and what opens and closes code. */
-const POINT = /^\s*(?:[-*+•]|\d{1,3}[.)])\s+\S/, FENCE = /^\s*```/;
+/** The point of a list, a heading or the row of a table, and what opens and closes code. */
+const POINT = /^\s*(?:[-*+•]|\d{1,3}[.)])\s+(?=\S)/, HEADING = /^\s*#{1,6} /, TABLE = /^\s*\|/, FENCE = /^\s*```/;
+/** What the points of one list have in common. */
+const mark = (line: string): string | undefined => POINT.exec(line)?.[0].replace(/\d+/, "1").trim();
 /**
- * The same for paragraphs an agent wrote as Markdown: each line of code is one still, and each point of a list. A line
- * wrapped before a dash or a number looks like such a point, but there the line above it had no room for more.
+ * The same for paragraphs an agent wrote as Markdown: each line of code is one still, as is each point of a list, a heading
+ * and the row of a table. A line wrapped before a dash or a number looks like such a point, but there the line above it had
+ * no room for more, and is none itself.
  */
 export function asProse(paragraphs: readonly (readonly string[])[], columns: number): string {
   const lines = paragraphs.flatMap((part) => [...part, ""]), edge = Math.min(...lines.filter((line) => line.trim()).map((line) => line.search(/\S/)));
@@ -70,7 +73,8 @@ export function asProse(paragraphs: readonly (readonly string[])[], columns: num
   let code = false, last = "";
   for (const line of lines.map((line) => line.slice(edge))) {
     const room = Bun.stringWidth(last) + 1 + Bun.stringWidth(line.trim().split(" ")[0]!) < columns;
-    if (parts.length > 0 && !code && last && line && !FENCE.test(last) && !FENCE.test(line) && !(POINT.test(line) && room)) parts.at(-1)!.push(line);
+    const begins = room ? POINT.test(line) || TABLE.test(line) || HEADING.test(line) || HEADING.test(last) : mark(line) !== undefined && mark(line) === mark(parts.at(-1)?.[0] ?? "");
+    if (parts.length > 0 && !code && last && line && !FENCE.test(last) && !FENCE.test(line) && !begins) parts.at(-1)!.push(line);
     else parts.push([line]);
     if (FENCE.test(line)) code = !code;
     last = line;

@@ -89,7 +89,7 @@ export function Card({ address, question, behind, sent, drafts, answer, watch, t
         <button type="button" className={`${TOOL} mr-1 self-start text-dim`} aria-label={t.wholeQuestion} aria-expanded={!folded} onClick={() => { setFolded(!folded); anew(); }}>{folded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}</button>
       </header>
       {!folded && <>
-        {about && prose && <p className="px-2 text-xs text-dim">{about}</p>}
+        {about && prose && <p className="px-2 text-xs whitespace-pre-line text-dim">{about}</p>}
         {about && !prose && <pre className={`${panel} px-3 py-2 text-xs/normal break-words whitespace-pre-wrap`} tabIndex={0}><Drawing text={about} /></pre>}
         {options.length === 0 && !write && (screen && keyed
           ? <keyed.Keyed {...{ screen, sent, still, terminal }} question={question.id} busy={out !== undefined} press={watch ? null : (key, words, free) => { const goes = isMeant() ? !still : free && !out; if (goes) answer(key ? [key] : [], words); return goes; }} />

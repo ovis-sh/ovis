@@ -241,7 +241,7 @@ function AnswerRow({ sent, act }: { sent: Sent; act: Acts }) {
   return (
     <div className="answered px-1 text-sm text-dim">
       <p className="flex min-h-8.5 items-center gap-2"><Sign size={13} className={`flex-none ${bad ? "text-blocked" : "text-done"}`} /><span className="line-clamp-2">{answer}{answer && asks && " · "}{prose ? <Words text={asks} /> : asks}</span></p>
-      {sent.state !== "delivered" && <p className={bad ? "text-blocked" : ""} role="status">{saidOf(sent)}{late && act.again && sent.state !== "unclear" && <button type="button" className={DO} onClick={() => act.again!(sent)}>{t.asMessage}</button>}{late && <button type="button" className={DO} onClick={() => void copyTold(answer, "text")}>{t.copy}</button>}{bad && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}</p>}
+      {sent.state !== "delivered" && <p className={bad ? "text-blocked" : ""} role="status">{saidOf(sent)}{late && act.again && sent.state !== "unclear" && !(sent.state === "expired" && sent.unsure) && <button type="button" className={DO} onClick={() => act.again!(sent)}>{t.asMessage}</button>}{late && <button type="button" className={DO} onClick={() => void copyTold(answer, "text")}>{t.copy}</button>}{bad && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}</p>}
     </div>
   );
 }
