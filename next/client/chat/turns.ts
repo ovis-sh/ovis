@@ -25,8 +25,10 @@ function asksOf(row: Row, next: Row | undefined): Row[] {
   return asks.map((ask) => ({ kind: "work", id: ask.id, of: (row as WorkRow).of, entries: [ask], took: null }));
 }
 
+/** What is no part of the record: what was sent from here, and what waits in the agent's own queue. */
+export const isBeside = (row: Row): row is Exclude<Row, { of: string }> => !("of" in row);
 /** Whether somebody's word stands there, or one from outside with which a turn begins: the agent answers that by itself. */
-const isWord = (row: Row): boolean => row.kind === "sent" ? row.sent.what.kind === "message" : row.kind === "entry" && (row.begins === true || isPersons(row.entry));
+const isWord = (row: Row): boolean => isBeside(row) ? row.kind !== "sent" || row.sent.what.kind === "message" : row.kind === "entry" && (row.begins === true || isPersons(row.entry));
 /** Words of the agent. A file that it handed to the person, a picture that it drew, or a question that it goes on without is none: that is for them, and stays in sight. */
 const textIn = (row: Row): Extract<Entry, { type: "text" }> | null => row.kind === "entry" && row.entry.type === "text" && !row.entry.hands && !row.entry.asks && !row.entry.pictures ? row.entry : null;
 /** What its program told on the way, where the agent did or said more after it: also a request that failed and that it got over. Not where somebody stopped it, nor a usage limit. */
@@ -41,7 +43,7 @@ export function fold(rows: readonly Row[], isOpen: (entry: string) => boolean, i
   let part: Row[] = [], of: string | undefined;
   const over = (next?: Row): void => { lines.push(...folded(part, next, isOpen, isWhole)); part = []; };
   for (const row of rows) {
-    const next = row.kind === "sent" ? of : row.of;
+    const next = isBeside(row) ? of : row.of;
     if (isWord(row) || next !== of) over(row);
     of = next;
     if (isWord(row)) lines.push({ row }); else part.push(row);
@@ -70,8 +72,8 @@ function folded(part: readonly Row[], next: Row | undefined, isOpen: (entry: str
   });
 }
 
-/** The turn that a row stands in. What was sent from here is no part of the record. */
-const turnOf = (row: Row | undefined): string | undefined => row === undefined || row.kind === "sent" ? undefined : row.of;
+/** The turn that a row stands in. */
+const turnOf = (row: Row | undefined): string | undefined => row === undefined || isBeside(row) ? undefined : row.of;
 /** The first row of the turn that this one stands in; -1 where it is in none. */
 export const beginOf = (rows: readonly Row[], at: number): number => { const turn = turnOf(rows[at]); return turn === undefined ? -1 : rows.findIndex((row) => turnOf(row) === turn); };
 /** The last entry in a row. */
@@ -97,7 +99,7 @@ export interface Seen { isAtWork: boolean; rests: boolean; follows: boolean; loo
 export function watched(rows: readonly Row[], before: Watched | null, { isAtWork, rests, follows, looks }: Seen, at: (entry: string) => number): Watched {
   // another record stands there now
   const had = before && before.from !== null && at(before.from) < 0 ? null : before;
-  const tail = rows.at(-1), first = beginOf(rows, rows.findLastIndex(({ kind }) => kind !== "sent")), word = rows[first];
+  const tail = rows.findLast(({ kind }) => kind !== "unread"), first = beginOf(rows, rows.findLastIndex((row) => !isBeside(row))), word = rows[first];
   const last = lastIn(rows.findLast((row) => row.kind === "work" || (row.kind === "entry" && (row.entry.type === "text" || isWord(row)))));
   const sent = tail?.kind === "sent" && tail.sent.what.kind === "message" && !isTrouble(tail.sent) ? tail.id : had?.sent, isSaid = had !== null && sent !== had.sent;
   // a turn whose beginning comes in from further up is the same one
@@ -107,7 +109,7 @@ export function watched(rows: readonly Row[], before: Watched | null, { isAtWork
     // one that waits for the end of what the agent is at folds only what was before that
     if (isSaid && isAtWork) { if (at(from) < first) { from = word!.id; mid = false; } }
     else if (isSaid || (word?.kind === "entry" && isPersons(word.entry))) from = null; else {
-      const before = beginOf(rows, rows.findLastIndex(({ kind }, i) => i < first && kind !== "sent"));
+      const before = beginOf(rows, rows.findLastIndex((row, i) => i < first && !isBeside(row)));
       if (before >= 0 && at(from) < before) { from = rows[before]!.id; mid = false; }
     }
   }
@@ -115,7 +117,7 @@ export function watched(rows: readonly Row[], before: Watched | null, { isAtWork
   const goesOn = last !== had?.last && looks && had !== null && (had.last === undefined || at(had.last) >= 0);
   if (from === null && (goesOn || (isAtWork && last !== had?.rest))) {
     // it had been over, and goes on without a word of anybody
-    const over = had?.rest === undefined ? -1 : at(had.rest), on = first < 0 || over < first ? -1 : rows.findIndex((row, i) => row.kind !== "sent" && (i > over || (i === over && lastIn(row) !== had!.rest)));
+    const over = had?.rest === undefined ? -1 : at(had.rest), on = first < 0 || over < first ? -1 : rows.findIndex((row, i) => !isBeside(row) && (i > over || (i === over && lastIn(row) !== had!.rest)));
     mid = on >= 0;
     from = (rows[on] ?? word)?.id ?? null;
   }
