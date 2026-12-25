@@ -99,7 +99,7 @@ func (o *ovis) starts() {
 	ended := o.ended
 	o.at.Store(&[]string{})
 	up := make(chan struct{}, 10)
-	go func() { ended <- pc.Run(in, out); out.Close() }()
+	go func() { ended <- pc.Run(in, out, func(func(string)) pc.Reaches { return nil }); out.Close() }()
 	go func() {
 		for lines := bufio.NewScanner(hear); lines.Scan(); {
 			var l struct{ Lines []pc.Line }

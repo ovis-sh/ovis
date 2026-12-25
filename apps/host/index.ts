@@ -790,7 +790,9 @@ export function createServer(
     drop: (endpoint) => { newAlerts.drop(endpoint); },
   });
   ovisRelay.resume(services, server.port ?? DEFAULT_PORT);
-  if (options.profile !== "machine" && !options.bridgeOnly) tunnel = openTunnel(stateDir, devices, { services, port: server.port }, () => ovisRelay.serverId(), handleRequest, { websocket: core.websocket, maxRequestBodySize: BUN_BODY_CEILING });
+  if (options.profile !== "machine" && !options.bridgeOnly) tunnel = openTunnel(stateDir, devices, { services, port: server.port }, () => ovisRelay.serverId(), handleRequest, { websocket: core.websocket, maxRequestBodySize: BUN_BODY_CEILING }, process.env,
+    { known: (id) => machines?.kindOf(id) !== undefined, back: (id) => { machines?.wayBack(id); } });
+  if (machines) machines.ways = tunnel;
   accountMove?.resume();
   accountMailbox.start();
 

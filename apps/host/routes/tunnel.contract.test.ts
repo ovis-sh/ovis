@@ -186,6 +186,39 @@ describe.skipIf(process.platform === "win32")("the way to this PC from any netwo
     await until(() => String(next.told().at(-1)?.keys) === key("c"));
   });
 
+  it("lets the holder of a code do nothing but name its own key, once and while the code stands", async () => {
+    env("OVIS_TUNNEL", "1");
+    const ovis = start(folder()), phone = await ovis.pair("phone", "drive");
+    await until(() => ovis.tunnel!.addresses()[0]);
+    const guestOf = async (): Promise<string> => {
+      const known = ovis.told().at(-1)!.keys;
+      expect(ovis.tunnel!.invite(ovis.devices.startPairing().code)).toStartWith("ovis-pc:");
+      return until(() => ovis.told().at(-1)!.keys.find((each) => !known.includes(each)));
+    };
+    const names = (guest: string, body: unknown) => ovis.through(guest, "/v1/way", { method: "POST", body: JSON.stringify(body) });
+
+    const guest = await guestOf();
+    expect(await (await ovis.through(guest, "/v1/way")).json()).toEqual({ addresses: [] });
+    for (const path of ["/api/session", "/v1/events", "/v1/load", "/api/health", "/api/devices"]) expect([path, (await ovis.through(guest, path)).status]).toEqual([path, 403]);
+    // a word that is none, and a key that is or was somebody's: no device is made of it
+    await phone.ask("/v1/way", { key: key("a") });
+    expect((await names(guest, { label: "x" })).status).toBe(403);
+    expect(ovis.devices.list(null)).toHaveLength(1);
+    expect((await names(guest, { key: key("p"), label: "Ovis on attic" })).status).toBe(200);
+    expect(ovis.devices.list(null).map(({ label, role, kind }) => [label, role, kind])).toContainEqual(["Ovis on attic", "drive", "computer"]);
+    expect((await ovis.through(key("p"), "/v1/way")).status).toBe(200);
+    expect([(await names(guest, { key: key("q"), label: "again" })).status, (await ovis.through(guest, "/v1/way")).status]).toEqual([403, 403]);
+
+    const second = await guestOf();
+    expect((await names(second, { key: key("a"), label: "a thief of the phone's name" })).status).toBe(403);
+    const third = await guestOf();
+    ovis.devices.endPairing();
+    expect((await names(third, { key: key("r"), label: "late" })).status).toBe(403);
+    expect(ovis.devices.list(null)).toHaveLength(2);
+    // and then not even a word more
+    await until(() => !ovis.told().at(-1)!.keys.includes(third));
+  });
+
   it("stays off on Windows", () => {
     const { platform } = process;
     cleanups.push(() => { Object.defineProperty(process, "platform", { value: platform }); });

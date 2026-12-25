@@ -59,6 +59,59 @@ func NewWays(dir, origin string, hears Listener) (*Ways, error) {
 	return p, nil
 }
 
+// Held is Ways of a program on a PC, which reaches other PCs as a phone does. It keeps nothing on the disk and has no page:
+// which PCs there are it is told (Are), and changed is told of a PC whose State or Addresses is another one.
+func Held(changed func(pc string)) *Ways {
+	return &Ways{hears: told(changed), lines: map[string]*line{}}
+}
+
+type told func(pc string)
+
+func (t told) Changed(pc string) { t(pc) }
+
+// Are says which PCs there are from now on, as JSON: {"id": {"secret": "…", "addresses": ["…"]}}. All of them are reached. One
+// whose secret is the same stays as it is.
+func (p *Ways) Are(pcs string) error {
+	all := map[string]kept{}
+	if err := json.Unmarshal([]byte(pcs), &all); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for id, one := range p.lines {
+		if all[id].Secret != one.kept.Secret {
+			delete(p.lines, id)
+			one.endLocked()
+		}
+	}
+	for id, k := range all {
+		if p.lines[id] != nil {
+			continue
+		}
+		one := newLine(p, id, k)
+		if _, err := one.door.at(); err != nil {
+			one.endLocked()
+			return err
+		}
+		p.lines[id], one.open = one, true
+		one.touchLocked()
+		go p.hears.Changed(id)
+	}
+	return nil
+}
+
+// Addresses is where a PC is to be found, as it said last.
+func (p *Ways) Addresses(pc string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	all := []string{}
+	if one := p.lines[pc]; one != nil {
+		all = append(all, one.kept.Addresses...)
+	}
+	b, _ := json.Marshal(all)
+	return string(b)
+}
+
 // Key gives the key that a PC is to know this phone by. It is made here, for that PC alone.
 func (p *Ways) Key(pc string) (string, error) {
 	p.mu.Lock()
@@ -108,6 +161,9 @@ func (p *Ways) keep(pc string, addresses []string) error {
 	}
 	one.kept.Addresses = addresses
 	one.touchLocked()
+	if p.file == "" {
+		go p.hears.Changed(pc)
+	}
 	return p.saveLocked()
 }
 
@@ -186,6 +242,9 @@ func (p *Ways) find(pc string) (*line, error) {
 }
 
 func (p *Ways) saveLocked() error {
+	if p.file == "" {
+		return nil
+	}
 	all := map[string]kept{}
 	for id, one := range p.lines {
 		all[id] = one.kept
