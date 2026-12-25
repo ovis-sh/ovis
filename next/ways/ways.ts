@@ -3042,31 +3042,43 @@ export const WAYS: Ways = {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
     pc.page = 40;
-    // many steps in few lines: what is here does not fill a screen for long
-    pc.another("pay", talk(...Array.from({ length: 8 }, (_, i) => [{ type: "user" as const, text: `Order ${i}` }, ...Array.from({ length: 240 }, (_, n) => n % 2 ? { type: "tool" as const, name: "Bash", summary: `bun test ${n}` } : { type: "text" as const, text: `Look ${i}, ${n}.`, update: true as const }), { type: "text" as const, text: `Order ${i} is done.` }]).flat()));
+    // many steps in few lines: what is here fills no screen for long
+    const turns = 12;
+    pc.another("pay", talk(...Array.from({ length: turns }, (_, i) => [{ type: "user" as const, text: `Order ${i}` }, ...Array.from({ length: 240 }, (_, n) => n % 2 ? { type: "tool" as const, name: "Bash", summary: `bun test ${n}` } : { type: "text" as const, text: `Look ${i}, ${n}.`, update: true as const }), { type: "text" as const, text: `Order ${i} is done.` }]).flat()));
     let pages = 0;
     const fetch = pc.fetch.bind(pc);
     pc.fetch = async (request, path, query, behind) => { if (path.endsWith("/chat") && query.has("before")) pages += 1; return fetch(request, path, query, behind); };
     // how far it stands above the lower end of the chat, in every frame
-    await page.addInitScript(() => {
+    await page.addInitScript((last) => {
       const seen = Object.assign(globalThis, { places: [] as number[] }).places, look = (): void => {
-        const row = document.querySelector("[data-id='e1935']");
+        const row = document.querySelector(`[data-id='${last}']`);
         if (row) seen.push(Math.round(row.closest(".scroller")!.getBoundingClientRect().bottom - row.getBoundingClientRect().bottom));
         requestAnimationFrame(look);
       };
       look();
-    });
+    }, `e${turns * 242 - 1}`);
     await open();
     const more = page.getByRole("button", { name: "Show earlier messages" }), places = (): Promise<number[]> => page.evaluate<number[]>("[...new Set(places)]");
-    await see(page.getByText("Order 7 is done."));
-    // 400 entries by itself, and as many more for each press
-    for (const all of [9, 19]) {
-      await until(() => pages === all);
-      await Bun.sleep(500);
-      const stood = await places();
-      deepEqual([pages, await more.isEnabled(), Math.max(...stood) - Math.min(...stood) <= 2 || stood], [all, true, true]);
-      await more.tap();
-    }
+    await see(page.getByText(`Order ${turns - 1} is done.`));
+    // until there is something to scroll, though that is more than 400 entries: from there on it goes on as somebody does
+    await until(() => page.getByRole("log").evaluate((log) => log.scrollHeight > log.clientHeight));
+    await Bun.sleep(1000);
+    const by = pages, stood = await places();
+    deepEqual([by > 12 && by < 40 || by, await more.isEnabled(), Math.max(...stood) - Math.min(...stood) <= 2 || stood], [true, true, true]);
+    await more.tap();
+    await until(() => pages >= by + 10);
+  } },
+
+  "a turn of very many steps stands below what was asked, and tells how long all of it took": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.page = 40;
+    // its answer alone is longer than the screen
+    pc.another("pay", talk({ type: "user", text: "Look at all of it" }, ...Array.from({ length: 900 }, (_, i) => ({ type: "tool" as const, name: "Bash", summary: `bun test ${i}` })), { type: "text", text: `It is done. ${"More words of it. ".repeat(200)}` }));
+    await open();
+    await see(page.getByText("It is done."));
+    await until(async () => /^Worked 15h.* · 900 commands$/.test(await page.locator("[data-turn] > button").textContent() ?? ""));
+    await show(page.getByText("Look at all of it"));
   } },
 
   "older steps of a turn that somebody has opened move nothing of what they read there": { async walk({ page, pc, open }) {

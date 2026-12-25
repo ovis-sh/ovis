@@ -32,6 +32,8 @@ const useSearch = later(() => import("./search.tsx"));
 
 /** So near its beginning, the chat reads on by itself; further from it for whoever goes up, so that it is there before them. */
 const EARLY = 400, SOONER = 2_000;
+/** So many entries it reads by itself for the beginning of the newest turn, for the place where somebody left, and until there is enough to scroll: for one question an agent may do some hundred things, and all of them are one line. */
+const FAR = 1_600;
 /** An agent whose answer has stood for longer than this and that is at work was woken since. */
 const WOKEN_MS = 10_000;
 const NONE: readonly Entry[] = [];
@@ -153,7 +155,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
 
   const read = useCallback((what: "older" | "between", how: Promise<void>): void => { setReading(what); void how.finally(() => setReading(null)); }, []);
   const readOlder = useCallback((): void => read("older", reader.older()), [reader, read]);
-  // each turn is a line, so all of a long chat has room near the screen: by itself it reads only so many entries on from where somebody last went, or pressed for more
+  // each turn is a line, so all of a long chat has room near the screen: by itself it reads only so many entries on from where somebody last went, or pressed for more. Where there is not enough here to scroll it goes on
   const many = useRef(0), went = useRef({ key, at: 0 }), next = useRef<(() => void) | null>(null);
   many.current = entries.length + (view?.apart?.entries.length ?? 0);
   if (went.current.key !== key) went.current = { key, at: 0 };
@@ -163,8 +165,8 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
     read("between", under.current ? reader.fill() : reader.onward());
   }, [reader, read, under]);
   // told by the browser: to measure it at each scroll moves what is read in WebKit
-  const before = apart ? apart.before : view?.before, gap = useRef<HTMLButtonElement>(null), unbegun = entries.length > 0 && entries.length < MANY && !turn, more = useRef<HTMLButtonElement>(null);
-  const isShort = entries.length < MANY, isLost = view !== null && sent.some((item) => isAbove(item, view));
+  const before = apart ? apart.before : view?.before, gap = useRef<HTMLButtonElement>(null), unbegun = entries.length > 0 && entries.length < FAR && !turn, more = useRef<HTMLButtonElement>(null);
+  const isShort = entries.length < FAR, isLost = view !== null && sent.some((item) => isAbove(item, view));
   const lacks = view?.before != null && (unbegun || isLost);
   useEffect(() => {
     if (!connected || failed || reading) return;
@@ -177,7 +179,8 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
     next.current = null;
     const watch = new IntersectionObserver((seen) => {
       const near = seen.find(({ isIntersecting }) => isIntersecting), read = near?.target === gap.current ? readBetween : readOlder;
-      if (near) if (many.current - went.current.at < MANY) read(); else next.current = read;
+      const { scrollHeight, clientHeight } = scroller.current!;
+      if (near) if (many.current - went.current.at < (scrollHeight > clientHeight ? MANY : FAR)) read(); else next.current = read;
     }, { root: scroller.current, rootMargin: `${atEnd ? EARLY : SOONER}px 0px` });
     for (const mark of [more.current, gap.current]) if (mark) watch.observe(mark);
     return () => watch.disconnect();
