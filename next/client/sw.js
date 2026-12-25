@@ -5,17 +5,24 @@
  * It opens the page while its PC is off or far: keeps the newest one and its own files, and nothing of /v1.
  */
 const PAGE = "/next/", OURS = /^\/next(?:\/|$)/;
-/** So long the PC may take before the kept page is shown instead. */
-const PATIENCE_MS = 1_500;
-const cache = caches.open("ovis-next");
+/** So long the PC may take before the kept page is shown instead. Longer where that is not all here yet: what it lacks may be gone from a PC that is only slow. */
+const PATIENCE_MS = 1_500, HALF_MS = 10_000;
+/** So long a kept page may take to say that it stands. */
+const WORD_MS = 20_000;
+const cache = caches.open("ovis-next"), pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 /** Under this name it has what the PC was told of this device for its alerts (next/client/alerts.ts). */
 const DEVICE = "/v1/alerts";
 
 self.addEventListener("install", () => { self.skipWaiting(); });
 self.addEventListener("activate", (event) => { event.waitUntil(self.clients.claim()); });
-// the first page came past this one and says so: it is read once more. Whoever never opens it is spared that
+/** What the PC said when a page was opened last, and how many pages have said that they stand. */
+let opened, standing = 0;
+// a page says so once it stands, and is kept then: that takes the line from nothing that somebody waits for. The first one came past this
 self.addEventListener("message", (event) => {
-  if (event.data?.keep === PAGE) event.waitUntil(cache.then((all) => all.match(PAGE)).then((kept) => kept ? undefined : fetch(PAGE).then(keep)).catch(() => {}));
+  if (event.data?.keep !== PAGE) return;
+  standing += 1;
+  event.waitUntil((opened ?? fetch(PAGE)).then(keep).catch(() => {}));
+  opened = undefined;
 });
 
 self.addEventListener("fetch", (event) => {
@@ -27,15 +34,16 @@ self.addEventListener("fetch", (event) => {
 });
 
 async function page(event) {
-  const kept = await (await cache).match(PAGE);
-  const fresh = fetch(event.request);
-  event.waitUntil(fresh.then((answer) => keep(answer.clone())).catch(() => {}));
+  const kept = await (await cache).match(PAGE), fresh = fetch(event.request), said = opened = fresh.then((answer) => answer.clone()), before = standing;
+  said.catch(() => {});
   if (!kept) return fresh;
-  return Promise.race([
-    // what stands between here and the PC says 502 and the like when the PC is off
-    fresh.then((answer) => answer.status >= 500 ? kept : answer, () => kept),
-    new Promise((resolve) => { setTimeout(() => resolve(kept), PATIENCE_MS); }),
-  ]);
+  // what stands between here and the PC says 502 and the like when the PC is off
+  const orKept = fresh.then((answer) => answer.status >= 500 ? kept : answer, () => kept), late = kept.clone().text().then((html) => pause(html.endsWith(" ") ? HALF_MS : PATIENCE_MS));
+  const given = await Promise.race([orKept, late.then(() => kept)]);
+  // one that breaks at its start never says that it stands, and would come again each time: what the PC has now takes its place all the same.
+  // Each opening counts by itself: a phone ends this soon after its page, and an empty one is closed and opened again
+  if (given === kept) event.waitUntil(pause(WORD_MS).then(() => before === standing && said.then(keep)).catch(() => {}));
+  return given;
 }
 
 /** A file's name changes with what is in it, so a kept one is always right. A new one goes to the page as it comes, and is kept beside that. */
@@ -43,10 +51,12 @@ async function file(event) {
   const { request } = event, all = await cache, kept = await all.match(request);
   if (kept) return kept;
   const answer = await fetch(request);
-  // a full disk takes nothing, and the page needs its file all the same. An Ovis from before has a page for whatever it does not know
-  if (answer.ok && !answer.headers.get("content-type")?.includes("text/html")) event.waitUntil(all.put(request, answer.clone()).catch(() => {}));
+  // a full disk takes nothing, and the page needs its file all the same
+  if (isFile(answer)) event.waitUntil(all.put(request, answer.clone()).catch(() => {}));
   return answer;
 }
+/** An Ovis from before has a page for whatever it does not know. */
+const isFile = (answer) => answer.ok && !answer.headers.get("content-type")?.includes("text/html");
 
 /**
  * What draws diagrams, formulas and pictures is larger than all else together: it is kept once there was one to draw. And
@@ -65,12 +75,23 @@ async function keepPage(answer) {
   const files = [...html.matchAll(/"(\/next\/assets\/[^"]+)"/g)].map(([, path]) => path);
   // another page than ours, as one to sign in, or the one that is kept
   if (files.length === 0 || html === before) return;
-  await all.addAll(files);
-  // its pictures and the parts it fetches later came before this was there to keep them; only its code names them
+  // two at a time, for whoever opens something meanwhile needs the line too
+  const take = (paths) => { const rest = paths.values(); return Promise.all([1, 2].map(async () => { for (const path of rest) if (!await all.match(path)) await bring(path); })); };
+  const bring = async (path) => {
+    // all of it: one can be cut on its way, too
+    const file = await fetch(path).then(async (answer) => new Response(await answer.blob(), answer)).catch(() => null);
+    if (file && file.status < 500) return isFile(file) && all.put(path, file);
+    // one that alone is not to be had takes no other with it. Where the PC has gone in the middle of it, the next visit goes on from there
+    if (!(await fetch(PAGE)).ok) throw new Error(path);
+  };
+  await take(files);
+  // its pictures and the parts it fetches later came before this was there to keep them; only its code names them. Where one of its own files is not here this ends: nothing opens without them
   const code = await Promise.all(files.map(async (path) => (await all.match(path)).text()));
-  const named = new Set([...code.join().matchAll(/(?:assets|[`"']\.)\/([\w.-]+\.(?:png|svg|js|css))/g)].map(([, name]) => `/next/assets/${name}`));
-  // one that is not to be had takes no other with it: it is asked for again when it is needed
-  await Promise.all([...named].filter((path) => !files.includes(path) && !LARGE.test(path)).map((path) => all.add(path).catch(() => {})));
+  // the first one opens without a connection from here on. The blank says that some of its parts are not here yet
+  if (before === undefined) await all.put(PAGE, new Response(`${html} `, answer));
+  const named = [...new Set([...code.join().matchAll(/(?:assets|[`"']\.)\/([\w.-]+\.(?:png|svg|js|css|wasm))/g)].map(([, name]) => `/next/assets/${name}`))];
+  // what draws terminals is as large as all of these together, and the last
+  await take(named.filter((path) => !LARGE.test(path)).sort((a, b) => a.endsWith(".wasm") - b.endsWith(".wasm")));
   await all.put(PAGE, answer);
   // letters stay: they are many files, and the same in the next page
   for (const { url } of await all.keys()) if (!url.endsWith(".woff2") && ![PAGE, DEVICE, ...files, ...named].includes(new URL(url).pathname)) await all.delete(url);
@@ -120,7 +141,7 @@ const moved = ({ newSubscription, oldSubscription }) => navigator.locks.request(
 async function reach(path, method = "GET", wanted) {
   const asks = wanted ? { method, headers: { "content-type": "application/json" }, body: JSON.stringify(wanted) } : { method };
   for (const wait of [0, 2_000, 5_000]) {
-    await new Promise((resolve) => { setTimeout(resolve, wait); });
+    await pause(wait);
     const over = new AbortController(), timer = setTimeout(() => { over.abort(); }, 10_000);
     try {
       const answer = await fetch(path, { ...asks, signal: over.signal });

@@ -52,6 +52,9 @@ export const PASTED = /^pasted-text(?:-\d+)?\.txt$/;
 export const isOpen = ({ state }: Pick<Sent, "state">): boolean => state === "sending" || state === "waiting";
 /** It did not arrive, or nobody knows: something a person has to be told. */
 export const isTrouble = ({ state }: Sent): boolean => state === "expired" || state === "missing" || state === "gone" || state === "refused" || state === "unclear";
+/** The last answer given to `question` from this device. */
+export const answerTo = (sent: readonly Sent[], address: string, question: Question): Sent | undefined =>
+  sent.filter((sent) => sent.address === address && sent.what.kind === "answer" && sent.what.question.id === question.id).pop();
 
 /** A key for a dialog is of this moment, and words for one may be a secret: they are not written down. */
 const isKept = ({ what }: Sent): boolean => what.kind !== "answer" || !what.question.screen;

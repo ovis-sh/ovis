@@ -65,11 +65,15 @@ export async function worktreesOf(workspace: Workspace, workspaces: readonly Wor
 /** A branch as a folder and a workspace are called after it. */
 const calledAfter = (branch: string): string => branch.replaceAll("/", "-");
 /** What a new workspace on a checkout is called, and the word its terminals carry, which today's Ovis reads too. */
-export interface Opens { folder: string; name: string; label: string }
+export interface Opens { folder: string; name: string; label: string; /** The word for the workspace it was made from, where that is on the main checkout: the new one stands under it. */ main?: string }
 async function opens({ id, root }: Repository, folder: string, name: string): Promise<Opens> {
   const own = await checkoutOf(folder), found = own && await stat(own.git).catch(() => null);
   return { folder, name, label: JSON.stringify({ repo_key: id, repo_name: folderName(root), repo_root: root, checkout_path: folder, is_linked_worktree: folder !== root, git_id: found && `${found.dev}:${found.ino}:${found.birthtimeMs}` }) };
 }
+
+/** The word also says where a workspace works, so none that works in a folder below gets it. */
+const under = async (repository: Repository, { folder }: Workspace, made: Opens): Promise<Opens> =>
+  folder && await real(folder) === repository.root ? { ...made, main: (await opens(repository, repository.root, made.name)).label } : made;
 
 /** Makes a checkout of a new branch, or of one that is there. */
 export async function add(workspace: Workspace, { branch, base, name }: Extract<Change, { do: "new_worktree" }>): Promise<Opens> {
@@ -79,14 +83,14 @@ export async function add(workspace: Workspace, { branch, base, name }: Extract<
   if (!there && !base) await git(root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], LISTS_MS).catch(() => { throw new Refusal("fatal: invalid reference: HEAD"); });
   await mkdir(dirname(path), { recursive: true });
   await git(root, ["worktree", "add", ...there ? ["--", path, branch] : ["-b", branch, "--", path, ...base ? [base] : []]]);
-  return await opens(repository, await real(path), name ?? calledAfter(branch));
+  return await under(repository, workspace, await opens(repository, await real(path), name ?? calledAfter(branch)));
 }
 
 /** The checkout at `path` as a workspace is opened on it, or the one that is on it by now. */
 export async function open(workspace: Workspace, path: string, workspaces: readonly Workspace[]): Promise<Opens | Workspace> {
   const repository = await repositoryOf(folderOf(workspace)), found = repository.all.find((one) => one.path === path);
   if (!found || found.gone) throw new Error(`There is no worktree at ${path}`);
-  return (await shownIn(repository, workspaces)).get(path) ?? await opens(repository, path, found.branch === null ? folderName(path) : calledAfter(found.branch));
+  return (await shownIn(repository, workspaces)).get(path) ?? await under(repository, workspace, await opens(repository, path, found.branch === null ? folderName(path) : calledAfter(found.branch)));
 }
 
 /**
