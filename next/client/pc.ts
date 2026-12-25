@@ -1,4 +1,4 @@
-import { entitiesIn, type Entity, Event, keyOf, type OtherPc, type Pc } from "../protocol/v1.ts";
+import { entitiesIn, type Entity, Event, keyOf, type OtherPc, type Pc } from "../protocol/v1-first.ts";
 import { Stream } from "../protocol/stream.ts";
 import { without } from "./closed.ts";
 import { overSocket } from "./over-socket.ts";

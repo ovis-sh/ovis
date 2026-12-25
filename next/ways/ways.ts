@@ -10578,6 +10578,25 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pcs.get("")!.hung = true;
     await page.locator(".connection").getByText(/No answer/).waitFor({ timeout: 15_000 });
   } },
+
+  "the mark of a rarer agent has its room before it comes": { async walk({ page, pc, open }) {
+    pc.change("export", { agent: { id: "grok", name: "Grok" } });
+    const bring = pc.hold(/\/marks-.*\.js$/), opened = open("/next/");
+    const row = page.locator(".agents li > div", { hasText: "내보내기 버튼" });
+    const mark = row.locator(".mark"), title = row.locator(".title");
+    await see(row);
+    await until(() => pc.parts.some((path) => /\/marks-/.test(path)));
+    equal(await mark.locator("svg").count(), 0);
+    const beforeMark = (await mark.boundingBox())!, beforeTitle = (await title.boundingBox())!;
+    deepEqual([Math.round(beforeMark.width), Math.round(beforeMark.height)], [16, 16]);
+    bring();
+    await opened;
+    await see(mark.locator("svg"));
+    const afterTitle = (await title.boundingBox())!;
+    deepEqual([Math.round(afterTitle.x), Math.round(afterTitle.y), Math.round(afterTitle.width)], [Math.round(beforeTitle.x), Math.round(beforeTitle.y), Math.round(beforeTitle.width)]);
+    await row.locator("a").tap();
+    await page.waitForURL("**/next/pane/export");
+  } },
 };
 
 /** The row of an agent below the workspaces. */
