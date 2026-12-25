@@ -518,11 +518,16 @@ export function promptActions(prompt: InteractivePrompt | null, screen?: string)
   return prompt.options.map((option, index) => ({ option_index: index, label: option.label.trim() }));
 }
 
-/** A row of the screen without its frame. `barred`: it began with a bar, which Claude Code puts before each row of a command that takes more than one. `own`: from the first column, where Claude Code draws its own rules and never what it shows. */
-interface ScreenRow { text: string; barred: boolean; own: boolean }
+/** A row of the screen without its frame. `barred`: it began with a bar, which Claude Code puts before each row of a command that takes more than one. `own`: from the first column, where Claude Code draws its own rules and never what it shows. `inset`: so many blanks stand before it. */
+interface ScreenRow { text: string; barred: boolean; own: boolean; inset: number }
 const isDashed = ({ text, barred }: ScreenRow): boolean => !barred && /^╌{3,}$/.test(text);
 const linesOf = (text: string | null): string[] => (text ?? "").split("\n").map((line) => line.trim()).filter((line) => line !== "");
 const closed = (text: string): string => text.replace(/\s+/g, "");
+/** The rows as they stand below each other: what is further in belongs to what is over it, as in Python. */
+function insetRows(rows: ScreenRow[]): string[] {
+  const least = Math.min(...rows.map(({ inset }) => inset));
+  return rows.map(({ text, inset }) => " ".repeat(inset - least) + text);
+}
 
 /**
  * Whether the alert's text is the prompt as the screen shows it, verbatim: the body's lines are the
@@ -535,20 +540,20 @@ const closed = (text: string): string => text.replace(/\s+/g, "");
  * agent chose for what it does. `allows`: so many of the first say all that a yes allows, none where that is not sure.
  */
 export function shownWhole(prompt: InteractivePrompt, screen: string): { lines: string[]; allows: number } | null {
-  const rows = Bun.stripANSI(screen).split(/\r?\n/).map((line): ScreenRow => ({ text: cleanLine(line), barred: /^\s*│/.test(line), own: isDivider(line) && !/^[\s│]/.test(line) })).filter(({ text }) => text !== "");
+  const rows = Bun.stripANSI(screen).split(/\r?\n/).map((line): ScreenRow => ({ text: cleanLine(line), barred: /^\s*│/.test(line), own: isDivider(line) && !/^[\s│]/.test(line), inset: /^\s*│?(\s*)/.exec(line)![1]!.length })).filter(({ text }) => text !== "");
   const body = linesOf(prompt.body), title = prompt.title.trim(), question = prompt.question.trim(), asks = questionIn(rows, question);
   if (!asks || !optionsUnder(prompt, rows.slice(asks.end))) return null;
   const { at } = asks, head = title === question ? [question] : [title, question], ofFile = / file$/i.test(title);
   const told = (allowed: string[], rest: string[]): { lines: string[]; allows: number } | null =>
-    // blanks in the middle of a row push what follows them out of sight; those after a file's number are its own
-    allowed.some((line) => /\S\s{8,}\S/.test(ofFile ? line.replace(/^\d+\s*[+-]?\s*/, "") : line)) ? null : { lines: [...allowed, ...rest], allows: allowed.length || rest.length };
+    // many blanks push what follows them out of sight; those after a file's number are its own
+    allowed.some((line) => /^\s{24}|\S\s{8,}\S/.test(ofFile ? line.replace(/^\d+\s*[+-]?\s*/, "") : line)) ? null : { lines: [...allowed, ...rest], allows: allowed.length || rest.length };
   if (!rows.slice(0, at).some(isDashed)) {
     const start = at - body.length, over = rows[start - 1];
     // the screen's first line has nothing over it to say it is where the prompt begins
     if (!over || !body.every((line, index) => rows[start + index]!.text === line)) return null;
     if (!(over.text === title ? rows[start - 2] : over)?.own) return null;
     if (prompt.kind !== "approval") return told([], [...head, ...body]);
-    const said = told(body, head);
+    const said = told(insetRows(rows.slice(start, at)), head);
     // without the dashes nothing says for sure where it begins: Antigravity goes on in the first column with what it breaks over
     // several rows, so what it shows may draw a dialog like its own
     return said && { ...said, allows: 0 };
@@ -559,8 +564,8 @@ export function shownWhole(prompt: InteractivePrompt, screen: string): { lines: 
   if (!rows[top - 1]?.own || rows.slice(0, top).some(isDashed)) return null;
   const within = rows.slice(top + 1, at), rules = within.flatMap((row, index) => isDashed(row) ? [index] : []), [first, last] = rules;
   if (rules.length !== 2 || !rules.every((index) => within[index]!.own) || rows.slice(at).some(({ text }) => /^↑ \d+ more lines?$/.test(text))) return null;
-  const [about, asked, notes] = ([[0, first], [first! + 1, last], [last! + 1]] as const).map(([from, to]) => within.slice(from, to).map(({ text }) => text)) as [string[], string[], string[]];
-  if (asked.length === 0 || [...about, ...asked, ...notes].join("\n") !== body.join("\n")) return null;
+  const [about, asked, notes] = ([[0, first], [first! + 1, last], [last! + 1]] as const).map(([from, to]) => insetRows(within.slice(from, to))) as [string[], string[], string[]];
+  if (asked.length === 0 || linesOf([...about, ...asked, ...notes].join("\n")).join("\n") !== body.join("\n")) return null;
   // over a change is the file it goes to, and over what is handed to a tool its name. What the agent words stands apart from what
   // is asked for, or it would read as the end of it
   return ofFile || title === "Tool use" ? told([...about, ...asked], [...notes, ...head]) : told(asked, [title, ...about, ...notes, ...head.slice(1)]);

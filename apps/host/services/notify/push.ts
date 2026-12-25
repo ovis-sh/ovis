@@ -715,7 +715,7 @@ export function createPushService(options: PushServiceOptions): PushService {
       const message = statusMessage(pane.paneId, title, status, kind);
       const alert: PushPayload = { ...message, ...where(pane.key, machineId), tag: paneNotificationTag(pane.paneId, machineId) };
       const urgency = pushUrgency(kind);
-      const answering = answer === null ? [] : live.filter(({ device_id: id }) => (options.canAnswer?.(id) ?? true) && (!answer.ofMore || typeof id === "string" && options.answersAlone?.(id) === true));
+      const answering = answer === null ? [] : live.filter(({ device_id: id, endpoint }) => (options.canAnswer?.(id) ?? true) && (!answer.ofMore || typeof id === "string" && RELAY_ENDPOINT_PATH.test(new URL(endpoint).pathname) && options.answersAlone?.(id) === true));
       let got = false;
       const taken = (by: PushSubscriptionRecord): void => { got = true; told(deviceName(by)); options.onAlertDelivered?.(); };
       const left = (await Promise.all([

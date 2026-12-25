@@ -42,6 +42,12 @@ describe("the alert of what Claude Code asks to be allowed, by its recorded scre
     expect(alertOf([rule, " Tool use", " github — Delete repository (MCP)", dashes, ' reason: "npm test"', dashes, " Do you want to proceed?", ...options, " Esc to cancel · Tab to amend"].join("\n"))?.says).toMatch(/^github — Delete repository \(MCP\)\nreason: "npm test"\n/);
   });
 
+  it("shows what is further in further in, as Python goes by that", () => {
+    const [python, ...rest] = ["python3 - <<'PY'", "if False:", "    print('skip')", "print('run')", "PY"], rows = [python!, ...rest].map((row) => ` │ ${row}`);
+    expect(alertOf(bash.toSpliced(command, 1, ...rows).join("\n"))).toMatchObject({ allows: 5, says: expect.stringMatching(/^python3 - <<'PY'\nif False:\n {4}print\('skip'\)\nprint\('run'\)\nPY\nBash command\n/) });
+    expect(alertOf(bash.toSpliced(command, 1, ...rows.with(2, ` │ ${" ".repeat(40)}print('skip')`)).join("\n"))).toBeNull();
+  });
+
   it("lets a phone allow nothing where no dashes say what is asked for, as with Antigravity", () => {
     const screen = readFileSync(join(folder, "agy-1.5.19-create-file.txt"), "utf8");
     expect(alertOf(screen, "agy")).toMatchObject({ allows: 0, says: expect.stringMatching(/^\/home\/user\/project\/notes\.txt /) });

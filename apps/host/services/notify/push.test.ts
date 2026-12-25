@@ -1869,13 +1869,14 @@ describe("answer buttons on a question's alert (#2916)", () => {
     "─".repeat(40), ...(shown.title === shown.question ? [] : [` ${shown.title}`]), ...(shown.body ?? "").split("\n").filter(Boolean).map((line) => `   ${line}`),
     ...between, ` ${shown.question}`, ...shown.options.map((option, index) => ` ${index === 0 ? "❯" : " "} ${index + 1}. ${option.label}`), "", " Esc to cancel",
   ].join("\n");
-  const alertFor = async (shown: InteractivePrompt | null, options: Partial<Parameters<typeof createPushService>[0]> = {}, device?: string) => {
+  const alertFor = async (shown: InteractivePrompt | null, options: Partial<Parameters<typeof createPushService>[0]> = {}, device?: string, address = fake.subscription) => {
     fake.received.length = 0;
-    const push = subscribed({ lookupPrompt: async () => shown && onScreen(shown), ...options });
-    if (device !== undefined) push.subscribe(fake.subscription, undefined, device);
+    const push = subscribed({ lookupPrompt: async () => shown && onScreen(shown), ...options }, address);
+    if (device !== undefined) push.subscribe(address, undefined, device);
     push.seed([pane("w1:p1", "working", "omp")]);
     await push.onStatus("w1:p1", "blocked");
     expect(fake.received).toHaveLength(1);
+    push.unsubscribe(address.endpoint);
     const { prompt_id, actions } = fake.received[0]!.payload;
     return { prompt_id, actions };
   };
@@ -1889,14 +1890,16 @@ describe("answer buttons on a question's alert (#2916)", () => {
   it("offers of three options the plain yes and no, only to a phone that answers by itself, and no button where one of them is not plain", async () => {
     const three = (yes: string, no: string) => prompt({ title: "Bash command", question: "Do you want to proceed?", body: "echo one", options: [yes, "Yes, and don't ask again for this command", no].map((label) => ({ label, description: null })) });
     const none = { prompt_id: undefined, actions: undefined }, plain = three("Yes", "No, and tell Claude what to do differently (esc)");
-    const phone = { answersAlone: (id: string) => id === "phone" };
-    expect(await alertFor(plain, phone, "phone")).toEqual({ prompt_id: "prompt-1", actions: [{ option_index: 0, label: "Yes" }, { option_index: 2, label: "No" }] });
-    expect(await alertFor(three("Yes, and allow all edits", "No"), phone, "phone")).toEqual(none);
-    expect(await alertFor(plain, phone, "browser")).toEqual(none);
+    const phone = { answersAlone: (id: string) => id === "phone" }, app = relaySubscription();
+    expect(await alertFor(plain, phone, "phone", app)).toEqual({ prompt_id: "prompt-1", actions: [{ option_index: 0, label: "Yes" }, { option_index: 2, label: "No" }] });
+    expect(await alertFor(three("Yes, and allow all edits", "No"), phone, "phone", app)).toEqual(none);
+    expect(await alertFor(plain, phone, "another", app)).toEqual(none);
+    // and a browser that is signed in as that phone has not what answers
+    expect(await alertFor(plain, phone, "phone")).toEqual(none);
     // what is allowed comes first, as some alerts have but one line
-    await alertFor(plain, phone, "phone");
+    await alertFor(plain, phone, "phone", app);
     expect(fake.received[0]!.payload.body).toBe("echo one\nBash command\nDo you want to proceed?");
-    expect(await alertFor(plain, { ...phone, canAnswer: () => false }, "phone")).toEqual(none);
+    expect(await alertFor(plain, { ...phone, canAnswer: () => false }, "phone", app)).toEqual(none);
   });
 
   it("says what the buttons answer: all that the prompt shows, then its title and question", async () => {
