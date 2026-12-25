@@ -1,6 +1,6 @@
 import { panesIn, shareAt } from "../protocol/shape.ts";
 import type { Change, Tab, Workspace } from "../protocol/v1.ts";
-import { Refusal } from "./ask.ts";
+import { closedFolder, Refusal } from "./ask.ts";
 import { checkoutOf, isOwn, OTHER, ownDocument, ownId, splitAt, swapped, withPanes } from "./core-layout.ts";
 import { folderName, type Reading } from "./runtime.ts";
 import { add, open, type Opens, remove } from "./worktrees.ts";
@@ -135,7 +135,7 @@ export async function changeCore(
       const workspace = spaceOf(change.workspace), [beside] = workspace.panes, folder = change.folder ?? workspace.folder ?? seen.panes.find(({ id }) => id === beside)!.folder;
       return await run(folder, {
         ...change.name ? { "ovis.tab": change.name } : {}, ...workspace.id === OTHER ? {} : { ...shared(workspace), "herdr.space": workspace.id, "herdr.tab": `ovis-${crypto.randomUUID()}` },
-      });
+      }).catch(closedFolder);
     }
     case "new_worktree":
       mayChange(seen);
@@ -158,7 +158,7 @@ export async function changeCore(
     case "split": {
       const tab = tabOf(seen, change);
       mayArrange(seen, tab.id);
-      const made = await run(seen.panes.find(({ id }) => id === change.pane)!.folder, into(tab));
+      const made = await run(await nearest(seen.panes.find(({ id }) => id === change.pane)!.folder), into(tab)).catch(closedFolder);
       try { await beside(tab, made, change.pane, change.to); } catch (error) {
         throw new Error(`The new terminal runs, but not where it was wanted: ${why(error)}`, { cause: error });
       }

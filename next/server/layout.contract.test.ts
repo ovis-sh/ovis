@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { agentOf } from "../agents/index.ts";
@@ -156,6 +156,31 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: panes chang
   await runtime.type(made[2]!, { command: "echo $((40+2))" });
   await until(() => runtime.history(made[2]!, 50), (text) => /^42$/m.test(text));
 }, 60_000);
+
+it.skipIf(!LIVE[1].here)("herdr-core: a tab opens and a pane is divided where the folder is gone, in the nearest above it", async () => {
+  await using live = await LIVE[1].start();
+  const { runtime, root } = live, folder = join(root, "worktrees/gone");
+  mkdirSync(folder, { recursive: true });
+  const pane = (await runtime.change({ do: "new_workspace", folder, name: "Gone" }))!, { workspaces } = await runtime.read();
+  rmSync(folder, { recursive: true });
+  const workspace = workspaces.find(({ panes }) => panes.includes(pane))!.id;
+  const made = [await runtime.change({ do: "new_tab", workspace }), await runtime.change({ do: "split", pane, to: "right" })];
+  const { panes } = await runtime.read();
+  // a shell whose folder is gone may name it still
+  expect(made.map((id) => panes.find((one) => one.id === id)?.folder)).toEqual([join(root, "worktrees"), join(root, "worktrees")]);
+});
+
+for (const { name, here, start } of LIVE) it.skipIf(!here || process.getuid?.() === 0)(`${name}: says of a folder nobody may go into that it cannot be opened`, async () => {
+  await using live = await start();
+  const { runtime, root } = live, shut = join(root, "shut");
+  mkdirSync(shut);
+  await runtime.change({ do: "new_workspace", folder: root, name: "Shop" });
+  const workspace = (await runtime.read()).workspaces.find((one) => one.name === "Shop")!.id;
+  chmodSync(shut, 0o000);
+  try {
+    expect(await runtime.change({ do: "new_tab", workspace, folder: shut }).then(() => "opened", (error: Error) => error.message)).toBe("This folder cannot be opened");
+  } finally { chmodSync(shut, 0o700); }
+});
 
 it.skipIf(!LIVE[1].here)("herdr-core: a pane does not take the terminals it started with it, and one that leaves nothing behind closes too", async () => {
   await using live = await LIVE[1].start();
