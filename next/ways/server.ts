@@ -273,8 +273,8 @@ export class ScriptedPc {
     if (path === "/v1/notices") return Response.json(this.notices satisfies Notices);
     if (path === "/v1/alerts") return this.alertsFail ? new Response(null, { status: 503 }) : request.method === "GET" ? Response.json({ key: "", ...this.refusedAlert !== null && query.get("endpoint") === this.refusedAlert && { refused: true } } satisfies AlertKey) : new Response(null, { status: 204 });
     if (path === "/v1/pin") {
-      const { pin, on } = PinChange.parse(await request.json()), now = this.entities.get("pc") as Pc, others = now.pins!.filter((one) => !Bun.deepEquals(one, pin));
-      this.put({ ...now, pins: on ? [...others, pin] : others });
+      const { pin, on, before } = PinChange.parse(await request.json()), now = this.entities.get("pc") as Pc, others = now.pins!.filter((one) => !Bun.deepEquals(one, pin)), at = before ? others.findIndex((one) => Bun.deepEquals(one, before)) : others.length;
+      this.put({ ...now, pins: on ? others.toSpliced(at, 0, pin) : others });
       return new Response(null, { status: 204 });
     }
     if (path === "/v1/mute") {

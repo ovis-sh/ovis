@@ -25,12 +25,15 @@ export function nextPins(kept: Kept): Pins {
   };
   return {
     all,
-    pin(pin, on, gone) {
+    pin(pin, on, gone, ahead) {
       const key = keyOf(pin), before = now(), others = before.filter((one) => { const other = pinOf(one); return one === key || !other || !gone(other); });
       // as today's list, which does not offer it: this page had not heard of the lock yet
       if (!on && all().some((one) => one.locked && keyOf(one) === key)) throw new Error("This agent is locked in the list of agents");
-      // one that is pinned already keeps its place
-      const pins = !on ? others.filter((one) => one !== key) : others.includes(key) ? others : [...others, key], wanted = sharedPreferencesBody({ settings: {}, pins });
+      const rest = others.filter((one) => one !== key), at = ahead ? rest.indexOf(keyOf(ahead)) : rest.length;
+      // it was put before one that is pinned no more: whoever did so sees the pins as they are now
+      if (on && ahead !== undefined && (at < 0 || !others.includes(key))) throw new Error("This is not pinned any more");
+      // one that is pinned already keeps its place, but where it is given another
+      const pins = !on ? rest : ahead !== undefined ? rest.toSpliced(at, 0, key) : others.includes(key) ? others : [...others, key], wanted = sharedPreferencesBody({ settings: {}, pins });
       // what is not read back would leave nothing pinned
       if (!wanted) throw new Error("No more can be pinned");
       if (pins.join("\n") === before.join("\n")) return;

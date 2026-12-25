@@ -64,7 +64,7 @@ export interface Host {
   /** Keeps whether that is so, by the id today's Ovis has for the pane. When it cannot, the error says why. */
   mute(pane: string, on: boolean, pc?: string): void;
   /** What today's list has pinned, and a change to that, with which those go that are `gone`. When it cannot be made, the error says why. */
-  pins?: { all(): Pin[]; pin(pin: Pin, on: boolean, gone: (pin: Pin) => boolean): void };
+  pins?: { all(): Pin[]; pin(pin: Pin, on: boolean, gone: (pin: Pin) => boolean, before?: Pin | null): void };
   /** Somebody uses Ovis on a device, `until` then at least: the host's own alerts wait as well. */
   here?(until: number): void;
   /** Whose the finish of a pane of this PC is, and that a person typed into one or read it, which may change that. */
@@ -328,7 +328,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     const { entities } = list.all(), here = entities.find((entity) => entity.kind === "pc"), there = new Set(entities.flatMap((entity) => entity.kind === "pane" ? `pane ${entity.own ?? entity.id}` : entity.kind === "workspace" ? `workspace ${entity.id}` : []));
     // herdr gives an id out again, whose pin would then be another one's. Of the panes of another PC nobody here knows that they are closed
     const gone = ({ pc, kind, id }: Pin): boolean => pc === undefined && here?.problem === null && !there.has(`${kind} ${id}`);
-    try { host.pins.pin(given.data.pin, given.data.on, gone); } catch (error) { return failure(500, "failed", error instanceof Error ? error.message : String(error)); } finally { void list.news(); }
+    try { host.pins.pin(given.data.pin, given.data.on, gone, given.data.before); } catch (error) { return failure(500, "failed", error instanceof Error ? error.message : String(error)); } finally { void list.news(); }
     return new Response(null, { status: 204 });
   }
 
