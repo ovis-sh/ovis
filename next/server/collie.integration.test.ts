@@ -41,3 +41,21 @@ it("exposes a Collie entity and routes its chat through the channel", async () =
   } finally { await next.stop(); closeSync(pipe); rmSync(root, { recursive: true, force: true }); }
 });
 
+it("creates the hidden pane only when the first Collie message is posted", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ovis-collie-lazy-")), channelFolder = join(root, ".collie"), commands: string[] = [];
+  Bun.spawnSync(["mkdir", "-p", channelFolder]);
+  let pipe: number | undefined;
+  const base = runtime();
+  const next = createNext({ ...base, change: async () => "p", type: async (_pane, input) => { if ("command" in input) { commands.push(input.command); Bun.spawnSync(["mkfifo", join(channelFolder, "in")]); pipe = openSync(join(channelFolder, "in"), constants.O_RDONLY | constants.O_NONBLOCK); } } }, null, null, undefined, undefined, undefined, { pane: null, folder: channelFolder });
+  try {
+    const first = (await next.fetch(new Request("http://pc/v1/events")))!;
+    const initial = JSON.parse(new TextDecoder().decode((await first.body!.getReader().read()).value).replace(/^data: /, "").trim());
+    expect(initial.entities).toContainEqual(expect.objectContaining({ kind: "collie", pane: null }));
+    const request = crypto.randomUUID();
+    const result = await next.fetch(new Request("http://pc/v1/collie", { method: "POST", body: JSON.stringify({ request, act: "wake", text: "hello" }) }));
+    expect(await result!.json()).toEqual({ request, result: "delivered" });
+    expect(commands).toHaveLength(1);
+    expect(JSON.parse(readPipe(pipe!))).toMatchObject({ type: "user", message: { content: "hello" } });
+  } finally { await next.stop(); if (pipe !== undefined) closeSync(pipe); rmSync(root, { recursive: true, force: true }); }
+});
+
