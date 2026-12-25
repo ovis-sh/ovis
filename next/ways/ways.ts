@@ -9582,14 +9582,21 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     }
   } },
 
-  "the alerts of the device are turned on in the bar of a pane, and in its menu on a phone": { async walk({ page, open }) {
+  "the alerts of the device are turned on in the bar of a pane, and in its menu on a phone": { async walk({ page, pc, open }) {
     await page.addInitScript(() => {
       class Notification { static permission = "default"; static requestPermission = async (): Promise<string> => "denied"; }
       Object.assign(globalThis, { Notification, PushManager: class {} });
     });
     const said = page.locator(".pane header").getByText("This browser does not allow alerts from Ovis.");
-    await open();
+    // on a phone More waits until the alerts part arrives so Alerts does not pop into an open menu
+    const release = pc.hold(/\/alert-switch-/), opened = open();
     await page.getByRole("button", { name: "More", exact: true }).tap();
+    await until(() => page.evaluate<boolean>(`performance.getEntriesByType("resource").some(({ name, responseEnd }) => /\\/assets\\/sheet-(?!words)/.test(name) && responseEnd > 0)`));
+    await until(() => pc.parts.some((path) => /\/alert-switch-/.test(path)));
+    await Bun.sleep(200);
+    equal(await page.getByRole("dialog", { name: "More" }).count(), 0);
+    release();
+    await opened;
     await tap(page.getByRole("button", { name: "Alerts on this device On in the app" }));
     await see(said);
     // on an iPad held upright it would leave the tabs no room
@@ -9602,6 +9609,27 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.locator(".pane header").getByRole("button", { name: "Alerts on this device" }).click();
     await see(said);
     equal(await page.locator(".list").getByRole("button", { name: "Alerts" }).count(), 0);
+  } },
+
+  "a press on the bell before its part arrives still turns alerts on": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    await page.addInitScript(() => {
+      class Notification { static permission = "default"; static requestPermission = async (): Promise<string> => "denied"; }
+      Object.assign(globalThis, { Notification, PushManager: class {} });
+    });
+    const release = pc.hold(/\/alert-switch-/), opened = open();
+    const bell = page.locator(".pane header").getByRole("button", { name: "Alerts on this device" });
+    await see(bell);
+    equal(await bell.locator("svg").count(), 0);
+    const { x, y } = (await bell.boundingBox())!;
+    await bell.click();
+    await until(() => pc.parts.some((path) => /\/alert-switch-/.test(path)));
+    equal(await bell.getAttribute("aria-busy"), "true");
+    release();
+    await opened;
+    await see(page.locator(".pane header").getByText("This browser does not allow alerts from Ovis."));
+    await see(bell.locator("svg"));
+    const { x: left, y: top } = (await bell.boundingBox())!;
+    deepEqual([left, top], [x, y]);
   } },
 
   "that the sign-in to the account is over is told until somebody puts it away": { async walk({ page, open }) {

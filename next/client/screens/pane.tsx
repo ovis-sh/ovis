@@ -13,7 +13,7 @@ import { inFront, isHere, onUse } from "../here.ts";
 import { press, useKey, written } from "../keys.ts";
 import { type Later, later } from "../later.ts";
 import type { ScreenProps } from "../main.tsx";
-import { type Choice, More } from "../more.tsx";
+import { type Choice, More, useEarly } from "../more.tsx";
 import { stands } from "../moves.ts";
 import icon from "../icon.png?no-inline";
 import { Mark, SMALL, TOOL, useNarrow, useRoomy } from "../parts.tsx";
@@ -41,7 +41,7 @@ const useLoad = later(() => import("../load.tsx"));
 const useSteps = later(() => import("../steps.ts"));
 const useBoxChanges = later(() => import("../box/use-changes.ts"));
 const useAlertSwitch = later(() => import("../alert-switch.tsx"));
-const never = () => () => {}, none = () => null;
+const CAN_ALERTS = SERVED && !("Capacitor" in window), never = () => () => {}, none = () => null;
 
 /** It has no room for a head over one pane, also where it is held on its side and is as wide as a tablet. */
 const PHONE = Math.min(screen.width, screen.height) < 500 && matchMedia("(pointer: coarse)").matches;
@@ -76,7 +76,7 @@ export function PaneScreen(props: ScreenProps) {
   const address = at["pc"]!;
   const pc = pcs.find((pc) => pc.address === address), pane = pc && paneOf(pc, at["pane"]!);
   const { face: shown } = named(at["face"]);
-  const narrow = useNarrow(), roomy = useRoomy(), load = useLoad(!narrow && settings.pcLoad), why = useAway(), alertSwitch = useAlertSwitch(), alerts = useSyncExternalStore(alertSwitch?.listen ?? never, alertSwitch?.snapshot ?? none), seen = useSyncExternalStore(read.subscribe, read.panes);
+  const narrow = useNarrow(), roomy = useRoomy(), load = useLoad(!narrow && settings.pcLoad), why = useAway(), alertSwitch = useAlertSwitch(CAN_ALERTS), alertFailed = useAlertSwitch.useFailed(), alerts = useSyncExternalStore(alertSwitch?.listen ?? never, alertSwitch?.snapshot ?? none), bell = useEarly({ label: t.alerts, trigger: null, choices: [] }), seen = useSyncExternalStore(read.subscribe, read.panes);
   const gone = useSyncExternalStore(drafts.subscribe, () => drafts.left(address)), left = useLeft(gone);
   const [offered, offer] = useState<readonly Choice[]>([]), lit = settings.staysLit && pane !== undefined && !covered;
   useEffect(() => {
@@ -173,7 +173,7 @@ export function PaneScreen(props: ScreenProps) {
     <a key={boxes[1]!.label} {...boxes[1]!.uses} className={TOOL} href={boxes[1]!.href} aria-label={boxes[1]!.label} title={boxes[1]!.label}><FolderOpen size={16} /></a>,
   ] : [];
   const more = pc && pane && <More label={t.more} head={pane.folder} trigger={<><Ellipsis size={18} />{count > 0 && <b className="absolute top-0.5 right-0.5 min-w-4 rounded-full bg-blocked px-1 text-center text-xs/4 font-semibold text-bg">{count}</b>}</>}
-    choices={[
+    choices={!roomy && CAN_ALERTS && !alerts && !alertFailed ? [] : [
       ...elsewhere[0] ? [{ icon: CircleHelp, label: t.nextWaiting, hint: String(elsewhere.length), keys: written("waiting"), href: elsewhere[0] }] : [],
       ...offered,
       ...narrow ? boxes : [],
@@ -208,7 +208,7 @@ export function PaneScreen(props: ScreenProps) {
             ? FACES.map(({ face, icon: Icon, label }) => face !== shown && <a key={face} className={TOOL} href={linkTo(pc, pane.id, face)} data-replace {...shows("view_switch_header")} {...views(face)} aria-label={label} title={label}><Icon size={18} /></a>)
             // the first one grows when the number of files is known: away from the others, which somebody may be about to press
             : <>{beside[0]}{switchOf(pane)}{turnOf(pane, `${TOOL} @min-[38rem]:hidden`, 16)}{beside[1]}</>)}
-          {roomy && SERVED && !("Capacitor" in window) && (alerts && alertSwitch ? <alertSwitch.AlertButton {...alerts} /> : <span className="size-8.5 flex-none touch:size-11" aria-hidden />)}
+          {roomy && CAN_ALERTS && (alerts && alertSwitch && !bell.held ? <alertSwitch.AlertButton {...alerts} tapped={bell.tapped} /> : bell.early)}
           {more}
         </div>
       </header>

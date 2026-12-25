@@ -1,5 +1,5 @@
 import { Bell, BellOff, BellRing } from "lucide-react";
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { alertsNow as pushed, canAlert, clearRefused, FAILED, inTurn, isRefused, kept, subscribe, TURNED, where } from "./alerts.ts";
 import { TOOL } from "./parts.tsx";
 import { remember } from "./remember.ts";
@@ -71,4 +71,8 @@ export function useAlerts() {
   return useSyncExternalStore(listen, snapshot);
 }
 
-export const AlertButton = ({ can, icon: Icon, is, turn }: ReturnType<typeof useAlerts>) => can && <button type="button" className={TOOL} aria-label={t.alerts} title={`${t.alerts} · ${t.alertsNow(is)}`} aria-pressed={is === "page" || is === "here" ? "mixed" : is === "on"} onClick={turn}><Icon size={16} /></button>;
+let earlyActed = false;
+export function AlertButton({ can, icon: Icon, is, turn, tapped }: ReturnType<typeof useAlerts> & { tapped?: boolean }) {
+  useEffect(() => { if (can && tapped && !earlyActed) { earlyActed = true; turn(); } }, [can, tapped, turn]);
+  return can && <button type="button" className={TOOL} aria-label={t.alerts} title={`${t.alerts} · ${t.alertsNow(is)}`} aria-pressed={is === "page" || is === "here" ? "mixed" : is === "on"} onClick={turn}><Icon size={16} /></button>;
+}
