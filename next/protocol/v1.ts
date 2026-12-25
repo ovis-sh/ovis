@@ -505,6 +505,33 @@ export const Load = z.object({
 export type Load = z.infer<typeof Load>;
 
 /**
+ * GET /v1/updates: newer versions of installed agent programs on this PC (`?fresh=1` checks again when the card is
+ * opened). Only a device that may drive this PC asks or runs one.
+ * POST /v1/updates `{ agent }`: runs this PC's own fixed update command for that agent, never text from the client.
+ */
+export const AgentUpdate = z.object({
+  id, name: z.string(), installed: z.string(), latest: z.string(),
+  /** Absent when Ovis can run the update itself or no single command is known to work; otherwise the command to copy. */
+  command: z.optional(z.string()),
+  /** Why Ovis cannot run it itself: `no_rights` for an unwritable install folder, `managed` for a package manager or app. */
+  why: z.optional(z.enum(["no_rights", "managed"])),
+  /** State of an update that somebody started here. */
+  state: z.optional(z.enum(["waiting", "running", "done", "failed"])),
+  /** Short plain sentence when `state === "failed"`. */
+  error: z.optional(z.string()),
+  /** Last lines of the updater's output when `state === "failed"`. */
+  tail: z.optional(z.string()),
+});
+export type AgentUpdate = z.infer<typeof AgentUpdate>;
+export const AgentUpdates = z.object({
+  updates: z.array(AgentUpdate),
+  /** True while the PC is refreshing release information in the background; the client asks once more shortly. */
+  stale: z.optional(z.literal(true)),
+});
+export type AgentUpdates = z.infer<typeof AgentUpdates>;
+export const RunAgentUpdate = z.object({ agent: id });
+
+/**
  * GET /v1/notices?age=…: what whoever uses this PC ought to know, for the device that asks. `age`: for how many
  * milliseconds its page has been open. One that the PC knows as no device, only by its token or a login, hears of those let in since.
  *

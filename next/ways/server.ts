@@ -3,7 +3,7 @@ import { FIRST } from "../protocol/first.ts";
 import { panesIn } from "../protocol/shape.ts";
 import { NO_CONNECTION, PAGE_HOST, PAGE_POLICY } from "../protocol/page.ts";
 import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
-import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Cuts, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, isSaid, keyOf, Late, Later, limitIn, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, type Pin, type Piece, PinChange, type Question, type Receipt, type Runs, type Shape, type Tab, type Task, Told, type Work, type Workspace, type Worktrees, type Writing, type Viewing as OfView } from "../protocol/v1.ts";
+import { Again, type Agents, type AgentUpdate, type AgentUpdates, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Cuts, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, isSaid, keyOf, Late, Later, limitIn, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, type Pin, type Piece, PinChange, type Question, type Receipt, RunAgentUpdate, type Runs, type Shape, type Tab, type Task, Told, type Work, type Workspace, type Worktrees, type Writing, type Viewing as OfView } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
 const without = (shape: Shape, pane: string): Shape | null => {
@@ -133,6 +133,14 @@ export class ScriptedPc {
   halfPage = false;
   /** How often it was asked to be updated from the PC the page came from. */
   updates = 0;
+  /** Newer agent CLI versions offered by GET /v1/updates, and requests received. */
+  agentUpdates: AgentUpdate[] = [];
+  agentUpdatesStale = false;
+  agentUpdatesFail = false;
+  readonly agentUpdatesAsked: boolean[] = [];
+  readonly agentUpdatesRun: string[] = [];
+  onAgentUpdatesGet: ((fresh: boolean) => void | Promise<void>) | null = null;
+  onAgentUpdate: ((agent: string) => void | Promise<void>) | null = null;
   /** Hung: nothing is answered or said, and nothing closes either. */
   hung = false;
   /** Its news comes over a request alone, as through a proxy that knows no WebSockets. */
@@ -303,6 +311,19 @@ export class ScriptedPc {
     }
     // as the host: such a device reads the chats, and says for itself that somebody is here and where its alerts go
     if (this.watch && !/^\/v1\/(?:panes\/[^/]+\/chat|here$|alerts$|notices$)/.test(path)) { this.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
+    if (path === "/v1/updates") {
+      if (request.method === "GET") {
+        const fresh = query.get("fresh") === "1";
+        this.agentUpdatesAsked.push(fresh);
+        await this.onAgentUpdatesGet?.(fresh);
+        if (this.agentUpdatesFail) return new Response(null, { status: 503 });
+        return Response.json({ updates: this.agentUpdates, ...this.agentUpdatesStale ? { stale: true as const } : {} } satisfies AgentUpdates);
+      }
+      const { agent } = RunAgentUpdate.parse(await request.json());
+      this.agentUpdatesRun.push(agent);
+      await this.onAgentUpdate?.(agent);
+      return Response.json({ updates: this.agentUpdates } satisfies AgentUpdates, { status: 202 });
+    }
     if (path === "/v1/here" && request.method === "POST" && this.hereFails > 0) { this.hereFails -= 1; return new Response(null, { status: 503 }); }
     if (path === "/v1/notices") return Response.json(this.notices satisfies Notices);
     if (path === "/v1/alerts") return this.alertsFail ? new Response(null, { status: 503 }) : request.method === "GET" ? Response.json({ key: "", ...this.refusedAlert !== null && query.get("endpoint") === this.refusedAlert && { refused: true } } satisfies AlertKey) : new Response(null, { status: 204 });

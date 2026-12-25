@@ -1,11 +1,9 @@
 import { homedir, hostname, tmpdir } from "node:os";
-import { basename, isAbsolute, join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { NO_CONNECTION, PAGE_HOST, PAGE_POLICY } from "../protocol/page.ts";
 import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
-import { Again, type Agents, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, Late, Later as Wish, type Load, Look, Message, ModelChange, type Models, MOST_BYTES, Mute, type NamedFiles, Now, type OtherPc, type Pane, type Pc, type Piece, type Pin, PinChange, type Receipt, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written, type Viewing, type Collie, CollieCall } from "../protocol/v1.ts";
+import { Again, type Agents, type AgentUpdates, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, Late, Later as Wish, type Load, Look, Message, ModelChange, type Models, MOST_BYTES, Mute, type NamedFiles, Now, type OtherPc, type Pane, type Pc, type Piece, type Pin, PinChange, type Receipt, RunAgentUpdate, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written, type Viewing } from "../protocol/v1.ts";
 import { carried } from "./carried.ts";
-import { Channel, type ChannelBinding } from "./channel.ts";
-import { collieFiles, readColliePane, writeColliePane } from "./collie.ts";
 import { changes, patch } from "./changes.ts";
 import { cutsOf, mayClose } from "./closing.ts";
 import { agentOf } from "../agents/index.ts";
@@ -30,6 +28,7 @@ import type { Runtime } from "./runtime.ts";
 import { Talk } from "./talk.ts";
 import { Terminals, type Wired } from "./terminals.ts";
 import { Turns } from "./turns.ts";
+import { AgentUpdatesService, type DetectedAgent } from "./updates.ts";
 import { keep, Pieces } from "./upload.ts";
 import { asking, change as begin, conversations, installed, sweepFirsts } from "./work.ts";
 import { FarWriting, type Source as Writes, telling, Writing } from "./writing.ts";
@@ -96,6 +95,8 @@ export interface Host {
   asks?(agent: string): boolean;
   /** The agents a restart ended. Today's Ovis keeps that record, and which of them were started again since: both offer the same ones, and none is started twice. */
   stopped?: { offers(): Stopped | undefined; again(asked: Again): Promise<Begun> };
+  /** Installed agent binaries and versions the host already detected, reused by agent update checks. */
+  installedAgents?: () => Promise<readonly DetectedAgent[]>;
   /** The alerts of the earlier screens. They know every device, and tell it what these do not know of. `told`: one was told there of the question that the pane asks now; `tell`: it was here. `busy`: somebody uses those screens. */
   alerts?: { subscribed(device: AlertDevice, owner: string | null): void; unsubscribed(endpoint: string): void; told(endpoint: string, pane: string, pc: string | null): boolean; tell(endpoint: string, pane: string, pc: string | null): void; busy(): boolean };
 }
@@ -130,37 +131,14 @@ const BY_GIT = [["no_commits", /invalid reference: HEAD$/m], ["bad_branch", /is 
 /** Of the document that an HTML file is drawn in. */
 const HOSTS = { "content-type": "text/html; charset=utf-8", "content-security-policy": PAGE_POLICY, [NO_CONNECTION[0]]: NO_CONNECTION[1], "cache-control": "no-cache", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin" };
 /** What is read or written on this PC's own disk. */
-const DISK = /^\/v1\/(?:worktrees|files|load|limits|panes\/[^/]+\/(?:files|pieces|changes|commands|model))$/;
+const DISK = /^\/v1\/(?:worktrees|files|load|limits|updates|panes\/[^/]+\/(?:files|pieces|changes|commands|model))$/;
 const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|now|later|files|pieces|seen|terminal|find|lines|commands|changes|model|aside|writing|work|view)|chat(?:\/([^/]+)(?:\/(\d+))?)?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
  * `folder` is where it keeps what must outlive it; without one nothing does. Alerts need it and the `host`.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane), parent: host.starter?.(pane), page: host.page?.(pane) }) : undefined, host ? () => ({ run: host.run(), server: host.server(), others: host.others(), usage: host.usage(), stopped: host.stopped?.offers(), settings: host.settings?.(), pins: host.pins?.all() }) : undefined, () => host?.pulls?.() ?? true), collie?: ChannelBinding): Next {
-  let channel: Channel | undefined;
-  if (collie) {
-    const files = collieFiles(collie.folder), binding = { ...collie, folder: basename(collie.folder) === ".collie" ? collie.folder : files.dot }, savedPane = readColliePane(files.pane);
-    const base = runtime;
-    let pane = binding.pane ?? savedPane;
-    channel = new Channel(pane, binding.folder, (live) => live === undefined || pane === null ? void list.refresh() : list.live(pane, live), async () => {
-      try {
-        const reading = await base.read(), found = pane && reading.panes.find(({ id }) => id === pane);
-        if (found && (found.folder !== files.dot || ![found.given, found.titled].includes("콜리"))) return false;
-        if (!found) pane = null;
-        pane ??= await base.change({ do: "new_workspace", folder: files.dot, name: "콜리" });
-        if (!pane) return false;
-        writeColliePane(files.pane, pane);
-        list.colliePane(pane);
-        await base.type(pane, { command: Channel.start(binding.folder, channel?.session ?? undefined) });
-        return pane;
-      } catch { return false; }
-    });
-    runtime = channel.over(runtime);
-    chats = new Chats(runtime, channel);
-    questions = new Questions(runtime, chats, channel);
-    list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane), parent: host.starter?.(pane), page: host.page?.(pane) }) : undefined, host ? () => ({ run: host.run(), server: host.server(), others: host.others(), usage: host.usage(), stopped: host.stopped?.offers(), settings: host.settings?.(), pins: host.pins?.all() }) : undefined, () => host?.pulls?.() ?? true, { kind: "collie", id: "collie", pane: collie.pane, with: "claude", away: false } satisfies Collie);
-  }
+export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane), parent: host.starter?.(pane), page: host.page?.(pane) }) : undefined, host ? () => ({ run: host.run(), server: host.server(), others: host.others(), usage: host.usage(), stopped: host.stopped?.offers(), settings: host.settings?.(), pins: host.pins?.all() }) : undefined, () => host?.pulls?.() ?? true)): Next {
   const counts = host?.counts, files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
   const writing = new Writing(runtime, chats, list);
   const pieces = new Pieces(join(folder ?? join(tmpdir(), "ovis"), "next-pieces"));
@@ -168,8 +146,9 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   const turns = new Turns(), terminals = new Terminals(runtime, turns, (pane) => host?.typed(pane), folder && join(folder, "next-sizes.json"));
   const firstsIn = folder && join(folder, "next-first");
   if (firstsIn) sweepFirsts(firstsIn);
-  const receipts = new Receipts(folder && join(folder, "next-requests.jsonl")), collieReceipts = new Receipts(folder && join(folder, "collie-requests.jsonl")), talk = new Talk(runtime, questions, chats, receipts, turns, (pane) => host?.typed(pane), channel);
+  const receipts = new Receipts(folder && join(folder, "next-requests.jsonl")), talk = new Talk(runtime, questions, chats, receipts, turns, (pane) => host?.typed(pane));
   const later = new Later(chats, talk, receipts, turns, folder && join(folder, "next-later.json"), (owner) => !host || host.access(owner) === "all");
+  const agentUpdates = new AgentUpdatesService(host?.installedAgents ? { detect: host.installedAgents } : {});
   /** What types: each checks its body, and answers with a receipt. */
   const acts: Record<string, (pane: string, body: unknown, access: AbortSignal, request: Request, owner: string | null) => Promise<Receipt> | null> = {
     answer: (pane, body, access) => { const given = Answer.safeParse(body); return given.success ? talk.answer(pane, given.data, access, given.data.back ? undefined : answered(pane)) : null; },
@@ -467,7 +446,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
 
   return {
     alerts: { has: (endpoint) => push?.has(endpoint) ?? false, tells: (...asked) => alerts?.tells(...asked) ?? false, wish(endpoint, wishes) { push?.wish(endpoint, wishes); }, drop(endpoint) { push?.drop(endpoint); alerts?.follow(); } },
-    async stop() { alerts?.end(); terminals.stop(); later.stop(); channel?.close(); await asides.stop(); },
+    stop() { alerts?.end(); terminals.stop(); later.stop(); agentUpdates.stop(); return asides.stop(); },
     giveWay: (own) => terminals.giveWay(own),
     socket({ pathname, searchParams }, types, until, owner = null) {
       if (pathname === "/v1/events") return carried(() => news(searchParams, until, owner, types));
@@ -487,15 +466,16 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (pathname === "/v1/stopped") return use("POST") ?? again(request);
       if (pathname === "/v1/limits") return use("GET") ?? list.readLimits().then(() => new Response(null, { status: 204 }));
       if (pathname === "/v1/load") return use("GET") ?? Response.json(await load() satisfies Load, { headers: { "cache-control": "no-store" } });
-      if (pathname === "/v1/agents") return use("GET") ?? Response.json(await installed(runtime) satisfies Agents);
-      if (pathname === "/v1/collie") {
-        if (request.method !== "POST") return use("POST")!;
-        const given = CollieCall.safeParse(await request.json().catch(() => null));
-        if (!given.success || !channel) return failure(400, "invalid", "Collie is not available on this PC");
-        if (given.data.act !== "wake") return failure(400, "invalid", "This Collie action is not available");
-        const receipt = await collieReceipts.once(given.data.request, () => channel.message({ request: given.data.request, conversation: null, text: given.data.text ?? "", files: [] }));
-        return Response.json(receipt satisfies Receipt);
+      if (pathname === "/v1/updates") {
+        if (!types) return failure(403, "read_only", "This device can only watch");
+        if (request.method === "GET") return Response.json(await agentUpdates.list(searchParams.get("fresh") === "1") satisfies AgentUpdates, { headers: { "cache-control": "no-store" } });
+        if (request.method !== "POST") return failure(405, "method_not_allowed", "Use GET or POST");
+        const given = RunAgentUpdate.safeParse(await request.json().catch(() => null));
+        if (!given.success) return failure(400, "invalid", "Say which agent to update");
+        const answer = await agentUpdates.start(given.data.agent);
+        return Response.json(answer.body, { status: answer.status, headers: { "cache-control": "no-store" } });
       }
+      if (pathname === "/v1/agents") return use("GET") ?? Response.json(await installed(runtime) satisfies Agents);
       const program = /^\/v1\/agents\/([^/]+)\/models$/.exec(pathname)?.[1];
       if (program) return use("GET") ?? modelsOf(decodeURIComponent(program));
       if (pathname === "/v1/conversations") {
@@ -697,7 +677,7 @@ function events(list: List, until: Until | undefined, types: boolean, limits: { 
 
 /** The same without the accounts. */
 function without(event: Event): Event {
-  if (event.type === "away" || event.type === "live") return event;
+  if (event.type === "away") return event;
   return event.type === "all" ? { ...event, entities: event.entities.filter(({ kind }) => kind !== "limit") } : { ...event, put: event.put.filter(({ kind }) => kind !== "limit"), gone: event.gone.filter((key) => !key.startsWith("limit:")) };
 }
 

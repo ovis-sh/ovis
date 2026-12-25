@@ -56,7 +56,7 @@ export function ListMenu({ pcs, list, drafts, chosen, isOpen, fold }: { pcs: rea
       if (!pcOf(ownOf(pcs))?.pins || is?.locked || (!is && kind === "workspace" && workspace.loose)) return [];
       return [{ icon: is ? PinOff : Pin, label: is ? unpin : pin, act: () => void tell("/v1/pin", "POST", { pin: { kind, id, pc: is ? is.pc : pc.id ?? undefined }, on: !is } satisfies PinChange).then((done) => { if (done && isOwn(pc.address)) used(kind === "pane" ? "agent_pin" : "workspace_pin"); }) }];
     };
-    const begin = { icon: Bot, label: words.newAgentTab, href: linkToNew(pc, workspace.id) };
+    const begin = { icon: Bot, label: t.newAgentTab, href: linkToNew(pc, workspace.id) };
     const peers = kind === "workspace" && !searching ? peersOf(pcs, pc, workspace.id) : [], at = peers.indexOf(workspace.id);
     const goes = (icon: Choice["icon"], label: string, to: number): Choice[] => at < 0 || !peers[to] ? [] : [{ icon, label, act: () => place(pc, workspace.id, peers[to > at ? to + 1 : to] ?? null) }];
     if (kind === "workspace") return { title: nameOf(workspace), place: <span className="font-mono">{[onOf(workspace), workspace.folder].filter(Boolean).join(" · ")}</span>, choices: [

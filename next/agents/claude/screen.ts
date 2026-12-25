@@ -240,12 +240,36 @@ function box(screen: Screen): Cell[][] | null {
   return raw.slice(top + 1, end).map((line) => within(line, width));
 }
 
+/** Whether `above` right over the box is Claude's `@` file list (`    + file`, `    * agent`), all in the same grey. */
+function atList(screen: Screen, raw: readonly string[], above: readonly string[], width: number): boolean {
+  if (above.length === 0 || !/^ {4}[+*] \S/.test(above[0]!) || !above.every((line) => /^ {4}(?:[+*] | {2,})\S/.test(line))) return false;
+  const typed = written(screen);
+  if (!typed || !/(?:^|\s)@/.test(typed) || input(screen) === "empty") return false;
+  if (!screen.includes("\x1b[")) return true;
+  const under = colorsUnder(screen), tints = new Set<string>();
+  return raw.every((line, at) => {
+    const shown = within(line, width).filter(({ char }) => char.trim());
+    if (shown.length === 0 || shown.some(({ back }) => back)) return false;
+    if (/^ {4}[+*] /.test(above[at]!) && (shown[0]!.bold || !(shown[0]!.dim || under.has(shown[0]!.color)))) return false;
+    let grey = false;
+    for (const { dim, bold, color } of shown) {
+      if (bold) { if (color && !under.has(color)) return false; continue; }
+      if (!dim && !under.has(color)) return false;
+      grey = true;
+      tints.add(`${dim ? "2" : ""}:${color}`);
+    }
+    return grey;
+  }) && tints.size === 1;
+}
+
 /** Whether a recognised list or view covers part of the screen and takes the first Esc. */
 export function covers(screen: Screen): boolean {
   const plain = linesOf(screen), found = rules(plain);
   if (!found) return bottomOf(screen) !== null || /\besc to (?:close|cancel|exit|back|dismiss|decline)\b/i.test(joined(plain.filter(Boolean).slice(-3)));
-  const [top, end] = found, from = plain.slice(0, top).findLastIndex((line) => !line) + 1;
-  return plain.slice(from, top).some((line) => /^ +❯ /.test(line)) || plain.slice(end + 1).some((line) => /^ +❯ /.test(line));
+  const [top, end] = found, width = openingRule(plain[end]!) ?? Infinity;
+  const over = plain.slice(0, top).map((line) => upTo(line, width)), from = over.findLastIndex((line) => !line) + 1, above = over.slice(from);
+  if (above.some((line) => /^ +❯ /.test(line)) || plain.slice(end + 1).some((line) => /^ +❯ /.test(line))) return true;
+  return plain[top + 1]!.startsWith("❯") && atList(screen, screen.split(/\r?\n/).slice(from, top), above, width);
 }
 
 /** Beside it may stand a panel. */
