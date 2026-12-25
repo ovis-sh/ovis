@@ -142,8 +142,12 @@ it("keeps a question in the agent's own words the same one whatever a runtime ca
   expect(await id("blocked", "a.488")).toBe(next);
   // in another terminal, and the like of one that has its answer
   const other = await id("blocked", "b.488");
-  expect(other).not.toBe(next);
-  expect([other, questions.hand(other)]).not.toContain(await id("blocked", "b.489"));
+  expect([other, await id("done", "b.489")]).toEqual([expect.not.stringMatching(next), other]);
+  const still = questions.hand(other), anew = await id("blocked", "b.490");
+  expect([other, still]).not.toContain(anew);
+  // the same one again, as after somebody went back to it: that has no answer yet
+  const again = questions.hand(anew);
+  expect([await id("blocked", "b.490"), await id("done", "b.491")]).toEqual([again, again]);
 });
 
 it("shows the screen of a dialog that it cannot read, and types only the key or the words that somebody chose, while that very screen stands there", async () => {

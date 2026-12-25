@@ -161,8 +161,8 @@ export class Talk {
         else if (text || over?.text) this.questions.writing.add(pane);
         await this.runtime.type(pane, "text" in press ? { text: press.text } : { key: press.key });
         if (!still) continue;
-        // it is gone, or its like is asked anew: without our words. One that only is not drawn over yet stands there while the agent works
-        const written = (now: Look): boolean => Boolean(text) && "last" in (now.agent?.press?.(now.screen, { options, text }) ?? {});
+        // it is gone, or its like is asked anew: without our words or ticks. One that only is not drawn over yet stands there while the agent works
+        const written = (now: Look): boolean => (Boolean(text) || question.many) && "last" in (now.agent?.press?.(now.screen, { options, text }) ?? {});
         const { seen } = await this.#see(pane, (now) => !now?.question || !alike(now.question, question) || (now.question.id !== still && now.state.status === "blocked" && !written(now)));
         return { result: seen ? "delivered" : "unclear" };
       }
