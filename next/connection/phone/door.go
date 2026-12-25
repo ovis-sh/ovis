@@ -197,7 +197,7 @@ func (d *door) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 	file, pass, host := d.files[first], d.pass, fmt.Sprintf("127.0.0.1:%d", d.port)
 	d.mu.Unlock()
-	from := r.Header.Get("Origin") // which a browser puts on all that the page asks here, and no other page can write
+	from := r.Header.Get("Origin") // which a browser puts on all that the page asks here, and no other page can write; a program has none
 	switch {
 	case r.Host != host:
 	case file != nil && (r.Method == http.MethodGet || r.Method == http.MethodHead):
