@@ -6,7 +6,10 @@
 .pdf-words[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
 .pdf-words[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
 .pdf-words[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
-.pdf-words :is(span, br) { position: absolute; color: transparent; white-space: pre; cursor: text; transform-origin: 0% 0%; }
+/* several of these lie over a page full of words: a press goes to the word under it, in whichever. Only the words can be marked: from a gap between them, the browsers would mark up to the start or the end of the page */
+.pdf-words { pointer-events: none; }
+.pdf-words span { pointer-events: auto; }
+.pdf-words :is(span, br) { position: absolute; color: transparent; white-space: pre; cursor: text; -webkit-user-select: text; user-select: text; transform-origin: 0% 0%; }
 .pdf-words > :not(.markedContent), .pdf-words .markedContent span:not(.markedContent) {
   --font-height: 0; --scale-x: 1; --rotate: 0deg;
   font-size: calc(var(--text-scale-factor) * var(--font-height)); transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));

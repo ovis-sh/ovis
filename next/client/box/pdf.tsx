@@ -14,8 +14,8 @@ const carried = new URL(`${import.meta.env.BASE_URL}assets/pdfjs-${version}/`, l
 /** An iPhone draws nothing on a larger canvas, and most browsers nothing on a longer one. A picture in the document that has more points is made smaller before it is drawn. */
 const MOST_PIXELS = 2 ** 24, LONGEST = 32_000;
 // Anybody may have written the document. A few bytes can ask for more than a phone, or any browser, has: that is not shown
-/** A larger file is not taken into memory, and a larger picture is left out of its page, which says so: a sheet of A3 that was scanned at 600 dpi has half as many points. */
-const MOST_BYTES = 100 * 2 ** 20, MOST_POINTS = 2 ** 27;
+/** A larger file is not taken into memory, and a larger picture is left out of its page, which says so: a sheet of A3 that was scanned at 600 dpi just fits. */
+const MOST_BYTES = 100 * 2 ** 20, MOST_POINTS = 72_000_000;
 const MOST_PAGES = 2_000, /** A page that is so many times as high as it is wide. */ TALLEST = 200, /** Of one page. */ MOST_LINKS = 500, MOST_WORDS = 12_000, /** Words that come into the page. */ AT_ONCE = 400;
 
 /** Nothing is wrong with the file: it may be there with the next try. */
@@ -134,7 +134,7 @@ export function Pdf({ url, read, name, otherwise }: { url: string; read: Opened;
   const lead = (n: number): void => { const page = pages.current!.children[n] as HTMLElement; page.focus({ preventScroll: true }); page.scrollIntoView(); };
   return <div ref={pages} role="document" aria-label={name} tabIndex={0} className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain bg-code p-2 pb-safe outline-none">
     {/* the height of a page is known before anything measures it: no `aspect-ratio`, which Safari 14 lacks */}
-    {shapes.map((shape, n) => <div key={n} data-n={n} role="group" aria-label={t.pageOf(n + 1, doc.numPages)} tabIndex={-1} className="relative w-full flex-none overflow-hidden bg-[#fff] outline-none" style={{ paddingTop: `${100 * shape}%` }}>
+    {shapes.map((shape, n) => <div key={n} data-n={n} role="group" aria-label={t.pageOf(n + 1, doc.numPages)} tabIndex={-1} className="relative w-full flex-none select-none overflow-hidden bg-[#fff] outline-none" style={{ paddingTop: `${100 * shape}%` }}>
       {near.has(n) && width > 0 && <Sheet of={opened} n={n + 1} width={width} onPage={lead} otherwise={otherwise} />}
     </div>)}
     {doc.numPages > shapes.length && <Note>{t.firstPages(shapes.length)}<br />{otherwise}</Note>}
@@ -166,7 +166,7 @@ function Sheet({ of, n, width, onPage, otherwise }: { of: Document; n: number; w
       };
       const mine = of.drawn = of.drawn.then(() => draw()).catch(() => {});
       // and one that stands on several pages is kept for the next of them, until nobody has turned to one for a moment
-      void mine.then(() => new Promise((done) => setTimeout(done, 1_000))).then(() => { if (of.drawn === mine) of.drawn = doc.cleanup(true).catch(() => {}); });
+      void mine.then(() => new Promise((done) => setTimeout(done, 5_000))).then(() => { if (of.drawn === mine) of.drawn = doc.cleanup().catch(() => {}); });
       // each by itself: a page whose words cannot be read is still seen
       const loose = document.createElement("div"), text = new TextLayer({ textContentSource: wordsOf(page), container: loose, viewport: page.getViewport({ scale }) });
       loose.className = "pdf-words";
