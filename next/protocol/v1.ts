@@ -362,8 +362,8 @@ export const Entry = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text"), id, at: z.nullable(time), text: z.string(), update: z.optional(z.literal(true)), ends: z.optional(z.literal(true)), pictures: z.optional(z.number()) }),
   z.object({ type: z.literal("thinking"), id, at: z.nullable(time), text: z.string() }),
   z.object({ type: z.literal("tool"), id, at: z.nullable(time), name: z.string(), summary: z.string(), ok: z.nullable(z.boolean()), detail: z.boolean(), pictures: z.optional(z.number()) }),
-  // at the end of a turn, the files its tools changed, each by its whole path, and which of them are new or gone now, as far as the record tells. What a command changed no record tells
-  z.object({ type: z.literal("files"), id, at: z.nullable(time), changed: z.array(z.string()), added: z.optional(z.array(z.string())), deleted: z.optional(z.array(z.string())) }),
+  // at the end of a turn, the files its tools changed, each by its whole path, and which of them are new or gone now, as far as the record tells. What a command changed no record tells. `lines`: of each of `changed`, in its order, how many lines are new since the turn began and how many gone, null where the record does not tell
+  z.object({ type: z.literal("files"), id, at: z.nullable(time), changed: z.array(z.string()), added: z.optional(z.array(z.string())), deleted: z.optional(z.array(z.string())), lines: z.optional(z.array(z.nullable(z.object({ added: z.number(), removed: z.number() })))) }),
   /**
    * What no person and no model said. `failed`: an error, which ends the turn where nothing comes after it. `of` tells what else it is:
    *   session  another session's message; `title` is the name of that one
