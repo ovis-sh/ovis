@@ -2768,7 +2768,7 @@ export const WAYS: Ways = {
     await copies("It is done.");
     await line.tap();
     await until(async () => (await ids()).join() === ["e0", "turn:e9", "e1", "e2", "e4", "e5", "e6", "e7", "e8", "e10", ...folded.slice(3)].join());
-    for (const words of ["I look first.", "Two remarks", "Overloaded", "Found it."]) await see(log.getByText(words));
+    for (const words of ["I look first.", "Two remarks", "A request failed, then it was tried again", "Found it."]) await see(log.getByText(words));
     deepEqual([await steps.count(), (await steps.last().textContent())!], [4, "Ran bun run fix"]);
     await copies("I look first.\n\nFound it.\n\nIt is done.");
     await line.tap();
