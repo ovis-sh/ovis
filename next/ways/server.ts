@@ -286,7 +286,7 @@ export class ScriptedPc {
       behind.get(pc)!.change(pane, { quiet: on || undefined });
       return new Response(null, { status: 204 });
     }
-    if (path === "/v1/agents") return Response.json({ takes: true, first: true, agents: this.agents } satisfies Agents);
+    if (path === "/v1/agents") return Response.json({ takes: true, agents: this.agents } satisfies Agents);
     const offers = /^\/v1\/agents\/([^/]+)\/models$/.exec(path)?.[1];
     if (offers) return this.offers.has(offers) ? Response.json(this.offers.get(offers)) : new Response(null, { status: 502 });
     if (path === "/v1/conversations") return Response.json({ conversations: this.earlier.get(query.get("folder")!) ?? [] } satisfies Conversations);

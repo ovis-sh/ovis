@@ -14,12 +14,12 @@ import { Turns } from "./turns.ts";
 /** A pane whose agent shows and is, after so many keys and pastes, what these say; `typed` keeps them. */
 /** No process has it: what one was given would tell where its records are. */
 const NOBODY = 2 ** 30;
-function pane(agent: string, screen: (typed: number) => string, state: (typed: number) => Partial<State> | null = () => ({}), history?: (typed: number) => string, takes = { key: 0, look: 0 }) {
+function pane(agent: string, screen: (typed: number) => string, state: (typed: number) => Partial<State> = () => ({}), history?: (typed: number) => string, takes = { key: 0, look: 0 }) {
   const typed: Input[] = [], written: string[] = [];
   const none = (): never => { throw new Error("Nobody asks for this"); };
   const runtime: Runtime = {
     kind: "herdr", read: none, history: history ? async () => history(typed.length) : none, running: history ? async () => ({ folder: "/none", processes: [{ pid: NOBODY, argv: [agent] }], session: null }) : none, open: none, change: none, watched: none, seen: none, screen: async () => { const shown = screen(typed.length); await Bun.sleep(takes.look); return shown; },
-    state: async () => { const now = state(typed.length); return now && { agent, status: "idle", mark: "1", since: null, ...now }; }, type: async (_, input) => { await Bun.sleep(takes.key); typed.push(input); },
+    state: async () => ({ agent, status: "idle", mark: "1", since: null, ...state(typed.length) }), type: async (_, input) => { await Bun.sleep(takes.key); typed.push(input); },
   };
   const chats = new Chats(runtime), questions = new Questions(runtime, chats), talk = new Talk(runtime, questions, chats, new Receipts(null), new Turns(), (pane) => { written.push(pane); });
   let program = "";
@@ -280,29 +280,6 @@ it("tells an agent to go on only where it is not at work, whatever goes on in th
   const { talk, typed } = pane("claude", () => drawn++ ? line("") : "", () => ({ status: looks++ ? "working" : "idle" }));
   expect([await talk.goOn("p", { request: crypto.randomUUID(), text: "Go on", files: [] }), typed]).toEqual([{ result: "refused", why: "working" }, []]);
 }, 10_000);
-
-it("tells a new agent its first message once that has an empty line, whatever it asks first, and once however often it is asked for", async () => {
-  const [idle, draft] = await Promise.all(["idle", "draft"].map((name) => recorded(`codex/recordings/0.179.0-input-${name}.ansi`)));
-  const begun = Date.now(), at = (): number => Date.now() - begun;
-  // a shell first, then something without a line, then the agent as it rests
-  const { talk, typed } = pane("codex", (after) => after === 1 ? draft!.replace("leftover 글", "Fix the login") : at() < 1_500 ? "loading" : idle!, (after) => at() < 700 ? null : { mark: after > 1 ? "3" : "1" });
-  const request = crypto.randomUUID(), text = "Fix the login", asks = new AbortController();
-  const told = await Promise.all([talk.first("p", { request, text }, asks.signal), talk.message("p", { request, text, files: [], conversation: null })]);
-  expect([told.map(({ result }) => result), typed]).toEqual([["delivered", "delivered"], [{ text }, { key: "enter" }]]);
-  expect(at()).toBeGreaterThan(1_500);
-}, 15_000);
-
-it("does not tell a new agent its first message where somebody began to type, where it is gone again, or where the device may not type any more", async () => {
-  const draft = await recorded("codex/recordings/0.179.0-input-draft.ansi"), given = { request: "", text: "Fix the login" }, asks = new AbortController();
-  const held = pane("codex", () => draft);
-  expect([(await held.talk.first("p", { ...given, request: crypto.randomUUID() }, asks.signal)), held.typed]).toMatchObject([{ result: "refused", why: "draft" }, []]);
-  let looks = 0;
-  const gone = pane("codex", () => "loading", () => ++looks > 30 ? null : {});
-  expect([(await gone.talk.first("p", { ...given, request: crypto.randomUUID() }, asks.signal)), gone.typed]).toMatchObject([{ result: "refused", why: "no_agent" }, []]);
-  const shut = pane("codex", () => "loading");
-  setTimeout(() => asks.abort(), 800);
-  expect([(await shut.talk.first("p", { ...given, request: crypto.randomUUID() }, asks.signal)), shut.typed]).toMatchObject([{ result: "refused", why: "failed" }, []]);
-}, 30_000);
 
 it("sends what ends in the name of a skill or a file with the agent's list of those closed, and words that its screen showed before", async () => {
   const [idle, draft] = await Promise.all(["idle", "draft"].map((name) => recorded(`codex/recordings/0.179.0-input-${name}.ansi`)));

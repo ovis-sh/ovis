@@ -14,5 +14,6 @@ export function topic(title: string): string | null | undefined {
 export const pi: Agent = {
   id: "pi", name: "Pi",
   start: ({ model, resume }) => ["pi", ...model ? ["--model", model] : [], ...resume ? ["--session", resume] : []],
+  first: [],
   asks, question, press, input, unsaid, written, queued, commands, queueKey: "alt+enter", topic, records, models, runs,
 };

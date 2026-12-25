@@ -244,12 +244,11 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     try {
       const wanted = Change.safeParse(await request.json().catch(() => null));
       if (!wanted.success) return failure(400, "invalid", "This is no change of a layout");
-      const pane = await begin(counted, wanted.data, turns, access.signal, asking(folder, (agent) => host?.asks?.(agent) ?? true));
-      const first = "start" in wanted.data && wanted.data.start?.resume === undefined ? wanted.data.start?.first : undefined;
-      if (pane && first) {
-        // nobody waits for it here: whoever sends the same message hears what became of it
-        const lasts = new AbortController(), ends = until?.(() => lasts.abort());
-        void talk.first(pane, first, lasts.signal, spoken(pane, delivered(counts, request, ["chat_send"]))).then(({ result }) => { if (result !== "refused") { list.expect(pane); writing.expect(pane); void list.refresh(); } }).finally(() => ends?.());
+      const tells = { place: folder && join(folder, "next-first"), went: (request: string, went: boolean) => { firsts.push({ request, went }); } }, firsts: { request: string; went: boolean }[] = [];
+      const pane = await begin(counted, wanted.data, turns, access.signal, asking(folder, (agent) => host?.asks?.(agent) ?? true), tells);
+      for (const { request: id, went } of pane ? firsts : []) {
+        await talk.begun(id, went);
+        if (went) { counts?.used(request, ["chat_send"]); list.expect(pane!); writing.expect(pane!); void list.refresh(); }
       }
       if ("start" in wanted.data && wanted.data.start?.resume) counts?.used(request, ["session_resume"]);
       return Response.json({ pane } satisfies Changed);

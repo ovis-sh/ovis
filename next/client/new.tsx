@@ -26,11 +26,11 @@ const AGENT = "ovis:next-agent";
 const WORDS = {
   en: { newIn: (name: string) => `New tab in ${name}`, pc: "PC", folder: "Folder", browse: "Browse", recentFolders: "Recent folders", agent: "Agent", onlyTerminal: "Terminal only", lookingForAgents: "Looking for the agents on this PC…", goneWorkspace: "This workspace is not open any more.",
     goOnWith: "Go on with an earlier conversation", openNow: "open now", start: "Start", startAnyway: "Start all the same", starting: "Starting…", maybeStarted: "No answer from the PC. It may have started all the same: look in the list first.",
-    firstMessage: "First message (optional)", tellFirst: "What should it do? It is sent as soon as the agent is ready.", model: "Model", effort: "Effort", permissions: "Permissions", usual: "Agent default", once: "This launch only", startsWith: (how: string) => `Starts with ${how}, as in your settings.`, workspaceName: "Workspace name (optional)", tabName: "Tab name (optional)", noFolders: "No folders here.", noneSo: (part: string) => `No folder here has “${part}” in its name.`, nameFirst: "Make the new folder first, or cancel it.",
+    firstMessage: "First message (optional)", tellFirst: "What should it do? It starts with this.", model: "Model", effort: "Effort", permissions: "Permissions", usual: "Agent default", once: "This launch only", startsWith: (how: string) => `Starts with ${how}, as in your settings.`, workspaceName: "Workspace name (optional)", tabName: "Tab name (optional)", noFolders: "No folders here.", noneSo: (part: string) => `No folder here has “${part}” in its name.`, nameFirst: "Make the new folder first, or cancel it.",
     may: { on: "Run without asking", acceptEdits: "Accept edits", auto: "Auto", plan: "Plan", dontAsk: "Don't ask", bypassPermissions: "Bypass permissions", readOnly: "Read only", fullAccess: "Full access" } },
   ko: { newIn: (name: string) => `${name}에 새 탭`, pc: "PC", folder: "폴더", browse: "찾아보기", recentFolders: "최근 폴더", agent: "에이전트", onlyTerminal: "터미널만", lookingForAgents: "이 PC에 있는 에이전트를 찾는 중…", goneWorkspace: "이 워크스페이스는 이제 없어요.",
     goOnWith: "이전 대화 이어서 하기", openNow: "열려 있음", start: "시작", startAnyway: "그래도 시작", starting: "시작하는 중…", maybeStarted: "PC가 답하지 않았어요. 그래도 시작됐을 수 있으니 먼저 목록을 보세요.",
-    firstMessage: "첫 메시지 (선택)", tellFirst: "무엇을 시킬까요? 에이전트가 준비되면 바로 보내요.", model: "모델", effort: "노력", permissions: "권한", usual: "에이전트 기본값", once: "이번 실행에만", startsWith: (how: string) => `설정해 둔 대로 ${how}로 시작해요.`, workspaceName: "워크스페이스 이름 (선택)", tabName: "탭 이름 (선택)", noFolders: "여기에는 폴더가 없어요.", noneSo: (part: string) => `이름에 “${part}”이(가) 들어간 폴더가 여기에 없어요.`, nameFirst: "새 폴더를 먼저 만들거나 취소하세요.",
+    firstMessage: "첫 메시지 (선택)", tellFirst: "무엇을 시킬까요? 이 말로 바로 시작해요.", model: "모델", effort: "추론 강도", permissions: "권한", usual: "에이전트 기본값", once: "이번 실행에만", startsWith: (how: string) => `설정해 둔 대로 ${how}로 시작해요.`, workspaceName: "워크스페이스 이름 (선택)", tabName: "탭 이름 (선택)", noFolders: "여기에는 폴더가 없어요.", noneSo: (part: string) => `이름에 “${part}”이(가) 들어간 폴더가 여기에 없어요.`, nameFirst: "새 폴더를 먼저 만들거나 취소하세요.",
     may: { on: "묻지 않고 실행", acceptEdits: "편집 자동 허용", auto: "자동", plan: "계획", dontAsk: "묻지 않기", bypassPermissions: "권한 확인 건너뛰기", readOnly: "읽기 전용", fullAccess: "전체 권한" } },
 }[language];
 type Earlier = Conversations["conversations"][number];
@@ -95,7 +95,7 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, outb
   const [naming, setNaming] = useState<Naming>(null), making = useRef<AbortController>(null);
   /** Whoever goes elsewhere meanwhile, or thinks better of it, is not led into it. */
   const unname = (then: (naming: Naming) => Naming): void => { making.current?.abort(); setNaming(then); };
-  const { agents = null, takes = false, first: hears = false } = useAnswer<Agents>(pc, "/v1/agents") ?? {}, [planned, setPlanned] = useState(() => drafts.get(draft) ?? newTree()), [picked, pickAgent] = useState(() => planned.agent ?? recall(AGENT) ?? recall("ovis:new-session-agent"));
+  const { agents = null, takes = false } = useAnswer<Agents>(pc, "/v1/agents") ?? {}, [planned, setPlanned] = useState(() => drafts.get(draft) ?? newTree()), [picked, pickAgent] = useState(() => planned.agent ?? recall(AGENT) ?? recall("ovis:new-session-agent"));
   const [name, setName] = useState(() => written.get(begun)?.name ?? ""), [may, setMay] = useState<{ agent: string; permission: string } | null>(null);
   const [first, setFirst] = useState(() => written.get(begun)?.first ?? ""), [how, setHow] = useState<{ agent: string; model?: string; effort?: string }>({ agent: "" });
   // the one that was started last may not be on this PC; null until that is known
@@ -110,10 +110,10 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, outb
   const allowed = permits(agent, may?.agent === agent ? may!.permission : kept.permission);
   // a conversation that is gone on with keeps its own, unless somebody chose here what it may do
   const chosen: { model?: string; effort?: string } = how.agent === agent ? how : {}, wish = { model: chosen.model ?? kept.model, effort: chosen.effort ?? kept.effort };
-  const runs = { ...takes && LaunchModel.safeParse(wish.model).success && { model: wish.model }, ...one?.efforts?.includes(wish.effort) && { effort: wish.effort } };
-  const listed = useAnswer<Models>(pc, takes && one?.models ? `/v1/agents/${encodeURIComponent(one.id)}/models` : null)?.models, model = listed?.find(({ id }) => id === runs.model);
+  const named = takes && LaunchModel.safeParse(wish.model).success ? wish.model : undefined, listed = useAnswer<Models>(pc, takes && one?.models ? `/v1/agents/${encodeURIComponent(one.id)}/models` : null)?.models, model = listed?.find(({ id }) => id === named);
   // of a model that nobody lists, as an alias, it is not known which it has
-  const efforts = one?.efforts?.filter((effort) => !model || model.efforts.length === 0 || model.efforts.includes(effort)) ?? [];
+  const efforts = one?.efforts?.filter((effort) => !model || model.efforts.includes(effort)) ?? [];
+  const runs = { ...named !== undefined && { model: named }, ...efforts.includes(wish.effort) && { effort: wish.effort } }, hears = one?.first === true;
   const setRuns = (now: { model?: string; effort?: string }): void => { setHow({ agent: agent!, ...chosen, ...now }); setState({}); };
   // nor is it begun as the settings said before, where somebody chose otherwise in them since
   const asked = state.maybe && "start" in state.maybe ? state.maybe.start : undefined, now: Partial<Start> = { ...allowed, ...runs };
@@ -136,11 +136,13 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, outb
   const plan = (tree: Tree): void => { drafts.set(draft, tree); setPlanned(tree); };
   // terminals that are in no workspace have no folder in common, but a worktree has its own
   const asks = workspace?.folder === undefined && !(workspace && tree), unmade = asks && naming !== null && naming.name.trim() !== "";
-  const start = async (change: Change): Promise<void> => {
+  const start = async (asked: Change): Promise<void> => {
+    // the same again is another start: its first message is another one, or nobody would hear that it went
+    const change: Change = asked === maybe && "start" in asked && asked.start?.first ? { ...asked, start: { ...asked.start, first: { ...asked.start.first, request: uuid() } } } : asked;
     unname(() => null);
     setState({ sending: true });
     // what may have been started once may be so still, whatever comes of this
-    const again = change === maybe ? { maybe } : {}, wanted = resumed(change), path = talksIn(folder);
+    const again = asked === maybe ? { maybe } : {}, wanted = resumed(change), path = talksIn(folder);
     // it may be open by now, where another device went on with it or an agent changed to it
     const talks = wanted && path ? await get<Conversations>(pc, path).catch(() => null) : { conversations: [] };
     if (!talks) return setState({ failed: t.connection.lost, ...again });
@@ -153,8 +155,10 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, outb
     // the words of a message are not lost where nobody can say what became of it
     if (!("pane" in outcome) && wrote && !written.has(begun)) write(begun, "failed" in outcome ? wrote : { first: wrote.first ?? "" });
     if ("pane" in outcome && asks && "folder" in change && change.folder) rememberFolder(pc, change.folder);
-    // the PC tells it that by itself: this is where one sees it go, and gets it back where it does not
+    // it was started with that: this is where one sees it, until it is in the record, and gets it back where that could not be
     const told = "start" in change ? change.start?.first : undefined;
+    // words that nobody was told wait here, where another beginning took the place of theirs
+    if ("pane" in outcome && !told && wrote?.first?.trim() && !written.has(begun)) write(begun, { first: wrote.first });
     if ("pane" in outcome && outcome.pane && told) void outbox.send(pc.address, outcome.pane, { kind: "message", text: told.text, files: [], conversation: null, after: null }, told.request);
     // but for what was written since, by somebody who came back meanwhile
     const kept = "pane" in outcome && drafts.get(draft);
@@ -199,11 +203,11 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, outb
             </div>
             {one && !one.models && Object.keys(runs).length > 0 && <p className="text-sm text-dim">{WORDS.startsWith([runs.model, runs.effort].filter(Boolean).join(" · "))}</p>}
           </Field>
-          {one && hears && <Field label={WORDS.firstMessage}><textarea className={`${FIELD} field-sizing-content h-auto min-h-20 max-h-60 resize-none py-2 touch:h-auto`} rows={3} value={first} maxLength={20_000} placeholder={WORDS.tellFirst} aria-label={WORDS.firstMessage} onChange={({ target }) => { setFirst(target.value); write(begun, { first: target.value }); setState({}); }} /></Field>}
+          {hears && <Field label={WORDS.firstMessage}><textarea className={`${FIELD} field-sizing-content h-auto min-h-20 max-h-60 resize-none py-2 touch:h-auto`} rows={3} value={first} maxLength={20_000} placeholder={WORDS.tellFirst} aria-label={WORDS.firstMessage} onChange={({ target }) => { setFirst(target.value); write(begun, { first: target.value }); setState({}); }} /></Field>}
           {one?.models && <div className="grid grid-cols-2 gap-3">
             <Field label={WORDS.model}><select className={FIELD} aria-label={WORDS.model} value={runs.model ?? ""} onChange={({ target }) => {
               const to = listed?.find(({ id }) => id === target.value);
-              setRuns({ model: target.value, ...to && to.efforts.length > 0 && !to.efforts.includes(runs.effort ?? "") && { effort: "" } });
+              setRuns({ model: target.value, ...to && !to.efforts.includes(runs.effort ?? "") && { effort: "" } });
             }}>
               <option value="">{WORDS.usual}</option>{runs.model && !model && <option value={runs.model}>{runs.model}</option>}{listed?.filter(({ id }) => LaunchModel.safeParse(id).success).map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
             </select></Field>

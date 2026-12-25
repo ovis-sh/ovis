@@ -5713,7 +5713,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
   "an agent starts with its first message, the model and the effort that somebody chose, and an old PC is not asked for them": { async walk({ page, pc, open }) {
     const [claude, ...others] = pc.agents, start = page.getByRole("button", { name: "Start", exact: true }), startOf = () => (pc.layouts.at(-1) as { start?: Start } | undefined)?.start;
-    pc.agents = [{ ...claude!, efforts: ["low", "high", "max"], models: true }, ...others];
+    pc.agents = [{ ...claude!, efforts: ["low", "high", "max"], models: true, first: true }, ...others];
     pc.offers.set("claude", { models: [{ id: "opus", name: "Opus 5.6", efforts: ["low", "high", "max"], usual: "high" }, { id: "haiku", name: "Haiku 5.5", efforts: ["low"], usual: null }] });
     await open("/next/new");
     const model = page.getByRole("combobox", { name: "Model" }), effort = page.getByRole("combobox", { name: "Effort" }), first = page.getByRole("textbox", { name: "First message (optional)" });

@@ -608,7 +608,7 @@ const Resume = z.string().check(z.regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/));
 export const LaunchModel = z.string().check(z.regex(/^[A-Za-z0-9][\w.:/-]{0,199}(?:\[[A-Za-z0-9]+\])?$/));
 /**
  * An agent to start in the new terminal, with a `permission` and an `effort` that `Agents` has for it, or to go on with an earlier conversation: `resume` of one of `Conversations`.
- * `first`: what it is told as soon as it has a line for that, also when nobody is there any more by then. What became of it answers a `Message` with the same `request`.
+ * `first`: what it is told as it starts, only to an agent that `Agents` says takes it, and to no earlier conversation. What became of it answers a `Message` with the same `request`.
  */
 export const Start = z.object({ agent: id, resume: z.optional(Resume), permission: z.optional(id), model: z.optional(LaunchModel), effort: z.optional(id), first: z.optional(z.object({ request, text: z.string().check(z.regex(/\S/), z.maxLength(20_000)) })) });
 export type Start = z.infer<typeof Start>;
@@ -653,8 +653,8 @@ export type Worktrees = z.infer<typeof Worktrees>;
 export const Changed = z.object({ pane: z.nullable(id) });
 export type Changed = z.infer<typeof Changed>;
 
-/** `GET /v1/agents`: the agents a shell on this PC finds, and what each can be started with. `takes`: also a `name` and a `model`, which an older PC leaves out without a word, and so `first`. `models`: `GET /v1/agents/:id/models` answers its `Models`. */
-export const Agents = z.object({ takes: z.optional(z.literal(true)), first: z.optional(z.literal(true)), agents: z.array(z.object({ id, name: z.string(), permissions: z.optional(z.array(id)), efforts: z.optional(z.array(id)), models: z.optional(z.literal(true)) })) });
+/** `GET /v1/agents`: the agents a shell on this PC finds, and what each can be started with. `takes`: also a `name` and a `model`, which an older PC leaves out without a word, and so `first`, which it takes as it starts. `models`: `GET /v1/agents/:id/models` answers its `Models`. */
+export const Agents = z.object({ takes: z.optional(z.literal(true)), agents: z.array(z.object({ id, name: z.string(), permissions: z.optional(z.array(id)), efforts: z.optional(z.array(id)), models: z.optional(z.literal(true)), first: z.optional(z.literal(true)) })) });
 export type Agents = z.infer<typeof Agents>;
 
 /** `GET /v1/conversations?folder=`: the earlier conversations of a folder, the newest first. `pane`: where it is open now. */
