@@ -4016,10 +4016,15 @@ export const WAYS: Ways = {
     pc.say("pay", { type: "note", id: "another", at: Date.now(), text: "Something more" });
     await until(async () => await failed.count() === 0 && await log.getByText("Something more").count() === 1);
     await isAtEnd("it is read again");
-    // by a pixel for each frame or two
+    // by a pixel for each frame or two, after a key that changes nothing
+    await box(page).press("Backspace");
     for (let i = 0; i < 40; i++) { await log.evaluate((box) => { box.scrollTop -= 1; }); await Bun.sleep(20); }
     const left = await leftBelow(log);
     ok(left >= 30, `${left} px left below`);
+    await page.locator("input[type=file]").setInputFiles({ name: "shot.png", mimeType: "image/png", buffer: Buffer.from("12345") });
+    await see(page.getByText("shot.png"));
+    await Bun.sleep(300);
+    ok(Math.abs(await leftBelow(log) - left) <= 2, "nor does a file take them along");
     const line = log.getByText("Answer 25."), at = await rest(line);
     pc.writes("pay", Array.from({ length: 60 }, (_, i) => `Answer ${i}.`).join("\n\n"));
     await until(async () => await log.getByText("Answer 59.").count() === 1);

@@ -216,7 +216,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
       // so it is within an edit, which takes out the words that it replaces first. Nobody scrolls meanwhile. A file that is chosen is no edit
       let at: number | null = null;
       around.addEventListener("beforeinput", () => { at = box.scrollTop; }, { signal });
-      around.addEventListener("input", () => { if (at !== null) put(box, at); at = null; }, { signal, capture: true });
+      around.addEventListener("input", (event) => { if (at !== null && event instanceof InputEvent) put(box, at); at = null; }, { signal, capture: true });
     }
     return () => { sizes.disconnect(); changes.disconnect(); heard.abort(); };
   }, [scroller, content, hold, settle, put]);
