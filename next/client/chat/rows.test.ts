@@ -41,8 +41,8 @@ it("has the command that made a conversation shorter before the line that says s
   const all = [entry("go", 1_000, { type: "user" }), entry("t1", 2_000, { type: "tool" }), entry("done", 3_000, { type: "text", ends: true }), entry("gist", 90_000, { type: "note", of: "summary" }), entry("short", 80_000, { type: "user", text: "/compact keep the names" }), entry("said", 90_001, { type: "note", of: "output", text: "Compacted (ctrl+o to see full summary)" })];
   const rows = (entries: Entry[]): string[][] => rowsOf(entries, [], { resting: true, thinking: false }).flatMap((row) => row.kind === "sent" ? [] : [[row.id, row.of]]);
   expect(rows(all)).toEqual([["go", "go"], ["t1", "go"], ["done", "go"], ["foot:t1", "go"], ["short", "short"], ["gist", "short"]]);
-  // another word stands where it was said, and any other answer of a command is told
-  expect(rows([all[3]!, entry("on", 91_000, { type: "user", text: "/compactor" }), entry("no", 92_000, { type: "note", of: "output", text: "Not enough messages to compact." })]).map(([id]) => id)).toEqual(["gist", "on", "no"]);
+  // what is said after it stays there, also the same command once more, and any other answer of a command is told
+  for (const text of ["/compact", "/compactor"]) expect(rows([...all, entry("on", 91_000, { type: "user", text }), entry("no", 92_000, { type: "note", of: "output", text: "Not enough messages to compact." })]).map(([id]) => id).slice(-4)).toEqual(["short", "gist", "on", "no"]);
 });
 
 it("counts a turn from its beginning, also over what somebody said while the agent worked, and an answer has the time it came", () => {

@@ -3969,7 +3969,8 @@ export const WAYS: Ways = {
     pc.compacts("pay", false);
     pc.change("pay", { status: "idle", since: undefined });
     await gone(shorter);
-    match((await log.locator(".row").allTextContents()).slice(-2).join(" | "), /^\/compact.* \| .*Conversation compacted/);
+    await see(log.getByText("Conversation compacted"));
+    match((await log.locator(".row").allTextContents()).slice(-2).join(" | "), /^\/compact.* \| Conversation compacted/);
     equal(await log.getByText("ctrl+o").count(), 0);
   } },
 

@@ -80,7 +80,7 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
       if (entry.type === "note" && entry.of === "output" && /^Compacted \([^()\n]+\)$/.test(entry.text)) continue;
       rows.push({ kind: "entry", id: entry.id, of, entry, after, begins: how === "begins" && !isPersons(entry), during: how === "during" });
       // its record has the command that made the conversation shorter only after that
-      if (last?.kind === "entry" && last.entry.type === "note" && last.entry.of === "summary" && entry.type === "user" && /^\/compact(?!\S)/.test(entry.text)) rows.push(...rows.splice(-2, 1).map((summary) => ({ ...summary, of }) as Row));
+      if (last?.kind === "entry" && last.entry.type === "note" && last.entry.of === "summary" && entry.type === "user" && /^\/compact(?!\S)/.test(entry.text) && (entry.at ?? Infinity) < (last.entry.at ?? 0)) rows.push(...rows.splice(-2, 1).map((summary) => ({ ...summary, of }) as Row));
     } else if (entry.type === "thinking" && !thinking) continue;
     else if (last?.kind === "work") last.entries.push(entry);
     else {

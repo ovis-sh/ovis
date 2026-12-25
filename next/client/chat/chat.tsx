@@ -46,6 +46,8 @@ type AnyRow = Row | TurnRow | typeof GAP;
 const isMine = (row: AnyRow | undefined): boolean => row?.kind === "sent" ? row.sent.what.kind === "message" : row?.kind === "entry" && isPersons(row.entry);
 /** What nobody of this chat said: after it the agent's name stands anew. */
 const isOutside = (row: AnyRow | undefined): boolean => row?.kind === "entry" && row.begins === true;
+/** The line across the chat where it was made shorter, which nobody said. */
+const isAcross = (row: AnyRow): boolean => row.kind === "entry" && row.entry.type === "note" && row.entry.of === "summary";
 /** Whether the agent has it and will say something to it: not to a command, which is carried out, nor to what never got there. */
 const isAsked = (row: AnyRow | undefined): boolean => isOutside(row) || (row?.kind === "sent" ? isMine(row) && row.sent.state === "delivered" && !isUnwritten(row.sent) : row?.kind === "entry" && row.entry.type === "user");
 /** By chat, the newest that was seen of it, and what went wrong there, which may go further up: what came while somebody was elsewhere is new too. */
@@ -245,7 +247,8 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
     if (row !== undefined) keepOpen(row);
     onPress(target);
   };
-  let part = "", turnAt = 0;
+  // whether the agent's name is still to come, over what it says first
+  let part = "", turnAt = 0, unnamed = false;
   // an agent that its own background work wakes again and again is told as working for hours: this counts from what it works on now, as its end will say.
   // Right after it was woken nothing tells yet when that was
   const said = lastTold(entries), isWoken = said?.type === "text" && said.ends && said.at !== null && Date.now() - said.at > WOKEN_MS;
@@ -282,11 +285,12 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
               if (row.kind === "gap") return i >= from && <div key="gap" data-gap className="my-4 flex items-center gap-3 before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line"><button ref={gap} type="button" className="min-h-11 text-sm text-accent" disabled={reading === "between"} onClick={() => goOn(readBetween)}>{reading === "between" ? t.loading : t.between}</button></div>;
               const mine = isMine(row), before = stand[i - 1], first = i === 0 ? view?.before == null : isMine(before) !== mine;
               if (mine || first || i === 0 || before!.kind === "gap" || before!.kind === "foot" || (isOutside(before) && !isOutside(row))) part = nameOf(row);
-              if (i < from) return null;
-              const behind = stand.length - 1 - i;
               if (row.kind === "turn") turnAt = i;
+              const names = !mine && (first || isOutside(before) || unnamed) && !isOutside(row), behind = stand.length - 1 - i;
+              unnamed = names && isAcross(row);
+              if (i < from) return null;
               return <Box key={`${conversation}|${nameOf(row)}`} comes={row.kind !== "foot" && (within === undefined ? looksOn && behind < SCREEN : isThere.current && i - turnAt <= screen.height / STEP)} rests={rests && behind >= OFF} data-id={row.id} data-within={within} data-out={out} data-part={part} data-over={near === part || undefined} aria-busy={row.id === writing?.id || undefined} data-found={`${conversation}|${row.id}` === marked || undefined} className={`${row.kind === "foot" ? `ends ${inFoot && row === newestRow ? `flow-root ${ROOM}` : ""}` : within ? "ml-2.5 border-l border-line pt-3 pl-3" : i === 0 ? "" : mine && first ? "mt-8" : "mt-3"}`}>
-                {!mine && (first || isOutside(before)) && !isOutside(row) && who}
+                {names && !unnamed && who}
                 {view?.from === "screen" && row.kind === "entry" && row.entry.type === "text" ? <pre className="overflow-x-auto overscroll-x-contain text-xs/normal"><Drawing text={row.entry.text} /></pre>
                   : <Unfolded.Provider value={row.id === writing?.id}><RowView row={row} live={i === liveAt ? live : null} reader={reader} act={act} within={within !== undefined} onFold={toggle} /></Unfolded.Provider>}
               </Box>;
