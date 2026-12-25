@@ -1,10 +1,9 @@
 import type { Pane } from "../protocol/v1.ts";
 import { keep, keptUnder, onKept, STORE_MS } from "./kept.ts";
-import { within } from "./outbox.ts";
 import type { PcView } from "./pc.ts";
 import { needs, ownOf, paneOf } from "./pcs.ts";
 import { soon } from "./soon.ts";
-import { fetch, isElsewhere } from "./way.ts";
+import { fetch, isElsewhere, within } from "./way.ts";
 
 /** A PC that took a mark says so at once; one that did not is told again after a while. */
 const PATIENCE_MS = 10_000;

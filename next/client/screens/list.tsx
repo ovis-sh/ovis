@@ -8,6 +8,7 @@ import { later } from "../later.ts";
 import type { ScreenProps } from "../main.tsx";
 import { type Choice, More } from "../more.tsx";
 import { joins } from "../moves.ts";
+import type { Sent } from "../outbox.ts";
 import { SettingsLink, TOOL, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { canBegin, isAway, isOn, linkTo, needs, ownOf, panesOf as panesNow, pcAt, pcOf, pinsIn, shownOf, tabOf, todays, workspacesOf } from "../pcs.ts";
@@ -37,13 +38,14 @@ export const useListMenu = later(() => import("./list-menu.tsx")), useUsage = la
 
 /** A row that opens something, and is lit while that is open. */
 const OPENS = "hover:bg-row-hover aria-[current]:bg-row aria-[current]:font-semibold aria-[current]:text-strong";
+const never = () => () => {}, NONE_SENT: readonly Sent[] = [], noSent = () => NONE_SENT;
 
 /** The workspaces of every PC with their worktrees, and below them every agent. `chosen` is the pane shown beside it, and `hide` folds the list away. */
 export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: ScreenProps & { chosen?: string | undefined; hide?: (() => void) | undefined }) {
   const pcs = shownOf(all), own = ownOf(all);
   // nobody knows what an agent does on a PC that is off
   const panesOf = (pc: PcView, workspace: Workspace): Pane[] => panesNow(pc, workspace).map((pane) => isAway(all, pc) ? { ...pane, status: "idle", failed: false, background: false, since: undefined } : pane);
-  const sent = useSyncExternalStore(outbox.subscribe, outbox.items);
+  const sent = useSyncExternalStore(outbox?.subscribe ?? never, outbox?.items ?? noSent);
   const seen = useSyncExternalStore(read.subscribe, read.panes);
   useSyncExternalStore(placings.subscribe, placings.now);
   /** What is looked for; null while nobody looks for anything. */

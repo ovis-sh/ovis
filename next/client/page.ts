@@ -1,5 +1,4 @@
-import { within } from "./outbox.ts";
-import { askPage, HOME, SERVED } from "./way.ts";
+import { askPage, HOME, SERVED, within } from "./way.ts";
 
 /** A page that comes later than this does not come: somebody who asked for it is at something else by then. */
 const PATIENCE_MS = 10_000;

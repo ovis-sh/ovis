@@ -1,7 +1,8 @@
 import { Failure, Receipt, type Question } from "../protocol/v1.ts";
 import { inTime, keep, keptUnder, onKept, STORE_MS, write } from "./kept.ts";
 import { soon } from "./soon.ts";
-import { fetch } from "./way.ts";
+import { fetch, within } from "./way.ts";
+export { within };
 
 /** A file of a message: the bytes until the PC has it, then where the PC keeps it. */
 export interface Attached { name: string; file: File; path?: string }
@@ -261,14 +262,6 @@ export async function act(url: string, body: { request: string; [more: string]: 
   if (!answer.ok) return { request: body.request, result: "refused", why: "failed" };
   // a receipt this client does not know: something was done, and nobody can say what
   return Receipt.safeParse(answer.said).data ?? { request: body.request, result: "unclear" };
-}
-
-/** Ends a request after so long: `AbortSignal.timeout`, also where a browser does not have it yet (Safari before 16). And once `left` says that nobody waits for it. */
-export function within(ms: number, left?: AbortSignal): AbortSignal {
-  const over = new AbortController(), end = (): void => over.abort();
-  setTimeout(end, ms);
-  left?.addEventListener("abort", end);
-  return over.signal;
 }
 
 /** The whole answer, within `patience`; null where another answered in the PC's place, that could not reach it or wants a sign-in first. */

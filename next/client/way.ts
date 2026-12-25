@@ -115,6 +115,14 @@ export const { drawsIn } = way;
 export const leaveFor = (href: string): void => { remember(SCREENS, "today"); location.assign(href); };
 /** Every request of the client, whichever way it goes: what all of them say belongs here. */
 export const fetch: Way["fetch"] = (url, init) => way.fetch(url, init?.method ? { ...init, headers: { "x-ovis-screen": width(), ...init.headers as Record<string, string> } } : init);
+/** Ends a request after so long: `AbortSignal.timeout`, also where a browser does not have it yet (Safari before 16). And once `left` says that nobody waits for it. */
+export function within(ms: number, left?: AbortSignal): AbortSignal {
+  const over = new AbortController(), end = (): void => over.abort();
+  setTimeout(end, ms);
+  left?.addEventListener("abort", end);
+  return over.signal;
+}
+
 /** A page as whoever handed out this one, a PC or app.ovis.sh, has it now (page.ts). */
 export const askPage = (path: string, signal: AbortSignal): Promise<Response> => globalThis.fetch(path, { signal });
 /**

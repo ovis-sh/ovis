@@ -1,7 +1,6 @@
 import { type Change, Changed } from "../protocol/v1.ts";
-import { within } from "./outbox.ts";
 import { refused } from "./refused.ts";
-import { fetch, isOwn, SERVED } from "./way.ts";
+import { fetch, isOwn, SERVED, within } from "./way.ts";
 import { t } from "./words.ts";
 
 /** What became of a change: the pane it made, or why it was not done. `unsure`: it may have been done. */

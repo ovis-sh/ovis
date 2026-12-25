@@ -63,7 +63,7 @@ const FIELD = "h-10 w-full rounded-md border border-line-strong bg-input px-3 te
 type Making = "make" | "open" | null;
 
 /** New work: an agent, or a plain terminal, in a workspace of its own in some folder, or in a new tab of the workspace its address names. */
-export function NewWork({ pcs, at, covered, outbox }: ScreenProps) {
+export function NewWork({ pcs, at, covered, outbox }: Omit<ScreenProps, "outbox"> & { outbox: Outbox }) {
   const [address, setAddress] = useState(at["pc"] || at["workspace"] !== undefined ? at["pc"]! : null);
   // nothing starts for a device that may only watch
   const may = ownOf(pcs).watch ? [] : pcs.filter(({ watch }) => !watch), shown = shownOf(may), pc = may.find((one) => one.address === address), workspace = pc && workspacesOf(pc).find(({ id }) => id === at["workspace"]);

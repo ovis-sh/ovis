@@ -1,6 +1,5 @@
 import { MOST_LOOKS, Writing } from "../protocol/v1.ts";
-import { within } from "./outbox.ts";
-import { fetch, isReached } from "./way.ts";
+import { fetch, isReached, within } from "./way.ts";
 
 /** What the agent of a pane writes now, and after which entry of its conversation; or that it makes that shorter. */
 export type Words = Pick<Writing, "conversation" | "after" | "text" | "compacts">;

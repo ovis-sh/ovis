@@ -17,6 +17,7 @@ import { type Later, later } from "../later.ts";
 import type { ScreenProps } from "../main.tsx";
 import { type Choice, More } from "../more.tsx";
 import { stands } from "../moves.ts";
+import type { Outbox } from "../outbox.ts";
 import icon from "../icon.png?no-inline";
 import { useAwake } from "../awake.ts";
 import { Mark, SMALL, TOOL, useNarrow, useRoomy } from "../parts.tsx";
@@ -39,6 +40,7 @@ import { Strip, useLayout } from "./tabs.tsx";
 /** What a right click has for a tab and a pane; main.tsx fetches it after the first picture. */
 export const usePaneMenu = later(() => import("./pane-menu.tsx"));
 export const useAlertSwitch = later(() => import("../alert-switch.tsx"));
+export const useOutbox = later(() => import("../outbox.ts").then(({ Outbox }) => Outbox.open()));
 const useClose = later(() => import("./close.tsx"));
 export const useBoxes = later(() => import("../box/boxes.tsx"));
 const useLoad = later(() => import("../load.tsx"));
@@ -62,20 +64,21 @@ function turnAlerts(part: ReturnType<typeof useAlertSwitch>): void {
 const PHONE = Math.min(screen.width, screen.height) < 500 && matchMedia("(pointer: coarse)").matches;
 
 /** What a face of a pane is given. `front`: it is the one shown of the pane the address names, and so what somebody types into. `behind`: the other face covers it. `offer` puts what else can be done with it into the pane's menu. */
-export interface FaceProps extends ScreenProps { pc: PcView; pane: Pane; front: boolean; behind: boolean; offer: ((choices: readonly Choice[]) => void) | undefined }
+export interface FaceProps extends Omit<ScreenProps, "outbox"> { outbox: Outbox; pc: PcView; pane: Pane; front: boolean; behind: boolean; offer: ((choices: readonly Choice[]) => void) | undefined }
+type ArrivingFaceProps = Omit<FaceProps, "outbox"> & { outbox: Outbox | null };
 
 /** The engine that draws a terminal is as large as all the rest: it comes with the first terminal somebody opens. */
-export const useTerminal = later(() => import("../terminal/face.tsx"));
+export const useTerminal = later(async () => { const [face] = await Promise.all([import("../terminal/face.tsx"), useOutbox.get()]); return face; });
 /** What reads and draws a conversation. The list alone does without it; main.tsx fetches it at once where the page opens at a chat, and else after the list. */
-export const useChat = later(() => import("../chat/face.tsx"));
+export const useChat = later(async () => { const [face] = await Promise.all([import("../chat/face.tsx"), useOutbox.get()]); return face; });
 /** A face that comes later. What stands there until then is where the chat says that it is read. */
-const arriving = <T,>(part: Later<T>, faceIn: (part: T) => ComponentType<FaceProps>, says: () => string) => function Arriving(given: FaceProps) {
-  const here = part(), Face = here && faceIn(here);
-  return Face ? <Face {...given} /> : <div className="min-h-0 flex-1 px-safe-4 pt-4"><Awaited part={part} says={says()} /></div>;
+const arriving = <T,>(part: Later<T>, faceIn: (part: T) => ComponentType<FaceProps>, says: () => string) => function Arriving(given: ArrivingFaceProps) {
+  const here = part(), { outbox } = given, Face = here && outbox && faceIn(here);
+  return Face ? <Face {...given} outbox={outbox} /> : <div className="min-h-0 flex-1 px-safe-4 pt-4"><Awaited part={part} says={says()} /></div>;
 };
 
 /** The faces of one pane, one tap apart, and what each adds to the pane's address. One that `stays` is as it was left when it is opened again. Files and web pages are boxes of their own, and hang on a pane the same way. */
-const FACES: readonly { face: string; icon: LucideIcon; label: string; Face: ComponentType<FaceProps>; stays?: true }[] = [
+const FACES: readonly { face: string; icon: LucideIcon; label: string; Face: ComponentType<ArrivingFaceProps>; stays?: true }[] = [
   { face: "", icon: MessageCircle, get label() { return t.chat; }, Face: arriving(useChat, ({ Chat }) => Chat, () => t.loading), stays: true },
   { face: "terminal", icon: SquareTerminal, get label() { return t.terminal; }, Face: arriving(useTerminal, ({ TerminalFace }) => TerminalFace, () => t.opening) },
 ];
@@ -249,7 +252,7 @@ export function PaneScreen(props: ScreenProps) {
 }
 
 /** The face shown of a pane, and behind it those that stay. */
-function Faces({ shown, front, offer, ...given }: Omit<FaceProps, "behind"> & { shown: string }) {
+function Faces({ shown, front, offer, ...given }: Omit<ArrivingFaceProps, "behind"> & { shown: string }) {
   const [opened, setOpened] = useState<readonly string[]>([shown]);
   if (!opened.includes(shown)) setOpened([...opened, shown]);
   return <div className="relative min-h-0 flex-1">{FACES.map(({ face, Face, stays }) => (face === shown || stays && opened.includes(face)) && (

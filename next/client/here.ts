@@ -1,5 +1,4 @@
-import { within } from "./outbox.ts";
-import { fetch } from "./way.ts";
+import { fetch, within } from "./way.ts";
 
 /** So long after the last touch or key somebody still counts as here, as in the old client; the PC is told again so often. */
 const USED_MS = 2 * 60_000, HERE_MS = 30_000, AGAIN_MS = 5_000;
