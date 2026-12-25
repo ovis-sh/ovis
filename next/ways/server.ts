@@ -116,6 +116,10 @@ export class ScriptedPc {
   }
   /** Its Ovis is from before /v1. */
   old = false;
+  /** It hands out the page of the build before, which begins with a file of its own and is this one otherwise. */
+  before = false;
+  /** The connection ends in the middle of its page. */
+  halfPage = false;
   /** How often it was asked to be updated from the PC the page came from. */
   updates = 0;
   /** Hung: nothing is answered or said, and nothing closes either. */
@@ -587,12 +591,16 @@ export class ScriptedPc {
   #tell(event: Event): void { for (const reader of this.#readers) reader.tell(event); }
 }
 
+const ENTRY = /(<script type="module"[^>]* src=")([^"]+)"/, BEFORE = "/next/assets/before.js";
 /** The built client and the scripted PCs behind one address, as an Ovis serves them: the first is the PC itself, the others are at /pc/:id. */
 export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, port = 0, first = false): ReturnType<typeof Bun.serve> {
   const page = async (): Promise<Response> => {
-    const file = Bun.file(join(dist, "next", "index.html"));
+    const pc = pcs().get("")!, html = await Bun.file(join(dist, "next", "index.html")).text();
+    await pc.part("page");
+    if (pc.halfPage) return new Response(new ReadableStream({ async pull(to) { to.enqueue("<!doctype html>"); await Bun.sleep(50); to.error(); } }), { headers: { "content-type": "text/html; charset=utf-8" } });
+    const now = pc.before ? html.replace(ENTRY, `$1${BEFORE}"`) : html;
     // as a PC serves it (apps/host/routes/static.ts): one that opens the new screens first says so in it, and no script that stands in the page itself runs
-    return new Response(first ? (await file.text()).replace("</title>", `</title><meta name="${FIRST}" content="1" />`) : file, { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": "script-src 'self' 'wasm-unsafe-eval'" } });
+    return new Response(first ? now.replace("</title>", `</title><meta name="${FIRST}" content="1" />`) : now, { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": "script-src 'self' 'wasm-unsafe-eval'" } });
   };
   return Bun.serve<Viewing | Telling>({
     port, hostname: "127.0.0.1", idleTimeout: 0,
@@ -629,6 +637,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       if (pathname.startsWith("/next/assets/")) {
         const pc = pcs().get("")!;
         await pc.part(pathname);
+        if (pathname === BEFORE) return new Response(`import "${ENTRY.exec(await Bun.file(join(dist, "next", "index.html")).text())![2]}";`, { headers: { "content-type": "text/javascript" } });
         return await file.exists() && !pc.lacks?.test(pathname) ? new Response(file) : new Response(null, { status: 404 });
       }
       if (pathname === "/sw.js") return new Response(Bun.file(join(import.meta.dir, "..", "client", "sw.js")));

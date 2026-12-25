@@ -7798,6 +7798,54 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await line.count(), 0);
   } },
 
+  "a page from before its Ovis was updated says so, also where its list was not open until then, and a press brings the new one, on a slow line too": { async walk({ page, pc, open }) {
+    const line = olderLine(page), press = line.getByRole("button", { name: "Load again" });
+    pc.before = true;
+    const fetched = page.waitForResponse(/\/notice-/);
+    await open("/next/pane/pay");
+    await fetched;
+    await written(page);
+    // from now on it is gone, as after an update
+    pc.lacks = /\/notice-/;
+    await page.getByRole("link", { name: "Back" }).tap();
+    await see(page.getByText("landing"));
+    await looksAgain(page);
+    equal(await line.count(), 0);
+    pc.before = false;
+    await looksAgain(page);
+    await see(line);
+    pc.lacks = null;
+    // the worker shows the page it keeps after 1.5 s
+    const part = pc.part.bind(pc), begins = (): Promise<string | null> => page.locator("script[type=module]").getAttribute("src");
+    pc.part = async (path) => { if (path === "page") await Bun.sleep(2_000); await part(path); };
+    equal(await begins(), "/next/assets/before.js");
+    // a press right after it came counts for nothing
+    while (await press.count() > 0) { await press.tap({ timeout: 1_000 }).catch(() => {}); await Bun.sleep(100); }
+    await page.waitForFunction(() => /index/.test(document.querySelector("script[type=module]")?.getAttribute("src") ?? ""));
+    await see(page.getByText("landing"));
+    equal(await line.count(), 0);
+  } },
+
+  "that a page is from before stays put away where its PC did not say once which page it has, and is not told while that is away": { async walk({ page, pc, open }) {
+    const line = olderLine(page), dismiss = line.getByRole("button", { name: "Dismiss" });
+    pc.before = true;
+    await open("/next/");
+    await see(page.getByText("landing"));
+    pc.before = false;
+    await looksAgain(page);
+    await see(line);
+    pc.off = true;
+    pc.cut();
+    await gone(line);
+    pc.off = false;
+    await see(line);
+    while (await dismiss.count() > 0) { await dismiss.tap({ timeout: 1_000 }).catch(() => {}); await Bun.sleep(100); }
+    pc.halfPage = true;
+    await looksAgain(page);
+    pc.halfPage = false;
+    for (let i = 0; i < 2; i++) { await looksAgain(page); equal(await line.count(), 0); }
+  } },
+
   "terminals that stopped all at once are told of for a day, and that they would with the last login, each until it is put away": { async walk({ page, pc, pcs, open }) {
     const tell = (where: typeof pc, more: Partial<Pc>): void => where.put({ ...where.entities.get("pc") as Pc, ...more });
     await page.addInitScript(() => { localStorage.setItem("ovis:next-told", "1"); });
@@ -8307,6 +8355,14 @@ function pdfsOf(pc: ScriptedPc) {
     stream: (more: string, shows: string): string => `<<${more}/Length ${shows.length}>>stream\n${shows}\nendstream`,
     put: (name: string, count: number, kids: string, page: string, ...more: string[]): void => { pc.files.set(path(name), pdfOf(["<</Type/Catalog/Pages 2 0 R>>", `<</Type/Pages/Count ${count}/Kids[3 0 R ${kids}]>>`, `${sheet}${page}>>`, ...more])); },
   };
+}
+const olderLine = (page: Page): Locator => page.getByRole("status").filter({ hasText: "This page is still the old version" });
+/** The page comes into sight, and has heard what its PC says to that. */
+async function looksAgain(page: Page): Promise<void> {
+  const answer = page.waitForResponse(/\/v1\/notices/);
+  await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  await answer;
+  await Bun.sleep(300);
 }
 const note = (page: Page): Locator => page.getByRole("region", { name: "News from other panes" });
 /** The agent of `pane` asks something, with the id of the pane and a `?`. */
