@@ -82,7 +82,13 @@ it("tells a plan as it was written, and as the terminal draws it until its recor
     // who changes it at the PC changes its file, and not the record
     const changed = plan.replace("- keep the old name", "- drop the old name");
     writeFileSync(join(home, "a.md"), changed);
-    expect((await new Questions(runtime, chats).look("a"))!.question).toEqual({ ...read, about: changed });
+    const now = (await new Questions(runtime, chats).look("a"))!.question!;
+    expect(now).toEqual({ ...read, id: now.id, about: changed });
+    // a yes to the one before is none to this one
+    expect(now.id).not.toBe(read.id);
+    // the terminal goes on drawing the one before where nobody tells the agent, though a yes goes to what is there now
+    writeFileSync(join(home, "a.md"), "# Another way\n\nDrop the cache for good.\n");
+    expect((await new Questions(runtime, chats).look("a"))!.question!.about).toBe("# Another way\n\nDrop the cache for good.\n");
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
