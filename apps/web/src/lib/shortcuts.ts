@@ -3,7 +3,7 @@ import { useSettingsSelector } from "./settingsSelectors.ts";
 import { isMacPlatform } from "../../../../packages/terminal/platform.ts";
 import { bindingChord, FIXED_SHORTCUT_IDS, formatExactChord, parseExactChord, type ExactChord, type ShortcutOverrides } from "./shortcutBindings.ts";
 import { physicalKey } from "../../../../packages/terminal/keys.ts";
-import { inMacApp } from "./nativeApp.ts";
+import { inMacApp, inNativeApp } from "./nativeApp.ts";
 
 import type { AppActions } from "./actions.ts";
 import type { TelemetryAction } from "../../../../packages/protocol/telemetry.ts";
@@ -87,11 +87,21 @@ export function settingsCommaHere(platformIsMac = isMacPlatform()): boolean {
   return platformIsMac && inMacApp();
 }
 
-export function shortcutKeys(id: ShortcutId, overrides: ShortcutOverrides, settingsComma = settingsCommaHere()): string[] {
+/**
+ * A browser on a Mac takes ⇧⌘[ and ⇧⌘] for its own tabs before the page hears of them, so there ⌃⇧[ and ⌃⇧] do the
+ * same, and are the ones to show. The apps have no such tabs.
+ */
+const BROWSER_TAB_KEYS: Partial<Record<ShortcutId, string>> = { "previous-tab": "ctrl+shift+[", "next-tab": "ctrl+shift+]" };
+export function browserTabKeysHere(platformIsMac = isMacPlatform()): boolean {
+  return platformIsMac && !inMacApp() && !inNativeApp();
+}
+
+export function shortcutKeys(id: ShortcutId, overrides: ShortcutOverrides, settingsComma = settingsCommaHere(), browserTabs = browserTabKeysHere()): string[] {
   if (fixedShortcut(id)) return [];
   if (Object.hasOwn(overrides, id)) return overrides[id] ? [overrides[id]!] : [];
   const keys = Object.entries(KEY_TO_ID).filter(([, action]) => action === id).map(([key]) => key);
-  return id === "settings" && settingsComma ? [...keys, "meta+,"] : keys;
+  const tab = browserTabs ? BROWSER_TAB_KEYS[id] : undefined;
+  return id === "settings" && settingsComma ? [...keys, "meta+,"] : tab ? [...keys, tab] : keys;
 }
 
 const NEWER_DEFAULTS: ReadonlySet<ShortcutId> = new Set(["quote-chat", "previous-tab", "next-tab"]);
@@ -101,7 +111,7 @@ export function shortcutDisplayKeys(id: ShortcutId, overrides: ShortcutOverrides
   if (overrides[id] === null) return [];
   if (fixedShortcut(id) || !Object.hasOwn(overrides, id)) {
     // An existing custom binding can already own a newly introduced default (Quote, Previous/Next tab).
-    return NEWER_DEFAULTS.has(id) && shortcutConflict(id, shortcutKeys(id, {}), overrides) ? [] : [...shortcut.keys];
+    return NEWER_DEFAULTS.has(id) && defaultShortcutTaken(id, overrides) ? [] : browserTabKeysHere() && BROWSER_TAB_KEYS[id] ? bindingDisplayKeys(BROWSER_TAB_KEYS[id]) : [...shortcut.keys];
   }
   const value = overrides[id];
   return value ? bindingDisplayKeys(value) : [];
@@ -115,9 +125,15 @@ export function bindingDisplayKeys(value: string): string[] {
   return [...(chord.ctrl ? ["Ctrl"] : []), ...(chord.alt ? ["Alt"] : []), ...(chord.shift ? ["Shift"] : []), ...(chord.meta ? ["Meta"] : []), key];
 }
 
+/** Whether another action has the key that this one has by itself: of two for the tabs in a browser on a Mac, the one that is shown. */
+export function defaultShortcutTaken(id: ShortcutId, overrides: ShortcutOverrides, platformIsMac = isMacPlatform()): boolean {
+  const tab = browserTabKeysHere(platformIsMac) ? BROWSER_TAB_KEYS[id] : undefined;
+  return shortcutConflict(id, tab ? [tab] : shortcutKeys(id, {}), overrides, platformIsMac);
+}
+
 export function shortcutConflict(id: ShortcutId, keys: string[], overrides: ShortcutOverrides, platformIsMac = isMacPlatform()): boolean {
   const wanted = new Set(keys.map((key) => formatExactChord(bindingChord(key, platformIsMac))));
-  return SHORTCUTS.some((other) => other.id !== id && shortcutKeys(other.id, overrides, settingsCommaHere(platformIsMac)).some((key) => wanted.has(formatExactChord(bindingChord(key, platformIsMac)))));
+  return SHORTCUTS.some((other) => other.id !== id && shortcutKeys(other.id, overrides, settingsCommaHere(platformIsMac), browserTabKeysHere(platformIsMac)).some((key) => wanted.has(formatExactChord(bindingChord(key, platformIsMac)))));
 }
 
 export function shortcutEventKey(event: ShortcutEventLike): string {
@@ -161,7 +177,7 @@ export function exactChordFromEvent(event: ShortcutEventLike): ExactChord {
   return { ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey, meta: event.metaKey, key };
 }
 
-export function matchShortcut(event: ShortcutEventLike, platformIsMac: boolean, overrides: ShortcutOverrides = {}, settingsComma = settingsCommaHere(platformIsMac)): ShortcutId | null {
+export function matchShortcut(event: ShortcutEventLike, platformIsMac: boolean, overrides: ShortcutOverrides = {}, settingsComma = settingsCommaHere(platformIsMac), browserTabs = browserTabKeysHere(platformIsMac)): ShortcutId | null {
   if (event.isComposing || event.keyCode === 229) return null;
   if (event.ctrlKey || event.altKey || event.metaKey) {
     const pressed = formatExactChord(exactChordFromEvent(event));
@@ -174,6 +190,10 @@ export function matchShortcut(event: ShortcutEventLike, platformIsMac: boolean, 
   }
   const hasMod = platformIsMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
   if (settingsComma && hasMod && !event.shiftKey && !event.altKey && shortcutEventKey(event) === "," && !Object.hasOwn(overrides, "settings")) return "settings";
+  if (browserTabs && event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey) {
+    const pressed = formatExactChord(exactChordFromEvent(event));
+    return SHORTCUTS.find(({ id }) => BROWSER_TAB_KEYS[id] === pressed && !Object.hasOwn(overrides, id))?.id ?? null;
+  }
   if (!hasMod || !event.shiftKey || event.altKey) return null;
   const key = shortcutEventKey(event);
   for (const shortcut of SHORTCUTS) {

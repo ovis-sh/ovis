@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowLeftRight, ArrowRight, ArrowRightToLine, Bot, Copy, CopyX, Eraser, ExternalLink, Maximize2, Minimize2, Pencil, X } from "lucide-react";
+import { ArrowLeft, ArrowLeftRight, ArrowRight, ArrowRightToLine, Bot, Copy, CopyX, Eraser, ExternalLink, Maximize2, Minimize2, Pencil, SquareTerminal, X } from "lucide-react";
 import { useState } from "react";
 import { panesIn } from "../../protocol/shape.ts";
 import type { Pane, Tab, Workspace } from "../../protocol/v1.ts";
@@ -7,6 +7,7 @@ import { copyTold } from "../copy.ts";
 import { go } from "../go.ts";
 import type { Choice } from "../more.tsx";
 import type { PcView } from "../pc.ts";
+import { useNarrow } from "../parts.tsx";
 import { linkTo, linkToNew, paneOf, tabsOf } from "../pcs.ts";
 import { Rename } from "../rename.tsx";
 import { Sure } from "../sure.tsx";
@@ -20,7 +21,7 @@ import { type Layout, nameOfTab, splits } from "./tabs.tsx";
 /** The menu of a tab, and that of a pane with what its face has `offered`. */
 export function PaneMenu({ pc, workspace, shown, layout, offered }: { pc: PcView; workspace: Workspace; shown: Pane; layout: Layout; offered: readonly Choice[] }) {
   const [asked, close] = useAsked("tab", "pane"), [renamed, rename] = useState<Tab | Pane | null>(null), [ending, end] = useState<{ tabs: readonly string[]; stays: Tab } | null>(null);
-  const [, kind, id = ""] = /^([a-z]+):(.*)$/s.exec(asked?.key ?? "") ?? [], tabs = tabsOf(pc, workspace);
+  const [, kind, id = ""] = /^([a-z]+):(.*)$/s.exec(asked?.key ?? "") ?? [], tabs = tabsOf(pc, workspace), narrow = useNarrow();
   const at = tabs.findIndex((one) => kind === "tab" ? one.id === id : panesIn(one.shape).includes(id)), tab = tabs[at], pane = kind === "pane" ? paneOf(pc, id) : undefined;
 
   const subject = (): Subject | null => {
@@ -30,11 +31,16 @@ export function PaneMenu({ pc, workspace, shown, layout, offered }: { pc: PcView
       // where somebody else says which tab a terminal is in, there is no order to change here
       const moved = tabs.filter(({ fixed }) => !fixed), from = moved.indexOf(tab);
       const place = (icon: Choice["icon"], label: string, to: number): Choice[] => from < 0 || !moved[to] ? [] : [{ icon, label, act: () => layout.place(id, moved[to > from ? to + 1 : to]?.id ?? null) }];
+      // a phone shows one pane of it at a time, and none of them has a head there
+      const ids = panesIn(tab.shape), panes = narrow ? ids.flatMap((id) => paneOf(pc, id) ?? []) : [], front = narrow ? paneOf(pc, ids.includes(shown.id) ? shown.id : lastOf(pc.address, ids)!) : undefined;
       return { title: nameOfTab(pc, tab, at), choices: [
+        ...panes.length > 1 ? panes.map((one, at): Choice => ({ icon: SquareTerminal, label: one.title, hint: `${at + 1}/${panes.length}`, href: linkTo(pc, one.id), replace: true })) : [],
         ...place(ArrowLeft, words.moveLeft, from - 1), ...place(ArrowRight, words.moveRight, from + 1),
         ...toWorkspace(pc, layout, workspace, tab, nameOfTab(pc, tab, at)),
         { icon: Bot, label: words.newAgentTab, href: linkToNew(pc, workspace.id) },
         { icon: Pencil, label: t.renameTab, act: () => rename(tab) },
+        ...front ? [{ icon: Pencil, label: t.renamePane, act: () => rename(front) }] : [],
+        ...front && panes.length > 1 ? [{ icon: X, label: t.closePane, ends: true as const, act: () => layout.close(tab, front.id) }] : [],
         { icon: X, label: t.closeTab, ends: true, act: () => layout.close(tab) },
         ...several(words.closeOthers, CopyX, tabs.filter((one) => one !== tab)), ...several(words.closeRight, ArrowRightToLine, tabs.slice(at + 1)),
       ] };

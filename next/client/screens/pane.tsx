@@ -19,6 +19,7 @@ import type { ScreenProps } from "../main.tsx";
 import { type Choice, More } from "../more.tsx";
 import { stands } from "../moves.ts";
 import icon from "../icon.png?no-inline";
+import { useAwake } from "../awake.ts";
 import { Mark, SMALL, TOOL, useNarrow, useRoomy } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { faceOf, isAway, isOn, lastLooked, linkTo, linkToNew, ownOf, paneOf, tabsOf, waitingAfter, workspacesOf } from "../pcs.ts";
@@ -78,6 +79,7 @@ export function PaneScreen(props: ScreenProps) {
   const narrow = useNarrow(), roomy = useRoomy(), load = useLoad(!narrow && settings.pcLoad), why = useAway(), alerts = useAlerts(), seen = useSyncExternalStore(read.subscribe, read.panes);
   const gone = useSyncExternalStore(drafts.subscribe, () => drafts.left(address)), left = useLeft(gone);
   const [offered, offer] = useState<readonly Choice[]>([]);
+  useAwake(settings.staysLit && pane !== undefined && !covered);
 
   // read is what somebody comes to, or touches the page at: one that merely stands open says nothing of a person, and the alert is still to come
   const came = useRef<{ place: string; at: number }>(undefined), done = pane?.status === "done";
@@ -130,7 +132,7 @@ export function PaneScreen(props: ScreenProps) {
   const other = FACES.find(({ face }) => face !== shown)!;
   const boxed = !narrow && open.length > 0 && loaded;
   const layout = useLayout(pc, workspace, pane, drafts);
-  const steps = useSteps(), strip = pc && pane && workspace && <Strip pc={pc} away={away} workspace={workspace} pane={pane} read={read} layout={layout} />;
+  const steps = useSteps(), strip = pc && pane && workspace && <Strip pc={pc} away={away} workspace={workspace} pane={pane} read={read} layout={layout} asks={menu !== null} />;
   const toOther = pc && pane && linkTo(pc, pane.id, other.face), kind = (face: string) => face === "terminal" ? "terminal" as const : "chat" as const;
   useKey("face", toOther && !covered ? () => { go(toOther, true); if (isOwn(address)) used(...viewed(kind(other.face), "shortcut", pane.agent)); } : undefined);
   /** For what opens another face: which one, and whose. */
@@ -181,7 +183,7 @@ export function PaneScreen(props: ScreenProps) {
       ...workspace && !workspace.loose && !pc.watch ? [{ icon: X, label: t.closeWorkspace, ends: true as const, act: () => setClosing(home) }] : [],
     ]} />;
   return (
-    <main data-away={isOwn(address) ? undefined : ""} className="pane flex h-full min-w-0 flex-col bg-panel max-wide:has-[.composer.over]:[--over:2rem]" onClick={openBeside}>
+    <main data-away={isOwn(address) ? undefined : ""} className="pane flex h-full min-w-0 flex-col bg-panel max-wide:has-[.composer.over]:not-has-[.opened]:[--over:2rem]" onClick={openBeside}>
       <header ref={stands} className="relative flex-none border-hair bg-chrome pt-safe max-wide:border-b">
         <p role="status" className="pointer-events-none absolute top-full right-2 z-20 mt-1.5 max-w-85 rounded-md border border-hair-strong bg-pop px-3 py-2 text-xs text-text shadow-menu empty:hidden">{alerts.said}</p>
         <div className="@container flex h-12.75 items-center gap-2 pr-[calc(.75rem+env(safe-area-inset-right,0px))] pl-[calc(.75rem+var(--beside,env(safe-area-inset-left,0px)))] wide:h-10.25">

@@ -2,6 +2,7 @@ import { deepEqual, equal, notEqual, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
 import { panesIn } from "../protocol/shape.ts";
 import type { Pane, Pc, Shape, Tab, Workspace } from "../protocol/v1.ts";
+import type { Way } from "./run.ts";
 import { talk } from "./shop.ts";
 import type { ScriptedPc } from "./server.ts";
 import type { ScriptedTerminal } from "./terminal.ts";
@@ -158,6 +159,46 @@ const quickSpaces = (touch: number, arrives: string): Ways[string] => ({ size: {
   await until(() => pc.terminal("new").typed !== "");
   equal(pc.terminal("new").typed, arrives);
 } });
+
+interface Drawn {
+  /** Draws everything anew, as Claude Code does: it has a cursor of its own, on which it leaves the terminal's, and that does not show. */
+  draw: (under: readonly string[], typed?: string) => void;
+  /** The rows that show whole, and how many lines there would be room for under each. */
+  rows: () => Promise<Map<string, number>>;
+  /** Waits until the last one that shows ends so. */
+  ends: (last: string, room?: number) => Promise<Map<string, number>>;
+}
+/** With the keyboard of a phone up over an agent that has `under` below the line one types in: in a wide terminal, whose rows are folded there, and in one as wide as the phone. */
+async function overKeys({ page, pc, open }: Way, under: readonly string[], walk: (drawn: Drawn) => Promise<void>): Promise<void> {
+  const terminal = pc.terminal("pay"), host = face(page).locator(".pane-terminal");
+  const draw: Drawn["draw"] = (under, typed = "") => {
+    // lines that take two rows on a phone: fewer of them, as over a menu, make all that is drawn shorter
+    const above = Array.from({ length: Math.min(30, 39 - under.length) }, (_, i) => `line-${i}${" and so on".repeat(terminal.grid.columns > 100 ? 7 : 0)}`);
+    terminal.print(`\x1b[?2026h\x1b[?25l\x1b[2J\x1b[H${above.join("\r\n")}\r\n❯ ${typed}\x1b7\x1b[7m \x1b[27m\r\n${under.join("\r\n")}\x1b8\x1b[?2026l`);
+  };
+  const rows: Drawn["rows"] = async () => new Map(await host.evaluate((host) => {
+    const { top, bottom } = host.getBoundingClientRect(), line = host.querySelector(".xterm-screen")!.getBoundingClientRect().height / 40;
+    return [...host.querySelectorAll(host.hasAttribute("data-folded") ? ".terminal-fold-row" : ".ghostty-row")].map((row) => ({ text: row.textContent!.replace(/ and so on.*/, "").trim(), at: row.getBoundingClientRect() }))
+      .filter(({ text, at }) => text && at.top > top - 1 && at.bottom < bottom + 1).map(({ text, at }) => [text, Math.floor((bottom - at.bottom + 1) / line)] as const);
+  }));
+  const ends: Drawn["ends"] = async (last, room = 0) => {
+    let now = await rows();
+    await until(async () => { const [text, under] = [...now = await rows()].at(-1) ?? [""]; return text.endsWith(last) && under === room; }).catch(() => ok(false, JSON.stringify([...now].slice(-4))));
+    return now;
+  };
+  draw(under);
+  await open(TERMINAL);
+  for (const [columns, iPhone] of [[123, false], [44, true]] as const) {
+    terminal.grid = { columns, rows: 40 };
+    terminal.redraw();
+    draw(under);
+    // Android makes the page shorter for its keyboard, and an iPhone's takes a part of what shows
+    await page.setViewportSize({ width: 390, height: iPhone ? 844 : 470 });
+    await tap(canvas(page));
+    if (iPhone) await keyboard(page, true);
+    await walk({ draw, rows, ends });
+  }
+}
 
 export const TERMINAL_WAYS: Ways = {
   "opened at a terminal, a page asks for what draws that beside its own start, and for the chat and the menus once it is here": { async walk({ page, pc, open }) {
@@ -963,6 +1004,124 @@ export const TERMINAL_WAYS: Ways = {
     equal(terminal.sizes.length, 0);
   } },
 
+  "what an agent has under the line one types in stands over the keys, of a long menu as much as fits": { async walk(way) {
+    const { page } = way, foot = ["main - 12%", "auto mode on", "the last line"], menu = Array.from({ length: 21 }, (_, i) => `/${String.fromCharCode(97 + i)}-command`);
+    await overKeys(way, foot, async ({ draw, rows, ends }) => {
+      equal((await ends("the last line")).get("❯"), 3);
+      // the line one types in stays where it is when the first letter makes what is under it shorter
+      draw(foot.slice(0, 2));
+      equal((await ends("auto mode on", 1)).get("❯"), 3);
+      draw(menu);
+      const open = await ends("-command");
+      ok(open.has("❯") && open.has("line-16") && [...open.keys()].filter((text) => text.endsWith("-command")).length > 10, JSON.stringify([...open]));
+      draw(foot);
+      await ends("the last line");
+      // who has gone up stays there, whatever the agent draws, until they type
+      await swipe(page, 120);
+      draw(foot);
+      await Bun.sleep(300);
+      ok(!(await rows()).has("the last line"));
+      await page.keyboard.type("a");
+      draw(foot);
+      await ends("the last line");
+      // an empty line with nothing but the cursor in it is one too
+      draw([], "a\r\n");
+      await ends("❯ a", 1);
+    });
+    const { y, height } = (await face(page).locator(".pane-terminal").boundingBox())!, keys = (await page.locator("[data-key]").first().boundingBox())!;
+    ok(y + height <= keys.y && keys.y + keys.height <= 544, JSON.stringify([y + height, keys]));
+  } },
+
+  "while the cursor goes about in an editor, or in a prompt of several lines, the text over the keys stands still": { async walk(way) {
+    const terminal = way.pc.terminal("pay"), goes = async (to: string): Promise<void> => { terminal.print(`\x1b[${to}`); await Bun.sleep(100); };
+    await overKeys(way, ["the last line"], async ({ draw, rows, ends }) => {
+      draw(["the last line"], "word ".repeat(12));
+      await ends("the last line");
+      for (const column of [3, 62, 3]) await goes(`${column}G`);
+      // nor does it go along with the cursor to the end of what is typed
+      draw(["the last line"], "word ".repeat(13));
+      await ends("the last line");
+      terminal.print(`\x1b[?25h\x1b[2J\x1b[H${Array.from({ length: 39 }, (_, i) => `text-${i}`).join("\r\n")}\r\n1,1 All\x1b[1;1H`);
+      await until(async () => (await rows()).has("text-0"));
+      for (const line of [6, 12, 7]) { await goes(`${line};1H`); ok((await rows()).has("text-0"), `line ${line}`); }
+      await goes("39;1H");
+      await ends("1,1 All");
+    });
+  } },
+
+  "what is composed at the end of a row shows where the grid is wider than the phone and not folded": { on: "chromium", async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), keys = await page.context().newCDPSession(page), host = face(page).locator(".pane-terminal");
+    await page.addInitScript(`localStorage["ovis:terminal-display-mode"] = '"original"'`);
+    terminal.grid = { columns: 123, rows: 40 };
+    terminal.print(`$ ${"a".repeat(117)}`);
+    await open(TERMINAL);
+    await shows(page, "$");
+    await tap(canvas(page));
+    for (const text of ["ter", "terminal"]) {
+      await keys.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+      // in its row, whose end is in view then, and over that where the rest of it would go on out of view at the left
+      await until(() => host.evaluate((host, text) => {
+        const view = host.querySelector(".composition-view")!, drawn = view.hasAttribute("data-drawn"), { left, right } = view.getBoundingClientRect(), box = host.getBoundingClientRect();
+        return (drawn ? host.querySelector(".ghostty-row")! : view).textContent!.trimEnd().endsWith(text) && left > box.left && right < box.right + 1 && host.scrollLeft + host.clientWidth > host.scrollWidth - 2;
+      }, text));
+    }
+  } },
+
+  "a syllable that is being composed stands in a folded row once, right behind what was typed, whoever draws the cursor": { async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), field = face(page).locator("textarea.xterm-helper-textarea"), row = page.locator(".terminal-fold-row", { hasText: "❯" }), typed = "아 그리고 터미널 모바일에서 내가 ";
+    const draw = (text: string, its: boolean): void => terminal.print(`\x1b[?2026h\x1b[?25${its ? "l" : "h"}\x1b[2J\x1b[H❯ ${text}\x1b7${its ? "\x1b[7m \x1b[27m" : ""}\r\nauto mode on\x1b8\x1b[?2026l`);
+    const reads = async (text: string): Promise<void> => { let now = ""; await until(async () => (now = (await row.textContent())!.trimEnd()) === `❯ ${text}`).catch(() => equal(now, `❯ ${text}`)); };
+    const compose = (text: string): Promise<void> => field.evaluate((field, text) => {
+      const say = (type: string, how: object): void => void field.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), how));
+      say("compositionstart", { data: "" });
+      say("beforeinput", { inputType: "insertCompositionText", data: text, isComposing: true });
+      say("compositionupdate", { data: text });
+      (field as HTMLTextAreaElement).value += text;
+      say("input", { inputType: "insertCompositionText", data: text, isComposing: true });
+    }, text);
+    terminal.grid = { columns: 123, rows: 40 };
+    draw(typed, true);
+    await open(TERMINAL);
+    await see(row);
+    await tap(canvas(page));
+    for (const its of [true, false]) {
+      terminal.typed = "";
+      draw(typed, its);
+      await reads(typed.trimEnd());
+      await compose("터");
+      await reads(`${typed}터`);
+      // the browser's own place for it shows nothing
+      equal(await page.locator(".composition-view").evaluate((view) => getComputedStyle(view).color), "rgba(0, 0, 0, 0)");
+      await field.dispatchEvent("compositionend", { data: "터" });
+      await until(() => terminal.typed === "터");
+      // it stays there until the program has it
+      equal((await row.textContent())!.trimEnd(), `❯ ${typed}터`);
+      draw(`${typed}터`, its);
+      await Bun.sleep(600);
+      await reads(`${typed}터`);
+    }
+    // a word before which the program breaks its line stands in the next row, and no longer where it was typed
+    const long = "가".repeat(57);
+    draw(long, true);
+    await reads(long);
+    terminal.typed = "";
+    await compose("한글");
+    await reads(`${long}한글`);
+    await field.dispatchEvent("compositionend", { data: "한글" });
+    await until(() => terminal.typed === "한글");
+    draw(`${long}\r\n  한글`, true);
+    await see(page.locator(".terminal-fold-row", { hasText: /^ *한글 *$/ }));
+    // a frame later, and not only once it was waited for in vain
+    await page.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done))))");
+    equal((await row.textContent())!.trimEnd(), `❯ ${long}`);
+    // one that reaches the end of its row while it is composed goes on in the next one, and covers nothing before it
+    draw(`${long}가가`, true);
+    await reads(`${long}가가`);
+    await compose("입력");
+    await reads(`${long}가가입`);
+    await see(page.locator(".terminal-fold-row", { hasText: /^력to mode on/ }));
+  } },
+
   "a password has a field of its own, which answers one question and is kept nowhere": { async walk({ page, pc, open }) {
     await chosen(page, { "settings": { terminalInputMode: "line", keyBarItems: [{ type: "key", key: "y" }, { type: "control", control: "paste" }, { type: "control", control: "send" }] }, "terminal-password-field": false });
     const terminal = pc.terminal("pay"), field = page.getByLabel("Password or PIN"), line = page.getByRole("textbox", { name: "Input line" });
@@ -1753,7 +1912,7 @@ export const TERMINAL_WAYS: Ways = {
     await back();
     await tap(row);
     await tap(page.locator("[data-on] [aria-haspopup]"));
-    await tap(page.getByRole("button", { name: "Close tab" }));
+    await tap(page.getByRole("button", { name: "Close tab", exact: true }));
     await tap(page.getByRole("alertdialog").getByRole("button", { name: "Close" }));
     await until(() => page.url().includes("/pane/retry"));
     await back();

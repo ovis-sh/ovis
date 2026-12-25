@@ -10,7 +10,7 @@ import { Code } from "./code.tsx";
 import { isDrawing } from "./drawing.tsx";
 import { fence } from "./fence.ts";
 import { FileName } from "./file-name.tsx";
-import { BoxAddress, Linked } from "./linked.tsx";
+import { addressesIn, BoxAddress, Linked } from "./linked.tsx";
 import { t } from "./words.ts";
 import { formulas } from "./formula.ts";
 import { isFolder, isPath, pathsIn, sharedEnds } from "./paths.ts";
@@ -131,6 +131,8 @@ function table(all: Tokens.Table): ReactNode {
   );
 }
 
+/** Whether it is nothing but the address of a page: not one that is an example, with `:id`, `[slug]` or `*` in its path. */
+const isAddress = (text: string): boolean => /^https?:/i.test(text) && !/\s|^[^?#]*(?:\/:[a-z]|[[*])/i.test(text) && addressesIn(text)[0]?.address === text;
 function words(token: Token, before?: Token): ReactNode {
   switch (token.type) {
     case "text": return inline(token.tokens, token["text"], before);
@@ -139,7 +141,7 @@ function words(token: Token, before?: Token): ReactNode {
     case "strong": return <strong>{inline(token.tokens)}</strong>;
     case "em": return <em>{inline(token.tokens)}</em>;
     case "del": return <del>{inline(token.tokens)}</del>;
-    case "codespan": { const code = <code>{token["text"]}</code>; return isLocalPage(token["text"]) ? <Link href={token["text"]}>{code}</Link> : isNamed(token["text"]) ? <OfThePc path={token["text"]} within={code} /> : code; }
+    case "codespan": { const code = <code>{token["text"]}</code>; return isLocalPage(token["text"]) || isAddress(token["text"]) ? <Link href={token["text"]} written={token["text"]} code>{code}</Link> : isNamed(token["text"]) ? <OfThePc path={token["text"]} within={code} /> : code; }
     case "br": return <br />;
     // the list draws its own
     case "checkbox": return null;
@@ -165,13 +167,13 @@ function Image({ href, label, children }: { href: string; label: string; childre
 
 /** A page of the PC as an agent names it in the target of a link, where a file would stand by itself. */
 const PAGE = /^(?:localhost|127(?:\.\d+){3}|0\.0\.0\.0):\d+(?:[/?#]|$)/i;
-/** `written`: its words, where they are nothing but words. Where they do not tell where it leads, `data-to` does. */
-function Link({ href: named, written, children }: { href: string; written?: string | undefined; children: ReactNode }) {
+/** `code`: it stands there in code marks, and is no chip. `written`: its words, where they are nothing but words. Where they do not tell where it leads, `data-to` does. */
+function Link({ href: named, written, code = false, children }: { href: string; written?: string | undefined; code?: boolean; children: ReactNode }) {
   const address = useContext(BoxAddress), href = PAGE.test(named) ? `http://${named}` : named;
   if (useContext(Within)) return children;
   if (!isFar(href)) { const path = pathIn(href), name = nameIn(written, path); return path === null ? <span title={href} data-to={href}>{children}</span> : <OfThePc path={name ?? path}>{name === null && children}</OfThePc>; }
   const box = isLocalPage(href) ? address(href) : null;
-  const [Sign, tint, name] = placeOf(href), bare = name && href === written;
+  const [Sign, tint, name] = placeOf(href), bare = !code && name && href === written;
   return <a className={`web ${bare ? "chip" : ""}`} title={bare ? href : undefined} data-to={href === written ? undefined : href} aria-label={bare ? name : undefined} href={box ?? href} {...box ? {} : { target: "_blank", rel: "noreferrer" }}><Sign aria-hidden className={tint} />{bare ? <><span data-name={name} /><span className="whole">{href}</span></> : children}</a>;
 }
 
