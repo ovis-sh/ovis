@@ -97,13 +97,13 @@ export class AccountService {
     if (session.sign_in_generation === undefined) return false;
     let kept = false;
     let replaced: AccountSession | undefined;
-    await store.updateMany(["session", "generation", "doorbell", "removed_signin"], (current) => {
+    await store.updateMany(["session", "generation", "doorbell", "removed_signin", "ended_signin"], (current) => {
       kept = current.generation === session.sign_in_generation
         && (options.wanted?.(current.session) ?? true);
       if (!kept) return current;
       const { replacing } = options;
       replaced = replacing !== undefined && current.session !== undefined && sameSignIn(current.session, replacing) && holdsDoorbell(current.doorbell, current.session) ? current.session : undefined;
-      return { ...current, session, removed_signin: undefined,
+      return { ...current, session, removed_signin: undefined, ended_signin: undefined,
         ...(replaced === undefined ? {} : { doorbell: undefined }) };
     });
     const ended = replaced;
@@ -702,11 +702,11 @@ export class AccountService {
 
   /** Forgets the refused token only while it and its generation are still current. */
   private async signedOut(started: SignInSnapshot, from: AccountSession, removed = false): Promise<never> {
-    await this.options.store.updateMany(["session", "generation", "removed_signin"], (current) => {
+    await this.options.store.updateMany(["session", "generation", "removed_signin", "ended_signin"], (current) => {
       if (current.generation !== started.generation || current.session?.refresh_token !== from.refresh_token) return current;
       const signIn = from.sign_in_id === undefined ? undefined : { account: from.account, sign_in_id: from.sign_in_id };
       return { generation: crypto.randomUUID(),
-        removed_signin: removed && signIn !== undefined ? signIn : undefined };
+        removed_signin: removed ? signIn : undefined, ended_signin: removed ? undefined : signIn };
     });
     throw new SignedOutError();
   }

@@ -6902,6 +6902,23 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await page.locator(".list").getByRole("button", { name: "Alerts" }).count(), 0);
   } },
 
+  "that the sign-in to the account is over is told until somebody puts it away": { async walk({ page, open }) {
+    await page.addInitScript(`globalThis.ovisWay = (near) => ({ ...near, ended: async () => localStorage.getItem("ovis:desktop-sign-in-again:a:1") ? null : { id: "ovis:desktop-sign-in-again:a:1", removed: localStorage.getItem("removed") !== null } })`);
+    await open("/next");
+    const line = page.getByRole("status").filter({ has: page.getByRole("button", { name: "Dismiss" }) });
+    await see(line.getByText("Your sign-in ended. Sign in again to see every PC of your account."));
+    match((await line.getByRole("link", { name: "Sign in" }).getAttribute("href"))!, /settings=environments&section=account/);
+    await page.evaluate(() => { localStorage.setItem("removed", "1"); });
+    await page.reload();
+    await see(line.getByText("This device was removed from your account."));
+    // a press right as a line comes is not meant for it
+    await Bun.sleep(600);
+    await line.getByRole("button", { name: "Dismiss" }).tap();
+    await gone(line.getByText("This device was removed from your account."));
+    // today's screens do not tell of it again either
+    equal(await page.evaluate(`localStorage.getItem("ovis:desktop-sign-in-again:a:1")`), "1");
+  } },
+
   "a PC that waits to be added, a device that asks to be let in and a relay that stopped are told, and lead to where one answers": { async walk({ page, pc, first, open }) {
     await page.addInitScript(`globalThis.ovisWay = (near) => ({ ...near, joins: async () => localStorage.getItem("ovis:unconfirmed-pc:a") ? [] : [{ id: "ovis:unconfirmed-pc:a", name: "attic" }] })`);
     pc.notices = { devices: [], waits: { id: "n1", name: "old-pixel" }, relay: { why: "sign_in" } };

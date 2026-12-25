@@ -105,6 +105,10 @@ describe("signing in", () => {
     await store.set("session", { ...refreshed, refresh_token: session.refresh_token, expires_at: 0 });
     await expect(client.listPcs()).rejects.toBeInstanceOf(SignedOutError);
     expect(await store.get("session")).toBeUndefined();
+    // this device can say so until somebody signs in again
+    expect(await store.get("ended_signin")).toEqual({ account: session.account, sign_in_id: session.sign_in_id! });
+    await signIn(service, store, () => now);
+    expect(await store.get("ended_signin")).toBeUndefined();
   });
 });
 
