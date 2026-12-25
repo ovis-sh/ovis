@@ -74,6 +74,19 @@ it("reads a patch of Codex out of the script it stands in", async () => {
   writeFileSync(file, scripts.map((input, i) => `${JSON.stringify({ type: "response_item", timestamp: "2026-12-24T03:00:00.000Z", payload: { type: "custom_tool_call", call_id: `${i}`, name: "exec", input } })}\n`).join(""));
   const { records } = agentOf("codex")!, { entries } = (await records!.read(file))!;
   expect(await Promise.all(entries.map(async ({ id }) => (await records!.detail(file, id))?.given))).toEqual(scripts.map(() => ({ path: "a.ts", patch })));
+  // it is no command, whatever it was given to
+  expect(entries).toMatchObject(scripts.map(() => ({ name: "apply_patch", summary: "a.ts" })));
+});
+
+it("tells a patch that the shell of Codex was given as one, and a command that does more as a command", async () => {
+  const file = join(folder, "shell.jsonl"), patch = "*** Begin Patch\n*** Update File: a.ts\n@@\n-one\n+PATCH\n*** Add File: b.ts\n+two\n*** End Patch", put = `apply_patch <<'PATCH'\n${patch}\nPATCH`;
+  const commands = [put, `${put}\n`, `cd web && ${put.replaceAll("'", '"')}`, `${put} && bun test`, `cat <<'PATCH'\n${patch}\nPATCH`];
+  writeFileSync(file, commands.map((cmd, i) => `${JSON.stringify({ type: "response_item", timestamp: "2026-12-24T03:00:00.000Z", payload: { type: "function_call", call_id: `${i}`, name: "exec_command", arguments: JSON.stringify({ cmd, workdir: "/shop" }) } })}\n`).join(""));
+  const { records } = agentOf("codex")!, { entries } = (await records!.read(file))!;
+  expect(await Promise.all(entries.map(async (entry) => [entry.type === "tool" && entry.name, entry.type === "tool" && entry.summary, (await records!.detail(file, entry.id))?.given]))).toEqual([
+    ...["a.ts, b.ts", "a.ts, b.ts", "web/a.ts, web/b.ts"].map((path) => ["apply_patch", path, { path, patch, workdir: "/shop" }]),
+    ...commands.slice(3).map((command) => ["exec_command", command.split("\n")[0], { command, workdir: "/shop" }]),
+  ]);
 });
 
 it("leaves the signs of a raw patch as they are, and tells a script that does more than its patch", async () => {

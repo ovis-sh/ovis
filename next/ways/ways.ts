@@ -2218,7 +2218,6 @@ export const WAYS: Ways = {
     // one that is not there, and one that would tell another server who reads, are links
     await see(chat.getByRole("link", { name: "gone" }));
     equal(await chat.getByRole("link", { name: "elsewhere" }).getAttribute("href"), "https://pictures.invalid/a.png");
-    await chat.getByRole("button", { name: /Worked/ }).tap();
     await chat.getByRole("button", { name: /old\.png/ }).tap();
     await until(async () => await wide(chat.getByRole("button", { name: "Picture", exact: true }).locator("img")) === 1);
     await chat.getByRole("button", { name: "Picture 2 of 2" }).tap();
@@ -2324,7 +2323,7 @@ export const WAYS: Ways = {
   "work is one line, and all of it on demand": { async walk({ page, pc, open }) {
     pc.details.set("e1", { given: { file_path: "src/routes/payments.ts" }, answer: "the whole file" });
     await open();
-    const work = page.getByRole("button", { name: /2 edits · 1 read · 3 commands/ });
+    const work = page.getByRole("button", { name: /2 files edited, 1 read · 3 commands/ });
     await show(work);
     await Bun.sleep(300);
     await work.tap();
@@ -2337,8 +2336,8 @@ export const WAYS: Ways = {
     pc.details.set("e1", { given: { command: "bun test\nbun run lint", description: "Run the tests" }, answer: Array.from({ length: 40 }, (_, i) => `test ${i + 1}`).join("\n") });
     pc.details.set("e2", { given: { todos: [{ content: "Look", status: "completed" }, { content: "Write", status: "in_progress" }] }, answer: null });
     pc.details.set("e3", { given: { command: "git status", script: "await run('git status');\nawait run('rm -rf build');", cwd: "/home/me/shop" }, answer: null });
-    await page.getByRole("button", { name: /1 edit · 2 commands/ }).tap();
-    for (const name of [/src\/a.ts/, /Run the tests/, /Plan/, /git status/]) await page.getByRole("button", { name }).tap();
+    await page.getByRole("button", { name: /1 file edited · 2 commands/ }).tap();
+    for (const name of [/src\/a.ts/, /Run the tests/, /^Updated the plan$/, /git status/]) await page.getByRole("button", { name }).tap();
     const lines = async (): Promise<string[]> => (await page.locator(".work pre").first().locator("div div").allTextContents()).map((line) => line.trimEnd());
     await until(async () => JSON.stringify(await lines()) === JSON.stringify(["  one", "- two", "+ 2", "  three"]));
     equal(await page.getByText("The file was updated").count(), 0);
@@ -2353,6 +2352,28 @@ export const WAYS: Ways = {
     await see(page.getByRole("listitem").filter({ hasText: "Write" }).last());
   } },
 
+  "a folded line counts files and not calls, and tells how long just that took; a single step stands there itself": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    const step = (name: string, summary = name, ok = true): { type: "tool"; name: string; summary: string; ok: boolean } => ({ type: "tool", name, summary, ok });
+    // a minute lies between each of them and the next
+    pc.another("pay", talk({ type: "user", text: "Fix it" }, step("Read", "/home/me/shop/src/a.ts"), step("Read", "src/a.ts"), step("Read", "src/b.ts"), step("Edit", "src/a.ts"), step("Edit", "src/a.ts"), step("Grep", "total"), step("Bash", "bun test"), { type: "text", text: "Found it." },
+      step("mcp__brave__navigate_page", "http://localhost:3000"), step("mcp__brave__click"), step("apply_patch", "src/b.ts, src/c.ts"), step("Skill", "review"), step("TaskUpdate"), { type: "text", text: "Once more." }, step("Bash", "bun run build", false), { type: "text", text: "It does not build.", ends: true }));
+    pc.details.set("e15", { given: { command: "bun run build" }, answer: "no such module" });
+    await open();
+    const lines = page.locator(".work > button");
+    await until(async () => await lines.count() === 3);
+    deepEqual(await lines.allTextContents(), ["1 file edited, 2 read · 1 search · 1 command · 8m", "2 files edited · Updated the plan · 3 other tools · 6m", "Ran bun run build· failed · 2m (16m in all)"]);
+    await lines.nth(1).tap();
+    deepEqual(await page.locator(".work li").allTextContents(), ["brave: navigate_page http://localhost:3000", "brave: click", "Edited src/b.ts, src/c.ts", "Skill review", "Updated the plan"]);
+    // what it was given and answered, by one press, and nothing says its name twice
+    await lines.nth(2).tap();
+    await see(page.getByText("no such module"));
+    equal(await page.getByRole("button", { name: /bun run build/ }).count(), 1);
+    await lines.nth(2).tap();
+    await gone(page.getByText("no such module"));
+  } },
+
   "how a command ended and why a tool failed is seen at once, however long the rest is, and a file from its beginning": { async walk({ page, pc, open }) {
     const said = (what: string, n = 130): string => Array.from({ length: n }, (_, i) => `${what} ${i + 1};`).join("\n");
     pc.another("pay", talk({ type: "tool", name: "Bash", summary: "Run the tests", ok: false }, { type: "tool", name: "mcp__shop__orders", summary: "orders", ok: false }, { type: "tool", name: "Read", summary: "src/a.ts" }, { type: "tool", name: "Bash", summary: "Build it" }));
@@ -2363,7 +2384,7 @@ export const WAYS: Ways = {
     // one line, and in it an address that begins in what is left out
     pc.details.set("e3", { given: { command: "bun run build" }, answer: `begins ${"b".repeat(5_000)} https://example.com/${"c".repeat(1_700)}/www.example.com see https://example.com/log` });
     await open();
-    await page.getByRole("button", { name: /1 read · 2 commands/ }).tap();
+    await page.getByRole("button", { name: /1 file read · 2 commands/ }).tap();
     const step = (name: string): Locator => page.getByRole("listitem").filter({ has: page.getByRole("button", { name }) });
     const shown = async (name: string, ...which: string[]): Promise<boolean[]> => { const text = (await step(name).locator("pre").allTextContents()).join("\n"); return which.map((part) => text.includes(part)); };
     const press = async (name: string): Promise<void> => { await step(name).getByRole("button", { name }).tap(); await step(name).locator("pre").last().waitFor(); };
@@ -2399,7 +2420,7 @@ export const WAYS: Ways = {
     pc.details.set("e1", { given: { questions: [{ id: "colour", header: "Colour", question: "Which colour?", options: [{ label: "Red", description: "Warm" }, { label: "Blue", description: "Cold" }] }] }, answer: '{"answers":{"colour":{"answers":["Blue"]}}}' });
     pc.details.set("e2", { given: { questions: [{ question: "Which way?", options: [{ label: "Left" }, { label: "Right" }] }] }, answer: "The user doesn't want to proceed with this tool use." });
     await open();
-    await page.getByRole("button", { name: /3 other tools/ }).tap();
+    await page.getByRole("button", { name: /3 questions/ }).tap();
     for (const name of [/Which store/, /Which colour/, /Which way/]) await page.getByRole("button", { name }).tap();
     await see(page.getByText("Left"));
     const chosen = async (): Promise<string[]> => (await page.locator(".work li ul li").filter({ hasText: "Answer:" }).allInnerTexts()).map((text) => text.replace(/^Answer:\s*/, "").split("\n")[0]!.trim());
@@ -2415,7 +2436,7 @@ export const WAYS: Ways = {
     const folders = "/home/me/work/checkout-api/.claude/worktrees/payments/src/routes/", name = "payments.retry.ts";
     pc.another("pay", talk({ type: "tool", name: "Read", summary: `${folders}${name}` }, { type: "tool", name: "Edit", summary: "src/a.ts" }));
     await open();
-    await page.getByRole("button", { name: /1 edit · 1 read/ }).tap();
+    await page.getByRole("button", { name: /1 file edited, 1 read/ }).tap();
     // who hears it is told all of it
     const line = page.getByRole("button", { name: `Read ${folders}${name}` }), file = line.locator(".file");
     await see(file);
@@ -2752,17 +2773,17 @@ export const WAYS: Ways = {
     await open();
     // nothing tells yet when the end of a command woke it, nor that it did
     await see(page.getByText("Working…"));
-    equal(await page.getByText(/^· \d+[hms]/).count(), 0);
+    const clock = page.getByText("Working…").locator("~ .tabular-nums");
+    equal(await clock.count(), 0);
     pc.say("pay", { type: "tool", id: "woken", name: "Bash", summary: "cat log", ok: true, detail: true, at: ago(3.5) }, { type: "tool", id: "then", name: "Bash", summary: "bun test", ok: null, detail: true, at: ago(2) });
-    const working = page.getByText(/^· (?:\d+h ?)?\d+m ?\d*s?$/);
-    await see(working);
-    match(await working.innerText(), /^· 3m/);
+    await see(clock);
+    match(await clock.innerText(), /^· 3m/);
     // the turn before is told by itself
-    await see(page.getByText(/^Worked 1h/));
+    await see(page.getByRole("button", { name: /^Ran bun run build · 1h/ }));
     // what was sent just now is not in the record yet, and what stands there is over
     pc.say("pay", { type: "text", id: "said", at: ago(1), text: "It passed." });
     pc.change("pay", { status: "working", since: ago(0) });
-    await until(async () => /^· \d+s$/.test(await page.getByText(/^· \d+s$/).innerText().catch(() => "")));
+    await until(async () => /^· \d+s$/.test(await clock.innerText().catch(() => "")));
   } },
 
   "from when a watch wakes the agent until its first step nothing but that it works is seen": { async walk({ page, pc, open }) {

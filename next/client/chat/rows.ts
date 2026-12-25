@@ -1,13 +1,16 @@
 import type { Entry } from "../../protocol/v1.ts";
 import { isTrouble, openedIn, type Sent } from "../outbox.ts";
+import { kindOf } from "./did.ts";
 import type { ChatView } from "./reader.ts";
 
 /** What stands in the chat, from top to bottom: an entry, a stretch of work folded to one line, what can be done with an answer, or something sent from here. */
 export type Row =
   | { kind: "entry"; id: string; entry: Exclude<Entry, { type: "tool" | "thinking" }>; /** A word from outside, by another session or a task, with which a turn begins. */ begins?: boolean; /** Said while the agent worked: its turn goes on. */ during?: boolean }
-  | { kind: "work"; id: string; entries: Extract<Entry, { type: "tool" | "thinking" }>[]; /** How long the whole turn took, with its last stretch. */ took: number | null }
+  | WorkRow
   | { kind: "foot"; id: string; text: string; at: number | null }
   | SentRow;
+/** `took`: how long it was from what stands before it until what stands after it; null while it goes on, and where nobody can tell. `turn`, with the last of a turn that took much longer: how long all of that did. */
+type WorkRow = { kind: "work"; id: string; entries: Extract<Entry, { type: "tool" | "thinking" }>[]; took: number | null; turn?: number };
 /** `waits`, at the last of the messages that are on their way, and of those that wait for the agent, which is at something else: how many they are, and since when. */
 type SentRow = { kind: "sent"; id: string; sent: Sent; waits?: { n: number; since: number } };
 
@@ -24,22 +27,36 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   const rows: Row[] = [];
   let own = sent.filter(({ what }) => what.kind === "message").map(row);
   // what came since somebody last said something, and whether that, and the beginning of the turn it belongs to, is here
-  let part: Entry[] = [], whole = begun, since: number | null = null, timed = begun, work: Extract<Row, { kind: "work" }> | undefined;
+  let part: Entry[] = [], whole = begun, since: number | null = null, timed = begun;
+  // the last stretch of work of this turn; whether it goes on: since when, for how long a person was asked in it, and when something was told beside it
+  let work: WorkRow | undefined, open: { since: number | null; asked: number; beside?: number | null } | null = null;
+  // for how long a person was asked in this turn; what came last; and when what stands before the next stretch was told, undefined where that is not here
+  let asked = 0, before: Entry | undefined, from: number | null | undefined = begun ? null : undefined;
+  const close = (at: number | null | undefined): void => {
+    if (work && open?.since && at && at < Infinity && at - open.asked > open.since) work.took = at - open.asked - open.since;
+    open = null;
+  };
   const told = (): void => {
     const said = part.flatMap((entry) => entry.type === "text" && !entry.update ? [entry] : []), last = said.at(-1);
     // what its program noted since stands below that
     if (whole && last) rows.splice(rows.findLastIndex((row) => row.kind !== "entry" || !isAside(row.entry)) + 1, 0, { kind: "foot", id: `foot:${part[0]!.id}`, text: said.map(({ text }) => text).join("\n\n"), at: last.at });
   };
   const over = (): void => {
-    const end = (part.findLast(isDone) ?? part.at(-1))?.at, start = since ?? part[0]?.at;
-    if (timed && work && start && end && end > start) work.took = end - start;
+    const end = (part.findLast(isDone) ?? part.at(-1))?.at, start = since ?? part[0]?.at, took = timed && start && end ? end - asked - start : 0;
+    close(end);
+    if (work && took - (work.took ?? 0) >= 5_000 && took * .9 > (work.took ?? 0)) work.turn = took;
     told();
     timed = true;
     work = undefined;
+    asked = 0;
   };
   for (const [entry, how] of heard(entries, begun)) {
-    while (answers[0] && entry.at !== null && askedAt(answers[0]) < entry.at) rows.push(row(answers.shift()!));
-    if (how === "during") told(); else if (how) { over(); since = entry.at; }
+    for (; answers[0] && entry.at !== null && askedAt(answers[0]) < entry.at; from = null) { close(askedAt(answers[0])); rows.push(row(answers.shift()!)); }
+    if (how === "during") told(); else if (how) { over(); since = entry.at; from = null; }
+    const waited = how && how !== "during" ? 0 : askedFor(before, entry);
+    asked += waited;
+    if (open) open.asked += waited;
+    before = entry;
     if (how) { part = []; whole = true; }
     if (how && above?.size) {
       const isBelow = ({ id }: SentRow): boolean => above.get(id) === entry.id;
@@ -48,10 +65,18 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
     }
     if (!how || how === "woken") part.push(entry);
     const last = rows.at(-1);
-    if (entry.type !== "tool" && entry.type !== "thinking") rows.push({ kind: "entry", id: entry.id, entry, begins: how === "begins" && !isPersons(entry), during: how === "during" });
-    else if (entry.type === "thinking" && !thinking) continue;
+    if (entry.type !== "tool" && entry.type !== "thinking") {
+      // what is told beside the work may come long after it
+      if (open && (entry.type === "files" || isAside(entry))) open.beside ??= entry.at; else close(entry.at);
+      from = entry.at;
+      rows.push({ kind: "entry", id: entry.id, entry, begins: how === "begins" && !isPersons(entry), during: how === "during" });
+    } else if (entry.type === "thinking" && !thinking) continue;
     else if (last?.kind === "work") last.entries.push(entry);
-    else rows.push(work = { kind: "work", id: entry.id, entries: [entry], took: null });
+    else {
+      close(open?.beside);
+      rows.push(work = { kind: "work", id: entry.id, entries: [entry], took: null });
+      open = { since: from === null ? entry.at : from ?? null, asked: 0 };
+    }
   }
   rows.push(...answers.map(row));
   if (resting) over();
@@ -84,17 +109,21 @@ function* heard(entries: readonly Entry[], begun: boolean): Generator<[Entry, Ho
 }
 
 /**
- * When the last turn of these entries began; null where that is not here. `since`: when the agent set to work by its status,
- * which is a little before the first that is seen of it.
+ * When the last turn of these entries began, or later by as long as a person was asked in it; null where that is not here.
+ * `since`: when the agent set to work by its status, which is a little before the first that is seen of it.
  */
 export function begunAt(entries: readonly Entry[], begun: boolean, since?: number): { at: number | null } | null {
-  let from: { at: number | null } | null = null, last: Entry | null = null;
+  let from: { at: number | null } | null = null, last: Entry | undefined;
   for (const [entry, how] of heard(entries, begun)) {
     if (how === "woken" && last?.at && entry.at && since && since > last.at && since < entry.at) from = { at: since }; else if (how && how !== "during") from = { at: entry.at };
+    else if (from?.at) from.at += askedFor(last, entry);
     last = entry;
   }
   return from;
 }
+
+/** For how long a person was asked before this one: that was their time, and not the agent's. */
+const askedFor = (before: Entry | undefined, { at }: Entry): number => before?.type === "tool" && kindOf(before.name) === "ask" && before.at && at && at < Infinity && at > before.at ? at - before.at : 0;
 
 /** The last of them that tells how the agent stands: not what its program notes beside it, nor what changed, which is told after its last words. */
 export const lastTold = (entries: readonly Entry[]): Entry | undefined => entries.findLast((entry) => entry.type !== "files" && !isAside(entry));
@@ -256,18 +285,3 @@ export const GONE_MS = 20_000;
 
 /** A file of this device that the chat shows as a picture. */
 export const isPicture = ({ type }: Blob): boolean => type.startsWith("image/");
-
-export type Kind = "edit" | "command" | "read" | "other";
-
-/** What sort of work a tool does, by the names the agents give theirs. */
-export function kindOf(name: string): Kind {
-  // of one that somebody brought along, `mcp__shell-tools__read_file`, by its own name and not its server's
-  const word = name.toLowerCase().split("__").at(-1)!;
-  if (word.includes("todo")) return "other";
-  // with these an agent goes on with a command that runs: it types into it, or waits for what it prints
-  if (/stdin|^wait$|^process_/.test(word)) return "command";
-  if (/edit|write|patch|replace|create_file/.test(word)) return "edit";
-  if (/bash|shell|exec|command|terminal|^run/.test(word)) return "command";
-  if (/read|grep|glob|search|find|^ls$|list|view|fetch/.test(word)) return "read";
-  return "other";
-}

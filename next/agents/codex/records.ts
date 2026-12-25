@@ -162,7 +162,9 @@ function tell(line: Json): Told[] {
       const input = inputOf(payload["arguments"] ?? payload["input"]);
       // a question it goes on without: a message answers it
       if (payload["name"] === ASIDE) return text("text", ((input["questions"] ?? []) as Json[]).map(({ title, options }) => [title, ...(options ?? []).map((option: string) => `- ${option}`)].join("\n")).join("\n\n")).map((told) => ({ ...told, call: payload["call_id"] }));
-      return [{ type: "call", at, call: payload["call_id"], name: payload["name"], input }, ...payload["name"] === "update_plan" ? planOf(at, input["plan"], "step") : []];
+      // a patch is one, also where the shell or a script is given it
+      const name = input["patch"] && !input["script"] && /^(?:exec|shell)/.test(payload["name"]) ? "apply_patch" : payload["name"];
+      return [{ type: "call", at, call: payload["call_id"], name, input }, ...payload["name"] === "update_plan" ? planOf(at, input["plan"], "step") : []];
     }
     case "function_call_output": case "custom_tool_call_output": {
       const answer = textOf(payload["output"]);
@@ -209,14 +211,20 @@ function patchesIn(script: string): { patches: string[]; around: string } {
 }
 const unquoted = (text: string): string => text.replace(/\\(u[\da-f]{4}|[^])/gi, (_, sign: string) => sign.length > 1 ? String.fromCharCode(parseInt(sign.slice(1), 16)) : ({ n: "\n", t: "\t", r: "\r" })[sign] ?? sign);
 
+/** A command that is nothing but a patch: `apply_patch <<'PATCH'`. Codex puts it in itself. */
+const SHELL_PATCH = /^\s*(?:cd\s+([^\s'"$&;]+)\s*&&\s*)?apply_?patch\s*<<\s*(["']?)(\w+)\2\n([^]*?)\n\3\s*$/;
+const patchedIn = (patch: string): string[] => [...patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map(([, file]) => file!);
+
 /** What a tool was given: JSON, or a script or a patch as it is. */
 function inputOf(given: unknown): Json {
   if (typeof given !== "string") return {};
   try {
     const { cmd, ...rest } = JSON.parse(given);
-    return cmd === undefined ? rest : { command: cmd, ...rest };
+    if (cmd === undefined) return rest;
+    const [, folder, , , patch = ""] = SHELL_PATCH.exec(cmd) ?? [], files = patchedIn(patch);
+    return files.length > 0 ? { path: files.map((file) => folder ? `${folder}/${file}` : file).join(", "), patch, ...rest } : { command: cmd, ...rest };
   } catch {
-    const { patches, around } = patchesIn(given), patch = patches.length > 0 ? patches.join("\n") : given, files = [...patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map(([, file]) => file);
+    const { patches, around } = patchesIn(given), patch = patches.length > 0 ? patches.join("\n") : given, files = patchedIn(patch);
     // a script is known by the first command it runs
     const [, , cmd] = /\bcmd["']?\s*:\s*(["'`])((?:\\[^]|(?!\1)[^\\])*)\1/.exec(given) ?? [];
     const command = cmd?.replace(/\\([^])/g, (_, char: string) => ({ n: "\n", t: "\t" })[char] ?? char);
