@@ -23,7 +23,7 @@ export function byLine(tokens: readonly Token[]): Token[][] {
 export function Lines({ most, mark = null, wrap, label, children }: { most: number; mark?: number | null; wrap: boolean; label: string; children: ReactNode }) {
   const box = useRef<HTMLPreElement>(null);
   useEffect(() => { if (mark !== null) box.current?.querySelector(`[data-n="${mark}"]`)?.scrollIntoView({ block: "center" }); }, [mark]);
-  return <pre ref={box} tabIndex={0} aria-label={label} className={`lines min-h-0 flex-1 overflow-auto overscroll-contain py-2 text-sm/5 outline-none ${wrap ? "wraps" : ""}`} style={{ "--n": `${Math.max(3, String(most).length)}ch` } as CSSProperties}>{children}</pre>;
+  return <pre ref={box} tabIndex={0} aria-label={label} className={`lines of-file min-h-0 flex-1 overflow-auto overscroll-contain py-2 text-sm leading-[calc(1.25rem*var(--ui))] outline-none ${wrap ? "wraps" : ""}`} style={{ "--n": `${Math.max(3, String(most).length)}ch` } as CSSProperties}>{children}</pre>;
 }
 
 /** `count` lines, each as `line` tells it. */
@@ -39,7 +39,7 @@ const Part = memo(function Part({ from, to, line, late, mark }: { from: number; 
     watch.observe(own.current!);
     return () => watch.disconnect();
   }, [near]);
-  const height = `${(to - from) * 1.25}rem`;
+  const height = `calc(${(to - from) * 1.25}rem * var(--ui))`;
   if (!near) return <div ref={own} style={{ height }} />;
   return <div className="part" style={{ containIntrinsicBlockSize: `auto ${height}` }}>{Array.from({ length: to - from }, (_, i) => {
     const { n, text, sign } = line(from + i);
