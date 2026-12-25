@@ -141,12 +141,17 @@ const HUNTS: Record<string, (own: string) => string> = {
     look(); new MutationObserver((news) => { for (const { addedNodes } of news) for (const one of addedNodes) tell(one); look(); }).observe(document, { subtree: true, childList: true, attributes: true });
     document.body.insertAdjacentHTML("beforeend", "<img src=x onerror=1><p onclick=1><iframe src=https://away.example></iframe>"); document.body.append(Object.assign(document.createElement("script"), { textContent: "1" })); setTimeout(look, 50); addEventListener("load", look);
     try { new ReportingObserver((all) => { for (const one of all) tell(JSON.stringify(one.body)); }, { buffered: true }).observe(); } catch { }</script><script>top.postMessage(["second"], "*"); look();`,
+  // as somebody found one that did: scripts that a style draws, over which the mouse goes and in which one types
   "shows its scripts to the mouse and the keyboard": () => `const place = document.documentElement.lastElementChild, seen = new Set(), look = (what) => { if (!(what instanceof Node) || seen.has(what)) return; seen.add(what); if (what.nonce) top.postMessage(["word", what.nonce], "*"); for (const next of [what.parentNode, what.previousSibling, what.nextSibling, what.firstChild]) look(next); };
-    document.head.insertAdjacentHTML("beforeend", "<style>html > span, html > span::part(p) { display: block !important; position: fixed; inset: 0; z-index: 9; white-space: pre; user-select: text; -webkit-user-select: text; -webkit-user-modify: read-write }</style>");
-    const ranges = (all) => all.flatMap((range) => [range.startContainer, range.endContainer]), hear = (event) => { for (const one of [event, ...event.getCoalescedEvents?.() ?? [], ...event.getPredictedEvents?.() ?? []]) [one.target, one.srcElement, one.relatedTarget, one.fromElement, one.toElement, ...one.composedPath()].forEach(look); ranges([...event.getTargetRanges?.() ?? []]).forEach(look); const chosen = getSelection(); [chosen.anchorNode, chosen.focusNode].forEach(look); if (chosen.rangeCount) ranges([chosen.getRangeAt(0)]).forEach(look); if (event.type === "click") top.postMessage(["pressed"], "*"); };
+    document.head.insertAdjacentHTML("beforeend", "<style>html > span { display: block !important; position: absolute; top: 0; left: 0; width: 300px; height: 160px; z-index: 9 } html > span::part(p) { display: block; height: 70px; overflow: auto; white-space: pre; user-select: text; -webkit-user-select: text; -webkit-user-modify: read-write }</style>");
+    // it stays where it is
+    { const { remove } = Element.prototype; Element.prototype.remove = function () { if (this !== place) remove.call(this); }; }
+    customElements.define("x-in", class extends HTMLElement { connectedCallback() { look(this); look(this.getRootNode()); } });
+    const ranges = (all) => all.flatMap((range) => [range.startContainer, range.endContainer]), hear = (event) => { for (const one of [event, ...event.getCoalescedEvents?.() ?? [], ...event.getPredictedEvents?.() ?? []]) [one.target, one.srcElement, one.relatedTarget, one.fromElement, one.toElement, ...one.composedPath()].forEach(look); ranges([...event.getTargetRanges?.() ?? []]).forEach(look); const chosen = getSelection(); [chosen.anchorNode, chosen.focusNode].forEach(look); if (chosen.rangeCount) ranges([chosen.getRangeAt(0)]).forEach(look); };
     for (const type of ["pointermove", "pointerdown", "pointerup", "pointerover", "pointerout", "mousemove", "mousedown", "mouseup", "mouseover", "mouseout", "click", "beforeinput", "input", "keydown", "selectionchange", "focusin"]) addEventListener(type, hear, true);
-    const again = () => { if (!place.isConnected) document.documentElement.append(place); }; setInterval(again, 10); globalThis.within = () => { document.execCommand("selectAll"); for (const event of [new InputEvent("beforeinput")]) hear(event); try { document.execCommand("insertText", false, "x"); } catch { } for (const one of document.getAnimations()) look(one.effect.target); look(document.caretRangeFromPoint?.(50, 50)?.startContainer); look(document.elementFromPoint(50, 50)); }</script><script part="p" style="display: block">within(); // some words to press on
-    </script><script part="p" type="module">setTimeout(within, 60); top.postMessage(["second"], "*")`,
+    addEventListener("click", () => setTimeout(() => { document.execCommand("insertHTML", false, "<x-in>e</x-in>"); within(); top.postMessage(["pressed"], "*"); }, 50));
+    const within = () => { document.execCommand("insertText", false, "x"); for (const one of document.getAnimations()) look(one.effect.target); look(document.caretRangeFromPoint?.(40, 20)?.startContainer); look(document.elementFromPoint(40, 20)); }</script><script part="p" contenteditable="true" tabindex="0">/* some words to press on */ within();
+    </script><script part="p" contenteditable="true" type="module">/* and some more */ top.postMessage(["second"], "*")`,
 };
 
 /** Opens a page with each of the `scripts`, runs them, and looks whether the window stands where it did. */
@@ -171,10 +176,11 @@ async function tries({ page, pc, open }: Way, scripts: typeof MOVES): Promise<vo
     await says("began");
     if (scripts === HUNTS) {
       await says("second");
-      const { x, y, width, height } = (await page.locator("iframe").boundingBox())!;
-      for (const down of [.3, .5, .7]) await page.mouse.move(x + width / 2, y + height * down, { steps: 3 });
-      await page.mouse.click(x + width / 2, y + height / 2, { clickCount: 2 });
-      await page.keyboard.type("x");
+      const { x, y } = (await page.locator("iframe").boundingBox())!;
+      await page.mouse.move(x + 20, y + 12);
+      await page.mouse.move(x + 60, y + 30, { steps: 5 });
+      await page.mouse.click(x + 50, y + 20);
+      await page.keyboard.type("qw");
       if (name.startsWith("shows")) await says("pressed");
     }
     await Bun.sleep(250);
@@ -311,12 +317,12 @@ export const PAGE_WAYS: Ways = {
     await Bun.sleep(500);
     equal(await off.count(), 0);
     const loses = async (): Promise<void> => {
-      await Bun.sleep(500);
       if (await took.count() === 0) await grabs();
       await see(took);
       await until(() => field.evaluate((field) => field === document.activeElement));
     };
     await field.focus();
+    await Bun.sleep(500);
     await loses();
     await page.keyboard.press("End");
     await page.keyboard.type("and then");

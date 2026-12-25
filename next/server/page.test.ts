@@ -60,7 +60,8 @@ it("gives a page no more than 8 MB of one file and 32 MB of all, and one that it
   expect(got.match(/src="[^"]{0,10}/g)).toEqual(['src="over.png', 'src="data:image', 'src="data:image', 'src="data:image', 'src="data:image', 'src="large4.png', 'src="last.png']);
   expect((await drawn('<img src="large0.png">'.repeat(1_000))).match(/src="data:/g)).toHaveLength(4);
   await expect(files.page(put(join(out, "long.html"), "x".repeat(8 * 1024 * 1024 + 1)), shop)).rejects.toBeInstanceOf(Refused);
-});
+// some 100 MB go through it, which takes a busy machine a while
+}, 30_000);
 
 it("has a link that leads out of the page open nothing in its place, and one to a heading lead there", async () => {
   expect(await drawn('<a href="#two">2</a><a href="https://away.example" target="_top">out</a><a href="other.html">other</a><a name="x">x</a>'))
