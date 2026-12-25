@@ -3671,8 +3671,9 @@ export const WAYS: Ways = {
     await see(log.getByText("It goes on 59."));
     equal(await work.textContent(), "39 commands");
     // at the beginning of what is here, in each picture that is painted
-    await page.locator(".scroller").evaluate((box) => { box.scrollBy(0, -box.scrollHeight); });
-    const words = log.getByText("It goes on 0."), at = await rest(words);
+    const words = log.getByText("It goes on 0.");
+    await until(async () => { await page.locator(".scroller").evaluate((box) => { box.scrollBy(0, -box.scrollHeight); }); return inView(words); });
+    const at = await rest(words);
     await words.evaluate((words) => {
       const stood: number[] = [], drawn = new MessageChannel(), next = (): number => requestAnimationFrame(() => drawn.port2.postMessage(0));
       drawn.port1.onmessage = () => { stood.push(Math.round(words.getBoundingClientRect().top)); next(); };
@@ -4406,6 +4407,7 @@ export const WAYS: Ways = {
     await until(async () => await files.count() === 10);
     // two that are called the same are told apart, also by what stands between lines
     deepEqual(await bare(files), ["api/index.ts:12", "web/index.ts", "plan.md", "client/", "cart.test.ts:42", "pkg/__init__.py", "web/__init__.py", "page.tsx", "plan.md:3", "what comes next"]);
+    await show(page.locator(".says").nth(1));
     equal(await page.locator(".says").nth(1).innerText(), "Run vendor/bin/phpunit tests/a.php on src/pay/a.ts, a res.json of TypeScript/Node.js, all of it in src/__mocks__. Then.so");
     // wherever a line ends, the sign stands on the one its name begins on
     const rows = page.locator(".says").nth(2).locator(".name");

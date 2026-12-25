@@ -336,7 +336,8 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
     <div className="chat relative min-h-0 flex-1">
       <div className={`scroller flex h-full ${HANGS ? "flex-col-reverse" : "relative flex-col"} overflow-y-auto overscroll-contain scroll-pb-8 -outline-offset-2 touch:outline-none`} ref={scroller} onScroll={() => { if (onScroll()) goOn(); }} tabIndex={0} role="log" aria-live="off" aria-label={t.chat}>
         <div className={`mx-auto w-full ${begins ? "my-auto" : key !== null && hung.current === key ? "mt-auto" : "mb-auto"} max-w-[calc(var(--chat-width)+2rem)] px-safe-4 pt-4 pb-[calc(1.25rem+var(--over,0px))] select-text`}>
-          {before != null && <button ref={more} type="button" className="mx-auto mb-2 block min-h-11 px-4 text-sm text-accent" disabled={reading === "older" || !isWhole} onClick={() => goOn(readOlder)}>{reading === "older" || !isWhole ? t.loading : t.older}</button>}
+          {/* until the first row is there: without either of them there would be less to scroll for a moment, and whoever reads at the beginning would be moved */}
+          {(before != null || !isWhole) && <button ref={more} type="button" className="mx-auto mb-2 block min-h-11 px-4 text-sm text-accent" disabled={reading === "older" || !isWhole} onClick={() => goOn(readOlder)}>{reading === "older" || !isWhole ? t.loading : t.older}</button>}
           {view?.from === "screen" && pane.agent && <p className={note}>{t.fromScreen}</p>}
           {!view && !failed && <p className={note}>{known ? t.loading : cut ?? t.connection[connection]}</p>}
           {failed && <p className={`${note} text-blocked`} role="alert">{t.chatFailed} <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={() => void reader.read()}>{t.tryAgain}</button></p>}
