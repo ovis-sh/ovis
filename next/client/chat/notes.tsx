@@ -23,7 +23,7 @@ const wraps = (text: string): string => isDrawing(text) ? "whitespace-pre" : "br
 /** A line that opens to more. Until a press, the browser's own search or a tool opens it only its words stand there, for that search to find: drawn, the summary of a conversation alone is as long as 40 answers. */
 export function Folded({ line, look, words, open = false, children }: { line: ReactNode; look: string; words: string; open?: boolean; children: ReactNode }) {
   const [opened, setOpened] = useState(open), draw = (): void => setOpened(true);
-  return <details className={`group ${look}`} open={open} onClick={draw} onToggle={({ currentTarget }) => { if (currentTarget.open) draw(); }}>{line}{opened ? children : words}</details>;
+  return <details className={`group ${look}`} open={open} onClick={draw} onToggle={({ currentTarget }) => { if (currentTarget.open) draw(); }}>{line}{opened ? children : <span>{words}</span>}</details>;
 }
 
 /** What no person and no model said: a line across the chat where it is short, else one that opens to all of it. */
