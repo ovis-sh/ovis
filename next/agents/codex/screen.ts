@@ -158,4 +158,8 @@ function composer(lines: readonly string[]): [from: number, to: number] | null {
 /** What went wrong at its start is to be read, but not how much of the allowance is left, nor that there is something to look at. */
 export const unsaid = (terminal: string): string | null => written(terminal) === null ? null : unsaidUnder(terminal, /^ *>_ OpenAI Codex \(v\d[^)]*\)$/, /^ *(?:[›»!](?! *\/)(?: |$)|■|⚠(?! \d|.*\b(?:limit|left)\b))/);
 
-export const isUp = (terminal: string): boolean => /^ +↓ Back to bottom · esc *$/m.test(terminal);
+/** The sign stands right over the line for messages. */
+export const isUp = (terminal: string): boolean => /^ +↓ Back to bottom · esc *\n(?:[ ─]*\n)*[›»!] (?![\s\S]*\n[›»!] )/m.test(terminal);
+
+/** A side chat has a row of tabs over it, or says so in the last row. Where there is room it stands beside the conversation, behind a line. */
+export const isBeside = (terminal: string): boolean => /^[^│\n]* × +\+ +› *$|^ {2}(?:[^│\n]* · )?Side (?:from main thread|\d+\/\d+ from main) · [^│\n]*\s*$(?![\s\S])/m.test(terminal);

@@ -20,9 +20,6 @@ async function shownBy(processes: Running["processes"]): Promise<string | undefi
 }
 
 interface Row { path: string; named: number; here: number; at: number }
-/** The row over a side chat that fills the terminal, which is noted nowhere. Beside the conversation it stands behind a line. */
-const SIDE = /^[^│\n]* × +\+ +› *$/m;
-
 /** The conversation that is noted or that herdr names, then this folder's, the one its command names among them as `/new` leaves that, and all others by Codex's own list: one goes on in any folder. An old one is compressed. */
 async function newest({ folder, processes, session, past }: Running): Promise<string[]> {
   const words = processes.flatMap(({ argv }) => argv);
@@ -292,8 +289,8 @@ async function standsOf(helper: string): Promise<Stands | undefined> {
 
 export const records: Records = {
   ...kept, about, anywhere: true, helper: helperOf,
-  async own({ processes }, records, terminal) {
-    const id = SIDE.test(terminal) ? undefined : await shownBy(processes);
+  async own({ processes }, records) {
+    const id = await shownBy(processes);
     // after somebody went back in it, the name goes on behind that
     return id && records.find((path) => path.includes(`-${id}`));
   },

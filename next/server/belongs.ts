@@ -94,22 +94,6 @@ export function belongs(terminal: string, records: readonly (readonly string[])[
   return shared * 2 >= shown.length ? { at: known, ahead: shared < shown.length, thin: true } : told(best);
 }
 
-/**
- * Whether a terminal shows a part of this record, wherever in it, as while somebody looks further up: a third of the letters
- * there are its lines. A command alone, or a short word, stands in many records.
- */
-export function shows(terminal: string, record: readonly string[]): boolean {
-  const text = terminal.split("\n").map(bare).join("");
-  let much = 0;
-  for (const line of new Set(record.map(bare))) {
-    const at = line.length < LONG ? -1 : text.indexOf(line.slice(0, HEAD));
-    let has = at < 0 ? 0 : Math.min(HEAD, line.length);
-    while (at >= 0 && has < line.length && text[at + has] === line[has]) has++;
-    much += has;
-  }
-  return much * 3 >= text.length;
-}
-
 /** Whether `part`, a dialog's own shortened view with its headings and line numbers, is one of `whole`. */
 export function holds(whole: string, part: string): boolean {
   const all = bare(whole);

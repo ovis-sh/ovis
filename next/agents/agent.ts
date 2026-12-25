@@ -62,6 +62,8 @@ export interface Agent {
   unsaid?(terminal: string): string | null;
   /** Whether somebody looks further up in it, where it scrolls by itself: its last lines without colours are not there then. */
   isUp?(terminal: string): boolean;
+  /** Whether what fills it is a talk beside the conversation, which is written down nowhere. */
+  isBeside?(terminal: string): boolean;
   /**
    * What tells that its turn has ended while something it started in it goes on, and wakes it when it ends: `told`, its
    * words to the runtime beside its status; or, where the runtime does not hand those on, the `work` of its record, and
@@ -197,8 +199,8 @@ export interface Picture { type: string; data: string }
 export interface Records {
   /** Records that may be the pane's, likeliest first. Which one it is, the screen decides: `read` it and compare. */
   of(running: Running): Promise<string[]>;
-  /** Which of these the pane's program itself says it is in, where it tells that, and `terminal` shows none of what it does not tell. */
-  own?(running: Running, records: readonly string[], terminal: string): Promise<string | undefined>;
+  /** Which of these the pane's program itself says it is in, where it tells that. */
+  own?(running: Running, records: readonly string[]): Promise<string | undefined>;
   /**
    * A stretch of a record: the newest entries, those before `before`, or what came after `after`. null when what stood
    * before `after` is not so any more, as somebody went back to an earlier message: read the newest again. With `files` a

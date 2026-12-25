@@ -257,15 +257,18 @@ it("shows each of two agents its own conversation where the last message is long
     // where the screen shows nothing of any, the terminal, and not the one that is named
     panes["b"]!.said = [long("Nobody wrote this down")];
     expect([await of(chats, "b"), await of(new Chats(runtime), "b")]).toEqual(["none", "none"]);
-    // Somebody looks further up in it. It stays the one it was: at once, and later where it shows what its record has.
-    // One that goes on from another has nothing of what came before, and is not taken for that one
-    const steps = Array.from({ length: 3_000 }, (_, at) => `Step ${at} of the shop: look at it, and then go on`), known = new Chats(runtime);
-    const at = async (up: number, seconds = 0): Promise<string> => { panes["b"]!.up = up; setSystemTime(Date.now() + seconds * 1000); return await of(known, "b"); };
-    panes["b"] = { folder: "/shop", named: null, said: [...steps, "Now the other way", ...steps.slice(0, 40).map((step) => `Again: ${step}`)] };
-    write("b", 5, "/shop", ...panes["b"].said.slice(steps.length));
+    // somebody looks further up in it: it stays the one it was just now, also where what stands there is only in the record of
+    // the one it goes on from. Where nobody looked for a while, nobody can tell
+    const steps = Array.from({ length: 200 }, (_, at) => `Step ${at} of the shop: look at it, and then go on`), known = new Chats(runtime), said = [...steps, "Now the other way", ...steps.slice(0, 40).map((step) => `Again: ${step}`)];
+    const at = async (up: number, seconds = 1): Promise<string> => { panes["b"]!.up = up; setSystemTime(Date.now() + seconds * 1000); return await of(known, "b"); };
+    panes["b"] = { folder: "/shop", named: null, said };
+    write("b", 5, "/shop", ...said.slice(steps.length));
     write("e", 6, "/shop", ...steps);
-    expect([await at(0), await at(10), await at(10, 60), await at(200), await at(200, 60)]).toEqual(["b", "b", "b", "b", "none"]);
-    expect([await at(10), (await known.find("b")).chat?.sure, await at(200, 60), await at(0)]).toEqual(["b", true, "none", "b"]);
+    expect([await at(0), await at(10), await at(200), await at(200), (await known.find("b")).chat?.sure]).toEqual(["b", "b", "b", "b", true]);
+    expect([await at(200, 60), await at(200), await at(0), await at(200)]).toEqual(["none", "none", "b", "b"]);
+    // a side chat of it is in no record
+    panes["b"].said = [...said, "What is this?", " Side chat  ×                               +  ›"];
+    expect(await at(0)).toBe("none");
   } finally {
     setSystemTime();
     list.close();
