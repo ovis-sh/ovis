@@ -198,7 +198,7 @@ function apart(one: string, other: string): { from: number; lines: string[] }[] 
 function Both({ mine, theirs, onMine, onTheirs, onBack }: { mine: string; theirs: string; onMine: () => void; onTheirs: () => void; onBack: () => void }) {
   const [own, other] = apart(mine, theirs) as [ReturnType<typeof apart>[number], ReturnType<typeof apart>[number]];
   const button = "min-h-8.5 rounded-md border border-hair-strong px-3 text-sm hover:bg-hover touch:min-h-11";
-  return <div role="alertdialog" aria-label={t.changedMeanwhile} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
+  return <div role="alertdialog" aria-modal={false} aria-label={t.changedMeanwhile} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
     <p className="font-semibold text-strong">{t.changedMeanwhile}</p>
     {([[t.yours, own, "bg-done-soft"], [t.onThePc, other, "bg-blocked-soft"]] as const).map(([label, { from, lines }, tint]) => <figure key={label} className="flex-none overflow-hidden rounded-lg border border-hair-strong bg-code">
       <figcaption className="border-b border-hair px-3 py-1.5 text-xs text-dim">{label} · {t.fromLine(from + 1)}</figcaption>

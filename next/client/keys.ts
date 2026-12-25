@@ -10,10 +10,16 @@ const KEYS = {
   // these have a key once somebody gives them one
   workspaceBefore: [null, "previous-workspace"], workspaceAfter: [null, "next-workspace"], agentBefore: [null, "previous-agent"], agentAfter: [null, "next-agent"],
   newTab: [null, "new-tab"], renameTab: [null, "rename-tab"], splitRight: [null, "split-right"], splitDown: [null, "split-down"], zoom: [null, "zoom-pane"], closePane: [null, "close-pane"], closeTab: [null, "close-tab"],
+  // nothing here does this yet: it is known so that the key somebody gave it is not typed into a program
+  reopen: [null, "reopen-panel"],
 } as const satisfies Record<string, readonly [string | null, string | null]>;
 export type Key = keyof typeof KEYS;
 /** They act also over what lies above the screen. The others are left to that. */
 const OVER_ALL: ReadonlySet<Key> = new Set(["waiting", "search", "face", "quote", "find"]);
+/** The list over the screen of a small window is no question: from there they lead on too. */
+const OVER_LIST: ReadonlySet<Key> = new Set(["begin", "settings", "list"]);
+/** They go on for as long as they are held. */
+const HELD: ReadonlySet<Key> = new Set(["up", "down", "tabBefore", "tabAfter", "paneBefore", "paneAfter", "workspaceBefore", "workspaceAfter", "agentBefore", "agentAfter"]);
 
 export const MAC = /Mac|iP/.test(navigator.platform);
 /** The button that asks for a menu. On a Mac Ctrl and the left one are it too; elsewhere those are for a program in a terminal. */
@@ -33,10 +39,10 @@ chords.delete(null);
 for (const [chord, key] of [[MAC ? "shift+meta+n" : "ctrl+shift+n", "begin"], ...MAC && /\bOvisMac\//.test(navigator.userAgent) ? [["meta+,", "settings"] as const] : []] as const) if (!isOwn(key) && !chords.has(chord)) chords.set(chord, key);
 
 const SIGNS: Readonly<Record<string, string>> = { Comma: ",", Period: ".", Slash: "/", Semicolon: ";", Quote: "'", BracketLeft: "[", BracketRight: "]", Backslash: "\\", IntlBackslash: "§", Minus: "-", Equal: "=", Backquote: "`" };
-/** A Latin letter is the one that was typed. Any other key is known by its place: so are Hangul, a shifted 1 or comma, and the signs a Mac types with ⌥. */
+/** A Latin letter is the one that was typed, and so is a sign that lies on the key of one, as the comma of a French keyboard. Any other key is known by its place: so are Hangul, a shifted 1 or comma, and the signs a Mac types with ⌥. */
 function nameOf({ key, code, altKey }: KeyboardEvent): string {
   const place = /^(?:Key|Digit)(.)$/.exec(code)?.[1]!.toLowerCase() ?? SIGNS[code], typed = key.length === 1 ? key.toLowerCase() : key, letter = code.startsWith("Key");
-  const latin = letter ? !altKey && /^\p{Script=Latin}$/u.test(typed) : /^[a-z]$/.test(typed);
+  const latin = letter ? !altKey && /^(?:\p{Script=Latin}|[!-/:-@[-`{-~])$/u.test(typed) : /^[a-z]$/.test(typed);
   return latin ? typed : place ?? typed;
 }
 const pressed = (event: KeyboardEvent): string =>
@@ -53,23 +59,28 @@ function marks({ key, target }: KeyboardEvent): boolean {
   const { selectionStart: from, selectionEnd: to, selectionDirection } = target, moving = selectionDirection === "backward" ? from : to;
   return moving === null || (/Up|Left|Home/.test(key) ? moving > 0 : moving < target.value.length);
 }
-const MODAL = "[aria-modal=true], [role=alertdialog]", OVER = `dialog, [role=dialog], [role=menu], [role=listbox], ${MODAL}`;
-const isUnder = ({ target }: KeyboardEvent): boolean => document.querySelector(MODAL) !== null || target instanceof Element && target.closest(OVER) !== null;
+// Safari leaves the focus on the page when a menu opens under a mouse
+const MODAL = "[aria-modal=true], [role=alertdialog]:not([aria-modal=false]), [role=menu]", OVER = `dialog, [role=dialog], [role=listbox], ${MODAL}`;
+function isUnder({ target }: KeyboardEvent, key: Key): boolean {
+  const lists = OVER_LIST.has(key), isList = (over: Element | null): boolean => lists && over?.querySelector(".list") != null;
+  return [...document.querySelectorAll(MODAL)].some((over) => !isList(over)) || target instanceof Element && target.closest(OVER) !== null && !isList(target.closest(OVER));
+}
 
 const acts = new Map<Key, () => void>();
-// before the terminal and the message box: what is a key here is none there
-window.addEventListener("keydown", (event) => {
+/** Comes before the terminal and the message box: what is a key here is none there. */
+export function onKey(event: KeyboardEvent): void {
   const key = composes(event) ? undefined : chords.get(pressed(event)), act = key && acts.get(key);
-  if (!act || marks(event) || !OVER_ALL.has(key) && isUnder(event)) return;
+  // what somebody chose is not typed into a program either while there is nothing for it to do
+  if (!key || !act && !isOwn(key) || marks(event) || !OVER_ALL.has(key) && isUnder(event, key)) return;
   event.preventDefault();
   event.stopPropagation();
-  if (event.repeat && key !== "up" && key !== "down") return;
+  if (!act || event.repeat && !HELD.has(key)) return;
   act();
   // one somebody chose for themselves
   if (isOwn(key)) used("own_shortcut");
-}, true);
+}
 
-/** What `key` does while this is on the page, from the moment it is drawn; without `act` it is nobody's, and goes where one types. */
+/** What `key` does while this is on the page, from the moment it is drawn; without `act` it does nothing. */
 export function useKey(key: Key, act: (() => void) | undefined): void {
   useLayoutEffect(() => {
     if (!act) return;

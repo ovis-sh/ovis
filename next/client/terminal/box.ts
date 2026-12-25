@@ -306,6 +306,8 @@ export class TerminalBox {
   turnPage(by: -1 | 1): void {
     this.#touch?.stop();
     const { view } = this, { left, top, width, height } = this.box.getBoundingClientRect(), page = height * Math.max(0.5, 1 - 2 / view.rows);
+    // to a shell it would be text, and part of a password
+    if (view.swipes === "nothing" && (this.opened.keeps && !view.whole || this.#shown.question || this.line.line().state !== "live")) return;
     if (view.swipes === "nothing") return view.press(by < 0 ? "PageUp" : "PageDown", NO_MODIFIER_LATCH.held);
     if (view.swipes !== "wheel") return void view.scroll(by * page);
     for (let steps = Math.max(1, Math.floor(page / view.wheelStep)); steps > 0; steps--) view.wheel(by, { clientX: left + width / 2, clientY: top + height / 2 });

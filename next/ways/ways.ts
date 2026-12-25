@@ -6913,8 +6913,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const once = await from();
     await press("PageUp");
     await until(async () => await from() > once);
-    for (let i = 0; i < 3; i++) await press("PageDown");
-    await until(async () => await from() === 0);
+    await until(async () => { await press("PageDown"); return await from() === 0; });
     await mine.fill("");
     await press("BracketRight");
     await at("retry");
@@ -6943,7 +6942,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next/pane/pay");
     await see(page.getByRole("button", { name: "More", exact: true }).last());
     const done = (): unknown[] => pc.layouts.map((change) => change.do);
-    await until(async () => { await page.keyboard.press("Control+Alt+KeyD"); return pc.layouts.length > 0; });
+    // what the key does comes a moment after the pane
+    await until(async () => { if (pc.layouts.length === 0) await page.keyboard.press("Control+Alt+KeyD"); await Bun.sleep(300); return pc.layouts.length > 0; });
     deepEqual(pc.layouts[0], { do: "split", pane: "pay", to: "right" });
     pc.layouts.length = 0;
     await page.getByRole("button", { name: "More", exact: true }).last().click();
@@ -6963,6 +6963,48 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const from = pane();
     await page.keyboard.press("Control+Alt+KeyJ");
     await until(() => pane() !== from);
+  } },
+
+  "a key somebody chose is not typed into the program while it has nothing to do, and a page key of the app is none for a shell": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab");
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay"], tabs: ["pay-tab"] }, { kind: "tab", id: "pay-tab", name: "Payments", shape: { pane: "pay" }, alone: null, fixed: true });
+    pc.onChange = () => null;
+    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ shortcutOverrides: { "split-right": "ctrl+d", "zoom-pane": "ctrl+g", "reopen-panel": "ctrl+t" } }))`);
+    const terminal = pc.terminal("pay"), desk = [...pc.entities.values()].find((one): one is Pc => one.kind === "pc" && one.workspaces.includes("checkout"))!;
+    pc.put({ ...desk, runtime: "herdr-core" });
+    terminal.print("$ ");
+    await open("/next/pane/pay/terminal");
+    await until(async () => { if (!terminal.typed.includes("a")) await page.locator(".terminal .pane-canvas").first().click(); await page.keyboard.type("a"); await Bun.sleep(100); return terminal.typed.includes("a"); });
+    for (const key of ["Control+KeyD", "Control+KeyG", "Control+KeyT", "Control+KeyB"]) await page.keyboard.press(key);
+    // the last one is nobody's here, so it goes to the program
+    await until(() => terminal.typed.includes("\x02"));
+    equal(["\x04", "\x07", "\x14"].some((sign) => terminal.typed.includes(sign)), false);
+    deepEqual(pc.layouts, []);
+    // a shell with less than a screen of lines has none to turn, a pager has
+    const typed = terminal.typed;
+    await page.keyboard.press("Control+Shift+PageUp");
+    await Bun.sleep(200);
+    equal(terminal.typed, typed);
+    terminal.print("\x1b[?1049h(END)");
+    await until(async () => { await page.keyboard.press("Control+Shift+PageUp"); return terminal.typed.endsWith("\x1b[5~"); });
+  } },
+
+  "from the list of a small window the keys lead to new work and back to the pane": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    await see(box(page));
+    // the list behind the pane is made ready once that stands
+    await page.locator(".list").waitFor({ state: "attached" });
+    await page.keyboard.press("ControlOrMeta+Shift+KeyB");
+    await page.waitForURL("**/next/");
+    await see(page.locator(".list input[type=search]"));
+    await page.keyboard.press("ControlOrMeta+Shift+KeyB");
+    await page.waitForURL("**/next/pane/pay");
+    await page.keyboard.press("ControlOrMeta+Shift+KeyB");
+    await page.waitForURL("**/next/");
+    await see(page.locator(".list input[type=search]"));
+    await page.keyboard.press("ControlOrMeta+Shift+KeyO");
+    await page.waitForURL("**/next/new");
   } },
 
   "the search has a key on one narrow window too, and a key somebody chose is theirs": { async walk({ page, open }) {

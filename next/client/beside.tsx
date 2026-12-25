@@ -20,14 +20,14 @@ interface StripProps { pcs: readonly PcView[]; read: ReadMarks; chosen: string |
 const FOLDED = "ovis:next-list-folded";
 
 /** The list beside the screen on a PC: as wide as somebody wants it, or folded to a strip of marks. Without a list the screen has all of it. */
-export function Beside({ list, children, ...strip }: StripProps & { /** It has the button that folds it away. */ list: ((hide: () => void) => ReactNode) | null; children: ReactNode }) {
+export function Beside({ list, toList, children, ...strip }: StripProps & { /** Where there is no room beside the screen: opens the list over it, or closes it. */ toList: () => void; /** It has the button that folds it away. */ list: ((hide: () => void) => ReactNode) | null; children: ReactNode }) {
   const [folded, setFolded] = useState(() => recall(FOLDED) === "1");
   const [width, resize] = useSize("ovis:next-list-width", "ovis:sidebar-width");
   const fold = (now: boolean) => (): void => { setFolded(now); remember(FOLDED, now ? "1" : ""); };
   // on the PC of what is open beside the list
   const { pcs, chosen } = strip, on = pcAt(pcs, chosen) ?? ownOf(pcs);
   const begins = canBegin(pcs, on) && on.connection !== "signed_out";
-  useKey("list", list ? fold(!folded) : undefined);
+  useKey("list", list ? fold(!folded) : toList);
   useKey("begin", begins ? () => go(`${HOME}${on.address}/new`) : undefined);
   // as its button does (settingsLink)
   useKey("settings", () => { if (FIRST_HERE && (SERVED || pcs.some(({ connection }) => connection === "live"))) exit(settingsAt(), true); else location.assign(settingsAt()); });

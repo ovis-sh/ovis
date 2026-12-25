@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { panesIn } from "../protocol/shape.ts";
 import type { Pane, Workspace } from "../protocol/v1.ts";
 import { go } from "./go.ts";
@@ -18,7 +19,7 @@ let walk: { rows: readonly string[]; at: string } | undefined;
 /** The links of the agents, as the list has them now; where it shows none, as the PCs tell of them. */
 function agentsNow(pcs: readonly PcView[]): string[] {
   const drawn = [...document.querySelectorAll(".agents a[href*='/pane/']")].map((link) => link.getAttribute("href")!);
-  return drawn.length > 0 || document.querySelector(".agents") ? [...new Set(drawn)]
+  return drawn.length > 0 ? [...new Set(drawn)]
     : shownOf(pcs).filter(isOn).flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace).filter(({ agent }) => agent).map(({ id }) => linkTo(pc, id))));
 }
 const placeOf = (link: string): string => link.replace(/(\/pane\/[^/]+).*$/, "$1");
@@ -32,12 +33,18 @@ export function Steps({ pcs, pc, workspace, pane, layout }: { pcs: readonly PcVi
     to(stepIn(all, all.indexOf(pane.id), by));
   };
   const toWorkspace = (by: -1 | 1) => (): void => {
-    const all = pinnedFirst(treeOf(workspacesOf(pc)), pinsIn(pcs).flatMap(({ on, kind, id }) => on === pc && kind === "workspace" ? [id] : [])).flatMap(({ workspace, under }) => [workspace, ...under]).filter((one) => panesOf(pc, one).length > 0);
+    const drawn = new Set([...document.querySelectorAll<HTMLElement>(".workspace a[data-menu]")].map(({ dataset }) => dataset["menu"])), isDrawn = ({ id }: Workspace): boolean => drawn.has(`workspace:${pc.address}|${id}`);
+    const all = pinnedFirst(treeOf(workspacesOf(pc)), pinsIn(pcs).flatMap(({ on, kind, id }) => on === pc && kind === "workspace" ? [id] : [])).flatMap(({ workspace, under }) => [workspace, ...under]).filter((one) => panesOf(pc, one).length > 0)
+      // one that is folded away is passed over, where there is a list
+      .filter((one, _, all) => one === workspace || !all.some(isDrawn) || isDrawn(one));
     const next = stepIn(all, all.findIndex(({ id }) => id === workspace.id), by);
     if (next) to(lastOf(pc.address, next.panes));
   };
+  const here = placeOf(linkTo(pc, pane.id));
+  // whoever goes to another one by themselves begins anew from there
+  useEffect(() => { if (walk?.at !== here) walk = undefined; }, [here]);
   const toAgent = (by: -1 | 1) => (): void => {
-    const here = placeOf(linkTo(pc, pane.id)), now = agentsNow(pcs), rows = walk?.at === here ? [...walk.rows.filter((row) => now.some((one) => placeOf(one) === placeOf(row))), ...now.filter((one) => !walk!.rows.some((row) => placeOf(row) === placeOf(one)))] : now;
+    const now = agentsNow(pcs), rows = walk?.at === here ? [...walk.rows.filter((row) => now.some((one) => placeOf(one) === placeOf(row))), ...now.filter((one) => !walk!.rows.some((row) => placeOf(row) === placeOf(one)))] : now;
     const next = stepIn(rows, rows.findIndex((row) => placeOf(row) === here), by);
     if (!next) return;
     walk = { rows, at: placeOf(next) };
