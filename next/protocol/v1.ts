@@ -910,6 +910,14 @@ export const Tapped = z.object({ since: z.number() });
 export const Counting = z.object({ untold: z.boolean(), since: z.nullable(z.number()) });
 export type Counting = z.infer<typeof Counting>;
 
+/**
+ * POST /v1/late: a page got no answer from its own browser for `ms` milliseconds, and goes on without it, as with a
+ * message that it cannot write down. The PC writes it into its log, since nobody sees the one of a phone. What it waited
+ * for: the `store` of the device, to `read` a file, to `draw` a photo smaller, or the `parts` of these screens that send files.
+ */
+export const Late = z.object({ what: z.enum(["store", "read", "draw", "parts"]), ms: z.int() });
+export type Late = z.infer<typeof Late>;
+
 /** Every refusal of a request, with an HTTP status that fits. `message` is for a person, in English. */
 export const Failure = z.object({ error: z.object({ code: z.string(), message: z.string(), files: z.optional(z.array(z.string())), more: z.optional(z.boolean()) }) });
 export type Failure = z.infer<typeof Failure>;
