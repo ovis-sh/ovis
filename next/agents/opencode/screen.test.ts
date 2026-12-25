@@ -37,18 +37,32 @@ it("goes back, says what a question was answered with, and takes another answer 
   expect(question(many)).toMatchObject({ back: "left", many: true, write: true, given: { options: ["1"], text: "the invoices" } });
   for (const screen of [first, typed]) expect(question(screen)!.back).toBeUndefined();
   expect(press(first, option("1"))).toMatchObject({ key: "1", last: true });
-  expect(press(first, own("redis"))).toMatchObject({ key: "3" });
   // where the pointer is on own words, a number would be one more of them
-  for (const answer of [option("1"), own("redis")]) expect(press(typed, answer)).toMatchObject({ key: "up" });
+  expect(press(typed, option("1"))).toMatchObject({ key: "up" });
   expect(press(many, { options: ["1"], text: "the invoices" })).toMatchObject({ key: "tab", last: true });
   // own words go only as what they were said to be
-  expect(press(many, { ...option("1"), over: "the invoices" })).toMatchObject({ key: "up" });
-  expect(press(many, option("1"))).toBeNull();
+  for (const [screen, key] of [[first, "3"], [typed, "up"]] as const) expect([press(screen, { ...own("redis"), over: words }), press(screen, own("redis"))]).toMatchObject([{ key }, null]);
+  expect([press(many, { ...option("1"), over: "the invoices" }), press(many, option("1"))]).toMatchObject([{ key: "up" }, null]);
   // the same question while they are open to be written, or its id would be another one
   const writing = recorded("2.2.2-question-back-writing.ansi");
   expect(question(writing)!.options).toEqual(question(first)!.options);
   expect(press(writing, { ...own("by hand"), over: words })).toMatchObject({ key: "ctrl+u" });
   expect(press(writing, own("by hand"))).toBeNull();
+});
+
+it("takes own words that are let go out of their line, or the next ones would stand behind them", () => {
+  const words = "4the invoices, and the letters that go with them to everybody", go = { ...option("2", "3"), over: words };
+  const without = recorded("2.2.2-question-back-let-go.ansi"), open = recorded("2.2.2-question-back-let-go-open.ansi"), clean = recorded("2.2.2-question-ticked.ansi");
+  expect(question(without)!.given).toEqual({ options: ["2", "3"], text: null });
+  expect(press(without, go)).toMatchObject({ key: "up" });
+  expect(press(open, go)).toMatchObject({ key: "ctrl+u" });
+  expect(press(open.replace(words, "4the invoices, and"), go)).toMatchObject({ key: "ctrl+u" });
+  expect(press(open.replace(words, "Type your own answer"), go)).toMatchObject({ key: "enter" });
+  expect(press(clean, { ...option("1"), over: words })).toMatchObject({ key: "tab", last: true });
+  // who has gone on writing there keeps it, and so does who let go of other words
+  expect(press(open.replace(words, `${words}, too`), go)).toBeNull();
+  expect(press(open, option("2", "3"))).toBeNull();
+  expect(press(without, option("2", "3"))).toMatchObject({ key: "tab", last: true });
 });
 
 it("takes no message where the shell would get it, or a list lies over the line", () => {

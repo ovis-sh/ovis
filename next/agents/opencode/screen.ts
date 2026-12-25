@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { asProse, type Cell, cells, joined, linesOf, numbered, paragraphs, showsText, tabsBefore, unwrapped } from "../screen.ts";
+import { asProse, beginsText, type Cell, cells, joined, linesOf, numbered, paragraphs, showsText, tabsBefore, unwrapped } from "../screen.ts";
 
 /** A question, and how it stands. `null` in the place of a key: this answer cannot be given with keys. `had`: own words that it was answered with before, and whether they still count. */
 interface Dialog { asked: Asked; ticks: boolean[]; own: string[] | null; had?: { words: string; taken: boolean } | null; page: string; keys: (string | null)[] }
@@ -105,13 +105,17 @@ export function press(screen: Screen, { options: ids, text, over }: Choice): Pre
   const other = asked.many ? ticks.findIndex((tick, row) => tick !== chosen.includes(row)) : -1;
   // while words are being written, a number is one of them
   if (other >= 0) return own ? null : to(keys[other], false);
-  const line = keys[0] === "up" ? "up" : asked.options.length < 9 ? String(asked.options.length + 1) : null, stay = asked.many && had?.taken === true && had.words === text;
-  // the first press on own words that count lets them go, the next one opens their line
-  if (asked.many && had?.taken && !stay) return had.words === over ? to(line, false) : null;
-  if (!text || stay) return own && page !== "why" ? null : asked.many ? to("tab", true) : to(keys[chosen[0]!], !/^(?:left|right|up)$/.test(keys[chosen[0]!] ?? ""));
-  if (!own) return to(line, false);
-  if (own.length === 0) return { at, text };
-  return showsText(own, text) ? to(asked.many ? "tab" : "enter", true) : over !== undefined && showsText(own, over) ? to("ctrl+u", false) : null;
+  const line = keys[0] === "up" ? "up" : asked.options.length < 9 ? String(asked.options.length + 1) : null, last = asked.many ? "tab" : "enter";
+  if (own) {
+    if (own.length === 0 && text) return { at, text };
+    if (text ? showsText(own, text) : page === "why") return to(last, true);
+    // emptied, their line is closed again
+    return over && own.length === 0 ? to("enter", false) : over && beginsText(own, over) ? to("ctrl+u", false) : null;
+  }
+  // of several answers own words are one: the first press on them lets them go, the next one opens their line. Those that somebody else left there stay
+  if (had && had.words !== text && (text || (asked.many && (had.taken || had.words === over)))) return had.words === over ? to(line, false) : null;
+  if (text && !(asked.many && had?.taken)) return to(line, false);
+  return asked.many ? to(last, true) : to(keys[chosen[0]!], !/^(?:left|right|up)$/.test(keys[chosen[0]!] ?? ""));
 }
 
 /** A list that is laid over it closes with Escape, and says so in its corner. */

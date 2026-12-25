@@ -91,16 +91,21 @@ export function unwrapped(lines: readonly string[], columns: number): string[] {
   return whole;
 }
 
-/** Whether these lines are `text`, wrapped anywhere: within a line every space counts. */
-export function showsText(lines: readonly string[], text: string): boolean {
+/** What of `text` follows these lines of it, wrapped anywhere: within a line every space counts. null where they are not its beginning. */
+function restOf(lines: readonly string[], text: string): string | null {
   let rest = text.replace(/\s+/g, " ").trim();
   for (const line of lines) {
     const words = line.replace(/\s+/g, " ").trim();
-    if (!rest.startsWith(words)) return false;
+    if (!rest.startsWith(words)) return null;
     rest = rest.slice(words.length).trimStart();
   }
-  return rest === "";
+  return rest;
 }
+
+/** Whether these lines are `text`. */
+export const showsText = (lines: readonly string[], text: string): boolean => restOf(lines, text) === "";
+/** Whether they are what is left of `text` while it is taken out from its end. */
+export const beginsText = (lines: readonly string[], text: string): boolean => lines.some((line) => line.trim()) && restOf(lines, text) !== null;
 
 /** Lines parted where one is empty. */
 export function paragraphs(lines: readonly string[]): string[][] {

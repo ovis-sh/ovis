@@ -67,7 +67,7 @@ function dialogOn(screen: Screen): Dialog | null {
     if (!text || labels.at(-1) !== WRITE || (ticks.length > 0 && ticks.length !== labels.length - 1)) return null;
     return {
       ticks, cursor, own: open ? body.slice(editor + 1).filter(Boolean).map((line) => line.replace(/^ {2}(?:> )?/, "")) : null,
-      asked: { text, about: count!.endsWith("/1") ? null : `Question ${count}`, many: ticks.length > 0, write: true, prose: true, ...keys.includes("← Back") ? { back: "left" } : {}, options: options(labels.slice(0, -1).map((label) => label.replace(/^(?:\[[x ]\]|✓) /, ""))) },
+      asked: { text, about: count!.endsWith("/1") ? null : `Question ${count}`, many: ticks.length > 0, write: true, prose: true, options: options(labels.slice(0, -1).map((label) => label.replace(/^(?:\[[x ]\]|✓) /, ""))) },
     };
   }
   if (open || labels.includes(WRITE)) return null;
