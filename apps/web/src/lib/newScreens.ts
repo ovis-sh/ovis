@@ -98,10 +98,15 @@ function cameFrom(): string | null {
 export const visiting = (): boolean => cameFrom() !== null;
 /** Somebody who came for something goes on here with something else. */
 export function stayHere(): void { if (visiting()) setVisit("1"); }
+/** A pane on the new screens, as the visit is kept. */
+function visitTo(want: Record<string, string>): string | null {
+  const search = `?${new URLSearchParams(want).toString()}`;
+  return (served() ? newAddress({ pathname: "/", search, hash: "" })?.slice(HOME.length) : nextAddress(location.origin + location.pathname + search, () => true)) ?? null;
+}
 /** What they came for goes on in this pane, as a sign-in does: its terminal is where they go back to. False where nobody came from there. */
 export function leadTo(machine: string, pane: string): boolean {
   if (!visiting()) return false;
-  const search = `?${new URLSearchParams({ machine, pane, view: "terminal" }).toString()}`, to = served() ? newAddress({ pathname: "/", search, hash: "" })?.slice(HOME.length) : nextAddress(location.origin + location.pathname + search, () => true);
+  const to = visitTo({ machine, pane, view: "terminal" });
   if (to) setVisit(to);
   return Boolean(to);
 }
@@ -126,9 +131,9 @@ export function endVisit(leave = (to: string): void => { goTo(to, true); }): voi
  * Not where a link was opened in this window since.
  */
 export function guided(pane?: string | null, leave?: (to: string) => void): void {
-  if (!visiting() || holds && !guides || opened!.searchParams.has("pane")) return;
+  if (!visiting() || holds && !guides || opened?.searchParams.has("pane")) return;
   guides = false;
-  if (pane !== undefined) setVisit(pane && `/pane/${encodeURIComponent(pane)}`);
+  if (pane !== undefined) setVisit(pane && visitTo({ machine: "local", pane }));
   endVisit(leave);
 }
 

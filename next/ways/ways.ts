@@ -8163,20 +8163,24 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   "the letters of a file have the size somebody chose for files, and its long lines go on below where they asked for that": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.files.set("/home/me/shop/long.ts", `const one = "${"word ".repeat(80)}";\n`);
-    const measure = async (settings: object): Promise<{ letters: number; wraps: boolean }> => {
-      await page.addInitScript(`localStorage.setItem("ovis:settings", ${JSON.stringify(JSON.stringify(settings))})`);
+    // as today's settings keep them: the size for files by itself
+    const kept = ({ fileFontSize = null, ...others }: { fileFontSize?: number | null }): Promise<unknown> => page.addInitScript(([settings, size]) => { localStorage.setItem("ovis:settings", settings!); localStorage.setItem("ovis:file-font-size", size!); }, [JSON.stringify(others), JSON.stringify(fileFontSize)]);
+    const measure = async (settings: object): Promise<{ letters: number; lead: number; wraps: boolean }> => {
+      await kept(settings);
       await open(`/next/pane/pay/file/${encodeURIComponent("/home/me/shop/long.ts")}`);
       const lines = page.locator("pre.lines");
       await see(lines);
-      return await lines.evaluate((box) => ({ letters: parseFloat(getComputedStyle(box).fontSize), wraps: box.classList.contains("wraps") }));
+      return await lines.evaluate((box) => ({ letters: parseFloat(getComputedStyle(box).fontSize), lead: parseFloat(getComputedStyle(box).lineHeight), wraps: box.classList.contains("wraps") }));
     };
-    const usual = await measure({}), chosen = await measure({ fileFontSize: 21, wrapCode: true });
+    const usual = await measure({}), larger = await measure({ uiFontSize: 16 }), chosen = await measure({ fileFontSize: 21, wrapCode: true });
     equal(usual.wraps, false);
-    deepEqual({ ...chosen, letters: Math.round(chosen.letters / usual.letters * 100) }, { letters: 150, wraps: true });
+    // the lines stand as far apart as before where nobody chose a size for files
+    deepEqual([usual.lead, larger.lead], [20, 20]);
+    deepEqual({ ...chosen, letters: Math.round(chosen.letters / usual.letters * 100) }, { letters: 150, lead: 30, wraps: true });
     // a text as it is read, with its headings; and the name of a file keeps its colour
     pc.files.set("/home/me/shop/read.md", "# Shop\n\nIt sells `src/app.ts`.\n");
     const read = async (settings: object): Promise<{ sizes: number[]; colour: boolean }> => {
-      await page.addInitScript(`localStorage.setItem("ovis:settings", ${JSON.stringify(JSON.stringify(settings))})`);
+      await kept(settings);
       await open(`/next/pane/pay/file/${encodeURIComponent("/home/me/shop/read.md")}`);
       await see(page.getByText("It sells"));
       return await page.locator("article.says").evaluate((text) => ({

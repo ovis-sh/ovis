@@ -18,7 +18,7 @@ export const all = fields(record);
 /** What the PC of this page says was chosen for all devices, and the event when that was taken over (taken.ts). */
 export const said: { byPc: Readonly<Record<string, unknown>> } = { byPc: {} }, TOOK = "ovis:took";
 const oneOf = <T extends string>(name: string, words: readonly T[]): T | null => words.find((word) => word === all[name]) ?? null;
-const sized = (name: string, least: number, most: number): number | null => Number.isFinite(all[name]) ? Math.min(most, Math.max(least, Math.round(all[name] as number))) : null;
+const sized = (name: string, least: number, most: number, chosen = all[name]): number | null => Number.isFinite(chosen) ? Math.min(most, Math.max(least, Math.round(chosen as number))) : null;
 /** What the sizes somebody chose are measured against: the old client's body text, which was smaller where it was "compact". */
 const small = all["density"] === "compact", body = small ? 13 : 14, ui = sized("uiFontSize", 9, 20) ?? body;
 /** One the browser cannot read would take the fonts behind it along. The old client has ours too, as it came and under its own name. */
@@ -27,7 +27,7 @@ const heard = fields(saved("ovis:alert-filters"));
 const own = all["shortcutOverrides"];
 const ids = (key: string): readonly string[] => { const kept = saved(key); return Array.isArray(kept) ? kept.filter((id) => typeof id === "string") : []; };
 
-export const touch = matchMedia("(pointer: coarse)").matches, chat = sized("chatFontSize", 9, 24), file = sized("fileFontSize", 9, 24);
+export const touch = matchMedia("(pointer: coarse)").matches, chat = sized("chatFontSize", 9, 24), file = sized("fileFontSize", 9, 24, saved("ovis:file-font-size"));
 const tight = small && !touch && !matchMedia("(max-width: 768px)").matches ? 14 / 15 : 1;
 
 /** What somebody wants to be told of: of what an agent asks, may do or stopped on, and of finished work, all of it or what took long; `workers`: also where another agent gave the work and hears of it. */
@@ -187,7 +187,7 @@ export function followTheme(): Promise<void> {
   if (settings.chatScale !== 1) style.setProperty("--chat", String(settings.chatScale));
   if (settings.chatUi !== null) style.setProperty("--chat-ui", String(settings.chatUi));
   if (settings.fileScale !== null) style.setProperty("--file-scale", String(settings.fileScale));
-  if (settings.fileUi !== null) style.setProperty("--file-ui", String(settings.fileUi));
+  if (settings.fileUi !== null) { style.setProperty("--file-ui", String(settings.fileUi)); style.setProperty("--file-lead", String(settings.fileUi)); }
   if (settings.chatWidth) dataset["chat"] = settings.chatWidth;
   if (uiFont) style.setProperty("--font-ui", uiFont === "system-ui" ? "system-ui, sans-serif" : uiFont === '"Noto Sans"' ? noto() : withOurs(uiFont));
   if (chatFont) style.setProperty("--font-chat", withOurs(chatFont));

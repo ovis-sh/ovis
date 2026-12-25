@@ -50,7 +50,7 @@
 @font-face { font-family: "Ovis Mono"; src: url("./fonts/JetBrainsMono-Regular.woff2") format("woff2"); font-display: swap; }
 
 /* how much larger than usual somebody wants the words of the app and of the chat (settings.ts), and how wide a chat may be: with its pane, between two ends */
-:root { --ui: 1; --chat: 1; --top: env(safe-area-inset-top, 0px); --chat-ui: var(--ui); --file-scale: var(--chat); --file-ui: var(--ui); --chat-size: calc(.9375rem * var(--chat)); --chat-width: max(820px, min(60rem, 71.43%)); }
+:root { --ui: 1; --chat: 1; --top: env(safe-area-inset-top, 0px); --chat-ui: var(--ui); --file-scale: var(--chat); --file-ui: var(--ui); --file-lead: 1; --chat-size: calc(.9375rem * var(--chat)); --chat-width: max(820px, min(60rem, 71.43%)); }
 @media (pointer: coarse), (max-width: 768px) { :root { --chat-size: calc(1rem * var(--chat)); } }
 [data-chat="narrow"] { --chat-width: 820px; }
 [data-chat="wide"] { --chat-width: 72rem; }
