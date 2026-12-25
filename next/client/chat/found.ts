@@ -54,7 +54,7 @@ function foldOf(place: Range): HTMLElement | null {
 /** How far below the chat's upper edge a row stands for its words to be seen, once nothing hides them any more: nothing is said where its beginning leaves them room. */
 export function below(row: HTMLElement, words: string): number | undefined {
   // of what was never on the screen the browser only guesses where it stands
-  row.style.contentVisibility = "visible";
+  row.classList.add("drawn");
   let [first] = placesIn(row, words);
   // of long code only the beginning is on the page, also in what is folded itself
   for (const pressed = new Set<HTMLElement>(); ;) {

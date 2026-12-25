@@ -3140,37 +3140,39 @@ export const WAYS: Ways = {
     equal(await own.count(), 6);
   } },
 
-  "the words under a picture in an answer stay where they are as it loads: under one of a screen from the first time on, under any other once it was here": { /* a picture out of sight is not fetched */ size: { width: 1280, height: 1400 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+  "the words under a picture in an answer stay where they are as it comes again": { /* a picture out of sight is not fetched */ size: { width: 1280, height: 1400 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     for (const [name, width, height] of [["wide", 1600, 900], ["tall", 300, 400]] as const) pc.files.set(`/home/me/shop/${name}.svg`, `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"/>`);
     pc.another("count", talk({ type: "text", text: "First\n\n![wide](wide.svg)\n\nSecond\n\n![tall](tall.svg)\n\nThird" }));
-    const picture = (name: string): Locator => page.getByRole("log").getByRole("button", { name, exact: true });
-    const hold = (): (() => void) => { const { promise, resolve } = Promise.withResolvers<void>(); pc.reading = promise; return resolve; };
-    const top = async (line: string): Promise<number> => (await page.getByRole("log").getByText(line, { exact: true }).boundingBox())!.y;
-    /** How far the words stand from each other, over the one picture and over the other. */
-    const rooms = async (): Promise<number[]> => { const [first, second, third] = [await top("First"), await top("Second"), await top("Third")]; return [Math.round(second - first), Math.round(third - second)]; };
+    // an app that reaches the PC by itself has to bring them again each time; the browser may still have them
+    await page.addInitScript(`globalThis.ovisWay = (near) => ({ ...near, address: async (url, over) => {
+      const made = URL.createObjectURL(await (await near.fetch(url, { signal: over })).blob());
+      over.addEventListener("abort", () => URL.revokeObjectURL(made));
+      return made;
+    } });`);
+    const picture = (name: string): Locator => page.getByRole("log").getByRole("button", { name, exact: true }), goes = (to: RegExp): Promise<void> => page.locator(".agents").getByRole("link", { name: to }).click();
+    /** How far the words stand from each other in every frame since it was asked last. */
+    const rooms = (): Promise<string[]> => page.evaluate<string[]>("[...rooms.splice(0)]");
     const areDrawn = (): Promise<void> => until(async () => (await Promise.all(["wide", "tall"].map((name) => picture(name).locator("img").evaluate((one) => (one as unknown as { naturalWidth: number }).naturalWidth)))).join() === "1600,300");
-    let come = hold();
     await open("/next/pane/count");
-    await see(picture("tall"));
-    const [wide] = await rooms();
-    come();
     await areDrawn();
-    await until(async () => (await rooms())[0] === wide);
-    const both = await rooms();
-    // from the first frame on: a browser that still has the picture draws it a moment after that
-    await page.evaluate(`under = new Set(); (function look() { const [second, third] = ["Second", "Third"].map((words) => [...document.querySelectorAll("[role=log] p")].find((one) => one.textContent === words)); if (third) under.add(Math.round(third.getBoundingClientRect().top - second.getBoundingClientRect().top)); requestAnimationFrame(look); })();`);
-    const goes = (to: RegExp): Promise<void> => page.locator(".agents").getByRole("link", { name: to }).click();
+    await page.evaluate(`rooms = []; (function look() {
+      const [first, second, third] = ["First", "Second", "Third"].map((words) => [...document.querySelectorAll("[role=log] p")].find((one) => one.textContent === words)?.getBoundingClientRect().top), room = [second - first, third - second].map(Math.round).join();
+      if (third && rooms.at(-1) !== room) rooms.push(room);
+      requestAnimationFrame(look);
+    })();`);
+    await until(async () => await page.evaluate("rooms.length") !== 0);
+    const [room] = await rooms();
     await goes(/재시도 테스트/);
     await gone(picture("tall"));
-    await page.evaluate("under.clear()");
-    come = hold();
+    const { promise, resolve } = Promise.withResolvers<void>();
+    pc.reading = promise;
     await goes(/재고 세기/);
     await see(picture("tall"));
-    deepEqual(await rooms(), both);
-    come();
+    await Bun.sleep(300);
+    resolve();
     await areDrawn();
-    deepEqual(await rooms(), both);
-    deepEqual(await page.evaluate("[...under]"), [both[1]]);
+    await Bun.sleep(300);
+    deepEqual(await rooms(), [room]);
   } },
 
   "a diagram, a formula and a drawing are drawn, and nothing in them reaches the page or another server": { async walk({ page, pc, open }) {
@@ -5348,6 +5350,9 @@ export const WAYS: Ways = {
     pc.gone("question:q1");
     // the last word of a person comes at once: nothing but the place asks for what is older
     pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => i === 110 ? { type: "user" as const, text: "Go on." } : { type: "text" as const, text: `Line ${i}.` })));
+    // Safari keeps nothing that is written as somebody goes on to an address they have typed
+    await page.addInitScript(`for (const over of ["pagehide", "visibilitychange"]) addEventListener(over, () => { Storage.prototype.setItem = () => {}; }, true);`);
+    const isNoted = (): Promise<boolean> => page.evaluate<boolean>(`(sessionStorage.getItem("ovis:next-places") ?? "").includes("|pay|")`);
     await open();
     await see(page.getByText("Line 119."));
     // the first of what comes at once, and with that the older ones are read
@@ -5358,6 +5363,7 @@ export const WAYS: Ways = {
     // one on the screen: of those above it WebKit only guesses how high they are
     const line = page.getByText("Line 46.", { exact: true }), at = await rest(line);
     ok(await inView(line));
+    await until(isNoted);
     // and over the next one too, where nobody scrolled meanwhile
     for (let times = 0; times < 2; times += 1) {
       await page.reload();
@@ -5365,46 +5371,72 @@ export const WAYS: Ways = {
     }
     // who went to the end is there again
     await page.getByRole("button", { name: "To the newest" }).tap();
-    await until(() => inView(page.getByText("Line 119.")));
+    await until(async () => await inView(page.getByText("Line 119.")) && !await isNoted());
     await page.reload();
     await see(page.getByText("Line 119."));
     await Bun.sleep(1_000);
     ok(await inView(page.getByText("Line 119.")));
   } },
 
-  "where a chat was left holds where its PC tells the newest page anew, however much further down than what the device kept that begins": { async walk({ page, pc, open }) {
+  "where a chat was left holds where its PC tells the newest page anew, and that begins further down than what the device kept": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.page = 45;
-    const said = (what: string) => ({ type: "text" as const, text: `${what}. ${"More words of it. ".repeat(20)}` }), line = page.getByText("Line 90.");
-    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => said(`Line ${i}`))));
+    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(20)}` }))));
     await open();
-    for (const [round, since] of [0, 60].entries()) {
-      await page.getByText("Line 76.").waitFor({ state: "attached" });
-      await page.getByText("Line 76.").evaluate((line) => line.scrollIntoView());
-      await page.getByText("Line 35.").waitFor({ state: "attached" });
-      pc.say("pay", { type: "text", id: `more${round}`, at: Date.now(), text: "One more." });
-      // the last fifty of them, without a word of what came before those
-      await until(() => page.evaluate<boolean>(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => { const got = target.result.transaction("kept").objectStore("kept").get("chat:|pay"); got.onsuccess = () => { target.result.close(); done(got.result?.view.entries.at(-1).id === "more${round}"); }; }; })`));
-      await line.evaluate((line) => line.scrollIntoView());
-      const at = await rest(line);
-      await page.goto("about:blank");
-      pc.say("pay", ...Array.from({ length: since }, (_, i) => ({ ...said(`Since ${i}`), id: `since${i}`, at: Date.now() })));
-      pc.delayMs = 300;
-      await open();
-      await line.waitFor({ state: "attached" });
-      // each frame until all of it is there
-      const moved = await line.evaluate(async (line, [at, last]) => {
-        let most = 0;
-        for (let times = 0; times < 600 && !document.querySelector(".chat")!.textContent!.includes(last); times += 1) {
-          await new Promise(requestAnimationFrame);
-          most = Math.max(most, line.isConnected ? Math.abs(line.getBoundingClientRect().top - at) : Infinity);
+    await page.getByText("Line 76.").waitFor({ state: "attached" });
+    await page.getByText("Line 76.").evaluate((line) => line.scrollIntoView());
+    await page.getByText("Line 35.").waitFor({ state: "attached" });
+    pc.say("pay", { type: "text", id: "more", at: Date.now(), text: "One more." });
+    // the last fifty of them, without a word of what came before those
+    await until(() => page.evaluate<boolean>(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => { const got = target.result.transaction("kept").objectStore("kept").get("chat:|pay"); got.onsuccess = () => { target.result.close(); done(got.result?.view.entries.at(-1).id === "more"); }; }; })`));
+    const line = page.getByText("Line 90.");
+    await line.evaluate((line) => line.scrollIntoView());
+    const at = await rest(line);
+    await page.reload();
+    await line.waitFor({ state: "attached" });
+    await until(async () => await page.getByText("Line 35.").count() === 1);
+    ok(Math.abs(await rest(line) - at) <= 2);
+  } },
+
+  "a chat that somebody left further up is as they left it when they come back from another tab, and what was said since is new": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    const tab = (pane: string): Locator => page.locator(`.pane nav a[href$="/pane/${pane}"]`), news = page.getByRole("button", { name: "New below" });
+    pc.gone("question:q1");
+    // turns that are one line each, and their answers
+    pc.chats.set("pay", talk(...Array.from({ length: 40 }, (_, i) => [{ type: "user" as const, text: `Ask ${i}.` }, { type: "tool" as const, name: "Bash", summary: `Step ${i}` }, { type: "text" as const, text: `Between ${i}.` }, { type: "text" as const, text: `Answer ${i}. ${"More words of it. ".repeat(i % 7 * 9)}` }]).flat()));
+    pc.chats.set("export", talk({ type: "text", text: "All of export." }));
+    await open();
+    await see(page.getByText("Answer 39."));
+    const line = page.getByText("Answer 12.");
+    // older ones come as one goes up
+    await until(async () => { await page.getByRole("log").evaluate((box) => { box.scrollBy(0, -3_000); }); return await line.count() === 1; });
+    await line.evaluate((line) => line.scrollIntoView({ block: "center" }));
+    const at = await rest(line);
+    await gone(news);
+    await tab("export").click();
+    await see(page.getByText("All of export."));
+    pc.say("pay", ...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, id: `since${i}`, at: Date.now(), text: `Since ${i}. ${"More words of it. ".repeat(20)}` })));
+    pc.delayMs = 300;
+    const asked: string[] = [], fetch = pc.fetch.bind(pc);
+    pc.fetch = (request, path, query, behind) => { if (path === "/v1/panes/pay/chat") asked.push(query.has("after") ? "what came since" : `${query}`); return fetch(request, path, query, behind); };
+    // every frame, from the first in which there is a chat
+    const seen = page.evaluate(() => new Promise<{ gone: number; tops: number[] }>((done) => {
+      const all = { gone: 0, tops: new Array<number>() }, look = (): void => {
+        const chat = document.querySelector(".chat .scroller");
+        if (chat && !chat.textContent!.includes("All of export.")) {
+          const line = [...chat.querySelectorAll("p")].find((one) => one.textContent!.startsWith("Answer 12."));
+          if (line) all.tops.push(line.getBoundingClientRect().top); else all.gone += 1;
+          if (chat.textContent!.includes("Since 59.")) return void setTimeout(() => done(all), 500);
         }
-        return most;
-      }, [at, "Line 50."] as const);
-      ok(moved <= 2, `${moved} away from ${at}`);
-      equal(await page.getByText("Since").count(), since);
-      pc.delayMs = 0;
-    }
+        requestAnimationFrame(look);
+      };
+      look();
+    }));
+    await tab("pay").click();
+    const { gone: without, tops } = await seen;
+    equal(without, 0);
+    ok(tops.length > 5 && tops.every((top) => Math.abs(top - at) <= 2), `${at}, and then ${[...new Set(tops.map(Math.round))].join(", ")}`);
+    await see(news);
+    deepEqual([...new Set(asked)], ["what came since"]);
   } },
 
   "a place further up is found also where the PC is slow, and the window becomes another one meanwhile": { async walk({ page, pc, open }) {

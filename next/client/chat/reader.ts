@@ -35,11 +35,10 @@ export interface ChatView {
   task?: Task | undefined;
 }
 
-/** A part further up, where somebody reads: they went to what they had found, or the newest page was told anew meanwhile. What is between it and the rest is not here. */
+/** A part further up, where somebody went to what they had found. What is between it and the rest is not here. */
 export interface Apart {
   entries: readonly Entry[];
-  /** undefined where it was here before that page: what came before it is known once the two have met. */
-  before: string | null | undefined;
+  before: string | null;
   /** Where its last page ends, and where the pages after that do, the next one last. */
   end: string;
   newer: readonly string[];
@@ -47,8 +46,8 @@ export interface Apart {
 
 /** So many entries of so many chats are kept on the device. */
 const KEPT_ENTRIES = 50, KEPT_CHATS = 20;
-/** The same by the key of each, for who comes back in this page: the device tells it only after an empty frame. */
-const lately = new Map<string, ChatView>();
+/** The chats as this page showed them last, by the key of each, so many entries in all: the device tells what it kept only after an empty frame. */
+const lately = new Map<string, ChatView>(), LATELY_ENTRIES = 5_000;
 /** What entries tell since: those kept before are read anew. */
 const FORM = 7;
 /** One question to the PC may hold up the next so long. */
@@ -79,17 +78,17 @@ export class ChatReader {
   #unsure = false;
   #compacts: boolean | undefined;
   #parts = 0;
-  /** Whether somebody reads further up in it, which stays there then. */
-  reads = (): boolean => false;
   /** By its id, the name under which an entry was seen while it was written: on the screen it stays the same one. */
   readonly names = new Map<string, string>();
 
-  constructor(private readonly address: string, private readonly pane: string, private readonly helper?: string) {
+  /** `isLeft`: whether somebody left that conversation further up than at its end. */
+  constructor(private readonly address: string, private readonly pane: string, private readonly helper?: string, isLeft?: (conversation: string | null) => boolean) {
     this.at = chatAt(address, pane);
     this.#whose = helper === undefined ? {} : { helper };
     if (helper !== undefined) return;
     const here = lately.get(this.#key);
-    if (here) this.#show(here);
+    // all that they had read stands there then, and the PC is asked for what came since. At the end only the newest page counts
+    if (here) this.#show(isLeft?.(here.conversation) ? here : endOf(here));
     const before = here ? undefined : kept<{ form?: number; view: ChatView }>(this.#key).then((before) => { if (before && !this.#view) this.#show({ ...before.view, ...before.form !== FORM && { after: null }, entries: entriesIn(before.view.entries) }); }).catch(() => {});
     const ahead = askedAhead(this.at);
     if (!ahead) return;
@@ -179,8 +178,8 @@ export class ChatReader {
       this.#told = which;
       this.#isCut = false;
       // what stood apart may have been left meanwhile
-      const here = this.#view, stays = here && here.conversation !== null && here.conversation === chat.conversation && this.reads();
-      this.#show(chat.fresh || !here ? met({ ...this.#anew(chat), apart: stays ? { entries: here.entries, before: undefined, end: "", newer: [] } : undefined })
+      const here = this.#view;
+      this.#show(chat.fresh || !here ? this.#anew(chat)
         : { ...here, entries: joined(here.entries, chat.entries), after: chat.after, runs: { ...here.runs, ...chat.runs }, program: chat.program, waits: chat.waits, queue: chat.queue, now: chat.now, later: chat.later, task: chat.task });
       void this.#keep();
     });
@@ -188,8 +187,6 @@ export class ChatReader {
 
   /** Reads the page before the oldest entry. */
   older(): Promise<void> {
-    const apart = this.#view?.apart;
-    if (apart && apart.before === undefined) return this.fill();
     return this.#page(({ apart, before }) => apart ? apart.before : before, ({ apart, ...now }, page) =>
       apart ? { ...now, apart: { ...apart, entries: without(page.entries, apart.entries), before: page.before } } : { ...now, entries: without(page.entries, now.entries), before: page.before });
   }
@@ -212,7 +209,7 @@ export class ChatReader {
   leave(): void { if (this.#view?.apart) this.#show({ ...this.#view, apart: undefined }); }
 
   /** Puts the page that ends there into the view. */
-  #page(endOf: (now: ChatView) => string | null | undefined, into: (now: ChatView, page: Chat) => ChatView): Promise<void> {
+  #page(endOf: (now: ChatView) => string | null, into: (now: ChatView, page: Chat) => ChatView): Promise<void> {
     return this.#turn(async () => {
       const now = this.#view, before = now && endOf(now);
       if (!now?.conversation || before == null) return;
@@ -267,6 +264,7 @@ export class ChatReader {
     if (!same) this.names.clear();
     const writing = this.#writing(view, same ? this.#view?.writing : undefined), unsure = this.#unsure, compacts = this.#compacts;
     this.#view = writing === view.writing && unsure === view.unsure && compacts === view.compacts ? view : { ...view, writing, unsure, compacts };
+    if (this.helper === undefined) remember(this.#key, this.#view);
     this.#tell();
   }
 
@@ -282,16 +280,22 @@ export class ChatReader {
   /** Nothing waits for it. While the store is late the next reading is early enough. */
   async #keep(): Promise<void> {
     if (this.helper !== undefined || isLate()) return;
-    const { entries, writing: _, unsure: __, apart: ___, compacts: ____, ...rest } = this.#view!;
-    // cut short, what stands before the kept ones is not known: without `after` the next visit reads the newest page
-    const whole = entries.length <= KEPT_ENTRIES, view = { ...rest, entries: entries.slice(-KEPT_ENTRIES), ...whole ? {} : { before: null, after: null } };
-    lately.delete(this.#key);
-    lately.set(this.#key, view);
-    if (lately.size > KEPT_CHATS) lately.delete(lately.keys().next().value!);
-    await keep(this.#key, { at: Date.now(), form: FORM, view });
+    await keep(this.#key, { at: Date.now(), form: FORM, view: endOf(this.#view!) });
     const all = await keptUnder<{ at: number }>("chat:").catch(() => []);
     for (const [key] of [...all].sort(([, a], [, b]) => b.at - a.at).slice(KEPT_CHATS)) void keep(`chat:${key}`, undefined);
   }
+}
+
+/** The end of it, as the device keeps it. Cut short, it does not tell what came before: without `after` the next visit reads the newest page. */
+const endOf = (view: ChatView): ChatView =>
+  ({ ...view, entries: view.entries.slice(-KEPT_ENTRIES), ...view.entries.length > KEPT_ENTRIES && { before: null, after: null }, writing: undefined, unsure: undefined, apart: undefined, compacts: undefined });
+
+/** Remembers it as the one that was seen last, and forgets those from longest ago. */
+function remember(key: string, view: ChatView): void {
+  lately.delete(key);
+  lately.set(key, view);
+  let room = LATELY_ENTRIES;
+  for (const [key, { entries, apart }] of [...lately].reverse()) if ((room -= entries.length + (apart?.entries.length ?? 0)) < 0) lately.delete(key);
 }
 
 /** Whether these words have their place in it. */
@@ -302,16 +306,14 @@ const without = (page: readonly Entry[], now: readonly Entry[]): Entry[] => { co
 
 /**
  * Once nothing is left out between them, the part that stood apart and the rest are one: the first entry of one is in the
- * other too, and from there on it is as the rest tells it. A note may have the id of an earlier one that said the same.
+ * other too. A note may have the id of an earlier one that said the same.
  */
 export function met({ apart, ...view }: ChatView): ChatView {
   if (!apart) return view;
-  const begins = (part: readonly Entry[], other: readonly Entry[]): number => { const first = part.find(({ type }) => type !== "note"); return other.findIndex(({ id }) => id === first?.id); };
+  const begins = (part: readonly Entry[], other: readonly Entry[]): boolean => { const first = part.find(({ type }) => type !== "note"); return first !== undefined && other.some(({ id }) => id === first.id); };
   // cut short on the device, the rest does not tell what came before
-  if ((view.before === null && view.after !== null) || begins(apart.entries, view.entries) >= 0) return view;
-  const at = begins(view.entries, apart.entries);
-  if (at < 0 && apart.end !== view.before) return { ...view, apart };
-  return { ...view, entries: without(at < 0 ? apart.entries : apart.entries.slice(0, at), view.entries), before: apart.before === undefined ? view.before : apart.before };
+  const whole = view.before === null && view.after !== null;
+  return whole || apart.end === view.before || begins(view.entries, apart.entries) || begins(apart.entries, view.entries) ? { ...view, entries: without(apart.entries, view.entries), before: apart.before } : { ...view, apart };
 }
 
 /** `now` and what came since: an entry with a known id takes the place of that one. */

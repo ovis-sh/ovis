@@ -22,7 +22,7 @@ import { aboveOf, begunAt, found, GONE_MS, isAbove, isAside, isBack, isEnd, isJo
 import { usePassage } from "./comments.ts";
 import { putsKeyboardAway } from "./reads.ts";
 import { useFolds } from "./folds.ts";
-import { HANGS, useReading } from "./scroll.ts";
+import { HANGS, isNear, useReading } from "./scroll.ts";
 import { useSteps } from "./steps.ts";
 import { useShown } from "./task.tsx";
 import { isIn, type Line, type TurnRow } from "./turns.ts";
@@ -87,7 +87,6 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   const view = useSyncExternalStore(subscribe, reader.view), has = useMemo(() => view && found(sent, view), [sent, view]);
   const conversation = view?.conversation, key = view && `${draftKey}|${conversation}`, { atEnd, onScroll, toEnd, settle, onPress, toRow, isAbove: isPast, seeks, returns, under, held } = useReading(scroller, content, key), passage = usePassage();
   useLayoutEffect(() => { settled.current = settle; }, [settle]);
-  useLayoutEffect(() => { reader.reads = () => held.current !== null; }, [reader, held]);
   const toNewest = useCallback((): void => { reader.leave(); toEnd(); }, [reader, toEnd]);
   useImperativeHandle(ref, () => ({ toEnd: toNewest }), [toNewest]);
 
@@ -182,7 +181,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   // they may have older ones on the screen too, and what is marked in a row is lost in WebKit once it is not drawn
   const rests = atEnd && getSelection()?.isCollapsed !== false;
   const newest = rows.findLast((row) => row.kind !== "foot" && row.kind !== "queued" && row.kind !== "unread" && !isWrong(row)), wrong = rows.filter(isWrong).map(({ id }) => id);
-  // at the end all of it is seen: as it comes, and by whoever comes down to it
+  // at the end all of it is seen: as it comes, and by whoever comes down to there
   const see = (): void => { if (key !== null && rows.length > 0) seen.set(key, { newest: newest?.id, wrong }); };
   if (key !== null && ((atEnd && !held.current) || !seen.has(key))) see();
 
@@ -198,15 +197,15 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
     read("between", under.current ? reader.fill() : reader.onward());
   }, [reader, read, under]);
   // told by the browser: to measure it at each scroll moves what is read in WebKit
-  const before = apart ? apart.before : view?.before, joins = apart !== undefined && before === undefined, gap = useRef<HTMLButtonElement>(null), unbegun = entries.length > 0 && entries.length < MANY && !turn, more = useRef<HTMLButtonElement>(null);
+  const before = apart ? apart.before : view?.before, gap = useRef<HTMLButtonElement>(null), unbegun = entries.length > 0 && entries.length < MANY && !turn, more = useRef<HTMLButtonElement>(null);
   const isShort = entries.length < MANY, isLost = view !== null && sent.some((item) => !has!.has(item.request) && isAbove(item, view));
   const lacks = view?.before != null && (unbegun || isLost);
   useEffect(() => {
     if (!connected || failed || reading) return;
     const isSought = heard && seeks(view?.before != null && isShort);
     // what the newest turn said is copied whole, and its time counts from its beginning. What was sent further up is there, or still waits.
-    // So is the place where somebody left it, and what was said since between that and the newest page
-    if (lacks || isSought || (joins && isShort)) return read(apart ? "between" : "older", reader.fill());
+    // So is the place where somebody left it. What is new comes first
+    if ((lacks && heard) || isSought) return read(apart ? "between" : "older", reader.fill());
     // what is here comes onto the screen first
     if (!isWhole) return;
     next.current = null;
@@ -216,7 +215,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
     }, { root: scroller.current, rootMargin: `${atEnd ? EARLY : SOONER}px 0px` });
     for (const mark of [more.current, gap.current]) if (mark) watch.observe(mark);
     return () => watch.disconnect();
-  }, [before, view?.before, apart?.end, connected, failed, heard, reading, lacks, joins, isShort, isWhole, atEnd, seeks, reader, read, readOlder, readBetween]);
+  }, [before, view?.before, apart?.end, connected, failed, heard, reading, lacks, isShort, isWhole, atEnd, seeks, reader, read, readOlder, readBetween]);
   /** What somebody found in it: only the part around it is read. */
   const [searching, setSearching] = useState(0), [marked, setMarked] = useState<string | null>(null), search = useSearch(searching > 0), left = useRef<Element | null>(null);
   useEffect(() => putsKeyboardAway(scroller.current!), []);
@@ -328,9 +327,9 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   const note = "py-2 text-center text-sm text-dim", last = key === null ? undefined : seen.get(key), news = (newest !== undefined && newest.id !== last?.newest && nameOf(newest) !== last?.newest) || wrong.some((id) => !last?.wrong.includes(id));
   return (
     <div className="chat relative min-h-0 flex-1">
-      <div className={`scroller flex h-full ${HANGS ? "flex-col-reverse" : "relative flex-col"} overflow-y-auto overscroll-contain scroll-pb-8 -outline-offset-2 touch:outline-none`} ref={scroller} onScroll={() => { if (onScroll()) goOn(); if (!held.current) see(); }} tabIndex={0} role="log" aria-live="off" aria-label={t.chat}>
+      <div className={`scroller flex h-full ${HANGS ? "flex-col-reverse" : "relative flex-col"} overflow-y-auto overscroll-contain scroll-pb-8 -outline-offset-2 touch:outline-none`} ref={scroller} onScroll={({ currentTarget }) => { if (onScroll()) goOn(); if (isNear(currentTarget)) see(); }} tabIndex={0} role="log" aria-live="off" aria-label={t.chat}>
         <div className={`mx-auto w-full ${begins ? "my-auto" : key !== null && hung.current === key ? "mt-auto" : "mb-auto"} max-w-[calc(var(--chat-width)+2rem)] px-safe-4 pt-4 pb-[calc(1.25rem+var(--over,0px))] select-text`}>
-          {(before != null || joins) && <button ref={more} type="button" className="mx-auto mb-2 block min-h-11 px-4 text-sm text-accent" disabled={reading === "older" || !isWhole} onClick={() => goOn(readOlder)}>{reading === "older" || !isWhole ? t.loading : t.older}</button>}
+          {before != null && <button ref={more} type="button" className="mx-auto mb-2 block min-h-11 px-4 text-sm text-accent" disabled={reading === "older" || !isWhole} onClick={() => goOn(readOlder)}>{reading === "older" || !isWhole ? t.loading : t.older}</button>}
           {view?.from === "screen" && pane.agent && <p className={note}>{t.fromScreen}</p>}
           {!view && !failed && <p className={note}>{known ? t.loading : cut ?? t.connection[connection]}</p>}
           {failed && <p className={`${note} text-blocked`} role="alert">{t.chatFailed} <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={() => void reader.read()}>{t.tryAgain}</button></p>}

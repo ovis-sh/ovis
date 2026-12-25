@@ -3,8 +3,10 @@ import { flushSync } from "react-dom";
 import type { Row } from "./rows.ts";
 import { isIn, type TurnRow } from "./turns.ts";
 
-/** So much comes onto the screen with one picture: a row counts for one, and its words for one more by so many signs. */
+/** So much comes onto the screen with one step: a row counts for one, and its words for one more by so many signs. */
 const STEP = 24, SIGNS = 150;
+/** So long one step follows the other before the next picture: a slow device draws one at a time. */
+const STEPS_MS = 8;
 
 type Any = Row | TurnRow | { kind: "gap"; id: string };
 
@@ -38,7 +40,7 @@ export function useSteps(rows: readonly Any[], whole: boolean, scroller: RefObje
     const box = scroller.current, next = (): void => { const { rows, first } = now.current; setTop(rows[stepUp(rows, first)]?.id ?? null); };
     // with less than a screen they would stand at its upper edge for a moment
     if (first === 0 || (box && box.clientHeight > 0 && box.scrollHeight < 2 * box.clientHeight)) return next();
-    const frame = requestAnimationFrame(() => { settle(); flushSync(next); });
+    const frame = requestAnimationFrame((began) => { do { settle(); flushSync(next); } while (now.current.first > 0 && performance.now() - began < STEPS_MS); });
     return () => cancelAnimationFrame(frame);
   }, [begins, first, scroller, settle]);
   const drawTo = useCallback((id: string): void => {
