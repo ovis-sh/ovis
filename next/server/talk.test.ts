@@ -519,3 +519,34 @@ it("keeps what was sent and stops an agent even when the runtime reports working
     expect(typed.at(-1)).toEqual({ key: "enter" });
   }
 }, 20_000);
+
+it("gives back slash commands put back into the line on Stop without delaying resting commands", async () => {
+  const draft = await recorded("claude/recordings/2.1.354-input-draft.ansi"), box = (words: string): string => draft.replace("leftover 글", words);
+  // 1. Standalone slash command that starts working and is put back into the line on Stop
+  {
+    const { talk } = pane("claude", (after) => after === 0 ? box("") : after === 1 ? box("/review checkout") : after === 2 ? `❯ /review checkout\n${box("")}` : box("/review checkout"),
+      (after) => after < 2 ? { status: "idle", mark: "1" } : after === 2 ? { status: "working", mark: "2" } : { status: "idle", mark: "3" });
+    const r = crypto.randomUUID();
+    expect((await talk.message("p", { request: r, text: "/review checkout", files: [], conversation: null })).result).toBe("delivered");
+    expect(await talk.stop("p", { request: crypto.randomUUID() })).toMatchObject({ result: "delivered", back: [{ request: r, text: "/review checkout" }] });
+  }
+  // 2. Normal message followed by a queued slash command: Stop returns both
+  {
+    const { talk } = pane("claude", (after) => after === 0 ? box("") : after === 1 ? box("Check tests") : after === 2 ? `❯ Check tests\n${box("")}` : after === 3 ? `❯ Check tests\n${box("/review checkout")}` : after === 4 ? `❯ Check tests\n❯ /review checkout\n${box("")}` : box("Check tests\n/review checkout"),
+      (after) => after < 2 ? { status: "idle", mark: "1" } : after < 5 ? { status: "working", mark: "2" } : { status: "idle", mark: "3" });
+    const r1 = crypto.randomUUID(), r2 = crypto.randomUUID();
+    expect((await talk.message("p", { request: r1, text: "Check tests", files: [], conversation: null })).result).toBe("delivered");
+    expect((await talk.message("p", { request: r2, text: "/review checkout", files: [], conversation: null })).result).toBe("delivered");
+    expect(await talk.stop("p", { request: crypto.randomUUID() })).toMatchObject({ result: "delivered", back: [{ request: r1, text: "Check tests" }, { request: r2, text: "/review checkout" }] });
+  }
+  // 3. Quick resting command whose mark does not change: Stop does not wait for working
+  {
+    const { talk, typed } = pane("claude", (after) => after === 0 ? box("") : after === 1 ? box("/cost") : box(""),
+      () => ({ status: "idle", mark: "1" }));
+    expect((await talk.message("p", { request: crypto.randomUUID(), text: "/cost", files: [], conversation: null })).result).toBe("delivered");
+    const start = Date.now();
+    expect(await talk.stop("p", { request: crypto.randomUUID() })).toMatchObject({ result: "delivered" });
+    expect(Date.now() - start).toBeLessThan(500);
+    expect(typed.at(-1)).toEqual({ key: "enter" });
+  }
+}, 20_000);
