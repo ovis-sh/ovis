@@ -6655,6 +6655,21 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await page.locator(".list").getByRole("button", { name: "Alerts" }).count(), 0);
   } },
 
+  "a phone's browser is told once how alerts come to it": { device: { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 Version/26.1 Safari/604.1", platform: "iPhone", touch: 5 }, async walk({ page, pc, first, open }) {
+    pc.notices = { devices: [] };
+    await open("/next/");
+    const line = page.getByRole("status").filter({ has: page.getByRole("button", { name: "Dismiss" }) }), hint = line.getByText("add Ovis to its Home Screen: Share > Add to Home Screen");
+    if (first) { await see(line.getByText("New screens.")); await line.getByRole("button", { name: "Dismiss" }).tap(); }
+    await see(hint);
+    while (await hint.count() > 0) { await line.getByRole("button", { name: "Dismiss" }).tap(); await Bun.sleep(100); }
+    equal(await page.evaluate("localStorage.getItem('ovis:install-hint-dismissed')"), "1");
+    const asked = page.waitForResponse(/\/v1\/notices/);
+    await page.reload();
+    await asked;
+    await Bun.sleep(300);
+    equal(await line.count(), 0);
+  } },
+
   "a device that may only watch is told as well, and a line that was put away is so when the list is opened again": { async walk({ page, pc, first, open }) {
     pc.watch = true;
     pc.notices = { open: "192.168.0.7", devices: [] };
