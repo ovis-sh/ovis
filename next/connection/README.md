@@ -21,6 +21,10 @@ relay that it starts by itself. Both need the Go version in `go.mod`. `OVIS_TUNN
 `OVIS_TUNNEL_RELAYS` names the relays (`https://relay.example.com`, several with commas), where the nearest free one of
 Tailcat is not wanted.
 
+The apps in the stores come without `phone/`, and so without this way: neither `android-play.yml` nor
+`ios-testflight.yml` builds it, and an app that was built without it shows nothing of it. For the Android app a step of
+that workflow would run `./build-android.sh` before `cap sync`, with Go, a JDK and the Android NDK.
+
 `./audit.sh` asks Go's vulnerability database about all of it, as `.github/workflows/deps.yml` does each day. A release has
 the Go that `go.mod` names: after a fault in Go itself, that line moves.
 

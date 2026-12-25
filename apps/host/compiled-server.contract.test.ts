@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { version } from "../../package.json";
-import { binaryName, buildBinary } from "../../scripts/server-artifact.ts";
+import { binaryName, buildBinary, carriesTunnel } from "../../scripts/server-artifact.ts";
 import type { ServerPlatform } from "../../scripts/server-manifest.ts";
 
 const platform = `${process.platform === "win32" ? "windows" : process.platform}-${process.arch}` as ServerPlatform;
@@ -96,6 +96,8 @@ describe("the compiled server", () => {
     while (!existsSync(join(home, "told"))) { if (Date.now() > deadline) throw new Error("the program was not started"); await Bun.sleep(20); }
     expect(JSON.parse(readFileSync(join(home, "told"), "utf8"))).toMatchObject({ relays: ["free"], keys: [] });
     expect(statSync(program).mode & 0o777).toBe(0o700);
+    // what a release is held to before it is signed
+    expect([carriesTunnel(binary), carriesTunnel(probe)]).toEqual([true, false]);
   }, 60_000);
 
   it("refuses an entry it does not have with exit status 2", () => {

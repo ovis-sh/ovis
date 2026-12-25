@@ -70,6 +70,9 @@ async function main(args: string[]): Promise<void> {
     await Bun.Archive.write(archive, entries, { compress: "gzip" });
     renameSync(archive, join(out, DIST_ARCHIVE));
   } else if (verb === "manifest" && rest.length === 0) {
+    // without it a server would look well, and open no PC from any network
+    const { carriesTunnel } = await artifact(), bare = SERVER_PLATFORMS.filter((platform) => !platform.startsWith("windows") && !carriesTunnel(join(out, releaseFile(platform))));
+    if (bare.length) fail(`No ovis-tunnel in ${bare.map(releaseFile).join(", ")}: a release's server carries the program of next/connection (scripts/server-artifact.ts)`);
     const sources = sourceTrees();
     if ("error" in sources) fail(sources.error);
     const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string };
