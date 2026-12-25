@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { type Open, placeOf, withBack, withNext, withOpen } from "./open.ts";
+import { withBack, withNext } from "./back.ts";
+import { type Open, placeOf, withOpen } from "./open.ts";
 
 const at = (name: string) => ({ pane: "p", at: `file/${name}` });
 const shown = (all: readonly Open[]) => all.map((box) => box.at);

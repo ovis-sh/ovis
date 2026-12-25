@@ -101,12 +101,6 @@ export function hidePc(id: string, shown: readonly string[]): void {
   hidden(now);
 }
 
-/** The pane of the PC `id` that somebody had open last in the old client, on this device. */
-export function lastOpen(id: string): string | undefined {
-  const kept = saved("ovis:last-viewed-pane");
-  return Array.isArray(kept) ? kept.find((entry): entry is [string, string] => Array.isArray(entry) && entry[0] === `pc:${id}:${id}` && typeof entry[1] === "string")?.[1] : undefined;
-}
-
 /**
  * The theme somebody chose for light or for dark; one this client has no colours for is Codex. A record from before
  * there was one for each has its palette, and Amber where it names none.

@@ -5,7 +5,7 @@ import { panesIn } from "../../protocol/shape.ts";
 import type { Pane } from "../../protocol/v1.ts";
 import { AlertButton, useAlerts } from "../alert-switch.tsx";
 import { fixed, linkToFile } from "../box/first.ts";
-import { change, NO_PAGE, type Place, placeOf, useOpen, withOpen } from "../box/open.ts";
+import { BOX_SIZE, change, NO_PAGE, type Place, placeOf, useOpen, withOpen } from "../box/open.ts";
 import { useChanges } from "../box/use-changes.ts";
 import { Awaited } from "../awaited.tsx";
 import { copyTold } from "../copy.ts";
@@ -25,7 +25,7 @@ import type { PcView } from "../pc.ts";
 import { faceOf, isAway, isOn, lastLooked, linkTo, linkToNew, needs, ownOf, paneOf, tabsOf, waitingAfter, workspacesOf } from "../pcs.ts";
 import { pullChoices, PullFoot } from "../pull.tsx";
 import { standOf } from "../read.ts";
-import { remember } from "../remember.ts";
+import { recall, remember } from "../remember.ts";
 import { Restarted } from "../restarted.tsx";
 import { settings } from "../settings.ts";
 import { shows, use, used, viewed } from "../used.ts";
@@ -111,7 +111,8 @@ export function PaneScreen(props: ScreenProps) {
   // the open list and the foot of a wide window say it themselves
   const count = narrow && !covered ? elsewhere.length : 0;
   const workspace = pc && pane && workspacesOf(pc).find(({ panes }) => panes.includes(pane.id)), pulls = workspace?.pulls;
-  const home = pc && workspace ? `${pc.address}|${workspace.id}` : "", kept = useOpen(home), busy = useRef(new Set<number>()), loaded = useBoxes(!narrow);
+  const home = pc && workspace ? `${pc.address}|${workspace.id}` : "", kept = useOpen(home), busy = useRef(new Set<number>()), loaded = useBoxes(!narrow), boxFailed = useBoxes.useFailed(), noBoxes = useRef(false);
+  if (boxFailed) noBoxes.current = true;
   // a device that may only watch is given no files: what it had open comes back once it may, and what somebody writes in one stays. What a helper says is of its own pane alone
   const open = kept.filter(({ id, at, pane }) => at.startsWith("helper/") ? paneOf(pc!, pane) : !pc?.watch || !/^(?:file\/|changes$)/.test(at) || busy.current.has(id));
   /** On a PC a link to a box of this workspace opens it beside, and the address stays. */
@@ -133,7 +134,7 @@ export function PaneScreen(props: ScreenProps) {
 
   const changes = useChanges(pc, narrow || pc?.watch ? undefined : pane, false), changed = changes && "files" in changes ? changes.files.length : 0;
   const other = FACES.find(({ face }) => face !== shown)!;
-  const boxed = !narrow && open.length > 0 && loaded;
+  const boxed = !narrow && open.length > 0 && (loaded !== null || !noBoxes.current), waitBox = boxed && !loaded, boxAt = waitBox ? Number(recall(BOX_SIZE)) : 0;
   const layout = useLayout(pc, workspace, pane, drafts);
   const steps = useSteps(), strip = pc && pane && workspace && <Strip pc={pc} away={away} workspace={workspace} pane={pane} read={read} layout={layout} asks={menu !== null} />;
   const toOther = pc && pane && linkTo(pc, pane.id, other.face), kind = (face: string) => face === "terminal" ? "terminal" as const : "chat" as const;
@@ -188,7 +189,7 @@ export function PaneScreen(props: ScreenProps) {
   return (
     <main data-away={isOwn(address) ? undefined : ""} className="pane flex h-full min-w-0 flex-col bg-panel max-wide:has-[.composer.over]:not-has-[.opened]:[--over:2rem]" onClick={openBeside}>
       <header ref={stands} className="relative flex-none border-hair bg-chrome pt-safe max-wide:border-b">
-        <p role="status" className="pointer-events-none absolute top-full right-2 z-20 mt-1.5 max-w-85 rounded-md border border-hair-strong bg-pop px-3 py-2 text-xs text-text shadow-menu empty:hidden">{alerts.said}</p>
+        <p role="status" className="pointer-events-none absolute top-full right-2 z-10 mt-1.5 max-w-85 rounded-md border border-hair-strong bg-pop px-3 py-2 text-xs text-text shadow-menu empty:hidden">{alerts.said}</p>
         <div className="@container flex h-12.75 items-center gap-2 pr-[calc(.75rem+env(safe-area-inset-right,0px))] pl-[calc(.75rem+var(--beside,env(safe-area-inset-left,0px)))] wide:h-10.25">
           {narrow && !covered && <a className={`back ${TOOL}`} href={`${HOME}/`} aria-label={elsewhere.length ? t.backWaiting(elsewhere.length) : t.back}><Menu size={18} /></a>}
           {narrow && covered && <><span className="grid size-11 flex-none place-items-center"><img className="rounded-sm" width={22} height={22} src={icon} alt="Ovis" /></span>{pc && <span className="min-w-0 flex-1 truncate font-semibold tracking-tight text-strong">{pc.name}{workspace && <small className="ml-2 text-xs font-normal text-dim">{workspace.name}</small>}</span>}</>}
@@ -215,12 +216,12 @@ export function PaneScreen(props: ScreenProps) {
       {layout.said}
       {pc && pane && <Restarted key={`stopped ${address}|${pane.id}`} pcs={[pc]} pane={pane.id} />}
       {gone && left && <left.Gone href={today(address, at["pane"], shown || "chat")} close={() => drafts.readLeft(address)} />}
-      {pc && pane ? <div className="flex min-h-0 flex-1">
-        <div className={`flex min-w-0 flex-1 flex-col wide:bg-chrome wide:pl-0.75 ${boxed ? "" : "wide:pr-0.75"}`}><Panes key={address} pc={pc} tab={tab} shown={pane} layout={layout}
+      {pc && pane ? <div className="flex min-h-0 flex-1 wide:bg-chrome">
+        <div style={waitBox ? { maxWidth: boxAt > 0 ? `clamp(25%,${boxAt}px,75%)` : "50%" } : undefined} className={`flex min-w-0 flex-1 flex-col wide:bg-chrome wide:pl-0.75 ${boxed ? "" : "wide:pr-0.75"}`}><Panes key={address} pc={pc} tab={tab} shown={pane} layout={layout}
           head={!narrow && tab && !(PHONE && "pane" in tab.shape) ? (one) => <Head pc={pc} workspace={workspace!} tab={tab} pane={one} on={one === pane} layout={layout} turn={turnOf(one)}
             status={!one.agent || away ? null : standOf(seen, `${address}|${one.id}`, one)} /> : undefined}
           face={(one) => one.unrestored ? why ? <why.Unrestored pane={one} /> : <Awaited part={useAway} /> : <Faces {...props} pc={pc} pane={one} shown={faceShown(one)} front={one === pane && !covered} offer={one === pane ? offer : undefined} />} /></div>
-        {boxed && <loaded.Boxes pc={pc} pane={pane} workspace={home} boxes={open} busy={busy} />}
+        {boxed && loaded && <loaded.Boxes pc={pc} pane={pane} workspace={home} boxes={open} busy={busy} />}
       </div> : <p className="m-auto p-8 text-center text-dim"><None pcs={pcs} pc={pc} />{pc?.connection === "update" && <> <a className="text-accent" href={today(address, at["pane"], shown || "chat")}>{t.openInOld}</a></>}{last && <> <a className="text-accent" href={last} data-replace>{t.toLast}</a></>}</p>}
       {!narrow && pc && <footer ref={stands} {...shows("status_bar")} className="flex h-7 flex-none items-center gap-3 bg-chrome px-3 text-xs text-text">
         <span className="flex min-w-0 items-center gap-1"><Monitor size={14} className="flex-none text-dim" /><b className="truncate font-medium">{pc.name}</b>{workspace && <span className="truncate">› {workspace.name}</span>}</span>

@@ -104,6 +104,8 @@ try {
         await page.goto(root);
         const dialog = page.getByRole("dialog", { name: DIALOG, exact: true });
         await dialog.waitFor();
+        // while it still looks for agents: the list that comes into it moves its buttons from under no finger
+        if (phone) assert.equal(await dialog.evaluate((sheet: HTMLElement) => sheet.offsetHeight), Math.round(size.height * 0.92), `as high from the start as it gets ${at}`);
         await settled(page);
         assert.equal(await dialog.getAttribute("aria-modal"), "true", `the guide is a modal dialog ${at}`);
         assert.equal(await page.getByRole("region", { name: "Setup guide", exact: true }).count(), 0, `no in-page guide ${at}`);

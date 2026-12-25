@@ -5836,6 +5836,7 @@ export const WAYS: Ways = {
     await back(() => {}, "Later 49.");
     ok(Math.abs(await rest(next) - stood) <= 2);
   } },
+
   "a line that stood low on the screen is there again once there is room above it, but not under who taps it or marks words; and who finds it gone has seen what stands at the end": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     const tab = (pane: string): Locator => page.locator(`.pane nav a[href$="/pane/${pane}"]`), log = page.getByRole("log"), line = page.getByText("Line 110."), fetch = pc.fetch.bind(pc);
     let older = Promise.withResolvers<void>();
@@ -5878,6 +5879,7 @@ export const WAYS: Ways = {
     await see(page.getByRole("button", { name: "To the newest" }));
     equal(await page.getByRole("button", { name: "New below" }).count(), 0);
   } },
+
   "whoever goes to another tab right after a scroll comes back to where that led, also where rows became higher in the same moment": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     const tab = (pane: string): Locator => page.locator(`.pane nav a[href$="/pane/${pane}"]`), line = page.getByText("Line 30.");
     pc.gone("question:q1");
@@ -5899,6 +5901,71 @@ export const WAYS: Ways = {
     await see(page.getByText("All of export."));
     await tab("pay").click();
     await until(async () => await line.count() === 1 && Math.abs(await rest(line) - at) <= 2);
+  } },
+
+  "a chat read deep in a long answer beside a box keeps its place and width over a reload while the box comes late": { size: { width: 1000, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const longAnswer = Array.from({ length: 90 }, (_, i) => `Line ${i + 1}: ${"long wrapped words in a narrow chat beside a box ".repeat(2)}`).join("\n\n");
+    pc.chats.set("pay", talk({ type: "user", text: "Explain everything." }, { type: "text", text: longAnswer }, { type: "user", text: "Thanks." }, { type: "text", text: "Done." }));
+    await page.addInitScript(() => {
+      const frames: { top: number; width: number }[] = [];
+      Object.assign(globalThis, { frames });
+      const look = (): void => {
+        const box = document.querySelector(".chat .scroller");
+        const p = box && [...box.querySelectorAll("p")].find((el) => el.textContent?.startsWith("Line 49:"));
+        if (box && p) frames.push({ top: p.getBoundingClientRect().top, width: Math.round(box.clientWidth) });
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    await open("/next/pane/pay/file/README.md");
+    await see(page.locator("[data-box]").getByText("checkout-api"));
+    const line = page.locator(".chat").getByText(/^Line 49:/), scroller = page.locator(".chat .scroller");
+    const widthOf = (): Promise<number> => scroller.evaluate((el) => Math.round(el.clientWidth));
+    const checkReload = async (): Promise<number> => {
+      await line.evaluate((el) => el.scrollIntoView({ block: "start" }));
+      const at = await rest(line), wide = await widthOf();
+      await until(async () => (await page.evaluate<string>("sessionStorage.getItem('ovis:next-places') ?? ''")).includes("below"));
+      // clear SW cache so boxes-*.js is fetched from pc and held 200 ms after the chat rows arrive
+      await page.evaluate(async () => {
+        for (const one of await navigator.serviceWorker.getRegistrations()) await one.unregister();
+        for (const name of await caches.keys()) await caches.delete(name);
+      });
+      const before = pc.parts.filter((p) => /\/boxes-/.test(p)).length;
+      const release = pc.hold(/\/boxes-/), reloaded = page.reload();
+      await until(() => pc.parts.filter((p) => /\/boxes-/.test(p)).length > before);
+      await see(line);
+      await Bun.sleep(200);
+      release();
+      await reloaded;
+      await see(page.locator("[data-box]").getByText("checkout-api"));
+      await Bun.sleep(300);
+      const frames = await page.evaluate<{ top: number; width: number }[]>("frames");
+      const now = await rest(line);
+      ok(frames.length > 0, "no frames recorded");
+      ok(Math.abs(now - at) <= 2, `ended at ${Math.round(now)}, expected ${Math.round(at)}; widths=${[...new Set(frames.map((f) => f.width))].join(", ")}; tops=${[...new Set(frames.map((f) => Math.round(f.top)))].join(", ")}`);
+      ok(frames.every((f) => Math.abs(f.top - at) <= 2), `top jumped from ${Math.round(at)}: ${[...new Set(frames.map((f) => Math.round(f.top)))].join(", ")}`);
+      ok(frames.every((f) => Math.abs(f.width - wide) <= 1), `width jumped from ${wide}: ${[...new Set(frames.map((f) => f.width))].join(", ")}`);
+      return wide;
+    };
+    const initialWidth = await checkReload();
+    // also after dragging the box edge to another saved width
+    const edge = (await page.getByRole("separator", { name: /^Width of the boxes/ }).boundingBox())!;
+    await page.mouse.move(edge.x, 400);
+    await page.mouse.down();
+    await page.mouse.move(edge.x + 80, 400);
+    await page.mouse.up();
+    await until(async () => await widthOf() >= initialWidth + 70);
+    const draggedWidth = await checkReload();
+    // if the boxes chunk fails to load, the chat takes all the width
+    await page.evaluate(async () => {
+      for (const one of await navigator.serviceWorker.getRegistrations()) await one.unregister();
+      for (const name of await caches.keys()) await caches.delete(name);
+    });
+    pc.lacks = /\/boxes-/;
+    await page.reload();
+    await see(line);
+    await until(async () => await widthOf() > draggedWidth + 150);
   } },
   "a place further up is found also where the PC is slow, and the window becomes another one meanwhile": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
@@ -7083,6 +7150,19 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByText("<details>"));
   } },
 
+  "a file by its address is the one that was asked for, though its pane goes to another folder before the box is here": { size: { width: 1280, height: 780 }, async walk({ page, pc, open }) {
+    pc.files.set("/home/me/shop/README.md", "the first folder").set("/home/me/shop/src/README.md", "the second folder");
+    const known = pc.entities.get("pane:pay") as Pane, give = pc.hold(/\/boxes-/), asked = page.waitForRequest(/\/boxes-/);
+    await open("/next/pane/pay/file/README.md");
+    await asked;
+    await Bun.sleep(300);
+    pc.put({ ...known, folder: "/home/me/shop/src" });
+    await Bun.sleep(300);
+    give();
+    await see(page.getByText("the first folder"));
+    equal(await page.getByText("the second folder").count(), 0);
+  } },
+
   "an edit stays with its file: the pane goes to another folder, and a second box on it saves first": { async walk({ page, pc, open }) {
     const path = "/home/me/shop/README.md", below = "/home/me/shop/src/README.md", text = pc.files.get(path)!, field = page.getByRole("textbox", { name: "README.md" });
     const known = pc.entities.get("pane:pay") as Pane;
@@ -7130,9 +7210,16 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     for (const width of [360, 1280]) {
       await page.setViewportSize({ width, height: 780 });
       pc.files.delete(gone);
+      // on a PC, a late boxes chunk must not let the box slide in from outside the window after the pane has already stood at full width
+      const hold = width > 768 ? pc.hold(/\/boxes-/) : null;
+      if (hold) {
+        await page.addInitScript(`{ const own = Element.prototype.animate; Element.prototype.animate = function (...given) { const move = own.apply(this, given); if (this.hasAttribute("data-box")) move.pause(); return move; }; }`);
+        void page.waitForRequest(/\/boxes-/).then(() => setTimeout(hold, 200));
+      }
       await open(`/next/pane/pay/file/${encodeURIComponent(gone)}`);
       await see(none.getByText(gone));
-      ok(await none.evaluate((words) => { const { left, right } = words.getBoundingClientRect(); return left >= 0 && right <= innerWidth; }));
+      // the words themselves: a path in one line leaves the box as wide as it was
+      ok(await none.evaluate((words) => { const all = document.createRange(); all.selectNodeContents(words); const { left, right } = all.getBoundingClientRect(); return left >= 0 && right <= innerWidth; }));
       ok(await inView(again));
       // still nothing there: it is looked for, and says so once more
       await Promise.all([page.waitForRequest((request) => request.url().includes("/v1/files?")), tap(again)]);
@@ -7782,6 +7869,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // what was begun does not wait any more
     await page.getByRole("button", { name: "Start", exact: true }).tap();
     await until(() => pc.typed.at(-1)?.includes('"refunds"') === true);
+    // whoever goes before the page has heard of it finds the words again, as nobody could say what came of them
     await until(() => new URL(page.url()).pathname.startsWith("/next/pane/"));
     await open("/next/new");
     await see(name);
@@ -9475,6 +9563,59 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(new URL(page.url()).pathname, "/next/pane/count");
   } },
 
+  "a note covers what stands in the page, but not what somebody chooses from or writes in, and is pressed in its very middle": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab");
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
+      { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
+    const middle = async (what: Locator): Promise<number> => { const { x, width } = (await what.boundingBox())!; return x + width / 2; };
+    // the line beside a box of files, and that between two panes in one tab
+    for (const [pane, divides] of [["count", /^Width of the boxes/], ["pay", "Resize split"]] as const) {
+      await open(`/next/pane/${pane}`);
+      if (pane === "count") await page.getByRole("link", { name: "Files", exact: true }).click();
+      const line = page.getByRole("separator", { name: divides }), view = note(page).getByRole("link", { name: "View", exact: true });
+      // that of the boxes has no width of its own, so none is seen
+      await line.waitFor({ state: "attached" });
+      asks(pc, "refund", { id: `beside ${pane}`, text: "", about: null, options: [] });
+      await see(view);
+      const apart = Math.abs(await middle(view) - await middle(line));
+      ok(apart < 3, `${apart} px`);
+      await tap(view);
+      await see(page.getByRole("heading", { name: "환불 단추 만들기" }));
+    }
+    // what a program wants to copy, over the first lines of a terminal: the words of a question are read there
+    const terminal = pc.terminal("retry"), copies = page.getByText("The program wants to copy"), words = note(page).getByText("Delete the refunds?");
+    terminal.print("$ ");
+    // a browser lets a page copy only after a tap, but for the Safari of these ways
+    await page.addInitScript(() => { navigator.clipboard.writeText = () => Promise.reject(new Error("no tap")); });
+    await open("/next/pane/retry/terminal");
+    await until(async () => (await page.locator("section.terminal").textContent())!.includes("$"));
+    terminal.print(`\x1b]52;c;${btoa("some words")}\x07`);
+    await see(copies);
+    asks(pc, "refund", { id: "over a line", text: "Delete the refunds?" });
+    await words.click({ trial: true });
+    await tap(note(page).getByRole("button", { name: "Dismiss", exact: true }));
+    await gone(note(page));
+    await see(copies);
+    // over a phone's keyboard there is no room for both
+    await page.setViewportSize({ width: 390, height: 480 });
+    await open("/next/pane/count");
+    await box(page).fill("/");
+    asks(pc, "refund", { id: "under a list", text: "Delete the refunds?" });
+    await see(words);
+    await page.getByRole("option").first().click({ trial: true });
+    pc.another("pay", talk({ type: "user", text: "why twice?" }, { type: "text", text: "It was tried again." }));
+    await open("/next/pane/pay");
+    const comment = page.getByRole("button", { name: "Comment", exact: true }), field = page.getByRole("textbox", { name: "Comment" });
+    // what the PC tells may be drawn over what was selected
+    await until(async () => { await page.evaluate(() => { const reply = document.querySelector(".row > .says"); if (reply) getSelection()!.selectAllChildren(reply); }); await Bun.sleep(100); return comment.isVisible(); });
+    await comment.tap();
+    await field.fill("and why?");
+    asks(pc, "refund", { id: "under a comment", text: "Delete the refunds?" });
+    await see(words);
+    // where its first words stand
+    await field.click({ trial: true, position: { x: 20, y: 16 } });
+  } },
+
   "a press on a note counts for what stood there when it began": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     await elsewhere(page, open);
     asks(pc, "refund");
@@ -9628,6 +9769,15 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.change("retry", { status: "done", since: Date.now() });
     await see(note(page).getByText("재시도 테스트"));
     await gone(note(page));
+    // a slow first frame must not burn the note's time before it is drawn and tappable
+    await page.evaluate(() => {
+      const own = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (cb) => {
+        if (!document.querySelector("[aria-label='News from other panes']")) return own(cb);
+        window.requestAnimationFrame = own;
+        return window.setTimeout(() => own(cb), 3_100);
+      };
+    });
     pc.change("refund", { status: "done", since: Date.now() });
     await tap(note(page).getByRole("link"));
     await see(page.getByRole("heading", { name: "환불 단추 만들기" }));
@@ -10638,6 +10788,25 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByText("landing"));
     pcs.get("")!.hung = true;
     await page.locator(".connection").getByText(/No answer/).waitFor({ timeout: 15_000 });
+  } },
+
+  "the mark of a rarer agent has its room before it comes": { async walk({ page, pc, open }) {
+    pc.change("export", { agent: { id: "grok", name: "Grok" } });
+    const bring = pc.hold(/\/marks-.*\.js$/), opened = open("/next/");
+    const row = page.locator(".agents li > div", { hasText: "내보내기 버튼" });
+    const mark = row.locator(".mark"), title = row.locator(".title");
+    await see(row);
+    await until(() => pc.parts.some((path) => /\/marks-/.test(path)));
+    equal(await mark.locator("svg").count(), 0);
+    const beforeMark = (await mark.boundingBox())!, beforeTitle = (await title.boundingBox())!;
+    deepEqual([Math.round(beforeMark.width), Math.round(beforeMark.height)], [16, 16]);
+    bring();
+    await opened;
+    await see(mark.locator("svg"));
+    const afterTitle = (await title.boundingBox())!;
+    deepEqual([Math.round(afterTitle.x), Math.round(afterTitle.y), Math.round(afterTitle.width)], [Math.round(beforeTitle.x), Math.round(beforeTitle.y), Math.round(beforeTitle.width)]);
+    await row.locator("a").tap();
+    await page.waitForURL("**/next/pane/export");
   } },
 };
 

@@ -18,25 +18,30 @@ export const write: Write = (late) => ask(awaited(late));
 export class Place {
   #waits: ReturnType<typeof setTimeout> | undefined;
   #given: { write: Write; leave: () => void } | null = null;
+  #pressed = false;
   readonly #over = new AbortController();
 
   constructor(host: HTMLElement) {
     const { signal } = this.#over;
-    host.addEventListener("mousedown", ({ button, isTrusted }) => { if (button === 0 && isTrusted) this.#hold(HELD_MS); }, { capture: true, signal });
+    host.addEventListener("mousedown", ({ button, isTrusted }) => { if (button === 0 && isTrusted) { this.#pressed = true; this.#hold(HELD_MS); } }, { capture: true, signal });
     // a copy with the keys in the midst of it takes the place, and is a press of its own
     host.addEventListener("copy", () => { if (this.#given) this.#hold(0); }, { capture: true, signal });
     // what was marked is copied first, and a second press may come before that
     window.addEventListener("mouseup", ({ button }) => {
       if (button !== 0) return;
+      this.#pressed = false;
       clearTimeout(this.#waits);
       const given = this.#given;
       setTimeout(() => { if (this.#given === given) this.#given = null; given?.leave(); });
     }, { signal });
-    window.addEventListener("blur", ({ target }) => { if (target === window) this.#leave(); }, { signal });
+    window.addEventListener("blur", ({ target }) => { if (target === window) { this.#pressed = false; this.#leave(); } }, { signal });
   }
-  close(): void { this.#over.abort(); this.#leave(); }
+  close(): void { this.#over.abort(); this.#pressed = false; this.#leave(); }
+  /** This press is already known to need a late copy: take the place before the browser's grace runs out. */
+  now(): void { if (this.#pressed && !this.#given) this.#hold(0); }
   /** For the one copy that comes now; null where the button was held for no longer than any other, or the browser gives no place. */
   take(): Write | null {
+    this.#pressed = false;
     clearTimeout(this.#waits);
     const given = this.#given;
     this.#given = null;
