@@ -58,6 +58,8 @@ export const Pc = z.object({
   run: z.optional(z.string()),
   /** Why the runtime does not answer now; what it said last stays in the list. */
   problem: z.nullable(z.string()),
+  /** Told with `problem`: it is being asked, and has not failed to answer so far. */
+  reads: z.optional(z.boolean()),
   /** Told with `problem`: it does not run, and somebody has to start it. */
   off: z.optional(z.boolean()),
   /** The workspaces in the order to show them. */

@@ -1,6 +1,7 @@
 import { panesIn } from "../protocol/shape.ts";
 import { type Entity, type Event, keyOf, type Pane, type Pc, type Question, type Status, type Tab } from "../protocol/v1.ts";
 import { Refusal } from "./ask.ts";
+import { Called } from "./called.ts";
 import { Chats } from "./chats.ts";
 import { Names } from "./names.ts";
 import type { Limits } from "./limits.ts";
@@ -37,11 +38,13 @@ export class List {
   #repos = new Repos();
   #pulls: Pulls;
   #names = new Names();
+  readonly #called: Called;
   /** By pane, until when it is looked at because something was typed into it. */
   #expected = new Map<string, number>();
 
   constructor(private readonly runtime: Runtime, name: string, private readonly everyMs = 1_000, private readonly chats = new Chats(runtime), private readonly questions = new Questions(runtime, chats), private readonly rests = new Rests(runtime, chats), private readonly limits: Limits | null = null, private readonly known: (pane: string) => Pick<Pane, "quiet" | "finish" | "parent" | "page"> = () => ({}), private readonly told: () => Pick<Pc, "run" | "server" | "others" | "usage" | "stopped" | "settings"> = () => ({}), private readonly asksPulls: () => boolean = () => true) {
     this.#pulls = new Pulls(chats);
+    this.#called = new Called(chats);
     this.#pc = { kind: "pc", name, runtime: runtime.kind, version: null, problem: null, workspaces: [], looks: true };
   }
 
@@ -77,9 +80,10 @@ export class List {
     return { type: "all", entities: [...this.#entities.values()].map(({ entity }) => entity.kind === "pc" ? { ...entity, ...this.told() } : entity) };
   }
 
-  /** The same while the runtime lets somebody wait for the first reading: what was known, and at least the other PCs. */
+  /** The same while somebody waits for the first reading, which may only take its time: what was known, and at least the other PCs. */
   late(): Event {
-    return { type: "all", entities: [{ ...this.#pc, problem: "no answer yet", ...this.told() }, ...[...this.#entities.values()].map(({ entity }) => entity).filter(({ kind }) => kind !== "pc")] };
+    const { problem } = this.#pc;
+    return { type: "all", entities: [{ ...this.#pc, ...problem === null ? { problem: "no answer yet", reads: true } : {}, ...this.told() }, ...[...this.#entities.values()].map(({ entity }) => entity).filter(({ kind }) => kind !== "pc")] };
   }
 
   /**
@@ -130,7 +134,7 @@ export class List {
   async #read(): Promise<void> {
     try {
       const { version, workspaces, tabs, panes: found, marks, logout, lost } = await this.runtime.read();
-      const [placed, rested, chats] = await Promise.all([this.runtime.elsewhere ? workspaces.map((workspace) => ({ ...workspace, worktrees: undefined })) : this.#repos.place(workspaces), this.#ask(this.#names.of(found, tabs), marks).then((panes) => this.rests.of(panes, marks)), this.chats.marks(found.map(({ id }) => id))]), first = this.#pc.version === null;
+      const [placed, rested, chats] = await Promise.all([this.runtime.elsewhere ? workspaces.map((workspace) => ({ ...workspace, worktrees: undefined })) : this.#repos.place(workspaces), this.#ask(this.#called.of(this.#names.of(found, tabs), this.runtime.elsewhere ? new Map() : this.#names.bare, marks), marks).then((panes) => this.rests.of(panes, marks)), this.chats.marks(found.map(({ id }) => id))]), first = this.#pc.version === null;
       this.#pc = { ...this.#pc, version, problem: null, off: undefined, workspaces: workspaces.map(({ id }) => id), logout, lost, ...this.told() };
       const here = new Set(found.map(({ id }) => id));
       // herdr tells of a closed tab, not of its panes: the host may still name one that ended with it
