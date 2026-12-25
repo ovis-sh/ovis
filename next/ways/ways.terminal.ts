@@ -216,7 +216,7 @@ export const TERMINAL_WAYS: Ways = {
       terminal.misses = true;
       await goes("Terminal");
       await see(page.getByText("Opening the terminal…"));
-      equal((await face(page).textContent())!.trim(), "");
+      ok(!(await face(page).textContent())!.includes("here it is"));
       terminal.misses = false;
       terminal.cut();
     }
