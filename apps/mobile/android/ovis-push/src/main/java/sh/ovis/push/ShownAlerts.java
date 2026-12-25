@@ -80,16 +80,19 @@ final class ShownAlerts {
         return String.valueOf(alert.extras.getString(ID));
     }
 
-    /** Says `text` in place of what `alert` says, without its buttons and without a sound. It opens what it did. */
-    static void say(Context context, String tag, Notification alert, int text) {
+    /** Says `text` in place of what `alert` says, without its buttons. It opens what it did. */
+    static void say(Context context, String tag, Notification alert, int text, boolean silent) {
         String said = context.getString(text);
-        again(context, tag, alert, new NotificationCompat.Builder(context, alert).setContentText(said).setStyle(new NotificationCompat.BigTextStyle().bigText(said)).setSubText(null).clearActions());
+        again(context, tag, alert, new NotificationCompat.Builder(context, alert).setContentText(said).setStyle(new NotificationCompat.BigTextStyle().bigText(said)).setSubText(null).clearActions(), silent);
     }
 
-    /** `say`, until it stands there: Android drops what an app says too often in a second, and nothing else follows. */
+    /**
+     * `say`, as an alert of its own, for whoever pressed may look elsewhere by now; and until it stands there: Android drops
+     * what an app says too often in a second, and nothing else follows.
+     */
     static void sayLast(Context context, String tag, Notification alert, int text) {
         for (int tries = 0; tries < 4; tries++) {
-            say(context, tag, alert, text);
+            say(context, tag, alert, text, false);
             SystemClock.sleep(250);
             StatusBarNotification up = under(context, tag);
             if (up == null || !idOf(up.getNotification()).equals(idOf(alert)) || context.getString(text).contentEquals(up.getNotification().extras.getCharSequence(Notification.EXTRA_TEXT, ""))) return;
@@ -98,12 +101,12 @@ final class ShownAlerts {
 
     /** Says `text` over what `alert` says, and leaves the rest as it is: whoever answers from it has to read the question. */
     static void hint(Context context, String tag, Notification alert, int text) {
-        again(context, tag, alert, new NotificationCompat.Builder(context, alert).setSubText(context.getString(text)));
+        again(context, tag, alert, new NotificationCompat.Builder(context, alert).setSubText(context.getString(text)), true);
     }
 
     /** Unless a newer one took its place. */
-    private static synchronized void again(Context context, String tag, Notification alert, NotificationCompat.Builder now) {
-        if (isLatest(tag, idOf(alert))) NotificationManagerCompat.from(context).notify(tag, 0, now.setOnlyAlertOnce(true).setSilent(true).build());
+    private static synchronized void again(Context context, String tag, Notification alert, NotificationCompat.Builder now, boolean silent) {
+        if (isLatest(tag, idOf(alert))) NotificationManagerCompat.from(context).notify(tag, 0, now.setOnlyAlertOnce(silent).setSilent(silent).build());
     }
 
     /** Closes `alert`, and none that took its place. */

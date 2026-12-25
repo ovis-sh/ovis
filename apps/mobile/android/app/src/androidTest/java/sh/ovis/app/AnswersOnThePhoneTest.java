@@ -41,6 +41,8 @@ public class AnswersOnThePhoneTest {
         if (Build.VERSION.SDK_INT >= 33) {
             InstrumentationRegistry.getInstrumentation().getUiAutomation().grantRuntimePermission(context.getPackageName(), Manifest.permission.POST_NOTIFICATIONS);
         }
+        // a phone that is locked asks for that first
+        InstrumentationRegistry.getInstrumentation().getUiAutomation().executeShellCommand("wm dismiss-keyguard").close();
         PushPhone.reset(context);
         for (String id : new String[] { A_ID, B_ID, C_ID }) PushPhone.subscribed(context, BuildConfig.APP_ORIGIN + "/s/" + id + "/", "key" + id, "https://push.ovis.sh/v1/push/" + id, "t1");
         PushPhone.way(new PcWay() {
@@ -78,6 +80,10 @@ public class AnswersOnThePhoneTest {
         return String.valueOf(alert.extras.getCharSequence(Notification.EXTRA_TEXT));
     }
 
+    private static boolean isSilent(Notification alert) {
+        return (alert.flags & Notification.FLAG_ONLY_ALERT_ONCE) != 0;
+    }
+
     /** The alert under `tag`, once it says `text`: the system lists the one before it for a moment longer. */
     private Notification alert(String tag, String text) throws Exception {
         for (long end = SystemClock.uptimeMillis() + 10_000; ; SystemClock.sleep(50)) {
@@ -104,7 +110,9 @@ public class AnswersOnThePhoneTest {
         if (Build.VERSION.SDK_INT >= 31) assertTrue(alert.actions[0].isAuthenticationRequired() && alert.actions[1].isAuthenticationRequired());
         answers = new CountDownLatch(1);
         alert.actions[1].actionIntent.send();
-        assertNull(says(A_ID, sh.ovis.push.R.string.ovis_push_answer_sending).actions);
+        Notification sending = says(A_ID, sh.ovis.push.R.string.ovis_push_answer_sending);
+        assertNull(sending.actions);
+        assertTrue("makes a sound", isSilent(sending));
         alert.actions[0].actionIntent.send();
         SystemClock.sleep(1000);
         answers.countDown();
@@ -122,6 +130,7 @@ public class AnswersOnThePhoneTest {
             alert.actions[0].actionIntent.send();
             Notification after = says(A_ID, one[1]);
             assertNull(after.actions);
+            assertFalse("nobody hears of it", isSilent(after));
             assertEquals(alert.contentIntent, after.contentIntent);
             // Android drops what an app says more than five times a second
             SystemClock.sleep(1500);

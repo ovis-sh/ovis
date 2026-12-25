@@ -132,7 +132,7 @@ public final class AlertAnswers extends BroadcastReceiver {
             return;
         }
         if (!answered.add(ShownAlerts.idOf(alert))) return;
-        ShownAlerts.say(context, tag, alert, R.string.ovis_push_answer_sending);
+        ShownAlerts.say(context, tag, alert, R.string.ovis_push_answer_sending, true);
         int status = way(context).send(press.getStringExtra(SERVER), "/api/pane/prompt/answer", press.getStringExtra(ANSWER), SECONDS);
         if (status / 100 == 2) ShownAlerts.close(context, tag, alert);
         else ShownAlerts.sayLast(context, tag, alert, status == 409 ? R.string.ovis_push_answer_gone : status == 0 ? R.string.ovis_push_answer_unsent : R.string.ovis_push_answer_unsure);
