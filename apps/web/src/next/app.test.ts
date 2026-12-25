@@ -81,3 +81,42 @@ it("keeps the app's alerts at the PC, takes away what is over, and tells the app
   appHears([{ address: "", connection: "live", entities: new Map([["pc", { kind: "pc", name: "Attic", version: "1" } as unknown as Entity]]) }]);
   expect(asked).toContain("HerdrShell.identify");
 });
+
+it("tells the PC of a new address until the PC has it, also where it was away meanwhile", async () => {
+  const { appHears, lookAfterAlerts } = await import("./app.ts"), real = setTimeout, waits: (() => void)[] = [];
+  const until = async (what: string, is: () => boolean): Promise<void> => { const deadline = Date.now() + 10_000; while (!is()) { if (Date.now() > deadline) throw new Error(`Never: ${what}`); await Bun.sleep(25); } };
+  // it is told by the test when the time to try again has come
+  stand("setTimeout", (run: () => void, ms?: number) => ms === 5_000 ? run() : ms === 30_000 ? waits.push(run) : real(run, ms));
+  try {
+    let seen = (): void => {}, held: object | null = null, now = "live", refuses = false;
+    const told: string[] = [];
+    stand("document", { hidden: false, addEventListener: (_: string, listener: () => void) => { seen = listener; }, activeElement: null, querySelector: () => null });
+    stand("Capacitor", { isNativePlatform: () => true, getPlatform: () => "android", PluginHeaders: [plugin("OvisPush", "checkPermissions", "subscribe", "getSubscription", "listAlerts", "dismiss")],
+      nativePromise: async (_: string, method: string) => {
+        if (method === "subscribe") held = { endpoint: "https://push.test/newer", keys: { p256dh: "a", auth: "b" } };
+        return method === "checkPermissions" ? { notifications: "granted" } : method === "listAlerts" ? { alerts: [] } : { subscription: held };
+      } });
+    stand("fetch", async (url: string, init?: RequestInit) => {
+      if (init?.method !== "POST" || !url.endsWith("/subscribe")) return Response.json({ public_key: "key", ok: true });
+      told.push(now);
+      if (refuses) throw new TypeError("The line broke");
+      return Response.json({ ok: true });
+    });
+    const here = (connection: string): void => { now = connection; appHears([{ address: "", connection, entities: new Map([["pc", { kind: "pc", name: "Attic", version: "1" } as unknown as Entity]]) }]); };
+    here("live");
+    lookAfterAlerts();
+    await until("the PC has the address", () => told.length === 1);
+    // the phone gets another one, and the PC does not hear of it
+    held = null;
+    refuses = true;
+    waits.length = 0;
+    await until("it is to be tried again", () => { if (told.length === 2 && waits.length > 0) return true; seen(); return false; });
+    // nothing is asked of a PC that is away
+    here("connecting");
+    for (const run of waits.splice(0)) run();
+    refuses = false;
+    here("live");
+    await until("the PC has the new one", () => told.length === 3);
+    expect(told).toEqual(["live", "live", "live"]);
+  } finally { stand("setTimeout", real); }
+});

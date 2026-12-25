@@ -29,9 +29,9 @@ export function useAppsClipboard(): void {
 const warn = (error: unknown): void => { console.warn("Ovis: this device's alerts were not looked after", error); };
 /** How an alert names a PC, and where that stands on a page a PC serves itself. */
 const addressOf = (machine: string): string => machine === "local" || !machine ? "" : machine.startsWith("shell-pc-") ? nextPc("", machine) : `/pc/${encodeURIComponent(machine)}`;
-/** So long until it is tried again, and twice as long each time. */
+/** So long until one that failed is tried again, and twice as long each time. */
 const AGAIN_MS = 30_000;
-let latest: Shown = [], settled = false, stayed = false, tried = false, waits = AGAIN_MS, looking: Promise<void> | undefined, told = "";
+let latest: Shown = [], settled = false, stayed = false, tried = false, waits = AGAIN_MS, again: ReturnType<typeof setTimeout> | undefined, looking: Promise<void> | undefined, told = "";
 
 /**
  * As boot.ts does for a PC that the relay reaches: the push relay gives an address up after 60 quiet days, and the phone may
@@ -39,19 +39,33 @@ let latest: Shown = [], settled = false, stayed = false, tried = false, waits = 
  * push of its own, so the client does not look after that.
  */
 async function lookAfter(): Promise<void> {
-  if (!settled || document.hidden || latest.find(({ address }) => address === "")?.connection !== "live") return;
-  const { isAmiss, stayRegistered } = await import("./alerts.ts");
-  if (stayed && !await isAmiss()) return;
-  // where that fails, the line that says so has to look
-  await stayRegistered(null, nativeTransport).finally(() => { tried = true; });
-  stayed = true;
+  try {
+    const { isAmiss, stayRegistered } = await import("./alerts.ts");
+    if (stayed && !await isAmiss()) return;
+    // from here on the phone may have an address that the PC does not know yet
+    stayed = false;
+    // where that fails, the line that says so has to look
+    await stayRegistered(null, nativeTransport).finally(() => { tried = true; });
+    stayed = true;
+    clearTimeout(again);
+    waits = AGAIN_MS;
+  } catch (error) {
+    clearTimeout(again);
+    again = setTimeout(look, waits);
+    waits *= 2;
+    throw error;
+  }
 }
-const look = (): void => { looking ??= lookAfter().catch(warn).finally(() => { looking = undefined; }); };
+const isLive = (): boolean => latest.find(({ address }) => address === "")?.connection === "live";
+/** Not while nobody sees the page or its PC is away: it looks anew once that is over. */
+const look = (): void => { if (settled && !document.hidden && isLive()) looking ??= lookAfter().catch(warn).finally(() => { looking = undefined; }); };
 const tidy = (): void => { if (settled) import("./alerts.ts").then(({ tidyAlerts }) => tidyAlerts(addressOf, () => latest)).catch(warn); };
 
 /** Hears what the PCs show: an alert that was answered elsewhere goes from the phone, and the app learns which PC this is. */
 export function appHears(now: Shown): void {
+  const was = isLive();
   latest = now;
+  if (!was && !stayed && isLive()) look();
   const own = now.find(({ address, connection }) => address === "" && connection === "live")?.entities.get("pc") as Pc | undefined;
   if (own && own.name + own.server !== told) { told = own.name + own.server; tellAppWhichPc({ serverId: own.server ?? "", name: own.name }); }
   tidy();
@@ -59,8 +73,6 @@ export function appHears(now: Shown): void {
 /** From when what somebody came to see is there. */
 export function lookAfterAlerts(): void {
   setTimeout(() => { settled = true; look(); tidy(); }, 5_000);
-  const again = (): void => { setTimeout(() => { if (stayed) return; look(); waits *= 2; again(); }, waits); };
-  again();
   document.addEventListener("visibilitychange", look);
 }
 /** What today's line tells of them; not before they were looked after at this start. */

@@ -71,6 +71,8 @@ const stay = async (): Promise<void> => {
   const transport = await (await (await pcs).find(page))?.connected();
   if (!transport) return;
   countBack(page, true);
+  // the phone may get an address that the PC does not know yet
+  stayed = false;
   // where that fails, the line that says so has to look
   await (await import("./alerts.ts")).stayRegistered(page, transport).finally(() => { tried = true; });
   stayed = true;
