@@ -10615,14 +10615,16 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByRole("heading", { name: "New tab in checkout-api" }));
     await page.goBack();
     await see(more);
-    // nothing changed: Changed files leaves More as well
+    // nothing uncommitted: Changed files stays without a count, and leads to where the whole branch is compared
     const had = pc.changes!;
     pc.changes = { ...had, files: [] };
     await page.reload();
     await more.click();
-    await see(page.getByRole("menuitem", { name: "Copy link" }));
-    equal(await page.getByRole("menuitem", { name: /^Changed files/ }).count(), 0);
-    await page.keyboard.press("Escape");
+    await page.getByRole("menuitem", { name: "Changed files", exact: true }).click();
+    await see(box.getByRole("heading", { name: "Changed files", exact: true }));
+    await see(box.getByRole("button", { name: "Whole branch", exact: true }));
+    await box.getByRole("button", { name: "Close", exact: true }).click();
+    await gone(box);
     // watch-only has neither + nor New tab with agent nor Changed files
     pc.changes = had;
     pc.watch = true;
@@ -10660,14 +10662,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByRole("heading", { name: "New tab in checkout-api" }));
     await page.goBack();
     await see(page.getByRole("button", { name: "More", exact: true }));
-    // nothing changed: Changed files is gone on a phone too
+    // nothing uncommitted: Changed files stays on a phone too, without a count
     const had = pc.changes!;
     pc.changes = { ...had, files: [] };
     await page.reload();
     await tap(page.getByRole("button", { name: "More", exact: true }));
     await see(sheet);
     await see(sheet.getByText("Files", { exact: true }));
-    equal(await sheet.getByText(/^Changed files/).count(), 0);
+    await see(sheet.getByText("Changed files", { exact: true }));
     await tap(sheet.getByRole("button", { name: "Cancel", exact: true }));
     await gone(sheet);
     // watch-only hides New tab with agent on a phone as well
