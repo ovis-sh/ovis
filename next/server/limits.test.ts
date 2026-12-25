@@ -801,3 +801,27 @@ there("keeps newer general windows when a Codex rollout mixes an older general e
   const general = limits.now()[0]!.windows.find(({ of }) => of === null)!;
   expect(general.read).toBeLessThanOrEqual(fullReadAt + 1_000);
 });
+
+there("preserves a later 429 cooldown across concurrent instances sharing a folder", async () => {
+  for (const name of [".claude", ".claude.json", ".codex", ".codex-b", ".herdr", "ovis/cliproxy.json", "ovis/cliproxy-hidden.json"]) rmSync(join(home, name), { recursive: true, force: true });
+  await claude(".claude", "one", "one@example.com", "key-one", Date.now() + 48 * HOUR);
+  const a = new Limits(state, () => new Set()), b = new Limits(state, () => new Set());
+  // b loads an empty disk first (gets 500, nothing persisted), then a succeeds at 360s, then b hits 429 Retry-After: 60 at 370s
+  maker.mockImplementation((async (url: string) => { asked.push(url); return answers(url); }) as typeof fetch);
+  answers = () => new Response("", { status: 500 });
+  await read(b);
+  later = 360_000;
+  answers = () => Response.json(USAGE);
+  expect(await read(a)).toEqual(["claude|one@example.com|, session 0.25, week 0.6, week Fable 0.05"]);
+  later = 370_000;
+  answers = () => new Response("", { status: 429, headers: { "retry-after": "60" } });
+  expect(await read(b)).toEqual(["claude|one@example.com|, slow_down"]);
+  // restart at 400s (still 30s before 430s Retry-After expires): Refresh must not ask the maker early
+  asked = [];
+  later = 400_000;
+  const restarted = new Limits(state, () => new Set());
+  await restarted.again();
+  expect(asked).toEqual([]);
+  expect(restarted.now()[0]).toMatchObject({ problem: "slow_down" });
+  expect(restarted.now()[0]!.windows.length).toBeGreaterThan(0);
+});

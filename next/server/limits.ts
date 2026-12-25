@@ -35,7 +35,7 @@ const SavedEntry = z.object({
   agent: z.optional(z.string()), hub: z.optional(z.string()),
   whose: z.array(z.string()), names: z.optional(z.array(z.string())), told: z.optional(z.array(z.string())),
   plan: Limit.shape.plan, read: Limit.shape.read, windows: Limit.shape.windows, extra: Limit.shape.extra, spare: Limit.shape.spare,
-  next: z.number(), soonest: z.number(), problem: z.optional(Limit.shape.problem), until: Limit.shape.until,
+  at: z.optional(z.number()), next: z.number(), soonest: z.number(), problem: z.optional(Limit.shape.problem), until: Limit.shape.until,
 });
 type SavedData = z.infer<typeof SavedEntry>;
 
@@ -65,17 +65,19 @@ function mergeSaved(disk: SavedData, mine: SavedData): SavedData {
   if (!mine.whose.some((one) => disk.whose.includes(one))) return mine;
   const diskHas = hasNumbers(disk) || disk.read !== null, mineHas = hasNumbers(mine) || mine.read !== null;
   const nums = mineHas && (!diskHas || (mine.read ?? 0) >= (disk.read ?? 0)) ? mine : diskHas ? disk : mine;
-  const mineNewer = (mine.read ?? -1) > (disk.read ?? -1)
+  const mineCool = mine.problem === "slow_down" && (mine.at ?? -1) > (disk.read ?? -1) && mine.soonest > disk.soonest;
+  const diskCool = disk.problem === "slow_down" && (disk.at ?? -1) > (mine.read ?? -1) && disk.soonest > mine.soonest;
+  const mineNewer = mineCool || (!diskCool && ((mine.read ?? -1) > (disk.read ?? -1)
     || ((mine.read ?? -1) === (disk.read ?? -1) && Math.max(mine.next, mine.soonest) >= Math.max(disk.next, disk.soonest))
-    || mine.soonest > Math.max(disk.soonest, disk.next);
-  const state = mineNewer ? mine : disk;
+    || mine.soonest > Math.max(disk.soonest, disk.next)));
+  const state = mineNewer ? mine : disk, soonest = Math.max(disk.soonest, mine.soonest), at = Math.max(disk.at ?? -1, mine.at ?? -1);
   const union = (a?: readonly string[], b?: readonly string[]): string[] => [...new Set([...a ?? [], ...b ?? []])];
   const names = union(disk.names, mine.names), toldDigests = union(disk.told, mine.told), agent = mine.agent ?? disk.agent, hub = mine.hub ?? disk.hub;
   return {
     ...agent ? { agent } : {}, ...hub ? { hub } : {},
     whose: union(disk.whose, mine.whose), ...names.length > 0 ? { names } : {}, ...toldDigests.length > 0 ? { told: toldDigests } : {},
     plan: nums.plan, read: nums.read, windows: nums.windows, extra: nums.extra, ...nums.spare ? { spare: nums.spare } : {},
-    next: state.next, soonest: state.soonest, ...state.problem ? { problem: state.problem } : {}, ...state.until ? { until: state.until } : {},
+    ...at >= 0 ? { at } : {}, next: Math.max(state.next, soonest), soonest, ...state.problem ? { problem: state.problem } : {}, ...state.until ? { until: state.until } : {},
   };
 }
 
@@ -149,7 +151,7 @@ interface Known {
   limit: Limit | null;
   /** The same as its maker told it last, without what stands in. */
   last: Limit | null;
-  problem: Limit["problem"]; until?: number | undefined; next: number; soonest: number; names: readonly string[]; whose: readonly string[];
+  problem: Limit["problem"]; until?: number | undefined; at?: number; next: number; soonest: number; names: readonly string[]; whose: readonly string[];
   /** What it may be hidden by besides, as its maker said (and their digests when restored from disk). */
   told: readonly string[];
   toldDigests?: readonly string[];
@@ -229,7 +231,7 @@ export class Limits {
     if (!has && saved.soonest <= Date.now()) return undefined;
     const last: Limit = { kind: "limit", id, agent, account: account.name, plan: saved.plan, read: saved.read, windows: saved.windows, extra: saved.extra, ...saved.spare ? { spare: saved.spare } : {}, problem: null };
     const problem = saved.problem ?? null, until = saved.until;
-    return { limit: { ...last, problem, ...until ? { until } : {} }, last, problem, until, next: saved.next, soonest: saved.soonest, names: [], whose: who, told: [], toldDigests: saved.told ?? [], hub: null, gone: false };
+    return { limit: { ...last, problem, ...until ? { until } : {} }, last, problem, until, at: saved.at ?? saved.read ?? 0, next: saved.next, soonest: saved.soonest, names: [], whose: who, told: [], toldDigests: saved.told ?? [], hub: null, gone: false };
   }
 
   #save(dropped?: ReadonlySet<string>): void {
@@ -252,7 +254,7 @@ export class Limits {
         ...agent ? { agent } : {}, ...hub ? { hub } : {},
         whose: whose.map(digestOf), ...names.length > 0 ? { names: names.map(digestOf) } : {}, ...toldDigests.length > 0 ? { told: toldDigests } : {},
         plan: kept?.plan ?? null, read: kept?.read ?? null, windows: kept?.windows ?? [], extra: kept?.extra ?? null,
-        ...kept?.spare ? { spare: kept.spare } : {}, next, soonest, ...problem ? { problem } : {}, ...until ? { until } : {},
+        ...kept?.spare ? { spare: kept.spare } : {}, ...known.at ? { at: known.at } : {}, next, soonest, ...problem ? { problem } : {}, ...until ? { until } : {},
       };
       out[key] = out[key] ? mergeSaved(out[key], mine) : mine;
       this.#saved.set(key, out[key]);
@@ -402,7 +404,7 @@ export class Limits {
       // fresh passive numbers (status line, Codex rollout, hub headers) skip an extra usage poll when the last full read is recent
       if (before && before.next > 0 && before.last?.read && Date.now() - before.last.read < RECENT_MS && !resting) {
         const passive = (await Promise.all(sources.flatMap(({ account }) => account.shown ? [account.shown()] : []))).find((told) => told && Date.now() - told.read < FRESH_MS && told.read > before.last!.read!);
-        if (passive) { Object.assign(before, { limit: { ...mergeShown(before.last, passive, before.limit ?? before.last), problem: null, until: undefined }, problem: null, until: undefined, next: passive.read + FRESH_MS }); return; }
+        if (passive) { Object.assign(before, { limit: { ...mergeShown(before.last, passive, before.limit ?? before.last), problem: null, until: undefined }, problem: null, until: undefined, at: Date.now(), next: passive.read + FRESH_MS }); return; }
       }
       const prev = before ? keptOf(before) : undefined;
       const limit: Limit = { kind: "limit", id, agent, account: account.name, plan: null, read: null, windows: [], extra: null, ...prev, problem: null, until: undefined, renew: undefined };
@@ -429,8 +431,8 @@ export class Limits {
           if (!left) { hasNone = true; if (quiet > SOON_MS) break; continue; }
           const { name, ids, ...numbers } = left;
           const clean: Limit = { ...limit, spare: undefined, ...numbers, account: name ?? account.name, plan: left.plan ?? source.plan ?? null, read: Date.now(), problem: null, until: undefined };
-          const state = source.resting ? "resting" : null, until = source.resting?.until;
-          this.#known.set(id, { ...from, limit: state ? { ...clean, problem: state, ...until ? { until } : {} } : clean, last: clean, told: ids ?? from.told, problem: state, until, next: Date.now() + Math.max(FRESH_MS, quiet), soonest: Date.now() + quiet });
+          const state = source.resting ? "resting" : null, until = source.resting?.until, at = Date.now();
+          this.#known.set(id, { ...from, limit: state ? { ...clean, problem: state, ...until ? { until } : {} } : clean, last: clean, told: ids ?? from.told, problem: state, until, at, next: at + Math.max(FRESH_MS, quiet), soonest: at + quiet });
           return;
         } catch (error) {
           const fault = error instanceof Fault ? error : new Fault("unreadable");
@@ -441,14 +443,15 @@ export class Limits {
           if (fault.quiet > 0) break;
         }
       }
-      if (hasNone) this.#known.set(id, { ...from, limit: null, last: null, problem: null, next: Date.now() + Math.max(FRESH_MS, quiet), soonest: Date.now() + quiet });
+      const at = Date.now();
+      if (hasNone) this.#known.set(id, { ...from, limit: null, last: null, problem: null, at, next: at + Math.max(FRESH_MS, quiet), soonest: at + quiet });
       else {
         let until: number | undefined;
         if (resting && !isHubOutage(problem) && problem !== "hub_signed_out" && problem !== "signed_out") { problem = "resting"; until = resting.until; }
-        else if (problem === "slow_down") until = Date.now() + Math.max(wait, quiet);
+        else if (problem === "slow_down") until = at + Math.max(wait, quiet);
         const last: Limit = problem === "signed_out" && renew ? { ...limit, renew } : limit;
         const shown = await standIn(sources, { ...last, ...until ? { until } : {} }, problem!, before?.limit);
-        this.#known.set(id, { ...from, limit: shown, last, problem, until, next: Date.now() + wait, soonest: Date.now() + quiet });
+        this.#known.set(id, { ...from, limit: shown, last, problem, until, at, next: at + wait, soonest: at + quiet });
       }
     }));
     this.#save(dropped);
