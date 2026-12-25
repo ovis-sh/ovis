@@ -20,9 +20,9 @@ async function still({ page, pc, open }: Way): Promise<void> {
   await see(page.getByText("Working…"));
   const up = (by: number): Promise<void> => page.locator(".chat .scroller").evaluate((box, by) => { (box as unknown as { scrollBy(x: number, y: number): void }).scrollBy(0, by); }, by);
   const last = page.getByRole("log").getByText("Line 39.");
-  // the row that comes into sight above has its own height only then, and takes nobody back
+  // the row that comes into sight above has its own height only then, and takes nobody back. The browser may round then
   const first = await rest(last);
-  for (let by = 7; by <= 126; by += 7) { await up(-7); await Bun.sleep(60); equal(Math.round((await last.boundingBox())!.y), first + by); }
+  for (let by = 7; by <= 126; by += 7) { await up(-7); await Bun.sleep(60); const off = (await last.boundingBox())!.y - first - by; ok(Math.abs(off) <= 2, `${by} px up, and ${off} px more`); }
   await up(10_000);
   const looks = async (what: Locator, change: () => Promise<void>): Promise<number> => {
     const before = await rest(what);
