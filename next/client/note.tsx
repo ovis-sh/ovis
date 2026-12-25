@@ -2,7 +2,7 @@ import { Check, CircleHelp, LoaderCircle, TriangleAlert, X } from "lucide-react"
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { plain } from "../protocol/plain.ts";
-import { askedIn, saidOf, useRead, wordsOf } from "./card.tsx";
+import { askedIn, FRESH_MS, saidOf, useRead, wordsOf } from "./card.tsx";
 import { Drawing } from "./chat/drawing.tsx";
 import { Held } from "./held.tsx";
 import type { Item, News } from "./news.ts";
@@ -22,12 +22,12 @@ const LINE_REM = 4.5;
 /** A finger that goes up this far puts the note away. */
 const SWIPE_PX = 18;
 
-/** What happened in a pane that is not on the screen, on top of the one that is, a question with its answers. One at a time; the others are a number. */
+/** What happened in a pane that is not on the screen, on top of the one that is, a question with its answers. It lies over all that stands there by itself, as a question whose words are covered would be answered unread, and under what somebody chooses from or writes in (`z-20`). One at a time; the others are a number. */
 export function Note({ pcs, news, outbox }: { pcs: readonly PcView[]; news: News; outbox: Outbox }) {
   const items = useSyncExternalStore(news.subscribe, news.items), item = items[0], all = useSyncExternalStore(outbox.subscribe, outbox.items);
   const place = useRef<HTMLDivElement>(null);
   return (
-    <div ref={place} className="absolute inset-x-3 top-[calc(4rem+var(--top))] z-1 mx-auto max-w-85 wide:top-[calc(3.375rem+var(--top))] wide:max-w-99">
+    <div ref={place} className="absolute inset-x-3 top-[calc(4rem+var(--top))] z-10 mx-auto max-w-85 wide:top-[calc(3.375rem+var(--top))] wide:max-w-99">
       {item && <Held key={item.key} instead={() => <Gone news={news} item={item} />}><One {...{ item, news, outbox, place }} sent={item.question && answerTo(all, item.address, item.question)} pc={pcs.find(({ address }) => address === item.address)} many={pcs.length > 1} others={items.length - 1} /></Held>}
     </div>
   );
@@ -46,11 +46,18 @@ function One({ item: { key, address, pane, question }, sent, news, outbox, place
   const box = useRef<HTMLElement>(null), words = useRef<HTMLDivElement>(null);
   const { form, whole } = useFit(place, box, words, question ? askedIn(question) : null, said);
   const { fresh, begins, isMeant } = useRead(JSON.stringify([question && askedIn(question), form, whole, trouble?.request]));
+  const [held, setHeld] = useState(false);
   useEffect(() => {
-    if (question || form === null) return;
-    const timer = setTimeout(() => news.drop(key), HOLD_MS);
+    if (!held) return;
+    const end = (): void => setHeld(false);
+    for (const type of ["pointerup", "pointercancel", "blur"] as const) window.addEventListener(type, end);
+    return () => { for (const type of ["pointerup", "pointercancel", "blur"] as const) window.removeEventListener(type, end); };
+  }, [held]);
+  useEffect(() => {
+    if (question || form === null || fresh || held) return;
+    const timer = setTimeout(() => news.drop(key), HOLD_MS - FRESH_MS);
     return () => clearTimeout(timer);
-  }, [news, key, question === undefined, form === null]);
+  }, [news, key, question === undefined, form === null, fresh, held]);
   useEffect(() => { if (said) say(said); }, [said]);
   // also where it goes before somebody looks what stands here
   useEffect(() => { if (isOwn(address) && form !== null) wasShown("in_app_alert"); }, [address, form === null]);
@@ -69,13 +76,13 @@ function One({ item: { key, address, pane, question }, sent, news, outbox, place
   return (
     // a press takes the focus from nobody: who types goes on, and a word that is being composed stays whole
     <section ref={box} aria-label={t.news} className={`note touch-none bg-bg text-text rounded-2xl ${form === "all" ? "p-3" : "px-3 py-1"}`} onMouseDown={(event) => event.preventDefault()}
-      {...isOwn(address) && shows("in_app_alert")} {...begins} onPointerDownCapture={(event) => { from.current = event.clientY; swiped.current = false; begins.onPointerDownCapture(event); }}
+      {...isOwn(address) && shows("in_app_alert")} {...begins} onPointerDownCapture={(event) => { from.current = event.clientY; swiped.current = false; setHeld(true); begins.onPointerDownCapture(event); }}
       onPointerMove={(event) => { if (event.buttons > 0 && event.clientY - from.current < -SWIPE_PX) swiped.current = true; }}
       onPointerUp={() => { if (swiped.current && isMeant()) news.drop(key); }}
       // a key's click has no `detail`, and no swipe before it
       onClickCapture={(event) => { if (!isMeant() || (swiped.current && event.detail > 0)) { event.preventDefault(); event.stopPropagation(); } else if (isOwn(address) && (event.target as Element).closest("a")) used("in_app_alert"); }}>
       <header className="flex items-center gap-2.5">
-        <a href={href} draggable={false} className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 pl-1">
+        <a href={href} draggable={false} aria-disabled={fresh || undefined} className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 pl-1">
           <Mark agent={pane.agent} size={22} />
           <span className="min-w-0 flex-1"><b className="block truncate text-sm font-semibold text-strong">{pane.title}</b>
             <small className="flex items-center gap-1 text-xs text-dim"><Sign size={12} className={`flex-none ${tone}`} /><span className={`flex-none ${tone}`}>{what}</span><span className="truncate">{where}</span></small></span>

@@ -25,7 +25,7 @@ export function Marks({ box, marks: { text, at }, room, into, paste, quote, read
   const then = (act: () => void) => (): void => { act(); box.unmark(); };
   return <>
     <i className="mark-end" data-mark="start" style={{ left: start.x, top: start.y }} aria-label={t.markStart} /><i className="mark-end" data-mark="end" style={{ left: end.x, top: end.y }} aria-label={t.markEnd} />
-    {text && <div ref={menu} role="group" aria-label={t.selectText} className="absolute z-10 flex w-max max-w-full divide-x divide-hair-strong rounded-lg border border-hair-strong bg-raised shadow-menu" onMouseDown={(event) => event.preventDefault()}>
+    {text && <div ref={menu} role="group" aria-label={t.selectText} className="absolute z-20 flex w-max max-w-full divide-x divide-hair-strong rounded-lg border border-hair-strong bg-raised shadow-menu" onMouseDown={(event) => event.preventDefault()}>
       <Act icon={ClipboardCheck} act={() => void box.copy(text)}>{t.copy}</Act>
       {into !== null && <Act icon={ClipboardPaste} act={then(paste)}><span className="flex flex-col leading-tight">{t.paste}<span className="text-xs font-normal text-dim">{into}</span></span></Act>}
       {quote && <Act icon={Quote} act={() => quote(text)}>{t.quote}</Act>}

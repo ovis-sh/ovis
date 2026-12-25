@@ -6391,11 +6391,14 @@ export const WAYS: Ways = {
     equal(await page.locator(".workspace").getByText(/재고 세기|로그|환불 단추/).count(), 0);
     // it opens what stands in front there, or where one was last on this device
     equal(await row("brave-valley").getAttribute("href"), "/next/pane/count");
+    // and has the mark of the agent there
+    equal(await row("brave-valley").locator(".mark").count(), 1);
     await open("/next/pane/log");
     await see(page.getByRole("heading", { name: "로그" }));
     await open("/next/");
     await see(row("brave-valley"));
     equal(await row("brave-valley").getAttribute("href"), "/next/pane/log");
+    equal(await row("brave-valley").locator(".mark").count(), 0);
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
     pc.change("export", { status: "idle" });
@@ -7086,6 +7089,19 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByText("<details>"));
   } },
 
+  "a file by its address is the one that was asked for, though its pane goes to another folder before the box is here": { size: { width: 1280, height: 780 }, async walk({ page, pc, open }) {
+    pc.files.set("/home/me/shop/README.md", "the first folder").set("/home/me/shop/src/README.md", "the second folder");
+    const known = pc.entities.get("pane:pay") as Pane, give = pc.hold(/\/boxes-/), asked = page.waitForRequest(/\/boxes-/);
+    await open("/next/pane/pay/file/README.md");
+    await asked;
+    await Bun.sleep(300);
+    pc.put({ ...known, folder: "/home/me/shop/src" });
+    await Bun.sleep(300);
+    give();
+    await see(page.getByText("the first folder"));
+    equal(await page.getByText("the second folder").count(), 0);
+  } },
+
   "an edit stays with its file: the pane goes to another folder, and a second box on it saves first": { async walk({ page, pc, open }) {
     const path = "/home/me/shop/README.md", below = "/home/me/shop/src/README.md", text = pc.files.get(path)!, field = page.getByRole("textbox", { name: "README.md" });
     const known = pc.entities.get("pane:pay") as Pane;
@@ -7133,9 +7149,16 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     for (const width of [360, 1280]) {
       await page.setViewportSize({ width, height: 780 });
       pc.files.delete(gone);
+      // on a PC, a late boxes chunk must not let the box slide in from outside the window after the pane has already stood at full width
+      const hold = width > 768 ? pc.hold(/\/boxes-/) : null;
+      if (hold) {
+        await page.addInitScript(`{ const own = Element.prototype.animate; Element.prototype.animate = function (...given) { const move = own.apply(this, given); if (this.hasAttribute("data-box")) move.pause(); return move; }; }`);
+        void page.waitForRequest(/\/boxes-/).then(() => setTimeout(hold, 200));
+      }
       await open(`/next/pane/pay/file/${encodeURIComponent(gone)}`);
       await see(none.getByText(gone));
-      ok(await none.evaluate((words) => { const { left, right } = words.getBoundingClientRect(); return left >= 0 && right <= innerWidth; }));
+      // the words themselves: a path in one line leaves the box as wide as it was
+      ok(await none.evaluate((words) => { const all = document.createRange(); all.selectNodeContents(words); const { left, right } = all.getBoundingClientRect(); return left >= 0 && right <= innerWidth; }));
       ok(await inView(again));
       // still nothing there: it is looked for, and says so once more
       await Promise.all([page.waitForRequest((request) => request.url().includes("/v1/files?")), tap(again)]);
@@ -7785,6 +7808,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // what was begun does not wait any more
     await page.getByRole("button", { name: "Start", exact: true }).tap();
     await until(() => pc.typed.at(-1)?.includes('"refunds"') === true);
+    // whoever goes before the page has heard of it finds the words again, as nobody could say what came of them
     await until(() => new URL(page.url()).pathname.startsWith("/next/pane/"));
     await open("/next/new");
     await see(name);
@@ -9478,6 +9502,59 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(new URL(page.url()).pathname, "/next/pane/count");
   } },
 
+  "a note covers what stands in the page, but not what somebody chooses from or writes in, and is pressed in its very middle": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab");
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
+      { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
+    const middle = async (what: Locator): Promise<number> => { const { x, width } = (await what.boundingBox())!; return x + width / 2; };
+    // the line beside a box of files, and that between two panes in one tab
+    for (const [pane, divides] of [["count", /^Width of the boxes/], ["pay", "Resize split"]] as const) {
+      await open(`/next/pane/${pane}`);
+      if (pane === "count") await page.getByRole("link", { name: "Files", exact: true }).click();
+      const line = page.getByRole("separator", { name: divides }), view = note(page).getByRole("link", { name: "View", exact: true });
+      // that of the boxes has no width of its own, so none is seen
+      await line.waitFor({ state: "attached" });
+      asks(pc, "refund", { id: `beside ${pane}`, text: "", about: null, options: [] });
+      await see(view);
+      const apart = Math.abs(await middle(view) - await middle(line));
+      ok(apart < 3, `${apart} px`);
+      await tap(view);
+      await see(page.getByRole("heading", { name: "환불 단추 만들기" }));
+    }
+    // what a program wants to copy, over the first lines of a terminal: the words of a question are read there
+    const terminal = pc.terminal("retry"), copies = page.getByText("The program wants to copy"), words = note(page).getByText("Delete the refunds?");
+    terminal.print("$ ");
+    // a browser lets a page copy only after a tap, but for the Safari of these ways
+    await page.addInitScript(() => { navigator.clipboard.writeText = () => Promise.reject(new Error("no tap")); });
+    await open("/next/pane/retry/terminal");
+    await until(async () => (await page.locator("section.terminal").textContent())!.includes("$"));
+    terminal.print(`\x1b]52;c;${btoa("some words")}\x07`);
+    await see(copies);
+    asks(pc, "refund", { id: "over a line", text: "Delete the refunds?" });
+    await words.click({ trial: true });
+    await tap(note(page).getByRole("button", { name: "Dismiss", exact: true }));
+    await gone(note(page));
+    await see(copies);
+    // over a phone's keyboard there is no room for both
+    await page.setViewportSize({ width: 390, height: 480 });
+    await open("/next/pane/count");
+    await box(page).fill("/");
+    asks(pc, "refund", { id: "under a list", text: "Delete the refunds?" });
+    await see(words);
+    await page.getByRole("option").first().click({ trial: true });
+    pc.another("pay", talk({ type: "user", text: "why twice?" }, { type: "text", text: "It was tried again." }));
+    await open("/next/pane/pay");
+    const comment = page.getByRole("button", { name: "Comment", exact: true }), field = page.getByRole("textbox", { name: "Comment" });
+    // what the PC tells may be drawn over what was selected
+    await until(async () => { await page.evaluate(() => { const reply = document.querySelector(".row > .says"); if (reply) getSelection()!.selectAllChildren(reply); }); await Bun.sleep(100); return comment.isVisible(); });
+    await comment.tap();
+    await field.fill("and why?");
+    asks(pc, "refund", { id: "under a comment", text: "Delete the refunds?" });
+    await see(words);
+    // where its first words stand
+    await field.click({ trial: true, position: { x: 20, y: 16 } });
+  } },
+
   "a press on a note counts for what stood there when it began": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     await elsewhere(page, open);
     asks(pc, "refund");
@@ -9631,6 +9708,15 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.change("retry", { status: "done", since: Date.now() });
     await see(note(page).getByText("재시도 테스트"));
     await gone(note(page));
+    // a slow first frame must not burn the note's time before it is drawn and tappable
+    await page.evaluate(() => {
+      const own = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (cb) => {
+        if (!document.querySelector("[aria-label='News from other panes']")) return own(cb);
+        window.requestAnimationFrame = own;
+        return window.setTimeout(() => own(cb), 3_100);
+      };
+    });
     pc.change("refund", { status: "done", since: Date.now() });
     await tap(note(page).getByRole("link"));
     await see(page.getByRole("heading", { name: "환불 단추 만들기" }));
