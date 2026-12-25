@@ -1,5 +1,5 @@
 import { ChartColumn, CircleDot, GitBranch, GitCommitHorizontal, GitPullRequest, Globe, Info, Lightbulb, type LucideIcon, MessageSquareWarning, OctagonAlert, TriangleAlert } from "lucide-react";
-import { Marked, type Token, Tokenizer, type Tokens } from "marked";
+import { Marked, type Token, Tokenizer, type TokenizerExtension, type Tokens } from "marked";
 import cjkFriendly from "marked-cjk-friendly";
 import { createContext, Fragment, memo, type ReactNode, useContext } from "react";
 import { addressIn } from "../address.ts";
@@ -13,11 +13,22 @@ import { FileName } from "./file-name.tsx";
 import { addressesIn, BoxAddress, Linked } from "./linked.tsx";
 import { t } from "./words.ts";
 import { formulas } from "./formula.ts";
-import { isFolder, isPath, pathsIn, sharedEnds } from "./paths.ts";
+import { isFolder, isPath, isSure, pathsIn, sharedEnds } from "./paths.ts";
 import "../written.css";
 
+/** `src/__tests__/a.ts` and `__init__.py`: read as they are, before two lines make one of their words strong, and are gone themselves. */
+const LINED = /__\w{1,40}?__(?=[/\\]|\.[a-z])/, IN_PATH = /[\w./\\@~+-]/;
+const named: TokenizerExtension = { name: "named", level: "inline",
+  start(text) { let at = LINED.exec(text)?.index; while (at && IN_PATH.test(text[at - 1]!)) at--; return at; },
+  tokenizer(text) {
+    let end = 0;
+    while (end < text.length && IN_PATH.test(text[end]!)) end++;
+    while (text[end - 1] === ".") end--;
+    const raw = text.slice(0, end), sign = raw[(LINED.exec(raw)?.index ?? end) + (LINED.exec(raw)?.[0].length ?? 0)];
+    return sign === undefined || (sign === "." && !isSure(raw)) ? undefined : { type: "named", raw, text: raw };
+  } };
 /** Reads the text only; what is shown is made here from what it read, so nothing an agent writes becomes HTML. */
-const reader = new Marked(cjkFriendly(), { breaks: true, extensions: formulas, tokenizer: {
+const reader = new Marked(cjkFriendly(), { breaks: true, extensions: [...formulas, named], tokenizer: {
   // only two strike out: with one, Korean and Japanese write from where to where ("3~6개를 300~800줄")
   del: (from) => from.startsWith("~~") ? false : undefined,
   table(src) {
@@ -180,6 +191,7 @@ const isAddress = (text: string): boolean => /^https?:/i.test(text) && !/\s|^[^?
 function words(token: Token, before?: Token): ReactNode {
   switch (token.type) {
     case "text": return inline(token.tokens, token["text"], before);
+    case "named": return inline(undefined, token["text"]);
     case "maths": return <Formula tex={token["text"]} block={false} written={token.raw} />;
     case "escape": return token["text"];
     case "strong": return <strong>{inline(token.tokens)}</strong>;
@@ -239,7 +251,7 @@ const Within = createContext(false);
 const Shared = createContext("");
 /** Whether a person wrote it, who names a file with an `@` before it. */
 export const Own = createContext(false);
-/** Whether the text behind this may go on with its last word, as in `src/__tests__/a.ts`, whose middle is strong. */
+/** Whether the text behind this may go on with its last word, as where a folder is strong and the rest of its path is not. */
 const goesOn = (before: Token | undefined): boolean => before !== undefined && !/^(?:br|checkbox)$/.test(before.type) && !isBreak(before);
 /** For the moment in which the browser takes it, a copy shows the whole of what is shortened. */
 document.addEventListener("copy", () => { const { classList } = document.documentElement; classList.add("copying"); setTimeout(() => classList.remove("copying")); }, true);
@@ -265,7 +277,7 @@ function nameIn(written: string | undefined, path: string | null): string | null
 function filesIn(tokens: Token[], own: boolean): string[] {
   const files: string[] = [];
   void reader.walkTokens(tokens, (token: Token) => {
-    const named = token.type === "text" && !token.tokens ? pathsIn(token["text"]) : token.type === "codespan" && isNamed(token["text"]) ? [{ path: String(token["text"]) }] : [];
+    const named = (token.type === "text" && !token.tokens) || token.type === "named" ? pathsIn(token["text"]) : token.type === "codespan" && isNamed(token["text"]) ? [{ path: String(token["text"]) }] : [];
     for (const part of named) { const path = typeof part === "string" ? null : askedOf(part.path, own); if (path) files.push(path); }
     if (token.type === "link" && !isFar(token["href"])) { const name = nameIn(token["text"], pathIn(token["href"])); if (name) files.push(name); }
   });
