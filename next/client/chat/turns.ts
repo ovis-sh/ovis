@@ -104,7 +104,9 @@ export function watched(rows: readonly Row[], before: Watched | null, { isAtWork
   const was = had?.begin === undefined ? -1 : at(had.begin), isNext = isSaid || (was >= 0 && beginOf(rows, was) !== first);
   let from = !had || (!looks && follows && last !== had.seen) ? null : had.from, mid = had?.mid === true;
   if (from !== null && follows && isNext) {
-    if (isSaid || (word?.kind === "entry" && isPersons(word.entry))) from = null; else {
+    // one that waits for the end of what the agent is at folds only what was before that
+    if (isSaid && isAtWork) { if (at(from) < first) { from = word!.id; mid = false; } }
+    else if (isSaid || (word?.kind === "entry" && isPersons(word.entry))) from = null; else {
       const before = beginOf(rows, rows.findLastIndex(({ kind }, i) => i < first && kind !== "sent"));
       if (before >= 0 && at(from) < before) { from = rows[before]!.id; mid = false; }
     }
@@ -112,8 +114,8 @@ export function watched(rows: readonly Row[], before: Watched | null, { isAtWork
   // what comes in while they look is at work, though the PC may say so only later. Before anything came what it is at is not here yet
   const goesOn = last !== had?.last && looks && had !== null && (had.last === undefined || at(had.last) >= 0);
   if (from === null && (goesOn || (isAtWork && last !== had?.rest))) {
-    // it had been over, and goes on without a word of anybody
-    const over = had?.rest === undefined ? -1 : at(had.rest), on = first < 0 || over < first ? -1 : rows.findIndex((row, i) => row.kind !== "sent" && (i > over || (i === over && lastIn(row) !== had!.rest)));
+    // it had been over with an answer, and goes on without a word of anybody. After a step it had not: its PC only says late that it works
+    const over = had?.rest === undefined ? -1 : at(had.rest), answer = first < 0 || over < first ? null : textIn(rows[over]!), on = answer && !answer.update ? rows.findIndex((row, i) => i > over && row.kind !== "sent") : -1;
     mid = on >= 0;
     from = (rows[on] ?? word)?.id ?? null;
   }

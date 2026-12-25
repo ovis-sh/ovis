@@ -118,6 +118,10 @@ it("folds nothing that somebody saw at work, until they say the next thing", () 
   // also where it is over again before anybody hears of it, and where another one waits behind it
   expect(seen([at, work], [at, { ...work, sent: [said] }], [more])).toEqual(["go", "go", "And?"]);
   expect(seen([at, work], [at, { ...work, sent: [said, message("too")] }], [next, { ...work, sent: [message("too")] }])).toEqual(["go", "go", "And?"]);
+  // what the agent is at stays whole all the same, though its PC told only on the way that it works, and what was before that folds
+  expect(seen([at], [at, work], [[...at, text("Half, too.", 5)], work], [[...at, text("Half, too.", 5)], { ...work, sent: [said] }])).toEqual([null, null, "go", "go"]);
+  const before = [user("first", -9), tool("t8", -8), text("Fine.", -7, { ends: true }), tool("t9", -6)];
+  expect(seen([before.slice(0, 2), work], [before.slice(0, 3)], [before, work], [before, { ...work, sent: [said] }])).toEqual(["first", "first", "first", "t9"]);
   // read on the way of the turn, it is no other one
   const during = [...at, user("And?", 5), tool("t3", 6)];
   expect(seen([at, work], [at, { ...work, sent: [said] }], [during, work], [[...during, text("Both.", 7)]])).toEqual(["go", "go", "go", "go"]);
@@ -169,8 +173,8 @@ it("keeps closed what was over when it was opened, also where the agent goes on 
   // seen at work all of it stays, and folded meanwhile it stays so
   expect(seen([one.slice(0, 2), work], [one], [two, work], [three])).toEqual(["go", "go", "go", "go"]);
   expect(seen([one.slice(0, 2), work], [one], [two, { ...work, looks: false }], [three, work])).toEqual(["go", "go", "t3", "t3"]);
-  // it was stopped in the midst of its steps, which are one stretch with the next ones
-  expect(seen([one.slice(0, 3)], [[...one.slice(0, 3), tool("t9", 4)], work])).toEqual([null, "t1"]);
+  // in the midst of its steps it had not been over: its PC told late that it works
+  expect(seen([one.slice(0, 3)], [[...one.slice(0, 3), tool("t9", 4)], work])).toEqual([null, "go"]);
   // the rows as they stand: the line of what was over, and what came since
   const own = rows(two, { resting: false });
   expect(told([...fold(own.slice(0, 3), NONE, NONE), ...own.slice(3).map((row) => ({ row }))])).toEqual(["go", "(t1 t2)", "I wait.", "t3"]);

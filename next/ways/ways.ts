@@ -2635,10 +2635,17 @@ export const WAYS: Ways = {
 
   "a message that was sent while the agent worked folds the turn before it as soon as it is its turn": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    pc.change("pay", { status: "working", since: Date.now() - 600_000 });
-    const step = (name: string, summary: string) => ({ type: "tool" as const, name, summary, ok: true }), log = page.getByRole("log"), first = log.getByText("I look first.");
-    pc.another("pay", talk({ type: "user", text: "Fix it" }, { type: "text", text: "I look first.", update: true }, step("Read", "src/a.ts"), step("Edit", "src/a.ts"), step("Bash", "bun test")));
+    pc.change("pay", { status: "idle" });
+    pc.another("pay", talk({ type: "user", text: "Hello" }, { type: "text", text: "What is to be done?", ends: true }));
     await open();
+    const log = page.getByRole("log"), first = log.getByText("I look first."), step = (name: string) => ({ type: "tool", name, summary: "src/a.ts", ok: true });
+    await see(log.getByText("What is to be done?"));
+    // its PC sees only on the way that it works
+    for (const [i, what] of [{ type: "user", text: "Fix it" }, step("Read"), { type: "text", text: "I look first." }, step("Edit"), { type: "text", text: "Found it." }, step("Bash")].entries()) {
+      if (i === 5) pc.change("pay", { status: "working", since: Date.now() });
+      pc.say("pay", { id: `n${i}`, at: Date.now(), files: [], detail: true, ...what } as unknown as Entry);
+      await Bun.sleep(150);
+    }
     await see(first);
     const stands = async (): Promise<unknown[]> => [await log.locator("[data-turn]").count(), await first.isVisible()];
     await write(page, "And the docs?");
