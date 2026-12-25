@@ -19,7 +19,7 @@ function pane(is: Partial<{ conversation: string; entry: string; opens: number |
   const later = new Later(chats as never, talk as never, new Receipts(null), turns, path, may);
   open.push(later);
   const wish = async (what: object, owner: string | null = null): Promise<string> => { const receipt = await later.wish("p", { request: crypto.randomUUID(), ...what } as never, owner); return "why" in receipt ? receipt.why : receipt.result; };
-  return { said, left, told, put, at, later, chats, turns, keep: (owner?: string | null) => wish({ conversation: "c", entry: "e", text: "Go on" }, owner), off: () => wish({ off: true }) };
+  return { said, left, told, put, at, later, chats, talk, turns, keep: (owner?: string | null) => wish({ conversation: "c", entry: "e", text: "Go on" }, owner), off: () => wish({ off: true }) };
 }
 
 it("says it once, when the limit is over, and forgets it before that", async () => {
@@ -32,6 +32,20 @@ it("says it once, when the limit is over, and forgets it before that", async () 
   await later.look(DUE + 30_000);
   // while it is being said the chat still tells of it
   expect([said, left, told, chats.later.size]).toEqual([["c: Go on"], ["{}"], [1], 0]);
+});
+
+it("goes on telling of one that is being said while that of another pane is done", async () => {
+  const { keep, later, chats, talk } = pane();
+  await keep();
+  await later.wish("other", { request: crypto.randomUUID(), conversation: "c", entry: "e", text: "Go on" } as never, null);
+  const over = Promise.withResolvers<void>(), told: string[][] = [], goOn = talk.goOn;
+  talk.goOn = async (name, given) => { if (name === "other") await over.promise; return goOn(name, given); };
+  const all = later.look(DUE);
+  await Bun.sleep(20);
+  told.push([...chats.later.keys()]);
+  over.resolve();
+  await all;
+  expect([...told, [...chats.later.keys()]]).toEqual([["other"], []]);
 });
 
 it("looks at the clock as long as it keeps something", async () => {

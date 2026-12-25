@@ -1,9 +1,9 @@
 import { useContext, useState, useSyncExternalStore } from "react";
 import { type Entry, limitIn } from "../../protocol/v1.ts";
-import { useMeant } from "../card.tsx";
+import { useRead } from "../card.tsx";
 import { act, uuid } from "../outbox.ts";
 import { useNow } from "../parts.tsx";
-import { clock, language, until } from "../words.ts";
+import { clock, language, t as words, until } from "../words.ts";
 import { Limits, RULED } from "./notes.tsx";
 import { undone } from "./undone.ts";
 import { t } from "./words.ts";
@@ -31,10 +31,12 @@ const NEVER = (): (() => void) => () => {};
 /** What the account may use up is used up: when that is over and what can be done till then, where the chat ends with it, and else a line. */
 export function Limit({ note: { id, text, at }, opens }: { note: Extract<Entry, { type: "note" }>; opens: number | null }) {
   const { reader, live, ways } = useContext(Limits) ?? {}, listen = reader?.subscribe ?? NEVER, view = useSyncExternalStore(listen, () => reader?.view() ?? null), knows = useSyncExternalStore(listen, () => reader?.heard() && !reader.failed()) && live, now = useNow();
-  const [busy, setBusy] = useState(false), [trouble, setTrouble] = useState<{ of: string; words: string; unread: boolean } | null>(null), later = view?.later;
+  const [busy, setBusy] = useState(false), [trouble, setTrouble] = useState<{ of: string; words: string } | null>(null), later = view?.later;
   // what the device kept may tell of what is long over
   const is = opens === null ? "untold" : opens <= now && (later === undefined || (!knows && (later ?? opens) <= now)) ? "over" : later === undefined ? "ahead" : later === null ? "itself" : "kept";
-  const { isMeant } = useMeant(is), held = busy || !knows || ways?.busy;
+  const { fresh, isMeant } = useRead(is), held = busy || fresh || !knows || ways?.busy;
+  // it was told of what stood there then
+  if (trouble && trouble.of !== is) setTrouble(null);
   if (!view || limitIn(view.entries)?.id !== id) return <p className={RULED}><span className="min-w-0 text-center">{t.limit}{at !== null && <> · <span className="tabular-nums">{clock(at)}</span></>}</span></p>;
 
   const ask = async (wish: object, isDone: () => boolean): Promise<void> => {
@@ -42,8 +44,17 @@ export function Limit({ note: { id, text, at }, opens }: { note: Extract<Entry, 
     setTrouble(null);
     const receipt = await act(ways!.at, { request: uuid(), ...wish }).catch(() => null);
     await reader!.read();
-    // the chat tells what became of it, whatever the receipt says; until it can be read again nobody knows
-    if (reader!.failed() || (receipt?.result !== "delivered" && !isDone())) setTrouble({ of: is, words: undone(reader!.failed() ? null : receipt), unread: reader!.failed() });
+    // the chat tells what became of it, whatever the receipt says
+    if (reader!.failed() || (receipt?.result !== "delivered" && !isDone())) setTrouble({ of: is, words: undone(receipt) });
+    setBusy(false);
+  };
+  const goOn = async (): Promise<void> => {
+    setBusy(true);
+    setTrouble(null);
+    // after a cut it may have gone on already, and nobody has read that yet
+    await reader!.read();
+    const now = reader!.view();
+    if (reader!.failed()) setTrouble({ of: is, words: undone(null) }); else if (now?.later === undefined && limitIn(now?.entries ?? [])?.id === id) await ways!.say();
     setBusy(false);
   };
   const keep = (): Promise<void> => ask({ conversation: view.conversation, entry: id, text: ways!.word }, () => reader!.view()?.later !== undefined), off = (): Promise<void> => ask({ off: true }, () => reader!.view()?.later === undefined);
@@ -55,10 +66,11 @@ export function Limit({ note: { id, text, at }, opens }: { note: Extract<Entry, 
       {/* the time left goes on, which nobody wants to hear each minute */}
       <p className="mt-0.5 text-sm break-words whitespace-pre-wrap text-dim tabular-nums"><span role="status">{said}</span>{is === "ahead" && <span aria-hidden="true">{WORDS.left(until(opens!, now))}</span>}</p>
       {ways && is !== "untold" && <div className="mt-3 flex flex-wrap gap-2">
-        {is === "kept" ? button(OTHER, WORDS.cancel, off) : is === "itself" ? button(OTHER, WORDS.stays, off) : is === "over" ? button(FIRST, WORDS.goOn, ways.say) : button(FIRST, WORDS.goOnThen, keep)}
+        {is === "kept" ? button(OTHER, WORDS.cancel, off) : is === "itself" ? button(OTHER, WORDS.stays, off) : is === "over" ? button(FIRST, WORDS.goOn, goOn) : button(FIRST, WORDS.goOnThen, keep)}
         {(is === "ahead" || is === "itself") && other}
       </div>}
-      {trouble && trouble.of === is && trouble.unread === !knows && <p className="mt-2 text-sm text-blocked" role="alert">{trouble.words}</p>}
+      {/* until the chat can be read again nobody knows */}
+      {trouble && <p className="mt-2 text-sm text-blocked" role="alert">{knows ? trouble.words : words.connection.lost}</p>}
     </section>
   );
 }

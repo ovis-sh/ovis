@@ -926,10 +926,9 @@ export const WAYS: Ways = {
     await write(page, "/status");
     await until(async () => pc.typed.length === 1 && await button("Another model").getAttribute("aria-disabled") === "false");
     // a finger that taps again as the other button comes
+    await page.evaluate(`{ const all = document.querySelector("[role=log]"), look = new MutationObserver(() => { const it = [...all.querySelectorAll("button")].find((one) => one.textContent === "Cancel"); if (it) { look.disconnect(); it.click(); } }); look.observe(all, { subtree: true, childList: true, characterData: true }); }`);
     await button("Go on when it resets").tap();
     await until(async () => await button("Cancel").getAttribute("aria-disabled").catch(() => null) === "false");
-    await click("Cancel");
-    await Bun.sleep(700);
     // a held key presses it once
     await button("Cancel").focus();
     for (let i = 0; i < 12; i++) { await page.keyboard.down("Enter"); await Bun.sleep(150); }
@@ -944,6 +943,14 @@ export const WAYS: Ways = {
     await click("Go on when it resets");
     await see(alert.getByText("Not done. Try again."));
     pc.delayMs = 0;
+    // so it is with one that never came there, once that is known
+    await until(async () => await button("Go on when it resets").getAttribute("aria-disabled") === "false");
+    pc.off = true;
+    await button("Go on when it resets").tap();
+    await see(alert.getByText("No connection"));
+    pc.off = false;
+    pc.change("pay", { chat: "read" });
+    await see(alert.getByText("Not done. Try again."));
     pc.later.set("pay", Date.now() + 290_000);
     pc.change("pay", { chat: "kept" });
     await says(/^Goes on at /, "Cancel");
@@ -968,6 +975,16 @@ export const WAYS: Ways = {
     await click("Go on");
     pc.off = false;
     await says(/^Goes on at /, "Cancel");
+    // it went on somewhere else, and this page has not read that yet
+    reached(Date.now() - 20_000);
+    pc.later.delete("pay");
+    pc.change("pay", { chat: "reset" });
+    await says(/^Reset at /, "Go on");
+    await until(async () => await button("Go on").getAttribute("aria-disabled") === "false");
+    pc.chats.get("pay")!.push({ type: "user", id: "there", at: Date.now(), text: "Go on with the logout", files: [] });
+    await button("Go on").tap();
+    await see(page.getByText("Go on with the logout"));
+    await gone(card);
     await Bun.sleep(300);
     equal(pc.typed.length, 3);
   } },

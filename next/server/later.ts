@@ -22,6 +22,8 @@ interface Kept { conversation: string; entry: string; text: string; at: number; 
  */
 export class Later {
   #kept = new Map<string, Kept>();
+  /** Those that are being said. Until that is done the chats go on telling of them: else somebody might say the same meanwhile. */
+  #saying = new Map<string, Kept>();
   /** How many looks it was due at. */
   #looks = new WeakMap<Kept, number>();
   #timer: Timer | undefined;
@@ -59,8 +61,8 @@ export class Later {
   /** Lets that be, as somebody has said something there: the record may tell it a moment later. For who has the pane's turn. */
   drop(pane: string): void { if (this.#kept.has(pane)) try { this.#put(pane, null); } catch { /* the record tells it */ } }
 
-  /** What cannot be written down stays as it was, and throws. `tells`: the chats say so at once. */
-  #put(pane: string, kept: Kept | null, tells = true): void {
+  /** What cannot be written down stays as it was, and throws. */
+  #put(pane: string, kept: Kept | null): void {
     const all = new Map(this.#kept);
     if (kept) all.set(pane, kept); else all.delete(pane);
     if (this.file) {
@@ -68,12 +70,12 @@ export class Later {
       renameSync(`${this.file}.new`, this.file);
     }
     this.#kept = all;
-    if (tells) this.#tell();
+    this.#tell();
   }
 
   /** The chats say of which it is so, and the clock is looked at while there is one. */
   #tell(): void {
-    this.chats.later = this.#kept;
+    this.chats.later = new Map([...this.#saying, ...this.#kept]);
     clearInterval(this.#timer);
     if (this.#kept.size > 0 && !this.#stopped) this.#timer = setInterval(() => void this.look(), LOOK_MS);
   }
@@ -90,15 +92,15 @@ export class Later {
     this.#looks.set(kept, looks);
     // the next Ovis says it
     if (this.#stopped || (limit === undefined && looks <= LOOKS)) return;
-    // until it is said the chat goes on telling of it: else somebody might say the same meanwhile
-    this.#put(pane, null, false);
+    this.#saying.set(pane, kept);
     try {
+      this.#put(pane, null);
       // one that it met since then may last longer. A question, or words in its line, keep this from being typed as they do with every message
       if (limit?.conversation !== conversation || limit.itself || (limit.opens ?? Infinity) >= at || !this.may(owner)) return;
       const done = await this.talk.goOn(pane, { request: crypto.randomUUID(), conversation, text, files: [] });
       // nothing was typed, as the runtime gave no answer
-      if (done.result === "refused" && done.why === "failed" && looks <= LOOKS) this.#put(pane, kept, false);
-    } finally { this.#tell(); }
+      if (done.result === "refused" && done.why === "failed" && looks <= LOOKS) this.#put(pane, kept);
+    } finally { this.#saying.delete(pane); this.#tell(); }
   }
 
   stop(): void { this.#stopped = true; clearInterval(this.#timer); }
