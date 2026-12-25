@@ -15,15 +15,15 @@ type SentRow = { kind: "sent"; id: string; sent: Sent; waits?: { n: number; sinc
  * The rows of a conversation, with the answers given from this device at their time and its messages at the end until the
  * record has them. `resting`: the last turn is over too. `begun`: its beginning is here; without it nothing sums up what the
  * oldest turn said and how long it took. Without `thinking` nothing is told of what the model thought.
- * `later`: by its request, from which entry on all came after a message that went wrong. It stays at the end, where it is
- * seen, until somebody says something more, or the agent sets to work anew: that stands below it.
+ * One that went wrong stays at the end, where it is seen, until somebody says something more: that stands below it. `mine`: by
+ * their ids, when those of the entries that were sent from here were written.
  * `waits`: from which of the messages that went they wait for the agent, as it is at the one before or at something else; null
  * where none does. A command is carried out at once, or nobody can tell.
  */
-export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resting, thinking, begun = true, waits = null, later }: { resting: boolean; thinking: boolean; begun?: boolean; waits?: number | null; later?: ReadonlyMap<string, number> | undefined }): Row[] {
+export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resting, thinking, begun = true, waits = null, mine }: { resting: boolean; thinking: boolean; begun?: boolean; waits?: number | null; mine?: ReadonlyMap<string, number> | undefined }): Row[] {
   const answers = sent.filter(({ what }) => what.kind === "answer").sort((a, b) => askedAt(a) - askedAt(b));
   const rows: Row[] = [];
-  let own = sent.filter(({ what }) => what.kind === "message").map(row), i = 0;
+  let own = sent.filter(({ what }) => what.kind === "message").map(row);
   // what came since somebody last said something, and whether that, and the beginning of the turn it belongs to, is here
   let part: Entry[] = [], whole = begun, since: number | null = null, timed = begun, work: Extract<Row, { kind: "work" }> | undefined;
   const told = (): void => {
@@ -41,14 +41,13 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   for (const [entry, how] of heard(entries, begun)) {
     while (answers[0] && entry.at !== null && askedAt(answers[0]) < entry.at) rows.push(row(answers.shift()!));
     if (how === "during") told(); else if (how) { over(); since = entry.at; }
-    if (how) {
-      const isPassed = ({ id }: SentRow): boolean => (later?.get(id) ?? Infinity) <= i;
-      rows.push(...own.filter(isPassed));
+    if (how) { part = []; whole = true; }
+    if (isPersons(entry)) {
+      const isPassed = ({ sent }: SentRow): boolean => isTrouble(sent) && isAfter(entry, sent, mine);
+      // it stands further up than what is here, as what was said there
+      rows.push(...own.filter((one) => isPassed(one) && (begun || (entries[0]!.at ?? 0) <= one.sent.settled! + CLOCKS_MS)));
       own = own.filter((one) => !isPassed(one));
-      part = [];
-      whole = true;
     }
-    i++;
     if (!how || how === "woken") part.push(entry);
     const last = rows.at(-1);
     if (entry.type !== "tool" && entry.type !== "thinking") rows.push({ kind: "entry", id: entry.id, entry, begins: how === "begins" && !isPersons(entry), during: how === "during" });
@@ -217,17 +216,13 @@ export function spent(sent: readonly Sent[], view: ChatView, resting: boolean, n
   return new Set(sent.filter(isOver).map(({ request }) => request));
 }
 
-/** By its request, from which entry on all came after a message that went wrong, for those after which any came. */
-export function laterThan(sent: readonly Sent[], view: Of, has: ReadonlyMap<string, string>): Map<string, number> {
-  const nameOf = nameIn(view), made = new Map(sent.map((one) => [one.entry ?? has.get(one.request), one.made]));
-  return new Map(sent.flatMap((item): [string, number][] => {
-    if (item.what.kind !== "message" || !isTrouble(item)) return [];
-    // where its place is not here, what was sent from here after it tells that, and the time only as far as clocks can be trusted
-    const place = isElsewhere(item.what, view) ? null : placeOf(item.what, view);
-    const at = place ?? view.entries.findIndex((entry) => (made.get(nameOf(entry)) ?? 0) > item.made || (entry.at ?? 0) > item.made + CLOCKS_MS);
-    return at < 0 ? [] : [[item.request, at]];
-  }));
-}
+/** By their ids, when those of the entries that were sent from here were written. */
+export const madeHere = (sent: readonly Sent[], view: Of, has: ReadonlyMap<string, string>): Map<string, number> => {
+  const made = new Map(sent.map(({ request, entry = has.get(request), made }) => [entry, made])), nameOf = nameIn(view);
+  return new Map(view.entries.flatMap((entry) => { const at = made.get(nameOf(entry)); return at === undefined ? [] : [[entry.id, at]]; }));
+};
+/** Whether somebody said it after that had gone wrong here: from here by one clock, from elsewhere as far as two can be trusted. */
+const isAfter = ({ id, at }: Entry, { settled }: Sent, mine?: ReadonlyMap<string, number>): boolean => mine?.has(id) ? mine.get(id)! > settled! : (at ?? 0) > settled! + CLOCKS_MS;
 
 const sinceOf = (entries: readonly Entry[]): number => entries.find(({ at }) => at !== null)?.at ?? Infinity;
 /** The clocks of two devices differ by less. */
