@@ -5910,41 +5910,63 @@ export const WAYS: Ways = {
     await until(async () => await line.count() === 1 && Math.abs(await rest(line) - at) <= 2);
   } },
 
-  "whoever goes to another tab in the middle of an answer that is written finds their line where it was, also once that is finished, and nothing of one that was stopped": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
-    const tab = (pane: string): Locator => page.locator(`.pane nav a[href$="/pane/${pane}"]`), line = page.getByText("Step 10.", { exact: true }), steps = (many: number): string => Array.from({ length: many }, (_, i) => `Step ${i}.`).join("\n\n");
+  "whoever leaves in the middle of an answer that is written finds their line where it was, also once that is finished, and the end of the chat where it was never said": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    const link = (name: string): Locator => page.getByRole("link", { name, exact: true }), tab = (pane: string): Locator => page.locator(`.pane nav a[href$="/pane/${pane}"]`), row = page.locator(".row"), toNewest = page.getByRole("button", { name: "To the newest" });
+    const lines = (what: string, many: number): string => Array.from({ length: many }, (_, i) => `${what} ${i}.`).join("\n\n");
+    let line = page.getByText("Step 10.", { exact: true }), at = 0;
+    const reads = async (): Promise<void> => { await line.waitFor({ state: "attached" }); await line.evaluate((line) => line.scrollIntoView()); at = await rest(line); };
+    const stays = async (last: string): Promise<void> => { await page.getByText(last, { exact: true }).waitFor({ state: "attached" }); ok(Math.abs(await rest(line) - at) <= 2, last); };
+    /** To another tab, or to the terminal, behind which the chat stays, and back: their line is there before the PC has said anything. */
+    const goes = async (by: "tab" | "terminal", meanwhile: () => void): Promise<void> => {
+      await (by === "tab" ? tab("export") : link("Terminal")).click();
+      await see(by === "tab" ? page.getByText("All of export.") : page.locator(".pane-terminal"));
+      meanwhile();
+      pc.delayMs = 400;
+      await (by === "tab" ? tab("pay") : link("Chat")).click();
+      await line.waitFor({ timeout: 300 });
+      ok(Math.abs((await line.boundingBox())!.y - at) <= 2, by);
+      pc.delayMs = 0;
+    };
     pc.gone("question:q1");
     pc.change("pay", { status: "working" });
     pc.chats.set("export", talk({ type: "text", text: "All of export." }));
-    const goes = async (meanwhile: () => void): Promise<void> => {
-      await tab("export").click();
-      await see(page.getByText("All of export."));
-      meanwhile();
-      pc.delayMs = 400;
-      await tab("pay").click();
-      await line.waitFor({ timeout: 300 });
-    };
+    pc.chats.set("pay", talk({ type: "user", text: "Go on." }));
     await open();
-    await see(page.getByText("원인은 재시도였습니다."));
-    pc.writes("pay", steps(60));
-    await line.waitFor({ state: "attached" });
-    await line.evaluate((line) => line.scrollIntoView());
-    const at = await rest(line);
-    for (const [last, meanwhile] of [
-      ["Step 69.", () => { pc.writes("pay", steps(70)); }],
-      ["Step 79.", () => { pc.say("pay", { type: "text", id: "whole", at: Date.now(), text: steps(80) }); pc.writes("pay", ""); pc.change("pay", { status: "idle" }); }],
-    ] as const) {
-      await goes(meanwhile);
-      ok(Math.abs((await line.boundingBox())!.y - at) <= 2);
-      await page.getByText(last, { exact: true }).waitFor({ state: "attached" });
-      ok(Math.abs(await rest(line) - at) <= 2);
-      pc.delayMs = 0;
-    }
+    await see(page.getByText("Go on."));
+    pc.writes("pay", lines("Step", 60));
+    await reads();
+    await goes("tab", () => {});
+    await stays("Step 59.");
+    // and nothing is new
+    await see(toNewest);
+    const many = await row.count();
+    pc.say("pay", ...talk(...["first", "second", "third"].map((id) => ({ type: "tool" as const, id, name: "Bash", summary: `bun test ${id}` }))));
+    await until(async () => await row.count() > many);
+    await stays("Step 59.");
+    // what they opened above it is closed when they come back
+    await page.locator(".work > button").last().click();
+    await reads();
+    await goes("tab", () => { pc.writes("pay", lines("Step", 70)); });
+    await stays("Step 69.");
+    // and a page that is loaded anew is told of it only after the rest
+    pc.forgets("pay");
+    await page.reload();
+    await see(page.getByText("Go on."));
+    await Bun.sleep(300);
+    pc.writes("pay", lines("Step", 70));
+    await until(async () => await line.count() === 1 && Math.abs((await line.boundingBox())!.y - at) <= 2);
+    await stays("Step 69.");
+    await goes("terminal", () => { pc.say("pay", ...talk({ type: "text", id: "whole", text: lines("Step", 80) })); pc.writes("pay", ""); pc.change("pay", { status: "idle" }); });
+    await stays("Step 79.");
+
     pc.change("pay", { status: "working" });
-    pc.writes("pay", "Never said.");
-    await page.getByText("Never said.").waitFor({ state: "attached" });
-    await goes(() => { pc.forgets("pay"); pc.change("pay", { status: "idle" }); });
-    equal(await page.getByText("Never said.").count(), 1);
-    await until(async () => await page.getByText("Never said.").count() === 0);
+    line = page.getByText("Never 10.", { exact: true });
+    pc.writes("pay", lines("Never", 60));
+    await reads();
+    await goes("terminal", () => { pc.forgets("pay"); pc.change("pay", { status: "idle" }); });
+    await until(async () => await line.count() === 0);
+    await see(page.getByText("Step 79.", { exact: true }));
+    equal(await toNewest.count(), 0);
   } },
 
   "a chat read deep in a long answer beside a box keeps its place and width over a reload while the box comes late": { size: { width: 1000, height: 800 }, async walk({ page, pc, open }) {

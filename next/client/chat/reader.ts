@@ -95,7 +95,8 @@ export class ChatReader {
     if (helper !== undefined) return;
     // all that they had read stands there then, and the PC is asked for what came since. At the end only the newest page counts
     if (here) {
-      // what was written then may still be, until the PC has told what became of it
+      // what was written then may still be, until the PC has told what became of it, and is nothing new
+      this.#view = here.view;
       this.#placed = here.words;
       this.#unsure = true;
       this.#show(isLeft?.(here.view.conversation) ? here.view : endOf(here.view));

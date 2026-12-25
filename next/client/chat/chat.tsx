@@ -37,7 +37,7 @@ const EARLY = 400, SOONER = 2_000;
 const FAR = 1_600;
 /** An agent whose answer has stood for longer than this and that is at work was woken since. */
 const WOKEN_MS = 10_000;
-/** Claude writes what it reads down within two seconds after it has taken that out of its queue. */
+/** Claude writes what it reads down within two seconds after it has taken that out of its queue. And so long after an agent came to rest its record has all that it said. */
 const OUT_MS = 3_000;
 const NONE: readonly Entry[] = [];
 /** So few of the rows that come at once fill a screen, and so many from the end none is on it any more. */
@@ -107,8 +107,13 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
 
   // what goes on in the background is no turn any more
   const status = pane.agent && (pane.status === "blocked" || (pane.status === "working" && !pane.background)) ? pane.status : null, resting = !status;
-  // what it wrote before may be in what the PC tells next
-  useLayoutEffect(() => { if (resting && heard) reader.rest(); }, [reader, resting, heard, view?.unsure, view?.writing]);
+  // words of which nothing is known any more: a moment later they are in the record, or were never said
+  const lingers = connected && resting && !!view?.unsure && !!view.writing;
+  useEffect(() => {
+    if (!lingers) return;
+    const timer = setTimeout(() => void reader.read().then(reader.rest), OUT_MS);
+    return () => clearTimeout(timer);
+  }, [reader, lingers]);
   const { thinking } = settings, writing = view?.writing, record = view?.entries ?? NONE, entries = useMemo(() => writing ? [...record, writing] : record, [record, writing]);
   // between two messages that wait for it an agent rests for a moment too
   const [rested, setRested] = useState(false);
