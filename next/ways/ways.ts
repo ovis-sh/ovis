@@ -9552,6 +9552,30 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     ok(asked() <= most, `${asked()} of ${most}`);
   } },
 
+  "the worker keeps the page only once its fonts have come": { async walk({ page, open }) {
+    await page.addInitScript(() => {
+      const kept: unknown[] = [];
+      Object.assign(globalThis, { kept });
+      const one = { scope: "", active: { postMessage: (message: unknown) => { kept.push(message); } }, update: () => Promise.resolve() };
+      for (const name of ["getRegistration", "register"]) Object.defineProperty(navigator.serviceWorker, name, { value: () => Promise.resolve(one) });
+    });
+    let release!: () => void, fontsAsked = 0;
+    const hold = new Promise<void>((resolve) => { release = resolve; });
+    await page.route(/\/next\/assets\/.*\.woff2$/, async (route) => {
+      fontsAsked += 1;
+      await hold;
+      await route.continue();
+    });
+    await open("/next/pane/pay");
+    await see(page.getByText("결제 중복 막기"));
+    await until(() => fontsAsked > 0);
+    await page.waitForTimeout(300);
+    deepEqual(await page.evaluate("kept"), []);
+    release();
+    await until(async () => (await page.evaluate<unknown[]>("kept")).length === 1);
+    deepEqual(await page.evaluate("kept"), [{ keep: "/next/" }]);
+  } },
+
   "terminals that stopped all at once are told of for a day, and that they would with the last login, each until it is put away": { async walk({ page, pc, pcs, open }) {
     const tell = (where: typeof pc, more: Partial<Pc>): void => where.put({ ...where.entities.get("pc") as Pc, ...more });
     await page.addInitScript(() => { localStorage.setItem("ovis:next-told", "1"); });
