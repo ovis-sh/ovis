@@ -118,7 +118,7 @@ export class PcConnection {
   }
 
   /** For a page that is looked at again. */
-  wake(): void { this.#stream.wake(); }
+  wake(anew = false): void { this.#stream.wake(anew); }
 
   close(): void {
     this.#stream.close();

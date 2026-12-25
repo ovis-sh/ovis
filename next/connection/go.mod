@@ -1,6 +1,6 @@
 module ovis.sh/connection
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/tailscale/tailcat v0.8.1-0.20261225025342-99a157626aa2

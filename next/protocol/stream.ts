@@ -32,9 +32,9 @@ export class Stream {
 
   constructor(private readonly ask: (signal: AbortSignal, beside: boolean) => Promise<Response>, private readonly reader: Reader, private readonly retryMs = 2_000) { void this.#run(); }
 
-  /** Begins it again at once, unless it spoke just now. */
-  wake(): void {
-    if (Date.now() - this.#heard < SILENT_MS / 2) return;
+  /** Begins it again at once, unless it spoke just now. `anew`: also then, as the net is another one, and what it spoke over may be dead. */
+  wake(anew = false): void {
+    if (!anew && Date.now() - this.#heard < SILENT_MS / 2) return;
     this.#beside = 0;
     this.#goOn();
     this.#cut();
@@ -97,7 +97,8 @@ export class Stream {
       const reader = answer.body.getReader(), decoder = new TextDecoder();
       for (let text = ""; ;) {
         const { done, value } = await reader.read();
-        if (done || !lines.has(line)) return null;
+        // so long after the last word it would have been given up by now: the machine slept, and this was on its way before that
+        if (done || !lines.has(line) || Date.now() - this.#heard > 2 * SILENT_MS) return null;
         this.#heard = Date.now();
         if (line === first) spoke(line);
         const parts = (text + decoder.decode(value, { stream: true })).split("\n\n");

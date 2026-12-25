@@ -120,7 +120,7 @@ export const MENU_WAYS: Ways = {
     const box = page.locator(".composer textarea"), checkout = row(page, "workspace", "|checkout");
     await come(page);
     await box.focus();
-    deepEqual(await menuOf(page, checkout), ["New tab with agent…", "Rename workspace", "Earlier sessions…", "Close group", "Collapse"]);
+    deepEqual(await menuOf(page, checkout), ["New tab with agent…", "Rename workspace", "Earlier sessions…", "Close group", "Collapse", "#484 Same key, same answer", "#479 A retry waits longer each time"]);
     // the button that asked for it is let go of over it, and presses nothing there
     await entry(page, "Close group").hover();
     await page.mouse.up({ button: "right" });
@@ -140,9 +140,9 @@ export const MENU_WAYS: Ways = {
     await menuOf(page, checkout);
     await entry(page, "Collapse").click();
     await gone(row(page, "workspace", "|refund"));
-    deepEqual((await menuOf(page, checkout)).at(-1), "Expand");
+    deepEqual((await menuOf(page, checkout)).at(-3), "Expand");
     await entry(page, "Expand").click();
-    deepEqual(await menuOf(page, row(page, "workspace", "|refund")), ["Move up", "New tab with agent…", "Rename workspace", "Earlier sessions…", "Close workspace"]);
+    deepEqual(await menuOf(page, row(page, "workspace", "|refund")), ["Move up", "New tab with agent…", "Rename workspace", "Earlier sessions…", "Close workspace", "#482 A page for refunds"]);
     await page.keyboard.press("Escape");
     equal(pc.layouts.length, 0);
     await menuOf(page, checkout);
@@ -919,6 +919,148 @@ export const MENU_WAYS: Ways = {
     await until(() => pc.layouts.length === 1);
     deepEqual(pc.layouts, [{ do: "name_tab", tab: "export-tab", name: "Export" }]);
     ok(page.url().includes("/pane/pay"));
+  } },
+
+  "a pointer that rests on the mark of the pull requests sees each of them, and a press on it does what it did": { ...PC, async walk({ page, open }) {
+    await page.context().route("https://github.com/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>GitHub</title>" }));
+    await open("/next/pane/refund");
+    const mark = row(page, "workspace", "|checkout").locator("small"), foot = page.locator("main footer"), link = (name: string): Locator => page.getByRole("link", { name, exact: true });
+    const running = link("#484 Same key, same answer Checks are running"), merged = link("#479 A retry waits longer each time Merged"), fails = link("#482 A page for refunds Checks fail");
+    const leaves = async (): Promise<void> => { await page.mouse.move(800, 300, { steps: 4 }); await gone(merged); };
+    // the browser's own hint says how they stand until the card has come, and covers it no more then
+    await until(async () => await mark.getAttribute("title") === "");
+    await mark.hover();
+    await see(running);
+    equal(await merged.getAttribute("href"), "https://github.com/me/shop/pull/479");
+    // it is beside the mark, and stays while the pointer goes over to it
+    const { x, width } = (await mark.boundingBox())!, at = (await merged.boundingBox())!;
+    ok(at.x > x + width);
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2, { steps: 10 });
+    await Bun.sleep(400);
+    const opens = page.waitForEvent("popup");
+    await merged.click();
+    equal((await opens).url(), "https://github.com/me/shop/pull/479");
+    await (await opens).close();
+    await leaves();
+    // the mark itself still goes to its workspace, and nothing is left over that
+    await mark.hover();
+    await see(merged);
+    await mark.click();
+    await until(() => page.url().includes("/pane/pay"));
+    await Bun.sleep(400);
+    equal(await merged.count(), 0);
+    // at the foot it is a button: a press lists them where the card was, also long after that has come, and they stay until the next one
+    const several = foot.getByRole("button", { name: "2 pull requests, first: Checks are running" });
+    await several.hover();
+    await see(merged);
+    await leaves();
+    await several.hover();
+    await see(merged);
+    await Bun.sleep(700);
+    await several.click();
+    await has(running);
+    await page.mouse.move(800, 300, { steps: 4 });
+    await several.hover();
+    await Bun.sleep(400);
+    equal(await merged.count(), 1);
+    await several.click();
+    await gone(merged);
+    // so does a key, also under a pointer that rests there, and Escape gives the keyboard back
+    await leaves();
+    await several.hover();
+    await see(merged);
+    await several.press("Enter");
+    await has(running);
+    await page.keyboard.press("Escape");
+    await gone(merged);
+    await has(several);
+    // a press in a web page beside them closes them too, which that page keeps for itself
+    await page.setViewportSize({ width: 1500, height: 800 });
+    await page.context().route("http://localhost:4173/", (route) => route.fulfill({ contentType: "text/html", body: "<title>Shop</title>" }));
+    await open(`/next/pane/pay/web/${encodeURIComponent("http://localhost:4173/")}`);
+    await see(page.locator("iframe"));
+    const beside = (await page.locator("iframe").boundingBox())!;
+    await several.click();
+    await has(running);
+    await page.mouse.click(beside.x + beside.width - 60, beside.y + 120);
+    await gone(merged);
+    // one is a link there, and shows more of itself where the keyboard goes to it
+    await open("/next/pane/refund");
+    const one = foot.getByRole("link", { name: "#482 Checks fail" });
+    await until(async () => await one.getAttribute("title") === "");
+    await page.keyboard.press("Shift");
+    await one.focus();
+    await see(fails);
+    await page.keyboard.press("Escape");
+    await gone(fails);
+  } },
+
+  "Escape closes the card of the pull requests and stops no agent, and in a terminal it is the program's": { ...PC, async walk({ page, pc, open }) {
+    const mark = row(page, "workspace", "|checkout").locator("small"), merged = page.getByRole("link", { name: /^#479/ }), terminal = pc.terminal("pay");
+    const rests = async (): Promise<void> => { await until(async () => await mark.getAttribute("title") === ""); await mark.hover(); await see(merged); };
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    await open("/next/pane/pay");
+    await page.locator(".composer textarea").fill("and also");
+    await rests();
+    await page.keyboard.press("Escape");
+    await gone(merged);
+    await Bun.sleep(300);
+    deepEqual(pc.typed, []);
+    // the next one is for the agent
+    await page.keyboard.press("Escape");
+    await until(() => pc.typed.length === 1);
+    await open("/next/pane/pay/terminal");
+    await page.locator(".terminal").click();
+    await rests();
+    await page.keyboard.press("Escape");
+    await until(() => terminal.typed === "\x1b");
+    ok(await merged.isVisible());
+  } },
+
+  "a press on the mark of the pull requests before their card has come lists them, and they stay": { ...PC, async walk({ page, pc, open }) {
+    const comes = pc.hold(/\/pull-card-/), merged = page.getByRole("link", { name: "#479 A retry waits longer each time Merged", exact: true });
+    // the page is not all there before that is
+    const opened = open("/next/pane/pay");
+    await page.locator("main footer").getByRole("button", { name: "2 pull requests, first: Checks are running" }).click();
+    comes();
+    await opened;
+    await see(merged);
+    await page.mouse.move(800, 300, { steps: 4 });
+    await Bun.sleep(400);
+    ok(await merged.isVisible());
+  } },
+
+  "the keyboard stays at the link of a pull request when its card comes": { ...PC, async walk({ page, pc, open }) {
+    const comes = pc.hold(/\/pull-card-/), opened = open("/next/pane/refund"), box = page.locator(".composer textarea");
+    const one = page.locator("main footer").getByRole("link", { name: "#482 Checks fail" }), told = await one.getAttribute("title");
+    // the box takes it when it comes
+    await has(box);
+    await one.focus();
+    comes();
+    await opened;
+    await until(async () => await row(page, "workspace", "|checkout").locator("small").getAttribute("title") === "");
+    await has(one);
+    equal(await one.getAttribute("title"), told);
+    // it has its card as soon as the keyboard was elsewhere, by no Tab: in Safari that passes links by
+    await page.keyboard.press("Shift");
+    await box.focus();
+    await until(async () => await one.getAttribute("title") === "");
+    await one.focus();
+    await see(page.getByRole("link", { name: "#482 A page for refunds Checks fail", exact: true }));
+  } },
+
+  "a finger on the mark of the pull requests opens the workspace, and finds them in the menu of its row": { async walk({ page, open }) {
+    await open("/next/");
+    await come(page);
+    const checkout = row(page, "workspace", "|checkout");
+    await tap(checkout.locator("small"));
+    await stands(page, "/next/pane/pay");
+    await Bun.sleep(400);
+    equal(await page.getByRole("link", { name: /^#479/ }).count(), 0);
+    await tap(page.getByRole("link", { name: /^Back/ }));
+    await tap(page.locator(`button[data-asks][data-menu="workspace:|checkout"]`));
+    await see(page.getByRole("dialog", { name: "checkout-api" }).getByRole("button", { name: /^#479 A retry waits longer each time/ }));
   } },
 
   "a device that may only watch has no menu that changes something": { ...PC, async walk({ page, pc, open }) {

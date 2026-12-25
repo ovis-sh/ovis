@@ -10,8 +10,8 @@
 .row:not(tspan) { content-visibility: auto; contain-intrinsic-size: auto 7rem; }
 /* with a finger this one has no height at all, and coming near it would take all above it along */
 .row.ends { content-visibility: visible; }
-/* what has just come. All else about it is as if the browser looked after it, where one does */
-@supports (content-visibility: auto) { .row.drawn { content-visibility: visible; contain: layout style paint; } }
+/* what has just come, or is measured now. All else about it is as if the browser looked after it, where one does */
+@supports (content-visibility: auto) { .row.drawn:not(.ends) { content-visibility: visible; contain: layout style paint; } }
 /* with a mouse the time and the copies of what it is on, with a finger those of what was tapped */
 .foot { opacity: 0; pointer-events: none; }
 .row[data-over] .foot, .foot:focus-within { opacity: 1; pointer-events: auto; }
