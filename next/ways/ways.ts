@@ -6874,6 +6874,12 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     for (const width of [360, 1280]) {
       await page.setViewportSize({ width, height: 780 });
       pc.files.delete(gone);
+      // on a PC, a late boxes chunk must not let the box slide in from outside the window after the pane has already stood at full width
+      const hold = width > 768 ? pc.hold(/\/boxes-/) : null;
+      if (hold) {
+        await page.addInitScript(`{ const own = Element.prototype.animate; Element.prototype.animate = function (...given) { const move = own.apply(this, given); if (this.hasAttribute("data-box")) move.pause(); return move; }; }`);
+        setTimeout(hold, 200);
+      }
       await open(`/next/pane/pay/file/${encodeURIComponent(gone)}`);
       await see(none.getByText(gone));
       ok(await none.evaluate((words) => { const { left, right } = words.getBoundingClientRect(); return left >= 0 && right <= innerWidth; }));
