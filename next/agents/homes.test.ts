@@ -204,18 +204,24 @@ posix("finds among many of Codex's conversations the named one, those of its fol
   mkdirSync(home, { recursive: true });
   const all = new Database(join(home, "state_5.sqlite"));
   all.run("CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT, cwd TEXT, title TEXT, source TEXT, archived INTEGER, updated_at INTEGER)");
-  all.run("CREATE INDEX idx_threads_updated_at ON threads(updated_at DESC, id DESC)");
-  all.run("CREATE INDEX idx_threads_archived ON threads(archived)");
+  // as Codex has them
+  for (const by of ["updated_at DESC, id DESC", "archived", "source", "archived, cwd, updated_at DESC, id DESC"]) all.run(`CREATE INDEX "by ${by}" ON threads(${by})`);
   const add = (id: string, at: number, { cwd = "/shop", source = "cli", archived = 0 } = {}): void => void all.run("INSERT INTO threads VALUES (?, ?, ?, '', ?, ?, ?)", [id, put(path(id)), cwd, source, archived, at]);
   const named = "01a2a8d5-814c-7e90-9128-e86b1ea337f9";
   add(named, 0, { cwd: "/else", archived: 1 });
-  for (let n = 0; n < 60; n++) add(`else-${n}`, 100 + n, { cwd: "/else", source: n % 2 ? "cli" : "vscode" });
+  // two in each second
+  for (let n = 10; n < 70; n++) add(`else-${n}`, 100 + Math.floor(n / 2), { cwd: "/else", source: n % 2 ? "cli" : "vscode" });
   for (let n = 0; n < 3; n++) add(`here-${n}`, 10 + n);
+  add("here-3", 9, { cwd: "\\\\?\\/shop" });
   // a program's, and one that was put away
   add("run", 900, { source: "exec" });
   add("away", 901, { archived: 1 });
-  all.close();
-  const others = Array.from({ length: 40 }, (_, n) => path(`else-${59 - n}`)), here = [2, 1, 0].map((n) => path(`here-${n}`));
-  expect(await codex.of({ folder: "/shop", session: named, processes: [one] })).toEqual([path(named), ...here, ...others.slice(0, 36)]);
-  expect(await codex.of({ folder: "/none", session: null, processes: [one] })).toEqual(others);
+  const others = Array.from({ length: 40 }, (_, n) => path(`else-${69 - n}`)), here = [2, 1, 0, 3].map((n) => path(`here-${n}`)), asked = spyOn(Database.prototype, "query");
+  try {
+    expect(await codex.of({ folder: "/shop", session: named, processes: [one] })).toEqual([path(named), ...here, ...others.slice(0, 35)]);
+    expect(await codex.of({ folder: "/none", session: null, processes: [one] })).toEqual(others);
+    // and no row is read but those that are told, or that one folder has
+    const steps = all.query<{ detail: string }, string[]>(`EXPLAIN QUERY PLAN ${asked.mock.calls[0]![0]}`).all(named, "", "/shop").map(({ detail }) => detail);
+    expect(steps.filter((step) => / threads /.test(`${step} `) && !/ COVERING INDEX |\(id=\?\)|cwd=\?/.test(step))).toEqual([]);
+  } finally { asked.mockRestore(); all.close(); }
 });

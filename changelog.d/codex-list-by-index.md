@@ -1,3 +1,3 @@
 ### Fixed
-- With a long history of Codex conversations, Ovis no longer stops for seconds after it starts, nor for a moment at each
-  look at a Codex session, while it goes through Codex's whole list of them.
+- With a long history of Codex conversations, Ovis stops for less long after it starts and at each look at a Codex session:
+  it no longer reads most of Codex's list of them to find a few.
