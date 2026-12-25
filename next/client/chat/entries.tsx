@@ -17,7 +17,7 @@ import { answerOf } from "./card.tsx";
 import { FileName } from "./file-name.tsx";
 import { BoxAddress } from "./linked.tsx";
 import { Markdown, Own, PictureAddress, Words } from "./markdown.tsx";
-import { NoteRow } from "./notes.tsx";
+import { Folded, NoteRow } from "./notes.tsx";
 import { isPath, sharedEnds } from "./paths.ts";
 import type { ChatReader } from "./reader.ts";
 import { type Kind, kindOf, type Row } from "./rows.ts";
@@ -211,10 +211,9 @@ function WorkRow({ work, live, reader }: { work: Work; live: Live; reader: Reade
   );
 }
 
-const Thought = ({ text }: { text: string }) => <details className="group" open={settings.thoughtsOpen}>
-  <summary className={`${LINE} cursor-pointer list-none hover:bg-row-hover`}><Brain size={13} className="flex-none" /><span className="flex-1">{t.thinking}</span><ChevronRight size={13} className="flex-none opacity-50 group-open:rotate-90" /></summary>
+const Thought = ({ text }: { text: string }) => <Folded look="" open={settings.thoughtsOpen} line={<summary className={`${LINE} cursor-pointer list-none hover:bg-row-hover`}><Brain size={13} className="flex-none" /><span className="flex-1">{t.thinking}</span><ChevronRight size={13} className="flex-none opacity-50 group-open:rotate-90" /></summary>}>
   <div className="says py-1 text-dim [--chat-size:calc(.8125rem*var(--chat))]"><Markdown text={text} /></div>
-</details>;
+</Folded>;
 
 function ToolRow({ tool, shared, working, reader }: { tool: Tool; shared: string; working: boolean; reader: Reader }) {
   const [more, setMore] = useState<Detail | string | null>(null), part = useStep(more !== null && typeof more !== "string");

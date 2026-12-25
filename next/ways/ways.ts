@@ -2468,15 +2468,23 @@ export const WAYS: Ways = {
       { type: "note", id: "n1", at, of: "session", title: "ovis-refactor 10-boxes", text: "#7803 is in main.\nPlease merge it before you go on.\nNothing else changed." },
       { type: "note", id: "n2", at, of: "task", title: "Check the prices", text: report },
       { type: "note", id: "n3", at, of: "task", title: "Read the old code", text: "It hit its limit.", ended: "failed" },
-      { type: "note", id: "n4", at, of: "stop", text: "Conversation interrupted" });
+      { type: "note", id: "n4", at, of: "stop", text: "Conversation interrupted" },
+      { type: "note", id: "n5", at, of: "summary", text: "## The work so far\n\nAll of it." });
     await open();
     const peer = page.locator(".told", { hasText: "Message from another session: ovis-refactor 10-boxes" }), last = peer.getByText("Nothing else changed.");
     await see(peer.getByText("#7803 is in main.").first());
     equal(await last.isVisible(), false);
     await peer.locator("summary").tap();
     await see(last);
+    // a chat has many of these, and some are longer than all else in it: what nobody opened is not drawn
+    equal(await page.locator(".told h3, .row h3").count(), 0);
     await page.getByText("Check the prices").tap();
     await see(page.getByRole("heading", { name: "Prices" }));
+    const summary = page.getByRole("heading", { name: "The work so far" });
+    await page.getByText("Show summary").tap();
+    await see(summary);
+    await page.getByText("Hide summary").tap();
+    await gone(summary);
     await see(page.locator(".told", { hasText: "Read the old code" }).getByText("failed"));
     await see(page.getByText(/^Stopped/));
   } },
@@ -2688,10 +2696,9 @@ export const WAYS: Ways = {
   "what was found far up is one with the rest once all in between was read, and is left behind by who goes to the newest": { async walk({ page, pc, open }) {
     const { line, all, holes, find, held, read } = await farUp(page, pc, open);
     await find();
-    // left while the page before that part is on its way
+    // left while a page before that part is on its way: one that was asked for by then may come first
     const release = held(), { pages } = read;
-    await page.evaluate("document.querySelector('.row').scrollIntoView()");
-    await until(() => read.pages > pages);
+    await until(async () => { await page.evaluate("document.querySelector('.row').scrollIntoView()"); return read.pages > pages; });
     await page.getByRole("button", { name: "To the newest" }).tap();
     await until(() => inView(line(799)));
     release();
@@ -2844,11 +2851,10 @@ export const WAYS: Ways = {
   "what is read at the beginning is back in its place with the older ones, when there was no room for it meanwhile": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => ({ type: "text" as const, text: `Line ${i}.` }))));
-    await open();
-    await see(page.getByText("Line 119."));
-    // all that comes at once
-    await page.getByText("Line 70.").waitFor({ state: "attached" });
+    // the older ones are asked for as soon as the first are here, which begin with line 70
     pc.delayMs = 2_500;
+    await open();
+    await page.getByText("Line 70.").waitFor({ state: "attached" });
     await page.locator(".scroller").evaluate((box) => { box.scrollTop = -box.scrollHeight; });
     const line = page.getByText("Line 72."), before = await rest(line);
     ok(before > 0, `went to the beginning, and was thrown off it: ${before}`);
