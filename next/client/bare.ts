@@ -18,9 +18,11 @@ export async function bare(file: File): Promise<File> {
   const bytes = new Uint8Array(await bytesOf(file)), all = new DataView(bytes.buffer), kept: Uint8Array<ArrayBuffer>[] = [];
   if (bytes.length < 4 || all.getUint16(0) !== 0xffd8) return file;
   let turn = 1;
-  for (let at = 2, end: number; at + 4 <= bytes.length && bytes[at] === 0xff && bytes[at + 1] !== 0xd9; at = end) {
+  for (let at = 2, end: number; at + 4 <= bytes.length && !(bytes[at] === 0xff && bytes[at + 1] === 0xd9); at = end) {
     const sign = bytes[at + 1]!;
-    end = sign === 0xff ? at + 1 : at + 2 + all.getUint16(at + 2);
+    // between two parts anything may stand, also signs that have no part, which whoever draws it passes over
+    if (bytes[at] !== 0xff || [0, 1, 0xff].includes(sign) || (sign & 0xf8) === 0xd0) { end = at + 1; continue; }
+    end = at + 2 + all.getUint16(at + 2);
     // behind this one the picture itself goes on until the next sign that is none of its own
     if (sign === 0xda) while (end < bytes.length && !(bytes[end] === 0xff && ![0, 0xff].includes(bytes[end + 1]!) && (bytes[end + 1]! & 0xf8) !== 0xd0)) end++;
     if (sign === 0xe1) turn = turnIn(all, at + 4) ?? turn;

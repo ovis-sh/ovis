@@ -163,7 +163,8 @@ export class Drafts {
   /** Puts words into the box from elsewhere, after what stands there. `keeps` is asked about all of them. */
   add(pane: string, { text, files }: Draft, keeps: (all: string) => boolean = () => true): void {
     const now = this.of(pane), all = [now.text, text].filter(Boolean).join("\n");
-    this.put(pane, { text: all, files: [...now.files, ...files] }, keeps(all));
+    // with files alone the words stay what they were begun as
+    this.put(pane, { text: all, files: [...now.files, ...files], ...!text && { to: now.to } }, keeps(all));
   }
   /** The same for words that come later, as from a terminal that closes: where another run has the pane by then, they go where all of the earlier one went. */
   late(pane: string): (draft: Draft, keeps?: (all: string) => boolean) => void {

@@ -549,6 +549,8 @@ export const WAYS: Ways = {
     pc.gone("question:q1");
     await open();
     await box(page).fill("1");
+    await page.locator("input[type=file]").setInputFiles({ name: "a.txt", mimeType: "text/plain", buffer: Buffer.from("a") });
+    await gone(page.locator(".composer li .animate-spin"));
     pc.put(inWords({ write: true }));
     await see(card(page));
     await ready(option(page, 1));
@@ -556,7 +558,7 @@ export const WAYS: Ways = {
     await see(page.getByText("Not sent: a question waits for an answer."));
     equal(await box(page).inputValue(), "1");
     deepEqual(pc.typed, []);
-    // an emptied box begins anew, under the question
+    // an emptied box begins anew, under the question; the file in it goes with no answer
     await box(page).fill("");
     await write(page, "2");
     await gone(card(page));
@@ -574,7 +576,7 @@ export const WAYS: Ways = {
     equal(pc.typed.length, 1);
     await page.getByRole("button", { name: "Send", exact: true }).tap();
     await until(() => pc.typed.length === 2);
-    deepEqual(pc.typed[1], "pay gets the second one");
+    deepEqual(pc.typed[1], "pay gets the second one /shop/.ovis/a.txt");
   } },
 
   "a device that may only watch is told so once, and has nothing to press that would fail": { async walk({ page, pc, open }) {
@@ -1430,7 +1432,7 @@ export const WAYS: Ways = {
     await see(cancel("before"));
     pc.off = false;
     await blocks(other);
-    pc.delayMs = 6_000;
+    pc.delayMs = 5_000;
     await page.reload();
     await write(page, "meanwhile");
     await see(mine("meanwhile").getByText("Sending…"));
@@ -1441,7 +1443,7 @@ export const WAYS: Ways = {
     await see(cancel("before"));
     equal(await cancel("meanwhile").count(), 0);
     pc.delayMs = 0;
-    await until(() => pc.typed.length === 2);
+    for (const n of [1, 2]) await until(() => pc.typed.length >= n);
     deepEqual(pc.typed, ["pay gets meanwhile", "pay gets before"]);
   } },
 
@@ -1514,28 +1516,76 @@ export const WAYS: Ways = {
 
   "a message waits for a file that is still read, goes without it once that is taken away, and says which one could not be read": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    await page.addInitScript(`{ const { arrayBuffer } = Blob.prototype; Blob.prototype.arrayBuffer = function () { return this.name === "asleep.txt" ? new Promise(() => {}) : this.name === "gone.txt" ? Promise.reject(new Error("gone")) : arrayBuffer.call(this); }; }`);
+    await page.addInitScript(sleepy);
     await open();
     const picker = page.locator("input[type=file]"), file = (name: string): { name: string; mimeType: string; buffer: Buffer } => ({ name, mimeType: "text/plain", buffer: Buffer.from(name) });
-    await picker.setInputFiles([file("a.txt"), file("asleep.txt"), file("gone.txt"), file("b.txt")]);
-    const without = page.getByText("Left out, as it could not be read: gone.txt"), waits = page.getByText("Goes once its files are read");
+    const without = page.getByText("Left out, as it could not be read: gone.txt"), waits = page.getByText("Goes once its files are read"), awake = page.getByRole("button", { name: "Remove asleep.txt" });
+    await picker.setInputFiles([file("a.txt"), file("gone.txt"), file("asleep.txt"), file("b.txt")]);
     await see(without);
+    // whoever could read that sends without it
+    await Bun.sleep(1_100);
     await write(page, "Read these");
     await see(waits);
+    equal(await without.count(), 0);
     // whoever writes on has not finished
     await box(page).fill("Read these two");
     await gone(waits);
     await page.getByRole("button", { name: "Send", exact: true }).tap();
     await see(waits);
     equal(pc.typed.length, 0);
-    await page.getByRole("button", { name: "Remove asleep.txt" }).tap();
+    await awake.tap();
     await until(() => pc.typed.length === 1);
     deepEqual(pc.typed, ["pay gets Read these two /shop/.ovis/a.txt /shop/.ovis/b.txt"]);
-    // that one stayed behind is said until somebody has read it
     equal(await box(page).inputValue(), "");
+    // of one that could not be read only after the press it is said until somebody has read it
+    await picker.setInputFiles([file("asleep.txt"), file("gone.txt")]);
+    await write(page, "And tell me");
+    await see(waits);
+    await awake.tap();
+    await until(() => pc.typed.length === 2);
+    equal(pc.typed[1], "pay gets And tell me");
     await see(without);
     await page.getByRole("button", { name: "Remove gone.txt" }).tap();
     await gone(without);
+  } },
+
+  "a message that waits for its file goes also while somebody looks elsewhere, but with nothing that came into the box from there": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    await page.addInitScript(sleepy);
+    await elsewhere(page, open);
+    await page.locator("a[href$='/pane/export']").first().click();
+    const waits = page.getByText("Goes once its files are read"), mine = page.locator(".mine", { hasText: "before" }), picks = (name: string): Promise<void> => page.locator("input[type=file]").setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from(name) });
+    await see(box(page));
+    await picks("slow.txt");
+    await write(page, "Read this");
+    await see(waits);
+    await page.locator("a[href$='/pane/count']").first().click();
+    await see(page.getByRole("heading", { name: "재고 세기" }));
+    equal(pc.typed.length, 0);
+    await page.evaluate("wake()");
+    await until(() => pc.typed.length === 1);
+    deepEqual(pc.typed, ["export gets Read this /shop/.ovis/slow.txt"]);
+    await page.locator("a[href$='/pane/export']").first().click();
+    await gone(page.getByRole("heading", { name: "재고 세기" }));
+    equal(await box(page).inputValue(), "");
+    equal(await page.locator(".composer form li").count(), 0);
+    // what is taken back stands behind what waits, which somebody has to look at anew then
+    pc.off = true;
+    pc.cut();
+    await write(page, "before");
+    await see(mine.getByRole("button", { name: "Cancel" }));
+    await picks("slow 2.txt");
+    await write(page, "after");
+    await see(waits);
+    await mine.getByRole("button", { name: "Cancel" }).click();
+    await gone(waits);
+    pc.off = false;
+    await page.evaluate("wake()");
+    await gone(page.locator(".composer li .animate-spin"));
+    await Bun.sleep(500);
+    deepEqual([await box(page).inputValue(), pc.typed.length], ["after\nbefore", 1]);
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    await until(() => pc.typed.length === 2);
+    equal(pc.typed[1], "export gets after\nbefore /shop/.ovis/slow 2.txt");
   } },
 
   "a photo that the browser never finishes drawing is taken back at once, or goes as it is but for the place it was taken at": { async walk({ page, pc, open }) {
@@ -1588,7 +1638,17 @@ export const WAYS: Ways = {
     await write(page, "And this");
     await until(() => pc.typed.length === 2);
     deepEqual([pc.typed[1], pc.uploaded.includes("taken at")], ["pay gets And this /shop/.ovis/image:1234.jpg", false]);
-    // one that this browser cannot draw goes with all that is in it: that is said before it goes
+    // one that this browser cannot draw goes with all that is in it: that is said before it goes, also where Send was pressed first
+    await page.evaluate(sleepy);
+    await picker.setInputFiles({ name: "slow.HEIC", mimeType: "", buffer: told });
+    await write(page, "And that");
+    await see(page.getByText("Goes once its files are read"));
+    await page.evaluate("wake()");
+    await see(page.getByText("Goes unchanged, as this browser cannot turn HEIC into JPEG: slow.HEIC."));
+    equal(pc.typed.length, 2);
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    await until(() => pc.typed.length === 3);
+    equal(pc.typed[2], "pay gets And that /shop/.ovis/slow.HEIC");
     await picker.setInputFiles({ name: "IMG_2035.HEIC", mimeType: "", buffer: told });
     const same = page.getByText("Goes unchanged, as this browser cannot turn HEIC into JPEG: IMG_2035.HEIC. The place a photo was taken at may still be in it.");
     await see(same);
@@ -7252,6 +7312,9 @@ const bare = (files: Locator): Promise<string[]> => files.locator(".name").allTe
 
 /** What asks a page how large it draws a JPEG. */
 const sizeOf = (jpeg: Buffer): string => `createImageBitmap(new Blob([Uint8Array.from(atob("${jpeg.toString("base64")}"), (sign) => sign.charCodeAt(0))], { type: "image/jpeg" })).then(({ width, height }) => width + " x " + height)`;
+/** In a page: files that cannot be read, by their name: `gone`, never, as `asleep`, or not before `wake()`, as each `slow` one. */
+export const sleepy = `{ const { arrayBuffer } = Blob.prototype, woken = new Set(), asleep = []; window.wake = () => { for (const { name, go } of asleep.splice(0)) { woken.add(name); go(); } };
+  Blob.prototype.arrayBuffer = function () { const { name = "" } = this, read = () => arrayBuffer.call(this); return name.startsWith("gone") ? Promise.reject(new Error("gone")) : name.startsWith("asleep") ? new Promise(() => {}) : name.startsWith("slow") && !woken.has(name) ? new Promise((done) => asleep.push({ name, go: () => done(read()) })) : read(); }; }`;
 /** One transaction that goes on and on: whatever the store is asked after it waits, as after the copy of a file whose app sleeps. Until `letsGo`. An empty page does so without anything of Ovis in it. */
 const blocks = async (on: Page): Promise<unknown> => (on.url() === "about:blank" && await on.goto(new URL("/v1/load", on.context().pages()[0]!.url()).href), on.evaluate(`new Promise((begun) => { ends = false; indexedDB.open("ovis-next").onsuccess = ({ target }) => {
   const all = target.result.transaction("kept", "readwrite").objectStore("kept"), more = () => { begun(); if (!ends) all.get("none").onsuccess = more; };

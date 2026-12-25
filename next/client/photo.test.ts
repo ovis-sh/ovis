@@ -24,13 +24,16 @@ it("takes out of a JPEG all that its camera wrote beside the picture, but for wh
   // cut off anywhere it still ends
   const all = await read(jpeg("MM", 6));
   for (let length = 0; length < all.length; length++) expect((await read(await bare(new File([all.subarray(0, length)], "a.jpg")))).length).toBeLessThanOrEqual(length + 40);
+  // what stands between two parts, or is said to be shorter than it is, is passed over as whoever draws it does
+  const stray = Buffer.concat([latin("\xff\xd8\0\xff\0"), part(0xe1, exif("II", 6)), latin("\xff\xe2\0\x04ICC_PROFILE\xff\xd3\xff\x01"), part(0xe1, exif("II", 6)), ...picture, latin("\xff\xd9")]), left = await read(await bare(new File([stray], "a.jpg")));
+  expect([left.includes("GPS"), left.subarray(-Buffer.concat(picture).length - 2)]).toEqual([false, Buffer.concat([...picture, latin("\xff\xd9")])]);
   const other = new File(["words"], "a.txt");
   expect(await bare(other)).toBe(other);
 });
 
 it("tells a picture by how it begins, whatever it is called", async () => {
   const told = (begins: string, type = "", name = "image:1234"): Promise<File> => whole(new File([latin(begins)], name, { type })), typeOf = async (...of: Parameters<typeof told>): Promise<string> => (await told(...of)).type;
-  expect(await Promise.all([typeOf("\xff\xd8\xff\xe1", "application/octet-stream"), typeOf("\xff\xd8\xff\xe1", "image/png"), typeOf("\0\0\0\x24ftypheic"), typeOf("\x89PNG\r\n"), typeOf("GIF89a"), typeOf("RIFF1234WEBP"), typeOf("words"), typeOf("", "video/mp4")]))
-    .toEqual(["image/jpeg", "image/jpeg", "image/heic", "image/png", "image/gif", "image/webp", "", "video/mp4"]);
-  expect((await Promise.all([told("\xff\xd8\xff\xe1"), told("\xff\xd8\xff\xe1", "", "a.JPG"), told("words")])).map(({ name }) => name)).toEqual(["image:1234.jpeg", "a.JPG", "image:1234"]);
+  expect(await Promise.all([typeOf("\xff\xd8\xff\xe1", "application/octet-stream"), typeOf("\xff\xd8\xff\xe1", "image/png"), typeOf("\0\0\0\x24ftypheic"), typeOf("\0\0\0\x24ftypmif1"), typeOf("\x89PNG\r\n"), typeOf("GIF89a"), typeOf("RIFF1234WEBP"), typeOf("words"), typeOf("", "video/mp4")]))
+    .toEqual(["image/jpeg", "image/jpeg", "image/heic", "image/heic", "image/png", "image/gif", "image/webp", "", "video/mp4"]);
+  expect((await Promise.all([told("\xff\xd8\xff\xe1"), told("\xff\xd8\xff\xe1", "", "a.JPG"), told("\xff\xd8\xff\xe1", "", "a.photo"), told("words")])).map(({ name }) => name)).toEqual(["image:1234.jpeg", "a.JPG", "a.photo.jpeg", "image:1234"]);
 });

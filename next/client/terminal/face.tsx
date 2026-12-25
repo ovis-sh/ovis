@@ -291,8 +291,10 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
     const { fit, large } = fitting(files), tell = (trouble = "", same = ""): void => box.note([trouble, large && t.tooLarge(large), same && t.unchanged(same)].filter(Boolean).join(" · ") || null);
     if (fit.length === 0) return tell();
     box.note(t.uploading, true);
-    const all = (await Promise.all(fit.map(whole)).catch(() => null))?.map((file): Attached => ({ name: file.name, file })), id = uuid();
-    if (!all) return tell(t.notUploaded);
+    const all: Attached[] = [], unread: string[] = [], id = uuid();
+    for (const file of fit) await whole(file).then((file) => { all.push({ name: file.name, file }); }, () => { unread.push(file.name); });
+    const left = unread.length > 0 ? t.unread(unread.join(", ")) : "";
+    if (all.length === 0) return tell(left);
     let done: boolean | null = null, most = 0;
     // a cut costs only what was on its way then
     for (let last = Date.now(); done === null && Date.now() - last < UPLOADS_MS;) {
@@ -306,7 +308,7 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
     }
     // a line break in it would be an Enter
     if (!done || all.some(({ path }) => CONTROL.test(path!))) return tell(t.notUploaded);
-    tell("", all.filter(({ file, path }) => isHeic(file) && !path!.endsWith(".jpg")).map(({ name }) => name).join(", "));
+    tell(left, all.filter(({ file, path }) => isHeic(file) && !path!.endsWith(".jpg")).map(({ name }) => name).join(", "));
     put.current(`${all.map(({ path }) => `'${path!.replaceAll("'", "'\\''")}'`).join(" ")} `, there);
   };
   const paste = async (): Promise<void> => {

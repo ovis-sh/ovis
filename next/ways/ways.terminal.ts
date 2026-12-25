@@ -5,7 +5,7 @@ import type { Pane, Shape, Tab, Workspace } from "../protocol/v1.ts";
 import { talk } from "./shop.ts";
 import type { ScriptedPc } from "./server.ts";
 import type { ScriptedTerminal } from "./terminal.ts";
-import { box, gone, see, show, tap, until, type Ways } from "./ways.ts";
+import { box, gone, see, show, sleepy, tap, until, type Ways } from "./ways.ts";
 
 /** The program under it wants the mouse, as herdr always does. */
 const MOUSE = "\x1b[?1000h\x1b[?1006h";
@@ -569,6 +569,11 @@ export const TERMINAL_WAYS: Ways = {
     await page.locator("section.terminal input[type=file]").setInputFiles({ name: "IMG_2035.HEIC", mimeType: "image/heic", buffer: Buffer.from("x") });
     await see(page.getByText("Goes unchanged, as this browser cannot turn HEIC into JPEG: IMG_2035.HEIC. The place a photo was taken at may still be in it."));
     await until(() => terminal.typed.endsWith("'/shop/.ovis/IMG_2035.HEIC' "));
+    // one that cannot be read keeps none of the others
+    await page.evaluate(sleepy);
+    await page.locator("section.terminal input[type=file]").setInputFiles(["gone.txt", "b.txt"].map((name) => ({ name, mimeType: "text/plain", buffer: Buffer.from(name) })));
+    await see(page.getByText("Left out, as it could not be read: gone.txt"));
+    await until(() => terminal.typed.endsWith("HEIC' '/shop/.ovis/b.txt' "));
   } },
 
   "a picture that was copied is pasted as the file it is put into, and as text where there is some": { async walk({ page, pc, open }) {
