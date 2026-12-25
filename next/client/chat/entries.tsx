@@ -18,7 +18,7 @@ import { didOf, kindOf, LISTS, ownName, pathsOf, serverOf, workOf } from "./did.
 import { FileName } from "./file-name.tsx";
 import { BoxAddress } from "./linked.tsx";
 import { Markdown, Own, PictureAddress, Words } from "./markdown.tsx";
-import { Folded, NoteRow } from "./notes.tsx";
+import { Folded, NoteRow, Tries } from "./notes.tsx";
 import { sharedEnds } from "./paths.ts";
 import type { ChatReader } from "./reader.ts";
 import type { Row } from "./rows.ts";
@@ -51,7 +51,7 @@ function RowIn({ row, live = null, reader, act }: RowProps) {
   switch (entry.type) {
     case "user": return <Mine entry={entry} reader={reader} />;
     case "text": return <>{entry.text !== "" && <div className="says"><Markdown text={entry.text} /></div>}<Pictures of={entry} reader={reader} /></>;
-    case "note": return <NoteRow note={entry} />;
+    case "note": return row.tries ? <Tries of={row.tries} /> : <NoteRow note={entry} />;
     // where they do not fit beside it, the files stand below what is said of all of them
     case "files": return <div className={`${LINE} flex-wrap gap-y-0 text-xs`}><FileDiff size={13} className="flex-none" /><b className="flex-none font-semibold text-strong">{t.filesChanged(entry.changed.length)}</b>{entry.changed.length > 1 && <Sum of={entry.lines} />}<Files names={entry.changed} of={entry} open /></div>;
   }
@@ -77,9 +77,11 @@ function Mine({ entry, reader }: { entry: Extract<Entry, { type: "user" }>; read
 const useFoot = later(() => import("./foot.tsx")), useShots = later(() => import("./shots.tsx")), useStep = later(() => import("./step.tsx"));
 const SHOTS = "mb-2 flex min-h-36 flex-wrap gap-2", NO_FILES: readonly Attached[] = [];
 /** The pictures in what somebody said or a tool answered, and those that the agent drew. Their room is there before them. */
-function Pictures({ of: { id, pictures = 0 }, reader, look = "" }: { of: Tool | Extract<Entry, { type: "user" | "text" }>; reader: Reader; look?: string }) {
+function Pictures({ of: { id, pictures = 0 }, reader, look = "", bare = false }: { of: Tool | Extract<Entry, { type: "user" | "text" }>; reader: Reader; look?: string; /** Their room is there already. */ bare?: boolean }) {
   const part = useShots(pictures > 0), late = useShots.useFailed();
-  return pictures > 0 && <div className={`${SHOTS} ${look}`} aria-busy={!part && !late}>{part && <part.Shots urls={Array.from({ length: pictures }, (_, n) => reader.picture(id, n))} />}</div>;
+  if (pictures === 0) return null;
+  const shots = part && <part.Shots urls={Array.from({ length: pictures }, (_, n) => reader.picture(id, n))} />;
+  return bare ? shots : <div className={`${SHOTS} ${look}`} aria-busy={!part && !late}>{shots}</div>;
 }
 /** When it was said, and copies of it. With a mouse its room is there before it. */
 function Foot(what: { text: string; at: number | null; own?: boolean }) {
@@ -204,11 +206,14 @@ function WorkRow({ work, live, reader }: { work: Work; live: Live; reader: Reade
     : <>{live && !live.says && <i className="size-1.75 flex-none rounded-full bg-blocked" />}
       {step ? <span className="flex min-w-0 items-center gap-1.5">{state && <span className="flex-none">{state} ·</span>}<step.icon size={13} className="flex-none" /><Given words={step.words} tool={lone!} /></span>
         : <span className="min-w-0">{[state, ...what, ...ends].filter(Boolean).join(" · ")}</span>}</>;
+  // what an agent looked at is often the answer itself: it is seen without a press, and in its own step where the line is open
+  const seen = open ? [] : tools.filter(({ pictures = 0 }) => pictures > 0);
   return (
     <div className="work">
       {isBare && !lone.detail ? <div className={LINE}>{line}{apart}</div>
         : <button type="button" className={`${LINE} hover:bg-row-hover`} aria-expanded={open} onClick={() => setOpen(!open)}><ChevronRight size={13} className={`flex-none opacity-50 ${open ? "rotate-90" : ""}`} />{line}{apart}</button>}
       {open && <ul className={isBare ? "" : "mt-1 ml-2.5 border-l border-line pl-3"}>{work.entries.map((entry) => <li key={entry.id}>{entry.type === "tool" ? <ToolRow tool={entry} isNamed={lone !== undefined} shared={shared} working={live?.status === "working"} reader={reader} /> : <Thought text={entry.text} />}</li>)}</ul>}
+      {seen.length > 0 && <div className={`${SHOTS} mt-1`}>{seen.map((tool) => <Pictures key={tool.id} of={tool} reader={reader} bare />)}</div>}
     </div>
   );
 }

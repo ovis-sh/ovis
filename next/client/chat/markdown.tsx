@@ -1,4 +1,4 @@
-import { CircleDot, GitBranch, GitCommitHorizontal, GitPullRequest, Globe, Info, Lightbulb, type LucideIcon, MessageSquareWarning, OctagonAlert, TriangleAlert } from "lucide-react";
+import { ChartColumn, CircleDot, GitBranch, GitCommitHorizontal, GitPullRequest, Globe, Info, Lightbulb, type LucideIcon, MessageSquareWarning, OctagonAlert, TriangleAlert } from "lucide-react";
 import { Marked, type Token, type Tokens } from "marked";
 import cjkFriendly from "marked-cjk-friendly";
 import { createContext, Fragment, memo, type ReactNode, useContext } from "react";
@@ -70,6 +70,7 @@ function block(token: Token): ReactNode {
       // while it is still being written it is only the beginning of one
       if (!/^ {0,3}(```+|~~~+)(?![`~])[^]*\n {0,3}\1[`~]*\s*$/.test(token.raw)) return plain;
       return language === "mermaid" ? <Diagram code={code}>{plain}</Diagram> : language === "math" ? <Formula tex={code} block written={plain} /> : plain; }
+    case "chart": return <Chart path={token["path"]} name={token["name"]} title={token["title"]} />;
     case "maths": return <p className="whitespace-pre-wrap"><Formula tex={token["text"]} block written={token.raw.trimEnd()} /></p>;
     case "heading": { const Heading = `h${Math.min(6, token["depth"] + 2)}` as "h3"; return <Heading>{inline(token.tokens)}</Heading>; }
     case "hr": return <hr />;
@@ -81,6 +82,13 @@ function block(token: Token): ReactNode {
     case "text": return inline(token.tokens, token["text"]);
     default: return <p className="whitespace-pre-wrap">{token.raw.trimEnd()}</p>;
   }
+}
+
+/** A page that an agent made to be looked at; a press opens it. */
+function Chart({ path, name, title }: { path: string; name: string; title: string | null }) {
+  const file = useContext(BoxAddress)(path), inside = <><ChartColumn size={18} className="flex-none text-accent" /><span className="min-w-0 flex-1"><b className="block truncate text-sm font-semibold text-strong">{title ?? name}</b>{title && <small className="block truncate text-xs text-dim">{name}</small>}</span></>;
+  const look = "my-2 flex min-h-13 w-full max-w-112 items-center gap-3 rounded-lg border border-hair bg-frame px-3 py-2";
+  return file === null ? <div className={look} title={path}>{inside}</div> : <a className={`${look} no-underline hover:border-line-strong`} href={file} title={path}>{inside}<span className="flex-none text-xs font-medium text-accent">{t.chartOpens}</span></a>;
 }
 
 /** GitHub's boxes: a quote that begins with `[!NOTE]` and the like. */

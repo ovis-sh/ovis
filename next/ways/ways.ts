@@ -2421,6 +2421,39 @@ export const WAYS: Ways = {
     deepEqual(asked, []);
   } },
 
+  "what a tool saw stands below its folded line, requests that were tried again are one line, and a chart of Codex is a card": { async walk({ page, pc, open }) {
+    const dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    pc.files.set("/home/me/shop/chart.html", "<h1>Sales</h1>");
+    const failed = { type: "note", text: "API Error: 529 Overloaded", failed: true };
+    const said = talk({ type: "user", text: "look at the shop" }, { type: "tool", name: "browser_take_screenshot", summary: "home", pictures: 1 }, { type: "tool", name: "Bash", summary: "ls" }, { type: "tool", name: "browser_take_screenshot", summary: "cart", pictures: 1 },
+      failed, failed, failed, { type: "text", text: 'Here it is.\n\uE200visualize\uE202{"path": "/home/me/shop/chart.html", "title": "Sales by month"}\uE201\nMore soon.' });
+    for (const n of [1, 3]) pc.pictures.set(`${said[n]!.id}/0`, dot);
+    await open("/next/pane/count");
+    pc.another("count", said);
+    const chat = page.getByRole("log"), pictures = chat.getByRole("button", { name: "Picture", exact: true });
+    await until(async () => await pictures.count() === 2);
+    await until(async () => await pictures.last().locator("img").evaluate((one) => (one as unknown as { naturalWidth: number }).naturalWidth) === 1);
+    // open they stand at their own steps
+    await chat.getByRole("button", { name: /command/ }).first().tap();
+    await until(async () => await pictures.count() === 0);
+    const tries = chat.getByText("3 requests failed, then it was tried again");
+    await see(tries);
+    equal(await chat.getByText("API Error: 529 Overloaded").first().isVisible(), false);
+    await tries.tap();
+    await until(async () => await chat.locator("li").getByText("API Error: 529 Overloaded").count() === 3);
+    const chart = chat.getByRole("link", { name: /Sales by month/ });
+    await see(chart);
+    await see(chat.getByText("More soon."));
+    equal(await chat.getByText("visualize").count(), 0);
+    await chart.tap();
+    await until(() => decodeURIComponent(page.url()).includes("chart.html"));
+    await open("/next/pane/count");
+    // the last one says itself what went wrong
+    pc.another("count", talk({ type: "user", text: "again" }, failed, failed));
+    await see(chat.getByText("Request failed"));
+    await see(chat.getByText("A request failed, then it was tried again"));
+  } },
+
   "a diagram, a formula and a drawing are drawn, and nothing in them reaches the page or another server": { async walk({ page, pc, open }) {
     const away: string[] = [], evil = "<img src='https://away.example/a.png' onerror='document.title=1'>";
     page.on("request", (request) => { if (request.url().includes("away.example")) away.push(request.url()); });
