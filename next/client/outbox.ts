@@ -122,21 +122,18 @@ export class Outbox {
   }
   /** Whether only this page has it: it could not be written down, or is not yet. */
   isLoose(request: string): boolean { return this.#writing.has(request) || this.#loose.has(request); }
-  /** Takes one back for good, and says whether it is this tab's to go on with: not where another was first, or where it stays kept and is handed over later all the same, as once it is not `wanted` any more. */
-  async take(request: string, wanted: () => boolean): Promise<boolean> {
-    let mine = this.isLoose(request);
-    // no other tab has such a one: it waits for no store that gives no answer
-    if (mine) await keep(`sent:${request}`, undefined);
-    else {
-      let there = false;
-      const done = await write(`sent:${request}`, undefined, (now) => there = wanted() && now !== undefined && isOpen(now as Sent));
-      mine = done && there;
-    }
-    this.#items = this.#items.filter((sent) => sent.request !== request);
-    this.#tell();
-    // what another tab knows to have arrived is shown so
-    if (!mine) void this.#read();
-    return mine;
+  /** Takes one back for good. `goes` puts it elsewhere, at once, and says false where it is too late for that. Where another tab was first, or a store that gives no answer has it, it is not asked, and all stays as it is. */
+  async take(request: string, goes: () => boolean): Promise<void> {
+    // it stands there before it is gone from here: the page may end between the two
+    const taken = (): boolean => {
+      if (!goes()) return false;
+      this.#items = this.#items.filter((sent) => sent.request !== request);
+      this.#tell();
+      return true;
+    };
+    // no other tab has one that only this page has: it waits for no answer
+    if (!this.isLoose(request)) await write(`sent:${request}`, undefined, (now) => now !== undefined && isOpen(now as Sent) && taken());
+    else if (taken()) await keep(`sent:${request}`, undefined);
   }
 
   /** The record has it, as this `entry`; without one it goes on without the message. */

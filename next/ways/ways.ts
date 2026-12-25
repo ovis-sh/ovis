@@ -5029,6 +5029,27 @@ export const WAYS: Ways = {
     deepEqual([pc.typed, await box(page).inputValue()], [["export gets sent while it was away"], "sent once it was silent"]);
   } },
 
+  "a PC that went back to an Ovis from before these screens loses and doubles nothing where the store of the device is slow": { async walk({ page, pc, open }) {
+    await page.context().route(/\/\?machine=/, (route) => route.fulfill({ contentType: "text/html", body: "The earlier screens" }));
+    // each write is over at once, and the page hears of it later
+    await page.addInitScript(`{ const { set } = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, "oncomplete"); Object.defineProperty(IDBTransaction.prototype, "oncomplete", { set(then) { set.call(this, (event) => { if (window.slow && this.mode === "readwrite") setTimeout(then, 2_000, event); else then(event); }); } }); }`);
+    await open("/next/pane/export");
+    await written(page);
+    pc.off = true;
+    pc.cut();
+    for (const words of ["one", "two", "three"]) { await write(page, words); await see(page.getByText(words, { exact: true })); }
+    await Bun.sleep(500);
+    await page.evaluate("window.slow = true");
+    pc.old = true;
+    await see(page.getByText("The earlier screens"));
+    pc.off = pc.old = false;
+    await open("/next/pane/export");
+    await until(() => pc.typed.length > 0);
+    await Bun.sleep(1_000);
+    // each of them once, in the box or, where there was no time for it, typed now as it was meant to be
+    deepEqual([...(await box(page).inputValue()).split("\n"), ...pc.typed.map((typed) => typed.replace("export gets ", ""))].sort(), ["one", "three", "two"]);
+  } },
+
   "a link of the old client to a PC with an Ovis from before these screens opens it there": { async walk({ page, pcs, open }) {
     pcs.get("hatch")!.old = true;
     await page.context().route(/\/\?machine=/, (route) => route.fulfill({ contentType: "text/html", body: "The earlier screens" }));
