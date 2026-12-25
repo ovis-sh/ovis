@@ -21,7 +21,7 @@ export function placeOf(path: string): Place & { pc: string } | null {
 
 /** What it shows, however it was named. */
 export const thingAt = (at: string): string => at.split(";")[0]!;
-const same = (one: Place, other: Place): boolean => thingAt(one.at) === thingAt(other.at) && one.pane === other.pane;
+export const same = (one: Place, other: Place): boolean => thingAt(one.at) === thingAt(other.at) && one.pane === other.pane;
 /** Boxes of one kind take each other's place. */
 const kindOf = ({ at }: Place): string => at === "changes" ? "file" : at.split("/")[0]!;
 
@@ -38,22 +38,9 @@ export function withOpen(all: readonly Open[], { pane, at }: Place, { from, busy
   if (!into) return [...all, { ...place, id: Math.max(0, ...all.map(({ id }) => id)) + 1, was: [] }];
   return all.map((box) => box === into ? { ...box, ...place, was: instead ? box.was : [...box.was, { pane: box.pane, at: box.at }].slice(-20) } : box);
 }
-/** The box `id` as it was a step before. */
-export const withBack = (all: readonly Open[], id: number): readonly Open[] =>
-  all.map((box) => box.id === id && box.was.length > 0 ? { ...box, ...box.was.at(-1)!, was: box.was.slice(0, -1) } : box);
 
-/**
- * What stands in `box` goes on to `at`, unless something else was opened there meanwhile, of which it may not know yet.
- * `meant`: that is the file its name stood for. Where it was open already, there or in another box, all is as it was before.
- */
-export function withNext(all: readonly Open[], box: Open, at: string, meant = false): readonly Open[] {
-  if (!all.includes(box)) return all;
-  const before = box.was.at(-1), place = { pane: box.pane, at }, stands = meant && all.some((other) => other !== box && same(other, place));
-  if (meant && before && (stands || same(before, place))) return withBack(all, box.id);
-  return stands ? all.filter((other) => other !== box) : all.map((other) => other === box ? { ...box, at } : other);
-}
-
-/** The boxes of each workspace, on this device: the one that was changed last is last. */
+/** The saved width of the pane beside its boxes, and the boxes of each workspace, on this device: the one that was changed last is last. */
+export const BOX_SIZE = "ovis:next-beside-boxes";
 const KEPT = "ovis:next-boxes", MOST = 50;
 const NONE: readonly Open[] = [];
 const changed = new Set<() => void>();
