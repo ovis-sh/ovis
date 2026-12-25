@@ -19,7 +19,7 @@ function onMarked({ clientX: x, clientY: y }: MouseEvent): boolean {
 
 /**
  * The menu that is asked for over an element whose `data-menu` begins with one of `kinds`: by the right button, by the
- * menu key or Shift+F10, and on a row, but not in a pane, by a finger that rests. Where one types, and over marked text,
+ * menu key or Shift+F10, by a press on a button with `data-asks` in it, and on a row, but not in a pane, by a finger that rests. Where one types, and over marked text,
  * the browser's own comes. The program in a terminal hears nothing of that button.
  */
 export function useAsked(...kinds: readonly string[]): [asked: Asked | null, close: () => void] {
@@ -59,6 +59,15 @@ export function useAsked(...kinds: readonly string[]): [asked: Asked | null, clo
       // Android may say so before the finger has rested as long as it has to here
       if (down) { clearTimeout(rests); held = true; }
       open(on, event.target, event.clientX, event.clientY);
+    }, early);
+    document.addEventListener("click", (event) => {
+      const button = event.target instanceof Element ? event.target.closest("[data-asks]") : null, on = button && over(button);
+      if (!on) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.detail === 0) by = "keys";
+      const { left, bottom } = button.getBoundingClientRect();
+      open(on, button, left, bottom);
     }, early);
     document.addEventListener("keydown", (event) => {
       const on = event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey) ? over(event.target) : null;

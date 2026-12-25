@@ -3,12 +3,12 @@
 
 import { copyMarked, handlePasteEvent, moveTextAreaUnderMouseCursor, paste } from "./clipboard.ts";
 import { trimCopiedText } from "../trimCopiedText.ts";
-import { CompositionHelper } from "./composition.ts";
+import { CompositionHelper, type HeldCells } from "./composition.ts";
 import { C0 } from "./controls.ts";
 import { evaluateKeyboardEvent, KeyboardResultType } from "./keyboard.ts";
 import { TerminalMouse } from "./mouse.ts";
 import { detectInputPlatform, type InputPlatform } from "./platform.ts";
-import { EchoPredictor, type PredictedCell, type PredictionPatch, type PredictiveEcho, type PredictLease, type PredictStatus } from "./predict.ts";
+import { EchoPredictor, type PredictionPatch, type PredictiveEcho, type PredictLease, type PredictStatus } from "./predict.ts";
 import { pageTimers } from "../secretScreen.ts";
 
 export interface TerminalInputModes {
@@ -48,10 +48,10 @@ export interface TerminalInputHost {
   // The alternate screen always has no scrollback. A normal screen can opt out too.
   hasScrollback?(): boolean;
   screenReaderMode?(): boolean;
+  // Whether the rows are drawn folded to the width of their box instead (terminalFold.ts).
+  folded?(): boolean;
   // Whether a masked prompt (a password's) is up now: nothing typed there is drawn after it is sent.
   secretUp?(): boolean;
-  // Whether the rows' renderer is what the screen shows: false while rows folded to the view's width are drawn over it.
-  rowsShown?(): boolean;
   // Whether the screen lets typing be drawn ahead of its echo (predict.ts): the normal screen, the cursor shown, no
   // synchronized update. The setting that turns it on, and a frame for the predictor's own changes.
   predictionOpen?(): boolean;
@@ -93,12 +93,15 @@ export interface TerminalInputHost {
  * `guesses` with the committed text that waits for its echo drawn over them: held cells take their columns (a wide one
  * both of its own) and the cursor, and every guess outside them stays.
  */
-export function withHeld(guesses: PredictionPatch, held: ReturnType<CompositionHelper["heldCells"]>): PredictionPatch {
-  if (!held || held.cells.length === 0) return guesses;
-  const taken = new Set(held.cells.flatMap((cell) => cell.wide ? [cell.x, cell.x + 1] : [cell.x]));
-  const kept = (guesses.rows.get(held.y) ?? []).filter((cell) => !taken.has(cell.x) && !(cell.wide && taken.has(cell.x + 1)));
-  const row: PredictedCell[] = [...kept, ...held.cells].sort((a, b) => a.x - b.x);
-  return { rows: new Map([...guesses.rows, [held.y, row]]), cursor: held.cursor };
+export function withHeld(guesses: PredictionPatch, held: HeldCells | undefined): PredictionPatch {
+  if (!held || held.rows.size === 0) return guesses;
+  const rows = new Map(guesses.rows);
+  for (const [y, cells] of held.rows) {
+    const taken = new Set(cells.flatMap((cell) => cell.wide ? [cell.x, cell.x + 1] : [cell.x]));
+    const kept = (guesses.rows.get(y) ?? []).filter((cell) => !taken.has(cell.x) && !(cell.wide && taken.has(cell.x + 1)));
+    rows.set(y, [...kept, ...cells].sort((a, b) => a.x - b.x));
+  }
+  return { rows, cursor: held.cursor };
 }
 
 export type TerminalWheelHandler = (event: WheelEvent) => false | { readonly speed: number; readonly maxReports: number; readonly onReport?: ((delta: number) => void) | undefined } | undefined;
@@ -128,6 +131,8 @@ export class TerminalInput {
   private readonly platform: InputPlatform;
   private readonly listeners = new AbortController();
   private readonly _composition: CompositionHelper;
+  /** what the frame drawn last holds, for rows that are drawn apart from the renderer's (terminalFold.ts) */
+  public heldCells: HeldCells | undefined;
   private readonly predictor: EchoPredictor;
   private readonly mouse: TerminalMouse;
   private readonly dataEvent = new InputEventEmitter<string>();
@@ -169,17 +174,11 @@ export class TerminalInput {
       top: "0", width: "0", height: "0", zIndex: "-5", whiteSpace: "nowrap", overflow: "hidden", resize: "none",
     });
 
-    const viewStyle = { display: "none", position: "absolute", whiteSpace: "nowrap", zIndex: "1", justifyContent: "flex-end" };
     const view = doc.createElement("div");
     view.className = "composition-view";
     // its colours are the rows' (terminal.css): an inline white on black outranked them, and each syllable changed look as it committed
-    Object.assign(view.style, viewStyle);
-    // a commit waiting for the pty's echo where the rows' renderer is hidden (folded rows): CompositionHelper draws it
-    // in the renderer's own rows otherwise
-    const echo = doc.createElement("div");
-    echo.className = "composition-echo";
-    Object.assign(echo.style, viewStyle);
-    this._composition = new CompositionHelper(textarea, view, echo, host, this.platform,
+    Object.assign(view.style, { display: "none", position: "absolute", whiteSpace: "nowrap", zIndex: "1", justifyContent: "flex-end" });
+    this._composition = new CompositionHelper(textarea, view, host, this.platform,
       (text, committed) => this.triggerData(text, true, committed), () => this.disableStdin);
     this.predictor = new EchoPredictor({
       cursor: () => (host.predictionCursor ? host.predictionCursor() : host.cursor()),
@@ -199,7 +198,7 @@ export class TerminalInput {
       mode: () => host.predictiveEcho?.() ?? "off",
       requestFrame: () => host.requestFrame?.(),
     }, pageTimers);
-    this.container.append(textarea, view, echo);
+    this.container.append(textarea, view);
     host.screen.append(this.container);
     this.bindEvents();
     this.mouse = new TerminalMouse(host, this.platform, () => this.focus(), (ev, force) => this.cancel(ev, force),
@@ -271,7 +270,8 @@ export class TerminalInput {
     const guesses = this.predictor.frame();
     // drawn on the live screen only, as guesses are: not over a view scrolled back by part of a row
     const live = this.host.predictionCursor ? this.host.predictionCursor() : this.host.cursor();
-    return withHeld(guesses, this._composition.heldCells(live !== null));
+    this.heldCells = this._composition.heldCells(live !== null);
+    return withHeld(guesses, this.heldCells);
   }
   /** a new attach or size: typing drawn ahead of its echo goes, and the next key waits for its echo */
   public dropPredictions(): void { this.predictor.drop(); }
