@@ -2,7 +2,7 @@ import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
 import { panesIn } from "../protocol/shape.ts";
 import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
-import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, keyOf, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, type Piece, PinChange, type Question, type Receipt, type Runs, type Shape, type Tab, type Task, Told, type Work, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
+import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, keyOf, Later, limitIn, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, type Piece, PinChange, type Question, type Receipt, type Runs, type Shape, type Tab, type Task, Told, type Work, type Workspace, type Worktrees, type Writing } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 
 const without = (shape: Shape, pane: string): Shape | null => {
@@ -32,6 +32,8 @@ export class ScriptedPc {
   answering: Promise<void> = Promise.resolve();
   /** The panes in whose queue messages wait. */
   readonly waits = new Set<string>();
+  /** By pane, when its agent is told to go on after a limit, as somebody asked for; null where it does so by itself. */
+  readonly later = new Map<string, number | null>();
   /** Those of which no record is found: their terminal is the chat. */
   readonly unread = new Set<string>();
   /** By pane, what its program runs and offers. */
@@ -301,7 +303,7 @@ export class ScriptedPc {
       return this.loseNext > 0 ? (this.loseNext -= 1, Response.json({ error: { code: "machine_unavailable", message: "The connection to the PC was interrupted" } }, { status: 502 })) : made;
     }
     if (path === "/v1/files") return this.#file(request, query);
-    const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|pieces|chat|commands|aside|seen|changes|model|find|work|lines)(?:\/(.+))?$/.exec(path) ?? [];
+    const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|pieces|chat|commands|aside|seen|changes|model|later|find|work|lines)(?:\/(.+))?$/.exec(path) ?? [];
     if (!what) return new Response(null, { status: 404 });
     const pane = decodeURIComponent(id!);
     if (this.delayMs) await Bun.sleep(this.delayMs);
@@ -490,6 +492,12 @@ export class ScriptedPc {
       this.typed.push(`${pane} takes ${"model" in to ? to.model : to.effort}`);
       this.runs.set(pane, "model" in to ? { ...runs, model: { id: to.model, name: this.models.get(pane)!.models.find(({ id }) => id === to.model)!.name } } : { ...runs, effort: to.effort });
       this.change(pane, { chat: `${this.#conversation.get(pane) ?? 0}.runs.${Math.random()}` });
+    } else if (what === "later") {
+      const wish = Later.parse(body), limit = limitIn(this.chats.get(pane) ?? []);
+      if (!("off" in wish) && (limit?.id !== wish.entry || limit.limit.opens === null)) return { request, result: "refused", why: "conversation" };
+      this.typed.push(`${pane} ${"off" in wish ? "is not told" : `is told later: ${wish.text}`}`);
+      if ("off" in wish) this.later.delete(pane); else this.later.set(pane, limit!.limit.opens! + 120_000);
+      this.change(pane, { chat: `${this.#conversation.get(pane) ?? 0}.later.${Math.random()}` });
     } else {
       this.typed.push(`${pane} stops`);
       if (this.goesOn > 0) { this.goesOn -= 1; return { request, result: "unclear" }; }
@@ -518,7 +526,7 @@ export class ScriptedPc {
     return Response.json({
       from: "record", conversation, fresh: before === null && after === null, entries: all.slice(start, end),
       before: after === null && start > 0 ? String(start) : null, after: before === null ? String(open < 0 ? all.length : open) : null,
-      ...this.waits.has(pane) && { waits: true }, ...this.runs.has(pane) && { runs: this.runs.get(pane) }, ...this.models.has(pane) && { program: `p${this.entities.has(`pane:${pane}`) ? (this.entities.get(`pane:${pane}`) as Pane).agent?.id : ""}` }, ...helper !== null && { helper }, ...task && { task },
+      ...this.waits.has(pane) && { waits: true }, ...this.later.has(pane) && { later: this.later.get(pane)! }, ...this.runs.has(pane) && { runs: this.runs.get(pane) }, ...this.models.has(pane) && { program: `p${this.entities.has(`pane:${pane}`) ? (this.entities.get(`pane:${pane}`) as Pane).agent?.id : ""}` }, ...helper !== null && { helper }, ...task && { task },
     });
   }
 

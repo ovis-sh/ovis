@@ -59,8 +59,8 @@ export class Later {
   /** Lets that be, as somebody has said something there: the record may tell it a moment later. For who has the pane's turn. */
   drop(pane: string): void { if (this.#kept.has(pane)) try { this.#put(pane, null); } catch { /* the record tells it */ } }
 
-  /** What cannot be written down stays as it was, and throws. */
-  #put(pane: string, kept: Kept | null): void {
+  /** What cannot be written down stays as it was, and throws. `tells`: the chats say so at once. */
+  #put(pane: string, kept: Kept | null, tells = true): void {
     const all = new Map(this.#kept);
     if (kept) all.set(pane, kept); else all.delete(pane);
     if (this.file) {
@@ -68,7 +68,7 @@ export class Later {
       renameSync(`${this.file}.new`, this.file);
     }
     this.#kept = all;
-    this.#tell();
+    if (tells) this.#tell();
   }
 
   /** The chats say of which it is so, and the clock is looked at while there is one. */
@@ -90,12 +90,15 @@ export class Later {
     this.#looks.set(kept, looks);
     // the next Ovis says it
     if (this.#stopped || (limit === undefined && looks <= LOOKS)) return;
-    this.#put(pane, null);
-    // one that it met since then may last longer. A question, or words in its line, keep this from being typed as they do with every message
-    if (limit?.conversation !== conversation || limit.itself || (limit.opens ?? Infinity) >= at || !this.may(owner)) return;
-    const done = await this.talk.goOn(pane, { request: crypto.randomUUID(), conversation, text, files: [] });
-    // nothing was typed, as the runtime gave no answer
-    if (done.result === "refused" && done.why === "failed" && looks <= LOOKS) this.#put(pane, kept);
+    // until it is said the chat goes on telling of it: else somebody might say the same meanwhile
+    this.#put(pane, null, false);
+    try {
+      // one that it met since then may last longer. A question, or words in its line, keep this from being typed as they do with every message
+      if (limit?.conversation !== conversation || limit.itself || (limit.opens ?? Infinity) >= at || !this.may(owner)) return;
+      const done = await this.talk.goOn(pane, { request: crypto.randomUUID(), conversation, text, files: [] });
+      // nothing was typed, as the runtime gave no answer
+      if (done.result === "refused" && done.why === "failed" && looks <= LOOKS) this.#put(pane, kept, false);
+    } finally { this.#tell(); }
   }
 
   stop(): void { this.#stopped = true; clearInterval(this.#timer); }
