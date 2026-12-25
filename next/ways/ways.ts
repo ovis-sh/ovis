@@ -5609,7 +5609,8 @@ export const WAYS: Ways = {
     const line = page.getByText("Answer 12.");
     // older ones come as one goes up
     await until(async () => { await page.getByRole("log").evaluate((box) => { box.scrollBy(0, -3_000); }); return await line.count() === 1; });
-    await line.evaluate((line) => line.scrollIntoView({ block: "center" }));
+    // with much of what is above it on the screen
+    await line.evaluate((line) => line.scrollIntoView({ block: "end" }));
     const at = await rest(line), asked: string[] = [], fetch = pc.fetch.bind(pc);
     await gone(news);
     pc.fetch = (request, path, query, behind) => { if (path === "/v1/panes/pay/chat") asked.push(query.has("after") ? "what came since" : `${query}`); return fetch(request, path, query, behind); };
