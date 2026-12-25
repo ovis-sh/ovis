@@ -11419,6 +11419,80 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(filters.error, false);
   } },
 
+  "settings keep edits across two windows, a second device's theme or reply, reconnect, and watch-only recovery": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    // 60e A & B: PC starts at rev 1 with one imported theme and one quick reply
+    const imported1 = { themes: [{ id: "imp1", name: "One" }], dark: "imp1", light: null };
+    pc.preferencesRev = 1;
+    pc.preferences = { customThemes: imported1, showQuickReplies: true, quickReplies: ["alpha"] };
+    pc.put({ ...(pc.entities.get("pc") as Pc), settings: { customThemes: { dark: "imp1", light: null }, showQuickReplies: true, quickReplies: ["alpha"] } });
+    await page.addInitScript((custom) => {
+      localStorage.setItem("ovis:custom-themes", JSON.stringify(custom));
+      localStorage.setItem("ovis:settings", JSON.stringify({ theme: "dark", darkTheme: "codex" }));
+    }, imported1);
+
+    await open("/next/settings/appearance");
+    await see(page.getByRole("heading", { name: "Appearance", level: 1 }));
+    // Wait for initial GET /api/preferences so client caches rev 1 & imported1
+    await until(() => pc.came.some((p) => p === "/api/preferences"));
+
+    // 60e A: second device imports imp2 on PC; picking Amber here must NOT delete imp2
+    pc.preferencesRev = 2;
+    pc.preferences = { ...pc.preferences, customThemes: { themes: [{ id: "imp1", name: "One" }, { id: "imp2", name: "Two" }], dark: "imp1", light: null } };
+    await page.getByRole("radiogroup", { name: "Dark theme" }).getByRole("radio", { name: "Amber" }).click();
+    await until(() => pc.preferences["darkTheme"] === "amber");
+    deepEqual(pc.preferences["customThemes"], { themes: [{ id: "imp1", name: "One" }, { id: "imp2", name: "Two" }], dark: null, light: null });
+
+    // 60e B: second device adds "gamma" and pushes it; removing "gamma" here must NOT bring it back on 409
+    await page.getByRole("link", { name: "Chat" }).click();
+    await see(page.getByRole("textbox", { name: "Quick reply 1" }));
+    pc.preferencesRev++;
+    pc.preferences = { ...pc.preferences, quickReplies: ["alpha", "gamma"] };
+    pc.put({ ...(pc.entities.get("pc") as Pc), settings: { ...(pc.entities.get("pc") as Pc).settings, quickReplies: ["alpha", "gamma"] } });
+    await see(page.getByRole("textbox", { name: "Quick reply 2" }));
+    await page.getByRole("button", { name: "Remove quick reply 2" }).click();
+    await until(() => Array.isArray(pc.preferences["quickReplies"]) && (pc.preferences["quickReplies"] as string[]).length === 1);
+    deepEqual(pc.preferences["quickReplies"], ["alpha"]);
+
+    // 60e C: two real browser windows — typing in window A while window B receives an older echo does not lose letters
+    const other = await page.context().newPage();
+    await other.goto(new URL("/next/pane/pay", page.url()).href);
+    await see(other.locator("[role=log]"));
+    const firstBox = page.getByRole("textbox", { name: "Quick reply 1" });
+    await firstBox.fill("hello");
+    await until(() => (pc.preferences["quickReplies"] as string[] | undefined)?.[0] === "hello");
+    const holdSecond = pc.hold(/\/api\/preferences/);
+    await firstBox.fill("hello world");
+    // PC echoes older "hello" (from before "hello world"); window B has nothing pending and writes it to storage
+    pc.put({ ...(pc.entities.get("pc") as Pc), settings: { ...(pc.entities.get("pc") as Pc).settings, quickReplies: ["hello"] } });
+    await until(async () => (await other.evaluate(() => JSON.parse(localStorage.getItem("ovis:settings") ?? "{}").quickReplies?.[0])) === "hello");
+    equal(await firstBox.inputValue(), "hello world");
+    holdSecond();
+    await until(() => (pc.preferences["quickReplies"] as string[] | undefined)?.[0] === "hello world");
+    await other.close();
+
+    // 60e F & H: 403 block clears when PC reconnects writable, and a failed 500 save auto-retries on reconnect
+    await page.getByRole("link", { name: "Appearance" }).click();
+    pc.preferences403 = true;
+    await page.getByRole("radiogroup", { name: "Theme", exact: true }).getByRole("radio", { name: "Light" }).click();
+    await see(page.getByText("This device can only watch."));
+    pc.preferences403 = false;
+    pc.off = true; pc.cut();
+    await Bun.sleep(200);
+    pc.off = false;
+    await gone(page.getByText("This device can only watch."));
+
+    pc.preferencesFail = true;
+    await page.getByRole("radiogroup", { name: "Theme", exact: true }).getByRole("radio", { name: "Light" }).click();
+    await see(page.getByRole("alert"));
+    pc.preferencesFail = false;
+    pc.off = true; pc.cut();
+    await Bun.sleep(200);
+    pc.off = false;
+    await gone(page.getByRole("alert"));
+    equal(pc.preferences["theme"], "light");
+  } },
+
   "settings on a phone fill the screen without sideways scroll and retry when the chunk fails": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.lacks = /settings-screen-/;

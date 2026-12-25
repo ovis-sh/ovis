@@ -26,7 +26,7 @@ import { PaneScreen, useBoxes, useChat, usePaneMenu, useTerminal } from "./scree
 import { SettingsScreen } from "./screens/settings.tsx";
 import { LAST, recall, remember } from "./remember.ts";
 import { Restarted } from "./restarted.tsx";
-import { followTheme, settings } from "./settings.ts";
+import { followPc, followTheme, settings } from "./settings.ts";
 import { soon } from "./soon.ts";
 import { FIRST_HERE, HOME, isOwn, pcIn, screenAt, SERVED, shows, unlock } from "./way.ts";
 import { language, learn, t } from "./words.ts";
@@ -269,6 +269,7 @@ async function start(): Promise<void> {
   let live = "", found = false, leaving = false, onIcon: number | undefined, taken: object | undefined;
   all.subscribe(() => {
     const pcs = all.views(), own = ownOf(pcs);
+    followPc(own);
     // until it answers there is only what it said the last time
     const told = own.connection === "live" ? pcOf(own)?.settings : undefined;
     // of several that it says while that part is on its way the last holds: Chromium has them ready in any order

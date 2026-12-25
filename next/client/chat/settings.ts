@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { all, fields, said, saved, settingsVersion, subscribeSettings, TOOK, touch } from "../settings.ts";
+import { all, fields, pending, said, saved, settingsVersion, subscribeSettings, TOOK, touch } from "../settings.ts";
 
 /** What the old client writes down with whatever else somebody changes, in English: no choice of theirs. */
 export const DEFAULT_REPLIES: readonly string[] = ["continue", "yes", "no", "commit and push", "retry"];
@@ -29,7 +29,7 @@ const OFFERS = ["suggestionChip", "showQuickReplies", "quickReplies"];
 /** They may change in another window of this device, or while no box is there to hear of it. What the PC says goes first. */
 function read(): void {
   const kept = fields(saved("ovis:settings"));
-  for (const name of OFFERS) if (name in kept && !(name in said.byPc)) all[name] = kept[name];
+  for (const name of OFFERS) if (name in kept && !(name in said.byPc) && !pending.has(name)) all[name] = kept[name];
 }
 function hear(changed: () => void): () => void {
   const again = (): void => { read(); changed(); }, events = ["storage", "pageshow", TOOK];

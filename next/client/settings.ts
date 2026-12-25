@@ -90,11 +90,13 @@ export function change(news: Record<string, unknown>): void {
   // for this page too: now that there is a record, one without them would have others
   Object.assign(all, stood, news);
 }
-export function refresh(): void {
-  for (const [target, fresh] of [[all, fields(saved("ovis:settings"))], [heard, fields(saved("ovis:alert-filters"))]] as const) {
-    for (const k of Object.keys(target)) if (!(k in fresh)) delete target[k];
-    Object.assign(target, fresh);
-  }
+const STORAGE_KEY = /^ovis:(?:settings|alert-filters|themes|custom-themes|ui-font|file-font-size|pc-load|enter-sends|expand-thinking|composer-(?:artifacts|attach-long-paste)|terminal-(?:display-mode|password-field|scrollback-mb|pictures|images|font-size|line-height|keyboard-on-request|fold-key-bar|double-tap-paste|attach-button)|key-bar-(?:haptics|custom-style)|renderer|mirror-wrap|next-terminal-input)$/;
+export function refresh(keepPending = true): void {
+  const fresh = fields(saved("ovis:settings")), filters = fields(saved("ovis:alert-filters"));
+  for (const k of Object.keys(all)) if (!(k in fresh) && (!keepPending || !pending.has(k))) delete all[k];
+  for (const [k, v] of Object.entries(fresh)) if (!keepPending || !pending.has(k)) all[k] = v;
+  for (const k of Object.keys(heard)) if (!(k in filters)) delete heard[k];
+  Object.assign(heard, filters);
 }
 export function setAlerts(on: boolean): void { if (on === alertsOff()) { change({ alertsOn: on }); notifySettings(); } }
 
@@ -104,9 +106,10 @@ export const subscribeSettings = (changed: () => void): (() => void) => { listen
 export const settingsVersion = (): number => revision;
 export function notifySettings(): void { revision++; for (const changed of listeners) changed(); }
 
-let writer: ((name: string, value: unknown, pc?: { address: string; watch: boolean }) => void) | undefined;
-/** Registers the writer loaded with Settings, so `set()` stays synchronous once Settings is open while keeping the entry small. */
-export function onSet(fn: typeof writer): void { writer = fn; }
+let writer: ((name: string, value: unknown, pc?: { address: string; watch: boolean }) => void) | undefined, pcHook: ((pc: { address: string; watch: boolean; connection: string }) => void) | undefined;
+/** Registers the writer and PC watcher loaded with Settings, so `set()` stays synchronous while keeping the entry small. */
+export function onSet(fn: typeof writer, pc?: typeof pcHook): void { writer = fn; pcHook = pc; }
+export const followPc = (pc: { address: string; watch: boolean; connection: string }): void => pcHook?.(pc);
 
 /** Keeps one setting where both clients read it, applies it at once, and tells the PC where it is shared. */
 export function set(name: string, value: unknown, pc?: { address: string; watch: boolean }): void {
@@ -122,7 +125,7 @@ const hidden = (now: readonly string[]): void => { settings.hiddenPcs = now; for
 for (const event of ["storage", "pageshow"]) addEventListener(event, () => { const now = ids("ovis:hidden-pcs"); if (now.join() !== settings.hiddenPcs.join()) hidden(now); });
 addEventListener("storage", (ev) => {
   const key = (ev as StorageEvent).key;
-  if (key !== null && !key.startsWith("ovis:")) return;
+  if (key !== null && !STORAGE_KEY.test(key)) return;
   refresh(); apply();
   if (key === null || key === "ovis:settings" || key === "ovis:themes" || key === "ovis:custom-themes") void paint();
   notifySettings();
