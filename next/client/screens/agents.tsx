@@ -105,7 +105,7 @@ export function Agents({ places, pinned, statusOf, chosen, searching, sent, open
 
   /** What it waits for, in a few lines. */
   const asksOf = ({ pc, pane }: Place): string => {
-    const asks = questionIn(pc, pane.id), text = [asks?.text, asks?.about].filter(Boolean).join("\n");
+    const asks = pc.connection === "live" ? questionIn(pc, pane.id) : undefined, text = [asks?.text, asks?.about].filter(Boolean).join("\n");
     return text.length > 300 ? `${text.slice(0, 299)}…` : text;
   };
   const row = (place: Place, helpers?: readonly Place[], open = false): ReactNode => {

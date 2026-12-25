@@ -11,6 +11,9 @@ it("hangs each worktree under the nearest workspace on its main checkout before 
   // one that merely stands in the same folder is not where they were made from
   const from = { ...on("one", "a"), repo: { id: "a", linked: false, told: true as const } };
   expect(treeOf([from, on("shell", "a"), on("w", "a", true)]).map(({ workspace, under }) => [workspace.name, ...under.map(({ name }) => name)])).toEqual([["one", "w"], ["shell"]]);
+  // one in a folder below, of which nobody tells, is no such one
+  const at = (one: Workspace, folder: string): Workspace => ({ ...one, folder }), all = [at(from, "/a"), at(on("below", "a"), "/a/src"), at(on("shell", "a"), "/a"), on("w", "a", true)];
+  expect(treeOf(all).map(({ workspace, under }) => [workspace.name, ...under.map(({ name }) => name)])).toEqual([["one"], ["below", "w"], ["shell"]]);
   const tree = treeOf([on("early", "a", true), on("a1", "a"), on("alone", "b", true), on("w1", "a", true), on("daily"), on("a2", "a"), on("w2", "a", true)]);
   expect(tree.map(({ workspace, under }) => [workspace.name, ...under.map(({ name }) => name)])).toEqual([["a1", "early", "w1"], ["alone"], ["daily"], ["a2", "w2"]]);
 });

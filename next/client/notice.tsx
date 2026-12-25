@@ -81,7 +81,7 @@ export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[
       // a device and a version come once. Another window may not be told of that device, and while a newer one is looked for there is none; and a PC may be away
       const holds = (name: string): boolean => told.has(name) || /^(?:device|version|lost|logout):/.test(name) || (alerts === undefined && name.startsWith("alerts:")), still = kept.filter(holds);
       if (still.length < kept.length) remember(AWAY, JSON.stringify(still));
-      setAway((put) => [...new Set([...still, ...put.filter((name) => name === NEW || holds(name))])]);
+      setAway((put) => [...new Set([...still, ...put.filter((name) => name === NEW || name === INSTALL || holds(name))])]);
     };
     const looks = (): void => { look().catch((error: unknown) => { console.warn(error); }); }, timer = setInterval(looks, ASK_MS);
     looks();
