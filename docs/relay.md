@@ -848,7 +848,7 @@ scope, `/s/<server_id>/~/api/…`, which that PC's service worker answers
   under a policy of their own ([`next/protocol/page.ts`](../next/protocol/page.ts)). That policy lets a page ask nobody
   for anything. In Safari a page whose scripts run can still send out what it and the files put into it contain, in the names
   of the servers it has the browser connect to. Only Chrome, from version 152 on, can be told to open no such connection, so
-  everywhere else, and in the phone apps, the line above **Run scripts** says it.
+  everywhere else, and in a phone app that brings the client along, the line beside **Run scripts** says it.
   As on a direct connection, the PC puts the page's own pictures, scripts and media into it, up to
   8 MiB each and 32 MiB in all (for a page of up to 8 MiB); a larger video or sound gets no address
   through the relay (`EMBED_FILE_BYTES`, `EMBED_TOTAL_BYTES` and `EMBED_PAGE_BYTES` in [`apps/host/services/files/file-page.ts`](../apps/host/services/files/file-page.ts)), so it doesn't play.

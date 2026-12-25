@@ -31,7 +31,7 @@ function useWhole(pc: PcView, pane: Pane, path: string, text: string): { html: s
   return whole;
 }
 
-/** Whether a page whose scripts run can send out what it reads, by the names of the servers it has the browser connect to. Chromium from 152 on lets it reach none (`NO_CONNECTION` in next/protocol/page.ts); no other browser can be told so, and the Android app does not. */
+/** Whether a page whose scripts run can send out what it reads, by the names of the servers it has the browser connect to. Chromium from 152 on lets it reach none but the one this page is from (`NO_CONNECTION` in next/protocol/page.ts); no other browser can be told so, and an app that brings its own copy of this client may not. */
 const SENDS = APP !== undefined || !(Number(/Chrome\/(\d+)/.exec(navigator.userAgent)?.[1]) >= 152);
 
 /** So long after Tab the keyboard may have gone into the page by that. */
@@ -40,10 +40,10 @@ const TAB_MS = 150;
 const TYPED = "textarea, input, [contenteditable]";
 /**
  * A page whose scripts run can take the keyboard, and again as often as it is taken back: what somebody types to an agent
- * then goes to the page, which can send it nowhere, but it is lost. With the mouse elsewhere, and no finger that could have
+ * then goes to the page, and is lost; where such a page `SENDS`, it can send that out too. With the mouse elsewhere, and no finger that could have
  * been there, nobody has pressed in the page. Otherwise the document around it is asked, which knows it of the last seconds.
  * Where nobody has, `took` is called, which has to take the scripts away, and the keyboard goes back to where it was.
- * In doubt the page has it: an honest one that loses its scripts is worse than letters that lead nowhere.
+ * In doubt the page has it: honest ones that lose their scripts would be many, and those that set out to take letters are few.
  */
 function useKeyboard(frame: RefObject<HTMLIFrameElement | null>, scripts: boolean, took: () => void): void {
   const back = useRef<HTMLElement | null>(null);

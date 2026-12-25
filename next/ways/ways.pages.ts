@@ -18,7 +18,7 @@ async function beside({ page, pc, open }: Way): Promise<void> {
   await page.getByRole("link", { name: "out/report.html" }).click();
 }
 /** What somebody is told beside "Run scripts" where the browser cannot keep such a page to itself. */
-const SENDS = " Once they run, they can send out what this page and its folder contain.";
+const SENDS = " While they run, this page can send out what is in it and in files of its folder.";
 const run = (page: Page): Promise<void> => page.getByRole("button", { name: "Run scripts" }).click();
 
 /** A report as agents write them, with what such pages do by themselves. */
