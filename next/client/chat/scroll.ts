@@ -185,7 +185,19 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
       if (isSame && to < Math.min(at, end) - 2) hold(); else if (!isSame || end !== last) toFoot(rest);
       return true;
     }
-    const { row, top, foot, at, last, nameless } = now, end = lastOf(box), to = box.scrollTop, side = HANGS ? 1 : -1, off = (from: number): number => side * (to - from);
+    const { row, top, foot, at, last, nameless, width, block } = now, end = lastOf(box), to = box.scrollTop, side = HANGS ? 1 : -1, off = (from: number): number => side * (to - from);
+    // width changed (turned phone, narrower window, box opened beside): hold the block at the upper edge instead of shifting with the foot
+    if (width > 0 && box.clientWidth > 0 && box.clientWidth !== width && row.isConnected) {
+      const target = block?.element.isConnected ? block.element : row, rect = target.getBoundingClientRect(), edge = box.getBoundingClientRect().top;
+      const wanted = block?.element === target ? (block.offset < 0 ? -block.part * rect.height : block.offset) : top - topOf(box);
+      const moved = rect.top - edge - wanted;
+      if (Math.abs(moved) >= 1) put(box, to + moved);
+      const nextTop = topOf(row);
+      held.current = { ...now, top: nextTop, foot: footOf(box), at: box.scrollTop, last: lastOf(box), width: box.clientWidth };
+      if (!nameless && key !== null && places.has(key)) { const id = idOf(row); if (id) leave(key, placeOf(row, id, nextTop - topOf(box))); }
+      setAtEnd(restIn(box) < NEAR);
+      return false;
+    }
     // whoever has come down to where the end was as they set out is at the end, also where something has come below that by now
     if (to - at >= 1 && restAt(to, last) < AT_END && !marking.current) { toEnd(); return true; }
     // rows are taken for higher than they are until they come near. Where they turn out lower there can be less to scroll
@@ -230,12 +242,13 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     const box = scroller.current, rows = content.current;
     if (!box || !rows) return;
     // also for what grows by itself, as a picture that has loaded or a line that was opened, and for what stands above the rows
-    let told = false;
+    let told = false, width = box.clientWidth;
     const sizes = new ResizeObserver((changed) => {
       // the box itself: a keyboard came or went, and what is on the screen then is the new place. At first it tells of both, and nothing came
-      const isNew = told && changed.some(({ target }) => target === box);
+      const isNew = told && changed.some(({ target }) => target === box), wider = isNew && width > 0 && box.clientWidth > 0 && box.clientWidth !== width;
+      if (box.clientWidth > 0) width = box.clientWidth;
       if (!isNew || held.current || !HANGS) settle();
-      if (isNew && !left.current) hold(false);
+      if (isNew && !left.current && (!wider || restIn(box) < AT_END)) hold(false);
       told = true;
     });
     sizes.observe(rows.parentElement!, { box: "border-box" });
@@ -354,9 +367,30 @@ function readFrom(row: Element | undefined): Element | undefined;
 function readFrom(row: Element | undefined): Element | undefined { const next = row?.nextElementSibling; return next && turnOf(next) !== undefined && turnOf(next) === idOf(row!) ? next : row; }
 const placeOf = (row: Element, id: string, below: number): Place => ({ row: id, below, ...(row as HTMLElement).dataset["out"] !== undefined && { out: true } });
 
-interface Holding { row: Element; top: number; foot: number; at: number; last: number; nameless: boolean }
+/** A block inside a held row standing at the upper edge of the box: `offset` below that edge, or `part` of its own height where it begins above it. */
+interface Block { element: Element; offset: number; part: number }
+interface Holding { row: Element; top: number; foot: number; at: number; last: number; nameless: boolean; width: number; block?: Block }
+/** The block inside `root` that stands at `edge`: descends into containers and stops at leaf blocks (paragraphs, headings, list items, table rows, code figures). */
+function blockAt(root: Element, edge: number): Element {
+  const who = root.firstElementChild;
+  let best = who?.hasAttribute("data-who") ? who.nextElementSibling ?? root : root;
+  for (;;) {
+    const style = getComputedStyle(best), next = style.display === "flex" && !style.flexDirection.startsWith("column")
+      ? Array.from(best.children).find((child) => child.getBoundingClientRect().bottom > edge + 1)
+      : firstBelow(best.children, edge + 1);
+    if (!next) return best;
+    const { display } = getComputedStyle(next);
+    if (display.startsWith("inline") || display === "contents") return best;
+    if (next.matches("p, h1, h2, h3, h4, h5, h6, pre, figure, tr, hr")) return next;
+    best = next;
+  }
+}
+const blockIn = (box: HTMLElement, row: Element): Block => {
+  const edge = box.getBoundingClientRect().top, element = blockAt(row, edge), { top, height } = element.getBoundingClientRect(), offset = top - edge;
+  return { element, offset, part: offset < 0 && height > 0 ? Math.min(1, -offset / height) : 0 };
+};
 /** A row as it stands there now. */
-const heldIn = (box: HTMLElement, row: Element): Holding => ({ row, top: topOf(row), foot: footOf(box), at: box.scrollTop, last: lastOf(box), nameless: false });
+const heldIn = (box: HTMLElement, row: Element): Holding => ({ row, top: topOf(row), foot: footOf(box), at: box.scrollTop, last: lastOf(box), nameless: false, width: box.clientWidth, block: blockIn(box, row) });
 
 /** Where a row stands in the window, also while its pane is on its way there. Below the name of who speaks, which comes over it once what was before it is here. */
 const topOf = (row: Element): number => { const who = row.firstElementChild; return (who?.hasAttribute("data-who") ? who.nextElementSibling ?? row : row).getBoundingClientRect().top - offBy(row); };

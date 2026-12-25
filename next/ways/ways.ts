@@ -5667,6 +5667,52 @@ export const WAYS: Ways = {
     equal(await leftBelow(log), 0);
   } },
 
+  "the block read in the middle of a long answer stays at the upper edge when the phone turns, the window narrows, or a file box opens beside it": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const long = Array.from({ length: 60 }, (_, i) => `Line ${i + 1}. This is a moderately long sentence with enough words so that it wraps across multiple lines when the chat box gets narrower or wider.`).join("\n\n");
+    pc.chats.set("pay", talk({ type: "user", text: "Explain everything" }, { type: "text", text: long, ends: true }));
+    await open();
+    const log = page.getByRole("log"), target = log.locator(".says p", { hasText: /^Line 30\./ });
+    await see(log.getByText(/^Line 60\./));
+    const offsetOf = (): Promise<number> => target.evaluate((el) => Math.round(el.getBoundingClientRect().top - el.closest(".scroller")!.getBoundingClientRect().top));
+    const toTarget = async (): Promise<void> => {
+      await target.evaluate((el) => { const box = el.closest(".scroller")!; box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top; });
+      await see(page.getByRole("button", { name: /To the newest|New below/ }));
+    };
+    const stays = async (label: string): Promise<void> => {
+      await until(async () => Math.abs(await offsetOf()) <= 6).catch(async () => { throw new Error(`${label}: Line 30 stood at ${await offsetOf()} px`); });
+    };
+    // turned phone: 390x844 -> 844x390 -> 390x844
+    await toTarget();
+    await stays("phone start");
+    await page.setViewportSize({ width: 844, height: 390 });
+    await stays("phone turned landscape");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await stays("phone turned back");
+    // while an answer grows below, nothing jumps
+    const beforeGrow = await offsetOf();
+    pc.writes("pay", Array.from({ length: 25 }, (_, i) => `Streaming ${i}.`).join("\n\n"));
+    await until(async () => await log.getByText("Streaming 24.").count() === 1);
+    ok(Math.abs(await offsetOf() - beforeGrow) <= 2, `jumped while growing: ${await offsetOf()} vs ${beforeGrow}`);
+    // at the end of the chat it stays at the end on a width change
+    await page.getByRole("button", { name: /To the newest|New below/ }).tap();
+    await until(async () => await leftBelow(log) <= 1);
+    await page.setViewportSize({ width: 844, height: 390 });
+    await until(async () => await leftBelow(log) <= 1);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await until(async () => await leftBelow(log) <= 1);
+    // PC window narrowed (1280 -> 780 -> 1280) and file box opened beside the chat
+    await toTarget();
+    await stays("pc start");
+    await page.setViewportSize({ width: 780, height: 800 });
+    await stays("pc narrowed");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await stays("pc widened back");
+    await page.locator("main > header").getByRole("link", { name: "Files", exact: true }).click();
+    await see(page.locator("[data-box]"));
+    await stays("file box opened beside chat");
+  } },
+
   "what is read stays where it is as the work before it goes on further up than the page that was here": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.page = 60;
