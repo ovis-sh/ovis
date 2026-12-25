@@ -46,7 +46,7 @@ export function Keyed({ question, screen: { id, text }, sent, still, busy, termi
         {keysOf(text).map((key) => <button key={key} type="button" className={button} aria-label={words.press(NAMES[key] ?? key)} aria-disabled={free(key) ? busy : still} onClick={() => press(key, null, free(key))}>{NAMES[key] ?? key}</button>)}
       </div>
       <div className="flex flex-none items-center gap-1.5 px-1 pb-safe">
-        <input className="min-h-8.5 min-w-0 flex-1 rounded-md border border-line-strong bg-input px-3 text-chat text-text touch:min-h-11" value={own} placeholder={words.own} aria-label={words.own} autoCapitalize="none" autoCorrect="off" onChange={({ target: { value } }) => setOwn(() => value)}
+        <input className="min-h-8.5 min-w-0 flex-1 rounded-md border border-line-strong bg-input px-3 text-chat text-text touch:min-h-11 touch:text-field" value={own} placeholder={words.own} aria-label={words.own} autoCapitalize="none" autoCorrect="off" onChange={({ target: { value } }) => setOwn(() => value)}
           onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); type(); } }} />
         <button type="button" className={button} aria-disabled={still || !own} onClick={type}>{words.type}</button>
       </div>

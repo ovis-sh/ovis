@@ -37,7 +37,7 @@ type Earlier = Conversations["conversations"][number];
 /** How long something is waited for that a PC knows. */
 const PATIENCE_MS = 20_000;
 
-const FIELD = "h-10 w-full rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-11 touch:text-lg";
+const FIELD = "h-10 w-full rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-11 touch:text-field";
 
 /** Whether somebody makes a worktree of the repository there, or opens one that is there. */
 type Making = "make" | "open" | null;
@@ -307,7 +307,7 @@ function Browse({ pc, at, naming, setNaming, making, unname, onPick }: { pc: PcV
     </div>}
     {naming && <div className="flex flex-none items-center gap-2 pl-2 text-dim"><FolderPlus size={16} className="flex-none" />
       <input autoFocus value={naming.name} readOnly={naming.making} aria-label={files.newFolder} placeholder={files.nameOfNew} maxLength={1000} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} enterKeyHint="done"
-        className="h-7 min-w-0 flex-1 rounded-sm border border-line-strong bg-input px-1.5 text-sm text-strong outline-none focus:border-accent touch:h-11 touch:text-lg"
+        className="h-7 min-w-0 flex-1 rounded-sm border border-line-strong bg-input px-1.5 text-sm text-strong outline-none focus:border-accent touch:h-11 touch:text-field"
         onChange={({ target }) => setNaming({ name: target.value })} onKeyDown={(event) => {
           if (composes(event.nativeEvent)) return;
           // Enter begins no work here

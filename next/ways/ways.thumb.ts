@@ -374,4 +374,15 @@ export const THUMB_WAYS: Ways = {
     equal(await page.evaluate("lit.asked"), 0);
   } },
 
+  "no field makes an iPhone zoom, however small somebody wants the letters": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(() => localStorage.setItem("ovis:settings", JSON.stringify({ uiFontSize: 10, chatFontSize: 10 })));
+    const small = async (): Promise<string[]> => await page.locator("input:not([type=file], [type=checkbox], [type=radio]), textarea:not(.xterm-helper-textarea), select").evaluateAll((all) => all.filter((one) => parseFloat(getComputedStyle(one).fontSize) < 16).map((one) => one.outerHTML.slice(0, 120)));
+    for (const [path, field] of [["/next/", "Search"], ["/next/pane/pay/chat", "Message"], ["/next/new", "Folder"], [`/next/pane/pay/file/${encodeURIComponent("/home/me/shop")}`, "Find a file"]] as const) {
+      await open(path);
+      await see(page.getByLabel(field, { exact: false }).first());
+      deepEqual(await small(), [], path);
+    }
+  } },
+
 };
