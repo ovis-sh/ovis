@@ -1231,7 +1231,7 @@ export const WAYS: Ways = {
     pc.change("pay", { status: "working", since: Date.now() });
     await open();
     const row = page.locator(".mine"), tells = (...all: string[]): Promise<void> => until(async () => JSON.stringify(await row.getByRole("status").allTextContents()) === JSON.stringify(all));
-    pc.delayMs = 3_000;
+    pc.delayMs = 5_000;
     await write(page, "Fix it");
     await tells("");
     await write(page, "And this");
@@ -1467,15 +1467,18 @@ export const WAYS: Ways = {
   "a message that the store tells of only after the start stands before one that went meanwhile, which nobody takes back": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();
-    const other = await page.context().newPage(), mine = (words: string): Locator => page.locator(".mine", { hasText: words }), cancel = (words: string): Locator => mine(words).getByRole("button", { name: "Cancel" });
+    const at = page.url(), other = await page.context().newPage(), mine = (words: string): Locator => page.locator(".mine", { hasText: words }), cancel = (words: string): Locator => mine(words).getByRole("button", { name: "Cancel" });
+    await other.goto(new URL("/v1/load", at).href);
     pc.off = true;
     pc.cut();
     await write(page, "before");
     await see(cancel("before"));
+    // that page is gone before its PC is back
+    await page.goto("about:blank");
     pc.off = false;
     await blocks(other);
     pc.delayMs = 5_000;
-    await page.reload();
+    await page.goto(at);
     await write(page, "meanwhile");
     await see(mine("meanwhile").getByText("Sending…"));
     // it can be taken back until it goes
@@ -1531,8 +1534,11 @@ export const WAYS: Ways = {
     await write(page, "later");
     await see(page.getByText("No connection. Goes out as soon as there is one."));
     await page.addInitScript(`{ const { open } = IDBFactory.prototype; IDBFactory.prototype.open = function (...of) { const asked = open.apply(this, of); return Object.defineProperty(asked, "onsuccess", { set(then) { asked.addEventListener("success", () => setTimeout(then, 4_000)); } }); }; }`);
+    // that page is gone before its PC is back
+    const at = page.url();
+    await page.goto("about:blank");
     pc.off = false;
-    await page.reload();
+    await page.goto(at);
     await see(box(page));
     equal(pc.typed.length, 0);
     await until(() => pc.typed.length === 1);
