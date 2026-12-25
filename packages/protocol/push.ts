@@ -30,7 +30,8 @@ export interface PushPayload {
   /**
    * The prompt the pane shows, when its alert can answer it: the id POST /api/pane/prompt/answer
    * checks, and the options its buttons pick. Only for a single-choice approval or question of at
-   * most two short options, to a device that may answer it; any other alert opens the pane.
+   * most two short options, or the plain yes and no of more on a phone whose app answers by itself, to a
+   * device that may answer it; any other alert opens the pane.
    */
   prompt_id?: string;
   actions?: PushAction[];

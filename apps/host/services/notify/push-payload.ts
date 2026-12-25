@@ -97,6 +97,7 @@ import {
   statusNotificationBody,
   parseAlerts,
 } from "../../../../packages/protocol/notify-policy.ts";
+import { plain } from "../../../../next/protocol/plain.ts";
 import { cleanLine, isDivider, parsedByPublicPrompt } from "../../dialogs/shared.ts";
 import { isLoopbackHost } from "../access/access.ts";
 import type { AlertClock } from "./alert-run.ts";
@@ -328,6 +329,8 @@ export interface PushServiceOptions {
   cardOf?: (paneId: string) => string | undefined;
   /** whether a subscription's device may answer a prompt (not one paired to watch only): only it gets the buttons */
   canAnswer?: (deviceId: string | null | undefined) => boolean;
+  /** whether it is a phone whose app answers from the alert by itself: only that gets the plain yes and no of a question with more options */
+  answersAlone?: ((deviceId: string) => boolean) | undefined;
   localName?: string;
   serverId?: (() => string | undefined) | undefined;
   timing?: Partial<AlertTiming> | undefined;
@@ -490,8 +493,10 @@ export function statusMessage(paneId: string, title: string, status: AgentStatus
 /**
  * The buttons an alert for `prompt` carries: each option, when the prompt is one choice between at
  * most two short options (Allow / Deny, Yes / No) that nothing else goes with, and `screen` shows
- * all of what it is about (shownWhole). A plan, a menu, a form of several questions, a typed answer,
- * a queued question, or a prompt not read off a screen opens the pane instead.
+ * all of what it is about (shownWhole). Of more options only the plain yes and the plain no, as on the
+ * alerts of the new screens (next/protocol/plain.ts): the others grant more than this once. A plan, a
+ * menu, a form of several questions, a typed answer, a queued question, or a prompt not read off a
+ * screen opens the pane instead.
  */
 export function promptActions(prompt: InteractivePrompt | null, screen?: string): PushAction[] | null {
   if (!prompt || (prompt.kind !== "approval" && prompt.kind !== "question")) return null;
@@ -499,7 +504,13 @@ export function promptActions(prompt: InteractivePrompt | null, screen?: string)
   if (screen === undefined || !shownWhole(prompt, screen) || parsedByPublicPrompt.get(prompt)?.ompQuestionCut) return null;
   if (prompt.multi_select || prompt.custom_option_index !== null || prompt.queued !== undefined || prompt.checks_with_text) return null;
   if (prompt.steps !== undefined || prompt.answers !== undefined || prompt.can_step_back || prompt.can_step_next) return null;
-  if (prompt.options.length === 0 || prompt.options.length > 2) return null;
+  if (prompt.options.length > 2) {
+    // a sign that nobody sees may make it read as something else
+    if (/[\p{Cc}\p{Cf}]/u.test([prompt.title, prompt.question, prompt.body ?? ""].join("").replaceAll("\n", ""))) return null;
+    const answer = plain({ about: prompt.body || null, many: false, write: false, options: prompt.options.map(({ label, description }, index) => ({ id: String(index), label, detail: description })) });
+    return answer && [{ option_index: Number(answer.yes), label: "Yes" }, { option_index: Number(answer.no), label: "No" }];
+  }
+  if (prompt.options.length === 0) return null;
   // an option whose meaning is in its description is not answered by its label alone
   if (prompt.options.some((option) => option.label.trim() === "" || option.label.length > ACTION_LABEL_MAX || option.description)) return null;
   return prompt.options.map((option, index) => ({ option_index: index, label: option.label.trim() }));
@@ -536,7 +547,8 @@ export function promptSummary(prompt: InteractivePrompt): string | null {
   if (body.length > PROMPT_SUMMARY_LINES) return null;
   // every line of what is approved stays, a repeated one too: only a title that repeats the question goes
   const head = prompt.title.trim() === prompt.question.trim() ? [prompt.question] : [prompt.title, prompt.question];
-  const text = [...head, ...body].map((line) => line.trim()).filter((line) => line !== "").join("\n");
+  // where an alert has one line, the question over it has nothing of what a yes allows
+  const text = (prompt.options.length > 2 ? [...body, ...head] : [...head, ...body]).map((line) => line.trim()).filter((line) => line !== "").join("\n");
   return text.length > PROMPT_SUMMARY_MAX ? null : text;
 }
 
@@ -548,8 +560,8 @@ export function failedMessage(paneId: string, title: string): PushPayload {
   return { pane_id: paneId, title: alertTitle(title), body: ERROR_NOTIFICATION_BODY, tag: paneNotificationTag(paneId), kind: "error" };
 }
 
-/** What the question a pane asks says, and the buttons that answer it; null where it has none. */
-export async function readActions(lookupPrompt: PushServiceOptions["lookupPrompt"], paneId: string): Promise<{ promptId: string; body: string; actions: PushAction[] } | null> {
+/** What the question a pane asks says, and the buttons that answer it; null where it has none. `ofMore`: it has other options too. */
+export async function readActions(lookupPrompt: PushServiceOptions["lookupPrompt"], paneId: string): Promise<{ promptId: string; body: string; actions: PushAction[]; ofMore: boolean } | null> {
   if (!lookupPrompt) return null;
   const signal = AbortSignal.timeout(PROMPT_LOOKUP_MS);
   try {
@@ -560,7 +572,7 @@ export async function readActions(lookupPrompt: PushServiceOptions["lookupPrompt
     const prompt = read?.prompt ?? null;
     const actions = promptActions(prompt, read?.screen);
     const body = prompt && actions ? promptSummary(prompt) : null;
-    return prompt && actions && body !== null ? { promptId: prompt.id, body, actions } : null;
+    return prompt && actions && body !== null ? { promptId: prompt.id, body, actions, ofMore: prompt.options.length > actions.length } : null;
   } catch {
     return null;
   }
