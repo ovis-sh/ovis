@@ -2,7 +2,7 @@ import { expect, it } from "bun:test";
 import type { Entry } from "../../protocol/v1.ts";
 import type { Sent } from "../outbox.ts";
 import type { ChatView } from "./reader.ts";
-import { aboveOf, begunAt, found, hasEnded, isAbove, isBack, isJoined, isMissing, MANY, printedBy, type Row, rowsOf, shown, spent } from "./rows.ts";
+import { aboveOf, begunAt, found, hasEnded, isAbove, isBack, isJoined, isMissing, MANY, printedBy, type Row, rowsOf, shown, spent, steady } from "./rows.ts";
 
 const entry = (id: string, at: number, more: object): Entry => ({ id, at, files: [], name: "Bash", summary: "", ok: true, detail: true, text: id, ...more }) as unknown as Entry;
 type Time = number | null | [number | null, number];
@@ -201,9 +201,12 @@ it("keeps a message in sight until the record has it, and never brings one back 
   expect(left([sent("1", "Fix it", "one")], [one, said("two", "Fix it")])).toEqual([]);
   // the record had it, and it was taken back there or is no longer in sight
   expect(left([sent("1", "Fix it", "one", { entry: "a two" })], [one])).toEqual([]);
-  // where it was written stands further up: what is there tells more, unless all of it is older
+  // where it was written stands further up: what is there tells more, unless all of it is older. Right after it went that may still be on its way
   const above = sent("1", "Fix it", "zero"), more = { before: "9" };
-  expect([left([above], [one], more), isAbove(above, viewOf([one], more)), isAbove(above, viewOf([one])), isAbove({ ...above, made: 3_600_000 }, viewOf([one], more))]).toEqual([[], true, false, false]);
+  expect([left([above], [one], more), isAbove(above, viewOf([one], more), 101)]).toEqual([["1"], false]);
+  // not of one that waited for its PC while more than a page was written
+  expect([left([{ ...above, made: 80 }], [one], more), isAbove({ ...above, made: 80 }, viewOf([one], more), 101)]).toEqual([[], true]);
+  expect([left([above], [one], more, 30_000), isAbove(above, viewOf([one], more)), isAbove(above, viewOf([one])), isAbove({ ...above, made: 3_600_000 }, viewOf([one], more))]).toEqual([[], true, false, false]);
   expect(left([{ ...above, state: "unclear" }], [one, said("two", "Fix it")], more)).toEqual(["1"]);
   // the first of all goes by its time
   expect(left([sent("1", "Fix it", null, { made: 80 }), sent("2", "Fix it", null), sent("3", "Fix it", "terminal")], [one])).toEqual(["2", "3"]);
@@ -383,4 +386,12 @@ it("makes one row of requests that failed and were tried again, and keeps the la
   // it went on, whatever its record tells beside that; a person who stopped it did not
   expect(rows([failed("a"), entry("n", 2, { type: "note", of: "task" }), failed("b"), entry("f", 2, { type: "files" }), entry("c", 3, { type: "tool" })])).toEqual([["a", "b"], "n", "f", "work"]);
   expect(rows([failed("a"), entry("n", 2, { type: "note", of: "stop" }), entry("c", 3, { type: "text" })])).toEqual(["a", "n", "c"]);
+});
+
+it("keeps the id of a stretch of work while earlier steps of it come in", () => {
+  const all = [entry("go", 1, { type: "user" }), ...["a", "b", "c", "d", "e"].map((id, i) => entry(id, 1_000 * (i + 2), { type: "tool" })), entry("half", 9_000, { type: "text", update: true }), entry("f", 10_000, { type: "tool" })], names = new Map<string, string>();
+  const ids = (from: number, own = [] as Sent[], above?: ReadonlyMap<string, string>): string[] => steady(rowsOf(all.slice(from), own, { resting: false, thinking: false, begun: from === 0, above }), names).map(({ id }) => id);
+  expect([ids(4), ids(3), ids(1), ids(0)]).toEqual([["d", "half", "f"], ["d", "half", "f"], ["d", "half", "f"], ["go", "d", "half", "f"]]);
+  // told apart by what comes in between, each has its own again
+  expect(ids(0, [sent("and this", "Look at that too", null)], new Map([["and this", "d"]]))).toEqual(["go", "a", "and this", "d", "half", "f"]);
 });

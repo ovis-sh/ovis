@@ -1,6 +1,7 @@
 import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
 import { panesIn } from "../protocol/shape.ts";
+import { NO_CONNECTION, PAGE_HOST, PAGE_POLICY } from "../protocol/page.ts";
 import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
 import { Again, type Agents, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Cuts, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, isSaid, keyOf, Late, Later, limitIn, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, type Pin, type Piece, PinChange, type Question, type Receipt, type Runs, type Shape, type Tab, type Task, Told, type Work, type Workspace, type Worktrees, type Writing, type Viewing as OfView } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
@@ -43,6 +44,10 @@ export class ScriptedPc {
   changing: Promise<void> = Promise.resolve();
   /** By whole path, the texts on its disk. A path that begins nowhere is from the folder of its pane. */
   readonly files = new Map<string, string>();
+  /** By whole path, a page with what stands beside it put into it. */
+  readonly drawn = new Map<string, string>();
+  /** The addresses it was asked for, whoever did. */
+  readonly came: string[] = [];
   /** By their path, how often it sent a file or a folder, and how often it said of one that it is the same. */
   readonly sent = new Map<string, number>();
   same = 0;
@@ -335,6 +340,7 @@ export class ScriptedPc {
       const made = this.onChange ? Response.json({ pane: await this.onChange(change) } satisfies Changed) : this.#layout(change);
       return this.loseNext > 0 ? (this.loseNext -= 1, Response.json({ error: { code: "machine_unavailable", message: "The connection to the PC was interrupted" } }, { status: 502 })) : made;
     }
+    if (path === "/v1/page") return this.pageHost();
     if (path === "/v1/files") return this.#file(request, query);
     const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|now|files|pieces|chat|commands|aside|seen|changes|model|later|find|work|lines|view)(?:\/(.+))?$/.exec(path) ?? [];
     if (!what) return new Response(null, { status: 404 });
@@ -421,9 +427,14 @@ export class ScriptedPc {
     return path || !asked["follow"] ? path ? new Response(null, { status: 204 }) : Response.json({ pane_id: "pay" }) : Response.json({ login_id: "one" });
   }
 
+  /** The document that a page is drawn in, as a PC sends it. */
+  pageHost(): Response { return new Response(PAGE_HOST, { headers: { "content-type": "text/html; charset=utf-8", ...this.bare ? {} : { "content-security-policy": PAGE_POLICY, [NO_CONNECTION[0]]: NO_CONNECTION[1] } } }); }
+  /** Somebody on the way took the headers from that document. */
+  bare = false;
+
   async #file(request: Request, query: URLSearchParams): Promise<Response> {
     if (this.unanswered?.(query)) return Response.json({ error: { code: "machine_unavailable", message: "The connection to the PC was interrupted" } }, { status: 503 });
-    const folder = (this.entities.get(`pane:${query.get("pane")}`) as Pane | undefined)?.folder ?? "/", path = resolve(folder, query.get("path")!), text = this.files.get(path);
+    const folder = (this.entities.get(`pane:${query.get("pane")}`) as Pane | undefined)?.folder ?? "/", path = resolve(folder, query.get("path")!), text = (query.has("page") ? this.drawn.get(path) : undefined) ?? this.files.get(path);
     const none = (status: number, code: string): Response => Response.json({ error: { code, message: code } }, { status });
     // as a PC: no browser keeps it, and what was packed on its way has a weak tag
     const strong = (tag: string | null | undefined): string | undefined => tag?.replace(/^W\//, "");
@@ -443,7 +454,8 @@ export class ScriptedPc {
     }
     if (text === undefined) {
       const named = query.get("named"), all = [...this.files.keys()], letters = all.filter((file) => file.normalize("NFC") === path.normalize("NFC"));
-      const files = letters.length || !named ? letters : all.filter((file) => file.startsWith(`${folder}/`) && file.normalize("NFC").endsWith(`/${named.normalize("NFC")}`));
+      const files = letters.length || !named ? letters : named.endsWith("/") ? [...new Set(all.filter((file) => file.startsWith(`${folder}/`)).flatMap((file) => [...file.matchAll(/\//g)].map(({ index }) => file.slice(0, index + 1))))].filter((path) => path.slice(folder.length).endsWith(`/${named}`))
+        : all.filter((file) => file.startsWith(`${folder}/`) && file.normalize("NFC").endsWith(`/${named.normalize("NFC")}`));
       const below = [...this.files.keys()].filter((file) => file.startsWith(`${path}/`)).map((file) => file.slice(path.length + 1));
       const names = [...new Set(below.map((file) => file.split("/")[0]!))], entries = names.map((name) => ({ name, folder: !below.includes(name), size: 1, changed: 0 }));
       return names.length > 0 ? send({ "content-type": "application/json", allow: this.locked.has(path) ? "GET" : "GET, PUT", etag: `W/"${Bun.hash(names.join("/"))}"` }, JSON.stringify({ path, cut: false, entries: entries.sort((a, b) => Number(b.folder) - Number(a.folder)) } satisfies Folder))
@@ -460,7 +472,7 @@ export class ScriptedPc {
     await this.reading;
     const part = Number(/^bytes=0-(\d+)$/.exec(request.headers.get("range") ?? "")?.[1] ?? NaN) + 1, long = text.length > 8 * 1024 * 1024;
     if (long && !part) return none(413, "too_large");
-    return send({ "content-type": path.endsWith(".svg") ? "image/svg+xml" : path.endsWith(".pdf") ? "application/pdf" : "text/plain; charset=utf-8", etag: tag(text), allow: long ? "GET" : "GET, PUT", ...long && { "content-range": `bytes 0-${part - 1}/${text.length}` } }, long ? text.slice(0, part) : text, long ? 206 : 200);
+    return send({ "content-type": path.endsWith(".svg") ? "image/svg+xml" : path.endsWith(".pdf") ? "application/pdf" : "text/plain; charset=utf-8", etag: tag(text), "content-disposition": `${query.has("download") ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(path.split("/").at(-1)!)}`, allow: long ? "GET" : "GET, PUT", ...long && { "content-range": `bytes 0-${part - 1}/${text.length}` } }, long ? text.slice(0, part) : text, long ? 206 : 200);
   }
 
   /** Does what new work needs, and writes down the rest. */
@@ -512,15 +524,17 @@ export class ScriptedPc {
       this.onAnswer(open, answer);
     } else if (what === "message") {
       if (open) return { request, result: "refused", why: "question" };
-      const message = Message.parse(body);
+      const message = Message.parse(body), into = message.conversation === null && !this.unread.has(pane) ? this.chats.get(pane) : undefined;
       if (message.conversation && message.conversation !== this.#conversationOf(pane)) return { request, result: "refused", why: "conversation" };
+      const place = into && { conversation: this.#conversationOf(pane), after: into.at(-1)?.id ?? null };
       if (this.viewing.has(pane)) return { request, result: "refused", why: "no_input" };
       const held = this.lines.get(pane);
       if (held !== undefined && held !== message.over && (message.stop !== this.#put.stop || held !== this.#put.line)) return { request, result: "refused", why: "draft", draft: held };
       if (this.lines.delete(pane)) this.typed.push(`${pane} clears ${held}`);
       this.typed.push(`${pane} gets ${[message.text, ...message.files].join(" ")}`);
       this.onMessage(pane, message);
-      if (this.opens.has(message.text)) return this.viewing.add(pane), { request, result: "delivered", opened: true };
+      if (this.opens.has(message.text)) this.viewing.add(pane);
+      return { request, result: "delivered", place, ...this.opens.has(message.text) && { opened: true } };
     } else if (what === "model") {
       const to = body as ModelChange, runs = this.runs.get(pane);
       if (open) return { request, result: "refused", why: "question" };
@@ -628,7 +642,8 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
   return Bun.serve<Viewing | Telling>({
     port, hostname: "127.0.0.1", idleTimeout: 0,
     async fetch(request, server) {
-      const { pathname, searchParams } = new URL(request.url);
+      const { pathname, search, searchParams } = new URL(request.url);
+      pcs().get("")!.came.push(pathname + search);
       const [, other, path] = /^(?:\/pc\/([^/]+))?(\/v1\/.*)$/.exec(pathname) ?? [];
       const looksAt = /^\/v1\/panes\/([^/]+)\/terminal$/.exec(path ?? "")?.[1], pc = looksAt && pcs().get(other ?? "");
       if (pc) return !pc.off && server.upgrade(request, { data: { terminal: pc.terminal(decodeURIComponent(looksAt)), query: searchParams } }) ? undefined : new Response(null, { status: 502 });
@@ -637,8 +652,8 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       const news = path === "/v1/events" && request.headers.has("upgrade") ? pcs().get(other ?? "") : undefined;
       if (news && !news.hung) return !news.off && !news.requests && server.upgrade(request, { data: telling(news.events(searchParams, pcs())) }) ? undefined : new Response(null, { status: 502 });
       if (path) return await pcs().get(other ?? "")?.fetch(request, path, searchParams, pcs()) ?? new Response(null, { status: 502 });
-      // the first one hands out the page too
-      if (pcs().get("")!.off) return new Response(null, { status: 502 });
+      // the first one hands out the page too. One that is an earlier Ovis now is there again
+      if (pcs().get("")!.off && !pcs().get("")!.old) return new Response(null, { status: 502 });
       if (pathname === "/api/devices/joins/seen") {
         const own = pcs().get("")!, { event_id: seen } = await request.json() as { event_id: string };
         own.notices = { ...own.notices, devices: own.notices.devices.filter(({ id }) => id !== seen) };
@@ -663,6 +678,8 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
         if (pathname === BEFORE) return new Response(`import "${ENTRY.exec(await Bun.file(join(dist, "next", "index.html")).text())![2]}";`, { headers: { "content-type": "text/javascript" } });
         return await file.exists() && !pc.lacks?.test(pathname) ? new Response(file) : new Response(null, { status: 404 });
       }
+      // as app.ovis.sh has it, for the way of a phone app
+      if (/^\/s\/[^/]+\/~render$/.test(pathname)) return pcs().get("")!.pageHost();
       if (pathname === "/sw.js") return new Response(Bun.file(join(import.meta.dir, "..", "client", "sw.js")));
       return pathname.startsWith("/next") ? await page() : new Response(null, { status: 404 });
     },

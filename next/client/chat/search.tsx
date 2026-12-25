@@ -24,6 +24,8 @@ export function Search({ asked, at, conversation, agent, reveal, onClose }: { /*
   /** The one that the chat has gone to. */
   const [there, setThere] = useState<{ index: number; row: HTMLElement } | null>(null);
   const field = useRef<HTMLInputElement>(null), bar = useRef<HTMLDivElement>(null), up = useRef<HTMLButtonElement>(null), chosen = useRef(false), goes = useRef<AbortController>(undefined), ends = useRef<string[]>([]);
+  /** Enter was pressed for these words before anything was found. */
+  const entered = useRef(false);
 
   const wanted = words.trim();
   useEffect(() => {
@@ -59,8 +61,12 @@ export function Search({ asked, at, conversation, agent, reveal, onClose }: { /*
   useEffect(() => () => goes.current?.abort(), [at, conversation, wanted, again]);
 
   useEffect(() => showAll(), [asked]);
-  // Enter goes on from the one that was chosen. With a finger no button is to look as if it were pressed
-  useEffect(() => { if (open) chosen.current = false; else if (chosen.current) (touch ? bar : up).current?.focus({ preventScroll: true }); }, [open]);
+  // Enter goes on from the one that was chosen. With a finger no button is to look as if it were pressed. Whoever writes elsewhere by then goes on there
+  useEffect(() => {
+    const { activeElement: at, body } = document;
+    if (open) chosen.current = false;
+    else if (chosen.current && (at === body || field.current?.closest("[role=dialog]")?.contains(at))) (touch ? bar : up).current?.focus({ preventScroll: true });
+  }, [open]);
   useEffect(() => there ? mark(there.row, wanted) : undefined, [there, wanted]);
 
   const finds = found?.finds ?? [], state = found?.state;
@@ -81,6 +87,11 @@ export function Search({ asked, at, conversation, agent, reveal, onClose }: { /*
     chosen.current = true;
     setThere({ index, row: row! });
   };
+  useEffect(() => {
+    if (!entered.current || (finds.length === 0 && state !== "all")) return;
+    entered.current = false;
+    void pick(0);
+  });
   /** The newest is the first, so older ones stand above it. */
   const goOn = (by: 1 | -1): void => void pick((active + by + finds.length) % finds.length);
   /** Without another one chosen it stays with the one that the chat has gone to. */
@@ -109,9 +120,9 @@ export function Search({ asked, at, conversation, agent, reveal, onClose }: { /*
   };
   const onKeyDown = (event: KeyboardEvent): void => {
     // the arrows and Enter of a word that is being composed choose a sign
-    if (event.nativeEvent.isComposing || event.keyCode === 229 || finds.length === 0) return;
-    if (event.key === "Enter") void pick(active);
-    else if (event.key === "ArrowDown" || event.key === "ArrowUp") setActive((active + (event.key === "ArrowDown" ? 1 : finds.length - 1)) % finds.length);
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === "Enter") { if (finds.length > 0) void pick(active); else entered.current = true; }
+    else if (finds.length > 0 && (event.key === "ArrowDown" || event.key === "ArrowUp")) setActive((active + (event.key === "ArrowDown" ? 1 : finds.length - 1)) % finds.length);
     else return;
     event.preventDefault();
   };
@@ -137,11 +148,11 @@ export function Search({ asked, at, conversation, agent, reveal, onClose }: { /*
           <Dialog.Title className="sr-only">{more.findInChat}</Dialog.Title>
           <div className="flex flex-none items-center gap-2 border-b border-hair p-3">
             <input ref={field} type="search" value={words} maxLength={MOST} placeholder={more.findPlaceholder} aria-label={more.findInChat} role="combobox" aria-expanded={finds.length > 0} aria-controls="finds" aria-activedescendant={finds.length > 0 ? `find-${active}` : undefined} autoComplete="off" spellCheck={false}
-              onFocus={({ target }) => target.select()} onChange={(event) => setWords(event.target.value)} onKeyDown={onKeyDown} className="h-8.5 min-w-0 flex-1 rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-11 touch:text-field" />
+              onFocus={({ target }) => target.select()} onChange={({ target }) => { entered.current = false; setWords(target.value); if (target.value.trim() !== wanted) setFound(null); }} onKeyDown={onKeyDown} className="h-8.5 min-w-0 flex-1 rounded-md border border-line-strong bg-input px-3 text-text outline-none focus:border-accent touch:h-11 touch:text-field" />
             <Dialog.Close className={`${TOOL} text-dim`} aria-label={more.close}><X size={18} /></Dialog.Close>
           </div>
           <ul id="finds" role="listbox" aria-label={more.findInChat} className={`min-h-0 overflow-y-auto overscroll-contain p-1 empty:hidden max-wide:flex-1`}>
-            {finds.map((find, i) => <li key={find.entry} ref={i === active ? comesUp : undefined} id={`find-${i}`} role="option" aria-selected={i === active} onPointerMove={() => setActive(i)} onClick={() => void pick(i)}
+            {finds.map((find, i) => <li key={find.entry} ref={i === active ? comesUp : undefined} id={`find-${i}`} role="option" aria-selected={i === active} onPointerMove={() => { if (open && going !== "goes") setActive(i); }} onClick={() => void pick(i)}
               className="grid min-h-11 cursor-default grid-cols-[auto_1fr] items-start gap-x-2.5 rounded-md px-3 py-2 aria-selected:bg-hover">
               <span className="grid h-5 place-items-center text-dim">{find.mine ? <User size={14} aria-label={more.you} /> : <Mark agent={agent} size={14} />}</span>
               <span className="line-clamp-2 leading-5 [overflow-wrap:anywhere]">{find.lead}<b className="font-semibold text-strong underline decoration-accent decoration-2 underline-offset-2">{find.words}</b>{find.rest}</span>

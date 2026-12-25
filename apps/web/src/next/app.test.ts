@@ -25,7 +25,7 @@ it("saves a file, and pastes and copies, through the app, on a page that a PC se
   stand("setTimeout", (run: () => void, ms?: number) => real(ms === 5_000 ? () => {} : run, ms === 5_000 ? 0 : ms));
   // anew, as another test may have loaded it for a browser
   await import(`./served.ts?${"app"}`);
-  const way = (given["ovisWay"] as (browsers: Way) => Way)({ home: "/next", served: true, page: null, openSocket: () => { throw new Error("no socket"); }, today: () => "/",
+  const way = (given["ovisWay"] as (browsers: Way) => Way)({ home: "/next", served: true, page: null, drawsIn: "/v1/page", openSocket: () => { throw new Error("no socket"); }, today: () => "/",
     fetch: async (url) => url.includes("path=gone") ? new Response(null, { status: 404 }) : new Response("one\n") });
   expect(await way.download!("/v1/panes/p/files?path=%2Fshop%2Fa.txt&download=")).toBe("saved");
   expect(asked.pop()).toEqual(["OvisSave.saveFile", expect.objectContaining({ name: "a.txt", data: btoa("one\n") })]);

@@ -13,6 +13,8 @@ const LONGEST = 1_000_000;
 /** In its patches Claude Code writes a tab at the beginning of a line as two spaces. */
 const plain = (line: string): string => line.replace(/\r$/, "").replace(/^\t+/, (tabs) => "  ".repeat(tabs.length));
 const linesIn = (all: string): string[] => all === "" ? [] : all.replace(/\n$/, "").split("\n").map(plain);
+/** Each with its end, as Git tells them apart. */
+const endedIn = (all: string): string[] => all.match(/[^\n]*\n|[^\n]+$/g) ?? [];
 
 /** The parts of a patch, in Git's words or as Claude Code keeps them: from which line on, as the file is after it, and its lines. */
 const partsOf = (patch: unknown): { from: number; lines: { sign?: string | undefined; text: string }[] }[] => typeof patch === "string" ? hunksOf(patch)
@@ -31,6 +33,17 @@ function common(was: readonly Line[], is: readonly Line[]): number {
     if (both) left = ((left + both) | (left - both)) & all;
   }
   return (all ^ left).toString(2).replaceAll("0", "").length;
+}
+/** How many lines a file has that it had not before, and the other way round; null where it is too much to count. */
+function compared(was: readonly Line[], is: readonly Line[]): Counted | null {
+  const shorter = Math.min(was.length, is.length);
+  let above = 0, below = 0;
+  while (above < shorter && was[above] === is[above]) above++;
+  while (below < shorter - above && was.at(-1 - below) === is.at(-1 - below)) below++;
+  const [before, now] = [was, is].map((lines) => lines.slice(above, lines.length - below)) as [Line[], Line[]];
+  if (before.length > 0 && now.length > 0 && Math.max(before.length, now.length) > MOST) return null;
+  const kept = common(before, now);
+  return { added: now.length - kept, removed: before.length - kept };
 }
 
 /** A file before the edits of a turn and as they leave it. */
@@ -74,17 +87,22 @@ class Edited {
     }
     return changed;
   }
-  /** null where it is too much to count. */
-  count(): Counted | null {
-    const [was, is] = [this.#was, this.#is], shorter = Math.min(was.length, is.length);
-    let above = 0, below = 0;
-    while (above < shorter && was[above] === is[above]) above++;
-    while (below < shorter - above && was.at(-1 - below) === is.at(-1 - below)) below++;
-    const [before, now] = [was, is].map((lines) => lines.slice(above, lines.length - below)) as [Line[], Line[]];
-    if (before.length > 0 && now.length > 0 && Math.max(before.length, now.length) > MOST) return null;
-    const kept = common(before, now);
-    return { added: now.length - kept, removed: before.length - kept };
-  }
+  count(): Counted | null { return compared(this.#was, this.#is); }
+}
+
+/** All that stands in a file since an edit, where its record tells that: what it `took` out of what stood there `before`, and what it `put` in its place. */
+function sinceOf({ deleted, before, all, took, put, each }: Json): string | null {
+  if (deleted) return "";
+  if (typeof all === "string") return all;
+  if (![before, took, put].every((words) => typeof words === "string")) return null;
+  // of a line that is to go Claude Code takes the end too
+  const words = put === "" && !took.endsWith("\n") && before.includes(`${took}\n`) ? `${took}\n` : took;
+  return !before.includes(words) ? null : each ? before.replaceAll(words, () => put) : before.replace(words, () => put);
+}
+/** All that stood in a file before the edits of a turn, and since; null where their records do not tell it. */
+function wholeOf(edits: readonly Json[]): [was: string, is: string] | null {
+  const [{ added, deleted, before, all }] = edits as [Json], was: unknown = added ? "" : deleted ? all : before, is = sinceOf(edits.at(-1)!);
+  return typeof was === "string" && is !== null ? [was, is] : null;
 }
 
 /**
@@ -93,6 +111,8 @@ class Edited {
  * `all` that stood in it. null where nothing tells it, and where the lines do not fit since a command changed the file.
  */
 export function linesOf(edits: readonly Json[]): Counted | null {
+  const whole = wholeOf(edits);
+  if (whole) return compared(endedIn(whole[0]), endedIn(whole[1]));
   const [{ added, before: first }] = edits as [Json], file = new Edited(!added), isKnown = !!added || typeof first === "string";
   // what stood in it before the last edit has all in it that was done until then, by a command too
   const from = isKnown ? Math.max(0, edits.findLastIndex(({ before }) => typeof before === "string")) : 0;
@@ -105,4 +125,14 @@ export function linesOf(edits: readonly Json[]): Counted | null {
     }
   } catch { return null; }
   return file.count();
+}
+
+const isNothing = (lines: Counted | null): boolean => lines?.added === 0 && lines.removed === 0;
+/**
+ * Whether the edits of a turn left a file as they found it. Where their records do not tell all that stood in it, by the
+ * `lines` they make together: one that comes to nothing by itself is told only in part there, as where tabs became spaces.
+ */
+export function isUndone(edits: readonly Json[], lines: Counted | null): boolean {
+  const whole = wholeOf(edits);
+  return whole ? whole[0] === whole[1] : isNothing(lines) && !edits.some((edit) => isNothing(linesOf([edit])));
 }

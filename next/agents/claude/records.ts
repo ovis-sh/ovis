@@ -260,8 +260,8 @@ const startedBy = (result: Json | undefined): string | undefined =>
   result?.["backgroundTaskId"] ?? result?.["resumedAgentId"] ?? (result?.["persistent"] !== undefined || result?.["status"] === "async_launched" ? result["taskId"] ?? result["agentId"] : undefined);
 /** What it says that it changed. An edit that is `staged` waits until somebody has looked at it, and the file is as it was. */
 function editedBy(result: Json | undefined): unknown[] | undefined {
-  const { staged, type, filePath: path, originalFile: before, structuredPatch: patch, content: all, notebook_path: notebook, original_file, updated_file }: Json = Object(result);
-  return staged ? [] : patch ? [{ [type === "create" ? "added" : "changed"]: path, before, patch, all }] : updated_file ? [{ changed: notebook, before: original_file, all: updated_file }] : undefined;
+  const { staged, type, filePath: path, originalFile: before, structuredPatch: patch, content: all, oldString: took, newString: put, replaceAll: each, notebook_path: notebook, original_file, updated_file }: Json = Object(result);
+  return staged ? [] : patch ? [{ [type === "create" ? "added" : "changed"]: path, before, patch, all, took, put, each }] : updated_file ? [{ changed: notebook, before: original_file, all: updated_file }] : undefined;
 }
 const over = (background: unknown, at: number | null, how: "failed" | "cancelled" | undefined): Told[] => typeof background === "string" ? [{ type: "ended", background, at, how }] : [];
 /** What a tool stopped, what it changed of the plan, or when it lets Claude go on by itself: 0 where no more. */

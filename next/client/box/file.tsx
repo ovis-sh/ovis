@@ -1,4 +1,4 @@
-import { Copy, Download, Ellipsis, ExternalLink, FileText, Link, Pencil, RotateCw, WrapText } from "lucide-react";
+import { Copy, Download, Ellipsis, ExternalLink, FileText, Folder, Link, Pencil, RotateCw, WrapText } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { copyTold } from "../copy.ts";
 import { BoxAddress } from "../chat/linked.tsx";
@@ -103,14 +103,14 @@ export function FileBox({ pc, pane, at, named, ends }: BoxProps & { at: string; 
   if (opened?.kind === "text" && edit === undefined && late) return <TextFile {...given} opened={{ ...opened, editable: false }} line={line} onEdit={() => {}} />;
   if (opened?.kind === "text" && edit !== undefined) return edit ? <Editor {...given} opened={opened} edit={edit} write={write} settle={settle} setEdit={setEdit} onSaved={setOpened} /> : <TextFile {...given} opened={opened} line={line} onEdit={() => setEdit({ tag: opened.tag, text: opened.text })} />;
   const url = (more?: Record<string, string>): string => urlOf(pc.address, pane.id, path, more);
-  const name = nameOf(path), shown = opened && "tag" in opened && opened.kind !== "text" ? url({ v: opened.tag }) : null;
+  const name = nameOf(path), Sign = path.endsWith("/") ? Folder : FileText, shown = opened && "tag" in opened && opened.kind !== "text" ? url({ v: opened.tag }) : null;
   const opening = !opened || opened.kind === "text" || meant !== undefined || (none?.files?.length && edit === undefined);
   const fetched = "act" in whole ? <button type="button" className="text-accent" onClick={whole.act}>{t.download}</button> : <a className="text-accent" href={whole.href} download>{t.download}</a>;
   return <Frame icon={FileText} name={name} place={placeIn(pane, path)} said={said} {...ends} onPointerDown={opening ? press : undefined} tools={shown !== null && <Tools pane={pane} path={path} whole={whole} again={again} choices={opened?.kind === "other" || !openAlone ? [] : [{ icon: ExternalLink, label: t.openAlone, act: () => openAlone?.(shown) }]} />}>
     {opening ? <Note>{t.opening}</Note>
       : among.length > 0 ? <div className="min-h-0 flex-1 overflow-y-auto px-safe-2 py-3">
-        <p className="px-2 pb-2 text-sm text-dim wrap-anywhere">{t.severalNamed(name)}</p>
-        <ul>{among.map((one) => <li key={one}><button type="button" className={`${ROW} pl-2`} onClick={() => goOn(one)}><FileText size={16} className="flex-none text-dim" /><span className="min-w-0 wrap-anywhere">{shortOf(pane, one)}</span></button></li>)}</ul>
+        <p className="px-2 pb-2 text-sm text-dim wrap-anywhere">{t.severalNamed(name, path.endsWith("/"))}</p>
+        <ul>{among.map((one) => <li key={one}><button type="button" className={`${ROW} pl-2`} onClick={() => goOn(one)}><Sign size={16} className="flex-none text-dim" /><span className="min-w-0 wrap-anywhere">{shortOf(pane, one)}</span></button></li>)}</ul>
         {none?.more && <p className="px-2 pt-2 text-sm text-dim">{t.moreNamed}</p>}</div>
       : opened.kind === "none" ? <Note>
         <span role="alert">{t.noFile[opened.why as keyof typeof t.noFile] ?? t.noFile.failed}<span className="block pt-2 font-mono text-xs wrap-anywhere">{pane.folder ? wholePath(pane, path) : path}</span></span>
@@ -129,24 +129,25 @@ function Tools({ pane, path, whole, again, choices }: Omit<Given, "ends" | "pc">
   ]} />;
 }
 
-/** A longer one is shown as it is written. */
-const MOST_READ = 300_000;
-const useHtml = later(() => import("./html.tsx"));
+/** A longer one is shown as it is written. A page is given whole by its PC up to this, also where one line of it, a picture for example, is too long to show. */
+const MOST_READ = 300_000, MOST_PAGE = 8 * 1024 * 1024;
+const useHtml = later(() => import("./html.tsx")), usePage = later(() => import("./page.tsx"));
 function TextFile({ opened, line, onEdit, ...given }: Given & { opened: Text; line: number | null; onEdit: () => void }) {
   const { pc, pane, path, ends, again } = given, narrow = useNarrow(), { said, whole } = useDownload(pc.address, pane.id, path);
-  const reads = /\.(?:md|markdown)$/i.test(path) && opened.text.length < MOST_READ;
+  const isPage = /\.html?$/i.test(path) && (opened.of?.[1] ?? 0) <= MOST_PAGE, reads = isPage || (/\.(?:md|markdown)$/i.test(path) && opened.text.length < MOST_READ);
   const [read, setRead] = useState(reads && line === null), [wrap, setWrap] = useState(settings.wraps || narrow && /\.(?:md|markdown|txt|log)$/i.test(path));
-  const tagged = read && /<[a-z!]/i.test(opened.text), html = useHtml(tagged), failed = useHtml.useFailed();
+  const tagged = read && !isPage && /<[a-z!]/i.test(opened.text), html = useHtml(tagged), failed = useHtml.useFailed(), page = usePage(read && isPage), [tries, setTries] = useState(0);
   // a link in it is from where the file stands
   const from = useCallback((named: string): string => addressOf(pc, pane.id, named, folderOf(path)), [pc.address, pane.id, path]);
   const picture = useCallback((named: string): string | null => pictureOf(pc.address, pane.id, named, folderOf(path)), [pc.address, pane.id, path]);
   return <Frame icon={FileText} name={nameOf(path)} place={placeIn(pane, path)} said={said} {...ends} tools={<>
-    {reads && <Switch label={nameOf(path)}>{[true, false].map((as) => <button key={String(as)} type="button" className={PART_OF_SWITCH} aria-pressed={read === as} onClick={() => setRead(as)}>{as ? t.reading : t.source}</button>)}</Switch>}
+    {reads && <Switch label={nameOf(path)}>{[true, false].map((as) => <button key={String(as)} type="button" className={PART_OF_SWITCH} aria-pressed={read === as} onClick={() => setRead(as)}>{!as ? t.source : isPage ? t.page : t.reading}</button>)}</Switch>}
     {opened.editable && <button type="button" className={TOOL} aria-label={t.edit} title={t.edit} onClick={onEdit}><Pencil size={16} /></button>}
-    <Tools pane={pane} path={path} whole={whole} again={again} choices={[...read ? [] : [{ icon: WrapText, label: wrap ? t.noWrap : t.wrap, act: () => setWrap(!wrap) }], ...opened.of ? [] : [{ icon: Copy, label: t.copyAll, act: () => void copyTold(opened.text, "text") }]]} />
+    <Tools pane={pane} path={path} whole={whole} again={() => { again(); setTries(tries + 1); }} choices={[...read ? [] : [{ icon: WrapText, label: wrap ? t.noWrap : t.wrap, act: () => setWrap(!wrap) }], ...opened.of ? [] : [{ icon: Copy, label: t.copyAll, act: () => void copyTold(opened.text, "text") }]]} />
   </>}>
-    {opened.of && <p className="flex-none border-b border-hair px-4 py-2 text-sm text-dim">{t.onlyBeginning(...opened.of)}</p>}
-    {read ? <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain"><article className="says of-file mx-auto max-w-184 px-safe-4 py-4"><BoxAddress.Provider value={from}><PictureAddress.Provider value={picture}><Html.Provider value={html?.withHtml ?? asWritten}>{!tagged || html || failed ? <Markdown text={opened.text} /> : <Awaited part={useHtml} />}</Html.Provider></PictureAddress.Provider></BoxAddress.Provider></article></div>
+    {opened.of && !(read && isPage) && <p className="flex-none border-b border-hair px-4 py-2 text-sm text-dim">{t.onlyBeginning(...opened.of)}</p>}
+    {read && isPage ? page ? <page.Page key={`${pc.address} ${pane.id} ${path} ${tries}`} {...{ pc, pane, path }} text={opened.text} cut={!!opened.of} /> : <Awaited part={usePage} />
+      : read ? <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain"><article className="says of-file mx-auto max-w-184 px-safe-4 py-4"><BoxAddress.Provider value={from}><PictureAddress.Provider value={picture}><Html.Provider value={html?.withHtml ?? asWritten}>{!tagged || html || failed ? <Markdown text={opened.text} /> : <Awaited part={useHtml} />}</Html.Provider></PictureAddress.Provider></BoxAddress.Provider></article></div>
       : <Source path={path} text={opened.text} wrap={wrap} line={line} part={!!opened.of} />}
   </Frame>;
 }

@@ -51,6 +51,13 @@ function endsAsFile(name: string): boolean {
 }
 /** Whether it is surely a file, by its end or by a line behind it, and may be shown by its name alone. */
 export const isSure = (path: string): boolean => !/\s/.test(path) && (AT.test(path) || ONE.test(lastOf(path)) || endsAsFile(lastOf(path)));
+/** A word between lines, of which the first may be read already; what of a path follows; and that it stands in a folder. */
+const LINED = /^__?\w{1,40}?__(?!\w)/, AHEAD = /^__?\w{1,40}?__(?:[\\/]__\w{1,40}?__)*[\\/](?!_)/, BELOW = /[^\s_][\\/](?:__\w{1,40}?__[\\/])*_?$/;
+/**
+ * Whether the lines with which this `text` goes on belong to a name in a path, as in `src/__tests__/a.ts`, `src/__tests__` and
+ * `pkg/__init__.py`, and make no strong word. `__Yes__/__No__` are two of these. `before`: what stands before it.
+ */
+export const isLined = (before: string, text: string): boolean => LINED.test(text) && (AHEAD.test(text) || isSure(/^[\w./\\@~+-]{1,300}/.exec(text)![0].replace(/\.+$/, "")) || BELOW.test(before.slice(-300)));
 /** What has the look of a path and is something else, as `Vue.js/React.js/Node.js`. */
 const isElse = (path: string): boolean => NONE.test(path) || CALLED.test(path) || PAGE.test(path) || PROJECT.test(path) || (/[^\\/][\\/]/.test(path) && !ROOTED.test(path) && path.split(/[\\/]/).every(endsAsFile));
 

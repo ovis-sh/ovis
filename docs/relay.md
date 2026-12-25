@@ -844,6 +844,8 @@ scope, `/s/<server_id>/~/api/…`, which that PC's service worker answers
   until **Stop scripts** (`apps/web/src/lib/pageScripts.ts`). The host's Content-Security-Policy is the PC's policy for rendered
   pages (`pagePolicy(null)`), so the page's inline scripts run once you asked for them, while the
   sandbox's opaque origin keeps it away from the app, its device keys and the relay connection.
+  The new screens have their pages drawn by a second script in that same document, always in a frame inside it and
+  under a policy of their own ([`next/protocol/page.ts`](../next/protocol/page.ts)).
   As on a direct connection, the PC puts the page's own pictures, scripts and media into it, up to
   8 MiB each and 32 MiB in all (for a page of up to 8 MiB); a larger video or sound gets no address
   through the relay (`EMBED_FILE_BYTES`, `EMBED_TOTAL_BYTES` and `EMBED_PAGE_BYTES` in [`apps/host/services/files/file-page.ts`](../apps/host/services/files/file-page.ts)), so it doesn't play.

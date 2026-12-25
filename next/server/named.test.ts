@@ -54,6 +54,8 @@ it("finds a file by the end of its path, whole names only, also one that Git ign
   expect(await Promise.all(["pay.ts", "src/pay.ts", "api/src/pay.ts", "ay.ts", "PAY.ts", "first run.png", "pay.apk", "other.ts"].map(files)))
     .toEqual([["api/src/pay.ts", "web/src/pay.ts"], ["api/src/pay.ts", "web/src/pay.ts"], ["api/src/pay.ts"], [], [], ["web/shots/first run.png"], ["build/pay.apk"], ["second/other.ts"]]);
   expect(await files("결과.png")).toEqual(["web/shots/결과.png".normalize("NFD")]);
+  // a folder by its slash, each once however many files are in it
+  expect(await Promise.all(["src/", "web/src/", "rc/", "SRC/", "web/shots/", "pay.ts/", "x/"].map(files))).toEqual([["api/src/", "web/src/"], ["web/src/"], [], [], ["web/shots/"], [], []]);
   // in a folder that holds nothing but worktrees they are what is meant
   expect(await named.ending(join(folder, ".trees"), "pay.ts")).toEqual(["one/src/pay.ts"]);
   // behind @ only what is somebody's own is offered, as before

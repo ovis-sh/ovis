@@ -127,7 +127,9 @@ it("sums a patch of other agents up by its files", () => {
 it("gives no numbers where a turn is too long to be read from its beginning", async () => {
   const edit = (line: number): Json => claude({ role: "user", content: [{ type: "tool_result", tool_use_id: `${line}`, content: "" }] }, { toolUseResult: { filePath: "/shop/a.ts", structuredPatch: [{ newStart: line, lines: [`+${line}`] }] } });
   // what a command printed, a megabyte at a time, and then more words than a page has
-  const turn = (times: number): Json[] => [claude({ role: "user", content: "Go on" }), edit(1), ...Array.from({ length: times }, () => claude({ role: "user", content: [{ type: "tool_result", tool_use_id: "0", content: "x".repeat(1_048_576) }] })), edit(2),
+  // as it stood right before the last edit, but maybe not before the turn
+  const same = claude({ role: "user", content: [{ type: "tool_result", tool_use_id: "3", content: "" }] }, { toolUseResult: { type: "update", filePath: "/shop/b.ts", originalFile: "b\n", content: "b\n", structuredPatch: [] } });
+  const turn = (times: number): Json[] => [claude({ role: "user", content: "Go on" }), edit(1), ...Array.from({ length: times }, () => claude({ role: "user", content: [{ type: "tool_result", tool_use_id: "0", content: "x".repeat(1_048_576) }] })), edit(2), same,
     ...Array.from({ length: 300 }, (_, i) => claude({ role: "assistant", stop_reason: "tool_use", content: [{ type: "text", text: `Step ${i}` }] })), claude({ role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "Done" }] })];
   const filesAfter = async (times: number): Promise<Entry | undefined> => {
     const file = join(folder, `long-${times}.jsonl`);
@@ -135,7 +137,45 @@ it("gives no numbers where a turn is too long to be read from its beginning", as
     return (await agentOf("claude")!.records!.read(file, { files: true }))!.entries.at(-1);
   };
   expect(await filesAfter(3)).toMatchObject({ type: "files", changed: ["/shop/a.ts"], lines: [{ added: 2, removed: 0 }] });
-  expect(await filesAfter(20)).toEqual({ type: "files", id: expect.any(String), at: expect.any(Number), changed: ["/shop/a.ts"] });
+  expect(await filesAfter(20)).toEqual({ type: "files", id: expect.any(String), at: expect.any(Number), changed: ["/shop/a.ts", "/shop/b.ts"] });
+});
+
+it("tells no file that a turn left as it found it, and one of which nobody knows what an edit did", async () => {
+  const file = join(folder, "undone.jsonl"), patch = (filePath: string, ...lines: string[]): Json => claude({ role: "user", content: [{ type: "tool_result", tool_use_id: "1", content: "" }] }, { toolUseResult: { filePath, structuredPatch: [{ newStart: 1, lines }] } });
+  const ends = claude({ role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "Done" }] }), asks = claude({ role: "user", content: "Go on" });
+  const filesOf = async (...told: Json[]): Promise<Entry[]> => {
+    writeFileSync(file, [asks, ...told, ends].map((line) => `${JSON.stringify({ timestamp: "2026-12-24T10:00:00Z", ...line })}\n`).join(""));
+    return (await agentOf("claude")!.records!.read(file, { files: true }))!.entries.filter(({ type }) => type === "files");
+  };
+  const tried = patch("/shop/tried.ts", "-a", "+b"), undone = patch("/shop/tried.ts", "-b", "+a"), kept = patch("/shop/kept.ts", "-a", "+b");
+  expect(await filesOf(tried, undone)).toEqual([]);
+  expect(await filesOf(tried, kept, undone)).toMatchObject([{ changed: ["/shop/kept.ts"], lines: [{ added: 1, removed: 1 }] }]);
+  // a turn that ends between the two has changed it, and so has the next one
+  expect(await filesOf(tried, ends, asks, undone)).toMatchObject([{ changed: ["/shop/tried.ts"] }, { changed: ["/shop/tried.ts"] }]);
+  // Claude Code writes a tab as two spaces, so of tabs that became spaces a patch shows none
+  const spaced = patch("/shop/tabs.ts", "-  a", "+  a");
+  expect(await filesOf(spaced)).toMatchObject([{ changed: ["/shop/tabs.ts"] }]);
+  expect(await filesOf(spaced, spaced)).toMatchObject([{ changed: ["/shop/tabs.ts"] }]);
+  // where the record has all that stood in it, that tells: also of tabs, of the end of the last line, and of the same words written once more
+  const told = (type: string | undefined, filePath: string, originalFile: string, more: Json, ...lines: string[]): Json => claude({ role: "user", content: [{ type: "tool_result", tool_use_id: "1", content: "" }] }, { toolUseResult: { type, filePath, originalFile, ...more, structuredPatch: lines.length > 0 ? [{ newStart: 1, lines }] : [] } });
+  const swap = (originalFile: string, oldString: string, newString: string, replaceAll: boolean, ...lines: string[]): Json => told(undefined, "/shop/a.ts", originalFile, { oldString, newString, replaceAll }, ...lines), write = (originalFile: string, content: string, ...lines: string[]): Json => told("update", "/shop/a.ts", originalFile, { content }, ...lines);
+  const linesOf = async (...edits: Json[]): Promise<unknown[]> => (await filesOf(...edits)).flatMap((entry) => entry.type === "files" ? entry.lines ?? [] : []), one = [{ added: 1, removed: 1 }];
+  expect(await linesOf(swap("a\n", "a", "b", false, "-a", "+b"), swap("b\n", "b", "a", false, "-b", "+a"))).toEqual([]);
+  expect(await linesOf(swap("a a\nc\n", "a", "b", true, "-a a", "+b b"), swap("b b\nc\n", "b", "a", true, "-b b", "+a a"))).toEqual([]);
+  // a line that was put in and taken out, with its end
+  expect(await linesOf(swap("a\nc\n", "a", "a\nlog()", false, " a", "+log()"), swap("a\nlog()\nc\n", "log()", "", false, " a", "-log()"))).toEqual([]);
+  expect(await linesOf(write("a\n", "a\n"))).toEqual([]);
+  expect(await linesOf(swap("\ta\n", "\ta", "  a", false, "-  a", "+  a"))).toEqual(one);
+  expect(await linesOf(swap("\ta\n", "\ta", "b", false, "-  a", "+b"), swap("b\n", "b", "  a", false, "-b", "+  a"))).toEqual(one);
+  expect(await linesOf(write("a\n", "b\n", "-a", "+b"), write("b\n", "a", "-b", "+a"))).toEqual(one);
+  // of a file that is made anew what stood in it when it went tells the same
+  const anew = async (content: string): Promise<unknown> => {
+    writeFileSync(file, [...["delete", "add"].map((type, i) => codex({ type: "item_completed", item: { type: "FileChange", id: `${i}`, status: "completed", changes: { "/shop/a.ts": { type, content: i ? content : "a\n" } } } })), codex({ type: "task_complete" })].map((line) => `${JSON.stringify({ timestamp: "2026-12-24T10:00:00Z", ...line })}\n`).join(""));
+    return (await agentOf("codex")!.records!.read(file, { files: true }))!.entries.flatMap((entry) => entry.type === "files" ? entry.lines : []);
+  };
+  expect([await anew("a\n"), await anew("a")]).toEqual([[], one]);
+  // what it says that it took does not stand there: only the patch tells what it did
+  expect(await linesOf(swap("“a”\n", '"a"', '"b"', false, "-“a”", "+“b”"))).toEqual(one);
 });
 
 it("tells no file of an edit that waits until somebody has looked at it, and the lines of a notebook", async () => {
