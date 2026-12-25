@@ -698,6 +698,34 @@ export const TERMINAL_WAYS: Ways = {
     for (let times = 0; times < 5; times += 1) await page.clock.runFor(100);
     await see(now);
     equal(terminal.typed, "");
+    await now.click();
+    await until(() => terminal.typed === "x");
+    // a line that has said nothing for as long may only be slow: the PC is asked before anything goes to it, and both arrive at once
+    pays("working");
+    terminal.typed = "";
+    const message = terminal.message.bind(terminal), late: (() => void)[] = [];
+    terminal.message = (...given) => { late.push(() => message(...given)); };
+    await page.clock.runFor(11_000);
+    await page.keyboard.type("y");
+    pays("blocked");
+    await page.clock.runFor(100);
+    terminal.print("\r\nDelete it all?");
+    terminal.message = message;
+    for (const arrives of late) arrives();
+    await until(async () => { await page.clock.runFor(100); return await now.count() === 1; });
+    equal(terminal.typed, "");
+    // and where nothing is asked it goes in, with its Enter
+    pays("working");
+    await page.getByRole("button", { name: "Drop" }).click();
+    terminal.message = (...given) => { late.push(() => message(...given)); };
+    late.length = 0;
+    await page.clock.runFor(11_000);
+    await page.keyboard.type("ls");
+    await page.keyboard.press("Enter");
+    await page.clock.runFor(100);
+    terminal.message = message;
+    for (const arrives of late) arrives();
+    await until(async () => { await page.clock.runFor(100); return terminal.typed === "ls\r"; });
   } },
 
   "what is typed on the picture of a terminal that somebody left long ago waits for the one of now too": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
