@@ -95,7 +95,7 @@ function useAgentUpdates(pcs: readonly PcView[], current: PcView | undefined, op
   };
 }
 
-const BTN = "inline-flex h-6 flex-none items-center justify-center gap-1 rounded-sm border border-hair-strong bg-box px-2 text-xs font-medium text-strong hover:bg-hover touch:h-8 touch:px-2.5";
+const BTN = "inline-flex h-6 flex-none items-center justify-center gap-1 rounded-sm border border-hair-strong bg-box px-2 text-xs font-medium text-strong hover:bg-hover touch:h-9 touch:px-3";
 
 function UpdateRow({ address, row }: { address: string; row: AgentUpdate }) {
   const [tailOpen, setTailOpen] = useState(false), [copied, setCopied] = useState(false), timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -109,7 +109,7 @@ function UpdateRow({ address, row }: { address: string; row: AgentUpdate }) {
         <Mark agent={{ id: row.id, name: row.name }} size={18} />
         <div className="min-w-0 flex-1">
           <p className="truncate text-xs font-medium text-strong">{row.name}</p>
-          <p className="font-mono text-2xs/tight tabular-nums text-dim" dir="ltr">{row.state === "done" ? <span className="text-done">{row.installed}</span> : `${row.installed} → ${row.latest}`}</p>
+          <p className="font-mono text-2xs leading-tight tabular-nums text-dim" dir="ltr">{row.state === "done" ? <span className="text-done">{row.installed}</span> : `${row.installed} → ${row.latest}`}</p>
         </div>
         {row.state === "running" ? <span className="flex flex-none items-center gap-1.5 text-2xs text-dim"><Loader2 size={13} className="animate-spin" />{WORDS.updating}</span>
           : row.state === "done" ? <span className="flex flex-none items-center text-done" aria-label={row.installed}><Check size={15} strokeWidth={2.5} /></span>
@@ -129,12 +129,12 @@ function UpdateRow({ address, row }: { address: string; row: AgentUpdate }) {
       )}
       {row.state === "failed" && (
         <div className="mt-1.5 pl-7">
-          <p className="text-2xs/normal text-blocked">{localizeError(row.error)}</p>
+          <p className="text-2xs text-blocked">{localizeError(row.error)}</p>
           {row.tail && <>
             <button type="button" aria-expanded={tailOpen} className="mt-1 inline-flex items-center gap-0.5 text-2xs font-medium text-dim hover:text-strong" onClick={() => setTailOpen((was) => !was)}>
               {tailOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}{tailOpen ? WORDS.hideLog : WORDS.showLog}
             </button>
-            {tailOpen && <pre className="mt-1 max-h-28 overflow-auto rounded-sm bg-key p-2 font-mono text-2xs/relaxed whitespace-pre-wrap wrap-anywhere text-dim">{row.tail}</pre>}
+            {tailOpen && <pre className="mt-1 max-h-28 overflow-auto rounded-sm bg-key p-2 font-mono text-2xs whitespace-pre-wrap wrap-anywhere text-dim">{row.tail}</pre>}
           </>}
         </div>
       )}
@@ -147,7 +147,7 @@ function UpdatesBody({ groups, runnable, showHost, title }: { groups: readonly G
     <header className="flex flex-none items-center gap-2 border-b border-hair px-3 py-2.5">
       {title ? <Popover.Title className="min-w-0 flex-1 truncate text-sm/tight font-semibold tracking-tight text-strong">{WORDS.title}</Popover.Title>
         : <p aria-hidden className="min-w-0 flex-1 truncate text-sm/tight font-semibold tracking-tight text-strong">{WORDS.title}</p>}
-      {runnable.length >= 2 && <button type="button" className="inline-flex h-6 flex-none items-center rounded-sm bg-key px-2 text-xs font-medium text-strong hover:bg-hover touch:h-8 touch:px-2.5" onClick={() => { for (const { address, id } of runnable) void runUpdate(address, id); }}>{WORDS.updateAll}</button>}
+      {runnable.length >= 2 && <button type="button" className="inline-flex h-6 flex-none items-center rounded-sm bg-key px-2 text-xs font-medium text-strong hover:bg-hover touch:h-9 touch:px-3" onClick={() => { for (const { address, id } of runnable) void runUpdate(address, id); }}>{WORDS.updateAll}</button>}
     </header>
     <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto overscroll-contain bg-well p-2.5">
       {groups.map(({ pc, rows }) => (
@@ -157,7 +157,7 @@ function UpdatesBody({ groups, runnable, showHost, title }: { groups: readonly G
         </section>
       ))}
     </div>
-    <p className="flex-none border-t border-hair px-3 py-2 text-2xs/tight text-dim">{WORDS.foot}</p>
+    <p className="flex-none border-t border-hair px-3 py-2 text-2xs leading-tight text-dim">{WORDS.foot}</p>
   </>;
 }
 
@@ -175,7 +175,7 @@ export function UpdatesPill({ pcs, current }: { pcs: readonly PcView[]; current:
         <span>{WORDS.pill(pending || total)}</span>
       </Popover.Trigger>
       <Popover.Portal><Popover.Positioner side="top" align="end" sideOffset={6} collisionPadding={12} className="z-10">
-        <Popover.Popup className="flex max-h-[min(var(--available-height),28rem)] w-88 max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-lg border border-hair-strong bg-panel shadow-menu outline-none">
+        <Popover.Popup className="flex max-h-[min(var(--available-height),26rem)] w-80 max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-lg border border-hair-strong bg-panel shadow-menu outline-none">
           <UpdatesBody {...{ groups, runnable, showHost }} title />
         </Popover.Popup>
       </Popover.Positioner></Popover.Portal>
