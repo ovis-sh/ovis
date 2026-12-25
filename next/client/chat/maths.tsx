@@ -1,5 +1,5 @@
 import katex from "katex";
-import "katex/contrib/copy-tex";
+import "./copy-maths.ts";
 import "katex/dist/katex.min.css";
 import { type ReactNode, useMemo } from "react";
 import { isWild } from "./formula.ts";

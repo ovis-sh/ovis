@@ -10,6 +10,9 @@ import { t } from "./words.ts";
 
 const EASE = "duration-200 ease-[cubic-bezier(.32,.72,0,1)] data-swiping:duration-0";
 
+/** So much of its height a sheet is pulled down before it goes. The drawer itself asks for half, more than a thumb likes to go. */
+const PULLED = 0.3;
+
 /** A panel that comes in over the page from below. It goes with a swipe, a tap beside it, Escape, and a phone's back. */
 export function Sheet({ label, trigger, tapped, open, onClose, focus, children }: { label: string; children: ReactNode } & ({ trigger: ReactElement; tapped: boolean; open?: never; onClose?: never; focus?: never } | { trigger?: never; tapped?: never; open: true; onClose: () => void; focus: () => HTMLElement | null })) {
   const [own, setOwn] = useState(tapped === true), shown = open ?? own, show = (now: boolean): void => { if (!open) setOwn(now); else if (!now) onClose(); };
@@ -20,7 +23,7 @@ export function Sheet({ label, trigger, tapped, open, onClose, focus, children }
       <Drawer.Portal>
         <Drawer.Backdrop className={`fixed inset-0 bg-scrim opacity-[calc(1-var(--drawer-swipe-progress))] transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0 ${EASE}`} />
         <Drawer.Viewport className="fixed inset-0 flex items-end">
-          <Drawer.Popup {...focus && { initialFocus: () => focus() ?? true }} className={`flex max-h-[calc(100%-1.5rem)] w-full flex-col rounded-t-xl border-t border-line bg-panel pb-safe shadow-drawer outline-none transition-transform [transform:translateY(var(--drawer-swipe-movement-y))] data-starting-style:[transform:translateY(100%)] data-ending-style:[transform:translateY(100%)] ${EASE}`}>
+          <Drawer.Popup {...focus && { initialFocus: () => focus() ?? true }} onTouchEndCapture={({ currentTarget: sheet }) => { if (parseFloat(getComputedStyle(sheet).getPropertyValue("--drawer-swipe-movement-y")) > sheet.offsetHeight * PULLED) show(false); }} className={`flex max-h-[calc(100%-1.5rem)] w-full flex-col rounded-t-xl border-t border-line bg-panel pb-safe shadow-drawer outline-none transition-transform [transform:translateY(var(--drawer-swipe-movement-y))] data-starting-style:[transform:translateY(100%)] data-ending-style:[transform:translateY(100%)] ${EASE}`}>
             <i className="mx-auto mt-2 mb-1 block h-1 w-9 flex-none rounded-full bg-line-strong" />
             <Drawer.Title className="sr-only">{label}</Drawer.Title>
             {children}

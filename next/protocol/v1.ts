@@ -545,6 +545,10 @@ export type AsideQuestion = z.infer<typeof AsideQuestion>;
 export const AsideAnswer = z.union([z.object({ answer: z.string(), retold: z.optional(z.literal(true)) }), z.object({ failed: word(["unsupported", "no_conversation", "conversation", "unsure", "busy", "too_slow", "failed"], "failed") })]);
 export type AsideAnswer = z.infer<typeof AsideAnswer>;
 
+/** GET /v1/panes/:pane/view: whether something else stands in its terminal where the agent has its line for messages, as `/config` opens it, and whether that line has words of somebody (`draft`); 404 where nobody can tell. */
+export const Viewing = z.object({ view: z.boolean(), draft: z.optional(z.literal(true)) });
+export type Viewing = z.infer<typeof Viewing>;
+
 /** GET /v1/panes/:pane/commands: what the agent does for a message that starts with `/`, or this `sign`, and one of these names; or has it anywhere, where it counts `inside`. */
 const Command = z.object({ name: z.string(), about: z.string(), sign: z.optional(z.literal("$")), inside: z.optional(z.literal(true)) });
 export const Commands = z.object({ commands: z.pipe(z.array(z.unknown()), z.transform((commands) => known(Command, commands))) });
