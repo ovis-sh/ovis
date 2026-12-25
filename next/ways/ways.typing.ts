@@ -1,6 +1,6 @@
 import { equal } from "node:assert/strict";
-import type { Page } from "playwright-core";
-import { type Device, until, type Ways } from "./ways.ts";
+import type { CDPSession, Page } from "playwright-core";
+import { type Device, see, until, type Ways } from "./ways.ts";
 import { wordAt } from "./ways.terminal.ts";
 
 /** An edit the browser makes: its type, the text it puts in, and how many characters before the caret that text replaces. */
@@ -130,22 +130,118 @@ async function type(page: Page, steps: readonly Step[]): Promise<void> {
  * on them, and on an iPhone in its simulator; dictation and SwiftKey are as others have found them (THIRD_PARTY_NOTICES.md).
  * What is composed on Android and on a PC goes through the browser's own input.
  */
-export const TYPING_WAYS: Ways = Object.fromEntries(Object.entries(DEVICES).flatMap(([name, { types, ...on }]) => Object.entries(types).map(([what, [steps, line]]) => [`typed on ${name}: ${what}`, {
-  ...on,
-  walk: async ({ page, pc, open }) => {
-    const terminal = pc.terminal("pay");
-    // where a page may not write there, a copy takes the focus for a moment
-    await page.addInitScript("Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => {} } })");
-    terminal.print("한글 프롬프트 deploy\r\n$ ");
-    await open("/next/pane/pay/terminal");
-    // a phone folds the lines, and shows them in place of the terminal's own
-    await field(page).waitFor({ state: "attached" });
-    await until(async () => await page.locator("section.terminal").innerText().then((text) => text.includes("한글 프롬프트")));
-    await field(page).focus();
-    await type(page, steps);
-    await until(() => lineOf(terminal.typed) === line).catch(() => {});
-    // nothing more comes after it
-    await page.waitForTimeout(200);
-    equal(lineOf(terminal.typed), line);
+export const TYPING_WAYS: Ways = {
+  ...Object.fromEntries(Object.entries(DEVICES).flatMap(([name, { types, ...on }]) => Object.entries(types).map(([what, [steps, line]]) => [`typed on ${name}: ${what}`, {
+    ...on,
+    walk: async ({ page, pc, open }) => {
+      const terminal = pc.terminal("pay");
+      // where a page may not write there, a copy takes the focus for a moment
+      await page.addInitScript("Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => {} } })");
+      terminal.print("한글 프롬프트 deploy\r\n$ ");
+      await open("/next/pane/pay/terminal");
+      // a phone folds the lines, and shows them in place of the terminal's own
+      await field(page).waitFor({ state: "attached" });
+      await until(async () => await page.locator("section.terminal").innerText().then((text) => text.includes("한글 프롬프트")));
+      await field(page).focus();
+      await type(page, steps);
+      await until(() => lineOf(terminal.typed) === line).catch(() => {});
+      // nothing more comes after it
+      await page.waitForTimeout(200);
+      equal(lineOf(terminal.typed), line);
+    },
+  } satisfies Ways[string]]))),
+
+  "typed on Desktop Chrome: the app's own keys act on the first press right after Hangul without losing or doubling what was typed": {
+    on: "chromium", device: { platform: "Linux x86_64", touch: 0 }, size: { width: 1000, height: 640 },
+    async walk({ page, pc, open }) {
+      const terminal = pc.terminal("pay");
+      terminal.print("한글 프롬프트\r\n$ ");
+      await open("/next/pane/pay/terminal");
+      await field(page).waitFor({ state: "attached" });
+      await until(async () => await page.locator("section.terminal").innerText().then((text) => text.includes("한글 프롬프트")));
+      const cdp: CDPSession = await page.context().newCDPSession(page);
+      const compose = async (parts: readonly string[], commit?: string): Promise<void> => {
+        for (const text of parts) {
+          await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", windowsVirtualKeyCode: 229, key: "Process" });
+          await cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+          await page.waitForTimeout(20);
+        }
+        if (commit !== undefined) {
+          await cdp.send("Input.insertText", { text: commit });
+          await page.waitForTimeout(20);
+        }
+      };
+      // Ctrl+Shift+<code-key> arriving as keyCode 229 / Process while a syllable is still open
+      const chord = async (code: string): Promise<void> => {
+        await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", modifiers: 10, windowsVirtualKeyCode: 229, key: "Process", code });
+        await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", modifiers: 10, windowsVirtualKeyCode: 229, key: "Process", code });
+      };
+
+      // 1. Terminal -> Ctrl+Shift+F (Find in terminal) moves focus to Find input
+      await field(page).focus();
+      await compose(["ㅈ", "저", "전"], "전");
+      await compose(["ㅎ", "호", "화", "환"]);
+      await chord("KeyF");
+      const findBox = page.getByRole("searchbox", { name: "Find in terminal" });
+      await see(findBox);
+      equal(await findBox.inputValue(), "");
+      await until(() => lineOf(terminal.typed) === "전환");
+      await page.waitForTimeout(150);
+      equal(lineOf(terminal.typed), "전환");
+      await page.keyboard.press("Escape");
+
+      // 2. Terminal -> Ctrl+Shift+B (Hide workspace list) keeps focus on terminal
+      await field(page).focus();
+      await compose(HAN);
+      await chord("KeyB");
+      await see(page.getByRole("button", { name: "Show workspace list" }));
+      await page.keyboard.press("Enter");
+      await until(() => lineOf(terminal.typed) === "전환한⏎");
+      await page.waitForTimeout(150);
+      equal(lineOf(terminal.typed), "전환한⏎");
+
+      // 3. Terminal -> Ctrl+Shift+K (Search dialog) moves focus to dialog search input
+      await field(page).focus();
+      await compose(GEUL);
+      await chord("KeyK");
+      const searchBox = page.locator("input[type=search]:focus");
+      await see(searchBox);
+      equal(await searchBox.inputValue(), "");
+      await until(() => lineOf(terminal.typed) === "전환한⏎글");
+      await page.waitForTimeout(150);
+      equal(lineOf(terminal.typed), "전환한⏎글");
+      await page.keyboard.press("Escape");
+
+      // 4. Terminal -> Ctrl+Shift+J (Switch to chat) hides terminal and focuses message box
+      await field(page).focus();
+      await compose(["ㄱ", "그", "긑"]);
+      await chord("KeyJ");
+      await page.waitForURL((url) => url.pathname === "/next/pane/pay");
+      const composer = page.locator(".composer textarea");
+      await see(composer);
+      await until(() => lineOf(terminal.typed) === "전환한⏎글긑");
+      await page.waitForTimeout(150);
+      equal(lineOf(terminal.typed), "전환한⏎글긑");
+      equal(await composer.inputValue(), "");
+
+      // 5. Chat message box -> Ctrl+Shift+K (Search), then Ctrl+Shift+J (back to terminal)
+      await composer.focus();
+      await compose(["ㅇ", "아", "안"], "안");
+      await compose(["ㄴ", "녀", "녕"]);
+      await chord("KeyK");
+      await see(searchBox);
+      equal(await searchBox.inputValue(), "");
+      await page.keyboard.press("Escape");
+      await until(async () => await composer.inputValue() === "안녕");
+      await composer.focus();
+      await compose(["ㅎ", "하"]);
+      await chord("KeyJ");
+      await page.waitForURL((url) => url.pathname === "/next/pane/pay/terminal");
+      await page.waitForTimeout(150);
+      equal(lineOf(terminal.typed), "전환한⏎글긑");
+      await page.keyboard.press("Control+Shift+KeyJ");
+      await page.waitForURL((url) => url.pathname === "/next/pane/pay");
+      equal(await composer.inputValue(), "안녕하");
+    },
   },
-} satisfies Ways[string]])));
+};

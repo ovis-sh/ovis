@@ -45,7 +45,7 @@ const SIGNS: Readonly<Record<string, string>> = { Comma: ",", Period: ".", Slash
 function nameOf({ key, code, altKey }: KeyboardEvent): string {
   const place = /^(?:Key|Digit)(.)$/.exec(code)?.[1]!.toLowerCase() ?? SIGNS[code], typed = key.length === 1 ? key.toLowerCase() : key, letter = code.startsWith("Key");
   const latin = letter ? !altKey && /^(?:\p{Script=Latin}|[!-/:-@[-`{-~])$/u.test(typed) : /^[a-z]$/.test(typed);
-  return latin ? typed : place ?? typed;
+  return latin ? typed : place ?? (typed === "Process" ? code : typed);
 }
 const pressed = (event: KeyboardEvent): string =>
   [event.ctrlKey && "ctrl", event.altKey && "alt", event.shiftKey && "shift", event.metaKey && "meta", nameOf(event)].filter(Boolean).join("+");
@@ -54,12 +54,13 @@ const pressed = (event: KeyboardEvent): string =>
 export const composes = ({ isComposing, keyCode }: KeyboardEvent): boolean => isComposing || keyCode === 229;
 
 /** With such a key somebody marks what they wrote, up to where there is nothing more to mark. A terminal's own field has nothing to mark. */
-function marks({ key, target }: KeyboardEvent): boolean {
-  if (!/^(?:Arrow|Home$|End$)/.test(key) || !(target instanceof HTMLElement) || target.matches(".terminal .pane-canvas textarea")) return false;
+function marks({ key, code, target }: KeyboardEvent): boolean {
+  const named = key === "Process" ? code : key;
+  if (!/^(?:Arrow|Home$|End$)/.test(named) || !(target instanceof HTMLElement) || target.matches(".terminal .pane-canvas textarea")) return false;
   if (target.isContentEditable) return true;
   if (!(target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) || !target.value) return false;
   const { selectionStart: from, selectionEnd: to, selectionDirection } = target, moving = selectionDirection === "backward" ? from : to;
-  return moving === null || (/Up|Left|Home/.test(key) ? moving > 0 : moving < target.value.length);
+  return moving === null || (/Up|Left|Home/.test(named) ? moving > 0 : moving < target.value.length);
 }
 // Safari leaves the focus on the page when a menu opens under a mouse
 const MODAL = "[aria-modal=true], [role=alertdialog]:not([aria-modal=false]), [role=menu]", OVER = `dialog, [role=dialog], [role=listbox], ${MODAL}`;
@@ -68,8 +69,8 @@ function isUnder({ target }: KeyboardEvent, key: Key): boolean {
   return [...document.querySelectorAll(MODAL)].some((over) => !isList(over)) || target instanceof Element && target.closest(OVER) !== null && !isList(target.closest(OVER));
 }
 
-/** Which of them it is. */
-export const keyIn = (event: KeyboardEvent): Key | undefined => composes(event) ? undefined : chords.get(pressed(event));
+/** Which of them it is. In Chrome a shortcut with Ctrl or ⌘ still arrives as 229 right after a syllable. */
+export const keyIn = (event: KeyboardEvent): Key | undefined => composes(event) && !(event.metaKey || event.ctrlKey) ? undefined : chords.get(pressed(event));
 
 const acts = new Map<Key, () => void>();
 /** Comes before the terminal and the message box: what is a key here is none there. */

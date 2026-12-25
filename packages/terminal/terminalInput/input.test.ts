@@ -202,3 +202,35 @@ test("scrollOnUserInput runs for typing, paste and IME compositionstart, not foc
     expect(scrolls).toBe(3);
   } finally { term.dispose(); }
 });
+
+test("blur commits an open composition or a deferred commit before clearing the textarea, once", async () => {
+  // 1. blur arrives while composition is still open, followed by a late compositionend
+  const a = fixture();
+  try {
+    a.term.focus();
+    dispatch(a.term.textarea, "compositionstart", {});
+    a.term.textarea.value = "환";
+    a.term.textarea.selectionStart = a.term.textarea.selectionEnd = 1;
+    dispatch(a.term.textarea, "compositionupdate", { data: "환" });
+    a.term.blur();
+    dispatch(a.term.textarea, "compositionend", { data: "환" });
+    await Bun.sleep(10);
+    expect(a.sent).toEqual(["환"]);
+    expect(a.term.textarea.value).toBe("");
+  } finally { a.term.dispose(); }
+
+  // 2. compositionend queues a deferred send and blur clears the textarea before its timer fires
+  const b = fixture();
+  try {
+    b.term.focus();
+    dispatch(b.term.textarea, "compositionstart", {});
+    b.term.textarea.value = "환";
+    b.term.textarea.selectionStart = b.term.textarea.selectionEnd = 1;
+    dispatch(b.term.textarea, "compositionupdate", { data: "환" });
+    dispatch(b.term.textarea, "compositionend", { data: "환" });
+    b.term.blur();
+    await Bun.sleep(10);
+    expect(b.sent).toEqual(["환"]);
+    expect(b.term.textarea.value).toBe("");
+  } finally { b.term.dispose(); }
+});
