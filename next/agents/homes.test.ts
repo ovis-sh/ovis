@@ -198,3 +198,24 @@ posix("finds the conversations of a second Codex, also in a full folder and in o
   expect(await codex.of({ folder: "/shop", session: null, processes: [] })).toContain(old);
   expect([await homeOf([], old), await homeOf([], "/nowhere")]).toEqual([at(join(root, ".codex-work")), { at: join(root, ".codex"), given: undefined }]);
 });
+
+posix("finds among many of Codex's conversations the named one, those of its folder, and the newest of all others", async () => {
+  const home = join(root, "long"), one = await program({ CODEX_HOME: home }), path = (id: string) => join(home, `sessions/${id}.jsonl`);
+  mkdirSync(home, { recursive: true });
+  const all = new Database(join(home, "state_5.sqlite"));
+  all.run("CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT, cwd TEXT, title TEXT, source TEXT, archived INTEGER, updated_at INTEGER)");
+  all.run("CREATE INDEX idx_threads_updated_at ON threads(updated_at DESC, id DESC)");
+  all.run("CREATE INDEX idx_threads_archived ON threads(archived)");
+  const add = (id: string, at: number, { cwd = "/shop", source = "cli", archived = 0 } = {}): void => void all.run("INSERT INTO threads VALUES (?, ?, ?, '', ?, ?, ?)", [id, put(path(id)), cwd, source, archived, at]);
+  const named = "01a2a8d5-814c-7e90-9128-e86b1ea337f9";
+  add(named, 0, { cwd: "/else", archived: 1 });
+  for (let n = 0; n < 60; n++) add(`else-${n}`, 100 + n, { cwd: "/else", source: n % 2 ? "cli" : "vscode" });
+  for (let n = 0; n < 3; n++) add(`here-${n}`, 10 + n);
+  // a program's, and one that was put away
+  add("run", 900, { source: "exec" });
+  add("away", 901, { archived: 1 });
+  all.close();
+  const others = Array.from({ length: 40 }, (_, n) => path(`else-${59 - n}`)), here = [2, 1, 0].map((n) => path(`here-${n}`));
+  expect(await codex.of({ folder: "/shop", session: named, processes: [one] })).toEqual([path(named), ...here, ...others.slice(0, 36)]);
+  expect(await codex.of({ folder: "/none", session: null, processes: [one] })).toEqual(others);
+});
