@@ -89,7 +89,7 @@ it("shows as the command all that may be it, whatever the agent wrote around it"
 it("knows a question that Codex goes on without from a dialog that cannot be read", () => {
   const working = recorded("aside");
   expect(question(working)).toBe(false);
-  expect([working, working.replace("? 1 question", "? 12 questions"), recorded("input-idle"), recorded("aside-open")].map(asides)).toEqual([1, 12, 0, null]);
+  expect([working, working.replace("1 question", "12 questions"), recorded("input-idle"), recorded("aside-open")].map(asides)).toEqual([1, 12, 0, null]);
   // another dialog in the place of the input line
   expect(question(working.replace(/›[^›]*$/, "› 1. Something new\n  2. Another\n\n  enter go on · esc close"))).toBeNull();
 });

@@ -217,7 +217,7 @@ it("tells how many questions an agent asks and goes on without, for as long as i
   // whoever has it open at the PC covers the count: it still waits
   screen = open!;
   expect(await at(12)).toBe(1);
-  screen = asking!.replace("? 1 question", "? 2 questions");
+  screen = asking!.replace("1 question", "2 questions");
   expect(await at(18)).toBe(2);
   // its turn is over, and they wait on
   expect(await at(24, "idle", "2")).toBe(2);
