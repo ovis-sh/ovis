@@ -1696,7 +1696,8 @@ export const TERMINAL_WAYS: Ways = {
     const more = page.locator(".pane > header").getByRole("button", { name: "More", exact: true }).last(), end = async (): Promise<number> => { const { x, width } = (await bar.boundingBox())!; return x + width; }, before = await end();
     equal(await page.locator(".pane > header").getByRole("link", { name: /^Changed files/ }).count(), 0);
     await more.click();
-    equal(await page.getByRole("menuitem", { name: /^Changed files/ }).count(), 0);
+    // before the PC has told how many, the row stands there without a count, so that no other one moves
+    await see(page.getByRole("menuitem", { name: "Changed files", exact: true }));
     known();
     await see(page.getByRole("menuitem", { name: "Changed files 3", exact: true }));
     equal((await page.getByRole("menuitem").first().textContent())?.trim(), "Changed files 3");
