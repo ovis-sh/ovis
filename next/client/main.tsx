@@ -339,8 +339,8 @@ void first.then(async () => {
   for (const part of [useNote, useListMenu, useUsage, usePaneMenu, useArrange, useBroken, useBoxes, useNotice]) await part.get().catch(part.want);
 });
 // it keeps this page for a time without a connection, but none that broke; after the fonts, lest they share a slow line
-if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void first.then(() => import("./worker.ts")).then(({ worker }) => worker()).then(async ({ active }) => {
-  await standing; await typed;
+if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void import("./worker.ts").then(({ worker }) => worker()).then(async ({ active }) => {
+  await standing; await first; await typed;
   // one frame lets the drawn screen begin its font files before fonts.ready settles
   await Promise.race([new Promise((done) => { (document.hidden ? setTimeout : requestAnimationFrame)(() => { void document.body.offsetWidth; void document.fonts.ready.then(done); }); }), wait(10_000)]);
   active?.postMessage({ keep: `${HOME}/` });

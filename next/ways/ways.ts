@@ -7870,6 +7870,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
     // what this phone kept holds until the PC answers, whatever that said the last time; then its word does
     const keeps = (theme: string) => page.evaluate(`localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings")), theme: "${theme}" }))`);
+    await written(page);
     pc.off = true;
     for (const does of [() => keeps("dark"), () => looks("ko", "dark", "tokyo-night")]) {
       await page.reload();
