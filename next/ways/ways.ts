@@ -6783,7 +6783,7 @@ export const WAYS: Ways = {
   "a README with HTML in it reads as a page and not as tags, nothing of it runs or is loaded, and no tag takes the words after it": { async walk({ page, pc, open }) {
     const box = page.locator("article"), away: string[] = [], file = (text: string): unknown => pc.files.set("/home/me/shop/README.md", text);
     page.on("request", (request) => { if (request.url().includes(".example")) away.push(request.url()); });
-    pc.files.set("/home/me/shop/docs/logo.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="60"/>');
+    pc.files.set("/home/me/shop/docs/logo.svg", '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 60"/>');
     file(`<h1 align="center">
   <img src="docs/logo.svg" width="120" alt="Logo"><br>checkout-api <img src="docs/logo.svg" height="20" alt="Small">
 </h1>

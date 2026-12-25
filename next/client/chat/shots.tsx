@@ -50,8 +50,8 @@ const Large = ({ of: { src, url, label }, nearby, lost, close }: { of: Shown; ne
 type Size = readonly [width: number, height: number];
 /** How large the pictures in answers were that have been here, by their addresses. One that stands in its own address is here at once, and too long to be kept. */
 const sizes = new Map<string, Size>();
-/** The room of such a one, as `.says img` limits it: the words under it stay where they are until it is there again. One that has only a shape is as large as the browser takes it for. */
-const roomOf = ([width, height]: Size): CSSProperties | undefined => width && height ? { width: `min(${width}px, ${60 * width / height}vh)`, aspectRatio: `${width} / ${height}` } : undefined;
+/** The room of such a one, as `.says img` limits it, or as high as a file wants it (`--h`, box/html.tsx): the words under it stay where they are until it is there again. One that has only a shape is as large as the browser takes it for. */
+const roomOf = ([width, height]: Size): CSSProperties | undefined => width && height ? { width: `calc(min(var(--h, ${height}px), 60vh) * ${width / height})`, height: "auto", aspectRatio: `${width} / ${height}` } : undefined;
 /** What has that room until then: in a table only a picture gives way as a picture does. */
 const NOTHING = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>";
 
