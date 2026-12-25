@@ -2,7 +2,7 @@ export interface Chart { path: string; title: string | null; name: string }
 
 /** Words of an agent in one line: no sign that hides or turns round what is read. A long one is cut in its middle, so that the end, which says what file it is, stays. */
 function oneLine(text: string, most: number): string {
-  const signs = [...text.replace(/\p{Cf}/gu, "").replace(/[\p{Cc}\s]+/gu, " ").trim()];
+  const signs = Array.from(text.replace(/\p{Cf}/gu, "").replace(/[\p{Cc}\s]+/gu, " ").trim());
   return signs.length <= most ? signs.join("") : `${signs.slice(0, most - 17).join("")}…${signs.slice(-16).join("")}`;
 }
 
