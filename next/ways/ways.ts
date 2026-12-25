@@ -2161,12 +2161,16 @@ export const WAYS: Ways = {
     ok(!page.url().includes("terminal"));
   } },
 
-  "a message that the agent took and never wrote down says so, and gives its words back": { async walk({ page, pc, open }) {
+  "a message that the agent took and never wrote down says so, and gives its words back, also where it went before the conversation was here": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
+    const here = Promise.withResolvers<void>(), fetch = pc.fetch.bind(pc);
+    pc.fetch = async (request, path, query, behind) => { if (path.endsWith("/chat")) await here.promise; return fetch(request, path, query, behind); };
     await page.clock.install();
     await open();
     await write(page, "Look into the refunds");
     await until(() => pc.typed.length === 1);
+    here.resolve();
+    await see(page.getByRole("log").getByText("브랜치를 올리겠습니다"));
     await write(page, "/compact");
     await until(() => pc.typed.length === 2);
     pc.change("pay", { status: "working" });
@@ -2251,6 +2255,7 @@ export const WAYS: Ways = {
     pc.chats.get("pay")!.pop();
     await page.clock.install();
     await open();
+    await see(page.getByRole("log").getByText("브랜치를 올리겠습니다"));
     for (const [i, text] of ["Look into the refunds", "And into the invoices"].entries()) {
       await write(page, text);
       await until(() => pc.typed.length === i + 1);

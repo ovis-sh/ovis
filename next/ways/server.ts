@@ -506,15 +506,17 @@ export class ScriptedPc {
       this.onAnswer(open, answer);
     } else if (what === "message") {
       if (open) return { request, result: "refused", why: "question" };
-      const message = Message.parse(body);
+      const message = Message.parse(body), last = this.unread.has(pane) ? undefined : this.chats.get(pane)?.at(-1);
       if (message.conversation && message.conversation !== this.#conversationOf(pane)) return { request, result: "refused", why: "conversation" };
+      const place = message.conversation === null && last ? { conversation: this.#conversationOf(pane), after: last.id } : undefined;
       if (this.viewing.has(pane)) return { request, result: "refused", why: "no_input" };
       const held = this.lines.get(pane);
       if (held !== undefined && held !== message.over && (message.stop !== this.#put.stop || held !== this.#put.line)) return { request, result: "refused", why: "draft", draft: held };
       if (this.lines.delete(pane)) this.typed.push(`${pane} clears ${held}`);
       this.typed.push(`${pane} gets ${[message.text, ...message.files].join(" ")}`);
       this.onMessage(pane, message);
-      if (this.opens.has(message.text)) return this.viewing.add(pane), { request, result: "delivered", opened: true };
+      if (this.opens.has(message.text)) this.viewing.add(pane);
+      return { request, result: "delivered", place, ...this.opens.has(message.text) && { opened: true } };
     } else if (what === "model") {
       const to = body as ModelChange, runs = this.runs.get(pane);
       if (open) return { request, result: "refused", why: "question" };

@@ -15,7 +15,7 @@ export interface Sent {
   made: number;
   what:
     | { kind: "answer"; question: Question; options: string[]; text: string | null }
-    /** `after`: the newest entry of the chat when it was written. Its own entry comes later than that one. */
+    /** `after`: the newest entry of the chat when it was written, or of one that was not here yet, when it was typed, as its PC tells. Its own entry comes later than that one. */
     /** `over`: the words in the line of the terminal that this one takes the place of. */
     | { kind: "message"; text: string; files: Attached[]; conversation: string | null; after: string | null; over?: string | undefined; /** The agent was started with it: its record says whether it heard it. */ begun?: true | undefined };
   /** `waiting`: for a connection. `expired`: an answer that found none in time. `missing`: a message that was delivered, and that the record goes on without. The others are the PC's words. */
@@ -202,7 +202,7 @@ export class Outbox {
       const receipt = await ask(sent, open, gone, () => { unsure = false; }, far, goes).catch(() => null);
       // it was not done now, but an earlier try may have been
       if (receipt?.result === "refused" && receipt.why === "failed" && this.#items.find((item) => item.request === request)?.unsure) return this.#settle(request, { state: "unclear" });
-      if (receipt) return this.#settle(request, { state: receipt.result, ...receipt.result === "refused" ? { why: receipt.why, draft: receipt.draft } : receipt.result === "delivered" ? { opened: receipt.opened } : {} });
+      if (receipt) return this.#settle(request, { state: receipt.result, ...receipt.result === "refused" ? { why: receipt.why, draft: receipt.draft } : receipt.result === "delivered" ? { opened: receipt.opened, ...receipt.place && what.kind === "message" && { what: { ...what, ...receipt.place } } } : {} });
       if (!open()) return;
       this.#change(request, { state: "waiting", far: undefined, ...unsure || (now()?.went && !here) ? { unsure: true } : {} });
       await new Promise<void>((resolve) => {

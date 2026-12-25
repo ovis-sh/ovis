@@ -46,6 +46,8 @@ const draftIn = (look: Look): string | undefined => line(look) === "draft" ? loo
 const squeezed = (text: string): string => Bun.stripANSI(text).normalize("NFC").replace(/[^\p{L}\p{N}!-~]+/gu, "");
 /** What somebody sent. */
 interface Said { request: string; text: string }
+/** Where that went, as its receipt tells it. */
+type Place = Extract<Receipt, { result: "delivered" }>["place"];
 /** Its words without what parts them: a line wraps them as it likes. */
 const bare = (text: string): string => text.normalize("NFC").replace(/\s+/g, "");
 /** The last ones of `said`, where the line holds them and nothing else for certain. A long paste may stand there by the number of its line breaks or signs; a picture, or a paste without a number, may be anybody's. */
@@ -249,7 +251,7 @@ export class Talk {
   /** `atRest`: only there. */
   async #message(pane: string, given: Message, access?: AbortSignal, atRest = false): Promise<Result> {
     const { request, conversation, text, files } = given;
-    let typed = false;
+    let typed = false, place: Place;
     try {
       let before = await this.#look(pane);
       // each file on a line of its own: its path, which every agent reads, as this one takes it in by itself
@@ -258,8 +260,9 @@ export class Talk {
       const words = /(?:^|\s)(?:[@$]\S*|@"[^"\n]*")$|\\$/.test(said) ? `${said} ` : said;
       // an agent that draws itself anew has no line for a moment
       if (before && !before.question && line(before) === null) before = (await this.#see(pane, (now) => !now || now.question !== null || line(now) !== null, 1)).look;
-      if (before && !before.question && conversation) {
-        if (!await this.#isIn(pane, conversation)) return { result: "refused", why: "conversation" };
+      if (before && !before.question && conversation !== undefined) {
+        if (conversation === null) place = await this.#placeIn(pane).catch(() => undefined);
+        else if (!await this.#isIn(pane, conversation)) return { result: "refused", why: "conversation" };
         // reading the records takes long enough for somebody to type something
         before = await this.#look(pane);
       }
@@ -316,7 +319,7 @@ export class Talk {
         return command && (left === null ? status !== "blocked" || mark === state.mark : empty >= STAYS_EMPTY);
       });
       if (!seen) return { result: "unclear" };
-      if (!command) return { result: "delivered" };
+      if (!command) return { result: "delivered", place };
       // a view has come where the line stays away; not where a turn begins, or the chat has a card for what is asked there
       let gone = 0;
       await this.#see(pane, (now) => {
@@ -325,7 +328,7 @@ export class Talk {
         gone = left === null ? gone + 1 : 0;
         return gone === STAYS_GONE;
       }, 1, VIEW_MS).catch(() => null);
-      return { result: "delivered", ...gone === STAYS_GONE ? { opened: true } : {} };
+      return { result: "delivered", place, ...gone === STAYS_GONE ? { opened: true } : {} };
     } catch {
       return typed ? { result: "unclear" } : { result: "refused", why: "failed" };
     }
@@ -467,6 +470,12 @@ export class Talk {
   async #isIn(pane: string, conversation: string, words?: string): Promise<boolean> {
     const { chat } = await this.chats.find(pane, words);
     return chat !== null && chat.sure && chat.conversation === conversation;
+  }
+
+  /** The conversation that the pane is in and the newest entry there; undefined where its terminal does not show that for certain, or nothing is in it. */
+  async #placeIn(pane: string): Promise<Place> {
+    const { chat } = await this.chats.find(pane), last = chat?.sure ? (await chat.records.read(chat.record))?.entries.at(-1) : undefined;
+    return last && { conversation: chat!.conversation, after: last.id };
   }
 
   /**
