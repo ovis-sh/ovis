@@ -1,7 +1,8 @@
 {
  "question": {
   "text": "Which database should the cart use?",
-  "about": "Question 1/2",
+  "about": null,
+  "place": "1/2",
   "many": false,
   "write": true,
   "prose": true,

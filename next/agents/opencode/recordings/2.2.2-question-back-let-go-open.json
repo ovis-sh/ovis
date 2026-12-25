@@ -5,6 +5,7 @@
   "many": true,
   "write": true,
   "prose": true,
+  "place": "2/3",
   "given": {
    "options": [
     "2",
