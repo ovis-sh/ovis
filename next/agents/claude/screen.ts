@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { asProse, beginsText, type Cell, cells, colorsUnder, dedented, joined, linesOf, numbered, paragraphs, placed, type Row as Numbered, SENDS, showsText, tabsIn, unsaidUnder, upTo } from "../screen.ts";
+import { asProse, beginsText, type Cell, cells, colorsUnder, dedented, joined, linesOf, numbered, paragraphs, placed, type Row as Numbered, SENDS, showsText, tabsIn, UNREADABLE, unsaidUnder, upTo } from "../screen.ts";
 
 /**
  * Claude Code draws all its dialogs alike since 2.1.340, and this reads that one form: a rule across the pane, what it is
@@ -45,11 +45,14 @@ const NUMBERED = /^( +(\d+)\. +)(\S.*)$/;
 const PLACEHOLDERS = ["Type something else", "Tell Claude what to change"];
 const PLAN_HINT = "shift+tab to approve with this feedback";
 
-function dialogOn(screen: Screen): Dialog | null {
+const ASKS = /^\s*Ask(?: · |\s{2}|$)/;
+
+/** The last thing on the screen, where that ends in the keys of a dialog. */
+function bottomOf(screen: Screen) {
   const all = linesOf(screen);
-  // of a dialog higher than the pane Claude draws the lower part, and says so
-  const drawn = all.map((line) => /^ *↑ \d+ more lines?$/.test(line) ? "" : line);
-  const low = drawn.join() !== all.join();
+  // of a dialog higher than the pane Claude draws the lower part, or leaves out some of the answers, and says so
+  const left = all.map((line) => /^ *(↑ \d+ more lines?)?(?: · )?(\+\d+ (?:more options?|.*…))?$/.exec(line)), drawn = all.map((line, at) => left[at] ? "" : line);
+  const low = left.some((one) => one?.[1]);
   const top = low ? -1 : drawn.findLastIndex((line) => openingRule(line) !== null);
   if (top < 0 && !low) return null;
   const width = top < 0 ? Math.max(...drawn.map((line) => Bun.stringWidth(line))) : openingRule(drawn[top]!)!;
@@ -60,8 +63,13 @@ function dialogOn(screen: Screen): Dialog | null {
   const hints = lines.slice(keysAt, end + 1), keys = joined(hints).split(" · ");
   // what Claude says next may follow without an empty line, but not in their column
   if (new Set(hints.map((line) => line.search(/\S/))).size > 1 || !keys.every((key) => KEY_HINT.test(key)) || !keys.some((key) => /^esc to (?!interrupt)/i.test(key))) return null;
+  return { low, folded: left.slice(top + 1).some((one) => one?.[2]), top, width, keys, body: lines.slice(0, keysAt) };
+}
 
-  const body = lines.slice(0, keysAt), modes = low ? null : byKeys(body, keys, width);
+function dialogOn(screen: Screen): Dialog | null {
+  const found = bottomOf(screen);
+  if (!found || found.folded) return null;
+  const { low, top, width, keys, body } = found, modes = low ? null : byKeys(body, keys, width);
   if (modes) return modes;
   const plain = body.map((line) => line.replace("❯", " "));
   const marked = body.flatMap((line, at) => /^\s*❯ /.test(line) ? [at] : []);
@@ -71,7 +79,7 @@ function dialogOn(screen: Screen): Dialog | null {
   const start = one >= 0 ? one : plain.findLastIndex((line, at) => at < marked[0]! && column(line) !== column(plain[marked[0]!]!)) + 1;
   // own words may have an empty line, as the last of several is while they are taken out: under a question of its own there is nothing but the list
   // of a dialog higher than the pane the first line may be the agent's
-  const asks = !low && /^\s*Ask(?: · |\s{2}|$)/.test(body.find(Boolean) ?? "");
+  const asks = !low && ASKS.test(body.find(Boolean) ?? "");
   const stop = asks ? body.findLastIndex(Boolean) + 1 : body.findIndex((line, at) => at > start && !line);
   const block = plain.slice(start, stop < 0 ? undefined : stop);
   const list = one >= 0 ? numbered(block) : null, indent = list?.[0]?.indent ?? 0;
@@ -105,7 +113,8 @@ function dialogOn(screen: Screen): Dialog | null {
   // that is no word of the plan
   if (plan && /^Ready to code\?/.test(title)) about.shift();
   // where a dialog is higher than the pane, "↑ 4 more lines" may stand in the place of the last answer
-  if (plan ? !joined(rows.at(-1)!.more).endsWith(PLAN_HINT) : /^Yes\b/.test(rows[0]!.label) && !/^No\b/.test(rows.at(-1)!.label)) return null;
+  // and without its head one of other answers may be a question of which a part is out of sight: no record has that as this would read it
+  if (plan ? !joined(rows.at(-1)!.more).endsWith(PLAN_HINT) : /^Yes\b/.test(rows[0]!.label) ? !/^No\b/.test(rows.at(-1)!.label) : low) return null;
   const options = plan ? rows.slice(0, -1) : rows;
   return {
     ...on, write: plan ? rows.length - 1 : null,
@@ -174,7 +183,12 @@ function columns(on: Omit<Dialog, "asked">, title: string): Dialog | null {
   return { ...on, take: "s", asked: { text: `${name} for this session`, about: null, many: false, write: false, options: options.flatMap((option) => option ?? []) } };
 }
 
-export const question = (screen: Screen): Asked | null => dialogOn(screen)?.asked ?? null;
+/** Claude asks something, or waits in a dialog that has no room for all of it. herdr sees neither for certain. */
+function waits(screen: Screen): boolean {
+  const found = bottomOf(screen);
+  return found !== null && found.keys.some((key) => /^esc to cancel$/i.test(key)) && (found.low || found.folded || ASKS.test(found.body.find(Boolean) ?? ""));
+}
+export const question = (screen: Screen): Asked | null => dialogOn(screen)?.asked ?? (waits(screen) ? UNREADABLE : null);
 
 export function press(screen: Screen, { options, text, over: was }: Choice): Press | null {
   const dialog = dialogOn(screen);

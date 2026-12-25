@@ -34,9 +34,9 @@ export interface Agent {
   signIn?: readonly string[];
 
   /**
-   * The dialog that waits on the screen, whole and for certain; null where there is none, or none that can be read, and
-   * false where nothing waits though the runtime may say so. Whether it is still the one that was read before,
-   * `sameQuestion` tells.
+   * The dialog that waits on the screen, whole and for certain; null where there is none, or none that can be read,
+   * `UNREADABLE` where one waits for certain that cannot, and false where nothing waits though the runtime may say so.
+   * Whether it is still the one that was read before, `sameQuestion` tells.
    */
   question?(screen: Screen): Asked | null | false;
   /**
