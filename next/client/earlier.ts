@@ -1,6 +1,8 @@
 import { looksLikeKey } from "../../packages/terminal/index.ts";
+import type { Pc } from "../protocol/v1.ts";
 import { commentsIn, withComments } from "./chat/comments.ts";
 import { PASTED, uuid } from "./outbox.ts";
+import type { PcView } from "./pc.ts";
 import { oldName, recall, remember, unsentIn } from "./remember.ts";
 import { RUN, RUNTIME } from "./run.ts";
 
@@ -37,14 +39,14 @@ export const inWords = async ({ text = "", files }: { text?: string; files: read
  */
 export const settle = async (
   address: string,
-  run: string | (() => { run: string; runtime?: string | undefined }),
+  run: string | (() => { run: string; pc?: PcView; runtime?: string | undefined }),
   own: readonly { pane: string; text: Text; left: () => void }[],
   title: (pane: string) => string | undefined,
   runtime?: string,
 ): Promise<ReturnType<typeof leavePanes>> => {
   const act = (): ReturnType<typeof leavePanes> => {
     const now = typeof run === "function" ? run() : { run, runtime };
-    return leavePanes(address, now.run, own, title, now.runtime);
+    return leavePanes(address, now.run, own, title, now.runtime ?? (now.pc?.entities.get("pc") as Pc | undefined)?.runtime);
   };
   // the tabs of this client hear of it at once, and what one has written another is to see
   return "locks" in navigator ? navigator.locks.request("ovis-earlier", act) : act();

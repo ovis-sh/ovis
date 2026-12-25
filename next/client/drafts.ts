@@ -1,7 +1,7 @@
 import { inTime, kept, keptUnder, onKept, STORE_MS, write } from "./kept.ts";
 import { later } from "./later.ts";
 import type { PcView } from "./pc.ts";
-import { paneOf, pcOf } from "./pcs.ts";
+import { paneOf } from "./pcs.ts";
 import { isTaken, leased, LEASE_MS, oldName, oldPane, recall, remember } from "./remember.ts";
 import { fits, keptRun, runOf, RUNTIME } from "./run.ts";
 import { soon } from "./soon.ts";
@@ -125,9 +125,7 @@ export class Drafts {
         }
       }
       this.#again();
-      const runtime = pcOf(pc)?.runtime;
-      if (sure && (old.size > 0 || !fits(address, run))) this.#settle(address, old, (pane) => was && paneOf(was.pc, pane)?.title);
-      else if (sure && runtime) remember(RUNTIME + oldName(address), runtime);
+      if (sure && (old.size > 0 || !fits(address, run) || !keptRun(address, RUNTIME))) this.#settle(address, old, (pane) => was && paneOf(was.pc, pane)?.title);
     }
   }
   /** What was written in an earlier run leaves the panes at `address`: `old`, by `idOf`. What nothing can take stays on this device's disk, and is tried `again`. */
@@ -137,10 +135,7 @@ export class Drafts {
         const pane = id.split(RAN)[0]!, line = pane.endsWith(LINE);
         return { pane: pane.slice(address.length + 1).replace(/\|(?:line|card)$/, ""), text: { kind: line ? "line" as const : "message" as const, text: await inWords(own) }, left: () => { old.delete(id); this.#save(id); } };
       }));
-      const { left, were, all } = await settle(address, () => {
-        const current = this.#runs.get(address)!;
-        return { run: current.run, runtime: pcOf(current.pc)?.runtime };
-      }, texts, title);
+      const { left, were, all } = await settle(address, () => this.#runs.get(address)!, texts, title);
       // of those that were there before, this page has said so by the second time
       if (left > 0 || (were > 0 && !again)) this.#left.add(address);
       this.#tell();

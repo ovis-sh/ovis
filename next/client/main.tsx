@@ -325,7 +325,7 @@ async function start(): Promise<void> {
   document.addEventListener("visibilitychange", ask);
   root.render(<StrictMode><Held as="page"><App all={all} useNews={useNews} outbox={outbox} drafts={drafts} read={read} /></Held></StrictMode>);
 }
-const wait = (ms: number): Promise<void> => new Promise((done) => { setTimeout(done, ms); });
+const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const at = screenAt(location.href).slice(HOME.length), opened = match("/pane/:pane", at);
 // opened at a chat, as from an alert: what is said in it comes beside what draws it
 if (opened) askAhead(opened["pc"]!, opened["pane"]!);
@@ -353,6 +353,6 @@ void first.then(async () => {
 if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(async ({ active }) => {
   await standing; await first;
   // one frame lets the drawn screen begin its font files before fonts.ready settles; a hanging sheet does not hold caching for ever
-  await Promise.race([typed.then(() => new Promise((done) => { (document.hidden ? setTimeout : requestAnimationFrame)(() => { void document.body.offsetWidth; void document.fonts.ready.then(done); }); })), wait(10_000)]);
+  await Promise.race([typed.then(() => document.hidden || new Promise<number>(requestAnimationFrame)).then(() => { void document.body.offsetWidth; return document.fonts.ready; }), wait(10_000)]);
   active?.postMessage({ keep: `${HOME}/` });
 }).catch((error: unknown) => { console.warn(error); });
