@@ -84,9 +84,53 @@ export const WAYS: Ways = {
     await open();
     await ready(option(page, 1));
     const { x, y } = (await option(page, 1).boundingBox())!;
+    await page.evaluate("globalThis.downs = []; addEventListener('pointerdown', ({ timeStamp }) => downs.push(timeStamp), true)");
     for (let i = 0; i < 4; i++) { await page.touchscreen.tap(x + 20, y + 20); await Bun.sleep(50); }
     await see(page.getByText("Delete everything?"));
+    await Bun.sleep(300);
+    // on a busy runner they are no double tap: one that comes long after the one before it may be meant
+    const downs = await page.evaluate<number[]>("downs");
+    if (downs.every((at, i) => i === 0 || at - downs[i - 1]! < 600)) deepEqual(pc.typed, ["pay answers q1: 1"]);
+  } },
+
+  "a press counts by when the finger or the key came down, and only a moment after the question was drawn": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    await see(box(page));
+    // a slow device: it takes long to draw the card, and hears of each press late. Every one comes 400 ms after the card or the press before it
+    const presses = async (what: string, type: string): Promise<void> => {
+      await page.evaluate(`globalThis.pressed = new Promise((done) => {
+        const comes = new MutationObserver(() => { if (!document.querySelector(".option")) return; comes.disconnect(); requestAnimationFrame(async () => {
+          let last = performance.now() + 500; while (performance.now() < last);
+          for (let i = 0; i < 3; i++) {
+            const field = document.querySelector("${what}"); while (performance.now() < last + 700 || field?.value === "") await new Promise((go) => setTimeout(go, 20));
+            if (!field) break;
+            for (const type of ${type}) { const event = type === "keydown" ? new KeyboardEvent(type, { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }) : new PointerEvent(type, { bubbles: true, cancelable: true }); Object.defineProperty(event, "timeStamp", { value: last + 400 }); field.dispatchEvent(event); }
+            last = performance.now();
+          }
+          done();
+        }); });
+        comes.observe(document.body, { childList: true, subtree: true });
+      }), 0`);
+    };
+    await presses(".option span", '["pointerdown", "click"]');
+    pc.put(push());
+    await page.evaluate("pressed");
+    await Bun.sleep(300);
+    deepEqual(pc.typed, []);
+    await tap(option(page, 1));
+    await gone(card(page));
+    await presses(".composer textarea", '["keydown"]');
+    pc.put(push("q2"));
+    await see(card(page));
+    await box(page).fill("1");
+    await page.evaluate("pressed");
+    await Bun.sleep(300);
     deepEqual(pc.typed, ["pay answers q1: 1"]);
+    await Bun.sleep(1_000);
+    await box(page).press("Control+Enter");
+    await gone(card(page));
+    deepEqual(pc.typed, ["pay answers q1: 1", "pay answers q2: 1"]);
   } },
 
   "the card says which answer was pressed while it is on its way": { async walk({ page, pc, open }) {
@@ -187,7 +231,7 @@ export const WAYS: Ways = {
     await option(page, 1).tap();
     await page.getByRole("button", { name: "Send answer" }).tap();
     await until(() => pc.typed.length === 1);
-    await Bun.sleep(700);
+    await Bun.sleep(1_000);
     await card(page).getByRole("textbox").fill("none of them");
     await page.getByRole("button", { name: "Send answer" }).tap();
     await until(() => pc.typed.length === 2);
@@ -199,7 +243,7 @@ export const WAYS: Ways = {
     await open();
     const own = card(page).getByRole("textbox");
     await see(own);
-    await Bun.sleep(700);
+    await Bun.sleep(1_000);
     // an empty one hands nothing in
     await own.press("Enter");
     await own.pressSequentially("Put it");
@@ -214,7 +258,7 @@ export const WAYS: Ways = {
   "an answer can also be typed, by its number": { async walk({ page, pc, open }) {
     await open();
     await see(card(page));
-    await Bun.sleep(700);
+    await ready(option(page, 1));
     // words where the question takes none are not sent to anybody
     await write(page, "go on");
     await see(page.getByText("Choose one of the options above: type 1–3."));
@@ -224,7 +268,7 @@ export const WAYS: Ways = {
     await Bun.sleep(300);
     await page.reload();
     await see(card(page));
-    await Bun.sleep(700);
+    await ready(option(page, 1));
     await page.getByRole("button", { name: "Send", exact: true }).tap();
     await gone(card(page));
     deepEqual(pc.typed, ["pay answers q1: 2"]);
@@ -232,7 +276,7 @@ export const WAYS: Ways = {
     pc.put({ ...push(), id: "q2", many: true });
     pc.delayMs = 1_000;
     await see(card(page));
-    await Bun.sleep(700);
+    await ready(option(page, 1));
     await write(page, "1 2");
     await see(card(page).locator(".option[aria-pressed=true]").nth(1));
   } },
@@ -243,7 +287,7 @@ export const WAYS: Ways = {
     await box(page).fill("1");
     pc.put({ ...push(), write: true });
     await see(card(page));
-    await Bun.sleep(700);
+    await ready(option(page, 1));
     await page.getByRole("button", { name: "Send", exact: true }).tap();
     await see(page.getByText("Not sent: a question waits for an answer."));
     equal(await box(page).inputValue(), "1");
@@ -258,11 +302,11 @@ export const WAYS: Ways = {
     await box(page).fill("the second one");
     pc.gone("question:q2");
     await gone(card(page));
-    await Bun.sleep(700);
+    await Bun.sleep(1_000);
     // the second tap of two comes before anybody could read what the first came to
     await page.getByRole("button", { name: "Send", exact: true }).evaluate((send: HTMLElement) => { send.click(); send.click(); });
     await see(page.getByText("Too late: the question was gone."));
-    await Bun.sleep(700);
+    await Bun.sleep(1_000);
     equal(pc.typed.length, 1);
     await page.getByRole("button", { name: "Send", exact: true }).tap();
     await until(() => pc.typed.length === 2);
@@ -1272,7 +1316,7 @@ export const WAYS: Ways = {
     await see(pill.getByText("Sonnet 5.6"));
     await until(async () => await pill.getAttribute("aria-disabled") === "false");
     // a box that has just changed from an answer to a message takes no press meant for the other
-    await Bun.sleep(700);
+    await Bun.sleep(1_000);
     // with the keys, from the command that opens the program's own choice
     await box(page).fill("/effort");
     await page.getByRole("button", { name: "Send", exact: true }).click();
@@ -4703,7 +4747,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(async () => await box(page).inputValue() === "an answer");
     // what is begun there meanwhile waits until that is given
     await other.evaluate("localStorage['ovis:composer-draft:pay'] = 'from there'");
-    await Bun.sleep(700);
+    await ready(option(page, 1));
     await write(page, "1");
     await until(async () => await box(page).inputValue() === "from there");
     equal(await old("pay"), "from there");

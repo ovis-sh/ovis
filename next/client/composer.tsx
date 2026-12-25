@@ -2,7 +2,7 @@ import { ArrowUp, ChevronsRight, File as FileIcon, LoaderCircle, Plus, Square, X
 import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Commands, NamedFiles, type Pane, type Question, type Receipt } from "../protocol/v1.ts";
 import { nameOf } from "./box/files.ts";
-import { askedIn, FRESH_MS } from "./card.tsx";
+import { askedIn, useMeant } from "./card.tsx";
 import { goWith, MOST, useComments, usePassage, went, withComments } from "./chat/comments.ts";
 import { isPicture } from "./chat/rows.ts";
 import { type Drafts, useLeft } from "./drafts.ts";
@@ -147,12 +147,8 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
   };
 
   // as on the card: what was sent just as the question came was not meant for it, nor an answer for what stood here once it went
-  const since = useRef(0), before = useRef<string>(undefined), content = asked && askedIn(asked.question);
-  useLayoutEffect(() => {
-    if (content !== before.current) since.current = Date.now();
-    before.current = content;
-    setRefused(null);
-  }, [content]);
+  const content = asked && askedIn(asked.question), { isMeant, anew } = useMeant(content);
+  useLayoutEffect(() => setRefused(null), [content]);
   const range = asked && (asked.question.options.length > 1 ? `1–${asked.question.options.length}` : "1");
   const hint = !asked ? t.messageTo(pane.agent ? shortOf(pane.agent) : t.terminal) : asked.question.options.length === 0 ? t.typeAnswer
     : asked.question.many ? t.typeNumbers : asked.question.write ? t.typeNumberOrWords(range!) : t.typeNumber(range!);
@@ -178,14 +174,14 @@ export function Composer({ address, pane, front, seen, live, unsaid, drafts, dra
     setTimeout(() => composed(then));
   };
   const submit = (): void => {
-    if (Date.now() - since.current < FRESH_MS) return;
+    if (!isMeant()) return anew();
     const field = box.current!;
     if (composing.current) return composed(submit);
     if (asked) return reply(asked);
     const { files, to } = drafts.of(draftKey);
     if (!field.value.trim() && files.length === 0 && carried.length === 0) return;
     // an answer whose question is gone: said once, and then it is a message for whoever sends it again
-    if (to !== undefined) { drafts.write(draftKey, { text: field.value, files }); since.current = Date.now(); return setRefused(t.answerGone); }
+    if (to !== undefined) { drafts.write(draftKey, { text: field.value, files }); anew(); return setRefused(t.answerGone); }
     // the choice opens here in place of the program's own; a change that still goes on is no message either
     const part = model.program && files.length === 0 && /^\/(model|effort)$/i.exec(field.value.trim())?.[1]!.toLowerCase();
     if (part) {
