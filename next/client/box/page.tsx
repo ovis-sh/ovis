@@ -41,8 +41,8 @@ const TYPED = "textarea, input, [contenteditable]";
  * A page whose scripts run can take the keyboard, and again as often as it is taken back: what somebody types to an agent
  * then goes to the page, which can send it nowhere, but it is lost. Whether somebody has pressed something in the page
  * only the document around it knows, and it says so of the last seconds, and of a key too that came after the page took the
- * keyboard. With the mouse elsewhere nobody has, unless by a finger, and that not in the middle of a word. Then `took` is called, which has to take the scripts away; then the
- * keyboard goes back to where it was.
+ * keyboard. With the mouse elsewhere nobody has, unless by a finger, and that not in the middle of a word. Then `took` is
+ * called, which has to take the scripts away, and the keyboard goes back to where it was.
  */
 function useKeyboard(frame: RefObject<HTMLIFrameElement | null>, scripts: boolean, took: () => void): void {
   const back = useRef<HTMLElement | null>(null);
