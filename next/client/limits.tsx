@@ -2,7 +2,7 @@ import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import { Check, ChevronDown, ChevronRight, Clock, Layers, Monitor, RefreshCw, RotateCw } from "lucide-react";
 import { type ReactElement, type ReactNode, useEffect, useRef, useState } from "react";
-import { type Account, type Choice, foldable, isOver, percentOf, serviceOf, SORTS, sourcesOf, type Tone, toneOf, type Window } from "./allowance.ts";
+import { type Account, type Choice, foldable, isCurrent, isFreshSlow, isOver, percentOf, serviceOf, SORTS, sourcesOf, type Tone, toneOf, type Window } from "./allowance.ts";
 import { handy, useBack } from "./back.ts";
 import { within } from "./outbox.ts";
 import { SignIn } from "./signin.tsx";
@@ -10,7 +10,7 @@ import { Mark } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { fetch } from "./way.ts";
 import { clock, language, percent, since, until } from "./words.ts";
-import { t } from "./limits-words.ts";
+import { noteOf, t } from "./limits-words.ts";
 
 /** What a finger presses is larger than what it sees. */
 const SMALL = "relative flex h-6 flex-none items-center rounded-sm text-xs font-medium text-dim hover:bg-hover hover:text-text touch:after:absolute touch:after:-inset-x-1 touch:after:-inset-y-2.5 touch:after:content-['']";
@@ -58,6 +58,7 @@ export function Limits({ pcs, services, chosen, change, now, children }: Shown &
                 <button key={sort} type="button" aria-pressed={chosen.sort === sort} className="h-6 min-w-0 flex-1 truncate rounded-sm px-2 text-xs font-medium text-dim aria-pressed:bg-tab aria-pressed:font-semibold aria-pressed:text-strong aria-pressed:shadow-[0_1px_2px_#0000002e] touch:h-7" onClick={() => change({ sort })}>{t.sorts[sort]}</button>)}</div>}
             </div>
             <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain bg-well p-3">
+              {services.some(([, accounts]) => accounts.some(({ problem }) => problem === "hub_down")) && <p className="rounded-md border border-hair bg-frame px-3 py-2 text-xs text-blocked">{t.usageProblem.hub_down()}</p>}
               {services.length === 0 && <p className="py-4 text-center text-xs text-dim">{t.noAccounts}</p>}
               {services.map(([agent, accounts]) => <section key={agent} className="flex flex-col gap-2">
                 <h3 className="flex items-center gap-1.5 px-0.5 text-xs/none font-semibold tracking-tight text-strong"><Mark agent={{ id: agent, name: serviceOf(agent) }} size={15} />{serviceOf(agent)}</h3>
@@ -96,7 +97,7 @@ function Source({ pcs, source, change }: { pcs: readonly PcView[]; source: strin
 
 function Card({ account: whole, chosen: { count }, now, renew }: { account: Account; chosen: Choice; now: number; renew: (account: Account) => void }) {
   const { agent, account, plan, windows, extra, spare, problem, pc, off, read, renew: name } = whole;
-  const [open, folded] = foldable(windows, now), [unfolded, setUnfolded] = useState(false), at = account.lastIndexOf("@"), old = off;
+  const [open, folded] = foldable(windows, now), [unfolded, setUnfolded] = useState(false), at = account.lastIndexOf("@"), old = off || !isCurrent(whole, now), note = noteOf(whole, now);
   // the first of them is over by now, where nothing newer came
   const left = !spare ? 0 : spare.count - (spare.ends !== null && spare.ends <= now ? 1 : 0);
   const row = (window: Window, label = window.of === null ? t.spans[window.span] : `${t.spans[window.span]} · ${partOf(window)}`): ReactNode => {
@@ -112,7 +113,7 @@ function Card({ account: whole, chosen: { count }, now, renew }: { account: Acco
         {plan && <Badge><span className="text-text capitalize">{plan}</span></Badge>}{pc !== null && <Badge>{pc}</Badge>}
       </p>
       {off && pc !== null && read !== null && <p className="text-xs text-dim">{t.readOn(pc, since(read, now))}</p>}
-      {problem && <p className={`text-xs ${problem === "locked" || problem === "slow_down" ? "text-dim" : "text-blocked"}`}>{name && problem === "signed_out" ? t.signInOver : t.usageProblem[problem](serviceOf(agent))}</p>}
+      {note && !(off && pc !== null && isFreshSlow(whole, now)) && <p className={`text-xs ${note.quiet ? "text-dim" : "text-blocked"}`}>{note.text}</p>}
       {name && problem === "signed_out" && <Popover.Close className="relative min-h-7 self-start rounded-md border border-line-strong bg-raised px-3 text-xs font-medium text-strong hover:bg-hover touch:min-h-9 touch:after:absolute touch:after:-inset-1 touch:after:content-['']" aria-label={t.signInAgainTo(`${serviceOf(agent)} · ${account}`)} onClick={() => renew(whole)}>{t.signInAgain}</Popover.Close>}
       {open.map((window) => row(window))}
       {folded.length > 0 && <div className="flex flex-col gap-1.5 border-t border-hair pt-1.5">

@@ -239,9 +239,12 @@ export const Limit = z.object({
   /**
    * Why the numbers are not read now. `signed_out`: somebody has to sign in with the program itself; `locked`: this PC does
    * not open its keychain; `slow_down`: the maker wants to be asked less; `down`: it has trouble itself; `offline`: this PC
-   * does not reach it; `unreadable`: what it says is not understood; `hub`: the hub does not tell.
+   * does not reach it; `unreadable`: what it says is not understood; `resting`: the hub set it aside while its limit is used
+   * up; `hub_signed_out`: sign in again in the hub; `hub_down`: the hub was not reached; `hub`: the hub does not tell.
    */
-  problem: z.nullable(word(["signed_out", "locked", "slow_down", "down", "timeout", "offline", "unreadable", "hub", "failed"], "failed")),
+  problem: z.nullable(word(["signed_out", "locked", "slow_down", "down", "timeout", "offline", "unreadable", "resting", "hub_signed_out", "hub_down", "hub", "failed"], "failed")),
+  /** Until when it rests or is not asked again, where that is known. */
+  until: z.optional(time),
   /** By this name the program on this PC can be signed in to it again. */
   renew: z.optional(z.string()),
 });

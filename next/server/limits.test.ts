@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, expect, it, spyOn } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, utimesSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
 import * as os from "node:os";
 import { join } from "node:path";
 import { limits as codex } from "../agents/codex/limits.ts";
@@ -33,7 +33,7 @@ async function read(limits: Limits): Promise<string[]> {
 }
 
 beforeAll(() => { mkdirSync(state); process.env["HOME"] = process.env["USERPROFILE"] = home; for (const name of ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "GH_CONFIG_DIR", "OPENCODE_DB", "OPENCODE_API_KEY", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "ANTIGRAVITY_APP_DATA_DIR"]) delete process.env[name]; });
-afterEach(() => { asked = []; later = 0; });
+afterEach(() => { asked = []; later = 0; rmSync(join(state, "next-limits.json"), { force: true }); });
 afterAll(() => { for (const spy of [maker, now]) spy.mockRestore(); Object.assign(process.env, kept); rmSync(home, { recursive: true }); });
 
 const USAGE = { five_hour: { utilization: 25, resets_at: "2027-01-01T00:00:00Z" }, seven_day: { utilization: 60, resets_at: null }, limits: [{ kind: "weekly_all", percent: 60 }, { kind: "weekly_scoped", group: "weekly", percent: 5, scope: { model: { display_name: "Fable" } } }, { kind: "weekly_scoped", percent: 9 }] };
@@ -214,6 +214,7 @@ there("has the hub ask where this PC cannot, one account once, and stops at a re
 
   // which account a hidden one was is lost: it may be any
   asked = [];
+  rmSync(join(state, "next-limits.json"), { force: true });
   expect(await read(new Limits(state, () => new Set(["claude:cliproxy:before.json", "codex:cliproxy:gone.json"])))).toEqual(["claude|one@example.com|, signed_out"]);
   expect(asked).toEqual([]);
 
@@ -224,6 +225,7 @@ there("has the hub ask where this PC cannot, one account once, and stops at a re
 
   // what a maker says of when to ask again comes through the hub too
   asked = [];
+  rmSync(join(state, "next-limits.json"), { force: true });
   maker.mockImplementation((async (url: string, { body }: { body?: string }) => {
     if (body) asked.push(body);
     return Response.json(body ? { status_code: 429, body: "", header: { "Retry-After": ["3600"] } } : { files: files.slice(1, 2) });
@@ -328,5 +330,157 @@ there("tells two keys without a name at one place apart, and knows a hidden one 
   await sign(".codex-b", "yours");
   later = 6 * 60_000;
   expect(await read(limits)).toEqual([]);
+  expect(asked).toEqual([]);
+});
+
+there("keeps the last numbers and quiet time over a restart by digest only, and asks nobody before the time", async () => {
+  for (const name of [".codex", ".codex-b", ".claude", ".claude.json", "ovis/cliproxy.json"]) rmSync(join(home, name), { recursive: true, force: true });
+  await claude(".claude", "one", "one@example.com", "key-one");
+  maker.mockImplementation((async (url: string, { headers }: { headers: Record<string, string> }) => { asked.push(`${headers["authorization"]!.slice("Bearer ".length)} ${url}`); return answers(url); }) as typeof fetch);
+  answers = () => Response.json(USAGE);
+  const all = "claude|one@example.com|, session 0.25, week 0.6, week Fable 0.05";
+  const first = new Limits(state, () => new Set());
+  expect(await read(first)).toEqual([all]);
+  const readAt = first.now()[0]!.read!;
+  // persisted file has mode 0600 and holds no address, account id or key
+  const savedPath = join(state, "next-limits.json"), raw = readFileSync(savedPath, "utf8");
+  expect(statSync(savedPath).mode & 0o777).toBe(0o600);
+  for (const secret of ["one@example.com", "key-one", "claude:one", "http://"]) expect(raw).not.toContain(secret);
+
+  // restart within FRESH_MS: serves saved numbers without asking
+  asked = [];
+  later = 2 * 60_000;
+  const second = new Limits(state, () => new Set());
+  expect(await read(second)).toEqual([all]);
+  expect(second.now()[0]!.read).toBe(readAt);
+  expect(asked).toEqual([]);
+
+  // restart after FRESH_MS, maker answers 429: numbers and age stand there, quiet time is saved
+  later = 6 * 60_000;
+  answers = () => new Response("", { status: 429, headers: { "retry-after": "900" } });
+  const third = new Limits(state, () => new Set());
+  expect(await read(third)).toEqual([`${all}, slow_down`]);
+  expect(third.now()[0]).toMatchObject({ read: readAt, problem: "slow_down" });
+  expect(Math.abs(third.now()[0]!.until! - (Date.now() + 900_000))).toBeLessThan(2_000);
+  expect(asked).toHaveLength(1);
+
+  // restart before retry-after expires: asks nobody (not even on Refresh)
+  asked = [];
+  later = 12 * 60_000;
+  const fourth = new Limits(state, () => new Set());
+  expect(await read(fourth)).toEqual([`${all}, slow_down`]);
+  await fourth.again();
+  expect(fourth.now()[0]).toMatchObject({ read: readAt, problem: "slow_down" });
+  expect(asked).toEqual([]);
+
+  // after retry-after expires: asks again and recovers
+  later = 22 * 60_000;
+  answers = () => Response.json(USAGE);
+  expect(await read(fourth)).toEqual([all]);
+  expect(asked).toHaveLength(1);
+
+  // another owner at the same address does not inherit the saved numbers or wait
+  await claude(".claude", "other", "one@example.com", "key-other");
+  answers = () => new Response("", { status: 500 });
+  later = 23 * 60_000;
+  expect(await read(new Limits(state, () => new Set()))).toEqual(["claude|one@example.com|, down"]);
+});
+
+there("tells hub resting, sign-in refused, unknown unavailable, hub down, and passive hub quota signals apart", async () => {
+  for (const name of [".claude", ".claude.json", ".codex", ".codex-b"]) rmSync(join(home, name), { recursive: true, force: true });
+  await write("ovis/cliproxy.json", { url: "http://hub", management_key: "hub-key" });
+  await write("ovis/cliproxy-hidden.json", { hub: null, accounts: {}, keys: [], blind: false });
+  const retryAt = new Date(Date.now() + 2 * HOUR).toISOString(), observed = new Date(Date.now() - 2 * 60_000).toISOString();
+  const futureSec = String(Math.floor((Date.now() + 3 * HOUR) / 1000)), futureWeek = String(Math.floor((Date.now() + 24 * HOUR) / 1000));
+  const files = [
+    // resting on quota, still readable through /requests/api-call
+    { provider: "claude", auth_index: "1", name: "rest.json", email: "rest@example.com", unavailable: true, status: "error", status_message: "quota exhausted", next_retry_after: retryAt, cooldowns: [{ scope: "credential", reason: "credential_quota", retry_at: retryAt }] },
+    // resting on quota, api-call fails -> falls back to hub's passive quota.signals while staying resting
+    { provider: "claude", auth_index: "2", name: "rest-sig.json", email: "rest-sig@example.com", unavailable: true, cooldowns: [{ scope: "credential", reason: "quota", retry_at: retryAt }], quota: { observed_at: observed, signals: { "Anthropic-Ratelimit-Unified-5h-Utilization": "1.0", "Anthropic-Ratelimit-Unified-5h-Reset": futureSec, "Anthropic-Ratelimit-Unified-7d-Utilization": "0.53", "Anthropic-Ratelimit-Unified-7d-Reset": futureWeek } } },
+    // codex passive quota.signals stand in when api-call fails with 503
+    { provider: "codex", auth_index: "3", name: "codex-sig.json", email: "codex-sig@example.com", quota: { observed_at: observed, signals: { "X-Codex-Plan-Type": "pro", "X-Codex-Primary-Used-Percent": "42", "X-Codex-Primary-Window-Minutes": "300", "X-Codex-Primary-Reset-At": futureSec, "X-Codex-Secondary-Used-Percent": "18", "X-Codex-Secondary-Window-Minutes": "10080" } } },
+    // sign-in refused in hub: do not call api-call
+    { provider: "claude", auth_index: "4", name: "auth.json", email: "auth@example.com", unavailable: true, status_message: "unauthorized (refresh token invalid)", cooldowns: [{ scope: "credential", reason: "unauthorized", retry_at: retryAt }] },
+    // unavailable with no known reason: do not fabricate a cause
+    { provider: "claude", auth_index: "5", name: "mystery.json", email: "mystery@example.com", unavailable: true, status_message: "", cooldowns: [] },
+  ];
+  const calls: string[] = [];
+  maker.mockImplementation((async (url: string, { body }: { body?: string }) => {
+    if (!body) return Response.json({ files });
+    const { auth_index } = JSON.parse(body) as { auth_index: string };
+    calls.push(auth_index);
+    if (auth_index === "1") return Response.json({ status_code: 200, body: JSON.stringify({ five_hour: { utilization: 100, resets_at: "2027-01-01T00:00:00Z" }, seven_day: { utilization: 70, resets_at: null } }) });
+    if (auth_index === "2") return Response.json({ status_code: 429, body: "" });
+    if (auth_index === "3") return Response.json({ status_code: 503, body: "" });
+    if (auth_index === "5") return new Response("upstream error", { status: 502 });
+    return Response.json({ status_code: 401, body: "" });
+  }) as typeof fetch);
+
+  const limits = new Limits(state, () => new Set());
+  expect(await read(limits)).toEqual([
+    "claude|auth@example.com|, hub_signed_out",
+    "claude|mystery@example.com|, hub",
+    "claude|rest-sig@example.com|, session 1, week 0.53, resting",
+    "claude|rest@example.com|, session 1, week 0.7, resting",
+    "codex|codex-sig@example.com|, session 0.42, week 0.18",
+  ]);
+  expect(calls.sort()).toEqual(["1", "2", "3", "5"]);
+  expect(limits.now().find(({ account }) => account === "rest@example.com")).toMatchObject({ problem: "resting", until: Date.parse(retryAt) });
+  expect(limits.now().find(({ account }) => account === "rest-sig@example.com")).toMatchObject({ problem: "resting", until: Date.parse(retryAt) });
+  expect(limits.now().find(({ account }) => account === "codex-sig@example.com")).toMatchObject({ plan: "pro", problem: null });
+
+  // hub unreachable later: every known hub account keeps its last numbers with hub_down
+  later = 6 * 60_000;
+  maker.mockImplementation((async () => { throw new Error("ECONNREFUSED"); }) as unknown as typeof fetch);
+  expect(await read(limits)).toEqual([
+    "claude|auth@example.com|, hub_down",
+    "claude|mystery@example.com|, hub_down",
+    "claude|rest-sig@example.com|, session 1, week 0.53, hub_down",
+    "claude|rest@example.com|, session 1, week 0.7, hub_down",
+    "codex|codex-sig@example.com|, session 0.42, week 0.18, hub_down",
+  ]);
+});
+
+there("reads Codex's own rollout records passively when the maker does not answer or before polling again", async () => {
+  for (const name of [".claude", ".claude.json", ".codex", ".codex-b", "ovis/cliproxy.json"]) rmSync(join(home, name), { recursive: true, force: true });
+  const key = token({ exp: real() / 1000 + 3600, "https://api.openai.com/auth": { chatgpt_account_user_id: "me__shop", chatgpt_account_id: "shop", chatgpt_user_id: "me" }, "https://api.openai.com/profile": { email: "me@example.com" } });
+  await write(".codex/auth.json", { tokens: { access_token: key, account_id: "shop" } });
+  const resets = Math.floor((Date.now() + 2 * HOUR) / 1000), weekResets = Math.floor((Date.now() + 48 * HOUR) / 1000);
+  const rollout = async (name: string, lines: unknown[], offsetMs = 0): Promise<void> => {
+    const file = join(home, `.codex/sessions/2026/12/26/${name}`);
+    await Bun.write(file, `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
+    const at = (Date.now() + offsetMs) / 1000;
+    utimesSync(file, at, at);
+  };
+  // another workspace's rollout is skipped, and one with null limits falls through to the real one
+  await rollout("rollout-2026-12-26T05-03-00-other.jsonl", [
+    { type: "session_meta", payload: { creator_account_id: "other-shop" } },
+    { timestamp: new Date(Date.now()).toISOString(), type: "event_msg", payload: { type: "token_count", rate_limits: { limit_id: "codex", primary: { used_percent: 99, window_minutes: 300, resets_at: resets } } } },
+  ], 3_000);
+  await rollout("rollout-2026-12-26T05-02-00-empty.jsonl", [
+    { type: "session_meta", payload: { creator_account_id: "shop" } },
+    { timestamp: new Date(Date.now()).toISOString(), type: "event_msg", payload: { type: "token_count", rate_limits: { limit_id: "codex", primary: null, secondary: null } } },
+  ], 2_000);
+  await rollout("rollout-2026-12-26T05-01-00-real.jsonl", [
+    { type: "session_meta", payload: { creator_account_id: "shop", creator_user_id: "me" } },
+    { timestamp: new Date(Date.now()).toISOString(), type: "event_msg", payload: { type: "token_count", rate_limits: { limit_id: "codex", primary: { used_percent: 35, window_minutes: 300, resets_at: resets }, secondary: { used_percent: 12, window_minutes: 10080, resets_at: weekResets } } } },
+  ], 1_000);
+
+  maker.mockImplementation((async (url: string) => { asked.push(url); return answers(url); }) as typeof fetch);
+  answers = () => new Response("", { status: 429, headers: { "retry-after": "600" } });
+  const limits = new Limits(state, () => new Set());
+  expect(await read(limits)).toEqual(["codex|me@example.com|shop, session 0.35, week 0.12"]);
+
+  // after a real read, a fresher rollout skips an unnecessary usage API poll
+  later = 11 * 60_000;
+  answers = () => Response.json(OTHER);
+  expect(await read(limits)).toEqual(["codex|me@example.com|shop, session 0.4, week 0.1"]);
+  asked = [];
+  later = 17 * 60_000;
+  await rollout("rollout-2026-12-26T05-17-00-fresh.jsonl", [
+    { type: "session_meta", payload: { creator_account_id: "shop" } },
+    { timestamp: new Date(Date.now() - 30_000).toISOString(), type: "event_msg", payload: { type: "token_count", rate_limits: { limit_id: "codex", primary: { used_percent: 55, window_minutes: 300, resets_at: resets }, secondary: { used_percent: 15, window_minutes: 10080, resets_at: weekResets } } } },
+  ], 0);
+  expect(await read(limits)).toEqual(["codex|me@example.com|shop, session 0.55, week 0.15"]);
   expect(asked).toEqual([]);
 });

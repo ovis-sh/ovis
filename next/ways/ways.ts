@@ -7668,6 +7668,86 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(strip.getByText("90%"));
   } },
 
+  "resting, hub sign-in, hub down, and slow-down limits say the same in the strip and on the card": { size: { width: 1280, height: 800 }, async walk({ page, pc, pcs, open }) {
+    const now = Date.now(), min = 60_000, hour = 60 * min;
+    // replace default limits across all PCs with one of each state: resting, fresh slow_down (<1h), old slow_down (>=1h), hub_signed_out, expired
+    for (const one of pcs.values()) for (const [key] of [...one.entities]) if (key.startsWith("limit:")) one.gone(key);
+    pc.put(
+      { kind: "limit", id: "claude|rest@example.com|", agent: "claude", account: "rest@example.com", plan: "max", place: 0, read: now - 3 * min, windows: [{ span: "session", of: null, used: 1, resets: now + 2 * hour + 10 * min }, { span: "week", of: null, used: .72, resets: now + 48 * hour }], extra: null, problem: "resting", until: now + 2 * hour + 10 * min },
+      { kind: "limit", id: "codex|fresh@example.com|", agent: "codex", account: "fresh@example.com", plan: "pro", place: 1, read: now - 12 * min - 35_000, windows: [{ span: "session", of: null, used: .38, resets: now + 3 * hour }], extra: null, problem: "slow_down", until: now + 10 * min },
+      { kind: "limit", id: "cursor|old@example.com|", agent: "cursor", account: "old@example.com", plan: "pro", place: 2, read: now - 2 * hour - 35_000, windows: [{ span: "session", of: null, used: .25, resets: now + 3 * hour }], extra: null, problem: "slow_down", until: now + 15 * min },
+      { kind: "limit", id: "copilot|auth@example.com|", agent: "copilot", account: "auth@example.com", plan: null, place: 3, read: now - 40 * min, windows: [{ span: "session", of: null, used: .45, resets: now - 5 * min }], extra: null, problem: "hub_signed_out" },
+    );
+
+    const check = async (ko: boolean): Promise<void> => {
+      if (ko) await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ language: "ko" }))`);
+      await open("/next/");
+      const strip = page.getByRole("button", { name: ko ? /^구독 사용량/ : /^Subscription usage/ });
+      const usage = page.getByRole("dialog", { name: ko ? "구독 사용량" : "Subscription usage" });
+      await see(strip.getByText("0%"));
+      const label = (await strip.getAttribute("aria-label")) ?? "";
+      const restText = ko ? /한도를 다 써서 쉬는 중 · 2시간 (?:9|10|11)분 후 다시/ : /Resting: its limit is used up · Again in 2h (?:9|10|11)m/;
+      const freshAge = ko ? "12분 전" : "12m ago";
+      const oldSlowText = ko ? /방금 많이 물어봐서 1[456]분 뒤에 다시 읽어요/ : /Asked too often; reading again in 1[456]m/;
+      const hubAuthText = ko ? "허브에서 다시 로그인해야 해요" : "Sign in again in the hub.";
+      const resetText = ko ? "마지막 확인 뒤 초기화됨" : "Reset since last read";
+
+      // strip aria-label carries the same words as the cards
+      ok(restText.test(label), label);
+      ok(label.includes(freshAge), label);
+      ok(oldSlowText.test(label), label);
+      ok(label.includes(hubAuthText), label);
+      ok(label.includes(resetText), label);
+      // resting and fresh slow_down (<1h) are NOT dimmed on the strip; old slow_down and hub_signed_out ARE dimmed
+      const dimmed = await strip.locator("> span > span").evaluateAll((els) => els.map((el) => el.className.includes("opacity-55")));
+      deepEqual(dimmed, [false, false, true, true]);
+
+      await strip.click();
+      await see(usage);
+      const restCard = usage.getByRole("listitem", { name: "Claude · rest@example.com" });
+      const freshCard = usage.getByRole("listitem", { name: "Codex · fresh@example.com" });
+      const oldCard = usage.getByRole("listitem", { name: "Cursor · old@example.com" });
+      const authCard = usage.getByRole("listitem", { name: "GitHub Copilot · auth@example.com" });
+
+      await see(restCard.getByText(restText));
+      ok((await restCard.getByText(restText).getAttribute("class"))!.includes("text-dim"));
+      equal(await restCard.getByRole("meter", { name: ko ? "세션" : "Session" }).getAttribute("aria-valuetext"), ko ? "0% 남음" : "0% left");
+
+      // fresh slow_down (<1h): only age, quiet colour, nothing red
+      await see(freshCard.getByText(freshAge, { exact: true }));
+      equal(await freshCard.locator(".text-blocked").count(), 0);
+      // older slow_down (>=1h): quiet wording with wait time, nothing red
+      await see(oldCard.getByText(oldSlowText));
+      equal(await oldCard.locator(".text-blocked").count(), 0);
+      // hub sign-in refused + expired window
+      await see(authCard.getByText(hubAuthText));
+      await see(authCard.getByText(resetText));
+
+      // hub down across two accounts: ONE line for the hub, not repeated per card
+      pc.put(
+        { kind: "limit", id: "claude|rest@example.com|", agent: "claude", account: "rest@example.com", plan: "max", place: 0, read: now - 3 * min, windows: [{ span: "session", of: null, used: .4, resets: now + 2 * hour }], extra: null, problem: "hub_down" },
+        { kind: "limit", id: "codex|fresh@example.com|", agent: "codex", account: "fresh@example.com", plan: "pro", place: 1, read: now - 12 * min, windows: [{ span: "session", of: null, used: .38, resets: now + 3 * hour }], extra: null, problem: "hub_down" },
+      );
+      const hubDownText = ko ? "허브에 연결하지 못했어요" : "Could not reach the hub.";
+      await see(usage.getByText(hubDownText));
+      equal(await usage.getByText(hubDownText).count(), 1);
+      // last numbers stay visible on both cards
+      equal(await restCard.getByRole("meter", { name: ko ? "세션" : "Session" }).getAttribute("aria-valuetext"), ko ? "60% 남음" : "60% left");
+      equal(await freshCard.getByRole("meter", { name: ko ? "세션" : "Session" }).getAttribute("aria-valuetext"), ko ? "62% 남음" : "62% left");
+      // strip also mentions hub down ONCE, not once per account
+      const downLabel = (await strip.getAttribute("aria-label")) ?? "";
+      equal(downLabel.split(hubDownText).length - 1, 1);
+    };
+
+    await check(false);
+    // restore for Korean check
+    pc.put(
+      { kind: "limit", id: "claude|rest@example.com|", agent: "claude", account: "rest@example.com", plan: "max", place: 0, read: now - 3 * min, windows: [{ span: "session", of: null, used: 1, resets: now + 2 * hour + 10 * min }, { span: "week", of: null, used: .72, resets: now + 48 * hour }], extra: null, problem: "resting", until: now + 2 * hour + 10 * min },
+      { kind: "limit", id: "codex|fresh@example.com|", agent: "codex", account: "fresh@example.com", plan: "pro", place: 1, read: now - 12 * min - 35_000, windows: [{ span: "session", of: null, used: .38, resets: now + 3 * hour }], extra: null, problem: "slow_down", until: now + 10 * min },
+    );
+    await check(true);
+  } },
+
   "an agent nobody has said anything to asks what to do, until somebody says it": { async walk({ page, pc, open }) {
     const asks = page.getByRole("log").getByText("What should Claude do in stock?"), replies = page.getByRole("button", { name: "commit and push" });
     pc.change("count", { agent: { id: "claude", name: "Claude Code" }, folder: "/home/me/stock" });
