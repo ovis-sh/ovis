@@ -1450,6 +1450,8 @@ export const WAYS: Ways = {
     await letsGo(page);
     await write(page, "And then rest");
     await until(() => pc.typed.length === 3);
+    // it went before the device had written it down, as those before it were late
+    await holds(page, "sent:", "And then rest");
     await page.reload();
     await see(page.locator(".mine", { hasText: "And then rest" }));
     await Bun.sleep(500);
@@ -9081,10 +9083,10 @@ async function farUp(page: Page, pc: ScriptedPc, open: Way["open"]) {
   };
 }
 
-/** Until the device has kept something by this name that has all these words. */
+/** Until the device has kept something whose name begins so and that has all these words. */
 const holds = (page: Page, key: string, words: string): Promise<void> => until(() => page.evaluate<boolean>(`new Promise((done) => {
   const asked = indexedDB.open("ovis-next");
-  asked.onsuccess = () => { const got = asked.result.transaction("kept").objectStore("kept").get(${JSON.stringify(key)}); got.onsuccess = () => { asked.result.close(); done(got.result?.text === ${JSON.stringify(words)}); }; };
+  asked.onsuccess = () => { const got = asked.result.transaction("kept").objectStore("kept").getAll(IDBKeyRange.bound(${JSON.stringify(key)}, ${JSON.stringify(`${key}\uffff`)})); got.onsuccess = () => { asked.result.close(); done(got.result.some((one) => (one.what ?? one).text === ${JSON.stringify(words)})); }; };
 })`));
 
 /** Tells what came into a part of the page that is read by itself, as screen readers find it. */
