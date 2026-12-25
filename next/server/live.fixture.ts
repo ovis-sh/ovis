@@ -44,7 +44,7 @@ function place(): { root: string; env: Record<string, string | undefined> } {
   process.on("exit", () => clear(root));
   for (const folder of ["config", "state", "run"]) mkdirSync(join(root, folder), { mode: 0o700 });
   return { root, env: {
-    PATH: process.env["PATH"], HOME: root, SHELL: "/bin/sh", TERM: "xterm-256color", HC_SESSION: "next", CLAUDE_CONFIG_DIR: join(root, "claude"),
+    PATH: process.env["PATH"], HOME: root, SHELL: "/bin/sh", TERM: "xterm-256color", LANG: process.platform === "darwin" ? "en_US.UTF-8" : "C.UTF-8", HC_SESSION: "next", CLAUDE_CONFIG_DIR: join(root, "claude"),
     XDG_CONFIG_HOME: join(root, "config"), XDG_STATE_HOME: join(root, "state"), XDG_RUNTIME_DIR: join(root, "run"),
   } };
 }

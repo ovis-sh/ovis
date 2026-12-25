@@ -1,4 +1,4 @@
-// Ovis starts this program so that phones reach the PC from anywhere (see package pc). Nobody needs to start it.
+// Ovis starts this program so that phones reach the PC from anywhere, and it other PCs (see package pc). Nobody needs to start it.
 package main
 
 import (
@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"ovis.sh/connection/pc"
+	"ovis.sh/connection/phone"
 )
 
 func main() {
@@ -24,7 +25,9 @@ func main() {
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	go func() { <-signals; hears.Close() }()
-	if err := pc.Run(in, os.Stdout); err != nil {
+	if err := pc.Run(in, os.Stdout, reaches); err != nil {
 		log.Fatal(err)
 	}
 }
+
+func reaches(changed func(pc string)) pc.Reaches { return phone.Held(changed) }

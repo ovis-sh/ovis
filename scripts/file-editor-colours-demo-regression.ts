@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import type { Page } from "playwright-core";
 import panes from "../apps/web/site/demo/fixtures/panes.json";
 import { HIGHLIGHT_BUDGET_MS } from "../apps/web/src/lib/highlightOffThread.ts";
+import { gotoFirstLoad } from "./browser-page.ts";
 import { withDemoBrowser } from "./demo-browser.ts";
 
 const BLOCK = [
@@ -66,7 +67,9 @@ await withDemoBrowser({ tempPrefix: "ovis-editor-colours-", afterTransport: FILE
   const colours = (page: Page) => page.locator(".file-editor-colours").filter({ visible: true });
 
   const edit = async (page: Page, name: string): Promise<void> => {
-    await page.goto(`${baseUrl}?pane=${encodeURIComponent(panes.api)}&view=chat`);
+    await gotoFirstLoad(page, `${baseUrl}?pane=${encodeURIComponent(panes.api)}&view=chat`, {
+      waitFor: name === LINKED ? page.locator("button.markdown-file", { hasText: LINKED }).first() : ".header-files-button",
+    });
     if (name === LINKED) await page.locator("button.markdown-file", { hasText: LINKED }).first().click();
     else {
       await page.locator(".header-files-button").click();
