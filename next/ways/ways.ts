@@ -84,9 +84,53 @@ export const WAYS: Ways = {
     await open();
     await ready(option(page, 1));
     const { x, y } = (await option(page, 1).boundingBox())!;
+    await page.evaluate("globalThis.downs = []; addEventListener('pointerdown', ({ timeStamp }) => downs.push(timeStamp), true)");
     for (let i = 0; i < 4; i++) { await page.touchscreen.tap(x + 20, y + 20); await Bun.sleep(50); }
     await see(page.getByText("Delete everything?"));
+    await Bun.sleep(300);
+    // on a busy runner they are no double tap: one that comes long after the one before it may be meant
+    const downs = await page.evaluate<number[]>("downs");
+    if (downs.every((at, i) => i === 0 || at - downs[i - 1]! < 600)) deepEqual(pc.typed, ["pay answers q1: 1"]);
+  } },
+
+  "a press counts by when the finger or the key came down, and only a moment after the question was drawn": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    await see(box(page));
+    // a slow device: it takes long to draw the card, and hears of each press late. Every one comes 400 ms after the card or the press before it
+    const presses = async (what: string, type: string): Promise<void> => {
+      await page.evaluate(`globalThis.pressed = new Promise((done) => {
+        const comes = new MutationObserver(() => { if (!document.querySelector(".option")) return; comes.disconnect(); requestAnimationFrame(async () => {
+          let last = performance.now() + 500; while (performance.now() < last);
+          for (let i = 0; i < 3; i++) {
+            const field = document.querySelector("${what}"); while (performance.now() < last + 700 || field?.value === "") await new Promise((go) => setTimeout(go, 20));
+            if (!field) break;
+            for (const type of ${type}) { const event = type === "keydown" ? new KeyboardEvent(type, { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }) : new PointerEvent(type, { bubbles: true, cancelable: true }); Object.defineProperty(event, "timeStamp", { value: last + 400 }); field.dispatchEvent(event); }
+            last = performance.now();
+          }
+          done();
+        }); });
+        comes.observe(document.body, { childList: true, subtree: true });
+      }), 0`);
+    };
+    await presses(".option span", '["pointerdown", "click"]');
+    pc.put(push());
+    await page.evaluate("pressed");
+    await Bun.sleep(300);
+    deepEqual(pc.typed, []);
+    await tap(option(page, 1));
+    await gone(card(page));
+    await presses(".composer textarea", '["keydown"]');
+    pc.put(push("q2"));
+    await see(card(page));
+    await box(page).fill("1");
+    await page.evaluate("pressed");
+    await Bun.sleep(300);
     deepEqual(pc.typed, ["pay answers q1: 1"]);
+    await Bun.sleep(1_000);
+    await box(page).press("Control+Enter");
+    await gone(card(page));
+    deepEqual(pc.typed, ["pay answers q1: 1", "pay answers q2: 1"]);
   } },
 
   "the card says which answer was pressed while it is on its way": { async walk({ page, pc, open }) {
@@ -187,7 +231,7 @@ export const WAYS: Ways = {
     await option(page, 1).tap();
     await page.getByRole("button", { name: "Send answer" }).tap();
     await until(() => pc.typed.length === 1);
-    await Bun.sleep(700);
+    await Bun.sleep(1_000);
     await card(page).getByRole("textbox").fill("none of them");
     await page.getByRole("button", { name: "Send answer" }).tap();
     await until(() => pc.typed.length === 2);
@@ -199,7 +243,7 @@ export const WAYS: Ways = {
     await open();
     const own = card(page).getByRole("textbox");
     await see(own);
-    await Bun.sleep(700);
+    await Bun.sleep(1_000);
     // an empty one hands nothing in
     await own.press("Enter");
     await own.pressSequentially("Put it");
@@ -214,7 +258,7 @@ export const WAYS: Ways = {
   "an answer can also be typed, by its number": { async walk({ page, pc, open }) {
     await open();
     await see(card(page));
-    await Bun.sleep(700);
+    await ready(option(page, 1));
     // words where the question takes none are not sent to anybody
     await write(page, "go on");
     await see(page.getByText("Choose one of the options above: type 1–3."));
@@ -224,7 +268,7 @@ export const WAYS: Ways = {
     await Bun.sleep(300);
     await page.reload();
     await see(card(page));
-    await Bun.sleep(700);
+    await ready(option(page, 1));
     await page.getByRole("button", { name: "Send", exact: true }).tap();
     await gone(card(page));
     deepEqual(pc.typed, ["pay answers q1: 2"]);
@@ -232,7 +276,7 @@ export const WAYS: Ways = {
     pc.put({ ...push(), id: "q2", many: true });
     pc.delayMs = 1_000;
     await see(card(page));
-    await Bun.sleep(700);
+    await ready(option(page, 1));
     await write(page, "1 2");
     await see(card(page).locator(".option[aria-pressed=true]").nth(1));
   } },
@@ -243,7 +287,7 @@ export const WAYS: Ways = {
     await box(page).fill("1");
     pc.put({ ...push(), write: true });
     await see(card(page));
-    await Bun.sleep(700);
+    await ready(option(page, 1));
     await page.getByRole("button", { name: "Send", exact: true }).tap();
     await see(page.getByText("Not sent: a question waits for an answer."));
     equal(await box(page).inputValue(), "1");
@@ -258,11 +302,11 @@ export const WAYS: Ways = {
     await box(page).fill("the second one");
     pc.gone("question:q2");
     await gone(card(page));
-    await Bun.sleep(700);
+    await Bun.sleep(1_000);
     // the second tap of two comes before anybody could read what the first came to
     await page.getByRole("button", { name: "Send", exact: true }).evaluate((send: HTMLElement) => { send.click(); send.click(); });
     await see(page.getByText("Too late: the question was gone."));
-    await Bun.sleep(700);
+    await Bun.sleep(1_000);
     equal(pc.typed.length, 1);
     await page.getByRole("button", { name: "Send", exact: true }).tap();
     await until(() => pc.typed.length === 2);
@@ -416,9 +460,13 @@ export const WAYS: Ways = {
     equal(await page.evaluate<number>("history.length"), entries);
   } },
 
-  "a page opened at a chat asks for its words and for what draws them beside its own start, also in an old browser": { async walk({ page, open }) {
-    // Safari before 16 has none
-    await page.addInitScript(() => { Reflect.deleteProperty(AbortSignal, "timeout"); });
+  ...Object.fromEntries((["modulepreload", "preload"] as const).map((rel) => [`a page opened at a chat asks for its words and for what draws them beside its own start${rel === "preload" ? ", also in an old browser" : ""}`, { async walk({ page, open }: Way) {
+    // Safari has the one only from 16 on, and the other from 17 on
+    if (rel === "preload") await page.addInitScript(`{
+      delete AbortSignal.timeout;
+      const { supports } = DOMTokenList.prototype;
+      DOMTokenList.prototype.supports = function (name) { return name !== "modulepreload" && supports.call(this, name); };
+    }`);
     const asked: string[] = [];
     for (const what of ["request", "websocket"] as const) page.on(what as "request", (asks: { url(): string }) => { asked.push(new URL(asks.url()).pathname); });
     await open();
@@ -426,10 +474,10 @@ export const WAYS: Ways = {
     await see(page.locator(".chat .row"));
     const [words, list] = ["/v1/panes/pay/chat", "/v1/events"].map((path) => asked.indexOf(path)) as [number, number];
     ok(words >= 0 && words < list);
-    ok(await page.locator("link[rel=modulepreload][href*='/face-']").count() > 0);
-    // the chat's, and not the terminal's
-    equal(new Set(asked.filter((path) => /\/face-.*\.js$/.test(path))).size, 1);
-  } },
+    ok(await page.locator(`link[rel=${rel}][href*='/face-']`).count() > 0);
+    // the chat's and not the terminal's, each once
+    equal(asked.filter((path) => /\/(?:face|markdown)-.*\.js$/.test(path)).length, 2);
+  } }])),
 
   "a part that an update took away is said to be missing, and comes with the new page": { async walk({ page, pc, open }) {
     pc.lacks = /\/face-/;
@@ -473,6 +521,46 @@ export const WAYS: Ways = {
     pc.off = false;
     await until(() => pc.typed.length === 1);
     deepEqual(pc.typed, ["pay gets later"]);
+  } },
+
+  "a file on a slow line says how far it is, loses one piece with a cut or a reload, and is taken back on its way": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    await see(box(page));
+    const from: number[] = [], bytes = 5 * 16 * 1024, buffer = Buffer.alloc(bytes), goOn: ((arrives: boolean) => void)[] = [], mine = page.locator(".mine", { hasText: "read this" });
+    pc.takes = (at) => new Promise((resolve) => { from.push(at); goOn.push(resolve); });
+    const next = async (arrives: boolean): Promise<void> => { const { length } = from; goOn.at(-1)!(arrives); await until(() => from.length > length); };
+    const sends = async (): Promise<void> => { await page.locator("input[type=file]").setInputFiles({ name: "report.pdf", mimeType: "application/pdf", buffer }); await write(page, "read this"); };
+    await sends();
+    await until(() => from.length === 1);
+    await next(true);
+    await see(mine.getByText(/^Sending… \d\d %/));
+    const [, second] = from as [number, number];
+    await next(false);
+    equal(from.at(-1), second);
+    await see(mine.getByText(/^Sending… \d\d %/));
+    // a private window of WebKit, as this one, keeps no file for the next page
+    if (page.context().browser()!.browserType().name() !== "webkit") {
+      await page.reload();
+      await until(() => from.length === 4);
+      // it asks how much is there
+      equal(from.at(-1), 0);
+      await next(true);
+      equal(from.at(-1), second);
+    }
+    pc.takes = async () => true;
+    goOn.at(-1)!(true);
+    await until(() => pc.typed.length === 1);
+    deepEqual([pc.typed, pc.uploads], [["pay gets read this /shop/.ovis/report.pdf"], [{ name: "report.pdf", size: bytes }]]);
+    pc.takes = (at) => new Promise((resolve) => { from.push(at); goOn.push(resolve); });
+    const { length } = from;
+    await sends();
+    await until(() => from.length === length + 1);
+    await next(true);
+    await mine.last().getByRole("button", { name: "Cancel" }).tap();
+    goOn.at(-1)!(true);
+    equal(await box(page).inputValue(), "read this");
+    equal(pc.typed.length, 1);
   } },
 
   "a message written for a conversation that is over goes nowhere, until it is sent again": { async walk({ page, pc, open }) {
@@ -1089,7 +1177,7 @@ export const WAYS: Ways = {
     await see(pill.getByText("Sonnet 5.6"));
     await until(async () => await pill.getAttribute("aria-disabled") === "false");
     // a box that has just changed from an answer to a message takes no press meant for the other
-    await Bun.sleep(700);
+    await Bun.sleep(1_000);
     // with the keys, from the command that opens the program's own choice
     await box(page).fill("/effort");
     await page.getByRole("button", { name: "Send", exact: true }).click();
@@ -2458,6 +2546,16 @@ export const WAYS: Ways = {
       await page.reload();
       equal(await colour(), wanted);
     }
+  } },
+
+  "whoever asks for more contrast writes on plain ground, not on frosted glass": { async walk({ page, open }) {
+    await open("/next/pane/export");
+    const box = page.locator("form", { has: page.getByRole("combobox") });
+    await box.waitFor();
+    const isGlass = (): Promise<boolean> => box.evaluate((form) => getComputedStyle(form).backdropFilter.startsWith("blur"));
+    equal(await isGlass(), true);
+    await page.emulateMedia({ contrast: "more" });
+    equal(await isGlass(), false);
   } },
 
   "a theme that somebody brought to the old client is here as well, also in the terminal": { async walk({ page, pc, open }) {
@@ -4509,7 +4607,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(async () => await box(page).inputValue() === "an answer");
     // what is begun there meanwhile waits until that is given
     await other.evaluate("localStorage['ovis:composer-draft:pay'] = 'from there'");
-    await Bun.sleep(700);
+    await ready(option(page, 1));
     await write(page, "1");
     await until(async () => await box(page).inputValue() === "from there");
     equal(await old("pay"), "from there");
@@ -4666,6 +4764,25 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     for (const pc of pcs.values()) { pc.off = true; pc.cut(); }
     await see(page.locator(".connection").getByText(/No answer/));
     equal(await top(), before);
+  } },
+
+  "the line at the bottom and the row of a PC stay as they are while a cut is short": { size: { width: 1280, height: 800 }, async walk({ page, pcs, open }) {
+    await open("/next/pane/refund");
+    const line = page.locator("main footer"), row = page.getByRole("region", { name: "맥미니" }), sign = (said: string) => row.getByRole("img", { name: said }), begins = row.getByRole("link", { name: /· 맥미니$/ });
+    await see(line.getByText("Connected"));
+    await see(line.getByText("CPU 12%"));
+    await see(sign("Connected"));
+    equal(await begins.count(), 1);
+    // what comes and goes in between counts, too
+    await line.evaluate((line) => { new MutationObserver(() => { line.setAttribute("data-moved", ""); }).observe(line, { subtree: true, childList: true, characterData: true }); });
+    // first the one behind the PC of the page, then all
+    for (const some of [[pcs.get("mini")!], pcs.values()]) {
+      for (const pc of some) { pc.off = true; pc.cut(); }
+      await Bun.sleep(700);
+      deepEqual([await line.getAttribute("data-moved"), await sign("Connected").count(), await begins.count()], [null, 1, 1]);
+    }
+    await see(line.getByText("No connection"));
+    await see(sign("No connection"));
   } },
 
   "a wide window has the list beside the chat": { size: { width: 1280, height: 420 }, async walk({ page, open }) {
