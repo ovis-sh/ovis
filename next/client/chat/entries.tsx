@@ -1,7 +1,7 @@
 import { Brain, Check, ChevronRight, FileDiff, FilePenLine, FileText, Images, LoaderCircle, Search, SquareTerminal, Wrench, X, type LucideIcon } from "lucide-react";
 import { memo, type ReactNode, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { asksToAllow } from "../../protocol/plain.ts";
-import type { Detail, Entry } from "../../protocol/v1.ts";
+import type { Detail, Entry, Receipt } from "../../protocol/v1.ts";
 import { SIGNS } from "../box/files.ts";
 import { broken } from "../broken-words.ts";
 import { saidOf } from "../card.tsx";
@@ -20,7 +20,7 @@ import { Markdown, Own, PictureAddress, Words } from "./markdown.tsx";
 import { Folded, NoteRow } from "./notes.tsx";
 import { isPath, sharedEnds } from "./paths.ts";
 import type { ChatReader } from "./reader.ts";
-import { type Kind, kindOf, type Row } from "./rows.ts";
+import { type Kind, kindOf, type Row, type UnreadRow } from "./rows.ts";
 import { upTo } from "./scroll.ts";
 
 type Work = Extract<Row, { kind: "work" }>;
@@ -32,9 +32,10 @@ export type Live = { status: "working" | "blocked" | "cut"; since: number | unde
 const LINE = "flex min-h-8.5 w-full items-center gap-2 rounded-md px-1 text-left text-sm text-dim touch:min-h-11";
 
 /** One row of the chat. It is drawn again only when something in it changed, however long the chat is. */
-export const RowView = memo((given: RowProps) => <Held of={given.row} instead={(again) => <RowBroke {...given} again={again} />}><RowIn {...given} /></Held>, (a, b) => a.reader === b.reader && a.act === b.act && a.live?.status === b.live?.status && a.live?.since === b.live?.since && a.live?.says === b.live?.says && same(a.row, b.row));
+export const RowView = memo((given: RowProps) => <Held of={given.row} instead={(again) => <RowBroke {...given} again={again} />}><RowIn {...given} /></Held>, (a, b) => a.reader === b.reader && a.act === b.act && a.live?.status === b.live?.status && a.live?.since === b.live?.since && a.live?.says === b.live?.says && a.agent === b.agent && same(a.row, b.row));
 
-interface RowProps { row: Row; live?: Live; reader: Reader; act: Acts }
+/** `agent`: what somebody calls the one that is talked with. */
+interface RowProps { row: Row; live?: Live; agent?: string | undefined; reader: Reader; act: Acts }
 /** One that cannot be drawn takes no other with it, and its words are there as they were written. */
 function RowBroke({ row, act, again }: RowProps & { again: () => void }) {
   const text = row.kind === "entry" && "text" in row.entry ? row.entry.text : row.kind === "sent" && row.sent.what.kind === "message" ? row.sent.what.text : "";
@@ -42,13 +43,14 @@ function RowBroke({ row, act, again }: RowProps & { again: () => void }) {
   const own = row.kind === "sent" && row.sent.what.kind === "message";
   return <><p className="text-sm text-dim">{broken.part} {!own && <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={again}>{t.tryAgain}</button>}</p>{text && <p className="text-chat break-words whitespace-pre-wrap">{text}</p>}{own && <Went sent={row.sent} act={act} said={newsOf(row.sent, row.waits?.n)} />}</>;
 }
-function RowIn({ row, live = null, reader, act }: RowProps) {
+function RowIn({ row, live = null, agent = "", reader, act }: RowProps) {
   if (row.kind === "work") return <WorkRow work={row} live={live} reader={reader} />;
   if (row.kind === "foot") return <Foot text={row.text} at={row.at} />;
-  if (row.kind === "sent") return row.sent.what.kind === "answer" ? <AnswerRow sent={row.sent} act={act} /> : <MessageRow sent={row.sent} waits={row.waits} act={act} />;
+  if (row.kind === "unread") return <Unread row={row} agent={agent} act={act} />;
+  if (row.kind === "sent") return row.sent.what.kind === "answer" ? <AnswerRow sent={row.sent} act={act} /> : <MessageRow {...row} act={act} />;
   const { entry } = row;
   switch (entry.type) {
-    case "user": return <Mine entry={entry} reader={reader} />;
+    case "user": return <Mine entry={entry} reader={reader} unread={row.unread} />;
     case "text": return <>{entry.text !== "" && <div className="says"><Markdown text={entry.text} /></div>}<Pictures of={entry} reader={reader} /></>;
     case "note": return <NoteRow note={entry} />;
     // where they do not fit beside it, the files stand below what is said of all of them
@@ -56,20 +58,20 @@ function RowIn({ row, live = null, reader, act }: RowProps) {
   }
 }
 
-/** A message of a person, with its time and a copy of it: the same on its way and once the record has it. */
-const Bubble = ({ text, files, sent = [], at, look = "" }: { text: string; files: readonly string[]; /** Paths of files they sent along. */ sent?: readonly string[]; at: number | null; look?: string }): ReactNode => <div className="flex flex-col items-end gap-1 wide:flex-row-reverse wide:gap-2 touch:flex-col">
-  <div className={`me m-0 ml-auto w-fit max-w-[92%] min-w-0 rounded-xl rounded-br-sm border border-bubble-line bg-bubble px-4 py-3 text-chat/[1.65] text-strong wide:max-w-[80%] ${look}`}><Said text={text} /><Files names={files} /><Files names={sent} called={sentAs} open /></div><Foot text={text} at={at} own />
+/** A message of a person, with its time and a copy of it: the same on its way and once the record has it. One that is `unread` is quieter. */
+const Bubble = ({ text, files, sent = [], at, look = "", unread = false }: { text: string; files: readonly string[]; /** Paths of files they sent along. */ sent?: readonly string[]; at: number | null; look?: string; unread?: boolean | undefined }): ReactNode => <div className="flex flex-col items-end gap-1 wide:flex-row-reverse wide:gap-2 touch:flex-col">
+  <div className={`me m-0 ml-auto w-fit max-w-[92%] min-w-0 rounded-xl rounded-br-sm border border-bubble-line text-chat/[1.65] wide:max-w-[80%] ${unread ? "px-3.5 py-1.5" : "bg-bubble px-4 py-3 text-strong"} ${look}`}><Said text={text} /><Files names={files} /><Files names={sent} called={sentAs} open /></div><Foot text={text} at={at} own />
 </div>;
 
 type Reader = Pick<ChatReader, "detail" | "picture">;
 
 /** What somebody said. The pictures they sent along stand over it as they did on their way, the other files under it. */
-function Mine({ entry, reader }: { entry: Extract<Entry, { type: "user" }>; reader: Reader }) {
+function Mine({ entry, reader, unread }: { entry: Extract<Entry, { type: "user" }>; reader: Reader; unread: boolean | undefined }) {
   const { words, files } = attachedIn(entry.text), address = useContext(PictureAddress), pictures = files.filter((file) => address(file)), others = files.filter((file) => !address(file)), shots = useShots(pictures.length > 0);
   return <>
     <Pictures of={entry} reader={reader} look="justify-end" />
     {pictures.length > 0 && <div className={`${SHOTS} justify-end`}>{shots ? <shots.Shots urls={pictures.map((file) => address(file)!)} names={pictures.map(sentAs)} paths={pictures} /> : pictures.length > 1 && pictures.map((file) => <i key={file} className="size-36" />)}</div>}
-    {(words !== "" || others.length > 0 || !(entry.pictures || pictures.length > 0)) && <Bubble text={words} files={entry.files} sent={others} at={entry.at} />}
+    {(words !== "" || others.length > 0 || !(entry.pictures || pictures.length > 0)) && <Bubble text={words} files={entry.files} sent={others} at={entry.at} unread={unread} />}
   </>;
 }
 
@@ -113,7 +115,8 @@ function Said({ text }: { text: string }) {
 /** Rows are made anew at each reading, from entries that stay the same objects. */
 function same(a: Row, b: Row): boolean {
   if (a.kind === "entry" && b.kind === "entry") return a.entry === b.entry;
-  if (a.kind === "sent" && b.kind === "sent") return a.sent === b.sent && a.waits?.n === b.waits?.n && a.waits?.since === b.waits?.since;
+  if (a.kind === "unread" && b.kind === "unread") return a.n === b.n && a.since === b.since && a.now === b.now;
+  if (a.kind === "sent" && b.kind === "sent") return a.sent === b.sent && a.unread === b.unread && a.waits?.n === b.waits?.n && a.waits?.since === b.waits?.since;
   if (a.kind === "foot" && b.kind === "foot") return a.text === b.text && a.at === b.at;
   return a.kind === "work" && b.kind === "work" && a.took === b.took && a.entries.length === b.entries.length && a.entries.every((entry, i) => entry === b.entries[i]);
 }
@@ -237,7 +240,7 @@ function ToolRow({ tool, shared, working, reader }: { tool: Tool; shared: string
 
 /** What can be done with something sent from here. */
 /** `again`: null where this device may only watch. */
-export interface Acts { forget(sent: Sent): void; /** The record has it as this entry, or never had it. */ recorded(sent: Sent, entry?: string): void; again: ((sent: Sent) => void) | null; edit(sent: Sent): void; /** The way there. */ terminal: ReactNode }
+export interface Acts { forget(sent: Sent): void; /** The record has it as this entry, or never had it. */ recorded(sent: Sent, entry?: string): void; again: ((sent: Sent) => void) | null; edit(sent: Sent): void; /** Has the agent read now what waits, and is over once the chat shows what came of it; null where this device may only watch. */ now: (() => Promise<Receipt | null>) | null; /** The way there. */ terminal: ReactNode }
 
 /** Where it was only asked whether it may, or whether to go on, the last that was said about it tells more. */
 function AnswerRow({ sent, act }: { sent: Sent; act: Acts }) {
@@ -281,7 +284,13 @@ function Went({ sent, act, said, far }: { sent: Sent; act: Acts; said: string | 
     {(missing || sent.state === "unclear" || (sent.state === "refused" && !act.again)) && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}
   </p>;
 }
-function MessageRow({ sent, waits, act }: { sent: Sent; waits: Extract<Row, { kind: "sent" }>["waits"]; act: Acts }) {
+const useReadNow = later(() => import("./read-now.tsx"));
+/** Of what waits by the agent's record: that it was not read yet, and how it can be. Its line is as high without the button, which comes and goes with each command. */
+function Unread({ row: { n, since, now }, agent, act }: { row: UnreadRow; agent: string; act: Acts }) {
+  const late = useWhile(since), part = useReadNow(act.now !== null);
+  return <div className={late ? "flex min-h-8.5 flex-wrap items-center justify-end text-xs text-dim touch:min-h-11" : ""}><p role="status">{late && t.notRead(agent, n)}</p>{late && act.now && part && <part.ReadNow can={now} act={act.now} terminal={act.terminal} />}</div>;
+}
+function MessageRow({ sent, waits, unread, act }: Omit<Extract<Row, { kind: "sent" }>, "kind" | "id"> & { act: Acts }) {
   const late = useWhile(waits?.since ?? sent.made), slow = useWhile(sent.made), look = sent.state === "waiting" || (slow && sent.state === "sending") ? "opacity-65" : "";
   // the one whose files are on their way says so itself, whichever goes last
   const far = slow && sent.state === "sending" ? sent.far : undefined, said = newsOf(sent, (late && waits?.n) || (far === undefined ? 0 : 1));
@@ -290,8 +299,8 @@ function MessageRow({ sent, waits, act }: { sent: Sent; waits: Extract<Row, { ki
   return (
     <div className="mine">
       {pictures.length > 0 && <div className={`${SHOTS} justify-end ${look}`}>{shots && <shots.Leaving files={pictures} />}</div>}
-      {(sent.what.text !== "" || others.length > 0) && <Bubble text={sent.what.text} files={others.map(({ name }) => name)} at={sent.made} look={look} />}
-      <Went sent={sent} act={act} said={said} far={far} />
+      {(sent.what.text !== "" || others.length > 0) && <Bubble text={sent.what.text} files={others.map(({ name }) => name)} at={sent.made} look={look} unread={unread && slow} />}
+      {!unread && <Went sent={sent} act={act} said={said} far={far} />}
     </div>
   );
 }

@@ -21,6 +21,9 @@ export interface ChatView {
   program?: string | undefined;
   /** Messages wait in the agent's own queue. */
   waits?: true | undefined;
+  /** Those that its record tells to wait, whoever sent them, and whether it can read them now. */
+  queue?: string[] | undefined;
+  now?: true | undefined;
   /** When it is told to go on after the limit it ends with; null where it goes on by itself then. */
   later?: number | null | undefined;
   /** What the agent writes now, as the entry it will be; `unsure`: its PC does not know it any more, and this is the last it told. */
@@ -138,7 +141,7 @@ export class ChatReader {
       // what stood apart may have been left meanwhile
       const here = this.#view;
       this.#show(chat.fresh || !here ? this.#anew(chat)
-        : { ...here, entries: joined(here.entries, chat.entries), after: chat.after, runs: { ...here.runs, ...chat.runs }, program: chat.program, waits: chat.waits, later: chat.later, task: chat.task });
+        : { ...here, entries: joined(here.entries, chat.entries), after: chat.after, runs: { ...here.runs, ...chat.runs }, program: chat.program, waits: chat.waits, queue: chat.queue, now: chat.now, later: chat.later, task: chat.task });
       await this.#keep();
     });
   }
@@ -194,10 +197,10 @@ export class ChatReader {
   /** Where the picture `n` of an entry is. */
   readonly picture = (entry: string, n: number): string => `${this.at}/${encodeURIComponent(entry)}/${n}?${this.#here()}`;
 
-  #anew({ from, conversation, entries, before, after, runs, program, waits, later, task }: Chat): ChatView {
+  #anew({ from, conversation, entries, before, after, runs, program, waits, queue, now, later, task }: Chat): ChatView {
     // a terminal does not always show what the program runs
     const same = program && this.#view?.program === program && this.#view.conversation === conversation ? this.#view.runs : undefined;
-    return { from, conversation, entries, before, after, runs: { ...same, over: undefined, ...runs }, program, waits, later, task };
+    return { from, conversation, entries, before, after, runs: { ...same, over: undefined, ...runs }, program, waits, queue, now, later, task };
   }
 
   get #key(): string { return `chat:${this.address}|${this.pane}`; }

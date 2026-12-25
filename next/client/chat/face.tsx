@@ -7,7 +7,7 @@ import { go, led, overlays } from "../go.ts";
 import { Held } from "../held.tsx";
 import { useModel } from "../model.tsx";
 import { answerTo } from "../news.ts";
-import { isOpen, isTrouble, openedIn, type Sent } from "../outbox.ts";
+import { act as ask, isOpen, isTrouble, openedIn, type Sent, uuid } from "../outbox.ts";
 import { later } from "../later.ts";
 import { linkTo, questionIn } from "../pcs.ts";
 import type { FaceProps } from "../screens/pane.tsx";
@@ -65,6 +65,11 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
   const send = useCallback((what: Sent["what"]): Promise<void> => { if (what.kind === "message") chat.current?.toEnd(); return outbox.send(address, pane.id, what); }, [outbox, address, pane.id]);
   const act = useMemo((): Acts => ({
     terminal,
+    now: pc.watch ? null : async () => {
+      const receipt = await ask(`${address}/v1/panes/${encodeURIComponent(pane.id)}/now`, { request: uuid() });
+      if (receipt) await reader.read();
+      return receipt;
+    },
     forget: ({ request }) => outbox.forget(request),
     recorded: (sent, entry) => outbox.recorded(sent, entry),
     again: pc.watch ? null : ({ request, what, draft }) => {
@@ -73,7 +78,7 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
       void send(what.kind === "message" ? { ...what, ...reader.view() && reader.end(), over: draft ?? what.over } : { kind: "message", text: `${[what.question.prose && what.question.about, what.question.text].filter(Boolean).join("\n").replace(/^/gm, "> ")}\n\n${answerOf(what)}`, files: [], ...reader.end() });
     },
     edit: ({ request, what }) => { outbox.forget(request); if (what.kind === "message") drafts.add(draftKey, { text: what.text, files: what.files.map(({ file }) => file) }); },
-  }), [terminal, outbox, send, drafts, reader, draftKey, pc.watch]);
+  }), [terminal, outbox, send, drafts, reader, address, pane.id, draftKey, pc.watch]);
   // of a press and what comes of it nothing may be told twice
   const busy = question !== undefined || (now.status === "working" && !now.background) || sent.some((one) => one.what.kind === "message" && (isOpen(one) || (one.state === "delivered" && one.entry === undefined && !one.opened && !isUnwritten(one))));
   const { program, look: lookAt } = model, limits = useMemo(() => ({ reader, live: connected, ways: pc.watch ? null : {

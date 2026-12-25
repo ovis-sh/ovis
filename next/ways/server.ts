@@ -34,6 +34,8 @@ export class ScriptedPc {
   readonly waits = new Set<string>();
   /** By pane, when its agent is told to go on after a limit, as somebody asked for; null where it does so by itself. */
   readonly later = new Map<string, number | null>();
+  /** By pane, what its record tells to wait. */
+  readonly #queued = new Map<string, Pick<Chat, "queue" | "now">>();
   /** Those of which no record is found: their terminal is the chat. */
   readonly unread = new Set<string>();
   /** By pane, what its program runs and offers. */
@@ -231,6 +233,12 @@ export class ScriptedPc {
     return () => { all.delete(say); };
   }
 
+  /** What waits in the agent's own queue, the oldest first; `now`: it can be read at once. */
+  queue(pane: string, queue: string[], now = false): void {
+    this.#queued.set(pane, queue.length > 0 ? { queue, ...now && { now } } : {});
+    this.change(pane, { chat: `${this.#conversation.get(pane) ?? 0}.queue.${Math.random()}` });
+  }
+
   /** The pane goes on with another conversation, as after `/clear`. */
   another(pane: string, entries: Entry[]): void {
     this.#conversation.set(pane, (this.#conversation.get(pane) ?? 0) + 1);
@@ -303,7 +311,7 @@ export class ScriptedPc {
       return this.loseNext > 0 ? (this.loseNext -= 1, Response.json({ error: { code: "machine_unavailable", message: "The connection to the PC was interrupted" } }, { status: 502 })) : made;
     }
     if (path === "/v1/files") return this.#file(request, query);
-    const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|files|pieces|chat|commands|aside|seen|changes|model|later|find|work|lines)(?:\/(.+))?$/.exec(path) ?? [];
+    const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|now|files|pieces|chat|commands|aside|seen|changes|model|later|find|work|lines)(?:\/(.+))?$/.exec(path) ?? [];
     if (!what) return new Response(null, { status: 404 });
     const pane = decodeURIComponent(id!);
     if (this.delayMs) await Bun.sleep(this.delayMs);
@@ -493,6 +501,9 @@ export class ScriptedPc {
       this.typed.push(`${pane} takes ${"model" in to ? to.model : to.effort}`);
       this.runs.set(pane, "model" in to ? { ...runs, model: { id: to.model, name: this.models.get(pane)!.models.find(({ id }) => id === to.model)!.name } } : { ...runs, effort: to.effort });
       this.change(pane, { chat: `${this.#conversation.get(pane) ?? 0}.runs.${Math.random()}` });
+    } else if (what === "now") {
+      this.typed.push(`${pane} reads now`);
+      this.queue(pane, []);
     } else if (what === "later") {
       const wish = Later.parse(body), limit = limitIn(this.chats.get(pane) ?? []);
       if (!("off" in wish) && (limit?.id !== wish.entry || limit.limit.opens === null)) return { request, result: "refused", why: "conversation" };
@@ -527,7 +538,7 @@ export class ScriptedPc {
     return Response.json({
       from: "record", conversation, fresh: before === null && after === null, entries: all.slice(start, end),
       before: after === null && start > 0 ? String(start) : null, after: before === null ? String(open < 0 ? all.length : open) : null,
-      ...this.waits.has(pane) && { waits: true }, ...this.later.has(pane) && { later: this.later.get(pane)! }, ...this.runs.has(pane) && { runs: this.runs.get(pane) }, ...this.models.has(pane) && { program: `p${this.entities.has(`pane:${pane}`) ? (this.entities.get(`pane:${pane}`) as Pane).agent?.id : ""}` }, ...helper !== null && { helper }, ...task && { task },
+      ...this.waits.has(pane) && { waits: true }, ...this.#queued.get(pane), ...this.later.has(pane) && { later: this.later.get(pane)! }, ...this.runs.has(pane) && { runs: this.runs.get(pane) }, ...this.models.has(pane) && { program: `p${this.entities.has(`pane:${pane}`) ? (this.entities.get(`pane:${pane}`) as Pane).agent?.id : ""}` }, ...helper !== null && { helper }, ...task && { task },
     });
   }
 

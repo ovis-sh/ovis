@@ -557,8 +557,12 @@ export const WAYS: Ways = {
     pc.change("retry", { status: "blocked" });
     await see(page.locator(".note").getByRole("link", { name: "View", exact: true }));
     equal(await page.locator(".note").getByRole("button", { name: "Yes", exact: true }).count(), 0);
+    pc.queue("export", ["Then push it"], true);
     await open("/next/pane/export");
     await see(page.getByText("This device can only watch."));
+    // it sees what the agent has not read yet
+    await see(page.getByText("has not read this yet"));
+    equal(await page.getByRole("button", { name: "Read now", exact: true }).count(), 0);
     // nor does new work begin on any PC
     await page.getByRole("button", { name: "More" }).tap();
     await see(page.getByText("Copy link"));
@@ -1147,6 +1151,93 @@ export const WAYS: Ways = {
     pc.off = true;
     pc.cut();
     await tells("", "", "");
+  } },
+
+  "what waits for an agent stands as one quiet block, not read yet, and can be read at once only while a command runs": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", since: Date.now() });
+    await open();
+    const block = page.getByRole("log"), press = page.getByRole("button", { name: "Read now", exact: true }), line = page.getByRole("status").filter({ hasText: "has not read" }), alert = page.getByRole("alert"), bubble = (words: string) => block.getByText(words, { exact: true });
+    const says = (words: string): Promise<void> => until(async () => (await line.allTextContents()).join() === words);
+    await write(page, "Run the tests too");
+    pc.queue("pay", ["Run the tests too"]);
+    await says("Claude has not read this yet");
+    equal(await press.count(), 0);
+    // the button comes and goes with each command, and moves nothing
+    await Bun.sleep(300);
+    const top = (await bubble("Run the tests too").boundingBox())!.y;
+    pc.queue("pay", ["Run the tests too"], true);
+    await see(press);
+    equal((await bubble("Run the tests too").boundingBox())!.y, top);
+    pc.queue("pay", ["Run the tests too"]);
+    await gone(press);
+    // others wait too, one from another device before the last of this one
+    await write(page, "And the linter");
+    pc.queue("pay", ["Run the tests too", "Look at the log", "And the linter"], true);
+    await says("Claude has not read 3 messages yet");
+    const said = await block.innerText(), at = ["Run the tests too", "Look at the log", "And the linter", "Claude has not read 3 messages yet", "Read now"].map((words) => said.indexOf(words));
+    ok(at[0]! >= 0 && at.every((i, n) => n === 0 || i > at[n - 1]!) && said.indexOf("Look at the log") === said.lastIndexOf("Look at the log"));
+    // somebody types at the terminal: nothing is pressed, and that is said, also when another message comes
+    pc.next = (request) => ({ request, result: "refused", why: "draft" });
+    await press.tap();
+    await see(alert.getByText("Not done: somebody's words stand in the terminal's input line."));
+    await see(alert.getByRole("link", { name: "See the terminal" }));
+    pc.queue("pay", ["From the PC", "Run the tests too", "Look at the log", "And the linter"], true);
+    await says("Claude has not read 4 messages yet");
+    equal(await alert.count(), 1);
+    pc.next = (request) => ({ request, result: "unclear" });
+    await press.tap();
+    await see(alert.getByText("Not sure that was done."));
+    // where nobody knows what became of it nothing is said of it, and what was said stays
+    pc.off = true;
+    pc.cut();
+    await gone(line);
+    await see(bubble("From the PC"));
+    await page.reload();
+    await see(bubble("From the PC"));
+    await Bun.sleep(500);
+    equal(await line.count() + await press.count(), 0);
+    pc.off = false;
+    await says("Claude has not read 4 messages yet");
+    // nor of what the device kept, until the PC has told
+    pc.delayMs = 1_500;
+    await page.reload();
+    await see(bubble("From the PC"));
+    await Bun.sleep(300);
+    equal(await line.count() + await press.count(), 0);
+    pc.delayMs = 0;
+    await says("Claude has not read 4 messages yet");
+    deepEqual(pc.typed, ["pay gets Run the tests too", "pay gets And the linter"]);
+    // one press is one, however long it takes and whatever comes meanwhile
+    pc.delayMs = 2_000;
+    await press.tap();
+    await until(async () => await press.getAttribute("aria-disabled") === "true");
+    pc.delayMs = 0;
+    pc.queue("pay", ["Run the tests too", "Look at the log", "And the linter"]);
+    await says("Claude has not read 3 messages yet");
+    equal(await press.getAttribute("aria-disabled"), "true");
+    await press.tap({ force: true });
+    await Bun.sleep(300);
+    equal(pc.typed.length, 2);
+    await until(() => pc.typed.at(-1) === "pay reads now");
+    pc.say("pay", ...["Run the tests too", "Look at the log", "And the linter"].map((text, i): Entry => ({ type: "user", id: `read${i}`, at: Date.now(), text, files: [] })));
+    await gone(line);
+    for (const words of ["Run the tests too", "Look at the log", "And the linter"]) await until(async () => await bubble(words).count() === 1);
+    // an answer is being written: it would be cut off
+    pc.queue("pay", ["Then push it"]);
+    await see(line);
+    equal(await press.count(), 0);
+    equal(pc.typed.length, 3);
+    // taken back at the terminal it waits no more. Who sent it is told soon, while the agent works on, and until it is said with something else
+    await write(page, "And tag it");
+    pc.queue("pay", ["Then push it", "And tag it"]);
+    await says("Claude has not read 2 messages yet");
+    pc.queue("pay", []);
+    const missing = page.getByText("Not in the conversation.");
+    await see(missing);
+    equal(await bubble("Then push it").count(), 0);
+    pc.say("pay", { type: "user", id: "both", at: Date.now(), text: "Then push it\nAnd tag it", files: [] });
+    await gone(missing);
   } },
 
   "a message says when it takes long, and the last of those that wait for the agent how many they are": { async walk({ page, pc, open }) {

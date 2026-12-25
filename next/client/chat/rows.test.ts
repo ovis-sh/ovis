@@ -115,6 +115,29 @@ it("says at the last of the messages on their way how many they are, and so of t
   expect(told(0, [...all, ...going])).toEqual([{ 2: { n: 2, since: 100 } }, { 6: { n: 2, since: 300 } }]);
 });
 
+it("marks what waits in the agent's own queue by its record, with what was sent from elsewhere in its place there, and says once how many they are", () => {
+  const told = (queue: string[], items: Sent[], now: boolean | null = null, entries: Entry[] = [one]): unknown[] => rowsOf(entries, items, { thinking: false, resting: false, waits: 0, conversation: "a", queue, now }).slice(1).map((row) => {
+    if (row.kind === "sent") return [row.id, row.unread ? "waits" : "", row.sent.state, ...row.waits ? [row.waits.n] : []];
+    return row.kind === "entry" ? [row.id, row.unread ? "waits" : "", row.entry.type === "user" && row.entry.text] : row;
+  });
+  const all = [sent("no", "First", "one", { state: "refused" }), sent("1", "Fix  it", "one", { settled: 200 }), sent("2", "And this", "one", { state: "unclear", settled: 300 }), sent("read", "And that", "one", { settled: 350 }), sent("3", "Fix it", "one", { state: "sending", made: 400 })];
+  expect(told(["Fix it", "From the PC", "And this"], all, true)).toEqual([
+    ["no", "", "refused"], ["1", "waits", "delivered"], ["queued:From the PC:0", "waits", "From the PC"], ["2", "waits", "delivered"], { kind: "unread", id: "unread", n: 3, since: 200, now: true }, ["read", "", "delivered"], ["3", "", "sending", 1],
+  ]);
+  const waiting = (queue: string[], items: Sent[], entries?: Entry[]): unknown[] => told(queue, items, null, entries).flatMap((row) => (row as unknown[])[1] === "waits" ? [(row as unknown[])[0]] : []);
+  // it is there, though nobody has heard yet that it arrived; and in an order that is another than here
+  expect([waiting(["Fix it", "Fix it"], all), waiting(["And this", "Fix it"], all)]).toEqual([["1", "3"], ["1", "2"]]);
+  // the one that surely went is it, and neither one that was written in another conversation, whose files are still on their way, or that is read already
+  const file = { name: "a.png", path: "/up/a.png", file: new File([], "a.png", { type: "image/png" }) }, message = { kind: "message" as const, text: "Fix it", files: [], conversation: "a", after: "one" };
+  expect(waiting(["Fix it"], [sent("lost", "Fix it", "one", { state: "unclear" }), sent("went", "Fix it", "one", { made: 500 })])).toEqual(["went"]);
+  expect(waiting(["Fix it"], [sent("before", "Fix it", "one", { what: { ...message, conversation: "b" } }), sent("goes", "Fix it", "one", { state: "sending", what: { ...message, files: [file] } })])).toEqual(["queued:Fix it:0"]);
+  expect(waiting(["Fix it"], [sent("read", "Fix it", "one"), sent("waits", "Fix it", "one")], [one, { type: "user", id: "two", at: 300, text: "Fix it", files: [] }])).toEqual(["waits"]);
+  // Claude has a picture without a word so, and a command for the shell without its sign
+  expect(waiting(["[Image #1]", "ls"], [sent("p", "", "one", { what: { ...message, text: "", files: [file] } }), sent("shell", "! ls", "one")])).toEqual(["p", "shell"]);
+  // from elsewhere alone: it may wait since long. Each stays the same one when another before it is read, and nothing is said of them while nobody knows
+  expect(told(["Same", "Same", "Other"], [], false)).toEqual([["queued:Same:0", "waits", "Same"], ["queued:Same:1", "waits", "Same"], ["queued:Other:0", "waits", "Other"], { kind: "unread", id: "unread", n: 3, since: 0, now: false }]);
+});
+
 it("keeps a message in sight until the record has it, and never brings one back from before what is here", () => {
   // it works on, and may come to it yet
   expect(left([sent("1", "Fix it", "one")], [one])).toEqual(["1"]);
@@ -166,6 +189,9 @@ it("calls a message missing only where the record goes on without it, and keeps 
   expect(missing(gone, [one, said("four", "Fix it, as they write it")])).toBe(false);
   expect(missing(gone, [one, said("two", "And this /shop/a.png Fix it")])).toBe(false);
   expect([missing(gone, [three]), missing(sent("3", "Fix it", null), [one], { before: "9" }), missing(gone, [one], { conversation: "b" }), missing(gone, [one], { from: "screen" })]).toEqual([false, false, false, false]);
+  // somebody took it back at the terminal, and sent it anew with something else, which waits; or it is there by now, though it was told missing
+  expect(missing(gone, [one], { queue: ["Fix it\nAnd more"] })).toBe(false);
+  expect([[one], [one, said("four", "Fix it\nAnd more")]].map((entries) => [...spent([{ ...gone, state: "missing" }], viewOf(entries), false)])).toEqual([[], ["1"]]);
   // the first one of all: a conversation without a word may be the next one
   expect([missing(sent("3", "Fix it", null, {}, null), [], { conversation: null }), missing(sent("3", "Fix it", null), [])]).toEqual([false, false]);
   // what the other one has in it is that one's

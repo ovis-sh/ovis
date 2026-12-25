@@ -28,6 +28,8 @@ const useSearch = later(() => import("./search.tsx"));
 const EARLY = 400, SOONER = 2_000;
 /** An agent whose answer has stood for longer than this and that is at work was woken since. */
 const WOKEN_MS = 10_000;
+/** Claude writes what it reads down within two seconds after it has taken that out of its queue. */
+const OUT_MS = 3_000;
 const NONE: readonly Entry[] = [];
 /** So few of the rows that come at once fill a screen, and so many from the end none is on it any more. */
 const SCREEN = 12, OFF = 40;
@@ -36,7 +38,7 @@ const ROOM = "min-h-11.5 touch:min-h-14";
 /** Stands where something is left out. */
 const GAP = { kind: "gap", id: "gap" } as const;
 /** Whether a person said it, or ran it. */
-const isMine = (row: Row | typeof GAP | undefined): boolean => row?.kind === "sent" ? row.sent.what.kind === "message" : row?.kind === "entry" && isPersons(row.entry);
+const isMine = (row: Row | typeof GAP | undefined): boolean => row?.kind === "sent" ? row.sent.what.kind === "message" : row?.kind === "unread" || (row?.kind === "entry" && isPersons(row.entry));
 /** What nobody of this chat said: after it the agent's name stands anew. */
 const isOutside = (row: Row | typeof GAP | undefined): boolean => row?.kind === "entry" && row.begins === true;
 /** By chat, the newest that was seen of it, and what went wrong there, which may go further up: what came while somebody was elsewhere is new too. */
@@ -90,8 +92,22 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
       if (entry !== undefined && !isOpen(item)) act.recorded(item, entry); else if (done.has(item.request) && isKnown(item)) act.forget(item);
     }
   }, [sent, view, has, act, rested, failed]);
+  // cut short on the device, it does not tell what came before
+  const begun = view?.before === null && view.after !== null, end = entries.findLast((entry) => !isAside(entry));
+  // its last answer stands, and what it works on now began after it
+  const over = resting || (end !== undefined && end.at !== null && pane.since !== undefined && pane.since > end.at && isEnd(lastTold(entries)));
+  // what is written now is no answer yet that somebody copies
+  const own = useMemo(() => {
+    const isDone = over && !writing, last = lastTold(record), begins = over || !last || (last.type === "text" && last.ends);
+    // the first message of a conversation, and the first after a turn that ended, is what it is at; none waits once it rests for good, but where it keeps them itself
+    const waits = !known || view?.from !== "record" || (rested && !view.waits) ? null : begins && !(resting && view.waits) ? 1 : 0;
+    return rowsOf(entries, shown(sent, view, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: isDone && view?.from === "record", thinking, begun, waits, above: view ? aboveOf(sent, view, has!) : undefined, conversation, queue: view?.queue, now: known && heard && !failed ? view?.now === true : null });
+  }, [entries, record, conversation, sent, view, has, resting, rested, over, writing, begun, carded, thinking, known, heard, failed]);
+  // by the record it waited once: where it does not any more, and was not read, somebody took it back at the terminal
+  const waited = useRef(new Set<string>());
+  useEffect(() => { for (const row of own) if (row.kind === "sent" && row.unread) waited.current.add(row.id); }, [own]);
   // one that the record goes on without is told, once that was read again. One at a time. Where nobody knows whether the agent rests, only if it came to a later one
-  const lost = view && rested && known ? sent.find((item, at) => isMissing(item, view, sent, has!) && (pane.status !== "unknown" || sent.some(({ entry }, i) => i > at && entry !== undefined))) : undefined, all = useRef(sent);
+  const lost = view && known ? sent.find((item, at) => isMissing(item, view, sent, has!) && (waited.current.has(item.request) || (rested && (pane.status !== "unknown" || sent.some(({ entry }, i) => i > at && entry !== undefined))))) : undefined, all = useRef(sent);
   all.current = sent;
   useEffect(() => {
     if (!lost) return;
@@ -102,20 +118,9 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
       // while the agent does something else at rest, as Pi when it makes its conversation shorter, a message waits
       if (reader.failed() || now?.waits) look(GONE_MS); else if (now && isMissing(lost, now, all.current, found(all.current, now))) act.recorded(lost);
     }), ms); };
-    look(lost.settled! + GONE_MS - Date.now());
+    look(waited.current.has(lost.request) ? OUT_MS : lost.settled! + GONE_MS - Date.now());
     return () => { over = true; clearTimeout(timer); };
   }, [reader, lost, act]);
-  // cut short on the device, it does not tell what came before
-  const begun = view?.before === null && view.after !== null, end = entries.findLast((entry) => !isAside(entry));
-  // its last answer stands, and what it works on now began after it
-  const over = resting || (end !== undefined && end.at !== null && pane.since !== undefined && pane.since > end.at && isEnd(lastTold(entries)));
-  // what is written now is no answer yet that somebody copies
-  const own = useMemo(() => {
-    const isDone = over && !writing, last = lastTold(record), begins = over || !last || (last.type === "text" && last.ends);
-    // the first message of a conversation, and the first after a turn that ended, is what it is at; none waits once it rests for good, but where it keeps them itself
-    const waits = !known || view?.from !== "record" || (rested && !view.waits) ? null : begins && !(resting && view.waits) ? 1 : 0;
-    return rowsOf(entries, shown(sent, view, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: isDone && view?.from === "record", thinking, begun, waits, above: view ? aboveOf(sent, view, has!) : undefined });
-  }, [entries, record, sent, view, has, resting, rested, over, writing, begun, carded, thinking, known]);
   const turn = useMemo(() => begunAt(entries, begun, pane.since), [entries, begun, pane.since]);
   // where somebody went to what they had found: its last turn goes on in what is left out
   const apart = view?.apart, rows = useMemo(() => apart ? [...rowsOf(apart.entries, [], { resting: false, thinking, begun: apart.before === null }), GAP, ...own] : own, [apart, own, thinking]);
@@ -127,7 +132,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   useLayoutEffect(() => { isThere.current = view !== null && isWhole; });
   // they may have older ones on the screen too, and what is marked in a row is lost in WebKit once it is not drawn
   const rests = atEnd && getSelection()?.isCollapsed !== false;
-  const nameOf = ({ id }: Pick<Row, "id">): string => reader.names.get(id) ?? id, newest = rows.findLast((row) => row.kind !== "foot" && !isWrong(row)), wrong = rows.filter(isWrong).map(({ id }) => id);
+  const nameOf = ({ id }: Pick<Row, "id">): string => reader.names.get(id) ?? id, newest = rows.findLast((row) => row.kind !== "foot" && row.kind !== "unread" && !isWrong(row)), wrong = rows.filter(isWrong).map(({ id }) => id);
   if (key !== null && rows.length > 0 && ((atEnd && !held.current) || !seen.has(key))) seen.set(key, { newest: newest?.id, wrong });
 
   const read = useCallback((what: "older" | "between", how: Promise<void>): void => { setReading(what); void how.finally(() => setReading(null)); }, []);
@@ -204,7 +209,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   // the line with the copies that came for it takes of that room
   const isKept = !live && !cut && told !== null && told.startsWith(`${key}|`), inFoot = isKept && newestRow?.kind === "foot" && told !== `${key}|foot`;
   // the line that says so: the work it does now, or what led to its question
-  const liveAt = live?.status === "blocked" ? rows.findLastIndex((row) => row.kind === "work" || isMine(row)) : rows.length - 1;
+  const liveAt = live?.status === "blocked" ? rows.findLastIndex((row) => row.kind === "work" || (isMine(row) && !("unread" in row) && row.kind !== "unread")) : rows.length - 1;
   // it waits for the first word of who may say it. A question of its own comes first
   const empty = view && rows.length === 0, begins = empty && status !== "blocked" && drafts ? pane.agent : null;
   const who = pane.agent && <p className="mb-2 flex h-4.5 items-center gap-2 pl-1 text-xs font-medium tracking-tight text-dim"><Mark agent={pane.agent} size={13} tint="text-text" />{shortOf(pane.agent)}</p>;
@@ -227,10 +232,10 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
               if (mine || first || i === 0 || rows[i - 1]!.kind === "gap" || rows[i - 1]!.kind === "foot" || (isOutside(rows[i - 1]) && !isOutside(row))) part = nameOf(row);
               if (i < from) return null;
               const behind = rows.length - 1 - i;
-              return <Box key={`${conversation}|${nameOf(row)}`} comes={looksOn && row.kind !== "foot" && behind < SCREEN} rests={rests && behind >= OFF} data-id={row.id} data-part={part} data-over={near === part || undefined} aria-busy={row.id === writing?.id || undefined} data-found={`${conversation}|${row.id}` === marked || undefined} className={`${row.kind === "foot" ? `ends ${inFoot && row === newestRow ? `flow-root ${ROOM}` : ""}` : i === 0 ? "" : mine && first ? "mt-8" : "mt-3"}`}>
+              return <Box key={`${conversation}|${nameOf(row)}`} comes={looksOn && row.kind !== "foot" && behind < SCREEN} rests={rests && behind >= OFF} data-id={row.id} data-part={part} data-over={near === part || undefined} aria-busy={row.id === writing?.id || undefined} data-found={`${conversation}|${row.id}` === marked || undefined} className={`${row.kind === "foot" ? `ends ${inFoot && row === newestRow ? `flow-root ${ROOM}` : ""}` : i === 0 ? "" : mine && first ? "mt-8" : row.kind === "unread" ? "" : "unread" in row ? "mt-1.5" : "mt-3"}`}>
                 {!mine && (first || isOutside(rows[i - 1])) && !isOutside(row) && who}
                 {view?.from === "screen" && row.kind === "entry" && row.entry.type === "text" ? <pre className="overflow-x-auto overscroll-x-contain text-xs/normal"><Drawing text={row.entry.text} /></pre>
-                  : <Unfolded.Provider value={row.id === writing?.id}><RowView row={row} live={i === liveAt ? live : null} reader={reader} act={act} /></Unfolded.Provider>}
+                  : <Unfolded.Provider value={row.id === writing?.id}><RowView row={row} live={i === liveAt ? live : null} agent={pane.agent ? shortOf(pane.agent) : undefined} reader={reader} act={act} /></Unfolded.Provider>}
               </Box>;
             })}
             {/* where a row of work has it, which may stand here next */}
