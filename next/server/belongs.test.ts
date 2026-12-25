@@ -83,6 +83,18 @@ it("knows the conversation it is in, or that is named, by the rest of a long lin
   for (const named of [true, false]) expect(where(shown(rest(one), ...exchange), [[one, ...exchange, "Go on", "The next part is written too."], [one, ...exchange]], 0, named)).toBe(1);
 });
 
+it("stays in a conversation in which the same short words are said again and again, until nothing else is in sight", () => {
+  const before = Array.from({ length: 12 }, (_, at) => [`Now look at place ${at + 1} of the shop, please`, `In place ${at + 1} of the shop the amounts were rounded too early. ${at + 3} tests pass.`]).flat();
+  const drawn = (lines: readonly string[]): string[] => lines.flatMap((line, at) => at % 2 ? [`• ${line}`, "", "  Worked for 3s • 9:00 AM", ""] : [`› ${line}`, ""]);
+  for (const [says, answers] of [["Go on", "Nothing is left to do."], ["?", "How can I help?"], ["ok", "Fine."]] as const) for (const height of [16, 24, 40]) for (let n = 1; n < 10; n++) {
+    const lines = [...before, ...Array.from({ length: n }, () => [says, answers]).flat()], on = (line: string): string => shown(...[...drawn(lines), "", `› ${line}`, "", "  gpt-5 medium · ~/shop"].slice(-height));
+    expect([says, height, n, belongs(on("Ask Codex to do anything"), [lines], 0).at, belongs(on(says), [lines], 0, true, says).at]).toEqual([says, height, n, 0, 0]);
+  }
+  // but not where it went on since, and that is not there: another says the same
+  const same = ["Go on", "Nothing is left to do."], often = shown(...drawn([...same, ...same, ...same]), ...Array.from({ length: 12 }, (_, at) => `Somebody else's line ${at}, as long as these.`));
+  expect(belongs(often, [[...before, ...same, ...same, ...same, "And the door", "It is shut."]], 0).at).toBe(-1);
+});
+
 it("follows into a fork in which the last words are said again", () => {
   const long = Array.from({ length: 90 }, (_, at) => `rule ${at} of the shop`).join(", "), fork = ["Go on", "Step three is done."];
   for (const before of [["Build the shop", "The door is done."], ["Build the shop", long]]) for (const just of [true, false])
