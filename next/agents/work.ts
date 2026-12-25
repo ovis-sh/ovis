@@ -8,6 +8,8 @@ export interface GoesOn {
   background?: true | "unknown";
   /** When it goes on by itself, as its last turn set; 0 where that was taken back. */
   wakes?: number;
+  /** Its last turn is over as its record says, and nothing was asked since. */
+  over?: true;
 }
 
 /** So many steps of a plan are kept, and so many things that have ended. */
@@ -31,15 +33,22 @@ export class Work {
   #plan = new Map<string, Step>();
   #turn = 0;
   #wakes: number | undefined;
+  /** The same, whatever was said since: a message takes no wake-up back. */
+  #rings = 0;
+  /** By its name, when each was made that wakes it on its own days and hours. */
+  readonly #schedules = new Map<string, number | null>();
   /** It has stopped for a word of others, since then. */
   #waits: Pick<Task, "began"> | null = null;
   /** The turn is over, and the next message begins one. */
   #over: boolean;
+  /** It has said its last word. */
+  #rests = false;
 
   /** `begins`: what is told goes back to where a turn began, or the record did. `steers`: a message before its turn is over got in on the way, which nothing else says. */
   constructor(private begins: boolean, private readonly steers: boolean) { this.#over = begins; }
 
   take(item: Told): void {
+    if (item.type === "over") this.#rests = true; else if (item.type === "asked" || item.type === "call" || item.type === "text" || item.type === "thinking" || beginsTurn(item)) this.#rests = false;
     if (item.type === "call" || item.type === "over" || item.type === "user" || (item.type === "ended" && item.background === null)) this.#waits = null;
     if (item.type === "call") {
       this.#over = false;
@@ -48,7 +57,8 @@ export class Work {
     else if (item.type === "answer") this.#answered(item);
     else if (item.type === "began") { if (!item.by || this.#calls.get(item.by.call)?.name === item.by.name) for (const { id, title } of item.tasks) this.#began(id, title, item.at); }
     else if (item.type === "ended") for (const id of item.background === null ? [...this.#tasks.keys()] : [item.background]) this.#ended(id, item);
-    else if (item.type === "wakes") this.#wakes = item.at;
+    else if (item.type === "wakes") { this.#wakes = item.at; this.#rings = item.at ?? 0; }
+    else if (item.type === "schedule") { if (item.off) this.#schedules.delete(item.id); else this.#schedules.set(item.id, item.at); }
     else if (item.type === "queued") {
       this.#waiting = Math.max(0, this.#waiting + (item.out ? -1 : 1));
       if (item.text !== null) if (item.out) this.#read(item.text); else this.#queue.push({ text: item.text, began: item.at });
@@ -122,7 +132,7 @@ export class Work {
   /** `since`: when the program that runs now began. What the one before it had started ended with that, which no record tells. */
   goesOn(since = 0): GoesOn {
     const background = (this.#waits !== null && !isLost(this.#waits, since)) || [...this.#tasks.values()].some((task) => task.turn === this.#turn && !task.apart && runs(task) && !isLost(task, since)) || (this.begins ? undefined : "unknown");
-    return { ...background && { background }, ...this.#wakes !== undefined && { wakes: this.#wakes } };
+    return { ...background && { background }, ...this.#rests && { over: true as const }, ...this.#wakes !== undefined && { wakes: this.#wakes } };
   }
 
   /** What runs, the newest first, and then what ended last. */
@@ -136,6 +146,8 @@ export class Work {
   get calls(): ReadonlyMap<string, string> { return new Map([...this.#calls].map(([call, { name }]) => [call, name])); }
   /** What a person said that waits for it, the oldest first. `since`: what waited in the program before this one is gone. */
   queue(since = 0): string[] { return this.#queue.filter((one) => !isLost(one, since)).map(({ text }) => text); }
+  /** Whether it is to go on by itself, whichever turn set that. A schedule ends with the program that has it. */
+  rings(since = 0): boolean { return this.#rings > Date.now() || [...this.#schedules.values()].some((began) => !isLost({ began }, since)); }
   get plan(): Step[] { return [...this.#plan.values()]; }
 }
 

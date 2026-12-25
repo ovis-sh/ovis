@@ -1,8 +1,11 @@
 import { type CSSProperties, memo, type ReactNode, useEffect, useRef, useState } from "react";
 import type { Token } from "../chat/code.tsx";
+import type { Mark } from "./marked.ts";
+import "../chat/code.css";
+import "./lines.css";
 
-/** A line as it is drawn: its number, its text or that in its colours, and whether it came or went. */
-export interface Line { n: number; text: string | readonly Token[]; sign?: "+" | "-" }
+/** A line as it is drawn: its number, its text or that in its colours, whether it came or went, and which part of it changed. */
+export interface Line { n: number; text: string | readonly Token[]; sign?: "+" | "-"; mark?: Mark | undefined }
 
 /** So many lines are drawn as one part, which costs nothing until it comes near. */
 const PART = 200;
@@ -17,6 +20,14 @@ export function byLine(tokens: readonly Token[]): Token[][] {
     if (part) lines[lines.length - 1]!.push({ text: part, type });
   });
   return lines;
+}
+
+const drawn = (text: Line["text"]): ReactNode => typeof text === "string" ? text : text.map(({ text, type }, i) => type ? <span key={i} className={`c-${type}`}>{text}</span> : text);
+/** The signs of a line between two places, in their colours. */
+function between(text: Line["text"], from: number, to: number): Line["text"] {
+  if (typeof text === "string") return text.slice(from, to);
+  let at = 0;
+  return text.flatMap(({ text, type }) => { const start = at; at += text.length; const part = text.slice(Math.max(0, from - start), Math.max(0, to - start)); return part ? [{ text: part, type }] : []; });
 }
 
 /** A box of lines with numbers and signs that are not copied, for `Parts` of a file with `most` lines. `mark` is the one to show. */
@@ -42,7 +53,7 @@ const Part = memo(function Part({ from, to, line, late, mark }: { from: number; 
   const height = `${(to - from) * 1.25}rem`;
   if (!near) return <div ref={own} style={{ height }} />;
   return <div className="part" style={{ containIntrinsicBlockSize: `auto ${height}` }}>{Array.from({ length: to - from }, (_, i) => {
-    const { n, text, sign } = line(from + i);
-    return <div key={i} data-n={n} data-s={sign} className={n === mark ? "bg-accent-soft" : undefined}>{typeof text === "string" ? text : text.map(({ text, type }, i) => type ? <span key={i} className={`c-${type}`}>{text}</span> : text)}{"\n"}</div>;
+    const { n, text, sign, mark: changed } = line(from + i);
+    return <div key={i} data-n={n} data-s={sign} className={n === mark ? "bg-accent-soft" : undefined}>{changed ? <>{drawn(between(text, 0, changed[0]))}<mark>{drawn(between(text, ...changed))}</mark>{drawn(between(text, changed[1], Infinity))}</> : drawn(text)}{"\n"}</div>;
   })}</div>;
 });
