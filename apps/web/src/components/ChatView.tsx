@@ -699,6 +699,11 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const hiddenTurn = stopped ?? (endsWithTurn(turns, cancelledAtSend) ? cancelledAtSend : null)
     ?? (goneOut && endsWithTurn(turns, goingCancel.turn) ? goingCancel.turn : null);
   const hiddenSend = restored ?? hiddenTurn?.text ?? null;
+  useEffect(() => {
+    if (agent === "claude" && agentSession && !agentSessionLastSeen && !hiddenSend && connected && loaded && state.source === "conversation") {
+      composerDrafts.confirmWithheld(composerDraftKey(paneStorageId(machineId, paneId)), agentSession, state.turns);
+    }
+  }, [agent, agentSession, agentSessionLastSeen, hiddenSend, connected, loaded, state, machineId, paneId]);
   const shownTurns = useMemo(() => hiddenTurn !== null ? turns.slice(0, -1) : turns, [turns, hiddenTurn]);
   heldPage.current = state.turns;
   const finishedBeforeSend = sentOver !== null && sentOver.page === state.turns ? sentOver.turn : null;

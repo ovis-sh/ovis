@@ -100,6 +100,7 @@ export interface ComposerProps {
   agentStatus?: AgentStatus | undefined;
   codexTarget?: string | null;
   /** the conversation open in the pane (keyedConversation): a Send that waits for its files goes to no other */
+  transcriptSession?: string | null;
   conversation?: string | null;
   backgroundTasks?: number;
   plan?: PlanSummary | null;
@@ -164,6 +165,7 @@ export function Composer({
   agent,
   agentStatus,
   codexTarget = null,
+  transcriptSession = null,
   conversation = null,
   backgroundTasks = 0,
   plan = null,
@@ -290,6 +292,7 @@ export function Composer({
   const announce = useCallback((text: string) => setAnnouncement((previous) => ({ id: (previous?.id ?? 0) + 1, text })), []);
   const [note, setNote] = useState<ComposerNote | null>(null);
   const [uploadWait] = useState(() => new UploadWait());
+  const partialNote = useRef<ComposerNote | null>(null);
   const withheldDraft = useRef<{ key: string; replacements: number } | null>(null);
 
   /** the box's selection, or the caret where the box does not hold this text yet */
@@ -618,6 +621,9 @@ export function Composer({
     return () => cancelAnimationFrame(frame);
   }, [placeWaitingMentions, replacements, text]);
 
+  useEffect(() => {
+    if (withheldDraft.current?.key === draftKey && saved === "" && note && note === partialNote.current && replacements !== withheldDraft.current?.replacements) setNote(null);
+  }, [draftKey, saved, note, replacements]);
   useEffect(() => syncPlaces(text), [replacements, syncPlaces, text]);
 
   const selectCompletion = useCallback(
@@ -731,10 +737,19 @@ export function Composer({
       if (result === true && sentComments.length > 0) replyComments.removeSent(commentsKey, sentComments);
       if (!mounted.current) return;
       if (typeof result === "string" && (!showsAnswer(result, askedOf) || waitEnded(result))) return;
+      if (typeof result === "string" && transcriptSession && agent === "claude" && !sentComments.length && !sentAttachments.length && whole === sent
+        && composerDrafts.markWithheld(draftKey, sendId, transcriptSession, false)) {
+        partialNote.current = result;
+        withheldDraft.current = { key: draftKey, replacements };
+      }
       if (typeof result === "object" && "withheld" in result) {
         if (sentComments.length || sentAttachments.length || whole !== sent) {
           setNote(submitNote("submit_partial", result.note));
           return;
+        }
+        if (transcriptSession && agent === "claude" && result.withheld === draft) {
+          composerDrafts.markWithheld(draftKey, sendId, transcriptSession, true);
+          partialNote.current = result;
         }
         withheldDraft.current = { key: draftKey, replacements };
       }
@@ -804,7 +819,7 @@ export function Composer({
     return underSendLock(draftKey, () => {
       try { return claim(); } finally { release(); }
     });
-  }, [agent, askSideQuestion, attachments, boxed, card?.id, closeSideQuestion, carried, commands, commentsKey, connected, conversation, draftKey, drafted, forgetErased, kind, look, machineId, modelState, movePlaces, onClaim, onOpenHistory, onSend, openModelSwitch, origin, paneId, releasePreview, replaceText, replacements, roomless, sending, syncPlaces, t, text, thread, uploading, viewOnly]);
+  }, [agent, askSideQuestion, attachments, boxed, card?.id, closeSideQuestion, carried, commands, commentsKey, connected, conversation, draftKey, drafted, forgetErased, kind, look, machineId, modelState, movePlaces, onClaim, onOpenHistory, onSend, openModelSwitch, origin, paneId, releasePreview, replaceText, replacements, roomless, sending, syncPlaces, t, text, thread, transcriptSession, uploading, viewOnly]);
   /** a side question's answer put in the box, quoted, after what is there: the person sends it, or not */
   const addToMessage = useCallback((quoted: string) => {
     const current = textRef.current.trimEnd();

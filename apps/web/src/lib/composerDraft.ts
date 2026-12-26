@@ -1,3 +1,4 @@
+import type { ConversationTurn } from "../../../../packages/protocol/conversation.ts";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { RECEIPT_RESUME_ID } from "../../../../packages/protocol/receipt-resume.ts";
@@ -59,7 +60,33 @@ export class ComposerDraftStore {
   private saved = new Map<string, string | null>();
   private unsaved = new Set<string>();
   private agentOnly = new Set<string>();
-  private pending = new Map<string, { sent: string; edited: boolean }>();
+  private pending = new Map<string, { sent: string; edited: boolean; partial?: boolean; withheld?: { session: string; at: number } }>();
+  // A replacement, edit or another send creates a different Draft, even if its text is identical.
+  private withheld = new WeakMap<Draft, { session: string; at: number }>();
+  markPartial(key: string, send: number): void {
+    const pending = this.pending.get(key);
+    if (pending && this.sendOf(key) === send) pending.partial = true;
+  }
+  markWithheld(key: string, send: number | undefined, session: string, explicit: boolean): boolean {
+    const pending = this.pending.get(key);
+    if (!pending || (!explicit && !pending.partial) || send === undefined || this.sendOf(key) !== send) return false;
+    pending.withheld = { session, at: Date.now() };
+    return true;
+  }
+  confirmWithheld(key: string, session: string, turns: readonly ConversationTurn[]): void {
+    const draft = this.drafts.get(key);
+    if (!draft || draft.sending) return;
+    const mark = this.withheld.get(draft);
+    if (!mark || mark.session !== session) return;
+    let index = turns.length - 1;
+    while (index >= 0 && turns[index]?.role !== "user") index--;
+    const turn = turns[index];
+    if (!turn?.ts || !(Date.parse(turn.ts) > mark.at)) return;
+    const part = turn.parts[0];
+    if (turn.parts.length !== 1 || part?.kind !== "text" || part.failed || part.text !== draft.text) return;
+    this.refresh(key);
+    if (this.read(key) === draft) this.set(key, "", "replace");
+  }
   private commands = new Map<string, { message: string; id: string; shared: boolean }>();
   private listeners = new Set<() => void>();
   private keyListeners = new Map<string, Map<() => void, { draft: Draft | undefined; replaced: number }>>();
@@ -277,11 +304,14 @@ export class ComposerDraftStore {
   }
   end(key: string, send?: number): void {
     if (send !== undefined && this.sends.get(key)?.id !== send) return;
+    const pending = this.pending.get(key);
     this.sends.delete(key);
     this.pending.delete(key);
     this.own.delete(key);
     try { this.storage().removeItem(SENDING_PREFIX + key); } catch {}
-    this.drafts.set(key, { ...this.read(key), sending: false });
+    const draft = { ...this.read(key), sending: false };
+    this.drafts.set(key, draft);
+    if (pending?.withheld && !pending.edited && pending.sent === draft.text) this.withheld.set(draft, pending.withheld);
     this.notify();
   }
   /**

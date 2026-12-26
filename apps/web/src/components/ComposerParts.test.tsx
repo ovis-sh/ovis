@@ -344,3 +344,42 @@ it("announces the same failure, background wait and unknown status as the pane",
     expect(page.one(".composer-status strong").textContent).toBe(word);
   }
 });
+
+it("clears only the unchanged withheld draft after manual submission in this session (#7905)", async () => {
+  const message = "请检查这段文字";
+  await page.render(<Composer {...props({ transcriptSession: "session", onSend: text => ({ note: "Held", withheld: text }) })} />);
+  const confirm = async (session: string, text: string, time = Date.now() + 1000) => {
+    await act(async () => composerDrafts.confirmWithheld(draftKey, session, [
+      { role: "user", ts: new Date(time).toISOString(), parts: [{ kind: "text", text }] },
+    ]));
+  };
+  await page.type(box(), message);
+  await key("Enter");
+  await confirm("other", message);
+  await confirm("session", message, 100);
+  await confirm("session", "different");
+  expect(box().value).toBe(message);
+  await confirm("session", message);
+  expect(box().value).toBe("");
+  expect(all(".composer-note")).toHaveLength(0);
+  await page.type(box(), message);
+  await key("Enter");
+  await page.type(box(), "new draft");
+  await confirm("session", message);
+  expect(box().value).toBe("new draft");
+});
+
+it("also reconciles a partial send from a host without withheld actions", async () => {
+  await page.render(<Composer {...props({ transcriptSession: "session", onSend: () => {
+    composerDrafts.markPartial(draftKey, composerDrafts.sendOf(draftKey)!);
+    return "Not confirmed";
+  } })} />);
+  await page.type(box(), "hello");
+  await key("Enter");
+  expect(box().value).toBe("hello");
+  await act(async () => composerDrafts.confirmWithheld(draftKey, "session", [
+    { role: "user", ts: new Date(Date.now() + 1000).toISOString(), parts: [{ kind: "text", text: "hello" }] },
+  ]));
+  expect(box().value).toBe("");
+  expect(all(".composer-note")).toHaveLength(0);
+});

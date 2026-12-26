@@ -208,6 +208,7 @@ export function useComposerSends(deps: ComposerSendsDeps) {
         // Neither a dropped connection nor a cleared old draft proves this message was typed.
         // Without a receipt, leave the retryable composer text and report the uncertainty.
         if (!answer.ok) {
+          if (agent === "claude" && draftKey !== null && claimed !== undefined && answer.code === "submit_partial") composerDrafts.markPartial(draftKey, claimed);
           if (draftKey !== null && command !== undefined && answer.code === "submit_partial" && answer.message === FALLBACK_ENTER_WITHHELD_MESSAGE) {
             composerDrafts.forgetCommand(draftKey, command);
           }

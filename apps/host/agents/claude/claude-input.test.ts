@@ -423,3 +423,12 @@ describe("Claude's own words in the colors of a theme (#7034)", () => {
     }
   });
 });
+
+test("Chinese text with a long unbroken ASCII line (#7905)", () => {
+  const sent = "请检查这段文字\n" + "abcd1234.".repeat(28) + " 这是测试文本";
+  for (let width = 40; width <= 250; width++) {
+    const rows = claudeDraws(sent, width);
+    if (held(boxOf(width, rows), sent)) throw new Error(JSON.stringify({ width, rows }));
+    expect(held(boxOf(width, rows), sent.replace("abcd", "abce"))).toBe(true);
+  }
+});

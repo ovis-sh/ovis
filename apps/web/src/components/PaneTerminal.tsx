@@ -1138,6 +1138,7 @@ export function PaneTerminal({
           agent={chatAgent}
           agentStatus={agentStatus}
           codexTarget={codexTarget}
+          transcriptSession={agentSession}
           conversation={agentSession === null ? null : keyedConversation(agentSession)}
           backgroundTasks={backgroundTasks}
           plan={plan}
