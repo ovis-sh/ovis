@@ -104,6 +104,7 @@ export const SETTINGS_WAYS: Ways = {
   "the settings list the quick replies that the chat sends, also where nobody wrote one": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     // five in English that nobody chose stand in every record of today's client
+    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ language: "ko" }))`);
     pc.put({ ...pc.entities.get("pc") as Pc, settings: { language: "ko", showQuickReplies: true, quickReplies: ["continue", "yes", "no", "commit and push", "retry"] } });
     await open("/next/settings/chat");
     const first = page.getByRole("textbox", { name: "빠른 답장 1", exact: true });
