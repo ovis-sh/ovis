@@ -1,5 +1,5 @@
 import { afterEach, expect, it, setSystemTime } from "bun:test";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Channel, type Place } from "./channel.ts";
 import { collieFolder, runtimeFor, runtimeOf, until } from "./collie.fixture.ts";
@@ -308,13 +308,19 @@ runs("ends the program of this very start alone, whoever has the number that it 
 }, 20_000);
 
 runs("writes nothing into a home that is another one by now", async () => {
-  const program = there(), channel = channelIn(program, runtimeFor(program)), other = join(program.home, "../project");
+  const program = there(), channel = channelIn(program, runtimeFor(program)), other = join(program.home, "../project"), says = () => channel.say("Hello").catch((error: Error) => error.message);
   mkdirSync(other);
   program.ends();
   renameSync(program.home, `${program.home}-old`);
   symlinkSync(other, program.home);
-  expect(await channel.say("Hello").catch((error: Error) => error.message)).toBe(`${program.home} is not the folder it was`);
+  expect(await says()).toBe(`${program.home} is no folder of Collie's own`);
+  // and neither does an Ovis that looked before the link was there, and begins after that
+  expect(() => channelIn(program)).toThrow("is no folder of Collie's own");
   expect(readdirSync(other)).toEqual([]);
+  rmSync(program.home);
+  renameSync(other, program.home);
+  expect(await says()).toBe(`${program.home} is not the folder it was`);
+  expect(readdirSync(program.home)).toEqual([]);
 });
 
 runs("closes to it where keys and passwords lie and all that is Ovis's, and works outside of that", async () => {

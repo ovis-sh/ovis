@@ -1,5 +1,5 @@
 import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, writeSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import * as z from "zod/mini";
 import type { Written } from "../agents/agent.ts";
 import type { Status } from "../protocol/v1.ts";
@@ -128,7 +128,8 @@ export class Channel {
   constructor(private readonly runtime: Runtime, { folder, home, closed }: Place) {
     for (const made of [folder, home]) mkdirSync(made, { recursive: true, mode: 0o700 });
     this.#folder = realpathSync(folder);
-    this.home = realpathSync(home);
+    // where it was meant to be, and not where a link leads that came there since somebody looked
+    this.home = join(realpathSync(dirname(home)), basename(home));
     this.#found = this.#homeNow();
     this.#closed = [...new Set([folder, ...closed].flatMap((path) => { try { return [path, realpathSync(path)]; } catch { return [path]; } }))];
     this.#kept = join(this.#folder, "session.json");
@@ -151,7 +152,12 @@ export class Channel {
   /** The folder of this start of the program: the pipe it hears from, the files it says into, and what it was started with. */
   get #run(): string { return join(this.#folder, this.#known.run ?? "none"); }
   #said(file: number): string { return join(this.#run, `${file}`); }
-  #homeNow(): string { const { dev, ino } = lstatSync(this.home); return `${dev}.${ino}`; }
+  /** Which folder its home is by now. Throws where that is a link, or not its owner's. */
+  #homeNow(): string {
+    const now = lstatSync(this.home);
+    if (!now.isDirectory() || now.uid !== process.getuid?.()) throw new Error(`${this.home} is no folder of Collie's own`);
+    return `${now.dev}.${now.ino}`;
+  }
 
   /** Its conversation, and the record of that where it was found. */
   get session(): string | null { return this.#known.session ?? null; }
