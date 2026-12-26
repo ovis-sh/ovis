@@ -39,6 +39,9 @@ it("does not close a pane that a message goes into, though its agent still seems
   isTyped();
   await goesIn;
   expect(await close()).toBeUndefined();
+  // it went in while the list was read
+  const { promise: again, resolve: isIn } = Promise.withResolvers<void>(), goesOn = turns.take("b", () => again), list = listOf([pane("a", "idle"), pane("b", "idle")]);
+  expect(await why(mayClose({ do: "close_tab", tab: "t", resting: true }, {} as Runtime, { ...list, news: async () => { isIn(); await goesOn; } }, quiet, turns))).toBe("works");
 });
 
 it("does not end what an agent at rest has started, however long ago, nor a conversation that is not found again", async () => {
