@@ -36,6 +36,8 @@ let ending = false;
 let changed = (): void => {};
 /** The step that is on its way. */
 let step: object | undefined;
+/** Where somebody goes, which may wait for that step: the last one counts. */
+let goal: object | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 /** Synthetic popstate dispatched by `miss()` so the capture handler knows it is count #1. */
 let missed: Event | undefined;
@@ -144,7 +146,9 @@ export function go(href: string, replace = false, byItself = false): void {
   }
   // what lies over this screen goes first, and its places in the history with it
   if (!leaving && overlays()) uncover(overlays());
-  if (uncovering) return addEventListener("popstate", () => go(href, replace, byItself), { once: true });
+  const mine = goal = {};
+  // the pane beside one that ended may end too while this waits: whoever was led on since is not led back to it
+  if (uncovering) return addEventListener("popstate", () => { if (goal === mine) go(href, replace, byItself); }, { once: true });
   alone = byItself;
   if (opens && !set) { since = undefined; opener = document.activeElement; }
   const next = { from: here, ...opens && { under: set ? under : here, deep: set ? deep + 1 : 1 } };

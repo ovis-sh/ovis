@@ -126,8 +126,17 @@ it("settles when traverseTo finishes without popstate and ignores a late popstat
     target.dispatchEvent(new FakePopState("popstate", { state: history.state }));
     expect(navigated).toBe(7);
 
-    // 7. A step that takes the browser longer than a second is waited for: what was pressed meanwhile comes after it, once
+    // 7. Somebody is led on, and as the step is there on to another place, before the first one has had its turn: they stay there
     mode = "slow";
+    entries.push({ key: "k11", url: "http://pc/next/pane/pay/chat", state: { from: "/next/" } }, { key: "k12", url: "http://pc/next/pane/pay/chat", state: { from: "/next/", over: 1 } });
+    at = entries.length - 1;
+    target.addEventListener("popstate", () => go("http://pc/next/pane/third/chat", true), { once: true });
+    go("http://pc/next/pane/other/chat", true);
+    at -= 1;
+    target.dispatchEvent(new FakePopState("popstate", { state: history.state }));
+    expect(location.pathname).toBe("/next/pane/third/chat");
+
+    // 8. A step that takes the browser longer than a second is waited for: what was pressed meanwhile comes after it, once
     entries.push({ key: "k11", url: "http://pc/next/pane/pay/chat", state: { from: "/next/" } }, { key: "k12", url: "http://pc/next/pane/pay/chat", state: { from: "/next/", over: 1 } });
     at = entries.length - 1;
     go("http://pc/next/pane/other/chat");
