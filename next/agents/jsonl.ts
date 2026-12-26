@@ -470,8 +470,9 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
         const said = (lines: Json[]): string[] => lines.flatMap(tell).flatMap((item) => item.type === "user" ? typedByCore(item.text)?.[0]!.text ?? item.text : []);
         // a command that somebody began with says nothing of what it is about
         const plain = (words: string[]): string | undefined => words.find((text) => !/^[/!]/.test(text)), all = known && !known.title ? said(lines) : [];
-        const named = known && (known.title || plain(all)), title = named || all[0], spoken = known && plain(said(head.map(({ value }) => value)));
-        if (known && title && (named || first >= Math.min(size, WIDE))) return { ...known, title: titled(title), ...spoken && { first: titled(spoken) }, at: (await file.stat()).mtimeMs };
+        const named = known && (known.title || plain(all)), title = named || all[0], began = known ? said(head.map(({ value }) => value)) : [], spoken = plain(began);
+        // also of one with a name it is said how it began
+        if (known && title && ((named && began.length > 0) || first >= Math.min(size, WIDE))) return { ...known, title: titled(title), ...spoken && { first: titled(spoken) }, at: (await file.stat()).mtimeMs };
         if (first >= Math.min(size, WIDE)) return null;
       }
     }),

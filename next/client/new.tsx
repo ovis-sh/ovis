@@ -9,7 +9,7 @@ import { timeOf } from "./chat/foot.tsx";
 import { t as chat } from "./chat/words.ts";
 import { ROW } from "./box/frame.tsx";
 import { t as files } from "./box/words.ts";
-import { closeOver, go } from "./go.ts";
+import { closeOver, go, isOver } from "./go.ts";
 import { assign, goneIn, groupIn, keepGroup } from "./group-edit.ts";
 import { groupsNow, machineOf } from "./groups.ts";
 import { Held } from "./held.tsx";
@@ -76,6 +76,12 @@ function throwAway(form: string): void {
   for (const name of [...written.keys()]) if (name.startsWith("going:") && name.endsWith(` ${form}`)) write(name, null);
   write(form, { folder: undefined, name: "", first: "" });
 }
+/** What somebody had chosen who went to add another agent, for when they are back. It is for that way only: a permission is given for one launch. */
+interface Away { at: string; pc: string; tree: Making; form: string; may: { agent: string; permission: string } | null; how: { agent: string; model?: string; effort?: string }; grouped: string | null | undefined }
+let away: Away | null = null;
+/** The PCs that were asked for their agents since somebody went to add one; null where nobody did. */
+let askedSince: Set<string> | null = null;
+const placeOf = (at: Record<string, string>): string => `${at["pc"] ?? ""}|${at["workspace"] ?? ""}`;
 /** How long something is waited for that a PC knows. */
 const PATIENCE_MS = 20_000;
 
@@ -94,6 +100,8 @@ export function NewWork({ open, ...props }: ScreenProps & { open: boolean }) {
   else last.current.open = false;
   const { at, times } = last.current, form = `${times}|${at["pc"] ?? ""}|${at["workspace"] ?? ""}|${at["for"] ?? ""}`;
   const here = (): HTMLElement | null => popup.current?.querySelector<HTMLElement>("[data-first]") ?? popup.current;
+  // who leaves the settings for a screen is not on the way back
+  useEffect(() => { if (!open && !isOver()) away = null; });
   // one form takes the place of another, with what had the keyboard
   useEffect(() => { if (open && document.activeElement === document.body) here()?.focus(); }, [open, form]);
   return (
@@ -112,10 +120,10 @@ interface Around { /** It has not been left. */ open: boolean; setBusy: (busy: b
 
 /** The PC and the workspace that the address names, or somebody chooses. */
 function Beginning({ pcs, at, outbox, open, setBusy, setTitle }: ScreenProps & Around & { setTitle: (title: string) => void }) {
-  const [address, setAddress] = useState(at["pc"] || at["workspace"] !== undefined ? at["pc"]! : null);
+  const [address, setAddress] = useState(away?.at === placeOf(at) ? away.pc : at["pc"] || at["workspace"] !== undefined ? at["pc"]! : null);
   // nothing starts for a device that may only watch
   const may = ownOf(pcs).watch ? [] : pcs.filter(({ watch }) => !watch), shown = shownOf(may), pc = may.find((one) => one.address === address), workspace = pc && workspacesOf(pc).find(({ id }) => id === at["workspace"]);
-  const named = at["workspace"] === undefined || workspace, [picked, pick] = useState<Making>(null), earlier = at["for"] === "earlier";
+  const named = at["workspace"] === undefined || workspace, [picked, pick] = useState<Making>(away?.at === placeOf(at) ? away.tree : null), earlier = at["for"] === "earlier";
   // of a workspace the address says it, so that its menu leads from one to the other
   const tree = at["workspace"] === undefined ? picked : at["for"] === "worktree" ? "make" : at["for"] === "worktrees" ? "open" : null;
   const setTree = (tree: Making): void => { if (at["workspace"] === undefined || !pc) pick(tree); else go(`${linkToNew(pc, at["workspace"])}${tree ? tree === "make" ? "/worktree" : "/worktrees" : ""}`, true); };
@@ -132,7 +140,7 @@ function Beginning({ pcs, at, outbox, open, setBusy, setTitle }: ScreenProps & A
     {offered.map((one) => <button key={one.address} type="button" aria-pressed={one === pc} className={`${CHOICE} rounded-md`} onClick={() => setAddress(one.address)}>{one.name || one.address}</button>)}
   </div></Field>;
   // its folders are known once it has told them
-  if (pc && pc.seen !== null && named) return <Form key={pc.address} pcs={pcs} pc={pc} own={ownOf(pcs)} {...{ workspace, earlier, tree, setTree, outbox, open, setBusy }}>{choice}</Form>;
+  if (pc && pc.seen !== null && named) return <Form key={pc.address} place={placeOf(at)} pcs={pcs} pc={pc} own={ownOf(pcs)} {...{ workspace, earlier, tree, setTree, outbox, open, setBusy }}>{choice}</Form>;
   return <div className="px-5 pt-2 pb-6">{choice && pcs[0]!.seen !== null ? choice
     : <p className="p-4 text-center text-dim">{pcs[0]!.seen === null || pc?.seen === null ? t.connection.connecting : pc || may.length === pcs.length ? WORDS.goneWorkspace : t.onlyWatches}</p>}</div>;
 }
@@ -144,16 +152,18 @@ const Field = ({ label, hint, children }: { label: string; hint?: string; childr
 /** Two fields that go together beside each other, where there is room. */
 const PAIR = "grid grid-cols-2 gap-3 *:only:col-span-full sheet:grid-cols-1";
 
-function Form({ pcs, pc, own, workspace, earlier, tree: wants, setTree, outbox, open, setBusy, children }: Around & { outbox: Outbox; tree: Making; setTree: (tree: Making) => void; pcs: readonly PcView[]; pc: PcView; own: PcView; workspace: Workspace | undefined; /** Somebody came for a conversation there was before. */ earlier: boolean; children: ReactNode }) {
+function Form({ place, pcs, pc, own, workspace, earlier, tree: wants, setTree, outbox, open, setBusy, children }: Around & { /** What the address names. */ place: string; outbox: Outbox; tree: Making; setTree: (tree: Making) => void; pcs: readonly PcView[]; pc: PcView; own: PcView; workspace: Workspace | undefined; /** Somebody came for a conversation there was before. */ earlier: boolean; children: ReactNode }) {
   const known = recent(pc);
   const /* herdr gives the number of a workspace again */ begun = `${pc.address}|${workspace?.id ?? ""}|${workspace?.name ?? ""}`, usual = workspace ? workFolder(pc, workspace) : known[0] ?? "~", [folder, pickFolder] = useState(() => (workspace?.folder === undefined && written.get(begun)?.folder) || usual), [browsing, setBrowsing] = useState(false), [every, showEvery] = useState(false), [pressed, setPressed] = useState(false), [meant, setMeant] = useState<string | null>(null);
+  const [back] = useState(() => away?.form === begun && away.at === place ? away : null), [anew] = useState(() => askedSince !== null && !askedSince.has(pc.address));
+  useEffect(() => { away = null; askedSince?.add(pc.address); }, []);
   // work begun now would begin beside the folder somebody just gives a name
   const [naming, setNaming] = useState<Naming>(null), making = useRef<AbortController>(null);
   /** Whoever goes elsewhere meanwhile, or thinks better of it, is not led into it. */
   const unname = (then: (naming: Naming) => Naming): void => { making.current?.abort(); setNaming(then); };
-  const { agents = null } = useAnswer<Agents>(pc, "/v1/agents") ?? {}, [planned, setPlanned] = useState(() => draftOf(begun) ?? newTree()), [picked, pickAgent] = useState(() => planned.agent ?? recall(AGENT) ?? recall(AGENT_BEFORE) ?? "");
-  const [name, setName] = useState(() => written.get(begun)?.name ?? ""), [may, setMay] = useState<{ agent: string; permission: string } | null>(null);
-  const [first, setFirst] = useState(() => written.get(begun)?.first ?? ""), [how, setHow] = useState<{ agent: string; model?: string; effort?: string }>({ agent: "" });
+  const { agents = null } = useAnswer<Agents>(pc, anew ? "/v1/agents?fresh=1" : "/v1/agents") ?? {}, [planned, setPlanned] = useState(() => draftOf(begun) ?? newTree()), [picked, pickAgent] = useState(() => planned.agent ?? recall(AGENT) ?? recall(AGENT_BEFORE) ?? "");
+  const [name, setName] = useState(() => written.get(begun)?.name ?? ""), [may, setMay] = useState(back?.may ?? null);
+  const [first, setFirst] = useState(() => written.get(begun)?.first ?? ""), [how, setHow] = useState(back?.how ?? { agent: "" });
   // the one that was started last may not be on this PC, and then it is a plain terminal, as in today's Ovis; null until that is known
   const agent = picked === "" ? "" : agents === null ? null : agents.some(({ id }) => id === picked) ? picked : "";
   // `maybe`: what nobody answered for. It is begun once more only as it was, and by somebody who was told
@@ -163,7 +173,7 @@ function Form({ pcs, pc, own, workspace, earlier, tree: wants, setTree, outbox, 
   const { pane: made = null, failed } = state, starting = state.sending || (made !== null && isOn(pc)), stands = made !== null && paneOf(pc, made) !== undefined;
   useSyncExternalStore(subscribeSettings, settingsVersion);
   // that of the last work in this folder, until somebody chose here
-  const groups = groupsNow(), [grouped, setGrouped] = useState<string | null>(), group = !groups ? null : grouped === undefined ? groupIn(pc.address, folder, groups.names) : groups.names.find((name) => name === grouped) ?? null;
+  const groups = groupsNow(), [grouped, setGrouped] = useState(back?.grouped), group = !groups ? null : grouped === undefined ? groupIn(pc.address, folder, groups.names) : groups.names.find((name) => name === grouped) ?? null;
   const live = pc.connection === "live", choose = <T,>(before: T, pick: (value: T) => void) => (value: T): void => { pick(value); if (value !== before) setState({}); }, setFolder = choose(folder, (one: string) => { pickFolder(one); write(begun, { folder: one === usual ? undefined : one }); setPressed(false); setMeant(null); }), setPicked = choose<string | null>(agent, (agent) => { pickAgent(agent ?? ""); plan({ ...planned, agent: agent ?? undefined }); });
   /** What an agent is started with: as in the settings, but for what was chosen here, and only what this PC knows of it. */
   const kept = startsWith(agent ?? "", pcOf(own)?.settings, pcOf(pc)?.settings), one = agents?.find(({ id }) => id === agent);
@@ -254,7 +264,7 @@ function Form({ pcs, pc, own, workspace, earlier, tree: wants, setTree, outbox, 
     {([[null, workspace ? t.newTab : WORDS.newWorkspace], ["make", treeWords.make], ["open", treeWords.open]] as const).map(([how, label]) => <button key={label} type="button" aria-pressed={tree === how} className="min-h-7 min-w-0 flex-auto truncate rounded-sm px-2 text-sm font-medium text-dim hover:text-text aria-pressed:bg-tab aria-pressed:text-strong aria-pressed:shadow-thumb touch:min-h-10" onClick={() => { if (tree === how) return; setPressed(true); setMeant(null); setState({}); setTree(how); }}>{label}</button>)}
   </div>;
   const who = <Field label={WORDS.agent} {...one && !one.models && Object.keys(runs).length > 0 && { hint: WORDS.startsWith([runs.model, runs.effort].filter(Boolean).join(" · ")) }}>
-    <AgentChoice label={WORDS.agent} plain={WORDS.onlyTerminal} waits={WORDS.lookingForAgents} agents={agents} value={agent} className={FIELD} onChange={setPicked} add={{ label: WORDS.addAgent, go: () => go(`${HOME}/settings/agents`) }} />
+    <AgentChoice label={WORDS.agent} plain={WORDS.onlyTerminal} waits={WORDS.lookingForAgents} agents={agents} value={agent} className={FIELD} onChange={setPicked} add={{ label: WORDS.addAgent, go: () => { away = { at: place, pc: pc.address, tree: wants, form: begun, may, how, grouped }; askedSince = new Set(); go(`${HOME}/settings/agents`); } }} />
   </Field>;
 
   return (

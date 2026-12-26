@@ -22,6 +22,8 @@ it("offers the conversations of a folder by what they were about, and says which
     talk("named", shop, "Hello", { type: "custom-title", customTitle: "The old name", sessionId: "open" }, { type: "ai-title", aiTitle: "The checkout", sessionId: "named" });
     // a picture makes one long line of the first message
     talk("long", shop, `Draw this${" ".repeat(300_000)}\nImage 1: ${shop}/.ovis/0a1b2c3d-a.png\nImage 2: ${shop}/.ovis/1a1b2c3d-b.png`);
+    // so does one that has a name by its end
+    talk("drawn", shop, `Look at this${" ".repeat(300_000)}\nImage 1: ${shop}/.ovis/0a1b2c3d-a.png`, { type: "ai-title", aiTitle: "The picture", sessionId: "drawn" });
     talk("silent", shop, null);
     talk("elsewhere", other, "Something else");
     const none = (): never => { throw new Error("Only looks"); };
@@ -34,7 +36,7 @@ it("offers the conversations of a folder by what they were about, and says which
       running: async () => ({ folder: shop, processes: [], session: null }),
     };
     const found = (await conversations(runtime, new Chats(runtime), shop)).conversations;
-    expect(found.map(({ agent, resume, title, first, pane }) => `${agent.id} ${resume}: ${title}, ${pane}${first ? `, ${first}` : ""}`).toSorted()).toEqual(["claude long: Draw this, null", "claude named: The checkout, null, Hello", "claude open: Fix the login, p1"]);
+    expect(found.map(({ agent, resume, title, first, pane }) => `${agent.id} ${resume}: ${title}, ${pane}${first ? `, ${first}` : ""}`).toSorted()).toEqual(["claude drawn: The picture, null, Look at this", "claude long: Draw this, null", "claude named: The checkout, null, Hello", "claude open: Fix the login, p1"]);
     // the programs of another machine are not in the folders and the records of this PC
     const made: unknown[] = [], lab: Runtime = { ...runtime, elsewhere: "lab", change: async (wanted) => { made.push(wanted); return null; } }, open = (more: object) => change(lab, { do: "new_workspace", folder: "/on/lab", ...more }, new Turns(), new AbortController().signal);
     expect([await conversations(lab, new Chats(lab), shop), await installed(lab)]).toEqual([{ conversations: [] }, { agents: [] }]);

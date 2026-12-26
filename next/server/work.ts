@@ -170,16 +170,16 @@ function typed(shell: string, path: string, rest: readonly string[]): string {
 
 let known: { at: number; places: Promise<Map<string, string>> } | null = null;
 
-/** By its name, where each agent's program is: the whole path, as a repository may have a program of the same name where the person's shell looks first. Looked for again after a minute. */
-function places(): Promise<Map<string, string>> {
-  if (!known || Date.now() - known.at > 60_000) known = { at: Date.now(), places: find() };
+/** By its name, where each agent's program is: the whole path, as a repository may have a program of the same name where the person's shell looks first. Looked for again after a minute, or sooner for whoever went to install one. */
+function places(fresh = false): Promise<Map<string, string>> {
+  if (!known || Date.now() - known.at > (fresh ? 3_000 : 60_000)) known = { at: Date.now(), places: find() };
   return known.places;
 }
 
 /** The agents that can be started here. Which ones another machine has is not known. */
-export async function installed(runtime: Runtime): Promise<Agents> {
+export async function installed(runtime: Runtime, fresh = false): Promise<Agents> {
   if (runtime.elsewhere) return { agents: [] };
-  const here = await places();
+  const here = await places(fresh);
   return { takes: true, agents: AGENTS.filter((agent) => agent.start && here.has(agent.start({})[0]!)).map(({ id, name, permissions, efforts, models, first }) => ({ id, name, ...permissions && { permissions: Object.keys(permissions) }, ...efforts && { efforts: Object.keys(efforts) }, ...models && { models: true as const }, ...first && { first: true as const } })) };
 }
 

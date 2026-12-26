@@ -411,4 +411,49 @@ export const NEW_WAYS: Ways = {
     equal(await agent(page).textContent(), before);
     equal(pc.layouts.length, 0);
   } },
+
+  "whoever comes back from adding an agent finds it there, and the PC and all that was chosen for this launch": { size: { width: 390, height: 844 }, async walk({ page, pc, pcs, open }) {
+    pc.gone("question:q1");
+    const [address, other] = [...pcs].find(([at]) => at !== "")!, claude = pc.agents.find(({ id }) => id === "claude")!;
+    other.agents = [{ ...claude, first: true, permissions: ["acceptEdits", "plan"], efforts: ["low", "high"] }];
+    await open("/next/new");
+    const name = page.getByRole("group", { name: "PC", exact: true }).getByRole("button", { name: (other.entities.get("pc") as { name: string }).name, exact: true });
+    await tap(name);
+    await picks(page, "Claude Code");
+    await field(page, "First message (optional)").fill("Fix the login");
+    const may = page.getByRole("combobox", { name: "Permissions" });
+    await may.selectOption("plan");
+    await tap(agent(page));
+    await tap(page.getByRole("option", { name: "Add another agent…" }));
+    await until(() => path(page) === "/next/settings/agents");
+    other.agents = [...other.agents, { id: "pi", name: "Pi" }];
+    pc.came.length = 0;
+    await page.goBack();
+    await until(async () => await may.count() === 1 && await may.inputValue() === "plan");
+    equal(await name.getAttribute("aria-pressed"), "true");
+    equal(await field(page, "First message (optional)").inputValue(), "Fix the login");
+    ok(pc.came.some((one) => one.includes(address) && one.endsWith("/v1/agents?fresh=1")), pc.came.join());
+    await tap(agent(page));
+    await see(page.getByRole("option", { name: "Pi", exact: true }));
+    // it was for that way only
+    await page.keyboard.press("Escape");
+    await gone(page.getByRole("option"));
+    await tap(page.getByRole("button", { name: "Close", exact: true }));
+    await gone(may);
+    await open("/next/new");
+    await tap(name);
+    await see(may);
+    equal(await may.inputValue(), "");
+    // and not for whoever leaves the settings for the list
+    await may.selectOption("plan");
+    await tap(agent(page));
+    await tap(page.getByRole("option", { name: "Add another agent…" }));
+    await until(() => path(page) === "/next/settings/agents");
+    await page.evaluate("(() => { const a = document.body.appendChild(document.createElement('a')); a.href = '/next/'; a.click(); a.remove(); })()");
+    await until(() => path(page) === "/next/");
+    await tap(page.getByRole("link", { name: "New work · 쓰래드리퍼" }));
+    await tap(name);
+    await see(may);
+    equal(await may.inputValue(), "");
+  } },
 };
