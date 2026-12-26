@@ -12412,6 +12412,21 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(language.getByText("日本語 (old Ovis only)"));
   } },
 
+  "settings on a phone go down to the last row of each page": { size: { width: 390, height: 640 }, async walk({ page, open }) {
+    for (const each of ["appearance", "chat", "terminal", "alerts"]) {
+      await open(`/next/settings/${each}`);
+      const row = page.getByRole("dialog", { name: "Settings" }).locator("section").last();
+      await see(row);
+      // what is cut off below the screen lies in something a finger can move; `overflow: hidden` moves for a script only
+      deepEqual(await row.evaluate((last) => {
+        let box = last.parentElement;
+        while (box && !["auto", "scroll"].includes(getComputedStyle(box).overflowY)) box = box.parentElement;
+        if (!box) return "nothing moves";
+        box.scrollTop = box.scrollHeight;
+        return last.getBoundingClientRect().bottom <= innerHeight + 1;
+      }), true, each);
+    }
+  } },
   "settings on a phone fill the screen without sideways scroll and retry when the chunk fails": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.lacks = /settings-dialog-/;
