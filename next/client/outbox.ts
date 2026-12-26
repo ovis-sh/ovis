@@ -47,6 +47,8 @@ export interface Sent {
 /** So long an answer is worth something, and so long a message without a known conversation or PC waits. */
 const ANSWER_LIVES_MS = 15 * 60_000, MESSAGE_LIVES_MS = 10 * 60_000;
 const AGAIN_MS = 3_000;
+/** So long until words are tried again that the device had no room to keep for recovery. */
+const RECOVERS_MS = 10_000;
 /** The PC types and looks for some seconds; one silent for this long was lost on the way. */
 export const PATIENCE_MS = 30_000;
 /** Settled ones are kept this long, for the line in the chat that says what was answered. */
@@ -86,6 +88,7 @@ export class Outbox {
   #forgotten = new Set<string>();
   /** PCs currently in the list; null until known. */
   #known: ReadonlySet<string> | null = null;
+  /** Those whose words are being kept for recovery, or could not be a moment ago. */
   #recovering = new Set<string>();
   /** Called once an expired message's PC is gone from the list, to keep its words for recovery. */
   onGone?: (sent: Sent) => Promise<boolean>;
@@ -164,21 +167,26 @@ export class Outbox {
     this.#known = addresses;
     if (!addresses) return;
     if (!had || this.#items.some((sent) => isOpen(sent) && this.#isGone(sent.address))) this.wake();
-    for (const sent of this.#items) if (sent.what.kind === "message" && sent.state === "expired" && !sent.left && this.#isGone(sent.address)) this.#recover(sent);
+    this.#work();
   }
 
   #isGone(address: string): boolean { return this.#known !== null && !this.#known.has(address) && !isElsewhere(address); }
 
+  /** Where its words cannot be kept, as on a device without room, it is tried again. */
   #recover(sent: Sent): void {
     const { request } = sent;
     if (!this.onGone || this.#recovering.has(request)) return;
     this.#recovering.add(request);
-    void this.onGone(sent).then((saved) => {
-      if (!saved || !this.#items.some((item) => item.request === request)) return;
-      this.#change(request, { left: true });
+    const over = (): void => { this.#recovering.delete(request); };
+    void this.onGone(sent).catch(() => false).then((saved) => {
+      if (!saved) { setTimeout(() => { over(); this.#work(); }, RECOVERS_MS); return; }
+      over();
       const now = this.#items.find((item) => item.request === request);
-      if (now && isKept(now)) void keep(`sent:${request}`, now);
-    }).catch(() => {}).finally(() => { this.#recovering.delete(request); });
+      if (!now) return;
+      this.#change(request, { left: true });
+      // it may have been forgotten in another tab
+      if (isKept(now)) void keep(`sent:${request}`, { ...now, left: true }, (kept) => kept !== undefined);
+    });
   }
 
   async #read(): Promise<void> {
@@ -205,6 +213,7 @@ export class Outbox {
   #work(): void {
     const held = new Set<string>();
     for (const sent of this.#items) {
+      if (sent.state === "expired" && sent.what.kind === "message" && !sent.left && this.#isGone(sent.address)) this.#recover(sent);
       const lane = JSON.stringify([sent.address, sent.pane, sent.what.kind]);
       if (!isOpen(sent) || this.#busy.has(lane) || held.has(lane)) continue;
       // what comes after it may be through sooner, where the store is late by then
@@ -250,10 +259,8 @@ export class Outbox {
       if (what.kind === "answer" ? age > ANSWER_LIVES_MS : (what.conversation === null || gonePc) && age > MESSAGE_LIVES_MS) {
         const expired = await this.#expire(request, current);
         if (expired.state === "expired") {
-          if (gonePc && !expired.left) this.#recover(expired);
           if (what.kind === "message") for (const other of this.#items.filter((item) => item.request !== request && item.address === sent.address && item.pane === sent.pane && item.what.kind === "message" && item.what.conversation === what.conversation && isOpen(item) && item.made >= sent.made)) {
-            const held = await this.#expire(other.request, other, true);
-            if (gonePc && held.state === "expired" && !held.left) this.#recover(held);
+            await this.#expire(other.request, other, true);
           }
         }
         return;

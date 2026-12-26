@@ -199,3 +199,32 @@ it("holds younger messages behind an expired one for the same conversation so th
     Date.now = now;
   }
 });
+
+it("tries again by itself to keep the words of a message to a gone PC, where there was no room for them", async () => {
+  const outbox = await Outbox.open(), { setTimeout: later } = globalThis, now = Date.now;
+  let clock = now(), room = false, asked = 0;
+  server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("", { status: 503 }) });
+  outbox.onGone = async () => { asked += 1; return room; };
+  Date.now = () => clock;
+  // ten seconds are over at once
+  globalThis.setTimeout = ((act: () => void, ms?: number) => later(act, ms === 10_000 ? 20 : ms)) as typeof setTimeout;
+  try {
+    void outbox.send(server.url.origin, "p", message("Save this note", []));
+    await Bun.sleep(50);
+    clock += 10 * 60_000 + 1_000;
+    outbox.know(new Set([""]));
+    await Bun.sleep(100);
+    expect(asked).toBeGreaterThan(1);
+    expect(outbox.items()[0]).toMatchObject({ state: "expired" });
+    expect(outbox.items()[0]!.left).toBeUndefined();
+    room = true;
+    await Bun.sleep(100);
+    expect(outbox.items()[0]).toMatchObject({ state: "expired", left: true });
+    const had = asked;
+    await Bun.sleep(100);
+    expect(asked).toBe(had);
+  } finally {
+    Date.now = now;
+    globalThis.setTimeout = later;
+  }
+});
