@@ -5,6 +5,7 @@ import logoDark from "./logo-dark.png";
 import logoLight from "./logo-light.png";
 import { exit } from "./go.ts";
 import { later } from "./later.ts";
+import { type Signs, settings, subscribeSettings } from "./settings.ts";
 import { marksOf } from "./marks-of.ts";
 import { use } from "./used.ts";
 import { FIRST_HERE, HOME, SERVED, settingsAt } from "./way.ts";
@@ -55,11 +56,40 @@ export function Mark({ agent, size = 18, tint = "" }: { agent: { id: string; nam
 /** Always the same colour for one name, and mostly another for another. */
 const hueOf = (name: string): number => Array.from(name).reduce((hash, char) => (hash * 31 + char.codePointAt(0)!) % 360, 0);
 
-/** How a pane stands, as the one small sign the tabs and the list have for it. At rest it has none. */
-export function StatusSign({ status, failed = false, background = false }: { status: Status; failed?: boolean | undefined; background?: boolean | undefined }): ReactNode {
+export const useSigns = (): Signs => useSyncExternalStore(subscribeSettings, () => settings.signs);
+type Stands = Status | "failed" | "background";
+/** What the terminal app of herdr has for each, as today's Ovis draws them. Work in the background has the sign of work there, held still: here none of them moves, so it has its own colour. */
+const GLYPHS: Record<"dots" | "symbols", Record<Stands, string>> = {
+  dots: { idle: "○", working: "●", blocked: "●", done: "●", background: "●", failed: "!", unknown: "·" },
+  symbols: { idle: "○", working: "◐", blocked: "×", done: "✓", background: "◐", failed: "!", unknown: "·" },
+};
+/** The ground of what the Herdr app says in red. It lets nothing through, so that the words are read the same on a row that is lit or under the pointer. */
+const ALERTS = "bg-panel bg-[linear-gradient(var(--blocked-soft),var(--blocked-soft))]";
+const INKS: Record<Stands, string> = { idle: "text-done", working: "text-working", blocked: "text-blocked", done: "text-done", background: "text-behind", failed: "text-blocked", unknown: "text-faint" };
+
+/**
+ * How a pane stands, as the one small sign the tabs and the list have for it, drawn as somebody chose. At rest Ovis has
+ * none; one that others have for that is not told to a screen reader, which hears the same with all of them. `pill`: there
+ * is room to say that it needs somebody, and nothing else there does.
+ */
+export function StatusSign({ status, failed = false, background = false, pill = false }: { status: Status; failed?: boolean | undefined; background?: boolean | undefined; pill?: boolean }): ReactNode {
+  const signs = useSigns();
+  if (signs === "dots" || signs === "symbols") {
+    const stands: Stands = failed ? "failed" : status === "working" && background ? "background" : status;
+    const says = stands === "idle" || stands === "unknown" ? null : stands === "failed" ? t.stopped : stands === "blocked" ? t.question : t[stands];
+    return <i className={`w-3 flex-none text-center font-mono text-sm/none font-semibold not-italic ${INKS[stands]}`} {...says === null ? { "aria-hidden": true } : { role: "img", "aria-label": says }}>{GLYPHS[signs][stands]}</i>;
+  }
+  // the ring of one that works is ours, and what nobody knows has none
+  if (signs === "herdr" && !failed && status !== "working" && status !== "unknown") switch (status) {
+    // 14px in the 12px that a sign has
+    case "blocked": return pill ? <i className={`flex h-4.5 flex-none items-center rounded-[5px] ${ALERTS} px-1.5 text-[calc(.65625rem*var(--ui))]/none font-semibold whitespace-nowrap text-blocked not-italic`} role="img" aria-label={t.question}>{t.groups.blocked}</i>
+      : <i className={`-m-px grid size-3.5 flex-none place-items-center rounded-xs ${ALERTS} text-[.65625rem]/none font-bold text-blocked not-italic`} role="img" aria-label={t.question}>!</i>;
+    case "done": return <i className="mx-0.5 block size-1.75 flex-none rounded-full bg-behind" role="img" aria-label={t.done} />;
+    case "idle": return <i className="mx-0.5 block size-1.75 flex-none rounded-full border-[1.5px] border-faint" aria-hidden />;
+  }
   if (failed) return <TriangleAlert size={14} className="flex-none text-blocked" role="img" aria-label={t.stopped} />;
   switch (status) {
-    case "working": return <i className={`block flex-none ${background ? "mx-[1.5px] size-2 rounded-full border-2 border-behind" : "size-2.75 turns"}`} role="img" aria-label={background ? t.background : t.working} />;
+    case "working": return <i className={`block flex-none ${background ? "mx-[1.5px] size-2 rounded-full border-2 border-behind" : signs === "earlier" ? "mx-[1.5px] size-2 breathes rounded-full" : "size-2.75 turns"}`} role="img" aria-label={background ? t.background : t.working} />;
     case "blocked": return <i className="w-2.5 flex-none text-center text-sm/none font-semibold text-blocked not-italic" role="img" aria-label={t.question}>?</i>;
     case "done": return <Check size={12} strokeWidth={2.5} className="flex-none text-done" role="img" aria-label={t.done} />;
     case "idle": case "unknown": return null;

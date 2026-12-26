@@ -86,9 +86,9 @@ const loseOnce = (page: Page, path: string): Promise<void> => page.evaluate((pat
 }, path);
 
 /** What the rings of agents at work look like, by the pixels of the page: neither engine tells which step of a moving picture it shows. */
-function ringsOf(page: Page) {
-  /** Of each sign that nothing lies over, which of its pixels are rather of the theme's colour for it than of the ground, and how far the nearest is from that. */
-  const looks = async (signs: Locator, name = "--working"): Promise<{ shape: string; off: number; colour: number[] }[]> => {
+export function ringsOf(page: Page) {
+  /** Of each sign that nothing lies over, which of its pixels are rather of the theme's colour for it than of the ground, how far the nearest is from that, and how strong it stands in the middle, where 1 is the colour itself and 0 the ground. */
+  const looks = async (signs: Locator, name = "--working"): Promise<{ shape: string; off: number; colour: number[]; middle: number }[]> => {
     const places = () => signs.evaluateAll((all) => all.flatMap((sign) => { const { x, y, width, height } = sign.getBoundingClientRect(); return document.elementFromPoint(x + width / 2, y + height / 2) === sign ? [{ x, y, width, height }] : []; }));
     let boxes = await places(), png = "";
     // a row may just go to another place
@@ -105,7 +105,9 @@ function ringsOf(page: Page) {
       return boxes.map(({ x, y, width, height }) => {
         const { data } = ink.getImageData(Math.round(x), Math.round(y), Math.round(width), Math.round(height)), pixels = Array.from({ length: data.length / 4 }, (_, i) => [...data.slice(4 * i, 4 * i + 3)]);
         const off = (one: number[], other: number[]): number => Math.max(...one.map((part, i) => Math.abs(part - other[i]!)));
-        return { shape: pixels.map((one) => off(one, own) < off(one, pixels[0]!) ? "#" : ".").join(""), off: Math.min(...pixels.map((one) => off(one, own))), colour: own };
+        // of the parts of the colour the one that is furthest from the ground tells it best
+        const ground = pixels[0]!, centre = pixels[Math.floor(height / 2) * Math.round(width) + Math.floor(width / 2)]!, best = own.map((part, i) => Math.abs(part - ground[i]!)).reduce((most, one, i, all) => one > all[most]! ? i : most, 0);
+        return { middle: (centre[best]! - ground[best]!) / (own[best]! - ground[best]!), shape: pixels.map((one) => off(one, own) < off(one, pixels[0]!) ? "#" : ".").join(""), off: Math.min(...pixels.map((one) => off(one, own))), colour: own };
       });
     }, { png, boxes, name });
   };
@@ -1342,7 +1344,8 @@ export const WAYS: Ways = {
 
   "what draws a terminal is asked for as somebody begins to press what leads to one, and no word in the chat moves meanwhile": { size: { width: 1280, height: 700 }, async walk({ page, pc, open }) {
     let asked = false;
-    page.on("request", (request) => { asked ||= request.url().endsWith(".wasm"); });
+    const scripts: string[] = [];
+    page.on("request", (request) => { const { pathname } = new URL(request.url()); asked ||= pathname.endsWith(".wasm"); if (pathname.endsWith(".js")) scripts.push(pathname); });
     pc.gone("question:q1");
     pc.chats.set("pay", talk({ type: "text", text: "It **reads `idempotency-key` first**." }));
     await open("/next/pane/pay");
@@ -1352,7 +1355,18 @@ export const WAYS: Ways = {
     const before = await wide(), comes = pc.hold(/\/JetBrainsMono-Bold/);
     await link.hover();
     equal(asked, false);
+    // nor does what comes after the first picture bring its code along, by the event that only the engine tells
+    await until(() => scripts.some((path) => path.includes("/with-old-")));
+    // what is here as the press begins, before the page itself hears of it
+    await page.evaluate(`addEventListener("pointerdown", () => { globalThis.had = performance.getEntriesByType("resource").map(({ name }) => new URL(name).pathname); }, { capture: true, once: true })`);
+    const came = [...scripts];
+    equal(asked, false);
     await page.mouse.down();
+    const had = [...new Set([...came, ...await page.evaluate<string[]>("had")])], run = had.filter((path) => path.endsWith(".js"));
+    deepEqual(had.filter((path) => path.endsWith(".wasm")), []);
+    const texts = await Promise.all(run.map(async (path) => (await fetch(new URL(path, page.url()))).text()));
+    ok(texts.length > 0 && texts.every((text) => text !== ""));
+    deepEqual(run.filter((_, i) => texts[i]!.includes("ovis-ghostty-drew")), []);
     // a terminal's bold letters are those of bold code too
     await until(() => asked && pc.parts.some((path) => path.includes("/JetBrainsMono-Bold")));
     equal(await wide(), before);
@@ -3438,6 +3452,68 @@ export const WAYS: Ways = {
     await gone(notice);
     equal(pc.told.at(-1)!.off, true);
     deepEqual(pc.told.flatMap(({ used }) => used ?? []), []);
+  } },
+
+  "the model at the message box keeps all of its words where the letters become larger meanwhile": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    const line = page.locator(".composer span.flex-wrap"), wide = async (): Promise<number> => (await line.boundingBox())!.width;
+    await see(line);
+    /** What fell to the second line, which nobody sees. */
+    const hidden = (): Promise<number> => line.evaluate((line) => [...line.children].filter((one) => one.getBoundingClientRect().top > line.getBoundingClientRect().top + 10).length);
+    await until(async () => await hidden() === 0);
+    const was = await wide();
+    // as another window of this device changes it
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    await until(async () => {
+      await other.evaluate(`localStorage.setItem("ovis:settings", JSON.stringify({ uiFontSize: 18, chatFontSize: 18, at: ${Date.now()} }))`);
+      return await page.evaluate<string>("document.documentElement.style.getPropertyValue('--ui')") !== "";
+    });
+    await page.bringToFront();
+    await until(async () => await wide() > was);
+    equal(await hidden(), 0);
+  } },
+
+  "the model at the message box is measured anew where a letter goes over from its name to how hard it thinks": { async walk({ page, pc, open }) {
+    const runs = (name: string, effort: string): void => { pc.runs.set("pay", { model: { id: name, name }, effort }); pc.change("pay", { chat: `${name} ${effort}` }); };
+    pc.gone("question:q1");
+    runs("codex", "high");
+    await open("/next/pane/pay");
+    const line = page.locator(".composer span.flex-wrap");
+    await see(line.getByText("codex", { exact: true }));
+    runs("code", "xhigh");
+    await see(line.getByText("code", { exact: true }));
+    // as wide as its words by now, and none of them on the second line, which nobody sees
+    await until(() => line.evaluate((line) => {
+      const { left, right, top } = line.getBoundingClientRect(), all = [...line.children].map((one) => one.getBoundingClientRect());
+      return all.every((one) => one.top < top + 10) && Math.abs(Math.max(...all.map((one) => one.right)) - left - (right - left)) <= 1;
+    }));
+  } },
+
+  "the model at the message box is not measured anew for each letter, but for another model": { async walk({ page, pc, open }) {
+    await page.addInitScript(`{ const real = Element.prototype.getBoundingClientRect; globalThis.fits = 0;
+      Element.prototype.getBoundingClientRect = function () { if (this.matches(".composer span.flex-wrap")) fits += 1; return real.call(this); }; }`);
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    const words = page.locator(".composer").getByText("Opus 5.6").first(), fits = (): Promise<number> => page.evaluate<number>("fits");
+    await see(words);
+    await box(page).tap();
+    // a font that came since is measured once, with the first letter
+    await page.keyboard.type("L");
+    let before = -1, same = 0;
+    await until(async () => { const now = await fits(); same = now === before ? same + 1 : 0; before = now; return same >= 8; });
+    ok(before > 0);
+    await page.keyboard.type("ook at it");
+    equal(await box(page).inputValue(), "Look at it");
+    equal(await fits(), before);
+    // other words are measured, and the ground is theirs
+    const wide = async (): Promise<number> => (await page.locator(".composer span.flex-wrap").boundingBox())!.width, was = await wide();
+    pc.runs.set("pay", { ...pc.runs.get("pay"), model: { id: "claude-opus-5-6-of-a-long-name", name: "Opus 5.6 of a long name" } });
+    pc.change("pay", { chat: "another model" });
+    await see(page.locator(".composer").getByText("Opus 5.6 of a long name"));
+    await until(async () => await wide() > was);
+    ok(await fits() > before);
   } },
 
   "the model and how hard it thinks are changed at the box, and what was not confirmed is not said to be done": { async walk({ page, pc, open }) {
@@ -7475,7 +7551,8 @@ export const WAYS: Ways = {
     }
   } },
 
-  "however many agents work, the browser has no more layers to put together for each frame, and the page nothing to do for their signs": { on: "chromium", size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+  ...Object.fromEntries([["", null], [", also with those of the Herdr app", '"classic"'], [", also with those of earlier Ovis", '"earlier:classic"']].map(([how, signs]): [string, Ways[string]] => [`however many agents work, the browser has no more layers to put together for each frame, and the page nothing to do for their signs${how}`, { on: "chromium", size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    if (signs) await page.addInitScript((signs) => localStorage.setItem("ovis:herdr-signs", signs), signs);
     pc.gone("question:q1");
     await open("/next/pane/pay");
     const cdp = await page.context().newCDPSession(page), working = page.getByRole("img", { name: "Working" });
@@ -7504,7 +7581,7 @@ export const WAYS: Ways = {
     await Bun.sleep(1_800);
     const times = await styled() - had;
     ok(times <= 4, `the page was styled ${times} times in two turns`);
-  } },
+  } }])),
 
   "all agents stand below the folders: who asks first, the ready ones folded, and a number while all are": { async walk({ page, pc, pcs, open }) {
     await open("/next/");
