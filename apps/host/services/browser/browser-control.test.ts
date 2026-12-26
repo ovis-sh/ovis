@@ -569,6 +569,11 @@ describe("the agent hands the page over", () => {
     tick(1);
     await controls.handOver(panelId, key, "And this one");
     expect([controls.beside("w1:p1")!.id, controls.askedBy("w1:p1")!.reason]).toEqual([other, REASON]);
+    // also of two in one moment it is told of the one that is shown
+    for (const id of [panelId, other]) controls.handBack(id);
+    await controls.handOver(panelId, key, "The first");
+    await controls.handOver(other, second.key, "The second");
+    expect([controls.beside("w1:p1")!.id, controls.askedBy("w1:p1")!.reason]).toEqual([panelId, "The first"]);
   }));
 
   it("the PC is told as it begins to wait and as that ends, however it does, and of nothing else that a person takes", () => withTempDir("ovis-control-", async (dir) => {

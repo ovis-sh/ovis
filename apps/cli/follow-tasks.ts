@@ -379,8 +379,8 @@ async function askedIn(client: OvisClient, paneId: string, signal: AbortSignal):
   try {
     const { prompt: card } = await client.sessions.get(paneId).prompt({ signal });
     if (card) return { key: hashOf(card.id), card };
-    for (const { id, owners } of await client.browser.list({ signal })) {
-      if (!owners.some((owner) => owner.pane_id === paneId)) continue;
+    // its page may stand beside another pane, or in a tab of its own: only the control says whose it is
+    for (const { id } of await client.browser.list({ signal })) {
       const { control } = await client.browser.controlState(id, { signal }), last = control?.last_action;
       if (control?.holder === "person" && control.agent.pane_id === paneId && last?.kind === "hand-over") return { key: hashOf(`${id} ${last.at}`), reason: last.reason ?? "" };
     }

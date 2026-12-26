@@ -66,15 +66,15 @@ function world() {
     wake();
   });
   /** Who has a page: null once nobody controls it. A panel that is closed is not in it. */
-  const pages = new Map<string, { holder: ControlHolder | null; seq: number; last?: { kind: string; reason?: string; at: number } }>();
-  const page = (id: string, holder: ControlHolder | "closed" | null, last?: { kind: string; reason?: string; at: number }) => {
-    if (holder === "closed") pages.delete(id); else pages.set(id, { holder, seq: (pages.get(id)?.seq ?? 0) + 1, ...last && { last } });
+  const pages = new Map<string, { holder: ControlHolder | null; seq: number; last?: { kind: string; reason?: string; at: number }; by: string }>();
+  const page = (id: string, holder: ControlHolder | "closed" | null, last?: { kind: string; reason?: string; at: number }, by = "w1:p2") => {
+    if (holder === "closed") pages.delete(id); else pages.set(id, { holder, seq: (pages.get(id)?.seq ?? 0) + 1, ...last && { last }, by });
     for (const wake of [...wakes]) wake();
   };
   const controlState = async (id: string, { after, signal }: { after?: number; signal: AbortSignal }) => {
     await answers(signal);
     state.looks++;
-    const now = () => { reach(); const { holder, seq, last } = pages.get(id) ?? (() => { throw new OvisError({ kind: "not_found", code: "browser_panel_closed", message: "closed" }); })(); return { seq, control: holder && { holder, agent: { pane_id: "w1:p2" }, last_action: last ?? null }, frame: null }; };
+    const now = () => { reach(); const { holder, seq, last, by } = pages.get(id) ?? (() => { throw new OvisError({ kind: "not_found", code: "browser_panel_closed", message: "closed" }); })(); return { seq, control: holder && { holder, agent: { pane_id: by }, last_action: last ?? null }, frame: null }; };
     if (now().seq > (after ?? 0)) return now();
     await new Promise<void>((resolve) => {
       const over = () => { wakes.delete(wake); resolve(); }, wake = () => { if (!state.up || pages.get(id)?.seq !== after) over(); };
@@ -84,7 +84,7 @@ function world() {
     return now();
   };
   const client = {
-    browser: { controlState, list: async () => { reach(); return [...pages.keys()].map((id) => ({ id, owners: [{ pane_id: "w1:p2" }] })); } },
+    browser: { controlState, list: async () => { reach(); return [...pages.keys()].map((id) => ({ id, owners: [{ pane_id: "w1:p1" }] })); } },
     tasks: { list: async ({ signal }: { signal?: AbortSignal } = {}) => { await answers(signal); state.lists++; return [...tasks.values()]; }, wait },
     sessions: {
       list: async ({ signal }: { signal?: AbortSignal } = {}) => { await answers(signal); if (!state.roster) throw away(); return [...panes].map(([paneId, pane]) => ({ paneId, ...pane })); },
@@ -216,6 +216,7 @@ describe("ovis sdk follow", () => {
     put(A, {});
     // a page that the person took by themselves is no word of the worker's
     page("bp_theirs00", "person", { kind: "take-over", at: 1 });
+    page("bp_others00", "person", { kind: "hand-over", reason: "Not this one", at: 1 }, "w1:p3");
     at(1_000, () => { page(PAGE, "person", { kind: "hand-over", reason: "Sign in,\u001b please", at: 1_000 }); put(A, { waiting: true }); });
     const first = await follow(A);
     expect(first.out).toContain("waits for its person in a web page that it handed over to them:\n  | Sign in,  please\nNext: only they can use that page. Go on with the rest.");

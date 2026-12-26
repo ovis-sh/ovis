@@ -409,10 +409,10 @@ export class BrowserControls {
     return { url, at: control.startedAt, driven: (owners.find((owner) => owner.pane_id === paneId) ?? owners.find((owner) => owner.tab_id === pane.tab_id) ?? owners.at(-1))?.pane_id ?? paneId };
   }
 
-  /** What the pane's agent waits for in a page that it handed over, until it has that back; of several the one it handed over first. */
+  /** What the pane's agent waits for in a page that it handed over, until it has that back; of several the one it handed over first, which stands beside it too. */
   askedBy(paneId: string): Asked | undefined {
-    const pane = this.paneNamed(paneId);
-    return pane && this.keptBy(pane).flatMap((control) => asked(control) ?? []).sort((a, b) => a.at - b.at)[0];
+    const pane = this.paneNamed(paneId), [first] = pane ? this.keptBy(pane).filter((one) => asked(one)).sort((a, b) => a.heldAt - b.heldAt) : [];
+    return first && asked(first);
   }
 
   /** Whether a person holds the panel's page now: an agent neither closes the panel nor starts anew under them. */
