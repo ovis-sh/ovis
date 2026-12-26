@@ -783,7 +783,7 @@ person's devices get the alert for questions.
 | Agent | Question cards |
 | --- | --- |
 | Claude Code | Work, on Herdr 1 and herdr-core |
-| Antigravity, Pi | Accepted. Nobody has tested them yet |
+| Antigravity, Pi | Work, on herdr-core. Nobody has tested them on Herdr 1 yet |
 | Codex | Refused (`ask_agent_unsupported`): it asks in its reply |
 | Any agent that is not a Collie | Refused (`ask_collie_only`): it asks in its reply |
 

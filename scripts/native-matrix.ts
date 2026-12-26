@@ -29,6 +29,8 @@ export interface MatrixClient {
 
 export interface MatrixHost {
   readonly client: MatrixClient;
+  /** The loopback address of a host this run started itself. */
+  readonly url?: string;
   /** The folder the workers open in. The operator may have trusted it in each agent. */
   readonly folder: string;
   /** The runner's own folder, outside the workers' folder and the system's temp folder. */

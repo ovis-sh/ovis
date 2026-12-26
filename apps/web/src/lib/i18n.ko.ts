@@ -456,7 +456,6 @@ const BASE: Record<string, string> = {
   "Ask me before you delete anything that loses work, deploy or spend money.": "작업을 잃게 되는 삭제, 배포, 돈이 드는 일은 하기 전에 먼저 물어봐 줘.",
   "When you ask me, use an Ovis question card, not your own question tool. ovis sdk guide orchestration says how.": "물어볼 때는 네 질문 도구 대신 Ovis 질문 카드를 써 줘. 방법은 ovis sdk guide orchestration에 있어.",
   "Question cards do not work with {agent} yet: it asks you in its replies.": "{agent}에서는 아직 질문 카드를 쓸 수 없습니다. 콜리가 답변에서 물어봅니다.",
-  "Nobody has tested question cards with {agent} yet: it asks you in its replies.": "{agent}의 질문 카드는 아직 시험해 보지 않았습니다. 콜리가 답변에서 물어봅니다.",
   "This project already has a Collie. Press the project to see it.": "이 프로젝트에는 이미 콜리가 있습니다. 프로젝트를 누르면 볼 수 있습니다.",
   "Open {name} beside this chat": "{name} 이 대화 옆에 열기",
   "New tab": "새 탭",

@@ -16,9 +16,7 @@ export const canBeCollie = (agent: string | null | undefined): boolean => TASK_A
 
 /** Why an agent asks in its replies and not with question cards, for the dialog. */
 export function cardsNote(agent: string, label: string, t: Translate): string {
-  const cards = ASK_AGENTS[agent];
-  if (cards === undefined || cards === "work") return "";
-  return cards === "refused" ? t("Question cards do not work with {agent} yet: it asks you in its replies.", { agent: label }) : t("Nobody has tested question cards with {agent} yet: it asks you in its replies.", { agent: label });
+  return ASK_AGENTS[agent] === "refused" ? t("Question cards do not work with {agent} yet: it asks you in its replies.", { agent: label }) : "";
 }
 
 const NONE: readonly string[] = [];

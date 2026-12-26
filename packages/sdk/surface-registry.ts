@@ -246,7 +246,7 @@ const SURFACE_SPECS = [
     category: "asks",
     access: "write",
     name: "asks.create",
-    description: "As the agent the person called as this project's Collie: ask them one question they answer with a press on a card in your Chat. Any other agent is refused (ask_collie_only) and asks in its reply. Works with Claude Code; Codex is refused (ask_agent_unsupported); not tested with Antigravity and Pi. Put the recommended answer first. Then end your turn: the answer arrives as your next message. No alert calls them to it, and a press goes at once and cannot be taken back. Never put a secret in it. Reuse the same key on a lost response.",
+    description: "As the agent the person called as this project's Collie: ask them one question they answer with a press on a card in your Chat. Any other agent is refused (ask_collie_only) and asks in its reply. Works with Claude Code, Antigravity and Pi; Codex is refused (ask_agent_unsupported). Put the recommended answer first. Then end your turn: the answer arrives as your next message. No alert calls them to it, and a press goes at once and cannot be taken back. Never put a secret in it. Reuse the same key on a lost response.",
     schema: z.strictObject({
       from: TASK_PANE,
       key: z.string().min(1).max(128),

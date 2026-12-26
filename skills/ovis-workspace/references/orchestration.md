@@ -114,6 +114,6 @@ Put the answer you recommend first. Then end your turn, with your waits on the w
 comes as your next message. Two cards can wait at once. `asks.withdraw` closes one that no longer matters or that the person
 answered in words.
 
-It works with Claude Code. Nobody has tested it with Antigravity or Pi, and Codex is refused (`ask_agent_unsupported`). So is
+It works with Claude Code, Antigravity and Pi. Codex is refused (`ask_agent_unsupported`). So is
 an agent nobody called as a Collie (`ask_collie_only`), and a conversation Ovis cannot verify (`ask_target_required`). After a
 refusal ask in your reply.

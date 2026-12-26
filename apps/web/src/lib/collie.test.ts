@@ -136,8 +136,8 @@ it("tells the agent what a Collie does before the person's own words, and to ask
   expect(told("")).toMatch(/^You are the Collie of this project\..*Ask me before you delete anything that loses work, deploy or spend money\.$/);
   expect(told("  Fix the login \n")).toEndWith("spend money.\n\nFix the login");
   // only an agent whose question cards work is told of them
-  expect(told("Fix the login", "claude")).toMatch(/spend money\. When you ask me, use an Ovis question card, .*\n\nFix the login$/);
-  for (const agent of ["codex", "agy", "pi"]) expect(told("Fix the login", agent)).not.toContain("card");
+  for (const agent of ["claude", "agy", "pi"]) expect(told("Fix the login", agent)).toMatch(/spend money\. When you ask me, use an Ovis question card, .*\n\nFix the login$/);
+  expect(told("Fix the login", "codex")).not.toContain("card");
 });
 
 it("leaves room for what goes before the longest words, whichever agent is picked after they were typed", () => {
@@ -146,9 +146,8 @@ it("leaves room for what goes before the longest words, whichever agent is picke
   expect(Math.max(...TASK_AGENTS.map((agent) => collieMessage(words, agent, plain).length))).toBe(MAX_FIRST_MESSAGE_CHARS);
 });
 
-it("says which agents ask without cards: Codex cannot, and the others are not tested", () => {
+it("says which agent asks without cards: Codex cannot", () => {
   const note = (agent: string) => cardsNote(agent, agent, (text) => text);
-  expect(["", "claude"].map(note)).toEqual(["", ""]);
+  expect(["", "claude", "agy", "pi"].map(note)).toEqual(["", "", "", ""]);
   expect(note("codex")).toStartWith("Question cards do not work with");
-  for (const agent of ["agy", "pi"]) expect(note(agent)).toStartWith("Nobody has tested question cards with");
 });

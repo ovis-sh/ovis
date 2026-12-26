@@ -463,7 +463,6 @@ const BASE: Record<string, string> = {
   "Ask me before you delete anything that loses work, deploy or spend money.": "删除会丢失工作的内容、部署或花钱之前，请先问我。",
   "When you ask me, use an Ovis question card, not your own question tool. ovis sdk guide orchestration says how.": "需要问我时，请用 Ovis 的提问卡片，不要用你自己的提问工具。用法见 ovis sdk guide orchestration。",
   "Question cards do not work with {agent} yet: it asks you in its replies.": "{agent} 目前还不能使用提问卡片。柯利会在回复里向你提问。",
-  "Nobody has tested question cards with {agent} yet: it asks you in its replies.": "提问卡片还没有在 {agent} 上测试过。柯利会在回复里向你提问。",
   "This project already has a Collie. Press the project to see it.": "这个项目已经有柯利了。点按项目即可查看。",
   "Open {name} beside this chat": "在此对话旁打开 {name}",
   "New tab": "新建标签页",

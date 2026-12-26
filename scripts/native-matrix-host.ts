@@ -219,7 +219,7 @@ export async function ownHost(runtime: Runtime, folder: string | undefined, abor
       await until(async () => await api.runtime(AbortSignal.timeout(2_000)) === runtime, child, "the Ovis host");
     };
     await start();
-    return { ...api, folder: work, scratch: root, close, async restart() {
+    return { ...api, url: env["OVIS_URL"]!, folder: work, scratch: root, close, async restart() {
       if (!await endChild(host!)) throw new Error("the Ovis host did not stop");
       await start();
     } };

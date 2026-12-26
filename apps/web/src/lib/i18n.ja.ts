@@ -458,7 +458,6 @@ const BASE: Record<string, string> = {
   "Ask me before you delete anything that loses work, deploy or spend money.": "作業が失われる削除、デプロイ、費用のかかることは、行う前に必ず私に確認してください。",
   "When you ask me, use an Ovis question card, not your own question tool. ovis sdk guide orchestration says how.": "私に尋ねるときは、自分の質問ツールではなく Ovis の質問カードを使ってください。使い方は ovis sdk guide orchestration にあります。",
   "Question cards do not work with {agent} yet: it asks you in its replies.": "{agent} ではまだ質問カードを使えません。コリーは返信の中で尋ねます。",
-  "Nobody has tested question cards with {agent} yet: it asks you in its replies.": "{agent} での質問カードはまだ試していません。コリーは返信の中で尋ねます。",
   "This project already has a Collie. Press the project to see it.": "このプロジェクトにはすでにコリーがいます。プロジェクトを押すと表示されます。",
   "Open {name} beside this chat": "{name} をこのチャットの横に開く",
   "New tab": "新しいタブ",
