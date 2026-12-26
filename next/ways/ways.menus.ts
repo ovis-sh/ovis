@@ -590,7 +590,7 @@ export const MENU_WAYS: Ways = {
     await menuOf(page, row(page, "tab", "retry-tab"));
     await entry(page, "Close other tabs").click();
     await see(asks(page).getByText("Close 2 tabs?"));
-    await asks(page).getByRole("button", { name: "Close" }).click();
+    await asks(page).getByRole("button", { name: "Close 2 tabs", exact: true }).click();
     await until(() => page.url().includes("/pane/retry"));
     await see(page.getByRole("alert"));
     deepEqual(pc.layouts, [{ do: "close_tab", tab: "pay-tab" }, { do: "close_tab", tab: "export-tab" }]);
@@ -649,7 +649,7 @@ export const MENU_WAYS: Ways = {
     // itself it is closed only by who says so once more, though nothing works in it, and its pin goes with it
     await tab("export").getByRole("link").click({ button: "middle" });
     await see(asks(page).getByText("It is a pinned tab."));
-    await asks(page).getByRole("button", { name: "Close" }).click();
+    await asks(page).getByRole("button", { name: "Close tab", exact: true }).click();
     await tabs("retry-tab!", "pay-tab");
     await until(() => JSON.stringify(pins()) === JSON.stringify(["local||term_retry"]));
     // a PC that does not say which terminal is in it has no pin to give

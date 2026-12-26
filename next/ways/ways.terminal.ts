@@ -2110,7 +2110,7 @@ export const TERMINAL_WAYS: Ways = {
     await see(asked.getByText("Something its agent started still runs"));
     await page.waitForURL("**/next/pane/pay");
     pc.cuts = null;
-    await asked.getByRole("button", { name: "Close", exact: true }).click();
+    await asked.getByRole("button", { name: "Close pane", exact: true }).click();
     await until(() => pc.layouts.length === 3);
     deepEqual(pc.layouts.slice(1), [{ do: "close_tab", tab: "pay-tab", resting: true }, { do: "close_tab", tab: "pay-tab" }]);
     // a PC that does not look itself is not relied on
