@@ -72,10 +72,11 @@ export interface ControlledPage {
   view(view: PageView | null): Promise<void>;
   /**
    * Input to it, all sent at once and in this order: nothing comes between, and it waits for nothing, not for a page on its
-   * way either. Over once Chrome has handed it to the page, however long that takes, or once another page has come or this
-   * one is closed: Chrome says nothing of some that was under way then.
+   * way either. Over once Chrome has handed it to the page, or once another page has come or this one is closed: Chrome says
+   * nothing of some that was under way then. It fails after `waitMs`, though the page may still take it; without, it is
+   * waited for however long that takes.
    */
-  input(...calls: readonly InputCall[]): Promise<void>;
+  input(calls: readonly InputCall[], waitMs?: number): Promise<void>;
   /** has it go where a person wants it; over as `input` is, and not only once that page is there in whole */
   go(to: { readonly url: string } | "back" | "forward" | "reload"): Promise<void>;
   /** waits for the page's load, unless `signal` ends the wait first (the person took the page) */
@@ -498,10 +499,10 @@ async function openTab(running: Running, { onFrame, onChange, onExit }: PageEven
     /** what the page was asked and has not answered yet: Chrome says nothing of some that is under way as another page comes, or as this one is closed */
     const under = new Set<() => void>();
     offs.push(() => { for (const over of under) over(); });
-    /** what a person asks for, or a window: over once Chrome has taken it, however long that takes */
-    const does = (method: string, params: Record<string, unknown> = {}): Promise<void> => {
+    /** what a person asks for, or a window: over once Chrome has taken it, however long that takes, unless it is to fail after `waitMs` */
+    const does = (method: string, params: Record<string, unknown> = {}, waitMs = Infinity): Promise<void> => {
       const { promise, resolve, reject } = Promise.withResolvers<void>();
-      const drop = pipe.forward(method, params, sessionId, (reply) => { if ("error" in reply) reject(new Error(reply.error.message)); else resolve(); }, Infinity);
+      const drop = pipe.forward(method, params, sessionId, (reply) => { if ("error" in reply) reject(new Error(reply.error.message)); else resolve(); }, waitMs);
       under.add(resolve);
       return promise.finally(() => { under.delete(resolve); drop(); });
     };
@@ -721,8 +722,8 @@ async function openTab(running: Running, { onFrame, onChange, onExit }: PageEven
         const { done } = await inTurn(() => setView(next));
         await done;
       },
-      async input(...calls) {
-        await Promise.all(calls.map(([method, params]) => does(method, inDots(method, params, view.sharpness))));
+      async input(calls, waitMs) {
+        await Promise.all(calls.map(([method, params]) => does(method, inDots(method, params, view.sharpness), waitMs)));
       },
       async go(to) {
         if (typeof to === "object") return does("Page.navigate", { url: to.url });

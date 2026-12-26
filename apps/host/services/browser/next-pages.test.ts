@@ -67,7 +67,7 @@ async function pcOf(dir: string, open?: OpenPage) {
     draw = onFrame;
     let url = "about:blank";
     const go: ControlledPage["go"] = async (to) => { sent.push(typeof to === "string" ? to : `go ${to.url}`); if (typeof to === "object") ({ url } = to); };
-    return fakePage(url, (line) => sent.push(line), { url: () => url, go, way: () => ({ loading: false, back: true, forward: false }), input: async (...given) => { calls.push(...given); } });
+    return fakePage(url, (line) => sent.push(line), { url: () => url, go, way: () => ({ loading: false, back: true, forward: false }), input: async (given) => { calls.push(...given); } });
   };
   const controls = new BrowserControls({ panels, machines: () => machines, openPage: open ?? openPage });
   return { panels, controls, sent, calls, pages: nextPages(controls), draws: (picture: string) => draw?.({ data: `data:image/jpeg;base64,${Buffer.from(picture).toString("base64")}`, width: 1280, height: 800 }) };
@@ -155,7 +155,7 @@ it("says why it could not", () => withTempDir("ovis-pages-", async (dir) => {
 it("copies what is marked once all that was done before is there, and does nothing after it before that is read", () => withTempDir("ovis-pages-", async (dir) => {
   const did: string[] = [], written = Promise.withResolvers<void>(), marked = Promise.withResolvers<unknown>();
   const { pages } = await pcOf(dir, async () => fakePage(SITE, () => undefined, {
-    input: ([, { text }]) => { did.push(text as string); return text === "first" ? written.promise : Promise.resolve(); },
+    input: ([call]) => { const { text } = call![1]; did.push(text as string); return text === "first" ? written.promise : Promise.resolve(); },
     evaluate: () => { did.push("read"); return marked.promise; },
   }));
   await why(pages, { type: "open", url: SITE });

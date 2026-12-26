@@ -1,6 +1,7 @@
 import { afterEach, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
 import { createServer, type Socket } from "node:net";
+import { authenticatedWebSocket } from "../../platform/remote-websocket.ts";
 import { openAddressPcForward } from "./address-pc.ts";
 import { passOnSocket } from "./next-pcs.ts";
 
@@ -12,15 +13,16 @@ const until = async (so: () => boolean): Promise<void> => {
 };
 const MIB = 1024 * 1024;
 
-/** Another PC at the end of a line, which takes nothing that is sent to it before it `reads`, and lets in who comes only where it `answers`. */
+/** Another PC at the end of a line, which takes nothing that is sent to it before it `reads`, and lets in who comes only where it `answers`, or once it `opens`. */
 async function pc(answers = true) {
-  let line: Socket | undefined, bytes = 0, gone = false;
+  let line: Socket | undefined, bytes = 0, gone = false, opens = (): void => undefined;
   const server = createServer((socket) => {
     line = socket.on("error", () => undefined).on("close", () => { gone = true; });
     socket.once("data", (head) => {
       socket.pause();
       const key = /sec-websocket-key: (.+)\r\n/i.exec(String(head))?.[1], accept = createHash("sha1").update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
-      if (answers && key) socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+      opens = () => void socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+      if (answers && key) opens();
       socket.on("data", (part) => { bytes += part.length; }).pause();
     });
   });
@@ -28,7 +30,7 @@ async function pc(answers = true) {
   cleanup.push(() => { line?.destroy(); server.close(); });
   return {
     url: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
-    reads: () => void line?.resume(), bytes: () => bytes, gone: () => gone,
+    reads: () => void line?.resume(), bytes: () => bytes, gone: () => gone, opens: () => opens(),
     says: (word: string) => void line?.write(Buffer.concat([Buffer.from([0x81, word.length]), Buffer.from(word)])),
   };
 }
@@ -74,6 +76,23 @@ it("counts what keeping a message costs too, however small it is", async () => {
   const { passed, closed } = line((await pc(false)).url);
   for (let n = 0; n < 100_000 && !closed.length; n++) passed.message("");
   expect(closed[0]).toBe(1012);
+});
+
+for (const [what, message, times, all] of [["a large paste", new Uint8Array(10 * MIB), 1, 10 * MIB + 14], ["quick typing", "a", 2_000, 2_000 * (1 + 6)]] as const) it(`lets ${what} wait too while the line to a PC that was added by its address is still opening`, async () => {
+  const late = await pc(false), forward = openAddressPcForward(late.url, "fictional-device-token", () => undefined), closed: number[] = [];
+  const near = authenticatedWebSocket(`${forward.endpoint.url.replace("http", "ws")}/v1/panes/p/terminal`, forward.endpoint.token) as WebSocket & { ping(): void };
+  cleanup.push(() => { near.close(); forward.close(); });
+  let heard = false;
+  near.addEventListener("pong", () => { heard = true; });
+  near.onclose = ({ code }) => void closed.push(code);
+  await until(() => near.readyState === WebSocket.OPEN);
+  for (let n = 0; n < times; n++) near.send(message);
+  near.ping();
+  // all of it has come to this end of the line, before the other one is there
+  await until(() => heard || closed.length > 0);
+  late.opens();
+  await until(() => { late.reads(); return late.bytes() >= all || closed.length > 0; });
+  expect([late.bytes(), closed]).toEqual([all, []]);
 });
 
 it("gives a PC only so long for its first word, though a line on the way there has opened", async () => {

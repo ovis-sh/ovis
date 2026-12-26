@@ -11,7 +11,7 @@ import { jsonResponse } from "../../platform/http.ts";
 import { authenticatedWebSocket } from "../../platform/remote-websocket.ts";
 import { socketHandler } from "../../platform/socket-handler.ts";
 import { FILE_POLICY } from "../files/file-view.ts";
-import { INPUT_HARD_BYTES } from "./address-pc.ts";
+import { INPUT_HARD_BYTES, MESSAGE_BYTES } from "./address-pc.ts";
 import type { MachineManager } from "./machines.ts";
 
 const fail = (status: number, code: string, message: string): Response => jsonResponse({ error: { code, message } }, status);
@@ -116,8 +116,6 @@ const pick = (headers: Headers, names: readonly string[]): Headers => new Header
 const DONE = 1000, LOST = 4000, AGAIN = 1012;
 /** So long the other PC has for its first word. */
 const OPENS_MS = 15_000;
-/** What it costs to keep a message, besides what is in it. */
-const MESSAGE = 256;
 
 /**
  * The WebSocket of a terminal on another PC, or of the page beside one, or null while that PC is off. Who `watches` types
@@ -168,7 +166,7 @@ export function passOnSocket(machines: Pick<MachineManager, "endpoint">, id: str
       const own = typeof message === "string" ? message : new Uint8Array(message);
       if (!opens) return far.send(own);
       early.push(own);
-      waits += own.length + MESSAGE;
+      waits += own.length + MESSAGE_BYTES;
     },
     close(code) {
       clearTimeout(opening);

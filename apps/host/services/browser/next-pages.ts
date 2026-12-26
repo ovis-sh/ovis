@@ -5,7 +5,7 @@
  */
 import type { Answer, Deed, Pages } from "../../../../next/server/browser.ts";
 import { type ControlFrame, ONE_CHARACTER } from "../../../../packages/protocol/browser-control.ts";
-import { type BrowserControls, inTime } from "./browser-control.ts";
+import type { BrowserControls } from "./browser-control.ts";
 import { BrowserPanelRefused, type PanelRefusal } from "./browser-panels.ts";
 import type { ControlledPage, InputCall } from "./headless-page.ts";
 import { markedScript, shapeScript } from "./page-scripts.ts";
@@ -60,6 +60,12 @@ const MOST_COPIED = 100_000;
 const COPIES_MS = 1_000;
 /** So long after the page has said what the mouse looks like it is asked again at the earliest, and so long it has for that. */
 const LOOKS_MS = 50, SAYS_MS = 1_000;
+
+/** Waits for what the page says, but only so long: it may never say it. */
+async function inTime<T>(given: Promise<T>, ms: number): Promise<T> {
+  const { promise: late, reject } = Promise.withResolvers<never>(), timer = setTimeout(() => reject(new Error("the page did not say it")), ms);
+  try { return await Promise.race([given, late]); } finally { clearTimeout(timer); }
+}
 
 /** What is known of the mouse in a page: its shape, where it is to be asked for next, and whether that is under way. */
 interface Mouse { shape?: string | undefined; at?: readonly [x: number, y: number] | undefined; asked?: boolean }
@@ -121,7 +127,7 @@ export function nextPages(controls: BrowserControls): Pages {
     if (page && read.has(page)) await read.get(page);
     // they may have given it back meanwhile
     if (!page || controls.takenBy(id) !== page) return;
-    const { width, height } = page.size(), given = page.input(inputOf(deed, { width, height })).catch(() => undefined);
+    const { width, height } = page.size(), given = page.input([inputOf(deed, { width, height })]).catch(() => undefined);
     sent.set(page, given);
     // whoever presses or writes hears no answer: what came of it is what the page shows
     await given;
