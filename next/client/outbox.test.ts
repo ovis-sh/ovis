@@ -53,6 +53,17 @@ it("sends no more of what another tab has settled, and leaves it so", async () =
   expect(typed).toHaveLength(1);
 });
 
+it("keeps the entry that a message has in the record, whatever somebody says who read that before", async () => {
+  const outbox = await Outbox.open(), { url } = pc(outbox);
+  await outbox.send(url, "p", message("first", []));
+  const before = outbox.items()[0]!;
+  outbox.recorded(before);
+  expect(outbox.items()).toMatchObject([{ state: "missing" }]);
+  outbox.recorded(before, "entry");
+  outbox.recorded(before);
+  expect(outbox.items()).toMatchObject([{ state: "delivered", entry: "entry" }]);
+});
+
 it("expires a message without a known conversation or to a gone PC after 10 minutes, leaving known conversations waiting", async () => {
   const outbox = await Outbox.open(), typed: string[] = [], recovered: Sent[] = [];
   let status = 503;
