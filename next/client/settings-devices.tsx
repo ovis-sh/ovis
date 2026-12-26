@@ -1,6 +1,7 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { Check, ChevronRight, Copy, ExternalLink, Laptop, LogOut, Monitor, Pencil, Plug, Plus, Radio, RefreshCw, Shield, Smartphone, Trash2, Unplug, UserRound, X } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Check, Copy, ExternalLink, Laptop, Pencil, Plug, Plus, RefreshCw, Shield, Smartphone, Trash2, Unplug, UserRound, X } from "lucide-react";
+import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import qrcode from "qrcode-generator";
 import { stayOn, without } from "./alerts.ts";
 import { copy } from "./copy.ts";
 import { go, removed } from "./go.ts";
@@ -10,7 +11,7 @@ import { isAway, isOn, ownOf, pcOf } from "./pcs.ts";
 import { LAST, recall, remember } from "./remember.ts";
 import { Rename } from "./rename.tsx";
 import { dw } from "./settings-devices-words.ts";
-import { AlertBox, Badge, BTN, BTN_DANGER, BTN_PRIMARY, Card, formatBytes, formatCountdown, INPUT, pcApi, QrSvg, readError, Row, Toggle } from "./settings-parts.tsx";
+import { AlertBox, Badge, BTN, BTN_DANGER, BTN_PRIMARY, Card, Fold, formatBytes, formatCountdown, INPUT, pcApi, readError, Row, Toggle } from "./settings-parts.tsx";
 import { hideOnly, onHidden, settings } from "./settings.ts";
 import { Sure } from "./sure.tsx";
 import { fetch, HOME, isReached, letOut, screenAt } from "./way.ts";
@@ -65,7 +66,7 @@ function relayText(s: RelayStatus): string {
 }
 
 /** Settings → PCs & devices (with Account card at top, matching today's SettingsDevicesPage order). */
-export function DevicesSettings({ pcs, watchOnly, on }: { pcs: readonly PcView[]; watchOnly: boolean; on: boolean }) {
+export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: readonly PcView[]; watchOnly: boolean; on: boolean; /** the rows of this device, which the settings keep */ load?: ReactNode; children?: ReactNode }) {
   const own = ownOf(pcs), ownLive = own.connection === "live";
   const allPcs = pcs.filter((pc) => !pc.twin), others = allPcs.filter((pc) => pc.id !== null), now = useNow(15_000);
   const [health, setHealth] = useState<BridgeHealth | null>(null);
@@ -297,14 +298,14 @@ export function DevicesSettings({ pcs, watchOnly, on }: { pcs: readonly PcView[]
     </Card>
 
     <Card>
-      <Row icon={Monitor} label={<>{own.name || t.host} <Badge tone="accent">{dw.devices.thisPc}</Badge></>} note={ownRuntime || undefined}>
+      <Row label={<>{own.name || t.host} <Badge tone="accent">{dw.devices.thisPc}</Badge></>} note={ownRuntime || undefined}>
         {canCheck && <button type="button" className={BTN} disabled={checking} onClick={() => void loadDevices(true)}>{checking ? dw.devices.checking : dw.devices.checkNow}</button>}
       </Row>
       {devError && <AlertBox message={devError} retryLabel={dw.github.retry} onRetry={() => void loadDevices()} />}
       {pairedNote && <p role="status" className="px-4 py-2 text-xs text-done">{pairedNote}</p>}
       {devices === null ? <p role="status" className="px-4 py-3 text-xs text-dim">{dw.devices.loading}</p>
         : devices.length === 0 ? (!openGate && <p className="px-4 py-3 text-xs text-dim">{dw.devices.none}</p>)
-        : <div className="px-3 py-2"><div className="overflow-hidden rounded-md border border-hair bg-bg/50 divide-y divide-hair">{[...devices].sort((a, b) => Number(b.current) - Number(a.current)).map((d) => {
+        : <div className="px-3 py-2"><div className="rounded-md border border-hair divide-y divide-hair">{[...devices].sort((a, b) => Number(b.current) - Number(a.current)).map((d) => {
           const kind = kindOf(d.label), blocked = watchOnly || (d.remote_revoke !== undefined && d.remote_revoke !== "allowed");
           return renamingDev?.id === d.id ? (
             <form key={d.id} className="flex flex-col gap-1.5 px-4 py-2.5" onSubmit={(e) => { e.preventDefault(); void saveDeviceName(); }}>
@@ -351,54 +352,54 @@ export function DevicesSettings({ pcs, watchOnly, on }: { pcs: readonly PcView[]
       {!watchOnly && <div className="px-4 py-3"><button type="button" className={`${BTN_PRIMARY} w-full`} disabled={!ownLive} onClick={() => setConnectOpen(true)}><Plus size={15} aria-hidden="true" />{dw.devices.addConnection}</button></div>}
     </Card>
 
-    <details className="group flex flex-col gap-3">
-      <summary className="flex cursor-pointer list-none items-center gap-1.5 px-4 py-1 text-xs font-semibold text-dim hover:text-strong [&::-webkit-details-marker]:hidden"><ChevronRight size={14} className="transition-transform group-open:rotate-90" aria-hidden="true" />{dw.devices.moreSettings}</summary>
-      <div className="mt-2 flex flex-col gap-4">
-        {allPcs.length >= 2 && (
-          <Card title={dw.devices.showInSidebar} note={dw.devices.showInSidebarNote}>
-            {allPcs.map((pc) => {
-              const shown = !hidden.includes(pc.id ?? "local") || shownSidebarCount <= 0;
-              return <Row key={pc.address} icon={Monitor} label={pc.name || t.host} note={pc.id === null ? dw.devices.hostNote : undefined}><Toggle label={dw.devices.showPcInSidebar(pc.name || t.host)} checked={shown} disabled={shown && shownSidebarCount <= 1} onChange={(v) => toggleSidebarPc(pc, v)} /></Row>;
-            })}
-          </Card>
-        )}
-
-        <Card title={dw.devices.devicesAndAccess}>
-          {relay?.direct !== undefined && relay.phase !== "off" && <Row icon={Radio} label={dw.devices.directConnection} note={relay.direct.on ? dw.devices.directOn : dw.devices.directOff}>{!watchOnly && relayDirect && ownLive && <Toggle label={dw.devices.directConnection} checked={relay.direct.on} disabled={relayBusy} onChange={(v) => void relayAction("direct", { on: v })} />}</Row>}
-          {revokedAllNote && <p role="status" className="px-4 py-2 text-xs text-done">{dw.devices.revokeAllDone}</p>}
-          {devices !== null && devices.some((d) => !d.through_account) && <Row icon={Trash2} label={dw.devices.revokeAll} note={revokeAllLocal ? dw.devices.revokeAllLocalOnly : dw.devices.revokeAllDesc}>{!watchOnly && !revokeAllLocal && ownLive && <button type="button" className={BTN} onClick={() => setConfirm({ kind: "revokeAll", busy: false, error: null })}>{dw.devices.revokeAllBtn}</button>}</Row>}
-          {signedOutNote && <p role="status" className="px-4 py-2 text-xs text-done">{dw.devices.signOutDone}</p>}
-          {canSignOut(auth) && !signedOutNote && ownLive && <Row icon={LogOut} label={dw.devices.signOutPc} note={dw.devices.signOutDesc}><button type="button" className={BTN} onClick={() => setConfirm({ kind: "signOut", busy: false, error: null })}>{dw.devices.signOutPc}</button></Row>}
-          <Row icon={Shield} label={dw.devices.auditLabel} note={<>{dw.devices.auditDesc}{audit !== undefined && <span className="mt-1 block">{audit === null ? dw.devices.auditCli : <code className="font-mono wrap-anywhere">{audit.path}</code>}{audit?.last_error?.code ? ` ${dw.devices.auditFailed(audit.last_error.code)}` : ""}</span>}</>}><span className="text-xs text-dim">{audit?.last_error?.code ? dw.devices.auditNotWriting : dw.devices.auditAlwaysOn}</span></Row>
+    <Fold title={dw.devices.moreSettings}>
+      {load}
+      {allPcs.length >= 2 && (
+        <Card title={dw.devices.showInSidebar} note={dw.devices.showInSidebarNote}>
+          {allPcs.map((pc) => {
+            const shown = !hidden.includes(pc.id ?? "local") || shownSidebarCount <= 0;
+            return <Row key={pc.address} label={pc.name || t.host} note={pc.id === null ? dw.devices.hostNote : undefined}><Toggle label={dw.devices.showPcInSidebar(pc.name || t.host)} checked={shown} disabled={shown && shownSidebarCount <= 1} onChange={(v) => toggleSidebarPc(pc, v)} /></Row>;
+          })}
         </Card>
+      )}
 
-        {relay && !watchOnly && relayDirect && ownLive && (
-          <Card title={dw.devices.relayTitle}>
-            <Row icon={Radio} label={dw.devices.relaySwitch} note={<>{relayText(relay)}{closesGate && relay.phase === "off" && relay.blocked === null && <span className="mt-1 block">{dw.devices.relayClosesGate}</span>}</>}>{relay.blocked === null && <Toggle label={dw.devices.relaySwitch} checked={relay.phase !== "off"} disabled={relayBusy} onChange={(v) => void relayAction(v ? "start" : "stop")} />}</Row>
-            {relayError && <AlertBox message={relayError.message} retryLabel={dw.github.retry} disabled={relayBusy} onRetry={relayError.retry} />}
-            {relay.blocked !== "serve_only" && <Row icon={RefreshCw} label={dw.devices.relayReset} note={dw.devices.relayResetDesc}><button type="button" className={BTN} disabled={relayBusy} onClick={() => setConfirm({ kind: "resetRelay", busy: false, error: null })}>{dw.devices.relayResetBtn}</button></Row>}
-          </Card>
-        )}
+      <Card title={dw.devices.devicesAndAccess}>
+        {relay?.direct !== undefined && relay.phase !== "off" && <Row label={dw.devices.directConnection} note={relay.direct.on ? dw.devices.directOn : dw.devices.directOff}>{!watchOnly && relayDirect && ownLive && <Toggle label={dw.devices.directConnection} checked={relay.direct.on} disabled={relayBusy} onChange={(v) => void relayAction("direct", { on: v })} />}</Row>}
+        {revokedAllNote && <p role="status" className="px-4 py-2 text-xs text-done">{dw.devices.revokeAllDone}</p>}
+        {devices !== null && devices.some((d) => !d.through_account) && <Row label={dw.devices.revokeAll} note={revokeAllLocal ? dw.devices.revokeAllLocalOnly : dw.devices.revokeAllDesc}>{!watchOnly && !revokeAllLocal && ownLive && <button type="button" className={BTN} onClick={() => setConfirm({ kind: "revokeAll", busy: false, error: null })}>{dw.devices.revokeAllBtn}</button>}</Row>}
+        {signedOutNote && <p role="status" className="px-4 py-2 text-xs text-done">{dw.devices.signOutDone}</p>}
+        {canSignOut(auth) && !signedOutNote && ownLive && <Row label={dw.devices.signOutPc} note={dw.devices.signOutDesc}><button type="button" className={BTN} onClick={() => setConfirm({ kind: "signOut", busy: false, error: null })}>{dw.devices.signOutPc}</button></Row>}
+        <Row label={dw.devices.auditLabel} note={<>{dw.devices.auditDesc}{audit !== undefined && <span className="mt-1 block">{audit === null ? dw.devices.auditCli : <code className="font-mono wrap-anywhere">{audit.path}</code>}{audit?.last_error?.code ? ` ${dw.devices.auditFailed(audit.last_error.code)}` : ""}</span>}</>}><span className="text-xs text-dim">{audit?.last_error?.code ? dw.devices.auditNotWriting : dw.devices.auditAlwaysOn}</span></Row>
+      </Card>
 
-        {usageEntries.length > 0 && (
-          <Card title={dw.devices.relayData} note={dw.devices.relayDataNote}>
-            {usageEntries.map(([pc, u]) => (
-              <div key={pc.address} className="px-4 py-3">
-                <p className="mb-2 flex items-center gap-1.5 text-sm font-medium text-strong">{pc.name || t.host}{pc.id === null && <Badge tone="accent">{dw.devices.thisPc}</Badge>}</p>
-                <table className="w-full border-collapse text-xs tabular-nums">
-                  <thead><tr className="border-b border-hair text-dim"><th className="pb-1 text-left font-normal" /><th className="pb-1 pl-3 text-right font-medium">{dw.devices.sent}</th><th className="pb-1 pl-3 text-right font-medium">{dw.devices.received}</th></tr></thead>
-                  <tbody className="divide-y divide-hair">
-                    {([[dw.devices.sinceStart(lasted(u.session.seconds * 1000) ?? t.seconds(Math.max(0, Math.round(u.session.seconds)))), u.session], [dw.devices.today, u.today], [dw.devices.last7Days, u.last_7_days]] as const).map(([lbl, s]) => (
-                      <tr key={lbl}><th scope="row" className="py-1.5 text-left font-normal text-dim">{lbl}</th><td className="py-1.5 pl-3 text-right text-text">{formatBytes(s.sent)}</td><td className="py-1.5 pl-3 text-right text-text">{formatBytes(s.received)}</td></tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ))}
-          </Card>
-        )}
-      </div>
-    </details>
+      {children}
+
+      {relay && !watchOnly && relayDirect && ownLive && (
+        <Card title={dw.devices.relayTitle}>
+          <Row label={dw.devices.relaySwitch} note={<>{relayText(relay)}{closesGate && relay.phase === "off" && relay.blocked === null && <span className="mt-1 block">{dw.devices.relayClosesGate}</span>}</>}>{relay.blocked === null && <Toggle label={dw.devices.relaySwitch} checked={relay.phase !== "off"} disabled={relayBusy} onChange={(v) => void relayAction(v ? "start" : "stop")} />}</Row>
+          {relayError && <AlertBox message={relayError.message} retryLabel={dw.github.retry} disabled={relayBusy} onRetry={relayError.retry} />}
+          {relay.blocked !== "serve_only" && <Row label={dw.devices.relayReset} note={dw.devices.relayResetDesc}><button type="button" className={BTN} disabled={relayBusy} onClick={() => setConfirm({ kind: "resetRelay", busy: false, error: null })}>{dw.devices.relayResetBtn}</button></Row>}
+        </Card>
+      )}
+
+      {usageEntries.length > 0 && (
+        <Card title={dw.devices.relayData} note={dw.devices.relayDataNote}>
+          {usageEntries.map(([pc, u]) => (
+            <div key={pc.address} className="px-4 py-3">
+              <p className="mb-2 flex items-center gap-1.5 text-sm font-medium text-strong">{pc.name || t.host}{pc.id === null && <Badge tone="accent">{dw.devices.thisPc}</Badge>}</p>
+              <table className="w-full border-collapse text-xs tabular-nums">
+                <thead><tr className="border-b border-hair text-dim"><th className="pb-1 text-left font-normal" /><th className="pb-1 pl-3 text-right font-medium">{dw.devices.sent}</th><th className="pb-1 pl-3 text-right font-medium">{dw.devices.received}</th></tr></thead>
+                <tbody className="divide-y divide-hair">
+                  {([[dw.devices.sinceStart(lasted(u.session.seconds * 1000) ?? t.seconds(Math.max(0, Math.round(u.session.seconds)))), u.session], [dw.devices.today, u.today], [dw.devices.last7Days, u.last_7_days]] as const).map(([lbl, s]) => (
+                    <tr key={lbl}><th scope="row" className="py-1.5 text-left font-normal text-dim">{lbl}</th><td className="py-1.5 pl-3 text-right text-text">{formatBytes(s.sent)}</td><td className="py-1.5 pl-3 text-right text-text">{formatBytes(s.received)}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ))}
+        </Card>
+      )}
+    </Fold>
 
     {connectOpen && <ConnectDialog own={own} pairUrl={pairUrl} relayOnline={relay?.phase === "online" && relayDirect} onPaired={onPaired} onClose={() => setConnectOpen(false)} />}
     {renamingPc && <Rename title={dw.devices.renamePc} label={dw.devices.pcName} save={dw.devices.save} name={renamingPc.name} most={100} onName={(name) => void mutatePc(renamingPc, "PATCH", { name }, true)} onClose={() => setRenamingPc(null)} />}
@@ -571,4 +572,15 @@ function ConnectDialog({ own, pairUrl, relayOnline, onPaired, onClose }: { own: 
       </Dialog.Portal>
     </Dialog.Root>
   );
+}
+
+/** Inline SVG QR code: always dark modules on white so phone cameras scan reliably in dark mode. */
+function QrSvg({ value, label, size = 148 }: { value: string; label: string; size?: number | undefined }) {
+  const { path, cells } = useMemo(() => {
+    const qr = qrcode(0, "M"); qr.addData(value); qr.make();
+    const n = qr.getModuleCount(); let d = "";
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) d += `M${c + 4} ${r + 4}h1v1h-1z`;
+    return { path: d, cells: n + 8 };
+  }, [value]);
+  return <svg className="block flex-none rounded-md" viewBox={`0 0 ${cells} ${cells}`} width={size} height={size} role="img" aria-label={label} shapeRendering="crispEdges"><rect width={cells} height={cells} fill="#ffffff" /><path d={path} fill="#000000" /></svg>;
 }

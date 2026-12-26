@@ -22,7 +22,7 @@ export const agentsWords: AgentsSettingsWords = {
     signInAgain: "다시 로그인", inAgentSignIn: (agent, how) => `${agent}는 에이전트 안에서 로그인합니다(${how}). Ovis는 그 로그인을 읽을 수 없어 여기에 표시하지 않습니다.`,
     unreadableSignIn: (agent) => `Ovis는 ${agent}의 로그인을 읽을 수 없어 여기에 표시하지 않습니다.`,
     otherIntegrations: (n) => `herdr가 아는 다른 에이전트 (${n})`, installAnother: (n) => `다른 에이전트 설치 (${n})`,
-    installInOther: "다른 설정에서 설치 열기", skills: "에이전트 스킬",
+    install: "설치", limitsOff: "사용량 표시를 켜면 계정도 표시", skills: "에이전트 스킬",
     skillsDesc: "Ovis는 ~/.agents/skills와 Claude Code, Antigravity가 사용하는 스킬 폴더에 이 스킬을 업데이트합니다. 직접 수정하거나 링크한 사본은 그대로 둡니다.",
     skillsRemoved: "제거됨: 다시 설치할 때까지 Ovis가 설치하지 않습니다.", skillsInstall: "설치", skillsUpdate: (v) => `${v} 버전으로 업데이트`, skillsRemove: "제거",
     skillInstalled: (ver, app) => `설치됨 ${ver} · 이 Ovis ${app}`, skillCustomized: (path) => `직접 고친 사본이라 Ovis가 그대로 둡니다: ${path}`,
@@ -65,7 +65,7 @@ export const agentsWords: AgentsSettingsWords = {
     switchToTuiBody: "Ovis가 다시 시작해 Herdr 앱 대신 herdr TUI의 터미널을 보여 주고, 이 페이지는 저절로 다시 연결됩니다. 앱의 터미널은 계속 실행됩니다.",
     switchTuiOff: "herdr의 TUI 서버가 실행 중이 아닙니다. 전환한 뒤 herdr를 시작하세요.", switchAndRestart: "전환하고 다시 시작",
     restartingCore: "herdr-core로 Ovis를 다시 시작하는 중…", restartingTui: "herdr TUI로 Ovis를 다시 시작하는 중…",
-    moveWizard: "워크스페이스를 herdr-core로 옮기기", moveWizardDesc: "herdr-core 설치나 열린 터미널 전체 이주는 다른 설정에서 진행할 수 있습니다.",
+    move: "옮기기…", installAndMove: "설치하고 옮기기…", installAndMoveDesc: (version) => `herdr-core ${version}을 ~/.local/bin에 설치한 뒤, 무엇이 옮겨지는지 먼저 보여 줍니다.`,
   },
   experimental: {
     agentsHeading: "에이전트", agentLocks: "에이전트 메뉴에 닫기 방지 추가",

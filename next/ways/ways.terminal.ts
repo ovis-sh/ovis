@@ -1550,15 +1550,15 @@ export const TERMINAL_WAYS: Ways = {
     await choose("Fit to screen");
     await last(size);
     // herdr's own window shares it from now on, and not any more
-    const shares = other.getByRole("switch", { name: "Use alongside herdr's own window" });
-    await shares.click();
+    const shares = (name: "Separate" | "Use alongside"): Promise<void> => other.getByRole("radiogroup", { name: "herdr window" }).getByRole("radio", { name }).click();
+    await shares("Use alongside");
     await leaves(true);
     await last("alone");
     await leaves(false);
     await last(size);
     await leaves(true);
     await last("alone");
-    await shares.click();
+    await shares("Separate");
     await last(size);
     const asked = terminal.sizes.length;
     await leaves(false);
@@ -1566,7 +1566,7 @@ export const TERMINAL_WAYS: Ways = {
     await Bun.sleep(1_500);
     equal(terminal.sizes.length, asked, terminal.sizes.join());
     // whoever gave this one its own size back keeps that, whatever else is chosen
-    await shares.click();
+    await shares("Use alongside");
     await leaves(false);
     terminal.grid = { columns: 60, rows: 20 };
     terminal.redraw();

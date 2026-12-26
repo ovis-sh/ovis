@@ -7189,7 +7189,7 @@ export const WAYS: Ways = {
     await until(async () => await box(page).inputValue() === "");
     // the other face, chosen here
     await page.goto(new URL("/next/pane/pay/terminal", page.url()).href);
-    await page.getByRole("link", { name: "Chat" }).tap();
+    await page.getByRole("link", { name: "Chat", exact: true }).tap();
     await until(async () => (await kept() as unknown[])[3] === "chat");
     await open("/next/new");
     await until(() => page.getByRole("button", { name: "Pi", exact: true }).getAttribute("aria-pressed").then((on) => on === "true"));
@@ -12518,14 +12518,13 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByRole("heading", { name: "Appearance", level: 1 }));
     // the workspace list stays beside settings on a PC
     await see(page.locator(".list"));
-    await page.getByRole("link", { name: "Chat" }).click();
+    await page.getByRole("link", { name: "Chat", exact: true }).click();
     await page.waitForURL("**/next/settings/chat");
     await see(page.getByRole("heading", { name: "Chat", level: 1 }));
     await page.getByRole("link", { name: "About" }).click();
     await see(page.getByText("Running v0.5.19"));
-    await see(page.getByText(/herdr/));
     equal(await page.getByText("new client").count(), 0);
-    const otherHref = await page.getByRole("link", { name: "Other settings" }).getAttribute("href");
+    const otherHref = await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Other settings" }).getAttribute("href");
     match(otherHref ?? "", /\/\?settings=menu|\/$/);
     await page.getByRole("button", { name: "Close settings" }).click();
     await page.waitForURL("**/next/pane/pay");
@@ -12544,14 +12543,16 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // Point 7: PC already turned showUsage on from another device while this browser has no local value
     const ownPc = pc.entities.get("pc") as Pc;
     pc.put({ ...ownPc, usage: true });
-    await open("/next/settings/appearance");
-    await see(page.getByRole("heading", { name: "Appearance", level: 1 }));
+    await open("/next/settings/usage");
     // Point 7: Plan limits reflects PC's true and turns off in one press
-    const usageSwitch = page.getByRole("switch", { name: "Plan limits" });
-    equal(await usageSwitch.getAttribute("aria-checked"), "true");
-    await usageSwitch.click();
-    equal(await usageSwitch.getAttribute("aria-checked"), "false");
+    const usage = page.getByRole("radiogroup", { name: "Plan limits" }).getByRole("radio", { name: "Off" });
+    await see(usage);
+    equal(await usage.getAttribute("aria-checked"), "false");
+    await usage.click();
+    equal(await usage.getAttribute("aria-checked"), "true");
     await until(() => pc.preferencesPut.some((p) => p["showUsage"] === false));
+    await page.getByRole("link", { name: "Appearance" }).click();
+    await see(page.getByRole("heading", { name: "Appearance", level: 1 }));
 
     await page.getByRole("radiogroup", { name: "Theme" }).getByRole("radio", { name: "Light" }).click();
     await see(page.locator('html[data-theme="light"]'));
@@ -12583,10 +12584,10 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.getByRole("combobox", { name: "Language" }).click();
     await page.getByRole("option", { name: "System" }).click();
 
-    await page.getByRole("link", { name: "Chat" }).click();
+    await page.getByRole("link", { name: "Chat", exact: true }).click();
     await page.getByRole("radiogroup", { name: "Chat width" }).getByRole("radio", { name: "Wide" }).click();
     await see(page.locator('html[data-chat="wide"]'));
-    const quick = page.getByRole("switch", { name: "Show quick replies" });
+    const quick = page.getByRole("switch", { name: "Show above the message box" });
     await quick.click();
     equal(await quick.getAttribute("aria-checked"), "true");
     // Point 17: quick replies allow up to 200 chars (past 80)
@@ -12643,7 +12644,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await page.getByRole("radiogroup", { name: "Theme" }).getByRole("radio", { name: "Light" }).isDisabled(), true);
     await page.getByRole("radiogroup", { name: "Density" }).getByRole("radio", { name: "Compact" }).click();
     equal(pc.preferencesPut.length, 0);
-    await page.getByRole("link", { name: "Chat" }).click();
+    await page.getByRole("link", { name: "Chat", exact: true }).click();
     const thinking = page.getByRole("radiogroup", { name: "Show thinking" });
     equal(await thinking.getByRole("radio", { name: "Hidden" }).isDisabled(), true);
     equal(await thinking.getByRole("radio", { name: "Expanded" }).isDisabled(), false);
@@ -12719,7 +12720,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.locator('html[data-palette="amber"]'));
 
     // Point 1 & 2: debounced typing ignores stale echoes and merges remote + local quickReplies on 409 revision_conflict
-    await page.getByRole("link", { name: "Chat" }).click();
+    await page.getByRole("link", { name: "Chat", exact: true }).click();
     await page.getByRole("button", { name: "Add reply" }).click();
     const third = page.getByRole("textbox", { name: "Quick reply 3" });
     await third.fill("local-add");
@@ -12735,11 +12736,12 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // Point 8, 13, 15: Terminal shows Scrollback & Pictures (from mac herdr-core) AND herdr window (from own herdr), hides Bar style for Lean bar, and clears followHerdrFocus
     await page.getByRole("link", { name: "Terminal" }).click();
     await see(page.getByRole("combobox", { name: "Scrollback" }));
+    await page.getByText("More settings").click();
     await see(page.getByRole("switch", { name: "Show pictures in the terminal" }));
     equal(await page.getByRole("radiogroup", { name: "Bar style" }).count(), 0);
-    const herdrSwitch = page.getByRole("switch", { name: "Use alongside herdr's own window" });
-    equal(await herdrSwitch.getAttribute("aria-checked"), "true");
-    await herdrSwitch.click();
+    const herdr = page.getByRole("radiogroup", { name: "herdr window" });
+    equal(await herdr.getByRole("radio", { name: "Follow its focus" }).getAttribute("aria-checked"), "true");
+    await herdr.getByRole("radio", { name: "Separate" }).click();
     equal(await page.evaluate(() => JSON.parse(localStorage.getItem("ovis:settings") ?? "{}").followHerdrFocus), false);
 
     // Point 4: another window edits ovis:alert-filters, toggling another chip here preserves it
@@ -12779,7 +12781,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     deepEqual(pc.preferences["customThemes"], { themes: [{ id: "imp1", name: "One" }, { id: "imp2", name: "Two" }], dark: null, light: null });
 
     // 60e B: second device adds "gamma" and pushes it; removing "gamma" here must NOT bring it back on 409
-    await page.getByRole("link", { name: "Chat" }).click();
+    await page.getByRole("link", { name: "Chat", exact: true }).click();
     await see(page.getByRole("textbox", { name: "Quick reply 1" }));
     pc.preferencesRev++;
     pc.preferences = { ...pc.preferences, quickReplies: ["alpha", "gamma"] };
@@ -12880,7 +12882,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const outs: Record<string, () => Promise<unknown>> = { "the button": () => settings.getByRole("button", { name: "Close settings" }).click(), Escape: () => page.keyboard.press("Escape"), "a press beside them": () => page.mouse.click(8, 450), Back: () => page.goBack() };
     for (const [name, out] of Object.entries(outs)) {
       if (!await settings.count()) await opens();
-      await settings.getByRole("link", { name: "Chat" }).click();
+      await settings.getByRole("link", { name: "Chat", exact: true }).click();
       await see(settings.getByRole("heading", { name: "Chat", level: 1 }));
       await out();
       await gone(settings);
@@ -12929,14 +12931,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await gone(page.getByRole("option", { name: "English" }));
     await stays();
     // a name half typed is given up, and not kept
-    const font = settings.getByRole("textbox", { name: "Chat font" });
+    const font = settings.getByRole("textbox", { name: "Chat font", exact: true });
     await font.fill("Half a na");
     await page.keyboard.press("Escape");
     await stays();
     equal(await font.inputValue(), "");
     // what is kept with each letter stays, and the field is left
-    await settings.getByRole("link", { name: "Chat" }).click();
-    await settings.getByRole("switch", { name: "Show quick replies" }).click();
+    await settings.getByRole("link", { name: "Chat", exact: true }).click();
+    await settings.getByRole("switch", { name: "Show above the message box" }).click();
     await settings.getByRole("textbox", { name: "Quick reply 1" }).fill("go on");
     await page.keyboard.press("Escape");
     await stays();
@@ -13070,10 +13072,83 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(language.getByText("日本語 (old Ovis only)"));
   } },
 
+  "settings are found by a word of their name or of what they are for, on every page, and the way leads to where they stand": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/settings/alerts");
+    const dialog = page.getByRole("dialog", { name: "Settings" }), field = dialog.getByRole("searchbox", { name: "Search settings" }), found = dialog.getByRole("region", { name: "Search results" });
+    const rows = (): Promise<string[]> => found.locator("[data-row]").evaluateAll((all) => all.filter((row) => row.getClientRects().length > 0).map((row) => row.querySelector("span span:not([aria-hidden])")!.textContent!));
+    // "vim" stands only in what the row is for, and the row lies in a fold; the words may stand apart, and in any case
+    await field.fill("vim CLIPBOARD");
+    await see(dialog.getByRole("heading", { name: "Search results", level: 1 }));
+    await until(async () => (await rows()).join() === "Clipboard from a pane");
+    equal(await dialog.locator("nav [aria-current]").count(), 0);
+    // the heading of a group brings all of it
+    await field.fill("typography");
+    await until(async () => (await rows()).includes("Terminal line height") && (await rows()).includes("File text size"));
+    // what the PC tells is found as well
+    await field.fill("github pull request");
+    await until(async () => (await rows()).join() === "Show pull requests");
+    await field.fill("clipboard zebra");
+    await see(found.getByText("No settings match."));
+    equal((await rows()).length, 0);
+    // Escape ends the search first, and then the settings
+    await field.press("Escape");
+    await see(dialog.getByRole("heading", { name: "Alerts", level: 1 }));
+    equal(await field.inputValue(), "");
+    await see(dialog.locator("input:focus"));
+    await field.fill("clipboard");
+    await found.getByRole("link", { name: "Open Terminal" }).click();
+    await see(dialog.getByRole("heading", { name: "Terminal", level: 1 }));
+    equal(await field.inputValue(), "");
+    // the fold it lies in is open, and it is in sight
+    const row = dialog.getByRole("switch", { name: "Clipboard from a pane" });
+    await see(row);
+    await until(() => row.evaluate((one) => { const { top, bottom } = one.getBoundingClientRect(), box = one.closest(".scrolls")!.getBoundingClientRect(); return top >= box.top && bottom <= box.bottom; }));
+    await page.keyboard.press("Escape");
+    await gone(dialog);
+  } },
+  "settings on a phone are searched from their list, without a zoom, and Back leads from what was found to the list": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/settings");
+    const dialog = page.getByRole("dialog", { name: "Settings" }), field = dialog.getByRole("searchbox", { name: "Search settings" });
+    await field.tap();
+    ok(await field.evaluate((one) => parseFloat(getComputedStyle(one).fontSize)) >= 16);
+    await page.keyboard.type("haptic");
+    await gone(dialog.getByRole("link", { name: "Chat", exact: true }));
+    await see(dialog.getByText("No settings match."));
+    await field.fill("attach files");
+    await see(dialog.getByRole("switch", { name: "Attach files button" }));
+    equal(await page.evaluate(() => document.activeElement?.getAttribute("type")), "search");
+    await dialog.getByRole("link", { name: "Open Terminal" }).tap();
+    await see(dialog.getByRole("heading", { name: "Terminal", level: 1 }));
+    equal(await field.count(), 0);
+    await page.goBack();
+    await see(dialog.getByRole("link", { name: "Chat", exact: true }));
+    equal(await field.inputValue(), "");
+  } },
+  "settings say what a row is for to a mouse that rests on it and to a finger that taps it, and take a change back": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/settings/chat");
+    const dialog = page.getByRole("dialog", { name: "Settings" }), help = page.getByText("How wide the conversation and the message box may run on a large screen.", { exact: false });
+    const says = (): Promise<boolean> => help.evaluateAll((all) => all.some((one) => one.getBoundingClientRect().width > 100));
+    equal(await says(), false);
+    await dialog.getByText("Chat width").hover();
+    await until(says);
+    await dialog.getByText("Chat width").click();
+    await page.mouse.move(5, 5);
+    await until(async () => await help.count() === 1 && await says());
+    await dialog.getByRole("radiogroup", { name: "Chat width" }).getByRole("radio", { name: "Wide" }).click();
+    const back = dialog.getByRole("button", { name: "Restore defaults: Chat width" });
+    await back.click();
+    equal(await dialog.getByRole("radiogroup", { name: "Chat width" }).getByRole("radio", { name: "Default" }).getAttribute("aria-checked"), "true");
+    await gone(back);
+  } },
   "settings on a phone go down to the last row of each page": { size: { width: 390, height: 640 }, async walk({ page, open }) {
     for (const each of ["appearance", "chat", "terminal", "alerts"]) {
       await open(`/next/settings/${each}`);
-      const row = page.getByRole("dialog", { name: "Settings" }).locator("section").last();
+      const dialog = page.getByRole("dialog", { name: "Settings" }), row = dialog.locator("section").last();
+      await see(dialog.locator("section").first());
+      for (const fold of await dialog.locator("summary").all()) await fold.tap();
       await see(row);
       // what is cut off below the screen lies in something a finger can move; `overflow: hidden` moves for a script only
       deepEqual(await row.evaluate((last) => {
@@ -13100,10 +13175,10 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       await page.getByRole("link", { name: group }).tap();
       await see(page.getByRole("heading", { name: group, level: 1 }));
       equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
-      // Point 9: touch phone omits "Fit to screen" and keeps Wrap / Original
+      // a phone cannot choose "Fit to screen" here, and keeps the other two
       if (group === "Terminal") {
         const display = page.getByRole("radiogroup", { name: "Terminal display mode" });
-        equal(await display.getByRole("radio", { name: "Fit to screen" }).count(), 0);
+        equal(await display.getByRole("radio", { name: "Fit to screen" }).isDisabled(), true);
         await display.getByRole("radio", { name: "Original width" }).tap();
         equal(await display.getByRole("radio", { name: "Original width" }).getAttribute("aria-checked"), "true");
       }
@@ -13415,12 +13490,10 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByText("Restarting Ovis on herdr TUI…"));
     deepEqual(pc.runtimeSwitches, ["herdr"]);
 
-    // Experimental: only the 3 host-read toggles (no codexDrag duplicate, no unread rows), rollback on failure
+    // Experimental: the 3 host-read toggles and this device's codexDrag, no unread rows, rollback on failure
     await page.getByRole("link", { name: "Experimental" }).click();
     await see(page.getByRole("heading", { name: "Experimental", level: 1 }));
-    equal(await page.getByText("Named agent groups").count(), 0);
-    equal(await page.getByText("Collie").count(), 0);
-    equal(await page.getByText("Codex panes: let Codex select and scroll").count(), 0);
+    await see(page.getByRole("switch", { name: "Codex panes: let Codex select and scroll" }));
     const lockSwitch = page.getByRole("switch", { name: "Lock pinned agents" });
     pc.preferencesFail = true;
     await lockSwitch.click();

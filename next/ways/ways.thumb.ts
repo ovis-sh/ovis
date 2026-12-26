@@ -564,7 +564,7 @@ export const THUMB_WAYS: Ways = {
     pc.gone("question:q1");
     const settings = page.getByRole("dialog", { name: "Settings" });
     await open("/next/settings/appearance");
-    const field = settings.getByRole("textbox", { name: "Chat font" });
+    const field = settings.getByRole("textbox", { name: "Chat font", exact: true });
     await see(field);
     // the sheet comes from below
     await until(async () => (await settings.boundingBox())!.y < 70);

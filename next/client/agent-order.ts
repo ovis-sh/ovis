@@ -22,7 +22,9 @@ export function orderNow(): Order {
   };
 }
 
-export const keepOrder = (order: Order): void => remember(KEPT, JSON.stringify(order));
+/** null is what they had in today's Ovis. */
+export const keepOrder = (order: Order | null): void => remember(KEPT, order && JSON.stringify(order));
+export const isOrdered = (): boolean => recall(KEPT) !== null;
 
 /** One agent as its order sees it: what it is called, since when it stands as it does, and whether it waits for somebody. */
 export interface Ranked { title: string; since: number | undefined; asks: boolean }

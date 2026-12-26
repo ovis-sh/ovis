@@ -20,7 +20,7 @@ export const agentsWords = {
     signInAgain: "Sign in again", inAgentSignIn: (agent: string, how: string) => `${agent} signs in inside the agent (${how}). Ovis cannot read that sign-in, so it shows none here.`,
     unreadableSignIn: (agent: string) => `Ovis cannot read ${agent}'s sign-in, so it shows none here.`,
     otherIntegrations: (n: number) => `Other agents herdr knows (${n})`, installAnother: (n: number) => `Install another agent (${n})`,
-    installInOther: "Run installer in Other settings", skills: "Agent skills",
+    install: "Install", limitsOff: "Turn on plan limits to see accounts.", skills: "Agent skills",
     skillsDesc: "Ovis updates these skills in ~/.agents/skills and in the skills folders of Claude Code and Antigravity when present. Copies you edited or linked stay as they are.",
     skillsRemoved: "Removed: Ovis installs none until you install them again.", skillsInstall: "Install", skillsUpdate: (v: string) => `Update to ${v}`, skillsRemove: "Remove",
     skillInstalled: (ver: string, app: string) => `Installed ${ver} · this Ovis ${app}`, skillCustomized: (path: string) => `Your copy is customized, so Ovis leaves it as it is: ${path}`,
@@ -63,7 +63,7 @@ export const agentsWords = {
     switchToTuiBody: "Ovis restarts and shows herdr TUI's terminals instead of the Herdr app's; this page reconnects by itself. The app's terminals keep running.",
     switchTuiOff: "herdr's TUI server is not running: start herdr after the switch.", switchAndRestart: "Switch and restart",
     restartingCore: "Restarting Ovis on herdr-core…", restartingTui: "Restarting Ovis on herdr TUI…",
-    moveWizard: "Move workspaces to herdr-core", moveWizardDesc: "Install herdr-core or move open terminals across in Other settings.",
+    move: "Move…", installAndMove: "Install and move…", installAndMoveDesc: (version: string) => `Installs herdr-core ${version} into ~/.local/bin, then shows what moves before anything does.`,
   },
   experimental: {
     agentsHeading: "Agents", agentLocks: "Lock pinned agents",
