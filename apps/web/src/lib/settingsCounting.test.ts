@@ -115,6 +115,10 @@ describe("which settings are told as changed", () => {
     expect(changed({ sidebarFilter: true, alertsOn: false })).toEqual({ sidebarFilter: null, alertsOn: null });
   });
 
+  test("the status signs of the Herdr app are told for whatever stands beside them", () => {
+    for (const statusIndicators of ["classic", "dots"] as const) expect(changedSettings({ ...DEFAULT_SETTINGS, statusIndicators }, { touch: false, narrow: false, smallTerminal: false, core: false, herdrSigns: true })).toEqual({ statusIndicators: "herdr" });
+  });
+
   test("nothing a person typed, no name and no PC leaves as a word", () => {
     const secret = "Kim-secret-9000";
     const told = changed({
@@ -142,7 +146,8 @@ describe("which settings are told as changed", () => {
       }
     }
     for (const name of ["theme", "statusIndicators", "sidebarLists", "agentOrder", "defaultView", "alertDone", "usageSort", ...Object.keys(plain)] as (TelemetrySettingName & keyof Settings)[]) {
-      for (const word of countedSetting(name).words ?? []) expect([name, sanitizeSettings({ [name]: word })[name] as unknown]).toEqual([name, word]);
+      // "Herdr app" stands in a key of its own, which older apps leave alone
+      for (const word of (countedSetting(name).words ?? []).filter((word) => name !== "statusIndicators" || word !== "herdr")) expect([name, sanitizeSettings({ [name]: word })[name] as unknown]).toEqual([name, word]);
     }
   });
 });

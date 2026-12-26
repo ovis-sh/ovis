@@ -73,6 +73,17 @@ it("tells work in the background from an agent at work by its colour, wherever t
   expect(wrong).toEqual([]);
 });
 
+it("reads what the signs of the Herdr app say, and tells its points from the ground, wherever they stand, in every theme", () => {
+  const wrong = themes.flatMap(({ of, colours }) => {
+    const its = (name: string): string => colours.get(name)!, page = parts(its("panel")), list = over(its("chrome"), page), red = parts(its("blocked"));
+    const grounds: [place: string, ground: Colour][] = [["list", list], ...["row", "row-hover", "hover", "tab"].map((name): [string, Colour] => [name, over(its(name), list)]), ["head", page], ["bg", parts(its("bg"))]];
+    return [...grounds.flatMap(([place, ground]) => [...apart(red, over(its("blocked-soft"), ground)) < (place === "list" ? 4.5 : 4) ? [`${of} ${place}: needs you`] : [], ...apart(parts(its("faint")), ground) < 3 ? [`${of} ${place}: at rest`] : []]),
+      // the heading over what is done
+      ...apart(parts(its("behind")), list) < 4.5 ? [`${of}: done`] : []];
+  });
+  expect(wrong).toEqual([]);
+});
+
 it("reads the words that were found on their mark, in every theme", () => {
   const [, ground, words] = /\n::highlight\(found\) \{ background-color: var\(--([\w-]+)\); color: var\(--([\w-]+)\); \}/.exec(styles)!;
   expect(themes.filter(({ colours }) => apart(parts(colours.get(ground!)!), parts(colours.get(words!)!)) < 4.5).map(({ of }) => of)).toEqual([]);

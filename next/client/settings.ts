@@ -42,7 +42,19 @@ export const alertsOf = {
   get done() { return oneOf("alertDone", ["off", "long", "always"]) ?? "long"; },
 };
 
+/** How the signs of the agents are drawn: as Ovis has them, as the terminal app of herdr in its two ways, or as the Herdr app. */
+export type Signs = "classic" | "dots" | "symbols" | "herdr";
+/**
+ * "Herdr app" has a key of its own beside `statusIndicators`: today's screens take a word they do not know for "classic"
+ * and write that down with the next setting somebody changes there. It holds the word that stood there when it was chosen,
+ * and ends where another one stands: somebody has chosen that since, in today's screens (settingsCount.ts there reads it too).
+ */
+export const HERDR_KEY = "ovis:herdr-signs", besideHerdr = (): "classic" | "dots" | "symbols" => oneOf("statusIndicators", ["dots", "symbols"]) ?? "classic";
+/** Asked for by every sign there is, so it is read once for each change (`apply`). */
+let signs: Signs = "classic";
+
 export const settings = {
+  get signs() { return signs; },
   // the oldest records name a palette and no theme: Ovis was dark then
   get theme() { return oneOf("theme", ["dark", "light"]) ?? ("palette" in all && !("theme" in all || "darkTheme" in all || "lightTheme" in all) ? "dark" : null); },
   /** As it is kept: a page has its words for good, and is begun anew for others only where the next one will find them. */
@@ -92,7 +104,7 @@ export function change(news: Record<string, unknown>): void {
   // for this page too: now that there is a record, one without them would have others
   Object.assign(all, stood, news);
 }
-const STORAGE_KEY = /^ovis:(?:settings|alert-filters|themes|custom-themes|ui-font|file-font-size|pc-load|enter-sends|expand-thinking|composer-(?:artifacts|attach-long-paste)|terminal-(?:display-mode|password-field|scrollback-mb|pictures|images|font-size|line-height|keyboard-on-request|fold-key-bar|double-tap-paste|attach-button)|key-bar-(?:haptics|custom-style)|renderer|mirror-wrap|next-terminal-input|usage-(?:sort|source)|next-usage|sidebar-(?:context|agent-tree|hide-agents-list))$/;
+const STORAGE_KEY = /^ovis:(?:settings|alert-filters|themes|custom-themes|ui-font|file-font-size|pc-load|enter-sends|expand-thinking|composer-(?:artifacts|attach-long-paste)|terminal-(?:display-mode|password-field|scrollback-mb|pictures|images|font-size|line-height|keyboard-on-request|fold-key-bar|double-tap-paste|attach-button)|key-bar-(?:haptics|custom-style)|renderer|mirror-wrap|next-terminal-input|usage-(?:sort|source)|next-usage|sidebar-(?:context|agent-tree|hide-agents-list)|herdr-signs)$/;
 export function refresh(keepPending = true): void {
   const fresh = fields(saved("ovis:settings")), filters = fields(saved("ovis:alert-filters"));
   for (const k of Object.keys(all)) if (!(k in fresh) && (!keepPending || !pending.has(k))) delete all[k];
@@ -208,6 +220,7 @@ export async function paint(): Promise<void> {
 let baseFont: string | undefined;
 /** Applies sizes, fonts and chat width to the root element, at boot and on each change. */
 export function apply(): void {
+  signs = saved(HERDR_KEY) === besideHerdr() ? "herdr" : besideHerdr();
   const { uiFont, chatFont, uiScale, chatScale, chatUi, fileScale, fileUi, chatWidth } = settings, { style, dataset } = document.documentElement;
   if (baseFont === undefined) { style.removeProperty("--font-ui"); baseFont = getComputedStyle(document.body).fontFamily; }
   const put = (prop: string, value: string | null): void => { if (value === null) style.removeProperty(prop); else style.setProperty(prop, value); };

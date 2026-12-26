@@ -4,7 +4,7 @@ import { stayOn } from "./alerts.ts";
 import { DEFAULT_REPLIES } from "./chat/settings.ts";
 import { within } from "./outbox.ts";
 import { recall, remember } from "./remember.ts";
-import { all, apply, change, fields, heard, notifySettings, onSet, paint, pending, refresh, said, saved, TOOK, UNSAID } from "./settings.ts";
+import { all, apply, besideHerdr, change, fields, heard, HERDR_KEY, notifySettings, onSet, paint, pending, refresh, said, saved, TOOK, UNSAID } from "./settings.ts";
 import { previewSound } from "./sound.ts";
 import { smallScreen } from "./terminal/settings.ts";
 import { fetch } from "./way.ts";
@@ -264,6 +264,9 @@ export function write(name: string, value: unknown, pc?: { address: string; watc
   else if (name in SEPARATE) {
     remember(SEPARATE[name]!, value === null ? null : JSON.stringify(value));
     if (name === "enterSends") change({ enterSends: value ?? true }); if (name === "terminalImages") remember("ovis:terminal-images", null);
+  } else if (name === "statusIndicators") {
+    remember(HERDR_KEY, value === "herdr" ? JSON.stringify(besideHerdr()) : null);
+    if (value !== "herdr") show({ statusIndicators: value });
   } else {
     show(name === "releasePaneAway" && value === false ? { releasePaneAway: false, followHerdrFocus: false } : { [name]: value });
     if (name === "darkTheme" || name === "lightTheme") {

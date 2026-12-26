@@ -51,7 +51,117 @@ function crowd(pc: ScriptedPc): void {
     { ...stock, panes: ["count", "log", "bolts", "report"], tabs: ["count-tab", "log-tab", "bolts-tab", "report-tab"] });
 }
 
+const SIGNS = { classic: "Classic", dots: "Dots", symbols: "Symbols", herdr: "Herdr app" } as const;
+/** Chooses how the signs are drawn, in the settings, and what is there of them afterwards behind those. */
+async function signed(page: Page, name: string): Promise<void> {
+  await page.goto(`${new URL(page.url()).origin}/next/settings/appearance`);
+  await unfolded(page);
+  const all = sheet(page).getByRole("radiogroup", { name: "Status indicators" });
+  await all.getByRole("radio", { name, exact: true }).click();
+  await until(async () => await all.getByRole("radio", { name, exact: true }).getAttribute("aria-checked") === "true");
+}
+/** Each sign in `within`: what is heard of it, and what is seen: its letters, or its colour and whether it is full. */
+const drawn = (within: Locator): Promise<string[]> => within.locator("i, svg[role=img]").evaluateAll((all) => all.flatMap((one) => {
+  const { width } = one.getBoundingClientRect(), { backgroundColor, borderTopColor, borderTopWidth } = getComputedStyle(one), says = one.getAttribute("aria-label");
+  // the mark of an agent, and the colour of a workspace
+  if (one.closest(".mark") || one.hasAttribute("style") || width === 0 || (!says && !one.hasAttribute("aria-hidden"))) return [];
+  const colour = (name: string): string => { const probe = document.createElement("b"); probe.style.color = `var(--${name})`; one.parentElement!.append(probe); const is = getComputedStyle(probe).color; probe.remove(); return is; };
+  const named = (is: string): string => ["behind", "faint", "working"].find((name) => colour(name) === is) ?? is;
+  const look = one.textContent || (one.matches(".turns") ? "turns" : one.tagName === "svg" ? "icon" : parseFloat(borderTopWidth) > 0 ? `ring ${named(borderTopColor)}` : `point ${named(backgroundColor)}`);
+  return [`${says ?? "-"}: ${look}`];
+}));
+const draws = async (within: Locator, wanted: string[], why = ""): Promise<void> => { let now: string[] = []; await until(async () => { now = await drawn(within); return now.join("\n") === wanted.join("\n"); }).catch(() => deepEqual(now, wanted, why)); };
+
 export const AGENT_WAYS: Ways = {
+  "the signs of the agents are drawn as somebody chose in the list, on the tabs and in the head, at once and after a reload, and are heard as the same words": { ...DESK, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("retry", { background: true });
+    pc.change("count", { failed: true });
+    await open("/next/pane/pay");
+    const agents = page.locator(".agents section").first().locator("xpath=.."), tabs = page.getByRole("navigation", { name: "checkout-api" }), head = page.locator("header").filter({ hasText: "결제 중복 막기" }).last();
+    // who needs somebody, of whom one has stopped; what is done; who works, one of them with only a command left
+    const looks = {
+      classic: { blocked: "?", failed: "icon", done: "icon", working: "turns", background: "ring behind" }, dots: { blocked: "●", failed: "!", done: "●", working: "●", background: "●" },
+      symbols: { blocked: "×", failed: "!", done: "✓", working: "◐", background: "◐" }, herdr: { blocked: "!", failed: "icon", done: "point behind", working: "turns", background: "ring behind" },
+    };
+    await see(tabs);
+    for (const signs of ["classic", "herdr", "dots", "symbols"] as const) {
+      const is = looks[signs], all = async (): Promise<void> => {
+        const wanted = [`Question: ${is.blocked}`, `Stopped on an error: ${is.failed}`, `Done: ${is.done}`, `Working: ${is.working}`, `Working: ${is.working}`, `Background: ${is.background}`].sort();
+        let now: string[] = [];
+        await until(async () => { now = (await drawn(agents)).sort(); return now.join("\n") === wanted.join("\n"); }).catch(() => deepEqual(now, wanted, signs));
+        await draws(tabs, [`Question: ${is.blocked}`, `Done: ${is.done}`, `Background: ${is.background}`], signs);
+      };
+      if (signs !== "classic") {
+        await signed(page, SIGNS[signs]);
+        // the list behind the settings has them at once
+        await until(async () => (await drawn(agents)).includes(`Done: ${is.done}`) && (await drawn(agents)).includes(`Question: ${is.blocked}`));
+        await open("/next/pane/pay");
+      }
+      await all();
+      await draws(head, [`Question: ${is.blocked}`], signs);
+      await page.reload();
+      await all();
+    }
+    // at rest one is seen and not heard, and a terminal has none
+    pc.change("retry", { status: "idle", background: undefined });
+    pc.put({ ...pc.entities.get("pane:export") as Pane, agent: null, status: "unknown" });
+    await draws(tabs, ["Question: ×", "-: ○"]);
+    await signed(page, SIGNS.herdr);
+    await open("/next/pane/pay");
+    await draws(tabs, ["Question: !", "-: ring faint"]);
+    await signed(page, SIGNS.classic);
+    await open("/next/pane/pay");
+    await draws(tabs, ["Question: ?"]);
+  } },
+
+  "with the signs of the Herdr app a workspace leaves it to the list of the agents to say how they stand, and says it itself where there is none; a row says that it needs somebody where no heading does": { ...DESK, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(() => { if (localStorage.getItem("ovis:herdr-signs") === null) localStorage.setItem("ovis:herdr-signs", '"classic"'); });
+    await open("/next/pane/export");
+    const pay = rowOf(page, "결제 중복 막기"), checkout = page.locator(".workspace").first().locator("div").first(), heading = page.locator(".agents h3").filter({ hasText: /^Done/ });
+    const needs = page.locator(".agents").getByRole("img", { name: "Question" });
+    await draws(pay, ["Question: !"]);
+    equal(await page.locator(".pc .workspace").getByRole("img", { name: /^(?:Question|Working|Done)$/ }).count(), 0);
+    pc.change("count", { status: "done" });
+    await see(heading);
+    ok(await inked(heading, "text-behind"));
+    // folded away, the list says nothing of them
+    const fold = page.locator(".agents").getByRole("button", { name: /^Agents/ });
+    await fold.click();
+    await draws(checkout, ["Question: Needs you"]);
+    await fold.click();
+    await draws(checkout, []);
+    // in another order no heading says it
+    await page.locator(".agents").getByRole("button", { name: /^Sort agents/ }).click();
+    await page.getByRole("menuitemradio", { name: "Grouped by workspace" }).or(page.getByRole("menuitem", { name: "Grouped by workspace" })).click();
+    await draws(pay, ["Question: Needs you"]);
+    equal(await needs.count(), 1);
+    // without the list the agents stand under their workspaces, each with its sign, and one folded away is told
+    await page.evaluate(() => { for (const key of ["ovis:sidebar-agent-tree", "ovis:sidebar-hide-agents-list"]) localStorage.setItem(key, "true"); });
+    await page.reload();
+    await gone(page.locator(".agents"));
+    const row = page.locator(".pc li > div").filter({ hasText: "결제 중복 막기" });
+    await draws(row.last(), ["Question: Needs you"]);
+    await page.getByRole("button", { name: "Agents of checkout-api" }).click();
+    await draws(checkout, ["Question: Needs you"]);
+  } },
+
+  "the signs of the Herdr app stay when today's Ovis writes its settings down, and go once somebody chooses others there": { ...DESK, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/pane/export");
+    await signed(page, SIGNS.herdr);
+    // it knows nothing of that choice: with each setting it writes all of them, and those it does not know as they are by themselves
+    const writes = (signs: string): Promise<void> => page.evaluate((signs) => localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings") ?? "{}"), statusIndicators: signs })), signs);
+    await writes("classic");
+    await open("/next/pane/export");
+    const pay = rowOf(page, "결제 중복 막기");
+    await draws(pay, ["Question: !"]);
+    await writes("symbols");
+    await page.reload();
+    await draws(pay, ["Question: ×"]);
+  } },
+
   "each agent's row has how much of its context is left once somebody turned that on, in red where that is little": { ...DESK, async walk({ page, pc, pcs, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "working", context: { used: 124_000, window: 200_000 } });

@@ -254,6 +254,10 @@ const settingsCount = createSettingsCount({
 // heard from the start: the app asks once as it opens, maybe before the shared settings are known
 if (typeof document !== "undefined") onTelemetryStatus((status) => tally(() => settingsCount.heard(status)));
 
+/** The status signs the new screens keep beside `statusIndicators` where somebody chose those of the Herdr app: they hold as long as that is what it was then (next/client/settings.ts). */
+function signsBeside(): unknown {
+  try { return JSON.parse(window.localStorage.getItem("ovis:herdr-signs") ?? "null"); } catch { return null; }
+}
 const matches = (query: string): boolean => window.matchMedia?.(query).matches === true;
 
 /** Tells which settings are changed while the app is open, once `known`: the settings all browsers share are in; `cut` while what others change does not arrive. */
@@ -269,7 +273,8 @@ export function useSettingsCount(known: boolean, cut: boolean): void {
         const touch = matches("(pointer: coarse)");
         // a computer's window is narrow for a while; its settings are not chosen for that
         const small = deviceKind() === "phone" && matches(MOBILE_TERMINAL_QUERY);
-        return changedSettings(storedSettings(store.own()), { touch, narrow: touch || small, smallTerminal: small, core });
+        const settings = storedSettings(store.own());
+        return changedSettings(settings, { touch, narrow: touch || small, smallTerminal: small, core, herdrSigns: signsBeside() === settings.statusIndicators });
       }, reloaded);
     });
     const unwatch = store.watch(() => tally(() => settingsCount.changed()));
