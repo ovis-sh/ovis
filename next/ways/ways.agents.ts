@@ -60,6 +60,8 @@ function crowd(pc: ScriptedPc): void {
 }
 
 const SIGNS = { classic: "Classic", earlier: "Earlier Ovis", herdr: "Herdr app", dots: "Dots", symbols: "Symbols" } as const;
+/** Until the Latin letters of the screens are here, which come behind them: what is measured before is as wide as the device's own. WebKit does not ask again for those that a reload cut off. */
+const latin = (page: Page): Promise<void> => until(() => page.evaluate<boolean>(`[...document.fonts].some(({ family, status, unicodeRange }) => family.includes("Ovis Sans") && status === "loaded" && /^U\\+(?:0+-|0*20)/i.test(unicodeRange))`));
 /** Chooses how the signs are drawn, in the settings, and what is there of them afterwards behind those. */
 async function signed(page: Page, name: string): Promise<void> {
   await page.goto(`${new URL(page.url()).origin}/next/settings/appearance`);
@@ -161,12 +163,16 @@ export const AGENT_WAYS: Ways = {
     pc.gone("question:q1");
     for (const [language, label, wanted] of [["en", "Status indicators", Object.values(SIGNS)], ["ko", "상태 표시", ["기본", "이전 Ovis", "Herdr 앱", "점", "기호"]]] as const) {
       await open("/next/settings/appearance");
+      await latin(page);
       await page.evaluate((language) => localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings") ?? "{}"), language })), language);
       await page.reload();
+      await latin(page);
       const all = page.getByRole("radiogroup", { name: label });
       await see(page.locator("details").first());
       await page.locator("details").evaluateAll((all) => { for (const one of all) one.setAttribute("open", ""); });
       await all.scrollIntoViewIfNeeded();
+      // as it opens all five are still taken for one line, and only then it is measured how many have room side by side
+      await until(() => all.evaluate((all) => !(all as HTMLElement).style.getPropertyValue("--part").includes("/ 5")));
       deepEqual(await all.getByRole("radio").allTextContents(), [...wanted]);
       const { lines, cut } = await all.evaluate((all) => {
         const faces = [...all.querySelectorAll<HTMLElement>("[role=radio]")], within = all.getBoundingClientRect();
@@ -302,10 +308,11 @@ export const AGENT_WAYS: Ways = {
     ok(await inked(leftOf(pay), "text-dim"));
     // of one whose size nobody knows there is none, and its row moves nothing as it is known
     equal(await leftOf(retry).count(), 0);
-    const time = retry.getByText(/^\d+m$/), { x } = (await time.boundingBox())!;
+    // up to where the time goes: its beginning is another one as soon as a minute is over, for a 4 is wider than a 3
+    const time = retry.getByText(/^\d+m$/), end = async (): Promise<number> => { const { x, width } = (await time.boundingBox())!; return x + width; }, stood = await end();
     pc.change("retry", { context: { used: 10_000, window: 200_000 } });
     await see(leftOf(retry));
-    equal((await time.boundingBox())!.x, x);
+    equal(await end(), stood);
     pc.change("retry", { context: undefined });
     await gone(leftOf(retry));
     // in a row with little room the name of the place goes first and then the time, so that the name of the agent loses less than two letters
