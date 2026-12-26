@@ -388,8 +388,11 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     const from = performance.now();
     await page.mouse.click(...await on(page, 100, 330));
     await list.waitFor();
-    const took = Math.round(performance.now() - from), [left, top] = await on(page, 20, 350), box = (await list.boundingBox())!;
-    assert.ok(Math.abs(box.x - left) < 2 && Math.abs(box.y - top) < 2, `right under its field: ${JSON.stringify([box, left, top])}`);
+    const took = Math.round(performance.now() - from), under = async (bottom: number): Promise<void> => {
+      const [left, top] = await on(page, 20, bottom), [right] = await on(page, 340, bottom), { x, y, width } = (await list.boundingBox())!;
+      assert.ok([x - left, y - top, width - (right - left)].every((off) => Math.abs(off) < 2), `right under its field, and as wide: ${JSON.stringify([x, y, width, left, top, right])}`);
+    };
+    await under(350);
     assert.deepEqual(await list.getByRole("option").allTextContents(), ["받을 곳", "서울", "인천", "수원", "대전", "부산", "제주"]);
     for (const key of ["ArrowDown", "ArrowDown"]) await page.keyboard.press(key);
     await saveEvidence(page, evidence, "live-list.png");
@@ -420,6 +423,8 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     await page.mouse.click(...await on(page, 100, 90));
     await field.waitFor({ state: "detached" });
     await page.mouse.click(...await on(page, 100, 480));
+    await list.waitFor();
+    await under(500);
     await option("오후").click();
     await says("where 인천", "where 부산", "day 2026-12-31", "tint #2f6f4e", "beside 오후");
     await until("it shows them", () => sharp(page));

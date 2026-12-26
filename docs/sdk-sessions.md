@@ -279,10 +279,11 @@ person's own button does.
 
 A page may open a dialog: an `alert`, a `confirm` or a `prompt` of a script, or the question whether it may be left though
 something written there may be lost (`leave`). The page stands still until whoever has it answers, however long that takes.
-The call that the dialog opened on answers with it, as `browser.state` does: `dialog` has its `id`, its `kind`, the site it
-is `from` and what it `says`, in the page's words. `browser.answer_dialog` answers it by that `id`, with `accept` and for a
-prompt `text`. Until then any other call that would act on the page or read it fails with `browser_dialog_open`, and so does
-a new connection of a tool. A person who has the page is shown the dialog and answers it themselves.
+The call that the dialog opened on answers with it, as `browser.state` does, and leaves undone what it had left to do, as the
+rest of a long text: `dialog` has its `id`, its `kind`, the site it is `from` and what it `says`, in the page's words.
+`browser.answer_dialog` answers it by that `id`, with `accept` and for a prompt `text`. Until then any other call that would
+act on the page or read it fails with `browser_dialog_open`, and so does a new connection of a tool. A person who has the
+page is shown the dialog and answers it themselves.
 
 `browser.hand_over` gives the page to the person for what is theirs to do there, with a `reason`: one line of plain text of
 up to 160 characters, without an address. The page is theirs as if they had taken it, until they give it back or close it.

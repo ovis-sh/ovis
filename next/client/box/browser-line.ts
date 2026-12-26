@@ -193,7 +193,7 @@ export class BrowserLine {
     if (blank) {
       this.#round += 1;
       // nobody is shown it any more, and the PC waits to hear of it
-      if (this.#next) this.say({ type: "seen", frames: this.#came });
+      if (this.#next) this.say({ type: "seen", frames: this.#came, missed: true });
       this.#next = null;
     }
     this.#show({ page: word.page, uses: word.uses, lost: false, ...blank && { drawn: null }, ...word.page && this.#hasLeft(word.page) && { sent: null } });
@@ -217,14 +217,14 @@ export class BrowserLine {
     for (let next = this.#next; next && !document.hidden; next = this.#next) {
       const socket = this.#socket, frames = this.#came, round = this.#round;
       this.#next = null;
-      const picture = await createImageBitmap(new Blob([next.bytes], { type: "image/jpeg" })).catch(() => null);
-      if (picture && round === this.#round) {
+      const picture = await createImageBitmap(new Blob([next.bytes], { type: "image/jpeg" })).catch(() => null), shown = picture !== null && round === this.#round;
+      if (shown) {
         this.#draw(picture);
         // it answers again
         this.#show({ drawn: next.of, ...this.#shown.failed === "stuck" && { failed: null } });
       }
       picture?.close();
-      if (socket === this.#socket) this.say({ type: "seen", frames });
+      if (socket === this.#socket) this.say({ type: "seen", frames, ...!shown && { missed: true } });
     }
     this.#painting = false;
   }

@@ -636,9 +636,11 @@ export class BrowserControls {
       }
       case "type": {
         const name = action.selector === undefined ? undefined : await this.clickElement(page, action.selector, send);
-        for (let at = 0; at < action.text.length; at += TYPE_CHUNK) await send(typed(action.text.slice(at, at + TYPE_CHUNK)));
-        if (action.submit === true) await send(...pressed("Enter"));
-        this.did(control, "type", { chars: action.text.length, ...(name === undefined ? {} : { target: name }) });
+        // a dialog that it opens is what it answers with, and what it had left to do is not done
+        let chars = 0;
+        for (; chars < action.text.length && !whole.dialog(); chars = Math.min(chars + TYPE_CHUNK, action.text.length)) await send(typed(action.text.slice(chars, chars + TYPE_CHUNK)));
+        if (action.submit === true && !whole.dialog()) await send(...pressed("Enter"));
+        this.did(control, "type", { chars, ...(name === undefined ? {} : { target: name }) });
         return led();
       }
       case "press":
@@ -648,7 +650,7 @@ export class BrowserControls {
       case "scroll": {
         const dx = action.dx ?? 0;
         const steps = Math.min(MAX_SCROLL_STEPS, Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(action.dy)) / SCROLL_STEP)));
-        for (let step = 0; step < steps; step++) await send(scrolled(page, dx / steps, action.dy / steps));
+        for (let step = 0; step < steps && !whole.dialog(); step++) await send(scrolled(page, dx / steps, action.dy / steps));
         this.did(control, "scroll");
         return done();
       }

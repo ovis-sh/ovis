@@ -10,16 +10,16 @@ const answered = async (): Promise<void> => { for (let turn = 0; turn < 20; turn
 /** The page beside `p`, which another window still knows as `before`, whoever has it, and what the windows here had done with it. */
 function host(first: Partial<Beside> | null = {}) {
   let now: Beside | null = first && { id: "one", held: false, page: PAGE, picture: null, ...first }, changed = (): void => {}, waiting: (() => void)[] | undefined;
-  const sizes: [string, Room | null][] = [], deeds: [string, Deed][] = [], taken = (): Promise<void> | undefined => waiting && new Promise((done) => { waiting!.push(done); });
+  const sizes: [string, Room | null][] = [], deeds: [string, Deed][] = [], within: (string | undefined)[] = [], taken = (): Promise<void> | undefined => waiting && new Promise((done) => { waiting!.push(done); });
   const pages: Pages = {
     of: (pane) => pane === "p" || pane === "before" ? now : null,
     listen: (hear) => { changed = hear; },
     size: async (page, room) => { sizes.push([page, room]); await taken(); },
-    does: async (pane, deed) => { deeds.push([pane, deed]); await taken(); return deed.type === "open" ? { type: "failed", why: "address" } : deed.type === "copy" ? { type: "copied", n: deed.n, text: "marked" } : undefined; },
+    does: async (pane, deed, where) => { deeds.push([pane, deed]); within.push(where); await taken(); return deed.type === "open" ? { type: "failed", why: "address" } : deed.type === "copy" ? { type: "copied", n: deed.n, text: "marked" } : undefined; },
     left: () => [],
   };
   return {
-    browsers: new Browsers(pages), sizes, deeds,
+    browsers: new Browsers(pages), sizes, deeds, /** The window that each of those was named with. */ within,
     /** Its browser takes nothing any more, but for so many as it `takes` then, the oldest first. */
     stops: (): void => { waiting = []; },
     takes: async (count = Infinity): Promise<void> => { for (const done of waiting!.splice(0, count)) done(); await answered(); },
@@ -183,6 +183,37 @@ it("has nothing that somebody pressed or wrote go to a window that came in front
   again.says({ type: "seen", frames: 2 });
   again.says(writes("back"));
   expect(brief(deeds)).toEqual(["Kim", "back"]);
+});
+
+it("takes no window for seen whose first picture could not be shown", async () => {
+  const { browsers, deeds, is } = host({ picture: picture(1), front: "page", drawnIn: "page" }), one = open(browsers, "a");
+  one.says({ type: "seen", frames: 1 });
+  await is({ picture: picture(2), front: "window", drawnIn: "window" });
+  one.says({ type: "seen", frames: 2, missed: true });
+  one.says(writes("they see the page still"));
+  // the next one comes all the same
+  await is({ picture: picture(3) });
+  one.says({ type: "seen", frames: 3 });
+  one.says(writes("Kim"));
+  expect([one.pictures.map(({ length }) => length), brief(deeds)]).toEqual([[1, 2, 3], ["Kim"]]);
+});
+
+it("has a button come up where it went down, whoever else has pressed the same one in another window since", async () => {
+  const { browsers, deeds, within, is } = host({ picture: picture(1), front: "page", drawnIn: "page" }), one = open(browsers, "a"), other = open(browsers, "b");
+  one.says({ type: "seen", frames: 1 });
+  one.says(presses("down"));
+  await is({ picture: picture(2), front: "window", drawnIn: "window" });
+  other.says({ type: "seen", frames: 2 });
+  // two buttons are down in it: the mouse is where the last one went down
+  for (const word of [presses("down"), { ...presses("down"), button: 2, buttons: 3 }, moves(0.6, 3)] as const) other.says(word);
+  await answered();
+  one.says(moves(0.7, 1));
+  await answered();
+  one.says(presses("up"));
+  other.says(presses("up"));
+  // and as its window goes
+  other.wired.close();
+  expect([brief(deeds), within]).toEqual([["down 0.5", "down 0.5", "down 0.5", "move 0.6", "move 0.7", "up 0.5", "up 0.5", "up -1"], [undefined, undefined, undefined, "window", "page", "page", "window", "window"]]);
 });
 
 it("says that what is in front has drawn nothing yet, and sends the picture of before once more when that is there again", async () => {

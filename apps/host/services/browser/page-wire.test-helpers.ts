@@ -28,7 +28,7 @@ export function fakePage(url: string, sent: (line: string) => void, given: Parti
   let view: PageView | null = null;
   const size = () => ({ width: (view ?? CONTROL_VIEWPORT).width, height: (view ?? CONTROL_VIEWPORT).height });
   const page: ControlledPage = {
-    targetId: "target-1", wire: fakeWire("target-1").wire, url: () => url, title: () => "App", way: () => ({ loading: false, back: false, forward: false }), size,
+    targetId: "target-1", wire: fakeWire("target-1").wire, url: () => url, title: () => "App", document: () => "document-1", way: () => ({ loading: false, back: false, forward: false }), size,
     view: async (next) => { view = next; sent(next === null ? "view its own" : `view ${next.width}x${next.height}@${next.sharpness}`); },
     input: async (calls) => { for (const line of inputLines(calls)) sent(line); },
     go: async (to) => sent(typeof to === "string" ? to : `go ${to.url}`), navigate: async (to) => sent(`navigate ${to}`), look: async () => undefined,

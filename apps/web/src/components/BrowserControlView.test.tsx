@@ -48,6 +48,32 @@ it("lets the window in front of the page be closed while there is one, and waits
   expect(inputs).toEqual([{ kind: "close-window" }]);
 });
 
+it("has whoever types into the page answer its dialog with the keyboard, and type there again after it, and nobody else", async () => {
+  const inputs: PersonInput[] = [], shown = (dialog?: PageDialog) => page.render(<SettingsProvider><input id="elsewhere" /><BrowserControlView state={{ seq: 1, control: { ...control!, ...(dialog && { dialog }) }, frame: null }} onInput={(input) => inputs.push(input)} onHandBack={() => undefined} /></SettingsProvider>);
+  const focused = (): string => { const { activeElement: at } = page.window.document; return at?.id || at?.textContent || at?.localName || ""; }, asks = { from: "shop.example", says: "Your name?" };
+  await shown();
+  const field = page.one<HTMLTextAreaElement>(".browser-control-page textarea");
+  field.focus();
+  await shown({ ...asks, id: "1", kind: "prompt", value: "Kim" });
+  expect(focused()).toBe("input");
+  await shown({ ...asks, id: "2", kind: "confirm" });
+  expect(focused()).toBe("OK");
+  // a key that is down since before it came
+  const again = new page.window.KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter", repeat: true });
+  await act(async () => { page.window.document.activeElement!.dispatchEvent(again); });
+  expect(again.defaultPrevented).toBe(true);
+  await shown();
+  expect([page.window.document.activeElement === (field as unknown), inputs]).toEqual([true, []]);
+  // an input method that writes there still is not cut short, and whoever is somewhere else stays there
+  field.value = "ㅎ";
+  await shown({ ...asks, id: "3", kind: "confirm" });
+  expect(focused()).toBe("textarea");
+  page.one("#elsewhere").focus();
+  await shown({ ...asks, id: "4", kind: "confirm" });
+  await shown();
+  expect(focused()).toBe("elsewhere");
+});
+
 it("shows the dialog of the page as the page's words, whoever has it, and answers that one by a press of a person", async () => {
   const inputs: PersonInput[] = [], shown = async (dialog: PageDialog | undefined): Promise<(string | null)[]> => {
     await page.render(<SettingsProvider><BrowserControlView state={{ seq: 1, control: { ...control!, ...(dialog && { dialog }) }, frame: null }} onInput={(input) => inputs.push(input)} onHandBack={() => undefined} /></SettingsProvider>);

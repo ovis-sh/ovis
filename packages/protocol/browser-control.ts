@@ -247,9 +247,9 @@ export type PersonInput =
  */
 export interface ControlInputRequest { input: PersonInput; target_id?: string }
 
-/** The one that a person means with what they do in the panel: they press and write on its picture, and close the window it speaks of. An Ovis that says nothing of windows is told of none. */
+/** The one that a person means with what they do in the panel: they press and write on its picture, and close the window it speaks of. An answer names its dialog, wherever that is, and an Ovis that says nothing of windows is told of none. */
 export const meantFor = ({ kind }: PersonInput, { control, frame }: ControlState): string | undefined =>
-  control?.window === undefined ? undefined : (kind === "close-window" ? undefined : frame?.target_id) ?? control.target_id;
+  control?.window === undefined || kind === "answer-dialog" ? undefined : (kind === "close-window" ? undefined : frame?.target_id) ?? control.target_id;
 
 /** Keys `press` sends by name; any other key is one character. */
 export const NAMED_KEYS = ["Enter", "Tab", "Space", "Backspace", "Delete", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"] as const;

@@ -128,8 +128,9 @@ export const shapeScript = (x: number, y: number): string => `(() => {
 /** So many options of a list are told at most, and so many letters of each. */
 const MOST_OPTIONS = 1_000, MOST_LABEL = 100;
 /**
- * The field whose list or picker is open (page-fields.ts PagePick), or the frame that has the keyboard, by where it is; null
- * where there is neither. The next scripts find it as `ovis`. A list that the page draws itself is in its pictures.
+ * The field whose list or picker is open (page-fields.ts PagePick), or the frame that has the keyboard, by where it is and how
+ * much larger the page shows it than it is; null where there is neither. The next scripts find it as `ovis`. A list that the
+ * page draws itself is in its pictures.
  */
 export const openFieldScript = `(() => {
   const OPEN = ":is(select, input):open";
@@ -140,7 +141,8 @@ export const openFieldScript = `(() => {
   const { x, y, width, height } = it.getBoundingClientRect();
   if (!field) {
     (globalThis.ovis ??= {}).frame = it;
-    return { x: x + it.clientLeft, y: y + it.clientTop };
+    const wide = width / it.offsetWidth || 1, high = height / it.offsetHeight || 1;
+    return { x: x + it.clientLeft * wide, y: y + it.clientTop * high, wide, high };
   }
   const place = { x, y, width, height };
   if (it.localName === "input") {

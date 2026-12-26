@@ -136,7 +136,7 @@ const arrive = (page, named) => {
   page.taking.length = 0;
   send({ method: "Target.targetInfoChanged", params: info(page, url) });
   say(page, "Page.frameStartedLoading", { frameId });
-  say(page, "Page.frameNavigated", { frame: { id: frameId, url } });
+  say(page, "Page.frameNavigated", { frame: { id: frameId, loaderId: "document-" + ++documents, url } });
   if (!url.includes("slow")) say(page, "Page.frameStoppedLoading", { frameId });
 };
 /** a page that is closed: its sessions end, and what they were asked last is not answered */
@@ -149,7 +149,7 @@ const ends = (page) => {
 /** by frame, the session on it and the one that told of it */
 const frames = new Map();
 let finds = [];
-let made = 0;
+let made = 0, documents = 0;
 let buffer = "";
 /** the dialogs that are open, by page, and all that waits for one of them */
 const dialogs = new Map(), late = [];
@@ -752,9 +752,13 @@ it.skipIf(process.platform === "win32")("tells what a prompt has in its field an
     return dialog;
   };
   expect(await asks("prompt Your name?|Kim", true, "Lee")).toEqual({ kind: "prompt", from: "", says: "Your name?", value: "Kim" });
+  expect(await asks("prompt Your name?|Kim", true)).toMatchObject({ value: "Kim" });
   expect(await asks("prompt Your name?", true)).toEqual({ kind: "prompt", from: "", says: "Your name?", value: "" });
-  expect(await asks(`alert ${"a".repeat(5_000)}`, false)).toEqual({ kind: "alert", from: "", says: `${"a".repeat(2_000)}…` });
-  expect(asked("Page.handleJavaScriptDialog").map(({ params }) => params)).toEqual([{ accept: true, promptText: "Lee" }, { accept: true }, { accept: false }]);
+  const long = "a".repeat(5_000), short = `${"a".repeat(2_000)}…`;
+  expect(await asks(`alert ${long}`, false)).toEqual({ kind: "alert", from: "", says: short });
+  // what nobody changed is still what the page wrote, though it was told in part
+  expect((await asks(`prompt Your text?|${long}`, true, short)).value).toBe(short);
+  expect(asked("Page.handleJavaScriptDialog").map(({ params }) => params)).toEqual([...["Lee", "Kim", ""].map((promptText) => ({ accept: true, promptText })), { accept: false }, { accept: true, promptText: long }]);
   page.close();
   await gone();
 }));
@@ -821,21 +825,32 @@ it.skipIf(process.platform === "win32")("tells of the field whose list is open a
   await page.evaluate("frame ads session-1");
   await page.evaluate("frame deep session-2");
   await until(() => asked("Target.setAutoAttach", "session-3").length === 1);
-  const within = await opened({ frame: "ads", x: 100, y: 200 }, { frame: "deep", x: 60, y: 100 }, list);
+  const as = { wide: 1, high: 1 }, within = await opened({ frame: "ads", x: 100, y: 200, ...as }, { frame: "deep", x: 60, y: 100, ...as }, list);
   expect(within!.pick).toMatchObject({ x: 0.25, y: 0.5, width: 0.25 });
   await within!.choose("1");
   expect([chose("session-2"), chose("session-3"), asked("Input.").length]).toEqual([[], ["deep"], 2]);
   // they are the page's own by now
   await page.evaluate("leaves ads");
-  const near = await opened({ frame: "ads", x: 0, y: 0 }, { frame: "deep", x: 0, y: 0 }, { ...list, x: -160, y: 775 });
+  const near = await opened({ frame: "ads", x: 0, y: 0, ...as }, { frame: "deep", x: 0, y: 0, ...as }, { ...list, x: -160, y: 775 });
   await near!.choose("1");
   expect([chose("session-1"), chose("session-3")]).toEqual([["page-1", "deep"], ["deep"]]);
   // as much of it as is seen
   expect(near!.pick).toMatchObject({ x: 0, y: 0.96875, width: 0.125, height: 0.03125 });
+  // a frame may be shown larger than it is, or flatter, and all in it with it
+  const larger = await opened({ frame: "ads", x: 128, y: 80, wide: 2, high: 0.5 }, { frame: "deep", x: 64, y: 160, wide: 0.5, high: 2 }, { ...list, x: 128, y: 80, width: 320, height: 40 });
+  expect((["x", "y", "width", "height"] as const).map((side) => larger!.pick[side].toFixed(3))).toEqual(["0.300", "0.300", "0.250", "0.050"]);
 
   void came(page.evaluate("dialog alert Hello"));
   await until(() => page.dialog() !== undefined);
   expect(await came(page.opened())).toBe("a dialog is open");
+  page.close();
+  await gone();
+}));
+
+it.skipIf(process.platform === "win32")("has another name for each document that comes, though that has the same address", () => withFakeBrowser("", async ({ browser, gone }) => {
+  const heard: string[] = [], page = await browser.openPage({ ...EVENTS, onChange: () => heard.push(page.document()) }), { signal } = new AbortController(), names = [page.document()];
+  for (let times = 0; times < 2; times++) { await page.navigate("https://example.com/", signal); names.push(page.document()); }
+  expect([new Set(names).size, names.slice(1).filter((name) => !heard.includes(name))]).toEqual([3, []]);
   page.close();
   await gone();
 }));

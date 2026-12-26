@@ -37,7 +37,7 @@ const part = (at: number, of: number): number => Math.min(1, Math.max(0, at / of
 /** What is open in the frame that has the keyboard, on a page of that size; null where nothing is. */
 export async function openField(frames: Frames, { width, height }: { width: number; height: number }): Promise<OpenField | null> {
   const { chrome, page } = frames, whole = frames.session(page)!;
-  let frameId = page, sessionId = whole, x = 0, y = 0;
+  let frameId = page, sessionId = whole, x = 0, y = 0, wide = 1, high = 1;
   for (;;) {
     const on = sessionId, { executionContextId: contextId } = await chrome.call("Page.createIsolatedWorld", { frameId, worldName: WORLD }, on);
     const runs = async (expression: string, returnByValue = true): Promise<{ value?: unknown; objectId?: string } | null> => {
@@ -45,18 +45,20 @@ export async function openField(frames: Frames, { width, height }: { width: numb
       return exceptionDetails === undefined ? result as { value?: unknown; objectId?: string } : null;
     };
     // a Chrome before 133 does not know what is open
-    const found = (await runs(openFieldScript))?.value as PagePick | { x: number; y: number } | null | undefined;
+    const found = (await runs(openFieldScript))?.value as PagePick | { x: number; y: number; wide: number; high: number } | null | undefined;
     if (!found) return null;
-    x += found.x;
-    y += found.y;
+    x += found.x * wide;
+    y += found.y * high;
     if ("kind" in found) {
       // the page hears of no key: what is open has the keyboard
       await chrome.call("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }, whole);
       await runs(closeFieldScript);
-      const [left, right] = [part(x, width), part(x + found.width, width)], [top, bottom] = [part(y, height), part(y + found.height, height)];
+      const [left, right] = [part(x, width), part(x + found.width * wide, width)], [top, bottom] = [part(y, height), part(y + found.height * high, height)];
       const pick = { ...found, x: left, y: top, width: right - left, height: bottom - top };
       return { pick, choose: async (value) => { await runs(chooseScript(value)); } };
     }
+    wide *= found.wide;
+    high *= found.high;
     const { node } = await chrome.call("DOM.describeNode", { objectId: (await runs("ovis.frame", false))?.objectId }, on);
     ({ frameId } = node as { frameId: string });
     sessionId = frames.session(frameId) ?? on;

@@ -1416,6 +1416,26 @@ describe("a dialog that the page opens", () => {
     expect(fake.sent).toEqual(["1 click 40,60", "1 answers 7 false", "1 answers 8 true Kim", "1 press b"]);
   }));
 
+  it("cuts short what is typed or scrolled in steps, which answers with it and says how far it came", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages();
+    const { controls, panelId } = await setup(dir, fake.open);
+    const { key } = await controls.start(panelId, "w1:p1"), page = fake.opened[0]!;
+    /** what came of it, and what was sent, where the page asks as it hears the first of that kind */
+    const asked = async (action: AgentAction, first: string) => {
+      const heard = fake.hold(first), acted = controls.act(panelId, key, action);
+      await heard.began;
+      page.asks(confirm);
+      heard.release();
+      const answer = await acted, { control } = await controls.state(panelId, undefined, undefined, true);
+      await controls.act(panelId, key, { kind: "answer-dialog", dialog: "7", accept: true });
+      return [answer, control?.last_action, fake.sent.splice(0).slice(0, -1)];
+    };
+    const told = { ...at, dialog: confirm }, did = { by: "agent", at: 1_000 } as const;
+    expect(await asked({ kind: "type", text: "a".repeat(80), submit: true }, "type")).toEqual([told, { ...did, kind: "type", chars: 32 }, [`1 type ${"a".repeat(32)}`]]);
+    expect(await asked({ kind: "type", selector: "#name", text: "Kim" }, "click")).toEqual([told, { ...did, kind: "type", chars: 0, target: "Go" }, ["1 click 40,60"]]);
+    expect(await asked({ kind: "scroll", dy: 600 }, "scroll")).toEqual([told, { ...did, kind: "scroll" }, ["1 scroll 0,120"]]);
+  }));
+
   it("is told with an address that asks as it comes, and ends no wait but by itself", () => withTempDir("ovis-control-", async (dir) => {
     const fake = pages();
     const { controls, panelId } = await setup(dir, fake.open);

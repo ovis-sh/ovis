@@ -74,6 +74,8 @@ export interface PageWindow {
   readonly wire: PageWire;
   url(): string;
   title(): string;
+  /** a name of the document in it: another one once another page has come there, or the same one anew */
+  document(): string;
   /** whether it is on its way, and whether the page has others before it and after it to go to */
   way(): { readonly loading: boolean; readonly back: boolean; readonly forward: boolean };
   /** its size now, in CSS pixels */
@@ -656,6 +658,7 @@ function drive(pipe: Pipe, { targetId, sessionId }: Came, common: Common, first:
   }));
   let url = "about:blank";
   let title = "";
+  let document = "";
   let loading = false;
   let past: { currentIndex: number; entries: readonly { id: number; url: string }[] } = { currentIndex: 0, entries: [] };
   const beside = (step: -1 | 1): number | undefined => {
@@ -701,9 +704,17 @@ function drive(pipe: Pipe, { targetId, sessionId }: Came, common: Common, first:
   };
   offs.push(
     pipe.on("Page.frameNavigated", ({ frame }) => {
-      if ((frame as { id: string }).id === targetId) for (const over of under) over(false);
+      const { id, loaderId } = frame as { id: string; loaderId: string };
+      if (id !== targetId) return;
+      for (const over of under) over(false);
+      document = loaderId;
+      changed();
     }, sessionId),
-    pipe.on("Page.javascriptDialogOpening", (params) => dialogs.opens(targetId, dialogOf(params), (accept, promptText) => call("Page.handleJavaScriptDialog", { accept, ...(promptText !== undefined && { promptText }) })), sessionId),
+    pipe.on("Page.javascriptDialogOpening", (params) => {
+      const dialog = dialogOf(params);
+      // Of what the page wrote into the field of a prompt only so much is told. All of it goes back where nobody changed it; Chrome would give nothing
+      dialogs.opens(targetId, dialog, (accept, text = dialog.value) => call("Page.handleJavaScriptDialog", { accept, ...(text !== undefined && { promptText: text === dialog.value ? params["defaultPrompt"] : text }) }));
+    }, sessionId),
     pipe.on("Page.javascriptDialogClosed", () => dialogs.closes(targetId), sessionId),
     pipe.on("Page.frameStartedLoading", loads(true), sessionId), pipe.on("Page.frameStoppedLoading", loads(false), sessionId),
     pipe.on("Page.navigatedWithinDocument", ({ frameId }) => { if (frameId === targetId) soon(); }, sessionId),
@@ -851,6 +862,7 @@ function drive(pipe: Pipe, { targetId, sessionId }: Came, common: Common, first:
     runs: Promise.all(begins),
     url: () => url,
     title: () => title,
+    document: () => document,
     way,
     size: () => ({ width: view.width, height: view.height }),
     view: sized,

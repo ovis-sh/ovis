@@ -49,8 +49,9 @@ Identify your own pane with the workspace skill first.
 
    A page may open a dialog: an answer then has `dialog`, with its `id`, `kind` (`alert`, `confirm`, `prompt`, or `leave`,
    whether the page may be left), the site it is `from` and what it `says`. The page stands still until you answer it with
-   `browser.answer_dialog` (`"dialog":"ID"`, `"accept":true` or `false`, and `"text"` for a prompt). OK to one that asks for
-   the last press of step 4 is that press: hand the page over, and the person answers it.
+   `browser.answer_dialog` (`"dialog":"ID"`, `"accept":true` or `false`, and `"text"` for a prompt). Then read the page
+   again: the rest of a long text that the dialog cut short is not typed. OK to one that asks for the last press of step 4
+   is that press: hand the page over, and the person answers it.
 4. **Hand the page over** for what is the person's to do there:
    - every sign-in, code and password, unless they told you otherwise in this conversation;
    - the last press that pays, sends an application, posts or deletes. A task that asks for just that, as to apply for a

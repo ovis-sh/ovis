@@ -99,10 +99,11 @@ it("says with each input which page or window its picture was of, and closes the
   await act(async () => { reads[0]!.answer.resolve(driven(1, { target_id: "page" })); });
   mounted.input({ kind: "press", key: "a" });
   await act(async () => { reads[1]!.answer.resolve(driven(2, window, "page")); });
-  for (const input of [{ kind: "click", x: 1, y: 2 }, { kind: "close-window" }] as const) mounted.input(input);
+  for (const input of [{ kind: "click", x: 1, y: 2 }, { kind: "close-window" }, { kind: "answer-dialog", dialog: "7", accept: true }] as const) mounted.input(input);
   await act(async () => { reads[2]!.answer.resolve(driven(3, window)); });
   mounted.input({ kind: "press", key: "b" });
-  expect(seen).toEqual([["press", undefined], ["click", "page"], ["close-window", "window"], ["press", "window"]]);
+  // an answer names its dialog: that may be the window's, of which there is no picture yet
+  expect(seen).toEqual([["press", undefined], ["click", "page"], ["close-window", "window"], ["answer-dialog", undefined], ["press", "window"]]);
 });
 
 it("turns the wheel in the page or the window that it was turned over, and in no other", async () => {

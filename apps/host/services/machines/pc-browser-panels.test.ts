@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { KEY_HEADER } from "../../../../packages/protocol/browser-control.ts";
 import { pcPanels, type BrowserPanel } from "../../../../packages/protocol/browser-panel.ts";
+import { SDK_CLIENT_HEADER } from "../../../../packages/protocol/delegation.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import { handleMachineRequest } from "../../routes/machine-api.ts";
 import { withTestServer } from "../../server-test-helpers.ts";
@@ -46,9 +47,10 @@ describe("a paired PC's own panels, as this server passes them on", () => {
   });
 
   it("asks that PC alone, in its own words, through the fake transport: a watcher gets no frame, an agent no takeover", async () => {
-    const asked: { method: string; path: string; search: string; authorization: string | null }[] = [];
+    const asked: { method: string; path: string; search: string; authorization: string | null }[] = [], named: (string | null)[] = [];
     using pc = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
       const url = new URL(request.url);
+      named.push(request.headers.get(SDK_CLIENT_HEADER));
       asked.push({ method: request.method, path: url.pathname, search: url.search, authorization: request.headers.get("authorization") });
       if (url.pathname === "/api/browser-panels") return Response.json({ panels: [panel(ID, "local")] });
       if (url.pathname.endsWith("/control")) return Response.json({ seq: 3, control: null, frame: url.searchParams.get("frame") === "0" ? null : { data: "data:image/jpeg;base64,AA", width: 1, height: 1 } });
@@ -60,11 +62,12 @@ describe("a paired PC's own panels, as this server passes them on", () => {
       kindOf: (id: string) => kinds[id], list: () => [], trackTerminal: () => () => {}, retryNow: () => {},
     } as unknown as MachineManager;
     // `person`: what browser-routes.ts personCaller found of the caller, as machine-routes.ts hands it on
-    const send = async (method: string, path: string, { origin = true, readOnly = false, key = false }: { origin?: boolean; readOnly?: boolean; key?: boolean } = {}) => {
+    const send = async (method: string, path: string, { origin = true, readOnly = false, key = false, sdk = false }: { origin?: boolean; readOnly?: boolean; key?: boolean; sdk?: boolean } = {}) => {
       const person = origin;
       const headers = new Headers({ "x-herdr-machine": "1", "content-type": "application/json" });
       if (origin) headers.set("origin", "https://app.example");
       if (key) headers.set(KEY_HEADER, "k");
+      if (sdk) headers.set(SDK_CLIENT_HEADER, "sdk");
       const response = await handleMachineRequest(new Request(`https://app.example/api/machines/${path}`, {
         method, headers, ...(method === "POST" ? { body: JSON.stringify({ input: { kind: "click", x: 1, y: 1 } }) } : {}),
       }), manager, { readOnly, owner: true, person: person && !key });
@@ -90,6 +93,11 @@ describe("a paired PC's own panels, as this server passes them on", () => {
       { method: "DELETE", path: `/api/browser-panels/${ID}`, search: "?tab_id=t", authorization: "Bearer pc-credential" },
     ]);
     asked.length = 0;
+    named.length = 0;
+
+    // an agent is told there what the page asks in a dialog. A device that only watches is not, and is not passed on as an agent
+    for (const readOnly of [false, true]) expect(await send("GET", `desk/browser-panels/${ID}/control`, { readOnly, sdk: true })).toMatchObject({ status: 200 });
+    expect([named, asked.splice(0).map(({ search }) => search)]).toEqual([["sdk", null], ["", "?frame=0"]]);
 
     // refused here, and that PC never asked: what its own agents do there, a PC that keeps no panels of its own, the
     // person's side from a caller that may not be the person, and a device that only watches
