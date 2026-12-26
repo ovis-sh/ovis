@@ -22,7 +22,7 @@ export function webLikeHref(target: string): string | null {
  */
 export function markdownFileTarget(href: string): string | null {
   const value = href.trim();
-  if (/^file:\/\/\//i.test(value)) return fileUriPath(value);
+  if (/^(?:file:\/\/\/|sandbox:\/(?!\/))/i.test(value)) return fileUriPath(value);
   if (value === "" || value.startsWith("#")) return null;
   const target = value.replace(/#(?!L\d+(?:-L?\d+)?$).*$/, "");
   const path = target.replace(/(?::\d+){1,2}$|#L\d+(?:-L?\d+)?$/, "");
@@ -40,6 +40,6 @@ export function markdownFileNode(href: string, children: InlineNode[]): InlineNo
   const path = markdownFileTarget(href);
   if (path === null) return null;
   const written = href.trim();
-  return /^file:/i.test(written) || !/%[0-9a-f]{2}/i.test(written) || path === written
+  return /^(?:file|sandbox):/i.test(written) || !/%[0-9a-f]{2}/i.test(written) || path === written
     ? { type: "file", path, children } : { type: "file", path, written, children };
 }

@@ -76,13 +76,15 @@ describe("parsePreviewMarkdown", () => {
   });
 
   it("links a bare web or file address whole, and no bare domain or mail address", () => {
-    expect(parsePreviewMarkdown("https://a.dev/a*b*c, www.ovis.sh/a_b_c_, file:///tmp/a_b.md, ovis.sh, me@ovis.sh")).toEqual([
+    expect(parsePreviewMarkdown("https://a.dev/a*b*c, www.ovis.sh/a_b_c_, file:///tmp/a_b.md, sandbox:/mnt/data/report.pdf, ovis.sh, me@ovis.sh")).toEqual([
       { type: "paragraph", lines: [[
         { type: "link", href: "https://a.dev/a*b*c", children: [{ type: "text", value: "https://a.dev/a*b*c" }] },
         { type: "text", value: ", " },
         { type: "link", href: "https://www.ovis.sh/a_b_c_", children: [{ type: "text", value: "www.ovis.sh/a_b_c_" }] },
         { type: "text", value: ", " },
         { type: "file", path: "/tmp/a_b.md", children: [{ type: "text", value: "file:///tmp/a_b.md" }] },
+        { type: "text", value: ", " },
+        { type: "file", path: "/mnt/data/report.pdf", children: [{ type: "text", value: "sandbox:/mnt/data/report.pdf" }] },
         { type: "text", value: ", ovis.sh, me@ovis.sh" },
       ]] },
     ]);

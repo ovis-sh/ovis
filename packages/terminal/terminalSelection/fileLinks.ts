@@ -3,7 +3,7 @@ import { isCodeName, isWebLink, terminalPathMatches } from "../../protocol/termi
 import type { ScreenRows } from "../terminalScreen.ts";
 import type { ILink, ILinkDecorations, ILinkProvider } from "./types.ts";
 
-const FILE_URI = /file:\/\/\/[^\s<>"`]+/gi;
+const FILE_URI = /(?:file:\/\/\/|sandbox:\/(?!\/))[^\s<>"`]+/gi;
 const MAX_LINE_CHARS = 8192;
 
 /**

@@ -136,7 +136,7 @@ function mathBlock(state: StateBlock, startLine: number, endLine: number, silent
 
 // Stop at the same characters as markdown-it's text rule. A bare address takes priority over
 // emphasis in its path, but never over a code span, a link label or other markup before it.
-const addressOrMark = /(https?:\/\/|www\.|file:\/\/\/)|[\n!#$%&*+\-:<=>@[\\\]^_`{}~]/gi;
+const addressOrMark = /(https?:\/\/|www\.|file:\/\/\/|sandbox:\/(?!\/))|[\n!#$%&*+\-:<=>@[\\\]^_`{}~]/gi;
 
 // markdown-it pairs delimiters after tokenization. Count pending underscores across nested
 // marks, visiting each delimiter once even when a paragraph contains many addresses.

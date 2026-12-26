@@ -470,6 +470,13 @@ describe("autolinks", () => {
     expect(parseInline("[README](file:///tmp/README.md)")).toEqual([
       { type: "file", path: "/tmp/README.md", children: [{ type: "text", value: "README" }] },
     ]);
+    expect(parseInline("sandbox:/mnt/data/report.pdf")).toEqual([
+      { type: "file", path: "/mnt/data/report.pdf", children: [{ type: "text", value: "sandbox:/mnt/data/report.pdf" }] },
+    ]);
+    expect(parseInline("[Report](sandbox:/mnt/data/report.pdf)")).toEqual([
+      { type: "file", path: "/mnt/data/report.pdf", children: [{ type: "text", value: "Report" }] },
+    ]);
+    expect(markdownFileTarget("sandbox://host/mnt/data/report.pdf")).toBeNull();
   });
 });
 
@@ -578,7 +585,7 @@ describe("text no one wrote by hand", () => {
     // These searches have no variable-length backtracking inside one attempt. The token pattern
     // is deliberately absent: a single global exec of it can search quadratically before failing.
     const searches = new Set([
-      /[`[<*_~$]|:codex-file-citation\{|\\\(|file:\/\/\/|https?:\/\/|www\./gi,
+      /[`[<*_~$]|:codex-file-citation\{|\\\(|file:\/\/\/|sandbox:\/(?!\/)|https?:\/\/|www\./gi,
       /\n/g, /}/g, /[\n\r\u2028\u2029]/g, /\\\)/g, /\$/g, /[\]\n]/g, /[\s)]/g,
       /[^ \t]/g, /["\n]/g, /['\n]/g, /[()\n]/g,
       /_(?![\p{L}\p{N}\p{M}_])/gu,

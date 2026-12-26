@@ -115,6 +115,10 @@ describe("terminal file links", () => {
     // a control character written encoded is refused too: the server trimmed `%0A` and opened /etc/hosts
     for (const uri of ["file:///etc/hosts%0A", "file:///tmp/a%1B.md", "file:///tmp/a%7F.md"]) expect(fileUriPath(uri)).toBeNull();
     expect(fileUriPath("file:///tmp/Bob's-notes.md")).toBe("/tmp/Bob's-notes.md");
+    // Codex sandbox:/mnt/data/... URIs resolve to local paths under the same guards
+    expect(fileUriPath("sandbox:/mnt/data/deck-elecrow-attachment.png")).toBe("/mnt/data/deck-elecrow-attachment.png");
+    expect(fileUriPath("sandbox://host/mnt/data/a.png")).toBeNull();
+    expect(fileUriPath("sandbox:/mnt/data/a%0A.png")).toBeNull();
     // a Windows drive path loses the slash a URI puts before it
     expect(fileUriPath("file:///C:/Users/Alice/readme.md")).toBe("C:/Users/Alice/readme.md");
   });
