@@ -108,17 +108,22 @@ export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: r
     } catch { setAccount({ kind: "error", error: dw.account.loadFailed }); }
   }, [own.address, ownLive, watchOnly]);
 
+  /** How often the devices were asked for, and which of those answers stands here: a check may take longer than what is asked after it. */
+  const asked = useRef({ begun: 0, shown: 0 });
   const loadDevices = useCallback(async (check = false): Promise<PairedDevice[] | null> => {
     if (!ownLive) return null;
+    const which = ++asked.current.begun, isOld = (): boolean => which < asked.current.shown;
     if (check) setChecking(true);
     try {
       const r = await fetch(`${own.address}/api/devices${check ? "?check=1" : ""}`, { cache: "no-store" });
-      if (!r.ok) { if (r.status === 401) void loadHealth(); setDevError((await readError(r, dw.devices.loadFailed)).message); setDevices((c) => c ?? []); return null; }
+      if (!r.ok) { if (r.status === 401) void loadHealth(); const { message } = await readError(r, dw.devices.loadFailed); if (!isOld()) { setDevError(message); setDevices((c) => c ?? []); } return null; }
       const body = await r.json() as { devices?: PairedDevice[]; revoke_all?: string }, list = Array.isArray(body.devices) ? body.devices : [];
+      if (isOld()) return list;
+      asked.current.shown = which;
       if (knownIds.current !== null) { const fresh = list.find((d) => !d.through_account && !knownIds.current!.has(d.id)); if (fresh) { setPairedNote(dw.devices.pairedNotice(fresh.label)); setRevokedAllNote(false); } }
       knownIds.current = new Set(list.map((d) => d.id));
       setDevices(list); setRevokeAllLocal(body.revoke_all === "local_only"); setDevError(null); return list;
-    } catch { setDevError(dw.devices.loadFailed); setDevices((c) => c ?? []); return null; }
+    } catch { if (!isOld()) { setDevError(dw.devices.loadFailed); setDevices((c) => c ?? []); } return null; }
     finally { if (check) setChecking(false); }
   }, [own.address, ownLive, loadHealth]);
   /** After what may have ended this browser's own way in. `ends`: it has, where the PC does not say otherwise. */

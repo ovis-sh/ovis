@@ -172,6 +172,36 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     void pcs;
   } },
 
+  "a device that was removed in the settings' devices stays gone, though a check from before is told only then": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    // only what comes through the relay can be checked
+    pc.dev.devices = [
+      { id: "0000000000000001", label: "Chrome (Mac)", role: "drive", created_at: "2026-12-20T00:00:00Z", last_seen_at: new Date().toISOString(), current: true, via_relay: true },
+      { id: "0000000000000002", label: "Old phone", role: "drive", created_at: "2026-12-21T00:00:00Z", last_seen_at: new Date().toISOString(), current: false },
+    ];
+    const { promise: holds, resolve: goes } = Promise.withResolvers<void>(), { promise: reached, resolve: isReached } = Promise.withResolvers<void>();
+    // the PC has answered the check, and that is long on its way
+    await page.route(({ search, pathname }) => pathname === "/api/devices" && search === "?check=1", async (route) => {
+      const response = await route.fetch();
+      isReached();
+      await holds;
+      await route.fulfill({ response });
+    });
+    await open("/next/settings/environments");
+    await see(page.getByText("Old phone"));
+    await page.getByRole("button", { name: "Check now" }).click();
+    await reached;
+    await page.getByRole("button", { name: "Remove Old phone from this PC" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Remove", exact: true }).click();
+    // its row has gone, and not only its button, which nobody can press beside the question
+    await until(async () => await page.getByText("Old phone").count() === 0);
+    goes();
+    // the check is over here too
+    await until(() => page.getByRole("button", { name: "Check now" }).isEnabled());
+    // neither in the list nor told as a new one
+    equal(await page.getByText("Old phone").count(), 0);
+  } },
+
   "settings devices handle refusals with retry, watch-only mode, and an away PC": { ...DESKTOP, async walk({ page, pc, pcs, open }) {
     pc.gone("question:q1");
     pc.dev.authVia = "device";
