@@ -1,10 +1,11 @@
 // An agent drives a real site (https://example.com/ unless B4_SITE names another) with Playwright's connectOverCDP, at
 // the DevTools Protocol address its control names, on a stack of this run's own: the page runs in the host's agent
 // browser and the app's panel shows it. The agent navigates, reads the title and the first link, and clicks it, and
-// browser.state follows it there. The person takes the page over in the panel: the agent's clicks, keys, navigations
-// and scripts fail with browser_control_paused while its reads still answer, and it drives again once the page is
-// handed back. A wrong key is refused, no cookie is read, no other page opens and the view keeps its size; a PDF of the
-// page prints; closing the browser in Playwright leaves the control, and ending the control closes the connection.
+// browser.state follows it there. The person takes the page over in the panel: every command of the agent's fails with
+// browser_control_paused, reads too, and so does a new connection; once the page is handed back the connection closes,
+// and the agent connects anew and drives again. A wrong key is refused, no cookie is read, no other page opens and the
+// view keeps its size; a PDF of the page prints; closing the browser in Playwright leaves the control, and ending the
+// control closes the connection.
 //
 //   bun scripts/check.ts run --build bun scripts/browser-cdp-live.ts
 //
@@ -53,6 +54,13 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     for (let tries = 0; tries < 100 && (await frame.getAttribute("src")) === before; tries++) await Bun.sleep(100);
     assert.notEqual(await frame.getAttribute("src"), before, "the panel drew no new frame in 10 s");
   };
+
+  /** resolves once the tool's connection has closed, which it must within 10 s */
+  const disconnected = (tool: Browser): Promise<void> => new Promise((resolve, reject) => {
+    if (!tool.isConnected()) return resolve();
+    tool.on("disconnected", () => resolve());
+    setTimeout(() => reject(new Error("still connected after 10 s")), 10_000);
+  });
 
   const opened = await sdk.browser.open(paneA, SITE);
   const panelId = opened.panel.id;
@@ -117,15 +125,18 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     return `"${title}", first link "${text}" (${href}), clicked to ${site.url()}, which browser.state names`;
   });
 
-  await check("the person takes the page over in the panel: the agent's clicks, keys, navigations and scripts fail with browser_control_paused, and its reads still answer", async () => {
+  await check("the person takes the page over in the panel: every command of the agent's fails with browser_control_paused, reads and a new connection too", async () => {
     assert.ok(site !== null);
     await site.goto(SITE, { waitUntil: "load" });
+    // the size the page has anyway, set by the agent's own session: it ends as the person takes the page
+    await site.setViewportSize({ width: 1_280, height: 800 });
+    const session = await site.context().newCDPSession(site);
     const box = await frame.boundingBox();
     assert.ok(box !== null);
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
     await page.getByText("You have this page. The agent waits.").waitFor();
-    assert.equal((await sdk.browser.controlState(panelId)).control?.holder, "person");
-    await shot("b4-person-holds.png");
+    const { control: told } = await sdk.browser.controlState(panelId);
+    assert.deepEqual([told?.holder, told?.url, told?.title], ["person", "", ""], "browser.state says who holds the page alone");
     const asked = performance.now();
     const refused = {
       click: await failure(site.mouse.click(10, 10)),
@@ -134,25 +145,39 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
       script: await failure(site.evaluate(() => document.title)),
       // a locator's action stops at once, rather than trying again until its timeout
       locator: await failure(site.locator("a").first().click({ timeout: 8_000 })),
+      text: await failure(site.locator("body").innerText({ timeout: 8_000 })),
+      screenshot: await failure(site.screenshot({ timeout: 8_000 })),
+      "raw input": await failure(session.send("Input.dispatchMouseEvent", { type: "mousePressed", x: 10, y: 10, button: "left", clickCount: 1 })),
+      "raw screenshot": await failure(session.send("Page.captureScreenshot", { format: "png" })),
+      "raw document": await failure(session.send("DOM.getDocument", { depth: 1 })),
+      "new session": await failure(site.context().newCDPSession(site)),
+      "new connection": await failure(connect()),
     };
     const took = performance.now() - asked;
     for (const [what, said] of Object.entries(refused)) assert.match(said, /browser_control_paused/, `${what}: ${said}`);
     assert.ok(took < 8_000, `the refusals took ${Math.round(took)} ms`);
-    const session = await site.context().newCDPSession(site);
-    const raw = await failure(session.send("Input.dispatchMouseEvent", { type: "mousePressed", x: 10, y: 10, button: "left", clickCount: 1 }));
-    assert.match(raw, /browser_control_paused/);
-    const screenshot = await session.send("Page.captureScreenshot", { format: "png" });
-    assert.ok(screenshot.data.length > 1_000, "a screenshot of the page");
-    const { root } = await session.send("DOM.getDocument", { depth: 1 });
-    assert.ok(root.nodeId > 0);
-    assert.equal(new URL(site.url()).href, SITE, "nothing moved the page");
+    // the person's Tab marks the first link, so the panel draws the page anew: at its whole height, though the session that set it is gone
+    const before = await frame.getAttribute("src");
+    await page.keyboard.press("Tab");
+    await redrawn(before);
+    const drawn = (): Promise<number[]> => frame.evaluate((image) => [(image as HTMLImageElement).naturalWidth, (image as HTMLImageElement).naturalHeight]);
+    for (let tries = 0; tries < 50 && (await drawn())[1] !== 800; tries++) await Bun.sleep(100);
+    assert.deepEqual(await drawn(), [1_280, 800], "the size of the page the panel draws");
+    await shot("b4-person-holds.png");
+    return `${Object.keys(refused).length} ways refused in ${Math.round(took)} ms: ${refused["new connection"].split("\n")[0]}`;
+  });
+
+  await check("handed back, the agent's connection closes, and it connects anew and drives again", async () => {
+    assert.ok(agent !== null);
+    const closed = disconnected(agent);
     // the page goes back to the agent with the button, or on its own once the person has left it alone long enough
     if ((await sdk.browser.controlState(panelId)).control?.holder === "person") await page.getByRole("button", { name: "Let the agent continue" }).click();
     await page.getByText("An agent is using this page").first().waitFor();
+    await closed;
+    ({ agent, site } = await connect());
+    assert.equal(new URL(site.url()).href, SITE, "nothing of the agent's moved the page");
     await site.goto(SITE, { waitUntil: "load" });
     assert.equal(await site.evaluate(() => document.title !== ""), true);
-    await session.detach();
-    return refused.click.split("\n")[0];
   });
 
   await check("it reads no cookie, sends no file and opens no other page", async () => {
@@ -186,12 +211,10 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
 
   await check("ending the control closes the connection, and the panel stays for the person", async () => {
     assert.ok(agent !== null);
-    const connected = agent;
-    const gone = new Promise<void>((resolve) => connected.on("disconnected", () => resolve()));
+    const closed = disconnected(agent);
     await driver.end();
-    const late = new Promise<never>((_, reject) => setTimeout(() => reject(new Error("still connected 10 s after the control ended")), 10_000));
-    await Promise.race([gone, late]);
-    assert.equal(connected.isConnected(), false);
+    await closed;
+    assert.equal(agent.isConnected(), false);
     assert.ok((await sdk.browser.list()).some((panel) => panel.id === panelId), "the panel stays");
     assert.equal((await sdk.browser.controlState(panelId)).control, null);
   });
