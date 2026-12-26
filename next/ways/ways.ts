@@ -13627,7 +13627,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const told = (settings: Record<string, unknown>): void => {
       pc.preferences = settings;
       pc.preferencesRev += 1;
-      pc.put({ ...(pc.entities.get("pc") as Pc), settings });
+      const itself = pc.entities.get("pc");
+      if (itself?.kind === "pc") pc.put({ ...itself, settings });
     };
     told({ codexLaunchModel: "", codexLaunchEffort: "" });
     // without a list of models there is a field to write in
@@ -13660,7 +13661,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const told = (settings: Record<string, unknown>): void => {
       pc.preferences = settings;
       pc.preferencesRev += 1;
-      pc.put({ ...(pc.entities.get("pc") as Pc), settings });
+      const itself = pc.entities.get("pc");
+      if (itself?.kind === "pc") pc.put({ ...itself, settings });
     };
     told({ claudeLaunchModel: "sonnet", claudeLaunchEffort: "" });
     pc.agentModels.set("claude", { models: [{ id: "sonnet", label: "Sonnet", efforts: [{ id: "high", label: "high" }] }], efforts: [{ id: "high", label: "high" }] });
