@@ -124,10 +124,10 @@ const agentIn = ({ tab_id, pane_id, terminal_id }: HerdrPane): ControlAgent => (
 /** Whether a person has the page until they give it back: it ends for nothing but them, or its browser. */
 const taken = ({ personUntil }: Control): boolean => personUntil === Infinity;
 
-/** Waits for what the page was sent, but only so long: it may never take it. */
-async function inTime(given: Promise<void>): Promise<void> {
-  const { promise: late, reject } = Promise.withResolvers<never>(), timer = setTimeout(() => reject(new Error("the page did not take it")), TAKES_MS);
-  try { await Promise.race([given, late]); } finally { clearTimeout(timer); }
+/** Waits for what the page was given to do, but only so long: it may never do it. */
+export async function inTime<T>(given: Promise<T>, ms = TAKES_MS): Promise<T> {
+  const { promise: late, reject } = Promise.withResolvers<never>(), timer = setTimeout(() => reject(new Error("the page did not take it")), ms);
+  try { return await Promise.race([given, late]); } finally { clearTimeout(timer); }
 }
 
 /** What an action could not do (`browser_action_failed`), in this server's words: the page's are not repeated. */
@@ -206,11 +206,20 @@ export class BrowserControls {
     return this.local()?.snapshot?.panes.find((candidate) => sameAgent(agent, agentIn(candidate)));
   }
 
-  /** Whether the panel or the agent's pane is gone from this PC's roster. A roster not read counts as still there. */
-  private agentLeft(control: Control): boolean {
-    if (this.panelLeft(control)) return true;
+  /** Whether the pane is gone from this PC's roster. A roster not read counts as still there. */
+  private paneLeft(control: Control): boolean {
     const local = this.local();
     return local?.state === "connected" && local.snapshot !== null && this.paneOf(control) === undefined;
+  }
+
+  /** Whether the panel or the agent's pane is gone. */
+  private agentLeft(control: Control): boolean {
+    return this.panelLeft(control) || this.paneLeft(control);
+  }
+
+  /** The pages that a person has though their pane is gone: beside no other one is any of them found. */
+  left(): { id: string; pane: string; page: ControlledPage | null }[] {
+    return [...this.controls.values()].flatMap((control) => taken(control) && this.paneLeft(control) ? [{ id: control.panelId, pane: control.agent.pane_id, page: control.page }] : []);
   }
 
   /**
@@ -328,9 +337,11 @@ export class BrowserControls {
     await (await this.open(control)).go({ url: control.opened ?? url });
   }
 
-  /** The page beside the pane: the one a person has there, though that pane may be gone, else the newest its agent drives, else the newest left there without one. */
+  /** The page beside the pane: the one a person has there, though that pane may be gone, else the newest its agent drives, else the newest left there without one. One that a person has is found by its own ID too. */
   private at(paneId: string): Control | undefined {
     if (this.controls.size === 0) return undefined;
+    const itself = this.controls.get(paneId);
+    if (itself && taken(itself)) return itself;
     const pane = this.local()?.snapshot?.panes.find(({ pane_id }) => pane_id === paneId);
     const there = this.newest().filter((control) => pane === undefined ? taken(control) && control.agent.pane_id === paneId : sameAgent(control.agent, agentIn(pane)));
     return there.find(taken) ?? there.find(({ keyHash, kind }) => keyHash !== null && kind === (pane?.agent ?? undefined)) ?? there.find(({ keyHash }) => keyHash === null);

@@ -709,6 +709,37 @@ describe("a page a person opens", () => {
     expect(panels.list().map((panel) => panel.id)).toEqual([panelId]);
   }));
 
+  it("is told of once its pane is gone, and found by its own ID though another pane gets that of its pane", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages();
+    const { controls, panelId, roster } = await setup(dir, fake.open);
+    await controls.start(panelId, "w1:p1");
+    controls.take(panelId);
+    await controls.openBeside("w1:p3", SITE);
+    const { id } = controls.beside("w1:p3")!, left = () => controls.left().map(({ id, pane, page }) => [id, pane, page?.url()]);
+    expect(left()).toEqual([]);
+    // of a roster that nobody has read nothing is known
+    roster(null);
+    expect(left()).toEqual([]);
+    roster([TWO_TABS[1]!, pane("w1:p3", "w1:t9", "term-new")]);
+    expect(left()).toEqual([[panelId, "w1:p1", "http://localhost:5173/"], [id, "w1:p3", SITE]]);
+    expect(controls.beside("w1:p3")).toBeUndefined();
+    expect(controls.beside(id)).toMatchObject({ id, taken: true });
+    // it goes on in the same page
+    await controls.openBeside(id, "https://example.com/other");
+    expect(left()[1]).toEqual([id, "w1:p3", "https://example.com/other"]);
+    controls.handBack(id);
+    controls.close(panelId);
+    expect([left(), controls.beside(id), fake.opened.map(({ closed }) => closed)]).toEqual([[], undefined, [true, true]]);
+  }));
+
+  it("is found by its own ID by nobody while an agent has it", () => withTempDir("ovis-control-", async (dir) => {
+    const { controls, panelId } = await setup(dir, pages().open);
+    await controls.start(panelId, "w1:p1");
+    expect(controls.beside(panelId)).toBeUndefined();
+    controls.take(panelId);
+    expect(controls.beside(panelId)).toMatchObject({ id: panelId, driven: true });
+  }));
+
   it("leaves no panel either where they close it while its pane is still being looked for", () => withTempDir("ovis-control-", async (dir) => {
     const read = Promise.withResolvers<SessionSnapshot>();
     const { controls, panels, panelId, roster: shows } = await setup(dir, pages().open, () => read.promise);

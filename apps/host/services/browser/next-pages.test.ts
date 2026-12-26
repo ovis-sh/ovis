@@ -72,7 +72,9 @@ async function pcOf(dir: string, open?: OpenPage) {
   const controls = new BrowserControls({ panels, machines: () => machines, openPage: open ?? openPage });
   return { panels, controls, sent, calls, pages: nextPages(controls), draws: (picture: string) => draw?.({ data: `data:image/jpeg;base64,${Buffer.from(picture).toString("base64")}`, width: 1280, height: 800 }) };
 }
-const why = (pages: Pages, deed: Deed, pane = "w1:p1") => pages.does(pane, deed);
+/** Why it could not be done; anything else that was answered as it was. */
+const why = async (pages: Pages, deed: Deed, pane = "w1:p1") => { const answer = await pages.does(pane, deed); return answer?.type === "failed" ? answer.why : answer; };
+const turns = async (): Promise<void> => { for (let turn = 0; turn < 50; turn++) await Promise.resolve(); };
 
 it("shows the page beside a pane as it is, its picture once for all, and one that is being opened as on its way", () => withTempDir("ovis-pages-", async (dir) => {
   const opening = Promise.withResolvers<ControlledPage>();
@@ -89,7 +91,7 @@ it("shows the page beside a pane as it is, its picture once for all, and one tha
   expect(pages.of("w1:p1")).toBeNull();
   expect(await why(pages, { type: "open", url: SITE })).toBeUndefined();
   const { id } = pages.of("w1:p1")!;
-  expect(pages.of("w1:p1")).toEqual({ id, held: true, page: { url: SITE, title: "App", loading: false, back: true, forward: false, taken: true, driven: false }, picture: null });
+  expect(pages.of("w1:p1")).toEqual({ id, held: true, page: { url: SITE, title: "App", loading: false, back: true, forward: false, taken: true, driven: false, shape: undefined }, picture: null });
   expect(pages.of("w1:p2")).toBeNull();
   const before = changes;
   draws("one");
@@ -148,4 +150,69 @@ it("says why it could not", () => withTempDir("ovis-pages-", async (dir) => {
   const crashed = await pcOf(join(dir, "crashed"), async () => fakePage(SITE, () => undefined, { input: () => Promise.reject(new Error("the browser ended")) }));
   await why(crashed.pages, { type: "open", url: SITE });
   expect([await why(crashed.pages, { type: "text", text: "a" }), await why(crashed.pages, { type: "text", text: "a" }, "w1:p2"), await why(crashed.pages, { type: "back" }, "w1:p2")]).toEqual([undefined, undefined, undefined]);
+}));
+
+it("copies what is marked once all that was done before is there, and does nothing after it before that is read", () => withTempDir("ovis-pages-", async (dir) => {
+  const did: string[] = [], written = Promise.withResolvers<void>(), marked = Promise.withResolvers<unknown>();
+  const { pages } = await pcOf(dir, async () => fakePage(SITE, () => undefined, {
+    input: ([, { text }]) => { did.push(text as string); return text === "first" ? written.promise : Promise.resolve(); },
+    evaluate: () => { did.push("read"); return marked.promise; },
+  }));
+  await why(pages, { type: "open", url: SITE });
+  const all = [{ type: "text", text: "first" }, { type: "copy" }, { type: "text", text: "cut" }, { type: "text", text: "last" }] as const, asked = all.map((deed) => why(pages, deed));
+  await turns();
+  expect(did.splice(0)).toEqual(["first"]);
+  written.resolve();
+  await turns();
+  expect(did.splice(0)).toEqual(["read"]);
+  marked.resolve("a text");
+  expect(await asked[1]).toEqual({ type: "copied", text: "a text" });
+  await Promise.all(asked);
+  expect(did).toEqual(["cut", "last"]);
+}));
+
+it("has a page that does not say what is marked keep nobody from it for long, and nothing for an agent that has it by then", () => withTempDir("ovis-pages-", async (dir) => {
+  const did: string[] = [], never = new Promise<never>(() => undefined);
+  const { pages } = await pcOf(dir, async () => fakePage(SITE, (line) => did.push(line), { evaluate: () => never }));
+  await why(pages, { type: "open", url: SITE });
+  did.length = 0;
+  const copy = why(pages, { type: "copy" }), next = why(pages, { type: "text", text: "next" });
+  expect([await copy, await next, did.splice(0)]).toEqual([{ type: "copied", text: null }, undefined, ["type next"]]);
+  const again = why(pages, { type: "copy" }), late = why(pages, { type: "text", text: "late" });
+  await why(pages, { type: "give" });
+  await Promise.all([again, late]);
+  expect([did.filter((line) => line.startsWith("type")), await why(pages, { type: "copy" })]).toEqual([[], undefined]);
+}));
+
+it("tells what the mouse looks like where it was last, and asks the page for that once at a time", () => withTempDir("ovis-pages-", async (dir) => {
+  const asked: { script: string; says: (shape: unknown) => void }[] = [];
+  const { pages } = await pcOf(dir, async () => fakePage(SITE, () => undefined, { evaluate: (script) => new Promise((says) => { asked.push({ script, says }); }) }));
+  let changes = 0;
+  pages.listen(() => { changes += 1; });
+  await why(pages, { type: "open", url: SITE });
+  changes = 0;
+  const shape = () => pages.of("w1:p1")!.page.shape, answers = async (says: unknown, more = asked.length + 1): Promise<void> => {
+    asked.at(-1)!.says(says);
+    for (let tries = 0; tries < 200 && asked.length < more; tries++) await Bun.sleep(5);
+  };
+  for (const x of [0.1, 0.2, 0.3]) await why(pages, { ...pointer, do: "move", x });
+  expect(asked).toHaveLength(1);
+  await answers("pointer");
+  // the last place alone is asked for after that
+  expect([shape(), changes, asked.map(({ script }) => /x = ([\d.]+)/.exec(script)![1])]).toEqual(["pointer", 1, ["128", "384"]]);
+  // it is a word that CSS may have, and what is as always is not told
+  for (const [says, is, told] of [["<script>", undefined, 1], ["text", "text", 1], ["text", "text", 0], ["default", undefined, 1]] as const) {
+    changes = 0;
+    await why(pages, { type: "wheel", x: 0.5, y: 0.5, across: 0, down: 10 });
+    await answers(says);
+    expect([shape(), changes]).toEqual([is, told]);
+  }
+}));
+
+it("names those that a person has though their pane is gone", () => withTempDir("ovis-pages-", async (dir) => {
+  const { pages, controls } = await pcOf(dir);
+  await why(pages, { type: "open", url: SITE });
+  expect(pages.left()).toEqual([]);
+  controls.left = () => [{ id: "bp_1", pane: "w1:p1", page: fakePage(SITE, () => undefined) }, { id: "bp_2", pane: "w1:p2", page: null }, { id: "bp_3", pane: "w1:p3", page: fakePage("about:blank", () => undefined) }];
+  expect(pages.left()).toEqual([{ id: "bp_1", pane: "w1:p1", url: SITE, title: "App" }, { id: "bp_2", pane: "w1:p2", url: "", title: "" }, { id: "bp_3", pane: "w1:p3", url: "", title: "App" }]);
 }));
