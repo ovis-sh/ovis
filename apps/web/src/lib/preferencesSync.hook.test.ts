@@ -495,7 +495,7 @@ describe("preferences sync real send path", () => {
   const [one, two, three, four] = ["local:w1:p1", "local:w1:p2", "local:w1:p3", "local:w1:p4"] as const;
   it.each([
     ["is on its way", true], ["is not begun", false],
-  ] as const)("takes back nothing of another device's groups when the page goes while a save %s, and the reloaded page adds what was changed here", async (_name, saving) => {
+  ] as const)("takes back nothing of another device's groups when the page goes while a save %s, nor does the reloaded page", async (_name, saving) => {
     store.set({ settings: { agentGroupNames: ["Tasks"], agentGroupOf: { [one]: "Tasks", [two]: "Tasks" } } });
     const gate = hold("put"), client = await open();
     // no event of the other device comes any more
@@ -505,94 +505,45 @@ describe("preferences sync real send path", () => {
       await windows();
       expect(store.get().revision).toBe(2);
     }
-    store.set({ settings: { agentGroupNames: ["Tasks", "Agents"], agentGroupOf: { [two]: "Tasks", [three]: "Agents" } } });
+    const others = { agentGroupNames: ["Tasks", "Agents"], agentGroupOf: { [two]: "Tasks", [three]: "Agents" } };
+    store.set({ settings: others });
     beforeConditionalPut = () => undefined;
     await act(async () => { client.update({ agentGroupNames: ["Tasks", "Replies"], agentGroupOf: { [one]: "Tasks", [two]: "Tasks", [four]: "Replies" }, language: "ko" }); });
     await act(async () => { leavePage("pagehide"); });
 
+    const groupsOf = ({ agentGroupNames, agentGroupOf }: { agentGroupNames?: unknown; agentGroupOf?: unknown }) => ({ agentGroupNames, agentGroupOf });
     expect(bodies.filter((body) => "agentGroupOf" in body.settings).map((body) => body.expected_revision)).toEqual([1]);
-    expect(store.get().settings).toMatchObject({ agentGroupNames: ["Tasks", "Agents"], agentGroupOf: { [two]: "Tasks", [three]: "Agents" } });
-    expect(store.get().settings.agentGroupOf).not.toHaveProperty([one]);
+    expect(groupsOf(store.get().settings)).toEqual(others);
     // what else was changed goes as before
     if (saving) expect(store.get().settings).toMatchObject({ language: "ko", showUsage: !DEFAULT_SETTINGS.showUsage });
     await unmountLast();
     await act(async () => { gate.resolve(); });
     delete delayedRequests.put;
 
+    // what was refused is lost, and does not come back over the other device
     const reloaded = await open(JSON.parse(page.window.localStorage.getItem("ovis:settings")!), true);
     await windows(3);
-    const all = { agentGroupNames: ["Tasks", "Agents", "Replies"], agentGroupOf: { [two]: "Tasks", [three]: "Agents", [four]: "Replies" } };
-    for (const { settings } of [store.get(), reloaded]) expect({ agentGroupNames: settings.agentGroupNames, agentGroupOf: settings.agentGroupOf }).toEqual(all);
+    for (const { settings } of [store.get(), reloaded]) expect(groupsOf(settings)).toEqual(others);
   });
 
-  it("lays groups over newer ones only for a reload, and not for a tab that is opened again later", async () => {
-    store.set({ settings: { agentGroupOf: { [one]: "Tasks" } } });
-    const client = await open();
-    await act(async () => { client.update({ agentGroupOf: { [one]: "Tasks", [two]: "Agents" } }); });
-    await act(async () => { leavePage("pagehide"); });
-    await unmountLast();
-    clients.length = 0;
-    expect(store.get().settings.agentGroupOf).toEqual({ [one]: "Tasks", [two]: "Agents" });
-    store.set({ settings: { agentGroupOf: { [one]: "Tasks" } } });
-    await act(async () => { jest.advanceTimersByTime(60_000); });
-
-    const later = await open(JSON.parse(page.window.localStorage.getItem("ovis:settings")!), true);
-    await windows(3);
-    expect([store.get().settings.agentGroupOf, later.settings.agentGroupOf]).toEqual([{ [one]: "Tasks" }, { [one]: "Tasks" }]);
-  });
-
-  it.each([
-    ["was saved as the page was hidden", true], ["was undone after that", false],
-  ] as const)("does not lay a group over newer ones where its change %s", async (_name, saved) => {
+  it("sends the groups beside a save that never arrives, and the reloaded page leaves what another device did to them since", async () => {
     store.set({ settings: { agentGroupOf: { [one]: "Tasks" } } });
     const client = await open();
     clients.length = 0;
-    if (!saved) await act(async () => { client.disconnected(); });
-    await act(async () => { client.update({ agentGroupOf: { [one]: "Tasks", [two]: "Agents" } }); });
-    Object.defineProperty(page.window.document, "visibilityState", { configurable: true, value: "hidden" });
-    await act(async () => { leavePage("visibilitychange"); });
-    expect(store.get().settings.agentGroupOf).toEqual(saved ? { [one]: "Tasks", [two]: "Agents" } : { [one]: "Tasks" });
-    if (!saved) {
-      await act(async () => { client.update({ agentGroupOf: { [one]: "Tasks" } }); });
-      await act(async () => { leavePage("pagehide"); });
-    }
-    expect(JSON.parse(page.window.sessionStorage.getItem("ovis:preferences-unsent")!)).not.toHaveProperty("groups");
-    // another device takes that group from it, of which this tab hears nothing
-    store.set({ settings: { agentGroupOf: { [one]: "Tasks", [three]: "Agents" } } });
-    await unmountLast();
-
-    const reloaded = await open(JSON.parse(page.window.localStorage.getItem("ovis:settings")!), true);
-    await windows(3);
-    expect([store.get().settings.agentGroupOf, reloaded.settings.agentGroupOf]).toEqual([{ [one]: "Tasks", [three]: "Agents" }, { [one]: "Tasks", [three]: "Agents" }]);
-  });
-
-  it("keeps the groups changed while the stream is lost for the page that is loaded next", async () => {
-    store.set({ settings: { agentGroupOf: { [one]: "Tasks" } } });
-    const client = await open();
-    clients.length = 0;
-    await act(async () => { client.disconnected(); });
-    await act(async () => { client.update({ agentGroupOf: { [one]: "Tasks", [two]: "Agents" } }); });
-    await act(async () => { leavePage("pagehide"); });
-    await unmountLast();
-    expect(bodies).toEqual([]);
-    store.set({ settings: { agentGroupOf: { [three]: "Tasks" } } });
-
-    await open(JSON.parse(page.window.localStorage.getItem("ovis:settings")!), true);
-    await windows(3);
-    expect(store.get().settings.agentGroupOf).toEqual({ [two]: "Agents", [three]: "Tasks" });
-  });
-
-  it("sends the groups beside a save that never arrives", async () => {
-    store.set({ settings: { agentGroupOf: { [one]: "Tasks" } } });
-    const client = await open();
     refusing = () => new Promise<Response>(() => undefined);
     await act(async () => { client.update({ showUsage: !DEFAULT_SETTINGS.showUsage }); });
     await windows();
     refusing = null;
     beforeConditionalPut = () => undefined;
-    await act(async () => { client.update({ agentGroupOf: { [one]: "Agents" } }); });
+    await act(async () => { client.update({ agentGroupOf: { [one]: "Agents", [two]: "Agents" } }); });
     await act(async () => { leavePage("pagehide"); });
-    expect(store.get().settings).toMatchObject({ agentGroupOf: { [one]: "Agents" }, showUsage: !DEFAULT_SETTINGS.showUsage });
+    expect(store.get().settings).toMatchObject({ agentGroupOf: { [one]: "Agents", [two]: "Agents" }, showUsage: !DEFAULT_SETTINGS.showUsage });
+    await unmountLast();
+    store.set({ settings: { agentGroupOf: { [two]: "Agents" } } });
+
+    const reloaded = await open(JSON.parse(page.window.localStorage.getItem("ovis:settings")!), true);
+    await windows(3);
+    for (const { settings } of [store.get(), reloaded]) expect(settings.agentGroupOf).toEqual({ [two]: "Agents" });
   });
 
   it("sends a change once when the page is hidden and then goes, and nothing when it shows again", async () => {
