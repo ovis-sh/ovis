@@ -305,10 +305,11 @@ describe("the person comes first", () => {
     expect(await picture).toMatchObject(REFUSED);
     expect(await targets).toMatchObject(REFUSED);
     expect(fake.cancelled).toEqual(["Runtime.evaluate", "Page.captureScreenshot"]);
-    // each command was answered once, though the page's address came for the last one after that
-    const answers = sent.length;
-    await Bun.sleep(0);
-    expect(sent).toHaveLength(answers);
+    // each command is answered once, though the page's address came for the last one after that, as it has by the time
+    // another tool that asks for it now is told it
+    await connection().call("Target.getTargets");
+    const answered = sent.flatMap(({ id }) => id ?? []);
+    expect(answered).toEqual([...new Set(answered)]);
   });
 
   it("stops a page the tool still waited for as they took the one they are on, and leaves alone one that has come", async () => {
@@ -348,12 +349,14 @@ describe("the person comes first", () => {
     const { fake, agent, events, call, attach } = connection();
     const session = await attach();
     const before = events().length;
-    // the page is announced to a tool that discovers it once Chrome has said what it is
-    const discovering = call("Target.setDiscoverTargets", { discover: true });
+    // the page is announced to a tool that discovers it once Chrome has said what it is, as it has by the time another
+    // tool that asks after this one hears of it
+    const discover = { discover: true };
+    const discovering = call("Target.setDiscoverTargets", discover);
     agent.pause();
     await discovering;
     fake.event({ method: "Network.requestWillBeSent", params: { request: { url: "https://example.com/?code=123456" } }, sessionId: session });
-    await Bun.sleep(0);
+    await connection().call("Target.setDiscoverTargets", discover);
     expect(events()).toHaveLength(before);
     expect(fake.detached).toEqual([session]);
     expect(fake.listening()).toBe(0);
@@ -361,14 +364,13 @@ describe("the person comes first", () => {
 
   it("keeps no session that was being opened as they took the page", async () => {
     const { fake, agent, events, call } = connection();
-    const open = fake.holdAttach();
+    const { asked, open } = fake.holdAttach();
     const attaching = call("Target.attachToTarget", { targetId: "page-1", flatten: true });
-    // the page's own description comes first, then the session is asked for
-    await Bun.sleep(0);
+    await asked;
     agent.pause();
     expect(await attaching).toMatchObject(REFUSED);
     open();
-    await Bun.sleep(0);
+    for (let tries = 0; tries < 100 && fake.detached.length === 0; tries++) await Bun.sleep(5);
     expect(fake.attached).toEqual(["agent-session-1"]);
     expect(fake.detached).toEqual(["agent-session-1"]);
     expect(events()).toEqual([]);
@@ -476,10 +478,10 @@ describe("review round 1", () => {
   it("drops a session on the page whose browser session ended while it was being opened", async () => {
     const { fake, call } = connection();
     const browser = (await call("Target.attachToBrowserTarget")).result?.["sessionId"] as string;
-    const release = fake.holdAttach();
+    const { open } = fake.holdAttach();
     const opening = call("Target.attachToTarget", { targetId: "page-1", flatten: true }, browser);
     expect((await call("Target.detachFromTarget", { sessionId: browser })).result).toEqual({});
-    release();
+    open();
     expect((await opening).error?.code).toBe(-32001);
     expect(fake.detached).toEqual(["agent-session-1"]);
     expect((await call("Page.enable", {}, "agent-session-1")).error?.code).toBe(-32001);

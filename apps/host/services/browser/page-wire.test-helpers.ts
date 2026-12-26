@@ -2,8 +2,8 @@
  * A page's DevTools Protocol as an agent's connection meets it (headless-page.ts PageWire), for tests of agent-cdp.ts
  * and of the controls that hand it out. It records each call sent on, each call cancelled and each session opened and
  * ended; each call is answered at once with its method, unless `hold` keeps its answer back, and `event` plays an event
- * of the browser to whoever listens. `holdAttach` keeps the next session from opening until its release is called;
- * `failAttach` makes the next one fail. `stops` counts the pages on their way that were stopped.
+ * of the browser to whoever listens. `holdAttach` keeps the next session, once it was `asked` for, from opening until
+ * `open` is called; `failAttach` makes the next one fail. `stops` counts the pages on their way that were stopped.
  */
 import type { CdpEvent, CdpReply, PageWire } from "./headless-page.ts";
 
@@ -18,7 +18,7 @@ export function fakeWire(targetId = "page-1") {
   const held = new Map<string, (reply: CdpReply) => void>();
   const holding = new Set<string>();
   let stopped = 0;
-  let attachGate: Promise<void> | null = null;
+  let attachGate: { asked: PromiseWithResolvers<void>; opened: PromiseWithResolvers<void> } | null = null;
   let attachFails = false;
   const wire: PageWire = {
     targetId,
@@ -29,7 +29,8 @@ export function fakeWire(targetId = "page-1") {
       }
       const gate = attachGate;
       attachGate = null;
-      await gate;
+      gate?.asked.resolve();
+      await gate?.opened.promise;
       const id = `agent-session-${attached.length + 1}`;
       attached.push(id);
       return id;
@@ -62,11 +63,11 @@ export function fakeWire(targetId = "page-1") {
       held.delete(method);
       answer?.(reply);
     },
-    /** the next session opens only once the returned function is called */
-    holdAttach: (): (() => void) => {
-      const { promise, resolve } = Promise.withResolvers<void>();
-      attachGate = promise;
-      return () => resolve();
+    /** the next session opens only once `open` is called; `asked` resolves as it is asked for */
+    holdAttach: (): { asked: Promise<void>; open: () => void } => {
+      const gate = { asked: Promise.withResolvers<void>(), opened: Promise.withResolvers<void>() };
+      attachGate = gate;
+      return { asked: gate.asked.promise, open: () => gate.opened.resolve() };
     },
     failAttach: (): void => { attachFails = true; },
   };
