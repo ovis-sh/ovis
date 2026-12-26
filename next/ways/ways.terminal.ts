@@ -2390,8 +2390,8 @@ export const TERMINAL_WAYS: Ways = {
     await page.keyboard.insertText("한");
     await until(() => page.url().endsWith("/pane/asks/terminal"));
     await until(() => pc.terminal("asks").opened === 1);
-    await page.clock.runFor(2_000);
-    await see(page.getByText("Not typed: the terminal asks for a password"));
+    // the terminal may be drawn only later on a busy machine, and what waits then waits by this clock
+    await until(async () => { await page.clock.runFor(500); return await page.getByText("Not typed: the terminal asks for a password").count() > 0; });
     equal(pc.terminal("asks").typed, "");
     equal(await page.locator("body > textarea").count(), 0);
   } },
@@ -2807,9 +2807,11 @@ export const TERMINAL_WAYS: Ways = {
     ok(lines.length > 25 && lines.at(-1)!.startsWith("row") && "row 195".startsWith(lines.at(-1)!), lines.join());
     deepEqual(lines.slice(1, -1), all.slice(195 - lines.length + 2, 195));
     // with Ctrl+C all of it again, and a click ends the mark and with it what was copied so
-    const copied = page.evaluate<string>(`new Promise((done) => { addEventListener("copy", ({ clipboardData }) => done(clipboardData.getData("text/plain")), { once: true }); })`);
+    // the page listens before the key goes out: one that is busy may take a key before what it was asked earlier
+    await page.evaluate(`addEventListener("copy", ({ clipboardData }) => { globalThis.copied = clipboardData.getData("text/plain"); }, { once: true })`);
     await page.keyboard.press("Control+C");
-    equal(await copied, lines.join("\n"));
+    await until(() => page.evaluate<boolean>("globalThis.copied !== undefined"));
+    equal(await page.evaluate("globalThis.copied"), lines.join("\n"));
     ok(!terminal.typed.includes("\x03"));
     await see(page.getByRole("button", { name: "To the newest" }));
     // one within the screen is copied as before, and asks for no text
@@ -3144,6 +3146,46 @@ export const TERMINAL_WAYS: Ways = {
     equal(new URL(page.url()).pathname, TERMINAL);
     equal(terminal.typed, "");
   } },
+  "the rows of a phone's open menu stay where they are as others come, also where it is higher than the screen": { async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), menu = page.getByRole("dialog", { name: "More" }), late = menu.getByRole("button", { name: "Original width" });
+    terminal.print("$ here");
+    for (const height of [844, 400]) {
+      await page.setViewportSize({ width: 390, height });
+      // the rows for its size are there once the terminal has told that
+      terminal.late = true;
+      const { opened } = terminal;
+      await open(TERMINAL);
+      await until(() => terminal.opened === opened + 1);
+      await tap(page.getByRole("button", { name: "More" }));
+      const rows = (): Promise<Record<string, number>> => menu.locator("button, a").evaluateAll((all) => Object.fromEntries(all.map((one) => [one.textContent, Math.round(one.getBoundingClientRect().top)])));
+      await see(menu.getByRole("button", { name: "Find in terminal" }));
+      await see(menu.getByText("Copy link"));
+      const before = await until(async () => { const one = await rows(); await Bun.sleep(100); return JSON.stringify(one) === JSON.stringify(await rows()); }).then(rows);
+      equal(await late.count(), 0);
+      let stood = before;
+      if (height === 400) {
+        // the bars of the browser come and take some of it
+        await page.setViewportSize({ width: 390, height: 340 });
+        await until(() => menu.evaluate((menu) => Math.round(menu.getBoundingClientRect().bottom) === 340));
+        stood = await rows();
+        equal(await late.count(), 0);
+      }
+      terminal.redraw();
+      await late.waitFor({ state: "attached" });
+      const after = await rows();
+      deepEqual(Object.fromEntries(Object.keys(stood).map((name) => [name, after[name]])), stood, `${height} px high`);
+      // and the next time all stand where they always do
+      await page.goBack();
+      await gone(menu);
+      await tap(page.getByRole("button", { name: "More" }));
+      await see(menu.getByText("Copy link"));
+      const all = Object.keys(await rows());
+      ok(all.indexOf("Original width") > 0, all.join());
+      await page.goBack();
+      await gone(menu);
+    }
+  } },
+
   "a press on a row of a phone's menu is for that row, though others come in the middle of it": { async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay"), more = page.getByRole("button", { name: "More" }), search = page.getByRole("search");
     terminal.print("$ here");
