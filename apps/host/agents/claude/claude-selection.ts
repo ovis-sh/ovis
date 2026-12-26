@@ -4,6 +4,7 @@ import { paneGet, paneProcessInfo, snapshotProcessInfo, type ProcessInfo } from 
 import { claudeGeneration, claudeSeen, observeClaude, unlessOvertaken, type ClaudeChoice } from "./claude-generation.ts";
 import { claudeForegroundSession, type RecordGuard } from "./claude-sessions.ts";
 import { claudeProcesses } from "./transcript-claude.ts";
+import { machineClaude } from "./machine-transcript.ts";
 import { foregroundStamp, processAlive, processStartIdentity } from "../../platform/process-start.ts";
 import { freshWindowsProcessTableEntry, tryWindowsProcessTable, windowsProcessStarted, windowsTableWatermark } from "../../platform/windows-processes.ts";
 
@@ -46,6 +47,20 @@ export function currentClaudePane(pane: PaneInfo): Promise<PaneInfo> {
   return unlessOvertaken(async (again) => selectedClaudePane(pane, again ? await paneProcessInfo(pane.pane_id).then((info) => info ?? null, () => null) : undefined));
 }
 
+/** How long a roster or a send waits for another machine to name its Claude's session. */
+const MACHINE_LOOK_MS = 3_000;
+
+/** currentClaudePane for a Claude on the machine this server shows; as last seen where that machine does not say in time. */
+export async function machineClaudePane(pane: PaneInfo): Promise<PaneInfo> {
+  if (pane.agent !== "claude") return pane;
+  const look = unlessOvertaken(async () => {
+    const observe = observeClaude(pane.pane_id);
+    const there = await machineClaude(pane.pane_id);
+    return withChoice(pane, observe(there?.pid, there?.session ?? null));
+  }).catch(() => null);
+  return await Promise.race([look, Bun.sleep(MACHINE_LOOK_MS).then(() => null)]) ?? seenClaudePane(pane);
+}
+
 export function claudeSelectionCurrent(pane: Pick<PaneInfo, "pane_id" | "agent_session">): boolean {
   const session = pane.agent_session;
   if (session?.source !== OVIS_CLAUDE_SOURCE) return true;
@@ -67,7 +82,7 @@ export async function selectedClaudePane(pane: PaneInfo, known?: ProcessInfo | n
  * the other was refused as a changed session.
  */
 export function seenClaudePane(pane: PaneInfo): PaneInfo {
-  return localClaude(pane.agent) ? withChoice(pane, claudeSeen(pane.pane_id)) : pane;
+  return pane.agent === "claude" ? withChoice(pane, claudeSeen(pane.pane_id)) : pane;
 }
 
 function withChoice(pane: PaneInfo, choice: ClaudeChoice | null): PaneInfo {

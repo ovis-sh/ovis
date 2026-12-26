@@ -23,6 +23,7 @@ import { codexChatOn } from "../panes/codex-chat-shown.ts";
 import type { PendingInputs, FirstMessageAsk, PendingIdentity } from "../panes/pending-input.ts";
 import { canQueueText, isQueueAgent } from "../../../packages/protocol/submit.ts";
 import { submitNotTyped } from "../../../packages/protocol/submit-outcome.ts";
+import { sendToMachineClaude } from "./machine-claude-send.ts";
 import { adoptHeldPiPin, piBoundTo, submittedPi } from "./pi-target.ts";
 import type { PendingRequestBook } from "../panes/pending-requests.ts";
 import { codexConsumedReplay } from "../agents/codex/codex-consumed.ts";
@@ -303,6 +304,11 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
           claim = { key, hash };
           tasks.begin(key, message.pane_id, message.command_key!);
         }
+        const toMachineClaude = (text: string) => sendToMachineClaude(message, text, () => messageWriter("composer", client, message.pane_id, undefined),
+          () => options.currentLifetime?.(), () => {
+            authorizeSocket(client);
+            if (Date.now() - arrivedAt > (options.submitDeadlineMs ?? SUBMIT_DEADLINE_MS)) throw new HerdrError("submit_timeout", "This message waited too long; nothing was typed");
+          });
         if (waits) {
           const book = requestBook(client);
           const fingerprint = requestFingerprint(message, agentOnly);
@@ -320,6 +326,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
           };
           const enqueue = async (canRecover: boolean): Promise<SubmitReply> => {
             const text = pendingText(message.text);
+            if (await toMachineClaude(text)) return { ok: true };
             const mark = pending.mark(message.pane_id);
             const acceptWaitingCard = capabilities().agents === "reported" || message.delivery === "hold";
             let context: PendingContextRead;
@@ -503,6 +510,8 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
             if (typedDuringStart()) pending.holdQueued(message.pane_id, TYPED_WHILE_WAITING);
           };
           if (waitsForOmp()) return queueForOmp();
+          const goesAt = new Date().toISOString();
+          if (await toMachineClaude(framed.text)) { sendingAt = goesAt; return; }
           if (message.typed === true && ompStarts.has(message.pane_id)) linesTyped.set(message.pane_id, (linesTyped.get(message.pane_id) ?? 0) + 1);
           const current = message.typed === true ? null : await currentIdentity(message.pane_id, null, null, originalPi);
           if (current) {

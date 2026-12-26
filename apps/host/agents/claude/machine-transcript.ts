@@ -21,28 +21,49 @@ const CHUNK_BYTES = 7_000_000;
 const OVERLAP_BYTES = 1024;
 const EXEC_SECONDS = 20;
 const CALL_MS = 30_000;
+/** A roster and a send wait for this one, which reads a few small files. */
+const LOOK_SECONDS = 5;
+const GATHER_MS = 5;
+
+/**
+ * `session <pid>` names the session (`id`) the record of that Claude process holds, and the store (`dir`) it is in. It
+ * fails where none is recorded: a record an earlier process of the same pid left is refused by its start time, where the
+ * machine has /proc, and so is one whose conversation moved to a background job. One caught being rewritten is read again. The record
+ * also lists the sessions the process had before, which are left out (`own`).
+ */
+const SESSION_SH = `field() { printf '%s\\n' "$own" | tr ',{' '\\n\\n' | sed -n 's/^[[:space:]]*"'"$1"'"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' | head -n 1; }
+recorded() {
+  dir= id=
+  [ -r "/proc/$1/environ" ] && dir=$(tr '\\000' '\\n' < "/proc/$1/environ" | sed -n 's/^CLAUDE_CONFIG_DIR=//p' | head -n 1)
+  [ -n "$dir" ] || dir=$HOME/.claude
+  record=$dir/sessions/$1.json
+  [ -f "$record" ] && [ -r "$record" ] && kill -0 "$1" 2>/dev/null || return 1
+  own=$(tr -d '\\n' < "$record" | sed -e ':a' -e 's/\\[[^][]*\\]//g' -e 'ta')
+  start=$(field procStart)
+  if [ -n "$start" ] && [ -r "/proc/$1/stat" ]; then
+    now=$(sed 's/.*) //' "/proc/$1/stat" | cut -d ' ' -f 20)
+    [ "$start" = "$now" ] || return 1
+  fi
+  [ -z "$(field parkedJobId)" ] || return 1
+  id=$(field sessionId)
+  case $id in ""|*[!0-9a-fA-F-]*) return 1 ;; esac
+}
+session() { recorded "$1" || { [ -f "$record" ] && sleep 0.1 && recorded "$1"; }; }
+`;
+
+/** Each argument a pid: prints it and its session, empty where none is recorded, each NUL-terminated. */
+const LOOK_SH = `${SESSION_SH}for pid; do
+  session "$pid" || id=
+  printf '%s\\000%s\\000' "$pid" "$id"
+done`;
 
 /**
  * `$1` Claude's pid, `$2` the file (device:inode) the copy here is of, `$3` where to go on from, `$4` the most to send.
  * Prints the session, then, once Claude wrote its transcript, the path, device:inode, size and the offset the bytes
- * start at, each NUL-terminated, and the bytes. Exit 2: no session is recorded for that process; a record an earlier
- * process of the same pid left is refused by its start time, where the machine has /proc, and so is one whose
- * conversation moved to a background job.
+ * start at, each NUL-terminated, and the bytes. Exit 2: no session is recorded for that process.
  */
-const SCRIPT = `pid=$1 had=$2 from=$3 max=$4 dir=
-[ -r "/proc/$pid/environ" ] && dir=$(tr '\\000' '\\n' < "/proc/$pid/environ" | sed -n 's/^CLAUDE_CONFIG_DIR=//p' | head -n 1)
-[ -n "$dir" ] || dir=$HOME/.claude
-record=$dir/sessions/$pid.json
-[ -f "$record" ] && [ -r "$record" ] && kill -0 "$pid" 2>/dev/null || exit 2
-field() { sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' "$record" | head -n 1; }
-start=$(field procStart)
-if [ -n "$start" ] && [ -r "/proc/$pid/stat" ]; then
-  now=$(sed 's/.*) //' "/proc/$pid/stat" | cut -d ' ' -f 20)
-  [ "$start" = "$now" ] || exit 2
-fi
-[ -z "$(field parkedJobId)" ] || exit 2
-id=$(field sessionId)
-case $id in ""|*[!0-9a-fA-F-]*) exit 2 ;; esac
+const SCRIPT = `${SESSION_SH}had=$2 from=$3 max=$4
+session "$1" || exit 2
 printf '%s\\000' "$id"
 file=
 for f in "$dir"/projects/*/"$id.jsonl"; do
@@ -135,3 +156,36 @@ let transcripts: MachineTranscripts | null = null;
 export function machineClaudeTranscript(terminal: string): Promise<string> {
   return (transcripts ??= new MachineTranscripts(userHome())).read(coreConnection(), terminal);
 }
+
+export interface MachineClaude { readonly pid: number; readonly session: string }
+
+/** Which session the Claude in front of a terminal of the machine runs, asked of that machine. Looks that begin together go as one call. */
+export class MachineClaudes {
+  private asked: { pids: Set<number>; answer: Promise<Map<number, string>> } | null = null;
+
+  /** Null where no Claude with a session is in front. Throws where the machine does not say, as one without `/bin/sh`. */
+  async look(hc: Core, terminal: string): Promise<MachineClaude | null> {
+    const pid = (await hc.call("terminal.get", { terminal })).foreground?.pid;
+    if (typeof pid !== "number") return null;
+    if (this.asked === null) {
+      const pids = new Set<number>();
+      this.asked = { pids, answer: Bun.sleep(GATHER_MS).then(() => { this.asked = null; return this.ask(hc, [...pids]); }) };
+    }
+    this.asked.pids.add(pid);
+    const session = (await this.asked.answer).get(pid);
+    return session === undefined ? null : { pid, session };
+  }
+
+  private async ask(hc: Core, pids: number[]): Promise<Map<number, string>> {
+    const ran = await hc.call("machine.exec", { argv: ["/bin/sh", "-c", LOOK_SH, "ovis-claude", ...pids.map(String)], env: { LC_ALL: "C" }, timeout: LOOK_SECONDS }, LOOK_SECONDS * 1000 + 1000);
+    const facts = Buffer.from(ran.stdout, "base64").toString("utf8").split("\0");
+    if (ran.code !== 0 || ran.timed_out || ran.truncated || facts.length !== pids.length * 2 + 1) throw new ConversationUnavailable("no_session_id");
+    return new Map(pids.flatMap((pid, at): [number, string][] => {
+      const session = facts[at * 2 + 1]!;
+      return facts[at * 2] === String(pid) && SESSION_ID.test(session) ? [[pid, session]] : [];
+    }));
+  }
+}
+
+const claudes = new MachineClaudes();
+export const machineClaude = (terminal: string): Promise<MachineClaude | null> => claudes.look(coreConnection(), terminal);

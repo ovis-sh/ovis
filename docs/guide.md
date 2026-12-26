@@ -785,7 +785,8 @@ See [INSTALL.md](../INSTALL.md#2-choose-the-install-method).
 - **Other machines:** each machine the core reaches (`hc machine add vps`, or added in the Herdr
   app) is a PC of its own in the sidebar, reached through this PC's core with nothing of Ovis
   installed on it. Its files are read there, as its user, and so is Claude Code's Chat, where the
-  machine has `/bin/sh`: Ovis keeps a private copy of the conversation on this PC while it runs.
+  machine has `/bin/sh`: Ovis keeps a private copy of the conversation on this PC while it runs. A message
+  sent while Claude works goes into Claude's own queue, and none can be held for later.
   Other agents use Terminal there. Diffs, git, file search and editing are not offered for it. Temporary machines (`hc machine add --temp`) are not shown.
 
 ## Configuration

@@ -3,8 +3,8 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HcConnection } from "../../../../packages/hc/connection.ts";
-import { ConversationNotStarted } from "../common/conversation-shared.ts";
-import { MachineTranscripts } from "./machine-transcript.ts";
+import { ConversationNotStarted, ConversationUnavailable } from "../common/conversation-shared.ts";
+import { MachineClaudes, MachineTranscripts } from "./machine-transcript.ts";
 
 const SESSION = "11111111-2222-4333-8444-555555555555";
 const NEXT = "99999999-2222-4333-8444-555555555555";
@@ -98,5 +98,43 @@ describe("Claude Code's transcript on another machine of herdr-core (#4994)", ()
     }
     pid = undefined;
     await expect(read()).rejects.toThrow("no_session_id");
+  });
+
+  describe("the session a message is held to", () => {
+    it("names it, once for looks that begin together, and sees a switch", async () => {
+      record(SESSION);
+      const claudes = new MachineClaudes();
+      const both = await Promise.all([claudes.look(hc, "t1"), claudes.look(hc, "t2")]);
+      expect(both).toEqual([{ pid: process.pid, session: SESSION }, { pid: process.pid, session: SESSION }]);
+      expect(sent.length).toBe(1);
+      record(NEXT);
+      expect((await claudes.look(hc, "t1"))?.session).toBe(NEXT);
+    });
+
+    it("takes the session the process has now, not one its record lists as an earlier one", async () => {
+      const claudes = new MachineClaudes();
+      const earlier = [{ sessionId: SESSION, parkedJobId: "1a2b3c4d", at: [1, 2] }, { sessionId: SESSION }];
+      record(NEXT, { status: "idle", earlier });
+      expect((await claudes.look(hc, "t1"))?.session).toBe(NEXT);
+      writeFileSync(join(there, ".claude", "sessions", `${process.pid}.json`), JSON.stringify({ earlier, name: "a, {b", sessionId: NEXT }, null, 2));
+      expect((await claudes.look(hc, "t1"))?.session).toBe(NEXT);
+    });
+
+    it("asks which process is in front each time, and names none where its record does not", async () => {
+      record(SESSION);
+      const claudes = new MachineClaudes();
+      expect(await claudes.look(hc, "t1")).not.toBeNull();
+      pid = undefined;
+      expect(await claudes.look(hc, "t1")).toBeNull();
+      pid = process.pid;
+      record(SESSION, { parkedJobId: "1a2b3c4d" });
+      expect(await claudes.look(hc, "t1")).toBeNull();
+    });
+
+    it("throws where the machine gives no answer, as one without a shell does", async () => {
+      const claudes = new MachineClaudes();
+      const none = { call: async (method: string) => method === "terminal.get" ? { foreground: { pid: 7 } } : { code: 127, timed_out: false, truncated: false, stdout: "" } } as unknown as Pick<HcConnection, "call">;
+      expect(await claudes.look(none, "t1").catch((error: unknown) => error)).toBeInstanceOf(ConversationUnavailable);
+    });
   });
 });
