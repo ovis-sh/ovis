@@ -241,9 +241,10 @@ async function uses(way: string, origin: string, path: string): Promise<Window> 
     assert.ok(told("scroll")[0]!.n > told("selected").at(-1)!.n, "the page scrolled by itself as words in its lower half were marked");
   });
   await check(`${way}: what they marked is told to them as they copy it, and the mouse has the shape of what is under it`, async () => {
+    let copies = 0;
     const copied = async (): Promise<string | null> => {
-      const from = window.words.length, answer = (): BrowserWord | undefined => window.words.slice(from).find(({ type }) => type === "copied");
-      window.says({ type: "copy" });
+      const n = copies += 1, answer = (): BrowserWord | undefined => window.words.find((word) => word.type === "copied" && word.n === n);
+      window.says({ type: "copy", n });
       await until("what is marked", () => answer() !== undefined);
       const word = answer();
       return word?.type === "copied" ? word.text : null;

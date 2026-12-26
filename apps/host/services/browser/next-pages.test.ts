@@ -166,14 +166,14 @@ it("copies what is marked once all that was done before is there, and does nothi
     evaluate: () => { did.push("read"); return marked.promise; },
   }));
   await why(pages, { type: "open", url: SITE });
-  const all = [{ type: "text", text: "first" }, { type: "copy" }, { type: "text", text: "cut" }, { type: "text", text: "last" }] as const, asked = all.map((deed) => why(pages, deed));
+  const all = [{ type: "text", text: "first" }, { type: "copy", n: 1 }, { type: "text", text: "cut" }, { type: "text", text: "last" }] as const, asked = all.map((deed) => why(pages, deed));
   await turns();
   expect(did.splice(0)).toEqual(["first"]);
   written.resolve();
   await turns();
   expect(did.splice(0)).toEqual(["read"]);
   marked.resolve("a text");
-  expect(await asked[1]).toEqual({ type: "copied", text: "a text" });
+  expect(await asked[1]).toEqual({ type: "copied", n: 1, text: "a text" });
   await Promise.all(asked);
   expect(did).toEqual(["cut", "last"]);
 }));
@@ -183,12 +183,25 @@ it("has a page that does not say what is marked keep nobody from it for long, an
   const { pages } = await pcOf(dir, async () => fakePage(SITE, (line) => did.push(line), { evaluate: () => never }));
   await why(pages, { type: "open", url: SITE });
   did.length = 0;
-  const copy = why(pages, { type: "copy" }), next = why(pages, { type: "text", text: "next" });
-  expect([await copy, await next, did.splice(0)]).toEqual([{ type: "copied", text: null }, undefined, ["type next"]]);
-  const again = why(pages, { type: "copy" }), late = why(pages, { type: "text", text: "late" });
+  const copy = why(pages, { type: "copy", n: 1 }), next = why(pages, { type: "text", text: "next" });
+  expect([await copy, await next, did.splice(0)]).toEqual([{ type: "copied", n: 1, text: null }, undefined, ["type next"]]);
+  const again = why(pages, { type: "copy", n: 2 }), late = why(pages, { type: "text", text: "late" });
   await why(pages, { type: "give" });
   await Promise.all([again, late]);
-  expect([did.filter((line) => line.startsWith("type")), await why(pages, { type: "copy" })]).toEqual([[], undefined]);
+  expect([did.filter((line) => line.startsWith("type")), await why(pages, { type: "copy", n: 3 })]).toEqual([[], { type: "copied", n: 3, text: null }]);
+}));
+
+it("copies nothing any more once nobody waits for it, however late the page comes to it", () => withTempDir("ovis-pages-", async (dir) => {
+  const did: string[] = [], written = Promise.withResolvers<void>();
+  const { pages } = await pcOf(dir, async () => fakePage(SITE, () => undefined, { input: ([call]) => { did.push(call![1]["text"] as string); return did.length === 1 ? written.promise : Promise.resolve(); }, evaluate: async () => { did.push("read"); } }));
+  await why(pages, { type: "open", url: SITE });
+  const first = why(pages, { type: "text", text: "first" });
+  expect(await why(pages, { type: "copy", n: 1 })).toEqual({ type: "copied", n: 1, text: null });
+  await why(pages, { type: "text", text: "next" });
+  written.resolve();
+  await first;
+  await turns();
+  expect(did).toEqual(["first", "next"]);
 }));
 
 it("tells what the mouse looks like where it was last, and asks the page for that once at a time", () => withTempDir("ovis-pages-", async (dir) => {

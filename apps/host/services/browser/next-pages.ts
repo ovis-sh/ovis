@@ -120,7 +120,9 @@ export function nextPages(controls: BrowserControls): Pages {
   /** What is marked in the page once all that was sent to it before is there. */
   function copied(page: ControlledPage): Promise<string | null> {
     const before = Promise.all([sent.get(page), read.get(page)]);
-    const text = inTime(before.then(() => page.evaluate(markedScript(MOST_COPIED))), COPIES_MS).then((said) => typeof said === "string" ? said : null, () => null);
+    // once nobody waits for it any more the page hears of no copy: what came after that one is done there by then
+    let over = false;
+    const text = inTime(before.then(() => over ? null : page.evaluate(markedScript(MOST_COPIED))), COPIES_MS).then((said) => typeof said === "string" ? said : null, () => null).finally(() => { over = true; });
     read.set(page, text);
     return text;
   }
@@ -132,7 +134,7 @@ export function nextPages(controls: BrowserControls): Pages {
       case "give": controls.handBack(id); return;
       case "close": controls.close(id); return;
       case "back": case "forward": case "reload": await page?.go(deed.type); return;
-      case "copy": return page ? { type: "copied", text: await copied(page) } : undefined;
+      case "copy": return { type: "copied", n: deed.n, text: page ? await copied(page) : null };
       case "pointer": case "wheel": case "key": case "text": case "composing":
     }
     if (page && read.has(page)) await read.get(page);

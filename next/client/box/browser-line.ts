@@ -51,8 +51,9 @@ export class BrowserLine {
   #losing: ReturnType<typeof setTimeout> | undefined;
   /** Asked for before there was a connection: the one thing that waits for it. */
   #wants: Ask | null = null;
-  /** Who waits for what is marked, the first one first. */
-  #copies: ((text: string | null) => void)[] = [];
+  /** Who waits for what is marked, by the number that was asked with, and the last one of these. */
+  readonly #copies = new Map<number, (text: string | null) => void>();
+  #asked = 0;
 
   /** Pictures that came on this connection, and the newest one that nobody was shown yet. */
   #came = 0;
@@ -113,10 +114,10 @@ export class BrowserLine {
   };
   /** The text that is marked in the page: "" where none is, null where it could not be read. */
   readonly copied = (): Promise<string | null> => new Promise((give) => {
-    if (!this.say({ type: "copy" })) return give(null);
-    // its answer may still come, and is not that of the next one
-    this.#copies.push(give);
-    setTimeout(() => give(null), COPIED_MS);
+    const n = this.#asked += 1;
+    if (!this.say({ type: "copy", n })) return give(null);
+    this.#copies.set(n, give);
+    setTimeout(() => { give(null); this.#copies.delete(n); }, COPIED_MS);
   });
 
   #connect = (): void => {
@@ -146,7 +147,7 @@ export class BrowserLine {
     this.#came = 0;
     clearTimeout(this.#quiet);
     this.#quiet = undefined;
-    for (const give of this.#copies.splice(0)) give(null);
+    for (const give of this.#copies.values()) give(null);
   }
   #lose(): void {
     const socket = this.#socket, stood = this.#greeted !== null && Date.now() - this.#greeted > AWAY_MS;
@@ -171,12 +172,8 @@ export class BrowserLine {
       return;
     }
     const word = BrowserWord.safeParse(JSON.parse(data)).data;
-    if (word?.type === "copied") this.#copies.shift()?.(word.text);
-    if (word?.type === "failed") {
-      // the one answer that a copy may have instead of its own
-      if (word.why === "stuck") for (const give of this.#copies.splice(0)) give(null);
-      this.#show({ failed: word.why });
-    }
+    if (word?.type === "copied") this.#copies.get(word.n)?.(word.text);
+    if (word?.type === "failed") this.#show({ failed: word.why });
     if (word?.type !== "page") return;
     clearTimeout(this.#losing);
     this.#losing = undefined;

@@ -65,7 +65,7 @@ export class ScriptedBrowser {
     if (word.type === "size") { this.rooms.push(`${word.width}x${word.height}@${word.sharpness}`); return; }
     if (word.type === "seen") { this.seen = word.frames; return; }
     this.did.push(word);
-    if (word.type === "copy") wire.send(JSON.stringify({ type: "copied", text: this.marked } satisfies BrowserWord));
+    if (word.type === "copy") wire.send(JSON.stringify({ type: "copied", n: word.n, text: this.marked } satisfies BrowserWord));
     if (this.stands) return;
     if (word.type === "take" || word.type === "give") this.put({ taken: word.type === "take" });
     if (word.type === "open") this.put({ url: word.url, title: "", ...!this.page && { taken: true } });

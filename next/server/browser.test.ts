@@ -15,7 +15,7 @@ function host(first: Partial<Beside> | null = {}) {
     of: (pane) => pane === "p" || pane === "before" ? now : null,
     listen: (hear) => { changed = hear; },
     size: async (page, room) => { sizes.push([page, room]); await taken(); },
-    does: async (pane, deed) => { deeds.push([pane, deed]); await taken(); return deed.type === "open" ? { type: "failed", why: "address" } : deed.type === "copy" ? { type: "copied", text: "marked" } : undefined; },
+    does: async (pane, deed) => { deeds.push([pane, deed]); await taken(); return deed.type === "open" ? { type: "failed", why: "address" } : deed.type === "copy" ? { type: "copied", n: deed.n, text: "marked" } : undefined; },
     left: () => [],
   };
   return {
@@ -145,13 +145,13 @@ it("does what a person says there, and tells the one who asked why it could not"
   one.says({ type: "take" });
   one.says({ type: "open", url: "nowhere" });
   one.says({ type: "key", do: "down", key: "a", code: "KeyA", number: 65 });
-  other.says({ type: "copy" });
+  other.says({ type: "copy", n: 7 });
   one.wired.message("not a word");
   one.wired.message(JSON.stringify({ type: "another word" }));
   one.wired.message(new Uint8Array([1]));
   await answered();
-  expect(deeds).toEqual([["p", { type: "take" }], ["p", { type: "open", url: "nowhere" }], ["p", { type: "key", do: "down", key: "a", code: "KeyA", number: 65 }], ["p", { type: "copy" }]]);
-  expect([one.words.slice(1), other.words.slice(1)]).toEqual([[{ type: "failed", why: "address" }], [{ type: "copied", text: "marked" }]]);
+  expect(deeds).toEqual([["p", { type: "take" }], ["p", { type: "open", url: "nowhere" }], ["p", { type: "key", do: "down", key: "a", code: "KeyA", number: 65 }], ["p", { type: "copy", n: 7 }]]);
+  expect([one.words.slice(1), other.words.slice(1)]).toEqual([[{ type: "failed", why: "address" }], [{ type: "copied", n: 7, text: "marked" }]]);
 });
 
 it("lets a device that only watches hear of the page, with no picture of it, and not where it is while a person has it", async () => {

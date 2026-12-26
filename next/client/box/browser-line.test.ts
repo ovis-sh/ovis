@@ -156,20 +156,19 @@ it("draws nothing where nobody sees it, and has a new connection when somebody c
 
 it("gives each copy its own answer, and none where the PC says nothing or cannot", async () => {
   const [one, two] = [line.copied(), line.copied()];
-  last().says({ type: "copied", text: "one" });
-  last().says({ type: "copied", text: "" });
+  expect(last().heard).toEqual([{ type: "copy", n: 1 }, { type: "copy", n: 2 }]);
+  last().says({ type: "copied", n: 1, text: "one" });
+  last().says({ type: "copied", n: 2, text: "" });
   expect([await one, await two]).toEqual(["one", ""]);
   const late = line.copied();
   await after(1_700);
   expect(await late).toBeNull();
-  // it comes after all, and is not that of the next one
+  // it comes after all, and is not that of the next one; nor is it that one's end where something else cannot be done
   const next = line.copied();
-  last().says({ type: "copied", text: "late" });
-  last().says({ type: "copied", text: "next" });
-  expect(await next).toBe("next");
-  const stuck = line.copied();
+  last().says({ type: "copied", n: 3, text: "late" });
   last().says({ type: "failed", why: "stuck" });
-  expect(await stuck).toBeNull();
+  last().says({ type: "copied", n: 4, text: "next" });
+  expect(await next).toBe("next");
   const lost = line.copied();
   last().cut();
   expect(await lost).toBeNull();
