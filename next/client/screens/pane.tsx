@@ -135,7 +135,7 @@ export function PaneScreen(props: ScreenProps) {
   const changes = useChanges(pc, pc?.watch || covered ? undefined : pane, false), changed = changes && "files" in changes ? changes.files.length : 0;
   const other = FACES.find(({ face }) => face !== shown)!;
   const boxed = !narrow && open.length > 0 && (loaded !== null || !noBoxes.current), waitBox = boxed && !loaded, boxAt = waitBox ? Number(recall(BOX_SIZE)) : 0;
-  const layout = useLayout(pc, workspace, pane, drafts);
+  const layout = useLayout(ownOf(pcs), pc, workspace, pane, drafts);
   const steps = useSteps(), strip = pc && pane && workspace && <Strip pc={pc} away={away} workspace={workspace} pane={pane} read={read} layout={layout} asks={menu !== null} />;
   const toOther = pc && pane && linkTo(pc, pane.id, other.face), kind = (face: string) => face === "terminal" ? "terminal" as const : "chat" as const;
   useKey("face", toOther && !covered ? () => { go(toOther, true); if (isOwn(address)) used(...viewed(kind(other.face), "shortcut", pane.agent)); } : undefined);

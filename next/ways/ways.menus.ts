@@ -1,6 +1,7 @@
 import { deepEqual, equal, match, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
 import type { Change, Pane, Pc, Workspace } from "../protocol/v1.ts";
+import { projectNextSettings } from "../protocol/preferences.ts";
 import type { ScriptedPc } from "./server.ts";
 import { gone, see, tap, until, type Ways } from "./ways.ts";
 import { fingers, middle } from "./ways.terminal.ts";
@@ -593,6 +594,67 @@ export const MENU_WAYS: Ways = {
     await until(() => page.url().includes("/pane/retry"));
     await see(page.getByRole("alert"));
     deepEqual(pc.layouts, [{ do: "close_tab", tab: "pay-tab" }, { do: "close_tab", tab: "export-tab" }]);
+  } },
+
+  "a tab is pinned as in today's Ovis: it stands first and small, for every device, and is closed with no other": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    for (const id of ["pay", "export", "retry"]) pc.change(id, { term: `term_${id}`, status: "idle" });
+    pc.onChange = (change) => {
+      const home = pc.entities.get("workspace:checkout") as Workspace;
+      if (change.do === "place_tab") pc.put({ ...home, tabs: [...home.tabs.filter((tab) => tab !== change.tab), change.tab] });
+      if (change.do !== "close_tab") return null;
+      const id = change.tab.replace("-tab", "");
+      pc.put({ ...home, panes: home.panes.filter((pane) => pane !== id), tabs: home.tabs.filter((tab) => tab !== change.tab) });
+      pc.gone(`tab:${change.tab}`, `pane:${id}`);
+      return null;
+    };
+    const tabs = async (...ids: string[]): Promise<void> => until(async () => (await page.locator("[data-tab]").evaluateAll((all) => all.map((tab) => `${(tab as HTMLElement).dataset["tab"]}${"pinned" in (tab as HTMLElement).dataset ? "!" : ""}`))).join() === ids.join());
+    const tab = (id: string): Locator => row(page, "tab", `${id}-tab`), pins = (): unknown => pc.preferences["pinnedTabs"];
+    await open("/next/pane/pay");
+    const wide = (await tab("retry").boundingBox())!.width;
+    ok((await menuOf(page, tab("retry"))).join().includes("Rename tab,Pin tab,Close tab"));
+    await entry(page, "Pin tab").click();
+    // under the key today's Ovis has for it, so that it is pinned there too
+    await tabs("retry-tab!", "pay-tab", "export-tab");
+    deepEqual(pins(), ["local||term_retry"]);
+    const small = (await tab("retry").boundingBox())!.width;
+    ok(small >= 44 && small < 60 && small < wide, `${wide} ${small}`);
+    // it says its name and that it is pinned to who does not see it
+    equal(await tab("retry").getByRole("link", { name: "재시도 테스트" }).getAttribute("aria-description"), "Pinned");
+    // today's Ovis pins another one
+    pc.preferencesRev++;
+    Object.assign(pc.preferences, { pinnedTabs: ["local||term_retry", "local||term_export"] });
+    pc.put({ ...pc.entities.get("pc") as Pc, settings: projectNextSettings(pc.preferences) });
+    await tabs("export-tab!", "retry-tab!", "pay-tab");
+    // each goes among its own, and none of them with the others
+    ok(!(await menuOf(page, tab("pay"))).some((name) => /^(?:Move tab|Close other|Close tabs)/.test(name)));
+    await page.keyboard.press("Escape");
+    const its = await menuOf(page, tab("export"));
+    deepEqual(its.filter((name) => /^(?:Move tab|Unpin|Close)/.test(name)), ["Move tab right", "Unpin tab", "Close tab", "Close other tabs", "Close tabs to the right"]);
+    await entry(page, "Move tab right").click();
+    await tabs("retry-tab!", "export-tab!", "pay-tab");
+    deepEqual(pc.layouts, [{ do: "place_tab", tab: "export-tab", before: null }]);
+    // one that is pinned while somebody is asked stays
+    await menuOf(page, tab("retry"));
+    await entry(page, "Close other tabs").click();
+    await see(asks(page).getByText("Close 1 tab?"));
+    pc.preferencesRev++;
+    Object.assign(pc.preferences, { pinnedTabs: ["local||term_retry", "local||term_export", "local||term_pay"] });
+    pc.put({ ...pc.entities.get("pc") as Pc, settings: projectNextSettings(pc.preferences) });
+    await gone(asks(page));
+    await menuOf(page, tab("pay"));
+    await entry(page, "Unpin tab").click();
+    await tabs("retry-tab!", "export-tab!", "pay-tab");
+    deepEqual(pins(), ["local||term_retry", "local||term_export"]);
+    // itself it is closed only by who says so once more, though nothing works in it, and its pin goes with it
+    await tab("export").getByRole("link").click({ button: "middle" });
+    await see(asks(page).getByText("It is a pinned tab."));
+    await asks(page).getByRole("button", { name: "Close" }).click();
+    await tabs("retry-tab!", "pay-tab");
+    await until(() => JSON.stringify(pins()) === JSON.stringify(["local||term_retry"]));
+    // a PC that does not say which terminal is in it has no pin to give
+    pc.change("pay", { term: undefined });
+    await until(async () => { const all = await menuOf(page, tab("pay")); await page.keyboard.press("Escape"); return !all.includes("Pin tab"); });
   } },
 
   "a right click in a terminal is for its menu and not for the program, and where one types the browser has its own": { ...PC, async walk({ page, pc, open }) {

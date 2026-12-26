@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowLeftRight, ArrowRight, ArrowRightToLine, Bot, Copy, CopyX, Eraser, ExternalLink, Maximize2, Minimize2, Pencil, SquareTerminal, X } from "lucide-react";
+import { ArrowLeft, ArrowLeftRight, ArrowRight, ArrowRightToLine, Bot, Copy, CopyX, Eraser, ExternalLink, Maximize2, Minimize2, Pencil, Pin, PinOff, SquareTerminal, X } from "lucide-react";
 import { useState } from "react";
 import { panesIn } from "../../protocol/shape.ts";
 import type { Pane, Tab, Workspace } from "../../protocol/v1.ts";
@@ -11,6 +11,7 @@ import { useNarrow } from "../parts.tsx";
 import { linkTo, linkToNew, paneOf, tabsOf } from "../pcs.ts";
 import { Rename } from "../rename.tsx";
 import { Sure } from "../sure.tsx";
+import { isPinned, pinsOf, rowOf } from "../tab-pins.ts";
 import { screenAt } from "../way.ts";
 import { t } from "../words.ts";
 import { lastOf } from "../workspaces.ts";
@@ -28,8 +29,9 @@ export function PaneMenu({ pc, workspace, shown, layout, offered }: { pc: PcView
     if (!tab || !layout.may) return null;
     if (kind === "tab") {
       const several = (label: string, icon: Choice["icon"], those: Tab[]): Choice[] => those.length === 0 ? [] : [{ icon, label, ends: true, act: () => end({ tabs: those.map(({ id }) => id), stays: tab }) }];
-      // where somebody else says which tab a terminal is in, there is no order to change here
-      const moved = tabs.filter(({ fixed }) => !fixed), from = moved.indexOf(tab);
+      const row = rowOf(pc, workspace), pinned = isPinned(pc, tab), loose = (those: Tab[]): Tab[] => those.filter((one) => one !== tab && !isPinned(pc, one));
+      // where somebody else says which tab a terminal is in, there is no order to change here; and the pinned ones stand before the others
+      const moved = row.filter((one) => !one.fixed && isPinned(pc, one) === pinned), from = moved.indexOf(tab);
       const place = (icon: Choice["icon"], label: string, to: number): Choice[] => from < 0 || !moved[to] ? [] : [{ icon, label, act: () => layout.place(id, moved[to > from ? to + 1 : to]?.id ?? null) }];
       // a phone shows one pane of it at a time, and none of them has a head there
       const ids = panesIn(tab.shape), panes = narrow ? ids.flatMap((id) => paneOf(pc, id) ?? []) : [], front = narrow ? paneOf(pc, ids.includes(shown.id) ? shown.id : lastOf(pc.address, ids)!) : undefined;
@@ -39,10 +41,12 @@ export function PaneMenu({ pc, workspace, shown, layout, offered }: { pc: PcView
         ...toWorkspace(pc, layout, workspace, tab, nameOfTab(pc, tab, at)),
         { icon: Bot, label: t.newAgentTab, href: linkToNew(pc, workspace.id) },
         { icon: Pencil, label: t.renameTab, act: () => rename(tab) },
+        // a PC that does not say which terminals are in it gets no pin
+        ...layout.pin && pinsOf(pc, tab).length > 0 ? [{ icon: pinned ? PinOff : Pin, label: pinned ? words.unpinTab : words.pinTab, act: () => layout.pin!(tab, !pinned) }] : [],
         ...front ? [{ icon: Pencil, label: t.renamePane, act: () => rename(front) }] : [],
         ...front && panes.length > 1 ? [{ icon: X, label: t.closePane, ends: true as const, act: () => layout.close(tab, front.id) }] : [],
         { icon: X, label: t.closeTab, ends: true, act: () => layout.close(tab) },
-        ...several(words.closeOthers, CopyX, tabs.filter((one) => one !== tab)), ...several(words.closeRight, ArrowRightToLine, tabs.slice(at + 1)),
+        ...several(words.closeOthers, CopyX, loose(row)), ...several(words.closeRight, ArrowRightToLine, loose(row.slice(row.indexOf(tab)))),
       ] };
     }
     // the title over a pane is one only for the pane itself
@@ -66,8 +70,8 @@ export function PaneMenu({ pc, workspace, shown, layout, offered }: { pc: PcView
     const from = screenAt(location.href);
     if (await layout.change({ do: "alone", pane: id, on }) && on && id !== shown.id && screenAt(location.href) === from) go(linkTo(pc, id), true);
   };
-  // what is closed is what was asked about, as far as it is still there
-  const going = ending ? tabs.filter(({ id }) => ending.tabs.includes(id)) : [], agents = going.filter(({ shape }) => panesIn(shape).some((id) => paneOf(pc, id)?.agent)).length;
+  // what is closed is what was asked about, as far as it is still there and nobody has pinned it since
+  const going = ending ? tabs.filter((tab) => ending.tabs.includes(tab.id) && !isPinned(pc, tab)) : [], agents = going.filter(({ shape }) => panesIn(shape).some((id) => paneOf(pc, id)?.agent)).length;
   const closeAll = async (stays: Tab): Promise<void> => {
     end(null);
     if (going.some(({ shape }) => panesIn(shape).includes(shown.id))) go(linkTo(pc, lastOf(pc.address, panesIn(stays.shape))!), true);
