@@ -225,7 +225,7 @@ export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: P
     for (const kind of ["wheel", "touchmove", "pointerdown", "keydown"]) on.addEventListener(kind, () => { moved = performance.now(); }, { signal, passive: true });
     on.addEventListener("scroll", () => {
       const now = performance.now();
-      if (on.scrollLeft < at.current && now - made < BESIDE_MS && now - moved > BESIDE_MS) on.scrollLeft = at.current;
+      if (on.scrollLeft < at.current && now - made < BESIDE_MS && now - moved > BESIDE_MS && !on.querySelector("[data-drawn]")) on.scrollLeft = at.current;
       at.current = on.scrollLeft;
       const open = on.querySelector("[data-on]")?.getBoundingClientRect(), { left, right } = on.getBoundingClientRect();
       if (open && on.clientWidth === width) looks.current = open.left < left - 2 || open.right > right + 2;
@@ -248,7 +248,7 @@ export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: P
         {tabs.map(({ tab, ids, on, panes, front, agent, label, sign }) => {
           const key = `tab:${tab.id}`, named = layout.naming === key;
           const choices: Choice[] = [
-            ...narrow && panes.length > 1 ? panes.map((one, at): Choice => ({ icon: SquareTerminal, label: one.title, hint: `${at + 1}/${panes.length}`, href: linkTo(pc, one.id), replace: true })) : [],
+            ...narrow && panes.length > 1 ? panes.map((one, at): Choice => ({ id: one.id, icon: SquareTerminal, label: one.title, hint: `${at + 1}/${panes.length}`, href: linkTo(pc, one.id), replace: true })) : [],
             ...layout.may ? [
               { icon: Pencil, label: t.renameTab, act: () => layout.name(key) },
               ...narrow || tab.fixed ? [] : splits(front.id, layout),
@@ -278,7 +278,7 @@ export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: P
       </div>
       {layout.may && <button type="button" className={`${TOOL} wide:ml-1 wide:size-7.25`} aria-label={t.newTab} title={written("newTab", t.newTab)} onMouseDown={(event) => event.preventDefault()} onClick={() => void layout.change({ do: "new_tab", workspace: workspace.id })}><Plus size={16} /></button>}
       {rest.length > 0 && <span data-rest className="flex-none"><More label={t.moreTabs(rest.length)} look="flex h-7.25 flex-none items-center gap-0.5 rounded-sm px-1.5 text-xs text-dim tabular-nums hover:bg-hover hover:text-strong aria-expanded:bg-hover touch:h-11" trigger={<><ChevronDown size={14} />{rest.length}</>}
-        choices={rest.map(({ front, agent, label, sign, on }): Choice => ({ icon: agent ? () => <Mark agent={agent.agent} size={16} /> : Terminal, label, sign, ...on ? { on, act: () => bring() } : { href: linkTo(pc, front.id), replace: true } }))} /></span>}
+        choices={rest.map(({ tab, front, agent, label, sign, on }): Choice => ({ id: tab.id, icon: agent ? () => <Mark agent={agent.agent} size={16} /> : Terminal, label, sign, ...on ? { on, act: () => bring() } : { href: linkTo(pc, front.id), replace: true } }))} /></span>}
     </nav>
   );
 }
