@@ -110,6 +110,8 @@ export function unlock(): void {
   } catch { /* then it is asked for each time */ }
   visit();
 }
+/** Whoever sits here ended what let this device in: on to where it is let in again, at once and each time. */
+export const letOut = (): void => location.replace(visitAt());
 export const { drawsIn } = way;
 /** Somebody wants today's screens on this device from now on, and this one of them first. */
 export const leaveFor = (href: string): void => { remember(SCREENS, "today"); location.assign(href); };

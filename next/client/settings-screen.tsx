@@ -33,8 +33,8 @@ const GROUPS = PAGES.flatMap(([, pages]) => pages);
 const useAgentsPages = later(() => import("./settings-agents.tsx"));
 const AGENT_PAGES = new Set<Group>(["agents", "permissions", "models", "usage", "runtime", "experimental"]);
 const useDevices = later(() => import("./settings-devices.tsx")), useGitHub = later(() => import("./settings-github.tsx"));
-const LazyDevices = (props: { pcs: readonly PcView[]; on: boolean }) => { const mod = useDevices(); return mod ? <mod.DevicesSettings {...props} /> : <Awaited part={useDevices} />; };
-const LazyGitHub = (props: { pcs: readonly PcView[] }) => { const mod = useGitHub(); return mod ? <mod.GitHubSettings {...props} /> : <Awaited part={useGitHub} />; };
+const LazyDevices = (props: { pcs: readonly PcView[]; watchOnly: boolean; on: boolean }) => { const mod = useDevices(); return mod ? <mod.DevicesSettings {...props} /> : <Awaited part={useDevices} />; };
+const LazyGitHub = (props: { pcs: readonly PcView[]; watchOnly: boolean }) => { const mod = useGitHub(); return mod ? <mod.GitHubSettings {...props} /> : <Awaited part={useGitHub} />; };
 const THEMES: readonly ThemeKey[] = ["amber", "charcoal", "codex", "catppuccin", "catppuccin-latte", "tokyo-night", "tokyo-night-day"];
 const PALETTES: Record<string, string> = {
   "amber dark": "#12100e #181613 #211e1a #2d2924 #f0a830 #d8d0c3 #9b9183 #e8e0d3", "amber light": "#eeeae2 #faf8f3 #f2eee6 #dcd4c6 #8c5000 #2a251f #685e52 #2a251f",
@@ -279,8 +279,8 @@ export function SettingsView({ pcs, at, w, close }: ScreenProps & { w: SettingsW
     : page === "terminal" ? <TerminalPage w={w} own={own} pcs={pcs} phone={phone} on={on} />
     : page === "alerts" ? <AlertsPage w={w} own={own} pcs={pcs} narrow={narrow} />
     : page === "shortcuts" ? <Card>{(Object.keys(KEYS) as Key[]).map((key) => { const shown = written(key); return <Row key={key} label={w.shortcuts.names[key]}>{shown ? <span className="inline-flex items-center gap-1">{shown.split("+").map((p, i) => <kbd key={i} className="rounded-xs border border-hair-strong bg-key px-1.5 py-0.5 font-mono text-xs text-strong">{ARROWS[p] ?? p}</kbd>)}</span> : <span className="text-xs text-dim">{w.off}</span>}</Row>; })}<Row icon={Keyboard} label={w.shortcuts.editInOther}><a className={BTN} {...settingsLink(on, "shortcuts")}>{w.otherSettings}<ExternalLink size={13} aria-hidden="true" /></a></Row></Card>
-    : page === "devices" ? <LazyDevices pcs={pcs} on={on} />
-    : page === "github" ? <LazyGitHub pcs={pcs} />
+    : page === "devices" ? <LazyDevices pcs={pcs} watchOnly={watchOnly} on={on} />
+    : page === "github" ? <LazyGitHub pcs={pcs} watchOnly={watchOnly} />
     : page === "about" ? <AboutPage w={w} own={own} />
     : page && AGENT_PAGES.has(page) ? (agentsMod ? <agentsMod.AgentSettingsPages page={page as Parameters<typeof agentsMod.AgentSettingsPages>[0]["page"]} pcs={pcs} own={own} watchOnly={watchOnly} on={on} otherSettings={w.otherSettings} /> : <p className="px-4 py-3 text-xs text-dim" role="status">…</p>) : null;
   const sections = PAGES.map(([heading, pages]) => [heading, pages.filter(([id]) => groups.some(([one]) => one === id))] as const);

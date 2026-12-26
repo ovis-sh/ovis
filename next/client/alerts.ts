@@ -100,11 +100,13 @@ async function leave(): Promise<void> {
   void fetch(where(subscription.endpoint), { method: "DELETE", keepalive: true }).catch(() => {});
   await subscription.unsubscribe();
 }
-export const turnOff = (): Promise<void> => inTurn(async () => {
-  setAlerts(false);
+const quiet = async (): Promise<void> => {
   await kept().then((all) => all.delete(where())).catch((error: unknown) => { console.warn(error); });
   await leave();
-});
+};
+export const turnOff = (): Promise<void> => inTurn(async () => { setAlerts(false); await quiet(); });
+/** Before somebody signs this browser out: what an alert tells of the panes comes here no more. Whether they are wanted stays, so that they are on again once it is let in. */
+export const rest = async (): Promise<void> => { if (canAlert() && Notification.permission === "granted") await inTurn(quiet); };
 /** For another address, where the push service does not take the one there was. They stay on: with the page closed before it is done, the next start goes on with it. */
 export const turnOnAnew = (): Promise<boolean> => { remember(FAILED, "failed"); return inTurn(async () => { await leave(); return subscribe(); }); };
 

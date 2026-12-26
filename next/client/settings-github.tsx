@@ -5,6 +5,7 @@ import type { PcView } from "./pc.ts";
 import { ownOf } from "./pcs.ts";
 import { change, saved } from "./settings.ts";
 import { dw } from "./settings-devices-words.ts";
+import { onlyWatches } from "./settings-sync.ts";
 import { AlertBox, Badge, BTN, Card, pcApi, readError, Row, Toggle } from "./settings-parts.tsx";
 import { fetch, HOME } from "./way.ts";
 import { t } from "./words.ts";
@@ -17,8 +18,8 @@ const GH_INSTALL_URL = "https://cli.github.com";
 const activeAccounts = (list: readonly GitHubAccount[]): GitHubAccount[] => { const active = list.filter((a) => a.active); return active.length > 0 ? active : [...list]; };
 
 /** Settings → GitHub: shared pull-request toggle (saved before flip) and per-PC gh CLI status / sign-in. */
-export function GitHubSettings({ pcs }: { pcs: readonly PcView[] }) {
-  const own = ownOf(pcs), watchOnly = own.watch, ownLive = own.connection === "live", allPcs = pcs.filter((pc) => !pc.twin);
+export function GitHubSettings({ pcs, watchOnly }: { pcs: readonly PcView[]; watchOnly: boolean }) {
+  const own = ownOf(pcs), ownLive = own.connection === "live", allPcs = pcs.filter((pc) => !pc.twin);
   const [showPrs, setShowPrs] = useState<boolean>(() => {
     const rec = saved("ovis:settings");
     return typeof rec === "object" && rec !== null && typeof (rec as Record<string, unknown>)["showPullRequests"] === "boolean" ? (rec as Record<string, boolean>)["showPullRequests"]! : true;
@@ -47,7 +48,9 @@ export function GitHubSettings({ pcs }: { pcs: readonly PcView[] }) {
       const res = await fetch(`${own.address}/api/preferences`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ settings: { showPullRequests: next } }) });
       if (!res.ok) {
         const err = await readError(res, dw.github.saveFailed);
-        return setPrError({ message: err.code === "read_only" ? t.onlyWatches : `${dw.github.saveFailed} (${err.message})`, pendingValue: next });
+        // the settings say so above every page
+        if (err.code === "read_only") { setPrError(null); return onlyWatches(); }
+        return setPrError({ message: `${dw.github.saveFailed} (${err.message})`, pendingValue: next });
       }
       setPrError(null); setShowPrs(next); change({ showPullRequests: next });
     } catch { setPrError({ message: dw.github.saveFailed, pendingValue: next }); } finally { setPrSaving(false); }

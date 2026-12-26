@@ -387,6 +387,9 @@ async function put(url: string, batch: Record<string, unknown>, sides: readonly 
   return "revision_conflict";
 }
 
+/** The PC said to a page that saves by itself that this device may only watch: it is so on every page then. */
+export const onlyWatches = (): void => { update({ blocked: true }); };
+
 /** Resets module sync state between isolated unit tests. */
 export function resetSyncForTest(): void {
   clearTimeout(timer); timer = undefined; saving = undefined; left = false; alertsDirty = false; alertSeq = 0; loadSeq = 0; revision = undefined; serverCustom = undefined; server = {}; pcPrefs = {}; listBase = undefined; mapBases.clear(); readNext = 0;

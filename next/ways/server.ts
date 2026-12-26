@@ -323,6 +323,7 @@ export class ScriptedPc {
   async fetch(request: Request, path: string, query: URLSearchParams, behind: ReadonlyMap<string, ScriptedPc>): Promise<Response> {
     if (this.off) return new Response(null, { status: 502 });
     if (this.hung) return new Promise(() => {});
+    if (this.dev.signedOut) return Response.json({ error: { code: "token_required", message: "Sign in to use this PC" } }, { status: 401 });
     if (path === "/v1/events") return this.events(query, behind);
     if (path === "/v1/look") {
       const { reader, panes } = Look.parse(await request.json());
@@ -728,7 +729,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
         own.keeps.push([kept, request.method, await request.json().catch(() => null)]);
         return Response.json({ ok: true });
       }
-      if (pathname === "/api/machines/address") await pcs().get("")!.part(pathname);
+      if (/^\/api\/(?:machines\/address$|devices(?:\/|$)|relay\/)/.test(pathname)) await pcs().get("")!.part(pathname);
       const devicesAnswer = await handleDevicesApi(request, pathname, searchParams, pcs());
       if (devicesAnswer) return devicesAnswer;
       if (pathname.startsWith("/api/fonts")) {

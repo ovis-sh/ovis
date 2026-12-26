@@ -1,12 +1,22 @@
 import { deepEqual, equal, ok } from "node:assert/strict";
+import type { Page } from "playwright-core";
 import { gone, see, until, type Ways } from "./ways.ts";
 
 const DESKTOP = { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 } } as const;
 
+/** Today's Ovis stands in for its sign-in; every address of it that the page went to. */
+async function signIn(page: Page): Promise<string[]> {
+  const came: string[] = [];
+  await page.route(({ pathname }) => pathname === "/", (route) => { came.push(new URL(route.request().url()).search); return route.fulfill({ contentType: "text/html", body: "Who is this?" }); });
+  return came;
+}
+
 export const SETTINGS_DEVICES_WAYS: Ways = {
   "settings devices and account manage devices, pairing codes, PCs, relay, audit, and sign out": { ...DESKTOP, async walk({ page, pc, pcs, open }) {
     pc.gone("question:q1");
-    pc.dev.authVia = "device";
+    // whoever came with the access token stays in as every device is revoked, and is out once signed out
+    pc.dev.authVia = "token";
+    pc.dev.tokenConfigured = true;
     pc.dev.accountId = "acc_1234567890abcdef";
     pc.dev.accountProvider = "github";
     pc.dev.accountFail = true;
@@ -137,9 +147,11 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
 
     // Sign out of this PC asks confirmation first
     await page.getByRole("button", { name: "Sign out of this PC" }).click();
+    const came = await signIn(page);
     await page.getByRole("alertdialog").getByRole("button", { name: "Sign out" }).click();
-    await see(page.getByText("Signed out of this browser."));
+    await see(page.getByText("Who is this?"));
     equal(pc.dev.signedOut, true);
+    deepEqual(came, ["?today=%2Fsettings%2Fenvironments"]);
     void pcs;
   } },
 
@@ -199,8 +211,9 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     await see(page.getByRole("alertdialog").getByText("Sign-out failed"));
     equal(pc.dev.signedOut, false);
     pc.dev.signOutFail = false;
+    await signIn(page);
     await page.getByRole("alertdialog").getByRole("button", { name: "Sign out" }).click();
-    await see(page.getByText("Signed out of this browser."));
+    await see(page.getByText("Who is this?"));
 
     // Watch-only mode hides all write actions and never sends forbidden writes
     pc.dev.signedOut = false;
@@ -298,5 +311,193 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     }
     await page.getByRole("button", { name: "Close settings" }).tap();
     await until(() => !new URL(page.url()).pathname.startsWith("/next/settings"));
+  } },
+
+  "a code or a link of the settings' devices ends once nobody sees it any more, and never a newer one of another window": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.dev.relayStatus = { phase: "online", blocked: null, error: null, sessions: 0, direct: { on: false } };
+    const parts = (page: Page) => { const sheet = page.getByRole("dialog", { name: "Add a connection" }); return { add: page.getByRole("button", { name: "Add a connection" }), sheet, digits: sheet.locator("output"), get: sheet.getByRole("button", { name: "Get a pairing code" }), close: sheet.getByRole("button", { name: "Close" }) }; };
+    const { add, sheet, digits, get, close } = parts(page), ended = (): Promise<void> => until(() => pc.dev.pendingCode === null);
+    const show = async (): Promise<void> => { await add.click(); await get.click(); await see(digits); ok(pc.dev.pendingCode); };
+    await open("/next/");
+    await page.locator("a[href='/next/settings']").first().click();
+    await page.getByRole("link", { name: "PCs & devices" }).click();
+
+    // with the window it stands in, whoever closes it
+    await show();
+    await close.click();
+    await ended();
+    await show();
+    await page.keyboard.press("Escape");
+    await ended();
+    // with the page
+    await show();
+    await page.goBack();
+    await ended();
+    await open("/next/settings/devices");
+    await show();
+    await page.reload();
+    await ended();
+    await see(add);
+    equal(await digits.count(), 0);
+    await show();
+    await page.goto("about:blank");
+    await ended();
+
+    // one that comes only after that is ended as it comes
+    await open("/next/settings/devices");
+    const late = pc.hold(/pair\/start$/), asked = pc.parts.length;
+    await add.click();
+    await get.click();
+    await until(() => pc.parts.slice(asked).includes("/api/devices/pair/start"));
+    await close.click();
+    await gone(sheet);
+    const before = pc.dev.pairCancels.length;
+    late();
+    await until(() => pc.dev.pairCancels.length === before + 1 && pc.dev.pendingCode === null);
+
+    // the PC keeps one, so that what was made before leaves the page as well
+    await show();
+    await sheet.getByRole("button", { name: "Get relay pairing link" }).click();
+    await see(sheet.getByRole("img", { name: "QR code that pairs a phone through the relay" }));
+    equal(await digits.count(), 0);
+    await close.click();
+    await ended();
+
+    // another window made one since: that one stays
+    await show();
+    const other = await page.context().newPage(), its = parts(other);
+    await other.goto(page.url());
+    await its.add.click();
+    await its.get.click();
+    await see(its.digits);
+    const newer = pc.dev.pendingCode!.code, cancels = pc.dev.pairCancels.length;
+    await close.click();
+    await until(() => pc.dev.pairCancels.length === cancels + 1);
+    equal(pc.dev.pendingCode?.code, newer);
+    await its.close.click();
+    await ended();
+  } },
+
+  "a device that uses the code of the settings' devices at once takes it off the page": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.dev.devices = [{ id: "0000000000000001", label: "Chrome (Mac)", role: "drive", created_at: "2026-12-20T00:00:00Z", last_seen_at: new Date().toISOString(), current: true }];
+    pc.dev.usesAtOnce = { id: "0000000000000002", label: "Pixel 9", role: "drive", created_at: new Date().toISOString(), last_seen_at: new Date().toISOString(), current: false };
+    await open("/next/settings/devices");
+    await see(page.getByText("Chrome (Mac)"));
+    await page.getByRole("button", { name: "Add a connection" }).click();
+    const sheet = page.getByRole("dialog", { name: "Add a connection" });
+    await sheet.getByRole("button", { name: "Get a pairing code" }).click();
+    await see(page.getByText("Paired: Pixel 9."));
+    await gone(sheet.locator("output"));
+  } },
+
+  "whoever ends the way in of this browser in the settings' devices comes to the sign-in, with nothing left of before": { ...DESKTOP, both: true, async walk({ page, pc, first, open }) {
+    pc.gone("question:q1");
+    const came = await signIn(page), own = page.getByText("Chrome (Mac)"), sure = page.getByRole("alertdialog");
+    const begin = async (via: "device" | "local"): Promise<void> => {
+      Object.assign(pc.dev, { signedOut: false, authVia: via });
+      pc.dev.devices = ["Chrome (Mac)", "iPad"].map((label, i) => ({ id: `000000000000000${i + 1}`, label, role: "drive", created_at: "2026-12-20T00:00:00Z", last_seen_at: new Date().toISOString(), current: via === "device" && i === 0 }));
+      came.length = 0;
+      await open("/next/settings/devices");
+      await see(own);
+      await page.getByText("More settings").click();
+    };
+    const out = async (): Promise<void> => {
+      await see(page.getByText("Who is this?"));
+      equal(await own.count(), 0);
+      ok(came.length > 0 && came.every((search) => search === (first ? "?today=%2Fsettings%2Fdevices" : "")), JSON.stringify(came));
+    };
+    // this one is taken off the PC
+    await begin("device");
+    await page.getByRole("button", { name: "Remove Chrome (Mac) from this PC" }).click();
+    await sure.getByRole("button", { name: "Remove" }).click();
+    await out();
+    // all of them are
+    await begin("device");
+    await page.getByRole("button", { name: "Revoke all" }).click();
+    await sure.getByRole("button", { name: "Revoke all" }).click();
+    await out();
+    // it is signed out, also where the answer to that was lost on its way
+    for (const lost of [false, true]) {
+      await begin("device");
+      if (lost) await page.route("**/api/auth", async (route) => { await route.fetch(); await route.abort(); });
+      await page.getByRole("button", { name: "Sign out of this PC" }).click();
+      await sure.getByRole("button", { name: "Sign out" }).click();
+      await out();
+    }
+    // the PC's own window stays as every device goes, and another one that is taken off changes nothing here
+    await begin("local");
+    await page.getByRole("button", { name: "Remove iPad from this PC" }).click();
+    await sure.getByRole("button", { name: "Remove" }).click();
+    await gone(page.getByText("iPad"));
+    await see(own);
+    await page.getByRole("button", { name: "Revoke all" }).click();
+    await sure.getByRole("button", { name: "Revoke all" }).click();
+    await see(page.getByText("Every paired device was revoked."));
+    await see(page.getByText("No devices paired yet."));
+    deepEqual(came, []);
+  } },
+
+  "no alert comes to a browser any more that was signed out in the settings' devices, and they are wanted as before": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.dev.authVia = "device";
+    pc.dev.devices = [{ id: "0000000000000001", label: "Chrome (Mac)", role: "drive", created_at: "2026-12-20T00:00:00Z", last_seen_at: new Date().toISOString(), current: true }];
+    await page.addInitScript(() => {
+      const endpoint = "https://push.example/1";
+      let subscription: object | null = { endpoint, options: { applicationServerKey: null }, toJSON: () => ({ endpoint, keys: { p256dh: "", auth: "" } }), unsubscribe: () => { subscription = null; return Promise.resolve(true); } };
+      const one = { scope: "", active: {}, update: () => Promise.resolve(), pushManager: { getSubscription: () => Promise.resolve(subscription), subscribe: () => Promise.resolve(subscription) } };
+      Object.assign(globalThis, { Notification: class { static permission = "granted"; static requestPermission = () => Promise.resolve("granted"); }, PushManager: class {} });
+      for (const name of ["getRegistration", "register"]) Object.defineProperty(navigator.serviceWorker, name, { value: () => Promise.resolve(one) });
+    });
+    const told: string[] = [];
+    page.on("request", (request) => { const { pathname } = new URL(request.url()); if (request.method() === "DELETE" && (pathname === "/v1/alerts" || pathname === "/api/auth")) told.push(pathname); });
+    await signIn(page);
+    await open("/next/settings/devices");
+    await page.getByText("More settings").click();
+    const wish = (): Promise<string | null> => page.evaluate(() => localStorage.getItem("ovis:settings")), before = await wish();
+    await page.getByRole("button", { name: "Sign out of this PC" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Sign out" }).click();
+    await see(page.getByText("Who is this?"));
+    deepEqual(told, ["/v1/alerts", "/api/auth"]);
+    equal(await wish(), before);
+  } },
+
+  "a device that the PC lets only watch by now changes nothing on the settings' devices and GitHub pages either": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.dev.devices = [{ id: "0000000000000001", label: "My Phone", role: "drive", created_at: "2026-12-20T00:00:00Z", last_seen_at: new Date().toISOString(), current: false }];
+    pc.dev.githubStatus = { gh: "found", accounts: [{ host: "github.com", login: "alice", active: true }] };
+    const only = page.getByText("This device can only watch."), to = (name: string): Promise<void> => page.getByRole("link", { name }).click();
+    // the page hears of it by the first change that is refused
+    await open("/next/settings/github");
+    await see(page.getByText("@alice"));
+    pc.watch = true;
+    await page.getByRole("switch", { name: "Show pull requests" }).click();
+    await see(only);
+    equal(await page.getByRole("switch", { name: "Show pull requests" }).isDisabled(), true);
+    equal(await page.getByRole("alert").count(), 0);
+    equal(await page.getByText("GitHub CLI sign-in").count(), 0);
+    await to("PCs & devices");
+    await see(page.getByText("My Phone"));
+    await see(only);
+    equal(await page.getByRole("button", { name: /^(?:Add a connection|Rename |Remove )/ }).count(), 0);
+    await page.getByText("More settings").click();
+    equal(await page.getByRole("switch", { name: "Let this PC be reached from anywhere" }).count(), 0);
+    equal(await page.getByRole("button", { name: "Revoke all" }).count(), 0);
+  } },
+
+  "a machine that takes devices through its account alone says so where the settings' devices would give a code or a link": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.dev.machineProfile = true;
+    pc.dev.relayStatus = { phase: "online", blocked: null, error: null, sessions: 0, direct: { on: false } };
+    await open("/next/settings/devices");
+    await page.getByRole("button", { name: "Add a connection" }).click();
+    const sheet = page.getByRole("dialog", { name: "Add a connection" }), says = sheet.getByRole("alert").getByText("Run ovis add on this machine, then scan its QR code with a signed-in device.");
+    await sheet.getByRole("button", { name: "Get relay pairing link" }).click();
+    await see(says);
+    await sheet.getByRole("button", { name: "Get a pairing code" }).click();
+    await see(says);
+    equal(await sheet.getByRole("alert").count(), 1);
+    equal(await sheet.getByRole("img").count() + await sheet.locator("output").count(), 0);
   } },
 };

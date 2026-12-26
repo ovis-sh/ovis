@@ -12232,7 +12232,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.setViewportSize({ width: 390, height: 844 });
     await open("/next/settings");
     await see(page.getByRole("heading", { name: "Settings", level: 1 }));
-    deepEqual(await list("main"), pages);
+    deepEqual(await list("[role=dialog][aria-label=Settings]"), pages);
   } },
 
   "the settings lie over a chat or a terminal, which stays as it is, and every way out leads back to what opened them": { size: { width: 1300, height: 900 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
@@ -12565,9 +12565,11 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await gone(page.getByText(/Cannot reach .* offline/));
 
     // Watch-only hides skip-all, disables controls, and never probes /api/agents/models
-    pc.watch = true; pc.forbidden = 0;
+    pc.watch = true;
     await open("/next/settings/permissions");
     await see(page.getByText("This device can only watch."));
+    // the pane under the settings asks for its changed files before the page knows that it may only watch
+    pc.forbidden = 0;
     equal(await page.getByRole("button", { name: /Skip confirmations for every agent/ }).count(), 0);
     equal(await page.getByRole("combobox", { name: "Claude Code" }).isDisabled(), true);
     await page.getByRole("link", { name: "Models" }).click();
@@ -12598,7 +12600,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
     // Agents: catalog, expandable details, recheck, skills refusal + install, multi-PC switcher
     await open("/next/settings/agents");
-    const main = page.locator("main");
+    const main = page.getByRole("dialog", { name: "Settings" });
     await see(main.getByText("Claude Code"));
     await main.getByRole("button", { name: /^Claude Code/ }).click();
     await see(main.getByText("/usr/local/bin/claude"));

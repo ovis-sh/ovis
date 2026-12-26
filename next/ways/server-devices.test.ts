@@ -55,3 +55,32 @@ it("enforces real host headers, watch-only refusals, device ID format, and error
   expect((await ask(pcs, "/api/machines/address", { method: "POST", headers: { "x-herdr-machine": "1", "x-herdr-update": "1" }, body: JSON.stringify({ address: "https://a.example", code: "123456" }) })).status).toBe(403);
   expect((await ask(pcs, "/api/audit")).status).toBe(403);
 });
+
+it("takes only the addresses that the real host takes, ends the named code alone, and lets a revoked or signed-out browser in no more", async () => {
+  const { own, pcs } = makePcs(), machine = { "x-herdr-machine": "1" }, update = { ...machine, "x-herdr-update": "1" };
+  const said = async (path: string, headers: Record<string, string>, body: object = {}): Promise<[number, string | undefined]> => { const answer = await ask(pcs, path, { method: "POST", headers, body: JSON.stringify(body) }); return [answer.status, ((await answer.json()) as { error?: { code: string } }).error?.code]; };
+  for (const [address, why] of [["https://169.254.169.254", "target"], ["https://[fe80::1]", "target"], ["https://lab.example.com/ovis", "address"], ["https://me:pw@lab.example.com", "address"], ["http://lab.example.com", "address"]] as const) {
+    expect(await said("/api/machines/address", update, { address, code: "123456" })).toEqual([400, `address_pc_${why}`]);
+  }
+  expect(own.dev.addressPcAdds).toEqual([]);
+
+  // the code of another window stays, whether this one names its own by the digits or by the name of its link
+  own.dev.relayStatus = { phase: "online", blocked: null, error: null, sessions: 0 };
+  const start = async () => await (await ask(pcs, "/api/devices/pair/start", { method: "POST", headers: machine, body: "{}" })).json() as { code: string };
+  const link = async (headers = {}) => await (await ask(pcs, "/api/relay/offer", { method: "POST", headers: { ...update, ...headers } })).json() as { url: string; pairing: { id: string } };
+  const cancelled = async (body: object) => ((await (await ask(pcs, "/api/devices/pair/cancel", { method: "POST", headers: machine, body: JSON.stringify(body) })).json()) as { cancelled: boolean }).cancelled;
+  const { code } = await start(), carried = await link(), fresh = await link({ "x-ovis-pairing": "new" });
+  expect(carried.url).toContain(code);
+  expect(fresh.url).not.toContain(code);
+  expect([await cancelled({ code }), await cancelled({ id: carried.pairing.id }), await cancelled({ id: fresh.pairing.id }), own.dev.pendingCode]).toEqual([false, false, true, null]);
+
+  own.dev.machineProfile = true;
+  expect(await said("/api/relay/offer", update)).toEqual([409, "machine_profile"]);
+  expect(await said("/api/devices/pair/start", machine)).toEqual([409, "machine_profile"]);
+  own.dev.machineProfile = false;
+
+  own.dev.authVia = "device";
+  own.dev.devices = [{ id: "0123456789abcdef", label: "Mac", role: "drive", created_at: "2026-01-01T00:00:00Z", last_seen_at: null, current: true }];
+  expect((await ask(pcs, "/api/devices/0123456789abcdef", { method: "DELETE", headers: machine })).status).toBe(204);
+  expect([(await ask(pcs, "/api/devices")).status, (await ask(pcs, "/api/account/status")).status]).toEqual([401, 401]);
+});
