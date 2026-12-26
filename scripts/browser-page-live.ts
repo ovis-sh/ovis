@@ -242,6 +242,12 @@ async function uses(way: string, origin: string, path: string): Promise<Window> 
 const SIZES = 12, INPUTS = 30, KEYS = 40;
 /** The pictures of a page that draws a number on its first lines, each with that number. */
 type Read = (shown: readonly Shown[]) => Promise<{ at: number; says: number; bytes: number }[]>;
+/** Closes the page, which a person has even while no window shows it, and the window. */
+async function leaves(window: Window): Promise<void> {
+  window.says({ type: "close" });
+  await until("the page is closed", () => window.page() === null);
+  window.close();
+}
 /** From each input to the first picture that shows it. */
 async function echo(window: Window, read: Read): Promise<number[]> {
   window.says({ type: "open", url: at("/counts") });
@@ -288,6 +294,7 @@ async function typing(origin: string, path: string): Promise<number[]> {
     socket.send(new TextEncoder().encode(letter));
     const deadline = from + 5_000;
     while (!screen.includes(letter) && performance.now() < deadline) await Bun.sleep(1);
+    assert.ok(screen.includes(letter), "the terminal shows the key");
     took.push(performance.now() - from);
   }
   socket.send(new TextEncoder().encode("\u0003"));
@@ -438,12 +445,12 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("page-far
       const window = await look(hub.origin, of, room);
       echoes[name] = summarize(await echo(window, read));
       paces[name] = await pace(window, read, 60);
-      window.close();
+      await leaves(window);
     }
     for (const [name, of] of [["a reader of 400 ms", again], ["a reader of 400 ms, a PC of the list", farPath]] as const) {
       const window = await look(hub.origin, of, sharp, { slow: 400 });
       const pictures = paces[name] = await pace(window, read, 20);
-      window.close();
+      await leaves(window);
       // the one before it is shown first, for as long as that takes: what waits behind it is no older than that
       assert.ok(pictures.age_ms.median < 700, `${name}: its pictures are ${pictures.age_ms.median} ms old as they come`);
     }
@@ -455,9 +462,7 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("page-far
     window.says({ type: "open", url: at("/moves") });
     await window.is("the page that moves", ({ title }) => title === "Moves");
     keys["a page that never rests, 700x800 at 2x"] = summarize(await typing(hub.origin, again));
-    window.says({ type: "close" });
-    await until("it is closed", () => window.page() === null);
-    window.close();
+    await leaves(window);
   });
   theirs.close();
   await reader.close();

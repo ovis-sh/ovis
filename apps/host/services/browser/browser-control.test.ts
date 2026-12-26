@@ -54,7 +54,7 @@ function pages() {
       look: async () => step("look", ""),
       go: (to: Parameters<ControlledPage["go"]>[0]) => { if (typeof to === "string") sent.push(`${n} ${to}`); else leads(to.url); },
       view: (next: PageView | null) => { views.push(next); plain.view(next); },
-      screenshot: async () => { await step("screenshot", ""); return "iVBORw0KGgo="; },
+      screenshot: async () => { await step("screenshot", ""); return { data: "iVBORw0KGgo=", ...plain.size() }; },
       close() { page.closed = true; },
       views, inputs, frame: onFrame, leads, crash: onExit,
     };
@@ -71,20 +71,21 @@ function pages() {
   return { open, sent, opened, hold, wires };
 }
 
-const pc = (panes: HerdrPane[]): Machine => ({ id: "local", name: "local", kind: "local", enabled: true, state: "connected", error: null, snapshot: roster(panes) });
+const pc = (panes: HerdrPane[] | null): Machine => ({ id: "local", name: "local", kind: "local", enabled: true, state: "connected", error: null, snapshot: panes && roster(panes) });
 const TWO_TABS = [pane("w1:p1", "w1:t1", "term-a"), pane("w1:p2", "w1:t2", "term-b"), pane("w1:p3", "w1:t3", "term-c")];
 
 async function setup(dir: string, open: OpenPage, localSnapshot?: () => Promise<SessionSnapshot>, cdp = false) {
   let machines = [pc(TWO_TABS)];
   let clock = 1_000;
   let keys = 0;
-  const panels = new BrowserPanels({ stateDir: dir, machines: () => machines, now: () => clock });
+  const panels = new BrowserPanels({ stateDir: dir, machines: () => machines, now: () => clock, localSnapshot });
   const controls = new BrowserControls({ panels, machines: () => machines, openPage: open, now: () => clock, newKey: () => `key-${++keys}-secret`, localSnapshot, cdp });
   const page = await panels.open({ machineId: "local", paneId: "w1:p1", url: "http://localhost:5173/" });
   await panels.open({ machineId: "local", paneId: "w1:p2", url: "http://localhost:5173/" });
   return {
     panels, controls, panelId: page.id,
-    roster: (panes: HerdrPane[]): void => { machines = [pc(panes)]; panels.observe(machines); controls.observe(); },
+    /** null for one that is not read */
+    roster: (panes: HerdrPane[] | null): void => { machines = [pc(panes)]; panels.observe(machines); controls.observe(); },
     tick: (ms: number): void => { clock += ms; },
   };
 }
@@ -523,10 +524,24 @@ describe("the page's size", () => {
     expect(await click(10, 10)).toBe("The page is 1500x900 now. Take a screenshot, and click by that one.");
     await controls.act(panelId, key, { kind: "screenshot" });
     expect(await click(1400, 850)).toBe("done");
+    // one that failed showed it nothing
+    controls.resize(panelId, { width: 1200, height: 700, sharpness: 1 });
+    const failing = fake.hold("screenshot"), none = controls.act(panelId, key, { kind: "screenshot" }).catch((error: Error) => error.message);
+    await failing.began;
+    failing.fail();
+    expect(await none).toBe("The page did not do it.");
+    expect(await click(10, 10)).toBe("The page is 1200x700 now. Take a screenshot, and click by that one.");
+    // and one it waited for shows the size the page had by then
+    const taking = fake.hold("screenshot"), picture = controls.act(panelId, key, { kind: "screenshot" });
+    await taking.began;
+    controls.resize(panelId, { width: 1500, height: 900, sharpness: 1 });
+    taking.release();
+    await picture;
+    expect(await click(1400, 850)).toBe("done");
     // an element is found where it is by then
     controls.resize(panelId, WINDOW);
     await controls.act(panelId, key, { kind: "click", selector: "#go" });
-    expect(fake.sent).toEqual(["1 click 1279,799", "1 click 1400,850", "1 click 40,60"]);
+    expect(fake.sent).toEqual(["1 click 1279,799", "1 click 1400,850", "1 click 1400,850", "1 click 40,60"]);
   }));
 });
 
@@ -632,6 +647,53 @@ describe("a page a person opens", () => {
     void panelId;
   }));
 
+  it("stays as its agent is done with it or starts anew in it, and what that one had under way there ends, its tools' connections too", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages();
+    const { controls, panels } = await setup(dir, fake.open, undefined, true);
+    try {
+      await controls.openBeside("w1:p3", SITE);
+      const { id } = controls.beside("w1:p3")!;
+      controls.handBack(id);
+      await soon(() => panels.list().length === 2);
+      for (const done of [async (key: string) => controls.endByAgent(id, key), () => controls.start(id, "w1:p3")]) {
+        const { cdp, key } = await controls.start(id, "w1:p3"), agent = await tool(cdp!.url, key);
+        const answer = (action: AgentAction) => controls.act(id, key, action).catch((error: unknown) => error);
+        const typing = fake.hold("type"), acting = answer({ kind: "type", text: "x".repeat(100) }), inTurn = answer({ kind: "read" });
+        await typing.began;
+        await done(key);
+        typing.release();
+        expect([await acting, await inTurn]).toMatchObject([{ code: "browser_control_ended" }, { code: "browser_control_ended" }]);
+        expect((await agent.closed).code).toBe(CLOSE_ENDED);
+      }
+      expect(fake.sent).toEqual(Array(2).fill(`1 type ${"x".repeat(32)}`));
+      // nor is a page waited for that is on its way
+      const { key } = await controls.start(id, "w1:p3"), loading = fake.hold("navigate");
+      const waiting = controls.act(id, key, { kind: "navigate", url: SITE }).catch((error: unknown) => error);
+      await loading.began;
+      controls.endByAgent(id, key);
+      expect(await waiting).toMatchObject({ code: "browser_control_ended" });
+      expect(fake.opened.map(({ closed }) => closed)).toEqual([false]);
+    } finally {
+      controls.stop();
+    }
+  }));
+
+  it("goes with its pane where that moves, and is not that of another one which gets its ID", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages();
+    const { controls, panels, roster } = await setup(dir, fake.open);
+    await controls.openBeside("w1:p3", SITE);
+    const { id } = controls.beside("w1:p3")!, moved = [...TWO_TABS.slice(0, 2), pane("w2:p5", "w2:t1", "term-c")];
+    roster(moved);
+    // a window that does not know it yet asks by the old one
+    expect(["w1:p3", "w2:p5"].map((pane) => controls.beside(pane)?.id)).toEqual([id, id]);
+    roster([...moved, pane("w1:p3", "w1:t9", "term-new")]);
+    expect(["w1:p3", "w2:p5"].map((pane) => controls.beside(pane)?.id)).toEqual([undefined, id]);
+    controls.handBack(id);
+    await soon(() => panels.list().length === 2);
+    expect(panels.get(id).owners).toMatchObject([{ tab_id: "w2:t1", pane_id: "w2:p5" }]);
+    expect(fake.opened[0]!.closed).toBe(false);
+  }));
+
   it("ends as they close it, or give it back with its pane gone, and leaves no panel", () => withTempDir("ovis-control-", async (dir) => {
     const fake = pages();
     const { controls, panels, panelId, roster } = await setup(dir, fake.open);
@@ -644,6 +706,21 @@ describe("a page a person opens", () => {
     expect(fake.opened[1]!.closed).toBe(false);
     controls.handBack(id);
     expect(fake.opened[1]!.closed).toBe(true);
+    expect(panels.list().map((panel) => panel.id)).toEqual([panelId]);
+  }));
+
+  it("leaves no panel either where they close it while its pane is still being looked for", () => withTempDir("ovis-control-", async (dir) => {
+    const read = Promise.withResolvers<SessionSnapshot>();
+    const { controls, panels, panelId, roster: shows } = await setup(dir, pages().open, () => read.promise);
+    await controls.openBeside("w1:p3", SITE);
+    const { id } = controls.beside("w1:p3")!;
+    shows(null);
+    controls.handBack(id);
+    controls.close(id);
+    let changes = 0;
+    panels.subscribe(() => { changes += 1; });
+    read.resolve(roster(TWO_TABS));
+    await soon(() => changes === 2);
     expect(panels.list().map((panel) => panel.id)).toEqual([panelId]);
   }));
 
@@ -666,6 +743,17 @@ describe("a page a person opens", () => {
     await controls.openBeside("w1:p3", SITE);
     await refused(controls.openBeside("w1:p2", SITE), "browser_panels_full");
     expect(fake.opened).toHaveLength(1);
+    // nor does an agent get one more while no list names it, or once one does
+    const another = () => panels.open({ machineId: "local", paneId: "w1:p1", url: "https://example.com/8" }), { id } = controls.beside("w1:p3")!;
+    await refused(another(), "browser_panels_full");
+    controls.handBack(id);
+    await soon(() => panels.list().length === 8);
+    await refused(another(), "browser_panels_full");
+    controls.take(id);
+    controls.close(id);
+    await controls.openBeside("w1:p3", SITE);
+    controls.close(controls.beside("w1:p3")!.id);
+    await another();
   }));
 
   it("does not come over the page an agent drives there, which stays where it is until they take it", () => withTempDir("ovis-control-", async (dir) => {

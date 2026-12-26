@@ -19,7 +19,7 @@
  *
  * The agent may also speak the DevTools Protocol to its page (agent-cdp.ts), on a loopback listener of this server's own
  * (agent-cdp-server.ts) that the start names. A connection is let in for the control's key alone, gives nothing but
- * refusals while a person holds the page, and closes as the page goes back to the agent, and with the control.
+ * refusals while a person holds the page, and closes as the page goes back to the agent, and with that key.
  *
  * A control ends with its agent's pane, with the panel and with this server. A page that a person holds outlives the first
  * two, until they give it back or close it.
@@ -30,7 +30,6 @@ import {
   type ActionResult, type AgentAction, type BrowserControl, type ControlAction, type ControlAgent, type ControlFrame,
   type ControlStarted, type ControlState, type PageRead, type PersonInput,
 } from "../../../../packages/protocol/browser-control.ts";
-import { MAX_PANELS_PER_PC } from "../../../../packages/protocol/browser-panel.ts";
 import { LOCAL_MACHINE, type Machine } from "../../../../packages/protocol/machines.ts";
 import type { HerdrPane, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { AgentCdp, type CdpSocket } from "./agent-cdp.ts";
@@ -66,7 +65,7 @@ interface Control {
   kind: string | undefined;
   /** an empty profile of its own instead of the agent profile */
   readonly fresh: boolean;
-  /** null while no agent drives it, which is so of a page that a person opened alone */
+  /** another one at each start of an agent; null while none drives it, which is so of a page that a person opened alone */
   keyHash: Buffer | null;
   /** the address a person opened the page at: it stays when an agent is done with it. null for a page of an agent's */
   opened: string | null;
@@ -95,6 +94,9 @@ interface Control {
   /** the agent's own DevTools Protocol connections to the page (agent-cdp.ts), closed with the control */
   readonly cdp: Map<CdpSocket, AgentCdp>;
 }
+
+/** What an agent's action was let in by: it sends and tells nothing more once one of the two has changed. */
+type Admitted = Pick<Control, "turn" | "keyHash">;
 
 /** A page beside a pane, for who shows it there. */
 export interface PageBeside {
@@ -191,13 +193,16 @@ export class BrowserControls {
     return false;
   }
 
+  /** The control's pane as this PC's roster has it by now: as it moved it may have got another ID. */
+  private paneOf({ agent }: Control): HerdrPane | undefined {
+    return this.local()?.snapshot?.panes.find((candidate) => sameAgent(agent, agentIn(candidate)));
+  }
+
   /** Whether the panel or the agent's pane is gone from this PC's roster. A roster not read counts as still there. */
   private agentLeft(control: Control): boolean {
     if (this.panelLeft(control)) return true;
     const local = this.local();
-    const panes = local?.state === "connected" ? local.snapshot?.panes : undefined;
-    if (panes === undefined) return false;
-    return !panes.some((candidate) => sameAgent(control.agent, agentIn(candidate)));
+    return local?.state === "connected" && local.snapshot !== null && this.paneOf(control) === undefined;
   }
 
   /**
@@ -219,6 +224,7 @@ export class BrowserControls {
       if (this.heldByPerson(panelId)) throw new BrowserPanelRefused("browser_control_paused");
       if (held.opened !== null && !left && !fresh && held.page !== null) {
         // the page a person opened and gave back: the agent goes on in it as they left it
+        this.unkey(held);
         Object.assign(held, { agent, kind, keyHash: hash(key), startedAt: this.now(), seen: CONTROL_VIEWPORT } satisfies Partial<Control>);
         this.controls.delete(panelId);
         this.controls.set(panelId, held);
@@ -308,9 +314,7 @@ export class BrowserControls {
     const pane = await this.pane(paneId);
     if (this.stopped) throw new BrowserPanelRefused("browser_control_unavailable");
     if (goes()) return;
-    const unlisted = [...this.controls.values()].filter(({ listed }) => !listed);
-    if (this.options.panels.list(LOCAL_MACHINE).length + unlisted.length >= MAX_PANELS_PER_PC) throw new BrowserPanelRefused("browser_panels_full");
-    const control = this.keep(this.options.panels.newId(), pane, { opened: url, listed: false, holder: "person", personUntil: Infinity });
+    const control = this.keep(this.options.panels.reserve(), pane, { opened: url, listed: false, holder: "person", personUntil: Infinity });
     (await this.open(control)).go({ url: control.opened ?? url });
   }
 
@@ -318,7 +322,7 @@ export class BrowserControls {
   private at(paneId: string): Control | undefined {
     if (this.controls.size === 0) return undefined;
     const pane = this.local()?.snapshot?.panes.find(({ pane_id }) => pane_id === paneId);
-    const there = this.newest().filter((control) => (pane !== undefined && sameAgent(control.agent, agentIn(pane))) || (taken(control) && control.agent.pane_id === paneId));
+    const there = this.newest().filter((control) => pane === undefined ? taken(control) && control.agent.pane_id === paneId : sameAgent(control.agent, agentIn(pane)));
     return there.find(taken) ?? there.find(({ keyHash, kind }) => keyHash !== null && kind === (pane?.agent ?? undefined)) ?? there.find(({ keyHash }) => keyHash === null);
   }
 
@@ -423,10 +427,17 @@ export class BrowserControls {
 
   /** A page that a person opened becomes a panel of its pane's tab as they give it back: agents find it by that. */
   private async list(control: Control): Promise<void> {
-    const url = controlUrl(control.page?.url()) ?? control.opened;
+    const { panelId: id, agent } = control, url = controlUrl(control.page?.url()) ?? control.opened;
     if (url === null) return;
-    await this.options.panels.open({ machineId: LOCAL_MACHINE, paneId: control.agent.pane_id, url, id: control.panelId }).then(() => { control.listed = true; }, () => this.end(control));
-    this.changed(control.panelId);
+    try {
+      await this.options.panels.open({ machineId: LOCAL_MACHINE, paneId: (this.paneOf(control) ?? agent).pane_id, url, id });
+      control.listed = true;
+      // closed before it had its panel
+      if (control.ended) this.options.panels.close(id);
+    } catch {
+      this.end(control);
+    }
+    this.changed(id);
   }
 
   /** The control `key` drives; refused when no control is left, or the key is another's. */
@@ -438,14 +449,14 @@ export class BrowserControls {
   }
 
   /**
-   * Throws unless the agent may use the page and hear of it now, for an action admitted at `turn`. Synchronous: what
+   * Throws unless the agent may use the page and hear of it now, for an action that was `admitted` earlier. Synchronous: what
    * follows it in the same turn sends at once. An action the person interrupted stays stopped, even once their hold has
-   * lapsed.
+   * lapsed, and so does one whose key is the control's no more.
    */
-  private agentTurn(control: Control, turn: number): ControlledPage {
+  private agentTurn(control: Control, admitted: Admitted = control): ControlledPage {
     this.lapse(control);
-    if (control.ended || control.page === null) throw new BrowserPanelRefused("browser_control_ended");
-    if (control.holder === "person" || control.turn !== turn) throw new BrowserPanelRefused("browser_control_paused");
+    if (control.ended || control.page === null || control.keyHash !== admitted.keyHash) throw new BrowserPanelRefused("browser_control_ended");
+    if (control.holder === "person" || control.turn !== admitted.turn) throw new BrowserPanelRefused("browser_control_paused");
     return control.page;
   }
 
@@ -459,14 +470,14 @@ export class BrowserControls {
     const control = this.keyed(panelId, key);
     // any web page, as a panel's page is; never a file, a browser page or a script
     if (action.kind === "navigate" && controlUrl(action.url) === null) throw new BrowserPanelRefused("browser_not_web");
-    const { turn } = control;
-    this.agentTurn(control, turn);
+    this.agentTurn(control);
+    const { turn, keyHash } = control, admitted = { turn, keyHash };
     const result = await this.turn(control, async () => {
       const stop = new AbortController();
       control.inflight = stop;
       try {
         // done or failed, what came of it would tell what is on a page the person took meanwhile
-        return await this.perform(control, action, turn, stop.signal).finally(() => { this.agentTurn(control, turn); });
+        return await this.perform(control, action, admitted, stop.signal).finally(() => { this.agentTurn(control, admitted); });
       } catch (error) {
         if (error instanceof BrowserPanelRefused || error instanceof ActionFailed) throw error;
         if (control.ended) throw new BrowserPanelRefused("browser_control_ended");
@@ -485,11 +496,11 @@ export class BrowserControls {
     control.lastAction = { by: "agent", kind, ...extra, at: this.now() };
   }
 
-  private async perform(control: Control, action: AgentAction, turn: number, signal: AbortSignal): Promise<ActionResult> {
-    const page = this.agentTurn(control, turn);
+  private async perform(control: Control, action: AgentAction, admitted: Admitted, signal: AbortSignal): Promise<ActionResult> {
+    const page = this.agentTurn(control, admitted);
     /** sent whole, in the turn in which the agent is found to have the page still */
     const send = (...calls: InputCall[]): Promise<void> => {
-      const sent = this.agentTurn(control, turn).input(...calls);
+      const sent = this.agentTurn(control, admitted).input(...calls);
       control.sent = sent.catch(() => undefined);
       return sent;
     };
@@ -504,15 +515,16 @@ export class BrowserControls {
         return { kind: "read", page: read };
       }
       case "screenshot": {
-        control.seen = page.size();
-        const data = await page.screenshot();
+        const { data, ...size } = await page.screenshot();
+        this.agentTurn(control, admitted);
+        control.seen = size;
         this.did(control, "screenshot");
         return { kind: "screenshot", mime: "image/png", data };
       }
       case "navigate":
         await page.navigate(action.url, signal).catch(() => {
           // the person took the page while it loaded: that is why the wait ended
-          this.agentTurn(control, turn);
+          this.agentTurn(control, admitted);
           throw new ActionFailed(`The page at ${action.url} did not load.`);
         });
         this.did(control, "navigate", { target: action.url });
@@ -608,12 +620,18 @@ export class BrowserControls {
 
   endByAgent(panelId: string, key: string): void {
     const control = this.keyed(panelId, key);
-    this.agentTurn(control, control.turn);
+    this.agentTurn(control);
     if (control.opened === null) return this.end(control);
     // a page of the person's stays for them: the agent alone is done with it
-    control.keyHash = null;
-    for (const socket of [...control.cdp.keys()]) socket.close("browser_control_ended");
+    this.unkey(control);
     this.changed(panelId);
+  }
+
+  /** The control's key drives nothing any more: neither what it has under way there nor its tools. */
+  private unkey(control: Control): void {
+    control.keyHash = null;
+    control.inflight?.abort();
+    for (const socket of [...control.cdp.keys()]) socket.close("browser_control_ended");
   }
 
   /**
@@ -623,7 +641,7 @@ export class BrowserControls {
    */
   connectCdp(panelId: string, key: string, socket: CdpSocket): CdpConnection {
     const control = this.keyed(panelId, key);
-    const page = this.agentTurn(control, control.turn);
+    const page = this.agentTurn(control);
     const session = new AgentCdp(page.wire, {
       did: (kind, extra = {}) => {
         // a reload names no address: the page's own is the one it opened
@@ -647,7 +665,8 @@ export class BrowserControls {
     control.ended = true;
     clearTimeout(control.release);
     if (this.controls.get(control.panelId) === control) this.controls.delete(control.panelId);
-    for (const socket of [...control.cdp.keys()]) socket.close("browser_control_ended");
+    if (!control.listed) this.options.panels.release(control.panelId);
+    this.unkey(control);
     // no control is left to name its address: the next start listens again
     if (this.controls.size === 0) this.cdp?.idle();
     control.page?.close();

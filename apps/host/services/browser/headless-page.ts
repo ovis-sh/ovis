@@ -83,8 +83,8 @@ export interface ControlledPage {
   /** asks the page itself for its address and title, which waits for one on its way: what was just done there may have changed them */
   look(): Promise<void>;
   evaluate(script: string): Promise<unknown>;
-  /** the viewport as a PNG of one pixel to each of its CSS pixels, base64 */
-  screenshot(): Promise<string>;
+  /** the viewport as a PNG of one pixel to each of its CSS pixels, base64, and its size in it */
+  screenshot(): Promise<{ readonly data: string; readonly width: number; readonly height: number }>;
   close(): void;
 }
 
@@ -129,8 +129,8 @@ const MOST_DOTS = 4_000_000;
 const ASK_MS = 200;
 /** How long after another page has come a picture of the one before may still come (measured: 124 ms); every second one never does. */
 const LATE_MS = 500;
-/** How long the page has to say where it is scrolled to, before its last frame is taken at its word. */
-const SAYS_MS = 1_000;
+/** How long the page has to say where it is scrolled to (a very busy one: 120 ms), before its last frame is taken at its word. */
+const SAYS_MS = 200;
 const CALL_WAIT_MS = 30_000;
 /** How long an agent's own call waits (agent-cdp.ts): its tool sets its own waits, which may be longer than this server's. */
 const AGENT_CALL_WAIT_MS = 10 * 60_000;
@@ -530,10 +530,10 @@ async function openTab(running: Running, { onFrame, onChange, onExit }: PageEven
         void inTurn(setView);
       });
     };
-    /** a picture as `asked` would have it by its turn */
-    const taken = (asked: () => Record<string, unknown>): Promise<Record<string, unknown>> => inTurn(async () => {
-      const picture = await answered(call("Page.captureScreenshot", asked()), LATE_MS);
-      if (picture) return picture;
+    /** a picture as `asked` would have it by its turn, and how large the page is in it */
+    const taken = (asked: () => Record<string, unknown> | Promise<Record<string, unknown>>) => inTurn(async () => {
+      const { width, height } = view, picture = await answered(call("Page.captureScreenshot", await asked()), LATE_MS);
+      if (picture) return { data: picture["data"] as string, width, height };
       // Chrome does not set the page back then either
       setView();
       throw new Error("another page came");
@@ -608,7 +608,7 @@ async function openTab(running: Running, { onFrame, onChange, onExit }: PageEven
     let crowded = false;
     let rest: ReturnType<typeof setTimeout> | undefined;
     /** where the page was scrolled to in its last frame */
-    let scrolled = { pageX: 0, pageY: 0 };
+    let scrolled = { x: 0, y: 0 };
     /**
      * What Chrome dropped of a page that rests by now never comes by itself: shows the page as it is, unless a frame comes
      * first. The screencast runs on: stopped as another page comes, it does not start again.
@@ -617,7 +617,7 @@ async function openTab(running: Running, { onFrame, onChange, onExit }: PageEven
       crowded = false;
       const before = last;
       patience = Math.min(2 * patience, MOST_REST_MS);
-      void taken(() => FRAME).then(({ data }) => { if (last === before && fits(data as string)) show(data as string); }, () => undefined);
+      void taken(() => FRAME).then(({ data }) => { if (last === before && fits(data)) show(data); }, () => undefined);
     };
     const rests = (): void => {
       clearTimeout(rest);
@@ -627,7 +627,7 @@ async function openTab(running: Running, { onFrame, onChange, onExit }: PageEven
     offs.push(pipe.on("Page.screencastFrame", (params) => {
       const data = params["data"] as string;
       const metadata = params["metadata"] as { deviceWidth: number; deviceHeight: number; scrollOffsetX: number; scrollOffsetY: number };
-      scrolled = { pageX: metadata.scrollOffsetX, pageY: metadata.scrollOffsetY };
+      scrolled = { x: metadata.scrollOffsetX, y: metadata.scrollOffsetY };
       waiting += 1;
       // frames that show nothing new take their places too; a busy server may never see three wait at once
       crowded ||= waiting === FRAMES_AHEAD || (waiting > 1 && data !== last);
@@ -643,19 +643,18 @@ async function openTab(running: Running, { onFrame, onChange, onExit }: PageEven
     running.exits.add(exit);
     /** the agent's own sessions on the page itself, and not on a frame or a worker of it */
     const tools = new Set<string>();
+    /** Where the page is scrolled to by now. It does not say while another one is on its way. */
+    const place = (): Promise<typeof scrolled> => Promise.race([
+      call("Page.getLayoutMetrics").then(({ cssVisualViewport }) => { const { pageX: x, pageY: y } = cssVisualViewport as { pageX: number; pageY: number }; return { x, y }; }),
+      new Promise<typeof scrolled>((resolve) => { setTimeout(() => resolve(scrolled), SAYS_MS); }),
+    ]);
     /** A picture as an agent asks for it, of one pixel to each of the page's where a window has it sharper: what it sees there is where it clicks. */
-    const seen = async (params: Record<string, unknown>): Promise<Record<string, unknown>> => {
-      const part = params["clip"] as Record<string, unknown> | undefined;
-      // asked before its turn: while another page is on its way this one does not answer, and a window's size waits for no answer
-      const at = part || wanted.sharpness === 1 ? scrolled : await Promise.race([
-        call("Page.getLayoutMetrics").then(({ cssVisualViewport }) => cssVisualViewport as typeof scrolled),
-        new Promise<typeof scrolled>((resolve) => { setTimeout(() => resolve(scrolled), SAYS_MS); }),
-      ]);
-      return taken(() => {
-        const { width, height, sharpness } = view, clip = part ?? { x: at.pageX, y: at.pageY, width, height };
-        return sharpness === 1 ? params : { ...params, clip: { ...clip, scale: (typeof clip["scale"] === "number" ? clip["scale"] : 1) / sharpness } };
-      });
-    };
+    const seen = (params: Record<string, unknown>) => taken(async () => {
+      const { width, height, sharpness } = view;
+      if (sharpness === 1) return params;
+      const clip = params["clip"] as Record<string, unknown> | undefined ?? { ...await place(), width, height };
+      return { ...params, clip: { ...clip, scale: (typeof clip["scale"] === "number" ? clip["scale"] : 1) / sharpness } };
+    });
     const wire: PageWire = {
       targetId,
       attach: async () => {
@@ -684,7 +683,7 @@ async function openTab(running: Running, { onFrame, onChange, onExit }: PageEven
           hear(reply);
           if (view !== OWN_VIEW) void inTurn(setView);
         });
-        else void seen(params).then((result) => hear({ result }), ({ message }: Error) => hear({ error: { code: -32000, message } }));
+        else void seen(params).then(({ data }) => hear({ result: { data } }), ({ message }: Error) => hear({ error: { code: -32000, message } }));
         return () => { waits = false; };
       },
       stopLoading: () => ask("Page.stopLoading"),
@@ -746,9 +745,7 @@ async function openTab(running: Running, { onFrame, onChange, onExit }: PageEven
         if (answer["exceptionDetails"] !== undefined) throw new Error("the page's script failed");
         return (answer["result"] as { value?: unknown }).value;
       },
-      async screenshot() {
-        return (await seen({ format: "png" }))["data"] as string;
-      },
+      screenshot: () => seen({ format: "png" }),
       close() {
         if (closed) return;
         teardown();

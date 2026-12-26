@@ -396,6 +396,26 @@ it.skipIf(process.platform === "win32")("gives the page a size that comes while 
   await gone();
 }));
 
+it.skipIf(process.platform === "win32")("takes an agent's picture of the page as it is by its turn, and says how large that is", () => withFakeBrowser("", async ({ browser, asked, gone }) => {
+  const page = await browser.openPage(EVENTS);
+  page.go({ url: "https://example.com/long" });
+  await until(() => page.url() !== "about:blank");
+  page.view({ width: 700, height: 500, sharpness: 2 });
+  await until(() => asked("Page.captureScreenshot").length === 1);
+  page.view({ width: 800, height: 600, sharpness: 2 });
+  const picture = page.screenshot();
+  await page.input(["Input.insertText", { text: "a" }]);
+  // it may be scrolled elsewhere before that
+  expect(asked("Page.getLayoutMetrics")).toEqual([]);
+  await page.evaluate("0");
+  await until(() => asked("Page.captureScreenshot").length === 2);
+  await page.evaluate("0");
+  expect(await picture).toMatchObject({ width: 800, height: 600 });
+  expect(asked("Page.captureScreenshot")[1]?.params).toEqual({ format: "png", clip: { x: 0, y: 300, width: 800, height: 600, scale: 0.5 } });
+  page.close();
+  await gone();
+}));
+
 it.skipIf(process.platform === "win32")("gives up a picture that another page left unanswered, sizes the page again and takes the next one of that page", () => withFakeBrowser("", async ({ browser, asked, gone }) => {
   const page = await browser.openPage(EVENTS);
   page.go({ url: "https://example.com/long" });
@@ -404,7 +424,7 @@ it.skipIf(process.platform === "win32")("gives up a picture that another page le
   await until(() => asked("Page.captureScreenshot").length === 1);
   page.go({ url: "https://example.com/" });
   expect(await lost).toBe("another page came");
-  expect(Buffer.from(await page.screenshot(), "base64").toString()).toBe("session-1");
+  expect(Buffer.from((await page.screenshot()).data, "base64").toString()).toBe("session-1");
   expect(sizes(asked)).toEqual([metrics(1280, 800)]);
   page.close();
   await gone();
