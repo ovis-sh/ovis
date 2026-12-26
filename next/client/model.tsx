@@ -5,6 +5,7 @@ import type { ChatReader } from "./chat/reader.ts";
 import { later } from "./later.ts";
 import { act, stops, uuid } from "./outbox.ts";
 import { Mark } from "./parts.tsx";
+import { settingsVersion } from "./settings.ts";
 import { shows } from "./used.ts";
 import { t } from "./chat/words.ts";
 
@@ -91,8 +92,8 @@ export function ModelPill({ control, pane }: { control: ModelControl; pane: Pane
   const words = useRef<HTMLSpanElement>(null), fitted = useRef<{ to: readonly unknown[]; end: () => void }>(undefined);
   useLayoutEffect(() => {
     const line = words.current, pill = line?.parentElement!.parentElement, before = pill?.previousElementSibling;
-    // to measure it lays the page out: only for other words, or beside another one
-    const to = [line, pill, before, pill?.className, pill?.childElementCount, line?.parentElement!.childElementCount, line?.textContent];
+    // to measure it lays the page out: only for other words, for letters that may be of another size or font by now, or beside another one
+    const to = [line, pill, before, pill?.className, pill?.childElementCount, line?.parentElement!.childElementCount, line?.textContent, line && [...line.children].map(({ className }) => String(className)).join(), settingsVersion(), document.fonts.size];
     if (fitted.current?.to.every((one, at) => one === to[at])) return;
     fitted.current?.end();
     fitted.current = undefined;
