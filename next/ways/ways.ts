@@ -11781,6 +11781,26 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(pc.preferences["theme"], "light");
   } },
 
+  "settings let the keyboard reach the themes also with one that only the old Ovis draws, and say which languages are only for that one": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(() => { localStorage.setItem("ovis:settings", JSON.stringify({ theme: "dark", darkTheme: "gruvbox", lightTheme: "codex" })); });
+    await open("/next/settings/appearance");
+    const strip = page.getByRole("radiogroup", { name: "Dark theme" });
+    await see(strip);
+    equal(await strip.locator('[role="radio"][aria-checked="true"]').count(), 0);
+    equal(await strip.locator('[role="radio"][tabindex="0"]').count(), 1);
+    await strip.locator('[role="radio"][tabindex="0"]').focus();
+    await page.keyboard.press("ArrowRight");
+    await see(strip.locator('[role="radio"][aria-checked="true"][tabindex="0"]:focus'));
+    await see(page.locator('html[data-palette="charcoal"]'));
+    const language = page.getByRole("combobox", { name: "Language" });
+    await language.click();
+    for (const name of ["日本語", "简体中文"]) await see(page.getByRole("option", { name: `${name} (old Ovis only)` }));
+    for (const name of ["English", "한국어"]) await see(page.getByRole("option", { name, exact: true }));
+    await page.getByRole("option", { name: "日本語" }).click();
+    await see(language.getByText("日本語 (old Ovis only)"));
+  } },
+
   "settings on a phone fill the screen without sideways scroll and retry when the chunk fails": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.lacks = /settings-screen-/;

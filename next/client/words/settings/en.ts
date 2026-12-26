@@ -12,7 +12,7 @@ export const words = {
     theme: "Theme", dark: "Dark", light: "Light", system: "System", darkTheme: "Dark theme", lightTheme: "Light theme", showDark: "Show dark themes", showLight: "Show light themes",
     uiFontSize: "Interface font size", uiFont: "Interface font", uiFontCustom: "Custom interface font", custom: "Custom", terminalFont: "Terminal font",
     terminalLineHeight: "Terminal line height", chatFont: "Chat font", fileFontSize: "File text size", density: "Density", comfortable: "Comfortable", compact: "Compact",
-    language: "Language", pcLoad: "PC load", showUsage: "Plan limits", dec: (label: string) => `Decrease ${label}`, inc: (label: string) => `Increase ${label}`,
+    language: "Language", oldOnly: (language: string) => `${language} (old Ovis only)`, pcLoad: "PC load", showUsage: "Plan limits", dec: (label: string) => `Decrease ${label}`, inc: (label: string) => `Increase ${label}`,
   },
   chat: {
     defaultView: "Panes open in", auto: "Auto", chat: "Chat", terminal: "Terminal", thinking: "Show thinking", hidden: "Hidden", folded: "Folded", expanded: "Expanded",

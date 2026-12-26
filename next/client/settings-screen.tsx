@@ -96,10 +96,12 @@ function ThemeStrip({ w, own, watchOnly, side, onSide }: { w: SettingsWords; own
   const active = chosen(side), other = side === "dark" ? "light" : "dark", modeOf = (id: ThemeKey) => ONE_SIDED[id] ?? side;
   const imported = typeof fields(saved("ovis:custom-themes"))[side] === "string" && fields(saved("ovis:custom-themes"))[side] !== "";
   const first = THEMES.filter((id) => modeOf(id) === side), rest = THEMES.filter((id) => modeOf(id) !== side), label = side === "dark" ? w.appearance.darkTheme : w.appearance.lightTheme;
+  // one that only the old Ovis draws has no card here, and the keyboard needs one to come in by
+  const stop = !imported && THEMES.some((id) => id === active) ? active : first[0];
   const card = (id: ThemeKey) => {
     const [bg, panel, raised, line, accent, text, dim, primary] = PALETTES[`${id.replace(/-(?:latte|day)$/, "")} ${modeOf(id)}`]!.split(" "), on = !imported && active === id;
     return (
-      <button key={id} type="button" role="radio" aria-checked={on} tabIndex={on || (imported && id === first[0]) ? 0 : -1} disabled={watchOnly} onClick={() => set(side === "dark" ? "darkTheme" : "lightTheme", id, own)} style={{ width: "7rem" }}
+      <button key={id} type="button" role="radio" aria-checked={on} tabIndex={id === stop ? 0 : -1} disabled={watchOnly} onClick={() => set(side === "dark" ? "darkTheme" : "lightTheme", id, own)} style={{ width: "7rem" }}
         className={`flex flex-none flex-col gap-1.5 rounded-lg border p-1.5 text-left text-xs disabled:opacity-50 ${on ? "border-line-strong bg-hover font-medium text-strong shadow-card" : "border-transparent text-dim hover:bg-hover hover:text-text"}`}>
         <span className="flex h-13.5 w-full gap-1 rounded-sm border p-1" aria-hidden="true" style={{ background: bg, borderColor: line }}>
           <span className="flex w-8 flex-col gap-1 rounded-xs border p-1" style={{ background: panel, borderColor: line }}><i className="block h-1 rounded-full" style={{ background: accent }} /><i className="block h-1 w-4/5 rounded-full opacity-70" style={{ background: dim }} /></span>
@@ -146,7 +148,7 @@ function AppearancePage({ w, own, watchOnly, narrow }: { w: SettingsWords; own: 
     </Card>
     <Card>
       <Row icon={Rows3} label={w.appearance.density} wide><Segmented label={w.appearance.density} value={all["density"] === "compact" ? "compact" : "comfortable"} onChange={(v) => set("density", v, own)} options={[{ value: "comfortable", label: w.appearance.comfortable }, { value: "compact", label: w.appearance.compact }]} /></Row>
-      <Row icon={Languages} label={w.appearance.language} note={isOutdated() && <span className="inline-flex items-center gap-2 text-accent">{w.reloadLanguage}<button type="button" className="underline" onClick={() => location.reload()}>{w.reload}</button></span>}><Choice label={w.appearance.language} value={settings.language ?? "system"} disabled={watchOnly} onChange={(v) => set("language", v, own)} options={[{ value: "system", label: w.appearance.system }, { value: "en", label: "English" }, { value: "zh", label: "简体中文" }, { value: "ja", label: "日本語" }, { value: "ko", label: "한국어" }]} /></Row>
+      <Row icon={Languages} label={w.appearance.language} note={isOutdated() && <span className="inline-flex items-center gap-2 text-accent">{w.reloadLanguage}<button type="button" className="underline" onClick={() => location.reload()}>{w.reload}</button></span>}><Choice label={w.appearance.language} value={settings.language ?? "system"} disabled={watchOnly} onChange={(v) => set("language", v, own)} options={[{ value: "system", label: w.appearance.system }, { value: "en", label: "English" }, { value: "zh", label: w.appearance.oldOnly("简体中文") }, { value: "ja", label: w.appearance.oldOnly("日本語") }, { value: "ko", label: "한국어" }]} /></Row>
       {!narrow && <SwitchRow icon={Gauge} label={w.appearance.pcLoad} checked={settings.pcLoad} onChange={(v) => set("pcLoad", v, own)} />}
       <SwitchRow icon={Gauge} label={w.appearance.showUsage} note={usageOn ? w.reloadUsage : undefined} checked={usageOn} disabled={watchOnly} onChange={(v) => set("showUsage", v, own)} />
     </Card>
