@@ -56,14 +56,16 @@ export async function keptUnder<T>(prefix: string): Promise<Map<string, T>> {
 }
 
 /** How many writes took longer: the store does one after the other, so until they are done nobody waits for another. */
-let late = 0;
+let late = 0, slow: Promise<unknown> = Promise.resolve();
 export const isLate = (): boolean => late > 0;
+/** Once those are done. */
+export const caughtUp = (): Promise<unknown> => slow;
 
 /** What `writes` gives, undefined where that takes long: the store has it later, in its turn. */
 export async function inTime(writes: Promise<boolean>): Promise<boolean | undefined> {
   if (late > 0) return undefined;
   const done = await soon(writes, STORE_MS, "store");
-  if (done === undefined) { late++; void writes.then(() => { late--; }); }
+  if (done === undefined) { late++; slow = Promise.all([slow, writes.then(() => { late--; })]); }
   return done;
 }
 /** `write` for who does not wait longer than that. */

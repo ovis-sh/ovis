@@ -1158,6 +1158,30 @@ export const WAYS: Ways = {
     await see(box(page));
   } },
 
+  "what draws a terminal is asked for as somebody begins to press what leads to one, and no word in the chat moves meanwhile": { size: { width: 1280, height: 700 }, async walk({ page, pc, open }) {
+    let asked = false;
+    page.on("request", (request) => { asked ||= request.url().endsWith(".wasm"); });
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk({ type: "text", text: "It **reads `idempotency-key` first**." }));
+    await open("/next/pane/pay");
+    const link = page.getByRole("link", { name: "Terminal", exact: true }), code = page.locator("strong > code"), wide = async (): Promise<number> => (await code.boundingBox())!.width;
+    await see(code);
+    await page.evaluate("document.fonts.ready.then(() => {})");
+    const before = await wide(), comes = pc.hold(/\/JetBrainsMono-Bold/);
+    await link.hover();
+    equal(asked, false);
+    await page.mouse.down();
+    // a terminal's bold letters are those of bold code too
+    await until(() => asked && pc.parts.some((path) => path.includes("/JetBrainsMono-Bold")));
+    equal(await wide(), before);
+    comes();
+    await until(() => page.evaluate<boolean>("[...document.fonts].some(({ family, weight, status }) => family.includes('Ovis Mono') && weight === '700' && status === 'loaded')"));
+    equal(await wide(), before);
+    equal(await link.getAttribute("aria-current"), null);
+    await page.mouse.up();
+    await see(page.locator(".pane-terminal"));
+  } },
+
   "a message is typed once and stands in the chat once": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.onMessage = (pane, { text }) => setTimeout(() => pc.say(pane, { type: "user", id: "new", at: Date.now(), text, files: [] }), 300);
@@ -5651,6 +5675,22 @@ export const WAYS: Ways = {
     deepEqual([holes(lines), lines.at(-1)], [0, 799]);
   } },
 
+  "what was found far up keeps its place over a reload": { async walk({ page, pc, open }) {
+    const { line, find } = await farUp(page, pc, open);
+    await find();
+    await until(() => page.evaluate(() => (sessionStorage.getItem("ovis:next-places") ?? "").includes("pay|")));
+    await until(() => page.evaluate(() => new Promise<boolean>((done) => {
+      indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+        const db = (target as IDBOpenDBRequest).result, got = db.transaction("kept").objectStore("kept").get("chat:|pay|left");
+        got.onsuccess = () => { db.close(); done(Boolean(got.result?.view?.apart?.entries?.some((entry: { text?: string }) => entry.text?.includes("Line 312.")))); };
+      };
+    })));
+    await page.reload();
+    await see(line(312));
+    await until(() => inView(line(312)));
+    equal(await inView(line(312)), true);
+  } },
+
   "while an agent makes its conversation shorter the chat says that and names no step, and says after it that it works": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.chats.set("pay", talk({ type: "user", text: "Fix it" }, { type: "tool", name: "Bash", summary: "bun test", ok: true }));
@@ -6228,11 +6268,29 @@ export const WAYS: Ways = {
     await page.getByText("Line 76.").evaluate((line) => line.scrollIntoView());
     await page.getByText("Line 35.").waitFor({ state: "attached" });
     pc.say("pay", { type: "text", id: "more", at: Date.now(), text: "One more." });
-    // the last fifty of them, without a word of what came before those
-    await until(() => page.evaluate<boolean>(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => { const got = target.result.transaction("kept").objectStore("kept").get("chat:|pay"); got.onsuccess = () => { target.result.close(); done(got.result?.view.entries.at(-1).id === "more"); }; }; })`));
+    await page.getByText("One more.").waitFor({ state: "attached" });
     const line = page.getByText("Line 90.");
     await line.evaluate((line) => line.scrollIntoView());
     const at = await rest(line);
+    // the last fifty of them, without a word of what came before those (as a cut-short cache with after: null)
+    await page.evaluate(() => { window.dispatchEvent(new Event("pagehide")); });
+    await until(() => page.evaluate(() => new Promise<boolean>((done) => {
+      indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+        const db = (target as IDBOpenDBRequest).result, got = db.transaction("kept").objectStore("kept").get("chat:|pay");
+        got.onsuccess = () => { db.close(); done(got.result?.view?.entries?.at(-1)?.id === "more"); };
+      };
+    })));
+    await page.evaluate(() => new Promise<void>((done) => {
+      indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+        const db = (target as IDBOpenDBRequest).result, store = db.transaction("kept", "readwrite").objectStore("kept"), got = store.get("chat:|pay");
+        got.onsuccess = () => {
+          const { view } = got.result;
+          store.put({ at: Date.now() + 10_000, form: got.result.form, view: { ...view, entries: view.entries.slice(-50), before: null, after: null } }, "chat:|pay");
+          store.delete("chat:|pay|left");
+          store.transaction.oncomplete = () => { db.close(); done(); };
+        };
+      };
+    }));
     await page.reload();
     await line.waitFor({ state: "attached" });
     await until(async () => await page.getByText("Line 35.").count() === 1);
@@ -8610,6 +8668,357 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await gone(said);
   } },
 
+  "a message sent after somebody went back at the terminal stands once": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.chats.set("pay", talk(
+      { type: "user", text: "First step" }, { type: "text", text: "First answer." },
+      { type: "user", text: "Second step" }, { type: "text", text: "Second answer." },
+      { type: "user", text: "Third step" }, { type: "text", text: "Third answer." },
+    ));
+    await open();
+    await see(page.getByText("Third answer."));
+    // somebody went back at the terminal, taking back the last two turns before this page read that
+    pc.chats.get("pay")!.splice(2);
+    await box(page).fill("Try from the first");
+    await page.getByRole("button", { name: "Send" }).tap();
+    await until(() => pc.typed.some((line) => line.includes("Try from the first")));
+    const now = Date.now();
+    pc.chats.get("pay")!.push(
+      { type: "user", id: "rewound-u", at: now, text: "Try from the first", files: [] },
+      { type: "text", id: "rewound-a", at: now + 10, text: "Done from the first." },
+    );
+    pc.change("pay", { chat: "rewound" });
+    await see(page.getByText("Done from the first."));
+    equal(await page.getByRole("log").getByText("Try from the first", { exact: true }).count(), 1);
+  } },
+  "a stretch of work opened after returning to the end of a chat stays open once the PC answers": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    pc.page = 80;
+    pc.chats.set("pay", talk(
+      { type: "user", text: "Check every file" },
+      ...Array.from({ length: 55 }, (_, i) => ({ type: "tool" as const, name: "Read", summary: `src/f${i}.ts`, ok: true, detail: false })),
+    ));
+    await open();
+    await see(page.getByText("Check every file"));
+    await page.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: '/next/pane/count' } }))");
+    await see(page.getByRole("heading", { name: "재고 세기" }));
+    pc.off = true;
+    await page.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: '/next/pane/pay' } }))");
+    const fold = page.getByRole("log").locator("button[aria-expanded]");
+    await see(fold);
+    await see(page.getByRole("button", { name: "Try again" }));
+    equal(await page.getByText("Check every file").count(), 0);
+    await fold.tap();
+    await see(page.getByText("src/f50.ts"));
+    pc.off = false;
+    await page.getByRole("button", { name: "Try again" }).tap();
+    await see(page.getByText("Check every file"));
+    equal(await fold.getAttribute("aria-expanded"), "true");
+    await see(page.getByText("src/f50.ts"));
+  } },
+  "a chat somebody went up in and back to the end of is kept with its newest words again": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => ({ type: "text" as const, text: `Turn ${i}. ${"Details for reading. ".repeat(5)}` }))));
+    const log = page.getByRole("log"), mark = log.getByText(/^Turn 20\./);
+    const kept = async (is: (entries: { id: string }[]) => boolean, key?: string): Promise<void> => {
+      await page.evaluate(() => { window.dispatchEvent(new Event("pagehide")); });
+      await until(async () => is(await keptOf(page, key)));
+    };
+    await open();
+    await see(log.getByText(/^Turn 119\./));
+    await until(async () => {
+      await log.evaluate((el) => { el.scrollBy(0, -el.scrollHeight); });
+      return await mark.count() > 0;
+    });
+    await mark.evaluate((el) => el.scrollIntoView());
+    await kept((entries) => entries.length >= 100, "chat:|pay|left");
+    await page.getByRole("button", { name: "To the newest" }).click();
+    await until(() => inView(log.getByText(/^Turn 119\./)));
+    for (let i = 0; i < 60; i += 1) pc.say("pay", { type: "text", id: `later-${i}`, at: Date.now() + i, text: `Later ${i}.` });
+    await see(log.getByText("Later 59."));
+    await kept((entries) => entries.at(-1)?.id === "later-59" && entries.length === 50);
+  } },
+
+  "returning to the end of a chat saves entries received while scrolled up, both by button and by scrolling": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => ({ type: "text" as const, text: `Turn ${i}. ${"Details for reading. ".repeat(5)}` }))));
+    await page.addInitScript(() => {
+      const store = window as unknown as { __chatPuts?: number };
+      store.__chatPuts = 0;
+      const put = Object.getOwnPropertyDescriptor(IDBObjectStore.prototype, "put")!.value as (this: IDBObjectStore, value: unknown, key?: IDBValidKey) => IDBRequest<IDBValidKey>;
+      IDBObjectStore.prototype.put = function (value: unknown, key?: IDBValidKey) {
+        if (key === "chat:|pay") store.__chatPuts = (store.__chatPuts ?? 0) + 1;
+        return put.call(this, value, key);
+      };
+    });
+    const fetch = pc.fetch.bind(pc);
+    let offline = false;
+    pc.fetch = async (request, path, query, behind) => offline && path.endsWith("/chat") ? new Response("offline", { status: 503 }) : fetch(request, path, query, behind);
+    const log = page.getByRole("log"), mark = log.getByText(/^Turn 20\./);
+    const scrollUp = async (): Promise<void> => {
+      await until(async () => {
+        await log.evaluate((el) => { el.scrollBy(0, -el.scrollHeight); });
+        return await mark.count() > 0;
+      });
+      await mark.evaluate((el) => el.scrollIntoView());
+      await until(() => inView(mark));
+      await until(async () => (await keptOf(page, "chat:|pay|left")).length >= 100);
+    };
+    await open();
+    await see(log.getByText(/^Turn 119\./));
+    // 1. return via "New below" button after scrolled-up reads
+    await scrollUp();
+    const putsBeforeButton = await page.evaluate(() => (window as unknown as { __chatPuts: number }).__chatPuts);
+    for (let i = 0; i < 5; i += 1) pc.say("pay", { type: "text", id: `btn-${i}`, at: Date.now() + i, text: `Button ${i}.` });
+    await until(async () => await log.getByText("Button 4.").count() === 1);
+    await Bun.sleep(100);
+    equal(await page.evaluate(() => (window as unknown as { __chatPuts: number }).__chatPuts), putsBeforeButton);
+    await page.getByRole("button", { name: /New below|To the newest/ }).click();
+    await until(async () => { const all = await keptOf(page); return all.at(-1)?.id === "btn-4" && all.length === 50; });
+    offline = true;
+    await page.reload();
+    await see(log.getByText("Button 4."));
+    // 2. return via manual scroll after scrolled-up reads
+    offline = false;
+    await page.reload();
+    await see(log.getByText("Button 4."));
+    await scrollUp();
+    const putsBeforeManual = await page.evaluate(() => (window as unknown as { __chatPuts: number }).__chatPuts);
+    for (let i = 0; i < 5; i += 1) pc.say("pay", { type: "text", id: `man-${i}`, at: Date.now() + 100 + i, text: `Manual ${i}.` });
+    await until(async () => await log.getByText("Manual 4.").count() === 1);
+    await Bun.sleep(100);
+    equal(await page.evaluate(() => (window as unknown as { __chatPuts: number }).__chatPuts), putsBeforeManual);
+    await log.evaluate((el) => { el.scrollBy(0, el.scrollHeight); });
+    await until(async () => { const all = await keptOf(page); return all.at(-1)?.id === "man-4" && all.length === 50; });
+    offline = true;
+    await page.reload();
+    await see(log.getByText("Manual 4."));
+  } },
+
+  "a chat left further up keeps its place over a reload even when more than 50 entries came since": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => ({ type: "text" as const, text: `Turn ${i}. ${"Details for reading. ".repeat(5)}` }))));
+    await page.addInitScript(() => {
+      const store = window as unknown as { __chatPuts?: number };
+      store.__chatPuts = 0;
+      const put = Object.getOwnPropertyDescriptor(IDBObjectStore.prototype, "put")!.value as (this: IDBObjectStore, value: unknown, key?: IDBValidKey) => IDBRequest<IDBValidKey>;
+      IDBObjectStore.prototype.put = function (value: unknown, key?: IDBValidKey) {
+        if (key === "chat:|pay") store.__chatPuts = (store.__chatPuts ?? 0) + 1;
+        return put.call(this, value, key);
+      };
+    });
+    await open();
+    const log = page.getByRole("log"), mark = log.getByText(/^Turn 20\./);
+    await see(log.getByText(/^Turn 119\./));
+    // scroll up past more than 50 entries until Turn 20 is in view
+    await until(async () => {
+      await log.evaluate((el) => { el.scrollBy(0, -el.scrollHeight); });
+      return await mark.count() > 0;
+    });
+    await mark.evaluate((el) => el.scrollIntoView());
+    await until(() => inView(mark));
+    await until(() => page.evaluate(() => (sessionStorage.getItem("ovis:next-places") ?? "").includes("pay|")));
+    await until(() => page.evaluate(() => new Promise<boolean>((done) => {
+      indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+        const db = (target as IDBOpenDBRequest).result, got = db.transaction("kept").objectStore("kept").get("chat:|pay|left");
+        got.onsuccess = () => { db.close(); done((got.result?.view?.entries?.length ?? 0) >= 120); };
+      };
+    })));
+    // hundreds of new entries arrive before a reload (past both the old 50-entry cache and the 400-entry backfill)
+    const extra = talk(...Array.from({ length: 420 }, (_, i) => ({ type: "text" as const, text: `Turn ${120 + i}. ${"Details for reading. ".repeat(5)}` }))).map((entry, i) => ({ ...entry, id: `extra-${i}` }));
+    pc.chats.get("pay")!.push(...extra);
+    await page.reload();
+    await see(mark);
+    await until(async () => await log.getByText(/^Turn 539\./).count() > 0);
+    await until(() => inView(mark));
+    equal(await inView(mark), true);
+    // live incremental reads while scrolled up do not rewrite IndexedDB
+    for (let i = 0; i < 5; i += 1) {
+      pc.say("pay", { type: "text", id: `live-${i}`, at: Date.now() + i, text: `Turn ${540 + i}. ${"Details for reading. ".repeat(5)}` });
+      await until(async () => await log.getByText(new RegExp(`^Turn ${540 + i}\\.`)).count() > 0);
+    }
+    await Bun.sleep(100);
+    equal(await page.evaluate(() => (window as unknown as { __chatPuts: number }).__chatPuts), 0);
+    // going out of sight keeps all 545 entries with `after`, so a second reload still stays at Turn 20
+    await page.evaluate(() => { window.dispatchEvent(new Event("pagehide")); });
+    await until(() => page.evaluate(() => new Promise<boolean>((done) => {
+      indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+        const db = (target as IDBOpenDBRequest).result, got = db.transaction("kept").objectStore("kept").get("chat:|pay|left");
+        got.onsuccess = () => { db.close(); done((got.result?.view?.entries?.length ?? 0) >= 545 && got.result?.view?.after != null); };
+      };
+    })));
+    equal(await page.evaluate(() => (window as unknown as { __chatPuts: number }).__chatPuts), 1);
+    const more = talk(...Array.from({ length: 10 }, (_, i) => ({ type: "text" as const, text: `Turn ${545 + i}. ${"Details for reading. ".repeat(5)}` }))).map((entry, i) => ({ ...entry, id: `more-${i}` }));
+    pc.chats.get("pay")!.push(...more);
+    await page.reload();
+    await see(mark);
+    await until(async () => await log.getByText(/^Turn 554\./).count() > 0);
+    await until(() => inView(mark));
+    equal(await inView(mark), true);
+    await Bun.sleep(100);
+    equal(await page.evaluate(() => (window as unknown as { __chatPuts: number }).__chatPuts), 0);
+  } },
+
+  "a chat left further up keeps its place over a reload though another tab kept its end meanwhile": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    const turns = (from: number, to: number): Entry[] => talk(...Array.from({ length: to - from }, (_, i) => ({ type: "text" as const, text: `Turn ${from + i}. ${"Details for reading. ".repeat(5)}` }))).map((entry, i) => ({ ...entry, id: `turn-${from + i}` }));
+    pc.chats.set("pay", turns(0, 120));
+    await open();
+    const log = page.getByRole("log"), mark = log.getByText(/^Turn 20\./);
+    await see(log.getByText(/^Turn 119\./));
+    await until(async () => { await log.evaluate((el) => { el.scrollBy(0, -el.scrollHeight); }); return await mark.count() > 0; });
+    await mark.evaluate((el) => el.scrollIntoView());
+    await until(() => page.evaluate(() => (sessionStorage.getItem("ovis:next-places") ?? "").includes("pay|")));
+    pc.say("pay", ...turns(120, 121));
+    await log.getByText(/^Turn 120\./).waitFor({ state: "attached" });
+    // that one is told of it last
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    await see(other.getByRole("log").getByText(/^Turn 120\./));
+    await until(async () => (await keptOf(page)).at(-1)?.id === "turn-120");
+    // more than is read to find a place that is not here
+    pc.chats.get("pay")!.push(...turns(121, 540));
+    await page.reload();
+    await see(mark);
+    await log.getByText(/^Turn 539\./).waitFor({ state: "attached" });
+    await until(() => inView(mark));
+  } },
+
+  "what came while the store of a device was late is kept once that has caught up": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    await see(page.getByText("원인은 재시도였습니다."));
+    const other = await page.context().newPage(), says = async (text: string): Promise<void> => { pc.say("pay", { type: "text", id: text, at: Date.now(), text }); await see(page.getByText(text)); };
+    await blocks(other);
+    await says("Said before it is late.");
+    await until(() => pc.late.length > 0);
+    await says("Said while it is late.");
+    await letsGo(other);
+    await until(async () => (await keptOf(page)).at(-1)?.id === "Said while it is late.");
+  } },
+
+  "an old tab with a scrolled-up chat does not overwrite a newer one or push used chats out of the store": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    const long = (prefix: string) => talk(...Array.from({ length: 120 }, (_, i) => ({ type: "text" as const, text: `${prefix} ${i}. ${"Details for reading. ".repeat(5)}` })));
+    pc.chats.set("export", long("Export"));
+    pc.chats.set("pay", long("Pay"));
+    pc.chats.set("retry", talk({ type: "text", text: "Retry fresh." }));
+    const scrollUp = async (pane: string, prefix: string, first: boolean): Promise<void> => {
+      if (first) await open(`/next/pane/${pane}`);
+      else await page.evaluate((id) => navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { open: `/next/pane/${id}` } })), pane);
+      const log = page.getByRole("log"), mark = log.getByText(new RegExp(`^${prefix} 20\\.`));
+      await see(log.getByText(new RegExp(`^${prefix} 119\\.`)));
+      await until(async () => { await log.evaluate((el) => { el.scrollBy(0, -el.scrollHeight); }); return await mark.count() > 0; });
+      await mark.evaluate((el) => el.scrollIntoView());
+      await until(() => inView(mark));
+      await until(() => page.evaluate((id) => new Promise<boolean>((done) => {
+        indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+          const db = (target as IDBOpenDBRequest).result, got = db.transaction("kept").objectStore("kept").get(`chat:|${id}|left`);
+          got.onsuccess = () => { db.close(); done((got.result?.view?.entries?.length ?? 0) >= 120); };
+        };
+      }), pane));
+    };
+    await scrollUp("export", "Export", true);
+    await scrollUp("pay", "Pay", false);
+    // simulate another tab saving a newer copy of `pay` plus 18 newer used chats (evicting `export`), all strictly older than `pagehide`
+    const newerAt = await page.evaluate(() => new Promise<number>((done) => {
+      indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+        const db = (target as IDBOpenDBRequest).result, store = db.transaction("kept", "readwrite").objectStore("kept");
+        const g1 = store.get("chat:|pay"), g2 = store.get("chat:|export");
+        g2.onsuccess = () => {
+          const base = Math.max(g1.result?.at ?? 0, g2.result?.at ?? 0) + 20, payAt = base + 100;
+          store.put({ at: payAt, form: 8, view: { from: "record", conversation: "newer", entries: [{ type: "text", id: "fresh", at: payAt, text: "From newer tab" }], before: null, after: "fresh" } }, "chat:|pay");
+          for (let i = 0; i < 18; i += 1) store.put({ at: base + 1 + i, form: 8, view: { from: "record", conversation: `used-${i}`, entries: [], before: null, after: null } }, `chat:|used-${i}`);
+          store.delete("chat:|export");
+          store.transaction.oncomplete = () => { db.close(); done(payAt); };
+        };
+      };
+    }));
+    await until(() => page.evaluate((t) => Date.now() > t + 30, newerAt));
+    await page.evaluate(() => { window.dispatchEvent(new Event("pagehide")); });
+    await Bun.sleep(150);
+    // open one more chat so the 20-chat trim runs
+    await open("/next/pane/retry");
+    await see(page.getByText("Retry fresh."));
+    await until(() => page.evaluate(() => new Promise<boolean>((done) => {
+      indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+        const db = (target as IDBOpenDBRequest).result, range = IDBKeyRange.bound("chat:", "chat:\uffff");
+        const keys = db.transaction("kept").objectStore("kept").getAllKeys(range);
+        keys.onsuccess = () => { db.close(); done(keys.result.includes("chat:|retry") && keys.result.length <= 20); };
+      };
+    })));
+    const stored = await page.evaluate(() => new Promise<{ pay: { at: number; conversation: string } | null; keys: string[] }>((done) => {
+      indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+        const db = (target as IDBOpenDBRequest).result, tx = db.transaction("kept").objectStore("kept"), range = IDBKeyRange.bound("chat:", "chat:\uffff");
+        const pay = tx.get("chat:|pay"), keys = tx.getAllKeys(range);
+        tx.transaction.oncomplete = () => { db.close(); done({ pay: pay.result ? { at: pay.result.at, conversation: pay.result.view?.conversation } : null, keys: keys.result.map(String) }); };
+      };
+    }));
+    deepEqual(stored.pay, { at: newerAt, conversation: "newer" });
+    for (let i = 0; i < 18; i += 1) ok(stored.keys.includes(`chat:|used-${i}`), `missing chat:|used-${i} in ${stored.keys.join(", ")}`);
+    equal(stored.keys.includes("chat:|export"), false);
+  } },
+
+  "reading an already kept chat does not load every kept chat to trim the store": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.chats.set("pay", talk({ type: "text", text: "Start." }));
+    pc.chats.set("export", talk({ type: "text", text: "Export ready." }));
+    await page.addInitScript(() => {
+      const store = window as unknown as { __chatScans?: number };
+      store.__chatScans = 0;
+      const getAll = Object.getOwnPropertyDescriptor(IDBObjectStore.prototype, "getAll")!.value as (this: IDBObjectStore, query?: IDBValidKey | IDBKeyRange | null, count?: number) => IDBRequest<unknown[]>;
+      IDBObjectStore.prototype.getAll = function (query?: IDBValidKey | IDBKeyRange | null, count?: number) {
+        if (query instanceof IDBKeyRange && query.lower === "chat:") store.__chatScans = (store.__chatScans ?? 0) + 1;
+        return getAll.call(this, query, count);
+      };
+    });
+    const hasEntry = (pane: string, id: string): Promise<boolean> => page.evaluate(([p, entryId]) => new Promise<boolean>((done) => {
+      indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+        const db = (target as IDBOpenDBRequest).result, got = db.transaction("kept").objectStore("kept").get(`chat:|${p}`);
+        got.onsuccess = () => { db.close(); done(got.result?.view?.entries?.some((entry: { id: string }) => entry.id === entryId) === true); };
+      };
+    }), [pane, id] as const);
+    await open();
+    await see(page.getByText("Start."));
+    await until(() => page.evaluate(() => (window as unknown as { __chatScans: number }).__chatScans >= 1));
+    const afterFirst = await page.evaluate(() => (window as unknown as { __chatScans: number }).__chatScans);
+    equal(afterFirst, 1);
+    // three more reads of the same kept chat update it without scanning every kept chat again
+    for (let i = 1; i <= 3; i += 1) {
+      pc.chats.get("pay")!.push({ type: "text", id: `step-${i}`, at: Date.now() + i, text: `Step ${i}.` });
+      pc.change("pay", { chat: `v${i}` });
+      await see(page.getByText(`Step ${i}.`));
+      await until(() => hasEntry("pay", `step-${i}`));
+    }
+    await Bun.sleep(100);
+    equal(await page.evaluate(() => (window as unknown as { __chatScans: number }).__chatScans), 1);
+    // adding a 21st key still trims the oldest kept chat
+    await page.evaluate(() => new Promise<void>((done) => {
+      indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+        const db = (target as IDBOpenDBRequest).result, tx = db.transaction("kept", "readwrite").objectStore("kept");
+        for (let i = 0; i < 19; i += 1) tx.put({ at: i + 1, form: 8, view: { from: "record", conversation: `old-${i}`, entries: [], before: null, after: null } }, `chat:|old-${i}`);
+        tx.transaction.oncomplete = () => { db.close(); done(); };
+      };
+    }));
+    await page.evaluate(() => navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { open: "/next/pane/export" } })));
+    await see(page.getByText("Export ready."));
+    await until(() => page.evaluate(() => new Promise<boolean>((done) => {
+      indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+        const db = (target as IDBOpenDBRequest).result, range = IDBKeyRange.bound("chat:", "chat:\uffff");
+        const keys = db.transaction("kept").objectStore("kept").getAllKeys(range);
+        keys.onsuccess = () => { db.close(); done(keys.result.includes("chat:|export") && !keys.result.includes("chat:|old-0") && keys.result.length === 20); };
+      };
+    })));
+    equal(await page.evaluate(() => (window as unknown as { __chatScans: number }).__chatScans), 2);
+  } },
   "an agent starts with its first message, the model and the effort that somebody chose, and an old PC is not asked for them": { async walk({ page, pc, open }) {
     const [claude, ...others] = pc.agents, start = page.getByRole("button", { name: "Start", exact: true }), startOf = () => (pc.layouts.at(-1) as { start?: Start } | undefined)?.start;
     pc.agents = [{ ...claude!, efforts: ["low", "high", "max"], models: true, first: true }, ...others];
@@ -12041,6 +12450,14 @@ const holds = (page: Page, key: string, words: string): Promise<void> => until((
   const asked = indexedDB.open("ovis-next");
   asked.onsuccess = () => { const got = asked.result.transaction("kept").objectStore("kept").getAll(IDBKeyRange.bound(${JSON.stringify(key)}, ${JSON.stringify(`${key}\uffff`)})); got.onsuccess = () => { asked.result.close(); done(got.result.some((one) => (one.what ?? one).text === ${JSON.stringify(words)})); }; };
 })`));
+
+/** What the device has kept of a chat: its end, or by "chat:|pay|left" the part that somebody left further up. */
+const keptOf = (page: Page, key = "chat:|pay"): Promise<{ id: string }[]> => page.evaluate((key) => new Promise<{ id: string }[]>((done) => {
+  indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+    const db = (target as IDBOpenDBRequest).result, got = db.transaction("kept").objectStore("kept").get(key);
+    got.onsuccess = () => { db.close(); done(got.result?.view?.entries ?? []); };
+  };
+}), key);
 
 /** Tells what came into a part of the page that is read by itself, as screen readers find it. */
 async function listens(page: Page): Promise<() => Promise<string[]>> {

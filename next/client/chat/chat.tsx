@@ -23,7 +23,7 @@ import { aboveOf, begunAt, found, GONE_MS, isAbove, isAside, isBack, isEnd, isJo
 import { usePassage } from "./comments.ts";
 import { putsKeyboardAway } from "./reads.ts";
 import { useFolds } from "./folds.ts";
-import { HANGS, isNear, useReading } from "./scroll.ts";
+import { HANGS, isLeft, isNear, useReading } from "./scroll.ts";
 import { useSteps } from "./steps.ts";
 import { useShown } from "./task.tsx";
 import { isIn, type Line, type TurnRow } from "./turns.ts";
@@ -101,8 +101,19 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   const settled = useRef((): unknown => null), subscribe = useCallback((changed: () => void) => reader.subscribe(() => { settled.current(); changed(); }), [reader]);
   const view = useSyncExternalStore(subscribe, reader.view), has = useMemo(() => view && found(sent, view), [sent, view]);
   const conversation = view?.conversation, key = view && `${draftKey}|${conversation}`, { atEnd, onScroll, toEnd, settle, halt, onPress, toRow, isAbove: isPast, seeks, returns, under, held } = useReading(scroller, content, key, view?.round), passage = usePassage();
+  const wasAtEnd = useRef<{ key: string | null; atEnd: boolean }>({ key: null, atEnd: true });
+  useEffect(() => {
+    const moved = key !== null && wasAtEnd.current.key === key && wasAtEnd.current.atEnd !== atEnd;
+    wasAtEnd.current = { key, atEnd };
+    if (moved) reader.keep();
+  }, [reader, key, atEnd]);
   useLayoutEffect(() => { settled.current = settle; }, [settle]);
-  const toNewest = useCallback((): void => { reader.leave(); toEnd(); }, [reader, toEnd]);
+  const toNewest = useCallback((): void => {
+    const wasLeft = key !== null && isLeft(key) !== undefined;
+    reader.leave();
+    toEnd();
+    if (wasLeft) reader.keep();
+  }, [reader, key, toEnd]);
   useImperativeHandle(ref, () => ({ toEnd: toNewest }), [toNewest]);
 
   // what goes on in the background is no turn any more
@@ -291,8 +302,9 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
     if (!shownNow.current.some((row) => row.kind !== "turn" && row.kind !== "gap" && isIn(row, entry))) flushSync(() => open(entry));
     if (!toRow(entry, below)) { drawTo(entry); if (!toRow(entry, below)) return false; }
     setMarked(`${conversation}|${entry}`);
+    reader.keep(true);
     return true;
-  }, [conversation, open, toRow, drawTo]);
+  }, [conversation, open, toRow, drawTo, reader]);
   // the browser's own search has found something in what is folded
   useEffect(() => {
     const over = new AbortController();
@@ -366,7 +378,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
   }, [atEnd]);
   return (
     <div className="chat relative min-h-0 flex-1 overflow-hidden">
-      <div className={`scroller flex h-full ${HANGS ? "flex-col-reverse" : "relative flex-col"} overflow-y-auto overscroll-contain scroll-pb-8 -outline-offset-2 touch:outline-none`} ref={scroller} onScroll={({ currentTarget }) => { if (onScroll()) goOn(); if (!returns() && isNear(currentTarget)) see(); }} tabIndex={0} role="log" aria-live="off" aria-label={t.chat}>
+      <div className={`scroller flex h-full ${HANGS ? "flex-col-reverse" : "relative flex-col"} overflow-y-auto overscroll-contain scroll-pb-8 -outline-offset-2 touch:outline-none`} ref={scroller} onScroll={({ currentTarget }) => { const wasLeft = key !== null && isLeft(key) !== undefined, scrolled = onScroll(); if (scrolled) goOn(); if (wasLeft && key !== null && isLeft(key) === undefined) reader.keep(); else if (scrolled && !atEnd) reader.keep(true); if (!returns() && isNear(currentTarget)) see(); }} tabIndex={0} role="log" aria-live="off" aria-label={t.chat}>
         <div className={`mx-auto w-full ${begins ? "my-auto" : key !== null && hung.current === key ? "mt-auto" : "mb-auto"} max-w-[calc(var(--chat-width)+2rem)] px-safe-4 pt-4 pb-[calc(1.25rem+var(--over,0px))] select-text`}>
           {/* until the first row is there: without either of them there would be less to scroll for a moment, and whoever reads at the beginning would be moved */}
           {(before != null || !isWhole) && <button ref={more} type="button" className="mx-auto mb-2 block min-h-11 px-4 text-sm text-accent" disabled={reading === "older" || !isWhole} onClick={() => goOn(readOlder)}>{reading === "older" || !isWhole ? t.loading : t.older}</button>}
