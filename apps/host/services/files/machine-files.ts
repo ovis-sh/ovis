@@ -37,6 +37,7 @@ const CALL_MS = 30_000;
  * - list: home, the folder as `cd` resolves it, then `<d|f|l> <size> <name>` for each entry, `-L`: a link
  *   is what it points at (`l`: dangling). GNU find gives them in one pass; elsewhere a loop of `test`, which
  *   sizes files only when they are asked for (`$4` = 1) and looks at hidden names only when asked (`$5` = 1).
+ * - folder: the folder as `cd` resolves it, for a shell to start in.
  * - stat: the file's path, size and modification time, then its first bytes, to tell text from binary.
  * - read: the same facts, then the file, when it is at most `$4` bytes: at most one byte more is read, so a
  *   file that grew or shrank since it was sized is told by its length.
@@ -50,6 +51,11 @@ case $p in
   /*) ;;
   *) [ -n "$base" ] || exit 3; p=$base/$p ;;
 esac
+if [ "$op" = folder ]; then
+  cd -- "$p" 2>/dev/null || exit 2
+  printf '%s\\000' "$PWD"
+  exit 0
+fi
 if [ "$op" = list ]; then
   cd -- "$p" 2>/dev/null && [ -r . ] || exit 2
   printf '%s\\000%s\\000' "$HOME" "$PWD"
@@ -124,7 +130,7 @@ const NOT_FOUND = { code: "not_found", message: "no readable file at that path" 
  * The script's answer: its exit code, its first NUL-terminated values (all of them, or `fields`), and the bytes
  * after them in one piece (a file's own, never split on its NULs); `cut` when hc kept only the first of them.
  */
-async function run(hc: MachineHc, args: [op: "list" | "stat" | "read", path: string, base: string | null, extra: string[]], fields = Infinity): Promise<{ code: number | null; values: Buffer[]; rest: Buffer; cut: boolean }> {
+async function run(hc: MachineHc, args: [op: "list" | "folder" | "stat" | "read", path: string, base: string | null, extra: string[]], fields = Infinity): Promise<{ code: number | null; values: Buffer[]; rest: Buffer; cut: boolean }> {
   const [op, path, base, extra] = args;
   await offered(hc, "machine.exec");
   const ran = await calling(() => hc.call("machine.exec", {
@@ -163,6 +169,26 @@ async function listFolder(hc: MachineHc, path: string, hidden: boolean, withFile
     else if (type === "f") files.push({ name: named, size: Number(size) || 0 });
   }
   return jsonResponse(directoryListing(target!, home!, directories, withFiles ? files : null, cut, posix.dirname));
+}
+
+/**
+ * The folder a create request names there, for hc to start a shell in: hc takes a path as written, so `~` is
+ * that machine's home here, never this PC's. Any other path goes as it is, for hc to check as it starts the shell.
+ */
+export async function machineFolder(hc: MachineHc, path: string): Promise<{ path: string } | Response> {
+  const asked = path.trim();
+  if (asked !== "~" && !asked.startsWith("~/")) return { path };
+  const invalid = () => badRequest("invalid_cwd", "cwd must be an existing directory");
+  if (!passable(asked)) return invalid();
+  try {
+    const { code, values } = await run(hc, ["folder", asked, null, []]);
+    if (code === 2) return invalid();
+    if (code !== 0 || values.length !== 1) throw refusal(502, "machine_refused", "that machine did not open the folder");
+    return { path: values[0]!.toString("utf8") };
+  } catch (error) {
+    if (error instanceof MachineFileRefusal) return jsonResponse({ error: { code: error.code, message: error.message } }, error.status);
+    throw error;
+  }
 }
 
 /** The file there and its facts, `read`: with its bytes; null when there is no readable file at `path`. */
