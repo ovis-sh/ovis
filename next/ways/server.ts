@@ -104,6 +104,8 @@ export class ScriptedPc {
   /** Which agents were asked for, and why none can be installed. Each runs in a terminal of its own, and is there once a way says so (`catalog`). */
   readonly installs: string[] = [];
   installRefusal: { code: string; message: string } | null = null;
+  /** So many are begun, and what stands before this PC loses the answer. */
+  installsLost = 0;
   /** The addresses that an alert was sent to try them, and what came of it where that is not 204. */
   readonly alertsTried: string[] = [];
   alertTryFails: { status: number; code: string } | null = null;
@@ -173,6 +175,7 @@ export class ScriptedPc {
     const { agent } = await request.json() as { agent: string };
     this.installs.push(agent);
     await this.part("agent-catalog/install");
+    if (this.installsLost > 0) { this.installsLost -= 1; return new Response(null, { status: 504 }); }
     if (this.installRefusal !== null) return Response.json({ error: this.installRefusal }, { status: 409 });
     return Response.json({ pane_id: "count", workspace_id: "blog", command: `install ${agent}`, shell: "posix" } satisfies AgentTabStarted);
   }
@@ -787,6 +790,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
         if (!target || target.off) return new Response(null, { status: 502 });
         if (machSub === "agent-catalog") {
           if (searchParams.get("recheck") === "1" && !target.watch) target.catalogRechecks++;
+          await target.part("agent-catalog");
           if (target.catalogFail) return Response.json({ error: { code: "failed", message: "catalog failed" } }, { status: 503 });
           return Response.json(target.catalog ?? { platform: "linux", agents: target.agents.map((a) => ({ id: a.id, name: a.name, detect: { binaries: [a.id] }, sign_in: null, install: null, no_install: null, min_version: null, state: { installed: true, binary: `/usr/local/bin/${a.id}`, on_path: true, version: "1.0.0", version_error: null, meets_min_version: true } })) } satisfies AgentCatalogResponse);
         }
@@ -799,6 +803,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
         if (apiPath === "/api/updates") return Response.json({ current_version: target.appVersion });
         if (apiPath === "/api/agent-catalog") {
           if (searchParams.get("recheck") === "1" && !target.watch) target.catalogRechecks++;
+          await target.part("agent-catalog");
           if (target.catalogFail) return Response.json({ error: { code: "failed", message: "catalog failed" } }, { status: 503 });
           return Response.json(target.catalog ?? { platform: "linux", agents: target.agents.map((a) => ({ id: a.id, name: a.name, detect: { binaries: [a.id] }, sign_in: null, install: null, no_install: null, min_version: null, state: { installed: true, binary: `/usr/local/bin/${a.id}`, on_path: true, version: "1.0.0", version_error: null, meets_min_version: true } })) } satisfies AgentCatalogResponse);
         }

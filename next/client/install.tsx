@@ -88,7 +88,7 @@ export function useInstalls(pc: PcView, there: (found: AgentCatalogResponse, age
     try {
       const r = await fetch(pcApi(pc, "agent-catalog/install"), { method: "POST", headers: { "content-type": "application/json", "x-herdr-machine": "1" }, body: JSON.stringify({ agent }), signal: within(ANSWER_MS) });
       if (r.ok) return tell("runs", (await r.json() as AgentTabStarted).pane_id);
-      const { code, message } = await readError(r, t.notDone);
+      const { code, message } = await readError(r, r.status >= 500 ? t.maybeDone : t.notDone);
       if (code === "install_running") tell("unsure", pane, (w) => w.agents.elsewhere);
       // a PC on the way may have lost the answer of the one behind it
       else tell(r.status >= 500 ? "unsure" : unsure, pane, () => message);

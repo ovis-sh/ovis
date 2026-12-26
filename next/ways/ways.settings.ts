@@ -217,7 +217,7 @@ export const SETTINGS_WAYS: Ways = {
     const press = (name: string) => sheet(page).getByRole("button", { name, exact: true }), unsure = (why: string) => sheet(page).getByRole("alert").getByText(`It is not certain whether Codex is installed. ${why}`);
     await sheet(page).getByText("Install another agent (2)", { exact: true }).click();
     // it was begun there, and only the answer is lost
-    await page.route("**/agent-catalog/install", async (route) => { await route.fetch(); await route.abort(); }, { times: 1 });
+    mini.installsLost = 1;
     await press("Install Codex").click();
     await see(unsure("No answer from the PC. It may have been done all the same."));
     deepEqual(mini.installs, ["codex"]);
@@ -230,9 +230,7 @@ export const SETTINGS_WAYS: Ways = {
     mini.put({ kind: "tab", id: "installs", name: "Install Codex", shape: { pane: [...mini.entities.values()].flatMap((one) => one.kind === "pane" ? one.id : [])[0]! }, alone: null });
     await see(press("Open terminal"));
     // it has come by the time that somebody tries once more: no installer runs again
-    let answer = (): void => {};
-    const held = new Promise<void>((go) => { answer = go; });
-    await page.route("**/agent-catalog", async (route) => { await held; await route.continue(); });
+    const answer = mini.hold(/^agent-catalog$/);
     await press("Try installing Codex again").click();
     await see(press("Installing Codex…"));
     mini.installRefusal = null;
