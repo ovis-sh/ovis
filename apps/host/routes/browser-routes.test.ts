@@ -406,22 +406,26 @@ const windows: readonly (readonly [string, Who])[] = [
 
 it("tells an agent of a page the person holds nothing but that they hold it, and still shows it to their windows", () =>
   served(async (server) => {
-    const { at, show, call } = await controlled(server);
+    const { context } = server, { at, show, call } = await controlled(server);
     await call(at, {}, { method: "POST", body: { pane_id: "t1" } });
     show({ data: "data:image/jpeg;base64,AAAA", width: 1280, height: 800 });
-    const told = async (who: Who) => {
-      const { control, frame } = (await call(at, who)).body as unknown as ControlState;
+    const told = async (who: Who, path = at) => {
+      const { control, frame } = (await call(path, who)).body as unknown as ControlState;
       return { holder: control?.holder, url: control?.url, title: control?.title, framed: frame !== null };
     };
     const page = { url: PAGE, title: "App", framed: true };
-    const nothing = { url: "", title: "", framed: false };
+    const nothing = { url: "", title: "", framed: false }, watcher = context.services.devices.pair(context.services.devices.startPairing().code, "Viewer", "watch")!;
+    /** who only watches: here, or in another Ovis, which asks for them */
+    const watching: readonly (readonly [string, Who, string])[] = [["a device", { auth: `Device ${watcher.token}` }, at], ["a device of another Ovis", { address: "100.64.0.7" }, `${at}?frame=0`]];
 
     for (const [name, who] of [...agents, ...windows]) expect([name, await told(who)]).toEqual([name, { holder: "agent", ...page }]);
     expect(code(await call(`${at}/input`, { window: true }, click))).toBe("200 ok");
     for (const [name, who] of agents) expect([name, await told(who)]).toEqual([name, { holder: "person", ...nothing }]);
     for (const [name, who] of windows) expect([name, await told(who)]).toEqual([name, { holder: "person", ...page }]);
+    for (const [name, who, path] of watching) expect([name, await told(who, path)]).toEqual([name, { holder: "person", ...nothing }]);
     expect(code(await call(`${at}/hand-back`, { window: true }, { method: "POST" }))).toBe("200 ok");
     for (const [name, who] of agents) expect([name, await told(who)]).toEqual([name, { holder: "agent", ...page }]);
+    for (const [name, who, path] of watching) expect([name, await told(who, path)]).toEqual([name, { holder: "agent", ...page, framed: false }]);
   }));
 
 it("lets no agent hand back or close a page the person holds; their window does both", () =>

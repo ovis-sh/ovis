@@ -95,8 +95,6 @@ export function nextPages(controls: BrowserControls): Pages {
   /** By page, as by each window of one: what was sent to it last, and what is read there now, for which the next waits. */
   const sent = new WeakMap<PageWindow, Promise<unknown>>(), read = new WeakMap<PageWindow, Promise<unknown>>();
   const mice = new WeakMap<PageWindow, Mouse>();
-  /** By page, the window in which each button of the mouse that is down went down: it comes up there, though another one stands in front by then. */
-  const pressed = new WeakMap<ControlledPage, Map<number, PageWindow>>();
   /** Each picture once, for all who are shown it. */
   const pictures = new WeakMap<ControlFrame, Uint8Array>();
   const bytes = (frame: ControlFrame): Uint8Array => {
@@ -141,10 +139,10 @@ export function nextPages(controls: BrowserControls): Pages {
     read.set(page, text);
     return text;
   }
-  async function done(pane: string, deed: Deed): Promise<Answer | undefined> {
+  async function done(pane: string, deed: Deed, within?: string): Promise<Answer | undefined> {
     if (deed.type === "open") { await controls.openBeside(pane, deed.url); return; }
-    const id = controls.beside(pane)?.id ?? "", whole = controls.takenBy(id), front = whole?.front(), down = whole && pressed.get(whole) || new Map<number, PageWindow>();
-    const page = deed.type !== "pointer" || deed.do === "down" ? front : (deed.do === "up" ? down.get(deed.button) : [...down.values()].at(-1)) ?? front;
+    const id = controls.beside(pane)?.id ?? "", whole = controls.takenBy(id);
+    const page = within === undefined || !whole ? whole?.front() : [whole, ...whole.windows()].find(({ targetId }) => targetId === within);
     switch (deed.type) {
       case "take": controls.take(id); return;
       case "give": leaves(id); controls.handBack(id); return;
@@ -156,9 +154,7 @@ export function nextPages(controls: BrowserControls): Pages {
     }
     if (page && read.has(page)) await read.get(page);
     // they may have given it back meanwhile
-    if (!whole || !page || controls.takenBy(id) !== whole) return;
-    if (deed.type === "pointer" && deed.do === "down") pressed.set(whole, down.set(deed.button, page));
-    if (deed.type === "pointer" && deed.do === "up") down.delete(deed.button);
+    if (!page || controls.takenBy(id) !== whole) return;
     const { width, height } = page.size(), given = page.input([inputOf(deed, { width, height })]).catch(() => undefined);
     sent.set(page, given);
     // whoever presses or writes hears no answer: what came of it is what the page shows
@@ -184,6 +180,6 @@ export function nextPages(controls: BrowserControls): Pages {
       if (!room) leaves(page);
       return controls.resize(page, room);
     },
-    does: (pane, deed) => done(pane, deed).catch((error: unknown) => ({ type: "failed", why: error instanceof BrowserPanelRefused ? WHY[error.code] ?? "failed" : "failed" })),
+    does: (pane, deed, within) => done(pane, deed, within).catch((error: unknown) => ({ type: "failed", why: error instanceof BrowserPanelRefused ? WHY[error.code] ?? "failed" : "failed" })),
   };
 }

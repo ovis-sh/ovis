@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError } from "@ovis/sdk/host";
-import { meantFor, type ControlState, type PersonInput } from "../../../../packages/protocol/browser-control.ts";
+import type { ControlState, PersonInput } from "../../../../packages/protocol/browser-control.ts";
 import { host } from "./host.ts";
 import { usePageVisible } from "./visibility.ts";
 
@@ -62,7 +62,9 @@ export function useBrowserControl(panelId: string | null, requests: Requests = h
   const target = shown?.panelId ?? null, state = shown?.state ?? null;
   const input = useCallback((given: PersonInput): void => {
     if (target === null || state === null) return;
-    const panelId = target, meant = meantFor(given, state);
+    const panelId = target, { control, frame } = state, meant = control?.window === undefined ? undefined : control.target_id;
+    // nobody presses or writes on a window that has shown nothing yet
+    if (control?.window && !frame && given.kind !== "close-window") return;
     if (given.kind !== "scroll") {
       void requests.input(panelId, given, meant).catch(() => undefined);
       return;

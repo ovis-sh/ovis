@@ -8,9 +8,9 @@ import { useBrowserControl, type BrowserControlView } from "./useBrowserControl.
 let page: Page | undefined;
 afterEach(async () => { await page?.close(); page = undefined; });
 
-const driven = (seq: number, { target_id = "x", ...more }: Partial<BrowserControl> = {}, drawnIn = target_id): ControlState => ({
-  seq, frame: { data: "data:image/jpeg;base64,AA", width: 1280, height: 800, target_id: drawnIn },
-  control: { panel_id: "p1", machine_id: "local", runs_in: "pc", profile: "agent", agent: { tab_id: "t1", pane_id: "t1:p1" }, target_id, holder: "agent", url: "https://example.com/", title: "", last_action: null, started_at: 1, ...more },
+const driven = (seq: number, more: Partial<BrowserControl> = {}, frame: ControlState["frame"] = { data: "data:image/jpeg;base64,AA", width: 1280, height: 800 }): ControlState => ({
+  seq, frame,
+  control: { panel_id: "p1", machine_id: "local", runs_in: "pc", profile: "agent", agent: { tab_id: "t1", pane_id: "t1:p1" }, target_id: "x", holder: "agent", url: "https://example.com/", title: "", last_action: null, started_at: 1, ...more },
 });
 
 /** a panel's control reads as the server gets them: each waits until the test answers it */
@@ -90,7 +90,7 @@ it("keeps reading while the window is hidden where not asked to pause", async ()
   expect(reads[1]!.signal?.aborted).toBe(false);
 });
 
-it("says with each input which page or window its picture was of, and closes the window that is in front", async () => {
+it("says with each input which page or window it is for, and does nothing in a window that shows nothing yet but close it", async () => {
   const { reads, requests } = server(), seen: [string, string | undefined][] = [], window = { target_id: "window", window: true };
   requests.input = async (_id, given, meant) => { seen.push([given.kind, meant]); return driven(1).control!; };
   const mounted = await mount(requests);
@@ -98,9 +98,11 @@ it("says with each input which page or window its picture was of, and closes the
   // an Ovis that says nothing of windows is asked for none
   await act(async () => { reads[0]!.answer.resolve(driven(1, { target_id: "page" })); });
   mounted.input({ kind: "press", key: "a" });
-  await act(async () => { reads[1]!.answer.resolve(driven(2, window, "page")); });
-  for (const input of [{ kind: "click", x: 1, y: 2 }, { kind: "close-window" }] as const) mounted.input(input);
-  await act(async () => { reads[2]!.answer.resolve(driven(3, window)); });
+  await act(async () => { reads[1]!.answer.resolve(driven(2, { target_id: "page", window: false })); });
+  mounted.input({ kind: "click", x: 1, y: 2 });
+  await act(async () => { reads[2]!.answer.resolve(driven(3, window, null)); });
+  for (const input of [{ kind: "click", x: 1, y: 2 }, { kind: "text", text: "secret" }, { kind: "scroll", dx: 0, dy: 1 }, { kind: "close-window" }] as const) mounted.input(input);
+  await act(async () => { reads[3]!.answer.resolve(driven(4, window)); });
   mounted.input({ kind: "press", key: "b" });
   expect(seen).toEqual([["press", undefined], ["click", "page"], ["close-window", "window"], ["press", "window"]]);
 });

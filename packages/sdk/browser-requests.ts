@@ -66,7 +66,7 @@ export function browserRequests(ask: Ask, base: string = BROWSER_PANELS_PATH) {
     async endControl(id: string, key: string, signal?: AbortSignal): Promise<void> {
       await ask<unknown>(one(id, `/${CONTROL_SEGMENT}`), { method: "DELETE", headers: { ...FROM_APP, [KEY_HEADER]: key }, ...(signal && { signal }) }, "browser.end");
     },
-    /** `meant`: the page or the window that it is for (`meantFor`). */
+    /** `meant`: the page or the window that it is for (`ControlInputRequest`). */
     async input(id: string, input: PersonInput, meant?: string, signal?: AbortSignal): Promise<BrowserControl> {
       const request: ControlInputRequest = { input, ...(meant !== undefined && { target_id: meant }) };
       return (await ask<{ control: BrowserControl }>(one(id, `/${CONTROL_SEGMENT}/${INPUT_SEGMENT}`), post(request, {}, signal))).control;

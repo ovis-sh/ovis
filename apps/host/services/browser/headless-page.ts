@@ -102,8 +102,8 @@ export interface ControlledPage extends PageWindow {
 }
 
 export interface PageEvents {
-  /** each frame the browser draws of the one in front, or null where that has drawn none yet, as its page takes long to come */
-  readonly onFrame: (frame: ControlFrame | null) => void;
+  /** each frame the browser draws of the one in front, and the address that this had then, or null where it has drawn none yet, as its page takes long to come */
+  readonly onFrame: (frame: ControlFrame | null, at?: string) => void;
   /** its address, its title or its way changed, or another one stands in front */
   readonly onChange?: (() => void) | undefined;
   /** the page opened a window */
@@ -325,7 +325,7 @@ class Pipe {
     const set = this.listeners.get(key) ?? new Set();
     set.add(listener);
     this.listeners.set(key, set);
-    return () => set.delete(listener);
+    return () => { if (set.delete(listener) && set.size === 0) this.listeners.delete(key); };
   }
 
   /** What waits for an answer has none to wait for: all of it, or what a session was asked that is over. */
@@ -539,8 +539,8 @@ async function startBrowser(profile: string): Promise<Running> {
   return { pipe, gone, exits, spots, tabs, make, close };
 }
 
-/** What the windows of a page have in common: the screen that they are on, and how sharp it is now. */
-interface Screen { readonly id: string | undefined; ratio: number }
+/** What the windows of a page have in common: the screen that they are on, how sharp it is now, and whether it can be sharper than one dot to a pixel: from Chrome 147 on. */
+interface Screen { readonly id: string | undefined; ratio: number; sharp: boolean }
 
 /** A window as its page has it. */
 interface Driven extends PageWindow {
@@ -600,22 +600,20 @@ function drive(pipe: Pipe, { targetId, sessionId }: Came, screen: Screen, first:
   };
   /** how the page is drawn by now, and how it is to be once all before that have had their turn */
   let view = first, wanted = first;
-  /** whether its screen can be sharper: from Chrome 147 on */
-  let sharp = screen.id !== undefined;
   const plain = (): void => {
-    sharp = false;
+    screen.sharp = false;
     void inTurn(setView);
   };
   /** Takes effect at once: no turn waits until it is `done`, which Chrome says with the next page where one is on its way. */
   const setView = (next = view): { done: Promise<unknown> } => {
-    view = sharp || next.sharpness <= 1 ? next : { ...next, sharpness: 1 };
+    view = screen.sharp || next.sharpness <= 1 ? next : { ...next, sharpness: 1 };
     const { width, height, sharpness } = view, before = screen.ratio;
     // The screen is as sharp, or on a Mac, where that is a whole number, sharper, and the page shown smaller on it. Shown
     // larger than it is, on a screen less sharp, it is as sharp too, but Chrome takes the mouse to be further down then
     // while words are marked, and scrolls there by itself
     const ratio = screen.ratio = mac ? Math.ceil(sharpness) : Math.max(1, sharpness);
     const scale = sharpness / ratio, metrics = { width, height, deviceScaleFactor: sharpness, mobile: false };
-    if (ratio !== before) void pipe.call("Emulation.updateScreen", { screenId: screen.id, width: Math.round(CONTROL_VIEWPORT.width * ratio), height: Math.round(CONTROL_VIEWPORT.height * ratio), devicePixelRatio: ratio }).catch(() => { screen.ratio = 1; if (sharp) plain(); });
+    if (ratio !== before) void pipe.call("Emulation.updateScreen", { screenId: screen.id, width: Math.round(CONTROL_VIEWPORT.width * ratio), height: Math.round(CONTROL_VIEWPORT.height * ratio), devicePixelRatio: ratio }).catch(() => { screen.ratio = 1; if (view.sharpness > 1) plain(); });
     return { done: Promise.all([
       does("Emulation.setDeviceMetricsOverride", scale === 1 ? metrics : { ...metrics, scale, dontSetVisibleSize: true }),
       ...(scale === 1 ? [] : [does("Emulation.setVisibleSize", { width: Math.round(width * scale), height: Math.round(height * scale) })]),
@@ -685,8 +683,8 @@ function drive(pipe: Pipe, { targetId, sessionId }: Came, screen: Screen, first:
     pipe.on("Page.frameRequestedNavigation", ({ disposition }) => { if (disposition === "newTab" || disposition === "newWindow") onAsk(); }, sessionId),
   );
   let last = "";
-  /** its newest picture, in front or not */
-  let drawn: ControlFrame | undefined;
+  /** its newest picture, in front or not, and where it was then */
+  let drawn: ControlFrame | undefined, at = "";
   /** how long the page is to rest before it is taken as it is: longer each time that has shown nothing new */
   let patience = REST_MS;
   const show = (data: string, { width, height }: { width: number; height: number } = view): void => {
@@ -694,7 +692,8 @@ function drive(pipe: Pipe, { targetId, sessionId }: Came, screen: Screen, first:
     last = data;
     patience = REST_MS;
     drawn = { data: `data:image/jpeg;base64,${data}`, width, height };
-    if (front) onFrame(drawn);
+    at = url;
+    if (front) onFrame(drawn, at);
     soon();
   };
   /** Whether a picture is of the size a window gave the page, up to a dot: as that changes, and as a tool takes a picture of its own, others come between. */
@@ -710,8 +709,8 @@ function drive(pipe: Pipe, { targetId, sessionId }: Came, screen: Screen, first:
   /** the acknowledgements of those that came while another one stood in front: without them Chrome draws no fourth */
   const owed: (() => void)[] = [];
   let rest: ReturnType<typeof setTimeout> | undefined;
-  /** where the page was scrolled to in its last frame */
-  let scrolled = { x: 0, y: 0 };
+  /** where the page was scrolled to in its last frame: before the first one its page has not come, and it answers nothing */
+  let scrolled: { x: number; y: number } | undefined;
   /**
    * What Chrome dropped of a page that rests by now never comes by itself: shows the page as it is, unless a frame comes
    * first. The screencast runs on: stopped as another page comes, it does not start again.
@@ -733,10 +732,11 @@ function drive(pipe: Pipe, { targetId, sessionId }: Came, screen: Screen, first:
   };
   const rests = (): void => {
     clearTimeout(rest);
-    // a window says nothing before its page has come
-    if (crowded && front) rest = setTimeout(drawn ? catchUp : () => onFrame(null), patience);
+    if (crowded && front && scrolled) rest = setTimeout(catchUp, patience);
   };
-  offs.push(() => clearTimeout(rest));
+  /** so long what stood in front before may still be seen */
+  let late: ReturnType<typeof setTimeout> | undefined;
+  offs.push(() => { clearTimeout(rest); clearTimeout(late); });
   offs.push(pipe.on("Page.screencastFrame", (params) => {
     const data = params["data"] as string;
     const metadata = params["metadata"] as { deviceWidth: number; deviceHeight: number; scrollOffsetX: number; scrollOffsetY: number };
@@ -756,9 +756,9 @@ function drive(pipe: Pipe, { targetId, sessionId }: Came, screen: Screen, first:
   /** the agent's own sessions on the page itself, and not on a frame or a worker of it */
   const tools = new Set<string>();
   /** Where the page is scrolled to by now. It does not say while another one is on its way. */
-  const place = (): Promise<typeof scrolled> => Promise.race([
+  const place = (): Promise<{ x: number; y: number }> => Promise.race([
     call("Page.getLayoutMetrics").then(({ cssVisualViewport }) => { const { pageX: x, pageY: y } = cssVisualViewport as { pageX: number; pageY: number }; return { x, y }; }),
-    new Promise<typeof scrolled>((resolve) => { setTimeout(() => resolve(scrolled), SAYS_MS); }),
+    new Promise<{ x: number; y: number }>((resolve) => { setTimeout(() => resolve(scrolled ?? { x: 0, y: 0 }), SAYS_MS); }),
   ]);
   /** A picture as an agent asks for it, of one pixel to each of the page's where a window has it sharper: what it sees there is where it clicks. */
   const seen = (params: Record<string, unknown>) => taken(async () => {
@@ -833,8 +833,8 @@ function drive(pipe: Pipe, { targetId, sessionId }: Came, screen: Screen, first:
       front = true;
       ask("Page.bringToFront");
       for (const acknowledge of owed.splice(0)) acknowledge();
-      // what it looked like, until it is drawn anew: Chrome draws nothing of one that rests
-      if (drawn) onFrame(drawn);
+      // what it looked like, until it is drawn anew: Chrome draws nothing of one that rests. Most that are new have a picture in less than a moment
+      if (drawn) onFrame(drawn, at); else late = setTimeout(() => { if (!drawn) onFrame(null); }, REST_MS);
       crowded = true;
       patience = REST_MS;
       rests();
@@ -843,6 +843,7 @@ function drive(pipe: Pipe, { targetId, sessionId }: Came, screen: Screen, first:
     hides() {
       front = false;
       clearTimeout(rest);
+      clearTimeout(late);
     },
     ends() {
       for (const off of offs) off();
@@ -926,7 +927,7 @@ async function openTab(running: Running, { onFrame, onChange, onWindow, onExit }
     const at = { left: spot * CONTROL_VIEWPORT.width, top: 0, ...CONTROL_VIEWPORT };
     screenId = running.spots === null ? undefined : await pipe.call("Emulation.addScreen", at).then(({ screenInfo }) => (screenInfo as { id: string }).id, () => undefined);
     const came = await running.make({ url: "about:blank", ...(screenId === undefined ? {} : { newWindow: true, ...at }), ...(context === undefined ? {} : { browserContextId: context }) });
-    const screen: Screen = { id: screenId, ratio: 1 };
+    const screen: Screen = { id: screenId, ratio: 1, sharp: screenId !== undefined };
     /** how large the one in front is to be */
     let view = OWN_VIEW;
     const tab: Tab = {
@@ -965,6 +966,8 @@ async function openTab(running: Running, { onFrame, onChange, onWindow, onExit }
       if (window === main) return exit();
       pages.delete(targetId);
       window.ends();
+      // what it opened last may still come
+      setTimeout(() => known.delete(targetId), ASKED_MS);
       void pipe.call("Target.closeTarget", { targetId }).catch(() => undefined);
       turns();
     };
