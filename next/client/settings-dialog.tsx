@@ -5,11 +5,10 @@ import { Held } from "./held.tsx";
 import type { ScreenProps } from "./main.tsx";
 import { useNarrow } from "./parts.tsx";
 import { SettingsView } from "./settings-screen.tsx";
+import { EASE, isPulled, useSideFree } from "./sheet.tsx";
 import { HOME } from "./way.ts";
 import { t } from "./words.ts";
 import type { SettingsWords } from "./words/settings/en.ts";
-
-const EASE = "duration-200 ease-[cubic-bezier(.32,.72,0,1)] data-swiping:duration-0";
 
 /** What the settings lie in: a dialog over the dimmed page, and on a phone a sheet from below, as in today's Ovis. */
 export function SettingsDialog({ open, w, ...props }: ScreenProps & { open: boolean; w: SettingsWords }) {
@@ -20,6 +19,7 @@ export function SettingsDialog({ open, w, ...props }: ScreenProps & { open: bool
   const { at } = last.current, page = at["page"];
   // a link that led to another page may be gone with the list it stood in
   useEffect(() => { if (open && document.activeElement === document.body) popup.current?.focus(); }, [open, page]);
+  useSideFree(open && narrow);
   /** Back on what opened them, but for who went on to something else. Safari leaves the keyboard on the page when a link is pressed. */
   const back = (): HTMLElement | false => drawn() === last.current.over && (opener instanceof HTMLElement && opener.isConnected && opener !== document.body ? opener : document.querySelector<HTMLElement>(`a[href="${HOME}/settings"]`)) || false;
   return (
@@ -27,7 +27,7 @@ export function SettingsDialog({ open, w, ...props }: ScreenProps & { open: bool
       <Drawer.Portal>
         <Drawer.Backdrop className={`fixed inset-0 bg-scrim opacity-[calc(1-var(--drawer-swipe-progress))] transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0 ${EASE}`} />
         <Drawer.Viewport className={`fixed inset-x-0 top-0 flex h-[var(--height,100dvh)] justify-center ${narrow ? "items-end" : "items-center px-safe-4 pt-[max(1rem,var(--top))] pb-[max(1rem,env(safe-area-inset-bottom,0px))]"}`}>
-          <Drawer.Popup ref={popup} aria-modal="true" aria-label={t.settings} initialFocus={popup} finalFocus={back} {...!narrow && { "data-base-ui-swipe-ignore": "" }}
+          <Drawer.Popup ref={popup} aria-modal="true" aria-label={t.settings} initialFocus={popup} finalFocus={back} onTouchEndCapture={({ currentTarget }) => { if (isPulled(currentTarget)) closeSettings(); }} {...!narrow && { "data-base-ui-swipe-ignore": "" }}
             className={`w-full overflow-hidden bg-panel outline-none [--top:0px] ${narrow ? `h-[min(92%,calc(100%-env(safe-area-inset-top,0px)-.5rem))] rounded-t-xl border-t border-hair-strong pb-safe shadow-drawer transition-transform [transform:translateY(var(--drawer-swipe-movement-y))] data-starting-style:[transform:translateY(100%)] data-ending-style:[transform:translateY(100%)] ${EASE}` : "h-full max-h-200 max-w-256.25 rounded-xl border border-hair-strong shadow-menu"}`}>
             {/* who typed into a field and then presses Escape wants out of that first */}
             <Drawer.Content className="h-full" onInput={({ target }) => { typed.current = target; }} onKeyDownCapture={({ key, target, nativeEvent }) => {

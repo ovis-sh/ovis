@@ -22,9 +22,10 @@ export function drawn(): string {
 /** They lead back to what they lie over, past their own places in the history. */
 export function closeSettings(): void {
   if (leaving || !isSet()) return;
-  closes = drawn();
-  const places = (place().deep ?? 0) + overlays();
-  if (places) back(places, () => {}); else dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
+  const to = closes = drawn(), places = (place().deep ?? 0) + overlays();
+  if (places) return back(places, () => { history.replaceState({ ...history.state, over: 0 }, "", to); });
+  late = undefined;
+  dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
 }
 /** On the way back, which takes the browser a moment: a second click in it must not lead out of the app. */
 let leaving = false;
@@ -35,8 +36,23 @@ let ending = false;
 let changed = (): void => {};
 /** The step that is on its way. */
 let step: object | undefined;
-// whoever draws the screens may come later than the first of these
-addEventListener("popstate", () => {
+let timer: ReturnType<typeof setTimeout> | undefined;
+/** Synthetic popstate dispatched by `miss()` so the capture handler knows it is count #1. */
+let missed: Event | undefined;
+/** Destination already reached by `miss()`; a real popstate arriving late at this same place must not count twice. */
+let late: { screen: string; over: number } | undefined;
+// whoever draws the screens may come later than the first of these; capture runs before back.ts and queued listeners
+addEventListener("popstate", (event) => {
+  if (event === missed) {
+    missed = undefined;
+  } else if (late && screenAt(location.href) === late.screen && overlays() === late.over) {
+    late = undefined;
+    event.stopImmediatePropagation();
+    return;
+  } else {
+    late = undefined;
+  }
+  clearTimeout(timer);
   step = undefined;
   if (!leaving) alone = false;
   leaving = uncovering = false;
@@ -46,7 +62,7 @@ addEventListener("popstate", () => {
     if (to !== here) history.replaceState(history.state, "", to);
   }
   changed();
-});
+}, true);
 
 /** How many things lie over the screen that a phone's back closes first (`useBack`). */
 export const overlays = (): number => place().over ?? 0;
@@ -54,34 +70,52 @@ export const overlays = (): number => place().over ?? 0;
 /** So long a step takes at most where the browser does not say what became of it, as in the old client. */
 const STEP_MS = 1_000;
 /**
+ * Where the browser does say it, a step may take longer than that: a phone that wakes, a heavy page. Who gives up sooner goes on
+ * to the next screen, and the step still arrives and leads away from it. `SAID_MS` after the step is done, no popstate comes any more.
+ */
+const TOLD_STEP_MS = 10_000, SAID_MS = 100;
+/**
  * So many of these screens' own places back. The pages that somebody followed in the box of a web page have places in the same
  * history: where the browser can, it passes them by, and else the first step goes back in that box and nobody here hears of it.
  * Then `other` leads there, and all go on as after a step.
  */
 function back(places: number, other: () => void): void {
   leaving = true;
-  const mine = step = {}, miss = (): void => {
+  late = undefined;
+  clearTimeout(timer);
+  const mine = step = {}, miss = (mayArrive = true): void => {
     if (step !== mine) return;
+    clearTimeout(timer);
     other();
-    dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
+    if (mayArrive) late = { screen: screenAt(location.href), over: overlays() };
+    dispatchEvent(missed = new PopStateEvent("popstate", { state: history.state }));
   };
   const { navigation } = window as { navigation?: { currentEntry: { index: number } | null; entries(): { key: string }[]; traverseTo(key: string): Record<"committed" | "finished", Promise<unknown>> } };
   const to = navigation?.currentEntry && navigation.entries()[navigation.currentEntry.index - places];
+  timer = setTimeout(miss, to ? TOLD_STEP_MS : STEP_MS);
   if (to) {
-    const { committed, finished } = navigation!.traverseTo(to.key);
-    committed.catch(miss);
-    finished.catch(() => {});
+    try {
+      const { committed, finished } = navigation!.traverseTo(to.key);
+      committed.catch(() => miss(false));
+      // Safari 27.3 can resolve committed and finished without moving or sending popstate
+      finished.then(() => { setTimeout(miss, SAID_MS); }, () => miss(false));
+    } catch { miss(false); }
   } else {
     history.go(-places);
-    setTimeout(miss, STEP_MS);
   }
 }
 
 export const isLeaving = (): boolean => leaving || ending;
+/** Pushes a place for an overlay over the current screen. */
+export function cover(): void {
+  late = undefined;
+  history.pushState({ ...history.state, over: overlays() + 1 }, "", location.href);
+}
 /** Takes so many of them out of the history. */
 export function uncover(places: number): void {
+  const over = Math.max(0, overlays() - places);
   uncovering = true;
-  back(places, () => { history.replaceState({ ...history.state, over: overlays() - places }, ""); });
+  back(places, () => { history.replaceState({ ...history.state, over }, ""); });
 }
 
 /** Leaves these screens for another page. That takes the place of what lies over the screen: to give it back first would call the page off. */
@@ -114,7 +148,8 @@ export function go(href: string, replace = false, byItself = false): void {
   alone = byItself;
   if (opens && !set) { since = undefined; opener = document.activeElement; }
   const next = { from: here, ...opens && { under: set ? under : here, deep: set ? deep + 1 : 1 } };
-  if (screen === cameFrom()) return back(1, () => { history.pushState(next, "", href); });
+  if (screen === cameFrom()) return back(1, () => { if (screenAt(location.href) !== screen) history.pushState(next, "", href); });
+  late = undefined;
   if (replace) history.replaceState(history.state, "", href); else history.pushState(next, "", href);
   changed();
 }

@@ -12,6 +12,11 @@ export const mayBePrivateUse = (glyph: string): boolean => {
 /** a glyph that may come from a face other than the grid's own (a fallback font's ⎿), whose advance is then not one cell */
 export const mayMisfit = (glyph: string): boolean => glyph.charCodeAt(0) >= 0x80;
 /**
+ * Single-cell symbols (Claude's ⏺ and ⏸) that iOS Safari draws as wide color emoji buttons unless asked for their text
+ * form (U+FE0E). Applied only when painting; libghostty's buffer, selection, copy, and search keep the bare code point.
+ */
+export const drawnGlyph = (glyph: string): string => glyph === "\u23fa" || glyph === "\u23f8" ? `${glyph}\ufe0e` : glyph;
+/**
  * How far a narrow glyph's advance may stray from its cell before the glyph is boxed to the cell. The grid's own glyphs
  * stray by its rounding alone (a fraction of a pixel spread over the row's columns); anything more, repeated along a run,
  * carries the rest of the run off the grid.
