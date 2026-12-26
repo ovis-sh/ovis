@@ -18,8 +18,8 @@ export const MACHINE_HOLD_MESSAGE = "Ovis cannot keep a message for later for Cl
 export const MACHINE_COMMAND_MESSAGE = "Claude is working, and Ovis cannot keep a command for later on another PC. Send it when Claude is done.";
 const MACHINE_SILENT_MESSAGE = "The other PC did not say which conversation is open in this terminal; nothing was typed. Send it again.";
 const MACHINE_BOX_MESSAGE = "Claude Code shows no input box in the terminal, as under a menu or a question. Close it there, then send.";
-/** Claude's commands that change the conversation in the terminal themselves. */
-const SWITCHES = /^\s*\/(?:clear|new|reset|resume|continue|branch|fork)(?:\s|$)/u;
+/** Claude's commands that change or end the conversation in the terminal themselves. */
+const LEAVES = /^\s*\/(?:clear|new|reset|resume|continue|branch|fork|exit|quit|background|bg)(?:\s|$)/u;
 /**
  * An answer that took longer than this (a send over ssh takes some 0.5 s) may be to a send hc held for somebody typing
  * there, who may have opened a menu since the box was read. hc does not tell: it calls a send that a menu took `started`.
@@ -97,7 +97,7 @@ export async function sendToMachineClaude(message: Submit, text: string, send: S
   }
   const held = wroteAt === null || performance.now() - wroteAt > HELD_MS;
   noteSubmitted(paneId, text, command, sentAt);
-  const still = SWITCHES.test(text) || await same();
+  const still = LEAVES.test(text) || await same();
   if (!still) throw unsure(still === null ? MACHINE_UNCONFIRMED_MESSAGE : MACHINE_SWITCHED_MESSAGE);
   if (held) throw unsure(MACHINE_UNCONFIRMED_MESSAGE);
   return true;

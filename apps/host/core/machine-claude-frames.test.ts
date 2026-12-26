@@ -13,7 +13,7 @@ const pane = { pane_id: "t1", terminal_id: "term-t1", agent: "claude", agent_sta
 const RULE = "─".repeat(60);
 const names = ["OVIS_HC_MACHINE", "OVIS_HC_MACHINE_ID"] as const;
 const before = names.map((name) => process.env[name]);
-let typed: string[], fault: HerdrError | null, asked: () => void, restore: (() => void)[];
+let typed: string[], fault: HerdrError | null, asked: () => void, answer: () => Promise<void>, restore: (() => void)[];
 
 beforeEach(() => {
   process.env["OVIS_HC_MACHINE"] = "lab";
@@ -21,6 +21,7 @@ beforeEach(() => {
   typed = [];
   fault = null;
   asked = () => {};
+  answer = async () => {};
   const spies = [
     spyOn(machine, "machineClaude").mockImplementation(async () => ({ pid: 7, session: "one" })),
     spyOn(herdr, "paneGet").mockImplementation(async () => pane as never),
@@ -30,6 +31,7 @@ beforeEach(() => {
       asked();
       if (confirmed === false || (guard && !guard())) throw new HerdrError("cancelled", "refused");
       typed.push(text);
+      await answer();
       if (fault) throw fault;
     }),
   ];
@@ -74,6 +76,18 @@ for (const queued of [false, true]) {
     expect(typed).toEqual(["deploy"]);
   });
 
+  it(`says ${kind} text sent again before its answer came may be typed already`, async () => {
+    const { submit } = open(), frame = { ...way(await target()), command_key: crypto.randomUUID() };
+    const written = Promise.withResolvers<void>(), { promise, resolve } = Promise.withResolvers<void>();
+    answer = () => { written.resolve(); return promise; };
+    const first = submit({ ...frame, id: 1 });
+    await written.promise;
+    expect(await submit({ ...frame, id: 2 })).toMatchObject({ id: 2, ok: false, code: "submit_changed" });
+    resolve();
+    expect(await first).toMatchObject({ id: 1, ok: true });
+    expect(typed).toEqual(["deploy"]);
+  });
+
   it(`types no ${kind} text for a page that left the pane while the machine was asked`, async () => {
     const { client, delivery, submit } = open(), frame = way(await target());
     asked = () => { delivery.holdPending(client as never, "t1"); };
@@ -81,3 +95,13 @@ for (const queued of [false, true]) {
     expect(typed).toEqual([]);
   });
 }
+
+for (const back of [false, true]) it(`types nothing for a page that ${back ? "left and came back" : "left"} while its message waited for the pane`, async () => {
+  const { client, delivery, submit } = open(), bound = await target(), attached = client.data.attached.get("t1")!;
+  client.data.attached.delete("t1");
+  const sending = submit({ expected_target: bound, id: 1 });
+  delivery.holdPending(client as never, "t1");
+  if (back) client.data.attached.set("t1", attached);
+  expect(await sending).toMatchObject({ ok: false, code: "pending_lease_lost" });
+  expect(typed).toEqual([]);
+});

@@ -16,6 +16,7 @@ import * as conversation from "../panes/conversation.ts";
 import * as agyStore from "../agents/agy/agy-store.ts";
 import * as agyModel from "./agy-model.ts";
 import * as claude from "./claude-model.ts";
+import * as machine from "../agents/claude/machine-transcript.ts";
 import { useTerminalCommandDeps } from "./type-command.ts";
 import { PI_BRIDGE_MODEL_VERSION } from "../../../packages/protocol/pi-ask-bridge.ts";
 import { handlePaneModelRequest } from "../panes/pane-model.ts";
@@ -400,6 +401,28 @@ describe("a pane's model controls, as each agent offers them (today's paths, kep
     const binding = (await json(await route(paneId))).body["binding"];
     expect(await json(await route(paneId, { binding, effort: "high" }))).toMatchObject({ status: 409, body: { error: { code: "model_change_failed" } } });
     expect(sent).toEqual([]);
+  });
+
+  it.each([true, false])("changes the model of a fresh Claude on another machine, which names the session itself (still on it: %p)", async (stays) => {
+    const paneId = freshPane(), names = ["OVIS_HC_MACHINE", "OVIS_HC_MACHINE_ID"] as const, before = names.map((name) => process.env[name]);
+    for (const name of names) process.env[name] = "lab";
+    try {
+      panes({ [paneId]: { agent: "claude" } });
+      const sent: string[] = [];
+      const session = "11111111-2222-4333-8444-555555555555";
+      let now = { model: null as string | null, history: `unwritten:${session}` }, there = session;
+      spy(machine, "machineClaude", async () => ({ pid: 7, session: there }));
+      claudeTerminal(() => now, text => { sent.push(text); now = { model: text.slice("/model ".length), history: "written" }; if (!stays) there = "99999999-2222-4333-8444-555555555555"; });
+      const binding = (await json(await route(paneId))).body["binding"];
+      const changed = await json(await route(paneId, { binding, model: "m2" }));
+      if (stays) expect(changed).toMatchObject({ status: 200, body: { applied: true, current: { model: "m2" } } });
+      else expect(changed.status).toBe(409);
+      now = { model: null, history: "unwritten:launch:pane:1" };
+      expect(await json(await route(paneId, { model: "m1" }))).toMatchObject({ status: 409 });
+      expect(sent).toEqual(["/model m2"]);
+    } finally {
+      names.forEach((name, at) => { if (before[at] === undefined) delete process.env[name]; else process.env[name] = before[at]; });
+    }
   });
 
   it.each(["unwritten:launch:pane:1", "unwritten:other"])("types nothing into a Claude whose session is not identified yet (%s)", async (history) => {

@@ -127,10 +127,13 @@ it("lets a command change the conversation, and keeps none for later", async () 
   const bound = await target();
   afterwards = () => { session = "two"; };
   expect(await send({ expected_target: bound, text: "/clear" })).toBe(true);
+  session = "one";
+  const again = await target();
+  expect(await send({ expected_target: again, text: "/exit" })).toBe(true);
   pane.agent_status = "working";
   restore.push(() => { pane.agent_status = "idle"; });
   expect(await send({ pending_target: await target(), text: "/clear", delivery: "queue" })).toBe("agent_not_ready");
-  expect(typed).toEqual(["/clear"]);
+  expect(typed).toEqual(["/clear", "/exit"]);
 });
 
 it("holds a message that names no conversation to the one known when it came", async () => {

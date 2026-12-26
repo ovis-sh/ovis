@@ -1,5 +1,5 @@
 import { appendFile, mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, join, posix } from "node:path";
+import { dirname, join, posix } from "node:path";
 import type { HcConnection } from "../../../../packages/hc/connection.ts";
 import { userHome } from "../../../../packages/protocol/user-home.ts";
 import { coreConnection } from "../../herdr-core/runtime.ts";
@@ -131,7 +131,9 @@ export class MachineTranscripts {
       const copy = this.copies.get(terminal);
       const { session, file } = await readPart(hc, pid, copy);
       if (file === null) throw new ConversationNotStarted(session, "claude-transcript", session);
-      const path = join(this.home, ".claude", "projects", basename(posix.dirname(file.path)), `${session}.jsonl`);
+      const folder = posix.basename(posix.dirname(file.path));
+      if (folder === "" || folder === "." || folder === ".." || /[\\:]/.test(folder)) throw new ConversationUnavailable("transcript_missing");
+      const path = join(this.home, ".claude", "projects", folder, `${session}.jsonl`);
       const kept = await (this.writing = this.writing.catch(() => {}).then(() => this.keep(terminal, copy, path, file)));
       if (kept && file.from + file.bytes.byteLength >= file.size) return path;
     }

@@ -22,8 +22,7 @@ import type { CodexChat } from "../dialogs/codex-side-chat.ts";
 import { codexChatOn } from "../panes/codex-chat-shown.ts";
 import type { PendingInputs, FirstMessageAsk, PendingIdentity } from "../panes/pending-input.ts";
 import { canQueueText, isQueueAgent } from "../../../packages/protocol/submit.ts";
-import { submitNotTyped } from "../../../packages/protocol/submit-outcome.ts";
-import { hcMachine } from "../herdr-core/runtime.ts";
+import { MACHINE_UNCONFIRMED_MESSAGE, submitNotTyped } from "../../../packages/protocol/submit-outcome.ts";
 import { sendToMachineClaude } from "./machine-claude-send.ts";
 import { adoptHeldPiPin, piBoundTo, submittedPi } from "./pi-target.ts";
 import type { PendingRequestBook } from "../panes/pending-requests.ts";
@@ -100,6 +99,8 @@ export type PendingFramesContext = {
 };
 
 export function createPendingFrames({ messageWriter, captureTarget, options, clients, attachments, serialize, laneBusy, authorizeSocket, submitText, queueHeld, cardWaiting, SUBMIT_DEADLINE_MS, commands, PI_RESUME_LIMIT, pending, hasGrant, elapsed, resumeKey, PI_RESUME_MS, completed, submitting, requestBook, requestFingerprint, pendingLease, pendingContext, pinPiSession, omoUnpinnedFault, typedWhileOmpStarted, dispatchPendingText, authorizePending, replayPendingOutcome, draftConfirmations, drainPending, askFirstMessage, pendingRequests, ompWaits, ompStarts, linesTyped, currentIdentity, behindCodexTurn, pushResumed, prunePi, withdrawn, piTyped, discardPiReceipt, bindLaunched, dispatchPending, takenWithPane, FIRST_MESSAGE_OWNER, isClient, agentRuns, TYPED_WHILE_WAITING, LAUNCH_GONE }: PendingFramesContext) {
+  // command keys whose text may be with the Claude of another machine already, while hc has not answered
+  const machineWrites = new Set<string>();
   // per connection and pane: the message whose Claude paste had its Enter withheld (WithheldEnterError), as pasted and where
   const withheldConfirmations = new WeakMap<SocketLike, Map<string, { text: string; identity: PendingIdentity; pasted: string }>>();
   function matchesTarget({ pane, identity }: Pick<PendingContextRead, "pane" | "identity">, target: string | undefined, agentOnly: boolean): boolean {
@@ -299,20 +300,26 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
             return;
           }
           if (receipt) commands.delete(key);
+          if (machineWrites.has(key)) throw new HerdrError("submit_changed", MACHINE_UNCONFIRMED_MESSAGE);
           if (submitting.has(key)) throw new HerdrError("pending_busy", "This draft is already being submitted");
           if (submitting.size >= PI_RESUME_LIMIT) throw new HerdrError("pending_limit", "Too many drafts are being submitted");
           submitting.add(key);
           claim = { key, hash };
           tasks.begin(key, message.pane_id, message.command_key!);
         }
-        const toMachineClaude = (text: string, leased: BrowserLease | null) => sendToMachineClaude(message, text, {
+        const toMachineClaude = (text: string, leased: BrowserLease | null, left: () => boolean = () => false) => sendToMachineClaude(message, text, {
           writer: () => messageWriter("composer", client, message.pane_id, undefined),
           lifetime: () => options.currentLifetime?.(),
           lease: () => {
+            // a page that left and came back has a lease again, which is not the one this message was sent under
+            const stays = () => { if (left()) throw new HerdrError("pending_lease_lost", "This message's page left the pane while it waited its turn; nothing was typed"); };
+            stays();
             const lease = leased ?? pendingLease(client, message.pane_id);
             return () => {
+              stays();
               authorizePending(client, message.pane_id, lease);
               if (Date.now() - arrivedAt > (options.submitDeadlineMs ?? SUBMIT_DEADLINE_MS)) throw new HerdrError("submit_timeout", "This message waited too long; nothing was typed");
+              if (claim) machineWrites.add(claim.key);
             };
           },
           arrived: arrival.claudeGeneration,
@@ -520,8 +527,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
           };
           if (waitsForOmp()) return queueForOmp();
           const goesAt = new Date().toISOString();
-          if (way?.left && hcMachine() !== null) throw new HerdrError("pending_lease_lost", "This message's page left the pane while it waited its turn; nothing was typed");
-          if (await toMachineClaude(framed.text, arrived)) { sendingAt = goesAt; return; }
+          if (await toMachineClaude(framed.text, arrived, () => way?.left === true)) { sendingAt = goesAt; return; }
           if (message.typed === true && ompStarts.has(message.pane_id)) linesTyped.set(message.pane_id, (linesTyped.get(message.pane_id) ?? 0) + 1);
           const current = message.typed === true ? null : await currentIdentity(message.pane_id, null, null, originalPi);
           if (current) {
@@ -733,7 +739,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
         result(false, fault.code, fault.message, undefined, error instanceof InputDraftError ? error.draft : null,
           error instanceof InputDraftError && error.identity && error.box !== null ? shownInputBox(error.box) : null);
       } finally {
-        if (claim) submitting.delete(claim.key);
+        if (claim) { submitting.delete(claim.key); machineWrites.delete(claim.key); }
       }
       return;
     },

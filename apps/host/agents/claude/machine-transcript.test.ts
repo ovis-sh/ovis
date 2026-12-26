@@ -63,6 +63,13 @@ describe("Claude Code's transcript on another machine of herdr-core (#4994)", ()
     expect(sent[1]).toBeLessThan(2000);
   });
 
+  it.each(["..", "..\\..\\out", "C:"])("keeps no copy outside its own folder, whatever path the machine names (%s)", async (folder) => {
+    const odd = { call: async (method: string) => method === "terminal.get" ? { foreground: { pid } }
+      : { code: 0, timed_out: false, truncated: false, stdout: Buffer.from([SESSION, `/x/${folder}/${SESSION}.jsonl`, "1:2", "3", "0", "abc"].join("\0")).toString("base64") } } as unknown as Pick<HcConnection, "call">;
+    await expect(transcripts.read(odd, "t1")).rejects.toBeInstanceOf(ConversationUnavailable);
+    expect(existsSync(join(here, ".claude"))).toBe(false);
+  });
+
   it("reads a transcript larger than one call carries", async () => {
     record(SESSION);
     const file = join(project(), `${SESSION}.jsonl`);

@@ -21,7 +21,7 @@ import { startScreenMetadata } from "../agents/common/start-screen.ts";
 import { paneRead } from "../herdr/client.ts";
 import { omoPaneSocket } from "../panes/omo-pane-socket.ts";
 import { paneConversation } from "../panes/conversation.ts";
-import { selectedPane as paneGet } from "../agents/claude/claude-selection.ts";
+import { machineClaudeNow, onMachineClaude, selectedPane as paneGet } from "../agents/claude/claude-selection.ts";
 import { ovisWriter, type Writer, admitted, inputController } from "../terminal/input-ledger.ts";
 import { samePaneSession } from "../../../packages/protocol/live-session.ts";
 import type { ConversationMetadata, ConversationTurn, HerdrPane } from "../../../packages/protocol/protocol.ts";
@@ -94,6 +94,8 @@ interface Typed {
    * by, once this control's own line went: a conversation that opened before that is someone else's.
    */
   notBegun(conversation: string | null): boolean;
+  /** Whether the pane is still on that conversation once it began, for a pane that itself carries no session to tell. */
+  began?(conversation: string | null): Promise<boolean>;
   control(sources: TerminalSources): ModelControl;
 }
 
@@ -136,7 +138,8 @@ async function typedTerminalControl(pane: HerdrPane, typed: Typed): Promise<Mode
       seen = { process, conversation, identified };
       // a first conversation is this pane's own only while the pane still holds the session the control was made for
       if (sent && first === undefined && bound && process === bound.process && conversation !== bound.conversation
-        && typed.notBegun(bound.conversation) && identified && await holds(await getTerminal(paneId))) first = conversation;
+        && typed.notBegun(bound.conversation) && identified && await holds(await getTerminal(paneId))
+        && await (typed.began?.(bound.conversation) ?? true)) first = conversation;
       // a refusal in another conversation is none of this change
       refusal = said && continues() && await holds(await getTerminal(paneId)) ? said : null;
       fresh = true;
@@ -188,14 +191,27 @@ async function claudeReports(paneId: string, written: boolean, metadata: Convers
   return { model: header.model, effort: effort ?? header.reasoning_effort, seen: { model: model === null, effort: effort === null } };
 }
 
+/**
+ * Whether `history` is the conversation this pane's Claude has yet to write. Another machine names it itself, at each look,
+ * and its panes carry no session to compare (`unwritten:launch:…` is a guess made here, and none of its names).
+ */
+const unwrittenHere = (pane: HerdrPane, history: string | null): boolean => onMachineClaude(pane)
+  ? /^unwritten:[0-9a-f-]{36}$/.test(history ?? "")
+  : pane.agent_session?.kind === "id" && history === `unwritten:${pane.agent_session.value}`;
+
 const claudeTerminalControl = (pane: HerdrPane, confirm: ConfirmModelSwitch | undefined): Promise<ModelControl | null> => typedTerminalControl(pane, {
   agent: "claude",
   // Claude writes its transcript with the first line it runs, `/model` included. `holds` keeps the pane on this session.
-  notBegun: conversation => pane.agent_session?.kind === "id" && conversation === `unwritten:${pane.agent_session.value}`,
+  notBegun: conversation => unwrittenHere(pane, conversation),
+  // `holds` sees no session change on another machine: its panes carry none
+  ...(onMachineClaude(pane) && { began: async (conversation: string | null) => {
+    const now = await machineClaudeNow({ ...pane, agent_session: null });
+    return now?.agent_session != null && `unwritten:${now.agent_session.value}` === conversation;
+  } }),
   look: async () => {
     const { metadata, history_id, turns } = await paneConversation(pane.pane_id, undefined, { prompts: 1 });
     const written = !history_id.startsWith("unwritten:");
-    const identified = written || (pane.agent_session?.kind === "id" && history_id === `unwritten:${pane.agent_session.value}`);
+    const identified = written || unwrittenHere(pane, history_id);
     return { ...await claudeReports(pane.pane_id, written, metadata), process: null, conversation: history_id, identified, refusal: claudeRefusal(turns) };
   },
   control: ({ shows, ...sources }) => claudeModelControl({
