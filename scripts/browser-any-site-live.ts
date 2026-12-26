@@ -118,7 +118,7 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     await page.keyboard.press("Enter");
     // the control's own record, as the app's window reads it
     const shown = (): Promise<string> => page.evaluate(async (path) => {
-      const response = await fetch(path, { headers: { "x-herdr-machine": "1" } });
+      const response = await fetch(path, { headers: { "x-request-id": crypto.randomUUID() } });
       return (await response.json() as { control: { url: string } }).control.url;
     }, `/api/browser-panels/${beside.panel.id}/control?frame=0`);
     let url = home;

@@ -395,14 +395,15 @@ it("keeps an agent's control to this PC and its loopback, the page's frames to d
 /** Who may be an agent. */
 const agents: readonly (readonly [string, Who])[] = [
   ["a program on this PC", {}],
+  ["a browser on this PC that opens the address itself", { headers: { "sec-fetch-site": "none", "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36" } }],
   // the SDK, the CLI and the MCP server say who they are, and send the app's Origin as a window does
   ["the SDK", { window: true, headers: { "x-ovis-client": "sdk" } }],
   ["the SDK through another Ovis", { address: "100.64.0.7", headers: { "x-ovis-client": "sdk" } }],
 ];
 /** Who reads for a window of the person's. */
 const windows: readonly (readonly [string, Who])[] = [
-  // a read carries no Origin: the browser says that the app's own page sent it
-  ["a window", { headers: { "sec-fetch-site": "same-origin" } }],
+  // a read carries no Origin, and Safari before 16.4 does not say which site it is from: the app's client numbers it
+  ["a window", { headers: { "x-request-id": "0d5e3a52-7c1f-4f0b-9a53-2f1f6f0c9f11" } }],
   ["a window through the relay", relay],
   ["a window of another Ovis", { address: "100.64.0.7" }],
 ];

@@ -44,11 +44,11 @@ const fromHere = ({ ctx, loopback, forwarded }: RouteRequest): boolean => loopba
 
 /**
  * Whether a request may be an agent's, which is told nothing of a page a person holds and does not close it under them:
- * one that names an SDK caller, or one from this PC that no window sent. A window's read carries no Origin, but its
- * browser says which site it is from.
+ * one that names an SDK caller, or one from this PC that no window sent. A window's read carries no Origin, but the
+ * app's client numbers each of its requests (apps/web/src/lib/api-request-id.ts).
  */
 const agentCaller = (route: RouteRequest): boolean =>
-  fromSdkCaller(route.request.headers) || (fromHere(route) && !personCaller(route) && !route.request.headers.has("sec-fetch-site"));
+  fromSdkCaller(route.request.headers) || (fromHere(route) && !personCaller(route) && !route.request.headers.has("x-request-id"));
 
 /**
  * `<id>/control[/act|/input|/hand-back]`: an agent's control of the panel's page. Starting and acting need no one's
