@@ -158,9 +158,10 @@ export function nextPages(controls: BrowserControls): Pages {
     of(pane) {
       const beside = controls.beside(pane);
       if (!beside) return null;
-      const { id, page, frame, taken, held, driven, reason } = beside;
+      const { id, page, frame, drawnAt, taken, held, driven, reason } = beside, { url, title } = nameOf(page);
+      const pictured = drawnAt === undefined || named(drawnAt) === url ? undefined : named(drawnAt);
       // one that is being opened is on its way
-      return { id, held, page: { ...nameOf(page), ...page?.way() ?? { loading: true, back: false, forward: false }, taken, driven, reason, shape: taken && page ? mice.get(page)?.shape : undefined }, picture: frame && bytes(frame) };
+      return { id, held, page: { url, title, pictured, ...page?.way() ?? { loading: true, back: false, forward: false }, taken, driven, reason, shape: taken && page ? mice.get(page)?.shape : undefined }, picture: frame && bytes(frame) };
     },
     left: () => controls.left().map(({ id, pane, page }) => ({ id, pane, ...nameOf(page) })),
     listen(hear) {

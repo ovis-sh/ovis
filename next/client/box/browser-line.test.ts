@@ -181,6 +181,13 @@ it("draws the newest picture, passes over those that came while one was read, an
   await until(() => last().heard.length === 4);
   // but it is known where it was then
   expect([drawn.at(-1), line.now().drawn]).toEqual(["item", PAGE]);
+  // nor is one that waited there while the page went on a picture of where it is now
+  last().says({ type: "page", uses: true, page: { ...PAGE, url: "https://example.com/next", title: "Next", pictured: PAGE.url } });
+  last().shows("behind");
+  await until(() => reads!.length === 1);
+  reads.shift()!();
+  await until(() => last().heard.length === 5);
+  expect([drawn.at(-1), line.now().page?.url, line.now().drawn]).toEqual(["behind", "https://example.com/next", { ...PAGE, title: undefined, pictured: PAGE.url }]);
   // or of one that nobody shows any more
   last().shows("last");
   await until(() => reads!.length === 1);
@@ -189,7 +196,7 @@ it("draws the newest picture, passes over those that came while one was read, an
   stop = null;
   reads.shift()!();
   await until(() => closed.length > length);
-  expect([drawn.length, closed.at(-1)]).toEqual([3, "last"]);
+  expect([drawn.length, closed.at(-1)]).toEqual([4, "last"]);
 });
 
 it("draws nothing where nobody sees it, and has a new connection when somebody comes back after long", async () => {

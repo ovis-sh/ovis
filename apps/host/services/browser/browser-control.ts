@@ -116,6 +116,8 @@ export interface PageBeside {
   /** null while it is being opened */
   readonly page: ControlledPage | null;
   readonly frame: ControlFrame | null;
+  /** the address that the page had as `frame` was drawn */
+  readonly drawnAt?: string | undefined;
   /** by a person, until they give it back; `held`: by one at all, today's short hold included */
   readonly taken: boolean;
   readonly held: boolean;
@@ -125,7 +127,7 @@ export interface PageBeside {
   readonly reason?: string | undefined;
 }
 
-interface Watched { seq: number; frame: ControlFrame | null; waiters: Set<() => void> }
+interface Watched { seq: number; frame: ControlFrame | null; /** the address that the page had then */ drawnAt?: string | undefined; waiters: Set<() => void> }
 
 const hash = (key: string): Buffer => createHash("sha256").update(key).digest();
 const sameAgent = (a: ControlAgent, b: ControlAgent): boolean =>
@@ -292,7 +294,7 @@ export class BrowserControls {
       page = await this.options.openPage({
         onFrame: (frame) => {
           if (this.controls.get(panelId) !== control) return;
-          this.watch(panelId).frame = frame;
+          Object.assign(this.watch(panelId), { frame, drawnAt: control.page?.url() });
           this.changed(panelId);
         },
         onChange: () => { if (this.controls.get(panelId) === control) this.changed(panelId); },
@@ -360,9 +362,9 @@ export class BrowserControls {
   }
 
   beside(paneId: string): PageBeside | undefined {
-    const control = this.at(paneId);
+    const control = this.at(paneId), { frame = null, drawnAt } = control && this.watched.get(control.panelId) || {};
     return control && {
-      id: control.panelId, page: control.page, frame: this.watched.get(control.panelId)?.frame ?? null,
+      id: control.panelId, page: control.page, frame, drawnAt,
       taken: taken(control), held: this.heldByPerson(control.panelId), driven: control.keyHash !== null, reason: asked(control)?.reason,
     };
   }
@@ -741,8 +743,7 @@ export class BrowserControls {
     // no control is left to name its address: the next start listens again
     if (this.controls.size === 0) this.cdp?.idle();
     control.page?.close();
-    const watched = this.watch(control.panelId);
-    watched.frame = null;
+    Object.assign(this.watch(control.panelId), { frame: null, drawnAt: undefined });
     this.changed(control.panelId);
     if (asked(control)) this.asks(control, false);
   }

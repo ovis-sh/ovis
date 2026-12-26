@@ -464,6 +464,7 @@ export type BrowserQuery = z.input<typeof BrowserQuery>;
  *           `url` is "" until it has come to its first address. `taken`: a person has it until they give it back, and no
  *           agent can do anything there or see it. `driven`: an agent has it otherwise; without that nobody does.
  *           `reason`: what that agent asks the person to do there, in words of its own, as it handed the page over.
+ *           `pictured`: the address that the pictures after this word are still of, where the page has another one by now
  *           `uses`: whether this device may use it. One that may only watch gets no picture, nor, while a person has the
  *           page, its `url` and its `title`. `shape`: of the mouse where that was last in a page that a person has, as CSS
  *           names it (`cursor`); without it the usual one
@@ -474,7 +475,7 @@ export type BrowserQuery = z.input<typeof BrowserQuery>;
  *           is longer than a `text` may be or stands in a frame of another site
  */
 export const BrowserWord = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("page"), uses: z.boolean(), page: z.nullable(z.object({ url: z.optional(z.string()), title: z.optional(z.string()), loading: z.boolean(), back: z.boolean(), forward: z.boolean(), taken: z.boolean(), driven: z.boolean(), reason: z.optional(z.string()), shape: z.optional(z.string()) })) }),
+  z.object({ type: z.literal("page"), uses: z.boolean(), page: z.nullable(z.object({ url: z.optional(z.string()), title: z.optional(z.string()), pictured: z.optional(z.string()), loading: z.boolean(), back: z.boolean(), forward: z.boolean(), taken: z.boolean(), driven: z.boolean(), reason: z.optional(z.string()), shape: z.optional(z.string()) })) }),
   z.object({ type: z.literal("failed"), why: word(["browser", "full", "address", "gone", "stuck", "failed"], "failed") }),
   z.object({ type: z.literal("copied"), n: z.int(), text: z.nullable(z.string()) }),
 ]);

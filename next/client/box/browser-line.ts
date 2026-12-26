@@ -177,8 +177,9 @@ export class BrowserLine {
     clearTimeout(this.#quiet);
     this.#quiet = undefined;
     if (typeof data !== "string") {
+      const { page } = this.#shown;
       this.#came += 1;
-      this.#next = { bytes: data, of: this.#shown.page ?? null };
+      this.#next = { bytes: data, of: page ? { ...page, ...page.pictured !== undefined && { url: page.pictured, title: undefined } } : null };
       void this.#paint();
       return;
     }

@@ -108,6 +108,11 @@ it("shows the page beside a pane as it is, its picture once for all, and one tha
   expect(pages.of("w1:p1")!.picture).toBe(picture);
   draws("two");
   expect(Buffer.from(pages.of("w1:p1")!.picture!).toString()).toBe("two");
+  // it goes on, and this one is still of where it was, until the next
+  expect(await why(pages, { type: "open", url: `${SITE}next` })).toBeUndefined();
+  expect(pages.of("w1:p1")!.page).toMatchObject({ url: `${SITE}next`, pictured: SITE });
+  draws("three");
+  expect(pages.of("w1:p1")!.page.pictured).toBeUndefined();
 }));
 
 it("does in a page a person took what they do there, and in one its agent has nothing but take or close it", () => withTempDir("ovis-pages-", async (dir) => {
