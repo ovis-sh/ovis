@@ -1,8 +1,9 @@
 import { deepEqual, equal, ok } from "node:assert/strict";
-import type { Page } from "playwright-core";
+import type { Locator, Page } from "playwright-core";
 import { gone, see, until, type Ways } from "./ways.ts";
 
 const DESKTOP = { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 } } as const;
+const PHONE = { size: { width: 390, height: 844 } } as const;
 
 /** Today's Ovis stands in for its sign-in; every address of it that the page went to. */
 async function signIn(page: Page): Promise<string[]> {
@@ -160,7 +161,7 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     // Revoke all asks confirmation first
     await page.getByRole("button", { name: "Revoke all" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Revoke all" }).click();
-    await see(page.getByText("Every paired device was revoked."));
+    await see(page.getByText("Every paired device was revoked, and the Tailscale devices this PC has seen are kept out."));
 
     // Sign out of this PC asks confirmation first
     await page.getByRole("button", { name: "Sign out of this PC" }).click();
@@ -185,7 +186,8 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     await see(page.getByText("My Phone"));
     // Away second PC is explicitly named as offline
     await see(page.getByText("맥미니", { exact: true }));
-    await see(page.getByText("No connection"));
+    // it is asked for again and again, which is said
+    await see(page.getByText("Reconnecting…"));
 
     // Refused device rename does not alter device name; retry succeeds
     pc.dev.deviceMutateFail = true;
@@ -396,6 +398,71 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     await ended();
   } },
 
+  "a window of a phone's settings comes from below, darkens them, and a phone's back takes it alone": { ...PHONE, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.tailscale = "missing";
+    pc.dev.devices = [{ id: "0000000000000001", label: "My Phone", role: "drive", created_at: "2026-12-20T00:00:00Z", last_seen_at: new Date().toISOString(), current: true }];
+    await open("/next/settings");
+    await page.getByRole("link", { name: "PCs & devices" }).tap();
+    const settings = page.getByRole("dialog", { name: "Settings", includeHidden: true }), size = page.viewportSize()!;
+    /** At the foot of the screen and as wide, with the page above it out of reach. */
+    const isSheet = async (window: Locator): Promise<void> => {
+      await until(async () => { const { x, y, width, height } = (await window.boundingBox())!; return x === 0 && width === size.width && Math.round(y + height) === size.height; });
+      equal(await settings.evaluate((el) => { const { x, y, width } = el.getBoundingClientRect(); return el.contains(el.ownerDocument.elementFromPoint(x + width / 2, y + 20)); }), false);
+      // one shade for the settings, and one over them
+      equal(await page.locator("[role=presentation].bg-scrim").count(), 2);
+    };
+    const connect = page.getByRole("dialog", { name: "Add a connection" });
+    await page.getByRole("button", { name: "Add a connection" }).tap();
+    await see(connect);
+    await isSheet(connect);
+    await connect.getByRole("tab", { name: "Add PC by address" }).tap();
+    equal(await connect.getByRole("link", { name: "Get Tailscale" }).getAttribute("href"), "https://tailscale.com/download/linux");
+    await page.goBack();
+    await gone(connect);
+    await see(settings);
+    await page.getByRole("button", { name: "Remove My Phone from this PC" }).tap();
+    const asked = page.getByRole("alertdialog");
+    await see(asked);
+    await isSheet(asked);
+    await until(() => asked.getByRole("button", { name: "Cancel" }).evaluate((no) => no === no.ownerDocument.activeElement));
+    // beside it is no as well
+    await page.touchscreen.tap(size.width / 2, 100);
+    await gone(asked);
+    await see(settings.getByText("My Phone"));
+    equal(pc.dev.devices.length, 1);
+  } },
+
+  "about names the version of an Ovis that cannot update itself, and updates herdr": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.unmanaged = true;
+    pc.herdrUpdate = { phase: "idle", output: null };
+    await open("/next/settings/about");
+    await see(page.getByText("Running v0.5.19"));
+    await see(page.getByText("Start with bun run start or the herdr plugin to enable updates."));
+    const update = page.getByRole("button", { name: "Update herdr" });
+    await update.click();
+    await see(page.getByText("Updating herdr…"));
+    equal(await update.isDisabled(), true);
+    pc.herdrUpdate = { phase: "error", output: "no space left on device" };
+    await see(page.getByRole("alert").getByText("no space left on device"));
+    equal(await update.isDisabled(), false);
+  } },
+
+  "the settings name the PCs whose usage could not be read, and count what was changed of the devices": { ...DESKTOP, async walk({ page, pc, pcs, open }) {
+    pc.gone("question:q1");
+    pcs.get("mini")!.off = true;
+    await open("/next/settings/usage");
+    await page.getByRole("radio", { name: "Remaining" }).click();
+    await see(page.getByText("Offline or unavailable: 맥미니"));
+    await page.getByRole("link", { name: "PCs & devices" }).click();
+    const fold = page.locator("summary", { hasText: "More settings" });
+    await fold.click();
+    equal(await fold.innerText(), "More settings");
+    await page.getByRole("switch", { name: "Keep screen on" }).click();
+    await see(fold.getByText("1 changed"));
+  } },
+
   "the list of the settings on a phone and each page about agents, connections and Ovis itself go down to their last row": { size: { width: 390, height: 480 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.dev.relayStatus = { phase: "online", blocked: null, error: null, sessions: 0, direct: { on: false } };
@@ -491,7 +558,7 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     await see(own);
     await page.getByRole("button", { name: "Revoke all" }).click();
     await sure.getByRole("button", { name: "Revoke all" }).click();
-    await see(page.getByText("Every paired device was revoked."));
+    await see(page.getByText("Every paired device was revoked, and the Tailscale devices this PC has seen are kept out."));
     await see(page.getByText("No devices paired yet."));
     deepEqual(came, []);
   } },

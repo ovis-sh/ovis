@@ -8074,6 +8074,13 @@ export const WAYS: Ways = {
     await page.getByRole("link", { name: "Back", exact: true }).tap();
     await see(page.getByRole("link", { name: /idempotency/ }));
     equal(await find.inputValue(), "idemp");
+    // a finger empties it, and goes on writing
+    const clear = page.getByRole("button", { name: "Clear search" }), room = (await clear.boundingBox())!;
+    deepEqual([room.width, room.height], [44, 44]);
+    await clear.tap();
+    equal(await find.inputValue(), "");
+    equal(await find.evaluate((field) => field === field.ownerDocument.activeElement), true);
+    await gone(clear);
     // Enter means the words that stand there, not what was found for those before
     await find.fill("readme");
     await find.press("Enter");
@@ -13835,7 +13842,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
     // Skip confirmations for every agent requires confirmation with exact warning and preserves extra unknown keys
     await page.getByRole("button", { name: /Skip confirmations for every agent/ }).click();
-    const dialog = page.getByRole("dialog");
+    const dialog = page.getByRole("alertdialog");
     await see(dialog.getByText("Every agent started from Ovis will run commands without asking. Each row's reset puts it back."));
     await dialog.getByRole("button", { name: "Apply" }).click();
     await until(() => pc.preferences["claudeLaunchMode"] === "bypassPermissions" && pc.preferences["piApprovals"] === false);
@@ -13964,7 +13971,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.gone("question:q1");
     pc.runtimeHealth = runsOn("herdr-core");
     await open("/next/settings/runtime");
-    const sure = page.getByRole("dialog").getByRole("button", { name: "Switch and restart" });
+    const sure = page.getByRole("alertdialog").getByRole("button", { name: "Switch and restart" });
     await see(page.getByRole("button", { name: "Use this" }));
     await loseOnce(page, "/api/runtime");
     await page.getByRole("button", { name: "Use this" }).click();
@@ -13979,7 +13986,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.runtimeHealth = runsOn("herdr-core");
     await open("/next/settings/runtime");
     await page.getByRole("button", { name: "Use this" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Switch and restart" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Switch and restart" }).click();
     const restarts = page.getByText("Restarting Ovis on herdr TUI…");
     await see(restarts);
     pc.off = true; pc.cut();
@@ -14065,11 +14072,11 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(() => pc.preferences["restoreLostScreen"] === true);
     pc.runtimeSwitchRefusal = { status: 409, code: "runtime_locked", message: "this server cannot switch its runtime" };
     await page.getByRole("button", { name: "Use this" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Switch and restart" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Switch and restart" }).click();
     await see(page.getByRole("alert").filter({ hasText: "this server cannot switch its runtime" }));
     pc.runtimeSwitchRefusal = null;
     await page.getByRole("button", { name: "Use this" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Switch and restart" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Switch and restart" }).click();
     await see(page.getByText("Restarting Ovis on herdr TUI…"));
     deepEqual(pc.runtimeSwitches, ["herdr"]);
 
