@@ -5728,7 +5728,8 @@ export const WAYS: Ways = {
       await until(() => page.evaluate<boolean>("went.some((by) => by > 0) && went.length > 12 && went.slice(-12).every((by) => by === 0)"));
       const went = await page.evaluate<number[]>("went"), far = went.reduce((all, by) => all + by, 0);
       steps.push(far);
-      ok(went.every((by) => by > -4) && far > high / 6 && far < high, `${i}: ${far} of ${high}: ${went.filter((by) => by !== 0).map(Math.round).join(" ")}`);
+      // one in which older rows come in ends there: it may be short
+      ok(went.every((by) => by > -4) && far < high, `${i}: ${far} of ${high}: ${went.filter((by) => by !== 0).map(Math.round).join(" ")}`);
     }
     ok(steps.filter((far) => far > high / 2).length >= 9, `steps of ${high}: ${steps.map(Math.round).join(" ")}`);
   } },
