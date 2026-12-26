@@ -1,0 +1,189 @@
+import { deepEqual, equal, ok } from "node:assert/strict";
+import type { Locator, Page } from "playwright-core";
+import { talk } from "./shop.ts";
+import { box, gone, leftBelow, picks, see, tap, until, type Ways } from "./ways.ts";
+import { entry, menuOf, row, withTrees } from "./ways.menus.ts";
+import { fingers } from "./ways.terminal.ts";
+
+/** New work lies over the screen it was asked for from, as today's does. */
+const PC = { size: { width: 1440, height: 900 }, device: { platform: "Linux x86_64", touch: 0 } };
+const path = (page: Page): string => new URL(page.url()).pathname;
+const field = (page: Page, name: string): Locator => page.getByRole("textbox", { name, exact: true });
+const agent = (page: Page): Locator => page.getByRole("combobox", { name: "Agent", exact: true });
+const keep = (on: Locator): Promise<void> => on.evaluate((el) => { Object.assign(el, { kept: true }); });
+const kept = (on: Locator): Promise<boolean> => on.evaluate((el) => (el as unknown as { kept?: boolean }).kept === true);
+const active = (on: Locator): Promise<boolean> => on.evaluate((el) => el.contains(el.ownerDocument.activeElement));
+/** What is in it scrolls nowhere. */
+const whole = (on: Locator): Promise<boolean> => on.evaluate((el) => [...el.querySelectorAll("*")].every((one) => one.tagName === "TEXTAREA" || one.scrollHeight <= one.clientHeight + 1 || !/auto|scroll/.test(getComputedStyle(one).overflowY)));
+
+export const NEW_WAYS: Ways = {
+  "new work lies over a chat, which stays as it is, and every way out leads back there with what was written kept": { ...PC, async walk({ page, pc, open }) {
+    withTrees(pc);
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => ({ type: "text" as const, text: `Turn line ${i} with enough words to take space.` }))));
+    await open("/next/pane/pay");
+    const log = page.locator("[role=log]"), popup = page.getByRole("dialog", { name: /^New worktree/ });
+    await see(log.getByText("Turn line 119"));
+    await box(page).fill("half a message");
+    await log.evaluate((el) => { el.scrollTop = getComputedStyle(el).flexDirection === "column-reverse" ? -800 : 800; });
+    await keep(log);
+    let place = -1;
+    await until(async () => { const was = place; await Bun.sleep(400); place = await leftBelow(log); return place === was; });
+    const stays = async (): Promise<void> => { equal(await kept(log), true, "the chat was made anew"); equal(await leftBelow(log), place); equal(await box(page).inputValue(), "half a message"); };
+    const opens = async (): Promise<void> => { await menuOf(page, row(page, "workspace", "|checkout")); await entry(page, "New worktree").click(); await see(popup); await until(() => active(field(page, "Branch"))); };
+    await opens();
+    equal(path(page), "/next/new/checkout/worktree");
+    await see(popup.getByRole("heading", { name: /^New worktree · checkout-api/ }));
+    await stays();
+    // in the middle, as wide as today's
+    await until(async () => (await popup.boundingBox())!.width === 525);
+    const { x, y, height } = (await popup.boundingBox())!;
+    ok(Math.abs(x + 262.5 - 720) <= 1 && Math.abs(y + height / 2 - 450) <= 1);
+    ok(await whole(popup));
+    equal(await log.evaluate((el) => el.closest("[inert]") !== null), true);
+    for (let i = 0; i < 20; i++) { await page.keyboard.press("Tab"); await until(() => active(popup)); }
+    const outs: Record<string, () => Promise<unknown>> = { "the button": () => popup.getByRole("button", { name: "Close", exact: true }).click(), Escape: () => page.keyboard.press("Escape"), "a press beside it": () => page.mouse.click(8, 450), Back: () => page.goBack() };
+    for (const [name, out] of Object.entries(outs)) {
+      if (!await popup.count()) await opens();
+      await field(page, "Branch").fill(`fix/${name.replace(/\W/g, "-")}`);
+      await out();
+      await gone(popup);
+      equal(path(page), "/next/pane/pay", name);
+      await stays();
+      await opens();
+      equal(await field(page, "Branch").inputValue(), `fix/${name.replace(/\W/g, "-")}`, name);
+    }
+    // nor does it go with the page
+    await page.reload();
+    equal(await field(page, "Branch").inputValue(), "fix/Back");
+    await see(log);
+    // only who says so is without it
+    await popup.getByRole("button", { name: "Cancel", exact: true }).click();
+    await gone(popup);
+    equal(path(page), "/next/pane/pay");
+    await opens();
+    ok(/^worktree\//.test(await field(page, "Branch").inputValue()));
+    equal(pc.layouts.length, 0);
+  } },
+
+  "new work lies over a terminal, which goes on, and leads to what was begun, whose Back is the pane before": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const terminal = pc.terminal("pay");
+    await open("/next/");
+    await open("/next/pane/pay/terminal");
+    const screen = page.locator("section.terminal").first(), popup = page.getByRole("dialog", { name: /^New tab/ });
+    await until(() => terminal.sizes.length > 0);
+    await Bun.sleep(500);
+    await keep(screen);
+    const before = [terminal.opened, terminal.sizes.join()];
+    await menuOf(page, row(page, "workspace", "|checkout"));
+    await entry(page, "New tab with agent…").click();
+    await see(popup);
+    terminal.print("said meanwhile\r\n");
+    await until(async () => (await screen.textContent())!.includes("said meanwhile"));
+    await until(() => active(agent(page)));
+    // Escape is first for the list of the agents
+    await agent(page).click();
+    await see(page.getByRole("option", { name: "Codex" }));
+    await page.keyboard.press("Escape");
+    await gone(page.getByRole("option", { name: "Codex" }));
+    await Bun.sleep(200);
+    ok(await popup.isVisible());
+    // and with the keys alone somebody is chosen
+    await page.keyboard.press("Enter");
+    await see(page.getByRole("option", { name: "Codex" }));
+    await until(() => active(page.getByRole("listbox")));
+    await page.keyboard.type("Cod");
+    await see(page.locator("[role=option][data-highlighted]", { hasText: "Codex" }));
+    await page.keyboard.press("Enter");
+    await until(async () => await agent(page).textContent() === "Codex");
+    deepEqual([terminal.opened, terminal.sizes.join(), await kept(screen)], [...before, true]);
+    // nobody gets out of it by a stray press while it starts
+    pc.delayMs = 1_500;
+    await popup.getByRole("button", { name: "Start", exact: true }).click();
+    await see(popup.getByText("Starting…"));
+    await page.keyboard.press("Escape");
+    await page.mouse.click(8, 450);
+    ok(await popup.isVisible());
+    pc.delayMs = 0;
+    await until(() => /\/pane\/new\d+/.test(path(page)));
+    await gone(popup);
+    deepEqual(pc.layouts.at(-1), { do: "new_tab", workspace: "checkout", folder: "/home/me/shop", start: { agent: "codex" } });
+    await page.goBack();
+    await until(() => path(page) === "/next/pane/pay/terminal");
+    equal(await popup.count(), 0);
+    // who was started last is there the next time
+    await menuOf(page, row(page, "workspace", "|checkout"));
+    await entry(page, "New tab with agent…").click();
+    await until(async () => await agent(page).textContent() === "Codex");
+  } },
+
+  "new work opened by its address lies over the list, and leads out to it": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const popup = page.getByRole("dialog", { name: /^New workspace/ });
+    await open("/next/new");
+    await see(popup);
+    await see(page.locator(".list"));
+    ok(await whole(popup));
+    await field(page, "Optional workspace label").fill("shelf");
+    await page.keyboard.press("Escape");
+    await gone(popup);
+    // beside the list a wide window shows what was looked at last
+    await until(() => path(page).startsWith("/next/pane/"));
+    await open("/next/new");
+    equal(await field(page, "Optional workspace label").inputValue(), "shelf");
+    // the terminal under it ends, and it stays
+    await open("/next/pane/retry");
+    await see(page.locator("[role=log], section.terminal"));
+    await page.keyboard.press("Control+Shift+O");
+    await see(popup);
+    pc.gone("pane:retry");
+    await Bun.sleep(500);
+    equal(path(page), "/next/new");
+    ok(await active(popup));
+    await page.keyboard.press("Escape");
+    await gone(popup);
+    ok(path(page).startsWith("/next/pane/") && path(page) !== "/next/pane/retry", path(page));
+  } },
+
+  "new work on a phone is a sheet from below that is pulled down, and its Back closes the list of agents first": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    await tap(page.locator("a.back"));
+    const list = page.locator(".list"), popup = page.getByRole("dialog", { name: /^New workspace/ });
+    await see(list);
+    await keep(list);
+    const opens = async (): Promise<void> => { await tap(page.getByRole("link", { name: "New work · 쓰래드리퍼" })); await see(popup); await until(async () => { const { x, y, width, height } = (await popup.boundingBox())!; return x === 0 && width === 390 && height <= 776.5 && Math.abs(y + height - 844) <= 1; }); };
+    await opens();
+    for (const one of [agent(page), field(page, "Directory"), popup.getByRole("button", { name: "Cancel", exact: true }), popup.getByRole("button", { name: "Start", exact: true })]) ok((await one.boundingBox())!.height >= 44, "as large as a finger");
+    await agent(page).tap();
+    await see(page.getByRole("option", { name: "Codex" }));
+    await page.goBack();
+    await gone(page.getByRole("option", { name: "Codex" }));
+    equal(path(page), "/next/new");
+    await picks(page, "Claude Code");
+    await field(page, "Optional workspace label").fill("shelf");
+    // the list of the agents gives its place in the history back a moment after it has gone
+    await until(() => page.evaluate<boolean>("!history.state.over"));
+    await page.goBack();
+    await gone(popup);
+    equal(path(page), "/next/");
+    ok(await kept(list), "the list was made anew");
+    await opens();
+    equal(await field(page, "Optional workspace label").inputValue(), "shelf");
+    // an alert leads out of it, and Back in again: over the list, which comes back with it
+    await page.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: '/next/pane/count' } }))");
+    await until(() => path(page) === "/next/pane/count");
+    await page.goBack();
+    await see(popup);
+    await until(() => active(popup));
+    await until(() => popup.evaluate((el) => el.contains(el.ownerDocument.elementFromPoint(195, 800))));
+    equal(await field(page, "Optional workspace label").inputValue(), "shelf");
+    const { y } = (await popup.boundingBox())!;
+    await fingers(page, Array.from({ length: 12 }, (_, i) => ({ 1: [195, y + 14 + i * 40] as [number, number] })));
+    await gone(popup);
+    equal(path(page), "/next/");
+    await page.goBack();
+    await until(() => path(page) === "/next/pane/pay");
+  } },
+};
