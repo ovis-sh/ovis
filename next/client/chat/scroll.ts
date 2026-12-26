@@ -22,8 +22,8 @@ const TURNS_MS = 1_000;
 /** So long after the PC answered older rows are read for the place that was left: later somebody reads at the end already. */
 const LEFT_MS = 5_000;
 
-/** Where somebody left a chat above its end: the first row on the screen, and how far below the edge it stood. `out`: it stood out of a turn that was closed. `next`: that is the row after it, which was still written and has no name that holds. */
-interface Place { row: string; below: number; out?: true; next?: true }
+/** Where somebody left a chat above its end: the first row on the screen, and how far below the edge it stood. `out`: it stood out of a turn that was closed. `next`: that is the row after it, which was still written and has no name that holds. `sized`: how it stood after the chat had become lower or higher, for whoever comes back while it is as high as that. */
+interface Place { row: string; below: number; out?: true; next?: true; sized?: Omit<Place, "sized"> & { height: number } }
 /** Those that were left last, also over a reload of this window. */
 const PLACES = "ovis:next-places", MOST = 100, SAVE_MS = 300;
 const places = new Map<string, Place>(kept());
@@ -124,14 +124,16 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     const row = end ? undefined : readFrom(at && at.bottom > edge && under.current ? gap!.nextElementSibling ?? undefined : drawnFrom(firstBelow(rows.children, edge), box));
     held.current = row ? heldIn(box, row) : null;
     // whoever follows the end is there again when they come back
-    const place = row && follows.current === null && !fromEnd.current ? placeOf(row, topOf(row) - topOf(box)) : undefined;
-    if (key !== null && (!place || scrolled || !places.has(key))) leave(key, place);
+    const place = row && follows.current === null && !fromEnd.current ? placeOf(row, topOf(row) - topOf(box)) : undefined, was = key === null || scrolled ? undefined : places.get(key);
+    // a keyboard goes again, and with it what it did to the place where they had scrolled to
+    if (key !== null) leave(key, was && place ? { ...was, sized: { ...place, height: box.clientHeight } } : place);
   }, [scroller, content, key, setAtEnd]);
 
   const rowOf = useCallback((id: string) => Array.from(content.current?.children ?? []).find((one) => idOf(one) === id) as HTMLElement | undefined, [content]);
   /** Brings a row to its place. "short": what is read so far begins before it gets so far down; null: it is not here. */
-  const stand = useCallback(({ row: id, below, next }: Place): "there" | "short" | null => {
-    const box = scroller.current, named = rowOf(id), row = next ? named?.nextElementSibling as HTMLElement | null : named;
+  const stand = useCallback(({ sized, ...place }: Place): "there" | "short" | null => {
+    // the turn that the row of another height is in may be closed again
+    const box = scroller.current, { row: id, below, next } = sized && sized.height === box?.clientHeight && rowOf(sized.row) ? sized : place, named = rowOf(id), row = next ? named?.nextElementSibling as HTMLElement | null : named;
     // below the last row stands only the line that says how the agent stands
     if (!box || !row || !idOf(row)) return null;
     const gap = gapIn(content.current!);

@@ -6577,6 +6577,28 @@ export const WAYS: Ways = {
     await until(async () => await line.count() === 1 && Math.abs(await rest(line) - at) <= 2);
   } },
 
+  "a chat left in a window that became lower stands as it was left, and as before that once the window is as high again": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    const tab = (pane: string): Locator => page.locator(`.pane nav a[href$="/pane/${pane}"]`), line = page.getByText("Line 30.");
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 50 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(60)}` }))));
+    pc.chats.set("export", talk({ type: "text", text: "All of export." }));
+    await open();
+    await see(page.getByText("Line 49."));
+    await line.evaluate((line) => line.scrollIntoView({ block: "center" }));
+    const high = await rest(line);
+    await page.setViewportSize({ width: 1280, height: 640 });
+    const low = await rest(line);
+    ok(high - low > 100, `${high} and then ${low}`);
+    for (const [height, left] of [[640, low], [800, high]] as const) {
+      await tab("export").click();
+      await see(page.getByText("All of export."));
+      await page.setViewportSize({ width: 1280, height });
+      await tab("pay").click();
+      const at = await rest(line);
+      ok(Math.abs(at - left) <= 2, `left at ${left}, and then at ${at} with a window of ${height}`);
+    }
+  } },
+
   "whoever leaves in the middle of an answer that is written finds their line where it was, also once that is finished, and the end of the chat where it was never said": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     const link = (name: string): Locator => page.getByRole("link", { name, exact: true }), tab = (pane: string): Locator => page.locator(`.pane nav a[href$="/pane/${pane}"]`), row = page.locator(".row"), toNewest = page.getByRole("button", { name: "To the newest" });
     // of code that is as long as this only the beginning is shown, unless somebody saw it being written
