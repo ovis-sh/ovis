@@ -457,7 +457,8 @@ export const BROWSER_WAYS: Ways = {
     browses(pc);
     await see(row);
     equal(await row.isChecked(), true);
-    await see(page.getByText(/This is a rule the agents are told, not a lock/));
+    // in sight at all times, and not only beside the mouse
+    ok((await page.getByText("This is a rule the agents are told, not a lock.").boundingBox())!.width > 100);
     await row.click();
     await until(() => pc.preferences["pressLastMyself"] === false);
     equal(await row.isChecked(), false);
