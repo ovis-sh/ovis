@@ -30,18 +30,21 @@ export function GroupNames({ own, disabled, w }: { own: PcView; disabled: boolea
     if (!went || !(now === document.body || list.current!.contains(now))) return;
     ("at" in went ? all("[data-goes$=' 0']").slice(0, went.at + 1).at(-1) : [went.by, -went.by].flatMap((by) => all(`[data-goes="${went.row} ${by}"]`))[0])?.focus();
   }, [order]);
-  /** Whoever goes from a field to a button has written another name first: what the button does waits for it, and is done to the one it has then. */
+  /** What somebody does here one after the other is done so: of two on their way at once the PC may hear in either order, and a move finds no group that has another name by then. */
+  const last = useRef<Promise<unknown>>(Promise.resolve()), inTurn = <T,>(act: () => Promise<T>): Promise<T> => { const done = last.current.then(act); last.current = done; return done; };
+  /** Whoever goes from a field to a button has written another name first: what the button does is done to the one it has then. */
   const naming = useRef(new Map<string, Promise<string>>());
   const give = (name: string): void => {
     const to = asName(written[name] ?? name);
     if (to === "" || to === name || names.includes(to)) return write(name);
     write(name, to);
     rows.current.to.set(name, to);
-    const named = run(rename(own, name, to)).then((done) => { rows.current.to.delete(name); naming.current.delete(name); write(name); return done ? to : name; });
+    const named = run(inTurn(() => rename(own, name, to))).then((done) => { rows.current.to.delete(name); naming.current.delete(name); write(name); return done ? to : name; });
     naming.current.set(name, named);
   };
   const change = (name: string, act: (name: string) => Promise<string | null>, to: NonNullable<typeof goes.current>): void => {
-    void run((naming.current.get(name) ?? Promise.resolve(name)).then((name) => { goes.current = to; return act(name); })).then((done) => { if (!done) goes.current = null; });
+    const named = naming.current.get(name) ?? name;
+    void run(inTurn(async () => { const now = await named; goes.current = to; return act(now); })).then((done) => { if (!done) goes.current = null; });
   };
   return <div className="flex flex-col gap-2 px-4 py-3">
     <ol ref={list} className="flex flex-col gap-1.5">{names.map((name, i) => <li key={rowOf(name)} className="flex items-center gap-1.5">
@@ -49,7 +52,7 @@ export function GroupNames({ own, disabled, w }: { own: PcView; disabled: boolea
       {([[-1, ArrowUp, w.groupUp(name)], [1, ArrowDown, w.groupDown(name)]] as const).map(([by, Icon, label]) => <button key={by} type="button" data-goes={`${rowOf(name)} ${by}`} className={`${TOOL} text-dim disabled:opacity-40`} disabled={disabled || names[i + by] === undefined} aria-label={label} title={label} onClick={() => change(name, (name) => move(own, name, by), { row: rowOf(name), by })}><Icon size={14} aria-hidden="true" /></button>)}
       <button type="button" data-goes={`${rowOf(name)} 0`} className={`${TOOL} text-dim`} disabled={disabled} aria-label={w.removeGroup(name)} title={w.removeGroup(name)} onClick={() => change(name, (name) => rename(own, name, null), { at: i })}><X size={14} aria-hidden="true" /></button>
     </li>)}</ol>
-    <form className="flex items-center gap-1.5" onSubmit={(event) => { event.preventDefault(); const name = asName(news); if (name !== "" && !names.includes(name)) void run(add(own, name)).then((done) => { if (done) setNews(""); }); }}>
+    <form className="flex items-center gap-1.5" onSubmit={(event) => { event.preventDefault(); const name = asName(news); if (name !== "" && !names.includes(name)) void run(inTurn(() => add(own, name))).then((done) => { if (done) setNews(""); }); }}>
       <input className={`${INPUT} flex-1`} value={news} maxLength={MOST_LETTERS} disabled={disabled} placeholder={w.newGroup} aria-label={w.newGroup} autoComplete="off" onChange={({ target }) => setNews(target.value)} />
       <button type="submit" className={BTN} disabled={disabled || asName(news) === "" || names.length >= MOST_GROUPS}><Plus size={14} aria-hidden="true" />{w.addGroup}</button>
     </form>
