@@ -30,8 +30,6 @@ const PAUSED_RETRY_MAX_MS = 5 * 60_000;
  */
 const CARRIED_KEY = "ovis:preferences-unsent";
 interface Carried { revision: number; settings: Shared }
-/** Everybody's agent groups, which never go out without the revision they were made from. */
-const GROUPS: readonly string[] = ["agentGroupNames", "agentGroupOf"];
 
 function takeCarried(): Carried | null {
   try {
@@ -548,9 +546,7 @@ export function usePreferencesSync(enabled: boolean): PreferencesSync {
     // one: what is unsent goes now, in a request that outlives the page. Kept attached while sync is active so
     // an edit made just before pagehide/visibilitychange (before React renders) still flushes and carries. While
     // a change is on its way (its request may not outlive the page), what is unsent goes beside it without a
-    // precondition: the first write can have advanced the revision while its answer is still on the way. But the
-    // groups never go without one, or they would take back what another device changed: refused, that last edit is
-    // lost with the page, and where the page stays its next save has it.
+    // precondition: the first write can have advanced the revision while its answer is still on the way.
     const leaving = (event: Event): void => {
       if (event.type === "visibilitychange" && document.visibilityState !== "hidden") return;
       if (!loadedRef.current || off.current || readOnly.current || pausedRef.current) return;
@@ -562,10 +558,7 @@ export function usePreferencesSync(enabled: boolean): PreferencesSync {
         if (outlives.current === going) return;
         outlives.current = going;
         carry({ revision: revision.current, settings: unsent.settings });
-        const part = (ofGroups: boolean): Shared => Object.fromEntries(Object.entries(unsent.settings).filter(([key]) => GROUPS.includes(key) === ofGroups));
-        const groups = { settings: part(true) }, rest = { ...unsent, settings: part(false) };
-        if (Object.keys(groups.settings).length > 0) savePreferences({ ...groups, expected_revision: revision.current }, true).catch(() => undefined);
-        if (Object.keys(rest.settings).length > 0 || Object.keys(rest).length > 1) savePreferences(rest, true).catch(() => undefined);
+        savePreferences(unsent, true).catch(() => undefined);
         return;
       }
       if ((streamLostRef.current || awaitingDocumentRef.current || (streamClosed.current && refused.current !== null)) && !userRetry.current) return;
