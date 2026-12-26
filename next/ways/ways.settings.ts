@@ -24,11 +24,11 @@ const still = (page: Page) => sheet(page).locator("[data-row=yet], [data-row=alw
 const unfold = (page: Page) => sheet(page).locator("details").evaluateAll((all) => { for (const one of all) one.setAttribute("open", ""); });
 /** The keys somebody chose, as both clients keep them. */
 const keysOf = (page: Page): Promise<unknown> => page.evaluate(() => (JSON.parse(localStorage.getItem("ovis:settings") ?? "{}") as { shortcutOverrides?: unknown }).shortcutOverrides);
-/** What this browser keeps, and what it asked the PC to change. */
+/** What this browser keeps, but for what a PC says of itself once it is reached, and what it asked the PC to change. */
 async function written(page: Page): Promise<() => Promise<{ kept: string; asked: string[] }>> {
   const asked: string[] = [];
   page.on("request", (request) => { const { pathname } = new URL(request.url()); if (["PUT", "POST", "PATCH", "DELETE"].includes(request.method()) && !["/v1/here", "/v1/counts"].includes(pathname)) asked.push(`${request.method()} ${pathname}`); });
-  return async () => ({ kept: await page.evaluate(() => JSON.stringify(Object.entries(localStorage).sort(([one], [other]) => one.localeCompare(other)))), asked: [...asked] });
+  return async () => ({ kept: await page.evaluate(() => JSON.stringify(Object.entries(localStorage).filter(([key]) => !/^ovis:(?:next-runtime|pane-lifetime):/.test(key)).sort(([one], [other]) => one.localeCompare(other)))), asked: [...asked] });
 }
 
 export const SETTINGS_WAYS: Ways = {
