@@ -7,6 +7,14 @@ import { come, entry, menuOf, rest, row } from "./ways.menus.ts";
 import { box, gone, picks, ringsOf, see, tap, until, type Ways } from "./ways.ts";
 
 const DESK = { size: { width: 1300, height: 900 }, device: { platform: "Linux x86_64", touch: 0 } };
+/** What the page writes next to its PC's settings is on its way for half a second. */
+const slowOnce = (page: Page): Promise<void> => page.evaluate(() => {
+  const real = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (...given: Parameters<typeof fetch>) => {
+    if (given[0] === "/api/preferences" && given[1]?.method === "PUT") { globalThis.fetch = real; await new Promise((done) => setTimeout(done, 500)); }
+    return real(...given);
+  }, real);
+});
 const sheet = (page: Page): Locator => page.getByRole("dialog", { name: "Settings", exact: true });
 /** Opens the folds of a page of the settings, where a row may wait. */
 const unfolded = async (page: Page): Promise<void> => {
@@ -469,6 +477,8 @@ export const AGENT_WAYS: Ways = {
     held();
     await listed("Work", "Seen", "Replies");
     await at("Move group Seen down");
+    // moved and then named anew: that is done in this order, also where the line brings the first of the two later
+    await slowOnce(page);
     await own.getByRole("button", { name: "Move group Seen up" }).click();
     await own.getByRole("textbox", { name: "Group name: Seen" }).fill("Watch");
     await page.keyboard.press("Tab");
