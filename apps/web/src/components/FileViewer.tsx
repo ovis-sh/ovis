@@ -27,7 +27,7 @@ import { formatBytes } from "../lib/formatBytes.ts";
 import { LOCAL_MACHINE, paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { useOpeningPaneLane } from "../lib/chatLane.ts";
 import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
-import { copyText, selectContents } from "../lib/clipboard.ts";
+import { canCopyImage, copyImage, copyText, selectContents } from "../lib/clipboard.ts";
 import { hasDraft } from "../lib/fileDrafts.ts";
 import { fileLineTarget, pathParts } from "../lib/filePaths.ts";
 import { lineRequest, readBudget, shownSource, sourceLayout, virtualHighlightable } from "../lib/sourcePreview.ts";
@@ -149,6 +149,40 @@ function CopyFileButton({ text, sourceRef, onShowSource, className }: { text: st
   </button>;
 }
 
+function CopyImageButton({ imageRef, disabled, className, onResult }: { imageRef: RefObject<HTMLImageElement | null>; disabled: boolean; className: string; onResult: (ok: boolean) => void }) {
+  const t = useT();
+  const [copied, setCopied] = useState(false);
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => { live.current = false; };
+  }, []);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  const label = copied ? t("Copied") : t("Copy image");
+  const copy = async (): Promise<void> => {
+    const node = imageRef.current;
+    if (!node) return;
+    const ok = await copyImage(node);
+    if (!live.current) return;
+    setCopied(ok);
+    onResult(ok);
+  };
+  return <button
+    type="button"
+    className={cn(className, copied && "is-copied text-status-done")}
+    disabled={disabled}
+    aria-label={label}
+    title={label}
+    onClick={() => void copy()}
+  >
+    {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+  </button>;
+}
+
 /**
  * In the installed app's window, where a new tab of this origin would open another app window,
  * the address is copied instead, to paste into a browser.
@@ -230,6 +264,8 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
   // scrolls the text, where on the first button (Show beside the pane) it would press it
   const bodyRef = useRef<HTMLDivElement>(null);
   const mediaRef = useRef<HTMLMediaElement>(null);
+  const imageRef = useRef<HTMLImageElement>(null);
+  const [imageFailed, setImageFailed] = useState<string | null>(null);
   const surface = useRef<HTMLElement | null>(null);
   const [surfaceMounted, setSurfaceMounted] = useState(false);
   const setSurface = useCallback((node: HTMLElement | null) => {
@@ -447,7 +483,7 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
   const saveName = info?.name ?? "file";
   const saveType = info?.mime.split(";")[0]?.trim() ?? "";
   const saveFits = info !== null && info.size > 0 && info.size <= SAVE_MAX_BYTES;
-  const [saveNote, setSaveNote] = useState<{ path: string; state: "saved" | "failed" | "too-large" | "update" } | null>(null);
+  const [saveNote, setSaveNote] = useState<{ path: string; state: "saved" | "failed" | "too-large" | "update" | "copy-image-failed" } | null>(null);
   // a note is about the tap that made it: another file, or this one opened again, starts without it
   useEffect(() => setSaveNote(null), [savePath]);
   // The share sheet opens only within the tap. Non-text previews don't read their bytes here,
@@ -500,7 +536,9 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
   const saveNoteLine = shownSaveNote === null ? null : shownSaveNote === "saved"
     ? <p className={`${noteClass} is-done`} role="status">{t("Saved to Downloads.")}</p>
     : <p className={noteClass} role="alert">{shownSaveNote === "update" ? t("Update the Ovis app to download files.")
-      : shownSaveNote === "too-large" ? t("Too large to save on the phone - download on the PC") : t("Couldn't save the file.")}</p>;
+      : shownSaveNote === "too-large" ? t("Too large to save on the phone - download on the PC")
+        : shownSaveNote === "copy-image-failed" ? t("Couldn't copy the image. Download it instead.")
+          : t("Couldn't save the file.")}</p>;
   const modes = <div className={pane
     ? segmentedClasses("file-viewer-modes flex-none self-center m-0", { surface: "elevated", shadow: "thumb", size: "toolbar" })
     : segmentedClasses("file-viewer-modes flex-none self-start mb-[var(--space-2)]", { surface: "elevated", shadow: "thumb", size: "toolbar" })} role="group" aria-label={t("Show the HTML file as")}>
@@ -567,7 +605,11 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
     codeShown && (code.tooLong || (virtual !== null && colorable && !virtual.colored)) && t("Too long to highlight"),
   ].filter((note): note is string => typeof note === "string");
   const noticed = notes.length > 0;
+  const resourceError = resource.error ?? image.error;
   const copyable = textFile && loaded !== null && !loaded.truncated;
+  const imageCopyable = directory === null && error === null && candidates === null
+    && info?.kind === "image" && info.size <= MAX_INLINE_IMAGE_BYTES
+    && resourceError === null && canCopyImage();
   // shown as text (an HTML page as its source), in a pane's folder the server checks it lies in, and small enough
   const editableFile = editable && editTextFiles && !page && paneId !== null && textFile && info.size <= MAX_EDITABLE_TEXT_BYTES;
   const canEdit = editableFile && (!htmlPage || source);
@@ -605,7 +647,6 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
       <ul className="mt-[var(--space-3)] mx-0 mb-0 p-0 list-none">{candidates.map((candidate) => <li key={candidate}><button type="button" className="btn btn-ghost max-w-full h-auto min-h-[var(--control-h)] font-mono text-xs text-left whitespace-normal [overflow-wrap:anywhere]" onClick={() => setPath(candidate + path.slice(target.path.length))}>{candidate}</button></li>)}</ul>
     </div>;
     if (info === null) return null;
-    const resourceError = resource.error ?? image.error;
     if (resourceError) return resourceError instanceof RelayResourceTooLargeError
       ? <p className={noteClass} role="alert">{t("Too large to open on the phone - download on the PC")}</p>
       : <>
@@ -616,7 +657,14 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
       case "image":
         return info.size > MAX_INLINE_IMAGE_BYTES
           ? <p className={noteClass}>{t("This image is {size}; download it to view.", { size: formatBytes(info.size) })}</p>
-          : <img className={mediaClass} src={imageSrc ?? undefined} alt={info.name} />;
+          : <img
+            ref={imageRef}
+            className={mediaClass}
+            src={imageSrc ?? undefined}
+            alt={info.name}
+            onLoad={() => { if (imageFailed === imageSrc) setImageFailed(null); }}
+            onError={() => { if (imageSrc !== null) setImageFailed(imageSrc); }}
+          />;
       case "video":
         return <video ref={(node) => { mediaRef.current = node; }} className={cn(mediaClass, pane && "w-full")} src={urlSrc ?? undefined} controls playsInline preload="metadata" />;
       case "audio":
@@ -717,6 +765,18 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
   const fileActions = <>
     {wideActions}
     {copyable && !editing && <CopyFileButton text={loaded.text} sourceRef={sourceRef} onShowSource={showSourceToSelect} className={actionClass} />}
+    {imageCopyable && <CopyImageButton
+      key={imageSrc ?? info.path}
+      imageRef={imageRef}
+      disabled={imageSrc === null || imageFailed === imageSrc}
+      className={actionClass}
+      onResult={(ok) => {
+        if (savePath === null) return;
+        setSaveNote((current) => ok
+          ? (current?.state === "copy-image-failed" ? null : current)
+          : { path: savePath, state: "copy-image-failed" });
+      }}
+    />}
     <div className={cn("file-viewer-more relative", !pane && "hidden [@media(max-width:600px)]:block")} ref={moreRef}>
       <UiMenu
         open={moreOpen}
