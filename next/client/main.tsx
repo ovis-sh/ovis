@@ -105,16 +105,26 @@ function App({ all, useNews, outbox, drafts, read }: { all: Pcs; useNews: Later<
   const gone = leads || (pc && missing && (was?.key === key || was?.next === key)) ? was : undefined, pcs = gone && here ? gone.views : views;
   // where nothing stands beside the list of a wide window, what was looked at last does; and what was before that, where its PC now says that it has ended, or does not answer while others do
   const opened = useRef<string>(undefined), came = opened.current === HOME + path;
-  const seeks = !narrow && (!shown || (came && (missing || isAway(views, pc!))));
+  // and the app that is opened on a phone begins there too, until somebody touches it: the list they go to later, or load again there, is what they want
+  const [begins, setBegins] = useState(() => path === "/" && set === undefined && history.state === null);
+  const seeks = narrow ? begins : !shown || (came && (missing || isAway(views, pc!)));
   const [waited, setWaited] = useState(false);
-  const last = seeks ? lastLooked(views, !waited) : undefined;
-  const waits = seeks && last === undefined && !waited && lastLooked(views, false) !== undefined;
+  const last = seeks ? lastLooked(views, narrow || !waited, !narrow) : undefined;
+  const waits = seeks && !narrow && last === undefined && !waited && lastLooked(views, false) !== undefined;
   useEffect(() => {
     if (!waits) return;
     const timer = setTimeout(() => setWaited(true), WAIT_PC_MS);
     return () => clearTimeout(timer);
   }, [waits]);
   useEffect(() => { if (!seeks && waited) setWaited(false); }, [seeks, waited]);
+  useEffect(() => {
+    if (!begins) return;
+    const over = (): void => setBegins(false);
+    if (path !== "/") return over();
+    const timer = setTimeout(over, WAIT_PC_MS), heard = new AbortController();
+    for (const type of ["pointerdown", "keydown"]) addEventListener(type, over, { capture: true, signal: heard.signal });
+    return () => { clearTimeout(timer); heard.abort(); };
+  }, [begins, path]);
   useLayoutEffect(() => {
     // its keyboard is for who types nowhere else, nor had begun to in the one before it
     if (last !== undefined) return go(opened.current = last, true, came || cameAlone() || document.activeElement !== document.body);
@@ -176,7 +186,7 @@ function App({ all, useNews, outbox, drafts, read }: { all: Pcs; useNews: Later<
   useEffect(stands, []);
   useKey("waiting", waiting === undefined ? undefined : () => go(waiting));
   // before the list is drawn, whose link to this pane leads to the face one sees
-  if (shown?.Screen === PaneScreen) seenWith(address, at["pane"]!, at["face"] ?? "");
+  if (shown?.Screen === PaneScreen && !(of && at["face"] !== "terminal" && paneOf(of, at["pane"]!)?.agent === null)) seenWith(address, at["pane"]!, at["face"] ?? "");
   const list = (hide?: () => void) => <Held as="list"><List {...given} chosen={chosen} hide={hide} /></Held>;
   const screen = shown ? <Held of={`${!here} ${shown.path}`} as="screen"><shown.Screen {...given} /></Held> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim"><Nothing pcs={pcs} /></p></main>;
   // under the open list of a phone it waits: the list itself tells who asks

@@ -16,7 +16,7 @@ import type { ScreenProps } from "./main.tsx";
 import { type Outbox, uuid, within } from "./outbox.ts";
 import { Mark, TOOL, useNow } from "./parts.tsx";
 import { isSaid, type PcView } from "./pc.ts";
-import { agentsFace, isOn, linkTo, linkToNew, ownOf, paneOf, pcOf, panesOf, shownOf, workspacesOf } from "./pcs.ts";
+import { agentsFace, beginsIn, isOn, linkTo, linkToNew, ownOf, paneOf, pcOf, panesOf, shownOf, workspacesOf } from "./pcs.ts";
 import { recall, remember } from "./remember.ts";
 import { saved, settingsVersion, subscribeSettings } from "./settings.ts";
 import { startsWith } from "./starts.ts";
@@ -141,7 +141,7 @@ function Form({ pcs, pc, own, workspace, covered, earlier, tree: wants, setTree,
   const asked = state.maybe && "start" in state.maybe ? state.maybe.start : undefined, now: Partial<Start> = { ...allowed, ...runs };
   const maybe = !asked || asked.resume !== undefined || (["permission", "model", "effort"] as const).every((name) => asked[name] === now[name]) ? state.maybe : undefined;
   // the terminal is shown as soon as the PC tells of it, but not to somebody who has left: they find it in the list
-  useEffect(() => { if (made !== null && covered) { setState({}); setMay(null); setName(""); setFirst(written.get(begun)?.first ?? ""); setPlanned(newTree()); } else if (stands) go(linkTo(pc, made!, state.agent ? agentsFace() : undefined), true); });
+  useEffect(() => { if (made !== null && covered) { setState({}); setMay(null); setName(""); setFirst(written.get(begun)?.first ?? ""); setPlanned(newTree()); } else if (stands) { if (state.agent) beginsIn(pc.address, made!); go(linkTo(pc, made!, state.agent ? agentsFace() : undefined), true); } });
   // one that ended at once is never told of
   useEffect(() => {
     if (made === null || stands || !live) return;
