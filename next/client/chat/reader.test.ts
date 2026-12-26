@@ -501,3 +501,40 @@ it("reads on after one who listens has thrown", async () => {
   await next;
   expect(reader.view()!.entries.map(({ id }) => id)).toEqual(["a"]);
 });
+
+it("keeps this in every order of six steps: news, somebody who asks, an answer and a failure", async () => {
+  const steps = ["news", "ask", "answer", "fail"] as const, { warn } = console, settles = async (): Promise<void> => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
+  let orders = 0;
+  console.warn = () => {};
+  try {
+    for (let order = 0; order < steps.length ** 6; order++) {
+      using pc = slowPc();
+      const reader = new ChatReader("", "p", "h"), here = (): number => reader.view()?.entries.length ?? 0, wrong: string[] = [];
+      let news = 0, asks = 0, answered = 0;
+      const ask = (): void => { const had = news; asks += 1; void reader.read().then(() => { if (!reader.failed() && here() < had) wrong.push("somebody misses what was there as they asked"); }); };
+      const answer = async (isGone: boolean): Promise<void> => {
+        if (answered === pc.answers.length) return;
+        pc.now.isGone = isGone;
+        pc.answers[answered++]!.resolve();
+        await settles();
+      };
+      for (let at = 0, rest = order; at < 6; at++, rest = Math.floor(rest / steps.length)) {
+        const step = steps[rest % steps.length]!;
+        if (step === "news") pc.says(`${news++}`); else if (step === "ask") ask(); else await answer(step === "fail");
+        await settles();
+        if (pc.answers.length - answered > 1) wrong.push("two are read at once");
+        if (pc.answers.length > asks) wrong.push("more is read than was asked for");
+      }
+      while (answered < pc.answers.length) await answer(false);
+      // whatever came before, who asks now has all of it
+      ask();
+      await settles();
+      if (pc.answers.length === answered) wrong.push("nobody reads any more");
+      while (answered < pc.answers.length) await answer(false);
+      if (here() !== news || reader.failed() || reader.told() !== reader.asked()) wrong.push("the last one who asked does not have all of it");
+      expect({ order, wrong }).toEqual({ order, wrong: [] });
+      orders += 1;
+    }
+  } finally { console.warn = warn; }
+  expect(orders).toBe(4_096);
+});
