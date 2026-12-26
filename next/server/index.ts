@@ -458,7 +458,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
 
   return {
     alerts: { has: (endpoint) => push?.has(endpoint) ?? false, tells: (...asked) => alerts?.tells(...asked) ?? false, wish(endpoint, wishes) { push?.wish(endpoint, wishes); }, drop(endpoint) { push?.drop(endpoint); alerts?.follow(); } },
-    stop() { collie?.stop(); alerts?.end(); terminals.stop(); later.stop(); agentUpdates.stop(); return asides.stop(); },
+    async stop() { const left = collie?.stop(); alerts?.end(); terminals.stop(); later.stop(); agentUpdates.stop(); await Promise.all([left, asides.stop()]); },
     giveWay: (own) => terminals.giveWay(own),
     socket({ pathname, searchParams }, types, until, owner = null) {
       if (pathname === "/v1/events") return carried(() => news(searchParams, until, owner, types));

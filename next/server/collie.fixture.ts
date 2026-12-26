@@ -1,4 +1,4 @@
-import { appendFileSync, closeSync, constants, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, constants, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Change } from "../protocol/v1.ts";
@@ -6,24 +6,31 @@ import type { Reading, Runtime } from "./runtime.ts";
 
 /** Collie's folder with a program in it that is the test itself: it reads the pipe when it wants to, and writes what the program says. */
 export function collieFolder() {
-  const all = realpathSync(mkdtempSync(join(tmpdir(), "collie-"))), folder = join(all, "ovis/collie"), home = join(all, "ovis-collie"), out = join(folder, "out"), place = { folder, home, closed: [join(all, "ovis")] };
+  const all = realpathSync(mkdtempSync(join(tmpdir(), "collie-"))), folder = join(all, "ovis/collie"), home = join(all, "ovis-collie"), kept = join(folder, "session.json"), place = { folder, home, closed: [join(all, "ovis")] };
   mkdirSync(folder, { recursive: true });
+  writeFileSync(kept, JSON.stringify({ run: "0a0a0a0a" }));
+  /** The folder of the start that is written down there, and the files that the program has said into, in their order. */
+  const run = (): string => join(folder, JSON.parse(readFileSync(kept, "utf8")).run ?? "none"), files = (): string[] => readdirSync(run()).filter((name) => /^\d+$/.test(name)).sort((a, b) => Number(a) - Number(b)).map((name) => join(run(), name));
   const some = Buffer.alloc(65_536);
   let rest = Buffer.alloc(0), pipe: number, isOpen = false;
   const ends = (): void => { if (isOpen) closeSync(pipe); isOpen = false; };
   const begins = (): void => {
-    rmSync(join(folder, "in"), { force: true });
-    if (Bun.spawnSync(["mkfifo", join(folder, "in")]).exitCode !== 0) throw new Error("No pipe was made");
-    pipe = openSync(join(folder, "in"), constants.O_RDWR | constants.O_NONBLOCK);
+    mkdirSync(run(), { recursive: true });
+    rmSync(join(run(), "in"), { force: true });
+    if (Bun.spawnSync(["mkfifo", join(run(), "in")]).exitCode !== 0) throw new Error("No pipe was made");
+    pipe = openSync(join(run(), "in"), constants.O_RDWR | constants.O_NONBLOCK);
     rest = Buffer.alloc(0);
     isOpen = true;
   };
   begins();
   return {
-    place, folder, home, out,
-    says: (...lines: object[]): void => appendFileSync(out, lines.map((line) => `${JSON.stringify(line)}\n`).join("")),
+    place, folder, home, run, files,
+    says: (...lines: (object | string)[]): void => appendFileSync(files().at(-1) ?? join(run(), "0"), lines.map((line) => typeof line === "string" ? line : `${JSON.stringify(line)}\n`).join("")),
+    /** What it says from now on goes into the next file. */
+    turns: (): void => writeFileSync(join(run(), `${files().length === 0 ? 1 : Number(files().at(-1)!.split("/").at(-1)) + 1}`), ""),
     asks: (id: string, tool_name: string, input: object, description?: string): object => ({ type: "control_request", request_id: id, request: { subtype: "can_use_tool", tool_name, input, description, tool_use_id: `use-${id}` } }),
-    said: (): string => readFileSync(out, "utf8"),
+    /** What its workspace is called. */
+    called: (): string => `Collie ${run().split("/").at(-1)}`,
     /** The next `count` whole lines that came through the pipe. */
     async hears(count: number): Promise<any[]> {
       const lines: any[] = [];
@@ -39,7 +46,7 @@ export function collieFolder() {
       return lines;
     },
     /** The terminal it was begun in, as an Ovis before this one wrote it down. */
-    ranIn: (pane: string): void => writeFileSync(join(folder, "session.json"), JSON.stringify({ pane })),
+    ranIn: (pane: string): void => writeFileSync(kept, JSON.stringify({ ...JSON.parse(readFileSync(kept, "utf8")), pane })),
     /** The program ends, and one begins anew. */
     ends, begins,
     clear: (): void => { ends(); rmSync(all, { recursive: true, force: true }); },

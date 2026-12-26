@@ -6,18 +6,18 @@ import { Receipts } from "./receipts.ts";
 import { Turns } from "./turns.ts";
 
 // it runs in a pipe with a name, which Windows has otherwise
-const runs = it.skipIf(process.platform === "win32"), open: (() => void)[] = [];
-afterEach(() => { for (const close of open.splice(0).reverse()) close(); });
+const runs = it.skipIf(process.platform === "win32"), open: (() => unknown)[] = [];
+afterEach(async () => { await Promise.all(open.splice(0).reverse().map((close) => close())); });
 function there(...workspaces: Parameters<typeof runtimeOf>) {
   const program = collieFolder();
   program.ranIn(`w${workspaces.length}:0`);
-  const collie = new Collie(runtimeOf(...workspaces, ["Collie", program.home]), program.place);
+  const collie = new Collie(runtimeOf(...workspaces, [program.called(), program.home]), program.place);
   open.push(program.clear, () => collie.stop());
   const question = async () => (await collie.questions.look(COLLIE))!.question;
   /** The question that comes up. */
   const first = async () => { await until(async () => await question() !== null); return (await question())!; };
   /** An Ovis that starts after this one. */
-  const anew = () => { collie.stop(); const next = new Collie(runtimeOf(["Collie", program.home]), program.place); open.push(() => next.stop()); return next; };
+  const anew = async () => { await collie.stop(); const next = new Collie(runtimeOf([program.called(), program.home]), program.place); open.push(() => next.stop()); return next; };
   return { program, anew, collie, talk: collie.talk(collie.runtime, collie.questions, collie.chats, new Receipts(null), new Turns()), question, first };
 }
 
@@ -72,7 +72,7 @@ runs("goes on with the second question after a restart, and tells the answer to 
   const { program, talk, anew, first } = there(), options = [{ label: "Red" }, { label: "Blue" }];
   program.says(program.asks("q", "AskUserQuestion", { questions: [{ question: "Which colour?", options }, { question: "Where?", options }] }));
   expect(await talk.answer(COLLIE, { request: "1", question: (await first()).id, options: ["2"], text: null })).toMatchObject({ result: "delivered" });
-  const { questions } = anew(), { question } = (await questions.look(COLLIE))!;
+  const { questions } = await anew(), { question } = (await questions.look(COLLIE))!;
   expect(question).toMatchObject({ text: "Where?", place: "2/2" });
   await questions.answer({ request: "2", question: question!.id, options: ["1"], text: null });
   expect(await program.hears(1)).toMatchObject([{ response: { response: { updatedInput: { answers: { "Which colour?": "Blue", "Where?": "Red" } } } } }]);

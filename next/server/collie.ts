@@ -4,7 +4,7 @@ import * as z from "zod/mini";
 import type { Agent } from "../agents/agent.ts";
 import { agentOf } from "../agents/index.ts";
 import { type Answer, COLLIE, type Message, type Question, type Receipt, type Stop } from "../protocol/v1.ts";
-import { type Ask, Channel, NAME, type Place, type Terminal, type Went } from "./channel.ts";
+import { type Ask, Channel, NAME, type Place, type Went } from "./channel.ts";
 import { Chats, type Found, nameOf } from "./chats.ts";
 import type { Begins } from "./counts.ts";
 import { type Look, Questions } from "./questions.ts";
@@ -56,7 +56,7 @@ export class Collie {
     this.runtime = {
       ...own,
       async read() {
-        const all = await own.read(), out = all.workspaces.filter(({ name, panes }) => channel.hides(name, all.panes.filter(({ id }) => panes.includes(id)))), panes = new Set(out.flatMap(({ panes }) => panes)), tabs = new Set(out.flatMap(({ tabs }) => tabs));
+        const all = await own.read(), out = all.workspaces.filter(({ name, panes }) => channel.owns(name, panes)), panes = new Set(out.flatMap(({ panes }) => panes)), tabs = new Set(out.flatMap(({ tabs }) => tabs));
         return {
           ...all, workspaces: all.workspaces.filter((workspace) => !out.includes(workspace)), tabs: all.tabs.filter(({ id }) => !tabs.has(id)),
           panes: [...all.panes.filter(({ id }) => !panes.has(id)), { kind: "pane", id: COLLIE, agent: { id: COLLIE, name: NAME }, status: channel.status, folder: channel.home, given: NAME, titled: null, terminal: `collie.${channel.session}` }],
@@ -82,14 +82,14 @@ export class Collie {
   /** Nobody is alerted of it: who talks to Collie sees what it asks, and in Work it stands nowhere. */
   isQuiet = (pane: string): boolean => pane === COLLIE;
   /** Whether that is the workspace it runs in, for whoever else reads those of the runtime. */
-  runsIn = (name: string, panes: readonly Terminal[]): boolean => this.#channel.hides(name, panes);
+  runsIn = (name: string, panes: readonly string[]): boolean => this.#channel.owns(name, panes);
 
   talk(...given: ConstructorParameters<typeof Talk>): Talk { return new CollieTalk(this.#channel, this.questions, this.chats, this.#agent, given); }
 
   /** Calls `changed` whenever its pane has another status. */
   follow(changed: () => void): () => void { return this.#channel.follow((what) => { if (what === "state") changed(); }); }
-  /** Ends nothing that Collie does: it goes on without Ovis, and the next one finds it. */
-  stop(): void { this.#channel.close(); this.leave(); }
+  /** Ends nothing that Collie does: it goes on without Ovis, and the next one finds it, once this one writes nothing any more. */
+  async stop(): Promise<void> { await this.#channel.close(); this.leave(); }
 
   #processes(): { pid: number; argv: string[] }[] { const { pid } = this.#channel; return pid === null ? [] : [{ pid, argv: ["claude"] }]; }
 
