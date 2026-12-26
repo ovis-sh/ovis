@@ -356,11 +356,16 @@ async function heldInStore(path: string, identity: string): Promise<boolean> {
     // than the walk (Linux's /proc/self/fd, and on macOS a folder it may read)
     let named = (await lstat(root)).isSymbolicLink() ? await realpath(root) : root;
     // a linked `projects` is where the walk begins, and its directory must be the user's own
-    const projects = folders[0] === "projects" ? await lstat(join(named, "projects")) : null;
+    const link = join(named, "projects");
+    const projects = folders[0] === "projects" ? await lstat(link, { bigint: true }) : null;
     const linked = projects?.isSymbolicLink() === true;
     if (linked) {
       if (!ownUid(projects.uid)) return false;
-      named = await realpath(join(named, "projects"));
+      named = await realpath(link);
+      // realpath asks the name again, so the link must still be the one whose owner was checked: one moved away and
+      // put back meanwhile keeps its inode, but not its ctime
+      const now = await lstat(link, { bigint: true });
+      if (now.dev !== projects.dev || now.ino !== projects.ino || now.ctimeNs !== projects.ctimeNs) return false;
       folders.shift();
     }
     let at = openHeldDirectory(named, true);
