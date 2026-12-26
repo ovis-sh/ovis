@@ -93,7 +93,7 @@ export function ModelPill({ control, pane }: { control: ModelControl; pane: Pane
   useLayoutEffect(() => {
     const line = words.current, pill = line?.parentElement!.parentElement, before = pill?.previousElementSibling;
     // to measure it lays the page out: only for other words, for letters that may be of another size or font by now, or beside another one
-    const to = [line, pill, before, pill?.className, pill?.childElementCount, line?.parentElement!.childElementCount, line?.textContent, line && [...line.children].map(({ className }) => String(className)).join(), settingsVersion(), document.fonts.size];
+    const to = [line, pill, before, pill?.className, pill?.childElementCount, line?.parentElement!.childElementCount, line && JSON.stringify([...line.children].map((one) => [one.getAttribute("class"), one.textContent])), settingsVersion(), document.fonts.size];
     if (fitted.current?.to.every((one, at) => one === to[at])) return;
     fitted.current?.end();
     fitted.current = undefined;
