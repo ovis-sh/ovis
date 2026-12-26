@@ -14,6 +14,21 @@ function put(key: string, of: (kept: Kept) => Kept): void {
   if (Object.keys(others).length > 0) remember(key, JSON.stringify({ ...kept, ...others }));
 }
 
+let asking = false, again: ReturnType<typeof setTimeout> | undefined;
+/** Fetches the themes of the PC where it goes by one that this device cannot draw: brought along on another one, or drawn here for its other side alone. */
+async function fetchBrought(): Promise<void> {
+  const from = said.byPc, told = fields(from["customThemes"]), rows = fields(saved("ovis:custom-theme-rows"));
+  if (asking || pending.has("customThemes") || !["dark", "light"].some((side) => typeof told[side] === "string" && fields(rows[side])["id"] !== `custom:${String(told[side])}`)) return;
+  asking = true; clearTimeout(again);
+  try { await (await import("./own-themes.ts")).fetchThemes(); }
+  catch (error) { console.warn(error); again = setTimeout(() => void fetchBrought(), 30_000); }
+  finally { asking = false; }
+  // the answer to a question from before that does not count
+  if (said.byPc !== from) void fetchBrought();
+}
+// also once something was saved: what the PC told meanwhile had to wait
+addEventListener(TOOK, () => void fetchBrought());
+
 /**
  * What the PC of this page says was chosen holds, as in the old client, and is kept where that keeps it: the next page looks
  * so from its first frame, and this one at once but for the language.
@@ -21,7 +36,7 @@ function put(key: string, of: (kept: Kept) => Kept): void {
 export function take(told: Kept): void {
   // the old client has its themes beside its settings too, and goes by them first
   put("ovis:themes", (kept) => news(kept, told, Object.keys(kept)));
-  // of the themes somebody brought along, one that only the old client can still fetch and work out the colours of is left to it
+  // of the themes somebody brought along, one that this device does not have yet is fetched first
   if (!pending.has("customThemes")) put("ovis:custom-themes", (kept) => {
     const themes: unknown[] = Array.isArray(kept["themes"]) ? kept["themes"] : [];
     return Object.fromEntries(Object.entries(news(kept, fields(told["customThemes"]), ["dark", "light"])).filter(([mode, id]) => id === null ? kept[mode] : themes.some((theme) => fields(theme)["id"] === id)));
