@@ -168,7 +168,7 @@ export const KEY_BAR_WAYS: Ways = {
     await chip(page, "Basic keys", "Enter").click();
     await until(async () => (await bar(page)).length === 11);
     await page.evaluate("{ const set = Storage.prototype.setItem; Storage.prototype.setItem = function (key, value) { if (key === 'ovis:settings') throw new DOMException('', 'QuotaExceededError'); set.call(this, key, value); }; }");
-    await chip(page, "Basic keys", "Shift+Tab").click();
+    await chip(page, "Basic keys", "Shift Tab").click();
     await until(async () => (await bar(page)).length === 12);
     await press(page, "Undo");
     deepEqual((await bar(page)).length, 11);
