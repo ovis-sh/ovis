@@ -402,4 +402,17 @@ export const BROWSER_WAYS: Ways = {
       await last(new RegExp(`^${wide.width}x${wide.height}@${sharpness}$`));
     }
   } },
+
+  "a web page beside a chat: through a relay it comes no sharper than it is quick, and sharp again once the PC is reached directly": { ...PC, on: "chromium", async walk({ page, pc, open }) {
+    await page.addInitScript(`{ let own = { address: "", id: null, name: "", relayed: true }, tell = () => {};
+      globalThis.ovisWay = (near) => ({ ...near, pcs: { list: () => [own], follow: (changed) => { tell = changed; } } });
+      globalThis.reached = () => { own = { ...own, relayed: undefined }; tell(); }; }`);
+    const browser = await atWork(page, pc), screen = await page.context().newCDPSession(page);
+    await screen.send("Emulation.setDeviceMetricsOverride", { ...PC.size, deviceScaleFactor: 2, mobile: false });
+    await open(PLACE);
+    await see(picture(page));
+    deepEqual(browser.rooms.map((room) => room.split("@")[1]), ["1"]);
+    await page.evaluate("reached()");
+    await until(() => browser.rooms.at(-1)!.endsWith("@2"));
+  } },
 };
