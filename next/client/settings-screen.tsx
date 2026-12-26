@@ -57,7 +57,7 @@ const Leads = ({ on, page, section, icon: Icon, name, children }: { on: boolean;
 
 const REACHES = touch ? 0 : 22;
 function ThemeStrip({ w, own, watchOnly, side, onSide }: { w: SettingsWords; own: PcView; watchOnly: boolean; side: "dark" | "light"; onSide: (s: "dark" | "light") => void }) {
-  const active = chosen(side), other = side === "dark" ? "light" : "dark", modeOf = (id: ThemeKey) => ONE_SIDED[id] ?? side;
+  const active = chosen(side), themes = `${w.appearance.darkTheme} ${w.appearance.lightTheme} ${Object.values(w.themes).join(" ")}`, other = side === "dark" ? "light" : "dark", modeOf = (id: ThemeKey) => ONE_SIDED[id] ?? side;
   const imported = typeof fields(saved("ovis:custom-themes"))[side] === "string" && fields(saved("ovis:custom-themes"))[side] !== "";
   const first = THEMES.filter((id) => modeOf(id) === side), rest = THEMES.filter((id) => modeOf(id) !== side), label = side === "dark" ? w.appearance.darkTheme : w.appearance.lightTheme, key = `${side}Theme`;
   // one that only the old Ovis draws has no card here, and the keyboard needs one to come in by
@@ -85,11 +85,11 @@ function ThemeStrip({ w, own, watchOnly, side, onSide }: { w: SettingsWords; own
   };
   const arrow = (by: 1 | -1, Icon: LucideIcon, at: string) => <button type="button" tabIndex={-1} aria-label={by < 0 ? w.appearance.before : w.appearance.after} className={`absolute top-10.5 grid size-7.5 -translate-y-1/2 place-items-center rounded-full border border-hair-strong bg-raised text-text shadow-card hover:text-strong touch:hidden ${at}`} onClick={() => strip.current?.scrollBy({ left: by * strip.current.clientWidth * .8, behavior: "smooth" })}><Icon size={16} aria-hidden="true" /></button>;
   return <div>
-    <Row icon={Palette} label={label} help={w.help.themes} keywords={`${w.appearance.darkTheme} ${w.appearance.lightTheme} ${Object.values(w.themes).join(" ")}`} undo={!watchOnly && (imported || active !== "codex") && (() => set(key, "codex", own))}><button type="button" className={BTN_GHOST} onClick={() => onSide(other)}>{other === "dark" ? w.appearance.showDark : w.appearance.showLight}</button></Row>
-    <div className="relative px-4 pb-2">
+    <Row icon={Palette} label={label} help={w.help.themes} keywords={themes} undo={!watchOnly && (imported || active !== "codex") && (() => set(key, "codex", own))}><button type="button" className={BTN_GHOST} onClick={() => onSide(other)}>{other === "dark" ? w.appearance.showDark : w.appearance.showLight}</button></Row>
+    <Found text={[label, w.help.themes, themes]}><div className="relative px-4 pb-2">
       <div ref={strip} role="radiogroup" aria-label={label} onScroll={look} onKeyDown={stepRadio} style={{ clipPath: `inset(0 ${more.after ? REACHES : 0}px 0 ${more.before ? REACHES : 0}px)` }} className="relative flex items-stretch gap-3 overflow-x-auto pb-1 [scrollbar-width:none]">{first.map(card)}{rest.length > 0 && <span className="mt-1.5 mb-5 w-px flex-none bg-line-strong" aria-hidden="true" />}{rest.map(card)}</div>
       {more.before && arrow(-1, ChevronLeft, "left-2")}{more.after && arrow(1, ChevronRight, "right-2")}
-    </div>
+    </div></Found>
   </div>;
 }
 
@@ -122,7 +122,7 @@ function AppearancePage({ w, own, watchOnly, phone, on }: { w: SettingsWords; ow
       <ThemeStrip w={w} own={own} watchOnly={watchOnly} side={picked ?? settings.theme ?? (sysDark ? "dark" : "light")} onSide={setPicked} />
       <Row icon={FileUp} label={w.rows.themeFile.label} help={w.rows.themeFile.help} keywords="Base16"><a className="text-sm text-accent hover:underline" href="https://github.com/ovis-sh/ovis/blob/main/docs/themes.md" target="_blank" rel="noreferrer">{o.fileFormat}</a><Leads on={on} page="appearance" section="theme" name={`${o.import}: ${w.rows.themeFile.label}`}>{o.import}</Leads></Row>
       <div><StillRow of="markdown" icon={FileText} value={typeof written === "string" && written in w.rows.markdown.options ? written : "editorial"} />
-      <div className="px-4 pb-3"><div className="says rounded-md border border-hair bg-well px-3 py-2"><Markdown text={`### ${o.sampleHead}\n${o.sampleText}\n\n- ${o.sampleItem}\n- ${o.sampleOther}\n\n> ${o.sampleQuote}`} /></div></div></div>
+      <Found text={[w.rows.markdown.label, w.rows.markdown.help]}><div className="px-4 pb-3"><div className="says rounded-md border border-hair bg-well px-3 py-2"><Markdown text={`### ${o.sampleHead}\n${o.sampleText}\n\n- ${o.sampleItem}\n- ${o.sampleOther}\n\n> ${o.sampleQuote}`} /></div></div></Found></div>
     </Card>
     <Card title={w.sections.typography}>
       <Row icon={ALargeSmall} label={a.uiFontSize} help={w.help.uiFontSize} undo={typeof all["uiFontSize"] === "number" && (() => set("uiFontSize", null, own))}>{step(a.uiFontSize, uiSize(), `${uiSize()}px`, 9, 20, (v) => set("uiFontSize", v, own))}</Row>
@@ -173,10 +173,10 @@ function ChatPage({ w, own, watchOnly, phone, beside }: { w: SettingsWords; own:
     </Card>
     <Card title={w.sections.quickReplies}>
       <SwitchRow icon={MessageSquareReply} label={w.chat.showReplies} help={w.help.showReplies} checked={chatSettings.showsReplies} disabled={watchOnly} onChange={(v) => set("showQuickReplies", v, own)} />
-      {chatSettings.showsReplies && <div className="flex flex-col gap-2 px-4 py-3">
+      {chatSettings.showsReplies && <Found text={[w.chat.showReplies, w.help.showReplies]}><div className="flex flex-col gap-2 px-4 py-3">
         <ol className="flex flex-col gap-1.5">{replies.map((reply, i) => <li key={i} className="flex items-center gap-1.5"><input className={`${INPUT} flex-1`} value={reply} maxLength={200} disabled={watchOnly} aria-label={w.chat.reply(i + 1)} onChange={(e) => set("quickReplies", replies.map((cur, at) => at === i ? e.target.value : cur), own)} /><button type="button" className={`${TOOL} text-dim`} disabled={watchOnly} aria-label={w.chat.removeReply(i + 1)} onClick={() => set("quickReplies", replies.filter((_, at) => at !== i), own)}><X size={14} aria-hidden="true" /></button></li>)}</ol>
         <div className="flex flex-wrap gap-2 pt-1"><button type="button" className={BTN} disabled={watchOnly || replies.length >= 12} onClick={() => set("quickReplies", [...replies, ""], own)}><Plus size={14} aria-hidden="true" />{w.chat.addReply}</button><button type="button" className={BTN_GHOST} disabled={watchOnly} onClick={() => set("quickReplies", [...DEFAULT_REPLIES], own)}>{w.chat.restoreReplies}</button></div>
-      </div>}
+      </div></Found>}
     </Card>
     <Card title={w.sections.files}>
       {beside && <StillRow of="fileOpen" icon={PanelRight} value="split" always />}
@@ -339,7 +339,9 @@ export function SettingsView({ pcs, at, w, close }: ScreenProps & { w: SettingsW
     const reach = (): boolean => {
       const section = box.querySelectorAll("section")[to.at];
       if (!section) return false;
-      section.closest("details")?.setAttribute("open", ""); section.scrollIntoView({ block: "start" }); section.focus({ preventScroll: true });
+      section.closest("details")?.setAttribute("open", ""); section.scrollIntoView({ block: "start" });
+      // the link that led here is gone, for which the dialog takes the keyboard itself in the next frame
+      requestAnimationFrame(() => section.focus({ preventScroll: true }));
       goal.current = null;
       return true;
     };
@@ -374,6 +376,7 @@ export function SettingsView({ pcs, at, w, close }: ScreenProps & { w: SettingsW
     <a href={`${HOME}/settings/${id}`} data-replace={narrow ? undefined : ""} aria-label={w.openPage(w.groups[id])} className="-mb-3 inline-flex min-h-6 items-center gap-1 self-start text-base font-semibold text-strong hover:underline touch:min-h-11" onClick={({ currentTarget }) => { goal.current = { page: id, at: [...currentTarget.parentElement!.querySelectorAll("section")].findIndex(seen) }; setQuery(""); }}>{w.groups[id]}<ChevronRight size={16} className="text-dim" aria-hidden="true" /></a>
     {pageOf(id)}
   </div>)}</div><p role="status" className="hidden text-sm text-dim">{w.noneFound}</p></Sought.Provider>;
+  const room = `scrolls min-h-0 min-w-0 scroll-py-4 bg-well touch:[&::-webkit-scrollbar]:w-0 ${narrow ? "" : "col-start-2"}`, rows = "flex min-w-0 flex-col gap-5 pt-4 pr-3 pb-6 pl-5";
   return (
     <Words.Provider value={w}><div className={`grid h-full min-w-0 bg-panel ${narrow ? page ? "grid-rows-[auto_minmax(0,1fr)]" : searching ? "grid-rows-[auto_auto_minmax(0,1fr)]" : "grid-rows-[auto_minmax(0,1fr)]" : "grid-cols-[15rem_minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)]"}`} onKeyDown={(e) => {
       // the first Escape ends the search, wherever the keyboard is; that of a list that lies over the page is its own
@@ -394,7 +397,9 @@ export function SettingsView({ pcs, at, w, close }: ScreenProps & { w: SettingsW
           {group("other", null, <a {...settingsLink(on)} className={`flex items-center ${line} font-medium text-text hover:bg-row-hover`}>{inside(ExternalLink, w.otherSettings)}</a>)}
         </div>}
       </nav>}
-      {(page || searching) && <div key={searching ? "found" : page} ref={body} role={searching ? "region" : undefined} aria-label={searching ? w.found : undefined} className={`scrolls min-h-0 min-w-0 scroll-py-4 bg-well touch:[&::-webkit-scrollbar]:w-0 ${narrow ? "" : "col-start-2"}`}><div className="flex min-w-0 flex-col gap-5 pt-4 pr-3 pb-6 pl-5">{banners}{searching ? found : pageOf(page!)}</div></div>}
+      {/* under a search the page stays as it was, with what somebody was writing there */}
+      {page && <div key={page} ref={body} hidden={searching} className={room}><div className={rows}>{banners}{pageOf(page)}</div></div>}
+      {searching && <div role="region" aria-label={w.found} className={room}><div className={rows}>{banners}{found}</div></div>}
     </div></Words.Provider>
   );
 }

@@ -12,6 +12,7 @@ const OF_HERDR_CORE = ["Scrollback", "Show pictures in the terminal"];
 /** Today's settings leave it out as well where the new screens open first. */
 const NOT_WHERE_FIRST = "Sidebar rows";
 const sheet = (page: Page) => page.getByRole("dialog", { name: "Settings", exact: true });
+const results = (page: Page) => sheet(page).getByRole("region", { name: "Search results" });
 const still = (page: Page) => sheet(page).locator("[data-row=yet], [data-row=always]");
 const unfold = (page: Page) => sheet(page).locator("details").evaluateAll((all) => { for (const one of all) one.setAttribute("open", ""); });
 /** What this browser keeps, and what it asked the PC to change. */
@@ -108,12 +109,66 @@ export const SETTINGS_WAYS: Ways = {
     const search = sheet(page).getByRole("searchbox", { name: "Search settings" });
     for (const [asked, label] of [["delegated", "Show delegated tasks"], ["prefix", "Use herdr's prefix keys"], ["indicator", "Working indicator"]] as const) {
       await search.fill(asked);
-      const row = still(page).filter({ hasText: label });
+      const row = results(page).locator("[data-row=yet], [data-row=always]").filter({ hasText: label });
       await see(row);
       equal(await row.locator("fieldset").evaluate((one) => (one as HTMLFieldSetElement).disabled), true);
     }
     await search.fill("no such row");
-    await gone(still(page).first());
+    await gone(results(page).locator("[data-row=yet], [data-row=always]").first());
+  } },
+
+  "the search of the settings shows what stands under a row with it, and leads the keyboard there": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/settings/alerts");
+    const search = sheet(page).getByRole("searchbox", { name: "Search settings" });
+    await search.fill("tokyo");
+    await see(results(page).getByRole("radio", { name: "Tokyo Night", exact: true }));
+    await search.fill("one-tap");
+    await results(page).getByRole("switch", { name: "Show above the message box" }).click();
+    await see(results(page).getByRole("textbox", { name: "Quick reply 1", exact: true }));
+    await results(page).getByRole("link", { name: "Open Chat" }).press("Enter");
+    await see(sheet(page).getByRole("heading", { name: "Chat", level: 1 }));
+    await until(() => page.evaluate(() => document.activeElement!.matches("section") && document.activeElement!.querySelector("h2")!.textContent === "Quick replies"));
+    await page.keyboard.press("Tab");
+    ok(await page.evaluate(() => document.activeElement!.closest("section")?.querySelector("h2")?.textContent === "Quick replies"));
+  } },
+
+  "the search of the settings finds what is folded away of an agent": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const agent = (id: string, name: string) => ({ id, name, detect: { binaries: [id] }, sign_in: null, install: null, no_install: null, min_version: null, state: { installed: true, binary: `/usr/local/bin/${id}`, on_path: true, version: "1.0.0", version_error: null, meets_min_version: true } });
+    pc.catalog = { platform: "linux", agents: [agent("claude", "Claude Code"), agent("codex", "Codex")] };
+    pc.integrations = { integrations: [{ target: "codex", label: "codex", command: "codex", available: true, state: "outdated" }] };
+    await open("/next/settings/alerts");
+    const search = sheet(page).getByRole("searchbox", { name: "Search settings" }), claude = results(page).getByText("/usr/local/bin/claude"), codex = results(page).getByText("/usr/local/bin/codex");
+    await search.fill("executable");
+    await see(claude);
+    await see(codex);
+    await search.fill("codex session resume");
+    await see(results(page).getByText("herdr integration install codex"));
+    await gone(claude);
+    // by its name alone it stands there as in the list, and opens
+    await search.fill("codex");
+    const line = results(page).getByRole("button", { name: /^Codex/ });
+    await see(line);
+    await gone(codex);
+    await line.click();
+    await see(codex);
+  } },
+
+  "what somebody was writing in the settings is still there after a search": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.dev.devices = [{ id: "0000000000000001", label: "Chrome (Mac)", role: "drive", created_at: "2026-12-20T00:00:00Z", last_seen_at: "2026-12-20T00:00:00Z", current: true }];
+    await open("/next/settings/devices");
+    await sheet(page).getByRole("button", { name: "Rename Chrome (Mac)" }).click();
+    const name = sheet(page).getByRole("textbox", { name: "Device name" }), search = sheet(page).getByRole("searchbox", { name: "Search settings" });
+    await name.fill("Desk");
+    await search.fill("quick replies");
+    await see(results(page));
+    await gone(name);
+    await search.press("Escape");
+    await gone(results(page));
+    await see(name);
+    equal(await name.inputValue(), "Desk");
   } },
 
   "the way to herdr-core is offered once the PC is back that was away as it was asked": { ...DESKTOP, async walk({ page, pc, open }) {

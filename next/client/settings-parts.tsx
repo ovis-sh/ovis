@@ -18,11 +18,11 @@ export const Sought = createContext<readonly string[]>([]), Words = createContex
 export const useSought = (): boolean => useContext(Sought).length > 0;
 export const folded = (text: string): string => text.normalize("NFKC").toLocaleLowerCase();
 const textOf = (node: ReactNode): string => typeof node === "string" || typeof node === "number" ? String(node) : Array.isArray(node) ? node.map(textOf).join(" ") : isValidElement<{ children?: ReactNode }>(node) ? textOf(node.props.children) : "";
-const says = (words: readonly string[], ...texts: ReactNode[]): boolean => { const text = folded(textOf(texts)); return words.every((word) => text.includes(word)); };
+export const says = (words: readonly string[], ...texts: ReactNode[]): boolean => { const text = folded(textOf(texts)); return words.every((word) => text.includes(word)); };
 
 export const Card = ({ title, note, children }: { title?: string | undefined; note?: ReactNode; children: ReactNode }) => {
   const words = useContext(Sought), found = title !== undefined && words.length > 0 && says(words, title);
-  return <section data-found={found ? "" : undefined} className="flex min-w-0 flex-col gap-2">{title && <h2 className="px-4.25 text-xs font-semibold tracking-[.06em] text-dim">{title}</h2>}{note && <p className="px-4.25 text-xs text-dim">{note}</p>}<div className={CARD}>{found ? <Sought.Provider value={[]}>{children}</Sought.Provider> : children}</div></section>;
+  return <section data-found={found ? "" : undefined} tabIndex={-1} className="flex min-w-0 flex-col gap-2 outline-none">{title && <h2 className="px-4.25 text-xs font-semibold tracking-[.06em] text-dim">{title}</h2>}{note && <p className="px-4.25 text-xs text-dim">{note}</p>}<div className={CARD}>{found ? <Sought.Provider value={[]}>{children}</Sought.Provider> : children}</div></section>;
 };
 /** What few look for. A search finds it like the rest. */
 export function Fold({ title, children }: { title: string; children: ReactNode }) {

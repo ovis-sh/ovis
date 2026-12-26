@@ -1,6 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { ArrowUpDown, BookOpen, Bot, Box, CalendarClock, Check, ChevronDown, Compass, Download, Gauge, History, Lock, type LucideIcon, MessageSquare, MessagesSquare, Monitor, MousePointer2, Plus, RotateCw, ShieldOff, SignalHigh, SquareTerminal, Tags, Users, X } from "lucide-react";
-import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from "react";
+import { type ComponentProps, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { UPDATE_HEADER } from "../protocol/preferences.ts";
 import { AGENT_PERMISSIONS, agentDisplayName, ALL_USAGE_MACHINES, CLAUDE_LAUNCH_MODES, CODEX_LAUNCH_MODES, MIN_HC_VERSION, MODEL_ALIASES, MODEL_NAME, modelCapability, PERMISSION_ON, skipPermission, SUPPORTED_AGENT_KINDS, supportedHcVersion, type AgentCatalogResponse, type AgentCatalogRow, type AgentIntegration, type AgentModelsResponse, type AgentSkillsChange, type AgentSkillsResponse, type RuntimeHealth, type RuntimeName, type StatuslineState } from "../protocol/settings-agents.ts";
 import type { Limit } from "../protocol/v1.ts";
@@ -11,7 +11,7 @@ import { Mark, matching, settingsLink, TOOL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { pcOf } from "./pcs.ts";
 import { pending, saved, set, settings } from "./settings.ts";
-import { BTN, BTN_GHOST, BTN_PRIMARY, Card, Choice, Fold, Found, INPUT, Row, Segmented, SwitchRow, Toggle, StillRow, useSought } from "./settings-parts.tsx";
+import { BTN, BTN_GHOST, BTN_PRIMARY, Card, Choice, Fold, Found, INPUT, Row, says, Segmented, Sought, SwitchRow, Toggle, StillRow } from "./settings-parts.tsx";
 import { isHeard, sharedValue } from "./settings-sync.ts";
 import { terminalSettings } from "./terminal/settings.ts";
 import { fetch } from "./way.ts";
@@ -116,7 +116,7 @@ function AgentsPage({ pcs, own, watchOnly, on, w }: { pcs: readonly PcView[]; ow
   const [pcAddr, setPcAddr] = useState(own.address), target = pcs.find((p) => p.address === pcAddr) ?? own, isLocal = target.address === own.address;
   const { catalog, failed, checking, recheck } = useCatalog(target, watchOnly);
   const [ints, setInts] = useState<{ addr: string; list: AgentIntegration[] } | null>(null), [intErr, setIntErr] = useState(false);
-  const split = useSplit() && !useSought(), [picked, setPicked] = useState<string | null>(null);
+  const sought = useContext(Sought), split = useSplit() && sought.length === 0, [picked, setPicked] = useState<string | null>(null);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set()), [renew, setRenew] = useState<Limit | null>(null), signInMod = useSignIn(renew !== null);
   useEffect(() => {
     if (target.connection !== "live") return;
@@ -161,10 +161,14 @@ function AgentsPage({ pcs, own, watchOnly, on, w }: { pcs: readonly PcView[]; ow
         <Card>{installed.map((a) => <button key={a.id} type="button" aria-pressed={a === chosen} onClick={() => setPicked(a.id)} className={`${SUMMARY} w-full first:rounded-t-lg last:rounded-b-lg ${a === chosen ? "bg-hover" : ""}`}>{face(a)}</button>)}</Card>
         <Card><div key={chosen!.id} role="group" aria-label={chosen!.name}><div className="flex items-center gap-2 pr-4"><span className={SUMMARY}>{face(chosen!)}</span>{again(chosen!)}</div><div className="border-t border-hair px-4 pt-2 pb-4">{details(chosen!)}</div></div></Card>
       </div>
-      : <Card>{installed.map((a) => <Found key={a.id} text={[a.name, a.state.version, standing(a).line]}>
-        <div className="flex min-w-0 items-center [&>*+*]:mr-4"><button type="button" aria-expanded={open.has(a.id)} onClick={() => toggle(a.id)} className={SUMMARY}>{face(a)}<ChevronDown size={16} className={`flex-none text-dim transition-transform ${open.has(a.id) ? "rotate-180" : ""}`} aria-hidden="true" /></button>{again(a)}</div>
-        {open.has(a.id) && <div className="pr-4 pb-4 pl-12.5 sheet:pl-4">{details(a)}</div>}
-      </Found>)}</Card>}
+      : <Card>{installed.map((a) => {
+        // what was looked for may stand in the part that is folded away
+        const seen = [a.name, a.state.version, standing(a).line], isOpen = open.has(a.id) || !says(sought, seen);
+        return <Found key={a.id} text={[...seen, w.agents.executable, a.state.binary, intFor(a) ? w.agents.sessionResume : ints?.addr === target.address && w.agents.noResume(a.name)]}>
+          <div className="flex min-w-0 items-center [&>*+*]:mr-4"><button type="button" aria-expanded={isOpen} onClick={() => toggle(a.id)} className={SUMMARY}>{face(a)}<ChevronDown size={16} className={`flex-none text-dim transition-transform ${isOpen ? "rotate-180" : ""}`} aria-hidden="true" /></button>{again(a)}</div>
+          {isOpen && <div className="pr-4 pb-4 pl-12.5 sheet:pl-4"><Sought.Provider value={[]}>{details(a)}</Sought.Provider></div>}
+        </Found>;
+      })}</Card>}
     {intErr && <p className="px-4 text-xs text-blocked" role="alert">{w.agents.integrationsFailed}</p>}
     {otherInts.length > 0 && <Fold title={w.agents.otherIntegrations(otherInts.length)}><Card>{otherInts.map((i) => <IntegrationRow key={i.target} integration={i} label={i.label} w={w} />)}</Card></Fold>}
     {isLocal ? <SkillsCard own={own} watchOnly={watchOnly} w={w} /> : <p className="px-4 text-xs text-dim">{w.agents.skillsLocalOnly(own.name || w.runtime.thisPc)}</p>}
