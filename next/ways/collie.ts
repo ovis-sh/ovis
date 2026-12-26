@@ -12,7 +12,7 @@ import { type Ovis, programOf, type RuntimeName, startOvis, until } from "./ovis
  * `claude` heard. OVIS_WAYS_BROWSER names one of the two browsers, OVIS_WAYS_RUNTIME herdr-core in place of herdr, and
  * OVIS_WAYS_SHOTS a folder for a picture of how each walk ended.
  */
-interface Heard { at: number; pid: number; args?: string[]; heard?: string; length?: number; asked?: string; input?: { command?: string; url?: string }; answered?: string; behavior?: string; stopped?: string; broken?: string; half?: true; deaf?: boolean; died?: true; result?: string | null; lost?: string }
+interface Heard { at: number; pid: number; args?: string[]; heard?: string; length?: number; asked?: string; input?: { command?: string; url?: string }; answered?: string; behavior?: string; stopped?: string; broken?: string; half?: true; deaf?: boolean; dead?: true; died?: true; result?: string | null; lost?: string }
 interface Walk {
   page: Page;
   ovis: Ovis;
@@ -174,6 +174,24 @@ const WAYS: Way[] = [
     if (broken) throw new Error(`claude got a line that was cut or mixed with another, and ended: ${broken.length} signs, ${broken.broken!.slice(0, 80)}…`);
     await gone(stop(page), "the button to stop", 20_000);
     step("the next message"); await answersStill(walk, "이제 들리면 답해 줘");
+  } },
+
+  { name: "4c Stop ends also a claude that never reads again, and the conversation goes on", async walk(walk) {
+    const { page, heard, step } = walk, first = "먼저 이 말을 기억해 줘";
+    step("Collie is opened"); await openCollie(walk);
+    step("the first message"); await answersStill(walk, first);
+    step("claude does nothing any more"); await write(page, "그대로 멈춰 줘 [dead]");
+    await until(() => heard().some(({ dead }) => dead), "claude is dead");
+    for (const letter of ["가", "나"]) { await write(page, letter.repeat(19_990)); await Bun.sleep(1_000); }
+    step("the pipe is full"); await stops(page);
+    await gone(stop(page), "the button to stop", 15_000);
+    step("the next message"); await write(page, "처음에 뭐라고 했지? [first]");
+    await see(words(page, `처음 들은 말은 이것입니다: ${first}`), "an answer that knows the first message", 25_000);
+    const [one, two, ...more] = [...new Set(heard().filter(({ args }) => args?.includes("--input-format")).map(({ pid }) => pid))];
+    same("So many were started after the first and the second", [one === undefined, two === undefined, more.length], [false, false, 0]);
+    let lives = true;
+    try { process.kill(one!, 0); } catch { lives = false; }
+    same("The one that did nothing any more is still there", lives, false);
   } },
 
   { name: "5 after a restart of Ovis it is the same conversation, and it stands nowhere in Work, the counts or the alerts", async walk(walk) {

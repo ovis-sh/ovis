@@ -2,13 +2,15 @@ import { afterEach, expect, it, setSystemTime } from "bun:test";
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Channel, type Place } from "./channel.ts";
-import { collieFolder, runtimeOf, until } from "./collie.fixture.ts";
+import { collieFolder, runtimeFor, runtimeOf, until } from "./collie.fixture.ts";
 
 // it runs in a pipe with a name, which Windows has otherwise
 const runs = it.skipIf(process.platform === "win32"), open: { close: () => void }[] = [];
 afterEach(() => { setSystemTime(); for (const one of open.splice(0).reverse()) one.close(); });
 const there = () => { const made = collieFolder(); open.push({ close: made.clear }); return made; };
-const channelIn = ({ place }: { place: Place }): Channel => { const channel = new Channel(runtimeOf(), place); open.push(channel); return channel; };
+const channelIn = ({ place }: { place: Place }, runtime = runtimeOf()): Channel => { const channel = new Channel(runtime, place); open.push(channel); return channel; };
+/** As if twenty times as much time went by until it is there. */
+const soon = async <Of>(what: Promise<Of>): Promise<Of> => { const tick = setInterval(() => setSystemTime(new Date(Date.now() + 1_000)), 50); try { return await what; } finally { clearInterval(tick); } };
 const init = { type: "system", subtype: "init", session_id: "one" }, over = { type: "result", subtype: "success" };
 const told = (line: any): string => line.request?.subtype ?? line.response?.request_id ?? line.message.content.slice(0, 6);
 
@@ -37,15 +39,63 @@ runs("gives up a line for which there is no room for ten seconds, and never the 
   expect(await third).toBe("all");
 });
 
-runs("says that a stop is not certain where it was told to and goes on", async () => {
+runs("ends a program that never hears of Stop, and the next message goes to a new one in the same conversation", async () => {
+  const program = there(), runtime = runtimeFor(program), channel = channelIn(program, runtime);
+  runtime.workspaces.push(["Collie", program.home]);
+  program.says(init);
+  await until(() => channel.status === "working");
+  const long = channel.say("long. ".repeat(40_000));
+  await Bun.sleep(60);
+  const stop = channel.stop();
+  expect(await soon(Promise.all([stop, long]))).toEqual(["all", "part"]);
+  setSystemTime();
+  expect([runtime.did, channel.status]).toEqual([[{ do: "close_workspace", workspace: "w0" }], "done"]);
+  expect(await channel.say("next")).toBe("all");
+  expect((await program.hears(1)).map(told)).toEqual(["next"]);
+  expect(readFileSync(join(program.folder, "start"), "utf8")).toContain("--resume 'one'");
+}, 10_000);
+
+runs("says that a stop is not certain where the program goes on and cannot be ended either", async () => {
   const program = there(), channel = channelIn(program);
   program.says(init);
   await until(() => channel.status === "working");
-  const stop = channel.stop();
-  await program.hears(1);
+  expect(await soon(channel.stop())).toBe("part");
+  expect(channel.status).toBe("working");
+});
+
+runs("begins no second program beside one that does not end", async () => {
+  const program = there(), runtime = runtimeFor(program), channel = channelIn(program, { ...runtime, change: async (wanted) => wanted.do === "close_workspace" ? null : runtime.change(wanted) });
+  // whom nobody has signed in is started anew
+  program.says({ type: "assistant", error: "authentication_failed" });
+  await until(() => channel.status === "idle" && channel.pid === null);
+  await Bun.sleep(1_100);
+  expect(await soon(channel.say("Hello").catch((error: Error) => error.message))).toBe("What Collie ran in cannot be ended");
+  expect(runtime.did).toEqual([]);
+});
+
+runs("starts anew where an Ovis before it wrote half a line: the program would end at the next one", async () => {
+  const program = there(), before = channelIn(program), long = before.say("long. ".repeat(40_000));
   await Bun.sleep(60);
-  setSystemTime(new Date(Date.now() + 9_000));
-  expect(await stop).toBe("part");
+  before.close();
+  const runtime = runtimeFor(program);
+  runtime.workspaces.push(["Collie", program.home]);
+  const after = channelIn(program, runtime);
+  expect([await after.say("next"), await long]).toEqual(["all", "part"]);
+  expect((await program.hears(1)).map(told)).toEqual(["next"]);
+  after.close();
+  // one that went in whole leaves the program as it is
+  expect(await channelIn(program).say("more")).toBe("all");
+});
+
+runs("says nothing that was taken back by Stop while the program was starting", async () => {
+  const program = there(), { promise, resolve } = Promise.withResolvers<void>(), channel = channelIn(program, runtimeFor(program, () => promise));
+  program.ends();
+  const say = channel.say("Hello");
+  await Bun.sleep(60);
+  expect(await channel.stop()).toBe("all");
+  resolve();
+  expect(await say).toBe("none");
+  expect([channel.status, await channel.say("Again"), (await program.hears(1)).map(told)]).toEqual(["idle", "all", ["Again"]]);
 });
 
 runs("takes away what the program said once it was read and is long, though not in the middle of a turn", async () => {

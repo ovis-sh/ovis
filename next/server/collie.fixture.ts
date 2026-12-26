@@ -1,16 +1,24 @@
 import { appendFileSync, closeSync, constants, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Change } from "../protocol/v1.ts";
 import type { Reading, Runtime } from "./runtime.ts";
 
 /** Collie's folder with a program in it that is the test itself: it reads the pipe when it wants to, and writes what the program says. */
 export function collieFolder() {
   const all = realpathSync(mkdtempSync(join(tmpdir(), "collie-"))), folder = join(all, "ovis/collie"), home = join(all, "ovis-collie"), out = join(folder, "out"), place = { folder, home, closed: [join(all, "ovis")] };
   mkdirSync(folder, { recursive: true });
-  if (Bun.spawnSync(["mkfifo", join(folder, "in")]).exitCode !== 0) throw new Error("No pipe was made");
-  const pipe = openSync(join(folder, "in"), constants.O_RDWR | constants.O_NONBLOCK), some = Buffer.alloc(65_536);
-  let rest = Buffer.alloc(0), isOpen = true;
+  const some = Buffer.alloc(65_536);
+  let rest = Buffer.alloc(0), pipe: number, isOpen = false;
   const ends = (): void => { if (isOpen) closeSync(pipe); isOpen = false; };
+  const begins = (): void => {
+    rmSync(join(folder, "in"), { force: true });
+    if (Bun.spawnSync(["mkfifo", join(folder, "in")]).exitCode !== 0) throw new Error("No pipe was made");
+    pipe = openSync(join(folder, "in"), constants.O_RDWR | constants.O_NONBLOCK);
+    rest = Buffer.alloc(0);
+    isOpen = true;
+  };
+  begins();
   return {
     place, folder, home, out,
     says: (...lines: object[]): void => appendFileSync(out, lines.map((line) => `${JSON.stringify(line)}\n`).join("")),
@@ -30,8 +38,8 @@ export function collieFolder() {
       }
       return lines;
     },
-    /** The program ends. */
-    ends,
+    /** The program ends, and one begins anew. */
+    ends, begins,
     clear: (): void => { ends(); rmSync(all, { recursive: true, force: true }); },
   };
 }
@@ -45,6 +53,24 @@ export function runtimeOf(...workspaces: [name: string, ...folders: string[]][])
     panes: workspaces.flatMap(([, ...folders], at) => folders.map((folder, i) => ({ kind: "pane" as const, id: `w${at}:${i}`, agent: null, status: "idle" as const, folder, given: null, titled: null, terminal: "" }))),
   });
   return { kind: "herdr", read, type: none, open: none, change: none, watched: none, seen: none, screen: none, history: none, running: none, state: async () => null };
+}
+
+/** A runtime in whose terminals `program` begins, and ends with them. `starts`: what comes before a new one is there. */
+export function runtimeFor(program: ReturnType<typeof collieFolder>, starts: () => Promise<void> = async () => {}): Runtime & { did: Change[]; workspaces: [name: string, folder: string][] } {
+  const did: Change[] = [], workspaces: [string, string][] = [];
+  const hello = async (): Promise<void> => { program.begins(); const [{ request_id }] = await program.hears(1); program.says({ type: "control_response", response: { subtype: "success", request_id } }); };
+  return {
+    ...runtimeOf(), did, workspaces, read: () => runtimeOf(...workspaces).read(),
+    async change(change) {
+      did.push(change);
+      if (change.do === "close_workspace") { workspaces.splice(Number(change.workspace.slice(1)), 1); program.ends(); return null; }
+      if (change.do !== "new_workspace") throw new Error(`${change.do} is not done there`);
+      await starts();
+      workspaces.push([change.name!, change.folder]);
+      return `w${workspaces.length - 1}:0`;
+    },
+    screen: async () => "$", running: async () => ({ folder: program.home, processes: [{ pid: 1, argv: ["bash"] }], session: null }), type: async () => void hello(),
+  };
 }
 
 /** Until `is` says so, by the clock of the computer: a test may have set the other one. */

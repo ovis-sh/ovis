@@ -10,7 +10,7 @@ import { promisify } from "node:util";
  * any other, but for `is_error`). It keeps the conversation where the real one does, and goes on with it by --resume.
  *
  * A word in brackets says what it is to do with a message: [half] waits in the middle of its answer for ~/go-on, [long] talks for a
- * minute, [deaf] too and reads nothing before ~/hears is there, [ask] asks for one permission, [two] for two at once, [die] asks and
+ * minute, [deaf] too and reads nothing before ~/hears is there, [dead] says half and does nothing any more, not even for a signal, [ask] asks for one permission, [two] for two at once, [die] asks and
  * ends once ~/die is there, [choose] asks two things of its own, [first] says what it was told first. What it hears and does goes
  * into ~/stand-in.jsonl.
  */
@@ -154,6 +154,12 @@ async function answer(text: string, over: AbortSignal): Promise<void> {
   }
   let said = `들은 말은 이것입니다: ${text.slice(0, 60)}`;
   if (does("half")) { if (await say("첫 문장은 여기까지입니다. ", over, "둘째 문장으로 끝났습니다.")) result("첫 문장은 여기까지입니다. 둘째 문장으로 끝났습니다."); return; }
+  if (does("dead")) {
+    void say("첫 문장은 여기까지입니다. ", over, "둘째 문장으로 끝났습니다.");
+    await wait(over, () => false, 1_000);
+    note({ dead: true });
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+  }
   if (does("long") || does("deaf")) {
     if (does("deaf")) { deaf = true; note({ deaf: true }); void wait(over, () => existsSync(join(HOME, "hears")), 40_000).then(() => { deaf = false; note({ deaf: false }); }); }
     if (await say(ENDLESS, over, "", 100)) result("다 말했습니다.");
