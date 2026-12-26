@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, jest } from "bun:test";
 import { createHash } from "node:crypto";
 import { connect } from "node:net";
 import { KEY_HEADER, PERSON_HOLD_MS, type AgentAction, type ControlFrame } from "../../../../packages/protocol/browser-control.ts";
@@ -6,7 +6,7 @@ import { withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import type { HerdrPane, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { CLOSE_ENDED, fromElsewhere } from "./agent-cdp-server.ts";
-import { BrowserControls } from "./browser-control.ts";
+import { ActionFailed, BrowserControls } from "./browser-control.ts";
 import { BrowserPanels, type PanelRefusal } from "./browser-panels.ts";
 import type { ControlledPage, InputCall, OpenPage, PageView } from "./headless-page.ts";
 import { fakePage, fakeWire, inputLines } from "./page-wire.test-helpers.ts";
@@ -52,8 +52,8 @@ function pages() {
         await Promise.all(inputLines(calls).map((line) => step(line.split(" ")[0]!, `${n} ${line}`)));
       },
       look: async () => step("look", ""),
-      go: (to: Parameters<ControlledPage["go"]>[0]) => { if (typeof to === "string") sent.push(`${n} ${to}`); else leads(to.url); },
-      view: (next: PageView | null) => { views.push(next); plain.view(next); },
+      go: async (to: Parameters<ControlledPage["go"]>[0]) => { if (typeof to === "string") sent.push(`${n} ${to}`); else leads(to.url); },
+      view: async (next: PageView | null) => { views.push(next); await plain.view(next); },
       screenshot: async () => { await step("screenshot", ""); return { data: "iVBORw0KGgo=", ...plain.size() }; },
       close() { page.closed = true; },
       views, inputs, frame: onFrame, leads, crash: onExit,
@@ -481,12 +481,12 @@ describe("the page's size", () => {
     const { controls, panelId } = await setup(dir, fake.open);
     await controls.start(panelId, "w1:p1");
     const { views } = fake.opened[0]!;
-    controls.resize(panelId, WINDOW);
-    controls.resize(panelId, null);
+    await controls.resize(panelId, WINDOW);
+    await controls.resize(panelId, null);
     expect(views).toEqual([null, WINDOW, null]);
-    controls.resize(panelId, WINDOW);
+    await controls.resize(panelId, WINDOW);
     controls.take(panelId);
-    controls.resize(panelId, null);
+    await controls.resize(panelId, null);
     expect(views.slice(3)).toEqual([WINDOW]);
     controls.handBack(panelId);
     expect(views.slice(4)).toEqual([null]);
@@ -498,7 +498,7 @@ describe("the page's size", () => {
     const { controls, panelId } = await setup(dir, async (events, options) => { await browser.promise; return fake.open(events, options); });
     const starting = controls.start(panelId, "w1:p1");
     for (let tries = 0; tries < 50 && controls.beside("w1:p1") === undefined; tries++) await Bun.sleep(1);
-    controls.resize(panelId, WINDOW);
+    await controls.resize(panelId, WINDOW);
     browser.resolve();
     await starting;
     expect(fake.opened[0]!.views).toEqual([WINDOW]);
@@ -509,7 +509,7 @@ describe("the page's size", () => {
     const { controls, panelId } = await setup(dir, fake.open);
     await controls.start(panelId, "w1:p1");
     await controls.input(panelId, { kind: "click", x: 640, y: 400 });
-    controls.resize(panelId, WINDOW);
+    await controls.resize(panelId, WINDOW);
     await controls.input(panelId, { kind: "click", x: 640, y: 400 });
     expect(fake.sent).toEqual(["1 click 640,400", "1 click 450,300"]);
   }));
@@ -520,12 +520,12 @@ describe("the page's size", () => {
     const { key } = await controls.start(panelId, "w1:p1");
     const click = (x: number, y: number) => controls.act(panelId, key, { kind: "click", x, y }).then(() => "done", (error: Error) => error.message);
     expect([await click(1279, 799), await click(1280, 10)]).toEqual(["done", "The page is 1280x800 now. Take a screenshot, and click by that one."]);
-    controls.resize(panelId, { width: 1500, height: 900, sharpness: 1 });
+    await controls.resize(panelId, { width: 1500, height: 900, sharpness: 1 });
     expect(await click(10, 10)).toBe("The page is 1500x900 now. Take a screenshot, and click by that one.");
     await controls.act(panelId, key, { kind: "screenshot" });
     expect(await click(1400, 850)).toBe("done");
     // one that failed showed it nothing
-    controls.resize(panelId, { width: 1200, height: 700, sharpness: 1 });
+    await controls.resize(panelId, { width: 1200, height: 700, sharpness: 1 });
     const failing = fake.hold("screenshot"), none = controls.act(panelId, key, { kind: "screenshot" }).catch((error: Error) => error.message);
     await failing.began;
     failing.fail();
@@ -534,12 +534,12 @@ describe("the page's size", () => {
     // and one it waited for shows the size the page had by then
     const taking = fake.hold("screenshot"), picture = controls.act(panelId, key, { kind: "screenshot" });
     await taking.began;
-    controls.resize(panelId, { width: 1500, height: 900, sharpness: 1 });
+    await controls.resize(panelId, { width: 1500, height: 900, sharpness: 1 });
     taking.release();
     await picture;
     expect(await click(1400, 850)).toBe("done");
     // an element is found where it is by then
-    controls.resize(panelId, WINDOW);
+    await controls.resize(panelId, WINDOW);
     await controls.act(panelId, key, { kind: "click", selector: "#go" });
     expect(fake.sent).toEqual(["1 click 1279,799", "1 click 1400,850", "1 click 1400,850", "1 click 40,60"]);
   }));
@@ -827,6 +827,24 @@ describe("review round 1", () => {
     await controls.act(panelId, key, { kind: "click", x: 5, y: 6 });
     await controls.act(panelId, key, { kind: "click", selector: "#go" });
     expect(fake.opened[0]!.inputs).toEqual([["mouseMoved", "mousePressed", "mouseReleased"], ["mouseMoved", "mousePressed", "mouseReleased"]]);
+  }));
+
+  it("says after half a minute that the page did not take what an agent did, or somebody in today's panel, and goes on with what they do next", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages();
+    const { controls, panelId } = await setup(dir, fake.open);
+    const { key } = await controls.start(panelId, "w1:p1");
+    fake.sent.length = 0;
+    for (const asks of [() => controls.act(panelId, key, { kind: "press", key: "Tab" }), () => controls.input(panelId, { kind: "press", key: "Enter" })]) {
+      const { began } = fake.hold("press");
+      jest.useFakeTimers();
+      const asked = asks().then(() => null, (error: unknown) => error);
+      await began;
+      jest.advanceTimersByTime(30_000);
+      jest.useRealTimers();
+      expect(await asked).toBeInstanceOf(ActionFailed);
+      await asks();
+    }
+    expect(fake.sent).toEqual(["1 press Tab", "1 press Tab", "1 press Enter", "1 press Enter"]);
   }));
 
   it("an action the person interrupted stays stopped though their hold lapses before it resumes", () => withTempDir("ovis-control-", async (dir) => {

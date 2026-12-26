@@ -267,8 +267,10 @@ other site opens on this PC and is drawn by the agent browser while an agent dri
 `browser.control` starts driving the page for an agent in a pane of this PC, from this PC itself; the panel shows
 what the agent does, and the person's input there makes the page theirs. While they hold it the agent can neither act on
 the page nor read it: every call fails with `browser_control_paused`, one that was under way too, and `browser.state`
-says who holds the page and nothing of what is on it. The agent browser keeps one profile in Ovis's state folder, so
-sign-ins last from one control to the next; `fresh` gives a control an empty profile of its own.
+says who holds the page and nothing of what is on it. That keeps out whoever asks as an agent does: a program on this PC
+that forges a window's request, on the new screens' connection to the page too, is not told apart from a window. The agent
+browser keeps one profile in Ovis's state folder, so sign-ins last from one control to the next; `fresh` gives a control
+an empty profile of its own.
 
 ```sh
 ovis sdk call browser.open --input '{"paneId":"w1:p1","url":"https://example.com/","place":"split"}'

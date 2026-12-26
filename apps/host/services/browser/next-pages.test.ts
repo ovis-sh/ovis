@@ -66,7 +66,7 @@ async function pcOf(dir: string, open?: OpenPage) {
   const openPage: OpenPage = async ({ onFrame }) => {
     draw = onFrame;
     let url = "about:blank";
-    const go: ControlledPage["go"] = (to) => { sent.push(typeof to === "string" ? to : `go ${to.url}`); if (typeof to === "object") ({ url } = to); };
+    const go: ControlledPage["go"] = async (to) => { sent.push(typeof to === "string" ? to : `go ${to.url}`); if (typeof to === "object") ({ url } = to); };
     return fakePage(url, (line) => sent.push(line), { url: () => url, go, way: () => ({ loading: false, back: true, forward: false }), input: async (...given) => { calls.push(...given); } });
   };
   const controls = new BrowserControls({ panels, machines: () => machines, openPage: open ?? openPage });
@@ -105,7 +105,7 @@ it("does in a page a person took what they do there, and in one its agent has no
   const { panels, controls, sent, calls, pages } = await pcOf(dir);
   const { id } = await panels.open({ machineId: "local", paneId: "w1:p1", url: SITE });
   await controls.start(id, "w1:p1");
-  pages.size(id, { width: 700, height: 500, sharpness: 2 });
+  await pages.size(id, { width: 700, height: 500, sharpness: 2 });
   const click = { ...pointer, do: "down", buttons: 1, clicks: 1 } as const;
   sent.length = 0;
   for (const deed of [click, { type: "reload" }, { type: "text", text: "not yet" }, { type: "open", url: "https://example.com/other" }] as const) expect(await why(pages, deed)).toBeUndefined();
@@ -121,6 +121,20 @@ it("does in a page a person took what they do there, and in one its agent has no
   expect(pages.of("w1:p1")).toMatchObject({ id, held: false, page: { taken: false, driven: true } });
   await why(pages, { type: "close" });
   expect([pages.of("w1:p1"), panels.list()]).toEqual([null, []]);
+}));
+
+it("is done with what a person asks of a page only once its browser has taken it, its size too", () => withTempDir("ovis-pages-", async (dir) => {
+  const { promise, resolve } = Promise.withResolvers<void>(), over: string[] = [];
+  const { pages } = await pcOf(dir, async () => fakePage(SITE, () => undefined, { input: () => promise, go: () => promise, view: () => promise }));
+  const asks = (what: string, asked: Promise<unknown>) => asked.then(() => over.push(what)), all = [asks("open", why(pages, { type: "open", url: SITE }))];
+  for (let turn = 0; turn < 50 && pages.of("w1:p1")?.page.url !== SITE; turn++) await Promise.resolve();
+  for (const deed of [{ type: "open", url: SITE }, { type: "reload" }, { type: "text", text: "a" }] as const) all.push(asks(deed.type, why(pages, deed)));
+  all.push(asks("size", pages.size(pages.of("w1:p1")!.id, { width: 700, height: 500, sharpness: 1 })));
+  for (let turn = 0; turn < 50; turn++) await Promise.resolve();
+  expect(over).toEqual([]);
+  resolve();
+  await Promise.all(all);
+  expect(over).toHaveLength(5);
 }));
 
 it("says why it could not", () => withTempDir("ovis-pages-", async (dir) => {

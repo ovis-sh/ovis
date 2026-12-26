@@ -42,6 +42,8 @@ import { findElementScript, readPageScript } from "./page-scripts.ts";
 const TYPE_CHUNK = 32;
 const SCROLL_STEP = 120;
 const MAX_SCROLL_STEPS = 100;
+/** How long the page has to take what an agent sent it, or today's screen. */
+const TAKES_MS = 30_000;
 
 export interface BrowserControlsOptions {
   panels: BrowserPanels;
@@ -121,6 +123,12 @@ const scrolled = (page: ControlledPage, dx: number, dy: number): InputCall => wh
 const agentIn = ({ tab_id, pane_id, terminal_id }: HerdrPane): ControlAgent => ({ tab_id, pane_id, ...(terminal_id ? { terminal_id } : {}) });
 /** Whether a person has the page until they give it back: it ends for nothing but them, or its browser. */
 const taken = ({ personUntil }: Control): boolean => personUntil === Infinity;
+
+/** Waits for what the page was sent, but only so long: it may never take it. */
+async function inTime(given: Promise<void>): Promise<void> {
+  const { promise: late, reject } = Promise.withResolvers<never>(), timer = setTimeout(() => reject(new Error("the page did not take it")), TAKES_MS);
+  try { await Promise.race([given, late]); } finally { clearTimeout(timer); }
+}
 
 /** What an action could not do (`browser_action_failed`), in this server's words: the page's are not repeated. */
 export class ActionFailed extends Error {}
@@ -284,7 +292,7 @@ export class BrowserControls {
       throw new BrowserPanelRefused("browser_control_ended");
     }
     control.page = page;
-    page.view(control.window);
+    void page.view(control.window);
     this.changed(panelId);
     return page;
   }
@@ -301,21 +309,23 @@ export class BrowserControls {
   async openBeside(paneId: string, given: string): Promise<void> {
     const url = controlUrl(given);
     if (url === null) throw new BrowserPanelRefused("browser_not_web");
-    const goes = (): boolean => {
+    /** has the one that is there go, if there is one */
+    const goes = (): Promise<void> | undefined => {
       const there = this.at(paneId);
-      if (there && taken(there)) {
-        // one that is still being opened goes there as soon as it is
-        there.opened &&= url;
-        there.page?.go({ url });
-      }
-      return there !== undefined;
+      if (!there) return undefined;
+      if (!taken(there)) return Promise.resolve();
+      // one that is still being opened goes there as soon as it is
+      there.opened &&= url;
+      return there.page?.go({ url }) ?? Promise.resolve();
     };
-    if (goes()) return;
+    const first = goes();
+    if (first) return first;
     const pane = await this.pane(paneId);
     if (this.stopped) throw new BrowserPanelRefused("browser_control_unavailable");
-    if (goes()) return;
+    const meanwhile = goes();
+    if (meanwhile) return meanwhile;
     const control = this.keep(this.options.panels.reserve(), pane, { opened: url, listed: false, holder: "person", personUntil: Infinity });
-    (await this.open(control)).go({ url: control.opened ?? url });
+    await (await this.open(control)).go({ url: control.opened ?? url });
   }
 
   /** The page beside the pane: the one a person has there, though that pane may be gone, else the newest its agent drives, else the newest left there without one. */
@@ -335,11 +345,11 @@ export class BrowserControls {
   }
 
   /** The window that shows a page gives it its size, null once none does. A page a person has keeps the last one meanwhile. */
-  resize(panelId: string, window: PageView | null): void {
+  async resize(panelId: string, window: PageView | null): Promise<void> {
     const control = this.controls.get(panelId);
     if (control === undefined) return;
     control.window = window;
-    if (window !== null || !taken(control)) control.page?.view(window);
+    if (window !== null || !taken(control)) await control.page?.view(window);
   }
 
   /** The page of a panel that a person took, for what they do in it; in any other they do nothing. */
@@ -420,7 +430,7 @@ export class BrowserControls {
     for (const socket of [...control.cdp.keys()]) socket.close("The page is yours again. Connect anew.");
     // a page they had while its pane or its panel went has nobody to go back to
     if (this.agentLeft(control)) return this.end(control);
-    control.page?.view(control.window);
+    void control.page?.view(control.window);
     if (!control.listed) void this.list(control);
     this.changed(control.panelId);
   }
@@ -500,7 +510,7 @@ export class BrowserControls {
     const page = this.agentTurn(control, admitted);
     /** sent whole, in the turn in which the agent is found to have the page still */
     const send = (...calls: InputCall[]): Promise<void> => {
-      const sent = this.agentTurn(control, admitted).input(...calls);
+      const sent = inTime(this.agentTurn(control, admitted).input(...calls));
       control.sent = sent.catch(() => undefined);
       return sent;
     };
@@ -597,10 +607,10 @@ export class BrowserControls {
     const { width, height } = page.size();
     try {
       switch (input.kind) {
-        case "click": await page.input(...clicked(input.x * width / CONTROL_VIEWPORT.width, input.y * height / CONTROL_VIEWPORT.height)); break;
-        case "scroll": await page.input(scrolled(page, input.dx, input.dy)); break;
-        case "press": await page.input(...pressed(input.key)); break;
-        case "text": await page.input(typed(input.text)); break;
+        case "click": await inTime(page.input(...clicked(input.x * width / CONTROL_VIEWPORT.width, input.y * height / CONTROL_VIEWPORT.height))); break;
+        case "scroll": await inTime(page.input(scrolled(page, input.dx, input.dy))); break;
+        case "press": await inTime(page.input(...pressed(input.key))); break;
+        case "text": await inTime(page.input(typed(input.text))); break;
       }
     } catch {
       throw control.ended ? new BrowserPanelRefused("browser_control_ended") : new ActionFailed("The page did not take the input.");

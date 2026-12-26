@@ -68,16 +68,16 @@ export interface ControlledPage {
   way(): { readonly loading: boolean; readonly back: boolean; readonly forward: boolean };
   /** its size now, in CSS pixels */
   size(): { readonly width: number; readonly height: number };
-  /** gives it the size of a window that shows it, or with null its own again */
-  view(view: PageView | null): void;
+  /** gives it the size of a window that shows it, or with null its own again; over as `input` is */
+  view(view: PageView | null): Promise<void>;
   /**
    * Input to it, all sent at once and in this order: nothing comes between, and it waits for nothing, not for a page on its
-   * way either. Answered once Chrome has handed it to the page, or another page has come: Chrome says nothing of some that
-   * was under way then.
+   * way either. Over once Chrome has handed it to the page, however long that takes, or once another page has come or this
+   * one is closed: Chrome says nothing of some that was under way then.
    */
   input(...calls: readonly InputCall[]): Promise<void>;
-  /** where a person has it go: nobody waits for that page */
-  go(to: { readonly url: string } | "back" | "forward" | "reload"): void;
+  /** has it go where a person wants it; over as `input` is, and not only once that page is there in whole */
+  go(to: { readonly url: string } | "back" | "forward" | "reload"): Promise<void>;
   /** waits for the page's load, unless `signal` ends the wait first (the person took the page) */
   navigate(url: string, signal?: AbortSignal): Promise<void>;
   /** asks the page itself for its address and title, which waits for one on its way: what was just done there may have changed them */
@@ -211,7 +211,7 @@ type Listener = (params: Record<string, unknown>) => void;
 class Pipe {
   private next = 0;
   private buffer = "";
-  private readonly waiting = new Map<number, { answer(message: Message): void; timer: ReturnType<typeof setTimeout> }>();
+  private readonly waiting = new Map<number, { answer(message: Message): void; timer: ReturnType<typeof setTimeout> | undefined }>();
   private readonly listeners = new Map<string, Set<Listener>>();
   /** what hears every event, whatever its session (PageWire.listen) */
   private readonly taps = new Set<(event: CdpEvent) => void>();
@@ -253,14 +253,14 @@ class Pipe {
     for (const listener of [...this.listeners.get(`${message.sessionId ?? ""}\n${message.method}`) ?? []]) listener(params);
   }
 
-  /** Sends a call; `answer` hears its answer, or the error that stands for one, as soon as it comes. Its number, or null. */
+  /** Sends a call; `answer` hears its answer, or the error that stands for one, as soon as it comes, or after `waitMs`, which may be Infinity. Its number, or null. */
   private send(method: string, params: Record<string, unknown>, sessionId: string | undefined, waitMs: number, answer: (message: Message) => void): number | null {
     if (this.ended) {
       answer({ error: { message: this.ended.message } });
       return null;
     }
     const id = ++this.next;
-    const timer = setTimeout(() => {
+    const timer = waitMs === Infinity ? undefined : setTimeout(() => {
       this.waiting.delete(id);
       answer({ error: { message: `${method} got no answer` } });
     }, waitMs);
@@ -278,11 +278,12 @@ class Pipe {
   }
 
   /**
-   * An agent's own call (PageWire.forward): Chrome's answer as it gave it, heard before the events that follow it, as
-   * a client of Chrome's own would hear them. The function returned drops the call, its wait with it.
+   * An agent's own call (PageWire.forward), or one that is to last until it is answered: Chrome's answer as it gave it,
+   * heard before the events that follow it, as a client of Chrome's own would hear them. The function returned drops the
+   * call, its wait with it.
    */
-  forward(method: string, params: Record<string, unknown>, sessionId: string, answer: (reply: CdpReply) => void): () => void {
-    const id = this.send(method, params, sessionId, AGENT_CALL_WAIT_MS, ({ error, result }) => answer(error
+  forward(method: string, params: Record<string, unknown>, sessionId: string, answer: (reply: CdpReply) => void, waitMs = AGENT_CALL_WAIT_MS): () => void {
+    const id = this.send(method, params, sessionId, waitMs, ({ error, result }) => answer(error
       ? { error: { code: error.code ?? -32000, message: error.message, ...(error.data === undefined ? {} : { data: error.data }) } }
       : { result: result ?? {} }));
     return () => {
@@ -494,12 +495,20 @@ async function openTab(running: Running, { onFrame, onChange, onExit }: PageEven
     const ask = (method: string, params?: Record<string, unknown>): void => { void call(method, params).catch(() => undefined); };
     await call("Page.enable");
     await call("Emulation.setFocusEmulationEnabled", { enabled: true });
-    /** what the page was asked and has not answered yet */
+    /** what the page was asked and has not answered yet: Chrome says nothing of some that is under way as another page comes, or as this one is closed */
     const under = new Set<() => void>();
-    /** the answer, or undefined where there is none `late` ms after another page has come: Chrome says nothing of some that was under way then */
-    const answered = <T>(given: Promise<T>, late = 0): Promise<T | undefined> => {
+    offs.push(() => { for (const over of under) over(); });
+    /** what a person asks for, or a window: over once Chrome has taken it, however long that takes */
+    const does = (method: string, params: Record<string, unknown> = {}): Promise<void> => {
+      const { promise, resolve, reject } = Promise.withResolvers<void>();
+      const drop = pipe.forward(method, params, sessionId, (reply) => { if ("error" in reply) reject(new Error(reply.error.message)); else resolve(); }, Infinity);
+      under.add(resolve);
+      return promise.finally(() => { under.delete(resolve); drop(); });
+    };
+    /** a picture, or undefined where there is none LATE_MS after another page has come */
+    const answered = <T>(given: Promise<T>): Promise<T | undefined> => {
       const { promise, resolve, reject } = Promise.withResolvers<T | undefined>();
-      const over = (): void => { setTimeout(() => resolve(undefined), late); };
+      const over = (): void => { setTimeout(() => resolve(undefined), LATE_MS); };
       under.add(over);
       void given.then(resolve, reject).finally(() => under.delete(over));
       return promise;
@@ -518,21 +527,24 @@ async function openTab(running: Running, { onFrame, onChange, onExit }: PageEven
     let view = OWN_VIEW, wanted = OWN_VIEW;
     /** a Chrome that does not know how to draw a page sharper draws it as it always does */
     let sharp = true;
-    /** Takes effect at once. Nobody waits for the answer, which comes with the next page where one is on its way. */
-    const setView = (next = view): void => {
+    /** Takes effect at once: no turn waits until it is `done`, which Chrome says with the next page where one is on its way. */
+    const setView = (next = view): { done: Promise<unknown> } => {
       view = sharp || next === OWN_VIEW ? next : { ...next, sharpness: 1 };
       const { width, height, sharpness } = view, plain = { width, height, deviceScaleFactor: 1, mobile: false };
-      if (sharpness === 1) return ask("Emulation.setDeviceMetricsOverride", plain);
+      const metrics = (params: Record<string, unknown>) => does("Emulation.setDeviceMetricsOverride", params).catch(() => undefined);
+      if (sharpness === 1) return { done: metrics(plain) };
       // the density alone would reach the page and not its frames, which have the size of what Chrome shows the page in
-      ask("Emulation.setDeviceMetricsOverride", { ...plain, deviceScaleFactor: sharpness, scale: sharpness, dontSetVisibleSize: true });
-      call("Emulation.setVisibleSize", { width: Math.round(width * sharpness), height: Math.round(height * sharpness) }).catch(() => {
-        sharp = false;
-        void inTurn(setView);
-      });
+      return { done: Promise.all([
+        metrics({ ...plain, deviceScaleFactor: sharpness, scale: sharpness, dontSetVisibleSize: true }),
+        does("Emulation.setVisibleSize", { width: Math.round(width * sharpness), height: Math.round(height * sharpness) }).catch(() => {
+          sharp = false;
+          void inTurn(setView);
+        }),
+      ]) };
     };
     /** a picture as `asked` would have it by its turn, and how large the page is in it */
     const taken = (asked: () => Record<string, unknown> | Promise<Record<string, unknown>>) => inTurn(async () => {
-      const { width, height } = view, picture = await answered(call("Page.captureScreenshot", await asked()), LATE_MS);
+      const { width, height } = view, picture = await answered(call("Page.captureScreenshot", await asked()));
       if (picture) return { data: picture["data"] as string, width, height };
       // Chrome does not set the page back then either
       setView();
@@ -698,24 +710,25 @@ async function openTab(running: Running, { onFrame, onChange, onExit }: PageEven
       title: () => title,
       way,
       size: () => ({ width: view.width, height: view.height }),
-      view(given) {
+      async view(given) {
         const next = given === null ? OWN_VIEW : { ...given, sharpness: Math.min(given.sharpness, Math.sqrt(MOST_DOTS / (given.width * given.height))) };
         if ((next === OWN_VIEW) === (wanted === OWN_VIEW) && next.width === wanted.width && next.height === wanted.height && next.sharpness === wanted.sharpness) return;
         wanted = next;
-        void inTurn(() => setView(next));
         // Chrome may draw nothing for it, or stop at a size on the way to it
         crowded = true;
         patience = REST_MS;
         rests();
+        const { done } = await inTurn(() => setView(next));
+        await done;
       },
       async input(...calls) {
-        await answered(Promise.all(calls.map(([method, params]) => call(method, inDots(method, params, view.sharpness)))));
+        await Promise.all(calls.map(([method, params]) => does(method, inDots(method, params, view.sharpness))));
       },
-      go(to) {
-        if (typeof to === "object") return ask("Page.navigate", { url: to.url });
-        if (to === "reload") return ask("Page.reload");
+      async go(to) {
+        if (typeof to === "object") return does("Page.navigate", { url: to.url });
+        if (to === "reload") return does("Page.reload");
         const entryId = beside(to === "back" ? -1 : 1);
-        if (entryId !== undefined) ask("Page.navigateToHistoryEntry", { entryId });
+        if (entryId !== undefined) await does("Page.navigateToHistoryEntry", { entryId });
       },
       look,
       async navigate(to, signal) {

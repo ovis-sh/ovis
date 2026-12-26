@@ -47,7 +47,7 @@ export function nextRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnsw
     : machines && line ? passOnSocket(machines, pc, path + url.search, permissions.readOnly) : null;
   // nor does another page draw a file of another PC, which cannot see who asks
   if ((relay || pc !== null) && !sameOrigin(request)) return failure(403, "invalid_origin", "Another page asks for this");
-  // an agent of this PC would see there what a person does in the page they took from it
+  // an agent of this PC would see there what a person does in the page they took from it: one that forges a window's request is not told apart
   if (relay && line === "browser" && !personCaller(route, { device: pc === null })) return failure(403, "browser_control_person_only", BROWSER_REFUSALS.browser_control_person_only.message);
   const wired = relay && actor && pane ? heard(relay, line === "browser", ctx.services.auditLog.frames(actor), { pane_id: decoded(pane), ...pc === null ? {} : { machine_id: pc } }, url.searchParams.has("take"), permissions.readOnly || url.searchParams.has("watches")) : relay;
   if (wired && ctx.upgrade(request, { data: connectionData({ relay: wired, ...permissions.terminalGrant() }) })) return undefined;

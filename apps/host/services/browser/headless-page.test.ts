@@ -1,4 +1,4 @@
-import { expect, it } from "bun:test";
+import { expect, it, jest } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
@@ -44,7 +44,8 @@ it("refuses at once a browser that cannot be started, rather than waiting on it,
  * header, one change of it in a size of its own as a script asks (`1 900x600`).
  * It writes each call on a session to `asked.log` too, as JSON: when, the session, the method and what it named.
  * As Chrome does: a page whose address says `slow` stays on its way until it is stopped, and does not say meanwhile where
- * it is scrolled to. A wheel of 404 pixels gets no answer, as some input that is under way as another page comes. A picture
+ * it is scrolled to. A wheel of 404 pixels and a size as wide get no answer, as some that is under way as another page
+ * comes, nor does one that is sent to the address `404`, as by a server that says nothing. A picture
  * of a page whose address says `long` is taken until the next script, ends with the page in the size it began in, and is
  * never answered where another page comes first.
  * OVIS_FAKE_BROWSER: `no-sandbox` and `leaves` end it as it starts, whatever lock is there; `hangs` keeps it running when
@@ -134,7 +135,7 @@ input.on("data", (chunk) => {
     if (method === "Page.enable") hear.add(sessionId);
     if (method === "Page.getNavigationHistory") { send({ id, result: past }); continue; }
     if (method === "Target.getTargetInfo") { send({ id, result: info() }); continue; }
-    if (params?.deltaY === 404 || (method === "Browser.close" && how === "hangs")) continue;
+    if (params?.deltaY === 404 || params?.width === 404 || params?.url === "https://example.com/404" || (method === "Browser.close" && how === "hangs")) continue;
     if (method === "Page.getLayoutMetrics" && past.entries[past.currentIndex].url.includes("slow")) continue;
     // each session's events come with its ID: a frame for a screencast, a context for Runtime.enable before its answer
     if (method === "Runtime.enable" && sessionId) send({ method: "Runtime.executionContextCreated", params: { context: { id: 1 } }, sessionId });
@@ -323,7 +324,7 @@ it.skipIf(process.platform === "win32")("gives the page the size of the window t
   const page = await browser.openPage({ ...EVENTS, onFrame: (frame) => frames.push(frame) });
   const shown = () => frames.map((frame) => [frame.width, frame.height, drawn(frame)]);
   await until(() => frames.length === 1);
-  page.view({ width: 700, height: 500, sharpness: 2 });
+  void page.view({ width: 700, height: 500, sharpness: 2 });
   await until(() => page.size().width === 700);
   expect(page.size()).toEqual({ width: 700, height: 500 });
   await page.evaluate("1");
@@ -334,7 +335,7 @@ it.skipIf(process.platform === "win32")("gives the page the size of the window t
   expect(shown()).toEqual([[1280, 800, "session-1"], [700, 500, "session-1 change 1"], [700, 500, "session-1 change 2"]]);
   expect(asked("Page.captureScreenshot")).toHaveLength(1);
   await page.input(["Input.dispatchMouseEvent", { type: "mouseWheel", x: 10, y: 20.5, deltaX: 0, deltaY: 120 }], ["Input.insertText", { text: "hi" }]);
-  page.view(null);
+  void page.view(null);
   await until(() => page.size().width === 1280);
   expect(page.size()).toEqual({ width: 1280, height: 800 });
   await page.evaluate("1");
@@ -352,7 +353,7 @@ it.skipIf(process.platform === "win32")("draws a very large window less sharp, a
   await withFakeBrowser("", async ({ browser, asked, gone }) => {
     const page = await browser.openPage(EVENTS);
     for (const view of [{ width: 2000, height: 500, sharpness: 3 }, { width: 4000, height: 4000, sharpness: 2 }, { width: 1000, height: 900, sharpness: 0.75 }]) {
-      page.view(view);
+      void page.view(view);
       await until(() => page.size().width === view.width);
     }
     await page.evaluate("0");
@@ -362,9 +363,9 @@ it.skipIf(process.platform === "win32")("draws a very large window less sharp, a
   });
   await withFakeBrowser("plain", async ({ browser, asked, gone }) => {
     const page = await browser.openPage(EVENTS);
-    page.view({ width: 700, height: 500, sharpness: 2 });
+    void page.view({ width: 700, height: 500, sharpness: 2 });
     await until(() => sizes(asked).length === 3);
-    page.view({ width: 800, height: 500, sharpness: 2 });
+    void page.view({ width: 800, height: 500, sharpness: 2 });
     await until(() => sizes(asked).length === 4);
     await page.input(["Input.dispatchMouseEvent", { type: "mouseMoved", x: 10, y: 20 }]);
     expect(sizes(asked)).toEqual([metrics(700, 500, 2), visible(1400, 1000), metrics(700, 500), metrics(800, 500)]);
@@ -377,12 +378,12 @@ it.skipIf(process.platform === "win32")("draws a very large window less sharp, a
 it.skipIf(process.platform === "win32")("gives the page a size that comes while a picture is taken of it only after that, as Chrome sets it back then, and counts input in the one it has", () => withFakeBrowser("", async ({ browser, asked, gone }) => {
   const frames: ControlFrame[] = [];
   const page = await browser.openPage({ ...EVENTS, onFrame: (frame) => frames.push(frame) });
-  page.go({ url: "https://example.com/long" });
+  void page.go({ url: "https://example.com/long" });
   await until(() => page.url() !== "about:blank");
-  page.view({ width: 700, height: 500, sharpness: 2 });
+  void page.view({ width: 700, height: 500, sharpness: 2 });
   // it rests in that size, and is taken as it is
   await until(() => asked("Page.captureScreenshot").length === 1);
-  page.view({ width: 800, height: 600, sharpness: 1 });
+  void page.view({ width: 800, height: 600, sharpness: 1 });
   await page.input(["Input.dispatchMouseEvent", { type: "mouseMoved", x: 10, y: 20 }]);
   expect(page.size()).toEqual({ width: 700, height: 500 });
   expect(asked("Input.")[0]?.params).toEqual({ type: "mouseMoved", x: 20, y: 40 });
@@ -398,11 +399,11 @@ it.skipIf(process.platform === "win32")("gives the page a size that comes while 
 
 it.skipIf(process.platform === "win32")("takes an agent's picture of the page as it is by its turn, and says how large that is", () => withFakeBrowser("", async ({ browser, asked, gone }) => {
   const page = await browser.openPage(EVENTS);
-  page.go({ url: "https://example.com/long" });
+  void page.go({ url: "https://example.com/long" });
   await until(() => page.url() !== "about:blank");
-  page.view({ width: 700, height: 500, sharpness: 2 });
+  void page.view({ width: 700, height: 500, sharpness: 2 });
   await until(() => asked("Page.captureScreenshot").length === 1);
-  page.view({ width: 800, height: 600, sharpness: 2 });
+  void page.view({ width: 800, height: 600, sharpness: 2 });
   const picture = page.screenshot();
   await page.input(["Input.insertText", { text: "a" }]);
   // it may be scrolled elsewhere before that
@@ -418,11 +419,11 @@ it.skipIf(process.platform === "win32")("takes an agent's picture of the page as
 
 it.skipIf(process.platform === "win32")("gives up a picture that another page left unanswered, sizes the page again and takes the next one of that page", () => withFakeBrowser("", async ({ browser, asked, gone }) => {
   const page = await browser.openPage(EVENTS);
-  page.go({ url: "https://example.com/long" });
+  void page.go({ url: "https://example.com/long" });
   await until(() => page.url() !== "about:blank");
   const lost = page.screenshot().catch((error: Error) => error.message);
   await until(() => asked("Page.captureScreenshot").length === 1);
-  page.go({ url: "https://example.com/" });
+  void page.go({ url: "https://example.com/" });
   expect(await lost).toBe("another page came");
   expect(Buffer.from((await page.screenshot()).data, "base64").toString()).toBe("session-1");
   expect(sizes(asked)).toEqual([metrics(1280, 800)]);
@@ -438,7 +439,7 @@ it.skipIf(process.platform === "win32")("lets an agent's own connection count in
   // as it asks for them, while no window does
   await ask("Input.dispatchMouseEvent", point);
   await ask("Page.captureScreenshot", { format: "png" });
-  page.view({ width: 700, height: 500, sharpness: 2 });
+  void page.view({ width: 700, height: 500, sharpness: 2 });
   await until(() => page.size().width === 700);
   expect([await ask("Emulation.setDeviceMetricsOverride", { width: 1, height: 1 }), await ask("Emulation.clearDeviceMetricsOverride")]).toEqual([{ result: {} }, { result: {} }]);
   await ask("Input.dispatchMouseEvent", point);
@@ -462,9 +463,9 @@ it.skipIf(process.platform === "win32")("lets an agent's own connection count in
 
 it.skipIf(process.platform === "win32")("takes a picture for an agent in a window sharper than its own while another page is on its way too, of where the last frame was", () => withFakeBrowser("", async ({ browser, asked, gone }) => {
   const page = await browser.openPage(EVENTS);
-  page.view({ width: 700, height: 500, sharpness: 2 });
+  void page.view({ width: 700, height: 500, sharpness: 2 });
   await until(() => page.size().width === 700);
-  page.go({ url: "https://example.com/slow" });
+  void page.go({ url: "https://example.com/slow" });
   await until(() => page.way().loading);
   await page.screenshot();
   expect(asked("Page.captureScreenshot").map(({ params }) => params).find(({ format }) => format === "png")).toEqual({ format: "png", clip: { x: 0, y: 200, width: 700, height: 500, scale: 0.5 } });
@@ -480,33 +481,51 @@ it.skipIf(process.platform === "win32")("goes where a person has it go, back and
     expect([page.url(), page.way()]).toEqual([url, way]);
   };
   const [first, slow] = ["https://example.com/", "https://example.com/slow"];
-  page.go({ url: first });
+  void page.go({ url: first });
   // the empty page it began as is none to go back to
   await at(first, { loading: false, back: false, forward: false });
-  page.go("back");
-  page.go({ url: slow });
+  void page.go("back");
+  void page.go({ url: slow });
   await at(slow, { loading: true, back: true, forward: false });
   page.wire.stopLoading();
   await at(slow, { loading: false, back: true, forward: false });
-  page.go("back");
+  void page.go("back");
   await at(first, { loading: false, back: false, forward: true });
   await until(() => page.title() === `Back at ${first}`);
   expect(page.title()).toBe(`Back at ${first}`);
-  page.go("forward");
+  void page.go("forward");
   await at(slow, { loading: true, back: true, forward: false });
   expect(new Set(heard)).toEqual(new Set([first, slow]));
   page.close();
   await gone();
 }));
 
-it.skipIf(process.platform === "win32")("waits no longer for input that Chrome leaves unanswered once another page has come", () => withFakeBrowser("", async ({ browser, gone }) => {
-  const page = await browser.openPage(EVENTS);
-  const lost = page.input(wheeled(1, 1, 0, 404)).then(() => "over");
-  expect(await Promise.race([lost, Bun.sleep(100).then(() => "waits")])).toBe("waits");
-  page.go({ url: "http://127.0.0.1:1/next" });
-  expect(await lost).toBe("over");
+it.skipIf(process.platform === "win32")("counts what a person asked for as under way until Chrome has taken it, however long that is, another page has come or this one is closed", () => withFakeBrowser("", async ({ browser, asked, gone }) => {
+  const other = await browser.openPage(EVENTS), page = await browser.openPage(EVENTS);
+  /** those of them that are over */
+  const over: string[] = [], asks = () => {
+    void page.input(wheeled(1, 1, 0, 404)).then(() => over.push("input"));
+    void page.view({ width: 404, height: 500 + over.length, sharpness: 1 }).then(() => over.push("size"));
+    void page.go({ url: "https://example.com/404" }).then(() => over.push("address"));
+  };
+  jest.useFakeTimers();
+  asks();
+  for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+  // an agent is told after half a minute that its input was not taken: that is no end of it
+  jest.advanceTimersByTime(60 * 60_000);
+  jest.useRealTimers();
   await page.input(wheeled(1, 1, 0, 120));
+  expect(over).toEqual([]);
+  await page.go({ url: "https://example.com/next" });
+  await until(() => over.length === 3);
+  expect(over.sort()).toEqual(["address", "input", "size"]);
+  await until(() => page.url() === "https://example.com/next");
+  asks();
+  await until(() => asked("Input.", "session-2").length === 3);
   page.close();
+  await until(() => over.length === 6);
+  expect(over).toHaveLength(6);
+  other.close();
   await gone();
 }));
 

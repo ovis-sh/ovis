@@ -446,7 +446,8 @@ const side = z.coerce.number().check(z.int(), z.gte(1), z.lte(4_000)), sharpness
 /**
  * What opens the WebSocket /v1/panes/:pane/browser, in its address: the web page beside the pane, in a browser on the PC
  * that has none of the person's own sign-ins. The pane's agent has it, or a person, never both. Each binary frame on it is
- * a picture of what the page shows, a JPEG, in place of the one before. Text frames are the words below.
+ * a picture of what the page shows, a JPEG, in place of the one before. Text frames are the words below. It is for a window
+ * of Ovis, and refuses an agent; a program on the PC that forges a window's request is not told apart from one.
  *
  *   viewer    as with a terminal: one whose connection was lost keeps its place for a while
  *   width, height, sharpness  the room it has. The page gets that of the window which was opened last, or used last. Any
@@ -465,11 +466,12 @@ export type BrowserQuery = z.input<typeof BrowserQuery>;
  *           `uses`: whether this device may use it. One that may only watch gets no picture, nor, while a person has the
  *           page, its `url` and its `title`
  *   failed  what this viewer asked for last could not be done: no `browser` starts on the PC, it is `full`, as it keeps
- *           only so many pages at a time, that is no `address` of a web page, or the page or its pane is `gone`
+ *           only so many pages at a time, that is no `address` of a web page, or the page or its pane is `gone`. Or it is
+ *           `stuck`: the page has not answered for so long, and so much waits for it, that nothing more is taken just now
  */
 export const BrowserWord = z.discriminatedUnion("type", [
   z.object({ type: z.literal("page"), uses: z.boolean(), page: z.nullable(z.object({ url: z.optional(z.string()), title: z.optional(z.string()), loading: z.boolean(), back: z.boolean(), forward: z.boolean(), taken: z.boolean(), driven: z.boolean() })) }),
-  z.object({ type: z.literal("failed"), why: word(["browser", "full", "address", "gone", "failed"], "failed") }),
+  z.object({ type: z.literal("failed"), why: word(["browser", "full", "address", "gone", "stuck", "failed"], "failed") }),
 ]);
 export type BrowserWord = z.infer<typeof BrowserWord>;
 

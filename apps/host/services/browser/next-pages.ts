@@ -68,9 +68,9 @@ export function nextPages(controls: BrowserControls): Pages {
       case "take": controls.take(id); return;
       case "give": controls.handBack(id); return;
       case "close": controls.close(id); return;
-      case "back": case "forward": case "reload": page?.go(deed.type); return;
+      case "back": case "forward": case "reload": return await page?.go(deed.type);
       // whoever presses or writes hears no answer: what came of it is what the page shows
-      case "pointer": case "wheel": case "key": case "text": case "composing": page?.input(inputOf(deed, page.size())).catch(() => undefined);
+      case "pointer": case "wheel": case "key": case "text": case "composing": await page?.input(inputOf(deed, page.size())).catch(() => undefined);
     }
   }
   return {

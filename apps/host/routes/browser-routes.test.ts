@@ -215,7 +215,7 @@ const code = ({ status, body }: Answer): string => `${status} ${(body["error"] a
 it("drives a panel's page for the agent of its tab with the key alone, gives it to the person on their input, and ends it with the panel", () =>
   served(async ({ origin, token, context, sdk }) => {
     const sent: string[] = [];
-    const page = (): ControlledPage => fakePage(PAGE, (line) => sent.push(line), { view: () => undefined, navigate: async () => undefined });
+    const page = (): ControlledPage => fakePage(PAGE, (line) => sent.push(line), { view: async () => undefined, navigate: async () => undefined });
     const { browserPanels, core } = context.services;
     const controls = new BrowserControls({ panels: browserPanels!, machines: () => core.machines!.list(), localSnapshot: core.passiveSnapshot, openPage: async () => page() });
     const asked: ServerContext = { ...context, requestIP: () => ({ address: "127.0.0.1" }), services: { ...context.services, browserControls: controls } };
