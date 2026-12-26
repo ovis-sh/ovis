@@ -70,8 +70,9 @@ async function inTime<T>(given: Promise<T>, ms: number): Promise<T> {
 /** What is known of the mouse in a page: its shape, where it is to be asked for next, and whether it is too early for that. */
 interface Mouse { shape?: string | undefined; at?: readonly [x: number, y: number] | undefined; asked?: boolean }
 
-/** A page's address and title, but for the empty page that every one begins as, which has none. */
-const nameOf = (page: ControlledPage | null): { url: string; title: string } => { const url = page?.url() ?? "about:blank"; return url === "about:blank" ? { url: "", title: "" } : { url, title: page?.title() ?? "" }; };
+/** The empty page that every one begins as has no name. Its title stays for a while once the address of the first one is told. */
+const named = (name = ""): string => name === "about:blank" ? "" : name;
+const nameOf = (page: ControlledPage | null): { url: string; title: string } => ({ url: named(page?.url()), title: named(page?.title()) });
 
 export function nextPages(controls: BrowserControls): Pages {
   /** Told of what the controls do not know: the shape of a mouse. */

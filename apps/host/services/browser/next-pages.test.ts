@@ -81,9 +81,9 @@ it("shows the page beside a pane as it is, its picture once for all, and one tha
   const slow = nextPages((await pcOf(join(dir, "slow"), () => opening.promise)).controls), asked = why(slow, { type: "open", url: SITE });
   for (let turn = 0; turn < 50 && slow.of("w1:p1") === null; turn++) await Promise.resolve();
   expect(slow.of("w1:p1")).toMatchObject({ held: true, page: { url: "", title: "", loading: true, taken: true, driven: false }, picture: null });
-  opening.resolve(fakePage("about:blank", () => undefined));
+  opening.resolve(fakePage("about:blank", () => undefined, { title: () => "about:blank" }));
   expect(await asked).toBeUndefined();
-  expect(slow.of("w1:p1")).toMatchObject({ page: { url: "", loading: false } });
+  expect(slow.of("w1:p1")).toMatchObject({ page: { url: "", title: "", loading: false } });
 
   const { pages, draws } = await pcOf(dir);
   let changes = 0;
@@ -214,5 +214,5 @@ it("names those that a person has though their pane is gone", () => withTempDir(
   await why(pages, { type: "open", url: SITE });
   expect(pages.left()).toEqual([]);
   controls.left = () => [{ id: "bp_1", pane: "w1:p1", page: fakePage(SITE, () => undefined) }, { id: "bp_2", pane: "w1:p2", page: null }, { id: "bp_3", pane: "w1:p3", page: fakePage("about:blank", () => undefined) }];
-  expect(pages.left()).toEqual([{ id: "bp_1", pane: "w1:p1", url: SITE, title: "App" }, { id: "bp_2", pane: "w1:p2", url: "", title: "" }, { id: "bp_3", pane: "w1:p3", url: "", title: "" }]);
+  expect(pages.left()).toEqual([{ id: "bp_1", pane: "w1:p1", url: SITE, title: "App" }, { id: "bp_2", pane: "w1:p2", url: "", title: "" }, { id: "bp_3", pane: "w1:p3", url: "", title: "App" }]);
 }));
