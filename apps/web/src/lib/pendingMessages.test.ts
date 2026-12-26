@@ -1,6 +1,6 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import type { PendingMessage } from "../../../../packages/protocol/protocol.ts";
-import { PendingMessageStore, frameRemovals, MAX_DISMISSED_PENDING_IDS } from "./pendingMessages.ts";
+import { PendingMessageStore, filterCoveredPiReceipts, frameRemovals, MAX_DISMISSED_PENDING_IDS, type PendingMessageView } from "./pendingMessages.ts";
 
 const storage = () => {
   const data = new Map<string, string>();
@@ -893,5 +893,72 @@ describe("a pane moved again (#1503)", () => {
     store.publish("b", [], [{ id: "row", outcome: "sent" }], "two");
     store.move("a", "b");
     expect(store.read("b").map((row) => row.id)).toEqual(["row"]);
+  });
+});
+
+describe("filterCoveredPiReceipts", () => {
+  const piPending = (id: string, text: string, overrides: Partial<PendingMessageView> = {}): PendingMessageView => ({
+    ...message(id, "uncertain", text),
+    serverOwned: true,
+    error: { code: "pi_transcript_pending", message: "Waiting for Pi's durable transcript append" },
+    ...overrides,
+  });
+
+  it("hides a live Pi receipt already shown in SentWaitingList, including tab/trailing-space differences", () => {
+    const row = piPending("pi:1", "check @file.png ");
+    const res = filterCoveredPiReceipts([row], [{ text: "check @file.png" }], true);
+    expect(res.visible).toEqual([]);
+    expect(res.covered.has("pi:1")).toBe(true);
+
+    const tabRow = piPending("pi:tab", "a    b");
+    const tabRes = filterCoveredPiReceipts([tabRow], [{ text: "a\tb" }], true);
+    expect(tabRes.visible).toEqual([]);
+    expect(tabRes.covered.has("pi:tab")).toBe(true);
+  });
+
+  it("matches duplicate identical texts by count and keeps extra uncovered receipts", () => {
+    const a = piPending("pi:1", "yes"), b = piPending("pi:2", "yes");
+    const one = filterCoveredPiReceipts([a, b], [{ text: "yes" }], true);
+    expect(one.visible.map((row) => row.id)).toEqual(["pi:2"]);
+    expect([...one.covered]).toEqual(["pi:1"]);
+
+    const two = filterCoveredPiReceipts([a, b], [{ text: "yes" }, { text: "yes" }], true);
+    expect(two.visible).toEqual([]);
+    expect([...two.covered]).toEqual(["pi:1", "pi:2"]);
+  });
+
+  it("keeps a previously covered Pi receipt hidden while the host catches up after SentWaitingList settles, then prunes it", () => {
+    const row = piPending("pi:1", "It shows two when pi is waiting");
+    const covered = filterCoveredPiReceipts([row], [{ text: "It shows two when pi is waiting" }], true).covered;
+    const afterSettle = filterCoveredPiReceipts([row], [], true, covered);
+    expect(afterSettle.visible).toEqual([]);
+    expect(afterSettle.covered.has("pi:1")).toBe(true);
+
+    const afterRemove = filterCoveredPiReceipts([], [], true, afterSettle.covered);
+    expect(afterRemove.covered.size).toBe(0);
+  });
+
+  it("avoids a flash before submit-result arrives while keeping slash/bang commands visible", () => {
+    const plain = piPending("pi:1", "hello");
+    const template = piPending("pi:2", "/my-template");
+    const bang = piPending("pi:3", "!ls");
+    const res = filterCoveredPiReceipts([plain, template, bang], [], true, undefined, true);
+    expect(res.visible.map((row) => row.id)).toEqual(["pi:2", "pi:3"]);
+  });
+
+  it("keeps live Pi receipts visible when no conversation is shown or after reload without a timeline bubble", () => {
+    const row = piPending("pi:1", "hello");
+    expect(filterCoveredPiReceipts([row], [{ text: "hello" }], false).visible.map((r) => r.id)).toEqual(["pi:1"]);
+    expect(filterCoveredPiReceipts([row], [], true).visible.map((r) => r.id)).toEqual(["pi:1"]);
+  });
+
+  it("always shows degraded, non-owned, or non-Pi pending rows even if the ID was previously covered", () => {
+    const covered = new Set(["pi:1", "pi:2", "pi:3"]);
+    const unconfirmed = piPending("pi:1", "hello", { error: { code: "transcript_unconfirmed", message: "lost" } });
+    const changed = piPending("pi:2", "hello", { error: { code: "pi_transcript_target_changed", message: "changed" } });
+    const unowned = piPending("pi:3", "hello", { serverOwned: false });
+    const queued: PendingMessageView = { ...message("q:1", "queued", "hello"), serverOwned: true };
+    const res = filterCoveredPiReceipts([unconfirmed, changed, unowned, queued], [{ text: "hello" }], true, covered);
+    expect(res.visible.map((row) => row.id)).toEqual(["pi:1", "pi:2", "pi:3", "q:1"]);
   });
 });

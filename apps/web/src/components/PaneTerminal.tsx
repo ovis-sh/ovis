@@ -14,7 +14,8 @@ import { copyText } from "../lib/clipboard.ts";
 import { EMPTY_DRAFT, draftIsEmpty, type InputDraft } from "../lib/draft.ts";
 import { useReconnectGrace } from "../lib/reconnectGrace.ts";
 import { messageQueues } from "../lib/messageQueue.ts";
-import { pendingMessages } from "../lib/pendingMessages.ts";
+import { filterCoveredPiReceipts, pendingMessages } from "../lib/pendingMessages.ts";
+import { currentWaitingSends, subscribeWaitingSends, waitingKey, type WaitingSend } from "../lib/sentWaiting.ts";
 import { heldOpenAtFold, heldRefocusDue, heldRowError, heldRowsFold, heldRowsHidden, heldToggleShown, SHORT_PHONE_QUERY } from "../lib/heldRows.ts";
 import { arrangeNotices, dismissNotice, NO_DISMISSALS, settleDismissed, type DismissedNotices } from "../lib/composerNotices.ts";
 import { agentDisplayLabel, claudeMainAtRest } from "../lib/compose.ts";
@@ -101,6 +102,8 @@ import { useDoubleTapPaste } from "../lib/useDoubleTapPaste.ts";
 import { usePanePaging } from "../lib/usePanePaging.ts";
 import { useInputSlotLayout } from "../lib/useInputSlotLayout.ts";
 import { usePaneHostClasses } from "../lib/usePaneHostClasses.ts";
+
+const NO_WAITING_SENDS: readonly WaitingSend[] = [];
 
 export interface PaneTerminalProps {
   presentationKey?: string | undefined;
@@ -644,6 +647,20 @@ export function PaneTerminal({
   const queueOwner = paneId === null ? null : paneStorageId(machineId, paneId);
   const queued = useSyncExternalStore(queueStore.subscribe, () => queueStore.read(queueOwner ?? ""));
   const pending = useSyncExternalStore(pendingMessages.subscribe, () => pendingMessages.read(queueOwner ?? ""));
+  const sentWaiting = useSyncExternalStore(subscribeWaitingSends, () => (paneId === null || !connected ? NO_WAITING_SENDS : currentWaitingSends(waitingKey(machineId, paneId))));
+  const coveredPiReceiptsRef = useRef<ReadonlySet<string>>(new Set());
+  const ownedPending = queueOwner === null ? [] : pending.map((message) => !message.serverOwned || pendingMessages.isOwned(queueOwner, message.id, pendingScopeRef.current)
+    ? message : { ...message, serverOwned: false, state: "uncertain" as const });
+  const { visible: visiblePending, covered: nextCoveredPiReceipts } = filterCoveredPiReceipts(
+    ownedPending,
+    sentWaiting,
+    chatMetadata?.pane === paneId && chatMetadata.source !== "scrollback",
+    coveredPiReceiptsRef.current,
+    pendingSubmissionsRef.current.size > 0,
+  );
+  useLayoutEffect(() => {
+    coveredPiReceiptsRef.current = nextCoveredPiReceipts;
+  }, [nextCoveredPiReceipts]);
   const agyBackground = useAgyBackgroundTask(paneId, machineId, agent, agentStatus === "working", backgroundTasks, pending.some((message) => message.state === "queued"));
   useEffect(() => {
     if (!paneId || !queueOwner || !submitRetention) return;
@@ -1107,13 +1124,12 @@ export function PaneTerminal({
       {presented && paneId !== null && chatMounted && !viewOnly && !ended && queueOwner !== null && queued.length > 0 && <HeldQueue queueOwner={queueOwner} queued={queued} readOnly={readOnly} inert={peek !== null} readyForQueue={readyForQueue}
         heldFold={heldFold} heldHidden={heldHidden} heldToggle={heldToggle} setHeldToggle={setHeldToggle} setHeldOpened={setHeldOpened} heldListRef={heldListRef} connected={connected} held={held} secretActive={secretActive}
         heldByOpenQueue={heldByOpenQueue} queueSending={queueSending} setQueueSending={setQueueSending} sendingRef={sendingRef} queueError={queueError} setQueueError={setQueueError} sendComposerText={sendComposerText} />}
-      {presented && paneId !== null && chatMounted && !viewOnly && queueOwner !== null && pending.length > 0 && <PendingMessages
+      {presented && paneId !== null && chatMounted && !viewOnly && queueOwner !== null && visiblePending.length > 0 && <PendingMessages
         key={`pending-${queueOwner}`}
         readOnly={readOnly}
         active={active}
         inert={peek !== null}
-        messages={pending.map((message) => !message.serverOwned || pendingMessages.isOwned(queueOwner, message.id, pendingScopeRef.current)
-          ? message : { ...message, serverOwned: false, state: "uncertain" as const })}
+        messages={visiblePending}
         connected={connected}
         agent={agent}
         agentStatus={agentStatus}
