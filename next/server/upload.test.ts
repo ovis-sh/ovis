@@ -1,10 +1,11 @@
-import { expect, it, setSystemTime } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { expect, it, jest, setSystemTime } from "bun:test";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { keep, Pieces } from "./upload.ts";
+import { basename, dirname, join } from "node:path";
+import { keep, Lent, Pieces } from "./upload.ts";
 
 const body = (...parts: Uint8Array[]): ReadableStream<Uint8Array> => new ReadableStream({ start(stream) { for (const part of parts) stream.enqueue(part); stream.close(); } });
+const until = async (is: () => boolean): Promise<void> => { while (!is()) await Bun.sleep(5); };
 
 it("keeps an attached file beside the work, under a name of its own that cannot leave the folder", async () => {
   delete process.env["OVIS_PASTE_DIR"];
@@ -95,4 +96,45 @@ it("lets one window send a file at a time, another once that one is silent, and 
     expect(await send("a", "", 3, "two")).toBe("/kept");
     expect(kept).toEqual(["ONETWO"]);
   } finally { setSystemTime(); rmSync(folder, { recursive: true, force: true }); }
+});
+
+it("keeps a file for a web page under the name that it had, where nobody else reads it, until the page has no more use for it", async () => {
+  const folder = join(mkdtempSync(join(tmpdir(), "lent-")), "files"), bytes = new TextEncoder().encode("one");
+  try {
+    const lent = new Lent(folder), keep = async (name: string): Promise<string> => (await lent.keep(name, body(bytes)))!, named = async (name: string): Promise<string> => basename(await keep(name));
+    const [one, same] = [await keep("이력서 (최종).pdf"), await keep("이력서 (최종).pdf")];
+    expect([basename(one), dirname(one) === dirname(same), dirname(dirname(one)), readFileSync(one, "utf8")]).toEqual(["이력서 (최종).pdf", false, folder, "one"]);
+    if (process.platform !== "win32") expect([statSync(dirname(one)).mode & 0o777, statSync(one).mode & 0o777]).toEqual([0o700, 0o600]);
+    // none leads elsewhere, means something else to Windows, or is too long for a disk; and the kind stays, by which a page takes it
+    expect([await named("../../a.pdf"), await named("..\\b:c\u0000d.pdf"), await named("con.txt"), await named(".."), await named(""), await named(".env")]).toEqual([".._.._a.pdf", ".._b_c_d.pdf", "_con.txt", "file", "file", ".env"]);
+    const long = await named(`${"가".repeat(200)}.tar.pdf`);
+    expect([Buffer.byteLength(long) < 200, /^가+\.pdf$/.test(long)]).toEqual([true, true]);
+    // too large: nothing of it stays
+    const before = readdirSync(folder).length;
+    expect(await lent.keep("big", body(new Uint8Array(20 << 20), new Uint8Array(13 << 20)))).toBeNull();
+    await until(() => readdirSync(folder).length === before);
+    // one page gets it, and says when it has no more use for it
+    const handed = lent.takes(one)!;
+    expect([handed.path, lent.takes(one), lent.takes(join(folder, "elsewhere"))]).toEqual([one, undefined, undefined]);
+    handed.gone!();
+    await until(() => !existsSync(dirname(one)));
+    expect(existsSync(same)).toBe(true);
+    // what is left of the server before this one was for pages that went with it
+    const next = new Lent(folder);
+    expect([basename((await next.keep("new.pdf", body(bytes)))!), readdirSync(folder).length]).toEqual(["new.pdf", 1]);
+  } finally { rmSync(dirname(folder), { recursive: true, force: true }); }
+});
+
+it("keeps a file that no page gets for ten minutes, and one that a page has for longer", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "lent-")), lent = new Lent(folder);
+  try {
+    jest.useFakeTimers();
+    const [waits, given] = [(await lent.keep("a.pdf", body()))!, (await lent.keep("b.pdf", body()))!];
+    jest.advanceTimersByTime(9 * 60_000);
+    lent.takes(given);
+    jest.advanceTimersByTime(60_000);
+    jest.useRealTimers();
+    await until(() => !existsSync(waits));
+    expect([lent.takes(waits), existsSync(given)]).toEqual([undefined, true]);
+  } finally { jest.useRealTimers(); rmSync(folder, { recursive: true, force: true }); }
 });

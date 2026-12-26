@@ -312,7 +312,8 @@ const click = { method: "POST", body: { input: { kind: "click", x: 1, y: 1 } } }
 async function controlled({ origin, token, context, sdk }: Served) {
   const navigated: string[] = [];
   let frame: ((shown: ControlFrame) => void) | null = null, dialog: PageDialog | undefined;
-  const page = (): ControlledPage => fakePage(PAGE, () => undefined, { navigate: async (to) => { navigated.push(to); }, dialog: () => dialog });
+  // a page that has a dialog open wants a file as well
+  const page = (): ControlledPage => fakePage(PAGE, () => undefined, { navigate: async (to) => { navigated.push(to); }, dialog: () => dialog, file: () => dialog && { id: "8", from: dialog.from, takes: ".pdf" } });
   const { browserPanels, core } = context.services;
   const controls = new BrowserControls({ panels: browserPanels!, machines: () => core.machines!.list(), localSnapshot: core.passiveSnapshot,
     openPage: async ({ onFrame }) => { frame = onFrame; return page(); } });
@@ -412,9 +413,9 @@ it("tells an agent of a page the person holds nothing but that they hold it, and
     asks({ id: "7", kind: "alert", from: "localhost:5173", says: "Your balance is 30" });
     const told = async (who: Who, path = at) => {
       const { control, frame } = (await call(path, who)).body as unknown as ControlState;
-      return { holder: control?.holder, url: control?.url, title: control?.title, framed: frame !== null, ...(control?.dialog && { says: control.dialog.says }) };
+      return { holder: control?.holder, url: control?.url, title: control?.title, framed: frame !== null, ...(control?.dialog && { says: control.dialog.says }), ...(control?.file && { wants: control.file.takes }) };
     };
-    const page = { url: PAGE, title: "App", framed: true, says: "Your balance is 30" };
+    const page = { url: PAGE, title: "App", framed: true, says: "Your balance is 30", wants: ".pdf" };
     const nothing = { url: "", title: "", framed: false }, watcher = context.services.devices.pair(context.services.devices.startPairing().code, "Viewer", "watch")!;
     /** who only watches: here, or in another Ovis, which asks for them */
     const watching: readonly (readonly [string, Who, string])[] = [["a device", { auth: `Device ${watcher.token}` }, at], ["a device of another Ovis", { address: "100.64.0.7" }, `${at}?frame=0`]];

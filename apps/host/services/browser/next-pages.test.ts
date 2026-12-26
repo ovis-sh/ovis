@@ -182,12 +182,13 @@ it("shows the window that a page opened, and has it do what a person does there,
 
 it("does all of it in the pane that is meant where the panes are told by other ids than the runtime has", () => withTempDir("ovis-pages-", async (dir) => {
   const { pages } = await pcOf(dir), asked: unknown[] = [];
-  const told = pagesAs({ ...pages, of: (pane) => { asked.push(pane); return null; }, does: async (...what) => { asked.push(what); return undefined; }, left: () => [{ id: "bp_1", pane: "w2:p5", url: SITE, title: "App" }] },
+  const told = pagesAs({ ...pages, of: (pane) => { asked.push(pane); return null; }, does: async (...what) => { asked.push(what); return undefined; }, gives: async (...what) => { asked.push(what); return true; }, left: () => [{ id: "bp_1", pane: "w2:p5", url: SITE, title: "App" }] },
     { own: (pane) => pane === "w1:p1" ? "w2:p5" : pane, told: (own) => own === "w2:p5" ? "w1:p1" : own });
-  const up = { ...pointer, do: "up" } as const;
+  const up = { ...pointer, do: "up" } as const, gone = (): void => {};
   told.of("w1:p1");
   await told.does("w1:p1", up, "w-1");
-  expect(asked).toEqual(["w2:p5", ["w2:p5", up, "w-1"]]);
+  expect(await told.gives("w1:p1", "3", ["/a"], gone)).toBe(true);
+  expect(asked).toEqual(["w2:p5", ["w2:p5", up, "w-1"], ["w2:p5", "3", ["/a"], gone]]);
   expect(told.left().map(({ pane }) => pane)).toEqual(["w1:p1"]);
 }));
 
@@ -202,6 +203,20 @@ it("tells of the dialog that a page has open, and answers it for whoever has the
   expect([await why(pages, answer), answers]).toEqual([undefined, []]);
   await pages.does("w1:p1", { type: "take" });
   expect([await why(pages, answer), answers, pages.of("w1:p1")!.page.dialog]).toEqual([undefined, [["7", true, "Lee"]], undefined]);
+}));
+
+it("tells only a person who has the page of the file that a field there asks for, and gives it none of anybody else", () => withTempDir("ovis-pages-", async (dir) => {
+  const file = { id: "3", from: "jobs.example", takes: ".pdf", many: true as const }, given: unknown[][] = [], gone = (): void => {};
+  const page = (name: string, front?: () => PageWindow): ControlledPage => fakePage(SITE, () => undefined, { targetId: name, file: () => name === "window" ? file : undefined, gives: async (...what) => { given.push([name, ...what]); return what[0] === file.id; }, ...front && { front } });
+  // it is one of the window that stands in front
+  const window = page("window"), { controls, panels, pages } = await pcOf(dir, async () => page("page", () => window));
+  const { id } = await panels.open({ machineId: "local", paneId: "w1:p1", url: SITE }), gives = (asked: string, pane = "w1:p1") => pages.gives(pane, asked, ["/a.pdf"], gone);
+  await controls.start(id, "w1:p1");
+  expect([pages.of("w1:p1")!.page.file, await gives("3"), given]).toEqual([undefined, false, []]);
+  await pages.does("w1:p1", { type: "take" });
+  expect(pages.of("w1:p1")!.page.file).toEqual(file);
+  expect([await gives("2"), await gives("3"), await gives("3", "w1:p2")]).toEqual([false, true, false]);
+  expect(given).toEqual([["window", "2", ["/a.pdf"], gone], ["window", "3", ["/a.pdf"], gone]]);
 }));
 
 it("tells whoever has the page what a press or a key there has open, until they do something else, and gives the field what they choose", () => withTempDir("ovis-pages-", async (dir) => {

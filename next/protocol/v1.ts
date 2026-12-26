@@ -46,8 +46,8 @@ export type Answer = z.infer<typeof Answer>;
 export const Message = z.object({ request, conversation: z.optional(z.nullable(id)), text: z.string(), files: z.array(z.string()), over: z.optional(z.string()), stop: z.optional(request) });
 export type Message = z.infer<typeof Message>;
 
-/** So large a file may be that somebody sends along. */
-export const MOST_BYTES = 32 * 1024 * 1024;
+/** So large a file may be that somebody sends along, and so many a web page is given at once. */
+export const MOST_BYTES = 32 * 1024 * 1024, MOST_GIVEN = 20;
 /** POST /v1/panes/:pane/files?name=, the file as the body: where the PC keeps it, for a message's `files`. */
 export const Uploaded = z.object({ path: z.string() });
 export type Uploaded = z.infer<typeof Uploaded>;
@@ -61,6 +61,10 @@ export type Uploaded = z.infer<typeof Uploaded>;
  *
  * A message lies in every window of a device, and each hands it over, so `by` names the one that sends. One has the turn
  * at a time, and the others are told how long to `waits` before they ask again: whichever does so once it is silent goes on.
+ *
+ * POST /v1/panes/:pane/browser/pieces, the same for a file that somebody gives the web page beside the pane (`files` of
+ * BrowserInput). It has its own name there, as the page sees that, and is gone once the page has no more use for it, or none has
+ * been given it for ten minutes.
  */
 export const Piece = z.object({ there: z.int(), path: z.optional(z.string()), waits: z.optional(z.int()) });
 export type Piece = z.infer<typeof Piece>;
@@ -479,13 +483,16 @@ export type BrowserQuery = z.input<typeof BrowserQuery>;
  *           those; else what an `input` of that type has, with its bounds. No picture shows it, so whoever has the page is
  *           to see it over them: at `x` and `y`, `width` by `height`, all as parts of the picture from its left and its top. `value`
  *           is what the field has now, and in a list the place of that option from 0 on, or "". It goes with whatever
- *           else somebody does in the page
- *           `uses`: whether this device may use it. One that may only watch gets no picture, no dialog and no pick, nor, while a
+ *           else somebody does in the page. `file`: what a field asks for in a page that a person has, on the site it is `from`: of the
+ *           kinds that it `takes`, as `accept` names them for an `input`, or of any; as `many` as there are, or one; or a whole
+ *           `folder`. It goes with whatever else they do there, and the field gets none then
+ *           `uses`: whether this device may use it. One that may only watch gets no picture, no dialog, no pick and no file, nor, while a
  *           person has the page, its `url` and its `title`. `shape`: of the mouse where that was last in a page that a person has, as CSS
  *           names it (`cursor`); without it the usual one
  *   failed  what this viewer asked for last could not be done: no `browser` starts on the PC, it is `full`, as it keeps
  *           only so many pages at a time, that is no `address` of a web page, or the page or its pane is `gone`. Or it is
- *           `stuck`: the page has not answered for so long, and so much waits for it, that nothing more is taken just now
+ *           `stuck`: the page has not answered for so long, and so much waits for it, that nothing more is taken just now. `file`: the
+ *           page has none of the files that it was given last
  *   copied  the answer to the `copy` with its number `n`: "" where nothing is marked, null where that could not be read, as it
  *           is longer than a `text` may be or stands in a frame of another site
  */
@@ -495,9 +502,10 @@ const PagePick = z.object({
   value: z.string(), min: z.optional(z.string()), max: z.optional(z.string()), step: z.optional(z.string()),
   options: z.optional(z.array(z.object({ label: z.string(), group: z.optional(z.string()), off: z.optional(z.literal(true)) }))), more: z.optional(z.int()),
 });
+const PageFile = z.object({ id, from: z.string(), takes: z.optional(z.string()), many: z.optional(z.literal(true)), folder: z.optional(z.literal(true)) });
 export const BrowserWord = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("page"), uses: z.boolean(), page: z.nullable(z.object({ url: z.optional(z.string()), title: z.optional(z.string()), pictured: z.optional(z.string()), loading: z.boolean(), back: z.boolean(), forward: z.boolean(), taken: z.boolean(), driven: z.boolean(), reason: z.optional(z.string()), shape: z.optional(z.string()), window: z.optional(z.string()), dialog: z.optional(PageDialog), pick: z.optional(PagePick), blank: z.optional(z.literal(true)) })) }),
-  z.object({ type: z.literal("failed"), why: word(["browser", "full", "address", "gone", "stuck", "failed"], "failed") }),
+  z.object({ type: z.literal("page"), uses: z.boolean(), page: z.nullable(z.object({ url: z.optional(z.string()), title: z.optional(z.string()), pictured: z.optional(z.string()), loading: z.boolean(), back: z.boolean(), forward: z.boolean(), taken: z.boolean(), driven: z.boolean(), reason: z.optional(z.string()), shape: z.optional(z.string()), window: z.optional(z.string()), dialog: z.optional(PageDialog), pick: z.optional(PagePick), file: z.optional(PageFile), blank: z.optional(z.literal(true)) })) }),
+  z.object({ type: z.literal("failed"), why: word(["browser", "full", "address", "gone", "stuck", "file", "failed"], "failed") }),
   z.object({ type: z.literal("copied"), n: z.int(), text: z.nullable(z.string()) }),
 ]);
 export type BrowserWord = z.infer<typeof BrowserWord>;
@@ -514,6 +522,8 @@ export type BrowserWord = z.infer<typeof BrowserWord>;
  *             page may be left. `text` for a prompt
  *   pick      what they choose in the `pick` of that `id`, as a `value` is told there. A list is closed with it. A date can be
  *             changed further until it is closed too: with no `value`
+ *   files     gives the `file` of that `id` those of the PC at these paths, each as a pane names one or as POST
+ *             /v1/panes/:pane/browser/pieces has answered it; with none the page gets none
  *   pointer   the mouse, at that part of the picture from its left and its top. `buttons` are down by then; `button` went
  *             down or up, as one of so many `clicks` in a row. All of it as a browser tells it
  *   wheel     at that part of the picture, so many pixels of the page `across` and `down`
@@ -538,6 +548,7 @@ export const BrowserInput = z.discriminatedUnion("type", [
   z.object({ type: z.literal("close_window"), window: its }),
   z.object({ type: z.literal("answer"), dialog: its, accept: z.boolean(), text: z.optional(z.string().check(z.maxLength(100_000))) }),
   z.object({ type: z.literal("pick"), pick: its, value: z.optional(its) }),
+  z.object({ type: z.literal("files"), file: its, files: z.array(z.string().check(z.minLength(1), z.maxLength(4_096))).check(z.maxLength(MOST_GIVEN)) }),
   z.object({ type: z.literal("copy"), n: z.int() }),
   z.object({ type: z.literal("pointer"), do: z.enum(["move", "down", "up"]), x: part, y: part, button: z._default(z.int().check(z.gte(0), z.lte(4)), 0), buttons: z.int().check(z.gte(0), z.lte(31)), clicks: z._default(z.int().check(z.gte(0), z.lte(1_000)), 0), held }),
   z.object({ type: z.literal("wheel"), x: part, y: part, across: far, down: far, held }),

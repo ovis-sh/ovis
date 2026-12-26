@@ -88,6 +88,7 @@ function news(browser: ScriptedBrowser): (...all: string[]) => Promise<void> {
     if (word.type === "text" || word.type === "composing") return `${word.type} ${word.text}`;
     if (word.type === "answer") return `answer ${word.dialog} ${word.accept}${word.text === undefined ? "" : ` ${word.text}`}`;
     if (word.type === "pick") return `pick ${word.pick}${word.value === undefined ? "" : ` ${word.value}`}`;
+    if (word.type === "files") return ["files", word.file, ...word.files].join(" ");
     return word.type === "close_window" ? `${word.type} ${word.window}` : word.type;
   };
   return async (...all) => {
@@ -557,6 +558,112 @@ export const BROWSER_WAYS: Ways = {
     await box(page).click();
     browser.put({ pick: { id: "8", ...where } });
     await see(list);
+    await page.keyboard.type("go on");
+    equal(await box(page).inputValue(), "go on");
+    await did();
+  } },
+
+  "a web page beside a chat: a file that the page asks for is picked on this device or found on its PC, and goes there as it is, or none does": { ...PC, async walk({ page, pc, open }) {
+    const browser = await atWork(page, pc), did = news(browser), card = page.getByRole("dialog", { name: "jobs.example.com" }), picker = card.locator("input[type=file]"), search = card.getByRole("combobox");
+    const has = (what: Locator): Promise<void> => until(() => what.evaluate((one) => one === one.ownerDocument.activeElement)), asks = (id: string, more: object = {}): void => browser.put({ file: { id, from: "jobs.example.com", ...more } });
+    /** the files of the PC that are named there, with the one that the keys are at */
+    const says = async (...all: string[]): Promise<void> => { const now = (): Promise<string[]> => card.getByRole("option").evaluateAll((rows) => rows.map((row) => `${row.hasAttribute("data-at") ? "> " : ""}${[...row.children].map(({ textContent }) => textContent).filter(Boolean).join(" ")}`)); await until(async () => (await now()).join() === all.join()).catch(async () => deepEqual(await now(), all)); };
+    /** the next piece is on its way until this is called */
+    const holds = (): () => void => { const { promise, resolve } = Promise.withResolvers<boolean>(); pc.takes = () => promise; return () => { pc.takes = async () => true; resolve(true); }; };
+    const chooses = (...files: (readonly [name: string, size: number])[]): Promise<void> => picker.evaluate((input, files) => {
+      const all = new DataTransfer();
+      for (const [name, size] of files) all.items.add(new File([new Uint8Array(size)], name));
+      Object.assign(input, { files: all.files }).dispatchEvent(new Event("change", { bubbles: true }));
+    }, files);
+    for (const name of ["cv.pdf", "old/cv.pdf", "cover.pdf"]) pc.files.set(`/home/me/shop/docs/${name}`, "");
+    browser.put({ taken: true });
+    await open();
+    await page.getByRole("link", { name: "Show it" }).click();
+    await fills(page, browser);
+
+    asks("1", { takes: ".pdf,image/*", many: true });
+    await see(card.getByText("Choose files", { exact: true }));
+    await has(button(page, "From this device…"));
+    deepEqual(await picker.evaluate((input) => { const { accept, multiple } = input as unknown as { accept: string; multiple: boolean }; return [accept, multiple]; }), [".pdf,image/*", true]);
+    // a picture stays as it is, of which an agent would get a smaller one
+    const photo = await shot(page, { width: 900, height: 600 });
+    let goesOn = holds();
+    await picker.setInputFiles([{ name: "cv.pdf", mimeType: "application/pdf", buffer: Buffer.from("12345") }, { name: "me.jpg", mimeType: "image/jpeg", buffer: photo }]);
+    await see(card.getByText("Uploading… 0 %"));
+    await has(button(page, "Cancel"));
+    goesOn();
+    await did("files 1 /lent/cv.pdf /lent/me.jpg");
+    deepEqual(pc.uploads, [{ name: "cv.pdf", size: 5 }, { name: "me.jpg", size: photo.length }]);
+    await gone(card);
+    await typesThere(page);
+
+    // all of them or none
+    asks("2", { many: true });
+    await see(card);
+    await chooses(["a.txt", 1], ["film.mov", 33 * 1024 * 1024]);
+    await see(card.getByText("Too large: film.mov (33 MB). A file may have 32 MB."));
+    await chooses(...Array.from({ length: 21 }, (_, n) => [`${n}.txt`, 1] as const));
+    await see(card.getByText("A page can be given 20 files at a time."));
+    // of those on the PC none goes that nobody has read here yet
+    pc.delayMs = 1_500;
+    await search.fill("cv");
+    await page.keyboard.press("Enter");
+    pc.delayMs = 0;
+    await says("> cv.pdf docs", "cv.pdf docs/old");
+    await did();
+    await page.keyboard.press("ArrowDown");
+    await says("cv.pdf docs", "> cv.pdf docs/old");
+    await page.keyboard.press("Enter");
+    await did("files 2 /home/me/shop/docs/old/cv.pdf");
+    await gone(card);
+    await typesThere(page);
+
+    // the PC could not give it: they may pick another one, also by a path of what nobody lists
+    browser.stands = true;
+    asks("3");
+    await see(card.getByText("Choose a file", { exact: true }));
+    await search.fill("cover");
+    await card.getByRole("option", { name: /cover\.pdf/ }).click();
+    await did("files 3 /home/me/shop/docs/cover.pdf");
+    browser.say({ type: "failed", why: "file" });
+    await see(page.getByText("The page did not get that file."));
+    await search.fill("nothing");
+    await see(card.getByText("No matching files."));
+    await search.fill("~/Downloads/cv 2.pdf");
+    await says("> cv 2.pdf ~/Downloads");
+    await page.keyboard.press("Enter");
+    await did("files 3 ~/Downloads/cv 2.pdf");
+    browser.stands = false;
+
+    // nobody waits for the rest of one once they want none
+    asks("4");
+    await see(card);
+    goesOn = holds();
+    await chooses(["a.txt", 1]);
+    await see(card.getByText("Uploading… 0 %"));
+    await page.keyboard.press("Escape");
+    await did("files 4");
+    await gone(card);
+    goesOn();
+    asks("5", { folder: true });
+    await see(card.getByText("The page wants a whole folder, which Ovis cannot give it."));
+    equal(await picker.count(), 0);
+    await has(button(page, "Cancel"));
+    await page.keyboard.press("Enter");
+    await did("files 5");
+    await typesThere(page);
+
+    // what a script says there comes first, and whoever writes to the agent goes on with that
+    asks("6");
+    browser.put({ dialog: { id: "7", kind: "alert", from: "jobs.example.com", says: "Only PDF" } });
+    await see(page.getByRole("alertdialog"));
+    equal(await card.count(), 0);
+    await button(page, "OK").click();
+    await did("answer 7 true");
+    await see(card);
+    await box(page).click();
+    asks("8");
+    await see(card);
     await page.keyboard.type("go on");
     equal(await box(page).inputValue(), "go on");
     await did();

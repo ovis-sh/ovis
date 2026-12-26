@@ -2,14 +2,16 @@
 // pages, and another one that shows the built client. An agent opens a page and works in it; the person sees it, takes
 // it over, writes Korean in it with an input method, copies and pastes, and gives it back. It hands the page to them with
 // a reason and waits, wherever they are and also once its turn is over, until they have done it: they also sign in there with
-// another site (sign-in-sites.ts), in the window that this opens, and answer what a form asks (form-site.ts). They open a site
-// themselves, and find a page again that they had when its terminal was closed. browser-page-live.ts has the line between the two.
+// another site (sign-in-sites.ts), in the window that this opens, answer what a form asks and give it their files (form-site.ts).
+// They open a site themselves, and find a page again that they had when its terminal was closed. browser-page-live.ts has the
+// line between the two.
 // Then it times what they feel: from a key to the picture that shows it.
 //
 //   bun scripts/check.ts run --build bun scripts/browser-panel-live.ts
 //
 // Prints one JSON report; exits 1 when a check fails. UI_EVIDENCE_DIR keeps pictures of the screen.
 import assert from "node:assert/strict";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "playwright-core";
 import { createOvisClient } from "../packages/sdk/index.ts";
@@ -434,6 +436,49 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     await driver.navigate(at("/"));
     return `the list was there ${took} ms after the press`;
   });
+  const lent = (): string[] => { const folder = join(hub.stateDir, "next-page-files"); return existsSync(folder) ? readdirSync(folder) : []; };
+  await check("a file that a form wants is picked by the person whom its agent asks for that, on their device or of the PC, and the page reads it", async () => {
+    const card = (site: string): Locator => page.getByRole("dialog", { name: new URL(site).host }), wants = card(form.url), before = form.said.length, row = (card: Locator): Locator => card.getByRole("option", { name: /이력서\.pdf/ });
+    const says = async (...all: string[]): Promise<void> => { await until(all.join(), () => form.said.length >= before + all.length).catch(() => undefined); assert.deepEqual(form.said.slice(before), all); };
+    await Bun.write(join(hub.home, "서류", "이력서.pdf"), "on the PC");
+    await driver.navigate(form.url);
+    const pressed = await driver.click("#cv");
+    assert.ok(pressed.kind === "done" && pressed.file?.takes === ".pdf" && pressed.file.many, JSON.stringify(pressed));
+    await driver.handOver("이력서를 골라 주세요");
+    await button(page, "이 기기에서…").waitFor();
+    await until("a picture of its size", () => sharp(page));
+    await saveEvidence(page, evidence, "live-file.png");
+    // the keyboard is there, as it was in the page
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.keyboard.press("Enter")]);
+    assert.equal(chooser.isMultiple(), true);
+    await chooser.setFiles(["이력서 (최종).pdf", "표.pdf"].map((name) => ({ name, mimeType: "application/pdf", buffer: Buffer.from("on my laptop") })));
+    await says("cv 이력서 (최종).pdf says on my laptop, 표.pdf says on my laptop");
+    await wants.waitFor({ state: "detached" });
+    assert.equal(lent().length, 2);
+    const given = ["cv 이력서 (최종).pdf says on my laptop, 표.pdf says on my laptop", "cv 이력서.pdf says on the PC", "no cv", "beside 이력서.pdf says on the PC"];
+    await page.mouse.click(...await on(page, 60, 580));
+    await wants.getByRole("combobox").fill("이력서");
+    await row(wants).waitFor();
+    await saveEvidence(page, evidence, "live-file-pc.png");
+    await page.keyboard.press("Enter");
+    await says(...given.slice(0, 2));
+    await wants.waitFor({ state: "detached" });
+    await page.mouse.click(...await on(page, 60, 580));
+    await wants.waitFor();
+    await page.keyboard.press("Escape");
+    await says(...given.slice(0, 3));
+    // in a frame of another site, whose name it has
+    const framed = card(form.url.replace("127.0.0.1", "localhost"));
+    await page.mouse.click(...await on(page, 60, 530));
+    await framed.getByRole("combobox").fill("이력서");
+    await row(framed).click();
+    await says(...given);
+    await framed.waitFor({ state: "detached" });
+    await button(page, "다 했어요").click();
+    await button(page, "넘겨받기").waitFor();
+    assert.match((await driver.read({ selector: "#says" })).text, /beside 이력서\.pdf/);
+    await driver.navigate(at("/"));
+  });
   await check("the person opens a site themselves, goes back and on, and it ends with its box", async () => {
     await page.goto(screenOf(other));
     await page.getByText("아직 열린 페이지가 없어요").waitFor();
@@ -473,6 +518,8 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     await second.getByText("닫힌 페이지예요.").waitFor();
     assert.deepEqual(await sdk.browser.list(), []);
     await second.context().close();
+    // nor is anything of their own device kept here for it
+    await until("their files are gone with it", () => lent().length === 0);
   });
   await check("no script of the client failed", async () => assert.deepEqual(faults, []));
   await context.close();

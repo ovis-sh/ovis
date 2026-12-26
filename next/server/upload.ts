@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { lstat, mkdir, open, readdir, stat, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { MOST_BYTES } from "../protocol/v1.ts";
@@ -9,19 +9,8 @@ const WAITS_MS = 24 * 60 * 60_000;
 /** So long a piece may be on its way, and so long after it the same window has the turn still: less than one waits that begins again after a miss, so that another gets it then. */
 const PIECE_MS = 30_000, TURN_MS = 2_000;
 
-/**
- * Keeps a file that somebody attached and answers its path; null for one that is too large. It lies beside the work of
- * its pane, as agents ask before they read anywhere else, in a folder that Git passes over. OVIS_PASTE_DIR names
- * another one for all.
- */
-export async function keep(folder: string, name: string, body: ReadableStream<Uint8Array> | null): Promise<string | null> {
-  const own = process.env["OVIS_PASTE_DIR"]?.trim();
-  const into = own ? resolve(own.replace(/^~(?=[\\/]|$)/, homedir())) : join(folder || join(tmpdir(), "ovis"), ".ovis");
-  await mkdir(into, { recursive: true });
-  // not through a link: that is somebody's own folder
-  if (!own && !(await lstat(into)).isSymbolicLink()) await writeFile(join(into, ".gitignore"), "*\n", { flag: "wx", mode: 0o600 }).catch(() => { /* there is one */ });
-  const clean = name.normalize("NFC").replace(/[^\p{L}\p{N}._-]+/gu, "_").replace(/^[._]+/, "").slice(-80) || "file";
-  const path = join(into, `${crypto.randomUUID().slice(0, 8)}-${clean}`);
+/** Writes a new file, and says whether it could be kept: of one that is too large nothing stays. */
+async function put(path: string, body: ReadableStream<Uint8Array> | null): Promise<boolean> {
   const file = await open(path, "wx", 0o600);
   let size = 0;
   try {
@@ -37,7 +26,72 @@ export async function keep(folder: string, name: string, body: ReadableStream<Ui
     await file.close();
     if (size > MOST_BYTES) await unlink(path);
   }
-  return size > MOST_BYTES ? null : path;
+  return size <= MOST_BYTES;
+}
+
+/**
+ * Keeps a file that somebody attached and answers its path; null for one that is too large. It lies beside the work of
+ * its pane, as agents ask before they read anywhere else, in a folder that Git passes over. OVIS_PASTE_DIR names
+ * another one for all.
+ */
+export async function keep(folder: string, name: string, body: ReadableStream<Uint8Array> | null): Promise<string | null> {
+  const own = process.env["OVIS_PASTE_DIR"]?.trim();
+  const into = own ? resolve(own.replace(/^~(?=[\\/]|$)/, homedir())) : join(folder || join(tmpdir(), "ovis"), ".ovis");
+  await mkdir(into, { recursive: true });
+  // not through a link: that is somebody's own folder
+  if (!own && !(await lstat(into)).isSymbolicLink()) await writeFile(join(into, ".gitignore"), "*\n", { flag: "wx", mode: 0o600 }).catch(() => { /* there is one */ });
+  const clean = name.normalize("NFC").replace(/[^\p{L}\p{N}._-]+/gu, "_").replace(/^[._]+/, "").slice(-80) || "file";
+  const path = join(into, `${crypto.randomUUID().slice(0, 8)}-${clean}`);
+  return await put(path, body) ? path : null;
+}
+
+const MOST_NAME = 160;
+/** A name as somebody has it, as far as each system takes one: without what leads elsewhere or means something to Windows, and a long one without the end of what stands before its kind. */
+function nameFor(name: string): string {
+  const [all, before = "", kind = ""] = /^(.*?)(\.[^.]{1,20})?$/su.exec(name.normalize("NFC").replace(/[\p{Cc}<>:"/\\|?*]+/gu, "_").replace(/[. ]+$/, ""))!;
+  // a letter that is cut through is none
+  const short = Buffer.byteLength(before) > MOST_NAME ? Buffer.from(before).subarray(0, MOST_NAME).toString().replace(/\uFFFD+$/, "") : before;
+  return all ? `${/^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(short) ? "_" : ""}${short}${kind}` : "file";
+}
+
+/** A file of this PC that a web page is given, and what to do once that has no more use for it. */
+export interface Handed { path: string; gone?: () => void }
+
+/** So long a file waits for the page that it was sent for. */
+const LENT_MS = 10 * 60_000;
+
+/**
+ * Files that somebody gives a web page from their own device. The page reads each from the disk of this PC, under the name
+ * that it had there: so each has a folder of its own, for as long as the page may read it.
+ */
+export class Lent {
+  /** Those that no page has yet, by their paths. */
+  readonly #waits = new Map<string, { gone: () => void; late: ReturnType<typeof setTimeout> }>();
+  readonly #empty: Promise<unknown>;
+
+  /** `folder`: nobody else's, and what is in it was for pages that went with the server before this one. */
+  constructor(private readonly folder: string) { this.#empty = rm(folder, { recursive: true, force: true }).catch(() => { /* it stays */ }); }
+
+  /** Answers its path; null for one that is too large. */
+  async keep(name: string, body: ReadableStream<Uint8Array> | null): Promise<string | null> {
+    await this.#empty;
+    const into = join(this.folder, crypto.randomUUID()), path = join(into, nameFor(name)), gone = (): void => { void rm(into, { recursive: true, force: true }).catch(() => { /* the next server tries again */ }); };
+    await mkdir(into, { recursive: true, mode: 0o700 });
+    let kept = false;
+    try { kept = await put(path, body); } finally { if (!kept) gone(); }
+    if (!kept) return null;
+    this.#waits.set(path, { gone, late: setTimeout(() => { this.#waits.delete(path); gone(); }, LENT_MS).unref() });
+    return path;
+  }
+
+  /** The one at that path, for the one page that gets it. */
+  takes(path: string): Handed | undefined {
+    const one = this.#waits.get(path);
+    if (!one) return undefined;
+    clearTimeout(one.late);
+    this.#waits.delete(path);
+    return { path, gone: one.gone };
+  }
 }
 
 /** Files that come in pieces. What is there of one lies in `folder`, so that it is still there when this PC has begun anew. */

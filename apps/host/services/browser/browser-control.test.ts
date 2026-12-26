@@ -1,7 +1,7 @@
 import { describe, expect, it, jest } from "bun:test";
 import { createHash } from "node:crypto";
 import { connect } from "node:net";
-import { KEY_HEADER, PERSON_HOLD_MS, type AgentAction, type ControlFrame, type PageDialog } from "../../../../packages/protocol/browser-control.ts";
+import { KEY_HEADER, PERSON_HOLD_MS, type AgentAction, type ControlFrame, type PageDialog, type PageFile } from "../../../../packages/protocol/browser-control.ts";
 import { withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import type { HerdrPane, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
@@ -1386,6 +1386,20 @@ describe("a window that the page opens", () => {
     expect(known()).toEqual(["the window", SIGN_IN, "target-1.1"]);
   }));
 });
+
+it("tells the agent that a field asks for a file now, and nobody but the person of one in a page that they have", () => withTempDir("ovis-control-", async (dir) => {
+  const fake = pages(), { controls, panelId } = await setup(dir, fake.open), { key } = await controls.start(panelId, "w1:p1"), page = fake.opened[0]!;
+  const file: PageFile = { id: "3", from: "jobs.example", takes: ".pdf" }, control = async (agent: boolean) => (await controls.state(panelId, undefined, undefined, agent)).control!;
+  page.file = () => file;
+  expect(await controls.act(panelId, key, { kind: "click", selector: "#cv" })).toEqual({ kind: "done", url: "http://localhost:5173/", title: "Test page", file });
+  expect((await control(true)).file).toEqual(file);
+  await controls.handOver(panelId, key, "Choose your CV");
+  expect(["file" in await control(true), (await control(false)).file]).toEqual([false, file]);
+  controls.handBack(panelId);
+  // what the page behind it asks for is nothing that anybody sees there
+  page.opens("https://accounts.example/");
+  expect("file" in await control(true)).toBe(false);
+}));
 
 describe("a dialog that the page opens", () => {
   const confirm: PageDialog = { id: "7", kind: "confirm", from: "shop.example", says: "Pay 30?" }, prompt: PageDialog = { id: "8", kind: "prompt", from: "shop.example", says: "Your name?", value: "" };

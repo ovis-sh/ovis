@@ -8,7 +8,7 @@ export type Page = NonNullable<Said<"page">["page"]>;
 export type Room = Omit<Extract<BrowserInput, { type: "size" }>, "type">;
 /** What a person does with the page as a whole. */
 export type Act = "take" | "give" | "close" | "back" | "forward" | "reload";
-export type Ask = { type: Act } | Extract<BrowserInput, { type: "open" | "close_window" | "answer" | "pick" }>;
+export type Ask = { type: Act } | Extract<BrowserInput, { type: "open" | "close_window" | "answer" | "pick" | "files" }>;
 
 /** What a person is shown of the page beside a pane, and of the connection. */
 export interface Shown {
@@ -114,13 +114,15 @@ export class BrowserLine {
   };
   /** Says so itself of what it was not asked for, or null that this is read. */
   readonly fails = (failed: Shown["failed"]): void => this.#show({ failed });
-  readonly ask = (what: Ask): void => {
+  /** As `say`. An address goes out all the same, once there is a connection. */
+  readonly ask = (what: Ask): boolean => {
     this.fails(null);
     const said = this.say(what), { page } = this.#shown;
-    if (what.type !== "open") return;
+    if (what.type !== "open") return said;
     this.#wants = said ? null : what;
     this.#left = { url: page?.url ?? "", rested: page?.loading === false, goes: false };
     this.#show({ sent: what.url });
+    return said;
   };
   /** The text that is marked in the page: "" where none is, null where it could not be read. */
   readonly copied = (): Promise<string | null> => new Promise((give) => {

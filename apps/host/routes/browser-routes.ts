@@ -76,7 +76,7 @@ async function control(route: RouteRequest, controls: BrowserControls, id: strin
       const agent = agentCaller(route), bare = url.searchParams.get("frame") === "0", watches = permissions.readOnly || (bare && !agent);
       const state = await controls.state(id, seq, request.signal, agent || watches);
       if (watches || bare) state.frame = null;
-      if (watches) delete state.control?.dialog;
+      if (watches) for (const its of ["dialog", "file"] as const) delete state.control?.[its];
       return jsonResponse(state satisfies ControlState, 200, NO_STORE);
     }
     if (method === "POST") {

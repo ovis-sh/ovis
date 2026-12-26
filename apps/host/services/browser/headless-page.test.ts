@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { ControlFrame } from "../../../../packages/protocol/browser-control.ts";
 import { withEnv, withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
 import { AgentCdp } from "./agent-cdp.ts";
-import { AgentBrowser, wheeled, type PageWindow } from "./headless-page.ts";
+import { AgentBrowser, type InputCall, wheeled, type PageWindow } from "./headless-page.ts";
 import { DialogOpen } from "./page-dialogs.ts";
 
 it("refuses at once a browser that cannot be started, rather than waiting on it, and tries again for the next page", () => withTempDir("ovis-headless-", async (dir) => {
@@ -53,7 +53,8 @@ it("refuses at once a browser that cannot be started, rather than waiting on it,
  * `unsaved` asks whether it may be left. What had to wait is written down as `held`.
  * The script `frame ads session-1` puts a frame `ads` of another site into what that session is on, with a session of its own, and
  * `leaves ads` takes it away. `open` and a list as JSON says what the scripts of another world find open, one after the other,
- * and which frame each finds that is none: they are asked in one named by its frame.
+ * and which frame each finds that is none: they are asked in one named by its frame. `asks ads` and what a field says of itself,
+ * as JSON, has one in that frame ask for a file, or one of the page itself as `asks here`; with `null` a script asks that has none.
  * As Chrome does, too: a page whose address says `slow` stays on its way until it is stopped, and does not say meanwhile where
  * it is scrolled to. A wheel of 404 pixels and a size as wide get no answer, as some that is under way as another page
  * comes, nor does one that is sent to the address `404`, as by a server that says nothing. A picture
@@ -148,7 +149,7 @@ const ends = (page) => {
 };
 /** by frame, the session on it and the one that told of it */
 const frames = new Map();
-let finds = [];
+let finds = [], wants = null, nodes = 0;
 let made = 0, documents = 0;
 let buffer = "";
 /** the dialogs that are open, by page, and all that waits for one of them */
@@ -248,6 +249,13 @@ input.on("data", (chunk) => {
       continue;
     }
     if (method === "Runtime.evaluate" && params.expression.startsWith("open")) finds = JSON.parse(params.expression.slice("open".length));
+    if (method === "DOM.resolveNode") { send({ id, result: { object: { objectId: "node " + params.backendNodeId + " in " + params.executionContextId } } }); continue; }
+    if (method === "Runtime.callFunctionOn") { send({ id, result: { result: params.returnByValue ? { value: wants } : {} } }); continue; }
+    if (method === "Runtime.evaluate" && params.expression.startsWith("asks")) {
+      const [, frame, what] = params.expression.split(" ");
+      wants = JSON.parse(what);
+      send({ method: "Page.fileChooserOpened", params: { frameId: frame === "here" ? page.targetId : frame, mode: "selectSingle", ...(wants && { backendNodeId: ++nodes }) }, sessionId: frames.get(frame)?.sessionId ?? sessionId });
+    }
     if (method === "Runtime.evaluate" && params.expression.startsWith("frame")) {
       const [, frame, under] = params.expression.split(" "), sessionId = attach(page);
       frames.set(frame, { sessionId, under });
@@ -650,7 +658,7 @@ it.skipIf(process.platform === "win32")("shows a window that the page opens in f
   await until(() => drawn(frames.at(-1)!) === "session-2");
   // it stands still until its last word, and with it the page that opened it: it was asked nothing whose answer is waited for
   const calls = heard().filter((line) => line.endsWith(" @session-2")).map((line) => line.split(" ")[0]);
-  expect(calls.slice(0, 6)).toEqual(["Target.setAutoAttach", "Page.enable", "Emulation.setFocusEmulationEnabled", "Emulation.setDeviceMetricsOverride", "Page.startScreencast", "Runtime.runIfWaitingForDebugger"]);
+  expect(calls.slice(0, 7)).toEqual(["Page.enable", "Page.setInterceptFileChooserDialog", "Target.setAutoAttach", "Emulation.setFocusEmulationEnabled", "Emulation.setDeviceMetricsOverride", "Page.startScreencast", "Runtime.runIfWaitingForDebugger"]);
   expect(asked("Emulation.setDeviceMetricsOverride", "session-2").map(({ method, params }) => ({ method, params }))).toEqual([metrics(700, 500, 2)]);
   // the page behind goes on and is not shown; its pictures are not acknowledged either, for which Chrome draws three more at most
   const acknowledged = asked("Page.screencastFrameAck").length;
@@ -909,6 +917,65 @@ it.skipIf(process.platform === "win32")("counts what a person asked for as under
   await until(() => over.length === 6);
   expect(over).toHaveLength(6);
   other.close();
+  await gone();
+}));
+
+it.skipIf(process.platform === "win32")("tells of the file that a field asks for, in a frame of another site too, and gives it to that field alone", () => withFakeBrowser("", async ({ browser, asked, gone }) => {
+  let told = 0;
+  const page = await browser.openPage({ ...EVENTS, onChange: () => { told += 1; } }), wants = { from: "jobs.example", takes: ".pdf", many: true, folder: false }, one = { ...wants, from: "ads.example", takes: "", many: false };
+  /** what is asked for as the page has said where it is, which an agent's action waits for */
+  const now = async () => { await page.look(); return page.file(); };
+  await page.evaluate(`asks here ${JSON.stringify(wants)}`);
+  const first = await now();
+  expect([first, told]).toEqual([{ id: expect.any(String), from: "jobs.example", takes: ".pdf", many: true }, 1]);
+  expect(await page.gives(first!.id, ["/a/cv.pdf", "/a/b.pdf"], () => undefined)).toBe(true);
+  expect([page.file(), told, asked("DOM.setFileInputFiles")]).toMatchObject([undefined, 2, [{ params: { files: ["/a/cv.pdf", "/a/b.pdf"], backendNodeId: 1 } }]]);
+  expect(await page.gives(first!.id, ["/a/cv.pdf"], () => undefined)).toBe(false);
+  // Chrome tells it on the session that the frame is on, which has to have asked for that
+  await page.evaluate("frame ads session-1");
+  await page.evaluate(`asks ads ${JSON.stringify(one)}`);
+  const second = await now();
+  expect(second).toEqual({ id: expect.any(String), from: "ads.example" });
+  for (const session of ["session-1", "session-2"]) expect(asked("Page.", session).slice(0, 2)).toMatchObject([{ method: "Page.enable" }, { method: "Page.setInterceptFileChooserDialog", params: { enabled: true } }]);
+  expect(await page.gives(second!.id, ["/a/cv.pdf", "/a/b.pdf"], () => undefined)).toBe(false);
+  expect(await page.gives(second!.id, ["/a/cv.pdf"], () => undefined)).toBe(true);
+  expect(asked("DOM.setFileInputFiles", "session-2").map(({ params }) => params)).toEqual([{ files: ["/a/cv.pdf"], backendNodeId: 2 }]);
+  // it goes with its frame, and one of a script without a field is none
+  await page.evaluate(`asks ads ${JSON.stringify(one)}`);
+  expect(await now()).toBeDefined();
+  await page.evaluate("leaves ads");
+  expect(page.file()).toBeUndefined();
+  await page.evaluate("asks here null");
+  expect(await now()).toBeUndefined();
+  page.close();
+  await gone();
+}));
+
+it.skipIf(process.platform === "win32")("gives a field no file once whoever has the page does something else there, and tells it so, as a browser does whose window for files is closed", () => withFakeBrowser("", async ({ browser, asked, gone }) => {
+  const page = await browser.openPage(EVENTS), ask = async () => { await page.evaluate(`asks here ${JSON.stringify({ from: "jobs.example", takes: "", many: false, folder: false })}`); await page.look(); return page.file(); };
+  const mouse = (type: string): InputCall => ["Input.dispatchMouseEvent", { type, x: 1, y: 1 }], cancels = (): number => asked("Runtime.callFunctionOn").filter(({ params }) => String(params["functionDeclaration"]).includes('"cancel"')).length;
+  const file = await ask();
+  // the end of the press that it asks for, and the mouse on its way over it
+  await page.input([mouse("mouseReleased"), mouse("mouseMoved"), mouse("mouseWheel"), ["Input.dispatchKeyEvent", { type: "keyUp", key: "Enter" }]]);
+  expect([page.file(), cancels()]).toEqual([file, 0]);
+  await page.input([mouse("mousePressed")]);
+  await page.look();
+  expect([page.file(), cancels()]).toEqual([undefined, 1]);
+  // an agent's own tool goes on just so
+  await ask();
+  const session = await page.wire.attach((id) => id);
+  page.wire.forward("Input.insertText", { text: "hi" }, session, () => undefined);
+  await page.look();
+  expect([page.file(), cancels()]).toEqual([undefined, 2]);
+  expect(await page.gives((await ask())!.id, [], () => undefined)).toBe(true);
+  await page.look();
+  expect([page.file(), cancels()]).toEqual([undefined, 3]);
+  // with another page there is nobody to tell it to
+  await ask();
+  await page.go({ url: "https://example.com/next" });
+  await until(() => page.url() === "https://example.com/next");
+  expect([page.file(), cancels()]).toEqual([undefined, 3]);
+  page.close();
   await gone();
 }));
 

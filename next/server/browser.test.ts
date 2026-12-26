@@ -1,6 +1,12 @@
 import { expect, it } from "bun:test";
-import type { BrowserInput, BrowserWord } from "../protocol/v1.ts";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { BrowserInput, BrowserWord, Piece } from "../protocol/v1.ts";
 import { type Beside, Browsers, type Deed, type Pages, type Room } from "./browser.ts";
+import { createNext, type Host } from "./index.ts";
+import type { Runtime } from "./runtime.ts";
+import type { Handed } from "./upload.ts";
 
 const PAGE = { url: "https://example.com/", title: "Example", loading: false, back: false, forward: false, taken: false, driven: true };
 const picture = (size = 10): Uint8Array => new Uint8Array(size);
@@ -11,15 +17,19 @@ const answered = async (): Promise<void> => { for (let turn = 0; turn < 20; turn
 function host(first: Partial<Beside> | null = {}) {
   let now: Beside | null = first && { id: "one", held: false, page: PAGE, picture: null, ...first }, changed = (): void => {}, waiting: (() => void)[] | undefined;
   const sizes: [string, Room | null][] = [], deeds: [string, Deed][] = [], within: (string | undefined)[] = [], taken = (): Promise<void> | undefined => waiting && new Promise((done) => { waiting!.push(done); });
+  const files = { has: true, given: [] as [string, string, readonly string[]][], gone: [] as string[], over: (): void => {} };
   const pages: Pages = {
     of: (pane) => pane === "p" || pane === "before" ? now : null,
     listen: (hear) => { changed = hear; },
     size: async (page, room) => { sizes.push([page, room]); await taken(); },
     does: async (pane, deed, where) => { deeds.push([pane, deed]); within.push(where); await taken(); return deed.type === "open" ? { type: "failed", why: "address" } : deed.type === "copy" ? { type: "copied", n: deed.n, text: "marked" } : undefined; },
+    gives: async (pane, file, paths, over) => { files.given.push([pane, file, paths]); files.over = over; return files.has; },
     left: () => [],
   };
+  const hands = async (pane: string, path: string): Promise<Handed> => { if (path.includes("secret")) throw new Error("Nobody is given that"); return { path: `${pane}:${path}`, gone: () => { files.gone.push(path); } }; };
   return {
-    browsers: new Browsers(pages), sizes, deeds, /** The window that each of those was named with. */ within,
+    browsers: new Browsers(pages, hands), sizes, deeds, /** The window that each of those was named with. */ within,
+    /** The files that the page was given, whether it `has` them, and those that are not needed any more: it is told so of all of the last ones with `over`. */ files,
     /** Its browser takes nothing any more, but for so many as it `takes` then, the oldest first. */
     stops: (): void => { waiting = []; },
     takes: async (count = Infinity): Promise<void> => { for (const done of waiting!.splice(0, count)) done(); await answered(); },
@@ -158,6 +168,61 @@ it("does what a person says there, and tells the one who asked why it could not"
   expect([one.words.slice(1), other.words.slice(1)]).toEqual([[{ type: "failed", why: "address" }], [{ type: "copied", n: 7, text: "marked" }]]);
 });
 
+it("gives the page all of the files that somebody picked for it, or none, and says so to them alone", async () => {
+  const { browsers, files } = host(), one = open(browsers, "a"), other = open(browsers, "b"), gives = async (...paths: string[]): Promise<void> => { one.says({ type: "files", file: "3", files: paths }); await answered(); };
+  await gives("a.pdf", "/b.pdf");
+  expect([files.given.splice(0), files.gone, one.words.length]).toEqual([[["p", "3", ["p:a.pdf", "p:/b.pdf"]]], [], 1]);
+  files.over();
+  expect(files.gone.splice(0)).toEqual(["a.pdf", "/b.pdf"]);
+  // one of them cannot be had, and then the page does not take them
+  await gives("a.pdf", "secret", "c.pdf");
+  expect([files.given, files.gone.splice(0)]).toEqual([[], ["a.pdf"]]);
+  files.has = false;
+  await gives("a.pdf");
+  expect([files.given.splice(0).length, files.gone]).toEqual([1, ["a.pdf"]]);
+  // it has none all the same where that was all that they wanted
+  await gives();
+  expect(files.given).toEqual([["p", "3", []]]);
+  expect([one.words.slice(1), other.words.length]).toEqual([Array(2).fill({ type: "failed", why: "file" }), 1]);
+});
+
+it("gives a page a file of somebody's own device, sent as one for a message is, and one of the folder of its pane, but no key", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "page-files-"))), shop = join(root, "shop"), state = join(root, "ovis"), until = async (is: () => boolean): Promise<void> => { while (!is()) await Bun.sleep(5); };
+  try {
+    for (const folder of [shop, state]) mkdirSync(folder);
+    for (const name of ["cv.pdf", ".env"]) writeFileSync(join(shop, name), name);
+    const given: (readonly string[])[] = [], words: BrowserWord[] = [], over: (() => void)[] = [];
+    const pages: Pages = { of: () => ({ id: "one", held: true, page: PAGE, picture: null }), listen: () => {}, size: async () => {}, does: async () => undefined, left: () => [], gives: async (_, __, paths, gone) => { given.push(paths); over.push(gone); return true; } };
+    const runtime = { kind: "herdr", running: async (pane: string) => { if (pane !== "p") throw new Error("It is gone"); return { folder: shop }; } } as unknown as Runtime, host = { usage: () => false, hidden: () => null, order: () => [], kept: [], others: () => [], muted: () => false, finish: () => undefined, pages } as unknown as Host;
+    const next = createNext(runtime, state, host), sends = async (from: typeof next, at: number, text: string) => { const answer = (await from.fetch(new Request(`http://pc/v1/panes/p/browser/pieces?${new URLSearchParams({ name: "이력서.pdf", of: "of-one-file", by: "w", size: "6", at: `${at}` })}`, { method: "POST", body: text })))!; return answer.ok ? await answer.json() as Piece : answer.status; };
+    const says = async (pane: string, ...files: string[]): Promise<void> => {
+      const wired = next.socket(new URL(`http://pc/v1/panes/${pane}/browser?viewer=a&width=700&height=800&sharpness=1`), true)!, before = given.length + words.length;
+      wired.bind({ send: (message) => { const word = JSON.parse(String(message)) as BrowserWord; if (word.type === "failed") words.push(word); }, close: () => {} });
+      wired.message(JSON.stringify({ type: "files", file: "3", files } satisfies BrowserInput));
+      await until(() => given.length + words.length > before);
+      wired.close();
+    };
+    expect(await sends(next, 0, "one")).toEqual({ there: 3 });
+    const { path = "" } = await sends(next, 3, "two") as Piece;
+    expect([path.startsWith(state), path.endsWith("이력서.pdf"), readFileSync(path, "utf8")]).toEqual([true, true, "onetwo"]);
+    await says("p", path, "cv.pdf");
+    expect(given.splice(0)).toEqual([[path, join(shop, "cv.pdf")]]);
+    // nobody has it a second time, nor by its path what Ovis keeps there
+    await says("p", path);
+    await says("p", ".env");
+    expect([given, words.splice(0)]).toEqual([[], Array(2).fill({ type: "failed", why: "file" })]);
+    over[0]!();
+    await until(() => !existsSync(path));
+    expect(existsSync(join(shop, "cv.pdf"))).toBe(true);
+    // a page may be there after its terminal: a whole path is one all the same
+    await says("gone", join(shop, "cv.pdf"));
+    await says("gone", "cv.pdf");
+    expect([given, words.length]).toEqual([[[join(shop, "cv.pdf")]], 1]);
+    // a PC that shows no pages takes no files for them
+    expect(await sends(createNext(runtime, state, { ...host, pages: undefined } as unknown as Host), 0, "one")).toBe(404);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 it("has nothing that somebody pressed or wrote go to a window that came in front of what they see, or behind it", async () => {
   const { browsers, deeds, is } = host({ picture: picture(1), front: "page", drawnIn: "page" }), one = open(browsers, "a"), typed = { type: "key", do: "down", key: "a", code: "KeyA", number: 65 } as const;
   // they may still see one of before, as after a connection that was lost for long
@@ -226,20 +291,21 @@ it("says that what is in front has drawn nothing yet, and sends the picture of b
 });
 
 it("lets a device that only watches hear of the page, with no picture of it, and not where it is while a person has it", async () => {
-  const { browsers, sizes, deeds, is } = host({ picture: picture() });
+  const { browsers, sizes, deeds, files, is } = host({ picture: picture() });
   for (const [viewer, watching] of [["a", { may: false }], ["b", { watches: "1" }]] as const) {
     const { words, pictures, says } = open(browsers, viewer, watching);
     says({ type: "take" });
     says({ type: "size", ...room(100) });
     says({ type: "open", url: "https://example.com/" });
-    await is({ held: true, page: { ...PAGE, taken: true, shape: "pointer", dialog: { id: "7", kind: "alert", from: "example.com", says: "Your balance is 30" }, pick: { id: "8", kind: "list", x: 0, y: 0, width: 0.1, height: 0.1, value: "0", options: [{ label: "Main account" }] } }, picture: picture() });
+    says({ type: "files", file: "9", files: ["a.pdf"] });
+    await is({ held: true, page: { ...PAGE, taken: true, shape: "pointer", dialog: { id: "7", kind: "alert", from: "example.com", says: "Your balance is 30" }, pick: { id: "8", kind: "list", x: 0, y: 0, width: 0.1, height: 0.1, value: "0", options: [{ label: "Main account" }] }, file: { id: "9", from: "example.com", takes: ".pdf" } }, picture: picture() });
     // the last picture is still of where the person was
     await is({ held: false, page: { ...PAGE, pictured: "https://example.com/of-the-person" } });
     const { url: _, title: __, ...rest } = PAGE;
     expect(words).toEqual([{ type: "page", uses: false, page: PAGE }, { type: "page", uses: false, page: { ...rest, taken: true } }, { type: "page", uses: false, page: PAGE }]);
     expect(pictures).toEqual([]);
   }
-  expect([sizes, deeds]).toEqual([[], []]);
+  expect([sizes, deeds, files.given]).toEqual([[], [], []]);
 });
 
 it("is left when the right to it ends", async () => {

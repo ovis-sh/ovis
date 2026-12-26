@@ -58,8 +58,7 @@ it("sends an address that was asked for before the PC was there once it is, and 
   does = "waits";
   stop = line.start({ width: 600, height: 700, sharpness: 2 }, () => {});
   line.ask({ type: "open", url: "https://example.com/" });
-  line.ask({ type: "reload" });
-  expect(line.say({ type: "text", text: "late" })).toBe(false);
+  expect([line.ask({ type: "files", file: "3", files: ["/shop/cv.pdf"] }), line.say({ type: "text", text: "late" })]).toEqual([false, false]);
   expect(await line.copied()).toBeNull();
   line.size({ width: 500, height: 700, sharpness: 2 });
   last().says({ type: "page", uses: true, page: null });
@@ -70,7 +69,7 @@ it("sends an address that was asked for before the PC was there once it is, and 
 });
 
 it("names where the page was sent until it has left, or rests there after all, and no longer than the connection that this went out on", async () => {
-  const to = "https://example.com/next", opens = (): void => line.ask({ type: "open", url: to }), says = (page: Partial<Page>): void => last().says({ type: "page", uses: true, page: { ...PAGE, ...page } });
+  const to = "https://example.com/next", opens = (): boolean => line.ask({ type: "open", url: to }), says = (page: Partial<Page>): void => last().says({ type: "page", uses: true, page: { ...PAGE, ...page } });
   opens();
   says({ loading: true });
   expect(line.now().sent).toBe(to);

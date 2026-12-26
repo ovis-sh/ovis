@@ -34,6 +34,16 @@ it("gives nobody a key, a password or Ovis's own records, whatever the path look
   expect(await why(files.read("nothing.md", shop))).toBe("ENOENT");
 });
 
+it("hands a program no file that it would not give somebody to read, and names any other by where it really lies", async () => {
+  const cv = put(join(home, "docs/cv.pdf"), "%PDF"), key = put(join(home, ".ssh/id"));
+  symlinkSync(cv, join(shop, "newest.pdf"));
+  symlinkSync(key, join(shop, "harmless.pdf"));
+  expect(await Promise.all(["newest.pdf", "../docs/cv.pdf", "~/docs/cv.pdf", cv].map((path) => files.handed(path, shop)))).toEqual(Array(4).fill(cv));
+  // of a pane that is gone nobody knows the folder: a whole path is one all the same
+  expect([await files.handed(cv, ""), await why(files.handed("docs/cv.pdf", ""))]).toEqual([cv, "invalid"]);
+  for (const [path, code] of [["harmless.pdf", "secret"], ["~/.ssh/id", "secret"], [join(own, "device"), "secret"], ["../docs", "no_file"], ["none.pdf", "ENOENT"]] as const) expect([path, await why(files.handed(path, shop))]).toEqual([path, code]);
+});
+
 it("never waits for a pipe, nor reads a device", async () => {
   Bun.spawnSync(["mkfifo", join(shop, "pipe")]);
   expect([await why(files.read("pipe", shop)), await why(files.read("/dev/zero", shop))]).toEqual(["no_file", "no_file"]);

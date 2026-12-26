@@ -17,6 +17,9 @@
  * and says so; its agent is refused any other at once, but to answer, to close the window in front, to hand the page over or
  * to end the control.
  *
+ * A field that asks for a file (page-files.ts) holds nobody up. A person who has the page gives it one; an agent gives none, and is
+ * told of it, to hand the page over or go on: then the field gets none.
+ *
  * While a person holds the page its agent is told nothing of it either: a read, a screenshot and what came of an action
  * under way are refused as a click is. A page they took (`take`), or that its agent handed over with a reason (`handOver`),
  * is theirs until they give it back (`handBack`); one they only used goes back by itself, PERSON_HOLD_MS after their last
@@ -446,10 +449,10 @@ export class BrowserControls {
   /** The control as a window is shown it, or as its `agent` is told it: not where the page is, while a person holds it. */
   private shown(control: Control, agent = false): BrowserControl {
     this.lapse(control);
-    const hidden = agent && control.holder === "person", front = hidden ? undefined : control.page?.front(), dialog = hidden ? undefined : control.page?.dialog();
+    const hidden = agent && control.holder === "person", front = hidden ? undefined : control.page?.front(), dialog = hidden ? undefined : control.page?.dialog(), file = front?.file();
     return {
       panel_id: control.panelId, machine_id: LOCAL_MACHINE, runs_in: "pc", profile: control.fresh ? "fresh" : "agent", agent: control.agent,
-      target_id: (front ?? control.page)?.targetId ?? "", ...(hidden ? {} : { window: windowOf(control.page) !== undefined }), ...(dialog && { dialog }), holder: control.holder,
+      target_id: (front ?? control.page)?.targetId ?? "", ...(hidden ? {} : { window: windowOf(control.page) !== undefined }), ...(dialog && { dialog }), ...(file && { file }), holder: control.holder,
       ...(control.holder === "person" && control.personUntil !== Infinity ? { person_until: control.personUntil } : {}),
       url: front?.url() ?? "", title: front?.title() ?? "", last_action: control.lastAction, started_at: control.startedAt,
     };
@@ -577,8 +580,8 @@ export class BrowserControls {
       return sent;
     };
     const done = (): ActionResult => {
-      const front = whole.front(), dialog = whole.dialog();
-      return { kind: "done", url: front.url(), title: front.title(), ...(windowOf(whole) && { window: true as const }), ...(dialog && { dialog }) };
+      const front = whole.front(), dialog = whole.dialog(), file = front.file();
+      return { kind: "done", url: front.url(), title: front.title(), ...(windowOf(whole) && { window: true as const }), ...(dialog && { dialog }), ...(file && { file }) };
     };
     /** done, once the page itself has said where it is by now: what was sent may have led elsewhere, or to another window */
     const led = async (): Promise<ActionResult> => {

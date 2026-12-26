@@ -6,8 +6,9 @@ import { composes } from "../keys.ts";
 import { More } from "../more.tsx";
 import { TOOL } from "../parts.tsx";
 import { t } from "./words.ts";
-import { editOf, folderOf, linkToFile, madeNow, MOST_NAMED, make, nameOf, namedIn } from "./files.ts";
+import { editOf, folderOf, linkToFile, madeNow, MOST_NAMED, make, nameOf } from "./files.ts";
 import { type BoxProps, Frame, ROW } from "./frame.tsx";
+import { useNamed } from "./use-named.ts";
 import { useOpened } from "./use-opened.ts";
 
 /** How somebody left a folder: a file was opened from it, and they come back. */
@@ -87,12 +88,7 @@ const Line = ({ depth = 0, children }: { depth?: number; children: ReactNode }) 
 
 /** What has `words` in its name below the folder, the likeliest first. `entered`: the words that Enter was pressed for before this was known. */
 function Found({ pc, pane, folder, words, hidden, list, entered }: Pick<BoxProps, "pc" | "pane"> & { folder: Folder; words: string; hidden: boolean; list: RefObject<HTMLUListElement | null>; entered: RefObject<string> }) {
-  const [found, setFound] = useState<{ of: string; files: readonly string[] | string } | null>(null);
-  useEffect(() => {
-    const over = new AbortController(), tell = (files: readonly string[] | string): void => { if (!over.signal.aborted) setFound({ of: words, files }); };
-    const wait = setTimeout(() => void namedIn(pc.address, pane.id, folder.path, words, !hidden, over.signal).then(tell, () => tell("connection")), 150);
-    return () => { clearTimeout(wait); over.abort(); };
-  }, [pc.address, pane.id, folder, words, hidden]);
+  const found = useNamed(pc.address, pane.id, folder.path, words, !hidden, folder);
   useEffect(() => {
     if (found?.of !== words || entered.current !== words) return;
     entered.current = "";

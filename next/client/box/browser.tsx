@@ -8,6 +8,7 @@ import { paneOf } from "../pcs.ts";
 import { write } from "../terminal/place.ts";
 import { isRelayed, SERVED } from "../way.ts";
 import { PageDialog, type Takes } from "./browser-asks.tsx";
+import { PageFile } from "./browser-file.tsx";
 import { drives } from "./browser-input.ts";
 import { type Act, type Ask, BrowserLine, type Room } from "./browser-line.ts";
 import { PagePick } from "./browser-pick.tsx";
@@ -67,7 +68,7 @@ function Address({ url, goes, wrong, changes, input, back }: { url: string; goes
 export function Browser({ pc, pane, ends }: BoxProps) {
   const [line] = useState(() => new BrowserLine(`${pc.address}/v1/panes/${encodeURIComponent(pane.id)}/browser`)), { page, sent, uses, drawn, lost, failed } = useSyncExternalStore(line.subscribe, line.now);
   const box = useRef<HTMLDivElement>(null), picture = useRef<HTMLCanvasElement>(null), field = useRef<HTMLTextAreaElement>(null), address = useRef<HTMLInputElement>(null), take = useRef<HTMLButtonElement>(null);
-  const sharpest = isRelayed(pc.address) ? SHARPEST_RELAYED : SHARPEST, mine = uses && page?.taken === true, dialog = page?.dialog, pick = page?.pick, /** What they press and write goes to the page. */ hears = mine && !dialog;
+  const sharpest = isRelayed(pc.address) ? SHARPEST_RELAYED : SHARPEST, mine = uses && page?.taken === true, { dialog, pick, file } = page ?? {}, /** What they press and write goes to the page. */ hears = mine && !dialog && !file;
   const agent = pane.agent?.name, /** Its turn is over: it has the page still, and does nothing there. */ rests = pane.status === "idle" || pane.status === "done", /** Its pane is gone, and a person has it still. */ isLeft = !paneOf(pc, pane.id);
   /** What the page is, or without a connection what it was as it was drawn last: it may have gone on since. */
   const is = lost && drawn && drawn.url !== page?.url ? drawn : page, url = sent ?? is?.url ?? "";
@@ -164,7 +165,8 @@ export function Browser({ pc, pane, ends }: BoxProps) {
       {/* it stands where the mouse is, which is not its own */}
       <textarea ref={field} disabled={!hears} aria-label={t.keysGoThere(MAC ? "⌘L" : "Ctrl+L")} autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} className="peer pointer-events-none absolute top-0 left-0 size-px resize-none overflow-hidden opacity-0" />
       <i aria-hidden className="pointer-events-none absolute inset-0 border border-accent opacity-0 peer-focus:opacity-60" />
-      {uses && dialog && <PageDialog key={dialog.id} dialog={dialog} lost={lost} takes={takes} answers={mine ? (accept, text) => press({ type: "answer", dialog: dialog.id, accept, text }, true)() : null} />}
+      {uses && dialog ? <PageDialog key={dialog.id} dialog={dialog} lost={lost} takes={takes} answers={mine ? (accept, text) => press({ type: "answer", dialog: dialog.id, accept, text }, true)() : null} />
+        : mine && file && <PageFile key={file.id} file={file} pc={pc} pane={pane} isLeft={isLeft} lost={lost} failed={failed === "file"} takes={takes} gives={(files) => { toPage(); return line.ask({ type: "files", file: file.id, files }); }} />}
       {/* over the page: with a room of its own it would give that another size each time */}
       <p role="status" className="pointer-events-none absolute inset-x-0 top-0 border-b border-hair bg-chrome px-3 py-2 text-xs text-dim empty:hidden">{lost ? t.lost : failed && t.failed[failed]}</p>
       {!uses ? <Note>{t.onlyWatches}</Note> : page === null ? <Note>{isLeft ? t.pageClosed : <><b className="font-semibold text-strong">{t.noPage}</b><br />{t.opensOn(pc.name)}{agent && <><br />{t.showsToo(agent)}</>}</>}</Note> : !drawn && <Note>{t.opening}</Note>}

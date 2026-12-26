@@ -30,9 +30,10 @@ import { chmodSync, existsSync, mkdirSync, readlinkSync, rmdirSync, rmSync } fro
 import { hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
-import { CONTROL_VIEWPORT, type ControlFrame, type PageDialog } from "../../../../packages/protocol/browser-control.ts";
+import { CONTROL_VIEWPORT, type ControlFrame, type PageDialog, type PageFile } from "../../../../packages/protocol/browser-control.ts";
 import { DialogOpen, dialogOf, Dialogs } from "./page-dialogs.ts";
 import { openField, type OpenField } from "./page-fields.ts";
+import { PageFiles } from "./page-files.ts";
 import { Frames } from "./page-frames.ts";
 
 /** A message of the DevTools Protocol that answers nothing: an event of the browser, or with `sessionId` of a session. */
@@ -98,6 +99,10 @@ export interface PageWindow {
   screenshot(): Promise<{ readonly data: string; readonly width: number; readonly height: number }>;
   /** the field there whose list or picker has just opened, which no picture shows and which is closed again: whoever opened it chooses elsewhere */
   opened(): Promise<OpenField | null>;
+  /** the file that a field there asks for. Other input than to give it leaves the field without one */
+  file(): PageFile | undefined;
+  /** gives it these files of this PC, or none, and says whether it asked for them still and has them. `gone` is told once the page has no more use for them */
+  gives(file: string, paths: readonly string[], gone: () => void): Promise<boolean>;
   close(): void;
 }
 
@@ -118,7 +123,7 @@ export interface ControlledPage extends PageWindow {
 export interface PageEvents {
   /** each frame the browser draws of the one in front, or null where that has drawn none yet, as its page takes long to come */
   readonly onFrame: (frame: ControlFrame | null) => void;
-  /** its address, its title or its way changed, another one stands in front, or a dialog has opened or closed */
+  /** its address, its title or its way changed, another one stands in front, a dialog has opened or closed, or a field asks for a file or does no more */
   readonly onChange?: (() => void) | undefined;
   /** the page opened a window */
   readonly onWindow?: ((window: PageWindow) => void) | undefined;
@@ -580,8 +585,9 @@ interface Hears extends Pick<PageEvents, "onFrame" | "onChange"> {
 
 /** Lets a page that came run, in front and in the size `first`, and does there what is asked. It tells what it looks like and where it is for as long as it stands in front. */
 function drive(pipe: Pipe, { targetId, sessionId }: Came, common: Common, first: PageView, mac: boolean, { onFrame, onChange, onAsk, onClose }: Hears): Driven {
-  const { dialogs } = common, frames = new Frames(pipe, targetId, sessionId);
-  const offs: (() => void)[] = [() => frames.ends()];
+  const { dialogs } = common;
+  const files = new PageFiles(pipe, targetId, (params, on) => does("DOM.setFileInputFiles", params, CALL_WAIT_MS, on), () => changed()), frames = new Frames(pipe, targetId, sessionId, (on) => files.hears(on));
+  const offs: (() => void)[] = [() => frames.ends(), () => files.ends()];
   const call = (method: string, params: Record<string, unknown> = {}): Promise<Record<string, unknown>> => pipe.call(method, params, sessionId);
   /** a call whose answer nobody waits for */
   const ask = (method: string, params?: Record<string, unknown>): void => { void call(method, params).catch(() => undefined); };
@@ -591,9 +597,9 @@ function drive(pipe: Pipe, { targetId, sessionId }: Came, common: Common, first:
   /** what the page was asked and has not answered yet: Chrome says nothing of some that is under way as another page comes, or as this one is closed, nor while a `dialog` is open */
   const under = new Set<(dialog: boolean) => void>();
   /** what a person asks for, or a window: over once Chrome has taken it, however long that takes, unless it is to fail after `waitMs` */
-  const does = (method: string, params: Record<string, unknown> = {}, waitMs = Infinity): Promise<void> => {
+  const does = (method: string, params: Record<string, unknown> = {}, waitMs = Infinity, on = sessionId): Promise<void> => {
     const { promise, resolve, reject } = Promise.withResolvers<void>(), over = (): void => resolve();
-    const drop = pipe.forward(method, params, sessionId, (reply) => { if ("error" in reply) reject(new Error(reply.error.message)); else resolve(); }, waitMs);
+    const drop = pipe.forward(method, params, on, (reply) => { if ("error" in reply) reject(new Error(reply.error.message)); else resolve(); }, waitMs);
     under.add(over);
     return promise.finally(() => { under.delete(over); drop(); });
   };
@@ -668,7 +674,12 @@ function drive(pipe: Pipe, { targetId, sessionId }: Came, common: Common, first:
   };
   const way = () => ({ loading, back: beside(-1) !== undefined, forward: beside(1) !== undefined });
   const look = async (): Promise<void> => {
-    const answer = await said(() => call("Runtime.evaluate", { expression: "[location.href, document.title]", returnByValue: true }));
+    const answer = await said(async () => {
+      const said = await call("Runtime.evaluate", { expression: "[location.href, document.title]", returnByValue: true });
+      // a file that it asks for since what was done there last is known then, too
+      await files.known();
+      return said;
+    });
     [url, title] = (answer["result"] as { value: [string, string] }).value;
   };
   const is = ({ targetInfo }: Record<string, unknown>): void => {
@@ -708,6 +719,7 @@ function drive(pipe: Pipe, { targetId, sessionId }: Came, common: Common, first:
       if (id !== targetId) return;
       for (const over of under) over(false);
       document = loaderId;
+      files.comes(document);
       changed();
     }, sessionId),
     pipe.on("Page.javascriptDialogOpening", (params) => {
@@ -820,6 +832,7 @@ function drive(pipe: Pipe, { targetId, sessionId }: Came, common: Common, first:
       void inTurn(setView);
     },
     forward: (method, params, session, answer) => {
+      files.passes(method, params);
       // while a window shows the page it has that one's size, whatever a tool sets
       if (wanted !== OWN_VIEW && (method === "Emulation.setDeviceMetricsOverride" || method === "Emulation.clearDeviceMetricsOverride")) {
         answer({ result: {} });
@@ -853,7 +866,7 @@ function drive(pipe: Pipe, { targetId, sessionId }: Came, common: Common, first:
     await done;
   };
   // all of it at once: whoever opened it stands still until it runs, and it has its size and is heard from its first script on
-  const begins = [call("Page.enable"), call("Emulation.setFocusEmulationEnabled", { enabled: true })];
+  const begins = [call("Emulation.setFocusEmulationEnabled", { enabled: true })];
   setView();
   begins.push(call("Page.startScreencast", FRAME), call("Runtime.runIfWaitingForDebugger"));
   return {
@@ -899,6 +912,7 @@ function drive(pipe: Pipe, { targetId, sessionId }: Came, common: Common, first:
     },
     async input(calls, waitMs) {
       if (dialogs.first()) throw new DialogOpen();
+      for (const given of calls) files.passes(...given);
       await Promise.all(calls.map(([method, params]) => does(method, inDots(method, params, dots()), waitMs)));
     },
     async go(to) {
@@ -935,6 +949,8 @@ function drive(pipe: Pipe, { targetId, sessionId }: Came, common: Common, first:
     },
     screenshot: () => seen({ format: "png" }),
     opened: () => said(() => openField(frames, view)),
+    file: () => files.asked(),
+    gives: async (id, paths, gone) => !dialogs.first() && files.gives(id, paths, document, gone),
     close: onClose,
   };
 }

@@ -2,6 +2,7 @@ import type * as z from "zod/mini";
 import { BrowserInput, BrowserQuery, type BrowserWord } from "../protocol/v1.ts";
 import type { Until } from "./index.ts";
 import type { Wire, Wired } from "./terminals.ts";
+import type { Handed } from "./upload.ts";
 
 /** The room a window has for a page. */
 export interface Room { width: number; height: number; sharpness: number }
@@ -20,8 +21,8 @@ export interface Beside {
   drawnIn?: string | undefined;
 }
 
-/** What somebody does with a page, and does not only say of themselves. */
-export type Deed = Exclude<z.output<typeof BrowserInput>, { type: "size" | "seen" | "there" }>;
+/** What somebody does with a page, and does not only say of themselves. The files that they give it are another matter. */
+export type Deed = Exclude<z.output<typeof BrowserInput>, { type: "size" | "seen" | "there" | "files" }>;
 /** What whoever did it is told of that: why it could not be done, or what they copied. */
 export type Answer = Exclude<BrowserWord, { type: "page" }>;
 
@@ -39,6 +40,8 @@ export interface Pages {
   size(page: string, room: Room | null): Promise<void>;
   /** Does it as a person, and answers what there is to say of that. `within`: in that one of its windows, though another one stands in front by now. */
   does(pane: string, deed: Deed, within?: string): Promise<Answer | undefined>;
+  /** Gives the page the files at these paths for the `file` that it asks for, or none, as a person, and says whether it has them. `gone` is told once it has no more use for them. */
+  gives(pane: string, file: string, paths: readonly string[], gone: () => void): Promise<boolean>;
 }
 
 /** A viewer whose connection was lost keeps its place so long, and with it the size it gave the page. */
@@ -142,7 +145,7 @@ export class Browsers {
   /** By page, what is done in it, where it is sent, and its size, each apart: a page that takes long to come keeps nobody from typing. */
   readonly #underway = new Map<string, Underway>();
 
-  constructor(private readonly pages: Pages) {
+  constructor(private readonly pages: Pages, /** What a path of this PC is, for the page beside a pane: it fails where a person may not give it. */ private readonly hands: (pane: string, path: string) => Promise<Handed>) {
     let due = false;
     pages.listen(() => {
       if (due) return;
@@ -220,7 +223,20 @@ export class Browsers {
       this.#viewers.set(key, viewer);
       this.#size();
     }
-    this.#do(viewer, word, message.length);
+    if (word.type === "files") void this.#gives(viewer, word);
+    else this.#do(viewer, word, message.length);
+  }
+
+  /** All of the files, or none where one of them cannot be had. */
+  async #gives(viewer: Viewer, { file, files }: Extract<z.output<typeof BrowserInput>, { type: "files" }>): Promise<void> {
+    const { pane } = viewer, had: Handed[] = [], gone = (): void => { for (const one of had) one.gone?.(); };
+    try {
+      for (const path of files) had.push(await this.hands(pane, path));
+      if (await this.pages.gives(pane, file, had.map(({ path }) => path), gone)) return;
+    } catch { /* it is told of below */ }
+    gone();
+    // that it gets none is so by then, whatever became of it
+    if (files.length > 0) viewer.wire?.send(JSON.stringify({ type: "failed", why: "file" } satisfies BrowserWord));
   }
 
   #way(what: "does" | "goes" | "size", page: string): Underway {
@@ -272,7 +288,7 @@ export class Browsers {
   #tell(viewer: Viewer, again = false): void {
     const { wire, uses, waits } = viewer, beside = this.pages.of(viewer.pane), picture = beside?.picture;
     if (!wire) return;
-    const page = beside && (uses ? beside.page : { ...beside.page, pictured: undefined, blank: undefined, dialog: undefined, pick: undefined, ...beside.held && { url: undefined, title: undefined, shape: undefined } });
+    const page = beside && (uses ? beside.page : { ...beside.page, pictured: undefined, blank: undefined, dialog: undefined, pick: undefined, file: undefined, ...beside.held && { url: undefined, title: undefined, shape: undefined } });
     const told = JSON.stringify({ type: "page", uses, page } satisfies BrowserWord);
     if (again || told !== viewer.told) wire.send(told);
     viewer.told = told;
