@@ -709,6 +709,8 @@ export const MENU_WAYS: Ways = {
     deepEqual(its.filter((name) => /^(?:Move tab|Unpin|Close)/.test(name)), ["Move tab right", "Unpin tab", "Close tab", "Close other tabs", "Close tabs to the right"]);
     await entry(page, "Move tab right").click();
     await tabs("retry-tab!", "export-tab!", "pay-tab");
+    // the row shows it before the PC has heard of it
+    await until(() => pc.layouts.length > 0);
     deepEqual(pc.layouts, [{ do: "place_tab", tab: "export-tab", before: null }]);
     // one that is pinned while somebody is asked stays
     await menuOf(page, tab("retry"));
