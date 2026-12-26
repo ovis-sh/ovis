@@ -10123,7 +10123,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next/pane/export");
     const other = await context.newPage();
     await other.goto(new URL("/next/", page.url()).href);
-    for (const each of [page, other]) { await see(each.locator("body")); await each.keyboard.press("Shift"); }
+    for (const each of [page, other]) { await see(each.locator("body")); await wakes(each); }
     await see(other.getByText("landing"));
     asks(pcs.get("mini")!, "flag");
     await until(async () => (await heard(page, other)).length > 0);
@@ -10148,7 +10148,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(async () => (await heard(other)).length === 2);
     await other.close();
     await until(() => page.evaluate<boolean>(`performance.getEntriesByType("resource").some(({ name, responseEnd }) => /\\/assets\\/sound-/.test(name) && responseEnd > 0)`));
-    await page.keyboard.press("Shift");
+    await wakes(page);
     asks(pcs.get("mini")!, "flag");
     await until(async () => (await heard(page)).length > 0);
     deepEqual(await heard(page), [660, 880]);
@@ -10162,9 +10162,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.locator("[role=log]"));
     await Bun.sleep(300);
     pc.lacks = null;
-    asks(pcs.get("mini")!, "flag");
-    await until(() => page.evaluate<boolean>(`performance.getEntriesByType("resource").some(({ name, responseEnd, decodedBodySize }) => /\\/assets\\/sound-/.test(name) && responseEnd > 0 && decodedBodySize > 500)`));
-    await page.keyboard.press("Shift");
+    // news that comes before the page has heard of the failure asks for nothing: then the next does
+    let news = 0;
+    await until(async () => {
+      if (await page.evaluate<boolean>(`performance.getEntriesByType("resource").some(({ name, responseEnd, decodedBodySize }) => /\\/assets\\/sound-/.test(name) && responseEnd > 0 && decodedBodySize > 500)`)) return true;
+      if (news++ % 20 === 0) asks(pcs.get("mini")!, "flag", { id: `news ${news}` });
+      return false;
+    });
+    await wakes(page);
     asks(pcs.get("mini")!, "flag", { id: "again?" });
     await until(async () => (await heard(page)).length > 0);
     deepEqual(await heard(page), [660, 880]);
@@ -10180,7 +10185,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next/");
     const other = await context.newPage();
     await other.goto(page.url());
-    for (const each of [page, other]) { await see(each.getByText("landing")); await each.keyboard.press("Shift"); }
+    for (const each of [page, other]) { await see(each.getByText("landing")); await wakes(each); }
     await page.clock.pauseAt(Date.now() + 60_000);
     asks(pcs.get("mini")!, "flag");
     for (const each of [page, other]) await until(async () => { await page.clock.runFor(1); return await each.evaluate<number>("said") > 0; });
@@ -10199,7 +10204,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.clock.install();
     await open("/next/");
     await see(page.getByText("landing"));
-    await page.keyboard.press("Shift");
+    await wakes(page);
     await page.clock.pauseAt(Date.now() + 60_000);
     for (const [one, pane, isOther] of [[pcs.get("mini")!, "flag", true], [pc, "export", false]] as const) {
       await page.evaluate("others.said = undefined");
@@ -10220,7 +10225,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.addInitScript(played);
     await open("/next/");
     await see(page.getByText("landing"));
-    await page.keyboard.press("Shift");
+    await wakes(page);
     for (const times of [1, 2]) {
       pc.change("export", { status: "working", since: undefined });
       await Bun.sleep(300);
@@ -11901,12 +11906,15 @@ async function beside(page: Page): Promise<void> {
   await page.goBack();
   await see(card(page));
 }
+/** Presses a key until the page may sound: a press before what sounds is there, as on a busy machine, does nothing. */
+const wakes = (page: Page): Promise<void> => until(async () => { await page.keyboard.press("Shift"); return page.evaluate<boolean>("globalThis.woken === true"); });
 /** Runs in a page before its own scripts: sounds are on, and what would be played is written down instead. */
 function played(): void {
   localStorage.setItem("ovis:settings", JSON.stringify({ alertSound: true, alertDone: "always" }));
   const all: number[] = [], param = { setValueAtTime() {}, exponentialRampToValueAtTime() {} };
   const node = { connect: (next: unknown) => next, gain: param };
   Object.assign(globalThis, { heard: all, AudioContext: class {
+    constructor() { Object.assign(globalThis, { woken: true }); }
     state = "running"; get currentTime() { return Date.now() / 1_000; } destination = node;
     async resume() {}
     createGain() { return node; }
