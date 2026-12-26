@@ -7,10 +7,10 @@ import { gzipSync } from "node:zlib";
 import { writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { type Browser, type CDPSession, chromium, type Page } from "playwright-core";
+import { type Browser, type CDPSession, chromium, type Locator, type Page } from "playwright-core";
 import type { Entity, Entry } from "../../next/protocol/v1.ts";
 import { type ScriptedPc, serve } from "../../next/ways/server.ts";
-import { shop, talk } from "../../next/ways/shop.ts";
+import { push, shop, talk } from "../../next/ways/shop.ts";
 import { appContext } from "../app-context.ts";
 import { load1, readCommit, readMachine, repo } from "./machine.ts";
 import { summarize, type Summary } from "./stats.ts";
@@ -97,6 +97,21 @@ async function toldUntil(page: Page, text: string, tell: () => void): Promise<nu
   return at - began;
 }
 
+/** What is to be seen once a press has done its work: `text` within what `where` names, or no such thing any more. Nothing is still on its way in. */
+interface Done { where: string; text?: string; gone?: true }
+/** From a press until the frame after the one that shows what came of it. */
+const pressed = (button: Locator, done: Done): Promise<number> => button.evaluate(async (button, { where, text = "", gone }) => {
+  const isDone = (): boolean => { const all = [...document.querySelectorAll(where)].filter((one) => one.checkVisibility()); return gone ? all.length === 0 : all.some((one) => one.textContent?.includes(text) && one.getBoundingClientRect().left >= 0); }, began = performance.now();
+  (button as HTMLElement).click();
+  while (!isDone()) {
+    if (performance.now() - began > 10_000) throw new Error(`${where} ${gone ? "stays" : `with "${text}" did not show`} at ${location.pathname}`);
+    await new Promise((next) => requestAnimationFrame(next));
+  }
+  return await new Promise<number>((resolve) => requestAnimationFrame(() => resolve(performance.now() - began)));
+}, done);
+/** As a link does, and outside of the time. */
+const goes = (page: Page, to: string): Promise<void> => page.evaluate((to) => { history.pushState(null, "", to); dispatchEvent(new PopStateEvent("popstate")); }, to);
+
 const entriesOf = (many: number, who: string): Entry[] => talk(...Array.from({ length: many }, (_, at) => at % 2
   ? { type: "text" as const, text: `${who} ${at}: the **door** is looked at.\n\n- its lock\n- its \`key\`\n\n\`\`\`ts\nconst door = open(${at});\n\`\`\`` }
   : { type: "user" as const, text: `${who} ${at}: look at the door` }));
@@ -174,6 +189,31 @@ async function actions(scene: Scene): Promise<void> {
     await page.keyboard.press(letter);
     const took = await typed.evaluate(({ took }) => took);
     await typed.dispose();
+    return took;
+  });
+  pc.onMessage = (pane, { text }) => { pc.say(pane, { ...talk({ type: "user", text })[0]!, id: `sent ${text}` }); };
+  await measure(scene, "a message is sent", async (round) => {
+    const text = `Look at gate ${round}`;
+    await line.fill(text);
+    return await pressed(page.getByRole("button", { name: "Send", exact: true }), { where: "[role=log]", text });
+  });
+  await measure(scene, "a question is answered", async (round) => {
+    pc.put(push(`ask${round}`));
+    const yes = page.getByRole("region", { name: "Question" }).getByRole("button", { name: /Yes/ }).first();
+    // a new card takes no press before it can have been read
+    await yes.and(page.locator(":not([aria-disabled=true], :disabled)")).waitFor();
+    return await pressed(yes, { where: "section.card", gone: true });
+  });
+  await measure(scene, "from the chat to its terminal", async () => {
+    const took = await pressed(page.locator("header a[href$='/pane/pay/terminal']").first(), { where: "section.terminal", text: "ready-to-go" });
+    await goes(page, "/next/pane/pay");
+    await line.waitFor();
+    return took;
+  });
+  if (surface.name === "phone") await measure(scene, "the list is opened", async () => {
+    const took = await pressed(page.locator("a.back"), { where: ".list", text: "환불" });
+    await goes(page, "/next/pane/pay");
+    await page.locator(".list").waitFor({ state: "hidden" });
     return took;
   });
   if (surface.name === "desktop") {
