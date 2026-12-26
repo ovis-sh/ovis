@@ -17,6 +17,8 @@ const UPPER = 80;
 const OFF = 24;
 /** So much further up what it opened stands clear of the button that leads to the end. */
 const CLEAR = 40;
+/** So long after one of its sizes a phone that is turned may tell of the other one. */
+const TURNS_MS = 1_000;
 /** So long after the PC answered older rows are read for the place that was left: later somebody reads at the end already. */
 const LEFT_MS = 5_000;
 
@@ -67,6 +69,8 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
    * as `last`. `nameless`: it was still written, and the place could not be noted by it.
    */
   const held = useRef<Holding | null>(null);
+  /** What was held as the box began to get another size, until no more is told of that. `wide`: it got another width too, which no keyboard does. */
+  const turns = useRef<{ from: Holding; wide: boolean; until: number } | null>(null);
   /** Where a box that stands was at its end last. While a row is held nobody asks for it. */
   const ended = useRef<End>({ at: 0, last: 0, rest: 0, width: 0, height: 0 });
 
@@ -111,6 +115,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     if (at && at.top <= edge) under.current = true; else if (at && at.top >= edge + box.clientHeight) under.current = false;
     const near = restIn(box) < NEAR, end = restIn(box) < AT_END && !marking.current && !pressed.current;
     left.current = null;
+    if (scrolled) turns.current = null;
     if (end) fromEnd.current = null;
     // where nobody scrolled, what was wanted holds, and not what the browser made of it
     if (end && (held.current || box.scrollTop !== ended.current.at)) ended.current = endOf(box);
@@ -186,21 +191,27 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
       if (isSame && to < Math.min(at, end) - 2) hold(); else if (!isSame || end !== last) toFoot(rest);
       return true;
     }
-    const { row, top, foot, at, last, nameless, width, block } = now, end = lastOf(box), to = box.scrollTop, side = HANGS ? 1 : -1, off = (from: number): number => side * (to - from);
-    // width changed (turned phone, narrower window, box opened beside): hold the block at the upper edge instead of shifting with the foot
-    if (width > 0 && box.clientWidth > 0 && box.clientWidth !== width && row.isConnected) {
-      const isHere = block.element.isConnected, rect = isHere ? spanOf(block) : row.getBoundingClientRect(), edge = box.getBoundingClientRect().top;
-      const wanted = isHere ? (block.offset < 0 ? -block.part * rect.height : block.offset) : top - topOf(box);
-      const moved = rect.top - edge - wanted;
-      if (Math.abs(moved) >= 1) put(box, to + moved);
-      const nextTop = topOf(row);
-      held.current = { ...now, top: nextTop, foot: footOf(box), at: box.scrollTop, last: lastOf(box), width: box.clientWidth };
-      left.current = null;
-      const place = placeOf(row, nextTop - topOf(box));
-      if (place && key !== null && places.has(key)) leave(key, place);
-      setAtEnd(restIn(box) < NEAR);
-      return now.went;
+    const isWide = now.width > 0 && box.clientWidth > 0 && box.clientWidth !== now.width;
+    if (isWide || Math.abs(footOf(box) - now.foot) >= 1) {
+      // a phone that is turned may tell of its height and its width one after the other: what was read before both is what is read
+      const { from, wide } = turns.current && performance.now() < turns.current.until ? turns.current : { from: { ...now }, wide: false };
+      turns.current = { from, wide: wide || isWide, until: performance.now() + TURNS_MS };
+      // width changed (turned phone, narrower window, box opened beside): hold the block at the upper edge instead of shifting with the foot
+      if (turns.current.wide && from.row.isConnected) {
+        const { row, top, block } = from, isHere = block.element.isConnected, rect = isHere ? spanOf(block) : row.getBoundingClientRect(), edge = box.getBoundingClientRect().top;
+        const wanted = isHere ? (block.offset < 0 ? -block.part * rect.height : block.offset) : top - topOf(box);
+        const moved = rect.top - edge - wanted;
+        if (Math.abs(moved) >= 1) put(box, box.scrollTop + moved);
+        const nextTop = topOf(row);
+        held.current = { ...from, went: now.went, top: nextTop, foot: footOf(box), at: box.scrollTop, last: lastOf(box), width: box.clientWidth };
+        left.current = null;
+        const place = placeOf(row, nextTop - topOf(box));
+        if (place && key !== null && places.has(key)) leave(key, place);
+        setAtEnd(restIn(box) < NEAR);
+        return now.went;
+      }
     }
+    const { row, top, foot, at, last, nameless } = now, end = lastOf(box), to = box.scrollTop, side = HANGS ? 1 : -1, off = (from: number): number => side * (to - from);
     // whoever has come down to where the end was as they set out is at the end, also where something has come below that by now
     if (to - at >= 1 && restAt(to, last) < AT_END && !marking.current) { toEnd(); return true; }
     // rows are taken for higher than they are until they come near. Where they turn out lower there can be less to scroll

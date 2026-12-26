@@ -6152,7 +6152,7 @@ export const WAYS: Ways = {
     await stays("file box opened beside chat");
   } },
 
-  "a phone turned over the words of a point that has points of its own keeps these at the upper edge": { async walk({ page, pc, open }) {
+  "a phone turned over the words of a point that has points of its own keeps these at the upper edge, whichever of its sizes comes first": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const words = "and more words that need several lines on a phone held upright, and fewer on one that lies on its side ".repeat(5).trim();
     pc.chats.set("pay", talk({ type: "user", text: "Explain everything" }, { type: "text", text: Array.from({ length: 30 }, (_, i) => `- Point ${i + 1}, ${words}\n  - Part ${i + 1}, ${words}`).join("\n"), ends: true }));
@@ -6169,6 +6169,16 @@ export const WAYS: Ways = {
       await until(async () => (await widthOf() === upright) === (width === 390));
       await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
       await until(async () => Math.abs(await offsetOf()) <= 6).catch(async () => { throw new Error(`Point 15 stood at ${await offsetOf()} px, ${width} px wide`); });
+    }
+    // a busy browser tells of one some pictures after the other
+    for (const first of ["height", "width"] as const) for (const [width, height] of [[600, 390], [390, 844]] as const) {
+      await page.evaluate(async ({ first, ...sizes }) => {
+        for (const one of [first, first === "height" ? "width" : "height"] as const) {
+          document.getElementById("root")!.style[one] = `${sizes[one]}px`;
+          for (let i = 0; i < 3; i += 1) await new Promise(requestAnimationFrame);
+        }
+      }, { first, width, height });
+      await until(async () => Math.abs(await offsetOf()) <= 6).catch(async () => { throw new Error(`Point 15 stood at ${await offsetOf()} px, ${width} px wide, the ${first} first`); });
     }
   } },
 
