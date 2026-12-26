@@ -88,12 +88,13 @@ export type OpenPage = (events: PageEvents, options?: PageOptions) => Promise<Co
 export const AGENT_BROWSER_DIR = "agent-browser";
 const LOAD_WAIT_MS = 30_000;
 /**
- * How long the acknowledgement of a frame is held back. Chrome sends three frames that wait for theirs and drops what it
- * draws meanwhile, so a page that scrolls or animates is shown at about 22 frames a second: at its own rate (up to 60)
- * the frames' decoding, here and in the window that shows them, took turns with the terminal and doubled its slowest key
- * echoes.
+ * How long the acknowledgement of a frame is held back. Chrome sends FRAMES_AHEAD frames that wait for theirs and drops
+ * what it draws meanwhile, so a page that scrolls or animates is shown at about 22 frames a second: at its own rate (up
+ * to 60) the frames' decoding, here and in the window that shows them, took turns with the terminal and doubled its
+ * slowest key echoes.
  */
 const FRAME_GAP_MS = 100;
+const FRAMES_AHEAD = 3;
 const FRAME = { format: "jpeg", quality: 60 };
 const CALL_WAIT_MS = 30_000;
 /** How long an agent's own call waits (agent-cdp.ts): its tool sets its own waits, which may be longer than this server's. */
@@ -448,7 +449,7 @@ async function openTab(running: Running, { onFrame, onExit }: PageEvents, fresh:
       last = data;
       onFrame({ data: `data:image/jpeg;base64,${data}`, width, height });
     };
-    /** the frames that wait for their acknowledgement, and whether one came while another did: Chrome may have dropped the next */
+    /** the frames that wait for their acknowledgement, and whether Chrome may have dropped what it drew after them */
     let waiting = 0;
     let crowded = false;
     let rest: ReturnType<typeof setTimeout> | undefined;
@@ -466,9 +467,10 @@ async function openTab(running: Running, { onFrame, onExit }: PageEvents, fresh:
     offs.push(pipe.on("Page.screencastFrame", (params) => {
       const data = params["data"] as string;
       const metadata = params["metadata"] as { deviceWidth: number; deviceHeight: number };
-      crowded ||= waiting > 0 && data !== last;
-      show(data, metadata.deviceWidth, metadata.deviceHeight);
       waiting += 1;
+      // frames that show nothing new take their places too; a busy server may never see three wait at once
+      crowded ||= waiting === FRAMES_AHEAD || (waiting > 1 && data !== last);
+      show(data, metadata.deviceWidth, metadata.deviceHeight);
       setTimeout(() => {
         waiting -= 1;
         void call("Page.screencastFrameAck", { sessionId: params["sessionId"] }).catch(() => undefined);

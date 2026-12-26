@@ -38,8 +38,9 @@ it("refuses at once a browser that cannot be started, rather than waiting on it,
  * another browser has (21). It writes the arguments it was started with, what it found of an earlier browser as it
  * started, each call it heard (with the session it named) and a SIGTERM to `heard.log` beside the profile. Each attach
  * opens a session of its own, whose events (a screencast's frames, Runtime.enable's context) come with its ID. A script
- * is the number of times it changes the page, each a frame of its own: as Chrome was measured to do, it drops those it
- * draws while three wait for their acknowledgement, and a screenshot has it draw the page as it is once more.
+ * is the number of times it changes the page (`5`) or has it drawn again as it was (`5 same`), each a frame of its own:
+ * as Chrome was measured to do, it drops those it draws while three wait for their acknowledgement, and a screenshot has
+ * it draw the page as it is once more.
  * OVIS_FAKE_BROWSER: `no-sandbox` and `leaves` end it as it starts, whatever lock is there; `hangs` keeps it running when
  * it is asked to close or sent a SIGTERM; a call's name ends it at that call, as a crash would.
  */
@@ -116,8 +117,9 @@ input.on("data", (chunk) => {
     if (method === "Page.startScreencast") { casts.set(sessionId, 0); draw(sessionId); }
     if (method === "Page.screencastFrameAck" && casts.has(sessionId)) casts.set(sessionId, casts.get(sessionId) - 1);
     if (method === "Runtime.evaluate") {
-      for (const until = changes + Number(params.expression); changes < until;) {
-        changes += 1;
+      const [times, same] = params.expression.split(" ");
+      for (let left = Number(times); left > 0; left--) {
+        if (same === undefined) changes += 1;
         for (const session of casts.keys()) draw(session);
       }
     }
@@ -241,6 +243,12 @@ it.skipIf(process.platform === "win32")("shows a page that rests as it is, thoug
   await acknowledged(6);
   expect(frames.slice(2)).toEqual(["session-1 change 2", "session-1 change 3", "session-1 change 4", "session-1 change 6"]);
   expect(calls("Page.captureScreenshot")).toBe(1);
+  // the change after three frames that showed nothing new is dropped too
+  await page.evaluate("3 same");
+  await page.evaluate("1");
+  await acknowledged(10);
+  expect(frames.slice(6)).toEqual(["session-1 change 7"]);
+  expect(calls("Page.captureScreenshot")).toBe(2);
   page.close();
   await gone();
 }));
