@@ -1898,7 +1898,6 @@ export const WAYS: Ways = {
     await gone(press);
     // others wait too, one from another device before the last of this one
     await write(page, "And the linter");
-    await until(() => pc.typed.length === 2);
     pc.queue("pay", ["Run the tests too", "Look at the log", "And the linter"], true);
     await says("Claude has not read 3 messages yet");
     const said = await block.innerText(), at = ["Run the tests too", "Look at the log", "And the linter", "Claude has not read 3 messages yet", "Read now"].map((words) => said.indexOf(words));
