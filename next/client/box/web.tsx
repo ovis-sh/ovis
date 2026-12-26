@@ -24,7 +24,7 @@ export function WebBox({ at, ...given }: BoxProps & { at: string }) {
   const name = at === NO_PAGE ? t.webPage : at.replace(/^https?:\/\//i, "").replace(/\/$/, ""), near = SERVED && pc.address === "";
   if (at === NO_PAGE && !touch && !pc.watch) {
     if (pcOf(pc)?.browses) return <BrowserBox {...given} />;
-    if (!near) return <Frame icon={Globe} name={name} {...ends}><Note>{t.showsNoPage(pc.name)}</Note></Frame>;
+    if (!near) return <Frame icon={Globe} name={name} {...ends}><Note><span className="block text-balance">{t.showsNoPage(pc.name)}</span></Note></Frame>;
   }
   if (at === NO_PAGE) return <Frame icon={Globe} name={name} {...ends}>
     <form className="m-auto w-80 max-w-full p-4" onSubmit={(event) => { event.preventDefault(); const page = pageTyped(typed); if (page) ends.show(`web/${encodeURIComponent(page)}`); else setWrong(true); }}>

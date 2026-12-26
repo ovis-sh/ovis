@@ -100,12 +100,15 @@ export class BrowserLine {
   /** Whether it could be said now. */
   readonly say = (word: BrowserInput): boolean => {
     if (this.#greeted === null || this.#socket?.readyState !== WebSocket.OPEN) return false;
+    // whoever goes on has read what became of the one before. That the page does not answer stands until it does
+    if ((word.type === "pointer" || word.type === "key") && word.do === "down" && this.#shown.failed !== "stuck") this.fails(null);
     this.#socket.send(JSON.stringify(word));
     return true;
   };
+  /** Says so itself of what it was not asked for, or null that this is read. */
+  readonly fails = (failed: Shown["failed"]): void => this.#show({ failed });
   readonly ask = (what: Ask): void => {
-    // what became of the one before is said no longer
-    this.#show({ failed: null });
+    this.fails(null);
     if (!this.say(what) && what.type === "open") this.#wants = what;
   };
   /** The text that is marked in the page: "" where none is, null where it could not be read. */
