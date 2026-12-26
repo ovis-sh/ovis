@@ -30,8 +30,8 @@ const RETRY_MS = 2_000;
 /** `slow`: so many times slower than this machine, as a phone is. */
 const SURFACES = [{ name: "desktop", size: { width: 1440, height: 900 }, touch: false, slow: 1 }, { name: "phone", size: { width: 390, height: 844 }, touch: true, slow: 4 }] as const;
 type Surface = (typeof SURFACES)[number];
-/** Entries of the conversation and panes beside it: a usual day, and a long one. */
-const INPUTS = [{ name: "usual", entries: 40, panes: 0 }, { name: "heavy", entries: 2_000, panes: 100 }] as const;
+/** Entries of the conversation and panes beside it: a usual day, a long one, and a PC with nothing on it, which only starts. */
+const INPUTS = [{ name: "empty", entries: 0, panes: 0 }, { name: "usual", entries: 40, panes: 0 }, { name: "heavy", entries: 2_000, panes: 100 }] as const;
 type Input = (typeof INPUTS)[number];
 
 export interface Row {
@@ -124,6 +124,12 @@ const entriesOf = (many: number, who: string): Entry[] => talk(...Array.from({ l
 function shopOf({ entries, panes }: Input): Map<string, ScriptedPc> {
   const pcs = shop(), pc = pcs.get("")!, own = pc.entities.get("pc");
   if (own?.kind !== "pc") throw new Error("the scripted shop has no PC");
+  if (entries === 0) {
+    for (const one of pcs.values()) one.gone(...[...one.entities.keys()].filter((key) => key !== "pc"));
+    const { others: _, ...alone } = own;
+    pc.put({ ...alone, workspaces: [] });
+    return pcs;
+  }
   pc.gone("question:q1");
   pc.chats.set("pay", entriesOf(entries, "pay"));
   pc.chats.set("export", entriesOf(entries, "export"));
@@ -154,7 +160,7 @@ async function opened(browser: Browser, { size, touch, slow }: Surface, url: str
 async function start(browser: Browser, pc: ScriptedPc, surface: Surface, input: Input, origin: string, runs: number, rows: Row[]): Promise<void> {
   const first: number[] = [], all: number[] = [], task: number[] = [], script: number[] = [], requests: number[] = [];
   for (let round = -1; round < runs; round++) {
-    const came = pc.came.length, { context, cdp, shows } = await opened(browser, surface, `${origin}/next/pane/pay`, `pay ${input.entries - 1}:`), cost = await costOf(cdp, pc);
+    const came = pc.came.length, { context, cdp, shows } = await opened(browser, surface, `${origin}/next/${input.entries ? "pane/pay" : ""}`, input.entries ? `pay ${input.entries - 1}:` : "New work"), cost = await costOf(cdp, pc);
     await context.close();
     if (round < 0) continue;
     first.push(shows.first);
@@ -164,7 +170,7 @@ async function start(browser: Browser, pc: ScriptedPc, surface: Surface, input: 
     requests.push(cost.requests - came);
   }
   rows.push({ path: "start: first picture", surface: surface.name, input: input.name, ms: summarize(first) });
-  rows.push({ path: "start: the chat shows", surface: surface.name, input: input.name, ms: summarize(all), taskMs: summarize(task), scriptMs: summarize(script), requests: summarize(requests) });
+  rows.push({ path: input.entries ? "start: the chat shows" : "start: nothing is there yet", surface: surface.name, input: input.name, ms: summarize(all), taskMs: summarize(task), scriptMs: summarize(script), requests: summarize(requests) });
 }
 
 async function actions(scene: Scene): Promise<void> {
@@ -313,7 +319,7 @@ async function main(): Promise<void> {
   const { values } = parseArgs({ options: { runs: { type: "string", default: "10" }, surface: { type: "string" }, input: { type: "string" }, only: { type: "string" }, dist: { type: "string", default: join(repo, "dist") }, out: { type: "string" } } });
   const dist = resolve(values.dist);
   const surfaces = SURFACES.filter(({ name }) => (values.surface ?? name) === name), inputs = INPUTS.filter(({ name }) => (values.input ?? name) === name);
-  if (surfaces.length === 0 || inputs.length === 0) throw new Error("--surface is desktop or phone, --input is usual or heavy");
+  if (surfaces.length === 0 || inputs.length === 0) throw new Error("--surface is desktop or phone, --input is empty, usual or heavy");
   const runs = Number(values.runs);
   if (!Number.isInteger(runs) || runs < 1) throw new Error(`--runs takes a positive whole number, not ${values.runs}`);
   if (!["start", "actions", "terminal", undefined].includes(values.only)) throw new Error("--only is start, actions or terminal");
@@ -322,7 +328,7 @@ async function main(): Promise<void> {
   try {
     for (const surface of surfaces) for (const input of inputs) {
       for (const [what, path, text, act] of [["start", "", "", null], ["actions", "/next/pane/pay", `pay ${input.entries - 1}:`, actions], ["terminal", "/next/pane/pay/terminal", "ready-to-go", terminal]] as const) {
-        if ((values.only ?? what) !== what) continue;
+        if ((values.only ?? what) !== what || (input.entries === 0 && what !== "start")) continue;
         const pcs = shopOf(input), pc = pcs.get("")!, server = serve(() => pcs, dist), origin = server.url.origin;
         pc.terminal("pay").print("ready-to-go\r\n");
         console.error(`[bench] ${what} ${surface.name} ${input.name}: ${Math.round(performance.now() / 1_000)} s`);
