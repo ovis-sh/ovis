@@ -27,7 +27,7 @@ import { type Given, groupIn } from "./agent-row.tsx";
 import { Agents, Arrange, useOrder } from "./agents.tsx";
 import { useHold } from "./hold.ts";
 import { Asks, Behind, BUTTON, keyOf, openIn, type Place, ROW, SIGN, SMALL, State, TREE, troubleIn } from "./rows.tsx";
-import { agentKey, type Held, onTree, orderIn, treeNow, type Twig, Twigs, twigsOf, Waits } from "./tree.tsx";
+import { agentKey, type Held, onTree, orderIn, treeNow, type Twig, Twigs, twigsOf, Waits, workspaceKey } from "./tree.tsx";
 
 /** Whoever knows the earlier screens is told once that these are new. */
 // who has seen no pane in the earlier screens does not know them; a browser that keeps nothing cannot say, and would be told at every load
@@ -132,9 +132,17 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: 
   /** The agents under their workspaces stand still while the pointer is over them, but for whoever looks for one. */
   const { held, free, part, over } = useHold((): Held => {
     const all = trees.flatMap(({ pc, branches }) => branches.flatMap((branch) => twigsIn(pc, branch, null).keys));
-    return { at: new Map(all.map((key, at) => [key, at])), known: new Set([...all, ...everyone.map(agentKey), ...trees.flatMap(({ pc, branches }) => branches.flatMap(({ under }) => under.map(({ id }) => `workspace:${pc.address}|${id}`)))]), asking: new Set(everyone.filter((place) => groupOf(place) === "blocked").map(agentKey)) };
+    return { at: new Map(all.map((key, at) => [key, at])), known: new Set([...all, ...everyone.map(agentKey), ...trees.flatMap(({ pc, branches }) => branches.flatMap(({ workspace, under }) => [workspace, ...under].map((one) => workspaceKey(pc, one))))]), asking: new Set(everyone.filter((place) => groupOf(place) === "blocked").map(agentKey)) };
   });
-  const twigsIn = (pc: PcView, branch: Branch, as = word ? null : held): ReturnType<typeof twigsOf> => twigsOf(pc, branch, {
+  /** Of a PC of which nothing was there to be seen then, nothing is held. */
+  const heldIn = (pc: PcView, branches: readonly Branch[]): Held | null => !word && branches.some(({ workspace }) => held?.known.has(workspaceKey(pc, workspace))) ? held : null;
+  /** A workspace that comes meanwhile has a row once the pointer is gone, as whatever comes under one; below the others at once if somebody opened it here, or has put into it what was there. */
+  const standing = (pc: PcView, branches: readonly Branch[], as: Held | null): readonly Branch[] => {
+    if (!as) return branches;
+    const isKnown = ({ workspace }: Branch): boolean => as.known.has(workspaceKey(pc, workspace)), has = (one: Workspace): boolean => as.known.has(workspaceKey(pc, one)) || placesOf(pc, one).some((place) => keyOf(place) === chosen || as.known.has(agentKey(place)));
+    return [...branches.filter(isKnown), ...branches.filter((branch) => !isKnown(branch) && [branch.workspace, ...branch.under].some(has))];
+  };
+  const twigsIn = (pc: PcView, branch: Branch, as: Held | null): ReturnType<typeof twigsOf> => twigsOf(pc, branch, {
     agentsOf: (workspace) => placesOf(pc, workspace).filter(({ pane }) => pane.agent), groupOf, order: orderIn(tree ?? "beside", order), pinned: tree === "alone" ? pinned : [], chosen, held: as,
     isOpen: (workspace) => word !== "" || isUnfolded(pc, workspace), unfolds: (agent) => word !== "" || isOpen(`helpers:${keyOf(agent)}`),
   });
@@ -174,7 +182,8 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: 
         <div className={`scrolls min-h-0 flex-1 pb-2 pl-2 ${tree && held ? "[overflow-anchor:none]" : ""}`}>
           {(word || !many) && nothing && pcs.some((pc) => pc.seen !== null && (word || !isOn(pc) || !pcOf(pc)?.problem)) && <p className="p-2 text-dim">{word ? t.nothingFound : t.nothingOpen}</p>}
           {!word && !many && nothing && plus && <a className={`${ROW} ${OPENS} min-h-7 touch:min-h-11`} href={`${HOME}/new`}><span className={SIGN}><Plus size={16} className="text-dim" /></span>{t.newWork}</a>}
-          {trees.map(({ pc, branches }) => {
+          {trees.map(({ pc, branches: there }) => {
+            const as = tree && heldIn(pc, there), branches = standing(pc, there, as);
             // as it was folded in the old client, until somebody turns it here
             const shut = many && !word && !isOpen(`pc:${pc.address}`, recall(`ovis:pc-collapsed:${PAGE === null ? "" : `${PAGE}:`}${pc.id ?? "local"}`) !== "1"), way = pc.id === null ? t.host : t.ways[pc.way ?? ""], Arrow = shut ? ChevronRight : ChevronDown;
             return (branches.length > 0 || (many && !word)) && <section key={pc.address} data-away={isOwn(pc.address) ? undefined : ""} className="pc not-first:pt-1" aria-label={many ? pc.name : undefined}>
@@ -189,7 +198,7 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: 
               {!shut && <ul className={isOn(pc) ? "" : "opacity-60"}>{branches.map(({ workspace, under }) => {
                 const open = word !== "" || isUnfolded(pc, workspace), isHere = (other: Workspace): boolean => other.panes.some((pane) => chosen === `${pc.address}|${pane}`);
                 // the one that is open beside the list stays in sight
-                const shown = under.filter((other) => open || isHere(other)), twigs = tree && twigsIn(pc, { workspace, under }), place = (twigs?.keys.length ?? under.length) > 0 ? "head" : "top";
+                const shown = under.filter((other) => open || isHere(other)), twigs = tree && twigsIn(pc, { workspace, under }, as), place = (twigs?.keys.length ?? under.length) > 0 ? "head" : "top";
                 const isLit = (twigs: readonly Twig[]): boolean => twigs.some(({ families }) => families.some(({ agent, seen }) => [agent, ...seen].some((one) => keyOf(one) === chosen)));
                 return <li key={workspace.id} ref={joins} className="workspace">
                   <div className="relative">

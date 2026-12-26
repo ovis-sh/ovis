@@ -500,6 +500,102 @@ export const AGENT_WAYS: Ways = {
     await see(page.locator('.pc [data-menu="agent:|export"]').getByRole("img", { name: "Pinned" }));
   } },
 
+  "the row of a worktree has the menu of the agent that it shows, and a worktree or a helper that is pinned stands by itself": { ...DESK, async walk({ page, pc, open }) {
+    const pinned = (...pins: Pc["pins"] & object): void => pc.put({ ...pc.entities.get("pc") as Pc, pins }), stock = page.locator('.pc [data-menu="workspace:|stock"]').first(), menu = (title: string): Locator => page.getByRole("menu", { name: title, exact: true });
+    pc.gone("question:q1");
+    pinned();
+    crowd(pc);
+    pc.ends("report");
+    pc.change("export", { status: "idle" });
+    await planted(page, true);
+    await open("/next/pane/export");
+    const rest = ["- 환불 단추 만들기 #482 Working", "cli-tools", "- --retry 옵션 Working", "landing", "- 첫 화면 문구"], shop = ["checkout-api +2", "- 결제 중복 막기 Question", "- 내보내기 버튼", "- 재시도 테스트 Working"];
+    await grows(page, ...shop, "- 재고 세기 #471", "- - 나사 세기 Done", ...rest);
+    await menuOf(page, stock);
+    await see(menu("재고 세기"));
+    await page.keyboard.press("Escape");
+    // where only its helper is found that one has the row, and what the menu does is done to it
+    const search = page.getByRole("searchbox", { name: "Search" });
+    await search.fill("나사 세기");
+    await grows(page, "checkout-api +2", "- 나사 세기 #471 Done");
+    await menuOf(page, stock);
+    await see(menu("나사 세기"));
+    await entry(page, "Rename tab").click();
+    const name = page.getByRole("dialog").getByRole("textbox", { name: "Tab name" });
+    equal(await name.inputValue(), "나사 세기");
+    await name.fill("Bolts");
+    await page.keyboard.press("Enter");
+    await until(() => pc.layouts.length === 1);
+    deepEqual(pc.layouts, [{ do: "name_tab", tab: "bolts-tab", name: "Bolts" }]);
+    await search.fill("");
+    await search.press("Escape");
+    // a helper that is pinned does not go with those that somebody folded away
+    await page.getByRole("button", { name: "Helpers of 재고 세기" }).click();
+    await grows(page, ...shop, "- 재고 세기 #471", ...rest);
+    await page.mouse.move(900, 500);
+    pinned({ kind: "pane", id: "bolts" });
+    await grows(page, shop[0]!, "- brave-valley #471", "- - 나사 세기 Done", "- - 재고 세기", ...shop.slice(1), ...rest);
+    await see(row(page, "agent", "|bolts").getByRole("img", { name: "Pinned" }));
+    // a worktree that is pinned stands above all with a row of its own, whose menu folds away what is under it
+    pc.ends("bolts");
+    pinned({ kind: "workspace", id: "stock" });
+    await grows(page, "brave-valley #471", "- 재고 세기", ...shop, ...rest);
+    ok((await menuOf(page, stock)).includes("Collapse"));
+    await see(menu("brave-valley"));
+    await entry(page, "Collapse").click();
+    await grows(page, "brave-valley #471", ...shop, ...rest);
+    ok((await menuOf(page, stock)).includes("Expand"));
+  } },
+
+  "while the pointer is over the agents under their workspaces a new workspace moves no row, and nobody who was there is lost": { ...DESK, async walk({ page, pc, pcs, open }) {
+    const mini = pcs.get("mini")!, far = mini.entities.get("pc") as Pc, own = page.locator(".pc").first(), heads = own.locator(".workspace > div .title"), now = (): Pc => pc.entities.get("pc") as Pc, shop = (): Workspace => pc.entities.get("workspace:checkout") as Workspace;
+    const without = (pane: string): Workspace => ({ ...shop(), panes: shop().panes.filter((one) => one !== pane), tabs: shop().tabs.filter((one) => one !== `${pane}-tab`) });
+    const stand = async (...wanted: string[]): Promise<void> => { let now: string[] = []; await until(async () => { now = await heads.allTextContents(); return now.join() === wanted.join(); }).catch(() => deepEqual(now, wanted)); };
+    pc.gone("question:q1");
+    pc.put({ ...now(), pins: [] });
+    mini.put({ ...far, workspaces: [] });
+    await planted(page, true);
+    await open("/next/pane/export");
+    await stand("checkout-api");
+    const last = page.locator('.pc [data-menu="workspace:|refund"]').first(), below = page.locator(".pc").last(), places = async (): Promise<number[]> => [(await last.boundingBox())!.y, (await below.boundingBox())!.y];
+    await see(below.getByText("첫 화면 문구"));
+    await last.hover();
+    const before = await places();
+    pc.put({ ...pc.entities.get("pane:count") as Pane, id: "price", title: "가격표" }, { kind: "tab", id: "price-tab", name: null, shape: { pane: "price" }, alone: null }, { kind: "workspace", id: "prices", name: "prices", panes: ["price"], tabs: ["price-tab"] }, { ...now(), workspaces: ["prices", ...now().workspaces] });
+    pc.change("pay", { title: "결제 한 번만" });
+    await see(own.getByText("결제 한 번만"));
+    await stand("checkout-api");
+    deepEqual(await places(), before);
+    // an agent that goes into a new worktree is counted with its workspace, and one that goes into a new workspace is seen there, below the others
+    pc.put(without("retry"), { ...pc.entities.get("workspace:refund") as Workspace, id: "again", name: "again", branch: "feat/again", pulls: [], panes: ["retry"], tabs: ["retry-tab"] }, { ...now(), workspaces: ["prices", "checkout", "again", "stock", "refund"] });
+    await see(own.locator(".workspace > div").getByText("+1", { exact: true }));
+    await see(own.locator(".workspace > div").getByRole("img", { name: "Working" }));
+    pc.put(without("pay"), { kind: "workspace", id: "apart", name: "apart", panes: ["pay"], tabs: ["pay-tab"] }, { ...now(), workspaces: ["prices", "apart", "checkout", "again", "stock", "refund"] });
+    await stand("checkout-api", "apart");
+    await see(own.getByText("결제 한 번만"));
+    // a PC that had nothing yet has all its rows at once
+    mini.put(far);
+    await see(page.locator(".pc").getByText("--retry 옵션"));
+    await page.mouse.move(900, 500);
+    await stand("prices", "apart", "checkout-api");
+    await see(page.locator('.pc [data-menu="workspace:|again"]').getByText("재시도 테스트"));
+    await gone(own.locator(".workspace > div").getByText("+1", { exact: true }));
+  } },
+
+  "the keys that lead to the next workspace pass over no worktree whose row is that of its agent": { ...DESK, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await planted(page, true);
+    await page.addInitScript(() => { localStorage.setItem("ovis:settings", JSON.stringify({ shortcutOverrides: { "next-workspace": "ctrl+alt+j" } })); });
+    await open("/next/pane/export");
+    await see(page.locator('.pc [data-menu="workspace:|stock"]').getByText("재고 세기"));
+    const pane = (): string => new URL(page.url()).pathname.split("/")[3]!;
+    // what the key does comes a moment after the pane
+    await until(async () => { if (pane() === "export") await page.keyboard.press("Control+Alt+KeyJ"); await Bun.sleep(100); return pane() !== "export"; });
+    equal(pane(), "count");
+    await page.keyboard.press("Control+Alt+KeyJ");
+    await until(() => pane() === "refund");
+  } },
+
   "a phone has the agents under their workspaces, their menus for a finger that rests, and their order without the list": { async walk({ page, pc, open }) {
     await planted(page, true);
     crowd(pc);

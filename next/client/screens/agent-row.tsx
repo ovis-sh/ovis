@@ -43,14 +43,14 @@ function asksOf({ pc, pane }: Place): string {
 const STEPS = ["min-h-7", "min-h-6.5 pl-8", "min-h-6.5 pl-14", "min-h-6.5 pl-20"] as const;
 
 /** The row of an agent, wherever it stands. */
-export function AgentRow({ rows, place, of = "agent", step = 0, helps = false, faint = helps, behind = [], lit = rows.chosen === keyOf(place), menu = rows.menuOf(place), folds, children }: {
-  rows: Rows; place: Place; /** Begins the name of its link, which no other row has. */ of?: string; step?: 0 | 1 | 2 | 3; /** Another one has started it. */ helps?: boolean; faint?: boolean; behind?: readonly (string | false | null | undefined)[]; lit?: boolean; menu?: string | undefined;
+export function AgentRow({ rows, place, of = "agent", step = 0, helps = false, faint = helps, behind = [], lit = rows.chosen === keyOf(place), menu, folds, children }: {
+  rows: Rows; place: Place; /** Begins the name of its link, which no other row has. */ of?: string; step?: 0 | 1 | 2 | 3; /** Another one has started it. */ helps?: boolean; faint?: boolean; behind?: readonly (string | false | null | undefined)[]; lit?: boolean; /** That of its worktree, whose row this is as well: the menu has the choices of both. */ menu?: string | undefined;
   /** It has helpers under it, which that folds away. */ folds?: { open: boolean; turn: () => void } | undefined; /** Signs of its workspace. */ children?: ReactNode;
 }) {
-  const { pane, pc } = place, { now, shares, told, sent } = rows, status = rows.statusOf(place), id = `${of}-${encodeURIComponent(keyOf(place))}`;
+  const { pane, pc } = place, { now, shares, told, sent } = rows, status = rows.statusOf(place), own = rows.menuOf(place), id = `${of}-${encodeURIComponent(keyOf(place))}`;
   const about = behind.filter((text) => text && text !== pane.title).join(" · "), time = pane.since !== undefined && status !== "unknown" && age(now - pane.since), context = shares ? pane.context : undefined, left = context && leftOf(context);
   // the link lies over all of the row, and under the button in it
-  return <div data-menu={menu} className={`${ROW} relative touch:min-h-11 ${lit ? "bg-row font-semibold text-strong" : "hover:bg-row-hover"} ${STEPS[step]}`}>
+  return <div data-menu={menu ?? own} data-agent={menu && pane.id} className={`${ROW} relative touch:min-h-11 ${lit ? "bg-row font-semibold text-strong" : "hover:bg-row-hover"} ${STEPS[step]}`}>
     <a id={id} href={linkTo(pc, pane.id)} aria-labelledby={`${id} ${id}-now`} aria-current={lit ? "page" : undefined} title={[[pane.title, about, time].filter(Boolean).join(" · "), context && told?.says(context), asksOf(place)].filter(Boolean).join("\n")} className={`flex min-w-0 flex-1 items-center gap-2 rounded-md after:absolute after:inset-0 after:rounded-md [&>small]:relative [&>small]:z-1 ${lit ? "" : faint ? "text-name" : "text-text"}`}>
       <Mark agent={pane.agent} size={step > 0 ? 14 : 16} tint="text-text" /><span className="title min-w-0 truncate leading-5">{pane.title}</span><Behind lit={lit} time={shares && !helps && time}>{!helps && about}</Behind>{children}
     </a>
@@ -58,6 +58,6 @@ export function AgentRow({ rows, place, of = "agent", step = 0, helps = false, f
     <span id={`${id}-now`} className="contents">{pane.quiet && <BellOff size={12} className="flex-none text-faint" role="img" aria-label={t.muted} />}{!shares && !helps && time && <Time lit={lit}>{time}</Time>}
       {/* behind a time its place is kept where nobody knows it, so that those stand in one line */}
       {shares && (left !== undefined || (!helps && time)) && <small className={`flex-none text-right tabular-nums ${SMALL} ${!helps && time ? "min-w-[2.85em]" : ""} ${left !== undefined && left <= 20 ? "text-blocked" : "text-dim"}`} {...context && { role: "img", "aria-label": told?.says(context) }}>{left !== undefined && `${left}%`}</small>}<State place={place} status={status} sent={sent} /></span>
-    {rows.asks && menu && <Asks name={pane.title} />}
+    {rows.asks && own && <Asks name={pane.title} />}
   </div>;
 }

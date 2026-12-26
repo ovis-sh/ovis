@@ -32,13 +32,15 @@ interface Seen {
   chosen: string | undefined; held: Held | null; /** Whether what stands under this one shows. */ isOpen: (workspace: Workspace) => boolean; /** The same of an agent's helpers. */ unfolds: (agent: Place) => boolean;
 }
 export const agentKey = (place: Place): string => `agent:${keyOf(place)}`;
+export const workspaceKey = (pc: PcView, { id }: Workspace): string => `workspace:${pc.address}|${id}`;
 
 /** What stands under a workspace now, and the agents that have no row there: the workspace speaks for them. */
 export function twigsOf(pc: PcView, { workspace, under }: Branch, { agentsOf, groupOf, order, pinned, chosen, held, isOpen, unfolds }: Seen): { twigs: Twig[]; /** All that there would be, folded or not, in their order. */ keys: readonly string[]; hidden: Place[] } {
   const isHere = (place: Place): boolean => keyOf(place) === chosen, open = isOpen(workspace);
   // whoever comes while a pointer is over the rows has a row once it is gone
   const isLate = (place: Place): boolean => held !== null && !held.known.has(agentKey(place)) && !isHere(place), asks = (place: Place): boolean => held ? held.asking.has(agentKey(place)) : groupOf(place) === "blocked";
-  const familiesIn = (one: Workspace): Place[][] => { const all = agentsOf(one); return familiesOf(all, ({ pane: { parent } }) => all.find(({ pane }) => pane.id === parent)); };
+  // a helper that somebody pinned stands by itself, as in the list of the agents
+  const familiesIn = (one: Workspace): Place[][] => { const all = agentsOf(one); return familiesOf(all, (place) => pinned.includes(keyOf(place)) ? undefined : all.find(({ pane }) => pane.id === place.pane.parent)); };
   const seenOf = (families: readonly Place[][], shows: boolean): Family[] => families.flatMap(([first, ...helpers]) => {
     const agent = first!, seen = helpers.filter((place) => isHere(place) || (shows && !isLate(place) && (asks(place) || unfolds(agent))));
     return (shows && !isLate(agent)) || isHere(agent) || seen.length > 0 ? [{ agent, helpers, seen, open: unfolds(agent) }] : [];
@@ -57,17 +59,17 @@ export function twigsOf(pc: PcView, { workspace, under }: Branch, { agentsOf, gr
     }));
     return those.toSorted((a, b) => { const [one, other] = [stands.get(a)!, stands.get(b)!]; return held ? at(a) - at(b) : one.rank - other.rank || compare(one.ranked, other.ranked); });
   };
-  const own = familiesIn(workspace), ownSeen = own.map((family) => ({ key: agentKey(family[0]!), all: family, families: seenOf([family], open), hidden: [] as Place[], open: true, shows: false, several: false, within: [] as string[] }));
+  const own = familiesIn(workspace), ownSeen = own.map((family) => { const families = seenOf([family], open); return { key: agentKey(family[0]!), all: family, families, hidden: [] as Place[], open: true, shows: families.length > 0, several: false, within: [] as string[] }; });
   const worktrees = under.map((one) => {
-    const families = sort(familiesIn(one).map((all) => ({ key: agentKey(all[0]!), all }))).map(({ all }) => all), known = families.filter((family) => !family.every(isLate)), several = known.length > 1, key = `workspace:${pc.address}|${one.id}`;
+    const families = sort(familiesIn(one).map((all) => ({ key: agentKey(all[0]!), all }))).map(({ all }) => all), known = families.filter((family) => !family.every(isLate)), several = known.length > 1, key = workspaceKey(pc, one);
     const isNew = held !== null && !held.known.has(key), here = one.panes.some((pane) => chosen === `${pc.address}|${pane}`), shows = several ? open && isOpen(one) : open || here, seen = seenOf(families, shows);
     // in one row with its agent it cannot speak for another one
     return { key, workspace: one, all: families.flat(), families: seen, hidden: several ? hiddenIn(families, seen, shows) : [], open: shows, shows: here || (open && !isNew), several, name: several ? nameOf(one) : undefined, within: families.map(([agent]) => agentKey(agent!)) };
   });
   const all = [...ownSeen, ...worktrees], sorted = sort(all);
-  const twigs = sorted.filter((one) => "workspace" in one ? one.shows : one.families.length > 0);
+  const twigs = sorted.filter(({ shows }) => shows);
   const told = new Set(twigs.flatMap((one) => [...one.families.flatMap(({ agent, seen }) => [agent, ...seen]), ...one.hidden]));
-  return { twigs, keys: sorted.flatMap(({ key, within }) => [key, ...within]), hidden: all.flatMap((one) => one.all).filter((place) => !told.has(place) && (!open || isLate(place) || groupOf(place) === "blocked")) };
+  return { twigs, keys: sorted.flatMap(({ key, within }) => [key, ...within]), hidden: all.flatMap((one) => one.all.filter((place) => !told.has(place) && (!open || !one.shows || isLate(place) || groupOf(place) === "blocked"))) };
 }
 
 /** The rows under a workspace. `head` is the row of a worktree with several agents, or with none. */
