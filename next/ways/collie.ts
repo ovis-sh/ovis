@@ -52,6 +52,12 @@ async function write(page: Page, text: string): Promise<void> {
   await Bun.sleep(1_200);
   await page.getByRole("button", { name: "보내기", exact: true }).last().click();
 }
+/** Stops as a person does, who has seen for a moment that the button is one to stop. */
+async function stops(page: Page): Promise<void> {
+  await see(stop(page), "the button to stop");
+  await Bun.sleep(1_200);
+  await stop(page).last().click();
+}
 /** A question as the card shows it, and what pressing an answer there needs. */
 async function asked({ page, wrong }: Walk, about: string): Promise<(answer: RegExp) => Promise<void>> {
   const shown = card(page).filter({ hasText: about });
@@ -146,8 +152,7 @@ const WAYS: Way[] = [
     step("Collie is opened"); await openCollie(walk);
     step("claude talks for long"); await write(page, "길게 이야기해 줘 [long]");
     await see(words(page, "5번째 말"), "the words of the long answer");
-    await see(stop(page), "the button to stop");
-    await stop(page).last().click();
+    await stops(page);
     step("Stop was pressed"); await until(() => heard().some(({ stopped }) => stopped), "claude hears of it", 10_000);
     await gone(stop(page), "the button to stop");
     step("the next message"); await answersStill(walk, "멈췄으면 답해 줘");
@@ -160,8 +165,7 @@ const WAYS: Way[] = [
     await see(words(page, "5번째 말"), "the words of the long answer");
     // a pipe holds 64 KiB, and a message 20,000 letters of three bytes each
     for (const letter of ["가", "나"]) { await write(page, letter.repeat(19_990)); await Bun.sleep(1_000); }
-    step("the pipe is full"); await see(stop(page), "the button to stop");
-    await stop(page).last().click();
+    step("the pipe is full"); await stops(page);
     await Bun.sleep(3_000);
     file("hears");
     step("claude reads again"); await until(() => heard().some(({ stopped, broken }) => stopped || broken), "claude hears of Stop", 15_000);
