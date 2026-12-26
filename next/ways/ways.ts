@@ -11925,6 +11925,12 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await close.click();
     await gone(settings);
     equal(path(), "/next/pane/export");
+    // as today's they have the list beside the page also where the panes are as on a phone
+    await page.setViewportSize({ width: 700, height: 844 });
+    await open("/next/settings/about");
+    await see(settings.getByRole("heading", { name: "About", level: 1 }));
+    await see(settings.getByRole("link", { name: "Appearance" }));
+    await until(async () => { const { x, y, width, height } = (await settings.boundingBox())!; return x === 16 && width === 668 && y === 62 && height === 720; });
     await page.setViewportSize({ width: 390, height: 844 });
     await open("/next/settings/chat");
     await see(settings.getByRole("heading", { name: "Chat", level: 1 }));
