@@ -99,20 +99,31 @@ runs("says nothing that was taken back by Stop while the program was starting", 
   expect([channel.status, await channel.say("Again"), (await program.hears(1)).map(told)]).toEqual(["idle", "all", ["Again"]]);
 });
 
-runs("takes away what the program said once it was read and is long, though not in the middle of a turn", async () => {
-  const program = there(), channel = channelIn(program), much = { type: "noise", text: "x".repeat(1_100_000) };
+runs("takes away what the program said once it was read and is long, also in the middle of a turn, but never an open question or words that go on", async () => {
+  const program = there(), channel = channelIn(program), much = { type: "noise", text: "x".repeat(1_100_000) }, part = (event: object): object => ({ type: "stream_event", event });
   program.says(init, program.asks("ask", "Bash", { command: "ls" }), much);
   await until(() => channel.asks.length === 1);
-  const answer = channel.answer(channel.asks[0]!, { behavior: "deny" });
-  await program.hears(1);
-  await answer;
-  await Bun.sleep(100);
+  await Bun.sleep(1_500);
   expect(program.said().length).toBeGreaterThan(1_100_000);
-  program.says(over);
+  program.says(part({ type: "content_block_start", content_block: { type: "text" } }));
+  await Promise.all([channel.answer(channel.asks[0]!, { behavior: "deny" }), program.hears(1)]);
+  await Bun.sleep(500);
+  expect(program.said().length).toBeGreaterThan(1_100_000);
+  program.says(part({ type: "content_block_stop" }));
   await until(() => program.said() === "");
-  // and hears what comes after that
-  program.says({ ...init, session_id: "two" });
-  await until(() => channel.session === "two" && channel.status === "working");
+  // whoever starts now knows that it still works, and hears what comes after that
+  channel.close();
+  const after = channelIn(program);
+  expect([after.status, after.session]).toEqual(["working", "one"]);
+  program.says(over, { ...init, session_id: "two" }, over);
+  await until(() => after.session === "two" && after.status === "done");
+});
+
+runs("reads a line that is longer than it reads at once, and all that stands around it", async () => {
+  const program = there(), channel = channelIn(program), picture = { type: "noise", text: "가".repeat(3_000_000) };
+  program.says(init, picture, picture, program.asks("ask", "Bash", {}), picture, program.asks("more", "Bash", {}));
+  await until(() => channel.asks.length === 2);
+  expect(channel.session).toBe("one");
 });
 
 runs("knows all again after a restart: the conversation, the words, and which question was answered and which was not", async () => {

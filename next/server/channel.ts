@@ -15,8 +15,8 @@ const ROOM_MS = 10_000, START_MS = 20_000, STOP_MS = 5_000, END_MS = 3_000;
 const WHOLE = 512;
 /** Between two looks at what it said: while it works, and at rest. Whether it is still there is asked no more often than the latter. */
 const WORKS_MS = 40, RESTS_MS = 1_000;
-/** Once what it said is longer than this and all of it was read, it is taken away. */
-const MOST_SAID = 1_000_000;
+/** Once what it said is longer than this, all of it was read and nothing came for so long, it is taken away, also in the middle of a turn: one that never ends would fill the disk. So much is read at once. */
+const MOST_SAID = 1_000_000, QUIET_MS = 200;
 
 /** All it may use, by name: of a tool that a later version adds no rule below would say that it asks. */
 const TOOLS = ["Read", "Grep", "Glob", "Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "AskUserQuestion"];
@@ -69,6 +69,8 @@ const Results = z.array(z.object({ tool_use_id: z.optional(z.string()) }));
 /** What an Ovis that starts anew has to know beside what was said. `cut`: a line may have gone in by half, and nobody has the rest of it. */
 const Kept = z.object({
   session: z.optional(z.string()), record: z.optional(z.string()), cut: z.optional(z.boolean()),
+  /** It was at work when what it had said before was taken away. */
+  works: z.optional(z.boolean()),
   /** The requests that were answered, and what was said so far to one that asks several things. */
   answered: z.optional(z.array(z.string())), given: z.optional(z.object({ id: z.string(), answers: z.record(z.string(), z.string()) })),
 });
@@ -98,8 +100,8 @@ export class Channel {
   /** Its pipe holds half a line that an Ovis before this one wrote: whatever comes after it, the program ends at it. */
   #isBroken = false;
   #works = false; #isSignedOut = false; #why: Missing | undefined;
-  /** So far the file was read. */
-  #at = 0;
+  /** So far the file was read, and when it last had more. */
+  #at = 0; #came = 0;
   /** Which of Ovis's own requests it has answered. */
   #heard = new Set<string>();
   #due: Due[] = []; #writing = false;
@@ -118,6 +120,7 @@ export class Channel {
     [this.#in, this.#out, this.#start, this.#kept] = ["in", "out", "start", "session.json"].map((name) => join(real, name)) as [string, string, string, string];
     try { this.#known = Kept.parse(JSON.parse(read(this.#kept))); } catch { /* nobody has said anything to it yet */ }
     this.#isBroken = this.#known.cut === true;
+    this.#works = this.#known.works === true;
     this.#read();
     if (this.#lives() && !this.#isBroken) void this.#follow();
     else {
@@ -285,7 +288,7 @@ exec claude -p --input-format stream-json --output-format stream-json --include-
     this.#at = 0;
     this.#why = undefined;
     this.#isSignedOut = this.#isBroken = false;
-    this.#keep({ cut: false, answered: [], given: undefined });
+    this.#keep({ cut: false, works: false, answered: [], given: undefined });
     const pane = await this.runtime.change({ do: "new_workspace", folder: this.home, name: NAME }, access);
     if (pane === null) return "failed";
     // so every shell can say it, fish too, and the terminal ends with the program
@@ -371,20 +374,24 @@ exec claude -p --input-format stream-json --output-format stream-json --include-
     let file: number;
     try { file = openSync(this.#out, "r"); } catch { return; }
     try {
-      const { size } = fstatSync(file), { words } = this;
+      const { size } = fstatSync(file), { words, status } = this, changes = this.#changes, now = performance.now();
       if (size < this.#at) this.#at = 0;
-      const some = Buffer.allocUnsafe(size - this.#at), end = some.subarray(0, readSync(file, some, 0, some.length, this.#at)).lastIndexOf(10) + 1;
-      if (end === 0) return;
-      this.#at += end;
-      const changes = this.#changes, { status } = this;
-      for (const line of some.toString("utf8", 0, end).split("\n")) if (line) this.#hear(line);
+      for (let most = MOST_SAID, from = this.#at; this.#at < size;) {
+        const some = Buffer.allocUnsafe(Math.min(most, size - this.#at)), end = some.subarray(0, readSync(file, some, 0, some.length, this.#at)).lastIndexOf(10) + 1;
+        // a line may be longer than that, as of a picture, and one that is not whole yet waits
+        if (end === 0 && some.length < most) break;
+        if (end === 0) { most *= 2; continue; }
+        if (this.#at === from) this.#came = now;
+        this.#at += end;
+        for (const line of some.toString("utf8", 0, end).split("\n")) if (line) this.#hear(line);
+      }
       if (this.status !== status && this.#changes === changes) this.#tell("state");
       if (this.words !== words) this.#tell("words");
-      // at rest it writes no line, which would be lost between the two
-      if (this.#works || this.asks.length > 0 || this.#at < MOST_SAID || this.#at !== fstatSync(file).size) return;
-      truncateSync(this.#out, 0);
-      this.#keep({ answered: [] });
-      this.#at = 0;
+      // a question that is open and words that are not over are told by that file alone
+      if (this.#at < MOST_SAID || now - this.#came < QUIET_MS || this.asks.length > 0 || (this.words && !this.words.over)) return;
+      this.#keep({ works: this.#works, answered: [] });
+      // a line that came between these two would be lost; were it the last one of a turn, Stop ends that all the same
+      if (this.#at === fstatSync(file).size) { truncateSync(this.#out, 0); this.#at = 0; }
     } finally { closeSync(file); }
   }
 
