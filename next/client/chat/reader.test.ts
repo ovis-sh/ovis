@@ -1,4 +1,4 @@
-import { expect, it } from "bun:test";
+import { expect, it, setSystemTime } from "bun:test";
 import type { Entry } from "../../protocol/v1.ts";
 import { ChatReader, type ChatView, keptView, met } from "./reader.ts";
 import { rowsOf, steady } from "./rows.ts";
@@ -457,6 +457,34 @@ it("asks a second time where several wait for a reading that fails, and says tha
   await lone;
   expect(reader.failed()).toBe(true);
   expect(pc.answers).toHaveLength(3);
+});
+
+it("says that a reading failed for all who wait for it once the second try has failed too, and tries no more", async () => {
+  using pc = slowPc();
+  const reader = new ChatReader("", "p", "h");
+  pc.now.isGone = true;
+  const both = [reader.read(), reader.read()];
+  await pc.asked(1);
+  pc.answers[0]!.resolve();
+  await pc.asked(2);
+  pc.answers[1]!.resolve();
+  await Promise.all(both);
+  expect([reader.failed(), reader.told(), pc.answers.length]).toEqual([true, 0, 2]);
+});
+
+it("does not wait a second time for a PC that says nothing", async () => {
+  using pc = slowPc();
+  const reader = new ChatReader("", "p", "h");
+  pc.now.isGone = true;
+  try {
+    setSystemTime(1_000_000);
+    const both = [reader.read(), reader.read()];
+    await pc.asked(1);
+    setSystemTime(1_000_000 + 20_000);
+    pc.answers[0]!.resolve();
+    await Promise.all(both);
+    expect([reader.failed(), pc.answers.length]).toEqual([true, 1]);
+  } finally { setSystemTime(); }
 });
 
 it("reads on after one who listens has thrown", async () => {

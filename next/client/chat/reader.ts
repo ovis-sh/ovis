@@ -242,14 +242,14 @@ export class ChatReader {
     const first = ++this.#asked;
     return this.#waiting ??= this.#turn(async () => {
       this.#waiting = undefined;
-      const which = this.#asked, now = this.#view, news = (): Promise<Chat> => this.#ask(now?.conversation && now.after !== null ? { conversation: now.conversation, after: now.after } : {});
-      // where several ask, one failure is not the end for all of them
-      let chat = await news().catch((error: unknown) => { if (which === first) throw error; return news(); }), since: readonly Entry[] = [];
-      // another program goes on with the same conversation: what the last one ran says nothing of it
-      if (!chat.fresh && chat.program !== now?.program) {
-        since = chat.entries;
-        chat = { ...await this.#ask({}), fresh: true };
-      }
+      const which = this.#asked, now = this.#view, began = Date.now();
+      const news = async (): Promise<{ chat: Chat; since: readonly Entry[] }> => {
+        const chat = await this.#ask(now?.conversation && now.after !== null ? { conversation: now.conversation, after: now.after } : {});
+        // another program goes on with the same conversation: what the last one ran says nothing of it
+        return chat.fresh || chat.program === now?.program ? { chat, since: [] } : { chat: { ...await this.#ask({}), fresh: true }, since: chat.entries };
+      };
+      // where several ask, one failure is not the end for all of them, but a PC that says nothing is not waited for twice
+      const { chat, since } = await news().catch((error: unknown) => { if (which === first || Date.now() - began >= PATIENCE_MS) throw error; return news(); });
       this.#told = which;
       this.#isCut = false;
       this.#at = Date.now();
