@@ -83,8 +83,18 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     await sheet.getByRole("textbox", { name: "Pairing code" }).fill("654321");
     await sheet.getByRole("button", { name: "Connect" }).click();
     await see(sheet.getByText("That code is wrong, spent or expired. Show a new code on that PC and type it."));
+    // what the PC says of one address is not said of another one that was typed meanwhile
+    const later = pc.hold(/machines\/address/), connect = sheet.getByRole("button", { name: "Connect", exact: true });
+    await connect.click();
+    await see(sheet.getByRole("button", { name: "Connecting" }));
+    await sheet.getByRole("textbox", { name: "PC address" }).fill("https://other.example.com");
+    later();
+    await see(connect);
+    equal(await sheet.getByRole("alert").count(), 0);
     pc.dev.addressPcRefusal = null;
-    await sheet.getByRole("button", { name: "Connect" }).click();
+    await sheet.getByRole("textbox", { name: "PC address" }).fill("https://lab.example.com");
+    await sheet.getByRole("textbox", { name: "Pairing code" }).fill("654321");
+    await connect.click();
     await see(sheet.getByText("Added lab."));
     equal(await sheet.getByRole("textbox", { name: "Pairing code" }).inputValue(), "");
     await sheet.getByRole("button", { name: "Close" }).click();

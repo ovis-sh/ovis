@@ -374,7 +374,7 @@ function ConnectDialog({ own, pairUrl, relayOnline, onPaired, onClose }: { own: 
   const [copied, setCopied] = useState<"link" | "pc" | "relay" | null>(null);
   const [offer, setOffer] = useState<RelayOffer | null>(null), [offerBusy, setOfferBusy] = useState(false), [offerError, setOfferError] = useState<string | null>(null);
   const [addr, setAddr] = useState(""), [addrBusy, setAddrBusy] = useState(false), [addrError, setAddrError] = useState<string | null>(null), [addrDone, setAddrDone] = useState<string | null>(null);
-  const [tickNow, setTickNow] = useState(() => Date.now()), codeInputRef = useRef<HTMLInputElement>(null), baseline = useRef<Set<string> | null>(null);
+  const [tickNow, setTickNow] = useState(() => Date.now()), codeInputRef = useRef<HTMLInputElement>(null), asked = useRef<string | null>(null), baseline = useRef<Set<string> | null>(null);
   const secure = window.isSecureContext, wholeCode = addr.trim().startsWith("ovis-pc:");
 
   useEffect(() => {
@@ -430,16 +430,21 @@ function ConnectDialog({ own, pairUrl, relayOnline, onPaired, onClose }: { own: 
     const target = addr.trim(), rawCode = (codeInputRef.current?.value ?? "").replace(/\s/g, "");
     if (!target || addrBusy || !secure) return;
     setAddrBusy(true); setAddrError(null); setAddrDone(null);
+    // what is said of one address is not said of the next one that is typed meanwhile
+    asked.current = target;
+    const current = (): boolean => asked.current === target;
     try {
       const r = await fetch("/api/machines/address", { method: "POST", headers: MACHINE_HEADERS, body: JSON.stringify({ address: target, code: rawCode }) });
       if (!r.ok) {
         const err = await readError(r, dw.devices.addrErrors["fallback"]!);
-        return setAddrError(dw.devices.addrErrors[err.code?.startsWith("address_pc_") ? err.code.slice("address_pc_".length) : ""] ?? err.message);
+        if (current()) setAddrError(dw.devices.addrErrors[err.code?.startsWith("address_pc_") ? err.code.slice("address_pc_".length) : ""] ?? err.message);
+        return;
       }
       const body = await r.json() as { machine?: { name?: string } };
+      if (!current()) return;
       if (codeInputRef.current) codeInputRef.current.value = "";
       setAddr(""); setAddrDone(dw.devices.pcAdded(body.machine?.name ?? target));
-    } catch { setAddrError(dw.devices.addrErrors["fallback"]!); } finally { setAddrBusy(false); }
+    } catch { if (current()) setAddrError(dw.devices.addrErrors["fallback"]!); } finally { setAddrBusy(false); }
   };
 
   const left = code ? formatCountdown(code.expires_at, tickNow) : null, offerLeft = offer ? formatCountdown(offer.expires_at, tickNow) : null;
@@ -491,7 +496,7 @@ function ConnectDialog({ own, pairUrl, relayOnline, onPaired, onClose }: { own: 
             </> : (
               <form className="flex flex-col gap-2.5" onSubmit={(e) => void submitAddress(e)}>
                 <p className="text-xs text-dim">{dw.devices.addressDesc}</p>
-                <label className="flex flex-col gap-1 text-xs font-medium text-strong">{dw.devices.pcAddress}<input className={INPUT} type="url" inputMode="url" value={addr} placeholder="https://my-pc.example.com" autoComplete="off" spellCheck={false} autoCapitalize="off" autoCorrect="off" onChange={(e) => { if (codeInputRef.current) codeInputRef.current.value = ""; setAddrError(null); setAddrDone(null); setAddr(e.target.value); }} /></label>
+                <label className="flex flex-col gap-1 text-xs font-medium text-strong">{dw.devices.pcAddress}<input className={INPUT} type="url" inputMode="url" value={addr} placeholder="https://my-pc.example.com" autoComplete="off" spellCheck={false} autoCapitalize="off" autoCorrect="off" onChange={(e) => { if (codeInputRef.current) codeInputRef.current.value = ""; asked.current = null; setAddrError(null); setAddrDone(null); setAddr(e.target.value); }} /></label>
                 {!wholeCode && <label className="flex flex-col gap-1 text-xs font-medium text-strong">{dw.devices.pairingCode}<input ref={codeInputRef} className={`${INPUT} font-mono`} type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={7} placeholder="000000" required pattern="\d{3} ?\d{3}" spellCheck={false} disabled={addrBusy || !secure} /></label>}
                 {!wholeCode && <p className="text-xs text-dim">{dw.devices.codeLocation}</p>}
                 {!secure && <p className="text-xs text-dim">{dw.devices.needsHttps}</p>}
