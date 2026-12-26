@@ -415,7 +415,7 @@ export const ChatBox = memo(function ChatBox({ ref, reader, pc, pane, sent, card
               </Box>;
             })}
             {/* where a row of work has it, which may stand here next. An agent can be done a moment before its answer is there: that finds its name and its room, until nobody waits for one any more */}
-            {isTold ? <div className="mt-3">{(isMine(newestRow) || isOutside(newestRow) || unnamed) && who}<p className={`${SAYS} pr-1 pl-[calc(13px+.75rem)]`}><Working since={live.since} says={live.says} /></p></div>
+            {isTold ? <div className="mt-3">{(isMine(newestRow) || isOutside(newestRow) || unnamed) && who}<p className={`${SAYS} px-1`}><Working since={live.since} says={live.says} /></p></div>
               : ((isKept && !inFoot) || (cut && view && !live)) && <div className="mt-3">{isKept && isAsked(newestRow) && <div className={rested ? "invisible" : ""}>{who}</div>}<p className={`${SAYS} px-1`} role="status">{cut}</p></div>}
           </div>
         </div>
