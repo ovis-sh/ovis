@@ -61,7 +61,8 @@ function install(): void {
     for (const name of names) {
       const real: unknown = Reflect.get(of, name);
       if (typeof real !== "function") throw new Error(`there is no ${name} to count`);
-      Reflect.set(of, name, function (this: unknown, ...given: unknown[]): unknown { counts[what] += 1; return Reflect.apply(real, this, given); });
+      // what lasts only as long as the tab is not kept by the device, and has the same methods
+      Reflect.set(of, name, function (this: unknown, ...given: unknown[]): unknown { if (this !== sessionStorage) counts[what] += 1; return Reflect.apply(real, this, given); });
     }
   };
   count(Storage.prototype, "reads", ["getItem"]);
