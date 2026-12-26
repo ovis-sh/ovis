@@ -343,6 +343,34 @@ export const BROWSER_WAYS: Ways = {
     await gone(lost);
     await page.keyboard.type("x");
     await did("down x", "up x");
+    // an address may have gone with the connection: the box names the page that it shows. One that is typed now goes out once there is another
+    const goesTo = async (to: string): Promise<void> => { await address(page).fill(to); await page.keyboard.press("Enter"); };
+    browser.stands = true;
+    await goesTo("example.com/gone");
+    await did("open");
+    equal(await address(page).inputValue(), "example.com/gone");
+    pc.off = true;
+    pc.cut();
+    await see(lost);
+    equal(await address(page).inputValue(), "jobs.example.com/apply");
+    await goesTo("example.com/waits");
+    equal(await address(page).inputValue(), "example.com/waits");
+    pc.off = browser.stands = false;
+    await did("open");
+    deepEqual(browser.did.at(-1), { type: "open", url: "https://example.com/waits" });
+    await gone(lost);
+    equal(await address(page).inputValue(), "example.com/waits");
+    // nor does it name another page that has come since, and that it was shown nothing of
+    await fills(page, browser);
+    browser.put({ url: `${SITE}/sent`, title: "Sent" });
+    await until(async () => await address(page).inputValue() === "jobs.example.com/apply/sent");
+    pc.off = true;
+    pc.cut();
+    await see(lost);
+    equal(await address(page).inputValue(), "example.com/waits");
+    equal(await page.getByRole("heading", { name: "Sent" }).count(), 0);
+    pc.off = false;
+    await see(page.getByRole("heading", { name: "Sent" }));
     // the PC knows who comes back, and the page keeps its size
     equal(new Set(browser.viewers).size, 1);
     equal(new Set(browser.rooms).size, 1);

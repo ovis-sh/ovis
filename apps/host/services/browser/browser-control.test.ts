@@ -280,6 +280,22 @@ describe("the person takes over", () => {
     expect(fake.sent).toEqual(["1 scroll 0,120", "1 press Escape"]);
   }));
 
+  it("what they did there and that still waits as they give the page back does not come into the agent's turn", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages();
+    const { controls, panelId } = await setup(dir, fake.open);
+    const { key } = await controls.start(panelId, "w1:p1");
+    const scrolling = fake.hold("scroll");
+    const acting = controls.act(panelId, key, { kind: "scroll", dy: 100 }).then(() => null, (error: unknown) => error);
+    await scrolling.began;
+    const input = controls.input(panelId, { kind: "click", x: 300, y: 200 }).then(() => null, (error: unknown) => error);
+    controls.handBack(panelId);
+    scrolling.release();
+    expect(await input).toBeInstanceOf(ActionFailed);
+    expect(await acting).toMatchObject({ code: "browser_control_paused" });
+    await controls.act(panelId, key, { kind: "press", key: "Tab" });
+    expect(fake.sent).toEqual(["1 scroll 0,100", "1 press Tab"]);
+  }));
+
   it("the agent may not even look, and drives again once handed back or once the person has left the page alone", () => withTempDir("ovis-control-", async (dir) => {
     const fake = pages();
     const { controls, panelId, tick } = await setup(dir, fake.open);
@@ -381,7 +397,8 @@ describe("the person takes over", () => {
         const underWay = answer(action);
         const inTurn = answer({ kind: "read" });
         await page.began;
-        const held = hold(panel);
+        // what they did there may have waited for the page too, and does not come into its turn either
+        const held = hold(panel).catch((error: unknown) => error);
         await giveBack(panel);
         page[end]();
         expect(await underWay).toMatchObject({ code: "browser_control_paused" });
@@ -1010,21 +1027,20 @@ describe("review round 1", () => {
     expect(fake.sent).toEqual(["1 press Tab", "1 press Tab", "1 press Enter", "1 press Enter"]);
   }));
 
-  it("an action the person interrupted stays stopped though their hold lapses before it resumes", () => withTempDir("ovis-control-", async (dir) => {
+  it("an action the person interrupted stays stopped though their hold lapses before it resumes, and so does what they did", () => withTempDir("ovis-control-", async (dir) => {
     const fake = pages();
     const { controls, panelId, tick } = await setup(dir, fake.open);
     const { key } = await controls.start(panelId, "w1:p1");
     const typing = fake.hold("type");
     const acting = controls.act(panelId, key, { kind: "type", text: "y".repeat(64) }).then(() => null, (error: unknown) => error);
     await typing.began;
-    const input = controls.input(panelId, { kind: "click", x: 9, y: 9 });
+    const input = controls.input(panelId, { kind: "click", x: 9, y: 9 }).then(() => null, (error: unknown) => error);
     tick(PERSON_HOLD_MS + 1);
     typing.release();
     expect(await acting).toMatchObject({ code: "browser_control_paused" });
-    await input;
-    expect(fake.sent).toEqual([`1 type ${"y".repeat(32)}`, "1 click 9,9"]);
+    expect(await input).toBeInstanceOf(ActionFailed);
     await controls.act(panelId, key, { kind: "press", key: "Tab" });
-    expect(fake.sent.at(-1)).toBe("1 press Tab");
+    expect(fake.sent).toEqual([`1 type ${"y".repeat(32)}`, "1 press Tab"]);
   }));
 
   it("a start that waited for the roster is refused once the panel closed meanwhile", () => withTempDir("ovis-control-", async (dir) => {
