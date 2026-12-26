@@ -13603,9 +13603,12 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     told({ codexLaunchModel: "other-1", codexLaunchEffort: "high" });
     await until(async () => (await effort.textContent())?.trim() === "high");
     equal(await model.inputValue(), "gpt-");
+    const saved = page.waitForResponse((answer) => answer.request().method() === "PUT" && answer.url().endsWith("/api/preferences"));
     await model.pressSequentially("6");
     await model.press("Enter");
-    await until(() => pc.preferences["codexLaunchModel"] === "gpt-6");
+    // the answer to that is here too, or the next news would come before it
+    await saved;
+    equal(pc.preferences["codexLaunchModel"], "gpt-6");
     // nobody types any more: what another device saves shows
     told({ codexLaunchModel: "other-2", codexLaunchEffort: "low" });
     await until(async () => await model.inputValue() === "other-2");
@@ -13613,6 +13616,35 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await model.fill("never");
     await model.press("Escape");
     equal(await model.inputValue(), "other-2");
+  } },
+
+  "a field for a model that somebody opens and leaves as it is saves nothing over what another device saved meanwhile": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.preferencesRev = 1;
+    const told = (settings: Record<string, unknown>): void => {
+      pc.preferences = settings;
+      pc.preferencesRev += 1;
+      pc.put({ ...(pc.entities.get("pc") as Pc), settings });
+    };
+    told({ claudeLaunchModel: "sonnet", claudeLaunchEffort: "" });
+    pc.agentModels.set("claude", { models: [{ id: "sonnet", label: "Sonnet", efforts: [{ id: "high", label: "high" }] }], efforts: [{ id: "high", label: "high" }] });
+    const puts: string[] = [];
+    page.on("request", (request) => { if (request.method() === "PUT" && request.url().endsWith("/api/preferences")) puts.push(request.postData() ?? ""); });
+    await open("/next/settings/models");
+    const list = page.getByRole("combobox", { name: "Claude Code · Model" }), model = page.getByRole("textbox", { name: "Claude Code · Model", exact: true }), effort = page.getByRole("combobox", { name: "Claude Code · Effort" });
+    await list.click();
+    await page.getByRole("option", { name: "Custom" }).click();
+    await model.focus();
+    told({ claudeLaunchModel: "other-1", claudeLaunchEffort: "high" });
+    await until(async () => (await effort.textContent())?.trim() === "high");
+    await model.press("Enter");
+    // what the other device saved stands there, and a change made after it is the first that is sent
+    await until(async () => (await list.textContent())?.trim() === "other-1");
+    await effort.click();
+    await page.getByRole("option", { name: "Default" }).click();
+    await until(() => puts.length > 0);
+    equal(puts.some((put) => put.includes("LaunchModel")), false);
+    equal(pc.preferences["claudeLaunchModel"], "other-1");
   } },
 
   "settings permissions and models preserve unknown values, never look saved on failure, merge 409 conflicts, and work across watch-only, offline and two windows": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {

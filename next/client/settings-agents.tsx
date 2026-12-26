@@ -237,8 +237,9 @@ const MODEL_COLUMNS = "grid w-96 max-w-full min-w-0 grid-cols-[minmax(0,1fr)_9re
 function ModelRow({ agent, name, own, watchOnly, disabled, rawModel, rawEffort, onSave, onReset, w }: { agent: string; name: string; own: PcView; watchOnly: boolean; disabled: boolean; rawModel: string; rawEffort: string; onSave: (patch: { model?: string; effort?: string }) => void; onReset: () => void; w: AgentsSettingsWords }) {
   const cap = modelCapability(agent), cacheKey = `${own.address}|${agent}`;
   const [probe, setProbe] = useState<Probe | undefined>(() => probed(cacheKey));
-  /** What somebody types and has not saved; null while nobody does. What another device saves meanwhile does not take its place. */
-  const [draft, setDraft] = useState<string | null>(null);
+  /** What somebody writes in the field and has not saved, and what stood there as they began; null while nobody does. What another device saves meanwhile does not take its place. */
+  const [writes, setWrites] = useState<{ text: string; from: string } | null>(null), draft = writes?.text ?? null;
+  const setDraft = (text: string | null): void => setWrites((now) => text === null ? null : { text, from: now?.from ?? rawModel });
   useEffect(() => {
     if (watchOnly || own.connection !== "live" || !cap.model) return;
     const known = probed(cacheKey);
@@ -261,7 +262,7 @@ function ModelRow({ agent, name, own, watchOnly, disabled, rawModel, rawEffort, 
   const hasEffort = cap.efforts.length > 0 || rawEffort !== "", invalid = draft !== null && draft.trim() !== "" && !MODEL_NAME.test(draft.trim());
   const effortOpts = [{ value: "", label: w.default }, ...(rawEffort !== "" && !rawLevels.some((e) => e.id === rawEffort) ? [{ value: rawEffort, label: rawLevels.length > 0 ? `${rawEffort} · ${w.models.unavailable}` : rawEffort }] : []), ...rawLevels.map((e) => ({ value: e.id, label: e.label || e.id }))];
   const modelOpts = [{ value: "", label: w.default }, ...(rawModel !== "" && !modelChoices.some((m) => m.id === rawModel) ? [{ value: rawModel, label: rawModel }] : []), ...modelChoices.map((m) => ({ value: m.id, label: m.label || m.id })), { value: "__custom__", label: w.custom }];
-  const commit = (): void => { const clean = draft?.trim(); if (clean === undefined || (clean !== "" && !MODEL_NAME.test(clean))) return; setDraft(null); if (clean !== rawModel) onSave({ model: clean }); };
+  const commit = (): void => { const clean = draft?.trim(); if (clean === undefined || (clean !== "" && !MODEL_NAME.test(clean))) return; setDraft(null); if (clean !== writes?.from && clean !== rawModel) onSave({ model: clean }); };
   const note = invalid ? <span className="text-blocked" role="alert">{w.models.invalidModel}</span> : probe === "not_installed" ? w.models.notInstalled : probe === "signed_out" ? w.models.signedOut(name) : selected && selected.label && selected.label.toLowerCase() !== rawModel.toLowerCase() ? <span className="font-mono">{rawModel}</span> : undefined;
   return <AgentRow id={agent} name={name} help={w.scopeNewSessions(own.name || w.runtime.thisPc)} state={note && <span className="text-dim">{note}</span>} wide undo={(rawModel !== "" || rawEffort !== "") && !disabled && (() => { setDraft(null); onReset(); })}>
     <div className={MODEL_COLUMNS}>
