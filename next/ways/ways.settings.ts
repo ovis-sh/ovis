@@ -165,6 +165,43 @@ export const SETTINGS_WAYS: Ways = {
     await see(codex);
   } },
 
+  "an agent is installed from the settings, and its terminal can be watched meanwhile": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const agent = (id: string, name: string, installed: boolean) => ({ id, name, detect: { binaries: [id] }, sign_in: null, install: { primary: { command: `install ${id}` } }, no_install: null, min_version: null, state: { installed, binary: installed ? `/usr/local/bin/${id}` : null, on_path: installed, version: installed ? "1.0.0" : null, version_error: null, meets_min_version: true } });
+    const has = (...there: string[]): void => { pc.catalog = { platform: "linux", agents: [["claude", "Claude Code"], ["codex", "Codex"], ["pi", "pi"]].map(([id, name]) => agent(id!, name!, there.includes(id!))) }; };
+    has("claude");
+    await open("/next/settings/agents");
+    const press = (name: string) => sheet(page).getByRole("button", { name, exact: true }), others = (count: number) => sheet(page).getByText(`Install another agent (${count})`, { exact: true });
+    await others(2).click();
+    pc.installRefusal = "Another agent is being installed on this PC.";
+    await press("Install Codex").click();
+    await see(sheet(page).getByRole("alert").getByText("Codex did not install. Another agent is being installed on this PC."));
+    pc.installRefusal = null;
+    const goOn = pc.hold(/^agent-catalog\/install$/);
+    await press("Try installing Codex again").click();
+    // until the PC has answered there is neither a second one nor a terminal to look at
+    equal(await press("Installing Codex…").getAttribute("aria-disabled"), "true");
+    goOn();
+    await see(press("Installing Codex… Open terminal"));
+    deepEqual(pc.installs, ["codex", "codex"]);
+    await press("Installing Codex… Open terminal").click();
+    await until(() => page.url().includes("/count"));
+    await gone(sheet(page));
+    // it runs on while the settings are closed, and they know of it as they come back
+    await page.goBack();
+    await others(2).click();
+    await see(press("Installing Codex… Open terminal"));
+    await press("Installing Codex… Open terminal").focus();
+    has("claude", "codex");
+    await gone(press("Installing Codex… Open terminal"));
+    await see(others(1));
+    // the tile is gone, and the keyboard with it unless it is put somewhere
+    ok(await press("Check again").evaluate((one) => one === document.activeElement));
+    await sheet(page).getByRole("button", { name: /^Codex/ }).click();
+    await see(sheet(page).getByText("/usr/local/bin/codex"));
+    equal(pc.installs.length, 2);
+  } },
+
   "what somebody was writing in the settings is still there after a search": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.dev.devices = [{ id: "0000000000000001", label: "Chrome (Mac)", role: "drive", created_at: "2026-12-20T00:00:00Z", last_seen_at: "2026-12-20T00:00:00Z", current: true }];

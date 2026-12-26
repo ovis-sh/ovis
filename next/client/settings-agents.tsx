@@ -1,10 +1,11 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { ArrowUpDown, BookOpen, Bot, Box, CalendarClock, Check, ChevronDown, Compass, Download, Gauge, Hand, History, Lock, type LucideIcon, MessageSquare, MessagesSquare, Monitor, MousePointer2, Plus, RotateCw, ShieldOff, SignalHigh, SquareTerminal, Tags, Users, X } from "lucide-react";
+import { ArrowUpDown, BookOpen, Bot, Box, CalendarClock, Check, ChevronDown, Compass, Gauge, Hand, History, Lock, type LucideIcon, MessageSquare, MessagesSquare, Monitor, MousePointer2, Plus, RotateCw, ShieldOff, SignalHigh, SquareTerminal, Tags, Users, X } from "lucide-react";
 import { type ComponentProps, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { UPDATE_HEADER } from "../protocol/preferences.ts";
 import { AGENT_PERMISSIONS, agentDisplayName, ALL_USAGE_MACHINES, CLAUDE_LAUNCH_MODES, CODEX_LAUNCH_MODES, MIN_HC_VERSION, MODEL_ALIASES, MODEL_NAME, modelCapability, PERMISSION_ON, skipPermission, SUPPORTED_AGENT_KINDS, supportedHcVersion, type AgentCatalogResponse, type AgentCatalogRow, type AgentIntegration, type AgentModelsResponse, type AgentSkillsChange, type AgentSkillsResponse, type RuntimeHealth, type RuntimeName, type StatuslineState } from "../protocol/settings-agents.ts";
 import type { Limit } from "../protocol/v1.ts";
 import { copy } from "./copy.ts";
+import { InstallTile, NotInstalled, useInstalls } from "./install.tsx";
 import { later } from "./later.ts";
 import { within } from "./outbox.ts";
 import { Mark, matching, settingsLink, TOOL } from "./parts.tsx";
@@ -72,7 +73,7 @@ function useCatalog(pc: PcView, watchOnly: boolean) {
       .finally(() => { if (!abort.signal.aborted) setChecking(false); });
     return () => abort.abort();
   }, [pc.address, pc.connection, reads, watchOnly]);
-  return { catalog: data?.addr === pc.address ? data.res : null, failed, checking, recheck: () => setReads((n) => n + 1) };
+  return { catalog: data?.addr === pc.address ? data.res : null, failed, checking, recheck: () => setReads((n) => n + 1), take: (res: AgentCatalogResponse) => setData({ addr: pc.address, res }) };
 }
 
 const IntegrationRow = ({ integration, label, w }: { integration: AgentIntegration; label: string; w: AgentsSettingsWords }) =>
@@ -115,7 +116,13 @@ function SkillsCard({ own, watchOnly, w }: { own: PcView; watchOnly: boolean; w:
 const useSplit = matching("(min-width: 900px)"), SUMMARY = "flex min-h-11 min-w-0 flex-1 items-center gap-3 px-4 py-2 text-left", FACT = "border-t border-hair [&>[data-row]]:min-h-11 [&>[data-row]]:px-0 [&>[data-row]]:pt-1 [&>[data-row]]:pb-0";
 function AgentsPage({ pcs, own, watchOnly, on, w }: { pcs: readonly PcView[]; own: PcView; watchOnly: boolean; on: boolean; w: AgentsSettingsWords }) {
   const [pcAddr, setPcAddr] = useState(own.address), target = pcs.find((p) => p.address === pcAddr) ?? own, isLocal = target.address === own.address;
-  const { catalog, failed, checking, recheck } = useCatalog(target, watchOnly);
+  const { catalog, failed, checking, recheck, take } = useCatalog(target, watchOnly), checks = useRef<HTMLButtonElement>(null), tiles = useRef<HTMLDivElement>(null);
+  const installs = useInstalls(target, (found, id) => {
+    const lost = tiles.current?.querySelector(`[data-agent="${CSS.escape(id)}"]`)?.contains(document.activeElement);
+    take(found);
+    // its tile goes, and the keyboard that was on it would go with it
+    if (lost) checks.current?.focus();
+  });
   const [ints, setInts] = useState<{ addr: string; list: AgentIntegration[] } | null>(null), [intErr, setIntErr] = useState(false);
   const sought = useContext(Sought), split = useSplit() && sought.length === 0, [picked, setPicked] = useState<string | null>(null);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set()), [renew, setRenew] = useState<Limit | null>(null), signInMod = useSignIn(renew !== null);
@@ -152,7 +159,7 @@ function AgentsPage({ pcs, own, watchOnly, on, w }: { pcs: readonly PcView[]; ow
     {target.connection !== "live" && <p role="status" className="rounded-lg border border-hair bg-frame px-4 py-2.5 text-xs text-dim">{w.pcOffline(target.name || w.runtime.thisPc)}</p>}
     <div className="-mb-3 flex flex-wrap items-center justify-end gap-3">
       {!watchOnly && isLocal && <a className={BTN_GHOST} {...settingsLink(on, "agents", "guide")}><Compass size={14} aria-hidden="true" />{w.agents.setupGuide}</a>}
-      <button type="button" className={`${BTN_GHOST} min-w-30`} aria-disabled={checking || target.connection !== "live" || undefined} aria-busy={checking || undefined} onClick={() => { if (!checking && target.connection === "live") recheck(); }}><RotateCw size={14} aria-hidden="true" />{checking ? w.agents.checking : w.agents.checkAgain}</button>
+      <button ref={checks} type="button" className={`${BTN_GHOST} min-w-30`} aria-disabled={checking || target.connection !== "live" || undefined} aria-busy={checking || undefined} onClick={() => { if (!checking && target.connection === "live") recheck(); }}><RotateCw size={14} aria-hidden="true" />{checking ? w.agents.checking : w.agents.checkAgain}</button>
     </div>
     {catalog?.path_problem && <p role="status" className="rounded-lg border border-hair bg-frame px-4 py-2.5 text-xs text-dim">{w.agents.pathProblem}<br /><code className="font-mono wrap-anywhere">{catalog.path_problem}</code></p>}
     {failed ? <Card><div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs text-blocked" role="alert"><span>{w.agents.catalogFailed}</span><button type="button" className={BTN} onClick={recheck}>{w.tryAgain}</button></div></Card>
@@ -173,7 +180,10 @@ function AgentsPage({ pcs, own, watchOnly, on, w }: { pcs: readonly PcView[]; ow
     {intErr && <p className="px-4 text-xs text-blocked" role="alert">{w.agents.integrationsFailed}</p>}
     {otherInts.length > 0 && <Fold title={w.agents.otherIntegrations(otherInts.length)}><Card>{otherInts.map((i) => <IntegrationRow key={i.target} integration={i} label={i.label} w={w} />)}</Card></Fold>}
     {isLocal ? <SkillsCard own={own} watchOnly={watchOnly} w={w} /> : <p className="px-4 text-xs text-dim">{w.agents.skillsLocalOnly(own.name || w.runtime.thisPc)}</p>}
-    {!watchOnly && installable.length > 0 && <Fold title={w.agents.installAnother(installable.length)}><div className="grid gap-2 wide:grid-cols-2">{installable.map((a) => <Found key={a.id} text={[a.name, w.agents.install]}><div className="flex min-h-13.5 items-center gap-3 rounded-lg border border-hair bg-frame px-3.5 shadow-edge"><Mark agent={{ id: a.id, name: a.name }} size={18} /><span className="min-w-0 flex-1 truncate font-medium text-dim">{a.name}</span><a className={`${BTN} px-2`} aria-label={`${w.agents.install}: ${a.name}`} {...settingsLink(on, "agents", "install")}><Download size={14} aria-hidden="true" />{w.agents.install}</a></div></Found>)}</div></Fold>}
+    {!watchOnly && installable.length > 0 && <Fold title={w.agents.installAnother(installable.length)}>
+      <div ref={tiles} className="grid grid-cols-2 gap-2">{installable.map((a) => <Found key={a.id} text={[a.name, w.agents.install]}><div data-agent={a.id}><InstallTile pc={target} agent={a} is={installs.of(a.id)} onInstall={() => installs.begin(a.id)} w={w} /></div></Found>)}</div>
+      <NotInstalled agents={installable} of={installs.of} w={w} />
+    </Fold>}
     {renew?.renew && signInMod && <signInMod.SignIn agent={renew.agent} account={renew.renew} done={() => void fetch(`${own.address}/v1/limits`, { cache: "no-store" })} close={() => setRenew(null)} />}
   </>;
 }

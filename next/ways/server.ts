@@ -1,7 +1,7 @@
 import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
 import { pickSharedSettings, preferencesConflict, projectNextSettings, UPDATE_HEADER } from "../protocol/preferences.ts";
-import { statuslineRefusal, type AgentCatalogResponse, type AgentModelsResponse, type AgentSkillsChange, type AgentSkillsResponse, type IntegrationsResponse, type RuntimeHealth, type RuntimeName, type StatuslineState } from "../protocol/settings-agents.ts";
+import { statuslineRefusal, type AgentCatalogResponse, type AgentModelsResponse, type AgentSkillsChange, type AgentSkillsResponse, type AgentTabStarted, type IntegrationsResponse, type RuntimeHealth, type RuntimeName, type StatuslineState } from "../protocol/settings-agents.ts";
 import { panesIn } from "../protocol/shape.ts";
 import { NO_CONNECTION, PAGE_HOST, PAGE_POLICY } from "../protocol/page.ts";
 import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
@@ -101,6 +101,12 @@ export class ScriptedPc {
   catalog: AgentCatalogResponse | null = null;
   catalogFail = false;
   catalogRechecks = 0;
+  /** Which agents were asked for, and why none can be installed. Each runs in a terminal of its own, and is there once a way says so (`catalog`). */
+  readonly installs: string[] = [];
+  installRefusal: string | null = null;
+  /** The addresses that an alert was sent to try them, and what came of it where that is not 204. */
+  readonly alertsTried: string[] = [];
+  alertTryFails: { status: number; code: string } | null = null;
   integrations: IntegrationsResponse = { integrations: [] };
   integrationsFail = false;
   skills: AgentSkillsResponse = { app_version: "0.5.19", removed: false, outdated: false, skills: [] };
@@ -160,6 +166,15 @@ export class ScriptedPc {
   async part(path: string): Promise<void> {
     this.parts.push(path);
     for (const [file, until] of this.#late) if (file.test(path)) await until;
+  }
+  /** POST agent-catalog/install as the host answers it (apps/host/panes/agent-catalog-install.ts). */
+  async install(request: Request): Promise<Response> {
+    if (this.watch) { this.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
+    const { agent } = await request.json() as { agent: string };
+    this.installs.push(agent);
+    await this.part("agent-catalog/install");
+    if (this.installRefusal !== null) return Response.json({ error: { code: "install_running", message: this.installRefusal } }, { status: 409 });
+    return Response.json({ pane_id: "count", workspace_id: "blog", command: `install ${agent}`, shell: "posix" } satisfies AgentTabStarted);
   }
   /** Its Ovis is from before /v1. */
   old = false;
@@ -757,6 +772,14 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
         return fonts.has(family) ? new Response(fonts.get(family)) : new Response(null, { status: 404 });
       }
       if (pathname.startsWith("/api/usage/login")) return await pcs().get("")!.login(request, pathname.slice("/api/usage/login".length));
+      const [installs, onPc = ""] = /^\/api\/(?:machines\/([^/]+)\/)?agent-catalog\/install$/.exec(pathname) ?? [];
+      if (installs !== undefined) return await pcs().get(onPc)!.install(request);
+      if (pathname === "/api/push/test") {
+        const own = pcs().get("")!, fails = own.alertTryFails;
+        own.alertsTried.push((await request.json() as { endpoint: string }).endpoint);
+        await own.part("push/test");
+        return fails ? Response.json({ error: { code: fails.code, message: fails.code } }, { status: fails.status }) : new Response(null, { status: 204 });
+      }
       const [, machId, machSub] = /^\/api\/machines\/([^/]+)\/(agent-catalog|integrations)$/.exec(pathname) ?? [];
       if (machId && machSub) {
         const target = pcs().get(machId === "local" ? "" : machId);
