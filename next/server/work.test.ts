@@ -34,7 +34,7 @@ it("offers the conversations of a folder by what they were about, and says which
       running: async () => ({ folder: shop, processes: [], session: null }),
     };
     const found = (await conversations(runtime, new Chats(runtime), shop)).conversations;
-    expect(found.map(({ agent, resume, title, pane }) => `${agent.id} ${resume}: ${title}, ${pane}`).toSorted()).toEqual(["claude long: Draw this, null", "claude named: The checkout, null", "claude open: Fix the login, p1"]);
+    expect(found.map(({ agent, resume, title, first, pane }) => `${agent.id} ${resume}: ${title}, ${pane}${first ? `, ${first}` : ""}`).toSorted()).toEqual(["claude long: Draw this, null", "claude named: The checkout, null, Hello", "claude open: Fix the login, p1"]);
     // the programs of another machine are not in the folders and the records of this PC
     const made: unknown[] = [], lab: Runtime = { ...runtime, elsewhere: "lab", change: async (wanted) => { made.push(wanted); return null; } }, open = (more: object) => change(lab, { do: "new_workspace", folder: "/on/lab", ...more }, new Turns(), new AbortController().signal);
     expect([await conversations(lab, new Chats(lab), shop), await installed(lab)]).toEqual([{ conversations: [] }, { agents: [] }]);

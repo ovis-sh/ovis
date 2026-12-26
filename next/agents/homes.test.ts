@@ -170,13 +170,13 @@ posix("finds the conversations of a second Codex, also in a full folder and in o
     const path = join(home, "state_5.sqlite"), fresh = !existsSync(path);
     mkdirSync(home, { recursive: true });
     using all = new Database(path);
-    if (fresh) all.run("CREATE TABLE threads (id TEXT, rollout_path TEXT, cwd TEXT, title TEXT, source TEXT, archived INTEGER, updated_at INTEGER)");
-    for (const [id, path, at] of rows) all.run("INSERT INTO threads VALUES (?, ?, '/shop', 'Build the shop', 'cli', 0, ?)", [id, path, at]);
+    if (fresh) all.run("CREATE TABLE threads (id TEXT, rollout_path TEXT, cwd TEXT, title TEXT, source TEXT, archived INTEGER, updated_at INTEGER, first_user_message TEXT)");
+    for (const [id, path, at] of rows) all.run("INSERT INTO threads VALUES (?, ?, '/shop', 'Build the shop', 'cli', 0, ?, 'Make me a\nshop')", [id, path, at]);
   };
   list(work, [id, rollout, 5]);
   const of = (argv: string[]) => codex.of({ folder: "/shop", session: null, processes: [{ ...second, argv }] });
   expect(await of(["codex"])).toEqual([rollout]);
-  expect(await codex.about(rollout)).toEqual({ resume: id, folder: "/shop", title: "Build the shop", at: 5_000 });
+  expect(await codex.about(rollout)).toEqual({ resume: id, folder: "/shop", title: "Build the shop", first: "Make me a shop", at: 5_000 });
   // of many the one that its command names stays, and stands where its time puts it
   const newer = Array.from({ length: 50 }, (_, at) => put(join(work, `sessions/2026/12/26/${at}.jsonl`)));
   list(work, ...newer.map((path, at): [string, string, number] => [`${at}`, path, 10 + at]));

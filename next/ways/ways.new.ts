@@ -317,4 +317,76 @@ export const NEW_WAYS: Ways = {
     await tap(link);
     await see(agent(page));
   } },
+
+  "an earlier session says how it began and when, and goes on with one press": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/new/checkout/earlier");
+    const popup = page.getByRole("dialog", { name: /^Earlier sessions/ }), mail = popup.getByRole("button", { name: /환불 메일 문구/ });
+    await see(mail.getByText("환불이 끝났을 때 보내는 메일의 말을 더 짧게 고쳐 줘."));
+    ok(/\d{1,2}:\d{2}/.test((await mail.locator("time").textContent())!));
+    ok((await mail.boundingBox())!.height >= 44);
+    // it is where it is open already
+    await see(popup.getByRole("link", { name: /결제 중복 막기/ }).getByText("open now"));
+    // nothing beside them begins something else
+    equal(await popup.getByRole("button", { name: /^Start/ }).count(), 0);
+    await tap(mail);
+    await until(() => pc.typed.some((one) => one.includes('"resume":"a2b4"')));
+  } },
+
+  "whoever looks for a folder on a phone sees the end of a long path, finds one by its name and takes it": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const deep = `/home/me/${"projects/customers/northern-region/".repeat(2)}checkout`;
+    pc.files.set(`${deep}/src/a.ts`, "a");
+    pc.files.set(`${deep}/docs/a.md`, "a");
+    await open("/next/new");
+    const folder = field(page, "Directory"), find = page.getByRole("searchbox", { name: "Filter folders" }), use = page.getByRole("button", { name: "Use this folder" }), one = (name: string): Locator => page.getByRole("button", { name, exact: true });
+    const atEnd = (): Promise<boolean> => folder.evaluate((el) => el.scrollWidth > el.clientWidth && el.scrollLeft >= el.scrollWidth - el.clientWidth - 2);
+    await folder.fill(deep);
+    await tap(one("Browse"));
+    await until(atEnd);
+    await see(one("src"));
+    // the end of where one is stands in sight too
+    ok(await page.locator("fieldset").getByTitle(deep, { exact: true }).evaluate((el) => { const range = el.ownerDocument.createRange(), text = el.firstChild!.firstChild!, all = el.getBoundingClientRect(); range.setStart(text, text.textContent!.length - 8); range.setEnd(text, text.textContent!.length); const end = range.getBoundingClientRect(); return end.left >= all.left - 1 && end.right <= all.right + 1; }));
+    await find.fill("DOC");
+    await gone(one("src"));
+    await see(one("docs"));
+    // Enter begins nothing, and Escape takes only the words
+    await find.press("Enter");
+    await find.press("Escape");
+    equal(await find.inputValue(), "");
+    await see(one("src"));
+    await find.fill("nowhere");
+    await see(page.getByText("No folder here has “nowhere” in its name."));
+    await find.fill("src");
+    await tap(one("src"));
+    equal(await folder.inputValue(), `${deep}/src`);
+    await until(async () => await find.inputValue() === "");
+    for (const button of [one("Folder above"), one("Home folder"), use, find]) ok((await button.boundingBox())!.height >= 44);
+    await tap(use);
+    await gone(find);
+    equal(await folder.inputValue(), `${deep}/src`);
+    equal(pc.layouts.length, 0);
+    await tap(one("Browse"));
+    await tap(one("Home folder"));
+    await until(async () => await folder.inputValue() === "~");
+  } },
+
+  "an agent that is not there yet is added from the list of agents, and what was written waits": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    await see(page.locator("[role=log]"));
+    await open("/next/new/checkout");
+    const name = field(page, "Tab name (optional)");
+    await see(name);
+    await name.fill("refunds");
+    const before = await agent(page).textContent();
+    await tap(agent(page));
+    await tap(page.getByRole("option", { name: "Add another agent…" }));
+    await until(() => path(page) === "/next/settings/agents");
+    await gone(name);
+    await page.goBack();
+    await until(async () => path(page) === "/next/new/checkout" && await name.inputValue() === "refunds");
+    equal(await agent(page).textContent(), before);
+    equal(pc.layouts.length, 0);
+  } },
 };

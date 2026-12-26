@@ -232,7 +232,8 @@ async function earlier(folder: string): Promise<(Conversations["conversations"][
       // one that cannot be read is not offered
       const about = await (async () => { const said = await records.about(record); return said && (await Promise.all([said.folder, ...said.others ?? []].map(real))).includes(here) ? said : null; })().catch(() => null);
       if (!about) return [];
-      const { data } = Conversation.safeParse({ ...about, title: besideFiles(about.title, about.folder) || about.title, agent: { id, name }, pane: null });
+      const [title, first] = [about.title, about.first ?? ""].map((words) => besideFiles(words, about.folder) || words);
+      const { data } = Conversation.safeParse({ ...about, title, first: first && first !== title ? first : undefined, agent: { id, name }, pane: null });
       return data ? [{ ...data, record }] : [];
     }));
   })()] : []))).flat(2).sort((a, b) => b.at - a.at).slice(0, MOST);

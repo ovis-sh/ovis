@@ -265,6 +265,8 @@ export interface About {
   folder: string;
   others?: string[];
   title: string;
+  /** What a person said first in it, where that is at hand. */
+  first?: string;
   /** When something was last said in it. */
   at: number;
 }

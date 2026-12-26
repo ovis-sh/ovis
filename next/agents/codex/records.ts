@@ -65,7 +65,7 @@ const homeAt = (record: string): string => /^(.*)[\\/](?:archived_)?sessions[\\/
 const about: Records["about"] = (record) => {
   // an older Codex has no names
   const row = listed(homeAt(record), record), title: string | undefined = row?.["name"] || row?.["title"] || row?.["first_user_message"];
-  return Promise.resolve(row && title ? { resume: row["id"], folder: row["cwd"].replace(/^\\\\\?\\(?=[a-z]:\\)/i, ""), title: titled(title), at: row["updated_at"] * 1000 } : null);
+  return Promise.resolve(row && title ? { resume: row["id"], folder: row["cwd"].replace(/^\\\\\?\\(?=[a-z]:\\)/i, ""), title: titled(title), ...row["first_user_message"] && { first: titled(row["first_user_message"]) }, at: row["updated_at"] * 1000 } : null);
 };
 
 /** What stands around a picture or a sound. */

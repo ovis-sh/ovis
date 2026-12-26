@@ -1,10 +1,11 @@
-import { Check, ChevronDown, ChevronRight, ExternalLink, Eye, EyeOff, Folder as FolderIcon, FolderOpen, FolderPlus, History, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, ChevronRight, ExternalLink, Eye, EyeOff, Folder as FolderIcon, FolderOpen, FolderPlus, History, House, X } from "lucide-react";
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type Agents, type Change, type Conversations, type Folder, LaunchModel, type Models, type Pane, type Start, type Workspace } from "../protocol/v1.ts";
 import { AgentChoice } from "./agent-choice.tsx";
 import { make, nameOf } from "./box/files.ts";
 import { read } from "./box/read.ts";
 import { MOST } from "./chat/comments.ts";
+import { timeOf } from "./chat/foot.tsx";
 import { t as chat } from "./chat/words.ts";
 import { ROW } from "./box/frame.tsx";
 import { t as files } from "./box/words.ts";
@@ -17,14 +18,14 @@ import { change as ask } from "./layout.ts";
 import type { ScreenProps } from "./main.tsx";
 import { type Outbox, uuid, within } from "./outbox.ts";
 import { OverDialog } from "./over-dialog.tsx";
-import { Mark, matching, TOOL, useNow } from "./parts.tsx";
+import { Mark, matching, TOOL } from "./parts.tsx";
 import { isSaid, type PcView } from "./pc.ts";
 import { agentsFace, isOn, linkTo, linkToNew, ownOf, paneOf, pcOf, panesOf, shownOf, workspacesOf } from "./pcs.ts";
 import { recall, remember } from "./remember.ts";
 import { saved, settingsVersion, subscribeSettings } from "./settings.ts";
 import { startsWith } from "./starts.ts";
-import { fetch, isOwn, NARROW } from "./way.ts";
-import { age, language, t } from "./words.ts";
+import { fetch, HOME, isOwn, NARROW } from "./way.ts";
+import { language, t } from "./words.ts";
 import { viewed } from "./workspaces.ts";
 import { draftOf, keepDraft, newTree, TreeFields, treeName, Trees, treeWords, type Tree } from "./worktree.tsx";
 
@@ -35,11 +36,11 @@ const AGENT_BEFORE = "ovis:next-agent";
 const WORDS = {
   en: { newIn: (name: string) => `New tab · ${name}`, newWorkspace: "New workspace", earlierIn: (name: string) => `Earlier sessions · ${name}`, startedIn: "Sessions started in", readingSessions: "Reading sessions…", group: "Group", whereGrouped: "Where the Agents list shows it", pc: "PC", folder: "Directory", browse: "Browse", recentFolders: "Recent folders", agent: "Agent", onlyTerminal: "Shell", lookingForAgents: "Looking for the agents on this PC…", goneWorkspace: "This workspace is not open any more.",
     goOnWith: "Go on with an earlier conversation", openNow: "open now", start: "Start", startAnyway: "Start all the same", starting: "Starting…", maybeStarted: "No answer from the PC. It may have started all the same: look in the list first.",
-    firstMessage: "First message (optional)", tellFirst: "What should it do? It starts with this.", model: "Model", effort: "Effort", permissions: "Permissions", usual: "Agent default", once: "This launch only", startsWith: (how: string) => `Starts with ${how}, as in your settings.`, workspaceName: "Optional workspace label", tabName: "Tab name (optional)", noFolders: "No folders here.", noneSo: (part: string) => `No folder here has “${part}” in its name.`, nameFirst: "Make the new folder first, or cancel it.",
+    firstMessage: "First message (optional)", tellFirst: "What should it do? It starts with this.", model: "Model", effort: "Effort", permissions: "Permissions", usual: "Agent default", once: "This launch only", startsWith: (how: string) => `Starts with ${how}, as in your settings.`, workspaceName: "Optional workspace label", tabName: "Tab name (optional)", noFolders: "No folders here.", noneSo: (part: string) => `No folder here has “${part}” in its name.`, nameFirst: "Make the new folder first, or cancel it.", home: "Home folder", findFolder: "Filter folders", useFolder: "Use this folder", addAgent: "Add another agent…",
     may: { on: "Run without asking", acceptEdits: "Accept edits", auto: "Auto", plan: "Plan", dontAsk: "Don't ask", bypassPermissions: "Bypass permissions", readOnly: "Read only", fullAccess: "Full access" } },
   ko: { newIn: (name: string) => `새 탭 · ${name}`, newWorkspace: "새 워크스페이스", earlierIn: (name: string) => `이전 세션 · ${name}`, startedIn: "세션을 시작한 폴더:", readingSessions: "세션 읽는 중…", group: "그룹", whereGrouped: "에이전트 목록에서 묶어 표시할 그룹", pc: "PC", folder: "작업 폴더", browse: "찾아보기", recentFolders: "최근 폴더", agent: "에이전트", onlyTerminal: "Shell", lookingForAgents: "이 PC에 있는 에이전트를 찾는 중…", goneWorkspace: "이 워크스페이스는 이제 없어요.",
     goOnWith: "이전 대화 이어서 하기", openNow: "열려 있음", start: "시작", startAnyway: "그래도 시작", starting: "시작하는 중…", maybeStarted: "PC가 답하지 않았어요. 그래도 시작됐을 수 있으니 먼저 목록을 보세요.",
-    firstMessage: "첫 메시지 (선택)", tellFirst: "무엇을 시킬까요? 이 말로 바로 시작해요.", model: "모델", effort: "추론 강도", permissions: "권한", usual: "에이전트 기본값", once: "이번 실행에만", startsWith: (how: string) => `설정해 둔 대로 ${how}로 시작해요.`, workspaceName: "워크스페이스 이름 (선택)", tabName: "탭 이름 (선택)", noFolders: "여기에는 폴더가 없어요.", noneSo: (part: string) => `이름에 “${part}”이(가) 들어간 폴더가 여기에 없어요.`, nameFirst: "새 폴더를 먼저 만들거나 취소하세요.",
+    firstMessage: "첫 메시지 (선택)", tellFirst: "무엇을 시킬까요? 이 말로 바로 시작해요.", model: "모델", effort: "추론 강도", permissions: "권한", usual: "에이전트 기본값", once: "이번 실행에만", startsWith: (how: string) => `설정해 둔 대로 ${how}로 시작해요.`, workspaceName: "워크스페이스 이름 (선택)", tabName: "탭 이름 (선택)", noFolders: "여기에는 폴더가 없어요.", noneSo: (part: string) => `이름에 “${part}”이(가) 들어간 폴더가 여기에 없어요.`, nameFirst: "새 폴더를 먼저 만들거나 취소하세요.", home: "홈 폴더", findFolder: "폴더 검색", useFolder: "이 폴더 사용", addAgent: "다른 에이전트 추가…",
     may: { on: "묻지 않고 실행", acceptEdits: "편집 자동 허용", auto: "자동", plan: "계획", dontAsk: "묻지 않기", bypassPermissions: "권한 확인 건너뛰기", readOnly: "읽기 전용", fullAccess: "전체 권한" } },
 }[language];
 type Earlier = Conversations["conversations"][number];
@@ -196,6 +197,9 @@ function Form({ pcs, pc, own, workspace, earlier, tree: wants, setTree, outbox, 
   // no form turns into another one by itself: Enter would begin something else than was meant
   const tree = workspace || from || meant !== null ? wants : null;
   const plan = (tree: Tree): void => { keepDraft(begun, tree); setPlanned(tree); };
+  /** The end of a long path says where one is. A browser goes back to its beginning once somebody has left the field. */
+  const path = useRef<HTMLInputElement>(null), showEnd = (): void => { requestAnimationFrame(() => { const field = path.current; if (field && field !== document.activeElement) field.scrollLeft = field.scrollWidth; }); };
+  useEffect(showEnd, [folder, tree]);
   // terminals that are in no workspace have no folder in common, but a worktree has its own
   const asks = workspace?.folder === undefined && !(workspace && tree), unmade = asks && naming !== null && naming.name.trim() !== "";
   const start = async (asked: Change): Promise<void> => {
@@ -250,7 +254,7 @@ function Form({ pcs, pc, own, workspace, earlier, tree: wants, setTree, outbox, 
     {([[null, workspace ? t.newTab : WORDS.newWorkspace], ["make", treeWords.make], ["open", treeWords.open]] as const).map(([how, label]) => <button key={label} type="button" aria-pressed={tree === how} className="min-h-7 min-w-0 flex-auto truncate rounded-sm px-2 text-sm font-medium text-dim hover:text-text aria-pressed:bg-tab aria-pressed:text-strong aria-pressed:shadow-thumb touch:min-h-10" onClick={() => { if (tree === how) return; setPressed(true); setMeant(null); setState({}); setTree(how); }}>{label}</button>)}
   </div>;
   const who = <Field label={WORDS.agent} {...one && !one.models && Object.keys(runs).length > 0 && { hint: WORDS.startsWith([runs.model, runs.effort].filter(Boolean).join(" · ")) }}>
-    <AgentChoice label={WORDS.agent} plain={WORDS.onlyTerminal} waits={WORDS.lookingForAgents} agents={agents} value={agent} className={FIELD} onChange={setPicked} />
+    <AgentChoice label={WORDS.agent} plain={WORDS.onlyTerminal} waits={WORDS.lookingForAgents} agents={agents} value={agent} className={FIELD} onChange={setPicked} add={{ label: WORDS.addAgent, go: () => go(`${HOME}/settings/agents`) }} />
   </Field>;
 
   return (
@@ -269,10 +273,10 @@ function Form({ pcs, pc, own, workspace, earlier, tree: wants, setTree, outbox, 
           {!tree && !earlier && who}
           {asks ? <Field label={WORDS.folder}>
             <div className="flex gap-2">
-              <input className={`${FIELD} font-mono`} value={folder} aria-label={WORDS.folder} required onChange={({ target }) => setFolder(target.value)} autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} />
+              <input ref={path} onBlur={showEnd} className={`${FIELD} font-mono`} value={folder} aria-label={WORDS.folder} required onChange={({ target }) => setFolder(target.value)} autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} />
               <button type="button" className={`${CHOICE} flex-none rounded-md`} aria-pressed={browsing} onClick={() => { setBrowsing(!browsing); unname(() => null); }}><FolderOpen size={16} />{WORDS.browse}</button>
             </div>
-            {browsing && <Browse {...{ pc, naming, setNaming, making, unname }} at={folder} onPick={setFolder} />}
+            {browsing && <Browse {...{ pc, naming, setNaming, making, unname }} at={folder} onPick={setFolder} onDone={() => { setBrowsing(false); unname(() => null); }} />}
           </Field> : !tree && !earlier && <Field label={WORDS.folder}><p className="flex min-h-8.5 items-center gap-2 rounded-md border border-dashed border-line-strong px-3 text-sm text-text" title={folder}><FolderOpen size={16} className="flex-none text-dim" /><span className="truncate text-left font-mono [direction:rtl]"><span dir="ltr">{folder}</span></span></p></Field>}
           {asks && !browsing && known.length > 1 && <Field label={WORDS.recentFolders}><ul className={`flex gap-2 ${every ? "flex-wrap" : ""}`} aria-label={WORDS.recentFolders}>{(every ? known : known.slice(0, FOLDERS)).map((one) => <li key={one} className="min-w-0"><button type="button" title={one} aria-pressed={one === folder} className={`${CHOICE} rounded-full sheet:px-2.5`} onClick={() => setFolder(one)}><FolderIcon size={14} className="flex-none text-dim sheet:hidden" /><span className="truncate">{nameOf(one)}</span></button></li>)}
             {!every && known.length > FOLDERS && <li className="flex-none"><button type="button" className={`${CHOICE} rounded-full text-dim`} aria-label={`${t.showMore} +${known.length - FOLDERS}`} title={t.showMore} onClick={() => showEvery(true)}>+{known.length - FOLDERS}</button></li>}</ul></Field>}
@@ -377,7 +381,7 @@ export async function earlierOf(pc: PcView, workspace: Workspace, { agent, folde
 
 /** What was talked about in this folder before: a tap goes on with it, or to where it is open. */
 function Talks({ pc, folder, maybe, sought, onPick }: { pc: PcView; folder: string; sought: boolean; /** What may have been started already. */ maybe: Change | undefined; onPick: (earlier: Earlier) => void }) {
-  const now = useNow(60_000), [all, setAll] = useState(sought);
+  const [all, setAll] = useState(sought);
   // where one is open changes with the panes
   const panes = [...pc.entities.values()].flatMap((one) => one.kind === "pane" ? [`${one.id} ${one.agent?.id}`] : []).join();
   const answer = useAnswer<Conversations>(pc, talksIn(folder), panes), found = answer?.conversations ?? [], some = found.length > 0, [open, setOpen] = useState(sought), list = useRef<HTMLUListElement>(null);
@@ -389,8 +393,9 @@ function Talks({ pc, folder, maybe, sought, onPick }: { pc: PcView; folder: stri
     {sought ? <p className="text-xs text-dim">{WORDS.startedIn} <code className="wrap-anywhere">{folder}</code></p> : <h2><button type="button" className={`${ROW} -mx-2 w-auto! px-2 text-dim`} aria-expanded={open} onClick={() => setOpen(!open)}><History size={16} className="flex-none" />{WORDS.goOnWith}{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</button></h2>}
     {open && <ul ref={list} className="flex flex-col rounded-md border border-line p-1">
     {(all ? found : found.slice(0, 6)).map((one) => {
-      const inside = <><Mark agent={one.agent} tint="text-text" /><span className="min-w-0 flex-1 truncate">{one.title}</span><small className="flex-none text-xs text-dim">{one.pane === null ? age(now - one.at) : WORDS.openNow}</small>{one.pane === null ? <History size={14} className="flex-none text-dim" /> : <ExternalLink size={14} className="flex-none text-dim" />}</>;
-      return <li key={keyOf(one)}>{one.pane === null ? <button type="button" className={`${ROW} pl-2 disabled:opacity-50`} disabled={pc.connection !== "live" || (maybe && keyOf(one) === resumed(maybe))} onClick={() => onPick(one)}>{inside}</button> : <a className={`${ROW} pl-2`} href={linkTo(pc, one.pane)} data-replace>{inside}</a>}</li>;
+      const inside = <><Mark agent={one.agent} tint="text-text" /><span className="flex min-w-0 flex-1 flex-col text-left"><span className="line-clamp-2 wrap-anywhere">{one.title}</span>{one.first && <span className="line-clamp-2 text-xs text-dim wrap-anywhere">{one.first}</span>}</span><small className="flex flex-none flex-col items-end text-xs text-dim"><time dateTime={new Date(one.at).toISOString()}>{timeOf(one.at)}</time>{one.pane !== null && WORDS.openNow}</small>{one.pane === null ? <History size={14} className="flex-none text-dim" /> : <ExternalLink size={14} className="flex-none text-dim" />}</>;
+      const row = `${ROW} h-auto! py-2 pl-2`;
+      return <li key={keyOf(one)}>{one.pane === null ? <button type="button" className={`${row} disabled:opacity-50`} disabled={pc.connection !== "live" || (maybe && keyOf(one) === resumed(maybe))} onClick={() => onPick(one)}>{inside}</button> : <a className={row} href={linkTo(pc, one.pane)} data-replace>{inside}</a>}</li>;
     })}
     {!all && found.length > 6 && <li><button type="button" className={`${ROW} pl-2 text-dim`} onClick={() => setAll(true)}>{t.showMore} +{found.length - 6}</button></li>}
   </ul>}</section>;
@@ -400,9 +405,10 @@ function Talks({ pc, folder, maybe, sought, onPick }: { pc: PcView; folder: stri
 type Naming = { name: string; making?: true; why?: string } | null;
 
 /** The folders in a folder: a tap goes into one, which is then the one that is meant. A new one is made in it. Of a path that leads nowhere yet they are those that go on as its last part begins. */
-function Browse({ pc, at, naming, setNaming, making, unname, onPick }: { pc: PcView; at: string; naming: Naming; setNaming: (naming: Naming) => void; making: RefObject<AbortController | null>; unname: (then: (naming: Naming) => Naming) => void; onPick: (folder: string) => void }) {
+function Browse({ pc, at, naming, setNaming, making, unname, onPick, onDone }: { pc: PcView; at: string; /** The folder is the one that is meant. */ onDone: () => void; naming: Naming; setNaming: (naming: Naming) => void; making: RefObject<AbortController | null>; unname: (then: (naming: Naming) => Naming) => void; onPick: (folder: string) => void }) {
   const [{ of, folder, part }, setFolder] = useState<{ of: string; folder: Folder | null; part: string }>({ of: at, folder: null, part: "" }), [why, setWhy] = useState<string | null>(null), live = pc.connection === "live";
-  const [hidden, setHidden] = useState(false), [may, setMay] = useState(false);
+  const [hidden, setHidden] = useState(false), [may, setMay] = useState(false), [words, find] = useState("");
+  useEffect(() => find(""), [at]);
   useEffect(() => () => unname((naming) => naming && { name: naming.name }), [pc.address, at]);
   useEffect(() => {
     // what is seen stays while a cut is short
@@ -426,7 +432,7 @@ function Browse({ pc, at, naming, setNaming, making, unname, onPick }: { pc: PcV
   // out of one that cannot be read too
   const above = part && !why ? folder!.path : folder && (windows ? /^(.*[\\/])[^\\/]+[\\/]?$/ : /^(.*\/)[^/]+\/?$/).exec(why ? at : folder.path)?.[1];
   /** A Mac has the names of its files in parts. */
-  const plain = (name: string): string => name.normalize("NFC").toLowerCase(), sought = plain(part), all = folder?.entries.filter(({ folder, name }) => folder && (hidden || part.startsWith(".") || !name.startsWith(".")) && plain(name).includes(sought)) ?? [];
+  const plain = (name: string): string => name.normalize("NFC").toLowerCase(), sought = plain(part), all = folder?.entries.filter(({ folder, name }) => folder && (hidden || part.startsWith(".") || !name.startsWith(".")) && plain(name).includes(sought) && plain(name).includes(plain(words.trim()))) ?? [];
   // those that begin so stand before those that have it somewhere
   const begins = ({ name }: { name: string }): boolean => plain(name).startsWith(sought), shown = [...all.filter(begins), ...all.filter((one) => !begins(one))];
   const store = async (): Promise<void> => {
@@ -440,11 +446,21 @@ function Browse({ pc, at, naming, setNaming, making, unname, onPick }: { pc: PcV
     if (failed === null) onPick(path);
   };
   // those of the folder before go nowhere while the next one is on its way
-  return <fieldset disabled={of !== at && !why} className="flex max-h-72 min-w-0 flex-col rounded-md border border-line p-1">
+  return <fieldset disabled={of !== at && !why} className="flex max-h-88 min-w-0 flex-col rounded-md border border-line p-1">
     {folder && <div className="flex flex-none items-center">
-      {above ? <button type="button" className={`${ROW} min-w-0 flex-1 pl-2 text-dim`} onClick={() => onPick(above.length > 1 && /[\\/]$/.test(above) && !/^[a-z]:\\$/i.test(above) ? above.slice(0, -1) : above)}><FolderIcon size={16} className="flex-none" />{files.folderAbove}</button> : <span className="flex-1" />}
+      <button type="button" className={`${TOOL} text-dim disabled:opacity-50`} disabled={!above} aria-label={files.folderAbove} title={files.folderAbove} onClick={() => onPick(above!.length > 1 && /[\\/]$/.test(above!) && !/^[a-z]:\\$/i.test(above!) ? above!.slice(0, -1) : above!)}><ArrowUp size={16} /></button>
+      <button type="button" className={`${TOOL} text-dim`} aria-label={WORDS.home} title={WORDS.home} onClick={() => onPick("~")}><House size={16} /></button>
+      <span className="min-w-0 flex-1 truncate px-1 text-left font-mono text-xs text-strong [direction:rtl]" title={folder.path}><span dir="ltr">{folder.path}</span></span>
       {!why && <><button type="button" className={`${TOOL} text-dim aria-pressed:text-accent`} aria-pressed={hidden} aria-label={files.showHidden} title={files.showHidden} onClick={() => setHidden(!hidden)}>{hidden ? <Eye size={16} /> : <EyeOff size={16} />}</button>
         {may && <button type="button" className={`${TOOL} text-dim`} aria-label={files.newFolder} title={files.newFolder} aria-expanded={naming !== null} onClick={() => unname(() => naming ? null : { name: "" })}><FolderPlus size={16} /></button>}</>}
+    </div>}
+    {folder && !why && <div className="flex flex-none items-center gap-2 p-1">
+      <input type="search" className={FIELD} value={words} aria-label={WORDS.findFolder} placeholder={WORDS.findFolder} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} onChange={({ target }) => find(target.value)} onKeyDown={(event) => {
+        if (composes(event.nativeEvent)) return;
+        if (event.key === "Enter") event.preventDefault();
+        if (event.key === "Escape" && words) { event.preventDefault(); event.stopPropagation(); find(""); }
+      }} />
+      <button type="button" className={`${BUTTON} bg-primary text-on-primary`} disabled={part !== "" || naming !== null} onClick={onDone}>{WORDS.useFolder}</button>
     </div>}
     {naming && <div className="flex flex-none items-center gap-2 pl-2 text-dim"><FolderPlus size={16} className="flex-none" />
       <input autoFocus value={naming.name} readOnly={naming.making} aria-label={files.newFolder} placeholder={files.nameOfNew} maxLength={1000} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} enterKeyHint="done"
@@ -461,7 +477,7 @@ function Browse({ pc, at, naming, setNaming, making, unname, onPick }: { pc: PcV
     <div className="min-h-0 overflow-y-auto overscroll-contain">
       {why && <p className="p-2 text-sm text-dim" role="status">{files.noFile[why as keyof typeof files.noFile] ?? files.noFile.failed}</p>}
       {!why && shown.map(({ name }) => <button key={name} type="button" className={`${ROW} pl-2`} onClick={() => onPick(into(name))}><FolderIcon size={16} className="flex-none text-dim" /><span className="truncate">{name}</span></button>)}
-      {!why && folder && shown.length === 0 && <p className="p-2 text-sm text-dim">{part ? WORDS.noneSo(part) : WORDS.noFolders}</p>}
+      {!why && folder && shown.length === 0 && <p className="p-2 text-sm text-dim">{words.trim() || part ? WORDS.noneSo(words.trim() || part) : WORDS.noFolders}</p>}
       {!why && folder?.cut && <p className="p-2 text-sm text-dim">{files.andMore}</p>}
     </div>
   </fieldset>;
