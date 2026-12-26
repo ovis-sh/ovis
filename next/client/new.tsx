@@ -44,16 +44,18 @@ const WORDS = {
 }[language];
 type Earlier = Conversations["conversations"][number];
 /** What somebody wrote into the form of a workspace, or of new work, and has not begun: it stays in this tab, for whoever looks something up in between. */
-interface Written { folder?: string | undefined; name?: string; first?: string; /** The page went away while it was being begun, and nobody knows what came of it. */ began?: boolean }
+interface Written { folder?: string | undefined; name?: string; first?: string; /** Nobody knows what came of what was begun here: the PC did not answer, or the page went away before. It stays, whatever else is written or thrown away, until somebody begins again, who is told of it. */ began?: boolean }
 const WRITTEN = "ovis:next-new-work";
 const written = new Map<string, Written>((() => { try { return JSON.parse(sessionStorage.getItem(WRITTEN) ?? "[]"); } catch { return []; } })());
 /** What was begun and may not have been, with what somebody wrote there since: none of the words is lost, and else the newer goes. */
 const joined = (was: Written, since: Written | undefined): Written => ({ ...was, ...since, first: [...new Set([was.first, since?.first])].filter(Boolean).join("\n\n") });
 function write(form: string, now: Written | null): void {
-  const all = { ...now && written.get(form), began: false, ...now };
+  const all = now ? { ...written.get(form), ...now } : {};
   if (Object.values(all).some(Boolean)) written.set(form, all); else written.delete(form);
   try { sessionStorage.setItem(WRITTEN, JSON.stringify([...written])); } catch { /* until the page is closed */ }
+  for (const tell of listeners) tell();
 }
+const listeners = new Set<() => void>(), hear = (tell: () => void): () => void => { listeners.add(tell); return () => { listeners.delete(tell); }; };
 /** Only the folder and a first message stay where nobody knows whether the start came through: a name would leak into the next work. */
 const keptOf = (was: Written | undefined): Written | null => {
   const kept: Written = { ...was?.folder && { folder: was.folder }, ...was?.first?.trim() && { first: was.first! } };
@@ -64,8 +66,7 @@ for (const [name, was] of [...written]) {
   const form = /^going:\S+ ([^]*)$/.exec(name)?.[1], since = form === undefined ? undefined : written.get(form);
   if (form === undefined) continue;
   written.delete(name);
-  const kept = keptOf(was);
-  write(form, kept ? { ...joined(kept, since), began: true } : since ?? null);
+  write(form, { ...joined(keptOf(was) ?? {}, since), began: true });
 }
 /** How long something is waited for that a PC knows. */
 const PATIENCE_MS = 20_000;
@@ -148,7 +149,9 @@ function Form({ pcs, pc, own, workspace, earlier, tree: wants, setTree, outbox, 
   // the one that was started last may not be on this PC, and then it is a plain terminal, as in today's Ovis; null until that is known
   const agent = picked === "" ? "" : agents === null ? null : agents.some(({ id }) => id === picked) ? picked : "";
   // `maybe`: what nobody answered for. It is begun once more only as it was, and by somebody who was told
-  const [state, setState] = useState<{ sending?: true; pane?: string; /** Not every PC tells at once that an agent runs there. */ agent?: boolean; failed?: string; maybe?: Change }>(() => written.get(begun)?.began ? { failed: WORDS.maybeStarted } : {});
+  const [state, setState] = useState<{ sending?: true; pane?: string; /** Not every PC tells at once that an agent runs there. */ agent?: boolean; failed?: string; maybe?: Change }>({});
+  /** What was begun here before may have been: whoever begins now is told so first, also in a form that was opened anew. */
+  const unsure = useSyncExternalStore(hear, () => written.get(begun)?.began === true);
   const { pane: made = null, failed } = state, starting = state.sending || (made !== null && isOn(pc)), stands = made !== null && paneOf(pc, made) !== undefined;
   useSyncExternalStore(subscribeSettings, settingsVersion);
   // that of the last work in this folder, until somebody chose here
@@ -202,13 +205,13 @@ function Form({ pcs, pc, own, workspace, earlier, tree: wants, setTree, outbox, 
     const open = talks.conversations.find((one) => one.pane !== null && keyOf(one) === wanted);
     // what may have begun is no draft any more, for whoever comes back meanwhile either
     const wrote = written.get(begun);
-    write(begun, open && wrote?.first?.trim() ? { first: wrote.first } : null);
+    write(begun, open && wrote?.first?.trim() ? { first: wrote.first, began: false } : null);
     if (open) return setState({ pane: open.pane! });
-    const saved = keptOf(wrote), going = saved ? `going:${uuid()} ${begun}` : null;
-    if (going) write(going, saved);
+    const saved = keptOf(wrote), going = `going:${uuid()} ${begun}`;
+    write(going, { ...saved, began: true });
     const outcome = await ask(pc.address, change);
-    // the folder and the words of a message are not lost where nobody can say what became of it
-    if (!("pane" in outcome) && wrote) write(begun, { ...joined("failed" in outcome ? wrote : saved ?? {}, written.get(begun)), began: !("failed" in outcome) && saved !== null });
+    // the folder and the words of a message are not lost where nobody can say what became of it. A refusal says nothing of the one before, which may stand all the same
+    if (!("pane" in outcome)) write(begun, { ...joined(("failed" in outcome ? wrote : saved) ?? {}, written.get(begun)), began: !("failed" in outcome) || wrote?.began === true });
     if ("pane" in outcome && asks && "folder" in change && change.folder) rememberFolder(pc, change.folder);
     if ("pane" in outcome && outcome.pane && groups && change.do !== "open_worktree") {
       keepGroup(pc.address, folder, group);
@@ -220,11 +223,11 @@ function Form({ pcs, pc, own, workspace, earlier, tree: wants, setTree, outbox, 
     // words that nobody was told wait here, where another beginning took the place of theirs
     if ("pane" in outcome && !told && wrote?.first?.trim()) write(begun, joined({ first: wrote.first }, written.get(begun)));
     const sent = "pane" in outcome && outcome.pane && told ? outbox.send(pc.address, outcome.pane, { kind: "message", text: told.text, files: [], conversation: null, after: null, begun: true }, told.request) : null;
-    if (going) { if (sent) void sent.finally(() => write(going, null)); else write(going, null); }
+    if (sent) void sent.finally(() => write(going, null)); else write(going, null);
     // but for what was written since, by somebody who came back meanwhile
     const kept = "pane" in outcome && draftOf(begun);
     if (kept) { if (change.do !== "new_worktree") keepDraft(begun, { ...kept, agent: undefined }); else if (kept.branch.trim() === change.branch) keepDraft(begun, null); }
-    setState("unsure" in outcome ? { failed: WORDS.maybeStarted, maybe: change } : "failed" in outcome ? { failed: treeWords.whyNot[outcome.code ?? ""] ?? outcome.failed, ...again } : { pane: outcome.pane ?? "", agent: "start" in change && change.start !== undefined });
+    setState("unsure" in outcome ? { maybe: change } : "failed" in outcome ? { failed: treeWords.whyNot[outcome.code ?? ""] ?? outcome.failed, ...again } : { pane: outcome.pane ?? "", agent: "start" in change && change.start !== undefined });
   };
   const begin = (chosen: Start | undefined): void => void start({ ...from && tree ? { do: "new_worktree", workspace: from.id, branch: planned.branch.trim(), ...planned.base.trim() && { base: planned.base.trim() } } : workspace ? { do: "new_tab", workspace: workspace.id, ...folder ? { folder } : {} } : { do: "new_workspace", folder }, ...(tree ? treeName(planned) : name).trim() ? { name: (tree ? treeName(planned) : name).trim() } : {}, ...chosen ? { start: chosen } : {} });
 
@@ -292,9 +295,9 @@ function Form({ pcs, pc, own, workspace, earlier, tree: wants, setTree, outbox, 
           {isOn(pc) && !tree && <Talks pc={pc} folder={folder} maybe={maybe} sought={earlier} onPick={({ agent, resume }) => begin({ agent: agent.id, resume, ...may?.agent === agent.id && permits(agent.id, may.permission) })} />}
         </fieldset>
       </div>
-      <p className="flex-none px-5 pb-3 text-sm text-dim empty:hidden" role="status">{starting ? tree ? treeWords[tree === "make" ? "creating" : "opening"] : WORDS.starting : failed ? <span className="text-blocked">{failed}</span> : !isOn(pc) ? t.connection[pc.connection] : unmade ? WORDS.nameFirst : tree && !from && treeWords.notNow}</p>
+      <p className="flex-none px-5 pb-3 text-sm text-dim empty:hidden" role="status">{starting ? tree ? treeWords[tree === "make" ? "creating" : "opening"] : WORDS.starting : failed || unsure ? <span className="text-blocked">{failed ?? WORDS.maybeStarted}</span> : !isOn(pc) ? t.connection[pc.connection] : unmade ? WORDS.nameFirst : tree && !from && treeWords.notNow}</p>
       <footer className="flex flex-none justify-end gap-2 border-t border-hair bg-well px-5 py-3">
-        <button type="button" className={`${BUTTON} hover:bg-hover`} disabled={starting} onClick={() => { write(begun, null); keepDraft(begun, null); closeOver(); }}>{t.cancel}</button>
+        <button type="button" className={`${BUTTON} hover:bg-hover`} disabled={starting} onClick={() => { write(begun, { folder: undefined, name: "", first: "" }); keepDraft(begun, null); closeOver(); }}>{t.cancel}</button>
         {tree !== "open" && (!earlier || maybe) && <button type="submit" className={`${BUTTON} min-w-22 bg-primary text-on-primary`} disabled={starting || !live || long || /* its settings are not known yet */ own.connection === "connecting" || unmade || (!folder && asks) || agent === null || (tree === "make" && !(from && planned.branch.trim()))}>{maybe ? WORDS.startAnyway : tree ? treeWords.create : WORDS.start}</button>}
       </footer>
     </form>

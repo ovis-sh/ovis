@@ -186,4 +186,67 @@ export const NEW_WAYS: Ways = {
     await page.goBack();
     await until(() => path(page) === "/next/pane/pay");
   } },
+
+  "that new work may have begun is told again to whoever closes its form and comes back, whatever was written there": { ...PC, async walk({ page, pc, open }) {
+    withTrees(pc);
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    const popup = page.getByRole("dialog").filter({ has: page.getByRole("heading", { level: 1 }) }), warned = popup.getByText(/It may have started all the same/), start = popup.getByRole("button", { name: "Start", exact: true });
+    const opens = async (name: string): Promise<void> => { await menuOf(page, row(page, "workspace", "|checkout")); await entry(page, name).click(); await see(popup); };
+    const loses = async (button: Locator): Promise<void> => { pc.loseNext = 1; await button.click(); await see(popup.getByRole("button", { name: "Start all the same" })); await see(warned); };
+    const away = async (): Promise<void> => { await page.keyboard.press("Escape"); await gone(popup); };
+    // a form that nobody touched
+    await opens("New tab with agent…");
+    await loses(start);
+    await away();
+    await opens("New tab with agent…");
+    await see(warned);
+    // neither a word more, nor what is thrown away, nor a page that is loaded again says what came of it
+    await field(page, "Tab name (optional)").fill("Again");
+    await see(warned);
+    await popup.getByRole("button", { name: "Cancel", exact: true }).click();
+    await gone(popup);
+    await opens("New tab with agent…");
+    await see(warned);
+    equal(await field(page, "Tab name (optional)").inputValue(), "");
+    await page.reload();
+    await see(warned);
+    // nor does a refusal
+    pc.refuses = "No";
+    await start.click();
+    await see(popup.getByText("No", { exact: true }));
+    pc.refuses = null;
+    await away();
+    await opens("New tab with agent…");
+    await see(warned);
+    // who begins once more was told
+    const before = pc.layouts.length;
+    await start.click();
+    await gone(popup);
+    equal(pc.layouts.length, before + 1);
+    await opens("New tab with agent…");
+    await see(start);
+    equal(await warned.count(), 0);
+    // with only a branch
+    await away();
+    await opens("New worktree");
+    await field(page, "Branch").fill("fix/twice");
+    await loses(popup.getByRole("button", { name: "Create worktree" }));
+    await away();
+    await opens("New worktree");
+    await see(warned);
+    equal(await field(page, "Branch").inputValue(), "fix/twice");
+  } },
+
+  "that new work may have begun is told after the page was thrown away while an untouched form began": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/new");
+    pc.delayMs = 3_000;
+    await page.getByRole("button", { name: "Start", exact: true }).click();
+    await see(page.getByText("Starting…"));
+    await until(() => pc.came.includes("/v1/layout"));
+    pc.delayMs = 0;
+    await open("/next/new");
+    await see(page.getByText(/It may have started all the same/));
+  } },
 };
