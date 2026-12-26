@@ -275,14 +275,15 @@ an empty profile of its own.
 `browser.hand_over` gives the page to the person for what is theirs to do there, with a `reason`: one line of plain text of
 up to 160 characters, without an address. The page is theirs as if they had taken it, until they give it back or close it.
 Meanwhile the agent's pane waits for them as with a question: in the list, in its count and in their devices' alerts, which
-show the reason and never the page's address or title. `ovis sdk follow PANEL_ID` waits for the page without a limit, and in a
-program `browser.state` with `after`, the `seq` of the last answer, for up to 25 seconds: while the person has the page
-nothing is told of what they do there, not even that something changed.
+show the reason and never the page's address or title. Where Ovis knows no agent in that pane, as beside a script, only the
+pane itself shows it. `ovis sdk follow PANEL_ID` waits for the page without a limit, and in a program `browser.state` with
+`after`, the `seq` of the last answer, for up to 25 seconds: while the person has the page nothing is told of what they do
+there, not even that something changed.
 
 An agent is told to hand over each sign-in, code and password, and the last press that pays, sends an application, posts or
 deletes. Whoever would rather leave that last press to the agents turns off **I press the last button myself** in the
-Permissions settings of the new Ovis, for this PC: `browser.control` then answers in its `handOver` that it is the agent's. That is a rule
-the agents are told, not a lock: Ovis does not know which press pays, and stops none.
+Permissions settings of the new Ovis, for this PC: `browser.control` then answers in its `handOver` that it is the agent's.
+That is a rule the agents are told, not a lock: Ovis does not know which press pays, and stops none.
 
 ```sh
 ovis sdk call browser.open --input '{"paneId":"w1:p1","url":"https://example.com/","place":"split"}'
