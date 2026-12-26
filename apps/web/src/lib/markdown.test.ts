@@ -456,6 +456,94 @@ describe("autolinks", () => {
   it("links inside emphasis", () => {
     expect(parseInline("**https://example.com**")).toEqual([{ type: "strong", children: [link("https://example.com")] }]);
   });
+
+  it("opens labeled and parenthesized sandbox artifacts through the file viewer", () => {
+    const label = "전체 정리 내역과 항목별 보존 사유";
+    const path = "/mnt/data/cleanup-summary.md";
+    const uri = `sandbox:${path}`;
+    expect(parseInline(`[${label}](${uri})`)).toEqual([
+      { type: "file", path, written: uri, children: [{ type: "text", value: label }] },
+    ]);
+    expect(parseInline(`${label} (${uri})`)).toEqual([
+      { type: "text", value: `${label} (` },
+      { type: "file", path, written: uri, children: [{ type: "text", value: uri }] },
+      { type: "text", value: ")" },
+    ]);
+    expect(shownText(parseInline(`[${label}](${uri})`), true)).toBe(`${label} (${uri})`);
+    expect(shownText(parseInline(uri), true)).toBe(uri);
+    const encoded = "sandbox:/mnt/data/정리%20내역.md";
+    expect(parseInline(`${encoded}에서 확인`)).toMatchObject([
+      { type: "file", path: "/mnt/data/정리 내역.md", children: [{ type: "text", value: encoded }] },
+      { type: "text", value: "에서 확인" },
+    ]);
+    expect(parseInline(`[내역](${encoded})`)).toMatchObject([{ type: "file", path: "/mnt/data/정리 내역.md" }]);
+    expect(parseInline(`https://example.org/${uri}`)).toEqual([link(`https://example.org/${uri}`)]);
+  });
+
+  it("keeps filename parentheses inside sandbox links and surrounding text outside", () => {
+    const path = "/mnt/data/report(1).md";
+    const uri = `sandbox:${path}`;
+    expect(parseInline(`[내역](${uri})`)).toMatchObject([{ type: "file", path }]);
+    expect(parseInline(`내역 (${uri})에서도 확인`)).toMatchObject([
+      { type: "text", value: "내역 (" }, { type: "file", path }, { type: "text", value: ")에서도 확인" },
+    ]);
+    expect(parseInline(`(${uri}),https://example.org`)).toMatchObject([
+      { type: "text", value: "(" }, { type: "file", path }, { type: "text", value: ")," }, link("https://example.org"),
+    ]);
+    expect(parseInline(healStreamingMarkdown(`[${uri}](sandbox:/mnt/data/second.md`))).toEqual([{ type: "text", value: uri }]);
+    expect(parseInline(healStreamingMarkdown(`[내역](${uri}`))).toEqual([{ type: "text", value: "내역" }]);
+  });
+
+  it("separates adjacent sandbox and web links in chat and file preview", () => {
+    const source = "sandbox:/mnt/data/a.md,sandbox:/mnt/data/b.md,https://example.org";
+    const expected = [
+      { type: "file", path: "/mnt/data/a.md" }, { type: "text", value: "," },
+      { type: "file", path: "/mnt/data/b.md" }, { type: "text", value: "," }, link("https://example.org"),
+    ];
+    expect(parseInline(source)).toMatchObject(expected);
+    expect(parsePreviewMarkdown(source)).toMatchObject([{ type: "paragraph", lines: [expected] }]);
+  });
+
+  it("recognizes a bare sandbox address in file preview", () => {
+    const uri = "sandbox:/mnt/data/report.md";
+    expect(parsePreviewMarkdown(`${uri} /tmp/valid.md`)).toMatchObject([
+      { type: "paragraph", lines: [[{ type: "file", path: "/mnt/data/report.md" }, { type: "text", value: " /tmp/valid.md" }]] },
+    ]);
+  });
+
+  it("shows the original sandbox address once in read-only chat history", () => {
+    const uri = "sandbox:/mnt/data/report.md";
+    withLanguages(["en"], () => {
+      for (const source of [`내역 (${uri})`, `[내역](${uri})`]) {
+        const html = renderToStaticMarkup(createElement(SettingsProvider, { children: createElement(Markdown, { children: source }) }));
+        expect(html.replace(/<[^>]*>/g, "")).toBe(`내역 (${uri})`);
+      }
+    });
+  });
+
+  it("rejects sandbox addresses outside the artifact directory and unsafe encodings", () => {
+    for (const uri of [
+      "sandbox://host/mnt/data/a.md", "sandbox:///mnt/data/a.md", "sandbox:/mnt/data/", "sandbox:/mnt/data2/a.md",
+      "sandbox:/mnt/data/../a.md", "sandbox:/mnt/data/%2e%2e/a.md", "sandbox:/mnt/data/a%2F..%2Fb.md",
+      "sandbox:/mnt/data/..%5Ca.md", "sandbox:/mnt/data/a%00.md", "sandbox:/mnt/data/bad%.md",
+      "sandbox:/mnt/data/a.md?query", "sandbox:/mnt/data/a.md#fragment", "othersandbox:/mnt/data/a.md",
+    ]) {
+      expect(markdownFileTarget(uri), uri).toBeNull();
+      expect(parseInline(uri).some((node) => node.type === "file" || node.type === "link"), uri).toBe(false);
+    }
+  });
+
+  it("does not turn a rejected sandbox address into a partial file button", () => {
+    const source = "sandbox:/mnt/data/../a.md sandbox://host/mnt/data/b.md\n\nsandbox:/ /tmp/valid.md";
+    withLanguages(["en"], () => {
+      const html = renderToStaticMarkup(createElement(SettingsProvider, { children: createElement(OpenFileContext.Provider, {
+        value: () => {}, children: createElement(Markdown, { children: source }),
+      }) }));
+      expect(html.match(/<button/g)).toHaveLength(1);
+      expect(html).toContain("Open /tmp/valid.md");
+    });
+  });
+
   it("opens a labeled local file URI through the file viewer", () => {
     expect(parseInline("file:///tmp/README.md")).toEqual([
       { type: "file", path: "/tmp/README.md", children: [{ type: "text", value: "file:///tmp/README.md" }] },
@@ -578,7 +666,7 @@ describe("text no one wrote by hand", () => {
     // These searches have no variable-length backtracking inside one attempt. The token pattern
     // is deliberately absent: a single global exec of it can search quadratically before failing.
     const searches = new Set([
-      /[`[<*_~$]|:codex-file-citation\{|\\\(|file:\/\/\/|https?:\/\/|www\./gi,
+      /[`[<*_~$]|:codex-file-citation\{|\\\(|file:\/\/\/|sandbox:\/|https?:\/\/|www\./gi,
       /\n/g, /}/g, /[\n\r\u2028\u2029]/g, /\\\)/g, /\$/g, /[\]\n]/g, /[\s)]/g,
       /[^ \t]/g, /["\n]/g, /['\n]/g, /[()\n]/g,
       /_(?![\p{L}\p{N}\p{M}_])/gu,

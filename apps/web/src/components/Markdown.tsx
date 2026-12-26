@@ -4,7 +4,7 @@ import { cn } from "./ui/cn.ts";
 import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { BookOpen, Check, CircleDot, Copy, GitBranch, GitCommitHorizontal, GitMerge, GitPullRequest, Globe, ImageOff, Info, Lightbulb, Maximize2, MessageSquareWarning, OctagonAlert, TriangleAlert, WrapText } from "lucide-react";
 
-import { foldCode, healStreamingMarkdown, mathNestsTooDeep, parseInline, parseMarkdown, type InlineNode, LIST_NUMBER_LIMIT, type ListBlock, type MarkdownBlock, tableCellBreaks } from "../../../../packages/protocol/markdown.ts";
+import { foldCode, healStreamingMarkdown, mathNestsTooDeep, parseInline, parseMarkdown, shownText, type InlineNode, LIST_NUMBER_LIMIT, type ListBlock, type MarkdownBlock, tableCellBreaks } from "../../../../packages/protocol/markdown.ts";
 import { SizedCache } from "../lib/sizedCache.ts";
 import { parseCachedMarkdown } from "../lib/markdownCache.ts";
 import { splitStreamingMarkdownBlocks } from "../lib/markdownStreamBlocks.ts";
@@ -379,6 +379,7 @@ function Inline({ nodes, interactive = true, standalone = false }: { nodes: Inli
     const key = `${node.type}-${index}`;
     switch (node.type) {
       case "text": {
+        if (/^sandbox:\/\S+$/i.test(node.value)) return <span key={key}>{node.value}</span>;
         const plain = (piece: string, p: number) => {
           if (open === null) return piece;
           return <Fragment key={p}>{splitFilePaths(piece).map((part, n) => typeof part === "string" ? part : <FilePathLink key={n} path={part.path} code={false} open={open} />)}</Fragment>;
@@ -430,9 +431,12 @@ function Inline({ nodes, interactive = true, standalone = false }: { nodes: Inli
       }
       case "file": {
         const label = <Inline nodes={node.children} interactive={false} />;
-        return open !== null
-          ? <MarkdownFileButton key={key} path={node.path} open={open}>{label}</MarkdownFileButton>
-          : <span key={key}>{label} (<code>{node.path}</code>)</span>;
+        if (open !== null) return <MarkdownFileButton key={key} path={node.path} open={open}>{label}</MarkdownFileButton>;
+        if (node.written && /^sandbox:/i.test(node.written)) {
+          if (node.written === shownText(node.children)) return <span key={key}>{label}</span>;
+          return <span key={key}>{label} (<code>{node.written}</code>)</span>;
+        }
+        return <span key={key}>{label} (<code>{node.path}</code>)</span>;
       }
     }
   })}</>;
