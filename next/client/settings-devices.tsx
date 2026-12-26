@@ -116,14 +116,15 @@ export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: r
     if (check) setChecking(true);
     try {
       const r = await fetch(`${own.address}/api/devices${check ? "?check=1" : ""}`, { cache: "no-store" });
-      if (!r.ok) { if (r.status === 401) void loadHealth(); const { message } = await readError(r, dw.devices.loadFailed); if (!isOld()) { setDevError(message); setDevices((c) => c ?? []); } return null; }
+      if (!r.ok) { if (r.status === 401) void loadHealth(); const { message } = await readError(r, dw.devices.loadFailed); if (check || !isOld()) { setDevError(message); setDevices((c) => c ?? []); } return null; }
       const body = await r.json() as { devices?: PairedDevice[]; revoke_all?: string }, list = Array.isArray(body.devices) ? body.devices : [];
-      if (isOld()) return list;
+      // the PC reads its list only once a check is over, and it may still be older than what came since: nobody can tell, so it is asked again
+      if (isOld()) return check ? await loadDevices() : list;
       asked.current.shown = which;
       if (knownIds.current !== null) { const fresh = list.find((d) => !d.through_account && !knownIds.current!.has(d.id)); if (fresh) { setPairedNote(dw.devices.pairedNotice(fresh.label)); setRevokedAllNote(false); } }
       knownIds.current = new Set(list.map((d) => d.id));
       setDevices(list); setRevokeAllLocal(body.revoke_all === "local_only"); setDevError(null); return list;
-    } catch { if (!isOld()) { setDevError(dw.devices.loadFailed); setDevices((c) => c ?? []); } return null; }
+    } catch { if (check || !isOld()) { setDevError(dw.devices.loadFailed); setDevices((c) => c ?? []); } return null; }
     finally { if (check) setChecking(false); }
   }, [own.address, ownLive, loadHealth]);
   /** After what may have ended this browser's own way in. `ends`: it has, where the PC does not say otherwise. */

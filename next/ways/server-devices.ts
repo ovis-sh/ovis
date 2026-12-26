@@ -37,8 +37,10 @@ export interface PcDevicesState {
   revokeFail: boolean;
   revokeAllLocalOnly: boolean;
   deviceChecks: number;
-  /** The answer to a check goes out once this is over, with the devices of the moment it was asked for. */
+  /** A check takes so long: only then the PC reads its list. */
   checkTakes: Promise<void>;
+  /** And its answer is so long on its way. */
+  checkComes: Promise<void>;
   /** Who only wants the list has it as it is once this is over. */
   listTakes: Promise<void>;
   pendingCode: { code: string; id: string; expiresAt: number; for_pc?: string } | null;
@@ -71,7 +73,7 @@ export function createDevicesState(): PcDevicesState {
   return {
     authVia: "local", authBearer: false, ownWindow: true, tokenConfigured: false, signedOut: false, signOutFail: false, gateClosed: false, machineProfile: false,
     accountId: null, accountProvider: null, accountAddRequired: false, accountGone: false, accountWaiting: false, accountStrict: null, accountFail: false,
-    devices: [], devicesFail: false, deviceMutateFail: false, revokeFail: false, revokeAllLocalOnly: false, deviceChecks: 0, checkTakes: Promise.resolve(), listTakes: Promise.resolve(),
+    devices: [], devicesFail: false, deviceMutateFail: false, revokeFail: false, revokeAllLocalOnly: false, deviceChecks: 0, checkTakes: Promise.resolve(), checkComes: Promise.resolve(), listTakes: Promise.resolve(),
     pendingCode: null, pairCancels: [], usesAtOnce: null, pairTtlMs: 600_000, pairForPc: null, pairFail: false, pairRefused: false, pairRateLimited: false, pairCounter: 0, relayApprover: true,
     relayStatus: { phase: "off", blocked: null, error: null, sessions: 0, direct: { on: false } }, relayFail: false,
     relayUsage: { session: { sent: 0, received: 0, seconds: 0 }, today: { sent: 0, received: 0 }, last_7_days: { sent: 0, received: 0 } },
@@ -241,10 +243,10 @@ export async function handleDevicesApi(request: Request, pathname: string, query
     if (pathname === "/api/devices" && request.method === "GET") {
       if (d.devicesFail) return fail(503, "device_store_unavailable", "Device store unavailable");
       if (query.get("check") === "1" && !own.watch) d.deviceChecks += 1;
-      if (query.get("check") !== "1") await d.listTakes;
+      await (query.get("check") === "1" ? d.checkTakes : d.listTakes);
       const devices = own.watch ? d.devices.map((dev) => { const copy = { ...dev }; delete copy.connection; return copy; }) : d.devices;
       const said = { devices: [...devices], ...(d.revokeAllLocalOnly ? { revoke_all: "local_only" } : {}) };
-      if (query.get("check") === "1") await d.checkTakes;
+      if (query.get("check") === "1") await d.checkComes;
       return Response.json(said, { headers: NO_STORE });
     }
     if (pathname === "/api/devices/pair" && request.method === "POST") {

@@ -184,7 +184,7 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     ];
     // the PC has looked by then, and its answer is long on its way
     const { promise: takes, resolve: goes } = Promise.withResolvers<void>();
-    pc.dev.checkTakes = takes;
+    pc.dev.checkComes = takes;
     await open("/next/settings/environments");
     await see(page.getByText("Old phone"));
     await page.getByRole("button", { name: "Check now" }).click();
@@ -200,6 +200,27 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     equal(await page.getByText("Old phone").count(), 0);
   } },
 
+  "a check of the devices that takes long tells what has changed since, though the list was read again meanwhile": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const seen = { role: "drive", created_at: "2026-12-20T00:00:00Z", last_seen_at: new Date().toISOString(), current: false } as const;
+    pc.dev.devices = [{ ...seen, id: "0000000000000001", label: "Chrome (Mac)", current: true, via_relay: true }, { ...seen, id: "0000000000000002", label: "Old phone" }];
+    const { promise: takes, resolve: goes } = Promise.withResolvers<void>();
+    pc.dev.checkTakes = takes;
+    await open("/next/settings/environments");
+    await see(page.getByText("Old phone"));
+    await page.getByRole("button", { name: "Check now" }).click();
+    await until(() => pc.dev.deviceChecks === 1);
+    await page.getByRole("button", { name: "Rename Old phone" }).click();
+    await page.getByRole("textbox", { name: "Device name" }).fill("Work phone");
+    await page.getByRole("button", { name: "Save name" }).click();
+    await see(page.getByText("Work phone"));
+    // one more was let in from elsewhere before the check is over
+    pc.dev.devices.push({ ...seen, id: "0000000000000003", label: "Tablet" });
+    goes();
+    await see(page.getByText("Paired: Tablet."));
+    await see(page.getByRole("button", { name: "Remove Tablet from this PC" }));
+  } },
+
   "devices that were all revoked are not told as paired anew by a check from before": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.dev.authVia = "token";
@@ -208,7 +229,7 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     await open("/next/settings/environments");
     await see(page.getByText("Old phone"));
     const check = Promise.withResolvers<void>(), list = Promise.withResolvers<void>();
-    pc.dev.checkTakes = check.promise;
+    pc.dev.checkComes = check.promise;
     pc.dev.listTakes = list.promise;
     const checked = page.waitForResponse((answer) => answer.url().endsWith("/api/devices?check=1"));
     await page.getByRole("button", { name: "Check now" }).click();
