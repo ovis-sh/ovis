@@ -27,7 +27,7 @@ import { pullChoices, PullFoot } from "../pull.tsx";
 import { standOf } from "../read.ts";
 import { recall, remember } from "../remember.ts";
 import { Restarted } from "../restarted.tsx";
-import { settings } from "../settings.ts";
+import { settings, settingsVersion, subscribeSettings } from "../settings.ts";
 import { shows, use, used, viewed } from "../used.ts";
 import { FIRST_HERE, HOME, isOwn, screenAt, today } from "../way.ts";
 import { None, useAway } from "../why.tsx";
@@ -79,6 +79,7 @@ export function PaneScreen(props: ScreenProps) {
   const pc = pcs.find((pc) => pc.address === address), pane = pc && paneOf(pc, at["pane"]!);
   /** Collie has a chat and nothing else: no terminal, no files of a project, and no workspace whose tabs could stand over it. */
   const collie = pane?.id === COLLIE, { face: shown } = named(collie ? "" : at["face"]);
+  useSyncExternalStore(subscribeSettings, settingsVersion);
   const narrow = useNarrow(), roomy = useRoomy(), load = useLoad(!narrow && settings.pcLoad), updates = useUpdates(!narrow && pcs.some((one) => one.connection === "live" && !one.watch)), why = useAway(), alerts = useAlerts(), seen = useSyncExternalStore(read.subscribe, read.panes);
   const gone = useSyncExternalStore(drafts.subscribe, () => drafts.left(address)), left = useLeft(gone);
   const [offered, offer] = useState<readonly Choice[]>([]);

@@ -15,7 +15,7 @@ let audio: AudioContext | undefined;
 let ends = 0, asks = false;
 /** By what is told, the least number a window named for it: that window sounds. Below them all is one where it sounded or somebody looks at it. */
 const least = new Map<string, number>(), DONE = -1;
-const windows = settings.sound && "BroadcastChannel" in window ? new BroadcastChannel("ovis-next-sound") : null;
+const windows = "BroadcastChannel" in window ? new BroadcastChannel("ovis-next-sound") : null;
 const hear = ([key, number]: readonly [string, number]): void => {
   if (!least.has(key)) setTimeout(() => least.delete(key), SOON_MS);
   least.set(key, Math.min(number, least.get(key) ?? 1));
@@ -40,10 +40,19 @@ async function isTaken(key: string, forMs: number): Promise<boolean> {
 }
 
 /** A page may sound only after a press on it, which an iPhone's call or another app undoes. */
-if (settings.sound && "AudioContext" in window) for (const kind of ["pointerdown", "pointerup", "keydown"]) window.addEventListener(kind, () => {
+const wake = (): AudioContext | undefined => {
+  if (!("AudioContext" in window)) return undefined;
   if (!audio || audio.state === "closed") audio = new AudioContext();
   if (audio.state !== "running") void audio.resume().catch(() => {});
-}, { capture: true, passive: true });
+  return audio;
+};
+if ("AudioContext" in window) for (const kind of ["pointerdown", "pointerup", "keydown"]) window.addEventListener(kind, () => { if (settings.sound) wake(); }, { capture: true, passive: true });
+
+/** Plays one chime right away when somebody turns sounds on. */
+export function previewSound(): void {
+  const ctx = wake();
+  if (ctx) void ctx.resume().then(() => { if (settings.sound) play(ctx, "question"); }, () => {});
+}
 
 /** Sounds for what `key` names, in one of the windows that are open; in none where somebody `looks` at it. `dated`: the key says when it was. */
 export function sound(kind: Kind, key: string, looks: boolean, dated: boolean): void {

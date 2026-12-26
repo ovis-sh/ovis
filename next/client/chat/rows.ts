@@ -263,7 +263,7 @@ const words = (text: string): string => text.replace(/\s+/g, " ").trim().replace
 
 /** What stands in a chat for an agent of which no record is found: it is no conversation yet. */
 const SCREEN = "terminal";
-type Of = Pick<ChatView, "conversation" | "entries" | "queue">;
+type Of = Pick<ChatView, "conversation" | "entries" | "queue" | "gone">;
 /** By its request, what a message sent from here is now: the entry it is, or which one of those that wait in the agent's own queue. */
 export type Places = ReadonlyMap<string, string | number>;
 
@@ -271,8 +271,13 @@ export type Places = ReadonlyMap<string, string | number>;
 const isElsewhere = ({ conversation }: Message, view: Of): boolean => conversation !== null && view.conversation !== null && conversation !== view.conversation;
 
 /** Where the entries begin that came after it was written; null where that place is not here, and undefined where nothing tells it, as before the chat was there. */
-function placeOf({ after }: Message, { entries }: Of): number | null | undefined {
-  return after === null || after === SCREEN ? undefined : entries.findIndex(({ id }) => id === after) + 1 || null;
+function placeOf({ after }: Message, { entries, gone }: Of): number | null | undefined {
+  if (after === null || after === SCREEN) return undefined;
+  const at = entries.findIndex(({ id }) => id === after);
+  if (at >= 0) return at + 1;
+  if (!gone?.has(after)) return null;
+  const before = gone.get(after);
+  return before === null ? 0 : entries.findIndex(({ id }) => id === before) + 1 || null;
 }
 
 /** What came after it was written; nothing where that place is not here. */
