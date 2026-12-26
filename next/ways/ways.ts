@@ -1904,6 +1904,7 @@ export const WAYS: Ways = {
     const said = await block.innerText(), at = ["Run the tests too", "Look at the log", "And the linter", "Claude has not read 3 messages yet", "Read now"].map((words) => said.indexOf(words));
     ok(at[0]! >= 0 && at.every((i, n) => n === 0 || i > at[n - 1]!) && said.indexOf("Look at the log") === said.lastIndexOf("Look at the log"));
     // somebody types at the terminal: nothing is pressed, and that is said, also when another message comes
+    await until(() => pc.typed.at(-1) === "pay gets And the linter"); // else that message is what is refused
     pc.next = (request) => ({ request, result: "refused", why: "draft" });
     await press.tap();
     await see(alert.getByText("Not done: somebody's words stand in the terminal's input line."));
@@ -3871,7 +3872,11 @@ export const WAYS: Ways = {
     const picture = (name: string): Locator => page.getByRole("log").getByRole("button", { name, exact: true }), goes = (to: RegExp): Promise<void> => page.locator(".agents").getByRole("link", { name: to }).click();
     /** How far the words stand from each other in every frame since it was asked last. */
     const rooms = (): Promise<string[]> => page.evaluate<string[]>("[...rooms.splice(0)]");
-    const areDrawn = (): Promise<void> => until(async () => (await Promise.all(names.map((name) => picture(name).locator("img").evaluate((one) => (one as unknown as { currentSrc: string; naturalWidth: number }).currentSrc.startsWith("blob:") && (one as unknown as { naturalWidth: number }).naturalWidth)))).join() === "1600,300,1280,300");
+    const areDrawn = (): Promise<void> => until(async () => (await Promise.all(names.map((name) => picture(name).locator("img").evaluate((one) => {
+      const { currentSrc, naturalWidth, style } = one as unknown as { currentSrc: string; naturalWidth: number; style: { width: string } };
+      // it is given its room a moment after it came
+      return currentSrc.startsWith("blob:") && style.width !== "" && naturalWidth;
+    })))).join() === "1600,300,1280,300");
     await open("/next/pane/count");
     await areDrawn();
     await page.evaluate(`rooms = []; (function look() {

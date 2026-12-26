@@ -356,6 +356,8 @@ export const MENU_WAYS: Ways = {
     await until(counted);
     ok(await inWindow(strip.getByRole("button", { name: "New tab" })));
     ok(!(await whole()).includes("more8-tab"));
+    // the row gets its buttons anew as their menus come, and WebKit moves it by the room of those
+    await until(async () => await rest.getAttribute("aria-haspopup") !== null);
     await row(page, "tab", "pay-tab").hover();
     await page.mouse.wheel(0, 3000);
     await until(async () => (await whole()).includes("more8-tab") && await counted());
@@ -797,6 +799,7 @@ export const MENU_WAYS: Ways = {
     await shows("tools blog checkout refund stock");
     // it was not opened with that
     ok(page.url().endsWith("/next/pane/pay"));
+    await until(() => pc.layouts.length === 3);
     deepEqual(orders(), ["tools checkout stock refund blog", "tools blog checkout stock refund", "tools blog checkout refund stock"]);
   } },
 

@@ -146,7 +146,8 @@ function App({ all, useNews, outbox, drafts, read }: { all: Pcs; useNews: Later<
     const mine = gone.mine ?? (ended !== undefined && ended.box === document.activeElement && performance.now() - ended.at < ENDS_MS);
     if (mine) led.at = performance.now();
     stood.current = { ...gone, key, next: beside === undefined ? "" : `${pc!.address}|${beside}`, mine };
-    go(HOME + next, true, !mine);
+    // where that has to wait it leads on only from here: somebody may have pressed a link before
+    go(HOME + next, true, !mine, () => drawn() === HOME + path);
   });
   useEffect(() => { if (here && !gone && pc) remember(LAST, path); });
   const FOLDED = "ovis:next-list-folded", [folded, setFolded] = useState(() => recall(FOLDED) === "1"), fold = (now: boolean) => (): void => { setFolded(now); remember(FOLDED, now ? "1" : ""); };

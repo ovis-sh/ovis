@@ -22,7 +22,7 @@ it("settles when traverseTo finishes without popstate and ignores a late popstat
     get state() { return entries[at]!.state; },
     pushState(state: unknown, _title: string, url?: string | URL | null) {
       entries.splice(at + 1);
-      entries.push({ key: `k${entries.length}`, url: url ? new URL(String(url), entries[at]!.url).href : entries[at]!.url, state });
+      entries.push({ key: crypto.randomUUID(), url: url ? new URL(String(url), entries[at]!.url).href : entries[at]!.url, state });
       at = entries.length - 1;
     },
     replaceState(state: unknown, _title: string, url?: string | URL | null) {
@@ -71,9 +71,9 @@ it("settles when traverseTo finishes without popstate and ignores a late popstat
 
   try {
     const { go, isLeaving, onNavigate, overlays, uncover } = await import("./go.ts");
-    let navigated = 0, downstream = 0;
+    let navigated = 0, downstream = 0, leaves = false;
     const stop = onNavigate(() => { navigated++; });
-    target.addEventListener("popstate", () => { downstream++; });
+    target.addEventListener("popstate", () => { downstream++; leaves = isLeaving(); });
 
     // 1. Safari fault 58: traverseTo resolves committed/finished without moving or sending popstate
     uncover(1);
@@ -127,8 +127,20 @@ it("settles when traverseTo finishes without popstate and ignores a late popstat
     target.dispatchEvent(new FakePopState("popstate", { state: history.state }));
     expect(navigated).toBe(7);
 
-    // 7. A step that takes the browser longer than a second is waited for: what was pressed meanwhile comes after it, once
+    // 7. After a step somebody is led on where that still holds, and goes on from there to what they pressed meanwhile. Whoever hears of the step before that is told that they are on their way
     mode = "slow";
+    for (const [still, from] of [[true, "other"], [false, "pay"]] as const) {
+      entries.push({ key: "k11", url: "http://pc/next/pane/pay/chat", state: { from: "/next/" } }, { key: "k12", url: "http://pc/next/pane/pay/chat", state: { from: "/next/", over: 1 } });
+      at = entries.length - 1;
+      go("http://pc/next/pane/other/chat", true, true, () => still);
+      go("http://pc/next/pane/third/chat");
+      at -= 1;
+      target.dispatchEvent(new FakePopState("popstate", { state: history.state }));
+      expect(entries.slice(-2).map(({ url }) => new URL(url).pathname)).toEqual([`/next/pane/${from}/chat`, "/next/pane/third/chat"]);
+      expect([leaves, isLeaving()]).toEqual([true, false]);
+    }
+
+    // 8. A step that takes the browser longer than a second is waited for: what was pressed meanwhile comes after it, once
     entries.push({ key: "k11", url: "http://pc/next/pane/pay/chat", state: { from: "/next/" } }, { key: "k12", url: "http://pc/next/pane/pay/chat", state: { from: "/next/", over: 1 } });
     at = entries.length - 1;
     go("http://pc/next/pane/other/chat");
@@ -141,7 +153,7 @@ it("settles when traverseTo finishes without popstate and ignores a late popstat
     expect(location.pathname).toBe("/next/pane/other/chat");
     expect(entries.slice(-2).map(({ url }) => new URL(url).pathname)).toEqual(["/next/pane/pay/chat", "/next/pane/other/chat"]);
 
-    // 8. Where Safari has the place twice after a link opened the same page again, a step leads to the place before it, and not to where it is already
+    // 9. Where Safari has the place twice after a link opened the same page again, a step leads to the place before it, and not to where it is already
     mode = "twice";
     entries.push({ key: "k13", url: "http://pc/next/pane/other/chat", state: { from: "/next/pane/pay/chat", over: 1 } }, { key: "k13", url: "http://pc/next/pane/other/chat", state: { from: "/next/pane/pay/chat", over: 1 } });
     at = entries.length - 1;
