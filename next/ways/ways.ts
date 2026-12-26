@@ -844,6 +844,30 @@ export const WAYS: Ways = {
     await see(box(page));
   } },
 
+  "what draws a terminal is asked for as somebody begins to press what leads to one, and no word in the chat moves meanwhile": { size: { width: 1280, height: 700 }, async walk({ page, pc, open }) {
+    let asked = false;
+    page.on("request", (request) => { asked ||= request.url().endsWith(".wasm"); });
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk({ type: "text", text: "It **reads `idempotency-key` first**." }));
+    await open("/next/pane/pay");
+    const link = page.getByRole("link", { name: "Terminal", exact: true }), code = page.locator("strong > code"), wide = async (): Promise<number> => (await code.boundingBox())!.width;
+    await see(code);
+    await page.evaluate("document.fonts.ready.then(() => {})");
+    const before = await wide(), comes = pc.hold(/\/JetBrainsMono-Bold/);
+    await link.hover();
+    equal(asked, false);
+    await page.mouse.down();
+    // a terminal's bold letters are those of bold code too
+    await until(() => asked && pc.parts.some((path) => path.includes("/JetBrainsMono-Bold")));
+    equal(await wide(), before);
+    comes();
+    await until(() => page.evaluate<boolean>("[...document.fonts].some(({ family, weight, status }) => family.includes('Ovis Mono') && weight === '700' && status === 'loaded')"));
+    equal(await wide(), before);
+    equal(await link.getAttribute("aria-current"), null);
+    await page.mouse.up();
+    await see(page.locator(".pane-terminal"));
+  } },
+
   "a message is typed once and stands in the chat once": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.onMessage = (pane, { text }) => setTimeout(() => pc.say(pane, { type: "user", id: "new", at: Date.now(), text, files: [] }), 300);

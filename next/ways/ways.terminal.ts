@@ -3119,4 +3119,48 @@ export const TERMINAL_WAYS: Ways = {
     equal(new URL(page.url()).pathname, TERMINAL);
     equal(terminal.typed, "");
   } },
+  "Claude's record and pause signs draw with text presentation while copy and find stay plain": { async walk({ page, pcs, open }) {
+    const terminal = pcs.get("mini")!.terminal("flag");
+    terminal.grid = { columns: 40, rows: 20 };
+    terminal.print("\u23fa Answered\r\n  \u23f8 manual mode on\r\n\u25cf ok \u23f5 go\r\n$ ");
+    await open("/next/pc/mini/pane/flag/terminal");
+    await shows(page, "Answered");
+    const html = await face(page).locator(".ghostty-row").evaluateAll((rows) => rows.map((row) => row.innerHTML));
+    ok(html.some((row) => row.includes("\u23fa\ufe0e")), html.join("\n"));
+    ok(html.some((row) => row.includes("\u23f8\ufe0e")), html.join("\n"));
+    ok(!html.find((row) => row.includes("ok"))!.includes("\ufe0e"));
+    // terminal find matches the plain code points without U+FE0E
+    const count = await findIn(page, "\u23fa Answered");
+    await until(async () => await count() === "1/1");
+    const input = page.getByRole("search").getByRole("searchbox");
+    await input.fill("\u23f8 manual");
+    await page.keyboard.press("Enter");
+    await until(async () => await count() === "1/1");
+    await input.fill("\u23fa\ufe0e");
+    await page.keyboard.press("Enter");
+    await until(async () => await count() === "Nothing found.");
+    // folded wide view also draws U+FE0E, matches plain find, and strips U+FE0E on copy
+    terminal.grid = { columns: 120, rows: 20 };
+    terminal.print("\r\n\u23fa Folded reply\r\n  \u23f8 paused\r\n");
+    await open("/next/pc/mini/pane/flag/terminal");
+    await see(face(page).locator(".terminal-fold-row", { hasText: "Folded reply" }));
+    const folded = await face(page).locator(".terminal-fold-row").evaluateAll((rows) => rows.map((row) => row.innerHTML));
+    ok(folded.some((row) => row.includes("\u23fa\ufe0e")), folded.join("\n"));
+    ok(folded.some((row) => row.includes("\u23f8\ufe0e")), folded.join("\n"));
+    const copied = await face(page).locator(".terminal-fold-row", { hasText: "Folded reply" }).first().evaluate((row) => {
+      const range = document.createRange();
+      range.selectNodeContents(row);
+      const sel = document.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+      let written = "";
+      const ev = new Event("copy", { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(ev, "clipboardData", { value: { setData: (_type: string, data: string) => { written = data; } } });
+      row.dispatchEvent(ev);
+      return written;
+    });
+    equal(copied, "\u23fa Folded reply");
+    const foldedCount = await findIn(page, "\u23fa Folded");
+    await until(async () => await foldedCount() === "1/1");
+  } },
 };

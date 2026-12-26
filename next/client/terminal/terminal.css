@@ -3,7 +3,6 @@
   --term-bg: var(--bg); --term-fg: var(--text); --term-cursor: var(--accent);
   --space-2: .5rem; --space-half: 2px; --hairline: 1px; --radius-pill: 999px; --dur-fast: .12s; --ease-out: cubic-bezier(.2, 0, 0, 1);
 }
-@font-face { font-family: "Ovis Mono"; src: url("../fonts/JetBrainsMono-Bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
 
 /* Room under folded rows: the line one types in stays where it is when a row under it needs a line less (packages/terminal/index.ts follow). */
 .terminal-fold::after { content: ""; display: block; height: calc(2 * var(--fold-line)); }

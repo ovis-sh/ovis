@@ -1,5 +1,6 @@
 import { type Handles, HERDR_MOUSE_SCROLL_LINES, type Link, type ModifierLatch, NO_MODIFIER_LATCH, openTerminal, releaseLatched, type StickyModifiers, stepModifier, type Taken, type TerminalView } from "../../../packages/terminal/index.ts";
 import { copy } from "../copy.ts";
+import boldAt from "../fonts/JetBrainsMono-Bold.woff2?url";
 import { within } from "../outbox.ts";
 import type { PcView } from "../pc.ts";
 import { paneOf, pcAt } from "../pcs.ts";
@@ -120,7 +121,10 @@ let newest: { readonly all: string | Promise<string> } = { all: "" };
  * one with the signs of a prompt is among them, as it stands first in the list: Safari 26 takes the height of a row from it.
  */
 let here = false;
-const fonts = (): Promise<void> => Promise.all([addKorean(), document.fonts.load('16px "Ovis Powerline"', "\ue0b0").catch(() => {}), ...["400", "700"].map((weight) => document.fonts.load(`${weight} 16px "Ovis Mono"`))]).then(() => { here = true; }, () => {});
+/** The bold letters are those of the code in a chat, too: there they take the place of others only once they are here, or its lines would jump. They are asked for again where they did not come. */
+let bold: Promise<unknown> | undefined;
+const addBold = (): Promise<unknown> => bold ??= new FontFace("Ovis Mono", `url("${new URL(boldAt, location.href).href}")`, { weight: "700" }).load().then((face) => document.fonts.add(face)).catch((error: unknown) => { bold = undefined; throw error; });
+const fonts = (): Promise<void> => Promise.all([addKorean(), document.fonts.load('16px "Ovis Powerline"', "\ue0b0").catch(() => {}), document.fonts.load('16px "Ovis Mono"'), addBold()]).then(() => { here = true; }, () => {});
 /** The font somebody chose, where the PC has it for this device. It may come long after ours, and every terminal that is there is measured again. */
 const measured = new Set<() => void>();
 let chosen: Promise<void> | undefined, patience: Promise<unknown> | undefined;

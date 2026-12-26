@@ -74,7 +74,7 @@ function useOffers(now: Offer[]): { offers: readonly Offer[]; busy: boolean; sai
 
 const BUTTON = "min-h-7 flex-none rounded-md px-2.5 text-xs font-semibold disabled:opacity-50 touch:min-h-11 touch:px-3 touch:text-sm";
 const FIRST = `${BUTTON} border border-line-strong bg-box text-strong hover:bg-hover`, QUIET = `${BUTTON} text-text hover:bg-hover`;
-const Line = ({ children, ...rest }: { children: ReactNode; "data-shown"?: string; "data-own"?: string }) => <div role="status" className="flex flex-none flex-wrap items-center gap-x-2 gap-y-1 border-b border-hair bg-notice-soft px-safe-3 py-1.5 text-sm text-strong" {...rest}>{children}</div>;
+const Line = ({ children, inList, ...rest }: { children: ReactNode; inList?: boolean | undefined; "data-shown"?: string; "data-own"?: string }) => <div role="status" className={`flex flex-none flex-wrap items-center gap-x-2 gap-y-1 border-b border-hair bg-notice-soft ${inList ? "px-3" : "px-safe-3"} py-1.5 text-sm text-strong`} {...rest}>{children}</div>;
 const nameOf = (folder: string): string => folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder;
 
 /** Where one goes on with a conversation of the folder the agent was in, which is that of its workspace or none has one. */
@@ -84,10 +84,10 @@ function Earlier({ pc, pane }: Offer) {
 }
 
 /** Of all PCs in one line, on top of what is open. */
-export function StoppedAll({ pcs }: { pcs: readonly PcView[] }) {
+export function StoppedAll({ pcs, inList }: { pcs: readonly PcView[]; inList?: boolean | undefined }) {
   const { offers, busy, said, forget, act } = useOffers(shownOf(pcs).flatMap(offersOf)), [choosing, setChoosing] = useState(false), many = pcs.length > 1;
-  if (offers.length === 0) return said && <Line><span className="min-w-0 flex-1">{said}</span><button type="button" className={TOOL} aria-label={t.dismiss} onClick={forget}><X size={16} /></button></Line>;
-  return <Line {...offers.some(({ pc }) => isOwn(pc.address)) && { "data-own": "", ...shows("stopped_sessions") }}>
+  if (offers.length === 0) return said && <Line inList={inList}><span className="min-w-0 flex-1">{said}</span><button type="button" className={TOOL} aria-label={t.dismiss} onClick={forget}><X size={16} /></button></Line>;
+  return <Line inList={inList} {...offers.some(({ pc }) => isOwn(pc.address)) && { "data-own": "", ...shows("stopped_sessions") }}>
     <span className="min-w-48 flex-1">{WORDS.stopped(offers.length)}</span>
     <span className="flex flex-wrap gap-1">
       <button type="button" className={FIRST} disabled={busy} onClick={() => void act("start", offers)}>{busy ? WORDS.restoring : WORDS.all}</button>

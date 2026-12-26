@@ -108,6 +108,13 @@ describe("the folded view of a mirrored grid", () => {
     expect([0, 1, 2].map((offset) => columnAt(row, 4, offset, scratch))).toEqual([0, 1, 2]);
   });
 
+  test("draws record and pause symbols with U+FE0E in folded rows and maps columns past them", () => {
+    const row = line([...plain("⏺ a ⏸ b")], 8);
+    expect(rowHtml(row, 8, {}, scratch)).toBe("\u23fa\ufe0e a \u23f8\ufe0e b");
+    // offsets account for the 2-code-unit drawn sequence of each symbol
+    expect([0, 1, 2, 3, 4, 5, 6, 7, 8].map((offset) => columnAt(row, 8, offset, scratch))).toEqual([0, 0, 1, 2, 3, 4, 4, 5, 6]);
+  });
+
   test("a folded Kitty graphics placeholder under reverse video paints its neighbour's background", () => {
     const row = line([{ chars: "\u{10eeee}\u0305\u0305", fg: 1, bg: 4, inverse: true }, { chars: "x", fg: 1, bg: 4, inverse: true }], 2);
     const html = rowHtml(row, 2, { foreground: "#d4d4d4", background: "#1e1e1e" }, scratch);

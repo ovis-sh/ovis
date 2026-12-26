@@ -39,7 +39,7 @@ import { quoted } from "./quote.ts";
 import { colorsNow, keepLine, terminalSettings as settings } from "./settings.ts";
 import "./terminal.css";
 
-export { forget } from "./box.ts";
+export { fontsReady, forget } from "./box.ts";
 
 /** A bar of keys is of use to a finger, and to a narrow window. */
 const keysShown = matchMedia("(pointer: coarse), (max-width: 768px)");
