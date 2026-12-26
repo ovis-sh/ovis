@@ -106,7 +106,7 @@ export const BROWSER_REFUSALS = {
   browser_control_elsewhere: { status: 403, message: "An agent drives a page from this PC itself: on its own loopback, not forwarded and not through the relay." },
   browser_control_person_only: { status: 403, message: "Only the person, in the panel of an Ovis window, can use the page or hand it back." },
   browser_control_held: { status: 409, message: "Another agent drives this page. It is free once that agent ends its control or its pane closes." },
-  browser_control_paused: { status: 409, message: "The person is using this page. Wait until they hand it back, then read the page again." },
+  browser_control_paused: { status: 409, message: "The person has this page: you can neither act on it nor read it now. Wait until browser.state says that the agent holds it again, then read the page before you act." },
   browser_control_ended: { status: 404, message: "This control has ended: its pane, its tab's hold on the panel or the panel is gone. Start a new one." },
   browser_action_failed: { status: 422, message: "The page did not do it." },
 } as const satisfies Record<string, { status: number; message: string }>;

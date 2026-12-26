@@ -143,9 +143,9 @@ function AppearancePage({ w, own, watchOnly, phone, on }: { w: SettingsWords; ow
       <StillRow of="filter" icon={Funnel} value always />
       {!phone && <StillRow of="peek" icon={MousePointer2} value={kept("sidebarPeek")} />}
       <StillRow of="background" icon={Layers} value={kept("sidebarBackgroundWorkspaces")} />
-      <StillRow of="context" icon={Gauge} value={kept("ovis:sidebar-context")} />
-      <StillRow of="agentTree" icon={ListTree} value={tree} />
-      {tree && <StillRow of="hideAgents" icon={ListTree} value={listless} />}
+      <SwitchRow icon={Gauge} {...w.rows.context} checked={kept("ovis:sidebar-context")} onChange={(v) => set("sidebarContext", v, own)} />
+      <SwitchRow icon={ListTree} {...w.rows.agentTree} checked={tree} onChange={(v) => set("sidebarAgentTree", v, own)} />
+      {tree && <SwitchRow icon={ListTree} {...w.rows.hideAgents} checked={listless} onChange={(v) => set("sidebarHideAgentsList", v, own)} />}
       {!listless && <StillRow of="listSwitch" icon={PanelTop} value={kept("ovis:sidebar-list-switch")} />}
       <StillRow of="foldHelpers" icon={FoldHorizontal} value always />
       <StillRow of="agentMarks" icon={Shapes} value="color" always />

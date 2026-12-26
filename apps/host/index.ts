@@ -37,6 +37,7 @@ import { SeenStore } from "./services/notify/seen.ts";
 import { BrowserControls } from "./services/browser/browser-control.ts";
 import { BrowserPanels } from "./services/browser/browser-panels.ts";
 import { AGENT_BROWSER_DIR, AgentBrowser } from "./services/browser/headless-page.ts";
+import { nextPages } from "./services/browser/next-pages.ts";
 import type { SeenFinish } from "../../packages/protocol/seen.ts";
 import { TailnetIdentitySource } from "./services/access/tailscale.ts";
 import { SHELL_AGENTS, ShellAgentLocator } from "./agents/shell-agents.ts";
@@ -746,7 +747,12 @@ export function createServer(
       ...options.telemetry ? { counts: nextCounts(options.telemetry, (visit) => core.countVisit(undefined, visit)) } : {},
       finish: (pane) => core.workers.alertOf(pane),
       starter: (pane) => core.started.starterOf(pane),
+      context(pane) {
+        const context = core.contextOf(pane);
+        return context?.window ? { used: context.used, window: context.window } : undefined;
+      },
       page: (pane) => browserControls?.drivenBy(pane) ?? browserPanels?.openedByAgent(pane),
+      ...browserControls ? { pages: nextPages(browserControls) } : {},
       typed: core.personTyped,
       seen: (pane) => { core.workers.seen(pane); },
       asks,

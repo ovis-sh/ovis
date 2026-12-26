@@ -100,12 +100,31 @@ it("tells its news over a WebSocket too, a part for each message, to who is sign
   expect(await look("r")).toBe(404);
 }));
 
-it("connects a phone that comes through the relay to a terminal", async () => {
+it("connects a phone that comes through the relay to a terminal, and to the page beside it", async () => {
   const fixture = relayFixture();
   try {
     const phone = await relayConnection(fixture, { websocket: fixture.app.context.services.core.socketHandlers });
     await phone.auth(await relayDevice(fixture));
     const said: unknown = await phone.openSocket("/v1/panes/p/terminal?viewer=v&columns=80&rows=24").until(() => true);
     expect(said).toEqual({ type: "here", mark: expect.any(String), typed: null, goes_on: false, types: true });
+    const page: unknown = await phone.openSocket("/v1/panes/p/browser?viewer=v&width=390&height=700&sharpness=2.5").until(() => true);
+    expect(page).toEqual({ type: "page", uses: true, page: null });
   } finally { await fixture.close(); }
 });
+
+it("tells what the pages are that a person has to a window of Ovis alone, and to no program that asks for them", () => withTestServer({ token: "secret", machines: false }, async ({ port }) => {
+  const ask = (headers: Record<string, string>, method = "POST") => fetch(`http://127.0.0.1:${port}/v1/pages`, { method, headers: { authorization: "Bearer secret", ...headers } }).then(async (answer) => [answer.status, await answer.json()] as const);
+  const window = { origin: `http://127.0.0.1:${port}` };
+  expect(await ask({})).toMatchObject([403, { error: { code: "browser_control_person_only" } }]);
+  expect((await ask({ origin: "https://elsewhere.example" }))[0]).toBe(403);
+  expect(await ask(window)).toEqual([200, { pages: [] }]);
+  expect((await ask(window, "PUT"))[0]).toBe(405);
+}));
+
+it("says in words that a line is one, and that a PC without a browser of its own shows no page", () => withTestServer({ token: "secret", machines: false }, async ({ port }) => {
+  const ask = async (what: string): Promise<unknown[]> => {
+    const answer = await fetch(`http://127.0.0.1:${port}/v1/panes/p/${what}`, { headers: { authorization: "Bearer secret" } });
+    return [answer.status, ((await answer.json()) as { error: { code: string } }).error.code];
+  };
+  expect([await ask("terminal"), await ask("browser")]).toEqual([[426, "upgrade_required"], [404, "not_found"]]);
+}));

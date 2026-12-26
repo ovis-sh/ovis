@@ -85,6 +85,47 @@ const loseOnce = (page: Page, path: string): Promise<void> => page.evaluate((pat
   globalThis.fetch = Object.assign((...given: Parameters<typeof fetch>) => { if (given[0] !== path) return real(...given); globalThis.fetch = real; document.documentElement.dataset["lost"] = path; return Promise.reject(new TypeError("gone")); }, real);
 }, path);
 
+/** What the rings of agents at work look like, by the pixels of the page: neither engine tells which step of a moving picture it shows. */
+function ringsOf(page: Page) {
+  /** Of each sign that nothing lies over, which of its pixels are rather of the theme's colour for it than of the ground, and how far the nearest is from that. */
+  const looks = async (signs: Locator): Promise<{ shape: string; off: number; colour: number[] }[]> => {
+    const places = () => signs.evaluateAll((all) => all.flatMap((sign) => { const { x, y, width, height } = sign.getBoundingClientRect(); return document.elementFromPoint(x + width / 2, y + height / 2) === sign ? [{ x, y, width, height }] : []; }));
+    let boxes = await places(), png = "";
+    // a row may just go to another place
+    await until(async () => { const had = JSON.stringify(boxes); png = (await page.screenshot()).toString("base64"); boxes = await places(); return JSON.stringify(boxes) === had; });
+    return page.evaluate(async ({ png, boxes }) => {
+      const image = new Image(), canvas = document.createElement("canvas"), ink = canvas.getContext("2d", { willReadFrequently: true })!;
+      image.src = `data:image/png;base64,${png}`;
+      await image.decode();
+      [canvas.width, canvas.height] = [image.width, image.height];
+      ink.drawImage(image, 0, 0);
+      ink.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--working");
+      ink.fillRect(0, 0, 1, 1);
+      const own = [...ink.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+      return boxes.map(({ x, y, width, height }) => {
+        const { data } = ink.getImageData(Math.round(x), Math.round(y), Math.round(width), Math.round(height)), pixels = Array.from({ length: data.length / 4 }, (_, i) => [...data.slice(4 * i, 4 * i + 3)]);
+        const off = (one: number[], other: number[]): number => Math.max(...one.map((part, i) => Math.abs(part - other[i]!)));
+        return { shape: pixels.map((one) => off(one, own) < off(one, pixels[0]!) ? "#" : ".").join(""), off: Math.min(...pixels.map((one) => off(one, own))), colour: own };
+      });
+    }, { png, boxes });
+  };
+  /** What they look like in more than a turn: at no even distance, which could meet the same step each time. */
+  const pictures = async (signs: Locator): Promise<Set<string>> => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 8; i += 1) {
+      const now = await looks(signs);
+      ok(now.length > 0 && now.every(({ off }) => off < 30), `not all in the colour of the theme: ${now.map(({ off }) => off).join()}`);
+      equal(new Set(now.map(({ shape }) => shape)).size, 1, `not as one: ${now.map(({ shape }) => shape).join(" ")}`);
+      seen.add(now[0]!.shape);
+      await Bun.sleep(30 + 17 * i);
+    }
+    return seen;
+  };
+  /** So many are seen, their rows have their places, and the theme is there. */
+  const settled = (signs: Locator, many: number): Promise<void> => until(async () => { const now = await looks(signs); return now.length >= many && now.every(({ off }) => off < 30); });
+  return { looks, pictures, settled };
+}
+
 export const WAYS: Ways = {
   "from an alert to an answer": { async walk({ page, pc, open }) {
     await open();
@@ -1924,8 +1965,10 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, ["pay gets Run the tests too", "pay gets And the linter"]);
     // one press is one, however long it takes and whatever comes meanwhile
     pc.delayMs = 2_000;
+    pc.came.length = 0;
     await press.tap();
-    await until(async () => await press.getAttribute("aria-disabled") === "true");
+    // only a press that has come there takes that long
+    await until(() => pc.came.includes("/v1/panes/pay/now"));
     pc.delayMs = 0;
     pc.queue("pay", ["Run the tests too", "Look at the log", "And the linter"]);
     await says("Claude has not read 3 messages yet");
@@ -6157,7 +6200,7 @@ export const WAYS: Ways = {
     await stays("file box opened beside chat");
   } },
 
-  "a phone turned over the words of a point that has points of its own keeps these at the upper edge": { async walk({ page, pc, open }) {
+  "a phone turned over the words of a point that has points of its own keeps these at the upper edge, whichever of its sizes comes first": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const words = "and more words that need several lines on a phone held upright, and fewer on one that lies on its side ".repeat(5).trim();
     pc.chats.set("pay", talk({ type: "user", text: "Explain everything" }, { type: "text", text: Array.from({ length: 30 }, (_, i) => `- Point ${i + 1}, ${words}\n  - Part ${i + 1}, ${words}`).join("\n"), ends: true }));
@@ -6175,6 +6218,43 @@ export const WAYS: Ways = {
       await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
       await until(async () => Math.abs(await offsetOf()) <= 6).catch(async () => { throw new Error(`Point 15 stood at ${await offsetOf()} px, ${width} px wide`); });
     }
+    /** The page gets these sizes some pictures after each other, as a busy browser tells of them. `beside`: so much narrower is the chat alone. */
+    const gets = (...sizes: { width?: number; height?: number; beside?: number }[]): Promise<void> => page.evaluate(async (sizes) => {
+      for (const { width, height, beside } of sizes) {
+        const { style } = document.getElementById("root")!;
+        if (width) style.width = `${width}px`;
+        if (height) style.height = `${height}px`;
+        if (beside !== undefined) document.querySelector<HTMLElement>(".chat")!.style.marginRight = `${beside}px`;
+        for (let i = 0; i < 3; i += 1) await new Promise(requestAnimationFrame);
+      }
+    }, sizes);
+    const stays = (after: string): Promise<void> => until(async () => Math.abs(await offsetOf()) <= 6).catch(async () => { throw new Error(`Point 15 stood at ${await offsetOf()} px after ${after}`); });
+    for (const [width, height] of [[600, 390], [390, 844]] as const) { await gets({ height }, { width }); await stays(`a height of ${height} and then a width of ${width}`); }
+    for (const [width, height] of [[600, 390], [390, 844]] as const) { await gets({ width }, { height }); await stays(`a width of ${width} and then a height of ${height}`); }
+    // a keyboard that comes right before a turn or after it is no part of it
+    await gets({ height: 544 }, { width: 600 }, { height: 300 });
+    await stays("a keyboard and then a turn");
+    await gets({ width: 390 }, { height: 844 }, { height: 544 });
+    await Bun.sleep(1_200);
+    await gets({ height: 844 });
+    await stays("a turn and then a keyboard");
+    // what opens beside the chat is no turn, so that a keyboard after it is a keyboard
+    await gets({ beside: 100 }, { height: 544 });
+    await Bun.sleep(1_200);
+    await gets({ height: 844 });
+    await stays("a box beside the chat and then a keyboard");
+    await gets({ beside: 0 });
+    await stays("a box beside the chat that closed");
+    // nor is one that has just gone
+    await gets({ width: 600, height: 390 });
+    await stays("a keyboard that went and then a turn");
+    // and whoever goes elsewhere meanwhile is not led back
+    const own = log.getByText("Explain everything");
+    await gets({ height: 300 });
+    await page.keyboard.press("ControlOrMeta+Shift+KeyM");
+    await until(() => inView(own));
+    await gets({ width: 390 });
+    ok(await inView(own), "led back to Point 15");
   } },
 
   "a phone turned while the code block being read still grows keeps its lines at the upper edge": { async walk({ page, pc, open }) {
@@ -6205,6 +6285,15 @@ export const WAYS: Ways = {
     await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
     const afterTurn = await preTop();
     ok(Math.abs(afterTurn - afterGrow) <= 24, `jumped after turning while code block grew: ${afterTurn} vs ${afterGrow}`);
+    // nor does it go while a window is drawn narrower step by step and the block goes on
+    for (let step = 1; step <= 4; step += 1) {
+      pc.writes("pay", lines(400 + 40 * step));
+      await page.setViewportSize({ width: 844 - 10 * step, height: 390 });
+      await until(async () => await pre.evaluate((el, last) => el.textContent?.includes(last) ?? false, `line_${400 + 40 * step}`));
+    }
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    const afterSteps = await preTop();
+    ok(Math.abs(afterSteps - afterTurn) <= 24, `jumped while the window got narrower and the code block grew: ${afterSteps} vs ${afterTurn}`);
   } },
 
   "reopening a chat left mid-answer and turning the phone within 5 seconds keeps its place": { async walk({ page, pc, open }) {
@@ -6570,6 +6659,28 @@ export const WAYS: Ways = {
     await see(page.getByText("All of export."));
     await tab("pay").click();
     await until(async () => await line.count() === 1 && Math.abs(await rest(line) - at) <= 2);
+  } },
+
+  "a chat left in a window that became lower stands as it was left, and as before that once the window is as high again": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    const tab = (pane: string): Locator => page.locator(`.pane nav a[href$="/pane/${pane}"]`), line = page.getByText("Line 30.");
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 50 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(60)}` }))));
+    pc.chats.set("export", talk({ type: "text", text: "All of export." }));
+    await open();
+    await see(page.getByText("Line 49."));
+    await line.evaluate((line) => line.scrollIntoView({ block: "center" }));
+    const high = await rest(line);
+    await page.setViewportSize({ width: 1280, height: 640 });
+    const low = await rest(line);
+    ok(high - low > 100, `${high} and then ${low}`);
+    for (const [height, left] of [[640, low], [800, high]] as const) {
+      await tab("export").click();
+      await see(page.getByText("All of export."));
+      await page.setViewportSize({ width: 1280, height });
+      await tab("pay").click();
+      const at = await rest(line);
+      ok(Math.abs(at - left) <= 2, `left at ${left}, and then at ${at} with a window of ${height}`);
+    }
   } },
 
   "whoever leaves in the middle of an answer that is written finds their line where it was, also once that is finished, and the end of the chat where it was never said": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
@@ -7238,17 +7349,6 @@ export const WAYS: Ways = {
     equal(await row("brave-valley").count(), 0);
     const working = row("checkout-api").getByRole("img", { name: "Working" });
     await see(working);
-    // bright and dim, and all of them in one breath
-    const shades = (): Promise<string[]> => page.getByRole("img", { name: "Working" }).evaluateAll((signs) => [...new Set(signs.map((sign) => sign.hasAttribute("data-out") ? "dim" : "bright"))]);
-    for (const shade of ["dim", "bright", "dim"]) await until(async () => (await shades()).join() === shade);
-    const colour = (): Promise<string> => working.evaluate((sign) => getComputedStyle(sign).backgroundColor);
-    const bright = await colour();
-    await until(async () => await colour() !== bright);
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await until(async () => (await shades()).join() === "bright");
-    const still = await colour();
-    await until(async () => (await shades()).join() === "dim");
-    equal(await colour(), still);
     pc.change("count", { status: "blocked" });
     await see(row("checkout-api").getByRole("img", { name: "Question" }));
   } },
@@ -7273,7 +7373,53 @@ export const WAYS: Ways = {
     await gone(foot.getByText(/needs? you/));
   } },
 
-  "however many agents work, the browser has no more layers to put together for each frame": { on: "chromium", size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+  "the ring of an agent at work turns, all of them as one and in the colour of the theme, that of one with only a command left is whole and stands, and where less is to move the first stands too, and is told from it": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(() => { localStorage.setItem("ovis:settings", '{"theme":"dark","darkTheme":"codex"}'); });
+    await open("/next/");
+    const list = page.locator(".list"), background = list.getByRole("img", { name: "Background" }), working = list.getByRole("img", { name: "Working" });
+    const { looks, pictures, settled } = ringsOf(page);
+    await settled(working, 2);
+    ok((await pictures(working)).size > 2);
+    // one that comes later falls in
+    const had = (await looks(working)).length;
+    pc.change("count", { status: "working" });
+    await settled(working, had + 1);
+    ok((await pictures(working)).size > 2);
+    equal(await working.first().evaluate((sign) => getComputedStyle(sign).maskImage), "none");
+    pc.put({ ...pc.entities.get("pc") as Pc, settings: { theme: "light", lightTheme: "catppuccin" } });
+    await see(page.locator('html[data-palette="catppuccin"]'));
+    await settled(working, had + 1);
+    ok((await pictures(working)).size > 2);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    let stands = new Set<string>();
+    await until(async () => (stands = await pictures(working)).size === 1);
+    for (const id of ["pay", "export", "count"]) pc.change(id, { status: "working", background: true });
+    await until(async () => await background.count() > 2);
+    const whole = await pictures(background);
+    equal(whole.size, 1);
+    ok(![...whole].some((one) => stands.has(one)));
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    deepEqual(await pictures(background), whole);
+  } },
+
+  "the ring of an agent at work turns in the colour of a theme that somebody brought along too, however that is written, and as no mask, which costs WebKit twice as much": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const names = "bg bg-panel bg-elevated bg-hover bg-input border border-strong text text-dim text-strong accent accent-tint primary primary-text notice scrim shadow-card shadow-drawer status-working status-working-tint status-blocked status-blocked-tint status-done status-done-tint syntax-function syntax-keyword syntax-string syntax-number syntax-type syntax-variable syntax-meta".split(" ");
+    const row = (id: string, notice: string): object => ({ id: `custom:${id}`, mode: "dark", vars: { ...Object.fromEntries(names.map((name) => [name, "#aabbcc"])), bg: "#102030", "bg-panel": "#203040", "bg-hover": "#304050", notice }, terminal: { background: "#112233", foreground: "#ddeeff" } });
+    const working = page.locator(".list").getByRole("img", { name: "Working" }), { looks, pictures, settled } = ringsOf(page);
+    for (const [id, notice, seen] of [["0123abcd", "#ffb86c", [255, 184, 108]], ["4567abcd", "rgb(255 0 200)", [255, 0, 200]]] as const) {
+      await page.addInitScript(([themes, rows]) => { localStorage.setItem("ovis:settings", '{"theme":"dark","darkTheme":"codex"}'); localStorage.setItem("ovis:custom-themes", themes!); localStorage.setItem("ovis:custom-theme-rows", rows!); }, [JSON.stringify({ themes: [], dark: id, light: null }), JSON.stringify({ dark: row(id, notice) })]);
+      await open("/next/");
+      await see(page.locator('html[data-palette="own-dark"]'));
+      await settled(working, 2);
+      deepEqual((await looks(working))[0]!.colour, [...seen]);
+      ok((await pictures(working)).size > 2);
+      equal(await working.first().evaluate((sign) => getComputedStyle(sign).maskImage), "none");
+    }
+  } },
+
+  "however many agents work, the browser has no more layers to put together for each frame, and the page nothing to do for their signs": { on: "chromium", size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open("/next/pane/pay");
     const cdp = await page.context().newCDPSession(page), working = page.getByRole("img", { name: "Working" });
@@ -7291,10 +7437,17 @@ export const WAYS: Ways = {
     const quiet = layers;
     all("working");
     await until(async () => await working.count() >= before + ids.length);
-    // over one whole breath; rows that change their places have one each until they are there
+    // over two whole turns; rows that change their places have one each until they are there
     let least = Infinity;
     for (let i = 0; i < 10; i += 1) { await Bun.sleep(200); least = Math.min(least, layers); }
     ok(least <= quiet + 2, `${least} layers, and ${quiet} while they rested`);
+    // nobody asks for a picture of the page here, which is work too
+    await cdp.send("LayerTree.disable");
+    await cdp.send("Performance.enable");
+    const styled = async (): Promise<number> => (await cdp.send("Performance.getMetrics")).metrics.find(({ name }) => name === "RecalcStyleCount")!.value, had = await styled();
+    await Bun.sleep(1_800);
+    const times = await styled() - had;
+    ok(times <= 4, `the page was styled ${times} times in two turns`);
   } },
 
   "all agents stand below the folders: who asks first, the ready ones folded, and a number while all are": { async walk({ page, pc, pcs, open }) {
@@ -8280,6 +8433,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await box.getByRole("link", { name: "CI passes" }).getAttribute("href"), "https://badges.example/ci");
     const folded = box.getByText("One answer for each key");
     equal(await folded.isVisible(), false);
+    // its line is text of the document: a finger marks it as any other
+    ok(await box.locator("summary").first().evaluate((line) => getComputedStyle(line).webkitUserSelect !== "none"));
     await box.getByText("How it works").tap();
     await see(folded);
     await box.getByText("Sign in").tap();
@@ -9616,13 +9771,19 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await first.fill("x".repeat(20_001));
     await see(page.getByText(/a message has 20,000 characters at most/));
     equal(await start.isDisabled(), true);
+    /** Presses Start, and is back once that has come to the PC, which takes three seconds for it. */
+    const starts = async (): Promise<void> => {
+      pc.delayMs = 3_000;
+      pc.came.length = 0;
+      await start.tap();
+      await see(page.getByText("Starting…"));
+      await until(() => pc.came.includes("/v1/layout"));
+      pc.delayMs = 0;
+    };
     // whoever comes back while it starts, and writes only a name, finds the message again where it was refused
     await first.fill("And the footer");
-    pc.delayMs = 3_000;
     pc.refuses = "No";
-    await start.tap();
-    await see(page.getByText("Starting…"));
-    pc.delayMs = 0;
+    await starts();
     await page.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: '/next/pane/count' } }))");
     await until(() => page.url().endsWith("/next/pane/count"));
     await page.goBack();
@@ -9637,12 +9798,9 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const folder = page.getByRole("textbox", { name: "Folder", exact: true });
     await folder.fill("/home/me/notes");
     await first.fill("And the logout");
-    pc.delayMs = 3_000;
-    await start.tap();
-    await see(page.getByText("Starting…"));
+    await starts();
     const withFirst = await page.evaluate<string>("sessionStorage.getItem('ovis:next-new-work') ?? ''");
     ok(withFirst.includes("going:") && withFirst.includes("/home/me/notes") && withFirst.includes("And the logout") && !withFirst.includes("footer"), withFirst);
-    pc.delayMs = 0;
     await open("/next/new");
     await see(page.getByText(/It may have started all the same/));
     deepEqual([await folder.inputValue(), await name.inputValue(), await first.inputValue()], ["/home/me/notes", "", "And the logout"]);
@@ -9655,12 +9813,9 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // without a first message, a changed folder still stays with the warning while the name does not leak
     await first.fill("");
     await name.fill("Diary");
-    pc.delayMs = 3_000;
-    await start.tap();
-    await see(page.getByText("Starting…"));
+    await starts();
     const onlyFolder = await page.evaluate<string>("sessionStorage.getItem('ovis:next-new-work') ?? ''");
     ok(onlyFolder.includes("going:") && onlyFolder.includes("/home/me/notes") && !onlyFolder.includes("Diary"), onlyFolder);
-    pc.delayMs = 0;
     await open("/next/new");
     await see(page.getByText(/It may have started all the same/));
     deepEqual([await folder.inputValue(), await name.inputValue()], ["/home/me/notes", ""]);

@@ -837,7 +837,7 @@ const SURFACE_SPECS = [
     name: "browser.close",
     category: "browser",
     access: "write",
-    description: "Let go of a browser panel for one tab, or close it for every tab.",
+    description: "Let go of a browser panel for one tab, or close it for every tab. Refused while the person holds its page (browser_control_paused).",
     schema: z.strictObject({
       panelId: PANEL_ID,
       tabId: NON_EMPTY.optional(),
@@ -859,7 +859,7 @@ const SURFACE_SPECS = [
     category: "browser",
     access: "read",
     readOnly: true,
-    description: "Read a browser panel's control: who holds the page (agent or person), its address and title, and the last action. No image: use browser.screenshot.",
+    description: "Read a browser panel's control: who holds the page (agent or person), its address and title (empty while the person holds it), and the last action. No image: use browser.screenshot.",
     schema: z.strictObject({ panelId: PANEL_ID }),
   },
   {
@@ -886,7 +886,7 @@ const SURFACE_SPECS = [
     name: "browser.click",
     category: "browser",
     access: "write",
-    description: "Click an element of the controlled page by selector, or a point { x, y } of its 1280x800 view.",
+    description: "Click an element of the controlled page by selector, or a point { x, y } of it as the latest browser.screenshot shows it.",
     schema: z.strictObject({
       ...BROWSER_DRIVER_FIELDS,
       selector: NON_EMPTY.optional(),

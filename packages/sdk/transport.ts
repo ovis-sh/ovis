@@ -59,8 +59,8 @@ export type OvisEventSourceConstructor = new (url: string) => OvisEventSourceLik
 
 /**
  * How a program names itself to the host it drives: the host's remote action log (docs/remote-audit.md) records the
- * name, and the tool it was running when there is one. A name is 1-64 letters, digits and `._:/@+-`; the host drops
- * anything else. It changes no permission.
+ * name, and the tool it was running when there is one. A name is 1-64 letters, digits and `._:/@+-`; a program with any
+ * other name, or none, is sent as `sdk`. It changes no permission.
  */
 export interface OvisCaller {
   readonly name: string;
@@ -207,13 +207,12 @@ export function createHttpTransport(options: HttpTransportOptions): OvisTranspor
       ? `Device ${options.deviceToken}`
       : undefined;
   const callerHeaders = (): Record<string, string> => {
-    // a client that names itself nothing still says it is one (a delegated pane's approvals stay with its person)
-    if (options.client === undefined) return { [SDK_CLIENT_HEADER]: "sdk" };
     const caller = typeof options.client === "function" ? options.client() : typeof options.client === "string" ? { name: options.client } : options.client;
     // the host keeps only plain names, and a header refuses anything outside ASCII: neither may fail the request
     const plain = (label: string | undefined): label is string => label !== undefined && /^[A-Za-z0-9._:/@+-]{1,64}$/.test(label);
-    if (caller === undefined || !plain(caller.name)) return {};
-    return { "x-ovis-client": caller.name, ...(plain(caller.tool) ? { "x-ovis-tool": caller.tool } : {}) };
+    // one without a plain name still says that it is a client, never a window: a delegated pane's approvals, and a page
+    // that a person holds, stay with that person
+    return { [SDK_CLIENT_HEADER]: plain(caller?.name) ? caller.name : "sdk", ...(plain(caller?.tool) ? { "x-ovis-tool": caller.tool } : {}) };
   };
 
   const buildHeaders = (target: URL, sameOrigin: boolean, input?: RequestInit["headers"], anonymous = false): Headers => {
