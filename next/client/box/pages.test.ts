@@ -22,5 +22,5 @@ test("a site goes by its name, and what is no address of a web page by nothing",
   expect([" example.com ", "example.com/a?b#c", "http://example.com", "HTTPS://Example.com/x", "한빛.example/채용"].map(siteTyped)).toEqual(["https://example.com/", "https://example.com/a?b#c", "http://example.com/", "https://example.com/x", new URL("https://한빛.example/채용").href]);
   // what this PC serves, and what stands beside it at home: hardly any has a certificate
   expect(["5173", "localhost:5173/app", "192.168.0.10", "192.168.0.10:8080", "nas:5000", "example.com:8443", "https://nas:5001"].map(siteTyped)).toEqual(["http://localhost:5173/", "http://localhost:5173/app", "http://192.168.0.10/", "http://192.168.0.10:8080/", "http://nas:5000/", "http://example.com:8443/", "https://nas:5001/"]);
-  expect(["", "what now", "hello", ".", "a.", "javascript:alert(1)", "file:///etc/passwd", "chrome://settings", "me@example.com", "https://me:pw@example.com/", `example.com/${"a".repeat(2_048)}`].map(siteTyped)).toEqual(Array(11).fill(null));
+  expect(["", "what now", "hello", ".", "a.", "javascript:alert(1)", "file:///etc/passwd", "chrome://settings", "me@example.com", "https://me:pw@example.com/", `example.com/${"a".repeat(2_048)}`, `example.com/${"한".repeat(230)}`, `localhost:5173/${"한".repeat(230)}`].map(siteTyped)).toEqual(Array(13).fill(null));
 });
