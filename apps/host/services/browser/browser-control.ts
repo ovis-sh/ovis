@@ -60,6 +60,8 @@ export interface BrowserControlsOptions {
   toolConnected?: (() => void) | undefined;
   /** who does the last press, as the person has set it by now */
   lastPress?: (() => ControlHolder) | undefined;
+  /** told as an agent in the pane begins to wait for its person in a page that it handed over, and as such a wait ends (`askedBy`) */
+  asks?: ((paneId: string, waiting: boolean) => void) | undefined;
 }
 
 interface Control {
@@ -628,6 +630,7 @@ export class BrowserControls {
     return this.turn(control, async () => {
       this.agentTurn(control, { turn, keyHash });
       this.hold(control, Infinity, { by: "agent", kind: "hand-over", reason, at: this.now() });
+      this.asks(control, true);
       return this.shown(control, true);
     });
   }
@@ -674,10 +677,16 @@ export class BrowserControls {
     const control = this.controls.get(panelId);
     if (control === undefined) throw new BrowserPanelRefused("browser_control_ended");
     if (control.holder === "person") {
+      const waited = asked(control);
       control.lastAction = { by: "person", kind: "hand-back", at: this.now() };
       this.giveBack(control);
+      if (waited) this.asks(control, false);
     }
     return this.shown(control);
+  }
+
+  private asks(control: Control, waiting: boolean): void {
+    if (!this.stopped) this.options.asks?.((this.paneOf(control) ?? control.agent).pane_id, waiting);
   }
 
   endByAgent(panelId: string, key: string): void {
@@ -735,6 +744,7 @@ export class BrowserControls {
     const watched = this.watch(control.panelId);
     watched.frame = null;
     this.changed(control.panelId);
+    if (asked(control)) this.asks(control, false);
   }
 
   /**

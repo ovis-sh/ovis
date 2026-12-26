@@ -155,8 +155,7 @@ function reportOf(task: NativeTask): string {
 
 const hashOf = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 8);
 
-function cardOf(card: InteractivePrompt | null): string {
-  if (!card) return "Ovis cannot read it: look at its tab.";
+function cardOf(card: InteractivePrompt): string {
   const body = card.body?.trim() ?? "";
   const words = [card.question || card.title, body.length > 300 ? `${body.slice(0, 300)}…` : body, ...card.options.map((option, at) => `${at + 1}. ${option.label}`)];
   return quoted(words.filter((line) => line.trim()).join("\n"));
@@ -294,17 +293,14 @@ class Follow {
   /** A task that waits for its worker's person. Told once for each asking: the task's change and the card name it. */
   private async asks(client: OvisClient, task: NativeTask, told: Told | null, where: string): Promise<Seen> {
     const before = told?.kind === "prompt" && told.at === task.updatedAt ? told : null;
-    const card = task.to ? await this.read((signal) => prompt(client, task.to!, signal)) : null;
-    const key = card && hashOf(card.id);
+    const asked = task.to ? await this.read((signal) => askedIn(client, task.to!, signal)) : null;
+    const key = asked?.key ?? null;
     if (before && (key === null || key === before.card)) return { kind: "runs", told: before, held: false, where: `${where}, still asks` };
     // a card is drawn a moment after its pane says that it asks
-    if (!card && !before && task.state !== "opening" && !this.stays(task.id, `card:${task.updatedAt}`, CARD_MS)) return { kind: "runs", told, held: false, where };
-    const unsent = task.state === "opening";
-    const what = unsent
-      ? `is not sent yet: its new tab asks its person something first (${task.reason ?? "no reason given"}).`
-      : "asks its person something:";
+    if (!asked && !before && task.state !== "opening" && !this.stays(task.id, `card:${task.updatedAt}`, CARD_MS)) return { kind: "runs", told, held: false, where };
+    const unsent = task.state === "opening" ? `is not sent yet: its new tab asks its person something first (${task.reason ?? "no reason given"}).` : undefined;
     return { kind: "news", told: { kind: "prompt", at: task.updatedAt, card: key },
-      text: `${nameOf(task)} ${what}\n${cardOf(card)}\nNext: \`ovis sdk guide orchestration\` says who answers it.${unsent ? " The task is sent by itself after that: do not start it again." : ""}` };
+      text: `${nameOf(task)} ${askingOf(asked, unsent)}${unsent ? " The task is sent by itself after that: do not start it again." : ""}` };
   }
 
   /**
@@ -325,11 +321,11 @@ class Follow {
     if (row && status === "blocked") {
       // read before the card: a prompt that comes between the two is told again, never missed
       const at = await this.read((signal) => paneChange(client, row.paneId, signal));
-      const card = await this.read((signal) => prompt(client, row.paneId, signal));
-      const key = card && hashOf(card.id);
+      const asked = await this.read((signal) => askedIn(client, row.paneId, signal));
+      const key = asked?.key ?? null;
       if (at === told.at ? key === null || key === told.card : key === null && !this.stays(task.id, `card:${at}`, CARD_MS)) return { kind: "runs", told, held: false, where: `${where}, asks` };
       return { kind: "news", told: { kind: "restart", at, card: key },
-        text: `${nameOf(task)} asks its person something:\n${cardOf(card)}\nNext: \`ovis sdk guide orchestration\` says who answers it.` };
+        text: `${nameOf(task)} ${askingOf(asked)}` };
     }
     const rests = status === "idle" || status === "done" || status === "failed";
     if (status === "gone" ? !this.stays(task.id, "gone", GONE_MS) : !rests || !this.stays(task.id, "rest", REST_MS)) {
@@ -375,9 +371,26 @@ class Follow {
 
 const lostInRestart = (task: NativeTask | undefined): boolean => !!task && !task.report && !running.has(task.state) && task.reason === "host_restarted";
 
-/** The card on the worker's screen, or null while none can be read. A host that went away is seen by the next round. */
-async function prompt(client: OvisClient, paneId: string, signal: AbortSignal): Promise<InteractivePrompt | null> {
-  try { return (await client.sessions.get(paneId).prompt({ signal })).prompt; } catch { return null; }
+/** What a worker asks its person: the card on its screen, or a web page that it handed over. `key` tells it from the next one. */
+type Asked = { readonly key: string; readonly card: InteractivePrompt } | { readonly key: string; readonly reason: string };
+
+/** null while neither can be read. A host that went away is seen by the next round. */
+async function askedIn(client: OvisClient, paneId: string, signal: AbortSignal): Promise<Asked | null> {
+  try {
+    const { prompt: card } = await client.sessions.get(paneId).prompt({ signal });
+    if (card) return { key: hashOf(card.id), card };
+    for (const { id, owners } of await client.browser.list({ signal })) {
+      if (!owners.some((owner) => owner.pane_id === paneId)) continue;
+      const { control } = await client.browser.controlState(id, { signal }), last = control?.last_action;
+      if (control?.holder === "person" && control.agent.pane_id === paneId && last?.kind === "hand-over") return { key: hashOf(`${id} ${last.at}`), reason: last.reason ?? "" };
+    }
+  } catch { /* told as one that cannot be read */ }
+  return null;
+}
+
+function askingOf(asked: Asked | null, unsent?: string): string {
+  if (asked && "reason" in asked) return `waits for its person in a web page that it handed over to them:\n${quoted(asked.reason)}\nNext: only they can use that page. Go on with the rest.`;
+  return `${unsent ?? "asks its person something:"}\n${asked ? cardOf(asked.card) : "Ovis cannot read it: look at its tab."}\nNext: \`ovis sdk guide orchestration\` says who answers it.`;
 }
 
 /** When the host last saw the status of a pane of this PC change, which it keeps through its own restart. 0: it names no time. */
