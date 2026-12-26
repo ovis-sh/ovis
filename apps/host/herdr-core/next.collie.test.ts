@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, mock, spyOn } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runtimeOf } from "../../../next/server/collie.fixture.ts";
@@ -28,4 +28,21 @@ runs("has Collie in one Ovis of those that share a state folder, and in the next
   const next = on();
   expect(next === null).toBe(false);
   await next!.stop();
+});
+
+runs("has no Collie where its own folder is a link, or no folder", () => {
+  const folder = join(all, "ovis"), project = join(all, "project"), said = spyOn(console, "error").mockImplementation(() => {});
+  process.env["OVIS_COLLIE"] = "1";
+  for (const made of [folder, project]) mkdirSync(made);
+  symlinkSync(project, `${folder}-collie`);
+  expect([collieOn(runtimeOf(), folder, []), readdirSync(project)]).toEqual([null, []]);
+  expect(String(said.mock.calls.at(-1))).toContain(`is a link: ${folder}-collie`);
+  rmSync(`${folder}-collie`);
+  writeFileSync(`${folder}-collie`, "");
+  expect(collieOn(runtimeOf(), folder, [])).toBeNull();
+  // and the next one that may have it finds nobody in it
+  rmSync(`${folder}-collie`);
+  const collie = collieOn(runtimeOf(), folder, []);
+  expect(collie === null).toBe(false);
+  return collie!.stop();
 });

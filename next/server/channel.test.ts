@@ -1,5 +1,5 @@
 import { afterEach, expect, it, setSystemTime } from "bun:test";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Channel, type Place } from "./channel.ts";
 import { collieFolder, runtimeFor, runtimeOf, until } from "./collie.fixture.ts";
@@ -283,6 +283,16 @@ runs("ends the program of this very start alone, whoever has the number that it 
   await collies.exited;
   expect([collies.signalCode, somebodys.signalCode]).toEqual(["SIGKILL", null]);
 }, 20_000);
+
+runs("writes nothing into a home that is another one by now", async () => {
+  const program = there(), channel = channelIn(program, runtimeFor(program)), other = join(program.home, "../project");
+  mkdirSync(other);
+  program.ends();
+  renameSync(program.home, `${program.home}-old`);
+  symlinkSync(other, program.home);
+  expect(await channel.say("Hello").catch((error: Error) => error.message)).toBe(`${program.home} is not the folder it was`);
+  expect(readdirSync(other)).toEqual([]);
+});
 
 runs("closes to it where keys and passwords lie and all that is Ovis's, and works outside of that", async () => {
   const program = there(), channel = channelIn(program, runtimeFor(program)), ovis = join(program.folder, "..");

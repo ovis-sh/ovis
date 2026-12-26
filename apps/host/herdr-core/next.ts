@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { Collie } from "../../../next/server/collie.ts";
 import { core } from "../../../next/server/core.ts";
 import { herdr } from "../../../next/server/herdr.ts";
@@ -36,7 +36,7 @@ export function collieOn(own: Runtime, stateDir: string, kept: readonly string[]
   try {
     const folder = stateSubfolder(stateDir, "collie");
     leave = holdFolderForLife(folder);
-    return new Collie(own, { folder, home: `${stateDir}-collie`, closed: [stateDir, ...kept] }, leave);
+    return new Collie(own, { folder, home: stateSubfolder(dirname(stateDir), `${basename(stateDir)}-collie`), closed: [stateDir, ...kept] }, leave);
   } catch (error) {
     leave?.();
     console.error(`Ovis runs without Collie: ${error instanceof OwnerGuardBusy ? "another one that runs on the same state folder has it" : error instanceof Error ? error.message : String(error)}`);

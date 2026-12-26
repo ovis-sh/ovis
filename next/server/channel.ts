@@ -1,4 +1,4 @@
-import { closeSync, constants, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, writeSync } from "node:fs";
+import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import * as z from "zod/mini";
 import type { Written } from "../agents/agent.ts";
@@ -102,6 +102,8 @@ export class Channel {
   readonly home: string;
   readonly #folder: string; readonly #closed: readonly string[];
   readonly #kept: string;
+  /** Its home as it was found, which nothing else that comes there later is. */
+  readonly #found: string;
   #known: z.infer<typeof Kept> = {};
   asks: readonly Ask[] = [];
   /** The words it writes now, or wrote last. */
@@ -127,6 +129,7 @@ export class Channel {
     for (const made of [folder, home]) mkdirSync(made, { recursive: true, mode: 0o700 });
     this.#folder = realpathSync(folder);
     this.home = realpathSync(home);
+    this.#found = this.#homeNow();
     this.#closed = [...new Set([folder, ...closed].flatMap((path) => { try { return [path, realpathSync(path)]; } catch { return [path]; } }))];
     this.#kept = join(this.#folder, "session.json");
     try { this.#known = Kept.parse(JSON.parse(read(this.#kept))); } catch { /* nobody has said anything to it yet */ }
@@ -148,6 +151,7 @@ export class Channel {
   /** The folder of this start of the program: the pipe it hears from, the files it says into, and what it was started with. */
   get #run(): string { return join(this.#folder, this.#known.run ?? "none"); }
   #said(file: number): string { return join(this.#run, `${file}`); }
+  #homeNow(): string { const { dev, ino } = lstatSync(this.home); return `${dev}.${ino}`; }
 
   /** Its conversation, and the record of that where it was found. */
   get session(): string | null { return this.#known.session ?? null; }
@@ -308,6 +312,7 @@ export class Channel {
     access.throwIfAborted();
     // the runtime that did not close the one before makes no new one either
     if (this.#known.run) return "failed";
+    if (this.#homeNow() !== this.#found) throw new Error(`${this.home} is not the folder it was`);
     writePrivate(join(this.home, "AGENTS.md"), AGENTS);
     writePrivate(join(this.home, "CLAUDE.md"), CLAUDE);
     if (!existsSync(join(this.home, "MEMORY.md"))) writePrivate(join(this.home, "MEMORY.md"), "");
