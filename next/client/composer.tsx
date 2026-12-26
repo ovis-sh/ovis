@@ -88,7 +88,7 @@ const OVER = "over max-wide:-mt-(--over,0px) max-wide:bg-[linear-gradient(transp
 const GLASS = "max-wide:bg-raised/80 max-wide:backdrop-blur-[20px] max-wide:backdrop-saturate-180 max-wide:contrast-more:bg-raised max-wide:contrast-more:backdrop-filter-none";
 
 /** Where a message is written. What stands in the box belongs to the browser: a script that sets it breaks Korean and Japanese input. */
-export function Composer({ address, pane, front, seen, live, unsaid, earlier, drafts, draftKey, model, asked, lacks, conversation, send, returned }: { address: string; pane: Pane; front: boolean; /** Its chat is on the screen. */ seen: boolean; /** Its PC is there. */ live: boolean; /** Where the earlier conversations of its folder are listed; null where that list has none of its program. */ earlier: (() => Promise<string | null>) | undefined; /** Nobody has said anything in this chat yet. */ unsaid: boolean; drafts: Drafts; draftKey: string; model: ModelControl; asked: Asked | undefined; /** Why what is in the box again did not go. */ lacks: string | null; conversation: () => string | null; send: (text: string, files: readonly File[]) => Promise<void>; /** Takes what a stop gave back. */ returned: (messages: Back) => void }) {
+export function Composer({ address, pane, front, seen, live, unsaid, earlier, drafts, draftKey, model, asked, lacks, lost, conversation, send, returned }: { address: string; pane: Pane; front: boolean; /** Its chat is on the screen. */ seen: boolean; /** Its PC is there. */ live: boolean; /** Where the earlier conversations of its folder are listed; null where that list has none of its program. */ earlier: (() => Promise<string | null>) | undefined; /** Nobody has said anything in this chat yet. */ unsaid: boolean; drafts: Drafts; draftKey: string; model: ModelControl; asked: Asked | undefined; /** Why what is in the box again did not go. */ lacks: string | null; /** What did not go, and comes back into the box. */ lost: Back; conversation: () => string | null; send: (text: string, files: readonly File[]) => Promise<void>; /** Takes that, and what a stop gave back. */ returned: (messages: Back) => void }) {
   const box = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null);
   const given = useSyncExternalStore(drafts.subscribe, drafts.given);
   const draft = useSyncExternalStore(drafts.subscribe, () => drafts.of(draftKey));
@@ -204,6 +204,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     then();
     field.focus();
   };
+  useEffect(() => { if (lost.length > 0) composed(() => returned(lost)); }, [lost.map(({ request }) => request).join()]);
   // words on the card of a question that is gone go into the box, as in today's Ovis
   const card = cardOf(draftKey), begunFor = useSyncExternalStore(drafts.subscribe, () => drafts.of(card).to);
   useEffect(() => {

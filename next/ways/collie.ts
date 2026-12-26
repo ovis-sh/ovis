@@ -264,6 +264,38 @@ const WAYS: Way[] = [
     await notSent(walk, text, /로그인/, /설치/);
   } },
 
+  { name: "7c what could not be said comes back in the order it was written, before what was begun since", claude: "missing", async walk(walk) {
+    const { page, step } = walk, messages = /\/v1\/panes\/collie\/message$/;
+    step("Collie is opened"); await openCollie(walk);
+    step("two messages wait, as none gets through"); await page.route(messages, (route) => route.abort());
+    for (const text of ["첫째 말", "둘째 말"]) await write(page, text);
+    await box(page).fill("그 뒤에 쓰던 말");
+    await page.getByRole("button", { name: "작업", exact: true }).click();
+    step("they get through once it is opened again"); await page.goto("about:blank");
+    await page.unroute(messages);
+    await openCollie(walk);
+    await until(async () => await box(page).inputValue() === "첫째 말\n둘째 말\n그 뒤에 쓰던 말", "all three stand in the box, in their order", 30_000).catch(async (error: Error) => { throw new Error(`${error.message} In it stands ${JSON.stringify(await box(page).inputValue())}`); });
+  } },
+
+  { name: "7d what could not be said comes back also while a syllable is put together", claude: "missing", async walk(walk) {
+    const { page, step } = walk, text = "안녕, 거기 있어?";
+    step("Collie is opened"); await openCollie(walk);
+    step("a message is sent, and the next one begun"); await write(page, text);
+    // as a Korean keyboard does: no browser lets a program press its keys
+    const puts = (part: string, ...events: string[]): Promise<void> => box(page).evaluate((field, [part, events]) => {
+      const box = field as unknown as { value: string; focus: () => void; dispatchEvent: (event: Event) => void }, { set } = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), "value")!;
+      if (events.includes("compositionstart")) { box.focus(); box.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })); }
+      set!.call(box, box.value.replace(/[가-힣]?$/, "") + part);
+      box.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertCompositionText", data: part, isComposing: true }));
+      if (events.includes("compositionend")) box.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: part }));
+    }, [part, events] as const);
+    await puts("그", "compositionstart");
+    step("it was refused"); await see(page.getByText(/claude.*없/i), "that claude is missing", 30_000);
+    await puts("글", "compositionend");
+    await Bun.sleep(500);
+    same("What stands in the box", await box(page).inputValue(), `${text}\n글`);
+  } },
+
   { name: "8 a question of its own is asked on the card, one after the other, and the answers reach claude", async walk(walk) {
     const { page, heard, step } = walk;
     step("Collie is opened"); await openCollie(walk);
