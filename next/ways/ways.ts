@@ -11731,7 +11731,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(filters.error, false);
   } },
 
-  "settings keep edits across two windows, a second device's theme or reply, reconnect, and watch-only recovery": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+  "settings keep edits across two windows, a second device's theme or reply, and watch-only recovery, and save what failed only once somebody tries it again": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     // 60e A & B: PC starts at rev 1 with one imported theme and one quick reply
     const imported1 = { themes: [{ id: "imp1", name: "One" }], dark: "imp1", light: null };
@@ -11783,7 +11783,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(() => (pc.preferences["quickReplies"] as string[] | undefined)?.[0] === "hello world");
     await other.close();
 
-    // 60e F & H: 403 block clears when PC reconnects writable, and a failed 500 save auto-retries on reconnect
+    // 60e F: 403 block clears when PC reconnects writable
     await page.getByRole("link", { name: "Appearance" }).click();
     pc.preferences403 = true;
     await page.getByRole("radiogroup", { name: "Theme", exact: true }).getByRole("radio", { name: "Light" }).click();
@@ -11797,12 +11797,18 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.preferencesFail = true;
     await page.getByRole("radiogroup", { name: "Theme", exact: true }).getByRole("radio", { name: "Light" }).click();
     await see(page.getByRole("alert"));
+    // what was not saved is not saved by itself once the PC is there again: only who chose it knows whether they still want it
+    const unsaved = pc.preferences["theme"], reads = pc.came.filter((path) => path === "/api/preferences").length;
     pc.preferencesFail = false;
     pc.off = true; pc.cut();
     await Bun.sleep(200);
     pc.off = false;
+    await until(() => pc.came.filter((path) => path === "/api/preferences").length > reads);
+    await Bun.sleep(300);
+    equal(pc.preferences["theme"], unsaved);
+    await page.getByRole("alert").getByRole("button", { name: "Retry" }).click();
+    await until(() => pc.preferences["theme"] === "light");
     await gone(page.getByRole("alert"));
-    equal(pc.preferences["theme"], "light");
   } },
 
   "settings let the keyboard reach the themes also with one that only the old Ovis draws, and say which languages are only for that one": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
@@ -11930,6 +11936,12 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.getByRole("option", { name: "Plan" }).click();
     await until(() => pc.preferences["claudeLaunchMode"] === "plan");
     await until(async () => (await other.getByRole("combobox", { name: "Claude Code" }).textContent())?.trim() === "Plan");
+    // and so does whether pi asks
+    const pi = { name: "pi · Run without asking" };
+    equal(await other.getByRole("switch", pi).getAttribute("aria-checked"), "true");
+    await page.getByRole("switch", pi).click();
+    await until(() => pc.preferences["piApprovals"] === true);
+    await until(async () => (await other.getByRole("switch", pi).getAttribute("aria-checked")) === "false");
     await other.close();
 
     // Models page: unknown model/effort shown as-is, probe missing notes shown, validation rejects spaces, valid save works

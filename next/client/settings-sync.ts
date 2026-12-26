@@ -17,6 +17,8 @@ export const storedRenderer = (raw: string | null): (typeof RENDERER_CHOICES)[nu
 };
 
 const SHARED = new Set<string>(NEXT_SHARED_KEYS), MAP_KEYS = new Set(["agentPermissions", "agentModels"]);
+/** What a PC goes by and not a page: this device keeps it, for its other windows and its next page, only once the PC has it. */
+const HELD = new Set<string>(["claudeLaunchMode", "codexLaunchMode", "piApprovals", "agentPermissions", "claudeLaunchModel", "claudeLaunchEffort", "codexLaunchModel", "codexLaunchEffort", "agentModels", "restoreLostScreen", "agentLocks", "opencodeParentEnds", "ompHeldFiles"] satisfies (typeof NEXT_SHARED_KEYS)[number][]);
 const ALERT_KEYS = new Set(["alertInput", "alertDone", "alertFilters"]), FONT_KEYS = new Set(["uiFontFamily", "chatFontFamily", "terminalFontFamily"]);
 const USAGE_SEPARATE: Readonly<Record<string, string>> = { usageSort: "ovis:usage-sort", usageSource: "ovis:usage-source" };
 const USAGE_CHOICE_FIELD: Readonly<Record<string, "count" | "sort" | "source">> = { usageCount: "count", usageSort: "sort", usageSource: "source" };
@@ -36,7 +38,9 @@ let state: SaveState = { failed: null, retrying: false, blocked: false, saving: 
 /** What the PC has at `revision`, and what the lists and maps not sent yet were made from. */
 let server: Readonly<Record<string, unknown>> = {}, pcPrefs: Record<string, unknown> = {}, listBase: readonly string[] | undefined, mapBases = new Map<string, Record<string, unknown>>();
 let unsent: Record<string, unknown> = {}, retryable: Record<string, unknown> = {}, clearedCustom = new Set<"dark" | "light">(), failedCustom = new Set<"dark" | "light">();
-let rollback = new Map<string, Undo>(), timer: ReturnType<typeof setTimeout> | undefined, flushing = false, alertsDirty = false, alertSeq = 0, loadSeq = 0;
+let rollback = new Map<string, Undo>(), timer: ReturnType<typeof setTimeout> | undefined, alertsDirty = false, alertSeq = 0, loadSeq = 0;
+/** The save under way, and whether the page was left since something was last changed here. */
+let saving: Promise<void> | undefined, left = false;
 let lastPc: { address: string; watch: boolean } | undefined, wasWatch: boolean | undefined, wasConn: string | undefined, readNext = 0;
 const watchers = new Set<() => void>(), update = (patch: Partial<SaveState>): void => { state = { ...state, ...patch }; for (const fn of watchers) fn(); };
 export const useSaveState = (): SaveState => useSyncExternalStore((fn) => { watchers.add(fn); return () => { watchers.delete(fn); }; }, () => state);
@@ -96,6 +100,12 @@ const theirsOf = (key: string): readonly string[] | Record<string, unknown> | nu
 const baseOf = (key: string): unknown => key === "quickReplies" ? listBase : mapBases.get(key) ?? {};
 /** Whether a list or a map from here can go out with `revision`: that says it was made from what the PC has there, and what another device added is gone where it was not. */
 const isRead = (key: string): boolean => { const theirs = theirsOf(key); return revision !== undefined && (theirs === null || JSON.stringify(theirs) === JSON.stringify(baseOf(key))); };
+/** Shows what was chosen here before the PC has it. */
+function show(news: Record<string, unknown>): void {
+  const own = Object.entries(news).filter(([key]) => !HELD.has(key));
+  if (own.length > 0) change(Object.fromEntries(own));
+  for (const [key, value] of Object.entries(news)) if (HELD.has(key)) all[key] = value;
+}
 /** Makes the lists and maps that wait here anew from those the PC has now. */
 function rebase(): void {
   const news: Record<string, unknown> = {};
@@ -108,7 +118,7 @@ function rebase(): void {
     if (JSON.stringify(merged) !== JSON.stringify(mine)) news[key] = unsent[key] = merged;
   }
   if (Object.keys(news).length === 0) return;
-  change(news); notifySettings(); dispatchEvent(new Event(TOOK));
+  show(news); notifySettings(); dispatchEvent(new Event(TOOK));
 }
 /** What the PC refused is again what it took last, or what stood here where it has said nothing of it; each record gets back only what is its own. */
 function undoShared(keys: Iterable<string>): void {
@@ -125,7 +135,19 @@ function undoShared(keys: Iterable<string>): void {
     if (before.brought !== undefined && fields(said.byPc["customThemes"])[side] !== null) custom[side] = before.brought;
   }
   for (const [record, all] of [["settings", kept], ["themes", themes], ["custom-themes", custom], ["next-usage", usage]] as const) remember(`ovis:${record}`, Object.keys(all).length > 0 ? JSON.stringify(all) : null);
-  refresh(false); apply(); void paint(); notifySettings(); dispatchEvent(new Event(TOOK));
+  refresh(); apply(); void paint(); notifySettings(); dispatchEvent(new Event(TOOK));
+}
+const nothingFailed = (): boolean => Object.keys(retryable).length === 0 && failedCustom.size === 0 && !alertsDirty;
+/** What counts here as not saved although the PC has it: only its answer was lost, or it was chosen there as well. */
+function found(there: Readonly<Record<string, unknown>>): void {
+  const has = Object.entries(retryable).filter(([key, value]) => key in there && JSON.stringify(there[key]) === JSON.stringify(value)), themes = there["customThemes"], sides = isRecord(themes) ? [...failedCustom].filter((side) => themes[side] === null) : [];
+  if (has.length === 0 && sides.length === 0) return;
+  for (const [key] of has) { delete retryable[key]; rollback.delete(key); mapBases.delete(key); if (key === "quickReplies") listBase = undefined; }
+  for (const side of sides) failedCustom.delete(side);
+  const batch = Object.fromEntries(has);
+  pcPrefs = { ...pcPrefs, ...batch }; said.byPc = { ...said.byPc, ...batch };
+  if (nothingFailed()) update({ failed: null, retrying: false });
+  commitShared({ ...batch, ...sides.length > 0 && { customThemes: themes } }, there);
 }
 /** Keeps what the PC took also where another window has written an older value meanwhile, but for what was changed here since it was sent. */
 function commitShared(batch: Record<string, unknown>, docSettings: Record<string, unknown>): void {
@@ -158,6 +180,7 @@ export function loadPreferences(pc: { address: string; watch: boolean }, force =
     for (const key of pending) if (key in pcPrefs) next[key] = pcPrefs[key];
     pcPrefs = next;
     update({ loaded: true });
+    found(server);
     notifySettings();
   }, () => {});
 }
@@ -166,7 +189,8 @@ export function syncPc(pc: { address: string; watch: boolean; connection: string
   lastPc = pc; wasWatch = pc.watch; wasConn = pc.connection;
   if (switched) { revision = undefined; serverCustom = undefined; server = {}; pcPrefs = {}; update({ loaded: false }); }
   if (!pc.watch && state.blocked && (watchChanged || reconnected || switched)) update({ blocked: false });
-  if (reconnected && state.failed && !state.retrying) void retrySave(pc);
+  // a setting that was not saved waits for whoever chose it: it may be long ago, and another device have chosen since
+  if (reconnected && alertsDirty && !state.retrying) void syncAlerts();
   // it is told of whatever changes in the list of the PC: one that cannot answer is not asked each time
   if (pc.connection === "live" && (reconnected || switched || (revision === undefined && Date.now() >= readNext))) loadPreferences(pc, reconnected || switched);
 }
@@ -176,6 +200,7 @@ export function write(name: string, value: unknown, pc?: { address: string; watc
   if (pc) lastPc = pc;
   const target = pc ?? lastPc;
   if (SHARED.has(name) && (target?.watch || state.blocked)) return update({ blocked: true });
+  if (left) giveUp("left");
   if (SHARED.has(name)) {
     delete retryable[name];
     if (!rollback.has(name)) rollback.set(name, {
@@ -197,7 +222,7 @@ export function write(name: string, value: unknown, pc?: { address: string; watc
     remember(SEPARATE[name]!, value === null ? null : JSON.stringify(value));
     if (name === "enterSends") change({ enterSends: value ?? true }); if (name === "terminalImages") remember("ovis:terminal-images", null);
   } else {
-    change(name === "releasePaneAway" && value === false ? { releasePaneAway: false, followHerdrFocus: false } : { [name]: value });
+    show(name === "releasePaneAway" && value === false ? { releasePaneAway: false, followHerdrFocus: false } : { [name]: value });
     mirrorUsage(name, value);
     if (name === "darkTheme" || name === "lightTheme") {
       const side = name === "darkTheme" ? "dark" : "light", custom = fields(saved("ovis:custom-themes"));
@@ -223,25 +248,43 @@ onSet(write, syncPc);
 addEventListener("storage", (ev) => {
   const key = (ev as StorageEvent).key;
   if (key !== null && key !== "ovis:settings" && key !== "ovis:usage-sort" && key !== "ovis:usage-source") return;
-  for (const name of SHARED) if (!pending.has(name) && name in all) pcPrefs[name] = all[name];
   if (lastPc) loadPreferences(lastPc, true);
 });
 addEventListener(TOOK, () => {
   for (const [k, v] of Object.entries(said.byPc)) if (!pending.has(k)) pcPrefs[k] = v;
+  found(said.byPc);
 });
 addEventListener("pagehide", () => {
-  if (Object.keys(unsent).length === 0 && clearedCustom.size === 0) return;
-  clearTimeout(timer);
+  if (left || !waits()) return;
+  clearTimeout(timer); left = true;
   const batch: Record<string, unknown> = { ...unsent }, sides = [...clearedCustom];
   for (const key of MERGED) if (!isRead(key)) delete batch[key];
   if (sides.length > 0 && serverCustom) batch["customThemes"] = { ...serverCustom, ...Object.fromEntries(sides.map((s) => [s, null])) };
   if (Object.keys(batch).length > 0) void fetch(`${lastPc?.address ?? ""}/api/preferences`, { method: "PUT", headers: { "content-type": "application/json" }, keepalive: true, body: JSON.stringify({ settings: batch, ...(needsRevision(batch) && revision !== undefined ? { expected_revision: revision } : {}) }) }).catch(() => {});
 });
-// the page was kept, and what it sent as it was left may have been refused
-addEventListener("pageshow", () => { if (Object.keys(unsent).length > 0 || clearedCustom.size > 0) void drain(lastPc?.address ?? ""); });
+const waits = (): boolean => Object.keys(unsent).length > 0 || clearedCustom.size > 0;
+/** Nobody heard what became of what was sent as the page was left. It is not sent again by itself, however long ago that was. */
+function giveUp(why: string): void {
+  left = false;
+  if (waits()) failBatch({ ...unsent, ...clearedCustom.size > 0 && { customThemes: null } }, [...clearedCustom], why);
+}
+/** The page was kept and is looked at again: what the PC has by now was taken, and the rest was not saved. */
+async function comeBack(): Promise<void> {
+  await saving;
+  if (!waits()) return void (left = false);
+  let why = "network", doc: SharedPreferencesDoc | undefined;
+  try {
+    const got = await fetch(`${lastPc?.address ?? ""}/api/preferences`, { signal: within(REQ_MS) });
+    if (got.ok) doc = await got.json() as SharedPreferencesDoc; else why = await messageOf(got);
+  } catch (error) { if (error instanceof Error) why = error.message; }
+  if (left) giveUp(why);
+  if (!doc) return;
+  learn(doc); found(server); notifySettings();
+}
+addEventListener("pageshow", () => { if (left) void comeBack(); });
 async function syncAlerts(): Promise<void> {
   const mine = ++alertSeq;
-  try { await stayOn(); if (mine === alertSeq) { alertsDirty = false; if (Object.keys(unsent).length === 0 && Object.keys(retryable).length === 0 && clearedCustom.size === 0 && failedCustom.size === 0) update({ failed: null, retrying: false }); } }
+  try { await stayOn(); if (mine === alertSeq) { alertsDirty = false; if (Object.keys(unsent).length === 0 && clearedCustom.size === 0 && nothingFailed()) update({ failed: null, retrying: false }); } }
   catch (error) { alertsDirty = true; update({ failed: error instanceof Error ? error.message : "alerts", retrying: false }); }
 }
 export function discardFailed(): void {
@@ -271,76 +314,82 @@ function failBatch(batch: Record<string, unknown>, sides: readonly ("dark" | "li
       retryable[k] = v; delete unsent[k]; pending.delete(k); toUndo.push(k);
     }
   }
+  update({ failed: message, retrying: false, saving: waits() });
   if (toUndo.length > 0) undoShared(toUndo);
-  update({ failed: message, retrying: false, saving: Object.keys(unsent).length > 0 || clearedCustom.size > 0 });
 }
 
 const messageOf = async (res: Response): Promise<string> => { const err = await res.json().catch(() => null) as { error?: { message?: string } } | null; return err?.error?.message ?? `HTTP ${res.status}`; };
-async function drain(base: string): Promise<void> {
-  if (flushing) return;
-  flushing = true;
-  let activeBatch: Record<string, unknown> = {}, activeSides: ("dark" | "light")[] = [];
-  try {
-    const url = `${base}/api/preferences`;
-    while (Object.keys(unsent).length > 0 || clearedCustom.size > 0) {
-      activeBatch = { ...unsent }; activeSides = [...clearedCustom];
+function drain(base: string): Promise<void> {
+  return saving ??= send(base).finally(() => { saving = undefined; });
+}
+async function send(base: string): Promise<void> {
+  const url = `${base}/api/preferences`;
+  while (!left && waits()) {
+    let sides = [...clearedCustom], batch: Record<string, unknown> = { ...unsent, ...sides.length > 0 && { customThemes: null } };
+    try {
       if (revision === undefined || (clearedCustom.size > 0 && serverCustom === undefined) || MERGED.some((key) => key in unsent && !isRead(key))) {
         const got = await fetch(url, { signal: within(REQ_MS) });
-        if (!got.ok) return failBatch(activeBatch, activeSides, await messageOf(got));
+        if (!got.ok) { failBatch(batch, sides, await messageOf(got)); continue; }
         learn(await got.json() as SharedPreferencesDoc); rebase();
+        if (left) return;
       }
-      const batch: Record<string, unknown> = { ...unsent }, sides = [...clearedCustom];
+      batch = { ...unsent }; sides = [...clearedCustom];
       if (sides.length > 0 && serverCustom) batch["customThemes"] = { ...serverCustom, ...Object.fromEntries(sides.map((s) => [s, null])) };
-      activeBatch = batch; activeSides = sides;
       if (Object.keys(batch).length === 0) { clearedCustom.clear(); pending.delete("customThemes"); break; }
-      let savedDoc = false;
-      for (let attempt = 0; attempt < MAX_CONFLICTS; attempt++) {
-        const res = await fetch(url, { method: "PUT", headers: { "content-type": "application/json" }, signal: within(REQ_MS), body: JSON.stringify({ settings: batch, ...(needsRevision(batch) && revision !== undefined ? { expected_revision: revision } : {}) }) });
-        if (res.ok) {
-          const doc = await res.json() as SharedPreferencesDoc;
-          learn(doc);
-          pcPrefs = { ...pcPrefs, ...doc.settings };
-          said.byPc = { ...said.byPc, ...doc.settings };
-          for (const key of Object.keys(batch)) {
-            if (key === "customThemes") { for (const s of sides) clearedCustom.delete(s); if (clearedCustom.size === 0) pending.delete("customThemes"); }
-            else if (JSON.stringify(unsent[key]) === JSON.stringify(batch[key])) { delete unsent[key]; pending.delete(key); rollback.delete(key); }
-            // changed again meanwhile: what was taken is what a refusal goes back to
-            else if (rollback.has(key)) rollback.get(key)!.had = true;
-          }
-          // what was changed while this was on its way starts from what the PC has now
-          if (!("quickReplies" in unsent)) listBase = undefined; else if ("quickReplies" in batch) listBase = stringList(doc.settings.quickReplies) ?? listBase;
-          for (const key of MAP_KEYS) if (!(key in unsent)) mapBases.delete(key); else if (key in batch) mapBases.set(key, fields(server[key]));
-          commitShared(batch, doc.settings as Record<string, unknown>);
-          const more = Object.keys(unsent).length > 0 || clearedCustom.size > 0;
-          if (!more && Object.keys(retryable).length === 0 && failedCustom.size === 0 && !alertsDirty) update({ failed: null, retrying: false, blocked: false, saving: false });
-          else update({ saving: more, retrying: false });
-          savedDoc = true; break;
-        }
-        if (res.status === 409 && attempt + 1 < MAX_CONFLICTS) {
-          const body = await res.json().catch(() => null) as Partial<PreferencesConflictBody> | null;
-          if (body?.error?.code === "revision_conflict" && typeof body.current?.revision === "number") {
-            learn(body.current); rebase();
-            for (const key of MERGED) if (key in batch) batch[key] = unsent[key];
-            if (sides.length > 0 && serverCustom) batch["customThemes"] = { ...serverCustom, ...Object.fromEntries(sides.map((s) => [s, null])) };
-            continue;
-          }
-        }
-        if (res.status === 403) {
-          undoShared(new Set([...Object.keys(batch), ...Object.keys(unsent)]));
-          unsent = {}; retryable = {}; clearedCustom.clear(); failedCustom.clear(); pending.clear(); rollback.clear(); listBase = undefined; mapBases.clear();
-          update({ blocked: true, failed: null, retrying: false, saving: false }); return;
-        }
-        return failBatch(batch, sides, await messageOf(res));
+      const refusal = await put(url, batch, sides);
+      if (refusal === "read_only") return;
+      if (refusal !== null) failBatch(batch, sides, refusal);
+    } catch (error) { failBatch(batch, sides, error instanceof Error ? error.message : "network"); }
+  }
+  if (!waits() && nothingFailed() && !state.blocked) update({ failed: null, retrying: false, saving: false });
+  // it may have been saved all the same, and only the answer not have come
+  if ((Object.keys(retryable).length > 0 || failedCustom.size > 0) && lastPc) loadPreferences(lastPc, true);
+}
+/** Saves `batch` at the PC; answers why it did not take it. */
+async function put(url: string, batch: Record<string, unknown>, sides: readonly ("dark" | "light")[]): Promise<string | null> {
+  for (let attempt = 0; attempt < MAX_CONFLICTS; attempt++) {
+    const res = await fetch(url, { method: "PUT", headers: { "content-type": "application/json" }, signal: within(REQ_MS), body: JSON.stringify({ settings: batch, ...(needsRevision(batch) && revision !== undefined ? { expected_revision: revision } : {}) }) });
+    if (res.ok) {
+      const doc = await res.json() as SharedPreferencesDoc;
+      learn(doc);
+      pcPrefs = { ...pcPrefs, ...doc.settings };
+      said.byPc = { ...said.byPc, ...doc.settings };
+      for (const key of Object.keys(batch)) {
+        if (key === "customThemes") { for (const s of sides) clearedCustom.delete(s); if (clearedCustom.size === 0) pending.delete("customThemes"); }
+        else if (JSON.stringify(unsent[key]) === JSON.stringify(batch[key])) { delete unsent[key]; pending.delete(key); rollback.delete(key); }
+        // changed again meanwhile: what was taken is what a refusal goes back to
+        else if (rollback.has(key)) rollback.get(key)!.had = true;
       }
-      if (!savedDoc) { failBatch(batch, sides, "revision_conflict"); return; }
+      // what was changed while this was on its way starts from what the PC has now, and what was not saved keeps what it was made from, should somebody try it again
+      if ("quickReplies" in batch) listBase = "quickReplies" in unsent ? stringList(doc.settings.quickReplies) ?? listBase : undefined;
+      for (const key of MAP_KEYS) if (key in batch) { if (key in unsent) mapBases.set(key, fields(server[key])); else mapBases.delete(key); }
+      commitShared(batch, doc.settings as Record<string, unknown>);
+      if (!waits() && nothingFailed()) update({ failed: null, retrying: false, blocked: false, saving: false });
+      else update({ saving: waits(), retrying: false });
+      return null;
     }
-  } catch (error) { failBatch(activeBatch, activeSides, error instanceof Error ? error.message : "network"); }
-  finally { flushing = false; }
+    if (res.status === 409 && attempt + 1 < MAX_CONFLICTS) {
+      const body = await res.json().catch(() => null) as Partial<PreferencesConflictBody> | null;
+      if (body?.error?.code === "revision_conflict" && typeof body.current?.revision === "number") {
+        learn(body.current); rebase();
+        for (const key of MERGED) if (key in batch) batch[key] = unsent[key];
+        if (sides.length > 0 && serverCustom) batch["customThemes"] = { ...serverCustom, ...Object.fromEntries(sides.map((s) => [s, null])) };
+        continue;
+      }
+    }
+    if (res.status !== 403) return messageOf(res);
+    const refused = new Set([...Object.keys(batch), ...Object.keys(unsent)]);
+    unsent = {}; retryable = {}; clearedCustom.clear(); failedCustom.clear(); pending.clear();
+    undoShared(refused); rollback.clear(); listBase = undefined; mapBases.clear();
+    update({ blocked: true, failed: null, retrying: false, saving: false });
+    return "read_only";
+  }
+  return "revision_conflict";
 }
 
 /** Resets module sync state between isolated unit tests. */
 export function resetSyncForTest(): void {
-  clearTimeout(timer); timer = undefined; flushing = false; alertsDirty = false; alertSeq = 0; loadSeq = 0; revision = undefined; serverCustom = undefined; server = {}; pcPrefs = {}; listBase = undefined; mapBases.clear(); readNext = 0;
+  clearTimeout(timer); timer = undefined; saving = undefined; left = false; alertsDirty = false; alertSeq = 0; loadSeq = 0; revision = undefined; serverCustom = undefined; server = {}; pcPrefs = {}; listBase = undefined; mapBases.clear(); readNext = 0;
   lastPc = undefined; wasWatch = undefined; wasConn = undefined; unsent = {}; retryable = {}; clearedCustom.clear(); failedCustom.clear(); pending.clear(); rollback.clear();
   state = { failed: null, retrying: false, blocked: false, saving: false, loaded: false };
 }
