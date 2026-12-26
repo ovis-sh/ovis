@@ -283,9 +283,10 @@ const WAYS: Way[] = [
     step("a message is sent, and the next one begun"); await write(page, text);
     // as a Korean keyboard does: no browser lets a program press its keys
     const puts = (part: string, ...events: string[]): Promise<void> => box(page).evaluate((field, [part, events]) => {
-      const box = field as unknown as { value: string; focus: () => void; dispatchEvent: (event: Event) => void }, { set } = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), "value")!;
+      const box = field as unknown as { value: string; focus: () => void; dispatchEvent: (event: Event) => void };
       if (events.includes("compositionstart")) { box.focus(); box.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })); }
-      set!.call(box, box.value.replace(/[가-힣]?$/, "") + part);
+      // past what React has put over it, which would take this for no change
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), "value")!.set!.call(box, box.value.replace(/[가-힣]?$/, "") + part);
       box.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertCompositionText", data: part, isComposing: true }));
       if (events.includes("compositionend")) box.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: part }));
     }, [part, events] as const);
