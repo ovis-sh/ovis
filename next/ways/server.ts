@@ -1,6 +1,7 @@
 import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
 import { pickSharedSettings, preferencesConflict, projectNextSettings, UPDATE_HEADER } from "../protocol/preferences.ts";
+import type { AgentCatalogResponse, AgentModelsResponse, AgentSkillsChange, AgentSkillsResponse, IntegrationsResponse, RuntimeHealth, RuntimeName, StatuslineState } from "../protocol/settings-agents.ts";
 import { panesIn } from "../protocol/shape.ts";
 import { NO_CONNECTION, PAGE_HOST, PAGE_POLICY } from "../protocol/page.ts";
 import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
@@ -91,6 +92,21 @@ export class ScriptedPc {
   telemetryList = 2;
   readonly telemetryReadings: unknown[] = [];
   appVersion = "0.5.19";
+  /** Host-typed settings page answers and refusals for Agents, Models, Usage and Runtime. */
+  catalog: AgentCatalogResponse | null = null;
+  catalogFail = false;
+  catalogRechecks = 0;
+  integrations: IntegrationsResponse = { integrations: [] };
+  integrationsFail = false;
+  skills: AgentSkillsResponse = { app_version: "0.5.19", removed: false, outdated: false, skills: [] };
+  skillsFail = false;
+  readonly skillsActions: AgentSkillsChange["action"][] = [];
+  readonly agentModels = new Map<string, AgentModelsResponse | "not_installed" | "signed_out">();
+  statusline: StatuslineState = { supported: false, installed: false };
+  statuslineFail = false;
+  runtimeHealth: RuntimeHealth | null = null;
+  runtimeSwitchRefusal: { status: number; code: string; message: string } | null = null;
+  readonly runtimeSwitches: RuntimeName[] = [];
   readonly dirty = new Set<string>();
   readonly patches = new Map<string, string>();
   load: Load = { cpu: .124, cores: 64, memory: { used: 71 * 1024 ** 3, size: 184 * 1024 ** 3 }, waiting: [3.2, 4, 4.4], since: Date.now() - 5 * 24 * 60 * 60_000, disks: [{ path: "/", used: 1.62 * 1024 ** 4, size: 1.8 * 1024 ** 4 }] };
@@ -710,11 +726,73 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
         return fonts.has(family) ? new Response(fonts.get(family)) : new Response(null, { status: 404 });
       }
       if (pathname.startsWith("/api/usage/login")) return await pcs().get("")!.login(request, pathname.slice("/api/usage/login".length));
-      const [, apiPc, apiPath] = /^(?:\/pc\/([^/]+))?(\/api\/(?:preferences|telemetry|updates))$/.exec(pathname) ?? [];
+      const [, machId, machSub] = /^\/api\/machines\/([^/]+)\/(agent-catalog|integrations)$/.exec(pathname) ?? [];
+      if (machId && machSub) {
+        const target = pcs().get(machId === "local" ? "" : machId);
+        if (!target || target.off) return new Response(null, { status: 502 });
+        if (machSub === "agent-catalog") {
+          if (searchParams.get("recheck") === "1" && !target.watch) target.catalogRechecks++;
+          if (target.catalogFail) return Response.json({ error: { code: "failed", message: "catalog failed" } }, { status: 503 });
+          return Response.json(target.catalog ?? { platform: "linux", agents: target.agents.map((a) => ({ id: a.id, name: a.name, detect: { binaries: [a.id] }, sign_in: null, install: null, no_install: null, min_version: null, state: { installed: true, binary: `/usr/local/bin/${a.id}`, on_path: true, version: "1.0.0", version_error: null, meets_min_version: true } })) } satisfies AgentCatalogResponse);
+        }
+        return target.integrationsFail ? Response.json({ error: { code: "failed", message: "integrations failed" } }, { status: 503 }) : Response.json(target.integrations satisfies IntegrationsResponse);
+      }
+      const [, apiPc, apiPath] = /^(?:\/pc\/([^/]+))?(\/api\/(?:preferences|telemetry|updates|agent-catalog|integrations|agent-skills|agents\/models|usage\/statusline|health|runtime))$/.exec(pathname) ?? [];
       if (apiPath) {
         const target = pcs().get(apiPc ?? "");
-        if (!target || target.off) return new Response(null, { status: 502 });
+        if (!target || (target.off && !target.old)) return new Response(null, { status: 502 });
         if (apiPath === "/api/updates") return Response.json({ current_version: target.appVersion });
+        if (apiPath === "/api/agent-catalog") {
+          if (searchParams.get("recheck") === "1" && !target.watch) target.catalogRechecks++;
+          if (target.catalogFail) return Response.json({ error: { code: "failed", message: "catalog failed" } }, { status: 503 });
+          return Response.json(target.catalog ?? { platform: "linux", agents: target.agents.map((a) => ({ id: a.id, name: a.name, detect: { binaries: [a.id] }, sign_in: null, install: null, no_install: null, min_version: null, state: { installed: true, binary: `/usr/local/bin/${a.id}`, on_path: true, version: "1.0.0", version_error: null, meets_min_version: true } })) } satisfies AgentCatalogResponse);
+        }
+        if (apiPath === "/api/integrations") return target.integrationsFail ? Response.json({ error: { code: "failed", message: "integrations failed" } }, { status: 503 }) : Response.json(target.integrations satisfies IntegrationsResponse);
+        if (apiPath === "/api/agent-skills") {
+          if (request.method === "GET") return Response.json(target.skills satisfies AgentSkillsResponse);
+          if (target.watch) { target.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
+          if (target.skillsFail) return Response.json({ error: { code: "agent_skills_unwritable", message: "skills unwritable" } }, { status: 500 });
+          const body = await request.json().catch(() => null) as Partial<AgentSkillsChange> | null;
+          if (body?.action !== "install" && body?.action !== "remove") return Response.json({ error: { code: "invalid_action", message: "action is install or remove" } }, { status: 400 });
+          target.skillsActions.push(body.action);
+          target.skills = { ...target.skills, removed: body.action === "remove", outdated: false, skills: target.skills.skills.map((s) => ({ ...s, copies: s.copies.map((c) => c.state === "customized" ? c : body.action === "install" ? { ...c, state: "installed" as const, version: target.skills.app_version } : { ...c, state: "missing" as const, version: null }) })) };
+          return Response.json(target.skills satisfies AgentSkillsResponse);
+        }
+        if (apiPath === "/api/agents/models") {
+          if (target.watch) { target.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
+          const agent = searchParams.get("agent");
+          if (!agent) return Response.json({ error: { code: "missing_agent", message: "agent query parameter is required" } }, { status: 400 });
+          const found = target.agentModels.get(agent);
+          if (!found) return Response.json({ error: { code: "no_model_list", message: "This agent has no model list available." } }, { status: 404 });
+          if (found === "not_installed") return Response.json({ error: { code: "agent_not_installed", message: "This agent is not installed on this PC." } }, { status: 404 });
+          if (found === "signed_out") return Response.json({ error: { code: "agent_signed_out", message: "This agent asks for a sign-in before it lists its models." } }, { status: 404 });
+          return Response.json(found satisfies AgentModelsResponse);
+        }
+        if (apiPath === "/api/usage/statusline") {
+          if (request.method === "GET") return Response.json(target.statusline satisfies StatuslineState);
+          if (target.watch) { target.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
+          if (target.statuslineFail) return Response.json({ error: { code: "statusline_failed", message: "Could not change Claude's status line" } }, { status: 409 });
+          const body = await request.json().catch(() => null) as { enabled?: unknown } | null;
+          if (typeof body?.enabled !== "boolean") return Response.json({ error: { code: "invalid_enabled", message: "send boolean enabled" } }, { status: 400 });
+          target.statusline = { ...target.statusline, installed: body.enabled };
+          return Response.json(target.statusline satisfies StatuslineState);
+        }
+        if (apiPath === "/api/health") {
+          const pcEntity = target.entities.get("pc") as Pc | undefined, rt = (pcEntity?.runtime === "herdr-core" ? "herdr-core" : "herdr") as RuntimeName;
+          const health: RuntimeHealth = target.runtimeHealth ?? { runtime: rt, herdr: { version: pcEntity?.version ?? "0.9.3", ...(rt === "herdr-core" ? { runtime: "herdr-core" as const } : {}) } };
+          // as apps/host/routes/health-routes.ts: a watching device is never told herdr_runtime or herdr_core
+          const body = target.watch ? { ok: true, runtime: health.runtime, herdr: health.herdr } : { ok: true, ...health };
+          return Response.json(body);
+        }
+        if (apiPath === "/api/runtime") {
+          if (request.headers.get(UPDATE_HEADER) !== "1") return Response.json({ error: { code: "forbidden", message: "a runtime switch must come from this app's own page" } }, { status: 403 });
+          if (target.watch) { target.forbidden += 1; return Response.json({ error: { code: "forbidden", message: "only a device that drives this PC can switch its runtime" } }, { status: 403 }); }
+          if (target.runtimeSwitchRefusal) return Response.json({ error: { code: target.runtimeSwitchRefusal.code, message: target.runtimeSwitchRefusal.message } }, { status: target.runtimeSwitchRefusal.status });
+          const body = await request.json().catch(() => null) as { runtime?: unknown } | null;
+          if (body?.runtime !== "herdr" && body?.runtime !== "herdr-core") return Response.json({ error: { code: "invalid_runtime", message: "send herdr or herdr-core" } }, { status: 400 });
+          target.runtimeSwitches.push(body.runtime);
+          return Response.json({ accepted: true }, { status: 202 });
+        }
         if (apiPath === "/api/telemetry") {
           if (request.method === "POST") {
             if (request.headers.get(UPDATE_HEADER) !== "1") return Response.json({ error: { code: "invalid_telemetry_request", message: "Use the controls from this app." } }, { status: 403 });

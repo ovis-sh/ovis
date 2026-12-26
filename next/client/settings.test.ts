@@ -719,3 +719,147 @@ it("tells the page of the way of typing that the button of a terminal was presse
   stop();
   expect([termMod.terminalSettings.line, heard]).toEqual([true, 1]);
 });
+
+
+it("73: rolls back failed permission/model saves so they never look saved, supports Discard and Retry, and never piggybacks failed edits", async () => {
+  let fail = true;
+  const puts: Record<string, unknown>[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = reqUrl(input);
+    if (!url.endsWith("/api/preferences")) return new Response("{}", { status: 200 });
+    if ((init?.method ?? "GET") === "GET") return new Response(JSON.stringify({ revision: 1, settings: { claudeLaunchMode: "default" } }), { status: 200 });
+    const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { settings: Record<string, unknown> };
+    puts.push(body.settings);
+    if (fail) return new Response(JSON.stringify({ error: { message: "disk full" } }), { status: 500 });
+    return new Response(JSON.stringify({ revision: 2, settings: { claudeLaunchMode: "default", ...body.settings } }), { status: 200 });
+  }) as unknown as typeof fetch;
+
+  syncMod.loadPreferences({ address: "", watch: false }, true);
+  await Bun.sleep(20);
+  settingsMod.set("claudeLaunchMode", "bypassPermissions", { address: "", watch: false });
+  await Bun.sleep(700);
+  // Failed save immediately rolled back — neither sharedValue nor localStorage looks saved
+  expect(syncMod.sharedValue("claudeLaunchMode")).toBe("default");
+  expect(JSON.parse(store.get("ovis:settings") ?? "{}")["claudeLaunchMode"]).toBeUndefined();
+  expect(syncMod.saveStateNow().failed).toBe("disk full");
+
+  // Unrelated edit while previous permission save failed must NOT piggyback bypassPermissions
+  fail = false;
+  settingsMod.set("agentLocks", true, { address: "", watch: false });
+  await Bun.sleep(700);
+  expect(puts.at(-1)).toEqual({ agentLocks: true });
+  expect(syncMod.sharedValue("claudeLaunchMode")).toBe("default");
+
+  // Explicit Retry sends the failed batch and commits only on 200
+  await syncMod.retrySave({ address: "", watch: false });
+  expect(puts.at(-1)).toEqual({ claudeLaunchMode: "bypassPermissions" });
+  expect(syncMod.sharedValue("claudeLaunchMode")).toBe("bypassPermissions");
+  expect(syncMod.saveStateNow().failed).toBeNull();
+
+  // Discard clears a failed save and keeps confirmed value
+  fail = true;
+  settingsMod.set("codexLaunchMode", "fullAccess", { address: "", watch: false });
+  await Bun.sleep(700);
+  expect(syncMod.sharedValue("codexLaunchMode")).toBeUndefined();
+  expect(syncMod.saveStateNow().failed).toBe("disk full");
+  syncMod.discardFailed();
+  expect(syncMod.saveStateNow().failed).toBeNull();
+  fail = false;
+  await syncMod.retrySave({ address: "", watch: false });
+  expect(puts.at(-1)).toEqual({ codexLaunchMode: "fullAccess" }); // no new PUT after discard
+});
+
+it("73: merges 409 conflicts on agentPermissions and agentModels while preserving unknown values and keys", async () => {
+  let rev = 1;
+  let serverSettings: Record<string, unknown> = {
+    claudeLaunchMode: "futureMode",
+    agentPermissions: { agy: "strict", futureAgent: "keep-me" },
+    agentModels: { agy: { model: "gemini-next", effort: "turbo" }, futureAgent: { model: "x-1", effort: "" } },
+  };
+  let bumped = false;
+  const puts: { settings: Record<string, unknown>; expected_revision?: number }[] = [];
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = reqUrl(input);
+    if (!url.endsWith("/api/preferences")) return new Response("{}", { status: 200 });
+    if ((init?.method ?? "GET") === "GET") return new Response(JSON.stringify({ revision: rev, settings: serverSettings }), { status: 200 });
+    const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { settings: Record<string, unknown>; expected_revision?: number };
+    puts.push(body);
+    if (!bumped && body.expected_revision === 1) {
+      bumped = true;
+      rev = 2;
+      serverSettings = {
+        ...serverSettings,
+        agentPermissions: { ...(serverSettings["agentPermissions"] as Record<string, unknown>), omp: "write" },
+        agentModels: { ...(serverSettings["agentModels"] as Record<string, unknown>), omp: { model: "omp-pro", effort: "" } },
+      };
+      return new Response(JSON.stringify(preferencesConflict({ revision: rev, settings: serverSettings })), { status: 409 });
+    }
+    rev++;
+    serverSettings = { ...serverSettings, ...body.settings };
+    return new Response(JSON.stringify({ revision: rev, settings: serverSettings }), { status: 200 });
+  }) as unknown as typeof fetch;
+
+  syncMod.loadPreferences({ address: "", watch: false }, true);
+  await Bun.sleep(20);
+  expect(syncMod.sharedValue("claudeLaunchMode")).toBe("futureMode");
+  const basePerms = syncMod.sharedValue("agentPermissions") as Record<string, unknown>;
+  const baseModels = syncMod.sharedValue("agentModels") as Record<string, unknown>;
+
+  settingsMod.set("agentPermissions", { ...basePerms, opencode: "on" }, { address: "", watch: false });
+  settingsMod.set("agentModels", { ...baseModels, pi: { model: "pi-1", effort: "" } }, { address: "", watch: false });
+  await Bun.sleep(750);
+
+  expect(puts[0]!.expected_revision).toBe(1);
+  expect(puts[1]!.expected_revision).toBe(2);
+  expect(serverSettings["claudeLaunchMode"]).toBe("futureMode");
+  expect(serverSettings["agentPermissions"]).toEqual({ agy: "strict", futureAgent: "keep-me", omp: "write", opencode: "on" });
+  expect(serverSettings["agentModels"]).toEqual({ agy: { model: "gemini-next", effort: "turbo" }, futureAgent: { model: "x-1", effort: "" }, omp: { model: "omp-pro", effort: "" }, pi: { model: "pi-1", effort: "" } });
+});
+
+it("73: mirrors usageSort/usageSource to legacy storage, clears local next-usage override, and rolls back on failure", async () => {
+  store.set("ovis:next-usage", JSON.stringify({ count: "used", sort: "used", source: "*" }));
+  let fail = false;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!reqUrl(input).endsWith("/api/preferences")) return new Response("{}", { status: 200 });
+    if ((init?.method ?? "GET") === "GET") return new Response(JSON.stringify({ revision: 1, settings: { usageSort: "manual" } }), { status: 200 });
+    if (fail) return new Response(JSON.stringify({ error: { message: "err" } }), { status: 500 });
+    const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { settings: Record<string, unknown> };
+    return new Response(JSON.stringify({ revision: 2, settings: body.settings }), { status: 200 });
+  }) as unknown as typeof fetch;
+
+  settingsMod.set("usageSort", "remaining", { address: "", watch: false });
+  await Bun.sleep(700);
+  expect(store.get("ovis:usage-sort")).toBe('"remaining"');
+  expect(JSON.parse(store.get("ovis:next-usage") ?? "{}")["sort"]).toBeUndefined();
+
+  fail = true;
+  settingsMod.set("usageSource", "mini", { address: "", watch: false });
+  await Bun.sleep(700);
+  expect(store.get("ovis:usage-source")).toBeUndefined();
+  expect(syncMod.sharedValue("usageSource")).toBeUndefined();
+});
+
+it("keeps what another device added to a map of the agents while another setting was being saved, and before the first read", async () => {
+  const pc = pcWith({ agentPermissions: { agy: "strict" } }, async (method, { settings }) => { if (method === "PUT" && "theme" in settings) await Bun.sleep(200); return null; });
+  syncMod.loadPreferences({ address: "", watch: false }, true);
+  await Bun.sleep(20);
+  settingsMod.set("theme", "light", { address: "", watch: false });
+  await Bun.sleep(650);
+  const shown = syncMod.sharedValue("agentPermissions") as Record<string, unknown>;
+  pc.revision = 2;
+  pc.settings = { agentPermissions: { agy: "strict", omp: "write" } };
+  settingsMod.set("agentPermissions", { ...shown, pi: "on" }, { address: "", watch: false });
+  await Bun.sleep(900);
+  expect(pc.settings["agentPermissions"]).toEqual({ agy: "strict", omp: "write", pi: "on" });
+});
+
+it("puts every choice of the limits back that this device had for itself when two are refused at once", async () => {
+  store.set("ovis:next-usage", JSON.stringify({ count: "used", sort: "used", source: "*" }));
+  pcWith({}, (method) => method === "PUT" ? refusal() : null);
+  settingsMod.set("usageCount", "left", { address: "", watch: false });
+  settingsMod.set("usageSort", "remaining", { address: "", watch: false });
+  await Bun.sleep(700);
+  expect(kept("ovis:next-usage")).toEqual({ count: "used", sort: "used", source: "*" });
+  expect(store.get("ovis:usage-sort")).toBeUndefined();
+});
