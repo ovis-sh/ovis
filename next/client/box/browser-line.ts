@@ -8,7 +8,7 @@ export type Page = NonNullable<Said<"page">["page"]>;
 export type Room = Omit<Extract<BrowserInput, { type: "size" }>, "type">;
 /** What a person does with the page as a whole. */
 export type Act = "take" | "give" | "close" | "back" | "forward" | "reload";
-export type Ask = { type: Act } | { type: "open"; url: string };
+export type Ask = { type: Act } | Extract<BrowserInput, { type: "open" | "close_window" | "answer" | "pick" }>;
 
 /** What a person is shown of the page beside a pane, and of the connection. */
 export interface Shown {
@@ -189,8 +189,14 @@ export class BrowserLine {
     if (word?.type !== "page") return;
     clearTimeout(this.#losing);
     this.#losing = undefined;
-    if (!word.page) { this.#round += 1; this.#next = null; }
-    this.#show({ page: word.page, uses: word.uses, lost: false, ...!word.page && { drawn: null }, ...word.page && this.#hasLeft(word.page) && { sent: null } });
+    const blank = !word.page || word.page.blank;
+    if (blank) {
+      this.#round += 1;
+      // nobody is shown it any more, and the PC waits to hear of it
+      if (this.#next) this.say({ type: "seen", frames: this.#came, missed: true });
+      this.#next = null;
+    }
+    this.#show({ page: word.page, uses: word.uses, lost: false, ...blank && { drawn: null }, ...word.page && this.#hasLeft(word.page) && { sent: null } });
     if (this.#greeted !== null) return;
     this.#greeted = Date.now();
     this.size(this.#room);
@@ -211,14 +217,14 @@ export class BrowserLine {
     for (let next = this.#next; next && !document.hidden; next = this.#next) {
       const socket = this.#socket, frames = this.#came, round = this.#round;
       this.#next = null;
-      const picture = await createImageBitmap(new Blob([next.bytes], { type: "image/jpeg" })).catch(() => null);
-      if (picture && round === this.#round) {
+      const picture = await createImageBitmap(new Blob([next.bytes], { type: "image/jpeg" })).catch(() => null), shown = picture !== null && round === this.#round;
+      if (shown) {
         this.#draw(picture);
         // it answers again
         this.#show({ drawn: next.of, ...this.#shown.failed === "stuck" && { failed: null } });
       }
       picture?.close();
-      if (socket === this.#socket) this.say({ type: "seen", frames });
+      if (socket === this.#socket) this.say({ type: "seen", frames, ...!shown && { missed: true } });
     }
     this.#painting = false;
   }

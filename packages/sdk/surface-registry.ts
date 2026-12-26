@@ -939,6 +939,25 @@ const SURFACE_SPECS = [
     schema: BROWSER_DRIVER_SCHEMA,
   },
   {
+    name: "browser.close_window",
+    category: "browser",
+    access: "write",
+    description: "Close the window that the controlled page opened, as for a sign-in. While one is open, the newest stands in front of the page: every call reads and drives that one, and says window: true.",
+    schema: BROWSER_DRIVER_SCHEMA,
+  },
+  {
+    name: "browser.answer_dialog",
+    category: "browser",
+    access: "write",
+    description: "Answer the dialog that the controlled page has open (alert, confirm, prompt, or `leave`: whether the page may be left), by the dialog.id that the last answer or browser.state says. Until then the page stands still, and any call answers browser_dialog_open but browser.state, browser.close_window, browser.hand_over and browser.end. OK to what pays, sends an application, posts or deletes is a last press as any other: browser.hand_over leaves the dialog to the person.",
+    schema: z.strictObject({
+      ...BROWSER_DRIVER_FIELDS,
+      dialog: NON_EMPTY.meta({ description: "The dialog's id. Another one may be open by then: that is not answered by this." }),
+      accept: z.boolean().meta({ description: "true is OK, or that the page may be left. false is Cancel, or that it stays." }),
+      text: z.string().optional().meta({ description: "What a prompt is answered with. Without it, what its field has already." }),
+    }),
+  },
+  {
     name: "browser.hand_over",
     category: "browser",
     access: "write",

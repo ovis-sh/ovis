@@ -78,8 +78,9 @@ export async function forwardMachineRequest(manager: Pick<MachineManager, "endpo
   if (contentType) headers.set("content-type", contentType);
   const ifNoneMatch = request.headers.get("if-none-match");
   if (ifNoneMatch) headers.set("if-none-match", ifNoneMatch);
-  // an SDK caller stays one on the receiving PC: a delegated pane's approvals there stay with its person
-  if (fromSdkCaller(request.headers)) headers.set(SDK_CLIENT_HEADER, request.headers.get(SDK_CLIENT_HEADER)!);
+  // An SDK caller stays one on the receiving PC: a delegated pane's approvals there stay with its person. Not one that only
+  // watches: as an agent's it would be told there what the agent is, and a device that watches is not
+  if (!readOnly && fromSdkCaller(request.headers)) headers.set(SDK_CLIENT_HEADER, request.headers.get(SDK_CLIENT_HEADER)!);
   // The receiver's app mutation markers; this server has already checked the caller.
   if (movePath) headers.set("x-herdr-update", "1");
   if (accountRecords) headers.set("x-herdr-machine", "1");
