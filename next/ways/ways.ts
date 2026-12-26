@@ -12373,6 +12373,52 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     }
   } },
 
+  "the settings loaded again after the pane under them ended lead to the one beside it": { size: { width: 1300, height: 900 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const settings = page.getByRole("dialog", { name: "Settings" }), path = (): string => new URL(page.url()).pathname, shows = (group: string): Promise<void> => see(settings.getByRole("heading", { name: group, level: 1 }));
+    // on a phone each page of them has a place to go back over, which is from before the pane ended
+    const steps = async (): Promise<void> => { await page.goBack(); await shows("Settings"); await page.reload(); await shows("Settings"); await page.goBack(); };
+    for (const [pane, width, out] of [["pay", 1300, () => page.keyboard.press("Escape")], ["retry", 390, steps]] as const) {
+      await open(`/next/pane/${pane}`);
+      await see(page.locator("[role=log]"));
+      await page.locator("a[href='/next/settings']").click();
+      await shows("Appearance");
+      await page.setViewportSize({ width, height: 844 });
+      await settings.getByRole("link", { name: "About" }).click();
+      await shows("About");
+      pc.gone(`pane:${pane}`);
+      await Bun.sleep(500);
+      await page.reload();
+      await shows("About");
+      await out();
+      await gone(settings);
+      ok(path().startsWith("/next/pane/") && path() !== `/next/pane/${pane}`, path());
+    }
+  } },
+
+  "who opens the settings from the message box and leaves before they have come writes on in it": { size: { width: 1300, height: 900 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    let come = (): void => {};
+    const held = new Promise<void>((done) => { come = done; });
+    await page.route(/\/settings-dialog-[^/]+\.js$/, async (route) => { await held; await route.continue(); });
+    await open("/next/pane/pay");
+    const settings = page.getByRole("dialog", { name: "Settings" }), writes = (): Promise<boolean> => box(page).evaluate((field) => field === field.ownerDocument.activeElement), opens = async (): Promise<void> => { await page.keyboard.press("Control+Shift+Comma"); await see(settings); };
+    await box(page).focus();
+    await opens();
+    await page.keyboard.press("Escape");
+    await gone(settings);
+    await until(writes);
+    await page.keyboard.type("and on");
+    equal(await box(page).inputValue(), "and on");
+    // who waits for them has the keyboard in them
+    await opens();
+    await box(page).evaluate((field) => { field.addEventListener("focus", () => { Object.assign(field, { taken: true }); }); });
+    come();
+    await see(settings.getByRole("heading", { name: "Appearance", level: 1 }));
+    await until(() => settings.evaluate((el) => el.contains(el.ownerDocument.activeElement)));
+    equal(await box(page).evaluate((field) => (field as unknown as { taken?: boolean }).taken), undefined, "the box took the keyboard");
+  } },
+
   "settings let the keyboard reach the themes also with one that only the old Ovis draws, and say which languages are only for that one": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await page.addInitScript(() => { localStorage.setItem("ovis:settings", JSON.stringify({ theme: "dark", darkTheme: "gruvbox", lightTheme: "codex" })); });

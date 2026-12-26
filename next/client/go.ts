@@ -2,8 +2,8 @@ import { HOME, screenAt } from "./way.ts";
 
 /** The screen this one was opened from, kept with its place in the browser's history: to go there is to go back, so that a phone's own back leads out and not through the list again. */
 export const cameFrom = (): string | undefined => place().from;
-/** `over`: how many things lie over the screen. `under`: which screen the settings lie over, and `deep` how many places back that is. */
-const place = (): { from?: string; over?: number; under?: string; deep?: number } => (history.state ?? {}) as object;
+/** `over`: how many things lie over the screen. `under`: which screen the settings lie over, `deep` how many places back that is, and `is` what has come in its place. */
+const place = (): { from?: string; over?: number; under?: string; deep?: number; is?: string } => (history.state ?? {}) as object;
 
 /** The settings lie over a screen, which stays as it is. */
 const SETTINGS = `${HOME}/settings`, areSettings = (screen: string): boolean => `${screen}/`.startsWith(`${SETTINGS}/`);
@@ -11,8 +11,9 @@ const SETTINGS = `${HOME}/settings`, areSettings = (screen: string): boolean => 
 let since: { over: string | undefined; is: string } | undefined;
 /** Where they lead that are on their way out. */
 let closes: string | undefined;
-/** What had the keyboard when they were opened. */
-export let opener: Element | null = null;
+let opener: Element | null = null;
+/** What had the keyboard when they were opened. Safari leaves it on the page when a link is pressed, and then it is that link. */
+export const openedFrom = (): HTMLElement | null => opener instanceof HTMLElement && opener.isConnected && opener !== document.body ? opener : document.querySelector<HTMLElement>(`a[href="${SETTINGS}"]`);
 export const isSet = (): boolean => areSettings(screenAt(location.href));
 /** The screen that is drawn: the one of the address, or the one under the settings. Whoever opened them by their address has the list there. */
 export function drawn(): string {
@@ -27,6 +28,13 @@ export function closeSettings(): void {
   late = undefined;
   dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
 }
+/** Each of their places in the history has it, for whoever loads the page again there. */
+function keepSince(): void {
+  const { under, is } = place();
+  if (!since || since.over !== under) since = is === undefined ? undefined : { over: under, is };
+  else if (is !== since.is) history.replaceState({ ...history.state, is: since.is }, "");
+}
+if (isSet()) keepSince();
 /** On the way back, which takes the browser a moment: a second click in it must not lead out of the app. */
 let leaving = false;
 /** It leads only from what lay over the screen to the screen. */
@@ -60,7 +68,7 @@ addEventListener("popstate", (event) => {
     const here = screenAt(location.href), to = closes ?? (since?.over === here ? since.is : here);
     closes = since = undefined;
     if (to !== here) history.replaceState(history.state, "", to);
-  }
+  } else keepSince();
   changed();
 }, true);
 
@@ -138,7 +146,7 @@ export function go(href: string, replace = false, byItself = false): void {
   if (set && !opens && !uncovering) {
     const is = drawn();
     // what lies under the settings leads on by itself, and they stay
-    if (replace && screen !== is) { alone = true; since = { over: under, is: screen }; changed(); }
+    if (replace && screen !== is) { alone = true; since = { over: under, is: screen }; keepSince(); changed(); }
     if (!replace && screen === is) closeSettings();
     if (replace || screen === is) return;
   }
@@ -147,7 +155,7 @@ export function go(href: string, replace = false, byItself = false): void {
   if (uncovering) return addEventListener("popstate", () => go(href, replace, byItself), { once: true });
   alone = byItself;
   if (opens && !set) { since = undefined; opener = document.activeElement; }
-  const next = { from: here, ...opens && { under: set ? under : here, deep: set ? deep + 1 : 1 } };
+  const next = { from: here, ...opens && { under: set ? under : here, deep: set ? deep + 1 : 1, is: since?.is } };
   if (screen === cameFrom()) return back(1, () => { if (screenAt(location.href) !== screen) history.pushState(next, "", href); });
   late = undefined;
   if (replace) history.replaceState(history.state, "", href); else history.pushState(next, "", href);
