@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { HerdrError } from "../herdr/client.ts";
 import { PendingInputError } from "../panes/pending-input.ts";
 import { typingLeases } from "../terminal/typing-lease.ts";
-import { closeBackslash, createSubmitText, pendingFault, pendingText, showsLive, submitFraming } from "./composer.ts";
+import { closeBackslash, createSubmitText, exclamationAsWords, pendingFault, pendingText, showsLive, submitFraming } from "./composer.ts";
 
 let root: string;
 let listener: ReturnType<typeof Bun.listen>;
@@ -187,6 +187,18 @@ it("separates a final backslash from Enter once, inside the paste frame if prese
         expect(closeBackslash(agent, wrap(text + "x"))).toBe(wrap(text + "x"));
       }
     }
+  }
+});
+
+it("puts one space before a leading ! for Claude, inside the paste frame if present (#7779)", () => {
+  for (const wrap of [(body: string) => body, (body: string) => `\x1b[200~${body}\x1b[201~`]) {
+    for (const text of ["!", "!!", "!ls", "! ls", "!important: check the tests", "!first\nsecond"]) {
+      const typed = exclamationAsWords("claude", wrap(text));
+      expect(typed).toBe(wrap(` ${text}`));
+      expect(exclamationAsWords("claude", typed)).toBe(typed);
+      for (const agent of ["pi", "codex", "opencode", null]) expect(exclamationAsWords(agent, wrap(text))).toBe(wrap(text));
+    }
+    for (const text of ["wow!", " !ls", "first\n!second", "/model"]) expect(exclamationAsWords("claude", wrap(text))).toBe(wrap(text));
   }
 });
 

@@ -61,7 +61,8 @@ const widestSaid = (text: string): string => piSaid(text.replace(PRIVATE_USE, ""
 
 const saidIn = (source: ConversationResponse["source"] | undefined): (text: string) => string => source === "pi-transcript" ? piSaid : source === "agy-transcript" ? agySaid : said;
 
-const becomesTurn = (text: string): boolean => !/^\s*[/!]/u.test(text);
+/** Claude is sent a leading `!` as words (apps/host/core/composer.ts exclamationAsWords); the others run it as a command. */
+const becomesTurn = (text: string, agent: string | null): boolean => !(agent === "claude" ? /^\s*\//u : /^\s*[/!]/u).test(text);
 
 const turnTime = (turn: Turn): number => turn.ts === null ? Number.NaN : Date.parse(turn.ts);
 
@@ -189,10 +190,10 @@ export function stampedBaseline(after: WaitingBaseline | null, sendingAt: string
   return { keys: after.keys, latest: null, takenAt: after.takenAt, pcFloor: stamped };
 }
 
-export function rememberWaitingSend(key: string, text: string, at = Date.now(), after: WaitingBaseline | null = null, timing?: WaitingSend["timing"]): void {
+export function rememberWaitingSend(key: string, text: string, at = Date.now(), after: WaitingBaseline | null = null, timing?: WaitingSend["timing"], agent: string | null = null): void {
   restore();
   const typed = composerMessage(text);
-  if (typed.trim() === "" || !becomesTurn(typed)) return;
+  if (typed.trim() === "" || !becomesTurn(typed, agent)) return;
   const pane = waiting.get(key) ?? { sends: empty, claimed: new Set<string>() };
   const id = ++nextId;
   pane.sends = [...pane.sends, { id, pane: key, text: typed, at, after, timing, seen: new Set(shown.get(key)?.keys ?? []) }];

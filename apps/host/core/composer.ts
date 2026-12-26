@@ -83,6 +83,18 @@ export const modelSwitchText = (agent: string | null, text: string): string =>
 export const closeBackslash = (agent: string | null, text: string): string =>
   agentDriver(agent).backslashContinuesLine ? text.replace(/\\(\u001b\[201~)?$/, "\\ $1") : text;
 
+/**
+ * Claude Code takes the `!` a paste starts with as its switch to shell mode (2.1.357, #7779): the box then starts with
+ * `!` instead of `❯`, the message stays in it without its Enter, and every later one is refused as over a draft. After a
+ * space it is words like any others. A framed payload gets the space inside its opening paste marker.
+ * A chat or queued message gets it; the terminal's input line still opens shell mode.
+ */
+export const exclamationAsWords = (agent: string | null, text: string): string =>
+  agentDriver(agent).exclamationOpensShell && (text.startsWith("!") || text.startsWith("\u001b[200~!")) ? text.replace("!", " !") : text;
+
+/** A chat message as it is typed into the agent's box. */
+export const messageForBox = (agent: string | null, text: string): string => exclamationAsWords(agent, closeBackslash(agent, text));
+
 /** How long after its process starts an omp that has not reported is waited for: from cold it takes up to about 20 s. */
 export const OMP_STARTUP_MS = 30_000;
 
@@ -734,9 +746,9 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
           agent = resolveAgent(pane, typingRoots(roots)).agent;
         }
         const switched = modelSwitchText(agent, text);
-        const sent = closeBackslash(agent, switched);
+        const sent = messageForBox(agent, switched);
         sentText = sent;
-        payload = switched === text ? closeBackslash(agent, payload) : sent;
+        payload = switched === text ? messageForBox(agent, payload) : sent;
         if (pane && agent === "omp") {
           pane = await untilOmpReported(paneId, pane, inTime, options);
           // the last look waited on herdr: the device may have lost its access meanwhile

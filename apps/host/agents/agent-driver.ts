@@ -78,6 +78,8 @@ export interface AgentDriver {
   };
   readonly rewriteCommand?: (text: string) => string;
   readonly backslashContinuesLine?: true;
+  /** A pasted message that starts with `!` turns its box into shell mode (exclamationAsWords). */
+  readonly exclamationOpensShell?: true;
   /** Choices for launching a new process, independent of controls on a running pane. */
   readonly models?: ModelProbe;
   /** Model and reasoning controls bound to the process occupying this pane. */
@@ -116,7 +118,7 @@ const drivers = {
     approval: { ...claudeApprovals, selection: claudeHookSelection, generation: claudeGeneration },
     prompt: dialogs("claude", { suggestion: parseClaudeSuggestion }),
     stream: streamReaders.claude, resume: sessionResume("claude", "-r"),
-    model: (_pane, host) => host.claude(), typedModel: true, backslashContinuesLine: true, launch: { projectSettings: true, args: agentStartArgs, file: { installed: () => nativeClaude(), toStart: claudeProgram } },
+    model: (_pane, host) => host.claude(), typedModel: true, backslashContinuesLine: true, exclamationOpensShell: true, launch: { projectSettings: true, args: agentStartArgs, file: { installed: () => nativeClaude(), toStart: claudeProgram } },
     terminalModelReason: (canType) => canType
       ? "Ovis could not read Claude Code's models: pick one in its terminal with /model"
       : "Ovis types /model for Claude Code only on herdr-core: pick one in its terminal",

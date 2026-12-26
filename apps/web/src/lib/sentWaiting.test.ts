@@ -74,6 +74,16 @@ describe("waiting sends", () => {
     expect(currentWaitingSends(key).map((row) => row.text)).toEqual(["x"]);
   });
 
+  it("keeps a message to Claude that starts with !, which is sent as words, and settles it on Claude's record of it", () => {
+    for (const command of ["/cost", "  /model sonnet"]) rememberWaitingSend(key, command, 1, null, undefined, "claude");
+    rememberWaitingSend(key, "! ls", 1, null, undefined, "pi");
+    expect(currentWaitingSends(key)).toEqual([]);
+    rememberWaitingSend(key, "!important", pc, null, undefined, "claude");
+    expect(currentWaitingSends(key).map((row) => row.text)).toEqual(["!important"]);
+    settleWaitingSends(key, [user(" !important", pc + 1_000)], pc + 2_000);
+    expect(currentWaitingSends(key)).toEqual([]);
+  });
+
   it("settles a send from a browser whose clock runs ahead of the PC, by the turns the chat held when it was sent", () => {
     const earlier = user("earlier", pc);
     settleWaitingSends(key, [earlier], pc + 60_000 + 200);

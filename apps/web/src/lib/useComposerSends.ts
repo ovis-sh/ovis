@@ -146,7 +146,7 @@ export function useComposerSends(deps: ComposerSendsDeps) {
           }
           if (withheld === "send" && pane !== null && current()) {
             setChatLocalSend((now) => ({ key: now.key + 1, navigationGeneration: chatNavigation.current }));
-            rememberWaitingSend(waitingKey(machineId, pane), text, sentAt, stampedBaseline(sentAfter, answer.sendingAt, sentAt), timingPaint("send", started));
+            rememberWaitingSend(waitingKey(machineId, pane), text, sentAt, stampedBaseline(sentAfter, answer.sendingAt, sentAt), timingPaint("send", started), agent);
             noteSent(pane, text);
           }
           return true;
@@ -224,7 +224,7 @@ export function useComposerSends(deps: ComposerSendsDeps) {
           if (paneRef.current === pane && socketRef.current === socket && sessionRef.current === session) {
             setChatLocalSend((current) => ({ key: current.key + 1, navigationGeneration: navigation }));
           }
-          if (pane !== null) rememberWaitingSend(waitingKey(machineId, pane), text, sentAt, stampedBaseline(sentAfter, answer.sendingAt, sentAt), timingPaint("send", started));
+          if (pane !== null) rememberWaitingSend(waitingKey(machineId, pane), text, sentAt, stampedBaseline(sentAfter, answer.sendingAt, sentAt), timingPaint("send", started), agent);
         }
         if (pane !== null && typedNow) noteSent(pane, text);
         if (now && !answer.replayed && answer.pending !== undefined) void sendNowRef.current(answer.pending.id);
@@ -335,7 +335,7 @@ export function useComposerSends(deps: ComposerSendsDeps) {
           else if (answer.ok) {
             pendingMessages.removeCopy(owner, id);
             if (answer.pending === undefined) {
-              if (answer.typedNow === true) rememberWaitingSend(waitingKey(machineId, pane), message.text, sentAt, stampedBaseline(sentAfter, answer.sendingAt, sentAt));
+              if (answer.typedNow === true) rememberWaitingSend(waitingKey(machineId, pane), message.text, sentAt, stampedBaseline(sentAfter, answer.sendingAt, sentAt), undefined, agent);
               noteSent(pane, message.text);
             }
           }
