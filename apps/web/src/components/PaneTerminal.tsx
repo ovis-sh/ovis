@@ -14,7 +14,8 @@ import { copyText } from "../lib/clipboard.ts";
 import { EMPTY_DRAFT, draftIsEmpty, type InputDraft } from "../lib/draft.ts";
 import { useReconnectGrace } from "../lib/reconnectGrace.ts";
 import { messageQueues } from "../lib/messageQueue.ts";
-import { pendingMessages } from "../lib/pendingMessages.ts";
+import { filterCoveredPiReceipts, pendingMessages } from "../lib/pendingMessages.ts";
+import { currentWaitingSends, subscribeWaitingSends, waitingKey, type WaitingSend } from "../lib/sentWaiting.ts";
 import { heldOpenAtFold, heldRefocusDue, heldRowError, heldRowsFold, heldRowsHidden, heldToggleShown, SHORT_PHONE_QUERY } from "../lib/heldRows.ts";
 import { arrangeNotices, dismissNotice, NO_DISMISSALS, settleDismissed, type DismissedNotices } from "../lib/composerNotices.ts";
 import { agentDisplayLabel, claudeMainAtRest } from "../lib/compose.ts";
@@ -101,6 +102,8 @@ import { useDoubleTapPaste } from "../lib/useDoubleTapPaste.ts";
 import { usePanePaging } from "../lib/usePanePaging.ts";
 import { useInputSlotLayout } from "../lib/useInputSlotLayout.ts";
 import { usePaneHostClasses } from "../lib/usePaneHostClasses.ts";
+
+const NO_WAITING_SENDS: readonly WaitingSend[] = [];
 
 export interface PaneTerminalProps {
   presentationKey?: string | undefined;
@@ -644,6 +647,32 @@ export function PaneTerminal({
   const queueOwner = paneId === null ? null : paneStorageId(machineId, paneId);
   const queued = useSyncExternalStore(queueStore.subscribe, () => queueStore.read(queueOwner ?? ""));
   const pending = useSyncExternalStore(pendingMessages.subscribe, () => pendingMessages.read(queueOwner ?? ""));
+  const sentWaiting = useSyncExternalStore(subscribeWaitingSends, () => (paneId === null || !connected ? NO_WAITING_SENDS : currentWaitingSends(waitingKey(machineId, paneId))));
+  const [inFlightSubmits, setInFlightSubmits] = useState<readonly { id: number; pane: string; text: string }[]>([]);
+  const nextInFlightIdRef = useRef(0);
+  const onSubmitInFlight = useCallback((pane: string, text: string): () => void => {
+    const id = ++nextInFlightIdRef.current;
+    setInFlightSubmits((current) => [...current, { id, pane, text }]);
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      setInFlightSubmits((current) => current.filter((entry) => entry.id !== id));
+    };
+  }, []);
+  const coveredPiReceiptsRef = useRef<ReadonlySet<string>>(new Set());
+  const ownedPending = queueOwner === null ? [] : pending.map((message) => !message.serverOwned || pendingMessages.isOwned(queueOwner, message.id, pendingScopeRef.current)
+    ? message : { ...message, serverOwned: false, state: "uncertain" as const });
+  const { visible: visiblePending, covered: nextCoveredPiReceipts } = filterCoveredPiReceipts(
+    ownedPending,
+    sentWaiting,
+    chatMetadata?.pane === paneId && chatMetadata.source !== "scrollback",
+    coveredPiReceiptsRef.current,
+    paneId === null ? [] : inFlightSubmits.filter((entry) => entry.pane === paneId).map((entry) => entry.text),
+  );
+  useLayoutEffect(() => {
+    coveredPiReceiptsRef.current = nextCoveredPiReceipts;
+  }, [nextCoveredPiReceipts]);
   const agyBackground = useAgyBackgroundTask(paneId, machineId, agent, agentStatus === "working", backgroundTasks, pending.some((message) => message.state === "queued"));
   useEffect(() => {
     if (!paneId || !queueOwner || !submitRetention) return;
@@ -791,7 +820,7 @@ export function PaneTerminal({
   }, [role]);
 
   const { pressKey, toggleModifier, abortTurn, dropSecondEscape } = useTypedKeys({ agent, agentStatus, barKeyRef, coarseRef, commitPendingText: commitComposing, compositionCommitPendingRef, composingRef, inputLineRef, modifiersRef, lockedRef, setLatch, consumeModifiers, paneId, reassertIfStaleRef, setInputError, socketRef, stopKeyRef, tRef, termRef });
-  const { sendDraft, discardDraft, submitComposerMessage, sendComposerText, sendTerminalLine, insertTerminalText, reassertGrid, pressEnter, toggleDirect } = useTerminalSends({ activeRef, agent, cancelTouchRef, chatView, coarse, composingRef, directTyping, draft, draftHeldForRef, followCursorRef, heldRef, hostRef, inputLine, keyboardHeld, keyboardOwnerRef, keyboardToggleFocusRef, lineFocus: lineRef, lineComposingRef, machineId, modifiersRef, consumeModifiers, onChatSuggestion, onImmediateSubmit: dropSecondEscape, paneId, paneRef, pendingEpochRef, pendingSubmissionsRef, reassertIfStaleRef, redrawGreeting, releaseRef, secretRef, sessionRef, setChatRefresh, setChatSent, setChatUnsent, setDraft, socketRef, stillOpenNote, stillOpenRef, submitRetention, tRef, termRef, updateSettings });
+  const { sendDraft, discardDraft, submitComposerMessage, sendComposerText, sendTerminalLine, insertTerminalText, reassertGrid, pressEnter, toggleDirect } = useTerminalSends({ activeRef, agent, cancelTouchRef, chatView, coarse, composingRef, directTyping, draft, draftHeldForRef, followCursorRef, heldRef, hostRef, inputLine, keyboardHeld, keyboardOwnerRef, keyboardToggleFocusRef, lineFocus: lineRef, lineComposingRef, machineId, modifiersRef, consumeModifiers, onChatSuggestion, onImmediateSubmit: dropSecondEscape, onSubmitInFlight, paneId, paneRef, pendingEpochRef, pendingSubmissionsRef, reassertIfStaleRef, redrawGreeting, releaseRef, secretRef, sessionRef, setChatRefresh, setChatSent, setChatUnsent, setDraft, socketRef, stillOpenNote, stillOpenRef, submitRetention, tRef, termRef, updateSettings });
 
   const { pasteTarget, attachTarget, sendReply, floatingBar, sendLine, insertLine, pasteFromBar, sentLines, putInLine, typeText } = useKeyBarInput({ machineId, settings, updateSettings, coarse, directTyping, secretActive, t, socketRef, paneRef, stackRef, lineRef, activeRef, presentedRef, secretRef, observeRef, heldRef, endedRef, releasedRef, inputLineRef, selectionSheetGeneration, attachFilesRef, gridPasteRef, noteClipboard, setInputError, commitComposing, sendTerminalLine, insertTerminalText, toggleDirect });
   const startReading = () => {
@@ -1107,13 +1136,12 @@ export function PaneTerminal({
       {presented && paneId !== null && chatMounted && !viewOnly && !ended && queueOwner !== null && queued.length > 0 && <HeldQueue queueOwner={queueOwner} queued={queued} readOnly={readOnly} inert={peek !== null} readyForQueue={readyForQueue}
         heldFold={heldFold} heldHidden={heldHidden} heldToggle={heldToggle} setHeldToggle={setHeldToggle} setHeldOpened={setHeldOpened} heldListRef={heldListRef} connected={connected} held={held} secretActive={secretActive}
         heldByOpenQueue={heldByOpenQueue} queueSending={queueSending} setQueueSending={setQueueSending} sendingRef={sendingRef} queueError={queueError} setQueueError={setQueueError} sendComposerText={sendComposerText} />}
-      {presented && paneId !== null && chatMounted && !viewOnly && queueOwner !== null && pending.length > 0 && <PendingMessages
+      {presented && paneId !== null && chatMounted && !viewOnly && queueOwner !== null && visiblePending.length > 0 && <PendingMessages
         key={`pending-${queueOwner}`}
         readOnly={readOnly}
         active={active}
         inert={peek !== null}
-        messages={pending.map((message) => !message.serverOwned || pendingMessages.isOwned(queueOwner, message.id, pendingScopeRef.current)
-          ? message : { ...message, serverOwned: false, state: "uncertain" as const })}
+        messages={visiblePending}
         connected={connected}
         agent={agent}
         agentStatus={agentStatus}

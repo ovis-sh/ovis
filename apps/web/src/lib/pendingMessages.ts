@@ -643,3 +643,64 @@ paneLifetimes.onRetire((machineId) => pendingMessages.forget(machineId));
 if (typeof window !== "undefined") window.addEventListener("storage", (event) => {
   if (event.key?.startsWith(PREFIX)) pendingMessages.refresh(event.key.slice(PREFIX.length));
 });
+
+const normalizePiPendingText = (text: string): string =>
+  text.replace(/\r\n?/gu, "\n").split("\n").map((line) => line.trimEnd()).join("\n").trim().replace(/\t/gu, "    ");
+
+/**
+ * Hides live `pi_transcript_pending` rows already shown as an in-timeline bubble by
+ * `SentWaitingList`, while still surfacing degraded receipts (`transcript_unconfirmed`,
+ * `pi_transcript_target_changed`), non-turn commands, scrollback views, and post-reload resumes.
+ */
+export function filterCoveredPiReceipts(
+  messages: readonly PendingMessageView[],
+  waitingSends: readonly { text: string; unanswered?: true }[],
+  conversationShown: boolean,
+  previouslyCovered?: ReadonlySet<string>,
+  inFlightTexts: readonly string[] = [],
+): { visible: PendingMessageView[]; covered: Set<string> } {
+  const covered = new Set<string>();
+  if (!conversationShown) return { visible: [...messages], covered };
+  const counts = new Map<string, number>();
+  for (const send of waitingSends) {
+    if (send.unanswered === true) continue;
+    const key = normalizePiPendingText(send.text);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const inFlightCounts = new Map<string, number>();
+  for (const text of inFlightTexts) {
+    if (/^\s*[/!]/u.test(text)) continue;
+    const key = normalizePiPendingText(text);
+    inFlightCounts.set(key, (inFlightCounts.get(key) ?? 0) + 1);
+  }
+  const retained = new Set<string>();
+  if (previouslyCovered && previouslyCovered.size > 0) {
+    for (const message of messages) {
+      if (!message.serverOwned || message.error?.code !== "pi_transcript_pending") continue;
+      if (!previouslyCovered.has(message.id)) continue;
+      retained.add(message.id);
+      covered.add(message.id);
+      const key = normalizePiPendingText(message.text);
+      const remaining = counts.get(key) ?? 0;
+      if (remaining > 0) counts.set(key, remaining - 1);
+    }
+  }
+  const visible = messages.filter((message) => {
+    if (!message.serverOwned || message.error?.code !== "pi_transcript_pending") return true;
+    if (retained.has(message.id)) return false;
+    const key = normalizePiPendingText(message.text);
+    const remaining = counts.get(key) ?? 0;
+    if (remaining > 0) {
+      counts.set(key, remaining - 1);
+      covered.add(message.id);
+      return false;
+    }
+    const inFlight = inFlightCounts.get(key) ?? 0;
+    if (inFlight > 0) {
+      inFlightCounts.set(key, inFlight - 1);
+      return false;
+    }
+    return true;
+  });
+  return { visible, covered };
+}
