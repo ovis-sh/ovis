@@ -12334,6 +12334,62 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(async () => { await page.keyboard.press("Control+Shift+PageUp"); return terminal.typed.endsWith("\x1b[5~"); });
   } },
 
+  "the list of a phone is not drawn anew while it is away, and has all that was told meanwhile once it comes": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    await see(box(page));
+    const list = page.locator(".list"), turn = (): Promise<void> => page.keyboard.press("ControlOrMeta+Shift+KeyB"), has = async (words: string): Promise<boolean> => (await list.textContent())!.includes(words);
+    const tells = async (words: string): Promise<void> => {
+      pc.change("retry", { title: words });
+      pc.change("pay", { title: `After ${words}` });
+      await until(async () => (await page.title()).endsWith(`After ${words} · Ovis`));
+    };
+    await list.waitFor({ state: "attached" });
+    await tells("First news");
+    equal(await has("First news"), false);
+    await turn();
+    await see(list.getByText("First news").first());
+    // in sight it hears all
+    pc.change("retry", { title: "Second news" });
+    await see(list.getByText("Second news").first());
+    await turn();
+    await page.waitForURL("**/next/pane/pay");
+    await list.waitFor({ state: "hidden" });
+    await tells("Third news");
+    equal(await has("Third news"), false);
+    await turn();
+    await see(list.getByText("Third news").first());
+  } },
+
+  "in a narrow window the key to the next agent goes by the list as it is by now, and passes over one that was closed while that was away": { size: { width: 700, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ shortcutOverrides: { "next-agent": "ctrl+alt+l" } }))`);
+    await open("/next/pane/pay");
+    await see(box(page));
+    const links = page.locator(".agents a[href*='/pane/']"), turn = (): Promise<void> => page.keyboard.press("ControlOrMeta+Shift+KeyB");
+    const paneIn = (path: string): string => /\/pane\/([^/]+)/.exec(path)![1]!, here = (): string => paneIn(new URL(page.url()).pathname);
+    await page.locator(".list").waitFor({ state: "attached" });
+    await turn();
+    await page.waitForURL("**/next/");
+    if (await links.count() === 0) await page.locator(".agents h2 button").click();
+    await see(links);
+    await turn();
+    await page.waitForURL("**/next/pane/pay");
+    await page.locator(".list").waitFor({ state: "hidden" });
+    const rows = [...new Set(await links.evaluateAll((all) => all.map((row) => row.getAttribute("href")!)))], own = (at: number): boolean => rows[at % rows.length]!.startsWith("/next/pane/");
+    // two of this PC that stand one after the other
+    const at = rows.findIndex((_, i) => i > 0 && own(i) && own(i + 1)), from = paneIn(rows[at]!), next = paneIn(rows[(at + 1) % rows.length]!), after = paneIn(rows[(at + 2) % rows.length]!);
+    ok(at > 0 && rows.length > 3);
+    // the key does it once its part is here
+    await until(async () => { if (here() !== from) await page.keyboard.press("Control+Alt+KeyL"); return here() === from; });
+    pc.gone(`pane:${next}`);
+    pc.change(from, { title: "One is closed" });
+    await until(async () => (await page.title()).includes("One is closed"));
+    await page.keyboard.press("Control+Alt+KeyL");
+    await until(() => here() !== from);
+    equal(here(), after);
+  } },
+
   "from the list of a small window the keys lead to new work and back to the pane": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open("/next/pane/pay");
