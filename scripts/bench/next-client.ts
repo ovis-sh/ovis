@@ -25,6 +25,8 @@ declare global {
 const WARMUP = 3, WAIT_MS = 10_000;
 /** The page has come to rest once its main thread worked less than this between two looks. */
 const REST_TASK_MS = 5;
+/** The pause of a line that was lost (next/protocol/stream.ts). */
+const RETRY_MS = 2_000;
 /** `slow`: so many times slower than this machine, as a phone is. */
 const SURFACES = [{ name: "desktop", size: { width: 1440, height: 900 }, touch: false, slow: 1 }, { name: "phone", size: { width: 390, height: 844 }, touch: true, slow: 4 }] as const;
 type Surface = (typeof SURFACES)[number];
@@ -125,6 +127,7 @@ function shopOf({ entries, panes }: Input): Map<string, ScriptedPc> {
   pc.gone("question:q1");
   pc.chats.set("pay", entriesOf(entries, "pay"));
   pc.chats.set("export", entriesOf(entries, "export"));
+  pcs.get("mini")!.chats.set("flag", entriesOf(entries, "flag"));
   const ids = Array.from({ length: panes }, (_, at) => `more${at}`);
   if (panes) pc.put({ ...own, workspaces: [...own.workspaces, "more"] }, { kind: "workspace", id: "more", name: "more", panes: ids, tabs: ids.map((id) => `${id}-tab`) },
     ...ids.flatMap((id, at): Entity[] => [{ kind: "tab", id: `${id}-tab`, name: null, shape: { pane: id }, alone: null }, { kind: "pane", id, agent: { id: "codex", name: "Codex" }, status: "idle", title: `More work ${at}`, folder: "/home/me/shop", since: Date.now() - at * 60_000 }]));
@@ -203,6 +206,33 @@ async function actions(scene: Scene): Promise<void> {
     // a new card takes no press before it can have been read
     await yes.and(page.locator(":not([aria-disabled=true], :disabled)")).waitFor();
   } });
+  const end = page.getByRole("log").first(), toEnd = (): Promise<void> => end.evaluate((log) => {
+    let box: Element | null = log;
+    while (box && box.scrollHeight <= box.clientHeight + 1) box = box.parentElement;
+    if (!box) throw new Error("the chat has nothing to scroll");
+    box.scrollTop = box.scrollHeight;
+  });
+  await measure(scene, "chat: scrolled up 20 steps", () => end.evaluate(async (log) => {
+    let box: Element | null = log;
+    while (box && box.scrollHeight <= box.clientHeight + 1) box = box.parentElement;
+    const from = box!.scrollTop, began = performance.now();
+    for (let step = 0; step < 20; step++) { box!.scrollTop -= 100; await new Promise((next) => requestAnimationFrame(next)); }
+    if (box!.scrollTop >= from) throw new Error("the chat did not scroll");
+    return performance.now() - began;
+  }), { before: async () => { await toEnd(); await rested(cdp, pc); }, after: toEnd });
+  // it asks anew at once, and hears then what was said meanwhile
+  let lost = 0;
+  await measure(scene, "chat: its line is lost and back", (round) => {
+    const text = `Meanwhile ${round} here`;
+    return toldUntil(page, text, () => {
+      lost = Date.now();
+      pc.cut();
+      pc.say("pay", { ...talk({ type: "text", text })[0]!, id: `meanwhile ${round}` });
+    });
+  }, { before: async () => {
+    // a line that is lost twice within its pause waits for that, by design
+    while (Date.now() - lost < 2 * RETRY_MS) await Bun.sleep(25);
+  } });
   await measure(scene, "from the chat to its terminal", () => pressed(page.locator("header a[href$='/pane/pay/terminal']").first(), { where: "section.terminal", text: "ready-to-go" }), { after: async () => {
     await goes(page, "/next/pane/pay");
     await line.waitFor();
@@ -219,16 +249,14 @@ async function actions(scene: Scene): Promise<void> {
       return toldUntil(page, title, () => pc.change("retry", { title }));
     });
     // the list leads to the face of a pane that was open last, and to the terminal of one that never was
-    for (const [pane, words] of [["export", `export ${input.entries - 1}:`], ["pay", "News"]] as const) {
-      await page.evaluate((to) => { history.pushState(null, "", to); dispatchEvent(new PopStateEvent("popstate")); }, `/next/pane/${pane}`);
+    for (const [pane, words] of [["export", `export ${input.entries - 1}:`], ["flag", `flag ${input.entries - 1}:`], ["pay", "News"]] as const) {
+      await page.evaluate((to) => { history.pushState(null, "", to); dispatchEvent(new PopStateEvent("popstate")); }, `/next/${pane === "flag" ? "pc/mini/" : ""}pane/${pane}`);
       await page.getByRole("log").getByText(words).last().waitFor();
     }
     await rested(cdp, pc);
-    await measure(scene, "list: to another chat", (round) => {
-      const [pane, last] = round % 2 ? ["pay", "News"] : ["export", `export ${input.entries - 1}:`];
-      return page.evaluate(async ({ pane, last }) => {
-        const links = [...document.querySelectorAll<HTMLAnchorElement>("a[href^='/next/pane/']")], link = links.find((one) => one.pathname === `/next/pane/${pane}` && one.checkVisibility());
-        if (!link) throw new Error(`nothing leads to ${pane}, only to ${links.map((one) => one.pathname).join()}`);
+    const toChat = (path: string, last: string): Promise<number> => page.evaluate(async ({ path, last }) => {
+        const links = [...document.querySelectorAll<HTMLAnchorElement>("a[href*='/pane/']")], link = links.find((one) => one.pathname === path && one.checkVisibility());
+        if (!link) throw new Error(`nothing leads to ${path}, only to ${links.map((one) => one.pathname).join()}`);
         const began = performance.now();
         link.click();
         while (!document.querySelector("[role=log]")?.textContent?.includes(last)) {
@@ -236,14 +264,30 @@ async function actions(scene: Scene): Promise<void> {
           await new Promise((next) => requestAnimationFrame(next));
         }
         return await new Promise<number>((resolve) => requestAnimationFrame(() => resolve(performance.now() - began)));
-      }, { pane, last });
-    });
+      }, { path, last });
+    const ends = { pay: "News", export: `export ${input.entries - 1}:`, flag: `flag ${input.entries - 1}:` };
+    await measure(scene, "list: to another chat", (round) => round % 2 ? toChat("/next/pane/pay", ends.pay) : toChat("/next/pane/export", ends.export));
+    await measure(scene, "list: to a chat of another PC", () => toChat("/next/pc/mini/pane/flag", ends.flag), { after: async () => { await toChat("/next/pane/pay", ends.pay); } });
   }
 }
 
 async function terminal(scene: Scene): Promise<void> {
-  const { page, pc } = scene, printed = pc.terminal("pay"), lines = "The quick brown fox looks at the door of the shop and at its lock once more.".padEnd(80, ".");
+  const { page, pc } = scene, printed = pc.terminal("pay"), field = page.locator("section.terminal textarea").first(), lines = "The quick brown fox looks at the door of the shop and at its lock once more.".padEnd(80, ".");
   await measure(scene, "terminal: a line shows", (round) => toldUntil(page, `line-${round}-end`, () => printed.print(`line-${round}-end\r\n`)));
+  await field.focus();
+  await measure(scene, "terminal: a key, and its echo", async (round) => {
+    const before = printed.typed.length, echo = `echo-${round}-end`, deadline = Date.now() + 10_000;
+    const shown = await page.evaluateHandle((text) => ({ at: window.__shown(text) }), echo), began = clock(), pressing = page.keyboard.press("a");
+    while (printed.typed.length === before) {
+      if (Date.now() > deadline) throw new Error("the key did not reach the terminal");
+      await Bun.sleep(0);
+    }
+    printed.print(`${echo}\r\n`);
+    await pressing;
+    const at = await shown.evaluate(({ at }) => at);
+    await shown.dispose();
+    return at - began;
+  });
   await measure(scene, "terminal: 1 MB is printed", (round) => toldUntil(page, `flood-${round}-end`, () => {
     for (let part = 0; part < 128; part++) printed.print(`${lines}\r\n`.repeat(100));
     printed.print(`flood-${round}-end\r\n`);
