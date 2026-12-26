@@ -14,7 +14,7 @@ export const words: SettingsWords = {
     theme: "테마", dark: "어둡게", light: "밝게", system: "시스템", darkTheme: "어두운 화면 색상", lightTheme: "밝은 화면 색상", showDark: "다크 테마 보기", showLight: "라이트 테마 보기",
     uiFontSize: "인터페이스 글자 크기", uiFont: "인터페이스 글꼴", uiFontCustom: "직접 입력한 인터페이스 글꼴", custom: "직접 입력", terminalFont: "터미널 글꼴",
     terminalLineHeight: "터미널 줄 간격", chatFont: "채팅 글꼴", fileFontSize: "파일 글자 크기", density: "밀도", comfortable: "여유", compact: "촘촘",
-    language: "언어", pcLoad: "PC 상태", showUsage: "요금제 사용량 표시", dec: (label) => `${label} 줄이기`, inc: (label) => `${label} 키우기`,
+    language: "언어", oldOnly: (language) => `${language} (이전 Ovis만)`, pcLoad: "PC 상태", showUsage: "요금제 사용량 표시", dec: (label) => `${label} 줄이기`, inc: (label) => `${label} 키우기`,
   },
   chat: {
     defaultView: "패널을 열 때 보기", auto: "자동", chat: "채팅", terminal: "터미널", thinking: "생각 표시", hidden: "숨김", folded: "접어서", expanded: "펼쳐서",

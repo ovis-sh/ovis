@@ -10136,6 +10136,40 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     deepEqual(await heard(page, other), [660, 880]);
   } },
 
+  "a window that was open before sounds were turned on in another one sounds after the next press": { async walk({ page, pcs, open }) {
+    const context = page.context();
+    await context.addInitScript(played);
+    await context.addInitScript(() => { localStorage.setItem("ovis:settings", '{"alertDone":"always"}'); });
+    await open("/next/pane/export");
+    await see(page.locator("[role=log]"));
+    const other = await context.newPage();
+    await other.goto(new URL("/next/settings/alerts", page.url()).href);
+    await other.getByRole("switch", { name: "Play sounds" }).click();
+    await until(async () => (await heard(other)).length === 2);
+    await other.close();
+    await until(() => page.evaluate<boolean>(`performance.getEntriesByType("resource").some(({ name, responseEnd }) => /\\/assets\\/sound-/.test(name) && responseEnd > 0)`));
+    await page.keyboard.press("Shift");
+    asks(pcs.get("mini")!, "flag");
+    await until(async () => (await heard(page)).length > 0);
+    deepEqual(await heard(page), [660, 880]);
+  } },
+
+  "sounds that did not load at first are fetched again with the next news": { async walk({ page, pc, pcs, open }) {
+    await page.addInitScript(played);
+    pc.lacks = /\/sound-/;
+    await open("/next/pane/export");
+    await until(() => pc.came.some((path) => /\/sound-/.test(path)));
+    await see(page.locator("[role=log]"));
+    await Bun.sleep(300);
+    pc.lacks = null;
+    asks(pcs.get("mini")!, "flag");
+    await until(() => page.evaluate<boolean>(`performance.getEntriesByType("resource").some(({ name, responseEnd, decodedBodySize }) => /\\/assets\\/sound-/.test(name) && responseEnd > 0 && decodedBodySize > 500)`));
+    await page.keyboard.press("Shift");
+    asks(pcs.get("mini")!, "flag", { id: "again?" });
+    await until(async () => (await heard(page)).length > 0);
+    deepEqual(await heard(page), [660, 880]);
+  } },
+
   "of two windows one sounds also where the browser keeps nothing": { async walk({ page, pcs, open }) {
     const context = page.context();
     await context.addInitScript(`Object.defineProperty(globalThis, "indexedDB", { get() { throw new Error("denied"); } })`);
@@ -11922,6 +11956,26 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     }
   } },
 
+  "settings let the keyboard reach the themes also with one that only the old Ovis draws, and say which languages are only for that one": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(() => { localStorage.setItem("ovis:settings", JSON.stringify({ theme: "dark", darkTheme: "gruvbox", lightTheme: "codex" })); });
+    await open("/next/settings/appearance");
+    const strip = page.getByRole("radiogroup", { name: "Dark theme" });
+    await see(strip);
+    equal(await strip.locator('[role="radio"][aria-checked="true"]').count(), 0);
+    equal(await strip.locator('[role="radio"][tabindex="0"]').count(), 1);
+    await strip.locator('[role="radio"][tabindex="0"]').focus();
+    await page.keyboard.press("ArrowRight");
+    await see(strip.locator('[role="radio"][aria-checked="true"][tabindex="0"]:focus'));
+    await see(page.locator('html[data-palette="charcoal"]'));
+    const language = page.getByRole("combobox", { name: "Language" });
+    await language.click();
+    for (const name of ["日本語", "简体中文"]) await see(page.getByRole("option", { name: `${name} (old Ovis only)` }));
+    for (const name of ["English", "한국어"]) await see(page.getByRole("option", { name, exact: true }));
+    await page.getByRole("option", { name: "日本語" }).click();
+    await see(language.getByText("日本語 (old Ovis only)"));
+  } },
+
   "settings on a phone fill the screen without sideways scroll and retry when the chunk fails": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.lacks = /settings-dialog-/;
@@ -12005,6 +12059,7 @@ function played(): void {
   const node = { connect: (next: unknown) => next, gain: param };
   Object.assign(globalThis, { heard: all, AudioContext: class {
     state = "running"; get currentTime() { return Date.now() / 1_000; } destination = node;
+    async resume() {}
     createGain() { return node; }
     createOscillator() { const tone = { ...node, frequency: { value: 0 }, start() { all.push(tone.frequency.value); }, stop() {} }; return tone; }
   } });
