@@ -40,9 +40,11 @@ export interface SaveState { failed: string | null; retrying: boolean; blocked: 
 /**
  * One change of the themes that somebody brought along, made on whatever the PC has of them by then: a side that one of
  * ours is chosen for, or what own-themes.ts does. `side`: takes the place of what was chosen for it before. `brings`:
- * says something also where a PC has none. `done`: whether they are so already.
+ * says something also where a PC has none. `done`: whether they are so already. `refused`: hears that it cannot be made
+ * any more (`run` gives null), as another device took the last room. `again`: what is left of it to be tried again once
+ * something else was chosen.
  */
-export interface ThemeEdit { side?: Side; brings?: boolean; run: (themes: Record<string, unknown>) => Record<string, unknown> | null; done: (themes: Record<string, unknown>) => boolean }
+export interface ThemeEdit { side?: Side; brings?: boolean; run: (themes: Record<string, unknown>) => Record<string, unknown> | null; done: (themes: Record<string, unknown>) => boolean; refused?: () => void; again?: Pick<ThemeEdit, "run" | "done"> }
 type Side = "dark" | "light";
 const without = (side: Side): ThemeEdit => ({ side, run: (themes) => ({ ...themes, [side]: null }), done: (themes) => themes[side] === null });
 /** What a setting was before it was changed here: in the settings, and a theme and a choice of the limits also in the records beside them. */
@@ -50,7 +52,7 @@ interface Undo { had: boolean; value: unknown; themed: boolean; brought: unknown
 let state: SaveState = { failed: null, retrying: false, blocked: false, saving: false, loaded: false }, revision: number | undefined, serverCustom: Record<string, unknown> | null | undefined;
 /** What the PC has at `revision`, and what the lists and maps not sent yet were made from. */
 let server: Readonly<Record<string, unknown>> = {}, pcPrefs: Record<string, unknown> = {}, listBase: readonly string[] | undefined, mapBases = new Map<string, Record<string, unknown>>();
-let unsent: Record<string, unknown> = {}, retryable: Record<string, unknown> = {}, edits: readonly ThemeEdit[] = [], failedEdits: readonly ThemeEdit[] = [];
+let unsent: Record<string, unknown> = {}, retryable: Record<string, unknown> = {}, edits: readonly ThemeEdit[] = [], failedEdits: readonly ThemeEdit[] = [], lastEdit: ThemeEdit | undefined;
 /** The brought themes as this device kept them before the first change that is still on its way, where only it knows. */
 let keptThemes: Record<string, unknown> | undefined;
 let rollback = new Map<string, Undo>(), timer: ReturnType<typeof setTimeout> | undefined, alertsDirty = false, alertSeq = 0, loadSeq = 0, learned = 0, asks: ReturnType<typeof setTimeout> | undefined;
@@ -114,17 +116,19 @@ function mirrorUsage(name: string, value: unknown): void {
 
 const themesThere = (): Record<string, unknown> => serverCustom ?? keptThemes ?? fields(saved("ovis:custom-themes"));
 /** What the PC is to have of the brought themes once `mine` are made there; none where it is to stay as it is. */
-function edited(mine: readonly ThemeEdit[]): Record<string, unknown> | undefined {
+function edited(mine: readonly ThemeEdit[], refuse?: (edit: ThemeEdit) => void): Record<string, unknown> | undefined {
   // there is nothing to turn off at a PC that has none
   if (mine.length === 0 || (!serverCustom && !mine.some(({ brings }) => brings))) return undefined;
-  return mine.reduce((themes, { run }) => run(themes) ?? themes, themesThere());
+  let themes = themesThere();
+  for (const edit of mine) { const now = edit.run(themes); if (now) themes = now; else refuse?.(edit); }
+  return themes;
 }
 /** The themes somebody brought along, with what was changed here and is still on its way. */
 export const themesNow = (): Record<string, unknown> => edited(edits) ?? themesThere();
 function addEdit(edit: ThemeEdit): void {
   if (edit.brings) keptThemes ??= fields(saved("ovis:custom-themes"));
   const others = (list: readonly ThemeEdit[]): ThemeEdit[] => list.filter(({ side }) => !side || side !== edit.side);
-  edits = [...others(edits), edit]; failedEdits = others(failedEdits); pending.add("customThemes");
+  edits = [...others(edits), edit]; lastEdit = edit; failedEdits = others(failedEdits); pending.add("customThemes");
 }
 function dropEdits(over: readonly ThemeEdit[]): void {
   edits = edits.filter((edit) => !over.includes(edit));
@@ -136,12 +140,15 @@ function keepThemes(): void {
   if (edits.length === 0) keptThemes = undefined;
   void import("./own-themes.ts").then(({ keep }) => keep(themes)).catch(console.warn);
 }
-/** Brings a theme along, takes one away or chooses one: at once on this device, and then at the PC. */
-export function editThemes(edit: ThemeEdit, pc: { address: string; watch: boolean }): void {
+/** Nothing of it is left to be tried again: the PC has no room for it. */
+const refuse = (edit: ThemeEdit): void => { dropEdits([edit]); keepThemes(); edit.refused?.(); };
+/** Brings a theme along, takes one away or chooses one: at once on this device, and then at the PC. Answers whether this device may. */
+export function editThemes(edit: ThemeEdit, pc: { address: string; watch: boolean }): boolean {
   lastPc = pc;
-  if (pc.watch || state.blocked) return block();
+  if (pc.watch || state.blocked) { block(); return false; }
   if (left) giveUp("left");
   addEdit(edit); keepThemes(); soon(pc.address);
+  return true;
 }
 
 function learn({ revision: now, settings }: SharedPreferencesDoc): void {
@@ -319,7 +326,7 @@ export function write(name: string, value: unknown, pc?: { address: string; watc
     show(name === "releasePaneAway" && value === false ? { releasePaneAway: false, followHerdrFocus: false } : { [name]: value });
     if (name === "darkTheme" || name === "lightTheme") {
       const side = name === "darkTheme" ? "dark" : "light", custom = fields(saved("ovis:custom-themes"));
-      if (custom[side] || fields(said.byPc["customThemes"])[side] || serverCustom?.[side] || edits.length > 0) {
+      if (custom[side] || fields(said.byPc["customThemes"])[side] || serverCustom?.[side] || edits.length > 0 || failedEdits.length > 0) {
         if (side in custom) remember("ovis:custom-themes", JSON.stringify({ ...custom, [side]: null }));
         addEdit(without(side));
       }
@@ -396,10 +403,10 @@ export async function retrySave(pc?: { address: string; watch: boolean }): Promi
     // as when it was chosen: who changes something else of the same list or map meanwhile goes on from this
     unsent = { ...unsent, ...again };
     for (const key of Object.keys(again)) pending.add(key);
-    const themes = failedEdits;
+    const themes = failedEdits, newest = themes.some((edit) => edit === lastEdit);
     retryable = {}; failedEdits = [];
     // what was chosen for a side meanwhile came after
-    for (const edit of themes) if (!edit.side || !edits.some(({ side }) => side === edit.side)) addEdit(edit);
+    for (const edit of themes) if (!edit.side || !edits.some(({ side }) => side === edit.side)) addEdit(newest ? edit : { ...edit, ...edit.again });
     if (themes.some(({ brings }) => brings)) keepThemes();
     show(again); apply(); if (["theme", ...Object.keys(SIDES)].some((key) => key in again)) void paint();
     notifySettings(); dispatchEvent(new Event(TOOK));
@@ -441,9 +448,9 @@ async function send(base: string): Promise<void> {
         learn(await got.json() as SharedPreferencesDoc); rebase();
         if (left) return;
       }
+      const themes = edited(edits, refuse);
       batch = { ...unsent }; mine = edits;
-      const themes = edited(mine);
-      if (themes) batch["customThemes"] = themes; else dropEdits(mine);
+      if (themes && mine.length > 0) batch["customThemes"] = themes; else dropEdits(mine);
       if (Object.keys(batch).length === 0) break;
       const refusal = await put(url, batch, mine);
       if (refusal === "read_only") return;
@@ -482,7 +489,7 @@ async function put(url: string, batch: Record<string, unknown>, mine: readonly T
       if (body?.error?.code === "revision_conflict" && typeof body.current?.revision === "number") {
         learn(body.current); rebase();
         for (const key of MERGED) if (key in batch) batch[key] = unsent[key];
-        const themes = edited(mine);
+        const themes = edited(mine, refuse);
         if (themes) batch["customThemes"] = themes;
         continue;
       }
@@ -507,6 +514,6 @@ export const onlyWatches = (): void => { block(); };
 /** Resets module sync state between isolated unit tests. */
 export function resetSyncForTest(): void {
   clearTimeout(timer); clearTimeout(asks); said.byPc = UNSAID; learned = 0; timer = undefined; saving = undefined; left = false; alertsDirty = false; alertSeq = 0; loadSeq = 0; revision = undefined; serverCustom = undefined; server = {}; pcPrefs = {}; listBase = undefined; mapBases.clear(); readNext = 0;
-  lastPc = undefined; wasWatch = undefined; wasConn = undefined; unsent = {}; retryable = {}; edits = []; failedEdits = []; keptThemes = undefined; pending.clear(); rollback.clear();
+  lastPc = undefined; wasWatch = undefined; wasConn = undefined; unsent = {}; retryable = {}; edits = []; failedEdits = []; lastEdit = undefined; keptThemes = undefined; pending.clear(); rollback.clear();
   state = { failed: null, retrying: false, blocked: false, saving: false, loaded: false };
 }

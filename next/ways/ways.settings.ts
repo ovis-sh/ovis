@@ -402,6 +402,24 @@ export const SETTINGS_WAYS: Ways = {
     pc.preferencesFail = false;
     await sheet(page).getByRole("button", { name: "Retry" }).click();
     await see(strip.getByRole("radio", { name: "Mine", checked: true }));
-    equal((pc.preferences["customThemes"] as { themes: unknown[] }).themes.length, 2);
+    const there = () => (pc.preferences["customThemes"] as { themes: typeof theirs[] }).themes;
+    await until(() => there().length === 2);
+    // another device brings the last one that there is room for
+    const full = Array.from({ length: 12 }, (_, i) => ({ ...theirs, id: `0a1b2c${String(i + 10)}`, name: `Theirs ${i}` }));
+    pc.preferencesRev++;
+    pc.preferences = { theme: "dark", customThemes: { themes: full, dark: null, light: null } };
+    const bring = (name: string): Promise<void> => sheet(page).locator("input[type=file]").setInputFiles({ name: "more.yaml", mimeType: "", buffer: Buffer.from(`scheme: ${name}\nbase00: '102010'\nbase05: 'e8e0e0'\n`) });
+    await bring("One more");
+    await see(sheet(page).getByRole("alert").getByText("12 themes are imported already. Remove one first."));
+    await gone(sheet(page).getByText("Imported One more."));
+    equal(there().length, 12);
+    await sheet(page).getByRole("button", { name: "Remove theme Theirs 0" }).click();
+    await until(() => there().length === 11);
+    // nothing is said to be imported on a device that may only watch by now
+    pc.preferences403 = true;
+    await bring("Another");
+    await see(sheet(page).getByText("This device can only watch. Settings shared with all devices cannot be changed here."));
+    await gone(sheet(page).getByText("Imported Another."));
+    equal(there().length, 11);
   } },
 };

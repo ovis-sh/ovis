@@ -1,7 +1,7 @@
 import { FileUp, Trash2 } from "lucide-react";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { later } from "./later.ts";
-import type { OwnTheme } from "./own-themes.ts";
+import type { OwnTheme, Refusal } from "./own-themes.ts";
 import type { PcView } from "./pc.ts";
 import { BTN, Found, Row } from "./settings-parts.tsx";
 import { settingsVersion, subscribeSettings } from "./settings.ts";
@@ -21,11 +21,12 @@ export function useBrought(): readonly OwnTheme[] {
 /** Brings a theme along from a file, and has those that were. */
 export function ThemeFile({ w, own, watchOnly, onBrought }: { w: SettingsWords; own: PcView; watchOnly: boolean; onBrought: (sides: readonly ("dark" | "light")[]) => void }) {
   const f = w.themeFile, { label, help } = w.rows.themeFile, brought = useBrought(), picker = useRef<HTMLInputElement>(null), [said, setSaid] = useState<{ text: string; failed: boolean } | null>(null);
+  const refuse = ({ error, what }: Refusal): void => setSaid({ text: f.refused[error](String(what)), failed: true });
   const add = async (file: File): Promise<void> => {
     try {
-      const { bring, read, sidesOf } = await useRules.get(), result = await read(file, themesNow());
-      if ("error" in result) return setSaid({ text: f.refused[result.error](String(result.what)), failed: true });
-      editThemes(bring(result.theme), own);
+      const { bring, FULL, read, sidesOf } = await useRules.get(), result = await read(file, themesNow());
+      if ("error" in result) return refuse(result);
+      if (!editThemes({ ...bring(result.theme), refused: () => refuse(FULL) }, own)) return;
       used("theme_file");
       onBrought(sidesOf(result.theme));
       setSaid({ text: f.imported(result.theme.name), failed: false });
@@ -35,7 +36,7 @@ export function ThemeFile({ w, own, watchOnly, onBrought }: { w: SettingsWords; 
     }
   };
   return <>
-    <Row icon={FileUp} label={label} help={help} keywords={`${w.old.import} Base16`} state={said && <span role={said.failed ? "alert" : "status"} className={said.failed ? "" : "text-dim"}>{said.text}</span>}>
+    <Row icon={FileUp} label={label} help={help} keywords={`${w.old.import} Base16`} state={said && !watchOnly && <span role={said.failed ? "alert" : "status"} className={said.failed ? "" : "text-dim"}>{said.text}</span>}>
       <span className="flex items-center gap-3">
         <a className="inline-flex min-h-6 items-center text-xs text-accent underline touch:min-h-11" href="https://github.com/ovis-sh/ovis/blob/main/docs/themes.md" target="_blank" rel="noreferrer">{w.old.fileFormat}</a>
         <button type="button" className={BTN} disabled={watchOnly} aria-label={`${w.old.import}: ${label}`} onClick={() => picker.current?.click()}>{w.old.import}</button>

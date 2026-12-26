@@ -14,15 +14,20 @@ function put(key: string, of: (kept: Kept) => Kept): void {
   if (Object.keys(others).length > 0) remember(key, JSON.stringify({ ...kept, ...others }));
 }
 
-let fetched = "";
+let asking = false, again: ReturnType<typeof setTimeout> | undefined;
 /** Fetches the themes of the PC where it goes by one that this device cannot draw: brought along on another one, or drawn here for its other side alone. */
-function fetchBrought(told: Kept): void {
-  const rows = fields(saved("ovis:custom-theme-rows")), missing = ["dark", "light"].filter((side) => typeof told[side] === "string" && fields(rows[side])["id"] !== `custom:${String(told[side])}`).map((side) => told[side]).join();
-  // once for each, whatever comes of it
-  if (missing === "" || missing === fetched || pending.has("customThemes")) return;
-  fetched = missing;
-  void import("./own-themes.ts").then(({ fetchThemes }) => fetchThemes()).catch((error: unknown) => { fetched = ""; console.warn(error); });
+async function fetchBrought(): Promise<void> {
+  const from = said.byPc, told = fields(from["customThemes"]), rows = fields(saved("ovis:custom-theme-rows"));
+  if (asking || pending.has("customThemes") || !["dark", "light"].some((side) => typeof told[side] === "string" && fields(rows[side])["id"] !== `custom:${String(told[side])}`)) return;
+  asking = true; clearTimeout(again);
+  try { await (await import("./own-themes.ts")).fetchThemes(); }
+  catch (error) { console.warn(error); again = setTimeout(() => void fetchBrought(), 30_000); }
+  finally { asking = false; }
+  // the answer to a question from before that does not count
+  if (said.byPc !== from) void fetchBrought();
 }
+// also once something was saved: what the PC told meanwhile had to wait
+addEventListener(TOOK, () => void fetchBrought());
 
 /**
  * What the PC of this page says was chosen holds, as in the old client, and is kept where that keeps it: the next page looks
@@ -45,7 +50,6 @@ export function take(told: Kept): void {
   notifySettings();
   dispatchEvent(new Event(TOOK));
   void paint();
-  fetchBrought(fields(told["customThemes"]));
   // the page is still new to whoever opened it, and is loaded again once at most. Else the next one has the other language
   if (isOutdated() && performance.now() < 5_000 && !reloaded && navigator.userActivation?.hasBeenActive === false) location.reload();
 }

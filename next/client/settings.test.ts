@@ -1165,6 +1165,90 @@ it("fetches a theme the PC tells of that this device has never had, once", async
   expect(pc.gets).toBe(1);
 });
 
+it("asks again for a theme after the PC did not answer, and once it was taken away and brought anew", async () => {
+  const theme = await themeOf("Brought"), custom = { themes: [theme], dark: theme.id, light: null }, none = { themes: [], dark: null, light: null };
+  let fails = true;
+  const pc = pcWith({ customThemes: custom }, () => fails ? down() : null);
+  takenMod.take(told(custom));
+  await Bun.sleep(30);
+  expect([pc.gets, store.has("ovis:custom-theme-rows")]).toEqual([1, false]);
+  fails = false;
+  takenMod.take(told(custom));
+  await Bun.sleep(30);
+  expect(kept("ovis:custom-themes")).toEqual(custom);
+  brought.keep(none);
+  takenMod.take(told(none));
+  takenMod.take(told(custom));
+  await Bun.sleep(30);
+  expect([pc.gets, kept("ovis:custom-themes")]).toEqual([3, custom]);
+});
+
+it("does not put the answer to an earlier question over a theme that was brought meanwhile", async () => {
+  const theirs = await themeOf("Theirs", "#201010"), mine = await themeOf("Mine"), before = { themes: [theirs], dark: theirs.id, light: null };
+  let answer = (): void => {};
+  const late = new Promise<void>((resolve) => { answer = resolve; });
+  let gets = 0;
+  const pc = pcWith({ customThemes: before }, async (method) => { if (method === "PUT" || ++gets > 1) return null; await late; return Response.json({ revision: 1, settings: { customThemes: before } }); });
+  takenMod.take(told(before));
+  await Bun.sleep(20);
+  syncMod.editThemes(brought.bring(mine), LIVE);
+  await Bun.sleep(700);
+  const both = { themes: [theirs, mine], dark: mine.id, light: null };
+  expect([pc.settings["customThemes"], settingsMod.pending.size]).toEqual([both, 0]);
+  answer();
+  await Bun.sleep(30);
+  expect(kept("ovis:custom-themes")).toEqual(both);
+  expect(kept("ovis:custom-theme-rows")).toMatchObject({ dark: { id: `custom:${mine.id}` } });
+});
+
+it("says that a theme was refused where another device took the last room, and leaves nothing of it to be tried again", async () => {
+  const themes = await Promise.all(Array.from({ length: 12 }, (_, i) => themeOf(`Theme ${i}`))), mine = await themeOf("Mine"), full = { themes, dark: null, light: null };
+  let refused = 0, fails = false;
+  const pc = pcWith({ customThemes: { ...full, themes: themes.slice(1) } }, (method) => method === "PUT" && fails ? down() : null), fill = (): void => { pc.revision++; pc.settings = { customThemes: full }; };
+  const bringMine = (): boolean => syncMod.editThemes({ ...brought.bring(mine), refused: () => { refused++; } }, LIVE);
+  syncMod.loadPreferences(LIVE);
+  await Bun.sleep(20);
+  fill();
+  expect(bringMine()).toBe(true);
+  await Bun.sleep(700);
+  expect([refused, pc.settings["customThemes"], kept("ovis:custom-themes")]).toEqual([1, full, full]);
+  expect([settingsMod.pending.size, syncMod.saveStateNow().failed]).toEqual([0, null]);
+  // the same where it was only full by the time somebody tried it again
+  pc.revision++; pc.settings = { customThemes: { ...full, themes: themes.slice(1) } };
+  syncMod.loadPreferences(LIVE, true);
+  await Bun.sleep(20);
+  fails = true;
+  bringMine();
+  await Bun.sleep(700);
+  expect([refused, syncMod.saveStateNow().failed]).toEqual([1, "down"]);
+  fails = false; fill();
+  await syncMod.retrySave(LIVE);
+  await Bun.sleep(20);
+  expect([refused, pc.settings["customThemes"], kept("ovis:custom-themes")]).toEqual([2, full, full]);
+  expect([settingsMod.pending.size, syncMod.saveStateNow().failed]).toEqual([0, null]);
+});
+
+it("only adds a theme that is tried again after something else was chosen, and takes none on a device that watches", async () => {
+  const mine = await themeOf("Mine"), other = await themeOf("Other", "#201010"), none = { themes: [], dark: null, light: null };
+  for (const since of ["one of ours", "a brought one"]) {
+    syncMod.resetSyncForTest(); store.clear(); settingsMod.refresh(false);
+    let fails = true;
+    const pc = pcWith({ customThemes: none }, (method) => method === "PUT" && fails ? down() : null);
+    syncMod.loadPreferences(LIVE);
+    await Bun.sleep(20);
+    syncMod.editThemes(brought.bring(mine), LIVE);
+    await Bun.sleep(700);
+    expect(syncMod.saveStateNow().failed).toBe("down");
+    fails = false;
+    if (since === "one of ours") settingsMod.set("darkTheme", "amber", LIVE); else syncMod.editThemes(brought.bring(other), LIVE);
+    await Bun.sleep(700);
+    await syncMod.retrySave(LIVE);
+    await Bun.sleep(20);
+    expect(pc.settings["customThemes"]).toEqual(since === "one of ours" ? { ...none, themes: [mine] } : { themes: [other, mine], dark: other.id, light: null });
+  }
+  expect(syncMod.editThemes(brought.bring(mine), { address: "", watch: true })).toBe(false);
+});
+
 it("says why a file brings no theme, and that there is no more room", async () => {
   const read = async (text: string, themes: unknown = {}): Promise<unknown> => { const result = await brought.read(new File([text], "Night.yaml"), themes); return "error" in result ? [result.error, result.what] : result.theme.name; };
   expect(await read("base00: '101418'\nbase05: 'e0e4e8'")).toBe("Night");
