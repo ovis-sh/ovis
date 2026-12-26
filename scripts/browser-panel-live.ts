@@ -2,8 +2,9 @@
 // pages, and another one that shows the built client. An agent opens a page and works in it; the person sees it, takes
 // it over, writes Korean in it with an input method, copies and pastes, and gives it back. It hands the page to them with
 // a reason and waits, wherever they are and also once its turn is over, until they have done it: they also sign in there with
-// another site (sign-in-sites.ts), in the window that this opens, and answer what a form asks (form-site.ts). They open a site
-// themselves, and find a page again that they had when its terminal was closed. browser-page-live.ts has the line between the two.
+// another site (sign-in-sites.ts), in the window that this opens, end a word where they began it as another one comes, and
+// answer what a form asks (form-site.ts). They open a site themselves, and find a page again that they had when its terminal
+// was closed. browser-page-live.ts has the line between the two.
 // Then it times what they feel: from a key to the picture that shows it.
 //
 //   bun scripts/check.ts run --build bun scripts/browser-panel-live.ts
@@ -47,7 +48,7 @@ process.env["OVIS_BROWSER_NO_SANDBOX"] ||= "1";
 
 // ---- the site: a form that tells what it hears
 
-interface Heard { n: number; type: string; id: string; text?: string; at?: [number, number]; trusted?: boolean; room?: [number, number, number] }
+interface Heard { n: number; type: string; id: string; page: string; text?: string; at?: [number, number]; trusted?: boolean; room?: [number, number, number] }
 let heard: Heard[] = [];
 const FORM = String.raw`<!doctype html><meta charset="utf-8"><title>지원서</title><style>
   body { margin: 0; font: 16px "Noto Sans KR", sans-serif; background: #f4f6fb; color: #1c2430; } body > * { position: absolute; left: 20px; box-sizing: border-box; margin: 0; }
@@ -57,10 +58,12 @@ const FORM = String.raw`<!doctype html><meta charset="utf-8"><title>지원서</t
 </style><i id="count"></i><input id="name" autocomplete="off"><textarea id="note"></textarea><p id="words">one two three</p><a id="next" href="/second">Next</a><button id="go">지원하기</button>
 <script>
   let n = 0;
-  const tell = (type, id, more = {}) => fetch("/heard", { method: "POST", body: JSON.stringify({ n: n++, type, id, ...more }) });
+  const tell = (type, id, more = {}) => fetch("/heard", { method: "POST", body: JSON.stringify({ n: n++, type, id, page: location.pathname, ...more }) });
   for (const one of [document.querySelector("#name"), note]) one.addEventListener("input", () => tell("value", one.id, { text: one.value }));
   for (const type of ["mousedown", "click"]) addEventListener(type, (e) => tell(type, e.target.id, { at: [Math.round(e.clientX), Math.round(e.clientY)], trusted: e.isTrusted, room: [innerWidth, innerHeight, devicePixelRatio] }));
   for (const type of ["compositionstart", "compositionupdate", "compositionend"]) addEventListener(type, (e) => tell(type, e.target.id, { text: e.data }));
+  // one that opens a window while somebody writes in it, as that is allowed for a while after a press
+  if (location.pathname === "/opens") addEventListener("compositionupdate", (e) => { if (e.data === "하") open("/window", "window", "popup"); });
   // each key turns the corner white or black
   addEventListener("keydown", () => { count.dataset.on ^= 1; count.style.background = count.dataset.on === "1" ? "#fff" : "#000"; tell("corner", "", { text: count.dataset.on }); });
   tell("here", "", { text: location.href, room: [innerWidth, innerHeight, devicePixelRatio] });
@@ -316,6 +319,33 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     await button(page, "창 닫기").click();
     await page.getByRole("heading", { name: "Shop, and its window is closed" }).waitFor();
     assert.equal(await windows(), 0);
+    await button(page, "돌려주기").click();
+    await button(page, "넘겨받기").waitFor();
+  });
+  await check("a word that they are writing as a window comes ends whole in the page, and the next one is the window's", async () => {
+    const address = page.getByRole("textbox", { name: "주소", exact: true }), method = await context.newCDPSession(page);
+    const composes = (text: string) => method.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length }), names = (path: string): (string | undefined)[] => told("value").filter((one) => one.page === path).map(({ text }) => text);
+    await driver.navigate(at("/opens"));
+    await button(page, "넘겨받기").click();
+    await page.getByText("내가 쓰고 있어요").waitFor();
+    await until("its picture", async () => (await address.inputValue()).endsWith("/opens") && await sharp(page));
+    heard = [];
+    await page.mouse.click(...await on(page, 100, 60));
+    await until("the press", () => last("click")?.id === "name");
+    for (const text of ["ㅎ", "하"]) await composes(text);
+    await button(page, "창 닫기").waitFor();
+    await composes("한");
+    await method.send("Input.insertText", { text: "한" });
+    await until("it is whole in the page", () => told("compositionend").length === 1);
+    assert.deepEqual([names("/opens"), names("/window")], [["ㅎ", "하", "한", "한"], []]);
+    await until("the window's picture", async () => (await address.inputValue()).endsWith("/window") && await sharp(page));
+    await page.mouse.click(...await on(page, 100, 60));
+    await until("the press there", () => last("click")?.page === "/window");
+    await composes("글");
+    await method.send("Input.insertText", { text: "글" });
+    await until("the next one is there", () => names("/window").at(-1) === "글" && told("compositionend").length === 2);
+    assert.equal(names("/opens").length, 4);
+    await button(page, "창 닫기").click();
     await button(page, "돌려주기").click();
     await button(page, "넘겨받기").waitFor();
     await driver.navigate(at("/"));

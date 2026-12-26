@@ -218,7 +218,7 @@ describe("the windows that the page opens", () => {
   });
 
   it("are gone for the tool as Chrome says so, and one that closes while it is asked for keeps none of the others from it", async () => {
-    const { fake, call, events, opens, attach } = connection();
+    const { fake, agent, call, events, opens, attach } = connection();
     await call("Target.setDiscoverTargets", { discover: true });
     await attach();
     const { attached } = opens("window-1");
@@ -227,6 +227,8 @@ describe("the windows that the page opens", () => {
     const before = events().length;
     for (const event of [...ends, { method: "Target.targetDestroyed", params: { targetId: "of-another-control" } }]) fake.event(event);
     expect(events().slice(before)).toEqual(ends);
+    // and nothing of it is kept
+    expect([...agent["autoAttached"]!.keys()]).toEqual(["page-1"]);
 
     const later = connection();
     later.opens("window-1").its.gone = true;

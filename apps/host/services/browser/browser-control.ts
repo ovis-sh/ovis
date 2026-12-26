@@ -309,10 +309,10 @@ export class BrowserControls {
     let page: ControlledPage;
     try {
       page = await this.options.openPage({
-        onFrame: (frame) => {
+        onFrame: (frame, at) => {
           if (this.controls.get(panelId) !== control) return;
           const front = frame ? control.page?.front() : undefined;
-          Object.assign(this.watch(panelId), { frame, drawnAt: front?.url(), drawnIn: front?.targetId });
+          Object.assign(this.watch(panelId), { frame, drawnAt: at ?? front?.url(), drawnIn: front?.targetId });
           this.changed(panelId);
         },
         onChange: () => { if (this.controls.get(panelId) === control) this.changed(panelId); },
@@ -822,8 +822,9 @@ export class BrowserControls {
     if (control === undefined && watched.waiters.size === 0 && watched.frame === null) this.watched.delete(panelId);
     // shown first: a hold it finds lapsed is a change of its own, counted in the seq answered
     const shown = control === undefined ? null : this.shown(control, agent);
-    const { frame, drawnIn } = watched;
-    return { seq: seq(), control: shown, frame: shown === null || (agent && shown.holder === "person") ? null : frame && drawnIn ? { ...frame, target_id: drawnIn } : frame };
+    const { frame, drawnIn = control?.page?.targetId ?? "" } = watched;
+    // what a window has come in front of since is not shown under the address of that
+    return { seq: seq(), control: shown, frame: shown === null || (agent && shown.holder === "person") || drawnIn !== shown.target_id ? null : frame };
   }
 
   /** Ends each control whose panel or agent pane is gone, but for a page a person has. For one that was handed over before the roster showed its agent they are called now. */

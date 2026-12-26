@@ -692,6 +692,66 @@ it.skipIf(process.platform === "win32")("says that a window whose page takes lon
   await gone();
 }));
 
+it.skipIf(process.platform === "win32")("shows no picture of the page any more for a window that has drawn none of its own size yet, however many others that draws", () => withFakeBrowser("", async ({ browser, gone }) => {
+  const frames: (ControlFrame | null)[] = [], page = await browser.openPage({ ...EVENTS, onFrame: (frame) => frames.push(frame) });
+  void page.view({ width: 700, height: 500, sharpness: 1 });
+  await until(() => frames.at(-1)?.width === 700);
+  await page.evaluate("window slow");
+  await until(() => page.front() !== page);
+  // they come one after another, as while somebody makes the panel larger
+  for (let tries = 0; tries < 200 && frames.at(-1) !== null; tries++) { await page.front().evaluate("1 900x600"); await Bun.sleep(10); }
+  expect(frames.at(-1)).toBeNull();
+  await page.front().evaluate("1");
+  await until(() => frames.at(-1) !== null);
+  expect(frames.at(-1)?.width).toBe(700);
+  page.close();
+  await gone();
+}));
+
+it.skipIf(process.platform === "win32")("shows a window where Chrome draws none sharper, whether it came before that was found out or after", () => withFakeBrowser("blurred", async ({ browser, gone }) => {
+  const frames: (string | null)[] = [], page = await browser.openPage({ ...EVENTS, onFrame: (frame) => frames.push(frame && drawn(frame)) });
+  void page.view({ width: 700, height: 500, sharpness: 2 });
+  for (const session of ["session-2", "session-3"]) {
+    await page.evaluate("window");
+    await until(() => frames.at(-1) === session);
+    expect(frames.at(-1)).toBe(session);
+  }
+  page.close();
+  await gone();
+}));
+
+it.skipIf(process.platform === "win32")("says where the page was as its picture was drawn that is shown again once a window has closed", () => withFakeBrowser("", async ({ browser, gone }) => {
+  const frames: [shown: string | null, at?: string | undefined][] = [], page = await browser.openPage({ ...EVENTS, onFrame: (frame, at) => frames.push([frame && drawn(frame), at]) });
+  const goes = async (url: string): Promise<void> => { void page.go({ url }); await until(() => page.url() === url); }, [first, next] = ["https://example.com/", "https://example.com/signed-in"];
+  await goes(first);
+  await page.evaluate("1");
+  await until(() => frames.at(-1)![0] === "session-1 change 1");
+  await page.evaluate("window");
+  await until(() => page.front() !== page);
+  await goes(next);
+  page.front().close();
+  expect([page.front().url(), frames.at(-1)]).toEqual([next, ["session-1 change 1", first]]);
+  page.close();
+  await gone();
+}));
+
+it.skipIf(process.platform === "win32")("keeps nothing of a window that has closed", () => withFakeBrowser("", async ({ browser, gone }) => {
+  const page = await browser.openPage(EVENTS), { pipe, tabs } = (await browser["current"])!, kept = (): number[] => [pipe["listeners"].size, ...[...tabs].map(({ known }) => known.size)], before = kept();
+  for (let times = 0; times < 3; times++) {
+    await page.evaluate("window");
+    await until(() => page.front() !== page);
+    expect(kept()[0]).toBeGreaterThan(before[0]!);
+    jest.useFakeTimers();
+    page.front().close();
+    // what it opened last may still come for a while
+    jest.advanceTimersByTime(2_000);
+    jest.useRealTimers();
+    expect(kept()).toEqual(before);
+  }
+  page.close();
+  await gone();
+}));
+
 it.skipIf(process.platform === "win32")("gives a window that names no page to the only one that has just asked for one, and closes one that may be another's, or one too many, only once it runs", () => withFakeBrowser("", async ({ browser, heard, asked, gone }) => {
   const [first, second] = [await browser.openPage(EVENTS), await browser.openPage(EVENTS)];
   const refused = (): string[] => asked("Target.closeTarget", "browser").map(({ params }) => params["targetId"] as string);

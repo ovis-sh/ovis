@@ -146,13 +146,11 @@ export interface BrowserControl {
   started_at: number;
 }
 
-/** The newest frame of the page, a JPEG as a data URL, with the page's size it was drawn at. */
+/** The newest frame of the page, or of the window in front of it, a JPEG as a data URL, with the size it was drawn at. */
 export interface ControlFrame {
   data: string;
   width: number;
   height: number;
-  /** the one it was drawn in: for a moment another one than the control's, as a window opens or closes; absent from an Ovis that shows none */
-  target_id?: string;
 }
 
 /**
@@ -242,14 +240,10 @@ export type PersonInput =
   | { kind: "close-window" }
   | AnswerDialog;
 /**
- * POST `<panel>/control/input`. `target_id`: the one that it is meant for (`meantFor`). It goes to no other that has come in
- * front of it since, or behind it.
+ * POST `<panel>/control/input`. `target_id`: the control's, of the page or the window that they saw as they did it. It goes to
+ * no other that has come in front since. An Ovis that says nothing of a `window` takes none.
  */
 export interface ControlInputRequest { input: PersonInput; target_id?: string }
-
-/** The one that a person means with what they do in the panel: they press and write on its picture, and close the window it speaks of. An answer names its dialog, wherever that is, and an Ovis that says nothing of windows is told of none. */
-export const meantFor = ({ kind }: PersonInput, { control, frame }: ControlState): string | undefined =>
-  control?.window === undefined || kind === "answer-dialog" ? undefined : (kind === "close-window" ? undefined : frame?.target_id) ?? control.target_id;
 
 /** Keys `press` sends by name; any other key is one character. */
 export const NAMED_KEYS = ["Enter", "Tab", "Space", "Backspace", "Delete", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"] as const;

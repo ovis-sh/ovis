@@ -382,13 +382,17 @@ export const BROWSER_WAYS: Ways = {
     await fills(page, browser);
     await see(boxOf("Apply for the job").getByRole("status").getByText(quoted));
     equal(await closes.count(), 0);
-    // its page is on its way: nothing of the one behind it is shown any more, and it can be closed already
-    const before = { url: SITE, title: "Apply for the job", back: true, loading: false, window: undefined, blank: undefined };
-    browser.put({ url: "https://accounts.example.com/login", title: "", back: false, loading: true, window: "login", blank: true });
+    const before = { url: SITE, title: "Apply for the job", back: true, loading: false, window: undefined, blank: undefined }, its = await address(page).inputValue();
+    // it can be closed as soon as it comes. What is still to be seen of the one behind it has the name and the address of that
+    browser.put({ url: "https://accounts.example.com/login", title: "", back: false, loading: true, window: "login" });
+    await see(closes);
+    await see(boxOf("Apply for the job"));
+    equal(await address(page).inputValue(), its);
+    // its page takes long to come: nothing of the one behind it is shown any more
+    browser.put({ blank: true });
     await gone(picture(page));
     await see(page.getByText("Opening…"));
     equal(await address(page).inputValue(), "accounts.example.com/login");
-    await see(closes);
     browser.put({ title: "Sign in", loading: false, blank: undefined });
     await fills(page, browser, "#3d4f9f");
     // what the agent asked for stands there still
@@ -398,14 +402,19 @@ export const BROWSER_WAYS: Ways = {
     await did("move 0.25,0.50 0 of 0 x0", "down 0.25,0.50 0 of 1 x1", "up 0.25,0.50 0 of 0 x1", "down k", "up k");
     await closes.click();
     await did("close_window login");
+    // once it has closed, what is still to be seen is it
     browser.put(before);
+    await gone(closes);
+    equal(await address(page).inputValue(), "accounts.example.com/login");
+    await fills(page, browser);
     await see(boxOf("Apply for the job").getByRole("status").getByText(quoted));
-    equal(await closes.count(), 0);
+    equal(await address(page).inputValue(), its);
     // the keys go on there
     await typesThere(page);
     // while the agent has it, its windows are the agent's
     hasBack(pc, browser);
     browser.put({ url: "https://accounts.example.com/login", title: "Sign in", window: "login" });
+    await fills(page, browser, "#3d4f9f");
     await see(boxOf("Sign in").getByText("Claude Code is using it"));
     equal(await closes.count(), 0);
   } },

@@ -169,10 +169,10 @@ export function nextPages(controls: BrowserControls): Pages {
     return text;
   }
   async function done(pane: string, deed: Deed, within?: string): Promise<Answer | undefined> {
-    const id = controls.beside(pane)?.id ?? "", whole = controls.takenBy(id), front = whole?.front();
-    if (front && passes(deed)) closes(front);
+    const id = controls.beside(pane)?.id ?? "", whole = controls.takenBy(id);
+    const page = within === undefined || !whole ? whole?.front() : [whole, ...whole.windows()].find(({ targetId }) => targetId === within);
+    if (page && passes(deed)) closes(page);
     if (deed.type === "open") { await controls.openBeside(pane, deed.url); return; }
-    const page = within === undefined || !whole ? front : [whole, ...whole.windows()].find(({ targetId }) => targetId === within);
     switch (deed.type) {
       case "take": controls.take(id); return;
       case "give": leaves(id); controls.handBack(id); return;
