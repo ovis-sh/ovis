@@ -9,3 +9,4 @@
   set the page's size, disconnects.
 - The browser panel no longer stays on an older picture of an agent's page that changed several times at
   once, as while it scrolls, and then stopped.
+- A page that an agent's tool was still opening no longer comes in place of the one you took over.

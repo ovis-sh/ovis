@@ -311,6 +311,39 @@ describe("the person comes first", () => {
     expect(sent).toHaveLength(answers);
   });
 
+  it("stops a page the tool still waited for as they took the one they are on, and leaves alone one that has come", async () => {
+    const waiting = connection();
+    const session = await waiting.attach();
+    waiting.fake.hold("Page.navigate");
+    const going = waiting.call("Page.navigate", { url: "https://example.com/slow" }, session);
+    waiting.agent.pause();
+    expect(await going).toMatchObject(REFUSED);
+    expect(waiting.fake.stops()).toBe(1);
+
+    const come = connection();
+    await come.call("Page.navigate", { url: "https://example.com/" }, await come.attach());
+    come.agent.pause();
+    expect(come.fake.stops()).toBe(0);
+  });
+
+  it("tells the tool that a page on its way failed as they took the one they are on: Playwright begins no action before it has come", async () => {
+    const { fake, agent, events, attach } = connection();
+    const session = await attach();
+    const network = (event: string, requestId: string, type: string): void =>
+      fake.event({ method: `Network.${event}`, params: { requestId, type, timestamp: 12.5 }, sessionId: session });
+    network("requestWillBeSent", "come", "Document");
+    network("loadingFinished", "come", "Document");
+    network("requestWillBeSent", "failed", "Document");
+    network("loadingFailed", "failed", "Document");
+    network("requestWillBeSent", "image", "Image");
+    network("requestWillBeSent", "coming", "Document");
+    const before = events().length;
+    agent.pause();
+    expect(events().slice(before)).toEqual([
+      { method: "Network.loadingFailed", params: { requestId: "coming", timestamp: 12.5, type: "Document", errorText: "net::ERR_ABORTED", canceled: true }, sessionId: session },
+    ]);
+  });
+
   it("ends the tool's sessions as they take the page, and tells no event of it after", async () => {
     const { fake, agent, events, call, attach } = connection();
     const session = await attach();

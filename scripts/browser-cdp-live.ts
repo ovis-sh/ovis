@@ -2,10 +2,10 @@
 // the DevTools Protocol address its control names, on a stack of this run's own: the page runs in the host's agent
 // browser and the app's panel shows it. The agent navigates, reads the title and the first link, and clicks it, and
 // browser.state follows it there. The person takes the page over in the panel: every command of the agent's fails with
-// browser_control_paused, reads too, and so does a new connection; once the page is handed back the connection closes,
-// and the agent connects anew and drives again. A wrong key is refused, no cookie is read, no other page opens and the
-// view keeps its size; a PDF of the page prints; closing the browser in Playwright leaves the control, and ending the
-// control closes the connection.
+// browser_control_paused, reads too, and so does a new connection, and a page it was still waiting for does not come;
+// once the page is handed back the connection closes, and the agent connects anew and drives again. A wrong key is
+// refused, no cookie is read, no other page opens and the view keeps its size; a PDF of the page prints; closing the
+// browser in Playwright leaves the control, and ending the control closes the connection.
 //
 //   bun scripts/check.ts run --build bun scripts/browser-cdp-live.ts
 //
@@ -40,6 +40,18 @@ const failure = async (run: Promise<unknown>): Promise<string> => run.then(() =>
 process.env["OVIS_CHROME_PATH"] ||= chromePath();
 // the test boxes are containers, where Chrome's sandbox cannot start (headless-page.ts)
 process.env["OVIS_BROWSER_NO_SANDBOX"] ||= "1";
+
+// a page of this PC that never answers: `asked` once the agent's browser wants it, `dropped` once it no longer does
+const asked = Promise.withResolvers<void>();
+const dropped = Promise.withResolvers<void>();
+const never = Bun.serve({
+  hostname: "127.0.0.1", port: 0, idleTimeout: 0,
+  fetch(request): Promise<Response> {
+    request.signal.addEventListener("abort", () => dropped.resolve(), { once: true });
+    asked.resolve();
+    return new Promise(() => undefined);
+  },
+});
 
 const report = await withBrowser(undefined, (browser) => withScene({ browser, tree: repo, label: "b4-cdp-live", renderer: "dom", runs: 1 }, async (scene) => {
   if ("reason" in scene) throw new Error(scene.reason);
@@ -131,14 +143,18 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     // the size the page has anyway, set by the agent's own session: it ends as the person takes the page
     await site.setViewportSize({ width: 1_280, height: 800 });
     const session = await site.context().newCDPSession(site);
+    const underWay = failure(site.goto(never.url.href));
+    await asked.promise;
     const box = await frame.boundingBox();
     assert.ok(box !== null);
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
     await page.getByText("You have this page. The agent waits.").waitFor();
     const { control: told } = await sdk.browser.controlState(panelId);
     assert.deepEqual([told?.holder, told?.url, told?.title], ["person", "", ""], "browser.state says who holds the page alone");
-    const asked = performance.now();
+    await Promise.race([dropped.promise, Bun.sleep(5_000).then(() => { throw new Error("the page the agent waited for is still on its way"); })]);
+    const from = performance.now();
     const refused = {
+      "a page under way": await underWay,
       click: await failure(site.mouse.click(10, 10)),
       key: await failure(site.keyboard.press("Tab")),
       navigate: await failure(site.goto(`${SITE}?b4=paused`)),
@@ -153,7 +169,7 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
       "new session": await failure(site.context().newCDPSession(site)),
       "new connection": await failure(connect()),
     };
-    const took = performance.now() - asked;
+    const took = performance.now() - from;
     for (const [what, said] of Object.entries(refused)) assert.match(said, /browser_control_paused/, `${what}: ${said}`);
     assert.ok(took < 8_000, `the refusals took ${Math.round(took)} ms`);
     // the person's Tab marks the first link, so the panel draws the page anew: at its whole height, though the session that set it is gone
@@ -221,5 +237,6 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
 
   return { site: SITE, checks };
 }));
+await never.stop(true);
 console.log(JSON.stringify(report, null, 2));
 process.exit(report.checks.every((one) => one.ok) ? 0 : 1);

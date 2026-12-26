@@ -23,11 +23,13 @@
  *
  * The person comes first, as with the actions of browser-control.ts: once they take the page, the connection tells
  * nothing of it (pause). Every command is answered with an error that names `browser_control_paused`, the ones under way
- * included, and no event comes. A script (`Runtime.evaluate`, `Runtime.callFunctionOn`)
- * is answered as one that threw that error instead: Playwright words any other failure of a script as a navigation and
- * tries its action again until it times out, where a thrown error stops the action at once with the code in its
- * message. The connection stays open meanwhile, as a closed one tells a tool no reason, and closes once the page is the
- * agent's again: what the tool knew of the page is old by then, and it connects anew.
+ * included, and no event comes. A script (`Runtime.evaluate`, `Runtime.callFunctionOn`) is answered as one that threw
+ * that error instead: Playwright words any other failure of a script as a navigation and tries its action again until it
+ * times out, where a thrown error stops the action at once with the code in its message. A page on its way failed, for
+ * the tool: Playwright begins no action before one has come, and would hear no more of it. One the tool still waits for
+ * is stopped too, as one that browser.navigate waits for is: it would come in place of the one the person is on. The
+ * connection stays open meanwhile, as a closed one tells a tool no reason, and closes once the page is the agent's
+ * again: what the tool knew of the page is old by then, and it connects anew.
  */
 import { randomUUID } from "node:crypto";
 import {
@@ -182,8 +184,10 @@ export class AgentCdp {
   private readonly via = new Map<string, string>();
   /** the commands the tool waits for, each by what refuses it once the person takes the page */
   private readonly unanswered = new Set<() => void>();
-  /** the calls sent on to Chrome and not answered yet, each by what drops it */
-  private readonly pending = new Set<() => void>();
+  /** the calls sent on to Chrome and not answered yet: what drops each, and its method */
+  private readonly pending = new Map<() => void, string>();
+  /** the pages on their way that the tool was told of, each by the event that says it failed (pause) */
+  private readonly coming = new Map<string, CdpEvent>();
   /** the PDF streams this connection's printToPDF was given, which IO reads */
   private readonly streams = new Set<string>();
   private readonly unlisten: () => void;
@@ -311,7 +315,7 @@ export class AgentCdp {
       if (cancel !== null) this.pending.delete(cancel);
       answer(reply);
     });
-    if (!answered) this.pending.add(cancel);
+    if (!answered) this.pending.set(cancel, method);
   }
 
   /** What the browser itself would answer, for a browser that holds this one page; `via` is the browser session asked. */
@@ -457,6 +461,7 @@ export class AgentCdp {
   private forget(id: string): void {
     this.sessions.delete(id);
     this.via.delete(id);
+    for (const [request, { sessionId }] of this.coming) if (sessionId === id) this.coming.delete(request);
     for (const [child, parent] of [...this.sessions]) if (parent === id) this.forget(child);
   }
 
@@ -476,6 +481,11 @@ export class AgentCdp {
     if (!this.sessions.has(sessionId) || method === "Target.receivedMessageFromTarget") return;
     if (method === "Target.attachedToTarget" && typeof child === "string") this.sessions.set(child, sessionId);
     if (method === "Target.detachedFromTarget" && typeof child === "string") this.forget(child);
+    const { requestId, type, timestamp } = params;
+    const request = `${sessionId} ${String(requestId)}`;
+    if (method === "Network.requestWillBeSent" && type === "Document") {
+      this.coming.set(request, { method: "Network.loadingFailed", params: { requestId, timestamp, type, errorText: "net::ERR_ABORTED", canceled: true }, sessionId });
+    } else if (method === "Network.loadingFinished" || method === "Network.loadingFailed") this.coming.delete(request);
     this.emit({ method, params: scrubbed(method, params), sessionId });
   }
 
@@ -499,7 +509,10 @@ export class AgentCdp {
    * for the tool to let it run.
    */
   pause(): void {
+    for (const failed of this.coming.values()) this.emit({ ...failed });
     this.paused = true;
+    // Chrome answers a navigation once the new page has come
+    if ([...this.pending.values()].includes("Page.navigate")) this.wire.stopLoading();
     this.letGo();
     for (const refuse of this.unanswered) refuse();
   }
@@ -513,12 +526,13 @@ export class AgentCdp {
   private letGo(): void {
     this.unlisten();
     // a call Chrome has not answered waits for nothing now
-    for (const cancel of this.pending) cancel();
+    for (const cancel of this.pending.keys()) cancel();
     this.pending.clear();
     for (const [id, parent] of this.sessions) if (parent === null) this.wire.detach(id);
     this.sessions.clear();
     this.via.clear();
     this.browsers.clear();
+    this.coming.clear();
     this.streams.clear();
   }
 }

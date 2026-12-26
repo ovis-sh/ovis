@@ -42,6 +42,8 @@ export interface PageWire {
    * function returned cancels it: no answer is heard for it after that.
    */
   forward(method: string, params: Record<string, unknown>, sessionId: string, answer: (reply: CdpReply) => void): () => void;
+  /** stops the page that is on its way, whichever session asked for it */
+  stopLoading(): void;
   /** hears every event of the browser, those of this server's own session included: the listener keeps its own */
   listen(listener: (event: CdpEvent) => void): () => void;
   /** the browser's `Browser.getVersion` */
@@ -483,6 +485,7 @@ async function openTab(running: Running, { onFrame, onExit }: PageEvents, fresh:
         void setView().catch(() => undefined);
       },
       forward: (method, params, session, answer) => pipe.forward(method, params, session, answer),
+      stopLoading: () => void call("Page.stopLoading").catch(() => undefined),
       listen: (listener) => pipe.tap(listener),
       version: () => pipe.call("Browser.getVersion"),
       info: async () => (await pipe.call("Target.getTargetInfo", { targetId }))["targetInfo"] as Record<string, unknown>,
