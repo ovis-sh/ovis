@@ -573,22 +573,23 @@ export const AGENT_WAYS: Ways = {
     pc.put(without("pay"), { kind: "workspace", id: "apart", name: "apart", panes: ["pay"], tabs: ["pay-tab"] }, { ...now(), workspaces: ["prices", "apart", "checkout", "again", "stock", "refund"] });
     await stand("checkout-api", "apart");
     await see(own.getByText("결제 한 번만"));
-    // a PC that had nothing yet has all its rows at once, and so has one that answers again
+    // a PC that had nothing yet has all its rows at once
     mini.put(far);
     const cli = page.locator(".pc", { hasText: "cli-tools" });
     await see(cli.getByText("--retry 옵션"));
-    mini.off = true;
-    mini.cut();
-    await see(cli.getByRole("img", { name: "No connection", exact: true }));
-    await last.hover({ position: { x: 90, y: 8 } });
-    const tools = mini.entities.get("workspace:cli") as Workspace;
-    mini.put({ ...mini.entities.get("pane:flag") as Pane, id: "help", title: "도움말" }, { kind: "tab", id: "help-tab", name: null, shape: { pane: "help" }, alone: null }, { ...tools, panes: ["flag", "help"], tabs: ["flag-tab", "help-tab"] });
-    mini.off = false;
-    await see(cli.getByText("도움말"));
     await page.mouse.move(900, 500);
     await stand("prices", "apart", "checkout-api");
     await see(page.locator('.pc [data-menu="workspace:|again"]').getByText("재시도 테스트"));
     await gone(own.locator(".workspace > div").getByText("+1", { exact: true }));
+    // so has one that answers again, and has an agent more by now
+    mini.off = true;
+    mini.cut();
+    await see(cli.getByRole("img", { name: "No connection", exact: true }));
+    await last.hover();
+    const tools = mini.entities.get("workspace:cli") as Workspace;
+    mini.put({ ...mini.entities.get("pane:flag") as Pane, id: "help", title: "도움말" }, { kind: "tab", id: "help-tab", name: null, shape: { pane: "help" }, alone: null }, { ...tools, panes: ["flag", "help"], tabs: ["flag-tab", "help-tab"] });
+    mini.off = false;
+    await see(cli.getByText("도움말"));
   } },
 
   "once a search ends all agents have their rows again, also under a pointer that came while somebody looked for one": { ...DESK, async walk({ page, pc, open }) {
