@@ -66,6 +66,8 @@ async function fills(page: Page, browser: ScriptedBrowser, colour?: string): Pro
   const [width, height, sharpness] = room.split(/[x@]/).map(Number) as [number, number, number], round = (side: number): number => Math.round(side * sharpness);
   browser.draw(await shot(page, { width: round(width), height: round(height), ...colour && { colour } }));
   await until(() => picture(page).evaluate((canvas, width) => (canvas as unknown as { width: number }).width === width, round(width)));
+  // it is hidden until the first one of a window is there, whose size may be the one of before
+  await see(picture(page));
   return { width, height, sharpness };
 }
 interface Room { width: number; height: number; sharpness: number }
@@ -83,7 +85,7 @@ function news(browser: ScriptedBrowser): (...all: string[]) => Promise<void> {
     if (word.type === "pointer") return `${word.do} ${held}${word.x.toFixed(2)},${word.y.toFixed(2)} ${word.button} of ${word.buttons} x${word.clicks}`;
     if (word.type === "wheel") return `wheel ${held}${word.across},${word.down}`;
     if (word.type === "text" || word.type === "composing") return `${word.type} ${word.text}`;
-    return word.type;
+    return word.type === "close_window" ? `${word.type} ${word.window}` : word.type;
   };
   return async (...all) => {
     await until(() => browser.did.length >= from + all.length).catch(() => {});
@@ -368,6 +370,41 @@ export const BROWSER_WAYS: Ways = {
     await see(box.getByText("You have this page"));
     await see(button(page, "Give back"));
     equal(await waits(page).count(), 0);
+  } },
+
+  "a web page beside a chat: a window that the page opens stands in its place until it closes, and whoever has the page closes it": { ...PC, async walk({ page, pc, open }) {
+    const browser = await atWork(page, pc), did = news(browser), closes = button(page, "Close window"), boxOf = (name: string): Locator => page.getByRole("region", { name });
+    handsOver(pc, browser, REASON);
+    await open(PLACE);
+    await fills(page, browser);
+    await see(boxOf("Apply for the job").getByRole("status").getByText(quoted));
+    equal(await closes.count(), 0);
+    // its page is on its way: nothing of the one behind it is shown any more, and it can be closed already
+    const before = { url: SITE, title: "Apply for the job", back: true, loading: false, window: undefined, blank: undefined };
+    browser.put({ url: "https://accounts.example.com/login", title: "", back: false, loading: true, window: "login", blank: true });
+    await gone(picture(page));
+    await see(page.getByText("Opening…"));
+    equal(await address(page).inputValue(), "accounts.example.com/login");
+    await see(closes);
+    browser.put({ title: "Sign in", loading: false, blank: undefined });
+    await fills(page, browser, "#3d4f9f");
+    // what the agent asked for stands there still
+    await see(boxOf("Sign in").getByRole("status").getByText(quoted));
+    await page.mouse.click(...(await within(page))(0.25, 0.5));
+    await page.keyboard.type("k");
+    await did("move 0.25,0.50 0 of 0 x0", "down 0.25,0.50 0 of 1 x1", "up 0.25,0.50 0 of 0 x1", "down k", "up k");
+    await closes.click();
+    await did("close_window login");
+    browser.put(before);
+    await see(boxOf("Apply for the job").getByRole("status").getByText(quoted));
+    equal(await closes.count(), 0);
+    // the keys go on there
+    await typesThere(page);
+    // while the agent has it, its windows are the agent's
+    hasBack(pc, browser);
+    browser.put({ url: "https://accounts.example.com/login", title: "Sign in", window: "login" });
+    await see(boxOf("Sign in").getByText("Claude Code is using it"));
+    equal(await closes.count(), 0);
   } },
 
   "a web page beside a chat: over the terminal of its agent it says so too, and what is typed there goes to the terminal": { ...PC, async walk({ page, pc, open }) {

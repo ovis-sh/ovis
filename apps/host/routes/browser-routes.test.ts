@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { BrowserInput, BrowserWord } from "../../../next/protocol/v1.ts";
 import { HcConnection } from "../../../packages/hc/connection.ts";
 import { FakeHcCore } from "../../../packages/hc/core.fake.ts";
-import { KEY_HEADER, type ControlFrame, type ControlState } from "../../../packages/protocol/browser-control.ts";
+import { KEY_HEADER, type BrowserControl, type ControlFrame, type ControlState } from "../../../packages/protocol/browser-control.ts";
 import { BROWSER_PANELS_PATH } from "../../../packages/protocol/browser-panel.ts";
 import { withEnv, withTempDir } from "../../../packages/protocol/fs-test-helpers.ts";
 import { createHttpTransport, createNativeClient, type NativeClient } from "../../../packages/sdk/core.ts";
@@ -246,12 +246,14 @@ it("drives a panel's page for the agent of its tab with the key alone, gives it 
       call(`${at}/act`, { method: "POST", body: { action: { kind: "evaluate", script: "1" } }, key }),
       call(`${at}/act`, { method: "POST", body: { action: { kind: "click", x: 5_000, y: 1 } }, key }),
       call(`${at}/input`, { method: "POST", body: { input: { kind: "text", text: "" } } }),
+      call(`${at}/input`, { method: "POST", body: { input: { kind: "press", key: "a" }, target_id: 5 } }),
+      call(`${at}/input`, { method: "POST", body: { input: { kind: "press", key: "a" }, target: "page-1" } }),
       call(`${at}?after=soon`),
       call(at, { method: "PUT" }),
       call(`${at}/act`, { key }),
       call(`${at}/elsewhere`, { method: "POST" }),
     ]).then((answers) => answers.map(code))).toEqual([
-      "403 browser_control_not_yours", "403 browser_control_not_yours", "400 invalid_body", "400 invalid_body", "400 invalid_body", "400 invalid_body",
+      "403 browser_control_not_yours", "403 browser_control_not_yours", ...Array(6).fill("400 invalid_body"),
       "400 invalid_query", "405 method_not_allowed", "405 method_not_allowed", "404 not_found",
     ]);
     expect(sent).toEqual([]);
@@ -259,10 +261,14 @@ it("drives a panel's page for the agent of its tab with the key alone, gives it 
     expect(code(await call(`${at}/act`, { method: "POST", body: click, key }))).toBe("200 ok");
     expect(code(await call(`${at}/input`, { method: "POST", body: { input: { kind: "click", x: 1, y: 2 } }, as: `Device ${watcher.token}` }))).toBe("403 read_only");
     expect((await call(`${at}/input`, { method: "POST", body: { input: { kind: "click", x: 1, y: 2 } } })).body["control"]).toMatchObject({ holder: "person" });
+    // what was meant for a window that has closed since goes nowhere
+    const { target_id } = (await call(at)).body["control"] as BrowserControl, press = (target_id: string) => call(`${at}/input`, { method: "POST", body: { input: { kind: "press", key: "Tab" }, target_id } });
+    expect([await press("a-window"), await press(target_id)].map(code)).toEqual(["422 browser_action_failed", "200 ok"]);
     expect(code(await call(`${at}/act`, { method: "POST", body: click, key }))).toBe("409 browser_control_paused");
     expect((await call(`${at}/hand-back`, { method: "POST" })).body["control"]).toMatchObject({ holder: "agent" });
+    expect(code(await call(`${at}/act`, { method: "POST", body: { action: { kind: "close-window" } }, key }))).toBe("422 browser_action_failed");
     expect(code(await call(`${at}/act`, { method: "POST", body: { action: { kind: "type", text: "hi", submit: true } }, key }))).toBe("200 ok");
-    expect(sent).toEqual(["click 10,20", "click 1,2", "type hi", "press Enter"]);
+    expect(sent).toEqual(["click 10,20", "click 1,2", "press Tab", "type hi", "press Enter"]);
     expect((await call(at)).body).toMatchObject({ control: { holder: "agent", last_action: { by: "agent", kind: "type", chars: 2 } } });
 
     expect(code(await call(`${BROWSER_PANELS_PATH}/${panel.id}`, { method: "DELETE" }))).toBe("200 ok");
@@ -444,16 +450,16 @@ it("takes a page that its agent hands over with a reason from that agent alone, 
     const { context } = server;
     const { at, call } = await controlled(server), { devices } = context.services;
     const { key } = (await call(at, {}, { method: "POST", body: { pane_id: "t1" } })).body as { key: string };
-    const over = (who: Who, body: unknown, by = key) => call(`${at}/hand-over`, who, { method: "POST", body, key: by }), please = { reason: "Sign in, please" };
+    const over = (who: Who, body: unknown, by = key) => call(`${at}/hand-over`, who, { method: "POST", body, key: by }), please = { reason: "Sign in, please \u26a0\ufe0f \u0645\u06cc\u200c\u0631\u0648\u0645" };
     expect(await Promise.all([over(relay, please), over({ address: "100.64.0.7" }, please), over({}, please, "not-the-key"), call(`${at}/hand-over`, {}, { method: "GET", key })]).then((all) => all.map(code)))
       .toEqual(["403 browser_control_elsewhere", "403 browser_control_elsewhere", "403 browser_control_not_yours", "405 method_not_allowed"]);
     // one line of plain words, and none that says where the page is
-    for (const reason of [undefined, 1, "", " \n ", "a".repeat(161), "Sign in at https://bank.test/reset?token=1", "See www.bank.test", "\u001b[31mSign in", "At https:\u200b//bank.test", "See w\u00adww\u2060.bank.test", "\u200b\u3164"]) {
+    for (const reason of [undefined, 1, "", " \n ", "a".repeat(161), "Sign in at https://bank.test/reset?token=1", "See www.bank.test", "\u001b[31mSign in", "At https:\u200b//bank.test", "See w\u00adww\u2060.bank.test", "At https:\u200d//bank.test", "See w\ufe0fww.bank.test", "\u200b\u3164", "\u200c \ufe0f"]) {
       expect([reason, code(await over({}, { reason }))]).toEqual([reason, "400 invalid_body"]);
     }
     expect(code(await over({}, { ...please, url: PAGE }))).toBe("400 invalid_body");
-    // what does not show is taken out: what turns the words around, and what only a machine would read
-    expect((await over({}, { reason: " \u202eSign\u200b in,\n  please\u{e0041}\ufe0f " })).body["control"]).toMatchObject({ holder: "person", url: "", title: "", last_action: { by: "agent", kind: "hand-over", ...please } });
+    // what does not show is taken out: what turns the words around, and what only a machine would read. What a sign or a language needs stays
+    expect((await over({}, { reason: " \u202eSign\u200b in,\n  please\u{e0041} \u26a0\ufe0f \u0645\u06cc\u200c\u0631\u0648\u0645\u200e " })).body["control"]).toMatchObject({ holder: "person", url: "", title: "", last_action: { by: "agent", kind: "hand-over", ...please } });
     expect(code(await over({}, please))).toBe("409 browser_control_paused");
 
     const watcher = devices.pair(devices.startPairing().code, "Viewer", "watch")!;
@@ -504,10 +510,12 @@ it("shows the page beside a pane on a line of its own to a person's window alone
     mine.says({ type: "open", url: PAGE });
     const page = { loading: false, back: false, forward: false, taken: true, driven: false };
     await mine.heard(() => frame !== null && mine.words.length > 2);
-    expect(mine.words.at(-1)).toEqual({ type: "page", uses: true, page: { ...page, url: PAGE, title: "App" } });
+    expect(mine.words.at(-1)).toEqual({ type: "page", uses: true, page: { ...page, url: PAGE, title: "App", blank: true } });
     frame!({ data: `data:image/jpeg;base64,${Buffer.from("a picture").toString("base64")}`, width: 700, height: 500 });
     await mine.heard(() => mine.pictures.length === 1);
     expect(mine.pictures).toEqual([9]);
+    // nobody writes there before they have seen it
+    mine.says({ type: "seen", frames: 1 });
     mine.says({ type: "pointer", do: "move", x: 0.5, y: 0.5, buttons: 0 });
     mine.says({ type: "wheel", x: 0.5, y: 0.5, across: 0, down: 120 });
     mine.says({ type: "text", text: "hunter2" });

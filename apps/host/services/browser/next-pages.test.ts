@@ -5,7 +5,7 @@ import type { ControlFrame } from "../../../../packages/protocol/browser-control
 import { withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
 import { BrowserControls } from "./browser-control.ts";
 import { BrowserPanels } from "./browser-panels.ts";
-import type { ControlledPage, InputCall, OpenPage } from "./headless-page.ts";
+import type { ControlledPage, InputCall, OpenPage, PageWindow } from "./headless-page.ts";
 import { inputOf, nextPages } from "./next-pages.ts";
 import { fakePage } from "./page-wire.test-helpers.ts";
 import { pane, roster } from "./roster.test-helpers.ts";
@@ -98,13 +98,14 @@ it("shows the page beside a pane as it is, its picture once for all, and one tha
   expect(pages.of("w1:p1")).toBeNull();
   expect(await why(pages, { type: "open", url: SITE })).toBeUndefined();
   const { id } = pages.of("w1:p1")!;
-  expect(pages.of("w1:p1")).toEqual({ id, held: true, page: { url: SITE, title: "App", loading: false, back: true, forward: false, taken: true, driven: false, shape: undefined }, picture: null });
+  expect(pages.of("w1:p1")).toEqual({ id, held: true, page: { url: SITE, title: "App", loading: false, back: true, forward: false, taken: true, driven: false, shape: undefined, blank: true }, picture: null, front: "target-1" });
   expect(pages.of("w1:p2")).toBeNull();
   const before = changes;
   draws("one");
   expect(changes).toBeGreaterThan(before);
   const { picture } = pages.of("w1:p1")!;
   expect(Buffer.from(picture!).toString()).toBe("one");
+  expect(pages.of("w1:p1")).toMatchObject({ page: { blank: undefined }, front: "target-1", drawnIn: "target-1" });
   expect(pages.of("w1:p1")!.picture).toBe(picture);
   draws("two");
   expect(Buffer.from(pages.of("w1:p1")!.picture!).toString()).toBe("two");
@@ -135,6 +136,45 @@ it("does in a page a person took what they do there, and in one its agent has no
   expect(pages.of("w1:p1")).toMatchObject({ id, held: false, page: { taken: false, driven: true } });
   await why(pages, { type: "close" });
   expect([pages.of("w1:p1"), panels.list()]).toEqual([null, []]);
+}));
+
+it("shows the window that a page opened, and has it do what a person does there, but a button comes up where it went down", () => withTempDir("ovis-pages-", async (dir) => {
+  const windows: PageWindow[] = [], did: string[] = [], tells: { changes?: (() => void) | undefined } = {};
+  const does = (name: string): Partial<ControlledPage> => ({ targetId: name, go: async (to) => { did.push(`${name} goes ${typeof to === "string" ? to : to.url}`); }, input: async (calls) => { for (const [method, { type = method, text = "" }] of calls) did.push(`${name} ${type as string} ${text as string}`.trim()); } });
+  const { pages } = await pcOf(dir, async ({ onChange }) => { tells.changes = onChange; const page = fakePage(SITE, () => undefined, { ...does("page"), windows: () => windows, front: () => windows.at(-1) ?? page }); return page; });
+  const opens = (name: string, url: string): void => {
+    const window = fakePage(url, () => undefined, { ...does(name), title: () => url, way: () => ({ loading: true, back: false, forward: false }), close: () => { did.push(`${name} closed`); windows.splice(windows.indexOf(window), 1); tells.changes?.(); } });
+    windows.push(window);
+  };
+  await why(pages, { type: "open", url: SITE });
+  const press = { ...pointer, do: "down", buttons: 1, clicks: 1 } as const, lifts = { ...pointer, do: "up", buttons: 0, clicks: 1 } as const;
+  // there is none, and it is not the page that closes
+  await why(pages, { type: "close_window", window: "page" });
+  await why(pages, press);
+  did.length = 0;
+  opens("window", "about:blank");
+  // it has the name that it has, though it is empty yet
+  expect(pages.of("w1:p1")).toMatchObject({ front: "window", page: { url: "about:blank", title: "about:blank", window: "window", loading: true, back: false, taken: true } });
+  for (const deed of [{ ...pointer, do: "move", buttons: 1 }, lifts, { ...pointer, do: "move" }, press, lifts, { type: "text", text: "Kim" }, { type: "reload" }, { type: "open", url: SITE }] as const) expect(await why(pages, deed)).toBeUndefined();
+  expect(did.splice(0)).toEqual(["page mouseMoved", "page mouseReleased", "window mouseMoved", "window mousePressed", "window mouseReleased", "window Input.insertText Kim", "window goes reload", `window goes ${SITE}`]);
+  opens("another", "https://accounts.example/");
+  expect(pages.of("w1:p1")).toMatchObject({ front: "another", page: { url: "https://accounts.example/", window: "another" } });
+  // whoever saw the one before means that one, and nobody closes it twice
+  await why(pages, { type: "close_window", window: "window" });
+  await why(pages, { type: "close_window", window: "window" });
+  expect([did.splice(0), pages.of("w1:p1")!.front]).toEqual([["window closed"], "another"]);
+  // two buttons that are down in two of them
+  const right = { button: 2, clicks: 1 } as const;
+  for (const deed of [press, { ...press, ...right, buttons: 3 }] as const) { await why(pages, deed); if (deed === press) opens("third", "https://accounts.example/"); }
+  for (const deed of [{ ...pointer, do: "move", buttons: 3 }, { ...lifts, buttons: 2 }, { ...pointer, do: "move", buttons: 2 }, { ...lifts, ...right }] as const) await why(pages, deed);
+  expect(did.splice(0)).toEqual(["another mousePressed", "third mousePressed", "third mouseMoved", "another mouseReleased", "third mouseMoved", "third mouseReleased"]);
+  for (const window of ["third", "another"]) await why(pages, { type: "close_window", window });
+  expect([did.splice(0), pages.of("w1:p1")!.page.window, pages.of("w1:p1")!.front]).toEqual([["third closed", "another closed"], undefined, "page"]);
+  // nor does anybody close one who does not have the page
+  opens("window", "about:blank");
+  await why(pages, { type: "give" });
+  await why(pages, { type: "close_window", window: "window" });
+  expect(did).toEqual([]);
 }));
 
 it("is done with what a person asks of a page only once its browser has taken it, its size too", () => withTempDir("ovis-pages-", async (dir) => {

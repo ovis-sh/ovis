@@ -29,6 +29,7 @@ function said(t: Translate, action: ControlAction): string {
     case "press": return t("Pressed {key}", { key: target });
     case "scroll": return t("Scrolled the page");
     case "screenshot": return t("Took a screenshot");
+    case "close-window": return t("Closed a window of the page");
     case "take-over": return t("You took over the page");
     case "hand-back": return t("You handed the page back");
     case "hand-over": return t("The agent handed you the page: “{reason}”", { reason: action.reason ?? "" });
@@ -98,6 +99,7 @@ export function BrowserControlView({ state, onInput, onHandBack }: BrowserContro
           {person ? t("You have this page. The agent waits.") : t("An agent is using this page")}
         </span>
         {done !== null && <span className="browser-control-action min-w-0 flex-[1_1_8rem] truncate text-text-dim" title={done}>{done}</span>}
+        {control.window && <button type="button" className="btn browser-control-window ms-auto min-w-0 max-w-full" onClick={() => onInput({ kind: "close-window" })}><span className="min-w-0 truncate">{t("Close the window")}</span></button>}
         {person && <button type="button" className="btn browser-control-back ms-auto min-w-0 max-w-full" onClick={onHandBack}><span className="min-w-0 truncate">{t("Let the agent continue")}</span></button>}
       </div>
       <div className="browser-control-page relative w-full flex-none cursor-default overflow-hidden bg-[var(--pdf-page)] focus-within:[outline:var(--ring)]" data-remote-keys=""
@@ -107,7 +109,7 @@ export function BrowserControlView({ state, onInput, onHandBack }: BrowserContro
           autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
           onKeyDown={onKeyDown} onInput={(event) => { if (!(event.nativeEvent as InputEvent).isComposing) sendTyped(); }} onCompositionEnd={() => setTimeout(sendTyped)} />
         {frame === null
-          ? <p className="m-0 p-[var(--space-4)] text-sm text-text-dim">{t("Starting the agent's browser…")}</p>
+          ? <p className="m-0 p-[var(--space-4)] text-sm text-text-dim">{control.window ? t("Loading…") : t("Starting the agent's browser…")}</p>
           : <img className="block h-full w-full select-none" src={frame.data} alt="" draggable={false} />}
       </div>
     </div>
