@@ -236,6 +236,8 @@ export function herdrCode(error: HcError, missing: string): string {
  * holds a send only for a draft typed in the terminal and not sent, up to a minute after their last key (`draft_wait`).
  */
 export const DRAFT_HOLD_MS = 10_000;
+/** The same for a Claude Code on another machine, whose conversation is only looked at before and after the send (machine-claude-send.ts): the draft may be the /clear that changes it. */
+export const MACHINE_CLAUDE_HOLD_MS = 500;
 
 /** How long git's facts for a pane's folder are kept: a snapshot is read on every change in the core. */
 export const CHECKOUT_FACTS_MS = 5_000;

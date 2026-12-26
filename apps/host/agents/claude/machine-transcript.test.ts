@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HcConnection } from "../../../../packages/hc/connection.ts";
@@ -24,7 +24,7 @@ describe("Claude Code's transcript on another machine of herdr-core (#4994)", ()
     },
   } as unknown as Pick<HcConnection, "call">;
   const project = () => join(there, ".claude", "projects", "-home-lab-app");
-  const record = (sessionId: string, more: Record<string, unknown> = {}) => writeFileSync(join(there, ".claude", "sessions", `${claude.pid}.json`), JSON.stringify({ pid: claude.pid, sessionId, procStart: started, ...more }));
+  const record = (sessionId: string, more: Record<string, unknown> = {}) => writeFileSync(join(there, ".claude", "sessions", `${claude.pid}.json`), JSON.stringify({ pid: claude.pid, sessionId, kind: "interactive", procStart: started, ...more }));
   const read = () => transcripts.read(hc, "t1");
 
   /** A process of the test's own: the script reads its environment, which for this one may name another store. */
@@ -98,8 +98,10 @@ describe("Claude Code's transcript on another machine of herdr-core (#4994)", ()
     await expect(read()).rejects.toThrow("no_session_id");
     record("../../etc/passwd");
     await expect(read()).rejects.toThrow("no_session_id");
-    record(SESSION, { parkedJobId: "job" });
-    await expect(read()).rejects.toThrow("no_session_id");
+    for (const more of [{ parkedJobId: "job" }, { kind: "bg" }]) {
+      record(SESSION, more);
+      await expect(read()).rejects.toThrow("no_session_id");
+    }
     for (const procStart of ["1", "", undefined]) {
       record(SESSION, { procStart });
       await expect(read()).rejects.toThrow("no_session_id");
@@ -125,6 +127,23 @@ describe("Claude Code's transcript on another machine of herdr-core (#4994)", ()
     rmSync(join(there, ".claude", "projects"), { recursive: true });
     symlinkSync(kept, join(there, ".claude", "projects"));
     expect(readFileSync(await read(), "utf8")).toBe("mine\n");
+  });
+
+  it("keeps one copy of a session that two terminals show in turn, or at once", async () => {
+    record(SESSION);
+    const file = join(project(), `${SESSION}.jsonl`);
+    writeFileSync(file, "1\n");
+    const path = await transcripts.read(hc, "t1");
+    appendFileSync(file, "2\n");
+    await transcripts.read(hc, "t2");
+    await transcripts.read(hc, "t1");
+    expect(readFileSync(path, "utf8")).toBe("1\n2\n");
+    appendFileSync(file, "3\n");
+    await Promise.all([transcripts.read(hc, "t1"), transcripts.read(hc, "t2")]);
+    expect(readFileSync(path, "utf8")).toBe("1\n2\n3\n");
+    await transcripts.clear();
+    expect(existsSync(path)).toBe(false);
+    expect(readFileSync(await transcripts.read(hc, "t1"), "utf8")).toBe("1\n2\n3\n");
   });
 
   it.skipIf(process.getuid?.() === 0)("starts afresh after this PC refused a write", async () => {
@@ -167,7 +186,7 @@ describe("Claude Code's transcript on another machine of herdr-core (#4994)", ()
       const earlier = [{ sessionId: SESSION, parkedJobId: "1a2b3c4d", at: [1, 2] }, { sessionId: SESSION }];
       record(NEXT, { status: "idle", earlier });
       expect((await claudes.look(hc, "t1"))?.session).toBe(NEXT);
-      writeFileSync(join(there, ".claude", "sessions", `${claude.pid}.json`), JSON.stringify({ earlier, name: "a, {b", sessionId: NEXT, procStart: started }, null, 2));
+      writeFileSync(join(there, ".claude", "sessions", `${claude.pid}.json`), JSON.stringify({ earlier, name: "a, {b", sessionId: NEXT, kind: "interactive", procStart: started }, null, 2));
       expect((await claudes.look(hc, "t1"))?.session).toBe(NEXT);
     });
 

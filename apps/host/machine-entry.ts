@@ -5,12 +5,14 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { clearMachineTranscripts } from "./agents/claude/machine-transcript.ts";
 import { createServer, herdrCoreAgents } from "./index.ts";
 import { coreConnection, hcMachine, setRuntime, startRuntime } from "./herdr-core/runtime.ts";
 
 const stateDir = process.env["OVIS_HC_MACHINE_STATE"];
 if (hcMachine() === null || !stateDir) throw new Error("machine-entry.ts runs only as machine-bridge.ts starts it");
 setRuntime("herdr-core");
+await clearMachineTranscripts().catch((error: unknown) => console.error("The copies of that machine's conversations were not removed", error));
 // the adapter's socket in a short folder of its own: under a long state folder its path would pass a unix socket's limit
 const socketDir = mkdtempSync(join(tmpdir(), "ovis-hc-"));
 const core = await startRuntime(socketDir, herdrCoreAgents);
@@ -20,6 +22,7 @@ const server = createServer({ port: 0, hostname: "127.0.0.1", token, machines: f
 process.send?.({ type: "ready", port: server.port, token });
 for await (const _chunk of Bun.stdin.stream()) {}
 await server.stop();
+await clearMachineTranscripts().catch(() => {});
 await core?.stop({ drain: true });
 rmSync(socketDir, { recursive: true, force: true });
 process.exit(0);

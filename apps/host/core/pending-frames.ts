@@ -304,11 +304,16 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
           claim = { key, hash };
           tasks.begin(key, message.pane_id, message.command_key!);
         }
-        const toMachineClaude = (text: string) => sendToMachineClaude(message, text, () => messageWriter("composer", client, message.pane_id, undefined),
-          () => options.currentLifetime?.(), () => {
+        const toMachineClaude = (text: string) => sendToMachineClaude(message, text, {
+          writer: () => messageWriter("composer", client, message.pane_id, undefined),
+          lifetime: () => options.currentLifetime?.(),
+          mayType: () => {
             authorizeSocket(client);
             if (Date.now() - arrivedAt > (options.submitDeadlineMs ?? SUBMIT_DEADLINE_MS)) throw new HerdrError("submit_timeout", "This message waited too long; nothing was typed");
-          });
+          },
+          arrived: arrival.claudeGeneration,
+          uncertain: afterWriteFailure,
+        });
         if (waits) {
           const book = requestBook(client);
           const fingerprint = requestFingerprint(message, agentOnly);

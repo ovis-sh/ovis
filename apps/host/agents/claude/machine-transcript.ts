@@ -1,4 +1,4 @@
-import { appendFile, mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, posix } from "node:path";
 import type { HcConnection } from "../../../../packages/hc/connection.ts";
 import { userHome } from "../../../../packages/protocol/user-home.ts";
@@ -44,7 +44,7 @@ recorded() {
   if [ -r "/proc/$1/stat" ]; then now=$(sed 's/.*) //' "/proc/$1/stat" | cut -d ' ' -f 20)
   else now=$(TZ=UTC ps -o lstart= -p "$1" 2>/dev/null); fi
   [ -n "$start" ] && [ "$(spaced "$start")" = "$(spaced "$now")" ] || return 1
-  [ -z "$(field parkedJobId)" ] || return 1
+  [ "$(field kind)" = interactive ] && [ -z "$(field parkedJobId)" ] || return 1
   id=$(field sessionId)
   case $id in ""|*[!0-9a-fA-F-]*) return 1 ;; esac
 }
@@ -109,6 +109,8 @@ export class MachineTranscripts {
   private readonly copies = new Map<string, Copy>();
   private readonly reading = new Map<string, Promise<string>>();
   private cleared: Promise<void> | null = null;
+  /** One write at a time: two terminals can show one session, whose copy is one file. */
+  private writing: Promise<unknown> = Promise.resolve();
   constructor(private readonly home: string) {}
 
   /** The copy of the transcript of the Claude in front of terminal `terminal`, brought up to date. */
@@ -122,8 +124,7 @@ export class MachineTranscripts {
 
   private async update(hc: Core, terminal: string): Promise<string> {
     // what an earlier run of this server kept is read afresh
-    await (this.cleared ??= rm(join(this.home, ".claude", "projects"), { recursive: true, force: true })
-      .catch((error: unknown) => { this.cleared = null; throw error; }));
+    await (this.cleared ??= this.clear().catch((error: unknown) => { this.cleared = null; throw error; }));
     const pid = (await hc.call("terminal.get", { terminal }).catch(() => null))?.foreground?.pid;
     if (typeof pid !== "number") throw new ConversationUnavailable("no_session_id");
     for (;;) {
@@ -131,30 +132,43 @@ export class MachineTranscripts {
       const { session, file } = await readPart(hc, pid, copy);
       if (file === null) throw new ConversationNotStarted(session, "claude-transcript", session);
       const path = join(this.home, ".claude", "projects", basename(posix.dirname(file.path)), `${session}.jsonl`);
-      let { bytes } = file;
-      if (copy !== undefined && copy.path === path && copy.identity === file.identity && file.from === copy.length - copy.end.byteLength
-        && bytes.subarray(0, copy.end.byteLength).equals(copy.end)) {
-        bytes = bytes.subarray(copy.end.byteLength);
-        // one that failed may have written a part: the next read starts afresh
-        if (bytes.byteLength > 0) await appendFile(path, bytes).catch((error: unknown) => { this.copies.delete(terminal); throw error; });
-        else if (copy.length < file.size) throw new ConversationUnavailable("transcript_missing");
-      } else if (file.from === 0) {
-        await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-        // put in the old one's place while that still holds its inode: readers tell another transcript by it
-        await writeFile(`${path}.new`, bytes, { mode: 0o600 });
-        await rename(`${path}.new`, path);
-      } else {
-        this.copies.delete(terminal);
-        continue;
-      }
-      const length = file.from + file.bytes.byteLength;
-      this.copies.set(terminal, { path, identity: file.identity, length, end: Buffer.from(file.bytes.subarray(-OVERLAP_BYTES)) });
-      if (length >= file.size) return path;
+      const kept = await (this.writing = this.writing.catch(() => {}).then(() => this.keep(terminal, copy, path, file)));
+      if (kept && file.from + file.bytes.byteLength >= file.size) return path;
     }
+  }
+
+  /** Writes what was read to the copy. False: it does not go on from the copy there is, which is then read afresh. */
+  private async keep(terminal: string, copy: Copy | undefined, path: string, file: NonNullable<Part["file"]>): Promise<boolean> {
+    let { bytes } = file;
+    this.copies.delete(terminal);
+    if (copy !== undefined && copy.path === path && copy.identity === file.identity && file.from === copy.length - copy.end.byteLength
+      && bytes.subarray(0, copy.end.byteLength).equals(copy.end)) {
+      // another terminal's read, or a write that failed half way, left it longer than this one knows
+      if ((await stat(path).catch(() => null))?.size !== copy.length) return false;
+      bytes = bytes.subarray(copy.end.byteLength);
+      if (bytes.byteLength > 0) await appendFile(path, bytes);
+      else if (copy.length < file.size) throw new ConversationUnavailable("transcript_missing");
+    } else if (file.from === 0) {
+      await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+      // put in the old one's place while that still holds its inode: readers tell another transcript by it
+      await writeFile(`${path}.new`, bytes, { mode: 0o600 });
+      await rename(`${path}.new`, path);
+    } else return false;
+    this.copies.set(terminal, { path, identity: file.identity, length: file.from + file.bytes.byteLength, end: Buffer.from(file.bytes.subarray(-OVERLAP_BYTES)) });
+    return true;
+  }
+
+  /** Removes every copy: none outlives the server that made it. */
+  clear(): Promise<void> {
+    this.copies.clear();
+    return rm(join(this.home, ".claude", "projects"), { recursive: true, force: true });
   }
 }
 
 let transcripts: MachineTranscripts | null = null;
+
+/** Removes the copies of this server and of an earlier one that was killed. */
+export const clearMachineTranscripts = (): Promise<void> => (transcripts ??= new MachineTranscripts(userHome())).clear();
 
 /** The transcript of the Claude in terminal `terminal` of the machine this server shows (hcMachine), as a file here. */
 export function machineClaudeTranscript(terminal: string): Promise<string> {
