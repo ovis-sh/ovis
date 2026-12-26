@@ -102,7 +102,7 @@ it("calls again after a new start for a question whose alert was still on its wa
   const sends = service.getMockImplementation()!, { endpoint } = browsers[0]!.device;
   let asked = 0;
   // the push service of the phone gives no answer
-  service.mockImplementation(((...given: Parameters<typeof fetch>) => given[0] === endpoint ? (asked += 1, new Promise(() => {})) : sends(...given)) as typeof fetch);
+  service.mockImplementation(Object.assign((...given: Parameters<typeof fetch>) => given[0] === endpoint ? (asked += 1, new Promise<Response>(() => {})) : sends(...given), { preconnect: sends.preconnect }));
   put(pane("blocked"), question());
   await pass(12);
   expect([asked, phone.length, safari.length]).toEqual([1, 0, 1]);
