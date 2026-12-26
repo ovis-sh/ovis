@@ -1,5 +1,5 @@
 import { Failure, Receipt, type Question } from "../protocol/v1-first.ts";
-import { inTime, keep, keptUnder, onKept, STORE_MS, write } from "./kept.ts";
+import { atOnce, inTime, keep, keptUnder, onKept, STORE_MS, write } from "./kept.ts";
 import { soon } from "./soon.ts";
 import { fetch, isElsewhere, isReached } from "./way.ts";
 
@@ -21,13 +21,13 @@ export interface Sent {
   /** `waiting`: for a connection. `expired`: found none in time and is not sent by itself. `missing`: a message that was delivered, and that the record goes on without. The others are the PC's words. */
   state: "sending" | "waiting" | "expired" | "missing" | "delivered" | "gone" | "refused" | "unclear";
   /** It may have arrived already, though no answer to it did: a connection can end between the two. */
-  unsure?: boolean;
+  unsure?: boolean | undefined;
+  /** Each of its tries is noted beside it before it goes out (`TRY`). One without this is from before that was so: nobody knows of its tries. */
+  noted?: true;
   /** How many percent of its files the PC has, while they are on their way. */
   far?: number | undefined;
   /** This page hands it over now: its words may be with the PC. Without it, it waits for one before it. */
   turn?: true | undefined;
-  /** Queued behind an earlier open message in the same lane; cleared once its own turn begins. */
-  queued?: true | undefined;
   /** Stopped because an earlier message for the same conversation expired before it. */
   held?: true | undefined;
   /** Its files are there and its words went after them, maybe from another tab: from then on nobody can take it back. */
@@ -54,6 +54,17 @@ export const PATIENCE_MS = 30_000;
 /** Settled ones are kept this long, for the line in the chat that says what was answered. */
 const REMEMBERED_MS = 7 * 24 * 60 * 60_000;
 
+/**
+ * Beside a message (`sent:`), each of its tries is written down before it goes out, and taken out only by an answer that says
+ * for certain that this one did not arrive. So whatever page or tab reads it later knows whether the PC may have it: one
+ * without such a note never left, or surely did not arrive. Once it is settled its notes go with that.
+ */
+const TRY = "try:";
+/** Of which messages there are `notes`. */
+const triedIn = (notes: Iterable<string>): Set<string> => new Set([...notes].map((note) => note.slice(0, note.indexOf("|"))));
+/** As it was written down, with what its notes tell. */
+const noticed = (sent: Sent, tried: ReadonlySet<string>): Sent => isOpen(sent) ? { ...sent, unsure: tried.has(sent.request) || !sent.noted || undefined } : sent;
+
 /** What is pasted and too long for a box becomes such a file. */
 export const PASTED = /^pasted-text(?:-\d+)?\.txt$/;
 
@@ -63,6 +74,9 @@ export const isTrouble = ({ state }: Sent): boolean => state === "expired" || st
 /** The last answer given to `question` from this device. */
 export const answerTo = (sent: readonly Sent[], address: string, question: Question): Sent | undefined =>
   sent.filter((sent) => sent.address === address && sent.what.kind === "answer" && sent.what.question.id === question.id).pop();
+
+/** Whether it was written for the same conversation. */
+const isAfter = (one: Sent, first: Sent): boolean => one.address === first.address && one.pane === first.pane && one.what.kind === "message" && first.what.kind === "message" && one.what.conversation === first.what.conversation;
 
 /** A key for a dialog is of this moment, and words for one may be a secret: they are not written down. */
 const isKept = ({ what }: Sent): boolean => what.kind !== "answer" || !what.question.screen;
@@ -109,8 +123,7 @@ export class Outbox {
 
   /** It is over once the message cannot go with this page any more: it is written down, or where it cannot be, settled. */
   send(address: string, pane: string, what: Sent["what"], /** Of one that its PC has already. */ request = uuid()): Promise<void> {
-    const queued = what.kind === "message" && this.#items.some((item) => item.address === address && item.pane === pane && item.what.kind === "message" && isOpen(item));
-    const sent: Sent = { request, address, pane, made: Date.now(), what, state: "sending", ...queued && { queued: true } };
+    const sent: Sent = { request, address, pane, made: Date.now(), what, state: "sending", noted: true };
     this.#items = [...this.#items, sent];
     this.#tell();
     // on its way only once it is written down, or a page that dies now would forget it
@@ -136,7 +149,7 @@ export class Outbox {
   forget(request: string): void {
     this.#forgotten.add(request);
     this.#items = this.#items.filter((sent) => sent.request !== request);
-    void keep(`sent:${request}`, undefined);
+    void this.#ends(request);
     this.#tell();
   }
   /** Whether only this page has it: it could not be written down, or is not yet. */
@@ -151,7 +164,10 @@ export class Outbox {
       return true;
     };
     // no other tab has one that only this page has: it waits for no answer
-    if (!this.isLoose(request)) await write(`sent:${request}`, undefined, (now) => now !== undefined && isOpen(now as Sent) && taken());
+    if (!this.isLoose(request)) await atOnce([`sent:${request}`, `${TRY}${request}|`], (now) => {
+      const kept = now.get(`sent:${request}`) as Sent | undefined;
+      return new Map(kept && isOpen(kept) && taken() ? [...now.keys()].map((key) => [key, undefined]) : []);
+    });
     else if (taken()) await keep(`sent:${request}`, undefined);
   }
 
@@ -190,15 +206,15 @@ export class Outbox {
   }
 
   async #read(): Promise<void> {
-    const now = Date.now(), all = await keptUnder<Sent>("sent:");
+    const now = Date.now(), [notes, all] = await Promise.all([keptUnder(TRY), keptUnder<Sent>("sent:")]), tried = triedIn(notes.keys());
     for (const request of this.#forgotten) all.delete(request);
     for (const [request, { settled }] of all) if (settled && now - settled > REMEMBERED_MS) { all.delete(request); void keep(`sent:${request}`, undefined); }
     // what this tab knows to be settled stays so, whatever it read meanwhile
     const here = new Map(this.#items.map((sent) => [sent.request, sent]));
     const unwritten = this.#items.filter((sent) => (this.isLoose(sent.request) || !isKept(sent)) && !all.has(sent.request));
     // and of one on its way it knows more than was written, but for that another tab had its words go. Unless another has seen it in the record since, or that it is not there
-    const known = (sent: Sent, own = here.get(sent.request)): Sent => own && isOpen(own) ? isOpen(sent) ? { ...own, ...sent.went && { went: true, what: sent.what }, ...sent.unsure && { unsure: true } } : sent : own && (own.entry !== undefined || (sent.entry === undefined && !(sent.settled! > own.settled!))) ? own : sent;
-    this.#items = [...[...all.values()].map((sent) => known(sent)), ...unwritten].sort((a, b) => a.made - b.made);
+    const known = (sent: Sent, own = here.get(sent.request)): Sent => own && isOpen(own) ? isOpen(sent) ? { ...own, ...sent.went && { went: true, what: sent.what } } : sent : own && (own.entry !== undefined || (sent.entry === undefined && !(sent.settled! > own.settled!))) ? own : sent;
+    this.#items = [...[...all.values()].map((sent) => known(noticed(sent, tried))), ...unwritten].sort((a, b) => a.made - b.made);
     this.#tell();
     this.#work();
   }
@@ -223,92 +239,107 @@ export class Outbox {
     }
   }
 
+  #open(request: string): Sent | undefined { return this.#items.find((sent) => sent.request === request && isOpen(sent)); }
+
   async #handOver(sent: Sent): Promise<void> {
     const { request, what } = sent;
     const gone = this.#settled(request).then(() => null);
     this.#change(request, { turn: true });
     // another tab may settle or forget it meanwhile
-    const now = (): Sent | undefined => this.#items.find((item) => item.request === request && isOpen(item)), open = (): boolean => now() !== undefined;
-    const far = (part: number): void => { if (now()?.went === undefined && open()) this.#change(request, { state: "sending", far: Math.floor(part * 100) }); };
-    // the words went from here, and not from another tab or before the page was loaded again
-    let here = false;
-    const goes = async (): Promise<void> => {
-      if (!open()) return;
-      here = true;
-      this.#change(request, { state: "sending", far: undefined, went: true, what });
-      let there = true;
-      await keep(`sent:${request}`, { ...now(), turn: undefined }, (kept) => there = kept !== undefined && isOpen(kept as Sent));
-      // taken back in another tab, which this one is told of only later
-      if (!there) await this.#read();
-    };
+    const open = (): boolean => this.#open(request) !== undefined;
+    const far = (part: number): void => { if (open() && !this.#open(request)!.went) this.#change(request, { state: "sending", far: Math.floor(part * 100) }); };
     const pause = (): Promise<void> => new Promise<void>((resolve) => {
       const go = (): void => { clearTimeout(timer); this.#wake.delete(go); resolve(); };
       const timer = setTimeout(go, AGAIN_MS);
       this.#wake.add(go);
     });
-    const saveOpen = (next: Sent): Promise<boolean | undefined> => keep(`sent:${request}`, next, (kept) => {
-      if (!kept || !isOpen(kept as Sent)) return false;
-      const prior = kept as Sent;
-      if (prior.went) { next.went = true; next.what = prior.what; }
-      if (prior.unsure) next.unsure = true;
-      if (prior.state === "waiting") next.state = "waiting";
-      return true;
-    });
     while (open()) {
-      const current = now() ?? sent, age = Date.now() - sent.made, gonePc = what.kind === "message" && this.#isGone(sent.address);
-      if (what.kind === "answer" ? age > ANSWER_LIVES_MS : (what.conversation === null || gonePc) && age > MESSAGE_LIVES_MS) {
-        const expired = await this.#expire(request, current);
-        if (expired.state === "expired") {
-          if (what.kind === "message") for (const other of this.#items.filter((item) => item.request !== request && item.address === sent.address && item.pane === sent.pane && item.what.kind === "message" && item.what.conversation === what.conversation && isOpen(item) && item.made >= sent.made)) {
-            await this.#expire(other.request, other, true);
-          }
-        }
-        return;
-      }
+      const age = Date.now() - sent.made;
+      if (what.kind === "answer" ? age > ANSWER_LIVES_MS : (what.conversation === null || this.#isGone(sent.address)) && age > MESSAGE_LIVES_MS) return this.#expire(request);
       // after 10 minutes, wait until the live list says whether another PC is still there before sending
       if (what.kind === "message" && age > MESSAGE_LIVES_MS && this.onGone && this.#known === null && !isReached(sent.address) && !isElsewhere(sent.address)) {
-        this.#change(request, { state: "waiting", far: undefined, ...current.state === "sending" && !current.queued && { unsure: true } });
+        this.#change(request, { state: "waiting", far: undefined });
         await pause();
         continue;
       }
-      if (current.queued) {
-        this.#change(request, { queued: undefined });
-        if (isKept(sent) && !this.isLoose(request)) { const next = now(); if (next) await saveOpen({ ...next, turn: undefined }); }
-      }
-      let unsure = navigator.onLine !== false;
-      const receipt = await ask(sent, open, gone, () => { unsure = false; }, far, goes).catch(() => null);
-      // it was not done now, but an earlier try may have been
-      if (receipt?.result === "refused" && receipt.why === "failed" && this.#items.find((item) => item.request === request)?.unsure) return this.#settle(request, { state: "unclear" });
+      const note = `${request}|${uuid()}`;
+      // an error says nothing of whether it arrived, but for one without any network
+      let never = navigator.onLine === false;
+      const receipt = await ask(sent, open, gone, () => { never = true; }, far, () => this.#goes(sent, note)).catch(() => null);
+      // it was not done now, but another try may have been
+      if (receipt?.result === "refused" && receipt.why === "failed" && await this.#never(sent, note)) return this.#settle(request, { state: "unclear" });
       if (receipt) return this.#settle(request, { state: receipt.result, ...receipt.result === "refused" ? { why: receipt.why, draft: receipt.draft } : receipt.result === "delivered" ? { opened: receipt.opened } : {}, ..."place" in receipt && receipt.place && what.kind === "message" && { what: { ...what, ...receipt.place } } });
+      // a note that is new to this page may be of a try that another tab has on its way right now, of which that one will tell
+      const unsure = !never || (await this.#never(sent, note) && this.#open(request)?.unsure);
       if (!open()) return;
-      const was = now(), isUnsure = Boolean(was?.unsure || unsure || (was?.went && !here)), save = was?.state === "sending" || (isUnsure && !was?.unsure);
-      this.#change(request, { state: "waiting", far: undefined, ...isUnsure && { unsure: true } });
-      if (save && isKept(sent) && !this.isLoose(request)) { const next = now(); if (next) void saveOpen({ ...next, turn: undefined }); }
+      this.#change(request, { state: "waiting", far: undefined, unsure: unsure || undefined });
       await pause();
     }
   }
 
-  async #expire(request: string, fallback: Sent, behind = false): Promise<Sent> {
-    const current = this.#items.find((item) => item.request === request) ?? fallback;
-    const isUnsure = (item: Sent): boolean => Boolean(item.unsure || item.went || (item.state === "sending" && !item.queued && !behind));
-    const next: Sent = { ...current, state: "expired", turn: undefined, far: undefined, queued: undefined, settled: Date.now(), ...isUnsure(current) ? { unsure: true } : behind && { held: true } };
-    let wrote = true;
-    if (isKept(next) && !this.isLoose(request)) {
-      await keep(`sent:${request}`, next, (kept) => {
-        if (!kept || !isOpen(kept as Sent)) return wrote = false;
-        if (!next.unsure && isUnsure(kept as Sent)) { next.unsure = true; next.held = undefined; }
-        return true;
-      });
-    }
-    if (!wrote) { await this.#read(); return this.#items.find((item) => item.request === request) ?? next; }
-    this.#change(request, next);
-    return next;
+  /** Notes a try before its words go out, and says false where somebody took the message back or it is settled. */
+  async #goes(sent: Sent, note: string): Promise<boolean> {
+    const { request, what } = sent, key = `sent:${request}`;
+    if (!this.#open(request)) return false;
+    const files = what.kind === "message" && what.files.length > 0 && { went: true as const, what };
+    this.#change(request, { far: undefined, ...files });
+    if (!isKept(sent)) return true;
+    let stands = true;
+    await inTime(atOnce([key], (all) => {
+      const kept = all.get(key) as Sent | undefined;
+      stands = kept ? isOpen(kept) : this.isLoose(request);
+      return new Map<string, unknown>(kept && stands ? [[TRY + note, true], ...files && !kept.went ? [[key, { ...kept, ...files }] as const] : []] : []);
+    }));
+    // in another tab, which this one is told of only later
+    if (!stands) await this.#read();
+    return this.#open(request) !== undefined;
+  }
+
+  /** That try surely did not arrive, so its note goes. Says whether another one may have, from this page or any other. */
+  async #never(sent: Sent, note: string): Promise<boolean> {
+    let others = this.#open(sent.request)?.unsure === true;
+    // of one that only this page has no other knows
+    if (isKept(sent) && !this.isLoose(sent.request)) await inTime(atOnce([`${TRY}${sent.request}|`], (notes) => {
+      others = !sent.noted || [...notes.keys()].some((one) => one !== TRY + note);
+      return new Map([[TRY + note, undefined]]);
+    }));
+    return others;
+  }
+
+  /**
+   * Found no connection in time. What was written after a message, for the same conversation, does not go without it, and
+   * stops in the same moment: between the two another tab, or this page loaded again, would send it alone.
+   */
+  async #expire(request: string): Promise<void> {
+    const stopped = (all: readonly Sent[]): Sent[] => {
+      const first = all.find((one) => one.request === request);
+      if (!first || !isOpen(first)) return [];
+      return all.filter((one) => one === first || (isOpen(one) && one.made >= first.made && isAfter(one, first)))
+        .map((one): Sent => ({ ...one, state: "expired", settled: Date.now(), turn: undefined, far: undefined, held: one !== first && !one.unsure || undefined }));
+    };
+    let all: readonly Sent[] | undefined;
+    await inTime(atOnce(["sent:", TRY], (now) => {
+      const under = (prefix: string): string[] => [...now.keys()].filter((key) => key.startsWith(prefix)), tried = triedIn(under(TRY).map((note) => note.slice(TRY.length)));
+      const kept = under("sent:").map((key) => noticed(now.get(key) as Sent, tried)), only = this.#items.filter((sent) => !now.has(`sent:${sent.request}`) && (this.isLoose(sent.request) || !isKept(sent)));
+      all = stopped([...kept, ...only]);
+      return new Map(all.filter((sent) => now.has(`sent:${sent.request}`)).flatMap((sent) => [[`sent:${sent.request}`, sent] as const, ...under(`${TRY}${sent.request}|`).map((note) => [note, undefined] as const)]));
+    }));
+    // a store that gives no answer has it later, in its turn
+    const now = new Map((all ?? stopped(this.#items)).map((sent) => [sent.request, sent]));
+    // another tab has settled it, or took it back
+    if (now.size === 0) return this.#read();
+    this.#items = this.#items.map((sent) => now.get(sent.request) ?? sent);
+    this.#tell();
   }
 
   async #settle(request: string, how: Partial<Sent>): Promise<void> {
     this.#change(request, { settled: Date.now(), far: undefined, ...how });
     const sent = this.#items.find((item) => item.request === request);
-    if (sent && isKept(sent)) await keep(`sent:${request}`, sent);
+    if (sent && isKept(sent)) await this.#ends(request, sent);
+  }
+  /** It is kept as it `sent` in the end, or not at all, and nobody asks about its tries any more. */
+  async #ends(request: string, sent?: Sent): Promise<void> {
+    await inTime(atOnce([`${TRY}${request}|`], (notes) => new Map([[`sent:${request}`, sent], ...[...notes.keys()].map((note) => [note, undefined] as const)])));
   }
 }
 
@@ -320,9 +351,9 @@ export const stops = new Map<string, Promise<string | undefined>>();
 
 /**
  * Hands `sent` over and says what became of it; null where nothing answered, which is worth another try. `never` is called
- * when it surely did not arrive, `far` as its files do, and `goes` before the words follow them. `gone` ends once it is no longer `open`.
+ * when it surely did not arrive, `far` as its files do, and `goes` before the words go out, which says whether they still are to. `gone` ends once it is no longer `open`.
  */
-async function ask({ request, address, pane, what }: Sent, open: () => boolean, gone: Promise<null>, never: () => void, far: (part: number) => void, goes: () => Promise<void>): Promise<Receipt | null> {
+async function ask({ request, address, pane, what }: Sent, open: () => boolean, gone: Promise<null>, never: () => void, far: (part: number) => void, goes: () => Promise<boolean>): Promise<Receipt | null> {
   const at = `${address}/v1/panes/${encodeURIComponent(pane)}`;
   // both are here already where files were chosen; a page that was loaded again waits for them as for the PC
   const later = what.kind === "message" && what.files.length > 0 ? await soon(Promise.all([import("./upload.ts"), import("./photo.ts")]), PATIENCE_MS, "parts").catch(() => undefined) : null;
@@ -333,11 +364,10 @@ async function ask({ request, address, pane, what }: Sent, open: () => boolean, 
     const done = await Promise.race([sends!.uploadTo(at, what.files, request, open, far).catch(() => null), gone]);
     if (done === null) { never(); return null; }
     if (!done) return { request, result: "refused", why: "failed" };
-    await goes();
   }
   const stop = what.kind === "message" ? await stops.get(`${address}|${pane}`) : undefined;
   // somebody took it back while its files were on their way
-  if (!open()) { never(); return null; }
+  if (!open() || !await goes()) { never(); return null; }
   const numbers = what.kind === "message" ? pictures?.numberedPictures(what.files.map(({ name }) => name)) ?? [] : [];
   const receipt = await act(`${at}/${what.kind}`, what.kind === "answer"
     ? { request, question: what.question.id, options: what.options, text: what.text, screen: what.question.screen?.id, over: what.question.given }

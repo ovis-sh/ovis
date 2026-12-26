@@ -398,6 +398,69 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, ["pay gets Already typed"]);
   } },
 
+  "a message that surely did not arrive at first, and whose next try the page did not live to hear of, may have arrived": { async walk({ page, pc, open }) {
+    await page.clock.install();
+    pc.gone("question:q1");
+    pc.unread.add("pay");
+    const fetch = pc.fetch.bind(pc), row = page.locator(".mine", { hasText: "Only once" });
+    let away = true, silent = true;
+    pc.fetch = async (request, path, query, behind) => {
+      if (!path.endsWith("/message")) return fetch(request, path, query, behind);
+      if (away) return new Response(null, { status: 503 });
+      const answer = await fetch(request, path, query, behind);
+      // it types, and its answer never comes
+      if (silent) await new Promise<void>((done) => { request.signal.addEventListener("abort", () => done(), { once: true }); });
+      return answer;
+    };
+    await open();
+    await see(page.getByText("No record of this conversation was found."));
+    await write(page, "Only once");
+    await see(row.getByText("No connection. Goes out as soon as there is one. Stops trying after 10 minutes."));
+    away = false;
+    await page.clock.fastForward("00:04");
+    await until(() => pc.typed.length === 1);
+    await page.clock.setSystemTime(await page.evaluate(() => Date.now()) + 11 * 60_000);
+    await page.reload();
+    silent = false;
+    await see(row.getByText("No answer for 10 minutes. It may have arrived already. Look at the terminal."));
+    equal(await row.getByRole("button", { name: "Send", exact: true }).count(), 0);
+    deepEqual(pc.typed, ["pay gets Only once"]);
+  } },
+
+  "a page that ends in the moment in which a message ran out of time leaves none that goes without it": { async walk({ page, pc, open }) {
+    await page.clock.install();
+    pc.gone("question:q1");
+    pc.unread.add("pay");
+    // nothing is written down any more once the first one that ran out of time is
+    await page.addInitScript(`{
+      let ended = false;
+      const { put } = IDBObjectStore.prototype;
+      IDBObjectStore.prototype.put = function (value, key) {
+        if (ended) return this.count();
+        if (value?.state === "expired") this.transaction.addEventListener("complete", () => { ended = true; });
+        return put.call(this, value, key);
+      };
+    }`);
+    await open();
+    await see(page.getByText("No record of this conversation was found."));
+    pc.off = true;
+    pc.cut();
+    await write(page, "Copy the backup");
+    await see(page.locator(".mine", { hasText: "Copy the backup" }).getByText("No connection."));
+    await page.clock.fastForward("08:00");
+    await write(page, "and then delete it");
+    await holds(page, "sent:", "and then delete it");
+    await page.clock.fastForward("03:00");
+    await see(page.locator(".mine", { hasText: "Copy the backup" }).getByText("so this message was not sent."));
+    const at = page.url(), next = await page.context().newPage();
+    await page.goto("about:blank");
+    pc.off = false;
+    await next.goto(at);
+    await see(next.locator(".mine", { hasText: "and then delete it" }).getByText("Not sent — the message before it did not finish."));
+    await Bun.sleep(500);
+    deepEqual(pc.typed, []);
+  } },
+
   "a message to a PC that left the list waits 10 minutes, is never sent by itself, and is kept for recovery": { async walk({ page, pc, pcs, open }) {
     await page.clock.install();
     const mini = pcs.get("mini")!;

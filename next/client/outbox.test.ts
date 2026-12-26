@@ -121,36 +121,39 @@ it("expires a message without a known conversation or to a gone PC after 10 minu
   }
 });
 
-it("marks an expired message unsure if its state was still sending or went was set", async () => {
+it("says that an expired message may have arrived only where a try of it got no answer, whatever a later one got", async () => {
   const outbox = await Outbox.open();
-  let calls = 0;
-  server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch() { calls += 1; return new Response("", { status: 504 }); } });
+  let calls = 0, status = 504;
+  server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch() { calls += 1; return new Response("", { status }); } });
   const origin = server.url.origin;
   outbox.know(new Set([origin]));
   const now = Date.now;
   let clock = now();
   Date.now = () => clock;
   try {
-    // 504 leaves unsure = true; expiring after 10 minutes must keep unsure = true
+    // nobody knows of the first try, and that the second one surely did not arrive says nothing of that
     void outbox.send(origin, "p-unsure", message("Maybe arrived", []));
+    await Bun.sleep(50);
+    expect(outbox.items().find(({ pane }) => pane === "p-unsure")).toMatchObject({ state: "waiting", unsure: true });
+    status = 503;
+    outbox.wake();
     await Bun.sleep(50);
     expect(outbox.items().find(({ pane }) => pane === "p-unsure")).toMatchObject({ state: "waiting", unsure: true });
     clock += 10 * 60_000 + 1_000;
     outbox.wake();
     await Bun.sleep(50);
     expect(outbox.items().find(({ pane }) => pane === "p-unsure")).toMatchObject({ state: "expired", unsure: true });
-    expect(calls).toBe(1);
-    // a message still in "sending" (e.g. restored from disk after a lost receipt) that is already >10m old must expire as unsure
-    const sent = outbox.items().find(({ pane }) => pane === "p-unsure")!;
-    expect(sent.unsure).toBe(true);
+    expect(calls).toBe(2);
+    // one that never left is surely not there
     const staleNow = clock;
     clock = staleNow - 11 * 60_000;
-    const sending = outbox.send(origin, "p-sending", message("Lost receipt", []));
+    const sending = outbox.send(origin, "p-late", message("Never left", []));
     clock = staleNow;
     await sending;
     await Bun.sleep(50);
-    expect(outbox.items().find(({ pane }) => pane === "p-sending")).toMatchObject({ state: "expired", unsure: true });
-    expect(calls).toBe(1);
+    const late = outbox.items().find(({ pane }) => pane === "p-late");
+    expect([late?.state, late?.unsure]).toEqual(["expired", undefined]);
+    expect(calls).toBe(2);
   } finally {
     Date.now = now;
   }
