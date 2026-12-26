@@ -1,5 +1,5 @@
-import { afterEach, expect, it, setSystemTime } from "bun:test";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { afterEach, expect, it, setSystemTime, spyOn } from "bun:test";
+import { chmodSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Channel, type Place } from "./channel.ts";
 import { collieFolder, runtimeFor, runtimeOf, until } from "./collie.fixture.ts";
@@ -321,6 +321,28 @@ runs("writes nothing into a home that is another one by now", async () => {
   renameSync(other, program.home);
   expect(await says()).toBe(`${program.home} is not the folder it was`);
   expect(readdirSync(program.home)).toEqual([]);
+});
+
+runs("hands over nothing at its start that is a link or no ordinary file, whoever put it there, and writes nothing then", async () => {
+  const program = there(), channel = channelIn(program, runtimeFor(program)), key = join(program.home, "../id_rsa"), at = (name: string) => join(program.home, name);
+  writeFileSync(key, "KEY");
+  mkdirSync(at(".claude/rules"), { recursive: true });
+  program.ends();
+  const said = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    for (const name of ["MEMORY.md", "AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", ".mcp.json", ".claude/settings.json", ".claude/rules/more.md"]) for (const puts of [symlinkSync, linkSync, (_: string, path: string) => mkdirSync(join(path, "one"), { recursive: true })]) {
+      if (puts !== symlinkSync && puts !== linkSync && name.startsWith(".claude/")) continue;
+      puts(key, at(name));
+      expect([name, await channel.say("Hello")]).toEqual([name, "linked"]);
+      expect(said.mock.calls.at(-1)).toEqual([`Collie does not start: ${at(name)} is a link, or no file of its own`]);
+      rmSync(at(name), { recursive: true });
+    }
+  } finally { said.mockRestore(); }
+  expect([readdirSync(program.home), readFileSync(key, "utf8")]).toEqual([[".claude"], "KEY"]);
+  writeFileSync(at(".claude/rules/more.md"), "Be kind.");
+  writeFileSync(at("MEMORY.md"), "The dog is called Bori.");
+  expect(await channel.say("Hello")).toBe("all");
+  expect(readFileSync(at("MEMORY.md"), "utf8")).toBe("The dog is called Bori.");
 });
 
 runs("closes to it where keys and passwords lie and all that is Ovis's, and works outside of that", async () => {

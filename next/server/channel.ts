@@ -57,8 +57,11 @@ You are Collie, who helps the owner of this PC in Ovis. They write to you from a
 /** Read whole when it starts; the person's own words are in the last one alone. */
 const CLAUDE = "@AGENTS.md\n\n@MEMORY.md\n";
 
-/** Why nothing was begun: its program is not on this PC, or nobody is signed in with it. */
-export type Missing = "not_installed" | "signed_out";
+/** What Claude reads by itself in the folder it starts in, or takes its settings from. */
+const FIRST = ["AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", "MEMORY.md", ".mcp.json", ".claude"];
+
+/** Why nothing was begun: its program is not on this PC, nobody is signed in with it, or something that it reads at its start is no file of its own. */
+export type Missing = "not_installed" | "signed_out" | "linked";
 /** What became of a line that was to go in: all of it, nothing, or its beginning, which the rest follows as soon as there is room. A message does not go past a question. */
 export type Went = "all" | "none" | "part";
 /** It asks whether it may use this tool; or, with its own tool for that, what the person thinks. */
@@ -319,6 +322,8 @@ export class Channel {
     // the runtime that did not close the one before makes no new one either
     if (this.#known.run) return "failed";
     if (this.#homeNow() !== this.#found) throw new Error(`${this.home} is not the folder it was`);
+    const linked = this.#linked();
+    if (linked) { console.error(`Collie does not start: ${linked} is a link, or no file of its own`); return "linked"; }
     writePrivate(join(this.home, "AGENTS.md"), AGENTS);
     writePrivate(join(this.home, "CLAUDE.md"), CLAUDE);
     if (!existsSync(join(this.home, "MEMORY.md"))) writePrivate(join(this.home, "MEMORY.md"), "");
@@ -369,6 +374,17 @@ sh -c 'echo $$ > "$D/pid"; exec claude "$@"' claude -p --input-format stream-jso
       }
     }
     return "failed";
+  }
+
+  /** What of all that it would read at its start is a link, also a hard one, or not its owner's: what that leads to, as a key, it would be told without a question. */
+  #linked(): string | undefined {
+    for (const names = [...FIRST]; names.length > 0;) {
+      const name = names.pop()!, path = join(this.home, name), now = lstatSync(path, { throwIfNoEntry: false });
+      if (!now) continue;
+      if (now.uid !== process.getuid?.() || !(now.isDirectory() ? name.startsWith(".claude") : now.isFile() && now.nlink === 1)) return path;
+      if (now.isDirectory()) names.push(...readdirSync(path).map((one) => join(name, one)));
+    }
+    return undefined;
   }
 
   /** Closes the terminal it had, and waits until what ran there is gone: two would write into one file. Throws where it is still there. */

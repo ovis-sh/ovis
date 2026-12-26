@@ -1,5 +1,5 @@
 import { generateKeyPairSync, randomBytes } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { type Browser, chromium, type Locator, type Page, webkit } from "playwright-core";
@@ -313,6 +313,19 @@ const WAYS: Way[] = [
     await puts("글", "compositionend");
     await Bun.sleep(500);
     same("What stands in the box", await box(page).inputValue(), `${text}\n글`);
+  } },
+
+  { name: "7e where its memory is a link to a key claude is not started, that is said, and the same words go once it is none", async walk(walk) {
+    const { page, ovis, heard, step } = walk, text = "안녕, 거기 있어?", key = join(ovis.home, "id_rsa"), memory = join(ovis.home, "ovis-collie/MEMORY.md");
+    step("its memory is a link"); writeFileSync(key, "비밀 열쇠"); symlinkSync(key, memory);
+    step("Collie is opened"); await openCollie(walk);
+    step("a message is sent"); await write(page, text);
+    await notSent(walk, text, /MEMORY\.md.*링크/, /설치|로그인/);
+    same("So often claude was started to talk", heard().filter(({ args }) => args?.includes("--input-format")).length, 0);
+    step("it is an ordinary file"); rmSync(memory); writeFileSync(memory, "보리는 개 이름이다.\n");
+    await page.getByRole("button", { name: "보내기", exact: true }).last().click();
+    await see(words(page, `들은 말은 이것입니다: ${text}`), "the answer");
+    same("What stands in its memory", readFileSync(memory, "utf8"), "보리는 개 이름이다.\n");
   } },
 
   { name: "8 a question of its own is asked on the card, one after the other, and the answers reach claude", async walk(walk) {

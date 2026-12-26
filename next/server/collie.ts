@@ -218,6 +218,6 @@ class CollieTalk extends Talk {
     if (conversation != null && chat?.conversation !== conversation) return { result: "refused", why: "conversation" };
     this.#writes(COLLIE);
     const went = await this.channel.say(said, access);
-    return went === "not_installed" || went === "signed_out" || went === "question" ? { result: "refused", why: went } : became(went === "failed" ? "none" : went);
+    return went === "all" || went === "part" || went === "none" ? became(went) : { result: "refused", why: went };
   }
 }
