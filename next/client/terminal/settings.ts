@@ -1,6 +1,6 @@
 import { type Colors, type KeyBarItem, keyBarFloats, keyBarLayoutOf, recordedKeyBar, storedKeyBar } from "../../../packages/terminal/index.ts";
 import { recall, remember } from "../remember.ts";
-import { all, brought, font, saved, touch } from "../settings.ts";
+import { all, brought, font, notifySettings, saved, touch } from "../settings.ts";
 
 /** The settings of the terminal a person made in either client, from where both keep them, and read as they read them. */
 const within = (value: unknown, least: number, most: number): number | null => typeof value === "number" && Number.isFinite(value) ? Math.min(most, Math.max(least, value)) : null;
@@ -95,6 +95,7 @@ export function keepLine(line: boolean): void {
   all["terminalInputMode"] = mode;
   if (typeof now === "object" && now !== null) remember("ovis:settings", JSON.stringify({ ...now, terminalInputMode: mode }));
   else remember(LINE_KEY, JSON.stringify(mode));
+  notifySettings();
 }
 
 /** Keeps whether the lines of a wider terminal are broken here, for the old client too. */

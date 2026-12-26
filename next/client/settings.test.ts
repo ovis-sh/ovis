@@ -711,3 +711,11 @@ it("hears what became of a setting sent as the page was left, once somebody come
   expect(settingsMod.settings.theme).toBe("dark");
   expect(kept("ovis:settings")["theme"]).toBe("dark");
 });
+
+it("tells the page of the way of typing that the button of a terminal was pressed for", () => {
+  let heard = 0;
+  const stop = settingsMod.subscribeSettings(() => { heard++; });
+  termMod.keepLine(true);
+  stop();
+  expect([termMod.terminalSettings.line, heard]).toEqual([true, 1]);
+});

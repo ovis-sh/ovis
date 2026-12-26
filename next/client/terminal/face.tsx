@@ -21,7 +21,7 @@ import { handOver, leave, typesAhead } from "../typed-ahead.ts";
 import { oldName } from "../remember.ts";
 import { runOf } from "../run.ts";
 import type { FaceProps } from "../screens/pane.tsx";
-import { touch } from "../settings.ts";
+import { subscribeSettings, touch } from "../settings.ts";
 import { fitting, uploadTo } from "../upload.ts";
 import { afresh, whole } from "../whole.ts";
 import { type Use, used } from "../used.ts";
@@ -247,6 +247,15 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
   // also those of the terminal that was here before, which come once it is closed
   const given = useSyncExternalStore(drafts.subscribe, drafts.given);
   useEffect(() => { if (drafts.of(draftKey).text) setLine(true); }, [given]);
+  // chosen in the settings of another window, or by the button of another terminal: it is one way of typing for the device
+  const chosen = useSyncExternalStore(subscribeSettings, () => settings.line), follows = useRef(chosen);
+  useEffect(() => {
+    if (follows.current === chosen) return;
+    follows.current = chosen;
+    const waits = drafts.of(draftKey).text !== "";
+    once.current = !chosen && waits;
+    setLine(chosen || waits);
+  }, [chosen]);
   const typed = useRef<TypedLine>(null), answer = useRef<HTMLInputElement>(null), picker = useRef<HTMLInputElement>(null);
   // a line is kept until it is sent, and a password never: with a line to type in it has its own field whatever is set
   const hidden = settings.hiddenField || line ? shown.question : null, open = line && hidden === null;
@@ -439,7 +448,7 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
     {types && open && <InputLine line={typed} drafts={drafts} draftKey={draftKey} send={over ? null : send} folded={folds ? { open: unfolded, turn: () => unfold(!unfolded) } : null} />}
     {types && bar && (box ? <KeyBar box={box} shown={shown} pc={pc} does={{
       line: open, answer: hidden === null ? null : () => answer.current!.form!.requestSubmit(), toWrite, paste: () => void paste(), attach: () => picker.current!.click(),
-      toLine: () => { box.view.commit(); once.current = false; setLine(!line); keepLine(!line); },
+      toLine: () => { box.view.commit(); once.current = false; setLine(!line); follows.current = !line; keepLine(!line); },
       keyboard: () => { const to = field(); if (to) toggleKeyboard(to); },
     }} /> : <NoKeys line={open} />)}
     <input ref={picker} type="file" multiple hidden onChange={({ target }) => { void upload([...target.files ?? []]); target.value = ""; }} />

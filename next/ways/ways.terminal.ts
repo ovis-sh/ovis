@@ -1583,6 +1583,37 @@ export const TERMINAL_WAYS: Ways = {
     equal(terminal.sizes.at(-1), "own");
   } },
 
+  "how one types counts in every open terminal once it is chosen in another window or by the button of one, and words that wait keep their line": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab");
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
+      { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
+    await chosen(page, { settings: { defaultView: "terminal" } });
+    for (const pane of ["pay", "export"]) pc.terminal(pane).print(`$ ${pane}`);
+    await open(TERMINAL);
+    const left = page.getByRole("region", { name: "결제 중복 막기", exact: true }), right = page.getByRole("region", { name: "내보내기 버튼", exact: true });
+    const lines = page.getByRole("textbox", { name: "Input line" }), are = (many: number): Promise<void> => until(async () => await lines.count() === many);
+    for (const [part, name] of [[left, "pay"], [right, "export"]] as const) await until(async () => (await part.textContent())!.includes(`$ ${name}`));
+    await are(0);
+    const other = await page.context().newPage(), typing = other.getByRole("combobox", { name: "Terminal input mode" });
+    await other.goto(new URL("/next/settings/terminal", page.url()).href);
+    const choose = async (name: string): Promise<void> => { await typing.click(); await other.getByRole("option", { name }).click(); };
+    await choose("Input line");
+    await are(2);
+    await right.getByRole("textbox", { name: "Input line" }).fill("not sent yet");
+    await choose("Direct typing");
+    await are(1);
+    equal(await lines.inputValue(), "not sent yet");
+    // by the button of one of them: the settings of the other window say the same
+    await left.click();
+    await left.getByRole("button", { name: "Input line" }).click();
+    await are(2);
+    await see(typing.getByText("Input line"));
+    await right.getByRole("textbox", { name: "Input line" }).fill("");
+    await left.getByRole("button", { name: "Input line" }).click();
+    await are(0);
+    await see(typing.getByText("Direct typing"));
+  } },
+
   "what another window chooses for the keys, two taps and wide lines counts on an open phone": { async walk({ page, pc, open }) {
     await page.addInitScript(() => { localStorage["ovis:terminal-display-mode"] ??= '"original"'; navigator.vibrate = () => { document.body.dataset["shaken"] = "1"; return true; }; });
     const terminal = pc.terminal("pay");
