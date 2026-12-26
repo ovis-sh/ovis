@@ -60,6 +60,8 @@ const FORWARDED = [...REQUEST_HEADERS, "if-match"], ANSWERED = [...RESPONSE_HEAD
 
 const PAIR_MS = 15_000;
 const WAITING_BYTES = 1024 * 1024;
+/** So much may wait for a PC that takes it slowly before one thing more is too much: as large as one message can be, so that a large paste is not. */
+export const INPUT_HARD_BYTES = 16 * 1024 * 1024;
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /**
@@ -271,7 +273,7 @@ export function openAddressPcForward(origin: string, deviceToken: string, onLost
         const upstream = local.data.upstream;
         if (upstream?.readyState === WebSocket.OPEN) {
           // input that piles up toward that PC is not dropped quietly either: the socket ends and the app reconnects
-          if (upstream.bufferedAmount > OUTPUT_HARD_BYTES) { local.close(1009, "input to the PC backed up"); return; }
+          if (upstream.bufferedAmount > INPUT_HARD_BYTES) { local.close(1009, "input to the PC backed up"); return; }
           upstream.send(data);
           return;
         }
