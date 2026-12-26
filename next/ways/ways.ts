@@ -13585,6 +13585,36 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(() => !new URL(page.url()).pathname.startsWith("/next/settings"));
   } },
 
+  "a model that is half typed stays while another device saves one for the same agent, and is what is saved": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.preferencesRev = 1;
+    const told = (settings: Record<string, unknown>): void => {
+      pc.preferences = settings;
+      pc.preferencesRev += 1;
+      pc.put({ ...(pc.entities.get("pc") as Pc), settings });
+    };
+    told({ codexLaunchModel: "", codexLaunchEffort: "" });
+    // without a list of models there is a field to write in
+    pc.agentModels.set("codex", "not_installed");
+    await open("/next/settings/models");
+    const model = page.getByRole("textbox", { name: "Codex · Model", exact: true }), effort = page.getByRole("combobox", { name: "Codex · Effort" });
+    await model.pressSequentially("gpt-");
+    // both come at once, so the model is here when the effort shows
+    told({ codexLaunchModel: "other-1", codexLaunchEffort: "high" });
+    await until(async () => (await effort.textContent())?.trim() === "high");
+    equal(await model.inputValue(), "gpt-");
+    await model.pressSequentially("6");
+    await model.press("Enter");
+    await until(() => pc.preferences["codexLaunchModel"] === "gpt-6");
+    // nobody types any more: what another device saves shows
+    told({ codexLaunchModel: "other-2", codexLaunchEffort: "low" });
+    await until(async () => await model.inputValue() === "other-2");
+    // and what somebody gives up is that again
+    await model.fill("never");
+    await model.press("Escape");
+    equal(await model.inputValue(), "other-2");
+  } },
+
   "settings permissions and models preserve unknown values, never look saved on failure, merge 409 conflicts, and work across watch-only, offline and two windows": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.preferencesRev = 1;
