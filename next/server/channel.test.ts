@@ -1,5 +1,5 @@
 import { afterEach, expect, it, setSystemTime } from "bun:test";
-import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Channel, type Place } from "./channel.ts";
 import { collieFolder, runtimeFor, runtimeOf, until } from "./collie.fixture.ts";
@@ -95,6 +95,37 @@ runs("starts anew where an Ovis before it wrote half a line: the program would e
   // one that went in whole leaves the program as it is
   expect(await channelIn(program).say("more")).toBe("all");
 });
+
+runs("takes back a start with Stop: nothing is said, and neither the program nor its terminal is left", async () => {
+  const program = there(), goes = Promise.withResolvers<void>(), runtime = runtimeFor(program, () => goes.promise), channel = channelIn(program, runtime);
+  program.ends();
+  const say = channel.say("Hello");
+  await Bun.sleep(60);
+  // the runtime is still about to make the terminal
+  const stop = channel.stop();
+  expect(await Promise.race([stop, Bun.sleep(300).then(() => "waits")])).toBe("waits");
+  const again = channel.say("Again");
+  goes.resolve();
+  expect([await stop, await say]).toEqual(["all", "none"]);
+  // what was said after it goes to a program of its own
+  expect([await again, (await program.hears(1)).map(told)]).toEqual(["all", ["Again"]]);
+  expect(runtime.did.map((change) => change.do)).toEqual(["new_workspace", "close_workspace", "new_workspace"]);
+  expect(runtime.workspaces.length).toBe(1);
+  expect(readdirSync(program.folder).filter((name) => name !== "session.json")).toEqual([program.run().split("/").at(-1)!]);
+}, 10_000);
+
+runs("says that the Stop of a start is not certain while the runtime does not answer, and closes the terminal once that is there", async () => {
+  const program = there(), goes = Promise.withResolvers<void>(), runtime = runtimeFor(program, () => goes.promise), channel = channelIn(program, runtime);
+  program.ends();
+  const say = channel.say("Hello");
+  await Bun.sleep(60);
+  expect(await channel.stop()).toBe("part");
+  expect(runtime.workspaces).toEqual([]);
+  goes.resolve();
+  expect(await say).toBe("none");
+  expect(runtime.did.map((change) => change.do)).toEqual(["new_workspace", "close_workspace"]);
+  expect(runtime.workspaces).toEqual([]);
+}, 10_000);
 
 runs("knows a terminal for its own until that is closed, also where the runtime did not answer the first time", async () => {
   const program = there(), runtime = runtimeFor(program), channel = channelIn(program, { ...runtime, read: () => isThere ? runtime.read() : Promise.reject(new Error("Nobody answers")) });

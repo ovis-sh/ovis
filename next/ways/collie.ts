@@ -1,5 +1,5 @@
 import { generateKeyPairSync, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { type Browser, chromium, type Locator, type Page, webkit } from "playwright-core";
@@ -192,6 +192,24 @@ const WAYS: Way[] = [
     let lives = true;
     try { process.kill(one!, 0); } catch { lives = false; }
     same("The one that did nothing any more is still there", lives, false);
+  } },
+
+  { name: "4d Stop takes back a claude that is only starting, and leaves neither it nor its terminal", async walk(walk) {
+    const { page, ovis, heard, step } = walk, work = await page.context().newPage();
+    await work.goto(`${ovis.url}/next/`);
+    step("Collie is opened"); await openCollie(walk);
+    const sees = await watched(work, /Collie/);
+    step("the first message"); await write(page, "이 말은 하지 마");
+    await Bun.sleep(300);
+    // from another device: nothing is at work yet, so that this one offers no button for it
+    const at = Date.now(), result = await work.evaluate(async () => (await (await fetch("/v1/panes/collie/stop", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ request: crypto.randomUUID() }) })).json() as { result: string }).result);
+    step(`Stop was answered after ${Date.now() - at} ms`); same("What Stop came to", result, "delivered");
+    await Bun.sleep(4_000);
+    same("So many were started", heard().filter(({ args }) => args?.includes("--input-format")).length, 0);
+    same("What is left of the start", readdirSync(join(ovis.home, "ovis/collie")), ["session.json"]);
+    same("What of its terminal was seen in Work", await sees(), []);
+    step("the next message"); await answersStill(walk, "이 말에는 답해 줘");
+    same("What claude was told", heard().flatMap(({ heard: text }) => text?.includes("하지 마") ? [text] : []), []);
   } },
 
   { name: "5 after a restart of Ovis it is the same conversation, and it stands nowhere in Work, the counts or the alerts", async walk(walk) {

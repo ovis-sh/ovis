@@ -167,6 +167,8 @@ export class Channel {
 
   /** Says it, and starts the program first where none runs. */
   async say(text: string, access?: AbortSignal): Promise<Went | Missing | "question" | "failed"> {
+    // what Stop took back is gone first: this was said after it
+    while (this.#cancel?.signal.aborted) await this.#begins?.catch(() => {});
     const why = await (this.#begins ??= this.#begin(access).finally(() => { this.#begins = undefined; }));
     if (why) return why;
     access?.throwIfAborted();
@@ -189,10 +191,15 @@ export class Channel {
 
   /**
    * Ends its turn. A program that does not hear of it, or goes on all the same, is ended itself: the next message starts it anew,
-   * in the same conversation. "part" where nobody knows yet that it is over.
+   * in the same conversation. One that is only starting is taken back with its terminal. "part" where nobody knows yet that it is over.
    */
   async stop(access?: AbortSignal): Promise<Went> {
     access?.throwIfAborted();
+    if (this.#cancel && this.#begins) {
+      this.#cancel.abort();
+      const over = await Promise.race([this.#begins.then(() => true, () => true), Bun.sleep(STOP_MS)]);
+      return over && !this.#lives() ? "all" : "part";
+    }
     if (!this.#works && this.asks.length === 0) return "all";
     const turn = this.#turns, end = Date.now() + STOP_MS;
     void this.#put({ type: "control_request", request_id: crypto.randomUUID(), request: { subtype: "interrupt" } }, 0, access);
