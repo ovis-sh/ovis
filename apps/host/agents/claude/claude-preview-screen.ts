@@ -4,6 +4,12 @@ import { findLastIndex, plainLines, SOLID_RULE_RE } from "../../dialogs/shared.t
 const working = /^[·✢✳✶✻✽*] \S.*…(?: \(.*\))?$/u;
 const queue = /^  ⎿ +Queued · ctrl\+enter to send now$/u;
 const tool = /^(?:[\w.:/-]+|\S.* \(MCP\))\(/u;
+/**
+ * A group of tool calls on a row of its own, with no ⎿ below it: "Running 1 shell command…", "Reading 2 files… · 3s",
+ * then "Read 1 file, ran 4 shell commands". Its dot blinks while it runs, so every other frame draws it indented
+ * like one more paragraph of the reply above.
+ */
+const toolGroup = /^(?:[A-Z][a-z]+ing\b.*…(?: · (?:\d+[hms] ?)+)?|(?:Ran|Read|Searched for|Edited|Listed|Created|Called) (?:\d+|an?) [a-z][^.!?:]*)$/u;
 const cjk = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/u;
 /** The pill Claude's fullscreen view draws over its last row while scrolled up: "Jump to bottom · fn+↓ to scroll", "1 new message (ctrl+end) ↓" */
 const scrolledPill = /(?:^|\s{2,})(?:Jump to bottom · \S+ to scroll|\d+ new messages? \(\S+\) ↓)$/u;
@@ -36,6 +42,8 @@ export function claudePreviewScreen(screen: string, previous?: string): string |
     }
   }
   if (scrolledPill.test(rows[end] ?? "")) return null;
+  // Only a row of its own: after a blank one, or behind its own dot.
+  if (toolGroup.test((rows[end] ?? "").slice(2)) && (/^[●⏺] /u.test(rows[end]!) || !rows[end - 1])) return null;
   let start = end;
   while (start >= 0 && (!rows[start] || rows[start]!.startsWith("  "))) start--;
   const scrolled = start < 0;
