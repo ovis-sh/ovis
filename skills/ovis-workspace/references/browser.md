@@ -52,8 +52,13 @@ Identify your own pane with the workspace skill first.
    `browser.answer_dialog` (`"dialog":"ID"`, `"accept":true` or `false`, and `"text"` for a prompt). Then read the page
    again: the rest of a long text that the dialog cut short is not typed. OK to one that asks for the last press of step 4
    is that press: hand the page over, and the person answers it.
+
+   A page may ask for a file, as a form for a CV does: an answer then has `file`, with the site it is `from`, the kinds it
+   `takes`, and whether that may be `many` or a whole `folder`. You cannot give it one. Leave that field for last, hand the
+   page over (step 4) and say in the `reason` which file it wants. To go on without it, do the next thing there.
 4. **Hand the page over** for what is the person's to do there:
    - every sign-in, code and password, unless they told you otherwise in this conversation;
+   - every file that the page asks for;
    - the last press that pays, sends an application, posts or deletes. A task that asks for just that, as to apply for a
      job, is no leave to press it. The person can leave that press to you in the settings of their PC: then the
      `handOver` that `browser.control` answered says that it is yours.

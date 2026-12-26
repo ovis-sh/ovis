@@ -285,6 +285,12 @@ rest of a long text: `dialog` has its `id`, its `kind`, the site it is `from` an
 act on the page or read it fails with `browser_dialog_open`, and so does a new connection of a tool. A person who has the
 page is shown the dialog and answers it themselves.
 
+A field of the page may ask for a file, as one for a CV does. The call that it asked on answers with `file`, as
+`browser.state` does: the site it is `from`, the kinds that it `takes`, and whether that may be `many` or a whole `folder`.
+An agent gives a page no file, nor does a tool through `cdp`: it hands the page over, and in the new Ovis screens the person
+picks one on their own device or on this PC. The page does not stand still meanwhile, and whoever goes on with something else
+there leaves the field without one. Once the agent has the page again it can read what the person put into it, a file too.
+
 `browser.hand_over` gives the page to the person for what is theirs to do there, with a `reason`: one line of plain text of
 up to 160 characters, without an address. The page is theirs as if they had taken it, until they give it back or close it.
 Meanwhile the agent's pane waits for them as with a question: in the list, in its count and in their devices' alerts, which
