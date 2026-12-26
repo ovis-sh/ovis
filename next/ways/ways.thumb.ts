@@ -1,7 +1,7 @@
 import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
 import type { Pc } from "../protocol/v1.ts";
-import { fingers, middle, wordAt } from "./ways.terminal.ts";
+import { fingers, keyboard, middle, wordAt } from "./ways.terminal.ts";
 import { gone, see, tap, until, type Ways } from "./ways.ts";
 
 type At = [x: number, y: number];
@@ -552,6 +552,29 @@ export const THUMB_WAYS: Ways = {
     await see(page.getByRole("combobox"));
     await Bun.sleep(200);
     equal(await page.evaluate("lit.asked"), 0);
+  } },
+
+  "the settings of a phone scroll to their end, and the keyboard hides no field of them": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    for (const group of ["appearance", "chat", "terminal"]) {
+      await open(`/next/settings/${group}`);
+      const last = settings.locator("section").last();
+      await see(last);
+      // the sheet comes from below
+      await until(async () => (await settings.boundingBox())!.y < 70);
+      // what a finger scrolls, and not what a script can move besides
+      await settings.locator(".scrolls").evaluate((box) => { box.scrollTop = box.scrollHeight; });
+      await until(async () => { const { y, height } = (await last.boundingBox())!; return y + height <= 844; });
+    }
+    await open("/next/settings/appearance");
+    const field = settings.getByRole("textbox", { name: "Chat font" });
+    await see(field);
+    await until(async () => (await settings.boundingBox())!.y < 70);
+    await field.evaluate((field) => { field.scrollIntoView({ block: "end" }); });
+    await field.tap();
+    await keyboard(page, true);
+    await until(async () => { const { y, height } = (await field.boundingBox())!; return y > 0 && y + height <= 544; });
   } },
 
   "no field makes an iPhone zoom, however small somebody wants the letters": { async walk({ page, pc, open }) {

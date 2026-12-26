@@ -269,7 +269,7 @@ export function SettingsView({ pcs, at, w, close }: ScreenProps & { w: SettingsW
   return (
     <div className={`flex h-full min-w-0 bg-panel ${narrow ? "flex-col" : ""}`}>
       {!narrow && <nav aria-label={t.settings} style={{ width: "15rem" }} className="flex flex-none flex-col border-r border-hair bg-bg pt-safe"><div className="flex h-12.75 flex-none items-center px-4"><span className="text-base font-semibold text-strong">{t.settings}</span></div><div className="scrolls flex flex-1 flex-col gap-0.5 px-2 pb-3">{groups.map(([id, icon]) => navLink(id, icon, true))}<hr className="my-2 h-px border-0 bg-hair" />{otherLink}</div></nav>}
-      <div className={`flex min-w-0 flex-1 flex-col bg-panel ${narrow ? "" : "pt-safe"}`}>
+      <div className={`flex min-h-0 min-w-0 flex-1 flex-col bg-panel ${narrow ? "" : "pt-safe"}`}>
         <header className={`flex flex-none items-center gap-2 border-b border-hair ${narrow ? "h-[calc(3.25rem+var(--top))] bg-chrome px-safe-3 pt-safe" : "h-12.75 px-5"}`}>
           {narrow && page && <a href={`${HOME}/settings`} aria-label={w.back} className={`${TOOL} text-dim`}><ArrowLeft size={18} aria-hidden="true" /></a>}
           <h1 className="min-w-0 flex-1 truncate text-base font-semibold text-strong">{page ? w.groups[page] : t.settings}</h1>

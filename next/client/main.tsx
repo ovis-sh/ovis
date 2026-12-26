@@ -222,10 +222,15 @@ function Over({ open, under, onClose, children }: { open: boolean; /** The setti
 function followKeyboard(): void {
   const view = window.visualViewport;
   if (!view) return;
+  let free = view.height;
   const fit = (): void => {
     if (view.scale > 1.01) return;
     document.documentElement.style.setProperty("--height", `${view.height}px`);
     if (view.offsetTop > 0) window.scrollTo(0, 0);
+    // that takes a field far down out of sight again, which the browser had just moved above the keyboard
+    const field = document.activeElement;
+    if (view.height < free && field?.matches("input, textarea:not(.xterm-helper-textarea)")) field.scrollIntoView({ block: "nearest" });
+    free = view.height;
   };
   view.addEventListener("resize", fit);
   view.addEventListener("scroll", fit);
