@@ -4,7 +4,6 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { AgentUpdate, AgentUpdates } from "../protocol/v1.ts";
 import { handy, useBack } from "./back.ts";
 import { copy } from "./copy.ts";
-import { useSheet } from "./more.tsx";
 import { Mark } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { isOn, shownOf } from "./pcs.ts";
@@ -184,11 +183,10 @@ function UpdateRow({ address, row }: { address: string; row: AgentUpdate }) {
   );
 }
 
-function UpdatesBody({ groups, runnable, showHost, title }: { groups: readonly Group[]; runnable: readonly { address: string; id: string }[]; showHost: boolean; title: boolean }) {
+function UpdatesBody({ groups, runnable, showHost }: { groups: readonly Group[]; runnable: readonly { address: string; id: string }[]; showHost: boolean }) {
   return <>
     <header className="flex flex-none items-center gap-2 border-b border-hair px-3 py-2.5">
-      {title ? <Popover.Title className="min-w-0 flex-1 truncate text-sm/tight font-semibold tracking-tight text-strong">{WORDS.title}</Popover.Title>
-        : <p aria-hidden className="min-w-0 flex-1 truncate text-sm/tight font-semibold tracking-tight text-strong">{WORDS.title}</p>}
+      <Popover.Title className="min-w-0 flex-1 truncate text-sm/tight font-semibold tracking-tight text-strong">{WORDS.title}</Popover.Title>
       {runnable.length >= 2 && <button type="button" className="inline-flex h-6 flex-none items-center rounded-sm bg-key px-2 text-xs font-medium text-strong hover:bg-hover touch:h-9 touch:px-3" onClick={() => runAll(runnable)}>{WORDS.updateAll}</button>}
     </header>
     <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto overscroll-contain bg-well p-2.5">
@@ -218,25 +216,9 @@ export function UpdatesPill({ pcs, current }: { pcs: readonly PcView[]; current:
       </Popover.Trigger>
       <Popover.Portal><Popover.Positioner side="top" align="end" sideOffset={6} collisionPadding={12} className="z-10">
         <Popover.Popup className="flex max-h-[min(var(--available-height),26rem)] w-80 max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-lg border border-hair-strong bg-panel shadow-menu outline-none">
-          <UpdatesBody {...{ groups, runnable, showHost }} title />
+          <UpdatesBody {...{ groups, runnable, showHost }} />
         </Popover.Popup>
       </Popover.Positioner></Popover.Portal>
     </Popover.Root>
   );
-}
-
-/** Single row in the phone's PCs window; opens a bottom sheet with the same update controls. */
-export function UpdatesRow({ pcs, current }: { pcs: readonly PcView[]; current: PcView }) {
-  const [open, setOpen] = useState(false), sheet = useSheet(open);
-  const { groups, pending, total, running, runnable, showHost } = useAgentUpdates(pcs, current, open);
-  if (open && total === 0) setOpen(false);
-  if (total === 0 || (!open && pending === 0)) return null;
-  return <>
-    <button type="button" className="flex min-h-11 w-full flex-none items-center gap-2 border-t border-hair px-safe-3 text-left text-sm text-text hover:bg-row-hover" onClick={() => setOpen(true)}>
-      {running ? <Loader2 size={16} className="flex-none animate-spin text-dim" /> : <ArrowUpCircle size={16} className="flex-none text-dim" />}
-      <span className="min-w-0 flex-1 truncate font-medium text-strong">{WORDS.pill(pending || total)}</span>
-      <ChevronRight size={16} className="flex-none text-dim" />
-    </button>
-    {open && sheet && <sheet.Sheet label={WORDS.title} open onClose={() => setOpen(false)} focus={() => null}><div className="flex min-h-0 flex-col"><UpdatesBody {...{ groups, runnable, showHost }} title={false} /></div></sheet.Sheet>}
-  </>;
 }
