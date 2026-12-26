@@ -316,8 +316,9 @@ function newsOf({ sent, slow, behind, silent, n }: News): string | null {
   if (silent) return t.answersThere;
   if (sent.state === "refused") return t.why[sent.why ?? "failed"];
   if (sent.opened) return t.opensThere;
+  if (behind && (sent.state === "sending" || (sent.state === "waiting" && !sent.unsure))) return slow ? t.waitsForOne : null;
   if (sent.state !== "sending" && sent.state !== "delivered") return saidOf(sent);
-  if (sent.state === "sending") return !slow ? null : behind ? t.waitsForOne : t.sending;
+  if (sent.state === "sending") return slow ? t.sending : null;
   return n ? t.waitsTurn(n) : null;
 }
 /** What became of it, and what can still be done with it. It is there before there is anything to say, or nobody hears it. */
