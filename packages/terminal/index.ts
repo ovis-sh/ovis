@@ -192,6 +192,8 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
   const follow = (): void => {
     const loose = !fold.active && larger();
     host.toggleAttribute("data-adopted-grid", loose);
+    // for what the graphics card draws (webgl/place.ts). Today's screens set only the first one, also each time their window is left: their letters would jump with it
+    host.toggleAttribute("data-larger-grid", loose);
     term.setNativeScroll(options.touch && !loose && !fold.active);
     if (moved || !settled.ready()) return;
     let top = 0;

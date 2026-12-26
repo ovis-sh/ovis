@@ -7,7 +7,7 @@ test("a terminal is placed anew once its grid is no longer larger than its pane"
   const page = openPage();
   try {
     page.setGlobals({ MutationObserver: page.window.MutationObserver });
-    page.container.innerHTML = '<div class="pane-terminal" data-adopted-grid><div></div></div>';
+    page.container.innerHTML = '<div class="pane-terminal" data-larger-grid><div></div></div>';
     const terminal = page.one(".pane-terminal"), layer = terminal.firstElementChild as HTMLElement;
     let top = 8;
     const { promise: told, resolve: layoutChanged } = Promise.withResolvers<void>();
@@ -18,7 +18,7 @@ test("a terminal is placed anew once its grid is no longer larger than its pane"
     expect(place.read(1)?.y).toBe(8);
     // it has whole rows again, and what is left over is shared above and below them (terminal.css)
     top = 15;
-    terminal.removeAttribute("data-adopted-grid");
+    terminal.removeAttribute("data-larger-grid");
     await told;
     expect(place.read(1)?.y).toBe(15);
     place.dispose();
