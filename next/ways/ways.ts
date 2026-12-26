@@ -10549,8 +10549,13 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(dialog.getByText("Waiting for Claude Code to show its sign-in page…"));
     pc.signIn = { ...pc.signIn, url: "https://claude.ai/oauth?code=1", wants_code: true };
     equal(await dialog.getByRole("link", { name: "Open sign-in page" }).getAttribute("href"), "https://claude.ai/oauth?code=1");
-    await dialog.getByRole("textbox", { name: "Paste the code the page shows" }).fill(" abc#state ");
+    const code = dialog.getByRole("textbox", { name: "Paste the code the page shows" }), answer = pc.hold(/^usage\/login\/code$/);
+    await code.fill(" abc#state ");
     await dialog.getByRole("button", { name: "Send code" }).tap();
+    // it counts once: its field is empty before anybody has answered
+    await until(() => pc.parts.includes("usage/login/code"));
+    equal(await code.inputValue(), "");
+    answer();
     await see(dialog.getByText("Finishing the sign-in…"));
     pc.onRead = () => { pc.put(claude); };
     pc.signIn = { ...pc.signIn, wants_code: false, ended: true, succeeded: true, account: "sam@example.com" };
