@@ -3147,8 +3147,9 @@ export const TERMINAL_WAYS: Ways = {
     terminal.grid = { columns: 40, rows: 20 };
     terminal.print("\u23fa Answered\r\n  \u23f8 manual mode on\r\n\u25cf ok \u23f5 go\r\n$ ");
     await open("/next/pc/mini/pane/flag/terminal");
-    await shows(page, "Answered");
-    const html = await face(page).locator(".ghostty-row").evaluateAll((rows) => rows.map((row) => row.innerHTML));
+    // all rows go and are drawn anew as the letters come
+    let html: string[] = [];
+    await until(async () => (html = await face(page).locator(".ghostty-row").evaluateAll((rows) => rows.map((row) => row.innerHTML))).some((row) => row.includes("Answered")));
     ok(html.some((row) => row.includes("\u23fa\ufe0e")), html.join("\n"));
     ok(html.some((row) => row.includes("\u23f8\ufe0e")), html.join("\n"));
     ok(!html.find((row) => row.includes("ok"))!.includes("\ufe0e"));
