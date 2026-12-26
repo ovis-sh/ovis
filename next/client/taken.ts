@@ -14,17 +14,27 @@ function put(key: string, of: (kept: Kept) => Kept): void {
   if (Object.keys(others).length > 0) remember(key, JSON.stringify({ ...kept, ...others }));
 }
 
+const AGAIN_MS = 30_000;
 let asking = false, again: ReturnType<typeof setTimeout> | undefined;
-/** Fetches the themes of the PC where it goes by one that this device cannot draw: brought along on another one, or drawn here for its other side alone. */
+/** Whether the PC goes by a theme that this device cannot draw: brought along on another one, or drawn here for its other side alone. */
+function isMissing(): boolean {
+  const told = fields(said.byPc["customThemes"]), rows = fields(saved("ovis:custom-theme-rows"));
+  return ["dark", "light"].some((side) => typeof told[side] === "string" && fields(rows[side])["id"] !== `custom:${String(told[side])}`);
+}
+/** Fetches the themes of the PC until none is missing. */
 async function fetchBrought(): Promise<void> {
-  const from = said.byPc, told = fields(from["customThemes"]), rows = fields(saved("ovis:custom-theme-rows"));
-  if (asking || pending.has("customThemes") || !["dark", "light"].some((side) => typeof told[side] === "string" && fields(rows[side])["id"] !== `custom:${String(told[side])}`)) return;
-  asking = true; clearTimeout(again);
-  try { await (await import("./own-themes.ts")).fetchThemes(); }
-  catch (error) { console.warn(error); again = setTimeout(() => void fetchBrought(), 30_000); }
-  finally { asking = false; }
-  // the answer to a question from before that does not count
-  if (said.byPc !== from) void fetchBrought();
+  if (asking || !isMissing()) return;
+  clearTimeout(again);
+  const from = said.byPc;
+  if (!pending.has("customThemes")) {
+    asking = true;
+    try { await (await import("./own-themes.ts")).fetchThemes(); } catch (error) { console.warn(error); }
+    asking = false;
+    // the answer to a question from before that does not count
+    if (said.byPc !== from) return fetchBrought();
+  }
+  // there was no answer, it came while something was being saved, or it did not have the theme yet
+  if (isMissing()) again = setTimeout(() => void fetchBrought(), AGAIN_MS);
 }
 // also once something was saved: what the PC told meanwhile had to wait
 addEventListener(TOOK, () => void fetchBrought());

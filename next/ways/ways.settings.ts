@@ -421,5 +421,12 @@ export const SETTINGS_WAYS: Ways = {
     await see(sheet(page).getByText("This device can only watch. Settings shared with all devices cannot be changed here."));
     await gone(sheet(page).getByText("Imported Another."));
     equal(there().length, 11);
+    // nor once it may change them again
+    pc.preferences403 = false;
+    const told = page.waitForResponse(/\/api\/health\?scope=bridge/);
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await told;
+    await until(() => sheet(page).getByRole("button", { name: /^Import: Theme file/ }).isEnabled());
+    await gone(sheet(page).getByText("Imported Another."));
   } },
 };

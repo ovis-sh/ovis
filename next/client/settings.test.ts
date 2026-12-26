@@ -1183,6 +1183,31 @@ it("asks again for a theme after the PC did not answer, and once it was taken aw
   expect([pc.gets, kept("ovis:custom-themes")]).toEqual([3, custom]);
 });
 
+it("asks again for a theme whose answer came while something was being saved, or did not have it yet", async () => {
+  const theme = await themeOf("Brought"), custom = { themes: [theme], dark: theme.id, light: null }, plain = globalThis.setTimeout;
+  for (const why of ["being saved", "not there yet"]) {
+    store.clear(); settingsMod.refresh(false);
+    let early = true;
+    const pc = pcWith({ customThemes: custom }, () => {
+      if (!early) return null;
+      early = false;
+      if (why === "being saved") { settingsMod.pending.add("customThemes"); return null; }
+      return Response.json({ revision: 1, settings: { customThemes: { themes: [], dark: null, light: null } } });
+    });
+    let later = (): void => {};
+    globalThis.setTimeout = ((run: () => void, ms?: number) => { if (ms !== 30_000) return plain(run, ms); later = run; return plain(() => {}, 0); }) as typeof setTimeout;
+    try {
+      takenMod.take(told(custom));
+      await Bun.sleep(30);
+      expect([pc.gets, store.has("ovis:custom-theme-rows")]).toEqual([1, false]);
+      settingsMod.pending.clear();
+      later();
+      await Bun.sleep(30);
+      expect([pc.gets, kept("ovis:custom-themes")]).toEqual([2, custom]);
+    } finally { globalThis.setTimeout = plain; settingsMod.pending.clear(); }
+  }
+});
+
 it("does not put the answer to an earlier question over a theme that was brought meanwhile", async () => {
   const theirs = await themeOf("Theirs", "#201010"), mine = await themeOf("Mine"), before = { themes: [theirs], dark: theirs.id, light: null };
   let answer = (): void => {};
