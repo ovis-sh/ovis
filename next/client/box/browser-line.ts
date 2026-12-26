@@ -84,6 +84,8 @@ export class BrowserLine {
       clearInterval(asking);
       for (const timer of [this.#retry, this.#losing]) clearTimeout(timer);
       this.#losing = undefined;
+      // there is nowhere to draw one any more that is still being read
+      this.#round += 1;
       const socket = this.#socket;
       this.#over();
       // it is told that nobody comes back: else the page keeps the size of this window for a while

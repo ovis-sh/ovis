@@ -3,7 +3,7 @@ import type { BrowserInput, BrowserWord } from "../../protocol/v1.ts";
 import { BrowserLine, type Page } from "./browser-line.ts";
 
 /** What the PC does with a new connection: greets it, lets it stand, or does not take it. */
-let does: "greets" | "waits" | "refuses", sockets: Socket[], drawn: string[], reads: (() => void)[] | null, line: BrowserLine, stop: (() => void) | null;
+let does: "greets" | "waits" | "refuses", sockets: Socket[], drawn: string[], /** The pictures that take no room any more. */ closed: string[], reads: (() => void)[] | null, line: BrowserLine, stop: (() => void) | null;
 const PAGE: Page = { url: "https://example.com/", title: "Example", loading: false, back: false, forward: false, taken: true, driven: false };
 
 /** The connection of the browser, with the PC behind it. */
@@ -36,11 +36,11 @@ async function after(ms: number): Promise<void> {
 const before = ["window", "document", "location", "WebSocket", "createImageBitmap"].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
 beforeEach(async () => {
   jest.useFakeTimers();
-  [does, sockets, drawn, reads] = ["greets", [], [], null];
+  [does, sockets, drawn, closed, reads] = ["greets", [], [], [], null];
   Object.assign(globalThis, {
     window: new EventTarget(), document: Object.assign(new EventTarget(), { hidden: false }), location: { origin: "http://desk.test" }, WebSocket: Socket,
     // the name of a picture stands in it
-    createImageBitmap: async (picture: Blob) => { const name = await picture.text(); if (reads) await new Promise<void>((done) => { reads!.push(done); }); return { name, close() {} }; },
+    createImageBitmap: async (picture: Blob) => { const name = await picture.text(); if (reads) await new Promise<void>((done) => { reads!.push(done); }); return { name, close: () => { closed.push(name); } }; },
   });
   line = new BrowserLine("/v1/panes/p/browser");
   stop = line.start({ width: 600, height: 700, sharpness: 2 }, (picture) => { drawn.push((picture as unknown as { name: string }).name); });
@@ -137,6 +137,16 @@ it("draws the newest picture, passes over those that came while one was read, an
   reads.shift()!();
   await until(() => last().heard.length === 3);
   expect([drawn.length, line.now().drawn]).toEqual([2, false]);
+  // or of one that nobody shows any more
+  last().says({ type: "page", uses: true, page: PAGE });
+  last().shows("last");
+  await until(() => reads!.length === 1);
+  const { length } = closed;
+  stop!();
+  stop = null;
+  reads.shift()!();
+  await until(() => closed.length > length);
+  expect([drawn.length, closed.at(-1)]).toEqual([2, "last"]);
 });
 
 it("draws nothing where nobody sees it, and has a new connection when somebody comes back after long", async () => {
