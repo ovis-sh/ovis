@@ -5543,18 +5543,16 @@ export const WAYS: Ways = {
     pc.gone("question:q1");
     await open("/next/pane/pay");
     await see(box(page));
+    // what its own pane is called is told after it, so that has come once this is seen
     const looks = (): Promise<number> => page.evaluate<number>("looks"), told = async (title: string): Promise<void> => {
       pc.change("retry", { title });
-      await until(() => page.evaluate<boolean>(`document.querySelector(".list")?.textContent?.length > 0`));
-      await page.waitForTimeout(100);
+      pc.change("pay", { title: `${title} here` });
+      await see(page.getByText(`${title} here`, { exact: true }).first());
     };
     // the parts that come after the first picture draw the tabs, too
-    let before = -1, same = 0;
-    await until(async () => { await told(`Early ${same}`); const now = await looks(); same = now === before ? same + 1 : 0; before = now; return same >= 4; });
-    // what the page shows of its own pane tells that the news has come through
+    let before = -1, same = 0, all = 0;
+    await until(async () => { await told(`Early ${all++}`); const now = await looks(); same = now === before ? same + 1 : 0; before = now; return same >= 4; });
     for (let i = 0; i < 5; i++) await told(`News ${i}`);
-    pc.change("pay", { title: "Its own news" });
-    await see(page.getByText("Its own news").first());
     equal(await looks(), before);
   } },
 
