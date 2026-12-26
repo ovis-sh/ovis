@@ -34,9 +34,10 @@ export function usePressed(): [pressed: boolean, press: (event: PointerEvent) =>
     setPressed(true);
     // nothing tells of the end of one over a page within this one, or in a menu of the browser
     endIn(3_000);
-    // the click of a finger comes a moment after it has left
+    // the click of a finger comes a moment after it has left, and with it the press is over
     const listens = new AbortController(), end = (): void => { listens.abort(); endIn(500); };
     for (const kind of ["pointerup", "pointercancel"]) addEventListener(kind, end, { signal: listens.signal });
+    addEventListener("click", () => endIn(0), { once: true });
   }];
 }
 

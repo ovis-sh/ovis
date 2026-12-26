@@ -3121,6 +3121,27 @@ export const TERMINAL_WAYS: Ways = {
     equal(new URL(page.url()).pathname, TERMINAL);
     equal(terminal.typed, "");
   } },
+  "a press on a row of a phone's menu is for that row, though others come in the middle of it": { async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), more = page.getByRole("button", { name: "More" }), search = page.getByRole("search");
+    terminal.print("$ here");
+    // the rows for its size are there once the terminal has told that
+    terminal.late = true;
+    await open(TERMINAL);
+    await until(() => terminal.opened === 1);
+    await tap(more);
+    await page.getByRole("button", { name: "Find in terminal" }).hover();
+    await page.mouse.down();
+    terminal.redraw();
+    await shows(page, "here");
+    await Bun.sleep(300);
+    await page.mouse.up();
+    await see(search);
+    // and they stand there the next time
+    await tap(search.getByRole("button", { name: "Close" }));
+    await gone(search);
+    await tap(more);
+    await see(page.getByRole("button", { name: "Original width" }));
+  } },
   "Claude's record and pause signs draw with text presentation while copy and find stay plain": { async walk({ page, pcs, open }) {
     const terminal = pcs.get("mini")!.terminal("flag");
     terminal.grid = { columns: 40, rows: 20 };
