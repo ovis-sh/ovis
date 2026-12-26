@@ -85,6 +85,47 @@ const loseOnce = (page: Page, path: string): Promise<void> => page.evaluate((pat
   globalThis.fetch = Object.assign((...given: Parameters<typeof fetch>) => { if (given[0] !== path) return real(...given); globalThis.fetch = real; document.documentElement.dataset["lost"] = path; return Promise.reject(new TypeError("gone")); }, real);
 }, path);
 
+/** What the rings of agents at work look like, by the pixels of the page: neither engine tells which step of a moving picture it shows. */
+function ringsOf(page: Page) {
+  /** Of each sign that nothing lies over, which of its pixels are rather of the theme's colour for it than of the ground, and how far the nearest is from that. */
+  const looks = async (signs: Locator): Promise<{ shape: string; off: number; colour: number[] }[]> => {
+    const places = () => signs.evaluateAll((all) => all.flatMap((sign) => { const { x, y, width, height } = sign.getBoundingClientRect(); return document.elementFromPoint(x + width / 2, y + height / 2) === sign ? [{ x, y, width, height }] : []; }));
+    let boxes = await places(), png = "";
+    // a row may just go to another place
+    await until(async () => { const had = JSON.stringify(boxes); png = (await page.screenshot()).toString("base64"); boxes = await places(); return JSON.stringify(boxes) === had; });
+    return page.evaluate(async ({ png, boxes }) => {
+      const image = new Image(), canvas = document.createElement("canvas"), ink = canvas.getContext("2d", { willReadFrequently: true })!;
+      image.src = `data:image/png;base64,${png}`;
+      await image.decode();
+      [canvas.width, canvas.height] = [image.width, image.height];
+      ink.drawImage(image, 0, 0);
+      ink.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--working");
+      ink.fillRect(0, 0, 1, 1);
+      const own = [...ink.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+      return boxes.map(({ x, y, width, height }) => {
+        const { data } = ink.getImageData(Math.round(x), Math.round(y), Math.round(width), Math.round(height)), pixels = Array.from({ length: data.length / 4 }, (_, i) => [...data.slice(4 * i, 4 * i + 3)]);
+        const off = (one: number[], other: number[]): number => Math.max(...one.map((part, i) => Math.abs(part - other[i]!)));
+        return { shape: pixels.map((one) => off(one, own) < off(one, pixels[0]!) ? "#" : ".").join(""), off: Math.min(...pixels.map((one) => off(one, own))), colour: own };
+      });
+    }, { png, boxes });
+  };
+  /** What they look like in more than a turn: at no even distance, which could meet the same step each time. */
+  const pictures = async (signs: Locator): Promise<Set<string>> => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 8; i += 1) {
+      const now = await looks(signs);
+      ok(now.length > 0 && now.every(({ off }) => off < 30), `not all in the colour of the theme: ${now.map(({ off }) => off).join()}`);
+      equal(new Set(now.map(({ shape }) => shape)).size, 1, `not as one: ${now.map(({ shape }) => shape).join(" ")}`);
+      seen.add(now[0]!.shape);
+      await Bun.sleep(30 + 17 * i);
+    }
+    return seen;
+  };
+  /** So many are seen, their rows have their places, and the theme is there. */
+  const settled = (signs: Locator, many: number): Promise<void> => until(async () => { const now = await looks(signs); return now.length >= many && now.every(({ off }) => off < 30); });
+  return { looks, pictures, settled };
+}
+
 export const WAYS: Ways = {
   "from an alert to an answer": { async walk({ page, pc, open }) {
     await open();
@@ -7329,50 +7370,18 @@ export const WAYS: Ways = {
     await page.addInitScript(() => { localStorage.setItem("ovis:settings", '{"theme":"dark","darkTheme":"codex"}'); });
     await open("/next/");
     const list = page.locator(".list"), background = list.getByRole("img", { name: "Background" }), working = list.getByRole("img", { name: "Working" });
-    /** Of each sign that nothing lies over, which of its pixels are rather of the theme's colour for it than of the ground, and how far the nearest is from that. */
-    const looks = async (signs: Locator): Promise<{ shape: string; off: number }[]> => {
-      const places = () => signs.evaluateAll((all) => all.flatMap((sign) => { const { x, y, width, height } = sign.getBoundingClientRect(); return document.elementFromPoint(x + width / 2, y + height / 2) === sign ? [{ x, y, width, height }] : []; }));
-      let boxes = await places(), png = "";
-      // a row may just go to another place
-      await until(async () => { const had = JSON.stringify(boxes); png = (await page.screenshot()).toString("base64"); boxes = await places(); return JSON.stringify(boxes) === had; });
-      return page.evaluate(async ({ png, boxes }) => {
-        const image = new Image(), canvas = document.createElement("canvas"), ink = canvas.getContext("2d", { willReadFrequently: true })!;
-        image.src = `data:image/png;base64,${png}`;
-        await image.decode();
-        [canvas.width, canvas.height] = [image.width, image.height];
-        ink.drawImage(image, 0, 0);
-        const own = /^#(..)(..)(..)$/.exec(getComputedStyle(document.documentElement).getPropertyValue("--working").trim())!.slice(1).map((part) => parseInt(part, 16));
-        return boxes.map(({ x, y, width, height }) => {
-          const { data } = ink.getImageData(Math.round(x), Math.round(y), Math.round(width), Math.round(height)), pixels = Array.from({ length: data.length / 4 }, (_, i) => [...data.slice(4 * i, 4 * i + 3)]);
-          const off = (one: number[], other: number[]): number => Math.max(...one.map((part, i) => Math.abs(part - other[i]!)));
-          return { shape: pixels.map((one) => off(one, own) < off(one, pixels[0]!) ? "#" : ".").join(""), off: Math.min(...pixels.map((one) => off(one, own))) };
-        });
-      }, { png, boxes });
-    };
-    /** What they look like in more than a turn: at no even distance, which could meet the same step each time. */
-    const pictures = async (signs: Locator): Promise<Set<string>> => {
-      const seen = new Set<string>();
-      for (let i = 0; i < 8; i += 1) {
-        const now = await looks(signs);
-        ok(now.length > 0 && now.every(({ off }) => off < 30), `not all in the colour of the theme: ${now.map(({ off }) => off).join()}`);
-        equal(new Set(now.map(({ shape }) => shape)).size, 1, `not as one: ${now.map(({ shape }) => shape).join(" ")}`);
-        seen.add(now[0]!.shape);
-        await Bun.sleep(30 + 17 * i);
-      }
-      return seen;
-    };
-    /** The rows have their places, and the theme is there. */
-    const settled = (many: number): Promise<void> => until(async () => { const now = await looks(working); return now.length >= many && now.every(({ off }) => off < 30); });
-    await settled(2);
+    const { looks, pictures, settled } = ringsOf(page);
+    await settled(working, 2);
     ok((await pictures(working)).size > 2);
     // one that comes later falls in
     const had = (await looks(working)).length;
     pc.change("count", { status: "working" });
-    await settled(had + 1);
+    await settled(working, had + 1);
     ok((await pictures(working)).size > 2);
+    equal(await working.first().evaluate((sign) => getComputedStyle(sign).maskImage), "none");
     pc.put({ ...pc.entities.get("pc") as Pc, settings: { theme: "light", lightTheme: "catppuccin" } });
     await see(page.locator('html[data-palette="catppuccin"]'));
-    await settled(had + 1);
+    await settled(working, had + 1);
     ok((await pictures(working)).size > 2);
     await page.emulateMedia({ reducedMotion: "reduce" });
     let stands = new Set<string>();
@@ -7384,6 +7393,22 @@ export const WAYS: Ways = {
     ok(![...whole].some((one) => stands.has(one)));
     await page.emulateMedia({ reducedMotion: "no-preference" });
     deepEqual(await pictures(background), whole);
+  } },
+
+  "the ring of an agent at work turns in the colour of a theme that somebody brought along too, however that is written, and as no mask, which costs WebKit twice as much": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const names = "bg bg-panel bg-elevated bg-hover bg-input border border-strong text text-dim text-strong accent accent-tint primary primary-text notice scrim shadow-card shadow-drawer status-working status-working-tint status-blocked status-blocked-tint status-done status-done-tint syntax-function syntax-keyword syntax-string syntax-number syntax-type syntax-variable syntax-meta".split(" ");
+    const row = (id: string, notice: string): object => ({ id: `custom:${id}`, mode: "dark", vars: { ...Object.fromEntries(names.map((name) => [name, "#aabbcc"])), bg: "#102030", "bg-panel": "#203040", "bg-hover": "#304050", notice }, terminal: { background: "#112233", foreground: "#ddeeff" } });
+    const working = page.locator(".list").getByRole("img", { name: "Working" }), { looks, pictures, settled } = ringsOf(page);
+    for (const [id, notice, seen] of [["0123abcd", "#ffb86c", [255, 184, 108]], ["4567abcd", "rgb(255 0 200)", [255, 0, 200]]] as const) {
+      await page.addInitScript(([themes, rows]) => { localStorage.setItem("ovis:settings", '{"theme":"dark","darkTheme":"codex"}'); localStorage.setItem("ovis:custom-themes", themes!); localStorage.setItem("ovis:custom-theme-rows", rows!); }, [JSON.stringify({ themes: [], dark: id, light: null }), JSON.stringify({ dark: row(id, notice) })]);
+      await open("/next/");
+      await see(page.locator('html[data-palette="own-dark"]'));
+      await settled(working, 2);
+      deepEqual((await looks(working))[0]!.colour, [...seen]);
+      ok((await pictures(working)).size > 2);
+      equal(await working.first().evaluate((sign) => getComputedStyle(sign).maskImage), "none");
+    }
   } },
 
   "however many agents work, the browser has no more layers to put together for each frame, and the page nothing to do for their signs": { on: "chromium", size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {

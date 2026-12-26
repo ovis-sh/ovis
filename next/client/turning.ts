@@ -6,7 +6,8 @@ import type { Plugin } from "vite";
  * may be a hundred of them for hours, and an animation gives each a layer of its own, which makes a frame of a chat that is
  * scrolled three times as long; a timer has the page do more at rest than anything else on it. So it is a moving picture:
  * the browser shows its next step by itself, the same one in all of them, and none in a page that is out of sight. As a
- * mask it could take any colour, but that costs WebKit twice as much, so the build draws one for each theme.
+ * mask it could take any colour, but that costs WebKit twice as much, so the build draws one for each theme, and own-theme.ts
+ * puts the colour of one that somebody brought along into its palette, the first chunk behind the head.
  */
 const STEPS = 8, TURN_S = .9;
 /** Four times its 11px, which stays sharp on every screen: a circle through the middle of its line, half of that line, and how much of it is seen where it is faint. */
