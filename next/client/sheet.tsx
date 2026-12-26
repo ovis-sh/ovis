@@ -100,7 +100,7 @@ export function Side({ label, open, width, onClose, onGone, children }: { label:
         {/* opened by the key of the search, it has its field already */}
         <Dialog.Popup ref={list} initialFocus={() => document.querySelector<HTMLElement>(".list input[data-sought]") ?? document.querySelector<HTMLElement>(".list") ?? true} className={`fixed bottom-0 left-0 ${UNDER} ${width} touch-pan-y shadow-drawer outline-none transition-transform [transform:translateX(0)] data-starting-style:[transform:translateX(-100%)] data-ending-style:[transform:translateX(-100%)] ${moves}`}>
           <Dialog.Title className="sr-only">{label}</Dialog.Title>
-          <Rests.Provider value={rests.current.away && !uses}>{rests.current.shown}</Rests.Provider>
+          <Rests.Provider value={rests.current.away}>{rests.current.shown}</Rests.Provider>
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>

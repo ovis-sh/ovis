@@ -12399,7 +12399,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await hidden(), was);
     await turn();
     await see(row);
-    await until(async () => await age() === "9m");
+    // at once, and not only with the next turn of its clock
+    equal(await age(), "9m");
   } },
 
   "the list of a phone is not drawn anew while it is away, and has all that was told meanwhile once it comes": { async walk({ page, pc, open }) {
