@@ -224,7 +224,9 @@ export function PaneScreen(props: ScreenProps) {
         {pulls && <PullFoot key={home} pulls={pulls} />}
         {settings.pcLoad && load && <load.PcLoad pc={pc} />}
         <div className="ml-auto flex min-w-0 items-center gap-2.5">
-          {waiting > 0 && <a className="flex h-6 flex-none items-center gap-1 rounded-full bg-blocked-soft px-2 font-medium text-strong" href={elsewhere[0]} {...elsewhere[0] && use("status_bar_waiting")} title={elsewhere[0] && t.nextWaiting}><CircleHelp size={12} className="text-blocked" />{t.needYou(waiting)}</a>}
+          {/* the one that is open is counted as in the list, but there is nowhere to go for it */}
+          {elsewhere[0] ? <a className="flex h-6 flex-none items-center gap-1 rounded-full bg-blocked-soft px-2 font-medium text-strong" href={elsewhere[0]} {...use("status_bar_waiting")} title={t.nextWaiting}><CircleHelp size={12} className="text-blocked" />{t.needYou(waiting)}</a>
+            : waiting > 0 && <span className="flex flex-none items-center gap-1"><CircleHelp size={12} className="text-blocked" />{t.needYou(waiting)}</span>}
           {updates && <updates.UpdatesPill pcs={pcs} current={pc} />}
           <span className={`flex min-w-0 items-center gap-1 text-dim ${stuck ? "" : "flex-none"} ${waiting ? "before:mr-1.5 before:h-3 before:w-px before:bg-hair" : ""}`}><i className={`size-1.5 flex-none rounded-full ${isOn(pc) && !stuck ? "bg-done" : "bg-notice"}`} />{stuck ? <span className="truncate text-notice" title={stuck}>{stuck}</span> : t.connection[isOn(pc) ? "live" : pc.connection]}</span>
         </div>

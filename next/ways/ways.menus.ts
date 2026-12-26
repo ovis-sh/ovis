@@ -896,6 +896,49 @@ export const MENU_WAYS: Ways = {
     equal(await page.getByRole("dialog").count(), 0);
   } },
 
+  "the Enter that ends a syllable saves no name that is written in its place": { ...PC, async walk({ page, pc, open }) {
+    pc.onChange = () => null;
+    await open("/next/pane/pay");
+    const places = [[row(page, "tab", "pay-tab"), "Rename tab"], [row(page, "workspace", "|checkout"), "Rename workspace"], [row(page, "pc", "/pc/mini|"), "Rename…"], [page.locator('[data-menu="pane:pay"] header').first(), "Rename pane"]] as const;
+    for (const [on, choice] of places) {
+      await menuOf(page, on);
+      await entry(page, choice).click();
+      const name = page.locator("form.contents input");
+      await see(name);
+      await name.fill("");
+      if (page.context().browser()!.browserType().name() === "chromium") {
+        const keys = await page.context().newCDPSession(page);
+        await keys.send("Input.imeSetComposition", { text: "하", selectionStart: 1, selectionEnd: 1 });
+        await page.keyboard.press("Enter");
+      }
+      // Safari tells it by the number alone, once the syllable is written
+      for (const how of [{ isComposing: true }, { keyCode: 229 }]) equal(await name.evaluate((name, how) => name.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...how })), how), false, choice);
+      await Bun.sleep(200);
+      equal(await name.count(), 1, choice);
+      deepEqual([pc.layouts, pc.keeps], [[], []]);
+      await name.fill("한글");
+      await page.keyboard.press("Enter");
+      await until(() => pc.layouts.length + pc.keeps.length === 1);
+      ok(JSON.stringify([pc.layouts, pc.keeps]).includes("한글"));
+      pc.layouts.length = pc.keeps.length = 0;
+    }
+  } },
+
+  "the line at the bottom counts the failed agent that is open, and leads on only where another one waits": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle", failed: true });
+    await open("/next/pane/pay");
+    const line = page.locator("main footer");
+    await see(line.getByText("1 needs you"));
+    equal(await line.locator("a", { hasText: "needs you" }).count(), 0);
+    equal(await line.getByTitle("Open the next one that waits").count(), 0);
+    pc.change("export", { status: "idle", failed: true });
+    await line.getByRole("link", { name: "2 need you" }).click();
+    await until(() => page.url().includes("/pane/export"));
+    await line.getByRole("link", { name: "2 need you" }).click();
+    await until(() => page.url().includes("/pane/pay"));
+  } },
+
   "a PC is renamed from its row, and its workspaces are put in order": { ...PC, async walk({ page, pc, open }) {
     pc.onChange = () => null;
     const mini = row(page, "pc", "/pc/mini|");
