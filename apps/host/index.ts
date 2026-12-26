@@ -62,7 +62,7 @@ import { herdrCoreFacts, rediscoverHc } from "./herdr-core/discovery.ts";
 import { HC_RELEASE, hcInstallTarget, installHc } from "./herdr-core/install.ts";
 import { userHome } from "../../packages/protocol/user-home.ts";
 import { LOCAL_MACHINE, paneStorageId, type RuntimeFallback } from "../../packages/protocol/machines.ts";
-import { sharedPreferencesBody } from "../../packages/protocol/preferences.ts";
+import { lastPressOf, sharedPreferencesBody } from "../../packages/protocol/preferences.ts";
 import { paneAlertsMuted } from "../../packages/protocol/notify-policy.ts";
 import { defaultStateDir } from "./services/notify/push.ts";
 import { mergeSiblingState, recordedLegacyCredential, siblingStateDir } from "./services/state-merge.ts";
@@ -701,7 +701,8 @@ export function createServer(
   // the DevTools Protocol on a loopback port of its own (agent-cdp-server.ts)
   const browserControls = browserPanels && machines
     ? new BrowserControls({ panels: browserPanels, machines: () => machines.list(), localSnapshot: core.passiveSnapshot, openPage: new AgentBrowser(join(stateDir, AGENT_BROWSER_DIR)).openPage, cdp: true,
-      toolConnected: () => options.telemetry?.host.count("browser_agent_tool") }) : null;
+      toolConnected: () => options.telemetry?.host.count("browser_agent_tool"),
+      lastPress: () => lastPressOf(preferences.get().settings) }) : null;
   if (browserPanels) machines?.subscribe((event) => {
     if (event.type !== "machines") return;
     browserPanels.observe(event.machines);

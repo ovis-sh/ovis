@@ -426,6 +426,137 @@ describe("the person takes over", () => {
   }));
 });
 
+describe("the agent hands the page over", () => {
+  const REASON = "Sign in, please";
+  const settle = async (): Promise<void> => { for (let turn = 0; turn < 50; turn++) await Promise.resolve(); };
+  const framed = { data: "data:image/jpeg;base64,AAAA", width: 1280, height: 800 };
+
+  it("it is the person's as if they had taken it, with the agent's reason, until they give it back", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages();
+    const { controls, panelId, tick } = await setup(dir, fake.open);
+    const { key } = await controls.start(panelId, "w1:p1");
+    expect(controls.askedBy("w1:p1")).toBeUndefined();
+    tick(500);
+    // neither its address nor its title from here on
+    expect(await controls.handOver(panelId, key, REASON)).toMatchObject({ holder: "person", url: "", title: "", last_action: { by: "agent", kind: "hand-over", reason: REASON, at: 1_500 } });
+    await controls.input(panelId, { kind: "text", text: "secret" });
+    tick(7 * 24 * 60 * 60_000);
+    for (const action of [{ kind: "read" }, { kind: "screenshot" }, { kind: "press", key: "a" }] as const) await refused(controls.act(panelId, key, action), "browser_control_paused");
+    // whoever takes what they have already changes nothing of it
+    expect(controls.take(panelId)).toMatchObject({ url: "http://localhost:5173/", last_action: { kind: "hand-over", reason: REASON } });
+    expect(controls.beside("w1:p1")).toMatchObject({ taken: true, driven: true, reason: REASON });
+    expect([controls.askedBy("w1:p1"), controls.askedBy("w1:p2")]).toEqual([{ at: 1_500, reason: REASON }, undefined]);
+
+    expect(controls.handBack(panelId)).toMatchObject({ holder: "agent", last_action: { by: "person", kind: "hand-back" } });
+    expect([controls.beside("w1:p1")!.reason, controls.askedBy("w1:p1")]).toEqual([undefined, undefined]);
+    expect(await controls.act(panelId, key, { kind: "read" })).toMatchObject({ page: { text: "hello" } });
+    // one they take themselves has nobody's reason
+    controls.take(panelId);
+    expect([controls.beside("w1:p1")!.reason, controls.askedBy("w1:p1")]).toEqual([undefined, undefined]);
+  }));
+
+  it("once what it did there before is done, and not where the person has it by then or already", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages();
+    const { controls, panelId } = await setup(dir, fake.open);
+    const { key } = await controls.start(panelId, "w1:p1");
+    const typing = fake.hold("type"), typed = controls.act(panelId, key, { kind: "type", text: "Kim" });
+    await typing.began;
+    const handed = controls.handOver(panelId, key, REASON);
+    expect(controls.heldByPerson(panelId)).toBe(false);
+    typing.release();
+    expect(await typed).toMatchObject({ kind: "done" });
+    await handed;
+    expect(fake.sent).toEqual(["1 type Kim"]);
+    // asked again, as after an answer that was lost
+    await refused(controls.handOver(panelId, key, "Something else"), "browser_control_paused");
+    expect(controls.askedBy("w1:p1")!.reason).toBe(REASON);
+
+    controls.handBack(panelId);
+    const pressing = fake.hold("press"), pressed = controls.act(panelId, key, { kind: "press", key: "a" }).catch((error: unknown) => error), late = controls.handOver(panelId, key, REASON).catch((error: unknown) => error);
+    await pressing.began;
+    controls.take(panelId);
+    pressing.release();
+    expect([await pressed, await late]).toMatchObject([{ code: "browser_control_paused" }, { code: "browser_control_paused" }]);
+    expect(controls.askedBy("w1:p1")).toBeUndefined();
+    controls.handBack(panelId);
+    await refused(controls.handOver(panelId, "another-key", REASON), "browser_control_not_yours");
+    controls.endByAgent(panelId, key);
+    await refused(controls.handOver(panelId, key, REASON), "browser_control_ended");
+  }));
+
+  it("whoever waits for it hears that it is the agent's again, or closed, and before that nothing of what the person does there", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages();
+    const { controls, panelId } = await setup(dir, fake.open);
+    const { key } = await controls.start(panelId, "w1:p1");
+    const [page] = fake.opened;
+    /** What an agent is answered, and whether it is yet. */
+    const waits = async (after: number) => {
+      let told = false;
+      const answer = controls.state(panelId, after, undefined, true).finally(() => { told = true; });
+      await settle();
+      return { answer, told: () => told };
+    };
+    const before = await controls.state(panelId, undefined, undefined, true), first = await waits(before.seq);
+    await controls.handOver(panelId, key, REASON);
+    const held = await first.answer;
+    expect(held.control).toMatchObject({ holder: "person", url: "" });
+
+    const next = await waits(held.seq);
+    page!.frame(framed);
+    page!.leads("http://localhost:5173/welcome");
+    await controls.input(panelId, { kind: "text", text: "secret" });
+    await settle();
+    expect(next.told()).toBe(false);
+    // asked now and then, it is told the same, though a window is told each time
+    const window = await controls.state(panelId);
+    expect(await controls.state(panelId, undefined, undefined, true)).toEqual({ ...held, frame: null });
+    page!.frame(framed);
+    expect((await controls.state(panelId, window.seq)).seq).toBeGreaterThan(window.seq);
+    expect(next.told()).toBe(false);
+    controls.handBack(panelId);
+    expect((await next.answer).control).toMatchObject({ holder: "agent", url: "http://localhost:5173/welcome", last_action: { kind: "hand-back" } });
+
+    await controls.handOver(panelId, key, REASON);
+    const last = await waits((await controls.state(panelId, undefined, undefined, true)).seq);
+    controls.close(panelId);
+    expect((await last.answer).control).toBeNull();
+    await refused(controls.state(panelId, undefined, undefined, true), "browser_panel_closed");
+  }));
+
+  it("does not come before another one that the person has there, which would take what they write in that", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages();
+    const { controls, panels, panelId, tick } = await setup(dir, fake.open);
+    const other = (await panels.open({ machineId: "local", paneId: "w1:p1", url: "https://example.com/" })).id;
+    const { key } = await controls.start(panelId, "w1:p1"), second = await controls.start(other, "w1:p1");
+    controls.take(panelId);
+    tick(1);
+    await controls.handOver(other, second.key, REASON);
+    expect(controls.beside("w1:p1")).toMatchObject({ id: panelId, reason: undefined });
+    // what waits is told all the same, and comes as soon as they are done with the first
+    expect(controls.askedBy("w1:p1")!.reason).toBe(REASON);
+    controls.handBack(panelId);
+    expect(controls.beside("w1:p1")).toMatchObject({ id: other, reason: REASON });
+    tick(1);
+    await controls.handOver(panelId, key, "And this one");
+    expect([controls.beside("w1:p1")!.id, controls.askedBy("w1:p1")!.reason]).toEqual([other, REASON]);
+  }));
+
+  it("nobody waits for it any more once that agent or its panel is gone, though the person has it still", () => withTempDir("ovis-control-", async (dir) => {
+    const { controls, panels, panelId, roster: shows } = await setup(dir, pages().open);
+    const runs = (agent?: string): void => shows([{ ...TWO_TABS[0]!, ...agent && { agent } }, ...TWO_TABS.slice(1)]);
+    runs("claude");
+    const { key } = await controls.start(panelId, "w1:p1");
+    await controls.handOver(panelId, key, REASON);
+    // another agent has come there, and none
+    for (const [agent, reason] of [["codex", undefined], [undefined, undefined], ["claude", REASON]] as const) {
+      runs(agent);
+      expect([agent, controls.askedBy("w1:p1")?.reason]).toEqual([agent, reason]);
+    }
+    panels.close(panelId);
+    expect([controls.askedBy("w1:p1"), controls.heldByPerson(panelId)]).toEqual([undefined, true]);
+  }));
+});
+
 describe("the control ends", () => {
   it("with the agent's pane, with the panel, and with the server; not with a tab's hold while the panel stays", () => withTempDir("ovis-control-", async (dir) => {
     const fake = pages();

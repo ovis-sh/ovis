@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { CONTROL_WAIT_MS, type ControlHolder } from "../../packages/protocol/browser-control.ts";
 import { taskNeedsAttention, TASK_WAIT_MS, type NativeTask } from "../../packages/protocol/native-task.ts";
 import { OvisError, type OvisClient } from "../../packages/sdk/index.ts";
 import { FOLLOW_DOWN_MS, followTasks, parseFollowed } from "./follow-tasks.ts";
@@ -6,6 +7,7 @@ import { runSdkCommand } from "./sdk-cmd.ts";
 
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
+const PAGE = "bp_0123456789abcdef01234567";
 const away = () => new OvisError({ kind: "unreachable", code: "unreachable", message: "refused" });
 
 /**
@@ -23,7 +25,7 @@ function world() {
     }
   })();
   const cards = new Map<string, { id: string; question: string; options: string[] }>();
-  const state = { clock: 0, up: true, busy: false, roster: true, dated: true as boolean | Error, silent: false, unanswered: 0, connects: 0, lists: 0 };
+  const state = { clock: 0, up: true, busy: false, roster: true, dated: true as boolean | Error, silent: false, unanswered: 0, connects: 0, lists: 0, looks: 0 };
   let due: { at: number; run: () => void }[] = [];
   const at = (ms: number, run: () => void) => { due.push({ at: ms, run }); };
   const wakes = new Set<() => void>();
@@ -63,7 +65,26 @@ function world() {
     signal.addEventListener("abort", () => { wakes.delete(wake); reject(new OvisError({ kind: "timeout", code: "aborted", message: "The request was aborted." })); }, { once: true });
     wake();
   });
+  /** Who has a page: null once nobody controls it. A panel that is closed is not in it. */
+  const pages = new Map<string, { holder: ControlHolder | null; seq: number }>();
+  const page = (id: string, holder: ControlHolder | "closed" | null) => {
+    if (holder === "closed") pages.delete(id); else pages.set(id, { holder, seq: (pages.get(id)?.seq ?? 0) + 1 });
+    for (const wake of [...wakes]) wake();
+  };
+  const controlState = async (id: string, { after, signal }: { after?: number; signal: AbortSignal }) => {
+    await answers(signal);
+    state.looks++;
+    const now = () => { reach(); const { holder, seq } = pages.get(id) ?? (() => { throw new OvisError({ kind: "not_found", code: "browser_panel_closed", message: "closed" }); })(); return { seq, control: holder && { holder }, frame: null }; };
+    if (now().seq > (after ?? 0)) return now();
+    await new Promise<void>((resolve) => {
+      const over = () => { wakes.delete(wake); resolve(); }, wake = () => { if (!state.up || pages.get(id)?.seq !== after) over(); };
+      wakes.add(wake);
+      timer(CONTROL_WAIT_MS, signal, over);
+    });
+    return now();
+  };
   const client = {
+    browser: { controlState },
     tasks: { list: async ({ signal }: { signal?: AbortSignal } = {}) => { await answers(signal); state.lists++; return [...tasks.values()]; }, wait },
     sessions: {
       list: async ({ signal }: { signal?: AbortSignal } = {}) => { await answers(signal); if (!state.roster) throw away(); return [...panes].map(([paneId, pane]) => ({ paneId, ...pane })); },
@@ -101,7 +122,7 @@ function world() {
     }
     return { out, code, failed, next: /^ovis sdk follow (.+)$/m.exec(out)?.[1]?.split(" ") ?? [] };
   };
-  return { put, at, follow, state, panes, cards, tasks, link: { dies: () => { wakes.clear(); } } };
+  return { put, at, follow, state, panes, cards, tasks, page, link: { dies: () => { wakes.clear(); } } };
 }
 
 const report = (summary: string) => ({ state: "done" as const, report: { outcome: "completed" as const, summary, artifacts: [] } });
@@ -245,6 +266,50 @@ describe("ovis sdk follow", () => {
     expect(alone.out).toContain("has no record on this Ovis");
     put(A, { report: undefined as never, reason: "task_report_missing" });
     expect((await follow(`${A}:e`)).out).toBe("None of them is left to wait for.\n");
+  });
+
+  describe("a page that the person has", () => {
+    it("is waited for until it is the agent's again, alone or beside a task, and asked for no oftener than the host lets go", async () => {
+      const { page, put, at, follow, state } = world();
+      page(PAGE, "person");
+      at(60 * 60_000, () => { page(PAGE, "agent"); });
+      const { code, out, next } = await follow(PAGE);
+      expect([code, next]).toEqual([0, []]);
+      expect(state.clock).toBeLessThan(60 * 60_000 + 1_000);
+      expect(out).toBe(`Page ${PAGE} is yours again.\nNext: read it (browser.read) before you act: the person has used it meanwhile.\n\nNone of them is left to wait for.\n`);
+      // two for each time that the host lets the read go: the one that waits, and the one after it
+      expect(state.looks).toBeLessThanOrEqual(2 * Math.ceil(60 * 60_000 / CONTROL_WAIT_MS) + 2);
+      // no task is asked for where there is none
+      expect(state.lists).toBe(0);
+
+      page(PAGE, "person");
+      put(A, {});
+      at(state.clock + 60_000, () => { put(A, report("done")); });
+      const first = await follow([A, PAGE]);
+      expect(first.out).toContain(`Still running:\n  ${PAGE} (the person has it)`);
+      expect(first.next).toEqual([PAGE]);
+      put(B, {});
+      at(state.clock + 60_000, () => { page(PAGE, "agent"); });
+      const second = await follow([PAGE, B]);
+      expect([second.out.includes("is yours again"), second.next]).toEqual([true, [B]]);
+      page(PAGE, "person");
+      expect(await follow(PAGE, { timeoutMs: 60_000 })).toMatchObject({ out: expect.stringContaining("Nothing new in 60 seconds."), next: [PAGE] });
+    });
+
+    it("is over where it was closed, or its browser went, as with a restart of Ovis", async () => {
+      for (const [ends, says] of [["closed", /was closed.*\nNext: open no other one/], [null, /under nobody's control any more.*\nNext: start a new control/]] as const) {
+        const { page, at, follow } = world();
+        page(PAGE, "person");
+        at(90_000, () => { page(PAGE, ends); });
+        const { code, out, next } = await follow(PAGE);
+        expect([code, out, next]).toEqual([0, expect.stringMatching(says), []]);
+      }
+      const { page, at, follow, state } = world();
+      page(PAGE, "person");
+      at(30_000, () => { state.up = false; page(PAGE, null); });
+      at(50_000, () => { state.up = true; });
+      expect((await follow(PAGE)).out).toContain("Ovis was restarted");
+    });
   });
 
   describe("when Ovis restarts", () => {
@@ -467,7 +532,7 @@ describe("ovis sdk follow on the command line", () => {
     for (const args of [[], ["--help"], [A, "-h"]]) {
       const { code, out } = await run(args);
       expect(code).toBe(0);
-      expect(out).toContain("Usage: ovis sdk follow <taskId>...");
+      expect(out).toContain("Usage: ovis sdk follow <taskId|panelId>...");
     }
   });
 });
