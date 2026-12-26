@@ -5444,6 +5444,27 @@ export const WAYS: Ways = {
     ok(Math.abs(still - mine) <= 2, `${mine}, and after the other window ${still}`);
   } },
 
+  "a chat is not drawn anew for what the PC tells of another pane, but for what it tells of its own": { size: { width: 1280, height: 700 }, async walk({ page, pc, open }) {
+    // it asks what is marked each time that it is drawn
+    await page.addInitScript(`{ const real = getSelection; globalThis.drawn = 0; globalThis.getSelection = () => { drawn += 1; return real.call(globalThis); }; }`);
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    await see(page.locator(".chat .row"));
+    const drawn = (): Promise<number> => page.evaluate<number>("drawn"), title = async (pane: string, words: string): Promise<void> => { pc.change(pane, { title: words }); await see(page.locator(".list").getByText(words).first()); };
+    // what comes after the first picture is over
+    let before = -1, same = 0, times = 0;
+    await until(async () => { await title("export", `Still ${times++}`); const now = await drawn(); same = now === before ? same + 1 : 0; before = now; return same >= 8; });
+    for (const words of ["One", "Two", "Three"]) await title("retry", words);
+    equal(await drawn(), before);
+    pc.say("pay", { type: "text", id: "news", at: Date.now(), text: "News of its own" });
+    await see(page.getByText("News of its own"));
+    ok(await drawn() > before);
+    // and it says that the PC is gone
+    pc.off = true;
+    pc.cut();
+    await see(page.locator(".chat").getByRole("status"));
+  } },
+
   "an agent that its own work woke is at it since then, and not since its status is the same": { async walk({ page, pc, open }) {
     const MINUTE = 60_000, ago = (minutes: number): number => Date.now() - minutes * MINUTE;
     pc.gone("question:q1");
@@ -12322,27 +12343,6 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(terminal.typed, typed);
     terminal.print("\x1b[?1049h(END)");
     await until(async () => { await page.keyboard.press("Control+Shift+PageUp"); return terminal.typed.endsWith("\x1b[5~"); });
-  } },
-
-  "a chat is not drawn anew for what the PC tells of another pane, but for what it tells of its own": { size: { width: 1280, height: 700 }, async walk({ page, pc, open }) {
-    // it asks what is marked each time that it is drawn
-    await page.addInitScript(`{ const real = getSelection; globalThis.drawn = 0; globalThis.getSelection = () => { drawn += 1; return real.call(globalThis); }; }`);
-    pc.gone("question:q1");
-    await open("/next/pane/pay");
-    await see(page.locator(".chat .row"));
-    const drawn = (): Promise<number> => page.evaluate<number>("drawn"), title = async (pane: string, words: string): Promise<void> => { pc.change(pane, { title: words }); await see(page.locator(".list").getByText(words).first()); };
-    // what comes after the first picture is over
-    let before = -1, same = 0, times = 0;
-    await until(async () => { await title("export", `Still ${times++}`); const now = await drawn(); same = now === before ? same + 1 : 0; before = now; return same >= 8; });
-    for (const words of ["One", "Two", "Three"]) await title("retry", words);
-    equal(await drawn(), before);
-    pc.say("pay", { type: "text", id: "news", at: Date.now(), text: "News of its own" });
-    await see(page.getByText("News of its own"));
-    ok(await drawn() > before);
-    // and it says that the PC is gone
-    pc.off = true;
-    pc.cut();
-    await see(page.locator(".chat").getByRole("status"));
   } },
 
   "from the list of a small window the keys lead to new work and back to the pane": { async walk({ page, pc, open }) {
