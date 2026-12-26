@@ -229,7 +229,8 @@ export class Channel {
 
   /**
    * Whether a workspace of this name with these terminals is the one it runs in, also while that is being made: nothing else is
-   * called by the mark of this start. One in which somebody has opened another terminal is theirs.
+   * called by the mark of this start. One in which somebody has opened another terminal is theirs. Where its terminal could not be
+   * noted the name is enough: the mark is random and new with each start, so nobody's own workspace has it.
    */
   owns(name: string, panes: readonly string[], { run, pane } = this.#known): boolean {
     return run !== undefined && name === `${NAME} ${run}` && panes.length === 1 && (pane === undefined || panes[0] === pane);
