@@ -2,7 +2,7 @@ import { afterEach, expect, it, setSystemTime, spyOn } from "bun:test";
 import { chmodSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Channel, type Place } from "./channel.ts";
-import { collieFolder, runtimeFor, runtimeOf, until } from "./collie.fixture.ts";
+import { born, collieFolder, runtimeFor, runtimeOf, until } from "./collie.fixture.ts";
 
 // it runs in a pipe with a name, which Windows has otherwise
 const runs = it.skipIf(process.platform === "win32"), open: { close: () => unknown }[] = [];
@@ -294,18 +294,25 @@ runs("takes for its own the workspace alone that has the mark of this start and 
 runs("ends the program of this very start alone, whoever has the number that it had", async () => {
   const program = there(), others = join(program.folder, "deadbeef/settings.json"), own = join(program.run(), "settings.json");
   const begins = (settings: string) => { mkdirSync(join(settings, ".."), { recursive: true }); writeFileSync(settings, ""); const one = Bun.spawn(["tail", "-f", settings], { stdout: "ignore" }); open.push({ close: () => { one.kill("SIGKILL"); } }); return one; };
-  // it was given the number of the one that has ended
-  const somebodys = begins(others), collies = begins(own);
-  writeFileSync(join(program.run(), "pid"), `${somebodys.pid}\n`);
+  const somebodys = begins(others), reads = begins(own), collies = begins(own);
   program.says(init);
-  const channel = channelIn(program);
-  expect([channel.status, await soon(channel.stop())]).toEqual(["working", "part"]);
-  expect([somebodys.exitCode, somebodys.signalCode]).toEqual([null, null]);
-  writeFileSync(join(program.run(), "pid"), `${collies.pid}\n`);
-  await soon(channel.stop());
+  /** An Ovis that starts with this written down stops it. */
+  const stops = async (began: object | undefined, pid = 0): Promise<void> => {
+    program.notes({ began });
+    writeFileSync(join(program.run(), "pid"), `${pid}\n`);
+    const channel = channelIn(program);
+    expect([channel.status, await soon(channel.stop())]).toEqual(["working", "part"]);
+    await channel.close();
+  };
+  // somebody else has the number by now: one that was begun with other settings, one that reads the very same but began at another time, and one of whom nothing is noted
+  await stops({ pid: somebodys.pid, born: born(somebodys.pid) }, somebodys.pid);
+  await stops({ pid: reads.pid, born: born(reads.pid)! - 1_000 }, reads.pid);
+  await stops(undefined, reads.pid);
+  expect([somebodys, reads].map(({ exitCode, signalCode }) => [exitCode, signalCode])).toEqual([[null, null], [null, null]]);
+  await stops({ pid: collies.pid, born: born(collies.pid) });
   await collies.exited;
-  expect([collies.signalCode, somebodys.signalCode]).toEqual(["SIGKILL", null]);
-}, 20_000);
+  expect([collies, somebodys, reads].map(({ signalCode }) => signalCode)).toEqual(["SIGKILL", null, null]);
+}, 60_000);
 
 runs("writes nothing into a home that is another one by now", async () => {
   const program = there(), channel = channelIn(program, runtimeFor(program)), other = join(program.home, "../project"), says = () => channel.say("Hello").catch((error: Error) => error.message);

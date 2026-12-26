@@ -82,6 +82,8 @@ const Kept = z.object({
   session: z.optional(z.string()), record: z.optional(z.string()), cut: z.optional(z.boolean()),
   /** The mark of this start of the program, which no other has, and the terminal that it runs in. */
   run: z.optional(z.string().check(z.regex(MARK))), pane: z.optional(z.string()),
+  /** Its process, and when that began. */
+  began: z.optional(z.object({ pid: z.number(), born: z.number() })),
   /** What was known at a place in what it says: whoever starts anew reads on from there. */
   from: z.optional(z.object({ file: z.number(), at: z.number(), works: z.boolean(), asks: z.array(Asked), words: z.nullable(z.object({ part: z.number(), text: z.string(), over: z.exactOptional(z.boolean()) })) })),
   /** The requests that were answered since, and what was said so far to one that asks several things. */
@@ -94,8 +96,8 @@ interface Due { bytes: Buffer; at: number; rank: number; until: number; access: 
 const read = (path: string): string => { try { return readFileSync(path, "utf8"); } catch { return ""; } };
 const quoted = (path: string): string => `'${path.replaceAll("'", "'\\''")}'`;
 
-/** `folder`: where what goes between the two lies. `home`: where it works, and what it remembers; it is in none of the `closed` ones, which it never reads. */
-export interface Place { folder: string; home: string; closed: readonly string[] }
+/** `folder`: where what goes between the two lies. `home`: where it works, and what it remembers; it is in none of the `closed` ones, which it never reads. `born`: when the process with a number began, which tells it from another one that has the number later; null where nobody knows. */
+export interface Place { folder: string; home: string; closed: readonly string[]; born: (pid: number) => number | null }
 
 /**
  * Claude without a screen, in a terminal of the runtime, which outlives Ovis: what is said to it goes into a pipe, and what it
@@ -104,6 +106,7 @@ export interface Place { folder: string; home: string; closed: readonly string[]
 export class Channel {
   readonly home: string;
   readonly #folder: string; readonly #closed: readonly string[];
+  readonly #born: Place["born"];
   readonly #kept: string;
   /** Its home as it was found, which nothing else that comes there later is. */
   readonly #found: string;
@@ -128,7 +131,8 @@ export class Channel {
   #follows = false; #over = false; #isLeft = false; #wake = (): void => {};
   readonly #readers = new Set<(what: "words" | "state") => void>();
 
-  constructor(private readonly runtime: Runtime, { folder, home, closed }: Place) {
+  constructor(private readonly runtime: Runtime, { folder, home, closed, born }: Place) {
+    this.#born = born;
     for (const made of [folder, home]) mkdirSync(made, { recursive: true, mode: 0o700 });
     this.#folder = realpathSync(folder);
     // where it was meant to be, and not where a link leads that came there since somebody looked
@@ -328,7 +332,7 @@ export class Channel {
     writePrivate(join(this.home, "CLAUDE.md"), CLAUDE);
     if (!existsSync(join(this.home, "MEMORY.md"))) writePrivate(join(this.home, "MEMORY.md"), "");
     const run = crypto.randomUUID().slice(0, 8);
-    this.#keep({ run, cut: false });
+    this.#keep({ run, cut: false, began: undefined });
     mkdirSync(this.#run, { mode: 0o700 });
     writePrivate(join(this.#run, "settings.json"), JSON.stringify(settings(this.#closed)));
     writePrivate(join(this.#run, "start"), `export D=${quoted(this.#run)}
@@ -365,6 +369,7 @@ sh -c 'echo $$ > "$D/pid"; exec claude "$@"' claude -p --input-format stream-jso
     let came = false;
     for (const end = Date.now() + START_MS; Date.now() < end; await Bun.sleep(WORKS_MS)) {
       access.throwIfAborted();
+      if (!this.#known.began) this.#note();
       this.#read();
       if (this.#why) return this.#why;
       if (this.#heard.has(hello)) return null;
@@ -376,6 +381,11 @@ sh -c 'echo $$ > "$D/pid"; exec claude "$@"' claude -p --input-format stream-jso
     return "failed";
   }
 
+  /** Writes down which process it is: the number alone may be another one's later. */
+  #note(): void {
+    const pid = Number(read(join(this.#run, "pid"))), born = pid > 0 ? this.#born(pid) : null;
+    if (born !== null) this.#keep({ began: { pid, born } });
+  }
   /** What of all that it would read at its start is a link, also a hard one, or not its owner's: what that leads to, as a key, it would be told without a question. */
   #linked(): string | undefined {
     for (const names = [...FIRST]; names.length > 0;) {
@@ -412,14 +422,16 @@ sh -c 'echo $$ > "$D/pid"; exec claude "$@"' claude -p --input-format stream-jso
     for (const name of readdirSync(this.#folder).filter((name) => MARK.test(name))) try { rmSync(join(this.#folder, name), { recursive: true, force: true }); } catch { /* it still says its last there: the next time */ }
     [this.#file, this.#at, this.#whole, this.#line, this.#long, this.#isBroken] = [0, 0, { file: 0, at: 0 }, [], 0, false];
     // a terminal that could not be closed is Collie's still
-    this.#keep({ ...isClosed && { run: undefined, pane: undefined }, cut: false, from: undefined, answered: undefined, given: undefined });
+    this.#keep({ ...isClosed && { run: undefined, pane: undefined }, began: undefined, cut: false, from: undefined, answered: undefined, given: undefined });
   }
-  /** Ends a program that does not hear its terminal close, with all it has started: the one that wrote its number down there, if it was started with the settings of this very start, which no other has. */
+  /** Ends a program that does not hear its terminal close, with all it has started: the one whose number and beginning were noted, started with the settings of this very start. Without a note nothing is ended. */
   async #kill(): Promise<void> {
+    const { began } = this.#known;
     const all = (await new Response(Bun.spawn(["ps", "-axww", "-o", "pid=,ppid=,command="], { stdin: "ignore", stdout: "pipe", stderr: "ignore" }).stdout).text()).split("\n").map((line) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line)).filter((line) => line !== null);
-    const its = all.filter(([, pid, , command]) => pid === read(join(this.#run, "pid")).trim() && command!.includes(join(this.#run, "settings.json"))).map(([, pid]) => pid!);
+    const its = all.filter(([, pid, , command]) => Number(pid) === began?.pid && command!.includes(join(this.#run, "settings.json"))).map(([, pid]) => pid!);
     for (const parent of its) its.push(...all.filter(([, , of]) => of === parent).map(([, pid]) => pid!));
-    for (const pid of its) try { process.kill(Number(pid), "SIGKILL"); } catch { /* it ended by itself */ }
+    // asked last of all: it may have ended since, and its number be somebody's
+    if (began && this.#born(began.pid) === began.born) for (const pid of its) try { process.kill(Number(pid), "SIGKILL"); } catch { /* it ended by itself */ }
   }
 
   /** It runs no more: nobody waits for an answer, and nothing goes on. */

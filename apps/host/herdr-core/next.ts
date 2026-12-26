@@ -8,6 +8,7 @@ import { herdrSocketPath } from "../herdr/client.ts";
 import { leaveOut } from "../herdr/left-out.ts";
 import { dialAddress } from "../herdr/runtime-select.ts";
 import { holdFolderForLife, OwnerGuardBusy } from "../platform/owner-guard.ts";
+import { processStartIdentity } from "../platform/process-start.ts";
 import { stateSubfolder } from "../platform/state-folder.ts";
 import { stateDirNames } from "../platform/update-state.ts";
 import { coreSocketPath, hcMachine, openingEnv, runtime } from "./runtime.ts";
@@ -36,7 +37,7 @@ export function collieOn(own: Runtime, stateDir: string, kept: readonly string[]
   try {
     const folder = stateSubfolder(stateDir, "collie");
     leave = holdFolderForLife(folder);
-    return new Collie(own, { folder, home: stateSubfolder(dirname(stateDir), `${basename(stateDir)}-collie`), closed: [stateDir, ...kept] }, leave);
+    return new Collie(own, { folder, home: stateSubfolder(dirname(stateDir), `${basename(stateDir)}-collie`), closed: [stateDir, ...kept], born: processStartIdentity }, leave);
   } catch (error) {
     leave?.();
     console.error(`Ovis runs without Collie: ${error instanceof OwnerGuardBusy ? "another one that runs on the same state folder has it" : error instanceof Error ? error.message : String(error)}`);

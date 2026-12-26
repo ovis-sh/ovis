@@ -4,13 +4,18 @@ import { join } from "node:path";
 import type { Change } from "../protocol/v1.ts";
 import type { Reading, Runtime } from "./runtime.ts";
 
+/** When a process began, to a second. */
+export const born = (pid: number): number | null => Date.parse(Bun.spawnSync(["ps", "-o", "lstart=", "-p", `${pid}`], { env: { ...process.env, LC_ALL: "C" } }).stdout.toString()) || null;
+
 /** Collie's folder with a program in it that is the test itself: it reads the pipe when it wants to, and writes what the program says. */
 export function collieFolder() {
-  const all = realpathSync(mkdtempSync(join(tmpdir(), "collie-"))), folder = join(all, "ovis/collie"), home = join(all, "ovis-collie"), kept = join(folder, "session.json"), place = { folder, home, closed: [join(all, "ovis")] };
+  const all = realpathSync(mkdtempSync(join(tmpdir(), "collie-"))), folder = join(all, "ovis/collie"), home = join(all, "ovis-collie"), kept = join(folder, "session.json"), place = { folder, home, closed: [join(all, "ovis")], born };
   mkdirSync(folder, { recursive: true });
   writeFileSync(kept, JSON.stringify({ run: "0a0a0a0a" }));
   /** The folder of the start that is written down there, and the files that the program has said into, in their order. */
   const run = (): string => join(folder, JSON.parse(readFileSync(kept, "utf8")).run ?? "none"), files = (): string[] => readdirSync(run()).filter((name) => /^\d+$/.test(name)).sort((a, b) => Number(a) - Number(b)).map((name) => join(run(), name));
+  /** Writes something down there, as an Ovis before this one did. */
+  const notes = (more: object): void => writeFileSync(kept, JSON.stringify({ ...JSON.parse(readFileSync(kept, "utf8")), ...more }));
   const some = Buffer.alloc(65_536);
   let rest = Buffer.alloc(0), pipe: number, isOpen = false;
   const ends = (): void => { if (isOpen) closeSync(pipe); isOpen = false; };
@@ -46,7 +51,7 @@ export function collieFolder() {
       return lines;
     },
     /** The terminal it was begun in, as an Ovis before this one wrote it down. */
-    ranIn: (pane: string): void => writeFileSync(kept, JSON.stringify({ ...JSON.parse(readFileSync(kept, "utf8")), pane })),
+    ranIn: (pane: string): void => notes({ pane }), notes,
     /** The program ends, and one begins anew. */
     ends, begins,
     clear: (): void => { ends(); rmSync(all, { recursive: true, force: true }); },
