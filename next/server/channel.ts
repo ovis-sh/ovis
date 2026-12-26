@@ -329,7 +329,10 @@ cd ${quoted(this.home)} && mkfifo -m 600 "$D/in" || exit
 echo 'Collie of Ovis runs here. What it says is in Ovis.'
 sh -c 'echo $$ > "$D/pid"; exec claude "$@"' claude -p --input-format stream-json --output-format stream-json --include-partial-messages --verbose --permission-prompt-tool stdio --permission-mode default --tools ${TOOLS.join()} --strict-mcp-config --settings "$D/settings.json"${session ? ` --resume ${quoted(session)}` : ""} <> "$D/in" 2> "$D/err" | {
   n=0
-  while dd bs=${PIECE} count=${PIECES} of="$D/$n" 2> /dev/null && [ -s "$D/$n" ]; do
+  while :; do
+    # on a full disk it would go on for nobody
+    dd bs=${PIECE} count=${PIECES} of="$D/$n" 2> /dev/null || { kill "$(cat "$D/pid")"; break; }
+    [ -s "$D/$n" ] || break
     n=$((n + 1))
     while [ -e "$D/$((n - ${MOST_FILES}))" ]; do sleep 1; done
   done

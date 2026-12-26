@@ -169,12 +169,13 @@ runs("takes each file away that it has read, also while words go on and a questi
   expect(last.words).toEqual({ part: 1, text: "One two three", over: true });
 });
 
-runs("loses no word of an answer without an end, and neither does that fill the disk, also while no Ovis runs", async () => {
-  const program = there(), bin = join(program.folder, "../bin"), many = 60_000, runtime = runtimeFor(program), shells: Bun.Subprocess[] = [];
+/** A program of its own in place of claude, started as that is: told "Count" it says so many words in one block, as fast as it can, and does not end where nobody takes them. `changed`: how its start is another one here. */
+function counting(many: number, changed: (start: string, bin: string) => string) {
+  const program = there(), bin = join(program.folder, "../bin"), shells: Bun.Subprocess[] = [];
   mkdirSync(bin);
-  // answers the first line, and then says one word after the other in one block, as fast as it can
   writeFileSync(join(bin, "claude.ts"), `if (process.argv[2] === "auth") process.exit(0);
-    const { writeSync } = await import("node:fs"), says = (line) => { let left = Buffer.from(JSON.stringify(line) + "\\n"); while (left.length) left = left.subarray(writeSync(1, left)); }, tells = (event) => says({ type: "stream_event", event });
+    const { writeSync } = await import("node:fs"), tells = (event) => says({ type: "stream_event", event });
+    const says = (line) => { let left = Buffer.from(JSON.stringify(line) + "\\n"); while (left.length) try { left = left.subarray(writeSync(1, left)); } catch { Bun.sleepSync(60_000); } };
     let heard = "";
     for await (const some of process.stdin) {
       heard += some;
@@ -188,13 +189,20 @@ runs("loses no word of an answer without an end, and neither does that fill the 
     }`);
   writeFileSync(join(bin, "claude"), `#!/bin/sh\nexec '${process.execPath}' '${join(bin, "claude.ts")}' "$@"\n`, { mode: 0o700 });
   program.ends();
-  const channel = channelIn(program, { ...runtime, async type() {
+  const channel = channelIn(program, { ...runtimeFor(program), async type() {
     const start = join(program.run(), "start");
-    // as it is, but with files much shorter
-    writeFileSync(start, readFileSync(start, "utf8").replace("count=1000", "count=4"));
-    shells.push(Bun.spawn(["sh", start], { env: { ...process.env, PATH: `${bin}:${process.env["PATH"]}` }, stdin: "ignore", stdout: "ignore", stderr: "inherit" }));
+    writeFileSync(start, changed(readFileSync(start, "utf8"), bin));
+    const shell = Bun.spawn(["sh", start], { env: { ...process.env, PATH: `${bin}:${process.env["PATH"]}` }, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    shells.push(shell);
+    open.push({ close: () => { shell.kill("SIGKILL"); } });
   } });
-  const size = (): number => program.files().reduce((sum, path) => sum + (statSync(path, { throwIfNoEntry: false })?.size ?? 0), 0), counted = (text = ""): number => text.split(" ").length - 1;
+  return { program, channel, shells, counted: (text = ""): number => text.split(" ").length - 1 };
+}
+
+runs("loses no word of an answer without an end, and neither does that fill the disk, also while no Ovis runs", async () => {
+  // as it is, but with files much shorter
+  const many = 60_000, { program, channel, shells, counted } = counting(many, (start) => start.replace("count=1000", "count=4"));
+  const size = (): number => program.files().reduce((sum, path) => sum + (statSync(path, { throwIfNoEntry: false })?.size ?? 0), 0);
   expect(await channel.say("Count")).toBe("all");
   await until(() => counted(channel.words?.text) > many / 10);
   await channel.close();
@@ -211,8 +219,20 @@ runs("loses no word of an answer without an end, and neither does that fill the 
   await until(() => next.status === "done");
   expect(next.words!.text === Array.from({ length: many }, (_, i) => `${i} `).join("")).toBe(true);
   expect(await shells[0]!.exited).toBe(0);
-  expect(program.files().length).toBeLessThanOrEqual(2);
+  await until(() => program.files().length === 1);
 }, 60_000);
+
+runs("ends the program where what it says cannot be written down, as on a full disk, in place of waiting for it", async () => {
+  // the fifth file finds no room
+  const { channel, shells } = counting(60_000, (start, bin) => {
+    writeFileSync(join(bin, "dd"), `#!/bin/sh\ncase "$*" in */4) head -c 100 > /dev/null; exit 1; esac\nPATH=\${PATH#*:}; exec dd "$@"\n`, { mode: 0o700 });
+    return start.replace("count=1000", "count=4");
+  });
+  expect(await channel.say("Count")).toBe("all");
+  await until(() => channel.status === "done");
+  await shells[0]!.exited;
+  expect([channel.pid, channel.words!.over]).toEqual([null, undefined]);
+}, 20_000);
 
 runs("reads a line that is longer than it reads at once, and all that stands around it", async () => {
   const program = there(), channel = channelIn(program), picture = { type: "noise", text: "가".repeat(3_000_000) };
@@ -270,7 +290,7 @@ runs("takes for its own the workspace alone that has the mark of this start and 
 
 runs("ends the program of this very start alone, whoever has the number that it had", async () => {
   const program = there(), others = join(program.folder, "deadbeef/settings.json"), own = join(program.run(), "settings.json");
-  const begins = (settings: string) => { const one = Bun.spawn(["sh", "-c", "sleep 60; exit", "claude", "--settings", settings]); open.push({ close: () => { one.kill("SIGKILL"); } }); return one; };
+  const begins = (settings: string) => { mkdirSync(join(settings, ".."), { recursive: true }); writeFileSync(settings, ""); const one = Bun.spawn(["tail", "-f", settings], { stdout: "ignore" }); open.push({ close: () => { one.kill("SIGKILL"); } }); return one; };
   // it was given the number of the one that has ended
   const somebodys = begins(others), collies = begins(own);
   writeFileSync(join(program.run(), "pid"), `${somebodys.pid}\n`);
